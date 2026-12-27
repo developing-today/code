@@ -107,9 +107,9 @@ family), and any cadence change the real cycle record argues for.
 
 ## Schedule & CI registry alignment
 
-Cross-reference with `doc/fleet-schedule-registry.md` (Surface 4 and Surface 7, #16851, #17839, #15793):
+Cross-reference with [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (**Surface 4** and **Surface 7**, #16851, #17839, #15793):
 
-- **Worker cron trigger (`wrangler.toml` `[triggers]`):** `*/15 * * * *` (every 15 minutes UTC) runs the hosted control-plane tick in `src/index.ts` (`scheduled`), claiming and releasing the `conductor_driver` lease around each tick's writes (and standing down when another driver holds a live lease).
-- **Scheduled health polling:** polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `FLEET_CONDUCTOR_HOSTED` service binding (`pm-stack/console/edge/wrangler.jsonc`).
-- **Nightly CI (`29 7 * * *` UTC + `workflow_dispatch`):** `.github/workflows/fleet-hosted-worker-tests.yml` runs `bun test` for `pkgs/fleet/conductor-hosted` (#17839).
-- **Automatic deploy (not scheduled):** `.github/workflows/fleet-conductor-hosted-deploy.yml` triggers on pushes to `main` touching `pkgs/fleet/conductor-hosted/**` and delegates to `.github/workflows/cf-worker-versions-release.yml`.
+- **Worker cron trigger ([`wrangler.toml`](wrangler.toml) `[triggers]`):** `*/15 * * * *` (every 15 minutes UTC) runs the hosted control-plane tick in [`src/index.ts`](src/index.ts) (`scheduled`), claiming and releasing the `conductor_driver` lease around each tick's writes (and standing down when another driver holds a live lease).
+- **Scheduled health polling:** polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `FLEET_CONDUCTOR_HOSTED` service binding ([`pm-stack/console/edge/wrangler.jsonc`](../../../pm-stack/console/edge/wrangler.jsonc)).
+- **Nightly CI (`29 7 * * *` UTC + `workflow_dispatch`):** [`.github/workflows/fleet-hosted-worker-tests.yml`](../../../.github/workflows/fleet-hosted-worker-tests.yml) runs `bun test` for `pkgs/fleet/conductor-hosted` (#17839).
+- **Automatic deploy (not scheduled):** [`.github/workflows/fleet-conductor-hosted-deploy.yml`](../../../.github/workflows/fleet-conductor-hosted-deploy.yml) triggers on pushes to `main` touching `pkgs/fleet/conductor-hosted/**` and delegates to [`.github/workflows/cf-worker-versions-release.yml`](../../../.github/workflows/cf-worker-versions-release.yml).

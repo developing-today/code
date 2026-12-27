@@ -43,7 +43,7 @@ from a shared tick sequence. Rendering frequency remains a host choice.
 - **`Viewport`**: `Size`, `Point`, `Fit`, `Rect`, `Contain`.
 - **`Camera`**: `Span`.
 - **`Grid`**: `Board`, `Cell`, `Direction`, `Edges`, `Route`, `RouteVisit`.
-- **`StepClock`**: `Batch`, `StepMode`, `ClockState`, `Cursor`, `Observation`.
+- **`StepClock`**: `Batch`, `StepMode`, `ClockState`, `Cursor`, `Observation` (inspection helpers include `is_assisted` and `remaining_to_next_tick`).
 - **`Animation`**: `Mode`, `Sample`, `TimedMode`.
 
 Run `roc test packages/id-scene/tests/package.roc` from `pkgs/id` with the

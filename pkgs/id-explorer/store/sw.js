@@ -2,7 +2,7 @@
 // Never intercept APIs, authentication, downloads, WebSockets, or override targets.
 // Note: /try/player/ is intentionally bypassed below (see fetch handler), and build-time
 // modules (store/runtime.mjs, player/midway.mjs) are not precached here.
-const SHELL_CACHE = "id-launchpad-shell-v10";
+const SHELL_CACHE = "id-launchpad-shell-v11";
 const ASSET_CACHE = "id-launchpad-assets-v5";
 
 const PRECACHE_URLS = [
@@ -27,6 +27,8 @@ const PRECACHE_URLS = [
   "/try/community/target.mjs",
   "/try/store/store.css",
   "/try/store/store.mjs",
+  "/try/store/search.mjs",
+  "/try/services/atlas-notes/bm25.mjs",
   "/try/store/account.mjs",
   "/try/store/device-id.mjs",
   "/try/store/pairing-recovery.mjs",

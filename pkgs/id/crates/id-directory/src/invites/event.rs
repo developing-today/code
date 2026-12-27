@@ -57,6 +57,7 @@ pub const LINK_DEFAULT_USES_CAP: u32 = 25;
 
 /// What an invite joins the redeemer to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum InviteTarget {
     /// The group itself.
     Group([u8; 32]),
@@ -121,6 +122,7 @@ impl InviteSource {
 /// [`InviteBody::pin_redemption`]. A redeemer pin says who may join; a
 /// capability pin says what they were invited to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CapabilityPin {
     /// The pinned release's identity: the content address of its registry
     /// record.
@@ -266,6 +268,7 @@ pub struct InviteEvent {
 /// use cap, depth 0, no parent, no pin — and keeps the v1 wire form when
 /// re-serialized, so its signature still verifies.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InviteBody {
     /// The signing key: the inviter's account key.
     pub inviter: [u8; 32],
@@ -330,12 +333,16 @@ impl InviteEvent {
     /// Fails if an invite's depth exceeds [`MAX_SOURCE_DEPTH`] (§2) — a source
     /// invite's directly, and a child invite's too: terms are public and can be
     /// built without [`InviteBody::child_terms`], so signing enforces the cap on
-    /// both — or the encoded body exceeds [`MAX_BODY_LEN`] (§1).
+    /// both — the use cap is zero, or the encoded body exceeds [`MAX_BODY_LEN`] (§1).
     pub fn sign_terms(
         key: &SigningKey,
         ticket: &EndpointTicket,
         terms: InviteTerms,
     ) -> Result<Self> {
+        ensure!(
+            terms.uses_cap != Some(0),
+            "an invite use cap must be positive when present"
+        );
         if terms.parent_digest.is_none() {
             ensure!(
                 terms.depth_remaining <= MAX_SOURCE_DEPTH,
@@ -384,7 +391,7 @@ impl InviteEvent {
     ///
     /// Fails if the form is malformed: a v2 body over the [`MAX_BODY_LEN`] budget,
     /// an unsupported version, a body that does not decode exactly, a v2 delegation
-    /// depth over [`MAX_SOURCE_DEPTH`], a v1 length that is wrong, or a v1 role
+    /// depth over [`MAX_SOURCE_DEPTH`], a zero v2 use cap, a v1 length that is wrong, or a v1 role
     /// code this format does not define.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
         if bytes.starts_with(V2_MAGIC) {
@@ -418,6 +425,10 @@ impl InviteEvent {
             rest.is_empty(),
             "the invite event body has {} trailing bytes",
             rest.len()
+        );
+        ensure!(
+            body.uses_cap != Some(0),
+            "an invite use cap must be positive when present"
         );
         ensure!(
             body.depth_remaining <= MAX_SOURCE_DEPTH,
@@ -987,6 +998,55 @@ mod tests {
         assert!(body_for(&key).admits_redemption(u32::MAX - 1));
     }
 
+    #[test]
+    fn signing_and_v2_decoding_refuse_zero_use_caps() {
+        use iroh_base::{EndpointAddr, SecretKey, TransportAddr};
+
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let id = SecretKey::from_bytes(&[9; 32]).public();
+        let addr = TransportAddr::Ip("127.0.0.1:3001".parse().unwrap());
+        let ticket = EndpointTicket::new(EndpointAddr::from_parts(id, [addr]));
+        let terms = |uses_cap| InviteTerms {
+            uses_cap,
+            ..InviteTerms::source(
+                InviteSource::OpenDelegation,
+                InviteTarget::Group([4; 32]),
+                Role::Read,
+                1_800_000_000_000,
+            )
+        };
+
+        let signing_error = InviteEvent::sign_terms(&key, &ticket, terms(Some(0)))
+            .err()
+            .unwrap();
+        assert_eq!(
+            signing_error.to_string(),
+            "an invite use cap must be positive when present"
+        );
+
+        // Recreate an invalid persisted v2 invite from an older writer.
+        let invalid = signed(
+            InviteBody {
+                uses_cap: Some(0),
+                ..body_for(&key)
+            },
+            &key,
+        );
+        assert!(invalid.verify_signature().is_ok());
+        let decode_error = InviteEvent::from_bytes(&invalid.to_bytes()).err().unwrap();
+        assert_eq!(
+            decode_error.to_string(),
+            "an invite use cap must be positive when present"
+        );
+
+        for cap in [None, Some(1)] {
+            let event = InviteEvent::sign_terms(&key, &ticket, terms(cap)).unwrap();
+            let parsed = InviteEvent::from_bytes(&event.to_bytes()).unwrap();
+            assert_eq!(parsed.body.uses_cap, cap);
+            assert!(parsed.body.admits_redemption(0));
+        }
+    }
+
     /// A lookup that answers with a fixed fetch outcome, so the redemption
     /// decision's tests name the pinned set and the failure directly.
     struct StubLookup(Option<BTreeSet<String>>);
@@ -1154,5 +1214,84 @@ mod tests {
                 .child_terms(target, Role::Write, expiry, 1, Some(6), None, None)
                 .is_err()
         );
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn invite_target_rejects_unknown_fields() {
+        let target = InviteTarget::World {
+            world: [1u8; 32],
+            fronting_group: [2u8; 32],
+        };
+        let mut value = serde_json::to_value(target).unwrap();
+        let round_tripped: InviteTarget = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, target);
+
+        value["World"]
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<InviteTarget>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn capability_pin_rejects_unknown_fields() {
+        let pin = CapabilityPin {
+            release_identity: [3u8; 32],
+            table_version: 2,
+        };
+        let mut value = serde_json::to_value(pin).unwrap();
+        let round_tripped: CapabilityPin = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, pin);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("extra_caps".to_owned(), serde_json::json!(["admin"]));
+        let err = serde_json::from_value::<CapabilityPin>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn invite_body_rejects_unknown_and_skipped_fields() {
+        let body = InviteBody {
+            inviter: [4u8; 32],
+            ticket_digest: [5u8; 32],
+            target: InviteTarget::Group([6u8; 32]),
+            role: Role::Write,
+            expires_ms: 1_700_000_000_000,
+            uses_cap: Some(5),
+            depth_remaining: 1,
+            parent_digest: Some([7u8; 32]),
+            redeemer: Some([8u8; 32]),
+            capability_pin: Some(CapabilityPin {
+                release_identity: [9u8; 32],
+                table_version: 1,
+            }),
+            legacy_v1: false,
+        };
+        let mut value = serde_json::to_value(&body).unwrap();
+        let round_tripped: InviteBody = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, body);
+
+        let mut with_legacy = value.clone();
+        with_legacy
+            .as_object_mut()
+            .unwrap()
+            .insert("legacy_v1".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<InviteBody>(with_legacy).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("bypass_depth".to_owned(), serde_json::json!(99));
+        let err = serde_json::from_value::<InviteBody>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
     }
 }

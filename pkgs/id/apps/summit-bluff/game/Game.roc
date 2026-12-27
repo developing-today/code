@@ -246,8 +246,25 @@ next_match = |m|
     else if m.handicap < 2 { fresh(m, 3, if m.round >= 99 { 99 } else { m.round + 1 }, m.handicap + 1) }
     else { fresh(m, 1, if m.round >= 99 { 99 } else { m.round + 1 }, 0) }
 
+# Typed commands canonicalise before dispatch: ASCII case folds and
+# brackets/spaces strip, so the uppercase keys the README and view
+# advertise (U/V/A/D/W/S/X/Z/C/N) and bracketed button labels drive
+# the same commands as their lowercase forms. A bare space still
+# reveals. Advance runs every CPU seat in a row (each still goes
+# through "c", so the saved path replays seat by seat).
+normalize : Str -> Str
+normalize = |raw| {
+    clean = RocText.text_of(List.keep_if(
+        List.map(Str.to_utf8(raw), |b| if b >= 65 and b <= 90 { b + 32 } else { b }),
+        |b| b != 32 and b != 9 and b != 91 and b != 93))
+    if raw == " " { "x" }
+    else if clean == "advance" or clean == "run" { "r" }
+    else { clean }
+}
+
 update : Model, U64, Str -> Model
-update = |m, _pid, raw_key| {
+update = |m, _pid, raw_input| {
+    raw_key = normalize(raw_input)
     key = if raw_key == "left" { "a" }
         else if raw_key == "right" { "d" }
         else if raw_key == "up" { "w" }
@@ -266,10 +283,14 @@ update = |m, _pid, raw_key| {
     else if m.path == "" and key == "u" { prepare({ ..cleared(m), humans: m.humans % 4 + 1, scores: start_scores(m.humans % 4 + 1, m.handicap) }) }
     else if m.path == "" and key == "v" { { ..cleared(m), difficulty: m.difficulty % 3 + 1 } }
     else if cpu(m) {
-        if key == "c" { commit(m, policy(cup(m, m.seat), total(m), m.bid, m.difficulty)) }
+        if key == "r" {
+            List.fold(List.repeat("", 64), m, |acc, _v|
+                if cpu(acc) { update(acc, 1, "c") } else { acc })
+        }
+        else if key == "c" { commit(m, policy(cup(m, m.seat), total(m), m.bid, m.difficulty)) }
         else { with_alert(m, 2) }
     }
-    else if key == "c" or key == "u" or key == "v" { with_alert(m, 2) }
+    else if key == "c" or key == "r" or key == "u" or key == "v" { with_alert(m, 2) }
     else if m.cursor == 0 {
         if key == "x" { position(cleared(m), 11 + m.bid) } else { with_alert(m, 2) }
     }
@@ -327,7 +348,7 @@ buttons : Model -> Str
 buttons = |m| {
     setup = if m.path == "" { " [humans] [level]" } else { "" }
     if m.done { "Buttons: [next] [reset] [help]" }
-    else if cpu(m) { "Buttons: [cpu] [reset] [help]" }
+    else if cpu(m) { "Buttons: [cpu] [advance] [reset] [help]" }
     else if m.cursor == 0 { "Buttons: [reveal]${setup} [reset] [help]" }
     else if m.bid == total(m) * 6 and m.bid > 0 { "Buttons: [challenge] [reset] [help]" }
     else if m.bid == 0 { "Buttons: [left] [right] [up] [down] [bid]${setup} [reset] [help]" }
@@ -359,7 +380,7 @@ settings : Model -> Str
 settings = |m| {
     level = if m.difficulty == 1 { "Easy" } else if m.difficulty == 2 { "Normal" } else { "Hard" }
     if m.done { "${outcome(m)}  /  next or reset" }
-    else if cpu(m) { "P${m.seat.to_str()} CPU  /  cpu to advance" }
+    else if cpu(m) { "P${m.seat.to_str()} CPU  /  cpu one seat, advance runs CPU seats" }
     else if m.path == "" { "humans ${m.humans.to_str()}  level ${level}  handicap ${m.handicap.to_str()}" }
     else { "P${m.seat.to_str()} to play" }
 }
@@ -522,7 +543,7 @@ expect {
     cpu_junk = play(midway, "b")
     cpu(midway) and Str.contains(records(midway), "\"cpu\":true") and
         cpu_junk.note == 2 and cpu_junk.path == midway.path and cpu_junk.seat == midway.seat and
-        Str.contains(view(midway), "Buttons: [cpu] [reset] [help]") and
+        Str.contains(view(midway), "Buttons: [cpu] [advance] [reset] [help]") and
         restore(snapshot(midway)) == midway and commit(midway, 2) == midway and commit(midway, 73) == midway
 }
 expect policy([6, 6, 6], 12, 0, 1) == 1 and policy([6, 6, 6], 12, 0, 2) == 6
@@ -604,3 +625,17 @@ expect restore("S4100000000033110") == play(init(3), "uuvv")
 expect restore("S51000000000312010911") == init(0)
 expect restore("S51000000000312013011") == init(0)
 expect restore("S51000000000312000011") == init(0)
+
+# Canonicalisation + CPU cascade: uppercase/bracketed keys match
+# lowercase, and advance lands exactly where pressing c seat by
+# seat does, snapshot included.
+expect {
+    midway = play(init(3), "dx")
+    advanced = update(midway, 1, "Advance")
+    stepped = List.fold(List.repeat("", 64), midway, |acc, _v|
+        if cpu(acc) { update(acc, 1, "c") } else { acc })
+    update(init(3), 1, "U").humans == 2 and update(init(3), 1, "[V]").difficulty == 3 and
+        update(init(2), 1, "D").cursor == 2 and cpu(midway) and advanced == stepped and
+        !cpu(advanced) and restore(snapshot(advanced)) == advanced and
+        update(init(3), 1, "advance").note == 2
+}

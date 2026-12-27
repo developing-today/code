@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 /// the fork is detected; it is the evidence every later recovery
 /// step cites.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ForkProof {
     /// Stable identifier of the forked chain.
     pub chain_id: String,
@@ -49,6 +50,7 @@ pub struct ForkProof {
 
 /// Whether a chain is live or frozen at a fork.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub enum ChainState {
     /// No fork recorded: the chain applies normally.
     Active,
@@ -105,6 +107,7 @@ impl ChainState {
 /// A manager's recorded removal of the forked author: who removed
 /// them, and why.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ManagerRemoval {
     /// Who issued the removal (a stable actor identifier).
     pub issued_by: String,
@@ -115,6 +118,7 @@ pub struct ManagerRemoval {
 /// The author's re-enrolment after removal, under a new device
 /// key.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Reenrolment {
     /// The new device key the author re-enrolled with (a stable
     /// key identifier, never key material).
@@ -148,6 +152,7 @@ pub enum ReenrolmentError {
 
 /// The persisted recovery record for one forked author.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct ForkRecovery {
     /// Who authored the forked chain (a stable actor identifier).
     pub author: String,
@@ -337,5 +342,81 @@ mod tests {
         let back: ForkRecovery = serde_json::from_str(&json).expect("deserialise");
         assert_eq!(back, recovery);
         assert_eq!(back.step(), RecoveryStep::Recovered);
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    fn sample_proof() -> ForkProof {
+        ForkProof {
+            chain_id: "chain-1".to_string(),
+            device_key_id: "device-key-old".to_string(),
+            fork_seq: 7,
+            first_head: "head-a".to_string(),
+            second_head: "head-b".to_string(),
+        }
+    }
+
+    #[test]
+    fn fork_proof_and_chain_state_reject_unknown_fields() {
+        let proof = sample_proof();
+        let mut val = serde_json::to_value(&proof).expect("to_value ForkProof");
+        val.as_object_mut()
+            .expect("object")
+            .insert("unrecognized_field".to_string(), serde_json::json!(1));
+        assert!(serde_json::from_value::<ForkProof>(val).is_err());
+
+        let state = ChainState::FrozenAtFork {
+            proof: sample_proof(),
+        };
+        let state_json = serde_json::to_string(&state).expect("serialize ChainState");
+        let parsed: ChainState = serde_json::from_str(&state_json).expect("deserialize ChainState");
+        assert_eq!(parsed, state);
+
+        let bad_state = serde_json::json!({
+            "FrozenAtFork": {
+                "proof": sample_proof(),
+                "unrecognized_field": true
+            }
+        });
+        assert!(serde_json::from_value::<ChainState>(bad_state).is_err());
+    }
+
+    #[test]
+    fn manager_removal_reenrolment_and_recovery_reject_unknown_fields() {
+        let removal = ManagerRemoval {
+            issued_by: "manager-1".to_string(),
+            reason: "fork detected".to_string(),
+        };
+        let mut rem_val = serde_json::to_value(&removal).expect("to_value ManagerRemoval");
+        rem_val
+            .as_object_mut()
+            .expect("object")
+            .insert("extra".to_string(), serde_json::json!("bad"));
+        assert!(serde_json::from_value::<ManagerRemoval>(rem_val).is_err());
+
+        let reenrol = Reenrolment {
+            new_device_key_id: "device-key-new".to_string(),
+        };
+        let mut reen_val = serde_json::to_value(&reenrol).expect("to_value Reenrolment");
+        reen_val
+            .as_object_mut()
+            .expect("object")
+            .insert("extra".to_string(), serde_json::json!("bad"));
+        assert!(serde_json::from_value::<Reenrolment>(reen_val).is_err());
+
+        let mut recovery = ForkRecovery::new("alice", sample_proof());
+        recovery.record_removal(removal);
+        recovery
+            .record_reenrolment("device-key-new")
+            .expect("record reenrolment");
+        let mut rec_val = serde_json::to_value(&recovery).expect("to_value ForkRecovery");
+        rec_val
+            .as_object_mut()
+            .expect("object")
+            .insert("unrecognized_field".to_string(), serde_json::json!(true));
+        assert!(serde_json::from_value::<ForkRecovery>(rec_val).is_err());
     }
 }

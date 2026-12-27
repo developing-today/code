@@ -30,6 +30,18 @@ class PackageModules(unittest.TestCase):
         self.assertEqual(guard.orphans(root), ["packages/id-demo/Lost.roc"])
         self.assertEqual(guard.main(["--root", str(root)]), 1)
 
+    def test_a_retired_module_fails_and_names_its_replacement(self):
+        root = self.tree(
+            {
+                "packages/id-foundation/package.roc": "package [Interval] {}\n",
+                "packages/id-foundation/Interval.roc": "Interval := {}.{}\n",
+                "packages/id-foundation/Range.roc": "Range := {}.{}\n",
+            }
+        )
+        self.assertEqual(guard.retired(root), [("packages/id-foundation/Range.roc", guard.RETIRED["packages/id-foundation/Range.roc"])])
+        self.assertEqual(guard.main(["--root", str(root)]), 1)
+        self.assertEqual(guard.main(["--root", str(root), "packages/id-foundation/Interval.roc"]), 0)
+
     def test_named_files_limit_the_report(self):
         root = self.tree(
             {

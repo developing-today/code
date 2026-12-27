@@ -26,11 +26,11 @@ RFC 9799 introduces the `onion-csr-01` validation method (supporting wildcard `.
 
 ### CAA Discovery and In-Band `onionCAA`
 
-| Mechanism | Location / Format | Normative Behavior |
-| --- | --- | --- |
-| Descriptor CAA | Second Layer Hidden Service Descriptor: `"caa" SP flags SP tag SP value NL` | All subdomains inherit the apex `.onion` CAA set; never query the `.onion` TLD. |
-| Critical Marker | First Layer Hidden Service Descriptor: `"caa-critical" NL` | Blocks issuance if the CA cannot decrypt the Second Layer descriptor. |
-| In-Band `onionCAA` | Optional dictionary in order finalize request: `caa` (string or null), `expiry` (64-bit Unix int <= 8 hours), `signature` (base64url Ed25519 over UTF-8 `"onion-caa|" \|\| expiry \|\| "|" \|\| caa`) | Used when descriptor CAA cannot be retrieved directly; directory `meta` exposes boolean `inBandOnionCAARequired` (IANA registers `onionCAARequired` error type & metadata field alongside `onion-csr-01`). |
+| Mechanism          | Location / Format                                                                                                                                                   | Normative Behavior                                                              |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Descriptor CAA     | Second Layer Hidden Service Descriptor: `"caa" SP flags SP tag SP value NL`                                                                                         | All subdomains inherit the apex `.onion` CAA set; never query the `.onion` TLD. |
+| Critical Marker    | First Layer Hidden Service Descriptor: `"caa-critical" NL`                                                                                                          | Blocks issuance if the CA cannot decrypt the Second Layer descriptor.           |
+| In-Band `onionCAA` | Optional dictionary in order finalize request: `caa` (string or null), `expiry` (64-bit Unix int <= 8 hours), `signature` (base64url Ed25519 over UTF-8 `"onion-caa | " \|\| expiry \|\| "                                                            | " \|\| caa`) | Used when descriptor CAA cannot be retrieved directly; directory `meta` exposes boolean `inBandOnionCAARequired` (IANA registers `onionCAARequired` error type & metadata field alongside `onion-csr-01`). |
 
 ## 3. Security, Privacy, and Conformance Checklist (F924)
 

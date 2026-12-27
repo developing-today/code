@@ -1,13 +1,18 @@
 //! The directory layer of the `id` crate: the home-server directory,
-//! its views, auth and mail surfaces, the directory log, invitations
-//! and the seitan admission protocol.
+//! its views, auth and mail surfaces, the directory log, invitations,
+//! the seitan admission protocol, identity keyset logs, and guardian
+//! recovery.
 //!
 //! Step 6b of the pkgs/id crate split (#3447 umbrella, #4409): the
 //! directory cluster moved here from `id-worlds` (`directory`,
 //! `directory_auth`, `directory_mail`, `directory_view`) and from the
-//! facade (`directory_log`, `invite`, `invites`, `seitan`). The facade
-//! and `id-worlds` both re-export these modules at their historical
-//! paths, so no call site outside the moved modules changed.
+//! facade (`directory_log`, `invite`, `invites`, `seitan`). Subsequent
+//! auth and recovery slices added the identity keyset modules
+//! (`keyset`, `keyset_explain`, `keyset_file`, `keyset_pairing`,
+//! `restored_key`) and guardian-recovery modules (`recovery`,
+//! `recovery_flow`, `recovery_relay`, `recovery_view`). The facade
+//! and `id-worlds` re-export these modules at their historical paths,
+//! so no call site outside the moved modules changed.
 //!
 //! Dependencies point one way down, per the design map: this crate
 //! depends on `id-core`, `id-caps`, `id-events`, `id-grants`, and

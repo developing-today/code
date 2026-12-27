@@ -25,3 +25,4 @@ Manual steering creates a versioned request and separate reviewed proposal; it d
 
 - **Worker scheduling:** `bedside-and-away-backend` (`external/cf-build.mjs`, no Wrangler config) declares zero Cloudflare Cron Triggers and requires no Surface 7 cron row in `doc/fleet-schedule-registry.md`.
 - **Release workflow (`.github/workflows/bedside-and-away-release.yml`):** Manual `workflow_dispatch` only (`dry-run`, `upload`, or `promote` across separate protected environments; no push or cron triggers), tracked in `pm-stack/platform/workers.json` (`#28195`).
+- **Nightly package test workflow (`.github/workflows/scripts-test.yml`):** Scheduled daily at `17 7 * * *` (07:17 UTC) plus manual `workflow_dispatch` (catalogued under Surface 4 in `doc/fleet-schedule-registry.md`); job `update-nixpkgs-inputs-contract` runs step `Run bedside-and-away package tests (#18070)` in `working-directory: pkgs/bedside-and-away` (`test -f scripts/test.mjs && npm test`).

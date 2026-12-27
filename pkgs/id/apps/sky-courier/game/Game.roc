@@ -122,11 +122,13 @@ required : Model, U64 -> U64
 required = |m, i| {
     level = m.voyage - 1
     extra = if level > 0 and i == level % 3 { 1 } else { 0 }
-    1 + cap(level, 4) + extra
+    1 + cap(level, 3) + extra
 }
 
+# The plateau must stay winnable: goal, quota and budget all stop
+# tightening together, so a full-hold circuit can always finish.
 goal : Model -> U64
-goal = |m| 90 + cap(m.voyage - 1, 15) * 24
+goal = |m| 90 + cap(m.voyage - 1, 8) * 24
 
 done : Model -> Bool
 done = |m| m.credits >= goal(m) and List.all(items, |i| at(m.delivered, i) >= required(m, i))
@@ -138,7 +140,7 @@ done = |m| m.credits >= goal(m) and List.all(items, |i| at(m.delivered, i) >= re
 # (that sale can complete the voyage); the voyage is lost once the
 # hold is empty, the budget is spent, and the goal is unmet.
 flight_limit : Model -> U64
-flight_limit = |m| 14 - cap(m.voyage - 1, 6)
+flight_limit = |m| 14 - cap(m.voyage - 1, 4)
 
 lost : Model -> Bool
 lost = |m| !done(m) and m.flights >= flight_limit(m) and used(m) == 0
@@ -694,3 +696,6 @@ expect restore("SC1 1 0 0 100 90 0 0 0 0 0 0 0 1 1 1") == fern and restore("SC1 
 expect snapshot(restore("SC1 1 0 0 0 24 0 0 0 0 0 0 0 0 0 0")) == "SC1 1 0 0 0 24 0 0 0 0 0 0 0 0 0 0"
 expect run(fern, ["BUY Food", "Fly  EMBER", "sell FOOD"]).delivered == [1, 0, 0] and run(fern, ["buy  0", "go halo", "sell 0"]).flights == 1 and update(fern, 1, "companion 2").pet == 2
 expect update(fern, 1, "dance").notice == 16 and update(fern, 1, "dance").credits == 24 and update(fern, 1, "").notice == 21 and update(fern, 1, "buy 9").notice == 16 and update(fern, 1, "buy").notice == 16 and Str.contains(message(update(fern, 1, "dance")), "Notice:")
+
+# Plateau stays winnable: max goal/quota within the flight floor.
+expect goal(start(16, 0)) == 282 and flight_limit(start(16, 0)) == 10 and List.map(items, |i| required(start(16, 0), i)) == [5, 4, 4]

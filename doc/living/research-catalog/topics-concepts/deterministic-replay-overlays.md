@@ -2,12 +2,9 @@
 
 - **Status:** `Deep Research Complete`
 - **Category:** `topic-concept`
-- **Tracking Issue(s):** `#28438`, `#27664`
-- **Related Entries:** [`id-run-v1.md`](../protocols-standards/id-run-v1.md), [`signed-validators-offline-audit.md`](signed-validators-offline-audit.md)
-- **Last Updated:** `2026-12-23`
-- **Tracking Issue(s):** `#28438`, `#27664`, `#20785`
-- **Related Entries:** [`ggpo-rollback-netcode.md`](ggpo-rollback-netcode.md), [`fantasy-consoles-pico8-tic80-wasm4.md`](../software-tools/fantasy-consoles-pico8-tic80-wasm4.md), [`id-run-v1.md`](../protocols-standards/id-run-v1.md), [`id-leaderboard-v1.md`](../protocols-standards/id-leaderboard-v1.md), [`signed-validators-offline-audit.md`](signed-validators-offline-audit.md), [`latency-ladder.md`](../crosscutting/latency-ladder.md)
-- **Last Updated:** `2026-12-20`
+- **Tracking Issue(s):** `#20785`, `#27664`, `#28438`
+- **Related Entries:** [`id-run-v1.md`](../protocols-standards/id-run-v1.md), [`id-leaderboard-v1.md`](../protocols-standards/id-leaderboard-v1.md), [`signed-validators-offline-audit.md`](signed-validators-offline-audit.md), [`latency-ladder.md`](../crosscutting/latency-ladder.md)
+- **Last Updated:** `2026-12-26`
 
 ## 1. Overview
 
@@ -20,7 +17,7 @@ This refresh upgrades the baseline entry with **keyframe delta-compression math*
 ### 2.1 Dual Representation: Input-Stream vs Keyframe-Indexed Trace
 
 1. **Input-Only Replay (`(version_hash, seed, input_stream[])`)**:
-   - **Size**: Tiny—at 60 Hz with 1–2 bytes/tick (bitmask + run-length encoding), a 5-minute run compresses to **< 5 KB**!
+   - **Size**: Tiny — at 60 Hz with 1–2 bytes/tick (bitmask + run-length encoding), a 5-minute run compresses to **< 5 KB**.
    - **Trade-off**: Seeking backward or scrubbing to tick $T$ requires re-simulating from tick $0 \to T$ (O($T$) latency).
 2. **Keyframe-Indexed Hybrid (Recommended for Scrubbing & 100+ Ghosts)**:
    - Store the authoritative `(version_hash, seed, input_stream[])` for verification, plus optional **periodic state snapshots** (or lightweight **visual pose traces**: `(x, y, sprite_id, flags)` per tick) every $K$ ticks (e.g., every 60–300 ticks = 1–5 seconds).
@@ -32,7 +29,7 @@ This refresh upgrades the baseline entry with **keyframe delta-compression math*
 Replaying an input stream across browsers, OSes, or future releases fails silently unless four invariants hold:
 
 1. **Exact Build / Content-Hash Pinning**: Every replay envelope MUST bind to the exact game logic content hash (`wasm_sha256` / `blake3` or immutable version tag). Any physics tweak invalidates input-only replays from older versions (whereas recorded visual pose traces remain watchable as legacy ghosts).
-2. **Integer / Fixed-Point Simulation Core**: Avoid platform-dependent IEEE-754 `fma`, `sin`/`cos`/`atan2` libc/JS differences, and non-deterministic `HashMap` iteration order (identical to [`ggpo-rollback-netcode.md`](ggpo-rollback-netcode.md)).
+2. **Integer / Fixed-Point Simulation Core**: Avoid platform-dependent IEEE-754 `fma`, `sin`/`cos`/`atan2` libc/JS differences, and non-deterministic `HashMap` iteration order (shared with GGPO rollback netcode).
 3. **Checkpoint State Hashes**: Embedding periodic state digests inside `id-run-v1` detects desyncs immediately during offline validation or leaderboard auditing rather than letting a corrupted ghost wander off-screen.
 4. **Decoupled Ghost Rendering**: Live gameplay simulation runs once; stacked ghosts read pre-extracted or batched pose arrays and render in a single instanced/batched canvas pass with configurable opacity decay (`alpha = clamp(0.15, 0.85)`), color coding (PB, WR, last attempt, cohort), and culling beyond a configurable ghost cap.
 
@@ -43,7 +40,7 @@ Replaying an input stream across browsers, OSes, or future releases fails silent
 
 ### 2.4 Cross-Platform, Wasm & Android Implications
 
-- **Mobile WebView (`:launchpad`)**: Simulating 100 live Wasm instances in parallel will blow mobile RAM and the 8.33/16.67 ms frame budget (`latency-ladder.md`). Always pre-bake or stream lightweight **pose traces** for background ghosts while reserving full deterministic Wasm re-simulation for verification and single-run scrubbing.
+- **Mobile WebView (`:launchpad`)**: Simulating 100 live Wasm instances in parallel will blow mobile RAM and the 8.33/16.67 ms frame budget ([`latency-ladder.md`](../crosscutting/latency-ladder.md)). Always pre-bake or stream lightweight **pose traces** for background ghosts while reserving full deterministic Wasm re-simulation for verification and single-run scrubbing.
 - **Offline-First Storage**: Input streams (`< 5 KB`/run) easily fit in browser IndexedDB / Android local storage and sync over Iroh/ID Graph without bloating bandwidth.
 
 ## 3. State of the Art & Prior Art
@@ -58,17 +55,15 @@ Replaying an input stream across browsers, OSes, or future releases fails silent
 
 ## 4. Related Entities for Recursive Discovery
 
-- [`ggpo-rollback-netcode.md`](ggpo-rollback-netcode.md) — Shared deterministic tick + snapshot ring buffer engine.
+- `ggpo-rollback-netcode` (queued) — Shared deterministic tick + snapshot ring buffer engine.
 - `fixed-point-deterministic-physics` (queued) — Eliminating cross-ISA float drift in replayable simulations.
 - `tas-input-formats-bk2-fm2` (queued) — Tool-Assisted Speedrun (BizHawk `.bk2`, FCEUX `.fm2`) replay container formats and verification conventions.
 
 ## Supplemental: Relevance to `developing-today/code`
 
-- Explicit mandate in `#28438` (Spec 1/3).
-- `pkgs/id/packages/id-replay-overlay/` (pure Roc package on `main`, exporting `Overlay` with canonical JSON schema `"id.replay-overlay/v1"` and fixed-point playback controls) and `pkgs/id-explorer/player/replay-viewer.mjs` provide the foundation, with 10 apps referencing replay overlays in `pkgs/id/apps/*/app.toml` (`arc-sling`, `axiom-blocks`, `chain-blobs`, `chomper-maze`, `daily-lexicon`, `echo-spire`, `ghost-armada`, `orb-merge`, `stix-slice`, `tetromino-well`).
-- **Mandated by `#28438` (Spec 1/3)** and already scaffolded in Wave 2 (`doc/roc-arcade-program/STATUS.md`):
-  - `id-replay-overlay` (zero-dependency pure Roc package in `pkgs/id/packages/`, passing `146/146` Wave 2 kit tests).
-  - `pkgs/id-explorer/player/replay-viewer.mjs` (`test/replay-*.test.mjs`: `28/28 PASS`, visually verified via `doc/roc-arcade-program/media/screenshots/replay-overlay-demo`).
+- **Mandated by `#28438` (Spec 1/3)** and scaffolded in Wave 2 (`doc/roc-arcade-program/STATUS.md`):
+  - `pkgs/id/packages/id-replay-overlay/` (zero-dependency pure Roc package on `main`, exporting `Overlay` with canonical JSON schema `"id.replay-overlay/v1"` and fixed-point playback controls).
+  - `pkgs/id-explorer/player/replay-viewer.mjs` (browser replay viewer), with 10 apps referencing replay overlays in `pkgs/id/apps/*/app.toml` (`arc-sling`, `axiom-blocks`, `chain-blobs`, `chomper-maze`, `daily-lexicon`, `echo-spire`, `ghost-armada`, `orb-merge`, `stix-slice`, `tetromino-well`).
 - **Concrete Next Actions**:
   1. Add optional **periodic keyframe + pose-trace caching** and **state-hash checkpoints** to `id-replay-overlay` / `replay-viewer.mjs` so scrubbing long runs stays `< 2 ms` and 50+ stacked ghosts render at 60 FPS on Android WebView without spawning multiple Wasm instances.
   2. Pin every `id-run-v1` replay envelope to the exact Roc Wasm module hash so legacy runs degrade cleanly to pose-trace playback if a game's physics version increments.

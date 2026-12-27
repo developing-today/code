@@ -134,6 +134,7 @@ pub enum TrustBasis {
 /// install event it admitted (#1069): the basis, and the publisher key
 /// when one verified.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TrustDecision {
     /// The basis on which the module was admitted.
     pub basis: TrustBasis,
@@ -147,6 +148,7 @@ pub struct TrustDecision {
 /// converts it back and re-verifies the move against the author's chain
 /// (see `WorldCore::restore`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct JournalSignedMove {
     /// Host world sequence of the committed input event.
     pub world_sequence: u64,
@@ -1070,6 +1072,7 @@ pub enum JournalEntry {
 
 /// The bounded ordered event window carried across journal compaction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct JournalAdminHistory {
     pub(crate) events: Vec<WorldEvent>,
     pub(crate) complete: bool,
@@ -2162,5 +2165,54 @@ mod proptests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn journal_trust_and_signed_move_types_reject_unknown_fields() {
+        let decision = TrustDecision {
+            basis: TrustBasis::SignatureVerified,
+            publisher: Some("deadbeef".to_owned()),
+        };
+        let mut decision_val = serde_json::to_value(&decision).unwrap();
+        assert_eq!(
+            serde_json::from_value::<TrustDecision>(decision_val.clone()).unwrap(),
+            decision
+        );
+        decision_val
+            .as_object_mut()
+            .unwrap()
+            .insert("override_trust".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<TrustDecision>(decision_val).is_err());
+
+        let signed_move = JournalSignedMove {
+            world_sequence: 1,
+            participant_id: 2,
+            author: "00".repeat(32),
+            author_seq: 1,
+            event_id: "11".repeat(32),
+            bytes: "22".repeat(8),
+        };
+        let mut move_val = serde_json::to_value(&signed_move).unwrap();
+        assert_eq!(
+            serde_json::from_value::<JournalSignedMove>(move_val.clone()).unwrap(),
+            signed_move
+        );
+        move_val
+            .as_object_mut()
+            .unwrap()
+            .insert("spoofed_author".to_owned(), serde_json::json!("ff"));
+        assert!(serde_json::from_value::<JournalSignedMove>(move_val).is_err());
+
+        let history = JournalAdminHistory::new(Vec::new(), true);
+        let mut history_val = serde_json::to_value(&history).unwrap();
+        assert_eq!(
+            serde_json::from_value::<JournalAdminHistory>(history_val.clone()).unwrap(),
+            history
+        );
+        history_val
+            .as_object_mut()
+            .unwrap()
+            .insert("truncated_override".to_owned(), serde_json::json!(false));
+        assert!(serde_json::from_value::<JournalAdminHistory>(history_val).is_err());
     }
 }

@@ -35,33 +35,34 @@ Unlike HLE approaches (such as Cxbx-Reloaded, which translates Xbox kernel calls
 
 ## Sega Chihiro Arcade Extension (`Tovarichtch/xemu`)
 
-The **Sega Chihiro** (2002) pairs an Xbox-derived x86/NV2A baseboard (expanded to 128 MB RAM) with Sega's **Media Board** (GD-ROM / NetDIMM storage, SH-4/security PIC/AN2131 USB bridge, JVS cabinet I/O, and network board) powering arcade classics such as *OutRun 2 / OutRun 2 SP*, *Virtua Cop 3*, *The House of the Dead 3*, and *Crazy Taxi: High Roller*.
+The **Sega Chihiro** (2002) pairs an Xbox-derived x86/NV2A baseboard (expanded to 128 MB RAM) with Sega's **Media Board** (GD-ROM / NetDIMM storage, SH-4/security PIC/AN2131 USB bridge, JVS cabinet I/O, and network board) powering arcade classics such as _OutRun 2 / OutRun 2 SP_, _Virtua Cop 3_, _The House of the Dead 3_, and _Crazy Taxi: High Roller_.
 
 `Tovarichtch/xemu` (`v0.8.134-406-g0d44d803b2` / `v0.8.134-410-g98fbd75` on `perf-experimental`) implements the Chihiro machine directly in `hw/xbox/chihiro/chihiro.c` and `chihiro-netboard.c`:
 
 ### Hardware Subsystems Emulated
+
 - **Media Board & AN2131 / 8051 Firmware:** Emulates the media board ASIC and Cypress AN2131 USB microcontroller firmware.
 - **JVS I/O, Drive Boards & Card Readers:** Connects standard JVS arcade cabinet controls, force-feedback drive boards, and magnetic/IC card readers (saving per-game saves, DIMM system areas, and card images automatically).
 - **DIMM Network Board (`chihiro-netboard.c`):** Enables linked multi-cabinet arcade play when supplied with DIMM network firmware.
 
 ### Fail-Closed 9-File Firmware & State Contract (Profiled Nov 2026)
 
-| File | Role | Required? | Validation & Behavior |
-| :--- | :--- | :--- | :--- |
-| `chihiro_xbox_bios.bin` | Chihiro MCPX X2 BIOS (embedded boot ROM) | **Yes** | Exact 512 KiB + SHA-1 `b700b0041af8f84835e45d1d1250247bf7077188`; never falls back to retail Xbox BIOS |
-| `fpr21042_m29w160et.bin` *(or `fpr-23887_29lv160te.ic4` / `fpr-23887.bin`)* | Media board flash ROM (`SEGABOOT`) | **Yes** | Up to 4 MiB; parses `SEGABOOT` version from 2nd MiB and `MBDT` board serial at `0xFFE00` |
-| `ic10_g24lc64.bin` | Base board QC EEPROM | **Yes** | Exact 8 KiB; missing or wrong size keeps VM paused |
-| `pc20_g24lc64.bin` | Base board SC EEPROM | **Yes** | Exact 8 KiB; missing or wrong size keeps VM paused |
-| `ic11_24lc024.bin` | Base board config EEPROM | **Yes** | Exact 128 B; missing or wrong size keeps VM paused |
-| `chihiro_eeprom.bin` | Chihiro Xbox EEPROM | Optional (auto-generated) | Must be 256 B; retail-keyed files are renamed aside and replaced with a debug-keyed EEPROM |
-| `chihiro_snapshots.qcow2` | QEMU VM snapshot store | Optional (auto-created) | Configured via `chihiro.roms.snapshot_store_path`; unreadable store disables snapshots |
-| `ver1305.bin` | DIMM network firmware (13.05) | Optional (required for linked play) | Parsed via `FIRM_VERSION is here!` marker; absent → reports `3.17`, failing version checks in *OutRun 2 SP* & *Gundam* |
+| File                                                                        | Role                                     | Required?                           | Validation & Behavior                                                                                                  |
+| :-------------------------------------------------------------------------- | :--------------------------------------- | :---------------------------------- | :--------------------------------------------------------------------------------------------------------------------- |
+| `chihiro_xbox_bios.bin`                                                     | Chihiro MCPX X2 BIOS (embedded boot ROM) | **Yes**                             | Exact 512 KiB + SHA-1 `b700b0041af8f84835e45d1d1250247bf7077188`; never falls back to retail Xbox BIOS                 |
+| `fpr21042_m29w160et.bin` _(or `fpr-23887_29lv160te.ic4` / `fpr-23887.bin`)_ | Media board flash ROM (`SEGABOOT`)       | **Yes**                             | Up to 4 MiB; parses `SEGABOOT` version from 2nd MiB and `MBDT` board serial at `0xFFE00`                               |
+| `ic10_g24lc64.bin`                                                          | Base board QC EEPROM                     | **Yes**                             | Exact 8 KiB; missing or wrong size keeps VM paused                                                                     |
+| `pc20_g24lc64.bin`                                                          | Base board SC EEPROM                     | **Yes**                             | Exact 8 KiB; missing or wrong size keeps VM paused                                                                     |
+| `ic11_24lc024.bin`                                                          | Base board config EEPROM                 | **Yes**                             | Exact 128 B; missing or wrong size keeps VM paused                                                                     |
+| `chihiro_eeprom.bin`                                                        | Chihiro Xbox EEPROM                      | Optional (auto-generated)           | Must be 256 B; retail-keyed files are renamed aside and replaced with a debug-keyed EEPROM                             |
+| `chihiro_snapshots.qcow2`                                                   | QEMU VM snapshot store                   | Optional (auto-created)             | Configured via `chihiro.roms.snapshot_store_path`; unreadable store disables snapshots                                 |
+| `ver1305.bin`                                                               | DIMM network firmware (13.05)            | Optional (required for linked play) | Parsed via `FIRM_VERSION is here!` marker; absent → reports `3.17`, failing version checks in _OutRun 2 SP_ & _Gundam_ |
 
 ---
 
 ## Trade-Offs, Failure Modes & Ecosystem Risks
 
-1. **Vulkan Renderer & Resolution Scaling Regressions:** Community compatibility reports through late 2026 still flag Vulkan-specific artifacts and performance regressions compared to OpenGL on specific NV2A edge cases (e.g., shadow/bloom scaling artifacts, `Same color & zeta surface offset` warnings, and `[Assertion] segment_offset != 0` crashes in *Splinter Cell: Double Agent* and slower Vulkan throughput in *Breakdown* and *Just Cause*).
+1. **Vulkan Renderer & Resolution Scaling Regressions:** Community compatibility reports through late 2026 still flag Vulkan-specific artifacts and performance regressions compared to OpenGL on specific NV2A edge cases (e.g., shadow/bloom scaling artifacts, `Same color & zeta surface offset` warnings, and `[Assertion] segment_offset != 0` crashes in _Splinter Cell: Double Agent_ and slower Vulkan throughput in _Breakdown_ and _Just Cause_).
 2. **Fork Divergence (`Tovarichtch/xemu` vs. Upstream `xemu`):** The Chihiro machine lives ~410 commits off `v0.8.134` in a community fork (`perf-experimental`) rather than upstream `v0.8.141`, creating rebase drag for RetroBat, Batocera, and downstream forks like `XPSemu-Chihiro`.
 3. **Copyleft Licensing vs. Paid Mobile Ports:** In March 2026, an unofficial paid Android port of `xemu` triggered public pushback from Matt Borgerson (who noted an official free Android release is planned). While GPL-2.0 legally permits commercial distribution provided full modified source is released under GPL-2.0, uncoordinated forks fracture bug reports and user trust.
 4. **Heavy Host Footprint for Wasm/Mobile:** Because `xemu` embeds full QEMU TCG + NV2A shader translation, it is far heavier than single-system 2D/3D emulators—making desktop/x86_64 and high-end ARM64 Linux/Android handhelds realistic targets, while browser Wasm remains impractical despite QEMU 10.2's `os-wasm.c` stubs.
@@ -70,9 +71,9 @@ The **Sega Chihiro** (2002) pairs an Xbox-derived x86/NV2A baseboard (expanded t
 
 ## Concrete Relevance to `roc-arcade` & `developing-today/code`
 
-1. **Adopt `xemu-chihiro`'s Fail-Closed Manifest Validation for `roc-arcade` Cartridges & Host Assets:** Verify exact byte size + cryptographic hash (BLAKE3/SHA-256) and header magic/version markers *before* starting the game loop, pausing with an explicit diagnostic naming the missing or mismatched asset rather than crashing mid-boot.
+1. **Adopt `xemu-chihiro`'s Fail-Closed Manifest Validation for `roc-arcade` Cartridges & Host Assets:** Verify exact byte size + cryptographic hash (BLAKE3/SHA-256) and header magic/version markers _before_ starting the game loop, pausing with an explicit diagnostic naming the missing or mismatched asset rather than crashing mid-boot.
 2. **Separate Immutable Read-Only ROMs from Mutable Per-Game / Cabinet State:** `xemu-chihiro` cleanly separates read-only BIOS/flash dumps from auto-created mutable artifacts (`chihiro_eeprom.bin`, `chihiro_snapshots.qcow2`, per-game saves, and card images) in a dedicated data directory—a pattern `roc-arcade` should mirror for immutable `.roc`/Wasm cartridges vs. writable save/high-score/snapshot stores.
-3. **Cabinet Network-Version Handshaking:** The `ver1305.bin` vs. `3.17` failure mode in linked Chihiro cabinets (*OutRun 2 SP*) is a direct reminder for `roc-arcade` rollback/LAN netplay: surface protocol/host-ABI version mismatches explicitly during lobby handshake before entering gameplay.
+3. **Cabinet Network-Version Handshaking:** The `ver1305.bin` vs. `3.17` failure mode in linked Chihiro cabinets (_OutRun 2 SP_) is a direct reminder for `roc-arcade` rollback/LAN netplay: surface protocol/host-ABI version mismatches explicitly during lobby handshake before entering gameplay.
 
 ---
 

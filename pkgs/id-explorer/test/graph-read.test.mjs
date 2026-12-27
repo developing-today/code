@@ -1,0 +1,158 @@
+// graph.get: exact bytes, checked and kept once, and nothing asked in a replay.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import { descriptor, digest } from "../graph/pack.mjs";
+import { createGraphReader, httpUpstream, MAX_ANSWER, validGraphRequest } from "../player/graph-read.mjs";
+import { exportRunJson, reimportRunBundle, RunSession, verifyRunTranscript } from "../../id/examples/roc-web-wasm/web/live-session.mjs";
+
+const utf8 = new TextEncoder();
+const bytes = utf8.encode("a small red hat"), ref = digest(bytes);
+const file = { kind: "file", format: "text", label: "hat", hash: ref, size: bytes.length, sources: [] };
+const objectId = descriptor(file);
+const name = "u-" + "a".repeat(64) + "/art/hat";
+
+function memory() {
+  const map = new Map();
+  return { map, get: async key => map.get(key), set: async (key, value) => void map.set(key, value), delete: async key => void map.delete(key) };
+}
+function upstream(overrides = {}) {
+  const calls = [];
+  const held = { [ref]: bytes, [objectId]: bytes };
+  return {
+    calls,
+    object: async key => { calls.push("object"); return held[key] ?? null; },
+    describe: async key => { calls.push("describe"); return key === objectId ? file : null; },
+    name: async (key, version) => {
+      calls.push("name");
+      return key === name ? { target: objectId, version: version ?? "1.0", via: version ? "version" : "newest" } : null;
+    },
+    ...overrides,
+  };
+}
+const reader = (upstreams, objects) => createGraphReader({ digest, descriptor, objects, upstreams });
+const refused = code => error => error.code === code;
+
+test("a hash, an object ID and a name all answer with the exact content hash", async () => {
+  const read = reader([upstream()], memory());
+  const plain = { ref, size: bytes.length, encoding: "utf8", data: "a small red hat" };
+  assert.deepEqual(await read({ ref }), plain);
+  assert.deepEqual(await read({ ref: objectId }), plain);
+  assert.deepEqual(await read({ name }), { ...plain, name, version: "1.0", via: "newest" });
+  assert.deepEqual(await read({ name, version: "1.0" }), { ...plain, name, version: "1.0", via: "version" });
+});
+
+test("a second read, by hash or object ID, is local even with every upstream gone", async () => {
+  const objects = memory(), online = upstream();
+  await reader([online], objects)({ ref: objectId });
+  const offline = reader([], objects);
+  assert.equal((await offline({ ref })).data, "a small red hat");
+  assert.equal((await offline({ ref: objectId })).ref, ref);
+  await assert.rejects(offline({ ref: digest(utf8.encode("other")) }), refused("not_found"));
+});
+
+test("wrong bytes are refused, never kept, and the next upstream is tried", async () => {
+  const objects = memory(), forged = utf8.encode("a forged hat");
+  const liar = upstream({ object: async () => forged });
+  await assert.rejects(reader([liar], objects)({ ref }), refused("bad_content"));
+  // A matching description of other bytes does not help a forger either.
+  await assert.rejects(reader([liar], objects)({ ref: objectId }), refused("bad_content"));
+  assert.equal(objects.map.size, 0);
+  assert.equal((await reader([liar, upstream()], objects)({ ref })).data, "a small red hat");
+});
+
+test("offline, a name keeps its last known meaning and says so", async () => {
+  const objects = memory();
+  await reader([upstream()], objects)({ name });
+  const gone = Object.assign(Error("offline"), { code: "unavailable" });
+  const down = upstream({ name: async () => { throw gone; }, object: async () => { throw gone; } });
+  for (const upstreams of [[], [down]]) {
+    const value = await reader(upstreams, objects)({ name });
+    assert.deepEqual([value.ref, value.version, value.via], [ref, "1.0", "kept"]);
+  }
+  await assert.rejects(reader([down], objects)({ name, version: "2" }), refused("unavailable"));
+  // A server that answers "no such name" is believed over the old copy.
+  await assert.rejects(reader([upstream({ name: async () => null })], objects)({ name }), refused("not_found"));
+});
+
+test("a damaged local copy is replaced", async () => {
+  const objects = memory();
+  objects.map.set(ref, utf8.encode("bit rot"));
+  assert.equal((await reader([upstream()], objects)({ ref })).data, "a small red hat");
+  assert.deepEqual(objects.map.get(ref), bytes);
+});
+
+test("simultaneous reads share one download, and a broken local store is survivable", async () => {
+  const one = upstream(), broken = { get: async () => { throw Error("blocked"); }, set: async () => { throw Error("full"); }, delete: async () => {} };
+  const read = reader([one], broken);
+  await Promise.all([read({ ref }), read({ ref }), read({ ref })]);
+  assert.deepEqual(one.calls, ["object"]);
+});
+
+test("the largest binary and text answers fit in one host event", async () => {
+  for (const big of [new Uint8Array(MAX_ANSWER).fill(255), new Uint8Array(MAX_ANSWER).fill(1), new Uint8Array(MAX_ANSWER).fill(97)]) {
+    const key = digest(big);
+    const value = await reader([upstream({ object: async () => big, name: async () => ({ target: key, version: "1.0", via: "newest" }) })])({ name: "x".repeat(512) });
+    assert.ok(utf8.encode(JSON.stringify({ cap: "result", id: "r".repeat(64), ok: true, value })).length <= 65536);
+    const back = value.encoding === "utf8" ? utf8.encode(value.data) : Uint8Array.from(atob(value.data), c => c.charCodeAt(0));
+    assert.deepEqual(back, big);
+  }
+  const over = new Uint8Array(MAX_ANSWER + 1);
+  const http = httpUpstream("https://id.test/api", async () => new Response(over));
+  await assert.rejects(reader([http])({ ref: digest(over) }), refused("result_too_large"));
+});
+
+test("only one exact reference or one name is a valid request", () => {
+  for (const good of [{ ref }, { name }, { name, version: "2.1" }]) assert.equal(validGraphRequest(good), true);
+  for (const bad of [null, [], {}, "x", { ref: "hat" }, { ref, name }, { ref, url: "https://x" }, { name: "" },
+    { name, version: "latest" }, { name, version: 2 }, { name, via: "x" }]) assert.equal(validGraphRequest(bad), false);
+});
+
+// A guest that asks once and keeps the answer in its state.
+function guest() {
+  let state;
+  const app = {
+    reset() { state = { data: null }; },
+    update() {},
+    sendHostEvent(event) { if (event.cap === "result" && event.id === "hat") state = { data: event.ok ? event.value.data : event.value.error }; },
+    wants: () => ({ requests: state.data === null ? [{ id: "hat", cap: "graph.get", args: { name } }] : [] }),
+    snapshot: () => JSON.stringify(state),
+    records: () => ({ ...state }),
+  };
+  app.reset();
+  return app;
+}
+
+test("a recorded run replays the graph answer without asking the graph", async t => {
+  const online = upstream(), app = guest();
+  let now = 100;
+  const run = new RunSession({ appId: "hats", guest: app, clock: () => now++, consent: { replicate: true } });
+  run.start();
+  const [call] = run.issueEffects(r => r.cap === "graph.get");
+  assert.equal(call.waiting(), true);
+  call.resolve(await reader([online])(call.request.args));
+  assert.equal(call.waiting(), false);
+  assert.equal(app.records().data, "a small red hat");
+  run.end();
+  const asked = online.calls.length;
+  const { bundle } = reimportRunBundle(exportRunJson(run.exportBundle()));
+  const answer = bundle.frames.find(f => f.payload.event?.cap === "result").payload.event.value;
+  assert.equal(answer.ref, ref, "the run keeps the exact hash beside the name");
+  t.mock.method(globalThis, "fetch", () => { throw Error("The replay used the network"); });
+  const checked = await verifyRunTranscript(bundle, { createGuest: guest, requireEffects: true, yieldAsync: false, yieldStride: 1 });
+  assert.equal(checked.ok, true, JSON.stringify(checked));
+  assert.equal(online.calls.length, asked);
+});
+
+test("a restart retires an unanswered call", () => {
+  const run = new RunSession({ appId: "hats", guest: guest(), clock: () => 1 });
+  run.start();
+  const [call] = run.issueEffects(r => r.cap === "graph.get");
+  run.restart({});
+  assert.equal(call.waiting(), false);
+});
+
+test("the player answers graph.get only for apps that declare it", () => {
+  const player = readFileSync(new URL("../player/player.mjs", import.meta.url), "utf8");
+  assert.match(player, /permissions\?\.includes\("graph\.get"\)\) readGraph\(\)/);
+});

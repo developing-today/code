@@ -23,7 +23,7 @@ def rec():
         },
         "projection": {"writers": 1, "authenticated_label_normalization": True},
         "implementation_children": [
-            {"number": 1, "linked": True, "testable_gate": "t"}
+            {"number": 1, "linked": True, "testable_gate": "t", "landed": True}
         ],
     }
 
@@ -69,6 +69,25 @@ class T(unittest.TestCase):
         f = audit(r)
         self.assertTrue(any("one writer" in x for x in f))
         self.assertTrue(any("#9" in x for x in f))
+
+    def test_unlanded_child_needs_named_blocker_and_next_action(self):
+        """Oracle: an unlanded child is dispositioned only with both fields."""
+        child = rec()["implementation_children"][0]
+        child["landed"] = False
+        disposition = "must be landed or have a named blocker and next action"
+        self.assertTrue(
+            any(disposition in x for x in audit({"implementation_children": [child]}))
+        )
+
+        child["blocker"] = "waiting for the predecessor slice"
+        self.assertTrue(
+            any(disposition in x for x in audit({"implementation_children": [child]}))
+        )
+
+        child["next_action"] = "recheck after the predecessor merges"
+        self.assertFalse(
+            any(disposition in x for x in audit({"implementation_children": [child]}))
+        )
 
 
 if __name__ == "__main__":

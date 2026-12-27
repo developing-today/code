@@ -57,12 +57,16 @@ bash apps/set-daily/web/build.sh
 bash apps/set-daily/stdio/build.sh
 ```
 
-The layout follows the other games here: the game lives in `core/App.roc`, and the `program/`, `web/` and `stdio/` adapters each wrap it.
+The `program/main.roc` and `web/main.roc` adapters expose `App.program` against the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), while `stdio/main.roc` exposes `App.stdio_program` from `core/App.roc` binding `roc-stdio`. Build pipelines:
+
+- `program/build.sh` builds `program/set-daily.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate`.
+- `web/build.sh` builds `web/set-daily-web.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`, and enforces `wasm_size_budget set-daily set-daily-web.wasm` via `../../../examples/wasm-size-budget.sh`.
+- `stdio/build.sh` builds `stdio/set-daily-stdio` (`--target=x64musl`).
 
 ## Manifest contract (`app.toml`)
 
 - **Identity:** `id = "set-daily"`, `name = "Set Daily"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/set-daily"`
 - **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/set-daily-web.wasm"`
-- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 21 inline `expect` tests)
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` at `core/App.roc:227`, covered by 21 inline `expect` tests)
 - **Build outputs:** `program/set-daily.wasm`, `web/set-daily-web.wasm`, and `stdio/set-daily-stdio`

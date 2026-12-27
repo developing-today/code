@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 /// A static measurement of one world, app, or asset blob, taken
 /// before connect or render.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PerformanceMeasurement {
     /// WASM linear memory the guest may grow to, in bytes.
     pub wasm_memory_bytes: u64,
@@ -354,5 +355,14 @@ mod tests {
         let decision = shield_decision(&heavy, PerformanceRank::Medium, PetnameTrust::Known);
         assert_eq!(decision.rank, PerformanceRank::Poor);
         assert_eq!(decision.action, ShieldAction::SubstituteFallback);
+    }
+
+    #[test]
+    fn serde_rejects_unknown_fields_on_performance_measurement() {
+        let mut val = serde_json::to_value(LIGHT).unwrap();
+        val.as_object_mut()
+            .unwrap()
+            .insert("shield_bypass".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<PerformanceMeasurement>(val).is_err());
     }
 }

@@ -47,11 +47,11 @@ Build outputs are gitignored.
 
 ### Declared Manifest (`app.toml`)
 
-- **App & Program:** `id = "calc-sci-rpn"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
+- **App & Program:** `id = "calc-sci-rpn"`, `name = "Scientific RPN calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
-- **Web Interface:** `route = "/calc-sci-rpn"`, `wasm_bundle = "web/calc-sci-rpn-web.wasm"`
-- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and inline `expect` checks in `core/App.roc`)
+- **Web Interface:** `mode = "adapter"`, `route = "/calc-sci-rpn"`, `wasm_bundle = "web/calc-sci-rpn-web.wasm"`
+- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 123 inline `expect` checks in `core/App.roc`)
 
 ## Challenge mode
 

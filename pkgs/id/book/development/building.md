@@ -38,10 +38,10 @@ The justfile wraps the same builds and tracks which variant was built last, in `
 | `just build`             | `./scripts/build.sh web debug` — the web variant, debug profile. Alias: `build-web`.               |
 | `just build-lib`         | `./scripts/build.sh lib debug` — the library variant: a plain `cargo build` with default features. |
 | `just release`           | `./scripts/build.sh web release`. Aliases: `build-release`, `build-web-release`.                   |
-| `just release-lib`       | `./scripts/build.sh lib release`.                                                                  |
-| `just build-web-cargo`   | `cargo build --features web`. Alias: `build-cargo`.                                                |
-| `just build-lib-cargo`   | `cargo build`.                                                                                     |
-| `just release-web-cargo` | `cargo build --release --features web`.                                                            |
+| `just release-lib`       | `./scripts/build.sh lib release`. Alias: `build-lib-release`.                                                                                |
+| `just build-web-cargo`   | `cargo build --features "$(./scripts/variant-features.sh web --minus-defaults)"` (resolves `web,ssh` from `composition/variants.toml`). Alias: `build-cargo`. |
+| `just build-lib-cargo`   | `cargo build`.                                                                                                                               |
+| `just release-web-cargo` | `cargo build --release --features "$(./scripts/variant-features.sh web --minus-defaults)"` (resolves `web,ssh` from `composition/variants.toml`). |
 | `just release-lib-cargo` | `cargo build --release`.                                                                           |
 | `just clean`             | `cargo clean`.                                                                                     |
 
@@ -193,4 +193,4 @@ The serve recipes in the justfile:
 
 `id serve` itself defaults to web port `3000` on bind address `127.0.0.1`; the full flag set is in [serve and publications](../reference/cli-serve.md).
 
-Two port numbers are working conventions for shared nodes, not constants in the `pkgs/id` source — a search of the source tree for this chapter did not establish either number in code, so both are unverified as code facts and are recorded here as operator convention only: a live demo node is run on loopback port `3210`, kept separate from any real data, and the operator's production node is run on port `3005`. Neither number is a default; a stock `id serve --web` with no `--port` flag listens on `3000`.
+On the NixOS host configuration, `nixos/services/id-mail/default.nix` configures the primary `id` instance on port `3005` (`services.id.instances.primary.port = 3005`). A second demo node on loopback port `3210` appears only in operator standing notes and is not configured in the repository. Neither number is a binary default; a stock `id serve --web` with no `--port` flag listens on `3000`.

@@ -7,7 +7,7 @@ An unfolding, pure-Roc text incremental game inspired by _A Dark Room_, _Candy B
 
 ## Manifest Contract (`app.toml`)
 
-- **App ID / Version**: `ember-engine-idle` (`0.1.0`), genres `incremental`, `bbs-door`, `strategy` (`primary_genre = "incremental"`)
+- **App ID / Name / Version**: `ember-engine-idle` (`name = "Ember Engine"`, `0.1.0`), genres `incremental`, `bbs-door`, `strategy` (`primary_genre = "incremental"`)
 - **Program Entry**: `[program] kind = "roc-world"`, `source = "program/"`
 - **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/ember-engine-idle"`, `wasm_bundle = "web/ember-engine-idle-web.wasm"` (built via `bash web/build.sh`)
 - **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
@@ -20,9 +20,9 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 cols) line-mode design supportin
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
-- `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
+- `program/main.roc` + `program/build.sh` — `roc-world` platform entrypoint (`Game.program`).
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
-- `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
+- `stdio/main.roc` + `stdio/build.sh` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 
 ## Unfolding Phases
 
@@ -90,3 +90,20 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app ember-engine-idle
 
 - **Tests**: 53 authored `expect` blocks in `game/Game.roc`, including a full win (grade/score feedback) and a full lose (cold hearth, ember reserve drained, grade F, reset recovery), declared `Buttons:` row verbatim/bracketed labels, cold-hearth idle stop, no-free-heating regressions, EE2 full-tape-reset restore, prestige escalation (hotter ignite, pricier relight, offset scout RNG), hint objectives, alias canonicalisation, and legacy alias-tape restore.
 - **Status**: Ready to be cataloged as a `featured` unfolding incremental game.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

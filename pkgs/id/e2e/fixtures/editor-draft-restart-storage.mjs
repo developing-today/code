@@ -111,6 +111,53 @@ try {
     });
     console.log("ID_EDITOR_DRAFT_REAL_QUOTA_OK");
   }
+
+  if (process.argv[3] === "--origin-clear") {
+    // Emulate complete site-data loss on the fixture's disposable origin.
+    // This deliberately does not simulate Chromium's eviction policy.
+    await useProfile(async (page) => {
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        await cdp.send("Storage.clearDataForOrigin", { origin, storageTypes: "all" });
+      } finally {
+        await cdp.detach();
+      }
+    });
+
+    const replacement = { ...expected, baseHash: "replacement-base", updatedAt: expected.updatedAt + 1 };
+    await useProfile(async (page) => {
+      const result = await page.evaluate(async (record) => {
+        const { DraftStore, draftSyncDecision } = await import("/draft-store.mjs");
+        const store = await DraftStore.open();
+        try {
+          const old = await store.loadDraft(record.name);
+          if (old !== null) return { old };
+          return {
+            old,
+            decision: draftSyncDecision(old, record.baseHash),
+            saved: await store.saveDraft(record.name, record.baseHash, record.doc, record.updatedAt),
+          };
+        } finally {
+          store.close();
+        }
+      }, replacement);
+      assert.deepEqual(result, { old: null, decision: "none", saved: replacement });
+    });
+
+    await useProfile(async (page) => {
+      const reopened = await page.evaluate(async (name) => {
+        const { DraftStore } = await import("/draft-store.mjs");
+        const store = await DraftStore.open();
+        try {
+          return await store.loadDraft(name);
+        } finally {
+          store.close();
+        }
+      }, replacement.name);
+      assert.deepEqual(reopened, replacement);
+    });
+    console.log("ID_EDITOR_DRAFT_ORIGIN_CLEAR_OK");
+  }
 } finally {
   if (server.listening) {
     const closed = once(server, "close");

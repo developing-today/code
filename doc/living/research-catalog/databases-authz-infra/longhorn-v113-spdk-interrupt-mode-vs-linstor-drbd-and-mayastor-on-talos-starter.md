@@ -20,15 +20,15 @@ Longhorn **`v1.13.0`** (Sep 29, 2026, requiring **Kubernetes >= v1.34**; minimum
 
 ## 2. Three-Way Comparison on Talos Linux
 
-| Dimension | Longhorn V1 (`v1.13.1`) | Longhorn V2 SPDK (`v1.13.1`, Interrupt Mode) | LINSTOR / DRBD `9.3` | OpenEBS Mayastor (`2.12`) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Data Plane** | Go/C + `open-iscsi` over host `ext4`/`XFS` | User-space SPDK NVMe-oF/TCP or UBLK over raw NVMe (`vfio-pci`) or AIO | Kernel-space DRBD over LVM-thin / ZFS | User-space SPDK NVMe-oF/TCP |
-| **Idle CPU & Power** | Low (standard Linux I/O interrupts) | Low-to-moderate (event-driven Full Interrupt Mode; min 2-core mask: 1 admin + 1 I/O) | Minimal (kernel interrupt-driven; zero pinned user-space pollers) | High (pinned busy-polling cores; sensitive to CFS throttling) |
-| **Talos Extensions / Boot** | `siderolabs/iscsi-tools` + `siderolabs/util-linux-tools` | Kernel `>= 6.7` (avoids SPDK `#3116` memory corruption), `vfio_pci`, `uio_pci_generic`, `nvme-tcp`, `2 GiB` HugePages (`1024 × 2 MiB`) | DRBD kernel module extension (`drbd`), thin-provisioning / ZFS tools | HugePages (`2 MiB`), `nvme-tcp`, `iova-mode=pa`, strict CPU pinning |
-| **IOMMU Requirement** | None | **Strict**: NVMe must be in an isolatable IOMMU group for `vfio-pci` (else falls back to AIO) | None | Strict if binding `vfio-pci` |
-| **Cluster Topology** | 3-node minimum recommended | 3-node minimum recommended | **Native 2 data nodes + diskless tiebreaker** | 3-node minimum recommended |
-| **Cloudflare R2 Offsite DR** | Native incremental change-block S3 backup + DR standby + backup-only encryption | Native incremental S3 backup (strongly advised alongside V2) | Separate `linstor-backup-shipping` / CLI or CNPG Barman WAL archive | External (Velero / CSI volume snapshots) |
-| **V1+V2 Coexistence Overhead** | Default `Guaranteed Instance Manager CPU: 12%` | Separate `instance-manager` pod per enabled engine on each node | Single kernel module + lightweight satellite | Dedicated `io-engine` daemonset |
+| Dimension                      | Longhorn V1 (`v1.13.1`)                                                         | Longhorn V2 SPDK (`v1.13.1`, Interrupt Mode)                                                                                           | LINSTOR / DRBD `9.3`                                                 | OpenEBS Mayastor (`2.12`)                                           |
+| :----------------------------- | :------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------- | :------------------------------------------------------------------ |
+| **Data Plane**                 | Go/C + `open-iscsi` over host `ext4`/`XFS`                                      | User-space SPDK NVMe-oF/TCP or UBLK over raw NVMe (`vfio-pci`) or AIO                                                                  | Kernel-space DRBD over LVM-thin / ZFS                                | User-space SPDK NVMe-oF/TCP                                         |
+| **Idle CPU & Power**           | Low (standard Linux I/O interrupts)                                             | Low-to-moderate (event-driven Full Interrupt Mode; min 2-core mask: 1 admin + 1 I/O)                                                   | Minimal (kernel interrupt-driven; zero pinned user-space pollers)    | High (pinned busy-polling cores; sensitive to CFS throttling)       |
+| **Talos Extensions / Boot**    | `siderolabs/iscsi-tools` + `siderolabs/util-linux-tools`                        | Kernel `>= 6.7` (avoids SPDK `#3116` memory corruption), `vfio_pci`, `uio_pci_generic`, `nvme-tcp`, `2 GiB` HugePages (`1024 × 2 MiB`) | DRBD kernel module extension (`drbd`), thin-provisioning / ZFS tools | HugePages (`2 MiB`), `nvme-tcp`, `iova-mode=pa`, strict CPU pinning |
+| **IOMMU Requirement**          | None                                                                            | **Strict**: NVMe must be in an isolatable IOMMU group for `vfio-pci` (else falls back to AIO)                                          | None                                                                 | Strict if binding `vfio-pci`                                        |
+| **Cluster Topology**           | 3-node minimum recommended                                                      | 3-node minimum recommended                                                                                                             | **Native 2 data nodes + diskless tiebreaker**                        | 3-node minimum recommended                                          |
+| **Cloudflare R2 Offsite DR**   | Native incremental change-block S3 backup + DR standby + backup-only encryption | Native incremental S3 backup (strongly advised alongside V2)                                                                           | Separate `linstor-backup-shipping` / CLI or CNPG Barman WAL archive  | External (Velero / CSI volume snapshots)                            |
+| **V1+V2 Coexistence Overhead** | Default `Guaranteed Instance Manager CPU: 12%`                                  | Separate `instance-manager` pod per enabled engine on each node                                                                        | Single kernel module + lightweight satellite                         | Dedicated `io-engine` daemonset                                     |
 
 _Sources: [Longhorn v1.13.0 Best Practices](https://longhorn.io/docs/1.13.0/best-practices/), [Longhorn v1.13.1 Releases](https://github.com/longhorn/longhorn/releases), [Companion Deep Dive](./longhorn-v18-to-v113-spdk-v2-data-engine-interrupt-mode-and-talos-linux-2026.md)._
 
@@ -37,12 +37,14 @@ _Sources: [Longhorn v1.13.0 Best Practices](https://longhorn.io/docs/1.13.0/best
 ### A. Threadripper IOMMU Group Audit (Before Binding `vfio-pci`)
 
 Per [Longhorn v1.13.0 Best Practices](https://longhorn.io/docs/1.13.0/best-practices/), SPDK's zero-copy user-space NVMe driver requires two hard prerequisites on Talos before adding a block-type disk:
+
 1. **Clean Disks**: Since `v1.11.0`, Longhorn refuses block disks with any existing filesystem or partition table (`wipefs -a /dev/nvmeXn1` required).
 2. **Isolatable IOMMU Groups**: If an NVMe drive shares an IOMMU group with a PCIe bridge or another device (common on chipset-attached M.2 slots vs. CPU-direct Threadripper PCIe lanes), SPDK **cannot** bind it with `vfio-pci` and must fall back to **AIO mode** (losing zero-copy NVMe polling/interrupt benefits). On Talos, inspect `/sys/kernel/iommu_groups/` via `talosctl read` / debug container before enabling V2 block disks, and reserve CPU-direct PCIe NVMe lanes for `vfio-pci` while keeping boot/OS NVMe on a separate IOMMU group.
 
 ### B. Idle Power & CPU Overhead Benchmark Matrix (To Execute on Homelab Hardware)
 
 To settle the Threadripper homelab trade-off quantitatively without guessing, run a standardized 3-engine harness on identical NVMe media (e.g., `fio` 4K random R/W `qd=1,32` + 128K sequential + idle wall-power measurement via smart PDU/IPMI over 15 minutes):
+
 - **Baseline 1 — LINSTOR/DRBD `9.3`**: Kernel interrupt-driven replication; measure idle watts, `p99` 4K write latency, and rebuild throughput.
 - **Baseline 2 — Longhorn `v1.13.1` V2 Full Interrupt Mode**: Pin `data-engine-cpu-mask` to 2 cores (1 admin + 1 I/O), `data-engine-iobuf-large-pool-size: 6144`, kernel `>= 6.7`; compare idle watts against Mayastor's busy-polling draw and verify interrupt-mode stability under large block reads (`#14095` fix).
 - **Baseline 3 — OpenEBS Mayastor**: Compare pinned-core polling idle watts and CFS-throttling sensitivity on Talos.
@@ -50,6 +52,7 @@ To settle the Threadripper homelab trade-off quantitatively without guessing, ru
 ### C. Cloudflare R2 Incremental Backup & Restore Benchmark
 
 Longhorn's S3-compatible backup target supports incremental change-block uploads, age-based retention (`v1.13`), and **backup-only encryption** (`v1.11+`, encrypting data at rest in R2 without paying LUKS overhead on local NVMe) ([Companion Deep Dive](./longhorn-v18-to-v113-spdk-v2-data-engine-interrupt-mode-and-talos-linux-2026.md)). Because Cloudflare R2 charges zero egress, benchmark:
+
 1. Initial full backup upload throughput vs. incremental 10% dirty-block backup duration on a `50 GiB` PVC.
 2. Cold DR restore time from R2 to a fresh PVC (confirming S3-endpoint multipart tuning and TLS overhead).
 3. Note for **CloudNativePG**: Prefer CNPG's native **Barman / WAL archiving directly to R2** for Postgres PITR rather than relying solely on block-level Volume Group Snapshots (which Longhorn `v1.13` takes per-volume rather than atomically across a group).

@@ -30,7 +30,7 @@ reads `09:00 Monday–Friday`, and the first run after Friday 2026-12-11
 | `guess <n>` / `<n>` / `guess`                                          | Guess the exact whole-number arcade answer, or commit the pick with a bare `guess` / `enter`. In the quiz, `guess <1-4>` answers instead.                                                                   |
 | `+` / `-`, `up` / `down`                                               | Move the arcade pick by 1, or by 10 with `up`/`down`, then commit it with `guess`.                                                                                                                         |
 | `hint`                                                                 | Arcade: hint shaving 15 off the round's award. Quiz: hint for −25 points, at most 2 per round.                                                                                                             |
-| `score`, `quit`                                                        | Show the current game score, or leave the arcade challenge and return to the explainer.                                                                                                                    |
+| `score`, `quit`                                                        | Show the current game score, or leave the arcade challenge / quiz and return to the explainer.                                                                                                              |
 | `next`                                                                 | Arcade: restart after a win/loss (blocked mid-round). Quiz: advance after answering, skip an unanswered question (−1 life), or start a new seed after the game ends.                                      |
 | `challenge [seed]` / `quiz` / `restart`                                | Start (or restart) the seeded 5-round quiz below; seed defaults to 1, or the current game's seed.                                                                                                          |
 | `answer <1-4>` / `1`–`4`                                               | Answer the current multiple-choice quiz question (+100 if correct, −1 life if wrong).                                                                                                                      |
@@ -48,12 +48,17 @@ runs per day for `*/12`. Three tries a round, three lives a campaign; a
 wrong guess says too high/too low (and close when near), a failed round
 repeats at the cost of a life, and the view shows `GOAL round n/8`,
 score/lives/tries/streak/pick and a `DANGER` line on the last life or
-try. `hint` shaves 15 off the round's award, streaks raise it, `score`
+try. `hint` (at most 3 a round) shaves 15 off the round's award, streaks raise it, `score`
 reports standing, `quit` leaves, and `next`/`again` restart after a win
 or loss. The explainer (and the quiz) pause while a round is live.
-Declared Play/Guess/Hint/Next buttons (via the app view API) feed the
-default-controls deck; the text box and Quake terminal drive the same
-commands. Arcade state rides in the workspace JSON snapshot; legacy and
+Declared Play/Guess/Hint/Next/Challenge/Quit buttons (via the app view
+API) feed the default-controls deck, and every game view ends with a
+verbatim `Buttons:` row (e.g. `Buttons: guess hint score quit + - up
+down`) whose tokens are the exact commands, so the text box and Quake
+terminal drive the same moves. A win or loss reports a grade (S/A/B/C/D
+from the final score); `reset` is refused mid-round so a round cannot be
+dodged, and invalid forms (`+ x`, `guess 0`, a bare `answer`) say so
+without spending a try. Arcade state rides in the workspace JSON snapshot; legacy and
 pre-arcade snapshots restore with the arcade idle.
 
 ## Challenge quiz
@@ -64,14 +69,23 @@ in plain words; even rounds ask when it next runs after Fri 2026-12-11
 10:00 UTC — both derived from the same explain/next-run logic as above,
 with four options to choose from (`answer <1-4>`, `guess <1-4>`, or just
 `1`–`4`). The view shows live Score / Goal / Streak / Level / Lives /
-Danger and a `[Challenge] [Hint] [Next] [Help] [1] [2] [3] [4]` button
-row. A correct answer scores +100 and builds the streak; a wrong answer
+Danger and a verbatim `Buttons: hint next score quit help 1 2 3 4` row
+whose tokens are the exact commands. A correct answer scores +100 and builds the streak; a wrong answer
 or a `next` skip costs a life; `hint` costs 25 points. Reach 300 by the
 end of round 5 to win; lose all 3 lives (or finish below the goal) and
-the game is over — `challenge` restarts, `next` starts the next seed.
-Quiz state rides along in the workspace JSON snapshot; legacy snapshots
-and pre-quiz JSON restore with the quiz inactive, and explaining
-expressions works exactly as before.
+the game is over — `challenge` restarts, `next` starts the next seed,
+and the verdict carries a grade (S/A/B/C/D). The seed picks both the
+starting expression and the stride through the question pool (seed 1
+keeps its original walk), so different seeds ask different questions in
+a different order. While a question is unanswered the explainer pauses
+(`cron`/`timer`/`example`/`play`/`reset` are refused, so the answer
+cannot be looked up or the round dodged); `quit` abandons the quiz, and
+between rounds explaining works exactly as before. Quiz state rides
+along in the workspace JSON snapshot; legacy snapshots and pre-quiz
+JSON restore with the quiz inactive. Snapshot game fields that could
+not have been reached by playing (impossible scores, levels, lives, or
+both games at once) reset that game to idle instead of restoring a
+forged win, and a live quiz answer is re-derived from seed and round.
 
 ## Two rules worth knowing
 
@@ -89,14 +103,46 @@ extensions, and seconds or year fields in cron lines.
 
 ## Platforms and build
 
-`app.toml` declares `[app]` (`id = "cron-explain"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/cron-explain"`), and `[platforms]` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` with `wants = |_model| "{}"`, and `wasm_bundle = "web/cron-explain-web.wasm"`).
+`app.toml` declares `[app]` (`id = "cron-explain"`, `name = "Cron & systemd Timer Explainer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/cron-explain"`), and `[platforms]` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` with `core/App.roc:97` defining `wants = |_model| "{}"`, and `wasm_bundle = "web/cron-explain-web.wasm"`). All three build scripts (`program/build.sh`, `web/build.sh`, and `stdio/build.sh`) are standalone build scripts.
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root inside the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc        # 48 expect checks in core/App.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/cron-explain/core/main.roc  # 51 expect checks in core/App.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/cron-explain/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cron-explain/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cron-explain/stdio/build.sh
+node pkgs/id/apps/cron-explain/test-web.mjs
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+
+## Lane XF note
+
+Fixed dead bracketed quiz buttons (now verbatim `Buttons:` rows in every
+game state), the quiz answer leak through the explainer mid-question
+(and `play`/`reset` dodges), silent invalid forms (bare `answer`
+committing the arcade pick, `1 2` answering the quiz, `+ x`, `guess 0`
+spending a try), unlimited arcade hint spam past the award floor (now
+3 a round, pick capped at 999), a seed that only chose parity/rotation
+(now start + stride, seed 1 unchanged), forgeable snapshot game state
+(now range/coherence-checked, answer re-derived), and win/lose screens
+with no grade (now S/A/B/C/D, with `next`/`again`/`challenge` restarts).
+Legacy and pre-game snapshots restore as before; tool behaviour outside
+a live round is unchanged. Expects cover a full arcade win, a full
+arcade loss, the quiz win/loss, and the regressions above.

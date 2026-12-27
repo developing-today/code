@@ -72,6 +72,7 @@ fn domain_digest(domain: &[u8], cbor_bytes: &[u8]) -> [u8; 32] {
 
 /// Signed, clock-skew-immune distributed lease token (`id.lease.v1`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeaseToken {
     /// Canonical unsigned lease grant payload (relative TTL, zero wall-clock timestamps).
     pub grant: LeaseGrant,
@@ -213,6 +214,7 @@ impl LeaseToken {
 /// Unsigned payload of an explicit early lease cancellation audit record
 /// (zero wall-clock timestamps).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeaseCancelledRecord {
     /// Wire format version; must equal [`LEASE_WIRE_VERSION`].
     pub version: u64,
@@ -341,6 +343,7 @@ impl LeaseCancelledRecord {
 
 /// Signed explicit early lease cancellation audit record (`id.lease.cancel.v1`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeaseCancelled {
     /// Unsigned cancellation payload.
     pub record: LeaseCancelledRecord,
@@ -459,6 +462,7 @@ impl LeaseCancelled {
 /// decode, or verify a delegate with `capabilities_exercisable == true` fails
 /// closed with [`LeaseError::DelegateCannotExerciseCapabilities`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeaseRenewalDelegateSpec {
     /// Wire format version; must equal [`LEASE_WIRE_VERSION`].
     pub version: u64,
@@ -653,6 +657,7 @@ impl LeaseRenewalDelegateSpec {
 /// Structurally separate from [`LeaseToken`]: provides zero conversion to
 /// [`LeaseToken`] and zero capability-execution rights.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LeaseRenewalDelegate {
     /// Unsigned renewal delegation specification.
     pub spec: LeaseRenewalDelegateSpec,
@@ -1076,5 +1081,141 @@ mod tests {
             LeaseRenewalDelegate::verify_chain(&[d1, d2, d3], &token, 4),
             Err(LeaseError::DelegateMismatch { .. })
         ));
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use ed25519_dalek::SigningKey;
+
+    use super::super::{LEASE_WIRE_VERSION, LeaseDomain, LeaseGrant, LeaseId};
+    use super::{
+        LeaseCancelled, LeaseCancelledRecord, LeaseRenewalDelegate, LeaseRenewalDelegateSpec,
+        LeaseToken,
+    };
+
+    fn key(seed: u8) -> SigningKey {
+        SigningKey::from_bytes(&[seed; 32])
+    }
+
+    fn sample_token(issuer: &SigningKey, holder: &SigningKey) -> LeaseToken {
+        let grant = LeaseGrant {
+            version: LEASE_WIRE_VERSION,
+            lease_id: LeaseId([11u8; 16]),
+            domain: LeaseDomain::Capability,
+            resource_id: "res-serde".to_owned(),
+            scope_id: "scope-serde".to_owned(),
+            scope_digest: [12u8; 32],
+            issuer_pk: issuer.verifying_key().to_bytes(),
+            holder_pk: holder.verifying_key().to_bytes(),
+            epoch: 1,
+            granted_ttl_ms: 60_000,
+            renewable: true,
+            max_renew_ttl_ms: 30_000,
+            renewer_delegate_pk: None,
+        };
+        LeaseToken::sign(grant, issuer).unwrap()
+    }
+
+    #[test]
+    fn lease_token_round_trips_and_rejects_unknown_fields() {
+        let issuer = key(41);
+        let holder = key(42);
+        let token = sample_token(&issuer, &holder);
+
+        let mut val = serde_json::to_value(&token).unwrap();
+        let round_tripped: LeaseToken = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(round_tripped, token);
+
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_grant_scope".to_owned(), serde_json::json!("admin"));
+        assert!(serde_json::from_value::<LeaseToken>(val).is_err());
+    }
+
+    #[test]
+    fn lease_cancelled_and_record_round_trip_and_reject_unknown_fields() {
+        let issuer = key(43);
+        let holder = key(44);
+        let record = LeaseCancelledRecord {
+            version: LEASE_WIRE_VERSION,
+            lease_id: LeaseId([13u8; 16]),
+            domain: LeaseDomain::Capability,
+            resource_id: "res-cancel".to_owned(),
+            issuer_pk: issuer.verifying_key().to_bytes(),
+            holder_pk: holder.verifying_key().to_bytes(),
+            cancelled_by_pk: issuer.verifying_key().to_bytes(),
+            final_epoch: 2,
+            reason: Some("revoked".to_owned()),
+        };
+
+        let mut rec_val = serde_json::to_value(&record).unwrap();
+        let rec_rt: LeaseCancelledRecord = serde_json::from_value(rec_val.clone()).unwrap();
+        assert_eq!(rec_rt, record);
+        rec_val
+            .as_object_mut()
+            .unwrap()
+            .insert("suppress_revocation".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<LeaseCancelledRecord>(rec_val).is_err());
+
+        let cancelled = LeaseCancelled::sign(record, &issuer).unwrap();
+        let mut can_val = serde_json::to_value(&cancelled).unwrap();
+        let can_rt: LeaseCancelled = serde_json::from_value(can_val.clone()).unwrap();
+        assert_eq!(can_rt, cancelled);
+
+        let mut outer = can_val.clone();
+        outer
+            .as_object_mut()
+            .unwrap()
+            .insert("forged_epoch".to_owned(), serde_json::json!(99));
+        assert!(serde_json::from_value::<LeaseCancelled>(outer).is_err());
+
+        can_val["record"]
+            .as_object_mut()
+            .unwrap()
+            .insert("nested_spoof".to_owned(), serde_json::json!(1));
+        assert!(serde_json::from_value::<LeaseCancelled>(can_val).is_err());
+    }
+
+    #[test]
+    fn lease_renewal_delegate_and_spec_round_trip_and_reject_unknown_fields() {
+        let issuer = key(45);
+        let holder = key(46);
+        let relay = key(47);
+        let token = sample_token(&issuer, &holder);
+        let delegate = LeaseRenewalDelegate::sign_root(
+            &token,
+            relay.verifying_key().to_bytes(),
+            20_000,
+            20_000,
+            &holder,
+        )
+        .unwrap();
+
+        let mut spec_val = serde_json::to_value(&delegate.spec).unwrap();
+        let spec_rt: LeaseRenewalDelegateSpec = serde_json::from_value(spec_val.clone()).unwrap();
+        assert_eq!(spec_rt, delegate.spec);
+        spec_val
+            .as_object_mut()
+            .unwrap()
+            .insert("escalate_capabilities".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<LeaseRenewalDelegateSpec>(spec_val).is_err());
+
+        let mut del_val = serde_json::to_value(&delegate).unwrap();
+        let del_rt: LeaseRenewalDelegate = serde_json::from_value(del_val.clone()).unwrap();
+        assert_eq!(del_rt, delegate);
+
+        let mut outer = del_val.clone();
+        outer
+            .as_object_mut()
+            .unwrap()
+            .insert("bypass_depth_limit".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<LeaseRenewalDelegate>(outer).is_err());
+
+        del_val["spec"]
+            .as_object_mut()
+            .unwrap()
+            .insert("nested_ttl_override".to_owned(), serde_json::json!(999_999));
+        assert!(serde_json::from_value::<LeaseRenewalDelegate>(del_val).is_err());
     }
 }

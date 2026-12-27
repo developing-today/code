@@ -56,6 +56,10 @@ async function exercise(browser, width) {
         await route.fulfill({json:{items:[{id:topic,actor:actor.id,text:"<b>Play?</b>\n\nDetails"}]}});
         return;
       }
+      if (url.pathname === "/try/store/api/semantic" || url.pathname === "/try/store/api/atlas") {
+        await route.fulfill({ json: { results: [] } });
+        return;
+      }
       const request = new Request(url, {
         method: req.method(), headers: await req.allHeaders(), body: req.postDataBuffer(),
       });
@@ -243,7 +247,7 @@ async function exercise(browser, width) {
     assert.equal(await moodPuzzle.getAttribute("aria-pressed"),"false");
     await page.click('#detail [data-genre="board"]');
     await page.click("#directory-close");
-    await page.getByRole("button",{name:"Remove genre filter Board",exact:true}).click();
+    await page.getByRole("button",{name:"Clear genre filter: Board",exact:true}).click();
     assert.equal(new URL(page.url()).searchParams.has("genre"),false);
     console.log("STORE_KEYBOARD_FILTERS_OK", width);
     const releases = (await read()).listings;

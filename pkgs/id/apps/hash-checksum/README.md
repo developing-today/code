@@ -11,17 +11,17 @@ Commands:
 - `hmac <key> <message>` and `hmac-hex <key-hex> <msg-hex>` compute RFC 2104 / RFC 4231 HMAC-SHA256 over UTF-8 text or even-length hex byte strings.
 - `manifest-add <64-hex> <name> <content>`, `manifest-verify`, and `manifest-clear` manage and verify a batch checksum manifest of up to 32 entries (SHA-256 or BLAKE3 digests; safe 1–64 char names `[A-Za-z0-9._-]` without `..`).
 - `save <name>`, `load <name>`, `presets`, `unsave <name>`, `history`, `pin`, and `unpin` manage up to 16 saved presets, 16 history entries, and workspace pinning (`id.workspace/v1` JSON snapshots).
-- `example`, `help` and `reset` work across hosts.
+- `example`, `help` and `reset` work across hosts. Command words are case-insensitive (`HASH abc`, `Play`, `Hint` all work) while payloads — hashed text, HMAC keys, preset/manifest names and content — keep their exact case. `reset` clears the result and any challenge but preserves the setup: seed, presets, manifest, pin and workspace history.
 
 ## Hash Challenge
 
-`play` starts a deterministic 5-round quiz over this app's own domain: naming an algorithm from its digest length, picking a tamper-safe choice, spotting a shortened digest among decoys, and judging what CRC32, BLAKE3, HMAC and `verify-detail` results actually prove. Rounds 1–2 offer 3 choices, rounds 3–5 offer 4, and points rise each round (100–220 in campaign 1) plus a 10-point bonus per point of current streak. You have 3 lives: a wrong answer costs one and moves on (with an explanation), and finishing round 5 with lives left — at least 3 correct — wins, with a grade (A from 750, B from 600, C from 450, otherwise D; a perfect campaign 1 scores 870). Losing all 3 lives ends the run early. The view always ends with the button row `[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] [Quit]`.
+`play` starts a 5-round quiz over this app's own domain: naming an algorithm from its digest length, picking a tamper-safe choice, knowing which algorithms `verify` tries at each digest length, and judging what CRC32, BLAKE3, HMAC, manifest and `verify-detail` results actually prove (no question is a digest you can simply recompute with the utility mid-game). The host seed rotates the choice order (seed 0 keeps the classic order). Rounds 1–2 offer 3 choices, rounds 3–5 offer 4, and points rise each round (100–220 in campaign 1) plus a 10-point bonus per point of current streak. Every challenge screen shows the goal line (finish 5 rounds with at least 3 correct and a life left, with the campaign's grade-A score), `DANGER:` warnings on the last life or when every remaining round must be correct, and a state-aware button row whose bracket contents are verbatim commands — idle offers `Buttons: [play] [hash abc] [help]`, a 3-choice round offers `Buttons: [1] [2] [3] [hint] [quit]` (no dead `[4]`, `[next]` or already-used `[hint]`/`[undo]`), and a finished challenge offers `Buttons: [next] [play] [undo] [quit] [hash abc]`. You have 3 lives: a wrong answer costs one and moves on (with an explanation), and finishing round 5 with lives left — at least 3 correct — wins, with a grade whose thresholds rise per campaign (campaign 1: A from 750, B from 600, C from 450, otherwise D; a perfect campaign 1 scores 870). Losing all 3 lives ends the run early.
 
-- Answer with a bare `1`, `2`, `3` or `4`, or with `answer <n>`. Out-of-range answers cost nothing.
-- `hint` narrows the current round down for 30 points (never below a score of 0), once per round.
-- `undo` takes back the last answer, restoring score, lives, streak and round — including after a win or loss.
-- `next` after a win or loss starts the next campaign: campaign 2 has a harder question set (120–260 points, 1030 for a perfect run), and later campaigns replay it with rotated choices and a small per-answer bonus. `next` mid-game is refused.
-- `quit` leaves the challenge; the hash utility is untouched, and utility commands also work mid-game without disturbing the round. Game state rides along in the JSON workspace snapshot (and in `records` as a `game` object); legacy plain-command and pre-game JSON snapshots restore exactly as before.
+- Answer with a bare `1`, `2`, `3` or `4`, or with `answer <n>`. Out-of-range answers (including bare `0` or `5`–`9`) get explicit feedback and cost nothing.
+- `hint` narrows the current round down once per round, for 30 points in campaign 1 and 10 more per campaign after that (capped at 80). A hint you cannot yet afford becomes debt taken from your next correct answer, so it is never free.
+- `undo` takes back the last answer, restoring score, lives, streak and round — including after a win or loss. Undoing a wrong answer reveals the solution, so re-answering that round earns quarter points; undo is refused after taking the current round's hint, so a hint cannot be carried back for free.
+- `next` after a win escalates: campaign 2 has a harder question set (120–260 points, 1030 for a perfect run), pricier hints and a higher grade bar, and later campaigns replay it with rotated choices and a small per-answer bonus. `next` after a loss retries the same campaign (win to escalate), and `next` mid-game is refused.
+- `quit` leaves the challenge; the hash utility is untouched, and utility commands also work mid-game without disturbing the round. Game state (including seed, hint debt and revealed flag) rides along in the JSON workspace snapshot (and in `records` as a `game` object); legacy plain-command, pre-game and first-pass game JSON snapshots restore exactly as before, while a forged snapshot whose round/correct/lives/score/undo state no real play could reach drops the challenge to idle and keeps the workspace.
 
 Text is hashed as UTF-8, exactly as typed after the command and one space, so further spaces count. A command line holds at most 16384 UTF-8 bytes (`limit = 16384` in `core/App.roc`) and one line. MD5 and SHA-1 are marked weak because collisions for them are practical, and CRC32 is marked as a checksum: all three catch accidental damage but not deliberate tampering, for which SHA-256 or BLAKE3 should be used.
 
@@ -34,7 +34,7 @@ The hashes come from the pure Roc package [id-hash](../../packages/id-hash/READM
 Run these commands in the pinned ID build environment, starting in this app's directory:
 
 ```sh
-roc test core/main.roc        # 38 expect checks in core/App.roc
+roc test core/main.roc        # 44 expect checks in core/App.roc
 bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh

@@ -1,8 +1,8 @@
 # The graph family: portable graph collections
 
-Source: `pkgs/id/crates/id-cli/src/cli/graph.rs`, `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/src/graph/mod.rs` and `pkgs/id/crates/id-core/src/portable_graph.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/crates/id-cli/src/cli/graph.rs`, `pkgs/id/crates/id-cli/src/commands/graph_journal.rs`, `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/src/graph/mod.rs` and `pkgs/id/crates/id-core/src/portable_graph.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
 
-`id graph` works on portable graph collections: descriptors, files and links addressed by content ID, held in one private collection directory the host names explicitly. It defines one top-level command with 25 leaf commands: the original 24 landed across #24388, peer-sync (#24458), federated (#24500), expression (#24532) and indexed-namespace (#24588), and `query-ir` added direct `GraphIndex` execution. The library underneath is the facade's `graph` module (the portable local graph host) over `id_core::portable_graph` (portable graph descriptors and graph-pack bytes, without storage or network access); see [The id facade crate](../library/facade.md) and [The crates](../library/crates.md).
+`id graph` works on portable graph collections: descriptors, files and links addressed by content ID, held in one private collection directory the host names explicitly. It defines one top-level command with 26 commands: the original 24 landed across #24388, peer-sync (#24458), federated (#24500), expression (#24532) and indexed-namespace (#24588), `query-ir` added direct `GraphIndex` execution, and `journal` groups the journal maintenance subcommands. The library underneath is the facade's `graph` module (the portable local graph host) over `id_core::portable_graph` (portable graph descriptors and graph-pack bytes, without storage or network access); see [The id facade crate](../library/facade.md) and [The crates](../library/crates.md).
 
 The discipline is host-selected scope: a store represents one caller-authorized scope, and a graph plan can add descriptors within it but cannot select a store, read a file or fetch bytes. Only the host supplies paths to the separate transfer methods. Pure evaluation (`eval`, `snapshot`) needs no store at all.
 
@@ -17,7 +17,7 @@ id graph [--store <DIR>] [--inline <BYTES>] <COMMAND>
 | `--store`  | `DIR`    | none    | Private graph collection directory. Commands other than pure evaluation use the directory named here. |
 | `--inline` | `BYTES`  | `4096`  | Inline payload threshold in bytes. Zero stores nonempty files in the bucket.                          |
 
-## The 25 leaf commands
+## The 26 commands
 
 | Command                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -46,6 +46,7 @@ id graph [--store <DIR>] [--inline <BYTES>] <COMMAND>
 | `share`                            | Preview an explicit selection, or export its verified pack (selection by repeatable `--root`, `--match`, or `--owner` with `--name`/`--prefix` and optional `--since`/`--before`, plus `--aliases`, `--properties` or repeatable `--key`, and `--expect-pin`; `--pack` writes the pack, `--full` requires `--pack` to include source bytes, `--requested` requires `--pack` and `--full` to satisfy a scoped request). No implicit whole-store export. |
 | `missing`                          | Request missing or damaged content for one reference pack (`--pack`).                                                                                                                                                                                                                                                                                                                                                                                  |
 | `unpack <PATH>`                    | Merge a verified pack without removing existing local data (`--expect-pin` verifies a trusted reference pin, or `--requested` requires a full reply to a saved request).                                                                                                                                                                                                                                                                               |
+| `journal <ACTION>`                 | Maintain a persistent `id.journal/v1` store named by each action's own `--store-path`, never `--store`: `status`, `handover-apply`, `prune-prefix`, `pin-add`, `pin-remove`, `pin-list`, `inspect-fork`, `reconcile-fork` and `verify-integrity`.                                                                                                                                                                                                      |
 
 Worked example (toy data):
 
@@ -62,6 +63,22 @@ Failure shapes:
 - `share` and `offer` with `--expect-pin` refuse to export or offer a selection whose reference inventory changed since preview; `--properties` conflicts with `--key`, and namespace (`--owner`) selection rejects `--root`, `--match`, `--aliases`, `--properties`, and `--key`.
 - `unpack` with `--expect-pin` refuses a pack whose reference inventory does not match the pin; `--requested` refuses anything short of a full reply to the saved request.
 - `fetch` trusts exactly one ticket and one expected sender (`--from`); a selection arriving from anyone else is not imported.
+
+## Journal maintenance subcommands (`id graph journal`)
+
+`id graph journal <ACTION>` (`crates/id-cli/src/commands/graph_journal.rs`, `IDEA-0655`, `IDEA-0656`) operates on a persistent `redb` `GraphJournalStore` named by each action's own `--store-path <PATH>` (never the parent `--store`). Every action emits `plain_field`-sanitized TSV by default or machine-readable JSON with `--json`, and all mutating actions take canonical CBOR record files and explicit caller-supplied monotonic clock ticks (zero wall-clock reads):
+
+| Action | Flags and defaults |
+| ------ | ------------------ |
+| `status` | `--store-path <PATH>`, `--journal-id <HEX>` (64-hex `raw-blake3-256`), `--trust <full\|quorum>` (default `quorum`), `--json`. |
+| `handover-apply` | `--store-path <PATH>`, `--handover-cbor <PATH>` (canonical CBOR `WitnessHandoverCheckpoint`), `--json`. |
+| `prune-prefix` | `--store-path <PATH>`, `--tombstone-cbor <PATH>` (canonical CBOR `PrefixPruneTombstone`), `--now-mono-ms <U64>`, `--json`. |
+| `pin-add` | `--store-path <PATH>`, `--journal-id <HEX>`, `--pin-id <ID>` (`1..=128` bytes), `--retain-from-seq <U64>` (`>= 1`), `--reason <replica_cursor\|rollback_window\|audit_hold\|gc_barrier\|operator_hold>` (default `operator_hold`), `--created-mono-ms <U64>`, optional `--expires-at-mono-ms <U64>` (omit for indefinite hold), `--json`. |
+| `pin-remove` | `--store-path <PATH>`, `--journal-id <HEX>`, `--pin-id <ID>`, `--json`. |
+| `pin-list` | `--store-path <PATH>`, `--journal-id <HEX>`, `--json`. |
+| `inspect-fork` | `--store-path <PATH>`, `--journal-id <HEX>`, `--json`. |
+| `reconcile-fork` | `--store-path <PATH>`, `--resolution-cbor <PATH>` (canonical CBOR `JournalForkResolution`), `--quorum-m <U16>` (default `1`, `>= 1`), required repeatable `--operator-key <HEX>` (64-hex Ed25519 verifying keys), optional repeatable `--reintegration-entry <PATH>`, `--json`. |
+| `verify-integrity` | `--store-path <PATH>`, `--journal-id <HEX>`, `--trust <full\|quorum>` (default `quorum`), `--json`. |
 
 ## What a recipient can recheck
 

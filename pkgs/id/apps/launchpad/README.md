@@ -46,7 +46,7 @@ Alongside catalog navigation, `core/App.roc` (36 inline `expect` tests) supports
 | `undo` / `redo`                                                 | Step backward or forward through workspace state                                                                                                         |
 | `export csv\|md\|json\|graph`                                   | Export workspace history in CSV, Markdown, JSON, or graph format                                                                                         |
 
-`wants` returns `"{}"`, and `records()` emits JSON `{ "app_id", "selected", "launch" }`.
+`wants` (`core/App.roc:128`, `wants = |_m| "{}"`) returns `"{}"`, and `records()` emits JSON `{ "app_id", "selected", "launch" }`.
 
 ### Challenge: Launch Sequence
 
@@ -93,13 +93,13 @@ before, and a restored app starts with no challenge running.
 Run on Fleet in the ID build environment from this directory.
 
 ```sh
-roc test core/main.roc
-roc test html/main.roc
-bash web/build.sh
-node web/test.mjs
-bash program/build.sh
-bash stdio/build.sh
-printf 'add\tpersonal-1\tSketch\nadd\tgroup-7\tSketch\nnext\nlaunch\n' | stdio/launchpad-stdio
+nix develop ./pkgs/id --command roc test pkgs/id/apps/launchpad/core/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/launchpad/html/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/launchpad/web/build.sh
+node pkgs/id/apps/launchpad/web/test.mjs
+nix develop ./pkgs/id --command bash pkgs/id/apps/launchpad/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/launchpad/stdio/build.sh
+printf 'add\tpersonal-1\tSketch\nadd\tgroup-7\tSketch\nnext\nlaunch\n' | pkgs/id/apps/launchpad/stdio/launchpad-stdio
 ```
 
 The final line should request `group-7`. The WebAssembly test also checks
@@ -134,8 +134,25 @@ JS
 | `app.id` / `app.name` / `app.version`        | `launchpad` / `ID Launchpad` / `0.1.0`                                                                    |
 | `app.primary_genre` / `app.genres`           | `productivity` / `["productivity", "dev-tool"]`                                                           |
 | `program.kind` / `program.source`            | `roc-world` / `program/`                                                                                  |
-| `interfaces.web.mode` / `route`              | `adapter` / `/try/store`                                                                                  |
+| `interfaces.web.mode` / `route`              | `adapter` / `/try/store` (intentional ID Explorer catalog route, rather than `/launchpad`)               |
 | `platforms.supported`                        | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` |
 | `platforms.default_surface` / `line_mode`    | `semantic` / `true`                                                                                       |
 | `platforms.wasm_bundle`                      | `web/launchpad-web.wasm`                                                                                  |
 | `platforms.purity` / `platforms.permissions` | `pure` / `[]`                                                                                             |
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

@@ -363,7 +363,9 @@ pub fn fold(name: &str) -> String {
 
 /// The name's UTS #39 confusable skeleton, plus the petname-specific ASCII
 /// look-alike rules, so cross-script look-alikes and `PayPa1`/`PayPal` compare
-/// equal. The fold lowercases first, so capital `I` lands in the `i` class and
+/// equal.
+///
+/// The fold lowercases first, so capital `I` lands in the `i` class and
 /// maps to `l` with `1` and `|` (#2069); `8` maps to `b`, symmetric with the
 /// other mapped digits.
 #[must_use]
@@ -439,7 +441,9 @@ pub fn fingerprint(id: &str) -> String {
 }
 
 /// How each contact is shown: its petname if it has one, otherwise its
-/// alleged name marked unverified. Petnames that collide by skeleton
+/// alleged name marked unverified.
+///
+/// Petnames that collide by skeleton
 /// (look-alike) comparison get a fingerprint on both contacts, so a legacy
 /// stored name that `set` would now refuse still renders distinctly (#2069).
 #[must_use]
@@ -855,7 +859,7 @@ mod tests {
         proptest! {
             /// Oracle: the replayed state equals the model built from exactly
             /// the mutations the write path accepted — a journal written by
-            /// set()/remove() always reopens, and reopens to the same state.
+            /// `set()`/`remove()` always reopens, and reopens to the same state.
             #[test]
             fn generated_write_sequences_reopen_to_the_model_state(
                 ops in prop::collection::vec(op_strategy(), 0..40),
@@ -895,7 +899,7 @@ mod tests {
             }
 
             /// Oracle: a journal whose second record is a generated mutation
-            /// of the first record's name that set() refuses — a fold
+            /// of the first record's name that `set()` refuses — a fold
             /// duplicate, a format-carrying spelling, or an overlong name —
             /// is rejected at load, naming line 2.
             #[test]

@@ -38,6 +38,11 @@ import lib.RocText
 # "tick"), "next" after the round, "reset", and "quit". Anything else, or
 # a known command unavailable in the current state, is answered with a
 # loud ERROR notice and moves nothing.
+#
+# ABI drift audit (2026-12-26T03:19:32Z): pure Roc game module exporting `Game.program`
+# (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) with no
+# direct C FFI shims; verified aligned with `pkgs/id/examples/roc-world/ABI.md`,
+# `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 Model : {
     seed : U64,

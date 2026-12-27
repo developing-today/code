@@ -1,4 +1,10 @@
 //! Integration contract tests for `id_store::stream_subscribe` (Batch 78, Refs #10192).
+//!
+//! ABI drift audit (2026-12-26): pure Rust integration contract tests for
+//! `id_store::stream_subscribe` with no FFI exports or Roc platform ABI
+//! surface (verified against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 

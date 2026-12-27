@@ -72,6 +72,7 @@ pub enum MultiNodeSessionError {
 
 /// Independent per-world authority record (strictly NO central coordinator).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WorldAuthorityRecord {
     /// World identifier.
     pub world_id: String,
@@ -87,6 +88,7 @@ pub struct WorldAuthorityRecord {
 
 /// Independent per-world link held by one participant across multiple hosts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ParticipantWorldLink {
     /// Participant identifier.
     pub participant_id: String,
@@ -111,6 +113,7 @@ pub struct ParticipantWorldLink {
 /// Record of a cryptographically verified cross-world effect frame delivered
 /// to its target world.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DeliveredCrossWorldEffect {
     /// Source world identifier from the verified [`super::HostAttestation`].
     pub source_world_id: String,
@@ -131,6 +134,7 @@ pub struct DeliveredCrossWorldEffect {
 /// Multi-node session router wiring independent per-world links and verified
 /// cross-world effect frames across hosts (`#20629`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MultiNodeSessionRouter {
     trust_store: CrossHostTrustStore,
     worlds: BTreeMap<String, WorldAuthorityRecord>,
@@ -719,5 +723,105 @@ mod proptests {
             let decoded_router: MultiNodeSessionRouter = postcard::from_bytes(&bytes).unwrap();
             prop_assert_eq!(decoded_router, router);
         }
+    }
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    fn sample_route_policy() -> AsymmetricRoutePolicy {
+        AsymmetricRoutePolicy {
+            min_carrier: CarrierKind::IrohQuic,
+            read_carrier: CarrierKind::IrohQuic,
+            write_carrier: CarrierKind::IrohQuic,
+        }
+    }
+
+    #[test]
+    fn world_authority_record_rejects_unknown_fields() {
+        let mut admitted = BTreeSet::new();
+        admitted.insert([7u8; 32]);
+        let record = WorldAuthorityRecord {
+            world_id: "world-alpha".to_owned(),
+            host_key: [1u8; 32],
+            cross_world_write_allowed: false,
+            route_policy: sample_route_policy(),
+            admitted_join_caps: admitted,
+        };
+        let mut value = serde_json::to_value(&record).unwrap();
+        let round_tripped: WorldAuthorityRecord = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, record);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected_field".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<WorldAuthorityRecord>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn participant_world_link_rejects_unknown_fields() {
+        let link = ParticipantWorldLink {
+            participant_id: "peer-1".to_owned(),
+            world_id: "world-alpha".to_owned(),
+            host_key: [2u8; 32],
+            join_cap_digest: [3u8; 32],
+            resume_token: "resume-tok-1".to_owned(),
+            carrier: CarrierKind::IrohQuic,
+            route_policy: sample_route_policy(),
+            connected: true,
+            resume_count: 1,
+        };
+        let mut value = serde_json::to_value(&link).unwrap();
+        let round_tripped: ParticipantWorldLink = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, link);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected_field".to_owned(), serde_json::json!("x"));
+        let err = serde_json::from_value::<ParticipantWorldLink>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn delivered_cross_world_effect_rejects_unknown_fields() {
+        let effect = DeliveredCrossWorldEffect {
+            source_world_id: "world-a".to_owned(),
+            target_world_id: "world-b".to_owned(),
+            source_host_key: [4u8; 32],
+            source_participant_id: "peer-2".to_owned(),
+            nonce: 42,
+            payload: vec![1, 2, 3],
+            delivered_at_ms: 1_700_000_000_000,
+        };
+        let mut value = serde_json::to_value(&effect).unwrap();
+        let round_tripped: DeliveredCrossWorldEffect =
+            serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, effect);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected_field".to_owned(), serde_json::json!(99));
+        let err = serde_json::from_value::<DeliveredCrossWorldEffect>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn multi_node_session_router_rejects_unknown_fields() {
+        let router = MultiNodeSessionRouter::default();
+        let mut value = serde_json::to_value(&router).unwrap();
+        let round_tripped: MultiNodeSessionRouter = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, router);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected_field".to_owned(), serde_json::json!(false));
+        let err = serde_json::from_value::<MultiNodeSessionRouter>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
     }
 }

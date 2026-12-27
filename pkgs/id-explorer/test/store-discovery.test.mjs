@@ -415,9 +415,16 @@ test("oracle (MBT): 1,000-step ?discovery=1 state-machine driver preserves model
       assert.equal(res.status, 200);
       const legacy = await res.json();
       assert.equal(legacy.listings.some(x => x.id === "super-backroom-pool"), false);
-      assert.equal(legacy.listings.some(x => Object.hasOwn(x, "runSupport") || Object.hasOwn(x, "hosts")), false);
+      assert.equal(
+        legacy.listings.some(
+          x => Object.hasOwn(x, "runSupport") || (Object.hasOwn(x, "hosts") && !Array.isArray(x.hosts)),
+        ),
+        false,
+      );
       for (const [id, info] of modelReleases) {
-        assert.equal(legacy.listings.some(x => x.id === id), !info.hidden);
+        const found = legacy.listings.find(x => x.id === id);
+        assert.equal(Boolean(found), !info.hidden);
+        if (found) assert.equal(Object.hasOwn(found, "hosts"), false, `published release ${id} must not forge hosts`);
       }
       for (const [alias, targetId] of modelAliases) {
         const info = modelReleases.get(targetId);

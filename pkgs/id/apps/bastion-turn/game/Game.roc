@@ -110,6 +110,7 @@ TurnBackup : {
 
 Model : {
     seed : U64,
+    tape_seed : U64,
     sector : U64,
     wave : U64,
     turn : U64,
@@ -669,6 +670,7 @@ start_sector = |seed, sector, ledger, profile, prev_score, best_score, total_tur
     base : Model
     base = {
         seed: clean_seed,
+        tape_seed: clean_seed,
         sector,
         wave: 1,
         turn: 0,
@@ -1370,7 +1372,7 @@ bastion_eq = |a, b|
 
 model_eq : Model, Model -> Bool
 model_eq = |a, b|
-    a.seed == b.seed and a.sector == b.sector and a.wave == b.wave and
+    a.seed == b.seed and a.tape_seed == b.tape_seed and a.sector == b.sector and a.wave == b.wave and
         a.turn == b.turn and a.total_turns == b.total_turns and
         a.phase == b.phase and a.grid_power == b.grid_power and
         a.max_grid_power == b.max_grid_power and a.score == b.score and
@@ -1524,7 +1526,8 @@ cmd_seed = |m, arg1|
             } else {
                 eff = effective_score(m)
                 best1 = if eff > m.best_score { eff } else { m.best_score }
-                fresh = carry_meta(start_sector(n, 1, record_abandoned(m), m.profile, 0, best1, 0, m.tape, 0), m.debt, 0, m.claimed)
+                fresh0 = carry_meta(start_sector(n, 1, record_abandoned(m), m.profile, 0, best1, 0, m.tape, 0), m.debt, 0, m.claimed)
+                fresh = { ..fresh0, tape_seed: m.tape_seed }
                 { ..fresh, notice: "Seed ${n.to_str()}: Sector 1/4 ${sector_name(1)}. History, unlocks, debt (${m.debt.to_str()}) & shard claims preserved; ascension and relief reset." }
             }
         Err(_) => { ..m, inspect: "", notice: "Usage: seed <0-999999>" }
@@ -1543,7 +1546,8 @@ cmd_retry = |m| {
         } else {
             m.relief
         }
-    fresh = carry_meta(start_sector(m.seed, 1, ledger1, m.profile, 0, best1, 0, m.tape, m.ascension), m.debt, relief1, m.claimed)
+    fresh0 = carry_meta(start_sector(m.seed, 1, ledger1, m.profile, 0, best1, 0, m.tape, m.ascension), m.debt, relief1, m.claimed)
+    fresh = { ..fresh0, tape_seed: m.tape_seed }
     { ..fresh, notice: "New run started on seed ${fresh.seed.to_str()}${if relief1 > 0 { " with Relief ${relief1.to_str()} (enemies -${relief1.to_str()} HP, +${relief1.to_str()} Grid)" } else { "" }}. History, unlocks, debt (${m.debt.to_str()}) & shard claims preserved." }
 }
 
@@ -1554,7 +1558,8 @@ cmd_reset : Model -> Model
 cmd_reset = |m| {
     eff = effective_score(m)
     best1 = if eff > m.best_score { eff } else { m.best_score }
-    fresh = carry_meta(start_sector(m.seed, 1, record_abandoned(m), m.profile, 0, best1, 0, m.tape, m.ascension), m.debt, m.relief, m.claimed)
+    fresh0 = carry_meta(start_sector(m.seed, 1, record_abandoned(m), m.profile, 0, best1, 0, m.tape, m.ascension), m.debt, m.relief, m.claimed)
+    fresh = { ..fresh0, tape_seed: m.tape_seed }
     { ..fresh, notice: "Reset to Sector 1/4 on seed ${m.seed.to_str()}. History, unlocks, debt (${m.debt.to_str()}), relief (${m.relief.to_str()}) & shard claims preserved." }
 }
 
@@ -1788,7 +1793,8 @@ cmd_next : Model -> Model
 cmd_next = |m|
     if m.phase == "sector_cleared" {
         if m.sector < total_sectors {
-            carry_meta(start_sector(m.seed, m.sector + 1, m.ledger, m.profile, m.score, m.best_score, m.total_turns, m.tape, m.ascension), m.debt, m.relief, m.claimed)
+            next = carry_meta(start_sector(m.seed, m.sector + 1, m.ledger, m.profile, m.score, m.best_score, m.total_turns, m.tape, m.ascension), m.debt, m.relief, m.claimed)
+            { ..next, tape_seed: m.tape_seed }
         } else {
             { ..m, inspect: "", notice: "Campaign already cleared! Type 'next' after victory for ascension, or 'retry'." }
         }
@@ -1798,7 +1804,8 @@ cmd_next = |m|
         level = m.ascension + 1
         # Win escalates: Ascension +1, relief wiped, shard claims
         # re-armed for the harder cycle; debt still survives.
-        fresh = carry_meta(start_sector(m.seed, 1, m.ledger, m.profile, 0, m.best_score, 0, m.tape, level), m.debt, 0, 0)
+        fresh0 = carry_meta(start_sector(m.seed, 1, m.ledger, m.profile, 0, m.best_score, 0, m.tape, level), m.debt, 0, 0)
+        fresh = { ..fresh0, tape_seed: m.tape_seed }
         { ..fresh, notice: "ASCENSION ${level.to_str()}: Sector 1/4 ${sector_name(1)} on seed ${m.seed.to_str()} - every enemy +${level.to_str()} HP, sector clears +${(level * 50).to_str()} pts, relief reset. History, unlocks & debt (${m.debt.to_str()}) preserved." }
     } else if m.phase == "lost" {
         # Rematch: redeploy on the same seed/ascension, ghost kept.
@@ -2083,7 +2090,7 @@ cmd_end = |m|
     }
 
 # ---------------------------------------------------------------------------
-# Snapshot / Restore (BT1:<seed>:<escaped-command-tape>)
+# Snapshot / Restore (BT1:<replay-seed>:<escaped-command-tape>)
 # ---------------------------------------------------------------------------
 
 append_tape : Str, Str -> Str
@@ -2151,8 +2158,8 @@ fnv1a_32_hex = |text| {
 
 snapshot : Model -> Str
 snapshot = |m| {
-    payload = "${m.seed.to_str()}:${m.tape}"
-    "BT1:${m.seed.to_str()}:${fnv1a_32_hex(payload)}:${m.tape}"
+    payload = "${m.tape_seed.to_str()}:${m.tape}"
+    "BT1:${m.tape_seed.to_str()}:${fnv1a_32_hex(payload)}:${m.tape}"
 }
 
 restore : Str -> Model
@@ -3332,11 +3339,14 @@ expect {
     played = update(init(0), 1, "end")
     bad_seed = update(played, 1, "seed 1000000")
     jumped = update(played, 1, "seed 42")
+    seeded = update(init(0), 1, "seed 5")
     own_tile = update(init(0), 1, "move 1 1")
     then_moved = update(own_tile, 1, "move 1 2")
     Str.contains(bad_seed.notice, "Seed must be 0-999999") and
         bad_seed.seed == 0 and bad_seed.turn == 1 and
         jumped.seed == 42 and List.len(jumped.ledger.attempts) == 1 and
+        seeded.seed == 5 and snapshot(restore(snapshot(seeded))) == snapshot(seeded) and
+        snapshot(restore(snapshot(jumped))) == snapshot(jumped) and
         Str.contains(own_tile.notice, "already at (1,1)") and
         match find_mech(then_moved.mechs, 1) {
             Ok(u) => u.x == 1 and u.y == 2 and u.moved

@@ -1631,6 +1631,38 @@ pub(super) fn rollup_served(rows: &[(i64, ModelKey, i64)]) -> Vec<(ModelKey, Ser
     map.into_iter().collect()
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CompletionAttribution {
+    pub(super) completed: usize,
+    pub(super) attributed: usize,
+    pub(super) unattributed: usize,
+}
+
+/// Count unique completed task ids with and without a usable model stamp.
+/// Completion events form the denominator; only model_stamp events with
+/// both provider and model form the attributed numerator.
+pub(super) fn completion_attribution(
+    events: &[RollupEvent],
+    completed: &std::collections::BTreeSet<i64>,
+) -> CompletionAttribution {
+    let stamped: std::collections::BTreeSet<i64> = events
+        .iter()
+        .filter(|re| {
+            re.ev.kind == "model_stamp" && re.ev.provider.is_some() && re.ev.model.is_some()
+        })
+        .map(|re| re.task_id)
+        .collect();
+    let attributed = completed
+        .iter()
+        .filter(|task_id| stamped.contains(task_id))
+        .count();
+    CompletionAttribution {
+        completed: completed.len(),
+        attributed,
+        unattributed: completed.len().saturating_sub(attributed),
+    }
+}
+
 /// Format a unix-seconds instant in the ISO-8601 UTC shape
 /// the events store writes (created_at compares
 /// lexicographically, so the since floor is a text compare).
@@ -1662,6 +1694,8 @@ pub(super) fn iso_utc(secs: i64) -> String {
 /// "which tasks did model Y touch" across the fleet, over the
 /// link #9046 records (model_stamp / session_bound events in
 /// the queue store, joined to route_attempt by binding window).
+/// The report also includes unique completed-task counts with and
+/// without a usable provider/model stamp.
 /// Two sections: stamped — per (provider, model, variant) the
 /// distinct tasks + sessions its stamps touch and how many of
 /// those tasks completed in the window; served — per dominant
@@ -1815,6 +1849,7 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
     }
     let stamped = rollup_models(&flat, &completed);
     let served = rollup_served(&served_rows);
+    let completion_summary = completion_attribution(&flat, &completed);
     let disp = |k: &ModelKey| {
         let variant = k
             .variant
@@ -1829,6 +1864,11 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
         print_json(&json!({
             "since": since,
             "days": days,
+            "completion_attribution": {
+                "completed": completion_summary.completed,
+                "attributed": completion_summary.attributed,
+                "unattributed": completion_summary.unattributed,
+            },
             "stamped": stamped.iter().map(|(k, r)| {
                 let mut o = key_json(k);
                 o["tasks"] = json!(r.tasks.len());
@@ -1850,6 +1890,12 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
         return 0;
     }
     println!("model rollup — last {days}d (since {since})");
+    println!(
+        "completion attribution: completed={} attributed={} unattributed={}",
+        completion_summary.completed,
+        completion_summary.attributed,
+        completion_summary.unattributed
+    );
     println!("stamped (claim/bind stamps):");
     if stamped.is_empty() {
         println!("  (none)");

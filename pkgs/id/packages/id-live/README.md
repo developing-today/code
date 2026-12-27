@@ -125,6 +125,7 @@ Never feed interpolated pixels back into authoritative simulation state.
 - **`Sequence`**: `State`, `Decision`.
 - **`Seed`**: `State`.
 - **`TickLoop`**: `RunMode`, `StepMode`, `State`.
+- **`FrameBudget`**: `State`; microsecond frame-time pacing tracker with `init` (`Try(State, [InvalidConfig])`), `record_frame`, `is_over_budget`, `headroom_us`, `overrun_us`, and `reset_stats`.
 
 Run `roc test packages/id-live/tests/package.roc` from `pkgs/id` on Fleet
 with the pinned compiler to exercise the public contracts.

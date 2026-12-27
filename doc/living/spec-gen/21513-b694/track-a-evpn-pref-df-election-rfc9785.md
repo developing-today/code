@@ -1,7 +1,7 @@
 # RFC 9785: Preference-Based EVPN Designated Forwarder (DF) Election
 
 - **Batch / Track**: `21513-b694` / Track A (`A919-A921`)
-- **Primary Source**: RFC 9785 -- *Preference-Based EVPN Designated Forwarder (DF) Election* (J. Rabadan, Ed., S. Sathappan, W. Lin, J. Drake, A. Sajassi; IETF BESS WG; June 2025; Proposed Standard; updates RFC 8584)
+- **Primary Source**: RFC 9785 -- _Preference-Based EVPN Designated Forwarder (DF) Election_ (J. Rabadan, Ed., S. Sathappan, W. Lin, J. Drake, A. Sajassi; IETF BESS WG; June 2025; Proposed Standard; updates RFC 8584)
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9785/
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -11,12 +11,12 @@ RFC 9785 extends the EVPN Designated Forwarder (DF) election framework in RFC 85
 
 RFC 9785 updates the **DF Election Extended Community** (`Type = 0x06`, `Sub-Type = 0x06`, 8 octets total) by repurposing its trailing 2 reserved octets as a 16-bit unsigned integer **DF Preference** field (`0..65535`):
 
-| Field | Size | Encoding / Normative Rule |
-| --- | --- | --- |
-| Type / Sub-Type | 2 octets | `0x06` / `0x06` (EVPN DF Election Extended Community) |
-| DF Alg | 1 octet (low 5 bits) | `0` = Default Modulo (RFC 7432), `1` = HRW (RFC 8584), `2` = Highest-Preference (RFC 9785), `3` = Lowest-Preference (RFC 9785) |
-| Bitmap | 2 octets | Bit `0` (`D`, bit 24 of the extended community) = Don't Preempt (`DP`, default `0`); compatible with Bit `1` (`A`, AC-DF from RFC 8584) |
-| DF Preference | 2 octets | 16-bit unsigned integer (`0..65535`); default MUST be `32767` when omitted by configuration |
+| Field           | Size                 | Encoding / Normative Rule                                                                                                               |
+| --------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Type / Sub-Type | 2 octets             | `0x06` / `0x06` (EVPN DF Election Extended Community)                                                                                   |
+| DF Alg          | 1 octet (low 5 bits) | `0` = Default Modulo (RFC 7432), `1` = HRW (RFC 8584), `2` = Highest-Preference (RFC 9785), `3` = Lowest-Preference (RFC 9785)          |
+| Bitmap          | 2 octets             | Bit `0` (`D`, bit 24 of the extended community) = Don't Preempt (`DP`, default `0`); compatible with Bit `1` (`A`, AC-DF from RFC 8584) |
+| DF Preference   | 2 octets             | 16-bit unsigned integer (`0..65535`); default MUST be `32767` when omitted by configuration                                             |
 
 ## 2. Election Rules, Unanimity, and Tiebreakers
 
@@ -41,9 +41,9 @@ When `DP = 1` is configured on a PE, recovering from a node or link failure avoi
 ## 4. IANA Allocations and Conformance Checks
 
 - **IANA Registry Updates**:
-  - *DF Alg* registry: `2` = Highest-Preference, `3` = Lowest-Preference.
-  - *DF Election Capabilities* bitmap: Bit `0` = `D` (Don't Preempt Capability).
-  - *EVPN Extended Community Sub-Types*: RFC 9785 added as a reference for Sub-Type `0x06`.
+  - _DF Alg_ registry: `2` = Highest-Preference, `3` = Lowest-Preference.
+  - _DF Election Capabilities_ bitmap: Bit `0` = `D` (Don't Preempt Capability).
+  - _EVPN Extended Community Sub-Types_: RFC 9785 added as a reference for Sub-Type `0x06`.
 - **Conformance Checks**:
   1. Verify default DF Preference is `32767` and default `DP` bit is `0`.
   2. Verify mixed Alg `2` vs Alg `3` advertisements trigger immediate fallback to Alg `0`.

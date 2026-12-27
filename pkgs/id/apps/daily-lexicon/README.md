@@ -101,5 +101,10 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/daily-lexicon/game/main.ro
 nix develop ./pkgs/id --command roc check pkgs/id/apps/daily-lexicon/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/daily-lexicon/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/daily-lexicon/stdio/main.roc
+bash pkgs/id/apps/daily-lexicon/program/build.sh
+bash pkgs/id/apps/daily-lexicon/web/build.sh
+bash pkgs/id/apps/daily-lexicon/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app daily-lexicon
 ```
+
+`program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.

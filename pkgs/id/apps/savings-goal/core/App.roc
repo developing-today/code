@@ -1028,7 +1028,12 @@ decode_game_snapshot = |text| {
     head = Commands.arg(parts, 0)
     inner = Str.join_with(List.drop_first(parts, 1), "\n")
     words = Str.split_on(head, " ")
-    num = |i| Portions.amount(Commands.arg(words, i), 0)
+    # Snapshot counters include a normalized seed wider than the calculator's
+    # six-digit input limit, so parse header integers as U64s directly.
+    num = |i| match U64.from_str(Commands.arg(words, i)) {
+        Ok(value) => value
+        Err(_) => Portions.invalid
+    }
     level = num(1)
     target = num(2)
     balance = num(3)
@@ -1485,6 +1490,19 @@ expect {
         !forged_win.ok and !forged_target.ok and !forged_free_hint.ok and
         !forged_balance.ok and !forged_banked.ok and
         Str.contains(forged_win.message, "invalid")
+}
+expect {
+    planned = update(init(1766560007919), 1, "plan 500.00 125.00 8")
+    started = update(planned, 1, "challenge")
+    refused = update(started, 1, "document")
+    core_restored = restore(snapshot(refused))
+    saved = (App.program.snapshot)(refused)
+    restored = (App.program.restore)(saved)
+    started.game_seed == 560007919 and started.game_target == 64000 and
+        started.game_income == 16200 and refused.game_level == 1 and !refused.ok and
+        core_restored.game_level == refused.game_level and
+        restored.game_level == refused.game_level and
+        (App.program.snapshot)(restored) == saved
 }
 expect {
     m1 = update(init(0), 1, "challenge")

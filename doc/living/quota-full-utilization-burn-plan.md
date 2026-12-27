@@ -4,7 +4,7 @@
 
 ---
 
-# Full-quota utilization plan — first edition (code#2173)
+## Full-quota utilization plan — first edition (code#2173)
 
 Built: 2026-10-29 ~07:35Z (02:35 CDT). Read-only analysis — no jobs, weights, or queues changed.
 Sources, each figure timestamped where used: laptop PM quota-gatherer series

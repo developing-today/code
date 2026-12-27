@@ -111,11 +111,15 @@ function generate(puzzle) {
 
 // --- reference game ---
 const cellName = c => String.fromCharCode(65 + Math.floor(c / N)) + (c % N + 1);
-const HELP = "shade B3, keep B3 or clear B3 marks a cell, B3 alone cycles it, undo, new, reset";
+const HELP = "shade B3, keep B3 or clear B3 marks a cell, B3 alone cycles it, hint (-150), undo, next, new, reset";
+const GOAL = "Goal: every number sees exactly its count of white cells, shaded cells never touch, and the white cells stay connected.";
+const BUTTONS = "[Hint] [Undo] [Next] [Reset]";
+const HINT_COST = 150;
+const SOLVED_NOTE = "Solved. Type next for another puzzle.";
 const INTRO = "Shade cells so each number sees exactly that many white cells along its row and column, itself included, no two shaded cells touch, and the white cells stay connected.";
 function puzzleModel(seed, puzzle) {
   const g = generate(puzzle);
-  return { seed: BigInt(seed), puzzle: BigInt.asUintN(64, BigInt(puzzle)), clues: g.clues, shade: g.shade, marks: Array(CELLS).fill(0), undo: [], moves: 0, won: false, message: INTRO, history: [] };
+  return { seed: BigInt(seed), puzzle: BigInt.asUintN(64, BigInt(puzzle)), clues: g.clues, shade: g.shade, marks: Array(CELLS).fill(0), undo: [], moves: 0, hints: 0, won: false, message: INTRO, history: [] };
 }
 const init = seed => puzzleModel(seed, seed);
 const white = (m, c) => m.marks[c] !== 1;
@@ -128,57 +132,107 @@ function touches(m, c) { if (m.marks[c] !== 1) return false; const x = c % N; re
 function touching(m) { let t = 0; for (let c = 0; c < CELLS; c++) if (m.marks[c] === 1) { if (c % N < N - 1 && m.marks[c + 1] === 1) t++; if (c + N < CELLS && m.marks[c + N] === 1) t++; } return t; }
 const whiteParts = m => parts(c => white(m, c));
 const solved = m => cluesOff(m) === 0 && touching(m) === 0 && whiteParts(m) === 1;
+const shortCount = m => clueCells(m).filter(c => short(m, c)).length;
+// Live score from the visible board only, so it never leaks the answer.
+function score(m) {
+  const parts = whiteParts(m);
+  return (clueCells(m).length - cluesOff(m)) * 100 - touching(m) * 75 - (parts > 1 ? parts - 1 : 0) * 75 - shortCount(m) * 50 - m.hints * HINT_COST - m.moves * 2 + (m.won ? 1000 : 0);
+}
+function warningText(m) {
+  const out = [];
+  if (touching(m) > 0) out.push("shaded cells touch");
+  if (shortCount(m) > 0) out.push("a number sees too few white cells");
+  if (whiteParts(m) > 1) out.push(`white cells are split into ${whiteParts(m)} parts`);
+  return out.join("; ");
+}
 const MARK = ["clear", "shade", "keep"];
 function parseCell(w) { if (w.length !== 2) return -1; const r = w.charCodeAt(0) - 97, c = w.charCodeAt(1) - 49; return r >= 0 && r < N && c >= 0 && c < N ? r * N + c : -1; }
 function parse(raw) {
-  if (Buffer.byteLength(raw) > 200) return null;
+  if (Buffer.byteLength(raw) > 200) return { k: "invalid" };
   const text = raw.trim().replace(/[A-Z]/g, ch => ch.toLowerCase());
   const args = text.split(" ").filter(a => a !== "");
   if (text.startsWith("{")) return event(raw);
-  if (text === "reset") return { k: "reset" };
-  if (text === "new") return { k: "new" };
-  if (text === "undo") return { k: "undo" };
+  if (["reset", "new", "next", "hint", "undo"].includes(text)) return { k: text };
   if (args.length === 1 && parseCell(args[0]) >= 0) return { k: "cycle", cell: parseCell(args[0]) };
   if (args.length === 2 && MARK.includes(args[0]) && parseCell(args[1]) >= 0) return { k: "mark", cell: parseCell(args[1]), mark: MARK.indexOf(args[0]) };
-  return null;
+  return { k: "invalid" };
 }
 function event(raw) {
-  let d; try { d = JSON.parse(raw); } catch { return null; }
-  if (!d || typeof d !== "object") return null;
+  let d; try { d = JSON.parse(raw); } catch { return { k: "invalid" }; }
+  if (!d || typeof d !== "object") return { k: "invalid" };
   const num = v => typeof v === "number" && Number.isInteger(v) && v >= 0;
-  if (!(d.type === "pointer" && d.event === "release" && d.button === "primary" && d.is_click === true && num(d.x) && num(d.y))) return null;
+  if (!(d.type === "pointer" && d.event === "release" && d.button === "primary" && d.is_click === true && num(d.x) && num(d.y))) return { k: "invalid" };
   const { x, y } = d;
   if (x >= 3 && y >= 1 && Math.floor((x - 3) / 3) < N && y - 1 < N) return { k: "cycle", cell: (y - 1) * N + Math.floor((x - 3) / 3) };
-  return null;
+  return { k: "invalid" };
 }
 function setMark(m, cell, mark) {
   const old = m.marks[cell];
-  if (m.won || m.clues[cell] > 0 || old === mark) return null;
+  if (m.won || m.clues[cell] > 0 || old === mark) return m;
   const marks = m.marks.slice(); marks[cell] = mark;
   const p = { ...m, marks, undo: [...m.undo, { cell, mark: old }], moves: m.moves + 1 };
-  if (solved(p)) return { ...p, won: true, message: `Solved in ${p.moves} moves.` };
-  const msg = mark === 1 ? `${cellName(cell)} is shaded.` : mark === 2 ? `${cellName(cell)} is kept white.` : `Cleared ${cellName(cell)}.`;
-  return { ...p, message: msg };
+  if (solved(p)) { const w = { ...p, won: true }; return { ...w, message: `Solved in ${w.moves} moves. Score ${score(w)}. Type next for another puzzle.` }; }
+  const base = mark === 1 ? `${cellName(cell)} is shaded.` : mark === 2 ? `${cellName(cell)} is kept white.` : `Cleared ${cellName(cell)}.`;
+  const warn = warningText(p);
+  return { ...p, message: warn ? `${base} Warning: ${warn}.` : base };
+}
+// A hint clears a wrong shade, else shades a missing one, else keeps a white cell.
+function hintTarget(m) {
+  const all = Array.from({ length: CELLS }, (_, c) => c);
+  const wrong = all.find(c => m.marks[c] === 1 && !m.shade[c]);
+  if (wrong !== undefined) return { cell: wrong, mark: 0 };
+  const missing = all.find(c => m.shade[c] && m.marks[c] !== 1);
+  if (missing !== undefined) return { cell: missing, mark: 1 };
+  const unknown = all.find(c => !m.shade[c] && m.clues[c] === 0 && m.marks[c] === 0);
+  return unknown !== undefined ? { cell: unknown, mark: 2 } : null;
+}
+function hint(m) {
+  const t = hintTarget(m);
+  if (m.won || !t) return m;
+  const marked = setMark({ ...m, hints: m.hints + 1 }, t.cell, t.mark);
+  if (marked.won) return { ...marked, message: `${marked.message} Hint cost ${HINT_COST}.` };
+  const what = t.mark === 1 ? "is shaded" : t.mark === 2 ? "stays white" : "is not shaded (cleared)";
+  const warn = warningText(marked);
+  return { ...marked, message: `Hint (-${HINT_COST}): ${cellName(t.cell)} ${what}. Score ${score(marked)}.${warn ? ` Warning: ${warn}.` : ""}` };
 }
 function applyCmd(m, cmd) {
   switch (cmd.k) {
-    case "reset": return init(m.seed);
+    case "reset": {
+      if (m.marks.every(v => v === 0) && m.moves === 0 && m.hints === 0 && !m.won) return m;
+      const fresh = puzzleModel(m.seed, m.puzzle);
+      return { ...fresh, message: `Puzzle reset. Score ${score(fresh)}.` };
+    }
     case "new": return { ...puzzleModel(m.seed, xs(m.puzzle)), message: "New puzzle." };
+    case "next": return { ...puzzleModel(m.seed, xs(m.puzzle)), message: "Next puzzle." };
+    case "hint": return hint(m);
     case "mark": return setMark(m, cmd.cell, cmd.mark);
     case "cycle": return setMark(m, cmd.cell, (m.marks[cmd.cell] + 1) % 3);
-    case "undo": { if (m.won || !m.undo.length) return null; const e = m.undo[m.undo.length - 1]; const marks = m.marks.slice(); marks[e.cell] = e.mark; return { ...m, marks, undo: m.undo.slice(0, -1), message: `Undid the change to ${cellName(e.cell)}.` }; }
+    case "undo": { if (m.won || !m.undo.length) return m; const e = m.undo[m.undo.length - 1]; const marks = m.marks.slice(); marks[e.cell] = e.mark; return { ...m, marks, undo: m.undo.slice(0, -1), message: `Undid the change to ${cellName(e.cell)}.` }; }
+    default: return m;
+  }
+}
+// Why a command changed nothing: shown as the message, never taped.
+function feedback(m, cmd) {
+  switch (cmd.k) {
+    case "invalid": return "Not a command. Try shade B3, keep B3, hint, undo, next or reset.";
+    case "undo": return m.won ? SOLVED_NOTE : "Nothing to undo.";
+    case "hint": return m.won ? SOLVED_NOTE : "No hint needed.";
+    case "reset": return "Already a fresh puzzle.";
+    case "mark": case "cycle": return m.won ? SOLVED_NOTE : m.clues[cmd.cell] > 0 ? `${cellName(cmd.cell)} holds a number and stays white.` : "That mark is already there.";
+    default: return "";
   }
 }
 function canonical(cmd, next) {
-  if (cmd.k === "new") return "new";
-  if (cmd.k === "undo") return "undo";
+  if (["reset", "new", "next", "hint", "undo"].includes(cmd.k)) return cmd.k;
   return `${MARK[next.marks[cmd.cell]]} ${cellName(cmd.cell)}`;
 }
 const same = (a, b) => JSON.stringify(a, (k, v) => (typeof v === "bigint" ? v.toString() : v)) === JSON.stringify(b, (k, v) => (typeof v === "bigint" ? v.toString() : v));
 function update(m, raw) {
-  const cmd = parse(raw); if (!cmd) return m;
-  const next = applyCmd(m, cmd); if (!next || same(next, m)) return m;
-  if (cmd.k === "reset") return next;
+  const cmd = parse(raw), next = applyCmd(m, cmd);
+  if (same(next, m)) {
+    const note = feedback(m, cmd);
+    return note === "" || note === m.message ? m : { ...m, message: note };
+  }
   return { ...next, history: [...m.history, canonical(cmd, next)] };
 }
 function cellText(m, c) {
@@ -197,10 +251,10 @@ function hash(m) {
   for (const w of words) h = xs(h ^ BigInt(w));
   return h;
 }
-const status = m => `Shaded ${shadedCount(m)} · Clues off ${cluesOff(m)} · Touching ${touching(m)} · White parts ${whiteParts(m)} · Moves ${m.moves}`;
+const status = m => `Score ${score(m)} · Shaded ${shadedCount(m)} · Clues off ${cluesOff(m)} · Touching ${touching(m)} · White parts ${whiteParts(m)} · Hints ${m.hints} · Moves ${m.moves}`;
 function view(m) {
   const title = `KUROMASU 7x7  seed=${m.seed}  puzzle ${m.puzzle}  ${m.won ? "solved" : "solving"}`;
-  return `${title}\n${gridLines(m).join("\n")}\n${status(m)}\n${m.message}\n${HELP}`;
+  return [title, ...gridLines(m), status(m), m.message, GOAL, BUTTONS, HELP].join("\n");
 }
 const solveCommands = m => m.shade.map((s, c) => [s, c]).filter(([s]) => s).map(([, c]) => `shade ${cellName(c)}`);
 const play = (seed, cmds) => cmds.reduce((m, c) => update(m, c), init(seed));
@@ -212,10 +266,12 @@ function rec(m) {
     clues: m.clues.join(","),
     cells: m.marks.map(v => [".", "#", "o"][v]).join(""),
     shaded: shadedCount(m), clues_off: cluesOff(m), touching: touching(m), white_parts: whiteParts(m),
-    moves: m.moves, won: m.won, message: m.message, board: gridLines(m).join("\n"), hash: hash(m).toString(), history_length: m.history.length,
+    moves: m.moves, hints: m.hints, score: score(m), won: m.won, message: m.message, board: gridLines(m).join("\n"), hash: hash(m).toString(), history_length: m.history.length,
   };
 }
 
+// Feedback for a refused command changes only the message, which the snapshot carries.
+const settled = snap => { const { message, ...rest } = JSON.parse(snap); return JSON.stringify(rest); };
 let checked = 0;
 function agree(app, ref, label) {
   const got = app.records(), want = rec(ref);
@@ -234,7 +290,7 @@ async function drive(seed, commands, label) {
     const before = app.snapshot();
     app.update(1, cmd);
     const next = update(ref, cmd);
-    if (next === ref) assert.equal(app.snapshot(), before, `${label}: rejected ${cmd} changed state`);
+    if (next.history === ref.history) assert.equal(settled(app.snapshot()), settled(before), `${label}: untaped ${cmd} changed state`);
     ref = next;
     agree(app, ref, `${label} after ${cmd}`);
   }
@@ -243,7 +299,7 @@ async function drive(seed, commands, label) {
 
 const click = (x, y) => JSON.stringify({ type: "pointer", event: "release", button: "primary", is_click: true, x, y });
 for (const seed of [0, 1, 7, 42, 2026]) {
-  // A seeded random session: shading, keep marks, clears, cycles, clicks, undo.
+  // A seeded random session: shading, keep marks, clears, cycles, clicks, undo, hints.
   let r = BigInt(seed) + 99n;
   const script = [];
   for (let k = 0; k < 60; k++) {
@@ -254,7 +310,7 @@ for (const seed of [0, 1, 7, 42, 2026]) {
     else if (kind === 4) script.push(`keep ${name}`);
     else if (kind === 5) script.push(`clear ${name}`);
     else if (kind === 6) script.push(name);
-    else if (kind === 7) script.push("undo");
+    else if (kind === 7) script.push(k % 3 ? "undo" : "hint");
     else script.push(click(3 + 3 * (cell % 7) + Number((r >> 24n) % 3n), 1 + Math.floor(cell / 7)));
   }
   const { app, ref } = await drive(seed, script, `seed ${seed}`);
@@ -267,14 +323,14 @@ for (const seed of [0, 1, 7, 42, 2026]) {
   // Shading the hidden cells and clearing every other mark wins, then edits stop.
   const solution = ref.shade.map((s, c) => `${s ? "shade" : "clear"} ${cellName(c).toLowerCase()}`);
   let cont = ref;
-  for (const cmd of solution) { app.update(1, cmd); resumed.update(1, cmd); cont = update(cont, cmd); }
-  agree(app, cont, `seed ${seed} solved`);
+  for (const cmd of solution) { app.update(1, cmd); resumed.update(1, cmd); cont = update(cont, cmd); agree(app, cont, `seed ${seed} solving`); }
   assert.equal(app.records().won, true, `seed ${seed}: shading the hidden cells should win`);
   assert.equal(resumed.records().hash, app.records().hash, `seed ${seed}: restored game diverged`);
-  const before = app.snapshot();
-  app.update(1, "keep a1");
-  app.update(1, "undo");
-  assert.equal(app.snapshot(), before, `seed ${seed}: a solved grid must not change`);
+  const before = settled(app.snapshot());
+  for (const cmd of ["keep a1", "undo", "hint"]) { app.update(1, cmd); cont = update(cont, cmd); agree(app, cont, `seed ${seed} solved`); }
+  assert.equal(settled(app.snapshot()), before, `seed ${seed}: a solved grid must not change`);
+  app.update(1, "next");
+  agree(app, update(cont, "next"), `seed ${seed} next`);
 }
 
 // Every one of 40 seeded puzzles has exactly one answer, its hidden shading,
@@ -289,12 +345,9 @@ for (let i = 0; i < 40; i++) {
 }
 
 // New puzzles, reset and illegal input.
-await drive(3, ["new", "shade a1", "new", "b2", "reset", "keep c3"], "new and reset");
+await drive(3, ["new", "shade a1", "new", "b2", "reset", "keep c3", "reset", "reset", "next"], "new and reset");
+// Refused input answers with a notice and changes nothing else.
+await drive(0, ["", "h1", "a8", "shade", "clear a1", "paint a1", "shade a1 b1", "undo", "reset", "fly", "shade a4", "a4", click(2, 1), click(40, 1), click(3, 9), click(3, 0), click(12, 1)], "refused input");
 const app = await WebWasmApp.instantiate(bytes, 0n);
-for (const bad of ["", "h1", "a8", "shade", "clear a1", "paint a1", "shade a1 b1", "undo", "reset", "fly", "shade a4", "a4", click(2, 1), click(40, 1), click(3, 9), click(3, 0), click(12, 1)]) {
-  const before = app.snapshot();
-  app.update(1, bad);
-  assert.equal(app.snapshot(), before, `illegal command changed state: ${bad}`);
-}
 assert.ok(app.view().includes("KUROMASU 7x7"));
 console.log(`Kuromasu web WASM matched the reference after ${checked} checks across 5 seeds`);

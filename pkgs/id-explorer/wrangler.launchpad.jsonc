@@ -48,4 +48,12 @@
   //     }
   //   ]
   // }
+  //
+  // M3 Unified Search — optional semantic embeddings & Atlas door (#32231; keep commented
+  // until Workers AI entitlement and pm-search door secrets are provisioned; endpoints fail
+  // closed with 503 and clients fall back silently to local BM25):
+  // "ai": { "binding": "AI" },
+  // Required vars/secrets (set via `wrangler secret put` / `--var`):
+  //   - ATLAS_DOOR_URL (https://<pm-search-door-host>, launchpad:search scope)
+  //   - ATLAS_DOOR_TOKEN (Bearer token scoped strictly to launchpad:search)
 }

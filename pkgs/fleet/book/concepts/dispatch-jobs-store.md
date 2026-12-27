@@ -2,9 +2,10 @@
 
 <!-- id: fleet-dispatch-jobs since: pre-release -->
 
-`fleet-dispatch-jobs` is a Turso (libSQL) database whose single table,
-`jobs`, is the stored record of the explicit-dispatch CI test jobs
-submitted by `fleet dispatch-test`. The operational story — how
+`fleet-dispatch-jobs` is a Cloudflare D1 database (`0beba01a-cb88-45eb-b0f6-7d69e961d04f`),
+reached over the Turso/libSQL Hrana `/v2/pipeline` protocol through
+`d1-gateway` (#14840), whose single table, `jobs`, is the stored record of
+the explicit-dispatch CI test jobs submitted by `fleet dispatch-test`. The operational story — how
 `submit`, `scan` and `status` behave — lives in
 [Dispatch and dispatch-test](dispatch.md) and the
 [fleet dispatch-test](../reference/dispatch-test.md) reference. This
@@ -33,12 +34,13 @@ The connection names are verified in
 `pkgs/fleet/crates/fleet-config/src/lib.rs`:
 
 - The default URL constant `DEFAULT_DISPATCH_TEST_TURSO_URL` is
-  `https://fleet-dispatch-jobs-dezren39.aws-us-east-1.turso.io` —
+  `https://d1-gateway.developing-today.workers.dev/db/fleet-dispatch-jobs` —
   config key `[dispatch-test] turso_url`. The database's name is the
-  URL's subdomain.
-- The Turso token is resolved **by name only** through fleet-secrets:
-  the default name is `turso.fleet-dispatch-jobs-token` — config key
-  `[dispatch-test] turso_token_name`. The GitHub token for the same
+  `/db/<database>` path segment, backed by D1 `fleet-dispatch-jobs`
+  (`0beba01a-cb88-45eb-b0f6-7d69e961d04f`) in `pkgs/d1-gateway/worker/wrangler.jsonc`.
+- The `d1-gateway` Hrana bearer token is resolved **by name only** through
+  fleet-secrets: the default legacy secret name is
+  `turso.fleet-dispatch-jobs-token` — config key `[dispatch-test] turso_token_name`. The GitHub token for the same
   domain defaults to the name `github.ghcr-classic-pat`.
 - Token values enter exactly one `Authorization` header per request
   and are never printed, logged or stored. Requests are
@@ -106,8 +108,11 @@ rather than presenting the workflow's behaviour as surveyed here.
 
 ## Reads
 
-`fleet dispatch-test status <id>` is the only in-repo reader: a
-`SELECT` of all 14 columns `WHERE id = ?`. An unknown id is HTTP 404,
+`fleet dispatch-test status <id>` is the in-repo CLI reader: a
+`SELECT` of all 14 columns `WHERE id = ?`. The hosted control-plane
+Worker `pm-stack/dispatch-hosted` (`pm-dispatch-hosted`, #16850) is also
+an in-repo read-only reader over the `D1GW` service binding
+(`env.D1GW.pipeline("fleet-dispatch-jobs", ...)`). An unknown id is HTTP 404,
 exit 4. Status reads the store only, never GitHub — it reports the
 stored row, not live workflow state, which is why a cancelled run's
 row can honestly read `running`.
@@ -123,8 +128,9 @@ the threshold (default 40).
 
 The domain's exit codes are 0 ok, 2 usage, 3 transport (credentials
 unresolved, store unreachable, no eligible scope) and 4 for an HTTP
-status from GitHub or Turso, including the unknown-job-id 404. The
-Turso-specific shapes: a non-2xx response is exit 4 with the first
+status from GitHub or the D1-backed jobs store (`d1-gateway` / Hrana),
+including the unknown-job-id 404. The Hrana pipeline failure shapes:
+a non-2xx response is exit 4 with the first
 300 body characters; a top-level `{"error": …}` or a per-request
 `results[i].type != "ok"` is a transport error, never an empty
 result; a non-JSON body is a transport error. `--threshold 0` is a
@@ -140,9 +146,11 @@ the classification is. The database's sole owner is fleet-plane CI
 infrastructure, configured from the fleet binary's own
 `[dispatch-test]` section, not a product surface, and this chapter
 does not inherit the product-store framing (disagreement D33).
-MOVE-CLEAN is a recommendation only: nothing in the code moves the
-store, and it stays Turso-shaped — hrana pipeline, typed cells, the
-pipeline failure shapes above — until a programme decides otherwise.
+Under #14840 the live store moved to Cloudflare D1 `fleet-dispatch-jobs`
+(`0beba01a-cb88-45eb-b0f6-7d69e961d04f`) behind `d1-gateway`. Client code
+stays Hrana-shaped — `/v2/pipeline`, typed cells, the pipeline failure
+shapes above, and the `[dispatch-test] turso_url` / `turso_token_name`
+config keys — while targeting `d1-gateway` by default.
 
 Earlier coverage note: the dispatch chapters already named this
 store's endpoint, token name, table and row lifecycle before this

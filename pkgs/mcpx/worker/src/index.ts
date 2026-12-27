@@ -32,27 +32,51 @@
 // proxy/filter layer; every other query parameter passes through.
 
 import {
+  authenticateAccessToken,
   authorizationServerMetadata,
   authorizeGet,
   authorizePost,
-  isValidAccessToken,
+  bootstrapExchangeEndpoint,
+  bootstrapMintEndpoint,
+  logoutEndpoint,
   protectedResourceMetadata,
   registerClient,
-  timingSafeEqual,
+  revokeEndpoint,
   tokenEndpoint,
   type OAuthEnv,
 } from "./oauth";
 import {
+  authorizeFilterSelector,
   filterMcpResponse,
   gateMcpRequestBody,
   jsonRpcError,
   mergeBatchRejections,
-  resolveFilterSelector,
   type FilterSelector,
   type JsonRpcMessage,
 } from "./filter";
+import {
+  JSONRPC_FORBIDDEN_CODE,
+  JSONRPC_METHOD_NOT_FOUND_CODE,
+  JSONRPC_UNAVAILABLE_CODE,
+  extractBearerSecret,
+  extractToolsFromMcpResponse,
+  fetchAuthorizedFleetTools,
+  handleFleetInitialize,
+  handleFleetPing,
+  handleFleetToolCall,
+  hasAnyFleetScope,
+  hasBridgeScope,
+  isForbiddenFleetTool,
+  isNotification,
+  messageTargetsFleet,
+  normalizeToolName,
+  parseJsonRpcPayload,
+  scrubSecrets,
+  type FleetHostedEnv,
+  type McpToolSchema,
+} from "./fleet-mcp";
 
-export interface Env extends OAuthEnv {
+export interface Env extends OAuthEnv, FleetHostedEnv {
   BRIDGE_BASE: string;
   ACCESS_CLIENT_ID: string;
   ACCESS_CLIENT_SECRET: string;
@@ -67,11 +91,114 @@ export interface Env extends OAuthEnv {
   VERSION?: string;
 }
 
-function json(body: unknown, status = 200): Response {
+function json(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...extraHeaders },
   });
+}
+
+function bridgeCredsMissing(env: Env): boolean {
+  return !env.ACCESS_CLIENT_ID || !env.ACCESS_CLIENT_SECRET;
+}
+
+function clonePostRequestWithBody(original: Request, bodyText: string): Request {
+  const headers = new Headers(original.headers);
+  headers.delete("content-length");
+  headers.set("content-type", "application/json");
+  return new Request(original.url, {
+    method: "POST",
+    headers,
+    body: bodyText,
+  });
+}
+
+async function fetchBridgeToolsList(
+  request: Request,
+  env: Env,
+  selector: FilterSelector,
+  message: JsonRpcMessage,
+): Promise<McpToolSchema[] | null> {
+  if (bridgeCredsMissing(env)) return null;
+  const subReq = clonePostRequestWithBody(request, JSON.stringify(message));
+  const res = await proxyMcp(subReq, env, selector, JSON.stringify(message));
+  if (!res.ok) return null;
+  const contentType = res.headers.get("content-type") ?? "";
+  const text = await res.text();
+  const extracted = extractToolsFromMcpResponse(text, contentType);
+  return extracted ? extracted.tools : null;
+}
+
+function mergeToolLists(bridgeTools: McpToolSchema[], fleetTools: McpToolSchema[]): McpToolSchema[] {
+  const out: McpToolSchema[] = [];
+  const seen = new Set<string>();
+  // Authorized fleet.* schemas take precedence over any identically named bridge entry.
+  for (const tool of fleetTools) {
+    if (typeof tool?.name !== "string") continue;
+    const normalized = normalizeToolName(tool.name);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(tool);
+  }
+  for (const tool of bridgeTools) {
+    if (typeof tool?.name !== "string") continue;
+    const normalized = normalizeToolName(tool.name);
+    if (!normalized || normalized.startsWith("fleet.")) continue;
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      out.push(tool);
+    }
+  }
+  return out;
+}
+
+function makeRpcError(id: unknown, code: number, message: string, error: string, status: number): JsonRpcMessage {
+  return {
+    jsonrpc: "2.0",
+    id: id ?? null,
+    error: {
+      code,
+      message,
+      data: { error, status },
+    },
+  };
+}
+
+async function parseBridgeRpcMessage(
+  passthrough: Response,
+  id: unknown,
+): Promise<{ status: number; message: JsonRpcMessage }> {
+  const contentType = (passthrough.headers.get("content-type") ?? "").toLowerCase();
+  const text = await passthrough.text();
+  if (contentType.includes("text/event-stream")) {
+    for (const line of text.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice("data:".length).trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const parsed = JSON.parse(payload) as JsonRpcMessage | JsonRpcMessage[];
+        const first = Array.isArray(parsed) ? parsed[0] : parsed;
+        if (first && typeof first === "object") {
+          return { status: passthrough.status, message: first };
+        }
+      } catch {
+        // continue scanning SSE events
+      }
+    }
+    return {
+      status: 502,
+      message: makeRpcError(id, JSONRPC_UNAVAILABLE_CODE, "invalid bridge response", "bridge_invalid_response", 502),
+    };
+  }
+  try {
+    const parsed = JSON.parse(text) as JsonRpcMessage;
+    return { status: passthrough.status, message: parsed };
+  } catch {
+    return {
+      status: 502,
+      message: makeRpcError(id, JSONRPC_UNAVAILABLE_CODE, "invalid bridge response", "bridge_invalid_response", 502),
+    };
+  }
 }
 
 /** The #15793 criterion-1 answer: the deployed commit from the
@@ -81,16 +208,6 @@ function json(body: unknown, status = 200): Response {
 export function versionAnswer(env: Env): { ok: true; service: string; version: string } {
   const version = typeof env.VERSION === "string" ? env.VERSION.trim() : "";
   return { ok: true, service: "mcpx", version: version || "unknown" };
-}
-
-async function isAuthorizedMcpCaller(request: Request, env: Env): Promise<boolean> {
-  const authorization = request.headers.get("authorization");
-  if (!authorization?.startsWith("Bearer ")) return false;
-  const token = authorization.slice("Bearer ".length).trim();
-  if (!token) return false;
-  if (await isValidAccessToken(env, token)) return true;
-  const machineBearer = (env.MACHINE_BEARER ?? "").trim();
-  return machineBearer.length > 0 && timingSafeEqual(token, machineBearer);
 }
 
 export default {
@@ -129,31 +246,290 @@ export default {
       if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
       return tokenEndpoint(request, env);
     }
+    if (path === "/revoke") {
+      if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return revokeEndpoint(request, env);
+    }
+    if (path === "/logout") {
+      if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return logoutEndpoint(request, env);
+    }
+    if (path === "/oauth/bootstrap/mint") {
+      if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return bootstrapMintEndpoint(request, env);
+    }
+    if (path === "/oauth/bootstrap/exchange") {
+      if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
+      return bootstrapExchangeEndpoint(request, env);
+    }
 
     // Bare-path equivalence: / is the same door as /mcp.
     if (path !== "/mcp" && path !== "/") {
       return json({ error: "not found" }, 404);
     }
 
-    if (!(await isAuthorizedMcpCaller(request, env))) {
-      return new Response(JSON.stringify({ error: "unauthorized" }), {
-        status: 401,
-        headers: {
-          "content-type": "application/json",
-          "WWW-Authenticate":
-            'Bearer resource_metadata="https://mcpx.security.cab/.well-known/oauth-protected-resource"',
-        },
-      });
-    }
-    if (!env.ACCESS_CLIENT_ID || !env.ACCESS_CLIENT_SECRET) {
-      return json({ error: "bridge credentials are not configured" }, 500);
+    const auth = await authenticateAccessToken(request, env);
+    if (!auth.ok) {
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      if (auth.status === 401) {
+        headers["WWW-Authenticate"] =
+          'Bearer resource_metadata="https://mcpx.security.cab/.well-known/oauth-protected-resource"';
+      }
+      return new Response(
+        JSON.stringify(
+          auth.status === 401 && auth.error === "invalid_token" && auth.reason === "missing or malformed Bearer token"
+            ? { error: "unauthorized" }
+            : { error: auth.error, error_description: auth.reason },
+        ),
+        { status: auth.status, headers },
+      );
     }
 
-    // The filter selector is computed in exactly one place — here,
-    // from the `ns` query parameter — and handed to the proxy/filter
-    // layer (src/filter.ts).
-    const selector = resolveFilterSelector(url);
-    return proxyMcp(request, env, selector);
+    // Enforce the requested `ns` selector strictly against the
+    // authenticated TokenRecord's scope and capabilities (#32235, F20).
+    // Caller-supplied `?ns=*` can never widen access beyond the token,
+    // even when targeting `fleet.*` tools.
+    const hasFleet = hasAnyFleetScope(auth.token);
+    const hasBridge = hasBridgeScope(auth.token);
+    const hasNsParam = [...url.searchParams.keys()].some((k) => k.toLowerCase() === "ns");
+
+    let selector: FilterSelector | null = null;
+    if (hasBridge || hasNsParam) {
+      const authz = authorizeFilterSelector(url, {
+        scope: auth.token.scope,
+        capabilities: auth.token.capabilities,
+      });
+      if (!authz.ok) {
+        return json({ error: authz.error, error_description: authz.reason }, authz.status, {
+          "cache-control": "no-store",
+        });
+      }
+      selector = authz.selector;
+    }
+
+    // Non-POST requests (e.g., GET SSE stream / DELETE session) belong to the bridge door.
+    if (request.method !== "POST") {
+      if (!hasBridge) {
+        return json({ error: "method not allowed" }, 405, { allow: "POST" });
+      }
+      if (bridgeCredsMissing(env)) {
+        return json({ error: "bridge credentials are not configured" }, 500);
+      }
+      return proxyMcp(request, env, selector!);
+    }
+
+    const rawBody = await request.text();
+    const parsed = parseJsonRpcPayload(rawBody);
+    const anyFleetTarget = parsed ? parsed.messages.some(messageTargetsFleet) : false;
+
+    // Pure legacy bridge path (no fleet scope and no fleet.* tool target).
+    if (!hasFleet && !anyFleetTarget) {
+      if (!hasBridge) {
+        return json({ error: "insufficient_scope", error_description: 'token lacks "mcpx" or "fleet:*" scope' }, 403, {
+          "cache-control": "no-store",
+        });
+      }
+      if (bridgeCredsMissing(env)) {
+        return json({ error: "bridge credentials are not configured" }, 500);
+      }
+      return proxyMcp(request, env, selector!, rawBody);
+    }
+
+    if (!parsed) {
+      if (hasBridge) {
+        if (bridgeCredsMissing(env)) {
+          return json({ error: "bridge credentials are not configured" }, 500);
+        }
+        return proxyMcp(request, env, selector!, rawBody);
+      }
+      return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400, {
+        "cache-control": "no-store",
+      });
+    }
+
+    const rawOAuthToken = extractBearerSecret(request);
+    const secrets = [env.FLEET_HOSTED_SERVICE_TOKEN, rawOAuthToken];
+
+    const dispatchSingleMessage = async (
+      msg: JsonRpcMessage,
+      isSingleRequest: boolean,
+    ): Promise<{
+      status: number;
+      message: JsonRpcMessage | null;
+      extraHeaders?: Record<string, string>;
+      passthrough?: Response;
+    }> => {
+      if (isNotification(msg)) {
+        if (hasBridge && !bridgeCredsMissing(env) && isSingleRequest) {
+          const passthrough = await proxyMcp(request, env, selector!, rawBody);
+          return { status: passthrough.status, message: null, passthrough };
+        }
+        return { status: 202, message: null };
+      }
+
+      if (msg.method === "initialize") {
+        if (hasBridge && !bridgeCredsMissing(env) && isSingleRequest) {
+          const passthrough = await proxyMcp(request, env, selector!, rawBody);
+          return { status: passthrough.status, message: null, passthrough };
+        }
+        return handleFleetInitialize(msg);
+      }
+
+      if (msg.method === "ping") {
+        if (hasBridge && !bridgeCredsMissing(env) && isSingleRequest) {
+          const passthrough = await proxyMcp(request, env, selector!, rawBody);
+          return { status: passthrough.status, message: null, passthrough };
+        }
+        return handleFleetPing(msg);
+      }
+
+      if (msg.method === "tools/list") {
+        const fleetRes = hasFleet ? await fetchAuthorizedFleetTools(env, auth.token, rawOAuthToken) : null;
+
+        if (!hasBridge) {
+          if (!fleetRes || !fleetRes.ok) {
+            const status = fleetRes ? fleetRes.status : 403;
+            const code = status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE;
+            const errCode = fleetRes ? fleetRes.error : "insufficient_scope";
+            const errMsg = fleetRes ? scrubSecrets(fleetRes.message, secrets) : "token lacks fleet scope";
+            return {
+              status,
+              extraHeaders: { "cache-control": "no-store" },
+              message: makeRpcError(msg.id, code, errMsg, errCode, status),
+            };
+          }
+          return {
+            status: 200,
+            extraHeaders: { "cache-control": "no-store" },
+            message: { jsonrpc: "2.0", id: msg.id ?? null, result: { tools: fleetRes.tools } },
+          };
+        }
+
+        // Dual-scope caller: merge authorized fleet.* tools with bridge tools.
+        const bridgeTools = await fetchBridgeToolsList(request, env, selector!, msg);
+        if (bridgeTools === null && (!fleetRes || !fleetRes.ok)) {
+          const status = fleetRes ? fleetRes.status : 503;
+          const errCode = fleetRes ? fleetRes.error : "fleet_hosted_unavailable";
+          const errMsg = fleetRes ? scrubSecrets(fleetRes.message, secrets) : "upstream tools unavailable";
+          return {
+            status,
+            extraHeaders: { "cache-control": "no-store" },
+            message: makeRpcError(msg.id, JSONRPC_UNAVAILABLE_CODE, errMsg, errCode, status),
+          };
+        }
+        const merged = mergeToolLists(bridgeTools ?? [], fleetRes && fleetRes.ok ? fleetRes.tools : []);
+        const resultPayload: Record<string, unknown> = { tools: merged };
+        if (fleetRes && !fleetRes.ok) {
+          resultPayload["_meta"] = {
+            fleet_tools_error: scrubSecrets(fleetRes.error, secrets),
+            fleet_tools_status: fleetRes.status,
+          };
+        }
+        return {
+          status: 200,
+          extraHeaders: { "cache-control": "no-store" },
+          message: { jsonrpc: "2.0", id: msg.id ?? null, result: resultPayload },
+        };
+      }
+
+      if (msg.method === "tools/call") {
+        if (messageTargetsFleet(msg)) {
+          return handleFleetToolCall(msg, request, env, auth.token, isSingleRequest);
+        }
+        if (!hasBridge) {
+          const toolName =
+            msg.params && typeof msg.params === "object" && typeof msg.params["name"] === "string"
+              ? msg.params["name"]
+              : "";
+          const forbidden = isForbiddenFleetTool(toolName);
+          return {
+            status: 403,
+            extraHeaders: { "cache-control": "no-store" },
+            message: makeRpcError(
+              msg.id,
+              JSONRPC_FORBIDDEN_CODE,
+              forbidden
+                ? `tool ${toolName} is forbidden on the Fleet MCP surface`
+                : 'non-fleet tool calls require the "mcpx" bridge scope',
+              forbidden ? "forbidden_capability" : "insufficient_scope",
+              403,
+            ),
+          };
+        }
+        if (bridgeCredsMissing(env)) {
+          return {
+            status: 500,
+            message: makeRpcError(
+              msg.id,
+              JSONRPC_UNAVAILABLE_CODE,
+              "bridge credentials are not configured",
+              "bridge_unconfigured",
+              500,
+            ),
+          };
+        }
+        const singleBody = isSingleRequest ? rawBody : JSON.stringify(msg);
+        const subReq = isSingleRequest ? request : clonePostRequestWithBody(request, singleBody);
+        const passthrough = await proxyMcp(subReq, env, selector!, singleBody);
+        if (isSingleRequest) {
+          return { status: passthrough.status, message: null, passthrough };
+        }
+        return parseBridgeRpcMessage(passthrough, msg.id);
+      }
+
+      if (!hasBridge) {
+        return {
+          status: 404,
+          extraHeaders: { "cache-control": "no-store" },
+          message: makeRpcError(
+            msg.id,
+            JSONRPC_METHOD_NOT_FOUND_CODE,
+            `method ${String(msg.method ?? "")} is not supported on the Fleet MCP surface`,
+            "method_not_found",
+            404,
+          ),
+        };
+      }
+      if (bridgeCredsMissing(env)) {
+        return {
+          status: 500,
+          message: makeRpcError(
+            msg.id,
+            JSONRPC_UNAVAILABLE_CODE,
+            "bridge credentials are not configured",
+            "bridge_unconfigured",
+            500,
+          ),
+        };
+      }
+      const singleBody = isSingleRequest ? rawBody : JSON.stringify(msg);
+      const subReq = isSingleRequest ? request : clonePostRequestWithBody(request, singleBody);
+      const passthrough = await proxyMcp(subReq, env, selector!, singleBody);
+      if (isSingleRequest) {
+        return { status: passthrough.status, message: null, passthrough };
+      }
+      return parseBridgeRpcMessage(passthrough, msg.id);
+    };
+
+    if (!parsed.batch) {
+      const outcome = await dispatchSingleMessage(parsed.messages[0], true);
+      if (outcome.passthrough) return outcome.passthrough;
+      if (outcome.message === null) return new Response(null, { status: outcome.status });
+      return json(outcome.message, outcome.status, outcome.extraHeaders);
+    }
+
+    const responses: JsonRpcMessage[] = [];
+    const statuses: number[] = [];
+    for (const msg of parsed.messages) {
+      const outcome = await dispatchSingleMessage(msg, false);
+      statuses.push(outcome.status);
+      if (outcome.message !== null) responses.push(outcome.message);
+    }
+    if (responses.length === 0) {
+      return new Response(null, { status: 202 });
+    }
+    const batchStatus = statuses.every((s) => s === statuses[0]) ? statuses[0] : 200;
+    return json(responses, batchStatus, { "cache-control": "no-store" });
   },
 };
 
@@ -161,10 +537,19 @@ export default {
 // path is always /mcp (bare-path equivalence), the caller's own
 // credentials are swapped for the Worker's bridge egress token, and
 // the `ns` selector parameter is consumed here, never forwarded.
-export async function proxyMcp(request: Request, env: Env, selector: FilterSelector): Promise<Response> {
+export async function proxyMcp(
+  request: Request,
+  env: Env,
+  selector: FilterSelector,
+  preReadBody?: string,
+): Promise<Response> {
   const url = new URL(request.url);
   const upstreamParams = new URLSearchParams(url.search);
-  upstreamParams.delete("ns");
+  for (const key of [...upstreamParams.keys()]) {
+    if (key.toLowerCase() === "ns") {
+      upstreamParams.delete(key);
+    }
+  }
   // The code-mode surface is the only surface this door offers; drop
   // any caller request for the flat surface.
   upstreamParams.delete("codemode");
@@ -187,7 +572,7 @@ export async function proxyMcp(request: Request, env: Env, selector: FilterSelec
   let allowed: JsonRpcMessage[] = [];
   let rejected: JsonRpcMessage[] = [];
   if (request.method !== "GET" && request.method !== "HEAD") {
-    const raw = await request.text();
+    const raw = preReadBody !== undefined ? preReadBody : await request.text();
     const gate = gateMcpRequestBody(raw, selector);
     if (gate) {
       bodyText = gate.bodyText;

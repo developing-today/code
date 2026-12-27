@@ -40,7 +40,8 @@ Repository CI runs on `main` only, and the book follows the same policy.
 ### `code-book-docs.yml` — build only
 
 `.github/workflows/code-book-docs.yml` mirrors the fleet book's build job:
-on push to `main` and on `workflow_dispatch`, it builds `.#code-docs`,
+on push to `main`, nightly on its schedule (`17 7 * * *` UTC, tracked in
+`doc/fleet-schedule-registry.md` Surface 4), and on `workflow_dispatch`, it builds `.#code-docs`,
 stages the result, and verifies the rendered site (the index page exists).
 It **never deploys**. Its job is to fail by name on `main` when a chapter
 breaks the build — a missing `SUMMARY.md` target under
@@ -49,10 +50,10 @@ deploy path is involved.
 
 ### `mcpx-docs.yml` — the combined Pages deploy
 
-The deploy lives inside the existing `.github/workflows/mcpx-docs.yml`,
-whose deploy staging gains this book (that staging edit is landed
-separately by the programme coordinator; this book's own change does not
-touch that workflow). The reason is a hard constraint of GitHub Pages:
+The deploy lives inside the existing `.github/workflows/mcpx-docs.yml`
+(running on pushes to `main`, nightly at `17 7 * * *` UTC per
+`doc/fleet-schedule-registry.md` Surface 4, and on `workflow_dispatch`),
+whose deploy staging includes this book alongside all sibling books. The reason is a hard constraint of GitHub Pages:
 
 **One repository has one Pages site, and a Pages deploy replaces the whole
 site.**
@@ -67,8 +68,9 @@ site/          ← the mcpx book, built with siteUrl "/code/"
 site/fleet/    ← the fleet book, built with siteUrl "/code/fleet/"
 site/atlas/    ← the Atlas book, built with siteUrl "/code/atlas/"
 site/id/       ← the ID book, built with siteUrl "/code/id/"
-site/lab/      ← the Lab Book, built with siteUrl "/code/lab/"
 site/code/     ← this book, built with siteUrl "/code/code/"
+site/lab/      ← the Lab Book, built with siteUrl "/code/lab/"
+site/pm/       ← the PM book, built with siteUrl "/code/pm/"
 ```
 
 This book is therefore reached at

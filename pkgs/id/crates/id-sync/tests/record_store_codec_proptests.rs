@@ -5,6 +5,12 @@
 //! and `encode_stored_report`/`decode_stored_report` round-trips, payload digest
 //! verification, truncation refusal, trailing-byte refusal, and single-bit
 //! tamper rejection.
+//!
+//! ABI drift audit (2026-12-26): pure Rust canonical binary codec property
+//! tests for `id_sync::federation::record_store` with no FFI exports or Roc
+//! platform ABI surface (verified against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

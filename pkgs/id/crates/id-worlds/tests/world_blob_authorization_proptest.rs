@@ -12,7 +12,7 @@ use id_worlds::world_blob_authorization::{
     WorldBlobAccessDenied, resolve_world_blob_authorization,
 };
 use id_worlds::world_caller_context::{VerifiedWorldCaller, WorldCallerJurisdiction};
-use id_worlds::world_hub::{HubLimits, OpenFuture, WorldOpener, WorldHub};
+use id_worlds::world_hub::{HubLimits, OpenFuture, WorldHub, WorldOpener};
 use id_worlds::world_session::WorldService;
 use proptest::prelude::*;
 

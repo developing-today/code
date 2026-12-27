@@ -59,6 +59,8 @@ const DOOR_ROUTES: { method: string; path: string; fillingIssue: string }[] = [
   { method: "POST", path: "/v1/feed/publish", fillingIssue: "#18229" },
   { method: "GET", path: "/v1/feed", fillingIssue: "#18229" },
   { method: "GET", path: "/v1/feed/health", fillingIssue: "#18229" },
+  { method: "GET", path: "/v1/mcp/tools", fillingIssue: "#32235" },
+  { method: "POST", path: "/v1/mcp/tools/call", fillingIssue: "#32235" },
 ];
 
 const STUB_ROUTES = DOOR_ROUTES.filter(
@@ -80,7 +82,9 @@ const STUB_ROUTES = DOOR_ROUTES.filter(
     r.path !== "/v1/decisions/sets/:setId/retire" &&
     r.path !== "/v1/feed/publish" &&
     r.path !== "/v1/feed" &&
-    r.path !== "/v1/feed/health",
+    r.path !== "/v1/feed/health" &&
+    r.path !== "/v1/mcp/tools" &&
+    r.path !== "/v1/mcp/tools/call",
 );
 
 test("every door route refuses an unauthenticated request", async () => {

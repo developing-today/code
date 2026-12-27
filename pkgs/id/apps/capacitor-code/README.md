@@ -24,7 +24,7 @@ Type `challenge` (or `challenge 7` to pick a seed, 0–99999) to play eight dete
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "capacitor-code"`, `version = "0.1.0"`, web adapter route `/capacitor-code`):
+Declared in `app.toml` (`id = "capacitor-code"`, `name = "Capacitor and Inductor Code Decoder"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/capacitor-code`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/capacitor-code-web.wasm"`

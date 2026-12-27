@@ -31,7 +31,7 @@ assert.equal(rec.mode, "solo");
 assert.equal(rec.charges, 14);
 assert.ok(rec.tick >= 3);
 assert.notEqual(rec.last_band, "NONE");
-assert.ok(app.snapshot().startsWith("SH1|"));
+assert.ok(app.snapshot().startsWith("SH2|"));
 assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
 
 // Reset returns to the initial state for the same seed.

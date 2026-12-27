@@ -107,3 +107,22 @@ The service uses its configured client tokens and sensitivity ceilings. Use
 `mode: "fts"` for keyword search without an embedding model. This option opens
 the database read-only and uses only its embedded labels and vectors for the
 monolithic backend. With no `--local-db`, the service uses Turso.
+
+## Scheduled CI and maintenance
+
+Alongside `atlas-docs.yml`, `atlas-search` has three recurring scheduled jobs
+inventoried in `doc/fleet-schedule-registry.md` (Surfaces 4 and 7):
+
+- **Rust checks (`.github/workflows/atlas-search-pr.yml`):** runs daily at 07:17 UTC
+  (`17 7 * * *`) and on `workflow_dispatch` (30-minute timeout, basic-tier Rust
+  checks; despite the historical `-pr` filename suffix, there is no `pull_request`
+  trigger).
+- **Worker test suite (`.github/workflows/atlas-search-worker-tests.yml`):** runs
+  daily at 07:17 UTC (`17 7 * * *`) and on `workflow_dispatch` (15-minute timeout,
+  main-tier vitest suite under `pkgs/atlas-search/worker/test/`).
+- **Worker retention cron (`pkgs/atlas-search/worker/wrangler.toml`):** runs every
+  6 hours at `:17` UTC (`17 */6 * * *`) to run the scheduled retention cycle when
+  the `RETAINED` binding is configured.
+
+Update `doc/fleet-schedule-registry.md` (Surfaces 4 and 7) in the same pass whenever
+these schedules or entrypoints change.

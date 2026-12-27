@@ -698,35 +698,37 @@ fn signature_preimage(unsigned: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ComparisonProfile, NamePath};
+    use super::{ComparisonProfile, NameCandidateError, NamePath};
 
-    fn key(component: &str) -> String {
-        NamePath::new([component], ComparisonProfile::NfkcCaseFold)
-            .unwrap()
+    fn key(component: &str) -> Result<String, NameCandidateError> {
+        Ok(NamePath::new([component], ComparisonProfile::NfkcCaseFold)?
             .comparison_key()
-            .remove(0)
+            .remove(0))
     }
 
     #[test]
-    fn full_case_fold_expands_sharp_s() {
+    fn full_case_fold_expands_sharp_s() -> Result<(), NameCandidateError> {
         // The #30372 contract mismatch: lowercase mapping left `ß` alone,
         // so these caseless equivalents produced different lookup keys.
-        assert_eq!(key("Straße"), "strasse");
-        assert_eq!(key("STRASSE"), key("Straße"));
-        assert_eq!(key("STRAẞE"), "strasse");
+        assert_eq!(key("Straße")?, "strasse");
+        assert_eq!(key("STRASSE")?, key("Straße")?);
+        assert_eq!(key("STRAẞE")?, "strasse");
+        Ok(())
     }
 
     #[test]
-    fn full_case_fold_unifies_final_sigma_and_long_s() {
-        assert_eq!(key("ΣΣς"), "σσσ");
-        assert_eq!(key("ſecret"), "secret");
-        assert_eq!(key("ﬀ"), "ff");
+    fn full_case_fold_unifies_final_sigma_and_long_s() -> Result<(), NameCandidateError> {
+        assert_eq!(key("ΣΣς")?, "σσσ");
+        assert_eq!(key("ſecret")?, "secret");
+        assert_eq!(key("ﬀ")?, "ff");
+        Ok(())
     }
 
     #[test]
-    fn full_case_fold_is_idempotent() {
+    fn full_case_fold_is_idempotent() -> Result<(), NameCandidateError> {
         for sample in ["Straße", "ΣΣς", "İstanbul", "ᏸᏹ", "ﬀect", "ǅeněk"] {
-            assert_eq!(key(&key(sample)), key(sample), "{sample}");
+            assert_eq!(key(&key(sample)?)?, key(sample)?, "{sample}");
         }
+        Ok(())
     }
 }

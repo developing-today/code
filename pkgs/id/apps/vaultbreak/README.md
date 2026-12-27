@@ -12,9 +12,9 @@ Pure, zero-I/O, escape-free (`0x1B`-free, <= 78 columns) line-mode design suppor
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
-- `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
+- `program/main.roc` + `program/build.sh` — `roc-world` platform entrypoint (`Game.program`).
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
-- `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
+- `stdio/main.roc` + `stdio/build.sh` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 
 ## Vault Symbols
 
@@ -113,9 +113,11 @@ nix develop ./pkgs/id --command roc check pkgs/id/apps/vaultbreak/stdio/main.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app vaultbreak
 ```
 
+`program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`.
+
 ## Manifest & Platforms
 
 - **Manifest:** `pkgs/id/apps/vaultbreak/app.toml` (`id = "vaultbreak"`, `name = "Vaultbreak"`, `version = "0.1.0"`, `primary_genre = "stealth-puzzle"`, `genres = ["stealth-puzzle", "strategy", "cyberpunk"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/vaultbreak"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/vaultbreak-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc` `wants` returns `"{}"` with no host subscriptions or capability requests, `layout` delegates directly to `view`, and graph triples are emitted passively in `records` JSON)
+- **Purity & permissions:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc:1704` emits `wants = |_m| "{}"` with zero runtime host subscriptions or capability requests, `layout` delegates directly to `view`, and graph triples are emitted passively in `records` JSON under `graph_records` — note the manifest contract tension between `purity = "pure"` + non-empty `permissions` and empty `wants`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (55 `expect` checks via `nix develop ./pkgs/id --command roc test pkgs/id/apps/vaultbreak/game/main.roc`)

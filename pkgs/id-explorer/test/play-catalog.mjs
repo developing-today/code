@@ -84,6 +84,7 @@ export async function playModule(id, bytes, { runs = 3, steps = 120 } = {}) {
   const module = await WebAssembly.compile(bytes);
   const buttons = [...midway.get(id)?.keys ?? [], ...commandPad(id)?.keys ?? []].map(([key]) => key);
   const saves = { checked: 0 };
+  const preview = value => value.length <= 1600 ? value : `${value.slice(0, 800)}…${value.slice(-800)}`;
   for (let run = 1; run <= runs; run++) {
     const seed = CLOCK + BigInt(run * 7919);
     const below = dice(run * 7919);
@@ -114,7 +115,7 @@ export async function playModule(id, bytes, { runs = 3, steps = 120 } = {}) {
           copy.restore(saved);
           saves.checked++;
           const back = copy.snapshot();
-          if (back !== saved) throw new Error(`a save did not load again: ${saved.slice(0, 80)} came back as ${back.slice(0, 80)}`);
+          if (back !== saved) throw new Error(`a save did not load again: ${preview(saved)} came back as ${preview(back)}`);
           copy.view();
         }
       }

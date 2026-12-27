@@ -178,6 +178,13 @@ pub enum GraphCommand {
         #[arg(long)]
         pack: PathBuf,
     },
+    /// Maintain a persistent `id.journal/v1` store: status, witness
+    /// handovers, prefix prunes, retention pins and fork resolution.
+    Journal {
+        /// Journal maintenance operation.
+        #[command(subcommand)]
+        action: crate::commands::graph_journal::GraphJournalAction,
+    },
     /// Merge a verified pack without removing existing local data.
     Unpack {
         /// Input pack.

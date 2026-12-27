@@ -13,6 +13,8 @@
 //!   (`#29663`).
 //! - [`form`]: answering presented forms from the Android shell
 //!   (`#29878`).
+//! - [`chat`]: world chatroom panel frames and recent chat log for the
+//!   Android shell (`#30232`).
 
 /// Native Android input conversion and bounded session queue.
 pub mod android_input;
@@ -49,6 +51,9 @@ pub mod directory;
 
 /// Sharing a joined world with a friend (#32141).
 pub mod share;
+
+/// The phone answers `client.file.read` from a folder the user picks (#32203).
+pub mod file_read;
 
 pub use resume::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,

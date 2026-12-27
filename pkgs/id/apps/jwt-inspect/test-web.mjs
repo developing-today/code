@@ -63,7 +63,7 @@ const before = app.records().lines;
 const head = b64('{"alg":"HS256"}');
 app.update(1, "decode " + head + ".eyJzdWIi!iIxIn0.sig");
 assert.equal(app.records().ok, false);
-assert.equal(app.records().message, "The payload (part 2) is not base64url: it cannot contain '!' at position 9 (character " + (head.length + 10) + " of the token).");
+assert.equal(app.records().message, "ERROR: The payload (part 2) is not base64url: it cannot contain '!' at position 9 (character " + (head.length + 10) + " of the token).");
 assert.deepEqual(app.records().lines, before);
 // Arcade challenge: lab oracle locked (ERROR), hint debt, recorded quit.
 app.update(1, "reset");

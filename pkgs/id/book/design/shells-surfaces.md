@@ -6,16 +6,16 @@ Related chapters: [Design: worlds and the guest runtime](worlds-runtime.md), [De
 
 ## The shell contract is the centre of the design
 
-The contract of record is `2026-10-25T05-54-40Z_reference_shell_contract` (2026-10-25), the prose form of the machine-readable contract in `pkgs/id/contract/shell-contract.v1.json`: contract name `id-shell`, version 1, revision 15. The design fixes these values:
+The contract of record is `2026-10-25T05-54-40Z_reference_shell_contract` (2026-10-25), the prose form of the machine-readable contract in `pkgs/id/contract/shell-contract.v1.json`: contract name `id-shell`, version 1, revision 30 (originally frozen at revision 15 and extended additively through revision 30). The contract fixes these values:
 
 - Protocol: ALPN `/id-world/1`.
-- Transports: three — an iroh QUIC stream, WebSocket at `/ws/world`, and SSH exec channel `id-world/1`.
+- Transports: four — an iroh QUIC stream, WebSocket at `/ws/world`, SSH exec channel `id-world/1`, and the HTTPS session leg (`POST /id/session/{id}` + SSE, added in revision 18, #18618).
 - Maximum frame size: 1 MiB.
 - Session phases: four — opening, query, install, joined.
-- Frame classes: six — event, ephemeral, query, control, admin, delegation.
-- Client and server vocabularies covering join, records, documents, caps, invite, directory, list_worlds, create_world, isolation, cross-world and file-scope admin frames, and compile/install frames.
+- Frame classes: seven — event, blob, ephemeral, query, control, admin, delegation (`blob` added in revision 28).
+- Client and server vocabularies (56 client frames and 47 server frames at revision 30) covering join, preflight negotiation, records, documents, blob uploads, caps, invite, directory, list_worlds, create_world, isolation, cross-world and file-scope admin frames, and compile/install frames.
 
-Conformance is a suite, not an opinion. `pkgs/id/contract/shell-suite.v1.json` names six shells — terminal, browser, native, hardware, tui and android — and states, for each shell, the frame sets it presents and sends, its declared providers, and its workflow. Two shells declare providers in the suite: `native` declares `client.file.read` and `android` declares `client.notify` (#31582). Two golden session transcripts pin the expected exchange: `sessions/terminal.jsonl` with 5 frames and `sessions/native.jsonl` with 7 frames, each running join, snapshot, resize, view, with the native transcript also carrying scene and audio surface payloads. A shell that fails the suite does not join a world; the agents design in [Design: agents in worlds and the MCP bridge](agents-mcp.md) adopts the same rule for agent clients.
+Conformance is a suite, not an opinion. `pkgs/id/contract/shell-suite.v1.json` names six shells — terminal, browser, native, hardware, tui and android — and states, for each shell, the frame sets it presents and sends, its declared providers, and its workflow. Two shells declare providers in the suite: `native` declares `client.file.read` and `android` declares both `client.file.read` (#32203, #32204) and `client.notify` (#31582). Seven golden session transcripts under `pkgs/id/contract/sessions/` pin the expected exchanges: `android.jsonl` (18 frames), `browser.jsonl` (19 frames), `hardware.jsonl` (6 frames), `native.jsonl` (7 frames), `terminal.jsonl` (5 frames), `tui.jsonl` (11 frames), and `tui-reconnect.jsonl` (5 frames). A shell that fails the suite does not join a world; the agents design in [Design: agents in worlds and the MCP bridge](agents-mcp.md) adopts the same rule for agent clients.
 
 ## The four shell lineages
 

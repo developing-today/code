@@ -195,31 +195,42 @@ cloudflare_door_token_file` names a token file — the door has no
    in memory only. The door's base URL is `[secrets]
 cloudflare_door_url`, defaulting to the fleet-hosted Worker. The
    full order is therefore: local broker -> Cloudflare door -> laptop
-   broker -> `bws` -> `op`. A door answer of `found: false` is a
-   fall-through, not a definitive absence — the Cloudflare store is a
-   synced copy and the sync may lag — and a refused or unreachable
-   door fails the leg in seconds (a 10 s per-attempt ceiling, no
-   retry budget) so the chain moves on. The leg reports its name as
-   `cloudflare-secrets-door`, the route name the door's own answer
-   carries.
-3. **`bws` fallback.** `bws secret list` + `get` for the one name (the
+   broker -> opt-in Bitwarden SDK -> `bws` -> `op`. A door answer of
+   `found: false` is a fall-through, not a definitive absence — the
+   Cloudflare store is a synced copy and the sync may lag — and a refused
+   or unreachable door fails the leg in seconds (a 10 s default
+   per-attempt ceiling, configurable via `[secrets]
+cloudflare_door_timeout_secs` or `FLEET_SECRETS_DOOR_TIMEOUT_SECS`
+   with `0` rejected at load, #19391; no retry budget) so the chain moves
+   on. The leg reports its name as `cloudflare-secrets-door`, the route
+   name the door's own answer carries.
+3. **Embedded Bitwarden SDK (opt-in).** When built with the `bws-sdk`
+   feature and explicitly enabled via `[secrets] bws_embedded_read = true`
+   (alongside `[secrets] bws_organization_id`, public routing metadata),
+   `fleet-secrets` queries Bitwarden Secrets Manager directly through the
+   official Rust SDK (`bws_sdk.rs`) before falling back to the `bws` CLI.
+   It is off by default so the CLI chain is unchanged unless opted in.
+4. **`bws` fallback.** `bws secret list` + `get` for the one name (the
    broker's own refresh, by contrast, fills its cache from the list call
-   alone, because the list carries the values). The fallback carries its
-   own credential: the `BWS_ACCESS_TOKEN` environment variable when
-   non-empty, else the on-disk machine-account token file, handed to the
-   `bws` child via its environment. Every wait on a fallback child is
-   bounded: the runners spawn through `run_command_bounded`, which drains
-   the child's pipes on threads, polls it, and kills it at the deadline —
+   alone, because the list carries the values). The binary path can be
+   overridden with `BWS_BIN`. The fallback carries its own credential:
+   the `BWS_ACCESS_TOKEN` environment variable when non-empty, else the
+   on-disk machine-account token file, handed to the `bws` child via its
+   environment. Every wait on a fallback child is bounded: the runners
+   spawn through `run_command_bounded`, which drains the child's pipes on
+   threads, polls it, and kills it at the deadline —
    `SUBPROCESS_ATTEMPT_TIMEOUT`, 10 s per invocation for both the `bws`
    and `op` tiers, plus a 5 s probe bound (`PROGRAM_PROBE_TIMEOUT`) on the
    `bws --version` check that gates program resolution (PR #14362). A
    wedged child therefore fails its tier instead of hanging the client.
-4. **1Password (`op`) backup.** The `op` source closes the chain, so the
+5. **1Password (`op`) backup.** The `op` source closes the chain, so the
    Bitwarden legs stay primary and 1Password is the backup path (#17140).
    Where a vault is named (`FLEET_OP_VAULT` or `[secrets] op_vault`) that
-   vault is read. Where no vault is named but the seat is
-   1Password-provisioned — a service-account token resolves from the
-   seat-local token file — the vault is discovered: a token that can see
+   vault is read, selecting the item field via `FLEET_OP_FIELD` or
+   `[secrets] op_field` (default `credential`). Where no vault is named
+   but the seat is 1Password-provisioned — a service-account token
+   resolves from `OP_SERVICE_ACCOUNT_TOKEN` or the seat-local token
+   file — the vault is discovered: a token that can see
    exactly one vault names it. Zero or several visible vaults name
    nothing, and the source stays off rather than guessing; a seat with no
    token spawns no `op` call at all. A resolution that lands here reports

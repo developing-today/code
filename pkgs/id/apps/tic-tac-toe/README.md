@@ -131,11 +131,12 @@ id world join HOST_NODE --capability TOKEN       # then: /input 34  (plays cell 
 
 ## Manifest & Platforms (`app.toml`)
 
-- **App ID / Version**: `tic-tac-toe` (`0.1.0`)
-- **Web Interface**: `mode = "adapter"`, `route = "/tic-tac-toe"`, `wasm_bundle = "web/tic-tac-toe-web.wasm"`
+- **App ID / Name / Version**: `tic-tac-toe` (`name = "Tic Tac Toe"`, `0.1.0`), `primary_genre = "board"`, `genres = ["board", "strategy"]`
+- **Program**: `[program] kind = "roc-world"`, `source = "program/"`
+- **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/tic-tac-toe"`, `wasm_bundle = "web/tic-tac-toe-web.wasm"`
 - **Supported Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input**: `default_surface = "text"`, `line_mode = true`
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`game/Game.roc:601` returns `wants = |_model| "{}"`; 49 inline `expect` checks in `game/Game.roc`)
 
 ## Adapters (`roc-web-wasm` and `roc-stdio`)
 

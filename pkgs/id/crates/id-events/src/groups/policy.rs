@@ -82,6 +82,7 @@ impl RemoveSuccessor {
 
 /// Options specific to a transfer removal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TransferOpts {
     /// The successor that receives the removed member's grants.
     pub successor: RemoveSuccessor,
@@ -119,6 +120,7 @@ impl RemoveMode {
 
 /// Group policy for explicit member-removal modes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RemovePolicy {
     /// Concrete modes callers may request. `ServerDefault` is not a concrete mode.
     pub allowed_modes: Vec<RemoveModeKind>,
@@ -251,6 +253,7 @@ pub enum Delegation {
 
 /// A key-agreement scheme and its version (design §8.7). A policy with no scheme has `None`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Scheme {
     /// The scheme's name.
     pub name: String,
@@ -272,6 +275,7 @@ impl Scheme {
 /// Which role may change roles and the policy record. Only Admin may, so the field is a rule and
 /// not a choice: [`Policy::is_valid`] refuses any other value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RoleRules {
     /// The least role that may change roles and policy.
     pub change: Role,
@@ -279,6 +283,7 @@ pub struct RoleRules {
 
 /// A group's policy record.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Policy {
     /// The most members the group may have. `None` means no cap. Only an Admin may change it.
     pub member_cap: Option<usize>,
@@ -591,5 +596,106 @@ mod tests {
             };
             assert!(!policy.is_valid());
         }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn policy_and_sub_structs_round_trip_and_reject_unknown_field() {
+        let transfer = TransferOpts {
+            successor: RemoveSuccessor::Member([0x11; 32]),
+        };
+        let mut transfer_val = serde_json::to_value(transfer).unwrap();
+        assert_eq!(
+            serde_json::from_value::<TransferOpts>(transfer_val.clone()).unwrap(),
+            transfer
+        );
+        transfer_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<TransferOpts>(transfer_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let remove_policy = RemovePolicy::default();
+        let mut rp_val = serde_json::to_value(&remove_policy).unwrap();
+        assert_eq!(
+            serde_json::from_value::<RemovePolicy>(rp_val.clone()).unwrap(),
+            remove_policy
+        );
+        rp_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<RemovePolicy>(rp_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let scheme = Scheme {
+            name: "mls".to_owned(),
+            version: 1,
+        };
+        let mut scheme_val = serde_json::to_value(&scheme).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Scheme>(scheme_val.clone()).unwrap(),
+            scheme
+        );
+        scheme_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<Scheme>(scheme_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let role_rules = RoleRules {
+            change: Role::Admin,
+        };
+        let mut rr_val = serde_json::to_value(role_rules).unwrap();
+        assert_eq!(
+            serde_json::from_value::<RoleRules>(rr_val.clone()).unwrap(),
+            role_rules
+        );
+        rr_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<RoleRules>(rr_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
+
+        let policy = Policy::default();
+        let mut policy_val = serde_json::to_value(&policy).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Policy>(policy_val.clone()).unwrap(),
+            policy
+        );
+        policy_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        assert!(
+            serde_json::from_value::<Policy>(policy_val)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown field")
+        );
     }
 }

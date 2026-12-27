@@ -55,7 +55,7 @@ Declared in `app.toml` (`id = "rain-diver"`, `name = "Rain Diver"`, `version = "
 
 - **Supported platforms:** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/rain-diver-web.wasm`), `roc-stdio` (`stdio/main.roc`)
 - **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** returns `"{}"` when `phase != "in_progress" or paused or show_help or (ticks == 0 and pending == "")`, and `{"v":1,"subscribe":["time.tick:<ms>"],"requests":[]}` while active (`650` / `510` / `380` ms by skill, faster in later loops).
+- **Host capability subscription (`wants`):** `game/Game.roc:702` returns `"{}"` when `phase != "in_progress" or paused or show_help or (ticks == 0 and pending == "")`, and `{"v":1,"subscribe":["time.tick:<ms>"],"requests":[]}` while active (`650` / `510` / `380` ms by skill, faster in later loops); `game/Game.roc` defines 43 inline `expect` checks.
 
 ## Build and test
 

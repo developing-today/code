@@ -11,7 +11,8 @@ climbs, and lean back to stop a nose dive on descents.
 
 Declared in `app.toml`:
 
-- `id`: `"stunt-bike-trials"`, `route`: `"/stunt-bike-trials"`, `mode`: `"adapter"`
+- `id`: `"stunt-bike-trials"`, `name`: `"Stunt Bike Trials"`, `version`: `"0.1.0"`, `primary_genre`: `"arcade"`, `genres`: `["arcade", "simulation"]`
+- `[program]`: `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]`: `mode = "adapter"`, `route = "/stunt-bike-trials"`
 - `supported`: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - `default_surface`: `"text"`, `line_mode`: `true`, `wasm_bundle`: `"web/stunt-bike-trials-web.wasm"`
 - `purity`: `"impure"`, `permissions`: `["time.tick"]`

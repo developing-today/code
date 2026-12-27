@@ -47,7 +47,7 @@ pub fn socket_path(root: &Path) -> PathBuf {
 
 /// One operator act, sent as one JSON line.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ControlRequest {
     /// The per-state census.
     List,
@@ -272,6 +272,7 @@ pub enum ControlRequest {
 
 /// The host's answer, sent as one JSON line.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ControlResponse {
     /// The act was done.
     pub ok: bool,
@@ -1235,5 +1236,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn control_request_and_response_reject_unknown_fields() {
+        assert!(
+            serde_json::from_str::<ControlRequest>(r#"{"op":"list","escalate":true}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<ControlRequest>(
+                r#"{"op":"start","world":"w","actor":"ops","sudo":true}"#,
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<ControlResponse>(r#"{"ok":true,"injected_role":"admin"}"#,)
+                .is_err()
+        );
     }
 }

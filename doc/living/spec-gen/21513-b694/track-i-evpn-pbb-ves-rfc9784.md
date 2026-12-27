@@ -1,7 +1,7 @@
 # RFC 9784: Virtual Ethernet Segments for EVPN and Provider Backbone Bridge EVPN
 
 - **Batch / Track**: `21513-b694` / Track I (`I916-I918`)
-- **Primary Source**: RFC 9784 -- *Virtual Ethernet Segments for EVPN and Provider Backbone Bridge EVPN* (A. Sajassi, P. Brissette, R. Schell, J. Drake, J. Rabadan; IETF BESS WG; June 2025; Proposed Standard)
+- **Primary Source**: RFC 9784 -- _Virtual Ethernet Segments for EVPN and Provider Backbone Bridge EVPN_ (A. Sajassi, P. Brissette, R. Schell, J. Drake, J. Rabadan; IETF BESS WG; June 2025; Proposed Standard)
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9784/
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -18,15 +18,15 @@ RFC 9784 extends EVPN (RFC 7432), PBB-EVPN (RFC 7623), and EVPN over IP (RFC 836
 
 ## 2. Core Functional Requirements (R1a-R7a)
 
-| Req ID | Area | Normative Requirement |
-| --- | --- | --- |
-| R1a | Mixed redundancy on ENNI | A PE MUST support single-homed and Single-Active multi-homed vESes concurrently on the same physical ENNI; it MAY also support All-Active vESes on that ENNI. |
-| R2a | Local switching | A PE MUST support local switching among vESes belonging to the same EVI on the same physical ENNI. |
-| R3a-R3d | Service interface mapping | Each EVC or PW mapped to a vES MUST support either a single Broadcast Domain (BD) or a VLAN-aware bundle service interface, preserving distinct per-EVC/per-PW tag boundaries. |
-| R4a-R4b | DF election | Designated Forwarder (DF) election MUST run per `(vESI, Ethernet Tag)` across `m` EVCs spanning `n` ENNIs on `p` PEs (`n >= p >= m >= 2`). The default DF election wait timer is 3 seconds, and the baseline modulo algorithm is `(V mod N) = i`. |
-| R5a-R5b | Independent OAM | EVC health MUST be monitored independently via Ethernet OAM (RFC 7023); MPLS LSP / PW access links MUST be monitored via RFC 4377 / RFC 6310 mechanisms so individual vES failures are detected without tearing down the parent ENNI. |
-| R6a-R6d | Failure isolation & MAC flush | Failure of a single-homed or All-Active vES MUST NOT trigger MAC flush for unaffected segments; failure of a Single-Active vES flushes only the impacted I-SID / C-MAC entries. |
-| R7a | Fast convergence | Physical ENNI / port failures affecting large numbers of vESes MUST support mass-withdraw fast convergence without flooding BGP with individual per-vES withdrawals. |
+| Req ID  | Area                          | Normative Requirement                                                                                                                                                                                                                             |
+| ------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R1a     | Mixed redundancy on ENNI      | A PE MUST support single-homed and Single-Active multi-homed vESes concurrently on the same physical ENNI; it MAY also support All-Active vESes on that ENNI.                                                                                     |
+| R2a     | Local switching               | A PE MUST support local switching among vESes belonging to the same EVI on the same physical ENNI.                                                                                                                                                |
+| R3a-R3d | Service interface mapping     | Each EVC or PW mapped to a vES MUST support either a single Broadcast Domain (BD) or a VLAN-aware bundle service interface, preserving distinct per-EVC/per-PW tag boundaries.                                                                    |
+| R4a-R4b | DF election                   | Designated Forwarder (DF) election MUST run per `(vESI, Ethernet Tag)` across `m` EVCs spanning `n` ENNIs on `p` PEs (`n >= p >= m >= 2`). The default DF election wait timer is 3 seconds, and the baseline modulo algorithm is `(V mod N) = i`. |
+| R5a-R5b | Independent OAM               | EVC health MUST be monitored independently via Ethernet OAM (RFC 7023); MPLS LSP / PW access links MUST be monitored via RFC 4377 / RFC 6310 mechanisms so individual vES failures are detected without tearing down the parent ENNI.             |
+| R6a-R6d | Failure isolation & MAC flush | Failure of a single-homed or All-Active vES MUST NOT trigger MAC flush for unaffected segments; failure of a Single-Active vES flushes only the impacted I-SID / C-MAC entries.                                                                   |
+| R7a     | Fast convergence              | Physical ENNI / port failures affecting large numbers of vESes MUST support mass-withdraw fast convergence without flooding BGP with individual per-vES withdrawals.                                                                              |
 
 ## 3. PBB-EVPN B-MAC Assignment and C-MAC Flush
 

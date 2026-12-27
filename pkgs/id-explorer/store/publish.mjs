@@ -24,8 +24,8 @@ const pageTemplate = `
   <button type="button">Remove page</button>
 `;
 
-// Browser-safe mirror of GENRE_CATALOG in ../src/store.mjs (build-starter.sh
-// copies store/ standalone without src/). Keep sorted and excluding "default".
+// Single canonical source of truth for GENRE_CATALOG (shared with ../src/store.mjs
+// and ./store.mjs without duplicating the list). Keep sorted and excluding "default".
 export const GENRE_CATALOG = Object.freeze([
   "action", "action-roguelike", "adventure", "arcade", "automation",
   "bbs-door", "beat-em-up", "board", "bot-wars", "bullet-heaven",

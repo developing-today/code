@@ -150,6 +150,28 @@ export async function queryRunsPublicRank(db, { appId, settingsHash = null, scor
   return { rank: higher + 1, totalPlayers };
 }
 
+/**
+ * Aggregate completed public replays per app from D1 `runs_public`.
+ * Returns a Map<string, number> mapping `app_id` to ended public replay count.
+ */
+export async function publicReplayCounts(db) {
+  const counts = new Map();
+  if (!db || typeof db.prepare !== "function") return counts;
+  if (typeof db.batch === "function") await initD1(db);
+  const stmt = db.prepare(
+    "SELECT app_id, COUNT(*) AS replays FROM runs_public WHERE status = 'ended' GROUP BY app_id",
+  );
+  const res = await stmt.all();
+  const rows = Array.isArray(res?.results) ? res.results : Array.isArray(res) ? res : [];
+  for (const row of rows) {
+    if (typeof row?.app_id === "string" && row.app_id && !isPoolApp(row.app_id)) {
+      const n = Number(row.replays ?? 0);
+      if (Number.isSafeInteger(n) && n > 0) counts.set(row.app_id, n);
+    }
+  }
+  return counts;
+}
+
 function createDoTables(sql) {
   sql.exec(`CREATE TABLE IF NOT EXISTS run_heads (
     run_id TEXT PRIMARY KEY,
@@ -312,9 +334,10 @@ function validateStartHeader(body) {
     }
   }
   const isPool = isPoolApp(raw.appId);
-  const publicGraph = isPool ? false : (raw.consent?.publicGraph ?? true);
+  const privateArchive = raw.consent?.privateArchive ?? true;
+  const publicGraph = isPool ? false : (privateArchive && raw.consent?.publicGraph !== false);
   const consent = {
-    privateArchive: raw.consent?.privateArchive ?? true,
+    privateArchive,
     publicGraph,
     ...(raw.consent?.replicate === true && publicGraph ? { replicate: true } : {}),
   };

@@ -12,6 +12,14 @@ python3 -I doc/2026-11-13T03-20-24Z_design_pm-stack-fleet-orchestration/validati
 
 The defaults are `--seed 9196 --cases 1000 --draws 20000`; all three options are declared, abbreviations/extra args are rejected, and case/draw counts must be positive. Parsing and range checks happen before fixture reads. The explicitly requested larger validation run is recorded in the committed report:
 
+The selected batch-claim design default has a named text oracle:
+
+```bash
+python3 -I doc/2026-11-13T03-20-24Z_design_pm-stack-fleet-orchestration/validation/test_design_decisions.py
+```
+
+It checks that the component states the cap, the measurement gate for changing it, and the fact that this design decision does not change runtime behavior.
+
 ```bash
 python3 -I doc/2026-11-13T03-20-24Z_design_pm-stack-fleet-orchestration/validation/experiment.py \
   --seed 9196 --cases 5000 --draws 50000 > \

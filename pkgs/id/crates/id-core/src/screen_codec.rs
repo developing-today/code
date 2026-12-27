@@ -1,6 +1,6 @@
-//! Versioned MessagePack encoding for the transport-neutral F12.11 screen patch.
+//! Versioned `MessagePack` encoding for the transport-neutral F12.11 screen patch.
 //!
-//! Version 1 is the plain MessagePack frame. Version 2 wraps the same
+//! Version 1 is the plain `MessagePack` frame. Version 2 wraps the same
 //! version-1 frame in an envelope naming its compression, so a compressed
 //! frame is self-describing: `{version: 2, compression, payload}`. A
 //! compressed frame is emitted only when the complete compressed frame is
@@ -14,14 +14,16 @@ use serde_bytes::ByteBuf;
 
 use crate::world_presentation::{ScreenPatch, ScreenPatchV2};
 
-/// Version of the MessagePack screen-patch wire representation.
+/// Version of the `MessagePack` screen-patch wire representation.
 pub const SCREEN_CODEC_VERSION: u8 = 1;
 /// Version of the compressed screen-patch envelope: the payload is the
-/// version-1 MessagePack frame, compressed as named by `compression`.
+/// version-1 `MessagePack` frame, compressed as named by `compression`.
 pub const SCREEN_CODEC_VERSION_COMPRESSED: u8 = 2;
 /// No compression: the version-2 payload is the version-1 frame as-is.
 pub const COMPRESSION_NONE: u8 = 0;
-/// Raw DEFLATE (RFC 1951) of the version-1 frame. Raw DEFLATE is what the
+/// Raw DEFLATE (RFC 1951) of the version-1 frame.
+///
+/// Raw DEFLATE is what the
 /// browser's `DecompressionStream("deflate-raw")` decodes, so the same bytes
 /// serve the Rust transports and the browser with no extra dependency.
 pub const COMPRESSION_DEFLATE: u8 = 1;
@@ -49,7 +51,7 @@ pub enum ScreenCodecError {
     /// The encoded frame exceeds the shared session frame limit.
     #[error("screen frame exceeds the 1 MiB limit")]
     TooLarge,
-    /// The payload is not exactly one valid MessagePack value.
+    /// The payload is not exactly one valid `MessagePack` value.
     #[error("invalid MessagePack screen frame: {0}")]
     Invalid(#[from] rmp_serde::decode::Error),
     /// A serialization error occurred while encoding a screen patch.
@@ -64,7 +66,7 @@ pub enum ScreenCodecError {
     /// A compression or decompression I/O error occurred.
     #[error("screen frame compression failed: {0}")]
     Compression(#[from] std::io::Error),
-    /// The MessagePack value has trailing bytes after its one complete value.
+    /// The `MessagePack` value has trailing bytes after its one complete value.
     #[error("trailing bytes after screen frame")]
     TrailingBytes,
     /// A Screen v2 tagged frame carries an invalid semantic tag set
@@ -73,7 +75,7 @@ pub enum ScreenCodecError {
     InvalidTags(String),
 }
 
-/// Encodes a patch as one versioned MessagePack value.
+/// Encodes a patch as one versioned `MessagePack` value.
 pub fn encode_patch(patch: &ScreenPatch) -> Result<Vec<u8>, ScreenCodecError> {
     let bytes = rmp_serde::to_vec_named(&VersionedPatch {
         version: SCREEN_CODEC_VERSION,
@@ -85,7 +87,7 @@ pub fn encode_patch(patch: &ScreenPatch) -> Result<Vec<u8>, ScreenCodecError> {
     Ok(bytes)
 }
 
-/// Decodes one bounded, versioned MessagePack patch value.
+/// Decodes one bounded, versioned `MessagePack` patch value.
 pub fn decode_patch(bytes: &[u8]) -> Result<ScreenPatch, ScreenCodecError> {
     if bytes.len() > MAX_SCREEN_FRAME_BYTES {
         return Err(ScreenCodecError::TooLarge);
@@ -116,8 +118,10 @@ struct OwnedVersionedTaggedPatch {
     patch: ScreenPatchV2,
 }
 
-/// Encodes a Screen v2 tagged patch as one versioned MessagePack value
-/// (#14731 slice 5). The envelope is the codec's version-1 shape; the
+/// Encodes a Screen v2 tagged patch as one versioned `MessagePack` value
+/// (#14731 slice 5).
+///
+/// The envelope is the codec's version-1 shape; the
 /// patch inside is the Screen v2 representation (`patch.version == 2`,
 /// every cell carrying its semantic tags). The patch is validated
 /// before encoding, so an invalid tag set never reaches the wire.
@@ -136,7 +140,9 @@ pub fn encode_tagged_patch(patch: &ScreenPatchV2) -> Result<Vec<u8>, ScreenCodec
 }
 
 /// Decodes one bounded Screen v2 tagged patch value, validating the
-/// Screen version and every cell's tag set. A version-1 patch frame is
+/// Screen version and every cell's tag set.
+///
+/// A version-1 patch frame is
 /// rejected here (its cells carry no `tags` field, which the v2 shape
 /// requires), and [`decode_patch`] conversely rejects a tagged frame:
 /// neither decoder silently drops tags by downgrading the other.
@@ -162,6 +168,8 @@ pub fn decode_tagged_patch(bytes: &[u8]) -> Result<ScreenPatchV2, ScreenCodecErr
     Ok(frame.patch)
 }
 
+/// One negotiated binary view frame (F12.11 phase 3, #12242).
+///
 /// One negotiated binary view frame (F12.11 phase 3, #12242): the
 /// `ScreenPatch` a `view` server frame carries, plus the envelope
 /// fields that frame carries alongside the patch — the world-event
@@ -200,7 +208,7 @@ struct OwnedVersionedViewPatch {
     frame: ViewPatchFrame,
 }
 
-/// Encodes a view frame as one versioned MessagePack value.
+/// Encodes a view frame as one versioned `MessagePack` value.
 pub fn encode_view_patch(frame: &ViewPatchFrame) -> Result<Vec<u8>, ScreenCodecError> {
     let bytes = rmp_serde::to_vec_named(&VersionedViewPatch {
         version: SCREEN_CODEC_VERSION,
@@ -212,7 +220,7 @@ pub fn encode_view_patch(frame: &ViewPatchFrame) -> Result<Vec<u8>, ScreenCodecE
     Ok(bytes)
 }
 
-/// Decodes one bounded, versioned MessagePack view frame, plain
+/// Decodes one bounded, versioned `MessagePack` view frame, plain
 /// (version 1) or compressed (version 2).
 pub fn decode_view_patch(bytes: &[u8]) -> Result<ViewPatchFrame, ScreenCodecError> {
     if bytes.len() > MAX_SCREEN_FRAME_BYTES {
@@ -235,7 +243,7 @@ struct VersionProbe {
     version: u8,
 }
 
-/// Decodes one bounded, versioned MessagePack view frame in the plain
+/// Decodes one bounded, versioned `MessagePack` view frame in the plain
 /// version-1 shape.
 fn decode_v1_view_patch(bytes: &[u8]) -> Result<ViewPatchFrame, ScreenCodecError> {
     if bytes.len() > MAX_SCREEN_FRAME_BYTES {
@@ -270,7 +278,9 @@ struct OwnedVersionedCompressedViewPatch {
 
 /// Encodes a view frame, compressing it only when the complete compressed
 /// frame is smaller than the uncompressed version-1 frame (F12.11 phase 4,
-/// #805; design `doc/2026-11-01_design_id805.md` §2.3). The returned bytes
+/// #805; design `doc/2026-11-01_design_id805.md` §2.3).
+///
+/// The returned bytes
 /// are either the version-1 frame or a version-2 envelope
 /// `{version: 2, compression: 1, payload}` whose payload is the raw-DEFLATE
 /// (RFC 1951) of the version-1 frame. Small frames come back byte-identical
@@ -762,6 +772,13 @@ mod tests {
     fn tagged_patch_decode_rejects_invalid_tag_sets() {
         use super::{decode_tagged_patch, encode_tagged_patch};
         use crate::world_presentation::{TaggedCellRun, TaggedScreenCell};
+        // Raw wire envelope for the decode-side check below, bypassing
+        // encode_tagged_patch's validation.
+        #[derive(serde::Serialize)]
+        struct RawEnvelope<'a> {
+            version: u8,
+            patch: &'a crate::world_presentation::ScreenPatchV2,
+        }
         // Hand-built patch bypassing TaggedScreenCell::new validation.
         let bad = crate::world_presentation::ScreenPatchV2 {
             version: 2,
@@ -784,13 +801,8 @@ mod tests {
             encode_tagged_patch(&bad),
             Err(ScreenCodecError::InvalidTags(_))
         ));
-        // The same shape arriving from the wire: serialize it raw
-        // (bypassing encode_tagged_patch's validation) and decode.
-        #[derive(serde::Serialize)]
-        struct RawEnvelope<'a> {
-            version: u8,
-            patch: &'a crate::world_presentation::ScreenPatchV2,
-        }
+        // The same shape arriving from the wire: serialize the raw
+        // envelope (defined at the top of this test) and decode.
         let raw = rmp_serde::to_vec_named(&RawEnvelope {
             version: 1,
             patch: &bad,

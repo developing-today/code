@@ -43,11 +43,11 @@ Snapshots keep legacy `RR1` replay compatibility for classic Stage 1 saves — `
 
 ## Hosts and checks
 
-`app.toml` registers `id = "ribbon-rush"` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/ribbon-rush"`) for `roc-world`, `roc-web-wasm`, and `roc-stdio`, using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/ribbon-rush-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]`.
+`app.toml` registers `id = "ribbon-rush"`, `name = "Ribbon Rush"` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/ribbon-rush"`) for `roc-world`, `roc-web-wasm`, and `roc-stdio`, using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/ribbon-rush-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]`.
 
 `wants` subscribes to `time.tick` (`600` / `420` / `300` ms) only when `turns > 0 and phase == "in_progress" and !paused and !show_help`.
 
-From `pkgs/id/apps/ribbon-rush`:
+From `pkgs/id/apps/ribbon-rush` (`game/Game.roc` carries 58 inline `expect` tests):
 
 ```sh
 roc test game/main.roc

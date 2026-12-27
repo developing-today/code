@@ -1,3 +1,8 @@
+//! ABI.md drift audit (Run 116, 2026-12-27T01:11:27Z, base_sha a3412fa9720c): pure safe Rust
+//! integration test for `id_core::migration_control` phase/version/epoch transitions
+//! with zero `unsafe` blocks, FFI exports, or Roc host shims; zero drift against
+//! `pkgs/id/examples/roc-world/ABI.md` and `pkgs/id/examples/roc-web-wasm/ABI.md`.
+//! Refs #20792, Refs #20785
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use id_core::migration_control::{

@@ -207,6 +207,12 @@ export const HOSTED_DOORS: HostedDoor[] = [
     fillingIssue: "#18229",
     state: "live",
   },
+  {
+    id: "mcp-tools",
+    routes: ["GET /v1/mcp/tools", "POST /v1/mcp/tools/call"],
+    fillingIssue: "#32235",
+    state: "live",
+  },
 ];
 
 interface NativeDomain {

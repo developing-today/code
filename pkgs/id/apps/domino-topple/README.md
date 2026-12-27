@@ -20,7 +20,7 @@ Scoring scales with level so escalation pays: a win scores a base of 600/1000/15
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "domino-topple"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/domino-topple`, `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`):
+Declared in `app.toml` (`id = "domino-topple"`, `name = "Domino Topple"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/domino-topple"`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/domino-topple-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`):
 
 | Platform       | Entrypoint         | Build script            | Output                       |
 | -------------- | ------------------ | ----------------------- | ---------------------------- |
@@ -28,7 +28,7 @@ Declared in `app.toml` (`id = "domino-topple"`, `version = "0.1.0"`, `kind = "ro
 | `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/domino-topple-web.wasm` |
 | `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/domino-topple-stdio`  |
 
-All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text board. Run unit tests with:
+All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text board. Run the 71 inline `expect` tests in `game/Game.roc` with:
 
 ```sh
 (source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)

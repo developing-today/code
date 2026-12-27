@@ -52,27 +52,24 @@ The view always shows a `GOAL:` line (clear floor 10; each floor's ward needs 2 
 ## Snapshot, Restore & Capabilities
 
 - **Snapshot / Restore (`game/Game.roc`):** `snapshot` emits `AL1|<base_seed>|<fnv1a64_checksum>|<escaped_cmds>` where `%`, `|`, and `\n` in commands are percent-escaped (`%25`, `%7C`, `%0A`) and `<fnv1a64_checksum>` is the 64-bit FNV-1a digest of `<base_seed>|<escaped_cmds>`. `restore` verifies the `AL1|` prefix and checksum, replays the command log from `init(seed)`, and requires an exact round-trip match (`snapshot(replayed) == raw`), falling back to `init(0)` on any mismatch. Empty input is logged as the replayable `noop` command so its feedback notice round-trips exactly; the `AL1` format is unchanged and legacy snapshots replay identically.
-- **`wants` (`game/Game.roc`):** Always returns `{"v":1,"subscribe":[],"requests":[]}` (no live capability subscriptions or requests are emitted by the guest).
+- **`wants` (`game/Game.roc:2242`):** Always returns `{"v":1,"subscribe":[],"requests":[]}` (no live capability subscriptions or requests are emitted by the guest).
 
 ## Manifest (`app.toml`) & Verification
 
 - **App metadata:** `id = "abyss-ledger"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "rpg", "dungeon-crawler"]`, `[program] kind = "roc-world"`, `source = "program/"`.
 - **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/abyss-ledger"`.
 - **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/abyss-ledger-web.wasm"`.
-- **Purity & permissions:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]` (note: `game/Game.roc` `wants` currently returns an empty subscription/request document).
-- **Targets & inline checks:**
-  - `program/main.roc` (`roc-world`)
-  - `web/main.roc` + `web/build.sh` (`roc-web-wasm`)
-  - `stdio/main.roc` (`roc-stdio`, uses `Game.stdio_program`)
-  - `20` inline `expect` checks in `game/Game.roc`, including playing a win (ward satisfied on floor 10, step on `>`, `next`) and a loss (poison ticks the last HP away, `next`) to completion.
+- **Purity & permissions:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]`; note the code-level discrepancy that `game/Game.roc:2242` unconditionally returns `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` with zero runtime `graph`/`graph.read` requests.
+- **Targets, builds & checks:**
+  - `program/main.roc` + `program/build.sh` (`roc-world`, delegates to `pkgs/id/scripts/build-midway.sh`)
+  - `web/main.roc` + `web/build.sh` (`roc-web-wasm`, delegates to `pkgs/id/scripts/build-midway.sh`)
+  - `stdio/main.roc` + `stdio/build.sh` (`roc-stdio`, uses `Game.stdio_program`, delegates to `pkgs/id/scripts/build-midway.sh`)
+  - `node pkgs/id/apps/abyss-ledger/test-web.mjs` (verifies web WASM panel round-trip, movement, ledger view, and snapshot/restore against `web/abyss-ledger-web.wasm`)
+  - `roc test pkgs/id/apps/abyss-ledger/game/main.roc` runs the `20` inline `expect` checks in `game/Game.roc`, including playing a win (ward satisfied on floor 10, step on `>`, `next`) and a loss (poison ticks the last HP away, `next`) to completion.
 
 ```bash
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app abyss-ledger
 ```
-
-## Manifest metadata
-
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/abyss-ledger` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and `wasm_bundle = "web/abyss-ledger-web.wasm"`.
 
 ## Host ABI & Platform Contracts
 

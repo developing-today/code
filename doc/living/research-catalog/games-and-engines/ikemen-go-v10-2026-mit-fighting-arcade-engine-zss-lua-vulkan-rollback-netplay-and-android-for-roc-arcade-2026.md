@@ -9,7 +9,7 @@
   - [IKEMEN GO Releases (`v1.0.0`, Sep 11, 2026 + Dec 25, 2026 nightly)](https://github.com/ikemen-engine/Ikemen-GO/releases)
   - [IKEMEN GO Official Site](https://ikemen-engine.github.io/)
   - [IKEMEN GO Wiki: Lua Scripting API](https://github.com/ikemen-engine/Ikemen-GO/wiki/Lua)
-  - [IKEMEN GO Wiki: New State Controllers (Rollback & Video Caveats)](https://github.com/ikemen-engine/Ikemen-GO/wiki/State-controllers-(new))
+  - [IKEMEN GO Wiki: New State Controllers (Rollback & Video Caveats)](<https://github.com/ikemen-engine/Ikemen-GO/wiki/State-controllers-(new)>)
   - [Issue `#3457`: Rollback Replay Tracking (`v1.0.0-rc.1`)](https://github.com/ikemen-engine/Ikemen-GO/issues/3457)
   - [Issue `#1827`: ZSS Compiler Helper Parsing Fix](https://github.com/ikemen-engine/Ikemen-GO/issues/1827)
   - [MUGEN Database: I.K.E.M.E.N Architecture & Modes](https://mugen.fandom.com/wiki/I.K.E.M.E.N)
@@ -56,13 +56,13 @@ IKEMEN GO's cleanest architectural lesson for fighting and action-arcade runtime
 
 ## Trade-Offs, Failure Modes & Cross-Platform Limits
 
-| Dimension | IKEMEN GO `v1.0.0` (Go) | M.U.G.E.N 1.1 Beta | Ebitengine 2.10 (Go) | Custom Rust/Roc Host + GGRS |
-| :--- | :--- | :--- | :--- | :--- |
-| **License & Asset Boundary** | MIT engine + CC-BY 3.0 motif + LGPL v2.1 FFmpeg (`src_ffmpeg.tar.gz`) | Closed-source freeware | Apache-2.0 (pure Go) | MIT/Apache-2.0 (zero LGPL deps) |
-| **Fighting-Game Primitives** | Built-in pushboxes, hitdefs, state bytecode (CNS/ZSS), 20+ yrs content | Built-in CNS/CMD | Build from scratch | Build from scratch in Roc/Rust |
-| **Netplay** | Experimental rollback + delay-based (versus & co-op) | None native | External / custom | Deterministic GGRS over WebRTC/UDP |
-| **Desktop & Mobile** | Win x64, Linux x64, macOS arm64, Android 13 arm64, iOS 17 arm64 | Windows x86 only | Win/Mac/Linux/Android/iOS/Wasm | Win/Mac/Linux/Android/Wasm |
-| **WebAssembly / Browser** | **Not supported** (native GL/Vulkan + FFmpeg + CGO) | Not supported | Supported (`wasm32`) | First-class (`wasm32` + WebGPU) |
+| Dimension                    | IKEMEN GO `v1.0.0` (Go)                                                | M.U.G.E.N 1.1 Beta     | Ebitengine 2.10 (Go)           | Custom Rust/Roc Host + GGRS        |
+| :--------------------------- | :--------------------------------------------------------------------- | :--------------------- | :----------------------------- | :--------------------------------- |
+| **License & Asset Boundary** | MIT engine + CC-BY 3.0 motif + LGPL v2.1 FFmpeg (`src_ffmpeg.tar.gz`)  | Closed-source freeware | Apache-2.0 (pure Go)           | MIT/Apache-2.0 (zero LGPL deps)    |
+| **Fighting-Game Primitives** | Built-in pushboxes, hitdefs, state bytecode (CNS/ZSS), 20+ yrs content | Built-in CNS/CMD       | Build from scratch             | Build from scratch in Roc/Rust     |
+| **Netplay**                  | Experimental rollback + delay-based (versus & co-op)                   | None native            | External / custom              | Deterministic GGRS over WebRTC/UDP |
+| **Desktop & Mobile**         | Win x64, Linux x64, macOS arm64, Android 13 arm64, iOS 17 arm64        | Windows x86 only       | Win/Mac/Linux/Android/iOS/Wasm | Win/Mac/Linux/Android/Wasm         |
+| **WebAssembly / Browser**    | **Not supported** (native GL/Vulkan + FFmpeg + CGO)                    | Not supported          | Supported (`wasm32`)           | First-class (`wasm32` + WebGPU)    |
 
 ### Key Failure Modes & Engineering Gotchas
 

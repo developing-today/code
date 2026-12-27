@@ -86,6 +86,7 @@ pub const RATE_WINDOW_MS: u64 = 60_000;
 /// downward from the defaults and the platform sets the ceilings
 /// ([`ShareServingLimits::effective`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ShareServingLimits {
     /// Maximum objects served in one reader fetch.
     pub max_objects_per_fetch: u64,
@@ -137,6 +138,7 @@ impl ShareServingLimits {
 /// type has no compiled-in default — a deployment constructs it
 /// explicitly from its own configuration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OwnerAggregateLimits {
     /// Maximum objects served across all of the owner's shares per
     /// window.
@@ -250,6 +252,7 @@ impl FetchCap {
 /// including when the page lands exactly on a cap with nothing left
 /// over, which is a completion, not a cap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FetchPage {
     /// Index of the page's first object within the snapshot cut.
     pub start: u64,
@@ -355,7 +358,7 @@ pub fn plan_fetch(object_sizes: &[u64], from: u64, limits: &ShareServingLimits) 
 /// a reader (and the owner's accounting surface) can match on them
 /// across versions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum ServingRefusal {
     /// The reader is over the share's request-rate cap; retry after
     /// the named delay (milliseconds until the window opens).
@@ -1243,6 +1246,45 @@ mod tests {
         assert_eq!(
             ServingRefusal::OwnerConcurrencyExceeded.retry_after_ms(),
             None
+        );
+    }
+
+    #[test]
+    fn serde_rejects_unknown_fields_on_serving_limits_wire_types() {
+        let valid_share = ShareServingLimits::v1_defaults();
+        let share_json = serde_json::to_string(&valid_share).unwrap();
+        let roundtrip: ShareServingLimits = serde_json::from_str(&share_json).unwrap();
+        assert_eq!(roundtrip, valid_share);
+
+        assert!(
+            serde_json::from_str::<ShareServingLimits>(
+                r#"{"max_objects_per_fetch":100,"max_bytes_per_fetch":1024,"max_requests_per_minute":10,"bypass_ceiling":true}"#,
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<OwnerAggregateLimits>(
+                r#"{"max_objects_per_window":100,"max_bytes_per_window":1024,"window_ms":60000,"max_concurrent_fetches":4,"unlimited":true}"#,
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_str::<FetchPage>(
+                r#"{"start":0,"objects":1,"bytes":10,"capped_by":null,"resume_from":null,"override_cap":true}"#,
+            )
+            .is_err()
+        );
+        let valid_refusal = ServingRefusal::RateLimited { retry_after_ms: 42 };
+        let refusal_json = serde_json::to_string(&valid_refusal).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ServingRefusal>(&refusal_json).unwrap(),
+            valid_refusal
+        );
+        assert!(
+            serde_json::from_str::<ServingRefusal>(
+                r#"{"rate_limited":{"retry_after_ms":42,"bypass_rate_limit":true}}"#,
+            )
+            .is_err()
         );
     }
 }

@@ -4,9 +4,12 @@ The Cloudflare half of the decision-set event pipeline. Decision-set
 activity events — `{eventId, setId, questionRef, type, payload, ts}` —
 land in three places, all idempotent on `eventId`:
 
-1. **Turso** (fleet-platform DB, table `decision_set_events`) — written
-   by the aggregator-side sync, following the fleet-platform pattern of
-   code#5690.
+1. **`fleet-platform` via `d1-gateway`** (table `decision_set_events`) —
+   written by the aggregator-side sync over the libSQL/Hrana HTTP
+   pipeline to `https://d1-gateway.developing-today.workers.dev/db/fleet-platform`
+   (`FLEET_PLATFORM_D1_URL`), with `FLEET_PLATFORM_URL` or
+   `DECISION_EVENTS_TURSO_URL` available for Turso rollback, following
+   the fleet-platform pattern of code#5690.
 2. **D1** (this Worker's `decision-events` database, same table shape —
    see `schema.sql`).
 3. **A Durable Object per set** (class `DecisionSetEvents`, keyed by
@@ -44,9 +47,10 @@ configured the Worker fails closed (503 on every data route).
 
 `pm-stack/aggregator/scripts/sync-decision-events.ts` drains the
 aggregator's decision-event outbox (JSONL) to both this Worker and
-Turso. Credentials are resolved **by name** only:
+`fleet-platform` via `d1-gateway` (overridable to Turso via `FLEET_PLATFORM_URL` or `DECISION_EVENTS_TURSO_URL`).
+Credentials are resolved **by name** only:
 
-- Turso token: `turso.fleet-platform-rw-token`
+- `fleet-platform` gateway/Turso token (legacy name): `turso.fleet-platform-rw-token`
 - Webhook secret: `cloudflare.decision-events.webhook-secret`
 
 ## GitHub Actions release (#9335 Track B)

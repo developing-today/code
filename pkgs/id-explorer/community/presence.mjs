@@ -36,3 +36,184 @@ export function presenceClient(send, {now=Date.now, uuid=()=>globalThis.crypto?.
     };
   };
 }
+
+const PERSONAL_ID = /^u-[a-f0-9]{64}$/;
+const GUEST_SENTINEL = "u-" + "0".repeat(64);
+
+/**
+ * Returns true when running inside the Launchpad Store modal iframe (`/try/store/`).
+ * Returns false for top-level `/try/player/?app=...`, Android WebView, Super Arcade
+ * cabinet iframes (`/try/super/`), and cross-origin embeds (catching SecurityError).
+ */
+export function isEmbeddedInStore(env = globalThis) {
+  const win = env?.window ?? env;
+  if (!win) return false;
+  let parent;
+  try {
+    parent = win.parent;
+  } catch {
+    return false;
+  }
+  if (!parent || parent === win) return false;
+  const rawOrigin = win.location?.origin ?? "";
+  const origin = rawOrigin === "null" ? "" : rawOrigin;
+  try {
+    const rawParentOrigin = parent.location?.origin;
+    const parentOrigin = rawParentOrigin === "null" ? "" : rawParentOrigin;
+    const parentPath = parent.location?.pathname;
+    if (typeof parentPath === "string" && (!origin || !parentOrigin || parentOrigin === origin)) {
+      return parentPath === "/try/store" || parentPath.startsWith("/try/store/");
+    }
+  } catch {
+    // Cross-origin parent throws SecurityError; fall back to referrer check below.
+  }
+  try {
+    const frameId = win.frameElement?.id;
+    const parentDoc = parent.document;
+    if (frameId === "session" && parentDoc?.querySelector?.("#player")) {
+      return true;
+    }
+  } catch {
+    // Cross-origin parent throws SecurityError.
+  }
+  const referrer = env?.document?.referrer ?? win.document?.referrer ?? "";
+  if (typeof referrer === "string" && referrer) {
+    try {
+      const ref = new URL(referrer, win.location?.href || undefined);
+      if ((!origin || ref.origin === origin) &&
+          (ref.pathname === "/try/store" || ref.pathname.startsWith("/try/store/"))) {
+        return true;
+      }
+    } catch {}
+  }
+  return false;
+}
+
+export function shouldReportPlayerPresence(env = globalThis, { appId, edition = null, hasOverride = false } = {}) {
+  if (!appId || typeof appId !== "string" || edition || hasOverride) return false;
+  const win = env?.window ?? env;
+  const protocol = win?.location?.protocol ?? "";
+  if (!/^https?:$/.test(protocol)) return false;
+  const doc = env?.document ?? win?.document;
+  const ua = env?.navigator?.userAgent ?? win?.navigator?.userAgent ?? "";
+  const hosted = Boolean(doc?.body?.hasAttribute?.("data-launchpad") || /IDLaunchpadAndroid\//.test(ua));
+  if (!hosted) return false;
+  return !isEmbeddedInStore(env);
+}
+
+/**
+ * Starts standalone player presence reporting against `/try/store/api`:
+ * - Signed-in accounts run a `presenceClient` lease (opening ping, 30s renewals, `leave` on stop).
+ * - Guests send a single `{ op: "open", id: appId }` POST (no pings, no unique user count).
+ * - Launches embedded inside `/try/store/` are skipped so they never double-count.
+ */
+export function startPlayerPresence({
+  appId,
+  env = globalThis,
+  fetchImpl = globalThis.fetch?.bind(globalThis),
+  setIntervalImpl = globalThis.setInterval?.bind(globalThis),
+  clearIntervalImpl = globalThis.clearInterval?.bind(globalThis),
+  intervalMs = 30_000,
+  apiPath = "/try/store/api",
+  profilePath = "/try/player/profile",
+  edition = null,
+  hasOverride = false,
+  now,
+  uuid,
+} = {}) {
+  if (!shouldReportPlayerPresence(env, { appId, edition, hasOverride }) || typeof fetchImpl !== "function") {
+    return { active: false, ready: Promise.resolve({ mode: "skipped" }), stop() {} };
+  }
+  let stopped = false;
+  let sessionClosed = false;
+  let timer = null;
+  let session = null;
+
+  function clearTimer() {
+    if (timer !== null && typeof clearIntervalImpl === "function") {
+      clearIntervalImpl(timer);
+      timer = null;
+    }
+  }
+
+  function closeSessionLocally() {
+    sessionClosed = true;
+    clearTimer();
+    session = null;
+  }
+
+  async function sendStore(command) {
+    const res = await fetchImpl(apiPath, {
+      method: "POST",
+      referrerPolicy: "same-origin",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(command),
+      keepalive: command.op === "leave" || command.op === "open",
+    });
+    if (!res?.ok) {
+      const status = Number(res?.status);
+      if (status >= 400 && status < 500 && status !== 429) {
+        if (command.op === "ping") closeSessionLocally();
+        return { applied: false };
+      }
+      return null;
+    }
+    const data = await res.json().catch(() => null);
+    if (command.op === "ping" && data?.applied === false) {
+      closeSessionLocally();
+    }
+    return data;
+  }
+
+  const ready = (async () => {
+    let owner = null;
+    try {
+      const res = await fetchImpl(profilePath, { cache: "no-store" });
+      if (stopped) return { mode: "stopped" };
+      if (!res?.ok) return { mode: "error" };
+      const profile = await res.json();
+      if (stopped) return { mode: "stopped" };
+      if (profile === null || typeof profile !== "object" || Array.isArray(profile)) {
+        return { mode: "error" };
+      }
+      if (
+        typeof profile.id === "string" &&
+        profile.id !== GUEST_SENTINEL &&
+        PERSONAL_ID.test(profile.id)
+      ) {
+        owner = profile.id;
+      }
+    } catch {
+      return { mode: stopped ? "stopped" : "error" };
+    }
+    if (stopped) return { mode: "stopped" };
+    if (owner) {
+      const launch = presenceClient(sendStore, { ...(now && { now }), ...(uuid && { uuid }) });
+      session = launch({ id: appId, shard: 1, owner });
+      try {
+        await session.ping();
+      } catch {}
+      if (!stopped && !sessionClosed && session && typeof setIntervalImpl === "function") {
+        timer = setIntervalImpl(() => {
+          if (!stopped && !sessionClosed && session) session.ping().catch(() => {});
+        }, intervalMs);
+      }
+      return { mode: "presence", owner };
+    }
+    try {
+      await sendStore({ op: "open", id: appId });
+    } catch {}
+    return { mode: "guest-open" };
+  })();
+
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    clearTimer();
+    const activeSession = session;
+    session = null;
+    if (activeSession) activeSession.leave().catch(() => {});
+  }
+
+  return { active: true, ready, stop };
+}

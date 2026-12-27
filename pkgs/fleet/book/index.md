@@ -23,7 +23,9 @@ inside one binary:
    work is filed, claimed by exactly one worker at a time under a _lease_ (a
    time-limited claim that expires if the holder stops reporting in), and
    completed with evidence. The queue domain and its resident queue broker
-   provide that queue, backed by a dedicated Turso database. See
+   provide that queue, backed by Cloudflare D1 `fleet-queue` via `d1-gateway`
+   over Hrana/libSQL (`TursoBackend`) and shared with the peer `fleet-hosted`
+   Worker door via `QUEUE_D1`. See
    [The queue: tasks, lanes and leases](concepts/queue.md).
 2. **Secrets without vault sprawl.** Resolving a secret by shelling out to the
    Bitwarden Secrets Manager command-line tool (`bws`) on every call cost

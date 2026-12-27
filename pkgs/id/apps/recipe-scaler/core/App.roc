@@ -86,7 +86,11 @@ update = |model, _pid, raw| {
         { ..model, ok: Bool.False, message: "Use ${first} with no arguments." }
     } else if first == "reset" and List.len(words) == 1 {
         seed = if model.game.run > 0 { advance_seed(model.game.seed) } else { model.game.seed }
-        init(seed)
+        ## Reset never launders quit debt, and resetting mid-run prices
+        ## the re-deal exactly like quitting does.
+        debt = RocNum.min_u64(model.game.debt + (if model.game.active and !model.game.over { quit_penalty } else { 0 }), debt_cap)
+        fresh = init(seed)
+        { ..fresh, game: { ..fresh.game, debt } }
     } else if first == "example" and List.len(words) == 1 and model.game.active and !model.game.over {
         { ..model, ok: Bool.False, message: "Calculator paused during Banquet Rush - answer, hint, or quit challenge first." }
     } else if first == "help" and List.len(words) == 1 and Commands.arg(words, 0) != "help" {
@@ -136,6 +140,7 @@ Game : {
     best : U64,
     cleared : U64,
     hint_used : Bool,
+    debt : U64,
 }
 
 Model : {
@@ -150,7 +155,7 @@ Model : {
 
 title = "Recipe Scaler"
 app_id = "recipe-scaler"
-help = "Use scale 4 6 1.5 cups flour to add or replace an ingredient. Use servings 4 8 to rescale everything or remove cups flour to delete that ingredient. Type challenge for Banquet Rush: answer <value> (or a bare number), hint (costs points, more on later runs), next, quit challenge. Calculator pauses mid-run."
+help = "Use scale 4 6 1.5 cups flour to add or replace an ingredient. Use servings 4 8 to rescale everything or remove cups flour to delete that ingredient. Type challenge for Banquet Rush: answer <value> (or a bare number), hint (costs points, more on later runs), next (harder after a win, easier after a loss), quit challenge (quitting mid-run adds score debt). Calculator pauses mid-run."
 workspace_help = "Workspace: preset save/load/del <name>, presets, history [clear], pin a|b, compare, undo, redo, export csv|md|json|graph."
 
 empty_workspace : Workspace.State
@@ -174,6 +179,7 @@ idle_game = |seed| {
     best: 0,
     cleared: 0,
     hint_used: Bool.False,
+    debt: 0,
 }
 
 init : U64 -> Model
@@ -519,13 +525,24 @@ compare_slots = |model| {
 ## base serving count and asks for the amount at a new serving count.
 ## Clear the run's goal rounds to win; 3 wrong tries cost a life, 3 lives
 ## per run. Rounds escalate from tidy halves to awkward multipliers, and
-## `next` after a win or loss starts a harder, longer run.
+## `next` after a win starts a harder, longer run; after a loss it
+## eases one level instead of ratcheting difficulty upward forever.
 
 RoundSpec : { base : U64, target : U64, amount : U64, correct : U64, label : Str }
 
 ## Hints get pricier on later runs, where rounds pay more.
 hint_cost_for_run : U64 -> U64
 hint_cost_for_run = |run| RocNum.min_u64(30 + (if run == 0 { 0 } else { run - 1 }) * 15, 90)
+
+## Quitting (or resetting) mid-run re-deals fresh orders, so it is priced:
+## each abandonment adds score debt, paid out of the next run's earnings
+## before any points bank. Debt survives quit/reset/restore and is capped,
+## so seed-shopping for easy orders costs more grade than it can buy.
+quit_penalty : U64
+quit_penalty = 30
+
+debt_cap : U64
+debt_cap = 120
 
 ## Four answer choices for the dealt round: the correct value plus three
 ## decoys 7-16% away (always outside the answer tolerance, whose absolute
@@ -547,10 +564,19 @@ choice_values = |game, spec| {
 ## `Answer <value>` commands, so a run can be won or lost button-only;
 ## Hint appears only once paid for or affordable, Next only after a
 ## finished run, Quit always reachable while a run is on screen.
+## A run counts as finished while its result is on screen and after it is
+## closed with quit (including legacy snapshots where quit cleared `over`
+## but kept `won`/zero lives), so closing a finished run never destroys
+## the earned `next`.
+run_finished : Game -> Bool
+run_finished = |game| game.over or (!game.active and game.run > 0 and (game.won or game.lives == 0))
+
 buttons_line : Model -> Str
 buttons_line = |model| {
     game = model.game
-    if !game.active {
+    if !game.active and run_finished(game) {
+        "Buttons: [Next] [Challenge] [Example] [Help]"
+    } else if !game.active {
         "Buttons: [Challenge] [Example] [Help]"
     } else if game.over {
         "Buttons: [Next] [Challenge] [Quit] [Help]"
@@ -647,8 +673,9 @@ tolerance = |game, correct| {
 }
 
 ## S needs a near-perfect run (first-try answers, streak kept, few
-## hints); winning sloppily lands in A/B, and a lost run caps at B no
-## matter how many points the cleared rounds banked.
+## hints); winning sloppily slides through A/B/C/D as hints, debt, and
+## burned tries eat the score, and a lost run is an F no matter how many
+## points the cleared rounds banked.
 grade : Game -> Str
 grade = |game| {
     raw = if game.score >= game.goal * 100 {
@@ -657,10 +684,14 @@ grade = |game| {
         "A"
     } else if game.score >= game.goal * 60 {
         "B"
-    } else {
+    } else if game.score >= game.goal * 45 {
         "C"
+    } else if game.score >= game.goal * 30 {
+        "D"
+    } else {
+        "F"
     }
-    if game.over and !game.won and (raw == "S" or raw == "A") { "B" } else { raw }
+    if run_finished(game) and !game.won { "F" } else { raw }
 }
 
 ## Exact score bounds for the cleared rounds: every correct answer pays
@@ -678,31 +709,41 @@ min_cleared_score = |game| {
     base_min = game.cleared * 50 + 5 * game.cleared * (game.cleared + 1) / 2
     cleared_hints = if game.cleared == 0 { 0 } else { game.cleared - 1 }
     current_hint = if game.hint_used and !game.won { 1 } else { 0 }
-    allowance = (cleared_hints + current_hint) * hint_cost_for_run(game.run)
+    ## Points may also have gone to paying quit debt (at most the cap,
+    ## less whatever debt still remains); that only ever lowers a score,
+    ## so the allowance cannot forge an advantage.
+    debt_allowance = if game.debt >= debt_cap { 0 } else { debt_cap - game.debt }
+    allowance = (cleared_hints + current_hint) * hint_cost_for_run(game.run) + debt_allowance
     if base_min > allowance { base_min - allowance } else { 0 }
 }
 
 start_run : Model, U64, U64 -> Model
 start_run = |model, run, raw_seed| {
     seed = if raw_seed == 0 or raw_seed > 996 { 11 } else { raw_seed }
-    goal = 7 + RocNum.min_u64(run, 3)
+    ## Cap the run level so a snapshot the game itself wrote always
+    ## restores (the parser bounds run at 999); past the cap, winning
+    ## replays the top level instead of overflowing the format.
+    capped_run = RocNum.min_u64(run, 999)
+    goal = 7 + RocNum.min_u64(capped_run, 3)
     game = {
         active: Bool.True,
         over: Bool.False,
         won: Bool.False,
         seed,
-        run,
+        run: capped_run,
         round: 1,
         goal,
-        lives: lives_for_run(run),
-        tries: tries_for_run(run),
+        lives: lives_for_run(capped_run),
+        tries: tries_for_run(capped_run),
         score: 0,
         streak: 0,
         best: 0,
         cleared: 0,
         hint_used: Bool.False,
+        debt: model.game.debt,
     }
-    { ..model, game, ok: Bool.True, message: "Banquet Rush run ${run.to_str()}! GOAL: clear ${goal.to_str()} rounds with ${game.lives.to_str()} lives, ${game.tries.to_str()} tries each. Type answer <value>, a bare number, or tap an Answer choice." }
+    debt_note = if game.debt > 0 { " Quit debt ${game.debt.to_str()} pts is paid from your earnings first." } else { "" }
+    { ..model, game, ok: Bool.True, message: "Banquet Rush run ${capped_run.to_str()}! GOAL: clear ${goal.to_str()} rounds with ${game.lives.to_str()} lives, ${game.tries.to_str()} tries each. Type answer <value>, a bare number, or tap an Answer choice.${debt_note}" }
 }
 
 game_error : Model, Str -> Model
@@ -715,14 +756,17 @@ correct_answer = |model, spec| {
     points = 50 + game.round * 5 + game.streak * 5 + (tries_left - 1) * 10
     streak = game.streak + 1
     cleared = game.cleared + 1
-    score = game.score + points
+    paid = RocNum.min_u64(game.debt, points)
+    score = game.score + points - paid
+    debt = game.debt - paid
+    debt_note = if paid > 0 { " Quit debt paid ${paid.to_str()} pts." } else { "" }
     best = RocNum.max_u64(game.best, streak)
     if cleared >= game.goal {
-        finished = { ..game, over: Bool.True, won: Bool.True, score, streak, best, cleared }
-        { ..model, game: finished, ok: Bool.True, message: "Correct: ${decimal(spec.correct)} ${spec.label} (+${points.to_str()} pts). Banquet cleared! Final score ${score.to_str()}, grade ${grade(finished)}. Type next for a harder run or quit challenge." }
+        finished = { ..game, over: Bool.True, won: Bool.True, score, streak, best, cleared, debt }
+        { ..model, game: finished, ok: Bool.True, message: "Correct: ${decimal(spec.correct)} ${spec.label} (+${points.to_str()} pts).${debt_note} Banquet cleared! Final score ${score.to_str()}, grade ${grade(finished)}. Type next for a harder run or quit challenge." }
     } else {
-        advanced = { ..game, round: game.round + 1, tries: tries_for_run(game.run), score, streak, best, cleared, hint_used: Bool.False }
-        { ..model, game: advanced, ok: Bool.True, message: "Correct: ${decimal(spec.correct)} ${spec.label} (+${points.to_str()} pts, streak ${streak.to_str()}). Round ${advanced.round.to_str()} of ${game.goal.to_str()} next." }
+        advanced = { ..game, round: game.round + 1, tries: tries_for_run(game.run), score, streak, best, cleared, hint_used: Bool.False, debt }
+        { ..model, game: advanced, ok: Bool.True, message: "Correct: ${decimal(spec.correct)} ${spec.label} (+${points.to_str()} pts, streak ${streak.to_str()}).${debt_note} Round ${advanced.round.to_str()} of ${game.goal.to_str()} next." }
     }
 }
 
@@ -746,7 +790,7 @@ wrong_answer = |model, spec, value| {
         lives_left = if game.lives == 0 { 0 } else { game.lives - 1 }
         if lives_left == 0 {
             finished = { ..game, over: Bool.True, won: Bool.False, lives: 0, tries: 0, streak: 0 }
-            { ..model, game: finished, ok: Bool.True, message: "${direction}${extra_note} Out of lives - the answer was ${decimal(spec.correct)} ${spec.label}. Final score ${game.score.to_str()}, grade ${grade(finished)}. Type next for a harder run or quit challenge." }
+            { ..model, game: finished, ok: Bool.True, message: "${direction}${extra_note} Out of lives - the answer was ${decimal(spec.correct)} ${spec.label}. Final score ${game.score.to_str()}, grade ${grade(finished)}. Type next for an easier run or quit challenge." }
         } else {
             lives_word = if lives_left == 1 { "life" } else { "lives" }
             { ..model, game: { ..game, lives: lives_left, tries: tries_for_run(game.run), streak: 0 }, ok: Bool.True, message: "${direction}${close}${extra_note} Out of tries - a life is lost! ${lives_left.to_str()} ${lives_word} left. Same order again, ${tries_for_run(game.run).to_str()} fresh tries." }
@@ -757,10 +801,12 @@ wrong_answer = |model, spec, value| {
 answer_game : Model, Str -> Model
 answer_game = |model, text| {
     game = model.game
-    if !game.active {
+    if !game.active and run_finished(game) {
+        game_error(model, "That run is finished. Type next to continue or challenge to retry it.")
+    } else if !game.active {
         game_error(model, "No Banquet Rush round in play. Type challenge to start.")
     } else if game.over {
-        game_error(model, "That run is over. Type next for a harder run or quit challenge.")
+        game_error(model, "That run is over. Type next to continue or quit challenge.")
     } else {
         value = Portions.amount(text, 3)
         if value == 0 or value == Portions.invalid {
@@ -779,7 +825,10 @@ answer_game = |model, text| {
 
 hint_text : RoundSpec -> Str
 hint_text = |spec| {
-    multiplier = spec.target * 1000 / spec.base
+    ## One decimal place only: a three-decimal multiplier times the shown
+    ## amount lands inside tolerance, which would make the hint the exact
+    ## answer instead of arithmetic help.
+    multiplier = ((spec.target * 10 + spec.base / 2) / spec.base) * 100
     low = spec.correct * 9 / 10
     high = spec.correct * 11 / 10 + 1
     "multiply by about ${decimal(multiplier)}; the answer is between ${decimal(low)} and ${decimal(high)} ${spec.label}"
@@ -789,10 +838,12 @@ hint_game : Model -> Model
 hint_game = |model| {
     game = model.game
     cost = hint_cost_for_run(game.run)
-    if !game.active {
+    if !game.active and run_finished(game) {
+        game_error(model, "That run is finished. Type next to continue or challenge to retry it.")
+    } else if !game.active {
         game_error(model, "No Banquet Rush round in play. Type challenge to start.")
     } else if game.over {
-        game_error(model, "That run is over. Type next for a harder run or quit challenge.")
+        game_error(model, "That run is over. Type next to continue or quit challenge.")
     } else if game.hint_used {
         { ..model, ok: Bool.True, message: "Hint (already paid): ${hint_text(round_spec(game))}." }
     } else if game.score < cost {
@@ -806,12 +857,16 @@ hint_game = |model| {
 next_game : Model -> Model
 next_game = |model| {
     game = model.game
-    if game.over {
-        ## A harder run is earned by finishing one, and it deals fresh
-        ## orders rather than reusing the finished run's seed.
-        start_run(model, game.run + 1, advance_seed(game.seed))
+    if run_finished(game) {
+        ## Winning earns a harder run; losing eases one level (floor run
+        ## 1) instead of ratcheting a struggling player into tighter
+        ## tolerance forever. Either way it deals fresh orders rather
+        ## than reusing the finished run's seed, and closing a finished
+        ## run with quit does not forfeit it.
+        next_run = if game.won { game.run + 1 } else if game.run > 1 { game.run - 1 } else { 1 }
+        start_run(model, next_run, advance_seed(game.seed))
     } else if game.active {
-        game_error(model, "Finish this run first - next starts a harder run after a win or loss.")
+        game_error(model, "Finish this run first - next continues after a win or loss.")
     } else if game.run > 0 {
         game_error(model, "That run was quit, not finished - challenge replays it; next unlocks after a win or loss.")
     } else {
@@ -822,8 +877,13 @@ next_game = |model| {
 quit_game : Model -> Model
 quit_game = |model| {
     game = model.game
-    if game.active {
-        { ..model, game: { ..game, active: Bool.False, over: Bool.False }, ok: Bool.True, message: "Banquet Rush closed at run ${game.run.to_str()}, score ${game.score.to_str()}. Back to the calculator - challenge replays this run with fresh orders." }
+    if game.active and game.over {
+        { ..model, game: { ..game, active: Bool.False }, ok: Bool.True, message: "Banquet Rush closed at run ${game.run.to_str()}, score ${game.score.to_str()}. Back to the calculator - next continues from the finished run, challenge retries it with fresh orders." }
+    } else if game.active {
+        debt = RocNum.min_u64(game.debt + quit_penalty, debt_cap)
+        { ..model, game: { ..game, active: Bool.False, debt }, ok: Bool.True, message: "Banquet Rush quit mid-run at run ${game.run.to_str()}, score ${game.score.to_str()}: +${quit_penalty.to_str()} quit debt (now ${debt.to_str()} pts, paid from the next run's earnings). Back to the calculator - challenge replays this run with fresh orders." }
+    } else if run_finished(game) {
+        game_error(model, "That run is already closed. Type next to continue or challenge to retry it.")
     } else {
         game_error(model, "No Banquet Rush run to quit. Type challenge to start.")
     }
@@ -908,7 +968,8 @@ game_lines = |model| {
     game = model.game
     spec = round_spec(game)
     header = "Banquet Rush run ${game.run.to_str()} - round ${game.round.to_str()}/${game.goal.to_str()}"
-    score_line = "Score ${game.score.to_str()}  Lives ${game.lives.to_str()}  Streak ${game.streak.to_str()}  Tries ${game.tries.to_str()}"
+    debt_part = if game.debt > 0 { "  Debt ${game.debt.to_str()}" } else { "" }
+    score_line = "Score ${game.score.to_str()}  Lives ${game.lives.to_str()}  Streak ${game.streak.to_str()}  Tries ${game.tries.to_str()}${debt_part}"
     if game.over {
         result = if game.won { "Banquet cleared!" } else { "Banquet lost." }
         [
@@ -916,7 +977,7 @@ game_lines = |model| {
             score_line,
             "${result} Final score ${game.score.to_str()}, grade ${grade(game)}.",
             "Cleared ${game.cleared.to_str()}/${game.goal.to_str()} rounds. Best streak ${game.best.to_str()}.",
-            "Type next for a harder run, challenge to retry this run, or quit challenge.",
+            if game.won { "Type next for a harder run, challenge to retry this run, or quit challenge." } else { "Type next for an easier run, challenge to retry this run, or quit challenge." },
         ]
     } else {
         s_threshold = game.goal * 100
@@ -929,8 +990,12 @@ game_lines = |model| {
             "A"
         } else if game.score * 100 >= max_so_far * 55 {
             "B"
-        } else {
+        } else if game.score * 100 >= max_so_far * 35 {
             "C"
+        } else if game.score * 100 >= max_so_far * 15 {
+            "D"
+        } else {
+            "F"
         }
         hint_line = if game.hint_used {
             "Hint paid for this round."
@@ -993,7 +1058,10 @@ game_snapshot_line = |game| {
     over = bool_num(game.over)
     won = bool_num(game.won)
     hint_used = bool_num(game.hint_used)
-    "game1 ${active.to_str()} ${over.to_str()} ${won.to_str()} ${game.seed.to_str()} ${game.run.to_str()} ${game.round.to_str()} ${game.goal.to_str()} ${game.lives.to_str()} ${game.tries.to_str()} ${game.score.to_str()} ${game.streak.to_str()} ${game.best.to_str()} ${game.cleared.to_str()} ${hint_used.to_str()}"
+    base_line = "game1 ${active.to_str()} ${over.to_str()} ${won.to_str()} ${game.seed.to_str()} ${game.run.to_str()} ${game.round.to_str()} ${game.goal.to_str()} ${game.lives.to_str()} ${game.tries.to_str()} ${game.score.to_str()} ${game.streak.to_str()} ${game.best.to_str()} ${game.cleared.to_str()} ${hint_used.to_str()}"
+    ## Debt rides as one additive trailing word, present only when owed,
+    ## so debt-free snapshots stay byte-identical to the first pass.
+    if game.debt == 0 { base_line } else { "${base_line} ${game.debt.to_str()}" }
 }
 
 snapshot : Model -> Str
@@ -1025,7 +1093,7 @@ game_state_ok = |game| {
     if game.run == 0 {
         !game.active and !game.over and !game.won and game.round == 0 and game.goal == 0 and
             game.lives == 0 and game.tries == 0 and game.score == 0 and game.streak == 0 and
-            game.best == 0 and game.cleared == 0 and !game.hint_used
+            game.best == 0 and game.cleared == 0 and !game.hint_used and game.debt <= debt_cap
     } else {
         common = game.seed >= 1 and game.seed <= 996 and
             game.goal == 7 + RocNum.min_u64(game.run, 3) and
@@ -1033,7 +1101,7 @@ game_state_ok = |game| {
             game.cleared <= game.goal and
             game.lives <= lives_for_run(game.run) and game.tries <= tries_for_run(game.run) and
             game.streak <= game.cleared and game.best <= game.cleared and game.best >= game.streak and
-            (!game.hint_used or game.cleared >= 1) and
+            (!game.hint_used or game.cleared >= 1) and game.debt <= debt_cap and
             game.score >= min_cleared_score(game) and
             game.score + (if game.hint_used { 30 } else { 0 }) <= max_cleared_score(game)
         phase = if game.active and !game.over {
@@ -1043,10 +1111,14 @@ game_state_ok = |game| {
         } else if game.active {
             game.over and game.cleared + 1 == game.round and game.lives == 0 and game.tries == 0
         } else if game.won {
-            !game.over and game.cleared == game.goal and game.round == game.goal and game.lives >= 1 and game.tries >= 1
+            ## Closed after a win: `over` stays set now, but legacy lines
+            ## written when quit cleared it restore too.
+            game.cleared == game.goal and game.round == game.goal and game.lives >= 1 and game.tries >= 1
         } else {
-            !game.over and game.cleared + 1 == game.round and
-                ((game.lives >= 1 and game.tries >= 1) or (game.lives == 0 and game.tries == 0))
+            ## Closed mid-run (lives left, never `over` - a forged closed
+            ## line must not unlock `next`) or closed after a loss.
+            game.cleared + 1 == game.round and
+                ((game.lives >= 1 and game.tries >= 1 and !game.over) or (game.lives == 0 and game.tries == 0))
         }
         common and phase
     }
@@ -1069,6 +1141,7 @@ parse_game_line = |line| {
     best = game_num(words, 12)
     cleared = game_num(words, 13)
     hint_used = game_num(words, 14)
+    debt = if List.len(words) == 16 { game_num(words, 15) } else { 0 }
     game = {
         active: active == 1,
         over: over == 1,
@@ -1084,8 +1157,9 @@ parse_game_line = |line| {
         best,
         cleared,
         hint_used: hint_used == 1,
+        debt,
     }
-    if List.len(words) != 15 or Commands.arg(words, 0) != "game1" or !List.all(words, |word| word != "") or active > 1 or over > 1 or won > 1 or hint_used > 1 or seed > 996 or run > 999 or round_no > 99 or goal > 99 or lives > 9 or tries > 9 or score > 999999 or streak > 99 or best > 99 or cleared > 99 or game_snapshot_line(game) != line or !game_state_ok(game) {
+    if (List.len(words) != 15 and List.len(words) != 16) or debt > debt_cap or Commands.arg(words, 0) != "game1" or !List.all(words, |word| word != "") or active > 1 or over > 1 or won > 1 or hint_used > 1 or seed > 996 or run > 999 or round_no > 99 or goal > 99 or lives > 9 or tries > 9 or score > 999999 or streak > 99 or best > 99 or cleared > 99 or game_snapshot_line(game) != line or !game_state_ok(game) {
         Err(BadSnapshot)
     } else {
         Ok(game)
@@ -1332,8 +1406,9 @@ expect {
         Str.contains(again.message, "already paid")
 }
 
-## Banquet Rush: next after a win or loss starts a harder, longer run;
-## next mid-run and answer with no run are refused.
+## Banquet Rush: next after a win starts a harder, longer run and after
+## a loss eases back to run 1; next mid-run and answer with no run are
+## refused.
 expect {
     start = update(init(0), 1, "challenge")
     mid = update(start, 1, "next")
@@ -1359,7 +1434,7 @@ expect {
     !mid.ok and mid.game.run == 1 and
         harder.game.active and !harder.game.over and harder.game.run == 2 and
         harder.game.goal == 9 and harder.game.round == 1 and harder.game.score == 0 and
-        harder.game.lives == 3 and retry.game.run == 2 and retry.game.goal == 9 and
+        harder.game.lives == 3 and retry.game.run == 1 and retry.game.goal == 8 and
         !update(init(0), 1, "answer 2.25").ok
 }
 
@@ -1533,7 +1608,7 @@ expect {
 
 ## Tightened snapshot validation: a free hint, run-6 extra life, a score
 ## one point above the exact maximum, and a cheap forged win all reject;
-## a paid-hint state restores. Grades: a high-scoring loss caps at B and
+## a paid-hint state restores. Grades: a high-scoring loss is an F and
 ## a sloppy win is A, not S.
 expect {
     forged_hint = restore("game1 1 0 0 11 1 1 8 3 3 0 0 0 0 1\nservings 1 1")
@@ -1547,5 +1622,71 @@ expect {
         !forged_score.game.active and !forged_win.game.active and
         paid_hint.game.active and paid_hint.game.hint_used and
         paid_hint.game.score == 45 and
-        grade(lost.game) == "B" and grade(sloppy_win.game) == "A"
+        grade(lost.game) == "F" and grade(sloppy_win.game) == "A"
+}
+
+## Quit debt prices seed-shopping: quitting mid-run adds debt that the
+## replay pays from its earnings, repeat quits stack it, reset cannot
+## launder it, and it round-trips through the additive snapshot word
+## while debt-free lines stay in the legacy 15-word form.
+expect {
+    start = update(init(0), 1, "challenge")
+    r1 = play_correct(start)
+    quit = update(r1, 1, "quit challenge")
+    retry = update(quit, 1, "challenge")
+    quit_again = update(retry, 1, "quit challenge")
+    repaid = play_correct(retry)
+    reset_path = update(update(quit, 1, "reset"), 1, "challenge")
+    reset_repaid = play_correct(reset_path)
+    quit.game.debt == 30 and !quit.game.active and
+        restore(snapshot(quit)).game == quit.game and
+        Str.contains(snapshot(quit), " 30\nservings") and
+        retry.game.debt == 30 and retry.game.score == 0 and
+        quit_again.game.debt == 60 and
+        repaid.game.score == 45 and repaid.game.debt == 0 and
+        reset_path.game.run == 1 and reset_path.game.debt == 30 and
+        reset_repaid.game.score == 45 and reset_repaid.game.debt == 0
+}
+
+## Closing a finished run keeps the earned next (win escalates, loss
+## eases one level), legacy closed-after-win lines still unlock it, and
+## a forged closed-mid-run line claiming `over` cannot.
+expect {
+    won = restore("game1 1 1 1 11 3 10 10 3 3 900 2 5 10 0\nservings 1 1")
+    closed = update(won, 1, "quit challenge")
+    harder = update(closed, 1, "next")
+    lost3 = restore("game1 1 1 0 11 3 1 10 0 0 0 0 0 0 0\nservings 1 1")
+    eased = update(lost3, 1, "next")
+    legacy_closed = restore("game1 0 0 1 11 1 8 8 3 3 670 8 8 8 0\nservings 1 1")
+    legacy_next = update(legacy_closed, 1, "next")
+    forged = restore("game1 0 1 0 11 1 2 8 3 3 75 1 1 1 0\nservings 1 1")
+    !closed.game.active and closed.game.over and closed.game.won and
+        Str.contains(view(closed), "Buttons: [Next] [Challenge] [Example] [Help]") and
+        harder.game.run == 4 and harder.game.active and
+        eased.game.run == 2 and eased.game.goal == 9 and
+        legacy_next.game.run == 2 and
+        forged.game.run == 0 and !forged.game.active
+}
+
+## The run level caps at 999 so its own snapshot restores, a debt-and-
+## hint-eaten win grades D, the hint multiplier is too coarse to be the
+## answer, junk mid-run errors with zero state change, and forged debt
+## above the cap rejects.
+expect {
+    capped = restore("game1 1 1 1 11 999 10 10 2 2 900 2 5 10 0\nservings 1 1")
+    top = update(capped, 1, "next")
+    d_win = restore("game1 1 1 1 11 1 8 8 3 3 300 0 8 8 0\nservings 1 1")
+    start = update(init(0), 1, "challenge")
+    junk_answer = update(start, 1, "answer 1 2")
+    junk_words = update(start, 1, "xyz abc")
+    junk_word = update(start, 1, "frobnicate")
+    forged_debt = restore("game1 1 0 0 11 1 1 8 3 3 0 0 0 0 0 121\nservings 1 1")
+    top.game.run == 999 and top.game.active and
+        restore(snapshot(top)).game == top.game and
+        grade(d_win.game) == "D" and
+        Str.contains(hint_text({ base: 6, target: 7, amount: 1000, correct: 1167, label: "cups flour" }), "multiply by about 1.2;") and
+        !junk_answer.ok and junk_answer.game == start.game and
+        !junk_words.ok and junk_words.game == start.game and
+        !junk_word.ok and junk_word.game == start.game and
+        forged_debt.game.run == 0
 }

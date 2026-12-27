@@ -54,6 +54,7 @@ pub enum OverloadSignal {
 
 /// Actions enabled at the current rung of the degradation ladder.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OverloadActions {
     /// Coalesce only replaceable ephemeral presence or presentation snapshots.
     pub coalesce_replaceable_presence: bool,
@@ -131,6 +132,7 @@ impl OverloadLevel {
 
 /// One deterministic decision from the current shared metrics snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OverloadReport {
     /// Version of the policy that produced this result.
     #[serde(default = "current_policy_version")]
@@ -607,5 +609,44 @@ mod proptest_invariants {
                 serde_json::from_str(&encoded).expect("OverloadReport deserializes");
             prop_assert_eq!(decoded, report);
         }
+    }
+
+    #[test]
+    fn overload_serde_types_reject_unknown_fields() {
+        let actions = OverloadActions::default();
+        let mut actions_val = serde_json::to_value(actions).expect("serialize OverloadActions");
+        assert_eq!(
+            serde_json::from_value::<OverloadActions>(actions_val.clone())
+                .expect("roundtrip OverloadActions"),
+            actions
+        );
+        actions_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<OverloadActions>(actions_val)
+            .expect_err("OverloadActions must reject unknown fields");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
+
+        let report = OverloadReport::default();
+        let mut report_val = serde_json::to_value(&report).expect("serialize OverloadReport");
+        assert_eq!(
+            serde_json::from_value::<OverloadReport>(report_val.clone())
+                .expect("roundtrip OverloadReport"),
+            report
+        );
+        report_val
+            .as_object_mut()
+            .expect("json object")
+            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<OverloadReport>(report_val)
+            .expect_err("OverloadReport must reject unknown fields");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }

@@ -119,6 +119,8 @@ class Table {
       score: 0,
       phase: "serve",
     });
+    // Table 1's goal; the extra ball comes once, at three fifths of it.
+    Object.assign(this, { target: 2500, extra: false, nudges: 0 });
   }
   substep(riseL, riseR) {
     const gone = [];
@@ -194,7 +196,12 @@ class Table {
         );
       }
     }
+    if (this.score >= Math.floor((this.target * 3) / 5) && !this.extra) {
+      this.extra = true;
+      this.ballsLeft++;
+    }
     if (!this.balls.length && this.phase === "play") {
+      this.nudges = 0;
       if (gone.some(([, w]) => w === "drain")) {
         this.ballsLeft--;
         this.mult = 1;
@@ -202,9 +209,10 @@ class Table {
       } else this.phase = "serve";
     }
   }
-  // action: 0 nothing held, 1 left, 2 right, 3 both, 4..12 launch power 1..9.
+  // action: 0 nothing held, 1 left, 2 right, 3 both, 4..12 launch power 1..9,
+  // 13 nudge (the third nudge on one ball tilts: the flippers die).
   act(a) {
-    if (a >= 4) {
+    if (a >= 4 && a <= 12) {
       const spin = (roll(this.seed, this.nextBall) % 65) - 32;
       this.balls.push({
         id: this.nextBall++,
@@ -215,8 +223,13 @@ class Table {
       });
       this.phase = "play";
     }
-    const hl = a === 1 || a === 3,
-      hr = a === 2 || a === 3;
+    if (a === 13) {
+      this.nudges++;
+      for (const b of this.balls) b.vx = cap(b.vx + 96);
+    }
+    const tilted = this.nudges >= 3;
+    const hl = (a === 1 || a === 3) && !tilted,
+      hr = (a === 2 || a === 3) && !tilted;
     for (let s = 0; s < 4; s++) {
       const rl = hl && this.left < 4,
         rr = hr && this.right < 4;
@@ -230,9 +243,11 @@ class Table {
         : hr
           ? this.right
           : Math.max(0, this.right - 1);
-      if (this.phase === "play") this.substep(rl, rr);
+      // A won table keeps its physics; live input stops at the win.
+      if (this.phase === "play" || this.phase === "won") this.substep(rl, rr);
     }
     this.tick++;
+    if (this.score >= this.target && this.phase !== "won") this.phase = "won";
   }
   rows() {
     const g = Array.from({ length: 32 }, () => new Array(20).fill("."));
@@ -309,14 +324,16 @@ const send = (game, a, k) => {
 };
 
 // Bot games: score, ticks and balls served for whole games.
-const GAMES = { 0: [850, 741, 4], 3: [2500, 1423, 13], 5: [600, 584, 3] };
+// Seeds 1 and 3 reach table 1's 2500 goal and win; 0, 5 and 8 run out.
+const GAMES = { 0: [850, 741, 4], 3: [2500, 1229, 11], 5: [600, 584, 3] };
 let ticks = 0,
   multiball = 0;
 for (const seed of [0, 1, 3, 5, 8]) {
   const game = await WebWasmApp.instantiate(bytes, BigInt(seed));
   const t = new Table(seed);
   same(game, t, `seed ${seed} start`);
-  for (let k = 0; t.phase !== "over" && k < 1500; k++) {
+  const done = () => t.phase === "over" || t.phase === "won";
+  for (let k = 0; !done() && k < 1500; k++) {
     const a = choose(t);
     send(game, a, k);
     t.act(a);
@@ -337,9 +354,12 @@ for (const seed of [0, 1, 3, 5, 8]) {
       GAMES[seed],
       `seed ${seed}`,
     );
-  if (t.phase === "over") {
+  if (t.phase === "over" || t.phase === "won") {
     assert.deepEqual(game.wants().subscribe, []);
-    assert.equal(game.records().app_result.outcome, "finished");
+    assert.equal(
+      game.records().app_result.outcome,
+      t.phase === "won" ? "won" : "finished",
+    );
   }
 }
 assert.ok(multiball > 0, "the bot games should reach multiball");
@@ -358,7 +378,7 @@ for (const seed of [2, 44]) {
   const game = await WebWasmApp.instantiate(bytes, BigInt(seed));
   const t = new Table(seed);
   let r = seed + 3;
-  for (let k = 0; k < 600 && t.phase !== "over"; k++) {
+  for (let k = 0; k < 600 && t.phase !== "over" && t.phase !== "won"; k++) {
     r = Number(lcg(BigInt(r)));
     const x = (r >> 5) % 20,
       kind = r % 8;
@@ -383,7 +403,12 @@ for (const seed of [2, 44]) {
 // Input that changes nothing, new games and forged snapshots.
 {
   const game = await WebWasmApp.instantiate(bytes, 4n);
-  const start = JSON.stringify(game.records());
+  // A refused input explains itself in the notice and changes nothing else.
+  const settled = () => {
+    const { notice, ...rest } = game.records();
+    return JSON.stringify(rest);
+  };
+  const start = settled();
   for (const bad of [
     "dance",
     "new x",
@@ -397,7 +422,7 @@ for (const seed of [2, 44]) {
     "{bad",
   ])
     game.update(1, bad);
-  assert.equal(JSON.stringify(game.records()), start);
+  assert.equal(settled(), start);
   game.update(1, "new 8");
   same(game, new Table(8), "new 8");
   game.update(1, "launch");

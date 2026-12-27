@@ -11,7 +11,7 @@ machine and VM emulator adapters under `pkgs/id-explorer/platforms/`
 
 1. **`id-roc-platform` (`rocAppPlatform: true`) — Actual ID/Roc App Execution
    Platform:** Runs a measured strict majority (`runnableCount * 2 >
-   eligibleCount`) of ordinary eligible ID/Roc catalog apps via the general
+eligibleCount`) of ordinary eligible ID/Roc catalog apps via the general
    Plaza ABI v1 guest/presenter/host contract (`init`/`update`/`view` plus
    supported `records`/`wants`/`layout`/`snapshot`/`restore` and capabilities).
    Promotion is gated **solely** through **#21467** (`id-platform-conformance`:
@@ -32,7 +32,7 @@ machine and VM emulator adapters under `pkgs/id-explorer/platforms/`
    tiers (`cartridge-runtime`, `clean-room-subset`, `homebrew-subset`,
    `fixture-preview`, `id-roc-catalog`).
 
-*Cross-layer mapping:* JS `runtimeKind = "id-roc-platform"` corresponds to TOML
+_Cross-layer mapping:_ JS `runtimeKind = "id-roc-platform"` corresponds to TOML
 `kind = "roc-app-platform"` in `pkgs/id/platforms/fantasy-console/`
 (`"cartridge-machine"` and `"fixture-subset"` use identical names in both layers).
 
@@ -49,7 +49,7 @@ Native ID world/app guests (`pkgs/id/examples/roc-world/ABI.md`) expose:
 Contract #3 cartridge machine adapters (such as `adapters/wasm4.mjs`,
 `adapters/chip8.mjs`, and the other 18 Epic #31813 systems) sit **beside** Plaza
 ABI v1 as uniform cartridge-machine host runtimes conforming to
-`adapter-contract.mjs` — **not** as ID/Roc app execution platforms. They
+`adapter-contract.mjs` (which exports `REQUIRED_ADAPTER_METHODS`, `ALLOWED_DIAGNOSTIC_KEYS`, `validateDiagnostics`, and `assertAdapterContract`) — **not** as ID/Roc app execution platforms. They
 translate machine-specific cartridge memory/framebuffer/audio/storage semantics
 into bounded host interfaces without widening host capabilities or claiming
 ordinary Roc catalog compatibility.
@@ -126,3 +126,9 @@ cartridge manifests use `quirks` as a plain object `{}`; `validate()` returns
 
 Raw ROM bytes, save blobs, `trace` strings, transcripts, and usernames are
 strictly forbidden in diagnostics.
+
+`adapter-contract.mjs` enforces these rules programmatically:
+
+- `REQUIRED_ADAPTER_METHODS` freezes the 18 required Contract #3 adapter methods (`describe`, `validate`, `load`, `runFrame`, `step`, `tickTimer`, `setInput`, `keyDown`, `keyUp`, `sendText`, `getFrame`, `pause`, `resume`, `resetSameRom`, `eject`, `snapshot`, `restore`, `getDiagnostics`).
+- `ALLOWED_DIAGNOSTIC_KEYS` freezes the 27 allowlisted keys above; `validateDiagnostics(diag)` requires a plain object with at most 256 own keys, no symbol or prototype-pollution keys (`__proto__`, `constructor`, `prototype`), finite numbers, strings `<= 64` chars, and non-null values for the 7 required keys (`systemId`, `profileId`, `executionTier`, `frameCount`, `paused`, `loaded`, `stepMode`).
+- `assertAdapterContract(adapter)` verifies all 18 methods, validates `describe()` via `validateSystemDescriptor` (requiring `compatibility` metadata and `(runtimeKind === "id-roc-platform") === rocAppPlatform`), validates `getDiagnostics()`, and enforces `systemId`/`profileId`/`stepMode` parity and `instructionStep !== true` for `frame`/`turn` adapters.

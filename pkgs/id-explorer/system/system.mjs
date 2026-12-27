@@ -1169,10 +1169,11 @@ async function activateStandardSystem(sys, requestedSlug, requestedShaPrefix, fr
 }
 
 export function formatRuntimeClassification(sys) {
-  const runtimeKind = sys?.runtimeKind || "cartridge-machine";
+  const nonEmptyStr = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
+  const runtimeKind = nonEmptyStr(sys?.runtimeKind) || "cartridge-machine";
   const rocAppPlatform = sys?.rocAppPlatform === true;
-  const compat = sys?.compatibility || null;
-  const tier = compat?.tier || "cartridge-runtime";
+  const compat = sys?.compatibility && typeof sys.compatibility === "object" ? sys.compatibility : null;
+  const tier = nonEmptyStr(compat?.tier) || "cartridge-runtime";
   const badge = rocAppPlatform
     ? "ID/Roc App Platform"
     : tier === "clean-room-subset"
@@ -1182,22 +1183,51 @@ export function formatRuntimeClassification(sys) {
         : tier === "fixture-preview"
           ? "Fixture / Preview Subset"
           : "Cartridge Machine Runtime";
-  const upstreamName = compat?.upstreamName || sys?.displayName || sys?.systemId || "Unknown";
-  const guestFormat = compat?.guestFormat || (Array.isArray(sys?.extensions) ? sys.extensions.join(", ") : "cartridge");
+  const upstreamName =
+    nonEmptyStr(compat?.upstreamName) ||
+    nonEmptyStr(sys?.displayName) ||
+    nonEmptyStr(sys?.systemId) ||
+    "Unknown";
+  const safeExts = Array.isArray(sys?.extensions)
+    ? sys.extensions.filter((e) => typeof e === "string" && e.trim())
+    : [];
+  const guestFormat =
+    nonEmptyStr(compat?.guestFormat) ||
+    (safeExts.length > 0 ? safeExts.join(", ") : "cartridge");
   const meta = `Upstream: ${upstreamName} · Tier: ${tier} · Guest format: ${guestFormat}`;
-  const rawScope = (compat?.scope || "").trim();
+  const rawScope = typeof compat?.scope === "string" ? compat.scope.trim() : "";
   const nonPlatformNotice = "Not an ID/Roc app platform (promotion requires #21467 conformance).";
   let scope;
   if (rocAppPlatform) {
     scope = rawScope || "Verified ID/Roc app execution platform (#21467).";
   } else if (rawScope) {
-    const trimmedScope = rawScope
-      .replace(/(?:^|[.;]\s*|\s+)not an ID\/Roc app(?: execution)? platform\.?\s*$/i, "")
-      .trim();
-    const baseScope = trimmedScope
-      ? /[.!?]$/.test(trimmedScope)
-        ? trimmedScope
-        : `${trimmedScope}.`
+    const trailingNoticeSuffixRe =
+      /not an ID\/Roc app(?: execution)? platform(?:\s{0,32}\([^()]{0,256}#21467[^()]{0,256}\))?$/i;
+    let end = rawScope.length;
+    const trimTrailingSep = () => {
+      while (
+        end > 0 &&
+        (rawScope[end - 1] === "." || rawScope[end - 1] === ";" || /\s/u.test(rawScope[end - 1]))
+      ) {
+        end -= 1;
+      }
+    };
+    trimTrailingSep();
+    while (end > 0) {
+      const windowStart = Math.max(0, end - 640);
+      const tail = rawScope.slice(windowStart, end);
+      const match = trailingNoticeSuffixRe.exec(tail);
+      if (!match) break;
+      const matchStart = windowStart + match.index;
+      if (matchStart > 0 && !/[\s.;]/u.test(rawScope[matchStart - 1])) break;
+      end = matchStart;
+      trimTrailingSep();
+    }
+    const cleaned = rawScope.slice(0, end);
+    const baseScope = cleaned
+      ? /[.!?]$/.test(cleaned)
+        ? cleaned
+        : `${cleaned}.`
       : "";
     scope = baseScope ? `${baseScope} ${nonPlatformNotice}` : nonPlatformNotice;
   } else {

@@ -59,6 +59,32 @@ HeartbeatWatch := {}.{
     ## Whole heartbeat intervals elapsed without a beat.
     missed_intervals : State, U64 -> U64
     missed_intervals = |state, now_ms| elapsed_since_beat(state, now_ms) // state.interval_ms
+
+    ## Classify a peer at `now_ms`: `Alive` before a whole interval passes without a beat,
+    ## `Suspect` once one has but the timeout has not, and `Dead` from the timeout on.
+    health_at : State, U64 -> [Alive, Suspect, Dead]
+    health_at = |state, now_ms| {
+        elapsed = elapsed_since_beat(state, now_ms)
+        if elapsed >= state.timeout_ms {
+            Dead
+        } else if elapsed >= state.interval_ms {
+            Suspect
+        } else {
+            Alive
+        }
+    }
+}
+
+expect {
+    match HeartbeatWatch.init(1_000, 3_000, 0) {
+        Ok(w) =>
+            HeartbeatWatch.health_at(w, 999) == Alive
+                and HeartbeatWatch.health_at(w, 1_000) == Suspect
+                and HeartbeatWatch.health_at(w, 2_999) == Suspect
+                and HeartbeatWatch.health_at(w, 3_000) == Dead
+                and HeartbeatWatch.health_at(HeartbeatWatch.beat(w, 2_500), 3_000) == Alive
+        Err(_) => Bool.False
+    }
 }
 
 expect HeartbeatWatch.init(0, 5_000, 100) == Err(InvalidConfig)

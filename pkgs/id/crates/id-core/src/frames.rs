@@ -65,7 +65,9 @@ pub async fn write_frame_to<W: AsyncWrite + Unpin>(send: &mut W, payload: &[u8])
 }
 
 /// First byte of a binary frame body on a length-prefixed transport
-/// (F12.11 phase 3, #12242). Text frames are JSON objects and always
+/// (F12.11 phase 3, #12242).
+///
+/// Text frames are JSON objects and always
 /// start with `{`; a leading NUL therefore marks a frame body as
 /// binary unambiguously, without changing the v1 text envelope bytes.
 /// Only sessions that negotiated binary frames ever emit one, and a
@@ -170,7 +172,9 @@ impl FrameBuffer {
 
 /// Charge one frame of `payload_len` bytes against `endpoint`'s
 /// shared bucket in `abuse` (the #2244 P0-A evaluator): one frame
-/// token plus the byte cost, admitted or refused as a unit. This is
+/// token plus the byte cost, admitted or refused as a unit.
+///
+/// This is
 /// the admission seam every charged transport funnels through — the
 /// read path calls it after the length prefix is known and before
 /// the body is allocated, the write path before the frame is
@@ -195,7 +199,9 @@ pub fn charge_frame(
 
 /// Like [`charge_frame`], additionally charging the frame against
 /// the evaluator's #2247 rolling-window budgets for `direction`
-/// (see [`AbuseEvaluator::check_frame_and_bytes_budgeted`]). The
+/// (see [`AbuseEvaluator::check_frame_and_bytes_budgeted`]).
+///
+/// The
 /// frame seam observes no peer IP — transports are relay-capable
 /// and a relayed peer's IP is never inferred — so the per-IP budget
 /// scope is not charged here; it is charged only by callers that
@@ -227,6 +233,7 @@ pub fn charge_frame_budgeted(
 }
 
 /// Read the length prefix of one frame from an Iroh stream.
+///
 /// `Ok(None)` means the peer finished cleanly between frames. Split
 /// from [`read_frame_body`] so a charged reader can charge the frame
 /// (see [`charge_frame`]) after the prefix and before allocating the
@@ -265,6 +272,7 @@ pub async fn read_frame_body(recv: &mut RecvStream, len: u32) -> Result<Vec<u8>>
 
 /// Read one frame, charging it against `endpoint`'s shared bucket in
 /// `abuse` after the length prefix and before the body is allocated.
+///
 /// `Ok(None)` means the peer finished cleanly between frames. The
 /// caller owns `abuse` for the duration of the read; transports that
 /// share one evaluator across streams charge via [`read_frame_len`] +

@@ -58,14 +58,14 @@ Each integrated app keeps its own directory, with its own compose file, seed, an
 
 ### Quota, usage, and exporters
 
-| Directory                     | What lives there                                                                                                                           |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pm-stack/exporters/`         | The browser-dependent quota watchdog core. The only adapter present is a synthetic fixture; live per-provider production use is UNVERIFIED |
-| `pm-stack/cloudflare-export/` | `cloudflare-quota-export.mjs` with service and timer units                                                                                 |
-| `pm-stack/meta-exporter/`     | `meta-quota-export.mjs` with service and timer units                                                                                       |
-| `pm-stack/provider-usage/`    | `check-usage.py` and `reconcile.py`: the provider and fleet snapshot a failover job consults                                               |
-| `pm-stack/quota-check/`       | One helper, `turso-mirror-read.py`: per-database libsql HTTP reads of the `fleet-platform` and `fleet-mirror` stores                       |
-| `pm-stack/scheduled-history/` | `collect.py` and `watchdog.py`: the reconciler for OpenChamber scheduled-task runs                                                         |
+| Directory                     | What lives there                                                                                                                                    |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pm-stack/exporters/`         | The browser-dependent quota watchdog core. The only adapter present is a synthetic fixture; live per-provider production use is UNVERIFIED          |
+| `pm-stack/cloudflare-export/` | `cloudflare-quota-export.mjs` with service and timer units                                                                                          |
+| `pm-stack/meta-exporter/`     | `meta-quota-export.mjs` with service and timer units                                                                                                |
+| `pm-stack/provider-usage/`    | `check-usage.py` and `reconcile.py`: the provider and fleet snapshot a failover job consults                                                        |
+| `pm-stack/quota-check/`       | One helper, `turso-mirror-read.py`: per-database libsql HTTP reads of `fleet-platform` (via `d1-gateway`, Cloudflare D1) and `fleet-mirror` (Turso) |
+| `pm-stack/scheduled-history/` | `collect.py` and `watchdog.py`: the reconciler for OpenChamber scheduled-task runs                                                                  |
 
 ### Contracts, ledgers, and shared state
 

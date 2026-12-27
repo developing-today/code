@@ -24,3 +24,23 @@ The H3 checkpoint stores the course, pending command, a one-character alert code
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/honey-run-web.wasm"`)
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` returns `{"v":1,"subscribe":["time.tick:460"],"requests":[]}` on shift 1 while active — 400 on shift 2, 340 on shift 3 — and `"{}"` before the first command of a shift or after completion)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (`Game.program` exports `init`, `update`, `view`, `layout`, `records` with `honey`/`stage`/`hearts`/`ticks`/`score`/`grade`/`hints`/`app_result`, `wants`, `snapshot`, and `restore`; 51 `expect` checks via `roc test pkgs/id/apps/honey-run/game/main.roc`)
+
+## Host ABI & Platform Contracts
+
+- **Specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Entrypoints:**
+  - `program/main.roc` binds `Game.program` against `../../examples/roc-world/platform.roc`.
+  - `web/main.roc` binds `Game.program` against `../../examples/roc-web-wasm/platform.roc`.
+  - `stdio/main.roc` wraps `Game.program` with `Inspect.stdio(Game.program)` from `../../packages/id-midway-kit/package.roc` against `../../examples/roc-stdio/platform.roc`.
+- **Capability Wants:** `game/Game.roc` (lines 539–542) emits `{"v":1,"subscribe":["time.tick:<ms>"],"requests":[]}` (`460` / `400` / `340` ms by shift) while `m.phase == "in_progress"` and the shift has started, and `"{}"` otherwise, matching `permissions = ["time.tick"]` in `app.toml`.
+
+## Build & Test
+
+`program/build.sh`, `web/build.sh`, and `stdio/build.sh` accept no arguments (exiting with status `2` on unexpected arguments) and delegate to `../../scripts/build-midway.sh`. From `pkgs/id`, inside `nix develop`:
+
+```sh
+roc test apps/honey-run/game/main.roc
+bash apps/honey-run/program/build.sh
+bash apps/honey-run/web/build.sh
+bash apps/honey-run/stdio/build.sh
+```

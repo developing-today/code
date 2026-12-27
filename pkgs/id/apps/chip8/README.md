@@ -16,7 +16,24 @@ A debugger can advance the delay and sound timers independently of instructions 
 
 `[accessibility]` declares `input_modalities = ["keypad"]`, `timing_pressure = "blocking-wait"`, `colour_dependence = "none"`, and `text_alternatives = "full"`.
 
-`game/Game.roc` emits the empty `wants` envelope `"{}"`.
+`game/Game.roc` emits the empty `wants` envelope `"{}"` and includes 27 inline `expect` checks.
+
+## Hosts and Checks
+
+Run these commands in the pinned ID build environment on a Fleet runner from `pkgs/id/apps/chip8/`:
+
+```sh
+roc test game/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+python3 scripts/smoke_chip8_roms.py
+```
+
+- `program/build.sh` builds, optimizes (`wasm-opt -Os --all-features`), strips, and validates `program/chip8.wasm` (`--target=wasm32 --wasm-memory=8454144`).
+- `web/build.sh` builds, optimizes, strips, validates, and checks `wasm_size_budget` on `web/chip8-web.wasm` (`--target=wasm32 --wasm-memory=8454144`).
+- `stdio/build.sh` builds `stdio/chip8-stdio` (`--target=x64musl`); `stdio/main.roc` exposes line commands `help`/`?`, `records`/`regs`/`state`, `snapshot`, `restore <json>`, `quit`/`exit`, and VM input lines.
+- `python3 scripts/smoke_chip8_roms.py` exercises the three clean fixtures in `fixtures/` through `stdio/chip8-stdio`.
 
 ## Arcade cartridges
 

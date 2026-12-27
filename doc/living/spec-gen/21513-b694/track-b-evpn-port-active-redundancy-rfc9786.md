@@ -1,7 +1,7 @@
 # RFC 9786: EVPN Port-Active Redundancy Mode
 
 - **Batch / Track**: `21513-b694` / Track B (`B919-B921`)
-- **Primary Source**: RFC 9786 -- *EVPN Port-Active Redundancy Mode* (P. Brissette, LA. Burdet, Ed., B. Wen, E. Leyton, J. Rabadan; IETF BESS WG; June 2025; Proposed Standard)
+- **Primary Source**: RFC 9786 -- _EVPN Port-Active Redundancy Mode_ (P. Brissette, LA. Burdet, Ed., B. Wen, E. Leyton, J. Rabadan; IETF BESS WG; June 2025; Proposed Standard)
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9786/
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -22,7 +22,7 @@ RFC 9786 defines an open-standards active/standby Multi-Chassis Link Aggregation
 
 ## 3. Port-Mode DF Election Capability (`P` Bit) and Algorithms
 
-RFC 9786 allocates **Bit `5` (`P` = Port Mode Designated Forwarder Election)** in the IANA *DF Election Capabilities* bitmap (alongside Bit `0` `D` Don't Preempt from RFC 9785, Bit `1` `A` AC-DF from RFC 8584, and Bit `3` `T` Time Synchronization from RFC 9722):
+RFC 9786 allocates **Bit `5` (`P` = Port Mode Designated Forwarder Election)** in the IANA _DF Election Capabilities_ bitmap (alongside Bit `0` `D` Don't Preempt from RFC 9785, Bit `1` `A` AC-DF from RFC 8584, and Bit `3` `T` Time Synchronization from RFC 9722):
 
 - **Unanimity Requirement**: All PEs attached to the ES MUST advertise `P = 1`. If any PE does not advertise `P = 1`, PEs MUST fall back to standard per-VLAN DF election (RFC 7432 / RFC 8584).
 - **AC-DF (`A` Bit) Mutual Exclusion**: When `P = 1`, the sender MUST set `A = 0` (AC-DF disabled). If a PE receives a route with both `P = 1` and `A = 1`, it MUST ignore the `A` bit.
@@ -42,7 +42,7 @@ To accelerate remote PE convergence on port failover without waiting for per-EVI
 
 ## 5. IANA Allocations and Conformance Checks
 
-- **IANA Allocation**: *DF Election Capabilities* bitmap Bit `5` = `P` (Port Mode Designated Forwarder Election).
+- **IANA Allocation**: _DF Election Capabilities_ bitmap Bit `5` = `P` (Port Mode Designated Forwarder Election).
 - **Conformance Checks**:
   1. Confirm `P = 1` requires unanimity across all ES peers and falls back to RFC 7432 / RFC 8584 when any peer omits `P = 1`.
   2. Confirm `A` (AC-DF) is always transmitted as `0` when `P = 1` and ignored if received set.

@@ -26,8 +26,17 @@ that keep background child sessions alive across preset and viewport switches.
 - **Platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`,
   `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`,
   `line_mode = true`)
-- **Purity & permissions**: `purity = "pure"`, `default_composition_mode = "embed"`,
-  `permissions = ["layout.self"]`
+- **Purity & permissions**: `purity = "pure"` (in both `[app]` and `[platforms]`),
+  `default_composition_mode = "embed"`, `permissions = ["layout.self"]`
+
+> **Spec-vs-manifest note:** `core/App.roc` (`wants = |_model| "{}"` at lines 122–123)
+> and `program/main.roc` (`App.program_pure` against
+> `../../examples/roc-world/platform-pure.roc`) emit zero capability requests at runtime,
+> whereas `app.toml` declares `permissions = ["layout.self"]` alongside `purity = "pure"`.
+> In [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), `layout.self` is a
+> `Request` capability while pure layout helpers live under the `LayoutPure` platform
+> module. See [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and
+> [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) for the host ABI contracts.
 
 ## Commands (WASM & `roc-stdio`)
 
@@ -60,6 +69,13 @@ row and a goal/score/banked/round/tries/streak HUD. Challenge state is
 presenter state only — it changes no preset, tree, breakpoint, page, or
 session — and snapshots taken before a challenge starts keep the legacy
 form with no challenge keys, restoring with the challenge inactive.
+
+## Host ABI & Build Targets
+
+- **Entrypoints:**
+  - `program/main.roc` binds `App.program_pure` against `../../examples/roc-world/platform-pure.roc` ([`roc-world/ABI.md`](../../examples/roc-world/ABI.md)); `program/build.sh` builds `layout.wasm` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`).
+  - `web/main.roc` binds `App.program` against `../../examples/roc-web-wasm/platform.roc` ([`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)); `web/build.sh` builds `layout-web.wasm` with the same WASM pipeline plus `wasm_size_budget layout layout-web.wasm`.
+  - `stdio/main.roc` binds `App.stdio_program` against `../../examples/roc-stdio/platform.roc`; `stdio/build.sh` builds `layout-stdio` (`--target=x64musl`).
 
 ## Build & Test
 

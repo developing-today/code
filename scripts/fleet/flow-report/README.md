@@ -51,4 +51,4 @@ Exit codes: `0` completed, `2` usage error, `3` a `gh` or `git` call failed or t
 python3 -I -m unittest discover -s scripts/fleet/flow-report -p 'test_flow_report.py' -v
 ```
 
-Offline. The fixtures are hand-counted, and the mainline test builds a real git history with two merged branches. The suite is registered as `fleet.flow-report` in `.github/test-suite-registry.json` and runs in `scripts-test.yml`.
+Offline. The fixtures are hand-counted, and the mainline test builds a real git history with two merged branches. The suite is registered as `fleet.flow-report` in [`.github/test-suite-registry.json`](../../../.github/test-suite-registry.json) and runs in [`.github/workflows/scripts-test.yml`](../../../.github/workflows/scripts-test.yml) (`17 7 * * *`, daily 07:17 UTC, plus `workflow_dispatch`; job `update-nixpkgs-inputs-contract`, step `Run flow-report contract tests`), cataloged under Surface 4 of [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

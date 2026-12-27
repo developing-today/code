@@ -1,7 +1,7 @@
 # RFC 9787: Guidance on End-to-End Email Security
 
 - **Batch / Track**: `21513-b694` / Track C (`C919-C921`)
-- **Primary Source**: RFC 9787 -- *Guidance on End-to-End Email Security* (D. K. Gillmor, Ed., A. Melnikov, Ed., B. Hoeneisen, Ed.; IETF LAMPS WG; August 2025; Informational)
+- **Primary Source**: RFC 9787 -- _Guidance on End-to-End Email Security_ (D. K. Gillmor, Ed., A. Melnikov, Ed., B. Hoeneisen, Ed.; IETF LAMPS WG; August 2025; Informational)
 - **Canonical URL**: https://www.rfc-editor.org/info/rfc9787/
 - **Issues**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
@@ -12,15 +12,15 @@ RFC 9787 provides normative implementation guidance for Mail User Agents (MUAs) 
 ### Header and MIME Taxonomy
 
 - **Header Classes**:
-  - *Structural Headers*: `MIME-Version` and `Content-*` headers governing MIME parsing.
-  - *Non-Structural Headers*: Transport, routing, and metadata headers outside MIME framing.
-  - *User-Facing Headers*: Headers surfaced to users (`Subject`, `From`, `To`, `Cc`, `Date`, etc.).
+  - _Structural Headers_: `MIME-Version` and `Content-*` headers governing MIME parsing.
+  - _Non-Structural Headers_: Transport, routing, and metadata headers outside MIME framing.
+  - _User-Facing Headers_: Headers surfaced to users (`Subject`, `From`, `To`, `Cc`, `Date`, etc.).
 - **Cryptographic Layer**:
   - S/MIME: `multipart/signed`, CMS `signed-data`, `enveloped-data`, and `authEnveloped-data`. Note: `compressed-data` is **not** a Cryptographic Layer.
   - PGP/MIME: `multipart/signed` and `multipart/encrypted` using SEIPD (Symmetrically Encrypted and Integrity Protected Data). MUAs **MUST NOT** generate malleable non-integrity-protected SED packets.
 - **Cryptographic Envelope**: The largest contiguous sequence of Cryptographic Layers starting at the message's outermost `Content-Type`.
 - **Cryptographic Payload**: The first non-cryptographic MIME part immediately inside the Cryptographic Envelope.
-- **Errant Cryptographic Layer**: Any cryptographic MIME part nested *inside* the Cryptographic Payload (outside the contiguous outer envelope). An Errant Cryptographic Layer **MUST NOT** contribute to the message's overall Cryptographic Summary. Where a mailing list wraps an outer footer around a protected message, the MUA may handle that specific exception only if it clearly separates the sender's protected view from the mailing list's added content.
+- **Errant Cryptographic Layer**: Any cryptographic MIME part nested _inside_ the Cryptographic Payload (outside the contiguous outer envelope). An Errant Cryptographic Layer **MUST NOT** contribute to the message's overall Cryptographic Summary. Where a mailing list wraps an outer footer around a protected message, the MUA may handle that specific exception only if it clearly separates the sender's protected view from the mailing list's added content.
 
 ## 2. Composition Rules and User Interface
 

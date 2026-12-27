@@ -1,6 +1,6 @@
 # The shared schema
 
-The shared schema is the contract layer for the stores that more than one PM component writes. It lives in `pm-stack/shared-schema/`, with its inventory map at `pm-stack/SHARED-SCHEMA-MAP.md` and its migration plan at `pm-stack/SHARED-SCHEMA-MIGRATION-PLAN.md`. Its centre is orchestration state: the record of what the orchestration pass has published — tiers, items, and the state other surfaces read back — written to the Turso `fleet-platform` store by one writer, in one transaction per pass.
+The shared schema is the contract layer for the stores that more than one PM component writes. It lives in `pm-stack/shared-schema/`, with its inventory map at `pm-stack/SHARED-SCHEMA-MAP.md` and its migration plan at `pm-stack/SHARED-SCHEMA-MIGRATION-PLAN.md`. Its centre is orchestration state: the record of what the orchestration pass has published — tiers, items, and the state other surfaces read back — written to the Cloudflare D1 `fleet-platform` store via `d1-gateway` over Hrana/libSQL (formerly Turso) by one writer, in one transaction per pass.
 
 This chapter states what the survey establishes about the layer: the writer, the write rule, the migrations and guards, the table inventory (survey top-up 1, T2), and the single-writer rules it supports elsewhere in the stack.
 
@@ -12,7 +12,7 @@ The shared schema answers with three mechanisms: a map that inventories the shar
 
 ## The orchestration writer
 
-`pm-stack/shared-schema/orchestration-writer.py`, specified in `pm-stack/shared-schema/ORCHESTRATION.md`, is the writer for orchestration state to Turso `fleet-platform`. It was built under issues #5005 and #3142. Its rule is in its description: one transaction per pass. A pass that publishes a new orchestration state commits all of that pass's writes together or not at all, so a reader never reads half a pass.
+`pm-stack/shared-schema/orchestration-writer.py`, specified in `pm-stack/shared-schema/ORCHESTRATION.md`, is the writer for orchestration state to the Cloudflare D1 `fleet-platform` store via `d1-gateway` (`scripts/fleet_turso.py`, formerly Turso). It was built under issues #5005 and #3142. Its rule is in its description: one transaction per pass. A pass that publishes a new orchestration state commits all of that pass's writes together or not at all, so a reader never reads half a pass.
 
 That rule pairs with the stack's wider single-writer rule for portfolio state:
 

@@ -73,10 +73,10 @@ class NativeBridge {
         const val SHARE_PLAY_AND_CHAT = 2
 
         /** [nativeTouch] action codes, mirrored in android_jni.rs. */
-        const val TOUCH_DOWN = 0
-        const val TOUCH_MOVE = 1
-        const val TOUCH_UP = 2
-        const val TOUCH_CANCEL = 3
+        const val TOUCH_DOWN = NativeBridgeInput.TOUCH_DOWN
+        const val TOUCH_MOVE = NativeBridgeInput.TOUCH_MOVE
+        const val TOUCH_UP = NativeBridgeInput.TOUCH_UP
+        const val TOUCH_CANCEL = NativeBridgeInput.TOUCH_CANCEL
 
         /** Returns true when [action] is one of the defined `TOUCH_*` action codes. */
         fun isValidTouchAction(action: Int): Boolean =
@@ -176,6 +176,20 @@ class NativeBridge {
      * are shown only while the app is open.
      */
     external fun nativeSetNotify(sessionId: Long, allowed: Boolean): Boolean
+
+    /**
+     * Let the joined world read files from the folder the user picked, or
+     * stop it (#32203). The bridge then offers or withdraws client.file.read;
+     * an open read shows in the snapshot's `file_read` as a nonce and names.
+     */
+    external fun nativeSetFileRead(sessionId: Long, allowed: Boolean): Boolean
+
+    /**
+     * Answer the world's open read (#32203): the file's bytes, or null bytes
+     * and the refusal met in the folder (file_read_not_found,
+     * file_read_not_a_file, file_read_io, result_too_large).
+     */
+    external fun nativeFileReply(sessionId: Long, nonce: String, bytes: ByteArray?, refusal: String?): Boolean
 
     /**
      * Put a small file the user picked into the joined world's blob store

@@ -95,7 +95,7 @@ a notice for rejected input is transient and is not saved.
 
 ## Platforms & Manifest
 
-Declared in `app.toml` (`id = "vector-tank"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, web route `/vector-tank`):
+Declared in `app.toml` (`id = "vector-tank"`, `name = "Vector Tank"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/vector-tank"`):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/vector-tank-web.wasm"`

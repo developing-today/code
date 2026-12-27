@@ -1,4 +1,4 @@
-//! Integration tests pinning trusted RequestReasoned -> Queue -> Grant
+//! Integration tests pinning trusted `RequestReasoned` -> Queue -> Grant
 //! transitions and signed evidence verification.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]

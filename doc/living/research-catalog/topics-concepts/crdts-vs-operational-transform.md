@@ -5,8 +5,8 @@
 - **Last Verified**: 2026-12-21
 - **Tracking**: `Refs #20785`, `#28668`, `#28659`, `#28444`, `#28275`, `#28290`, `#26263`, `#13926`
 - **Related Entries**:
-  - [Loro vs. Yjs vs. Automerge (2026)](./loro-yjs-automerge-crdt-comparison-2026.md)
-  - [Event Graph Walker (Eg-walker) Hybrid CRDT/OT](./event-graph-walker-eg-walker-crdt.md)
+  - [Loro vs. Yjs vs. Automerge (2026)](../decentralization-and-protocols/automerge-3-5-vs-loro-1-20-vs-yjs-13-6-crdt-comparison-2026-100x-memory-reduction-fugue-non-interleaving-and-wasm-bundle-tradeoffs-2026.md)
+  - [Event Graph Walker (Eg-walker) Hybrid CRDT/OT](../software-tools/loro-10-eg-walker-fugue-movable-tree-shallow-snapshots-2026.md)
   - [ProseMirror](../software-tools/prosemirror.md)
   - [ProseMirror Collab Steps](../protocols-standards/prosemirror-collab-steps.md)
   - [Offline Sync & Revalidation](../crosscutting/offline-sync-revalidation.md)
@@ -37,11 +37,11 @@ Collaborative editing and local-first state synchronization rely on two classica
 
 - True **local-first** or **peer-to-peer** operation is required where devices edit offline for hours or days and sync over arbitrary meshes without a central coordinator (see [Offline Sync & Revalidation](../crosscutting/offline-sync-revalidation.md)).
 - Multi-device or multi-user branching, conflict-free merging, and deterministic convergence across untrusted relays (including E2EE relays) are first-class requirements.
-- Library selection within the CRDT space hinges on bundle size, history needs, and tree semantics—detailed in [Loro vs. Yjs vs. Automerge (2026)](./loro-yjs-automerge-crdt-comparison-2026.md).
+- Library selection within the CRDT space hinges on bundle size, history needs, and tree semantics—detailed in [Loro vs. Yjs vs. Automerge (2026)](../decentralization-and-protocols/automerge-3-5-vs-loro-1-20-vs-yjs-13-6-crdt-comparison-2026-100x-memory-reduction-fugue-non-interleaving-and-wasm-bundle-tradeoffs-2026.md).
 
 ### When Hybrid Event-Graph Replay (Eg-walker) Matters
 
-- Traditional CRDTs force every replica to persist and load internal CRDT metadata even during strictly sequential editing. **Eg-walker** (Gentle & Kleppmann, 2024) stores an append-only event DAG alongside a plain document state (rope/piece table) and constructs a temporary CRDT _only_ across concurrent intervals between critical versions—combining P2P DAG support with OT-class memory efficiency (see [Event Graph Walker (Eg-walker)](./event-graph-walker-eg-walker-crdt.md)).
+- Traditional CRDTs force every replica to persist and load internal CRDT metadata even during strictly sequential editing. **Eg-walker** (Gentle & Kleppmann, 2024) stores an append-only event DAG alongside a plain document state (rope/piece table) and constructs a temporary CRDT _only_ across concurrent intervals between critical versions—combining P2P DAG support with OT-class memory efficiency (see [Event Graph Walker (Eg-walker)](../software-tools/loro-10-eg-walker-fugue-movable-tree-shallow-snapshots-2026.md)).
 
 ## Integration Notes for `developing-today/code`
 

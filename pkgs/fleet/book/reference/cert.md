@@ -142,3 +142,12 @@ clamp as a manifest warning. Bundle manifests index artifacts with SHA-256;
 tampering is rejected on load. See the [`fleet-cert` crate record](../library/crates.md#fleet-cert)
 for supported algorithms, bundle layout, deferred verbs and crate-level test
 evidence.
+
+## Drive escrow environment variables
+
+Age-encrypted escrow files (`<set>--<owner>--<stem>.pk8.age`; raw private keys never upload to Drive) land flat in the `pki-escrow` folder under the fleet Drive root (`upload_escrow_to_drive` in `fleet-cert/src/cli_sugar.rs`).
+
+| Variable                         | Default                                | Meaning                                                                                                                                                 |
+| -------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FLEET_CERT_ESCROW_DRIVE_FOLDER` | unset (resolve or create `pki-escrow`) | Pin the exact Google Drive destination folder ID for age-escrow uploads, skipping name resolution and folder creation.                                  |
+| `FLEET_CERT_ESCROW_DRIVE_ROOT`   | `1oeFOcWAizNBsEo6ZDfrJKYwb7DRi57R0`    | Override the parent Google Drive root folder ID under which `pki-escrow` is resolved. Empty or whitespace-only values fall back to the default root ID. |

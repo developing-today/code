@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug-only additions. KeystoreProbeActivity answers #22205 on an
+     emulator or device: adb shell am start -n org.developingtoday.id/.KeystoreProbeActivity -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".KeystoreProbeActivity"
+            android:exported="true"
+            android:excludeFromRecents="true" />
+    </application>
+</manifest>

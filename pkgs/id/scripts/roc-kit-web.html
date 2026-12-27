@@ -568,14 +568,24 @@
         }
         dirty = false;
       }
+      // The recipe's "scale" lines, in order. Once the app keeps a workspace
+      // (history, presets), its snapshot is a ws1 document whose state line
+      // holds the recipe, with control characters and % escaped as %XX; a
+      // challenge run adds a line of its own before it.
+      function recipeEntries(text) {
+        let lines = text.split("\n");
+        if (lines.includes("ws1")) {
+          const state = lines.find((line) => line.startsWith("state\t"));
+          const recipe = state ? state.slice(6).replace(/%([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))) : "";
+          lines = recipe.split("\n");
+        }
+        return lines.filter((line) => line.startsWith("scale "));
+      }
       function recipeActions() {
         // Original quantities and labels come from the canonical snapshot.
         // Scaled and rounded display strings are never used as command inputs.
         const rows = $("stage").querySelectorAll(".sem-page > .sem-text");
-        app
-          .snapshot()
-          .split("\n")
-          .slice(1)
+        recipeEntries(app.snapshot())
           .forEach((line, index) => {
             const [, , , amount, ...words] = line.split(" ");
             const label = words.join(" ");

@@ -252,6 +252,7 @@ impl fmt::Display for GrantId {
 /// A creation capability: the authority to create objects and/or links
 /// of the named kinds in one namespace, up to a quota, until an expiry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreationCap {
     /// The grant this cap is, or descends from by attenuation.
     pub grant: GrantId,
@@ -513,7 +514,7 @@ impl std::error::Error for AttenuateError {}
 /// The event a creation came from. Provenance names it so a reader of
 /// the created object can trace it back to what was fetched or bridged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "source", rename_all = "snake_case")]
+#[serde(tag = "source", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SourceEvent {
     /// A fetch: the source fetched and the content id of its capture.
     Fetch {
@@ -568,6 +569,7 @@ pub struct CreationRequest {
 /// The record that travels with a created object: who created it under
 /// which grant, where, of what kind, and from what source event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Provenance {
     /// The grant the creation drew on.
     pub grant: GrantId,
@@ -603,6 +605,7 @@ impl Provenance {
 /// The visible capability event raised when a grant's creation quota is
 /// spent: the host journals it, and every refused creation carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct QuotaExhausted {
     /// The grant whose quota is spent.
     pub grant: GrantId,
@@ -752,5 +755,69 @@ impl CreationLedger {
             created_at: now,
             sequence,
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn test_source_event_and_quota_exhausted_roundtrip_and_reject_unknown_fields() {
+        let src = SourceEvent::Bridge {
+            network: "irc".to_owned(),
+            message_id: "msg-1".to_owned(),
+        };
+        let mut src_val = serde_json::to_value(&src).unwrap();
+        let src_rt: SourceEvent = serde_json::from_value(src_val.clone()).unwrap();
+        assert_eq!(src_rt, src);
+
+        src_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err_src = serde_json::from_value::<SourceEvent>(src_val).unwrap_err();
+        assert!(
+            err_src.to_string().contains("unknown field"),
+            "unexpected SourceEvent error: {err_src}"
+        );
+
+        let exhausted = QuotaExhausted {
+            grant: GrantId([4u8; 32]),
+            holder: "app.curator".to_owned(),
+            namespace: Namespace::new("notes/public").unwrap(),
+            quota: 10,
+            used: 10,
+            at: 1_700_000_000,
+        };
+        let mut ex_val = serde_json::to_value(&exhausted).unwrap();
+        let ex_rt: QuotaExhausted = serde_json::from_value(ex_val.clone()).unwrap();
+        assert_eq!(ex_rt, exhausted);
+
+        ex_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err_ex = serde_json::from_value::<QuotaExhausted>(ex_val).unwrap_err();
+        assert!(
+            err_ex.to_string().contains("unknown field"),
+            "unexpected QuotaExhausted error: {err_ex}"
+        );
+    }
+
+    #[test]
+    fn test_creation_cap_and_provenance_reject_unknown_fields() {
+        let injected = r#"{"injected":true}"#;
+        for err in [
+            serde_json::from_str::<CreationCap>(injected).unwrap_err(),
+            serde_json::from_str::<Provenance>(injected).unwrap_err(),
+            serde_json::from_str::<QuotaExhausted>(injected).unwrap_err(),
+        ] {
+            assert!(
+                err.to_string().contains("unknown field"),
+                "unexpected error: {err}"
+            );
+        }
     }
 }

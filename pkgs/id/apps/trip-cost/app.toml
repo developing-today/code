@@ -5,6 +5,8 @@ version = "0.1.0"
 description = "Estimate fuel use and split the cost of a drive down to the last cent."
 primary_genre = "calculator"
 genres = ["calculator", "everyday-tool"]
+topics = ["travel", "finance"]
+tags = ["road-trip", "fuel", "cost-splitting"]
 
 [program]
 kind = "roc-world"

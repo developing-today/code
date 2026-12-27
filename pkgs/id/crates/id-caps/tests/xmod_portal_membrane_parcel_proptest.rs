@@ -1,6 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 //! Cross-module property-based invariants across `portal`, `membrane`, and `parcel`.
+//!
+//! ABI drift audit (2026-12-26): pure Rust cross-module property tests for
+//! `id_caps::{portal, membrane, parcel}` with no FFI exports or Roc platform
+//! ABI surface (verified against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`).
 
 use std::collections::BTreeSet;
 

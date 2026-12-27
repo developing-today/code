@@ -9,8 +9,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_caps::abuse_terms::{
-    AbuseTerms, DEFAULT_CHAT_BURST, DEFAULT_CHAT_WINDOW_SECS, MAX_BURST, MAX_WINDOW_SECS,
-    RateTerms,
+    AbuseTerms, DEFAULT_CHAT_BURST, DEFAULT_CHAT_WINDOW_SECS, MAX_BURST, MAX_WINDOW_SECS, RateTerms,
 };
 
 #[test]
@@ -40,7 +39,11 @@ fn validate_rejects_zero_and_overbound_burst_or_window() {
     }
 
     assert!(RateTerms::new(1, 1).validate().is_ok());
-    assert!(RateTerms::new(MAX_BURST, MAX_WINDOW_SECS).validate().is_ok());
+    assert!(
+        RateTerms::new(MAX_BURST, MAX_WINDOW_SECS)
+            .validate()
+            .is_ok()
+    );
 }
 
 #[test]

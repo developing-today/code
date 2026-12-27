@@ -106,6 +106,7 @@ export function decodeActivity(text,meta,seatLimit) {
       !Array.isArray(d.alarms) || d.alarms.length>256 || !d.alarms.every(alarm) ||
       (d.alarms.length && !meta.permissions?.includes("schedule.at")) ||
       (d.seed!=null && !/^\d{1,16}$/.test(d.seed)) ||
+      (d.toolCommand!=null && (typeof d.toolCommand!=="string" || d.toolCommand.length>16384)) ||
       typeof d.state!=="string" || !d.state || d.state==="{}" || d.state==="null") throw invalid();
   return d;
 }

@@ -27,6 +27,7 @@ fn t(label: &str) -> Term {
     }
 }
 
+#[allow(clippy::type_complexity)] // test mock edge-table type, written once - see #30153
 struct MockSource {
     edges: BTreeMap<(Vec<u8>, Vec<u8>), Result<Vec<Term>, String>>,
     seq: Cell<u64>,

@@ -19,7 +19,7 @@ A deterministic, pure integer fixed-tick fantasy-console runner built on `id-rng
 
 ## Hosts and checks
 
-`app.toml` declares `id = "cart-runner"` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "indie"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cart-runner"`) and supports all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cart-runner-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]`. In `game/Game.roc`, `wants` emits `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` (`120`–`75` ms via `135 - 15 * speed_for_ticks(model.ticks)`) while `model.phase == "playing" and !model.paused` and `"{}"` otherwise; `game/Game.roc` contains 16 inline `expect` tests.
+`app.toml` declares `id = "cart-runner"` (`name = "Cart Runner"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "indie"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cart-runner"`) and supports all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/cart-runner-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]`. In `game/Game.roc`, `wants` emits `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` (`120`–`75` ms via `135 - 15 * speed_for_ticks(model.ticks)`) while `model.phase == "playing" and !model.paused` and `"{}"` otherwise; `game/Game.roc` contains 16 inline `expect` tests.
 
 From `pkgs/id/apps/cart-runner`:
 
@@ -30,3 +30,13 @@ bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
+
+## Host ABI & Platform Contracts
+
+- **Specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Entrypoints:**
+  - `program/main.roc` binds `Game.program` against `../../examples/roc-world/platform.roc`.
+  - `web/main.roc` binds `Game.program` against `../../examples/roc-web-wasm/platform.roc`.
+  - `stdio/main.roc` wraps `Game.program` with `Inspect.stdio_full(Game.program, "cart-runner")` from `../../packages/id-midway-kit/package.roc` against `../../examples/roc-stdio/platform.roc`.
+- **Capability Wants:** `game/Game.roc` (lines 444–447) emits `{"v":1,"subscribe":["time.tick:<tick_ms>"],"requests":[]}` while `model.phase == "playing" and !model.paused`, and `"{}"` otherwise, matching `permissions = ["time.tick"]` in `app.toml`.
+- **Build Scripts:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` accept no arguments (exiting with status `2` on unexpected arguments) and delegate to `../../scripts/build-midway.sh`.

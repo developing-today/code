@@ -7,6 +7,7 @@ import { normalizeTarget, normalizeCategory } from "../community/discussion.mjs"
 import { decodeRaster, rasterType, MAX_IMAGE } from "./graph-media.mjs";
 import { encode, hex, validName } from "../../id/packages/id-sprites/web/codec.mjs";
 import { catalogSprite, catalogVersion } from "./sprite-catalog.mjs";
+import { bindName, NAME_TABLES, nameHistory, namesOf, resolveName } from "./graph-names.mjs";
 
 const utf8 = new TextEncoder();
 const INLINE = 4096, MAX_PACK = 8 << 20, MAX_OBJECTS = 250;
@@ -168,6 +169,7 @@ async function init(db) {
       first_json TEXT NOT NULL, last_json TEXT NOT NULL, PRIMARY KEY(first_seq,last_seq)) WITHOUT ROWID`,
     `CREATE TABLE IF NOT EXISTS graph_shard_epochs(
       shard_id TEXT PRIMARY KEY, epoch INTEGER NOT NULL, state TEXT NOT NULL, updated INTEGER NOT NULL)`,
+    ...NAME_TABLES,
   ].map(sql=>db.prepare(sql)));
   try {
     await db.batch([
@@ -952,7 +954,11 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
 
   // Fallback to legacy single-object / inline blobs table (or promoted >4 MiB blob_manifests keyed by root_hash).
   const row = await db.prepare(
-    `SELECT o.id, o.body, b.size, b.data FROM objects o LEFT JOIN blobs b ON b.hash = o.hash WHERE o.id = ?`,
+    `SELECT * FROM (SELECT o.id, o.body, b.size, b.data FROM objects o LEFT JOIN blobs b ON b.hash = o.hash WHERE o.id = ?1)
+     UNION ALL
+     SELECT * FROM (SELECT o.id, o.body, b.size, b.data FROM objects o LEFT JOIN blobs b ON b.hash = o.hash
+       WHERE o.hash = ?1 ORDER BY o.seq LIMIT 1)
+     LIMIT 1`,
   ).bind(targetIdOrHash).first();
   check(row, "Unknown graph object", 404);
   const obj = JSON.parse(row.body);
@@ -3191,8 +3197,10 @@ async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
               (SELECT bm.root_hash FROM blob_manifests bm WHERE bm.root_hash = json_extract(o.body, '$.hash') AND bm.byte_len = json_extract(o.body, '$.size') LIMIT 1) AS bmhash
        FROM objects o LEFT JOIN blob_manifests m ON m.id = o.id WHERE o.id = ?
        UNION ALL
-       SELECT root_hash AS mhash, NULL AS body, root_hash AS bmhash FROM blob_manifests WHERE root_hash = ? LIMIT 1`,
-    ).bind(query, query).first();
+       SELECT root_hash AS mhash, NULL AS body, root_hash AS bmhash FROM blob_manifests WHERE root_hash = ?
+       UNION ALL
+       SELECT * FROM (SELECT NULL AS mhash, body, NULL AS bmhash FROM objects WHERE hash = ? ORDER BY seq LIMIT 1) LIMIT 1`,
+    ).bind(query, query, query).first();
     check(metaRow, "Unknown graph object", 404);
     const ifRange = request?.headers?.get("if-range");
     if (ifRange != null && (rangeHeader != null || offset !== undefined || length !== undefined)) {
@@ -3302,6 +3310,47 @@ async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
   return json({parent,items:results.slice(0,limit).map(item),next:results.length>limit?results[limit-1].seq:null,viewer});
 }
 
+// Names live on one shard so that a name has a single newest binding.
+const NAME_PARAMS = ["name", "names", "history", "version", "limit", "before"];
+async function graphNames(request, env, p, viewer) {
+  for (const key of p.keys()) check(NAME_PARAMS.includes(key) && p.getAll(key).length === 1, "Invalid name parameters");
+  const db = resolveGraphShard(env, "names", { write: request.method === "POST" }).db;
+  await init(db);
+  if (request.method === "POST") {
+    check([...p].length === 1 && p.get("names") === "1", "Use POST with names=1");
+    check(request.headers.get("content-type")?.split(";")[0] === "application/json", "Expected JSON", 415);
+    const length = Number(request.headers.get("content-length"));
+    check(length > 0 && length <= 2048, "Missing or excessive request size", 413);
+    const bytes = await request.arrayBuffer();
+    check(bytes.byteLength === length, "Length mismatch");
+    let message;
+    try { message = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+    catch { throw new Problem("Invalid JSON", 400); }
+    const exists = async target => {
+      id(target);
+      for (const { db: shard } of parseShardConfig(env)?.shards ?? [{ db: env.GRAPH }]) {
+        await init(shard);
+        if (await shard.prepare(`SELECT 1 AS found FROM objects WHERE id=?1 OR hash=?1
+          UNION ALL SELECT 1 FROM blob_manifests WHERE root_hash=?1 LIMIT 1`).bind(target).first()) return true;
+      }
+      return false;
+    };
+    return json(await bindName(db, message, viewer, Date.now(), { check, exists }), 201);
+  }
+  const limit = number(p.get("limit") ?? "25", 50);
+  const before = number(p.get("before") ?? String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER);
+  if (p.has("names")) {
+    check(!p.has("name") && !p.has("version") && !p.has("history"), "Choose name or names");
+    return json(await namesOf(db, id(p.get("names")), limit, before));
+  }
+  if (p.has("history")) {
+    check(p.get("history") === "1" && !p.has("version"), "Expected history=1");
+    return json(await nameHistory(db, p.get("name"), limit, before, { check }));
+  }
+  check(!p.has("limit") && !p.has("before"), "Expected history=1 with a page");
+  return json(await resolveName(db, p.get("name"), p.get("version"), { check }));
+}
+
 async function resolveReadShardForQuery(env, p) {
   const cfg = parseShardConfig(env);
   if (!cfg) return [env.GRAPH];
@@ -3350,6 +3399,11 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
       }
     }
     check(env.GRAPH,"Public graph unavailable",503);
+    // Gallery searches also filter by name. Only a query without a room is a graph name.
+    if (url.searchParams.has("names") || (url.searchParams.has("name") && !url.searchParams.has("room"))) {
+      const result=await graphNames(request,env,url.searchParams,viewer);
+      return actor?result:anonymous(result);
+    }
     if (url.searchParams.has("directory")) {
       check(!write,"Use GET to browse public discussions",405);
       const result=json(await discussionDirectory(env,url.searchParams));

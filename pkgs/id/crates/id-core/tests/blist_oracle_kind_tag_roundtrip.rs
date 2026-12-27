@@ -1,4 +1,4 @@
-//! BlockList oracle: BlockKind tag encoding round-trip.
+//! `BlockList` oracle: `BlockKind` tag encoding round-trip.
 //!
 //! Refs #10192
 

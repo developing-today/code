@@ -107,6 +107,7 @@ impl fmt::Display for ResourceDimension {
 
 /// Six-vector resource ceiling, demand, or allocation (`u64` per dimension, zero floats).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ResourceVector {
     /// Compute fuel budget (Wasmtime instruction fuel units; `IDEA-0046`).
     pub compute_fuel: u64,
@@ -989,3 +990,41 @@ impl std::error::Error for QuotaCapError {}
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests;
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn resource_vector_rejects_unknown_fields() {
+        let vec = ResourceVector {
+            compute_fuel: 1_000,
+            memory_bytes: 2_048,
+            storage_bytes: 4_096,
+            ingress_bandwidth_bps: 512,
+            egress_bandwidth_bps: 1_024,
+            concurrent_slots: 4,
+        };
+        let mut value = serde_json::to_value(vec).unwrap();
+        let round_tripped: ResourceVector = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(round_tripped, vec);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("unexpected_dimension".to_owned(), serde_json::json!(999));
+        let err = serde_json::from_value::<ResourceVector>(value).unwrap_err();
+        assert!(err.to_string().contains("unknown field"));
+    }
+
+    #[test]
+    fn resource_dimension_rejects_unknown_variant() {
+        let encoded = serde_json::to_string(&ResourceDimension::ComputeFuel).unwrap();
+        assert_eq!(encoded, "\"compute_fuel\"");
+        let decoded: ResourceDimension = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, ResourceDimension::ComputeFuel);
+
+        let err = serde_json::from_str::<ResourceDimension>("\"gpu_credits\"").unwrap_err();
+        assert!(err.to_string().contains("unknown variant"));
+    }
+}

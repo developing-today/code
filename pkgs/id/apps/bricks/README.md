@@ -84,15 +84,17 @@ positive score, or a field that would overflow) restores a new game.
 
 ## Platforms, build, and test
 
-`app.toml` declares `id = "bricks"` (`version = "0.1.0"`, `primary_genre = "arcade"`,
-`genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`,
+`app.toml` declares `id = "bricks"`, `name = "Bricks"` (`version = "0.1.0"`,
+`primary_genre = "arcade"`, `genres = ["arcade", "action"]`,
+`[program] kind = "roc-world"`, `source = "program/"`,
 `[interfaces.web] mode = "adapter"`, `route = "/bricks"`),
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
 (`default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/bricks-web.wasm"`,
-`purity = "impure"`, `permissions = ["time.tick"]`). `game/Game.roc` subscribes to
-`time.tick:100` while active and unpaused (`{}` when paused, won, or out of lives) and
-contains inline `expect` tests (`stdio/main.roc` is present; a standalone
-`stdio/build.sh` script is not checked in yet).
+`purity = "impure"`, `permissions = ["time.tick"]`). `game/Game.roc:574` (`wants`)
+subscribes to `time.tick:100` while active and unpaused (`{}` when paused, won, or
+out of lives) and contains 66 inline `expect` tests (`program/build.sh` and
+`web/build.sh` are standalone Wasm build scripts, while `stdio/build.sh` delegates
+to `pkgs/id/scripts/build-midway.sh`).
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)
@@ -103,6 +105,9 @@ bash program/build.sh
 
 # roc-web-wasm bundle (web/bricks-web.wasm)
 bash web/build.sh
+
+# roc-stdio binary
+bash stdio/build.sh
 ```
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`

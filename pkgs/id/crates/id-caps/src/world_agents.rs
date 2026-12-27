@@ -126,6 +126,7 @@ impl std::error::Error for JoinRefusal {}
 /// One presence world event: a join, a refused join, or a leave. Every
 /// join decision is one, refusals included.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PresenceEvent {
     /// Position in this world's presence log, from 0.
     pub seq: u64,
@@ -150,6 +151,7 @@ pub struct PresenceEvent {
 
 /// One agent present in the world, as any participant sees it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentPresence {
     /// The agent's public key.
     pub agent_key: [u8; 32],
@@ -1135,5 +1137,45 @@ mod tests {
             "CITIZENSHIP_SPIKE_JSONL_BEGIN\n{}\nCITIZENSHIP_SPIKE_JSONL_END",
             audit_lines.join("\n")
         );
+    }
+
+    #[test]
+    fn world_agents_presence_structs_reject_unknown_fields() {
+        let event = PresenceEvent {
+            seq: 0,
+            kind: EVENT_AGENT_JOIN.to_owned(),
+            world: WORLD.to_owned(),
+            agent_key: PLAYER,
+            agent_label: "player".to_owned(),
+            owner: "drew".to_owned(),
+            role: "participant".to_owned(),
+            refusal: None,
+            at: NOW,
+        };
+        let mut val = serde_json::to_value(&event).unwrap();
+        assert_eq!(
+            serde_json::from_value::<PresenceEvent>(val.clone()).unwrap(),
+            event
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), json!(true));
+        assert!(serde_json::from_value::<PresenceEvent>(val).is_err());
+
+        let presence = AgentPresence {
+            agent_key: PLAYER,
+            agent_label: "player".to_owned(),
+            owner: "drew".to_owned(),
+            role: "participant".to_owned(),
+        };
+        let mut val = serde_json::to_value(&presence).unwrap();
+        assert_eq!(
+            serde_json::from_value::<AgentPresence>(val.clone()).unwrap(),
+            presence
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), json!(true));
+        assert!(serde_json::from_value::<AgentPresence>(val).is_err());
     }
 }

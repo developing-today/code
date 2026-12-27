@@ -108,3 +108,11 @@ A reset is device-identity destruction, not owner recovery. A stolen device
 may know its own key, bounded cached grants and journal (and network
 credentials), never the owner's private key. Host tests cannot establish
 hardware RNG quality, flash-slot erasure, or physical custody guarantees.
+## Scheduled CI Coverage
+
+Host-side `id-firmware` conformance (`cargo test --locked -p id-firmware
+--features host-test --test conformance`) is defined in the `firmware-host`
+job of `.github/workflows/id-check.yml` (`id`, scheduled daily at `41 8 * * *`
+— 08:41 UTC, plus `workflow_dispatch`; catalogued in
+`doc/fleet-schedule-registry.md`). To keep nightly runner costs bounded, the
+`firmware-host` job is gated to `github.event_name == 'workflow_dispatch'`.

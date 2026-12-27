@@ -20,7 +20,7 @@ assert.deepEqual(rec.lit, [21]);
 assert.equal(rec.solved, false);
 assert.equal(rec.app_result.app_id, "mirror-lasers");
 assert.equal(rec.app_result.outcome, "in_progress");
-assert.ok(app.view().includes("Rotate a mirror"));
+assert.ok(app.view().includes("Legend: S source"));
 assert.ok(!app.view().includes("\x1b"), "view must have zero ANSI ESC bytes");
 const init0 = app.snapshot();
 

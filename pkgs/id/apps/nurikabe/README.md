@@ -106,11 +106,11 @@ In `app.toml`, `nurikabe` declares `version = "0.1.0"`, `primary_genre = "indie"
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
 `default_surface = "text"`,
 `line_mode = true`, `wasm_bundle = "web/nurikabe-web.wasm"`, `purity = "pure"`,
-and `permissions = []`. `wants` returns `{"v":1,"subscribe":[],"requests":[]}`.
+and `permissions = []`. `wants` returns `{}`.
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 25 `expect` checks):
+From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 27 `expect` checks):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/nurikabe/game/main.roc

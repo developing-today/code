@@ -65,7 +65,8 @@ Declared in `app.toml`:
 
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
-- **Web Interface:** `route = "/sticky-didit"`, `wasm_bundle = "web/sticky-didit-web.wasm"`
+- **Identity & Program:** `id = "sticky-didit"` (`name = "Sticky Did-It"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "utility"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`)
+- **Web Interface:** `mode = "adapter"`, `route = "/sticky-didit"`, `wasm_bundle = "web/sticky-didit-web.wasm"`
 - **Purity & Permissions:** `purity = "impure"`, `permissions = ["document.put", "notes"]` (`core/App.roc` emits `wants = |_model| "{"v":1,"subscribe":["notes"],"requests":[]}"`, subscribing to `"notes"` with empty `requests`)
 
 Build and check from `pkgs/id/apps/sticky-didit/`:
@@ -76,3 +77,12 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+`sticky-didit` targets three Roc platform bindings sharing `core/App.roc` (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `route = "/sticky-didit"`, `wasm_bundle = "web/sticky-didit-web.wasm"`, `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, and `permissions = ["document.put", "notes"]`):
+
+- **Server / multi-surface host (`program/main.roc` -> `App.program`)**: implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
+- **Browser WebAssembly (`web/main.roc` -> `App.program`)**: implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
+- **Line-oriented stdio (`stdio/main.roc` -> `App.stdio_program`)**: exposes the `roc-stdio` interface backed by the same `core/App.roc` state machine.
+- **Host subscriptions & capability requests**: `core/App.roc` defines `wants = |_model| "{\"v\":1,\"subscribe\":[\"notes\"],\"requests\":[]}"`, subscribing to the `notes` host stream while declaring `permissions = ["document.put", "notes"]` and `purity = "impure"` in `app.toml`.

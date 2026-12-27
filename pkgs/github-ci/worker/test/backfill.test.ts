@@ -73,13 +73,31 @@ describe("sweep statement builders (#8580 backfill)", () => {
     expect(stmt.args?.[20]).toEqual({ type: "integer", value: "20" });
   });
 
-  it("PR upsert binds merged/head/base and the guard", () => {
-    const stmt = prUpsertStmt(buildPrRow({ pull_request: prObj }, REPO, "cafe"));
+  it("PR upsert binds merged/head/base, Epic #32234 metadata, and the guard", () => {
+    const stmt = prUpsertStmt(
+      buildPrRow(
+        {
+          pull_request: {
+            ...prObj,
+            head: { sha: "abc123", ref: "queue/14908-8580-github-mirror", repo: { full_name: "contributor/code" } },
+            mergeable: true,
+          },
+        },
+        REPO,
+        "cafe",
+        "backfill",
+      ),
+    );
     expect(stmt.sql).toContain("INSERT INTO github_mirror_pull_requests");
     expect(stmt.sql).toContain("NOT EXISTS");
-    expect(stmt.args).toHaveLength(23);
+    expect(stmt.args).toHaveLength(28);
     expect(stmt.args?.[5]).toEqual({ type: "integer", value: "1" }); // merged
     expect(stmt.args?.[7]).toEqual({ type: "text", value: "abc123" }); // head_sha
+    expect(stmt.args?.[19]).toEqual({ type: "text", value: "contributor/code" }); // head_repo
+    expect(stmt.args?.[20]).toEqual({ type: "integer", value: "1" }); // is_fork
+    expect(stmt.args?.[21]).toEqual({ type: "text", value: "2026-11-11T03:00:00Z" }); // merged_at
+    expect(stmt.args?.[22]).toEqual({ type: "text", value: "true" }); // mergeable
+    expect(stmt.args?.[23]).toEqual({ type: "text", value: "backfill" }); // source_provenance
   });
 
   it("backfill stamp touches last_backfill_at and never the webhook fields", () => {

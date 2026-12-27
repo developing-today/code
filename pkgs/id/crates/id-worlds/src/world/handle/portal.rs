@@ -1,6 +1,11 @@
 //! Portal grants, sends and delivery for the world handle (F12.14).
 //! Extracted from `handle.rs` for the production-line guard (#1411):
 //! moves only, no behaviour change.
+//!
+//! ABI.md drift audit (Run 85): pure Rust async `WorldHandle` portal command
+//! methods; exposes no `extern "C"` FFI exports or Roc host shims and
+//! introduces no drift against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, or `pkgs/id/examples/roc-stdio/platform.roc`.
 
 use super::*;
 

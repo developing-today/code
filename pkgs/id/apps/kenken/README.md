@@ -74,12 +74,13 @@ cages from the same number.
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `kenken` (`version = "0.1.0"`,
-  `[program] kind = "roc-world"`, `source = "program/"`, web adapter route
-  `/kenken`, `wasm_bundle = "web/kenken-web.wasm"`).
+- **App ID / Route**: `kenken` (`name = "KenKen"`, `version = "0.1.0"`,
+  `primary_genre = "indie"`, `genres = ["indie", "strategy"]`,
+  `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]`
+  `mode = "adapter"`, `route = "/kenken"`, `wasm_bundle = "web/kenken-web.wasm"`).
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
   (`default_surface = "text"`, `line_mode = true`).
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
+- **Purity & Permissions**: `purity = "pure"`, `permissions = []` (`game/Game.roc:652` returns `wants = |_model| "{}"`).
 
 From the repository root (remote CI is the supported verification path):
 

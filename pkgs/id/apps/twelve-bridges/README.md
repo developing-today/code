@@ -15,7 +15,7 @@ The view's `Buttons:` row lists only the commands valid right now, verbatim as t
 
 ## Manifest, capabilities, and protocol
 
-Declared in `app.toml` (`id = "twelve-bridges"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`) and implemented in `game/Game.roc` (38 inline `expect` checks):
+Declared in `app.toml` (`id = "twelve-bridges"`, `name = "Twelve Bridges"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`) and implemented in `game/Game.roc` (39 inline `expect` checks):
 
 - **Web route:** `/twelve-bridges` (`[interfaces.web]` `mode = "adapter"`, `wasm_bundle = "web/twelve-bridges-web.wasm"`).
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`).
@@ -31,3 +31,10 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **`roc-world` ABI ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md)):** `program/main.roc` exposes `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
+- **`roc-web-wasm` ABI ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)):** `web/main.roc` exposes `Game.program` (`wasm_bundle = "web/twelve-bridges-web.wasm"`, web adapter route `/twelve-bridges`).
+- **`roc-stdio` target:** `stdio/main.roc` exposes `Inspect.stdio(Game.program)` (`default_surface = "text"`, `line_mode = true`).
+- **Capability & purity contract:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `wants = |_m| "{}"` in `game/Game.roc` (zero runtime ABI drift).

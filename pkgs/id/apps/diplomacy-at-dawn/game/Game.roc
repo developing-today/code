@@ -98,6 +98,10 @@ Model : {
     command_log : List(Str),
     notice : Str,
     inspect : Str,
+    level : U64,
+    hint_debt : U64,
+    hints_used : U64,
+    undos_used : U64,
 }
 
 Game := {}.{
@@ -150,6 +154,27 @@ recruit_cost = 30
 
 spy_cost : U64
 spy_cost = 25
+
+# Arcade-quarter caps: hints and undos are limited per campaign and add
+# score debt that reset/seed/next/undo can never refund (debt is carried
+# into every successor campaign and encoded in the snapshot suffix).
+max_hints : U64
+max_hints = 3
+
+hint_debt_cost : U64
+hint_debt_cost = 40
+
+max_undos : U64
+max_undos = 3
+
+undo_debt_cost : U64
+undo_debt_cost = 25
+
+max_level : U64
+max_level = 5
+
+max_hint_debt : U64
+max_hint_debt = 400
 
 max_command_log : U64
 max_command_log = 2000
@@ -350,13 +375,23 @@ transfer_safe = |bank, from_acct, to_acct, amount, memo| {
     }
 }
 
-init_bank : {} -> Currency.Bank
-init_bank = |{}| {
+# Level escalation: rival Houses start richer at higher levels (Aurelia
+# does not), and the campaign shortens (see max_turns_for).
+clamp_level : U64 -> U64
+clamp_level = |level| if level < 1 { 1 } else if level > max_level { max_level } else { level }
+
+max_turns_for : U64 -> U64
+max_turns_for = |level| max_turn_count + 1 - clamp_level(level)
+
+init_bank : U64 -> Currency.Bank
+init_bank = |level| {
     b0 = Currency.empty
     b1 = Currency.register_currency(b0, crw_spec) ?? b0
     b2 = Currency.mint(b1, currency_code, "treasury", starting_treasury, "royal-mint") ?? b1
+    ai_grant = starting_house_crowns + 25 * (clamp_level(level) - 1)
     List.fold(all_houses, b2, |acc, h| {
-        transfer_safe(acc, "treasury", house_slug(h), starting_house_crowns, "starting-grant")
+        grant = if h == Aurelia { starting_house_crowns } else { ai_grant }
+        transfer_safe(acc, "treasury", house_slug(h), grant, "starting-grant")
     })
 }
 
@@ -567,6 +602,7 @@ sanitize_cmd_text = |s| {
     bytes = List.map(Str.to_utf8(s), |b| {
         if b == 59 { 44 } # ';' -> ','
         else if b == 58 { 45 } # ':' -> '-'
+        else if b == 124 { 47 } # '|' -> '/' (snapshot suffix separator)
         else if b == 27 or b == 10 or b == 13 { 32 }
         else { b }
     })
@@ -630,18 +666,24 @@ init_provinces = List.map(realm_defs, |d| {
 })
 
 init : U64 -> Model
-init = |raw_seed| {
+init = |raw_seed| init_campaign(raw_seed, 1, 0, 0, 0)
+
+# Campaign setup (seed + level + carried score debt). Reset/seed/next all
+# build successors through here so setup and debt are never silently lost.
+init_campaign : U64, U64, U64, U64, U64 -> Model
+init_campaign = |raw_seed, raw_level, debt, undos, hints| {
     seed = raw_seed % 1000000
+    level = clamp_level(raw_level)
     r0 = seed_rng(seed)
     provs = init_provinces
-    bank = init_bank({})
+    bank = init_bank(level)
     gen = generate_all_ai_orders(provs, bank, [], r0)
     herald = post_herald(init_chat({}), 1, 0, "Dawn of Turn 1: Crownspire lies unclaimed.")
     {
         seed,
         rng: gen.rng,
         turn: 1,
-        max_turns: max_turn_count,
+        max_turns: max_turns_for(level),
         phase: "playing",
         provinces: provs,
         pending_orders: [],
@@ -657,10 +699,14 @@ init = |raw_seed| {
         coalition: init_coalition({}),
         chat: herald.chat,
         msg_seq: herald.seq,
-        events: ["Turn 1 begins. Control 7+ provinces or lead after Turn 12."],
+        events: ["Turn 1 begins. Control 7+ provinces or lead at the end."],
         command_log: [],
         notice: "House Aurelia awaits orders. Type 'help' or 'resolve' at dawn.",
         inspect: "",
+        level,
+        hint_debt: if debt > max_hint_debt { max_hint_debt } else { debt },
+        hints_used: if hints > max_hints { max_hints } else { hints },
+        undos_used: if undos > max_undos { max_undos } else { undos },
     }
 }
 
@@ -823,6 +869,32 @@ is_aurelia_leading = |m| {
     })
 }
 
+# Arcade score: House Power, plus a win bonus (bigger for winning early
+# and at higher levels), minus hint/undo debt. Debt only ever grows
+# within and across campaigns, so replay/reset/next cannot farm it away.
+score_of : Model -> U64
+score_of = |m| {
+    win_bonus = if m.phase == "won" {
+        early = if m.turn <= m.max_turns { (m.max_turns + 1 - m.turn) * 25 } else { 0 }
+        500 + early + (clamp_level(m.level) - 1) * 100
+    } else {
+        0
+    }
+    gross = house_power(m, Aurelia) + win_bonus
+    if gross > m.hint_debt { gross - m.hint_debt } else { 0 }
+}
+
+grade_of : Model -> Str
+grade_of = |m| {
+    s = score_of(m)
+    if s >= 1400 { "S" }
+    else if s >= 1150 { "A" }
+    else if s >= 900 { "B" }
+    else if s >= 650 { "C" }
+    else if s >= 400 { "D" }
+    else { "F" }
+}
+
 # ---------------------------------------------------------------------------
 # Simultaneous Turn Order Adjudication
 # ---------------------------------------------------------------------------
@@ -874,7 +946,8 @@ support_bonus_for = |provs, orders, treaties, beneficiary, target, exclude_from|
             Support(sup_target) => {
                 sup_owner = prov_state(provs, o.from).owner
                 friendly = sup_owner == beneficiary or has_treaty(treaties, sup_owner, beneficiary)
-                o.from != exclude_from and
+                prov_state(provs, o.from).armies > 0 and
+                    o.from != exclude_from and
                     sup_target == target and
                     friendly and
                     are_adjacent(o.from, target) and
@@ -1174,42 +1247,176 @@ record_cmd = |m, cmd| {
     }
 }
 
+# Every alias/case variant is rewritten to one canonical command BEFORE
+# dispatch and BEFORE the tape records it, so snapshots only ever hold
+# canonical commands and replay byte-for-byte. Province/house arguments
+# canonicalise to slugs (SOL -> solace, b -> bramble); a msg body keeps
+# its case. Extra words are preserved so dispatch can reject them.
+canonical_cmd : Str -> Str
+canonical_cmd = |raw| {
+    cleaned = sanitize_cmd_text(raw)
+    parts_raw = List.keep_if(Str.split_on(cleaned, " "), |p| p != "")
+    parts = List.map(parts_raw, RocText.lowercase)
+    verb0 = List.first(parts) ?? ""
+    verb = match verb0 {
+        "m" => "move"
+        "sup" => "support"
+        "s" => "support"
+        "fort" => "fortify"
+        "rec" => "recruit"
+        "ally" => "treaty"
+        "send" => "msg"
+        "dawn" => "resolve"
+        "end" => "resolve"
+        "?" => "help"
+        "legend" => "map"
+        "chat" => "social"
+        "inbox" => "social"
+        "rematch" => "next"
+        _ => verb0
+    }
+    prov_arg = |s| match parse_province(s) {
+        Ok(id) => prov_slug(id)
+        Err(_) => s
+    }
+    house_arg = |s| match parse_house(s) {
+        Ok(h) => house_slug(h)
+        Err(_) => s
+    }
+    rest = List.drop_first(parts, 1)
+    if verb == "move" or verb == "support" or verb == "fortify" or verb == "recruit" or verb == "hold" {
+        Str.join_with(List.prepend(List.map(rest, prov_arg), verb), " ")
+    } else if verb == "treaty" or verb == "break" or verb == "spy" {
+        Str.join_with(List.prepend(List.map(rest, house_arg), verb), " ")
+    } else if verb == "msg" and List.len(parts) >= 2 {
+        body = Str.join_with(List.drop_first(parts_raw, 2), " ")
+        if body == "" {
+            "msg ${house_arg(List.get(parts, 1) ?? "")}"
+        } else {
+            "msg ${house_arg(List.get(parts, 1) ?? "")} ${body}"
+        }
+    } else {
+        Str.join_with(List.prepend(rest, verb), " ")
+    }
+}
+
+usage_for : Str -> Str
+usage_for = |verb| match verb {
+    "move" => "move <from> <to>"
+    "support" => "support <from> <target>"
+    "fortify" => "fortify <prov>"
+    "recruit" => "recruit <prov>"
+    "hold" => "hold <prov>"
+    "treaty" => "treaty <house>"
+    "break" => "break <house>"
+    "spy" => "spy <house>"
+    "msg" => "msg <house> <text>"
+    "seed" => "seed <non-negative integer>"
+    _ => verb
+}
+
+# Maximum word count per verb (msg text is unbounded; unknown verbs get
+# the unknown-command notice regardless of length).
+max_words_for : Str -> U64
+max_words_for = |verb| match verb {
+    "move" => 3
+    "support" => 3
+    "seed" => 2
+    "fortify" => 2
+    "recruit" => 2
+    "hold" => 2
+    "treaty" => 2
+    "break" => 2
+    "spy" => 2
+    "msg" => 999
+    "resolve" => 1
+    "hint" => 1
+    "help" => 1
+    "map" => 1
+    "orders" => 1
+    "audit" => 1
+    "graph" => 1
+    "social" => 1
+    "records" => 1
+    "next" => 1
+    "reset" => 1
+    "undo" => 1
+    _ => 999
+}
+
 update : Model, U64, Str -> Model
 update = |m, _player_idx, raw_line| {
-    cleaned = sanitize_cmd_text(raw_line)
-    lower = RocText.lowercase(cleaned)
-    if lower == "" {
-        m
-    } else if lower == "reset" {
-        fresh = init(m.seed)
-        { ..fresh, notice: "Campaign reset (seed ${m.seed.to_str()})." }
-    } else if Str.starts_with(lower, "seed ") {
-        arg = Str.trim(Str.join_with(List.drop_first(List.keep_if(Str.split_on(lower, " "), |p| p != ""), 1), ""))
-        match RocText.canonical_u64(arg) {
+    cmd = canonical_cmd(raw_line)
+    parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
+    verb = List.first(parts) ?? ""
+    if cmd == "" {
+        { ..m, inspect: "", notice: "Empty command. Type 'help' for commands, 'resolve' at dawn." }
+    } else if cmd == "reset" {
+        # Restart preserves setup (seed + level) and carried debt.
+        fresh = init_campaign(m.seed, m.level, m.hint_debt, 0, 0)
+        { ..fresh, notice: "Campaign reset (seed ${m.seed.to_str()}, Lv${m.level.to_str()}, debt ${m.hint_debt.to_str()} kept)." }
+    } else if verb == "seed" and List.len(parts) == 2 {
+        match RocText.canonical_u64(List.get(parts, 1) ?? "") {
             Ok(n) => {
-                fresh = init(n)
-                { ..fresh, notice: "Seeded new campaign with seed ${fresh.seed.to_str()}." }
+                fresh = init_campaign(n, m.level, m.hint_debt, 0, 0)
+                { ..fresh, notice: "Seeded new campaign, seed ${fresh.seed.to_str()} (Lv${m.level.to_str()}, debt ${m.hint_debt.to_str()} kept)." }
             }
-            Err(_) => { ..m, notice: "Usage: seed <non-negative integer>" }
+            Err(_) => record_cmd({ ..m, inspect: "", notice: "Usage: seed <non-negative integer>" }, cmd)
         }
-    } else if (lower == "next" or lower == "rematch") and m.phase != "playing" {
-        # Rematch is a canonical restart like reset/seed: it is NOT taped,
-        # so the snapshot is exactly the fresh campaign's (seed+1, empty
-        # tape) and replay can never resurrect the finished game.
-        fresh = init(m.seed + 1)
-        { ..fresh, notice: "Rematch: new campaign, seed ${fresh.seed.to_str()}. Type 'hint' or 'help'." }
+    } else if cmd == "next" and m.phase != "playing" {
+        # Rematch is a canonical restart like reset/seed: NOT taped, so
+        # replay can never resurrect the finished game. A win escalates
+        # (next seed, level+1: richer rivals, fewer turns); a loss
+        # retries the same seed one level easier. Debt always carries.
+        if m.phase == "won" {
+            next_level = clamp_level(m.level + 1)
+            fresh = init_campaign(m.seed + 1, next_level, m.hint_debt, 0, 0)
+            { ..fresh, notice: "Rematch: seed ${fresh.seed.to_str()}, Lv${next_level.to_str()} (harder). Debt ${m.hint_debt.to_str()} kept." }
+        } else {
+            next_level = if m.level > 1 { m.level - 1 } else { 1 }
+            fresh = init_campaign(m.seed, next_level, m.hint_debt, 0, 0)
+            { ..fresh, notice: "Retry: seed ${fresh.seed.to_str()}, Lv${next_level.to_str()} (easier). Debt ${m.hint_debt.to_str()} kept." }
+        }
+    } else if cmd == "undo" {
+        cmd_undo(m)
     } else if List.len(m.command_log) >= max_command_log {
         { ..m, notice: "Command tape full (${max_command_log.to_str()}). Type 'reset' or 'seed <n>' for a new campaign." }
     } else {
-        next = dispatch(m, cleaned, lower)
-        record_cmd(next, cleaned)
+        record_cmd(dispatch(m, cmd), cmd)
+    }
+}
+
+# Undo pops the last taped command and replays the truncated tape from
+# the campaign setup. Capped per campaign and adds score debt; the debt
+# and hint count of the undone state are kept, so undoing a hint never
+# refunds it. Undo itself is not taped (the snapshot suffix carries the
+# undo count and debt), so the undone state restores exactly.
+cmd_undo : Model -> Model
+cmd_undo = |m| {
+    if m.undos_used >= max_undos {
+        { ..m, inspect: "", notice: "Undo cap reached (${max_undos.to_str()}/${max_undos.to_str()}). No more undos this campaign." }
+    } else {
+        match List.last(m.command_log) {
+            Err(_) => { ..m, inspect: "", notice: "Nothing to undo yet. Type 'help' for commands." }
+            Ok(last_cmd) => {
+                replayed = play(init_campaign(m.seed, m.level, 0, 0, 0), List.drop_last(m.command_log, 1))
+                next_debt = m.hint_debt + undo_debt_cost
+                capped_debt = if next_debt > max_hint_debt { max_hint_debt } else { next_debt }
+                {
+                    ..replayed,
+                    hint_debt: if replayed.hint_debt > capped_debt { replayed.hint_debt } else { capped_debt },
+                    hints_used: if replayed.hints_used > m.hints_used { replayed.hints_used } else { m.hints_used },
+                    undos_used: m.undos_used + 1,
+                    notice: "Undid '${last_cmd}' (+${undo_debt_cost.to_str()} debt, undo ${(m.undos_used + 1).to_str()}/${max_undos.to_str()}).",
+                }
+            }
+        }
     }
 }
 
 stdio_update : Model, Str -> Model
 stdio_update = |m, line| {
-    cmd = RocText.lowercase(Str.trim(line))
-    if cmd == "records" {
+    if canonical_cmd(line) == "records" {
         { ..m, inspect: "records" }
     } else {
         update(m, 1, line)
@@ -1217,11 +1424,12 @@ stdio_update = |m, line| {
 }
 
 # Concrete, state-derived suggestion. Pure: reads the model only, so the
-# taped "hint" command replays to the identical notice (like help/orders).
+# taped "hint" command replays to the identical notice. Hints are capped
+# and debt-costly (see dispatch), never a free oracle.
 hint_text : Model -> Str
 hint_text = |m| {
     if m.phase != "playing" {
-        "Hint: game over - type 'next' for a rematch on seed ${(m.seed + 1).to_str()}."
+        "Hint: game over - type 'next' for a rematch."
     } else {
         # Best un-ordered winning attack: full armies vs target armies
         # (adjudication str), never into a treaty partner, neutrals and
@@ -1252,69 +1460,79 @@ hint_text = |m| {
         if best.score > 0 {
             att = prov_state(m.provinces, best.from).armies
             dfn = prov_state(m.provinces, best.to).armies
-            "Hint: try 'move ${prov_slug(best.from)} ${prov_slug(best.to)}' (${att.to_str()} vs ${dfn.to_str()}) - then 'resolve'."
+            "Hint: move ${prov_slug(best.from)} ${prov_slug(best.to)} (${att.to_str()}v${dfn.to_str()}), then resolve."
         } else if List.len(m.pending_orders) > 0 {
-            "Hint: ${List.len(m.pending_orders).to_str()} order(s) queued - 'orders' to review, 'resolve' at dawn."
+            "Hint: ${List.len(m.pending_orders).to_str()} order(s) queued - orders to review, resolve at dawn."
         } else if house_crowns(m.bank, Aurelia) >= recruit_cost and province_count(m.provinces, Aurelia) > 0 {
-            "Hint: no winning attack - try 'recruit ${prov_slug(weakest.id)}' (${recruit_cost.to_str()} CRW), then 'resolve'."
+            "Hint: recruit ${prov_slug(weakest.id)} (${recruit_cost.to_str()} CRW), then resolve."
         } else {
-            "Hint: no winning attack - 'treaty <house>' for safety, then 'resolve'."
+            "Hint: treaty <house> for safety, then resolve."
         }
     }
 }
 
-dispatch : Model, Str, Str -> Model
-dispatch = |m, raw, lower| {
-    if lower == "hint" {
-        { ..m, inspect: "", notice: hint_text(m) }
-    } else if lower == "next" or lower == "rematch" {
+dispatch : Model, Str -> Model
+dispatch = |m, cmd| {
+    parts = List.keep_if(Str.split_on(cmd, " "), |p| p != "")
+    verb = List.first(parts) ?? ""
+    arg1 = List.get(parts, 1) ?? ""
+    arg2 = List.get(parts, 2) ?? ""
+    if List.len(parts) > max_words_for(verb) {
+        # Extra words never act: reject with the usage, state untouched.
+        { ..m, inspect: "", notice: "Too many words. Usage: ${usage_for(verb)}" }
+    } else if cmd == "hint" {
+        if m.phase != "playing" {
+            { ..m, inspect: "", notice: hint_text(m) }
+        } else if m.hints_used >= max_hints {
+            { ..m, inspect: "", notice: "Hint cap reached (${max_hints.to_str()}/${max_hints.to_str()}, debt ${m.hint_debt.to_str()}). No more hints." }
+        } else {
+            next_debt = m.hint_debt + hint_debt_cost
+            capped_debt = if next_debt > max_hint_debt { max_hint_debt } else { next_debt }
+            {
+                ..m,
+                inspect: "",
+                hints_used: m.hints_used + 1,
+                hint_debt: capped_debt,
+                notice: "${hint_text(m)} [hint ${(m.hints_used + 1).to_str()}/${max_hints.to_str()}, debt ${capped_debt.to_str()}]",
+            }
+        }
+    } else if cmd == "next" {
         # Finished games are intercepted in update (canonical restart);
-        # reaching dispatch means the campaign is still playing. This
-        # notice-only reply is taped and replays identically.
+        # reaching dispatch means the campaign is still playing.
         { ..m, inspect: "", notice: "'next' starts a rematch only after game over (now T${m.turn.to_str()}/${m.max_turns.to_str()})." }
-    } else if lower == "help" or lower == "?" {
+    } else if cmd == "help" {
         { ..m, inspect: if m.inspect == "help" { "" } else { "help" } }
-    } else if lower == "legend" or lower == "map" {
+    } else if cmd == "map" {
         { ..m, inspect: if m.inspect == "legend" { "" } else { "legend" } }
-    } else if lower == "orders" {
+    } else if cmd == "orders" {
         { ..m, inspect: if m.inspect == "orders" { "" } else { "orders" } }
-    } else if lower == "audit" {
+    } else if cmd == "audit" {
         { ..m, inspect: if m.inspect == "audit" { "" } else { "audit" } }
-    } else if lower == "graph" {
+    } else if cmd == "graph" {
         { ..m, inspect: if m.inspect == "graph" { "" } else { "graph" } }
-    } else if lower == "social" or lower == "chat" or lower == "inbox" {
+    } else if cmd == "social" {
         { ..m, inspect: if m.inspect == "social" { "" } else { "social" } }
-    } else if lower == "records" {
+    } else if cmd == "records" {
         { ..m, inspect: if m.inspect == "records" { "" } else { "records" } }
+    } else if verb == "reset" or verb == "undo" or verb == "seed" {
+        # Exact reset/undo/seed <n> are intercepted in update; anything
+        # reaching here is malformed and must never wipe or act.
+        { ..m, inspect: "", notice: "Usage: ${usage_for(verb)}" }
     } else if m.phase != "playing" {
-        { ..m, notice: "Game over (${m.phase}). Type 'next' for a rematch, 'reset', or 'records'." }
+        { ..m, inspect: "", notice: "Game over (${m.phase}). Type 'next' for a rematch, 'reset', or 'records'." }
     } else {
         base = { ..m, inspect: "" }
-        parts_raw = List.keep_if(Str.split_on(raw, " "), |p| p != "")
-        parts = List.map(parts_raw, RocText.lowercase)
-        verb = List.first(parts) ?? ""
-        arg1 = List.get(parts, 1) ?? ""
-        arg2 = List.get(parts, 2) ?? ""
         match verb {
             "move" => cmd_move(base, arg1, arg2)
-            "m" => cmd_move(base, arg1, arg2)
             "support" => cmd_support(base, arg1, arg2)
-            "sup" => cmd_support(base, arg1, arg2)
-            "s" => cmd_support(base, arg1, arg2)
             "fortify" => cmd_fortify(base, arg1)
-            "fort" => cmd_fortify(base, arg1)
             "recruit" => cmd_recruit(base, arg1)
-            "rec" => cmd_recruit(base, arg1)
             "hold" => cmd_hold(base, arg1)
             "treaty" => cmd_treaty(base, arg1)
-            "ally" => cmd_treaty(base, arg1)
             "break" => cmd_break(base, arg1)
             "spy" => cmd_spy(base, arg1)
-            "msg" => cmd_msg(base, arg1, Str.join_with(List.drop_first(parts_raw, 2), " "))
-            "send" => cmd_msg(base, arg1, Str.join_with(List.drop_first(parts_raw, 2), " "))
+            "msg" => cmd_msg(base, arg1, Str.join_with(List.drop_first(parts, 2), " "))
             "resolve" => resolve_turn(base)
-            "dawn" => resolve_turn(base)
-            "end" => resolve_turn(base)
             _ => { ..base, notice: "Unknown command '${verb}'. Type 'help'." }
         }
     }
@@ -1607,8 +1825,22 @@ status_header = |m| {
     aur_a = army_count(m.provinces, Aurelia)
     aur_c = house_crowns(m.bank, Aurelia)
     l1 = "=== DIPLOMACY AT DAWN === T${m.turn.to_str()}/${m.max_turns.to_str()} | ${m.phase} | Ledger:${ok}"
-    l2 = "Aurelia: Prov ${aur_p.to_str()}/7 | Army ${aur_a.to_str()} | ${aur_c.to_str()} CRW | Betray:${m.betrayals.to_str()}"
-    "${l1}\n${l2}"
+    l2 = "Aurelia: Prov ${aur_p.to_str()}/7 | Army ${aur_a.to_str()} | ${aur_c.to_str()} CRW | Score ${score_of(m).to_str()} ${grade_of(m)} | Lv${m.level.to_str()}"
+    hints_left = if m.hints_used >= max_hints { 0 } else { max_hints - m.hints_used }
+    undos_left = if m.undos_used >= max_undos { 0 } else { max_undos - m.undos_used }
+    l3 = "Debt ${m.hint_debt.to_str()} | Hints left ${hints_left.to_str()} | Undos left ${undos_left.to_str()} | Betray:${m.betrayals.to_str()}"
+    "${l1}\n${l2}\n${l3}"
+}
+
+# State-aware default-controls deck: every label works verbatim typed
+# (the deck sends the label text), in both phases.
+buttons_line : Model -> Str
+buttons_line = |m| {
+    if m.phase == "playing" {
+        "Buttons: [resolve] [orders] [map] [hint] [help]"
+    } else {
+        "Buttons: [next] [reset] [records] [help]"
+    }
 }
 
 goal_line : Model -> Str
@@ -1619,13 +1851,15 @@ goal_line = |m| {
         if c > acc.count { { house: h, count: c } } else { acc }
     })
     if m.phase != "playing" {
-        "Game over: ${m.phase} - type 'next' for a rematch on the next seed."
+        "GOAL: campaign ${m.phase} (Score ${score_of(m).to_str()} ${grade_of(m)}) - 'next' rematches, 'reset' retries."
     } else if rival.count >= 5 {
         "DANGER: ${house_name(rival.house)} holds ${rival.count.to_str()}/7 - stop them this dawn! You ${aur_p.to_str()}/7, turn ${m.turn.to_str()}/${m.max_turns.to_str()}."
+    } else if aur_p <= 1 and m.turn > 1 {
+        "DANGER: Aurelia holds ${aur_p.to_str()}/7 - lose the last province and fall!"
     } else if m.turn >= m.max_turns {
-        "FINAL TURN: reach 7 (you ${aur_p.to_str()}/7) or lead House Power after this dawn!"
+        "DANGER FINAL TURN: reach 7 (you ${aur_p.to_str()}/7) or lead power after dawn!"
     } else {
-        "Goal: 7 prov (you ${aur_p.to_str()}/7) or lead power after T${m.max_turns.to_str()} | Best rival ${house_name(rival.house)} ${rival.count.to_str()}/7"
+        "GOAL: 7 prov (you ${aur_p.to_str()}/7) or lead power after T${m.max_turns.to_str()} | Best rival ${house_name(rival.house)} ${rival.count.to_str()}/7"
     }
 }
 
@@ -1656,7 +1890,7 @@ view_main = |m| {
         "> ${truncate_str(m.notice, 74)}",
         "Log: ${truncate_str(List.get(m.events, if List.len(m.events) >= 2 { List.len(m.events) - 2 } else { 0 }) ?? "", 72)}",
         "     ${truncate_str(List.last(m.events) ?? "", 72)}",
-        "[resolve] [orders] [map] [hint] [next] [help]",
+        buttons_line(m),
     ]
     Str.join_with(List.prepend(map_lines, header), "\n")
 }
@@ -1673,7 +1907,8 @@ view_orders = |m| {
     } else {
         List.map(m.intel, |i| {
             os = truncate_str(Str.join_with(List.map(i.orders, format_order), "; "), 40)
-            "  [${house_name(i.house)} risk ${i.sabotage_risk.to_str()}%] ${os}"
+            sab = if i.sabotaged == "none" { "" } else { " (${i.sabotaged})" }
+            truncate_str("  [${house_name(i.house)} risk ${i.sabotage_risk.to_str()}%] ${os}${sab}", 76)
         })
     }
     tr_lines = if List.len(m.treaties) == 0 {
@@ -1688,7 +1923,7 @@ view_orders = |m| {
             List.concat(tr_lines, List.concat(["--- ESPIONAGE INTEL ---"], intel_lines)),
         ),
     )
-    Str.join_with(List.append(lines, "Type 'orders' to close."), "\n")
+    Str.join_with(List.concat(lines, ["Type 'orders' to close.", buttons_line(m)]), "\n")
 }
 
 view_audit : Model -> Str
@@ -1714,6 +1949,7 @@ view_audit = |m| {
         "  spy_guild   : ${spy_guild_crowns(m.bank).to_str()} CRW",
         "  mercenaries : ${merc_crowns(m.bank).to_str()} CRW",
         "Type 'audit' to close.",
+        buttons_line(m),
     ]
     Str.join_with(lines, "\n")
 }
@@ -1738,7 +1974,7 @@ view_social = |m| {
         ],
         msg_lines,
     )
-    Str.join_with(List.append(lines, "Type 'social' to close."), "\n")
+    Str.join_with(List.concat(lines, ["Type 'social' to close.", buttons_line(m)]), "\n")
 }
 
 view_graph : Model -> Str
@@ -1754,7 +1990,7 @@ view_graph = |m| {
         [status_header(m), "--- ID-GRAPH (id.diplomacy-at-dawn/v1, ${List.len(triples).to_str()} total) ---"],
         t_lines,
     )
-    Str.join_with(List.append(lines, "Type 'graph' to close (full list in 'records')."), "\n")
+    Str.join_with(List.concat(lines, ["Type 'graph' to close (full list in 'records').", buttons_line(m)]), "\n")
 }
 
 view_legend : Model -> Str
@@ -1766,7 +2002,7 @@ view_legend = |m| {
         "  ${truncate_str(line, 74)}"
     })
     lines = List.concat([status_header(m), "--- 12-PROVINCE REALM & ADJACENCY ---"], p_lines)
-    Str.join_with(List.append(lines, "Type 'legend' to close."), "\n")
+    Str.join_with(List.concat(lines, ["Type 'map' to close.", buttons_line(m)]), "\n")
 }
 
 view_help : Model -> Str
@@ -1785,9 +2021,12 @@ view_help = |m| {
         "  msg <house> <text>    Send private DM via id-social Chat",
         "  resolve | dawn | end  Simultaneously adjudicate all 5 Houses",
         "  orders | audit | social | graph | map | records",
-        "  hint                  Suggest a concrete order (no state change)",
-        "  next | rematch        After game over: new campaign, seed+1",
-        "  seed <n> | reset | help",
+        "  hint                  Suggest an order (max 3, +40 score debt)",
+        "  undo                  Take back last command (max 3, +25 debt)",
+        "  next | rematch        Win: harder level; loss: easier retry",
+        "  seed <n> | reset      Restart; level + debt are kept",
+        "  Extra words are rejected; aliases/case are canonicalised.",
+        buttons_line(m),
     ], "\n")
 }
 
@@ -1807,6 +2046,10 @@ graph_triples = |m| {
         { s: "id.diplomacy-at-dawn/v1:game", p: "conserved", o: conserved_str },
         { s: "id.diplomacy-at-dawn/v1:game", p: "betrayals", o: m.betrayals.to_str() },
         { s: "id.diplomacy-at-dawn/v1:game", p: "treasury", o: treasury_crowns(m.bank).to_str() },
+        { s: "id.diplomacy-at-dawn/v1:game", p: "level", o: m.level.to_str() },
+        { s: "id.diplomacy-at-dawn/v1:game", p: "score", o: score_of(m).to_str() },
+        { s: "id.diplomacy-at-dawn/v1:game", p: "grade", o: grade_of(m) },
+        { s: "id.diplomacy-at-dawn/v1:game", p: "hint_debt", o: m.hint_debt.to_str() },
     ]
     house_t = List.fold(all_houses, [], |acc, h| {
         sub = "id.diplomacy-at-dawn/v1:house:${house_slug(h)}"
@@ -1835,14 +2078,15 @@ records : Model -> Str
 records = |m| {
     conserved = Currency.conserved(m.bank)
     aur_provs = province_count(m.provinces, Aurelia)
-    pts = house_power(m, Aurelia)
+    pts = score_of(m)
     won = m.phase == "won"
-    summary = "Diplomacy at Dawn ${m.phase}, turn ${m.turn.to_str()}, provinces ${aur_provs.to_str()}, betrayals ${m.betrayals.to_str()}, power ${pts.to_str()}"
+    summary = "Diplomacy at Dawn ${m.phase}, turn ${m.turn.to_str()}, provinces ${aur_provs.to_str()}, betrayals ${m.betrayals.to_str()}, score ${pts.to_str()}, grade ${grade_of(m)}, level ${m.level.to_str()}"
     app_result = Str.join_with([
         "{\"app_id\":\"diplomacy-at-dawn\"",
         "\"result_kind\":\"completion\"",
         "\"players\":[\"p1\"]",
         "\"score\":${pts.to_str()}",
+        "\"grade\":${JsonText.quote(grade_of(m))}",
         "\"outcome\":${JsonText.quote(m.phase)}",
         "\"summary\":${JsonText.quote(summary)}}",
     ], ",")
@@ -1859,20 +2103,109 @@ records = |m| {
         "\"betrayals\":${m.betrayals.to_str()}",
         "\"won\":${if won { "true" } else { "false" }}",
         "\"score\":${pts.to_str()}",
+        "\"grade\":${JsonText.quote(grade_of(m))}",
+        "\"level\":${m.level.to_str()}",
+        "\"hint_debt\":${m.hint_debt.to_str()}",
+        "\"hints_used\":${m.hints_used.to_str()}",
+        "\"undos_used\":${m.undos_used.to_str()}",
         "\"graph_records\":[${triples_json}]",
         "\"app_result\":${app_result}}",
     ], ",")
 }
 
 # ---------------------------------------------------------------------------
-# Canonical Snapshot / Restore (DD1:<seed>:<count>:<tape>)
+# Canonical Snapshot / Restore
+# Legacy:  DD1:<seed>:<count>:<tape>
+# Current: DD1:<seed>:<count>:<tape>:<level>:<debt>:<undos>:<hints>
+# The additive suffix is omitted at the default setup (level 1, no debt,
+# no hints/undos), so plain legacy snapshots stay byte-identical. Tape
+# commands never contain ':' (sanitised), so the fields split cleanly.
 # ---------------------------------------------------------------------------
 
 snapshot : Model -> Str
-snapshot = |m| CommandLog.write("DD1", m.seed, m.command_log)
+snapshot = |m| {
+    base = CommandLog.write("DD1", m.seed, m.command_log)
+    if m.level == 1 and m.hint_debt == 0 and m.undos_used == 0 and m.hints_used == 0 {
+        base
+    } else {
+        "${base}:${m.level.to_str()}:${m.hint_debt.to_str()}:${m.undos_used.to_str()}:${m.hints_used.to_str()}"
+    }
+}
+
+# Legacy tapes recorded raw aliases/case (m SOL RVG, dawn, ally b, ...).
+# Rewrite each taped command to canonical form before the strict replay
+# check so those snapshots still restore to the same state; seed/count
+# pass through untouched, so malformed tapes still fall back to init(0).
+canonical_tape : Str -> Str
+canonical_tape = |raw| {
+    parts = Str.split_on(raw, ":")
+    if List.len(parts) == 4 and (List.first(parts) ?? "") == "DD1" {
+        seed = List.get(parts, 1) ?? ""
+        count = List.get(parts, 2) ?? ""
+        tape = List.get(parts, 3) ?? ""
+        cmds = if tape == "" { [] } else { Str.split_on(tape, ";") }
+        if count == List.len(cmds).to_str() {
+            "DD1:${seed}:${count}:${Str.join_with(List.map(cmds, canonical_cmd), ";")}"
+        } else {
+            raw
+        }
+    } else {
+        raw
+    }
+}
 
 restore : Str -> Model
-restore = |raw| CommandLog.restore(raw, "DD1", max_command_log, init, |acc, cmd| update(acc, 1, cmd), snapshot)
+restore = |raw| {
+    parts = Str.split_on(raw, ":")
+    setup = if List.len(parts) == 4 {
+        { base: raw, level: 1.U64, debt: 0.U64, undos: 0.U64, hints: 0.U64, ok: Bool.True }
+    } else if List.len(parts) == 8 {
+        base = Str.join_with(List.sublist(parts, { start: 0, len: 4 }), ":")
+        match (
+            RocText.canonical_u64(List.get(parts, 4) ?? ""),
+            RocText.canonical_u64(List.get(parts, 5) ?? ""),
+            RocText.canonical_u64(List.get(parts, 6) ?? ""),
+            RocText.canonical_u64(List.get(parts, 7) ?? ""),
+        ) {
+            (Ok(lv), Ok(db), Ok(un), Ok(hi)) => { base, level: lv, debt: db, undos: un, hints: hi, ok: Bool.True }
+            _ => { base, level: 1.U64, debt: 0.U64, undos: 0.U64, hints: 0.U64, ok: Bool.False }
+        }
+    } else {
+        { base: raw, level: 1.U64, debt: 0.U64, undos: 0.U64, hints: 0.U64, ok: Bool.False }
+    }
+    if !setup.ok {
+        init(0)
+    } else {
+        # Forged suffixes are clamped to reachable setup values.
+        level = clamp_level(setup.level)
+        undos = if setup.undos > max_undos { max_undos } else { setup.undos }
+        hints = if setup.hints > max_hints { max_hints } else { setup.hints }
+        canon_base = canonical_tape(setup.base)
+        replayed = CommandLog.restore(
+            canon_base,
+            "DD1",
+            max_command_log,
+            |seed| init_campaign(seed, level, 0, 0, 0),
+            |acc, cmd| update(acc, 1, cmd),
+            |mm| CommandLog.write("DD1", mm.seed, mm.command_log),
+        )
+        if CommandLog.write("DD1", replayed.seed, replayed.command_log) != canon_base {
+            init(0)
+        } else {
+            # Debt can never be forged below what the tape itself earned
+            # (hints on tape + recorded undos), nor above the cap.
+            earned_hints = if replayed.hints_used > hints { replayed.hints_used } else { hints }
+            earned = earned_hints * hint_debt_cost + undos * undo_debt_cost
+            wanted = if setup.debt > earned { setup.debt } else { earned }
+            {
+                ..replayed,
+                hint_debt: if wanted > max_hint_debt { max_hint_debt } else { wanted },
+                hints_used: if replayed.hints_used > hints { replayed.hints_used } else { hints },
+                undos_used: undos,
+            }
+        }
+    }
+}
 
 # ---------------------------------------------------------------------------
 # Helpers for Expect Tests
@@ -1898,12 +2231,16 @@ same_model = |a, b| {
         a.turn == b.turn and
         a.phase == b.phase and
         a.betrayals == b.betrayals and
+        a.level == b.level and
+        a.hint_debt == b.hint_debt and
+        a.hints_used == b.hints_used and
+        a.undos_used == b.undos_used and
         house_crowns(a.bank, Aurelia) == house_crowns(b.bank, Aurelia) and
         province_count(a.provinces, Aurelia) == province_count(b.provinces, Aurelia)
 }
 
 # ---------------------------------------------------------------------------
-# Unit & Property Expect Tests (43 tests)
+# Unit & Property Expect Tests (52 tests)
 # ---------------------------------------------------------------------------
 
 # 1. Init state invariants: 12 provinces, 5 houses with 2 each, 2 neutrals, conserved bank, 5 envoys.
@@ -2337,21 +2674,22 @@ expect {
     Str.contains(s.notice, "already reported")
 }
 
-# 38. `hint` suggests a concrete winning order, mutates nothing but the
-# notice, and its taped command replays exactly via snapshot/restore.
+# 38. `hint` suggests a concrete winning order, costs 40 score debt
+# (no crowns/armies move), and its taped command replays exactly.
 # Main view declares the button row and the live goal line (<= 78 cols).
 expect {
     s0 = init(0)
     s = update(s0, 1, "hint")
-    Str.contains(s.notice, "Hint: try 'move goldfen crown' (2 vs 1)") and
+    Str.contains(s.notice, "Hint: move goldfen crown (2v1), then resolve. [hint 1/3, debt 40]") and
+        s.hints_used == 1 and s.hint_debt == 40 and score_of(s) == score_of(s0) - 40 and
         s.turn == s0.turn and s.phase == s0.phase and s.rng == s0.rng and
         List.len(s.pending_orders) == 0 and
         province_count(s.provinces, Aurelia) == province_count(s0.provinces, Aurelia) and
         house_crowns(s.bank, Aurelia) == house_crowns(s0.bank, Aurelia) and
         Currency.conserved(s.bank) and
         same_model(restore(snapshot(s)), s) and
-        Str.contains(view(s0), "[resolve] [orders] [map] [hint] [next] [help]") and
-        Str.contains(view(s0), "Goal: 7 prov (you 2/7)") and
+        Str.contains(view(s0), "Buttons: [resolve] [orders] [map] [hint] [help]") and
+        Str.contains(view(s0), "GOAL: 7 prov (you 2/7)") and
         all_lines_ok(view(s))
 }
 
@@ -2364,8 +2702,8 @@ expect {
         same_model(restore(snapshot(s)), s)
 }
 
-# 40. `next` after a finished game starts a rematch on seed+1 with a clean
-# canonical snapshot (not taped, like reset/seed).
+# 40. `next` after a win escalates: seed+1, level+1 (richer rivals,
+# fewer turns), clean tape, snapshot suffix carries the level.
 expect {
     near_win = {
         ..init(0),
@@ -2380,10 +2718,14 @@ expect {
     nxt = update(won, 1, "next")
     won.phase == "won" and
         nxt.seed == 1 and nxt.turn == 1 and nxt.phase == "playing" and
+        nxt.level == 2 and nxt.max_turns == 11 and
+        house_crowns(nxt.bank, Bramble) == 125 and
+        house_crowns(nxt.bank, Aurelia) == 100 and
         List.len(nxt.pending_orders) == 0 and
-        Str.contains(nxt.notice, "Rematch: new campaign, seed 1") and
-        snapshot(nxt) == snapshot(init(1)) and
-        records(nxt) == records(init(1))
+        Str.contains(nxt.notice, "Rematch: seed 1, Lv2 (harder)") and
+        snapshot(nxt) == "DD1:1:0::2:0:0:0" and
+        snapshot(restore(snapshot(nxt))) == snapshot(nxt) and
+        records(restore(snapshot(nxt))) == records(nxt)
 }
 
 # 41. Danger line warns when a rival nears the 7-province victory.
@@ -2396,4 +2738,194 @@ expect {
     }
     Str.contains(view(threatened), "DANGER: Bramble holds 6/7") and
         all_lines_ok(view(threatened))
+}
+
+# 42. Button labels work verbatim typed, in both phases (state-aware deck).
+expect {
+    s0 = init(0)
+    near_win = {
+        ..init(0),
+        provinces: List.map(init_provinces, |p| {
+            if p.id <= 5 { { ..p, owner: Aurelia, armies: 3 } }
+            else if p.id == 10 { { ..p, owner: Neutral, armies: 1 } }
+            else { p }
+        }),
+        ai_orders: [],
+    }
+    won = play(near_win, ["move goldfen crown", "resolve"])
+    Str.contains(view(s0), "Buttons: [resolve] [orders] [map] [hint] [help]") and
+        update(s0, 1, "resolve").turn == 2 and
+        update(s0, 1, "orders").inspect == "orders" and
+        update(s0, 1, "map").inspect == "legend" and
+        update(s0, 1, "hint").hints_used == 1 and
+        update(s0, 1, "help").inspect == "help" and
+        Str.contains(view(won), "Buttons: [next] [reset] [records] [help]") and
+        update(won, 1, "next").phase == "playing" and
+        update(won, 1, "reset").phase == "playing" and
+        update(won, 1, "records").inspect == "records" and
+        update(won, 1, "help").inspect == "help" and
+        all_lines_ok(view(won))
+}
+
+# 43. Case/aliases canonicalise before the tape: aliased and canonical
+# play produce the identical snapshot; msg body case is preserved.
+expect {
+    aliased = play(init(0), ["M SOL RVG", "ALLY B", "DAWN"])
+    canonical = play(init(0), ["move solace rivergate", "treaty bramble", "resolve"])
+    msg = update(init(0), 1, "SEND C Hello There")
+    snapshot(aliased) == "DD1:0:3:move solace rivergate;treaty bramble;resolve" and
+        same_model(aliased, canonical) and
+        snapshot(msg) == "DD1:0:1:msg cipher Hello There" and
+        same_model(restore(snapshot(msg)), msg)
+}
+
+# 44. Extra words / invalid input are rejected with a notice and never
+# act (in particular `reset junk` never wipes the campaign).
+expect {
+    s0 = play(init(0), ["recruit solace"])
+    bad_reset = update(s0, 1, "reset junk")
+    bad_resolve = update(s0, 1, "resolve junk")
+    bad_move = update(init(0), 1, "move solace rivergate junk")
+    bad_hint = update(init(0), 1, "hint junk")
+    bad_seed = update(s0, 1, "seed 1 2")
+    unknown = update(s0, 1, "frobnicate")
+    empty = update(s0, 1, "   ")
+    Str.contains(bad_reset.notice, "Too many words") and
+        List.len(bad_reset.pending_orders) == 1 and
+        house_crowns(bad_reset.bank, Aurelia) == 70 and
+        bad_resolve.turn == 1 and Str.contains(bad_resolve.notice, "Too many words") and
+        List.len(bad_move.pending_orders) == 0 and
+        bad_hint.hints_used == 0 and bad_hint.hint_debt == 0 and
+        bad_seed.seed == 0 and Str.contains(bad_seed.notice, "Usage: seed") and
+        Str.contains(unknown.notice, "Unknown command 'frobnicate'") and
+        Str.contains(empty.notice, "Empty command") and
+        snapshot(empty) == snapshot(s0) and
+        same_model(restore(snapshot(bad_reset)), bad_reset)
+}
+
+# 45. Hint cap + debt: 3 hints max per campaign, debt survives
+# reset/seed, and undoing a hint refunds neither cap nor debt.
+expect {
+    capped = play(init(0), ["hint", "hint", "hint", "hint"])
+    reset = update(capped, 1, "reset")
+    reseeded = update(reset, 1, "seed 7")
+    undone_hint = play(init(0), ["hint", "undo"])
+    capped.hints_used == 3 and capped.hint_debt == 120 and
+        Str.contains(capped.notice, "Hint cap reached") and
+        reset.hints_used == 0 and reset.hint_debt == 120 and reset.turn == 1 and
+        reseeded.seed == 7 and reseeded.hint_debt == 120 and
+        undone_hint.hints_used == 1 and undone_hint.hint_debt == 65 and
+        undone_hint.undos_used == 1 and List.len(undone_hint.command_log) == 0 and
+        snapshot(undone_hint) == "DD1:0:0::1:65:1:1" and
+        snapshot(restore(snapshot(undone_hint))) == snapshot(undone_hint) and
+        records(restore(snapshot(undone_hint))) == records(undone_hint)
+}
+
+# 46. Undo is capped and debt-costly; it can take back a resolved dawn.
+expect {
+    one = play(init(0), ["recruit solace", "undo"])
+    capped = play(init(0), [
+        "recruit solace", "undo", "recruit solace", "undo",
+        "recruit solace", "undo", "recruit solace", "undo",
+    ])
+    dawn = play(init(0), ["resolve", "undo"])
+    nothing = update(init(0), 1, "undo")
+    List.len(one.pending_orders) == 0 and house_crowns(one.bank, Aurelia) == 100 and
+        one.hint_debt == 25 and one.undos_used == 1 and
+        capped.undos_used == 3 and capped.hint_debt == 75 and
+        List.len(capped.pending_orders) == 1 and
+        Str.contains(capped.notice, "Undo cap reached") and
+        dawn.turn == 1 and dawn.hint_debt == 25 and
+        Str.contains(nothing.notice, "Nothing to undo") and nothing.hint_debt == 0
+}
+
+# 47. Reset preserves setup (seed/level/debt); a loss retries the same
+# seed one level easier with debt carried.
+expect {
+    setup = init_campaign(5, 3, 40, 0, 0)
+    reset = play(setup, ["recruit solace", "reset"])
+    doomed = {
+        ..init_campaign(9, 3, 40, 0, 0),
+        provinces: List.map(init_provinces, |p| {
+            if p.id == 0 { { ..p, owner: Aurelia, armies: 1 } }
+            else if p.id == 3 { { ..p, owner: Bramble, armies: 5 } }
+            else { { ..p, owner: Bramble, armies: 2 } }
+        }),
+        ai_orders: [{ house: Bramble, orders: [{ from: 3, kind: Move(0) }] }],
+    }
+    lost = update(doomed, 1, "resolve")
+    retry = update(lost, 1, "next")
+    setup.max_turns == 10 and house_crowns(setup.bank, Bramble) == 150 and
+        reset.seed == 5 and reset.level == 3 and reset.hint_debt == 40 and
+        reset.max_turns == 10 and reset.turn == 1 and
+        lost.phase == "lost" and
+        retry.seed == 9 and retry.level == 2 and retry.max_turns == 11 and
+        retry.hint_debt == 40 and retry.phase == "playing" and
+        Str.contains(retry.notice, "Retry: seed 9, Lv2 (easier)")
+}
+
+# 48. Legacy snapshots restore (byte-identical when already canonical);
+# forged suffixes clamp to reachable setup and debt never drops below
+# what the tape earned.
+expect {
+    legacy_alias = restore("DD1:0:2:m SOL RVG;dawn")
+    canonical = play(init(0), ["move solace rivergate", "resolve"])
+    legacy_hint = restore("DD1:0:1:hint")
+    forged = restore("DD1:0:0::99:9999:99:99")
+    forged_low = restore("DD1:0:1:hint:1:0:0:0")
+    snapshot(restore("DD1:0:1:resolve")) == "DD1:0:1:resolve" and
+        same_model(legacy_alias, canonical) and
+        legacy_hint.hints_used == 1 and legacy_hint.hint_debt == 40 and
+        forged.level == 5 and forged.max_turns == 8 and forged.hint_debt == 400 and
+        forged.undos_used == 3 and forged.hints_used == 3 and
+        forged_low.hint_debt == 40 and forged_low.hints_used == 1 and
+        same_model(restore("DD1:0:0::x:0:0:0"), init(0))
+}
+
+# 49. Scoring + grade: F at the start, S for an early 7-province win,
+# F for losing the last province; records carry score/grade/level/debt.
+expect {
+    near_win = {
+        ..init(0),
+        provinces: List.map(init_provinces, |p| {
+            if p.id <= 5 { { ..p, owner: Aurelia, armies: 3 } }
+            else if p.id == 10 { { ..p, owner: Neutral, armies: 1 } }
+            else { p }
+        }),
+        ai_orders: [],
+    }
+    won = play(near_win, ["move goldfen crown", "resolve"])
+    doomed = {
+        ..init(0),
+        provinces: List.map(init_provinces, |p| {
+            if p.id == 0 { { ..p, owner: Aurelia, armies: 1 } }
+            else if p.id == 3 { { ..p, owner: Bramble, armies: 5 } }
+            else { { ..p, owner: Bramble, armies: 2 } }
+        }),
+        ai_orders: [{ house: Bramble, orders: [{ from: 3, kind: Move(0) }] }],
+    }
+    lost = update(doomed, 1, "resolve")
+    score_of(init(0)) == 295 and grade_of(init(0)) == "F" and
+        won.phase == "won" and score_of(won) == 1795 and grade_of(won) == "S" and
+        lost.phase == "lost" and score_of(lost) == 20 and grade_of(lost) == "F" and
+        Str.contains(records(won), "\"grade\":\"S\"") and
+        Str.contains(records(won), "\"level\":1") and
+        Str.contains(view(won), "Score 1795 S")
+}
+
+# 50. DANGER also fires for a last-province Aurelia and on the final
+# turn; the seed actually varies the campaign setup.
+expect {
+    last = {
+        ..init(0),
+        turn: 2,
+        provinces: List.map(init_provinces, |p| {
+            if p.id == 0 { p } else if p.owner == Aurelia { { ..p, owner: Bramble } } else { p }
+        }),
+    }
+    final = { ..init(0), turn: 12 }
+    Str.contains(view(last), "DANGER: Aurelia holds 1/7") and
+        Str.contains(view(final), "DANGER FINAL TURN") and
+        all_lines_ok(view(last)) and all_lines_ok(view(final)) and
+        snapshot(init(1)) != snapshot(init(2)) and init(1).rng != init(2).rng
 }

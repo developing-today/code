@@ -37,3 +37,20 @@ All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`. `gam
 The view declares a state-aware `Buttons:` row (for example `Buttons: [^] [<] [down] [>] [lantern] [dot] [level] [hint] [help]` before play, `[next] [undo] [reset] [help]` after a solve, `[reset] [next] [help]` after a loss) listing only commands that work right now; every label works typed exactly as shown, in any case, bracketed or not, with aliases (`up`/`north`, `light`/`toggle`/`enter`, `clue`, `back`, `restart`, `continue`, a leading `/`). Extra words and unknown commands are refused with a `NOTICE:` and change nothing, as are moves off the edge, marking a window, changing level after play starts, and `next` before the puzzle ends. `help` restates the rules in game.
 
 `hint` jumps the cursor to the first switch still dark (or to a lantern that should not stand), at most 3 per puzzle at 100 points each; the count survives `undo` and `reset`, so neither refunds a hint. `undo` replays the tape minus its last input (at most 10, and it reopens a won game but never a lost one), and it never refunds presses or hints, so the score always reflects every press ever made on the seed. `reset` retries the same seed and level with that debt kept. `next` after a solve deals the following seed one level harder (Hard stays Hard); after a loss it deals the following seed one level easier. The header shows a `GOAL:` line, a `DANGER:` line near the press limit, and a grade (S/A/B/C, or F on a loss) when the puzzle ends.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

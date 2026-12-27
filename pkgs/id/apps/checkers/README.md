@@ -122,8 +122,10 @@ A later slice of #14862 adds the three-machine demonstration.
 
 ## Build and test
 
-`app.toml` declares `id = "checkers"` (`version = "0.1.0"`), `[interfaces.web]`
-with `mode = "adapter"` and `route = "/checkers"`, and
+`app.toml` declares `id = "checkers"`, `name = "Checkers"`, `version = "0.1.0"`,
+`primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"`,
+`source = "program/"`, `[interfaces.web]` with `mode = "adapter"` and `route = "/checkers"`,
+`wasm_bundle = "web/checkers-web.wasm"`, and
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
 "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "screen"`, `line_mode = true`, `purity = "impure"`,
@@ -146,17 +148,24 @@ id world join HOST_NODE --capability TOKEN       # then: arrows/WASD, Enter to s
 
 ## Standalone browser WASM (`roc-web-wasm`)
 
-All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`),
-shared across `program/main.roc` (`roc-world` for `id` CLI/server),
-`web/main.roc` (`roc-web-wasm`, `web/checkers-web.wasm`), and
+All game logic lives in the platform-agnostic Roc package `game/` (`game/Game.roc`,
+exporting the 8-field `program = { init, update, view, layout, records, wants, snapshot, restore }`
+record with 111 inline `expect` tests), shared across `program/main.roc` (`roc-world`
+for `id` CLI/server), `web/main.roc` (`roc-web-wasm`, `web/checkers-web.wasm`), and
 `stdio/main.roc` (`roc-stdio`, `stdio/build.sh`). With `line_mode = true`
 (`default_surface = "screen"`, `purity = "impure"`, `permissions = ["players"]`),
 `app.toml` also declares `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`,
-and `roc-ssh`:
+and `roc-ssh`. The program conforms to the
+[`roc-world` ABI](../../examples/roc-world/ABI.md) and
+[WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md), emitting
+`wants = |_model| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"`:
 
 ```sh
-cd web
-ROC=/path/to/roc ZIG=zig ./build.sh
+# Unit tests and host builds from the repository root (remote CI is the supported verification path):
+nix develop ./pkgs/id --command roc test pkgs/id/apps/checkers/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/stdio/build.sh
 # Or stage just checkers (or omit args to build all packaged web apps):
-bash ../../examples/roc-web-wasm/build-apps.sh checkers
+bash pkgs/id/examples/roc-web-wasm/build-apps.sh checkers
 ```

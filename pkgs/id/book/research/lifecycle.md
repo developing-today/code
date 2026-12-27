@@ -19,6 +19,19 @@ The #5884 setup record and parent #5684 require a familiar login ceremony and an
 
 Evidence for the table: [Keyset][keyset] · [Encrypted backup][backup] · [Recovery-code decision][codes] · [Guardian verification][guardians] · [Recovery CLI][recoverycli]. NIST also treats codes and recovery contacts as distinct methods. [NIST SP 800-63B](https://pages.nist.gov/800-63-4/sp800-63b.html#account-recovery)
 
+### Checked-in recovery fixtures
+
+These are component fixtures, not results from a production recovery drill or a complete client journey.
+
+| Scenario | Checked-in evidence | Still to verify together |
+| --- | --- | --- |
+| Revoked device | The [keyset tests][keyset] reject later records from a revoked dual-role key and refuse re-enrollment of a revoked device key. | Reconnect a device through a real client, refresh its head, and show the owner what happened to pending offline work. |
+| Backup confirmation | [Backup tests][backup] keep the newer restore pending after a stale confirmation, reject an earlier generation's token even when the restore epoch repeats, and prevent a deleted backup from being recreated by an old upload. | Demonstrate the complete client restore, including retaining the current local identity after a failed unlock. |
+| Recovery codes | The [recovery-code decision][codes] describes cutover, cancellation and replay; it is not evidence of a full shipping ceremony. | Verify code-based settlement, cancellation and generation replacement in a supported client. |
+| Guardians | [Guardian tests][guardian-fixtures] check distinct approvals, cancellation, delay and competing ordinary continuations. | Replay the combined scenario on independent receivers and compare what the CLI reports before and after the outcome. |
+
+[guardian-fixtures]: https://github.com/developing-today/code/blob/bec2f28e7c55285b66c01e84738c380dbd4db225/pkgs/id/crates/id-directory/src/recovery_tests.rs
+
 **Migration and ownership.** A preexisting identity may have zero enrolled recovery paths. Its account page should show the authenticated methods that genuinely exist. Neither successful OIDC login nor a synchronized journal proves a recoverable signing key. Offer optional enrollment and verify the committed enrollment before advertising recoverability. Variant a grants the service signing power. Variant b keeps decryption client-side. Variant c enables controlled successor rotation. Preserve any existing custody choice and record when the choice is unknown. The census marked #5684 assigned. Route findings to its current owner. The code count, entropy and threshold were already decided. [Service-held proposal][custody-a] · [Client-encrypted proposal][custody-b] · [Code decision][codes]
 
 **Directory sign-in after a restart.** The [current directory implementation](https://github.com/developing-today/code/blob/838f4824536c6fff362cca19c41e6238aaf779e5/pkgs/id/crates/id-directory/src/directory_auth.rs) keeps sessions and pending email codes in memory. After a restart, users sign in again and request fresh codes when needed. Replaying the directory data journal does not restore those sessions. Durable session open/close records and replay remain proposals tracked in [#22187](https://github.com/developing-today/code/issues/22187) and [#22963](https://github.com/developing-today/code/issues/22963), not an operator guarantee today.

@@ -26,21 +26,23 @@ related_items:
 ## Architecture: HTTP/Wasm Asset Streaming & `Feathers` + `BSN` UI
 
 ### Built-In `http://` / `https://` Asset Streaming (`0.17`–`0.18+`)
+
 - **Dual Backend**: `Bevy`'s `AssetServer` resolves `http://` and `https://` paths natively via `ureq` on desktop/mobile and browser `fetch()` on `wasm32`, enabling a single reference host shell to load ROC Arcade cartridge manifests, sprite sheets, KTX2 textures, and audio banks directly from `Fleet` or Cloudflare R2 over HTTPS.
 - **Caching & Integrity Considerations**: Because `AssetServer` streams over HTTP without built-in BLAKE3 content verification, `#28437` hosts should fetch immutable content-addressed URLs (`https://cdn.../blobs/<blake3>.ktx2`) served with `Cache-Control: public, max-age=31536000, immutable` and `CORS` headers (`Access-Control-Allow-Origin`) so browsers and native HTTP caches never serve stale assets.
 
 ### Key Question 1: Binary & Wasm Footprint (`Bevy` `2D` + `http` + `Feathers` vs. `wgpu` / `macroquad`)
 
-| Host Shell Stack | Uncompressed Wasm | Brotli Transfer Size | UI / Asset Tooling Included | Recommended Role in `#28437` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Bevy `0.18`–`0.19` (`2D` + `http` + `bevy_feathers` + `opt-level="z"` + LTO + `wasm-opt -Oz`)** | `~9–12 MB` | **`~2.6–3.5 MB`** | Full ECS, `AssetServer` HTTP/fetch, `bevy_feathers` editor widgets, `EditableText`, 8-dir gamepad nav | Native/Wasm cartridge debugger, level/palette editor & cabinet launcher |
-| **Bare `wgpu` + `winit` (+ `egui` optional)** | `~2.5–4.5 MB` | `~0.8–1.6 MB` | Manual asset fetch; optional immediate-mode `egui` | Custom WGSL/CRT host without Bevy ECS churn |
-| **`macroquad` (Minimal Rust 2D/GLES2/WebGL)** | `~0.5–1.5 MB` | `~0.2–0.5 MB` | Minimal built-in 2D/UI; single-crate zero-boilerplates | Lightweight Rust 2D prototype shell (lacks WebGPU compute) |
-| **Pure HTML5 Canvas2D / WebGL2 JS Shim + Roc Wasm** | `< 0.5 MB` | **`< 0.15 MB`** | Browser DOM for overlays; native `fetch()` | Instant-load 298-game ROC Arcade web catalog |
+| Host Shell Stack                                                                                  | Uncompressed Wasm | Brotli Transfer Size | UI / Asset Tooling Included                                                                           | Recommended Role in `#28437`                                            |
+| :------------------------------------------------------------------------------------------------ | :---------------- | :------------------- | :---------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------- |
+| **Bevy `0.18`–`0.19` (`2D` + `http` + `bevy_feathers` + `opt-level="z"` + LTO + `wasm-opt -Oz`)** | `~9–12 MB`        | **`~2.6–3.5 MB`**    | Full ECS, `AssetServer` HTTP/fetch, `bevy_feathers` editor widgets, `EditableText`, 8-dir gamepad nav | Native/Wasm cartridge debugger, level/palette editor & cabinet launcher |
+| **Bare `wgpu` + `winit` (+ `egui` optional)**                                                     | `~2.5–4.5 MB`     | `~0.8–1.6 MB`        | Manual asset fetch; optional immediate-mode `egui`                                                    | Custom WGSL/CRT host without Bevy ECS churn                             |
+| **`macroquad` (Minimal Rust 2D/GLES2/WebGL)**                                                     | `~0.5–1.5 MB`     | `~0.2–0.5 MB`        | Minimal built-in 2D/UI; single-crate zero-boilerplates                                                | Lightweight Rust 2D prototype shell (lacks WebGPU compute)              |
+| **Pure HTML5 Canvas2D / WebGL2 JS Shim + Roc Wasm**                                               | `< 0.5 MB`        | **`< 0.15 MB`**      | Browser DOM for overlays; native `fetch()`                                                            | Instant-load 298-game ROC Arcade web catalog                            |
 
 ### Key Question 2: `BSN` Migration Risk & `Feathers` Post-`0.18` Stability
 
 Tracking `Bevy 0.18` → `0.19` (Jun 19, 2026) resolves the `BSN` uncertainty directly:
+
 1. **Graduation from Experimental (`PR #24108`)**: In `Bevy 0.19`, `experimental_bevy_feathers` was renamed to **`bevy_feathers`** and declared stable enough for broad tooling use (no longer substantially more experimental than the rest of Bevy, though still subject to Bevy's normal pre-1.0 minor-release breaks).
 2. **Port to `BSN` (`bsn!` Macro)**: `Feathers` was ported to Bevy Scene Notation (`bsn!`) in `0.19` alongside new editor widgets (**text input via `EditableText`**, **number input**, **dropdown menu button**, **menu divider**) and an official **App Settings** framework (persisting graphics options, panel layouts, audio volume, and window bounds as ECS resources). Note that while `bsn!` works in Rust code in `0.19`, a first-party `.bsn` file asset loader was not yet shipped in `0.19`.
 3. **Breaking `0.18 -> 0.19` Churn to Avoid**: `0.19` introduced **Resources-as-Components** (requiring `Resource<Mutability = Mutable>` bounds in generic `ResMut` systems), split `audio` out of the `2d`/`3d`/`ui` feature collections, renamed `WgpuSettingsPriority::Compatibility` to `WgpuSettingsPriority::WebGPU`, and replaced `TextRoot`/`TextSpanComponent` with `TextSection`. Starting directly on **`0.19+`** avoids paying this migration cost on fresh `#28437` editor code.
@@ -58,12 +60,12 @@ Tracking `Bevy 0.18` → `0.19` (Jun 19, 2026) resolves the `BSN` uncertainty di
 
 ## Trade-Offs, Failure Modes & Operational Risks
 
-| Risk | Mechanism | Mitigation |
-| :--- | :--- | :--- |
-| **Pre-BSN Throwaway UI Code** | Building on `0.18`'s `experimental_bevy_feathers` requires rewriting onto `bsn!` in `0.19` | Target `Bevy 0.19+` (`bevy_feathers` + `bsn!`) directly for all new editor/inspector tooling |
-| **HTTP Asset CORS / Offline Failures** | Browser `fetch()` fails silently or blocks on missing CORS headers; offline play breaks without cache | Serve immutable hashed assets with explicit CORS headers; bundle core arcade fallback assets locally |
-| **Unverified Remote Assets** | `http://` asset loader trusts transport TLS rather than BLAKE3 hashes | Address assets by BLAKE3 digest in URLs and verify cartridge binaries in the Roc host loader |
-| **Wasm Feature Bloat** | Leaving `default-features = true` bloats Wasm to `~31 MB` uncompressed | Use `default-features = false` + `2d` + `ui` + `bevy_feathers` + `http` + `opt-level="z"` + LTO + `wasm-opt -Oz` |
+| Risk                                   | Mechanism                                                                                             | Mitigation                                                                                                       |
+| :------------------------------------- | :---------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------- |
+| **Pre-BSN Throwaway UI Code**          | Building on `0.18`'s `experimental_bevy_feathers` requires rewriting onto `bsn!` in `0.19`            | Target `Bevy 0.19+` (`bevy_feathers` + `bsn!`) directly for all new editor/inspector tooling                     |
+| **HTTP Asset CORS / Offline Failures** | Browser `fetch()` fails silently or blocks on missing CORS headers; offline play breaks without cache | Serve immutable hashed assets with explicit CORS headers; bundle core arcade fallback assets locally             |
+| **Unverified Remote Assets**           | `http://` asset loader trusts transport TLS rather than BLAKE3 hashes                                 | Address assets by BLAKE3 digest in URLs and verify cartridge binaries in the Roc host loader                     |
+| **Wasm Feature Bloat**                 | Leaving `default-features = true` bloats Wasm to `~31 MB` uncompressed                                | Use `default-features = false` + `2d` + `ui` + `bevy_feathers` + `http` + `opt-level="z"` + LTO + `wasm-opt -Oz` |
 
 ---
 
@@ -78,14 +80,17 @@ Tracking `Bevy 0.18` → `0.19` (Jun 19, 2026) resolves the `BSN` uncertainty di
 ## Epistemic Separation: Verified Facts vs. Vendor Claims vs. Speculation
 
 ### Verified Facts (Primary Release Notes & Migration Guides)
+
 - `Bevy 0.17` (Sep 30, 2025) introduced `bevy_ui_widgets`, `experimental_bevy_feathers`, and `http://`/`https://` asset paths (`ureq` on native, `fetch` on Wasm); `Bevy 0.18` shipped Jan 13, 2026 ([Bevy `0.17` Release Notes](https://bevy.org/news/bevy-0-17/), [Bevy `0.18` Release Notes](https://bevy.org/news/bevy-0-18/)).
 - `Bevy 0.19` (Jun 19, 2026) introduced `BSN` (`bsn!` macro; no first-party `.bsn` file loader yet), ported `Feathers` to `BSN`, promoted `experimental_bevy_feathers` to `bevy_feathers` (`PR #24108`), added `EditableText`, number input, dropdown menu button, menu divider, and official App Settings, and shipped breaking changes including Resources-as-Components and separating `audio` from `2d`/`3d`/`ui` ([Bevy `0.19` Release Notes](https://bevy.org/news/bevy-0-19/), [Bevy `0.18` to `0.19` Migration Guide](https://bevy.org/learn/migration-guides/0-18-to-0-19/)).
 - A stripped 2D Bevy Wasm binary compresses to `~2.6 MB` Brotli (`9 MB` uncompressed vs. `31 MB` default features) ([Building a Game with Bevy for the Web](http://www.webassembly-wasm.com/production-wasm-workloads-and-deployment/graphics-games-and-simulation/building-a-game-with-bevy-for-the-web/)).
 
 ### Vendor Claims
+
 - Bevy contributors state that with `bsn!` and the `0.19` stabilization cycle, `bevy_feathers` is now stable enough for broad use in editor tooling ([Bevy `0.18` to `0.19` Migration Guide](https://bevy.org/learn/migration-guides/0-18-to-0-19/)).
 
 ### Speculation & Open Engineering Questions
+
 - **First-Party `.bsn` Asset Loader Timeline**: Once Bevy ships a first-party `.bsn` file loader (post-`0.19`), `#28437` arcade themes and inspector layouts could be hot-reloaded as declarative `.bsn` assets over HTTP without recompiling Rust.
 
 ---

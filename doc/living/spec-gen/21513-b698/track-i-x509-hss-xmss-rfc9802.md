@@ -14,12 +14,12 @@ Because stateful HBS keys have a bounded signature budget and strict one-time-si
 
 For all three algorithms, the `AlgorithmIdentifier.parameters` field MUST be **absent** (encoded as a DER `SEQUENCE` containing only the OID, never `NULL`) in both `SubjectPublicKeyInfo` and signature `AlgorithmIdentifier` fields.
 
-| Identifier | OID | IANA / Reference |
-| --- | --- | --- |
-| `id-alg-hss-lms-hashsig` | `1.2.840.113549.1.9.16.3.17` | RFC 9708 (synonym: `id-alg-mts-hashsig`) |
-| `id-alg-xmss-hashsig` | `1.3.6.1.5.5.7.6.34` | IANA SMI PKIX Algorithms `34` |
-| `id-alg-xmssmt-hashsig` | `1.3.6.1.5.5.7.6.35` | IANA SMI PKIX Algorithms `35` |
-| `id-mod-pkix1-shbs-2024` (`X509-SHBS-2024`) | `1.3.6.1.5.5.7.0.114` | ASN.1 module OID |
+| Identifier                                  | OID                          | IANA / Reference                         |
+| ------------------------------------------- | ---------------------------- | ---------------------------------------- |
+| `id-alg-hss-lms-hashsig`                    | `1.2.840.113549.1.9.16.3.17` | RFC 9708 (synonym: `id-alg-mts-hashsig`) |
+| `id-alg-xmss-hashsig`                       | `1.3.6.1.5.5.7.6.34`         | IANA SMI PKIX Algorithms `34`            |
+| `id-alg-xmssmt-hashsig`                     | `1.3.6.1.5.5.7.6.35`         | IANA SMI PKIX Algorithms `35`            |
+| `id-mod-pkix1-shbs-2024` (`X509-SHBS-2024`) | `1.3.6.1.5.5.7.0.114`        | ASN.1 module OID                         |
 
 ## 3. DER Encoding Rules
 
@@ -29,10 +29,10 @@ For all three algorithms, the `AlgorithmIdentifier.parameters` field MUST be **a
 
 ## 4. X.509 `keyUsage` Constraints
 
-| Certificate Role | Permitted `keyUsage` Bits | Requirement |
-| --- | --- | --- |
-| CA certificate | `digitalSignature`, `nonRepudiation`, `keyCertSign`, `cRLSign` | MUST include at least one; MUST NOT include any other bits |
-| End-entity certificate | `digitalSignature`, `nonRepudiation`, `cRLSign` | MUST include at least one; MUST NOT include any other bits |
+| Certificate Role       | Permitted `keyUsage` Bits                                      | Requirement                                                |
+| ---------------------- | -------------------------------------------------------------- | ---------------------------------------------------------- |
+| CA certificate         | `digitalSignature`, `nonRepudiation`, `keyCertSign`, `cRLSign` | MUST include at least one; MUST NOT include any other bits |
+| End-entity certificate | `digitalSignature`, `nonRepudiation`, `cRLSign`                | MUST include at least one; MUST NOT include any other bits |
 
 ## 5. Key Generation and Stateful Security Requirements
 

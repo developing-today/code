@@ -26,6 +26,11 @@
 //!   the lease's deadline less the holder's lead. A renewal that cannot
 //!   wait is admitted at once, over the bucket's limit: shedding load
 //!   must never be the reason a live lease lapses.
+//! - **Batched renewal.** [`RenewalAgenda`] keeps every lease a holder
+//!   holds, wakes at the earliest jittered renewal instant, and gathers
+//!   every lease due within a coalescing window into one batch for the
+//!   grantor's `LeaseTable::renew_all` (Jini's `LeaseMap`), so a holder
+//!   with many leases makes one round trip per wake, not one per lease.
 //! - **Measurement.** [`worst_bucket_share`] reports the largest share
 //!   of a set of renewal instants that falls in one bucket, so a test or
 //!   a host can check a schedule before it ships.
@@ -35,11 +40,11 @@
 //! resource vector, which only shrinks under attenuation; this module
 //! covers the renewal-storm half.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
 
-use crate::lease::HeldLease;
+use crate::lease::{HeldLease, LeaseError, LeaseId, WireLease};
 
 /// The smallest jitter window a plan accepts, in permille of the TTL.
 /// Below 10% the spread is too narrow to break up a burst.
@@ -259,6 +264,150 @@ impl StormGuard {
     }
 }
 
+/// A holder's leases and when to renew them, batched.
+#[derive(Debug, Clone)]
+pub struct RenewalAgenda {
+    plan: RenewalPlan,
+    coalesce_ms: u64,
+    held: BTreeMap<LeaseId, HeldLease>,
+    due: BTreeSet<(u64, LeaseId)>,
+}
+
+/// What applying a batch's answers did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AgendaReport {
+    /// Leases renewed and anchored again.
+    pub renewed: Vec<LeaseId>,
+    /// Leases the grantor refused, now dropped, with why.
+    pub lost: Vec<(LeaseId, LeaseError)>,
+}
+
+impl RenewalAgenda {
+    /// An empty agenda under `plan` that also renews, in the same batch,
+    /// any lease due within `coalesce_ms` of the one that woke it.
+    #[must_use]
+    pub const fn new(plan: RenewalPlan, coalesce_ms: u64) -> Self {
+        Self {
+            plan,
+            coalesce_ms,
+            held: BTreeMap::new(),
+            due: BTreeSet::new(),
+        }
+    }
+
+    /// How many leases the agenda holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.held.len()
+    }
+
+    /// Whether the agenda holds no lease.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+
+    /// The lease held under `id`.
+    #[must_use]
+    pub fn get(&self, id: LeaseId) -> Option<&HeldLease> {
+        self.held.get(&id)
+    }
+
+    /// Holds `lease`, replacing any lease under the same id. A lease that
+    /// cannot be renewed is held but never batched.
+    pub fn hold(&mut self, lease: HeldLease) {
+        let id = lease.lease.id;
+        self.release(id);
+        if lease.lease.renewable && lease.lease.max_renew_ttl_ms > 0 {
+            self.due.insert((self.plan.renew_at(&lease), id));
+        }
+        self.held.insert(id, lease);
+    }
+
+    /// Stops holding `id`.
+    pub fn release(&mut self, id: LeaseId) -> Option<HeldLease> {
+        let held = self.held.remove(&id)?;
+        // The instant is a pure function of the lease, so it finds the
+        // entry without a scan.
+        self.due.remove(&(self.plan.renew_at(&held), id));
+        Some(held)
+    }
+
+    /// The earliest instant a lease falls due, if any is renewable.
+    #[must_use]
+    pub fn next_wake(&self) -> Option<u64> {
+        self.due.first().map(|(at, _)| *at)
+    }
+
+    /// The renewal batch at `now`: every live lease due by
+    /// `now + coalesce_ms`, each asking for its last granted duration
+    /// within its advertised ceiling. Empty before the next wake.
+    #[must_use]
+    pub fn batch(&self, now: u64) -> BTreeMap<LeaseId, u64> {
+        if self.next_wake().is_none_or(|wake| wake > now) {
+            return BTreeMap::new();
+        }
+        let horizon = now.saturating_add(self.coalesce_ms);
+        self.due
+            .iter()
+            .take_while(|(at, _)| *at <= horizon)
+            .filter_map(|(_, id)| {
+                let held = self.held.get(id)?;
+                held.is_live(now).then(|| {
+                    let lease = &held.lease;
+                    (*id, lease.granted_ttl_ms.min(lease.max_renew_ttl_ms))
+                })
+            })
+            .collect()
+    }
+
+    /// Applies the grantor's answers to a batch that arrived at
+    /// `received_at`, anchoring each renewal with `margin_ms` for its
+    /// flight time and dropping each lease the grantor refused.
+    pub fn apply(
+        &mut self,
+        answers: BTreeMap<LeaseId, Result<WireLease, LeaseError>>,
+        received_at: u64,
+        margin_ms: u64,
+    ) -> AgendaReport {
+        let mut report = AgendaReport::default();
+        for (id, answer) in answers {
+            if !self.held.contains_key(&id) {
+                continue;
+            }
+            match answer {
+                Ok(lease) if lease.id == id => {
+                    self.hold(lease.anchor(received_at, margin_ms));
+                    report.renewed.push(id);
+                }
+                Ok(_) => {
+                    self.release(id);
+                    report.lost.push((id, LeaseError::Unknown(id)));
+                }
+                Err(error) => {
+                    self.release(id);
+                    report.lost.push((id, error));
+                }
+            }
+        }
+        report
+    }
+
+    /// Drops every lease that lapsed by `now`, returning their ids.
+    pub fn reap(&mut self, now: u64) -> Vec<LeaseId> {
+        let lapsed: Vec<LeaseId> = self
+            .held
+            .iter()
+            .filter(|(_, held)| !held.is_live(now))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &lapsed {
+            self.release(*id);
+        }
+        lapsed
+    }
+}
+
 /// The largest share, in permille, of `instants` that falls in one
 /// `bucket_ms` bucket. Zero for no instants.
 #[must_use]
@@ -282,7 +431,7 @@ mod tests {
     use proptest::prelude::*;
 
     use super::*;
-    use crate::lease::{LeaseDomain, LeaseId, WireLease};
+    use crate::lease::LeaseDomain;
 
     fn held(id: u64, ttl_ms: u64, received_at_ms: u64) -> HeldLease {
         WireLease {
@@ -381,6 +530,84 @@ mod tests {
         assert_eq!(guard.admit(0, 60_000, 0), RenewalSlot::Now);
         assert_eq!(guard.admit(5_000, 60_000, 0), RenewalSlot::Now);
         assert_eq!(guard.taken(0), 0);
+    }
+
+    fn table() -> crate::lease::LeaseTable {
+        let mut table = crate::lease::LeaseTable::new();
+        table.set_policy(
+            LeaseDomain::Capability,
+            crate::lease::LeasePolicy {
+                max_ttl_ms: 60_000,
+                max_renew_ttl_ms: 60_000,
+                renewable: true,
+                exclusive: false,
+            },
+        );
+        table
+    }
+
+    /// Runs `rounds` wakes of a holder with 200 leases granted at once and
+    /// returns how many round trips it made.
+    fn run_agenda(coalesce_ms: u64, until: u64) -> (usize, RenewalAgenda) {
+        let mut table = table();
+        let mut agenda = RenewalAgenda::new(plan(), coalesce_ms);
+        for n in 0..200_u8 {
+            let mut scope = [0; 32];
+            scope[0] = n;
+            let wire = table
+                .grant(LeaseDomain::Capability, "hub", scope, 60_000, 0)
+                .unwrap();
+            agenda.hold(wire.anchor(0, 50));
+        }
+        let mut trips = 0;
+        while let Some(wake) = agenda.next_wake() {
+            if wake > until {
+                break;
+            }
+            let batch = agenda.batch(wake);
+            assert!(!batch.is_empty());
+            let answers = table.renew_all("hub", &batch, wake);
+            let report = agenda.apply(answers, wake, 50);
+            assert!(report.lost.is_empty(), "{:?}", report.lost);
+            assert_eq!(agenda.reap(wake), Vec::<LeaseId>::new());
+            trips += 1;
+        }
+        (trips, agenda)
+    }
+
+    #[test]
+    fn a_holder_keeps_every_lease_live_and_coalescing_cuts_round_trips() {
+        let (plain, agenda) = run_agenda(0, 600_000);
+        assert_eq!(agenda.len(), 200);
+        let (coalesced, agenda) = run_agenda(5_000, 600_000);
+        assert_eq!(agenda.len(), 200);
+        assert!(coalesced * 3 < plain, "{coalesced} vs {plain}");
+        assert!(coalesced >= 10);
+    }
+
+    #[test]
+    fn a_refused_renewal_drops_the_lease_and_a_lapsed_one_is_reaped() {
+        let mut table = table();
+        let mut agenda = RenewalAgenda::new(plan(), 60_000);
+        let one = table
+            .grant(LeaseDomain::Capability, "hub", [1; 32], 60_000, 0)
+            .unwrap();
+        let two = table
+            .grant(LeaseDomain::Capability, "hub", [2; 32], 60_000, 0)
+            .unwrap();
+        agenda.hold(one.clone().anchor(0, 0));
+        agenda.hold(two.anchor(0, 0));
+        table.cancel(one.id, "hub").unwrap();
+        let wake = agenda.next_wake().unwrap();
+        let batch = agenda.batch(wake);
+        assert_eq!(batch.len(), 2);
+        let report = agenda.apply(table.renew_all("hub", &batch, wake), wake, 0);
+        assert_eq!(report.renewed.len(), 1);
+        assert_eq!(report.lost.len(), 1);
+        assert_eq!(agenda.len(), 1);
+        assert_eq!(agenda.batch(wake), BTreeMap::new());
+        assert_eq!(agenda.reap(10_000_000).len(), 1);
+        assert!(agenda.is_empty());
     }
 
     proptest! {

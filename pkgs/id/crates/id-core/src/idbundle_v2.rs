@@ -305,6 +305,7 @@ impl BackupEntryKind {
 
 /// One file inventory row inside [`NodeBackupManifest`].
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NodeBackupManifestEntry {
     /// Confined relative archive path.
     pub name: String,
@@ -320,6 +321,7 @@ pub struct NodeBackupManifestEntry {
 
 /// Whole-node `IDBUNDLE/2` backup manifest (`schema = "id.backup/v2"`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NodeBackupManifest {
     /// Schema identifier (`"id.backup/v2"`).
     pub schema: String,
@@ -602,6 +604,7 @@ pub enum BagItError {
 
 /// Summary returned by [`write_bagit_companion`] and [`verify_bagit_companion`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BagItReport {
     /// Number of payload files covered by `manifest-blake3.txt`.
     pub payload_file_count: usize,
@@ -1121,5 +1124,81 @@ mod tests {
             .verify_against_reader(&reader_tampered)
             .unwrap_err();
         assert!(matches!(err, IdBundleError::DecodeError(_)));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_deny_unknown_fields_tests {
+    use super::*;
+
+    #[test]
+    fn node_backup_manifest_and_entry_round_trip_and_reject_unknown_field() {
+        let entry = NodeBackupManifestEntry {
+            name: "stores/identity.redb".to_owned(),
+            media_type: "application/octet-stream".to_owned(),
+            length: 42,
+            blake3: "0".repeat(64),
+            kind: BackupEntryKind::RedbStore,
+        };
+        let mut entry_val = serde_json::to_value(&entry).unwrap();
+        let entry_decoded: NodeBackupManifestEntry =
+            serde_json::from_value(entry_val.clone()).unwrap();
+        assert_eq!(entry_decoded, entry);
+
+        entry_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let entry_err = serde_json::from_value::<NodeBackupManifestEntry>(entry_val).unwrap_err();
+        assert!(
+            entry_err.to_string().contains("unknown field"),
+            "{entry_err}"
+        );
+
+        let manifest = NodeBackupManifest::build(
+            "node-1",
+            "backup-1",
+            1_700_000_000_000,
+            vec!["stores/identity.redb".to_owned()],
+            Vec::new(),
+            Vec::new(),
+            vec![entry],
+        )
+        .unwrap();
+        let mut manifest_val = serde_json::to_value(&manifest).unwrap();
+        let manifest_decoded: NodeBackupManifest =
+            serde_json::from_value(manifest_val.clone()).unwrap();
+        assert_eq!(manifest_decoded, manifest);
+
+        manifest_val
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let manifest_err = serde_json::from_value::<NodeBackupManifest>(manifest_val).unwrap_err();
+        assert!(
+            manifest_err.to_string().contains("unknown field"),
+            "{manifest_err}"
+        );
+    }
+
+    #[test]
+    fn bagit_report_round_trips_and_rejects_unknown_field() {
+        let report = BagItReport {
+            payload_file_count: 1,
+            total_payload_bytes: 42,
+            manifest_blake3: "1".repeat(64),
+            tagmanifest_blake3: "2".repeat(64),
+            verified_payload_digests: BTreeMap::new(),
+        };
+        let mut val = serde_json::to_value(&report).unwrap();
+        let decoded: BagItReport = serde_json::from_value(val.clone()).unwrap();
+        assert_eq!(decoded, report);
+
+        val.as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<BagItReport>(val).unwrap_err();
+        assert!(err.to_string().contains("unknown field"), "{err}");
     }
 }

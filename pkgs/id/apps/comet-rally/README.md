@@ -32,13 +32,13 @@ Your first move starts the race. The pilots keep moving and your craft cruises s
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `comet-rally` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[interfaces.web]` `mode = "adapter"`, `route = "/comet-rally"`):
+`app.toml` declares the runtime contract for `comet-rally` (`name = "Comet Rally"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/comet-rally"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/comet-rally-web.wasm`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, ms)` with `ms = 720` on Easy (`difficulty == 1`), `540` on Normal (`difficulty == 2`), and `420` on Hard (`difficulty == 3`).
+- **Host capability subscription (`wants`):** `game/Game.roc:41` calls `RocCap.beat_subscription(m.turns > 0 and m.phase == "in_progress" and !m.paused, ms)` with `ms = 720` on Easy (`difficulty == 1`), `540` on Normal (`difficulty == 2`), and `420` on Hard (`difficulty == 3`).
 
 Test and build each target from `pkgs/id`:
 

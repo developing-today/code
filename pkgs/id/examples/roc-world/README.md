@@ -240,8 +240,8 @@ length up to `MAX_PAYLOAD` = 1 MiB, 1-byte opcode `1..8` covering `init`,
 `update`, `view`, `records`, `wants`, `snapshot`, `restore`, `layout`; replies
 prefix `1` for success or `0` for failure; guest crashes exit with status `2`).
 See [ABI v1](ABI.md) and `id_caps::world_caps` (`PRODUCTION_CATALOG_ENTRIES` and
-`CLIENT_CATALOG_ENTRIES`) for the full 77-entry catalog — 75 production entries
-(62 runtime host providers across 56 `Request`, 5 `Subscription`, and 1 `Event`
+`CLIENT_CATALOG_ENTRIES`) for the full 92-entry catalog — 90 production entries
+(77 runtime host providers across 71 `Request`, 5 `Subscription`, and 1 `Event`
 entries, plus 13 `PlatformModule` entries) and 2 client providers
 (`client.file.read`, `client.notify`) — including core capabilities such as
 `time.now`, `time.tick`, `random.u64`, `players`, `players.list`,

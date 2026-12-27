@@ -65,12 +65,12 @@ decisions.
   the service-owned checkout they were installed from to origin/main
   (refusing a dirty tree; warning and continuing on a fetch failure), so
   the units follow main and never depend on a working directory. Install
-  with `systemd/install-units.sh` from a dedicated checkout on the
+  with [`systemd/install-units.sh`](systemd/install-units.sh) from a dedicated checkout on the
   laptop (note: `install-units.sh` currently still enables the retired
   `fleet-queue-backup-export.timer` rather than
   `fleet-queue-backup-export-d1.timer`, so verify timer enablement
-  against `docs/RUNBOOK.md` after running it).
-- `docs/RUNBOOK.md` — the restore path, the drill procedure, and the
+  against [`docs/RUNBOOK.md`](docs/RUNBOOK.md) after running it).
+- [`docs/RUNBOOK.md`](docs/RUNBOOK.md) — the restore path, the drill procedure, and the
   freshness target.
 - `tests/` — hermetic tests; sqlite3 is the oracle. Run every
   `tests/test_*.py` with `python3 -I` (the CI workflow's glob), plus
@@ -80,7 +80,15 @@ decisions.
   `bash systemd/test-install-units-main-checkout.sh`,
   `bash systemd/test-install-units-worktree.sh`,
   `bash systemd/test-update-checkout.sh`.
-  All of these run in the `fleet-queue-backup tests` workflow.
+  All of these run in the `fleet-queue-backup tests` workflow
+  ([`.github/workflows/fleet-queue-backup-tests.yml`](../../.github/workflows/fleet-queue-backup-tests.yml), push to `main`
+  filtered to `infra/fleet-queue-backup/**`).
+- [`.github/workflows/fleet-queue-backup-d1.yml`](../../.github/workflows/fleet-queue-backup-d1.yml) — the scheduled CF-3
+  GitHub Actions backup workflow (`15 2 * * *` daily logical export
+  and `45 10,16,22 * * *` UTC read-only row-count verification, plus
+  `workflow_dispatch` with optional `verify_only`; #14943), tracked
+  in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) so backups continue
+  even when the laptop timer host is offline.
 
 ## Credentials
 
@@ -98,9 +106,9 @@ minted when the home is provisioned; see the runbook).
 This directory covers the live D1 -> D1 backup leg and the retired
 Turso -> D1 rollback path. The repo legs live in `infra/github-backup`
 (Drive bundles via `github-backup-drive.timer` replacing retired R2 bundles, plain org mirrors, and their schedules). The Cloudflare rehost leg (`infra/github-backup/rehost/`) and freshness
-probe (`infra/github-backup/systemd/github-backup-freshness.timer`) are
+probe ([`infra/github-backup/systemd/github-backup-freshness.timer`](../github-backup/systemd/github-backup-freshness.timer)) are
 now shipped in-repo; remaining live rollout and enablement work is
-tracked on #8584 and in `doc/fleet-schedule-registry.md`.
+tracked on #8584 and in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).
 
 ## Status against #13458 (mesh class D)
 

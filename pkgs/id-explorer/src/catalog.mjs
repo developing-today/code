@@ -7,6 +7,11 @@ const GROUP = /^g-[a-z0-9][a-z0-9-]{0,62}$/;
 const TTL = 90_000;
 const START_WINDOW = 5 * 60_000;
 const MAX_VISITS = 100_000;
+const REPLAY_COUNTS_TTL = 5 * 60_000;
+
+function playHoursFromMs(ms) {
+  return Math.round(((ms || 0) / 3_600_000) * 10) / 10;
+}
 
 // One replaceable public snapshot per SQLite handle. No actor, permissions,
 // admin view or user-specific lists ever enter it. Separate Catalog instances
@@ -106,6 +111,7 @@ export class Catalog {
   #sql;
   #counted = false;
   #retiredKeys;
+  #replaysRefreshed = null;
 
   constructor(sql, seeds, { retiredKeys = RETIRED_KEYS } = {}) {
     this.#sql = sql;
@@ -174,6 +180,17 @@ export class Catalog {
       label TEXT NOT NULL, scopes TEXT NOT NULL, created INTEGER NOT NULL,
       last_used INTEGER, revoked INTEGER)`);
     this.rows("CREATE INDEX IF NOT EXISTS publisher_tokens_actor ON publisher_tokens(actor, created DESC)");
+    // Per-app aggregate usage counters (signed-in opens, guest opens, server-timed play_ms).
+    this.rows(`CREATE TABLE IF NOT EXISTS app_usage (
+      id TEXT PRIMARY KEY,
+      opens INTEGER NOT NULL DEFAULT 0,
+      play_ms INTEGER NOT NULL DEFAULT 0,
+      guest_opens INTEGER NOT NULL DEFAULT 0)`);
+    // Cached public replay counts refreshed asynchronously from D1 runs_public.
+    this.rows(`CREATE TABLE IF NOT EXISTS replay_counts (
+      id TEXT PRIMARY KEY,
+      replays INTEGER NOT NULL DEFAULT 0,
+      refreshed INTEGER NOT NULL DEFAULT 0)`);
   }
 
   #account(actor) {
@@ -203,6 +220,14 @@ export class Catalog {
       .filter(row => admin || !hidden.has(row.id))
       .map(({ manifest, ...row }) => ({ ...JSON.parse(manifest), ...row, hidden:hidden.has(row.id) }));
     const counters = new Map(this.rows("SELECT * FROM counters").map(row => [row.id, row]));
+    const usage = new Map();
+    const replays = new Map();
+    for (const row of this.rows(
+      "SELECT id, opens, play_ms, guest_opens, NULL AS replays FROM app_usage UNION ALL SELECT id, 0, 0, 0, replays FROM replay_counts"
+    )) {
+      if (row.replays !== null) replays.set(row.id, row.replays);
+      else usage.set(row.id, row);
+    }
     const users = new Map(this.rows(this.#counted ? "SELECT id, n FROM visit_users"
       : "SELECT id, count(*) AS n FROM visits GROUP BY id").map(row => [row.id, row.n]));
     const live = new Map();
@@ -217,11 +242,15 @@ export class Catalog {
     const listings = [...this.seeds.values(), ...releases].map(listing => {
       const { id } = listing;
       const stats = counters.get(id);
+      const appUsage = usage.get(id);
       const activeByShard = live.get(id) ?? {};
       return {
         sha256: null, filename: null, ...listing,
         featured: Boolean(stats?.featured ?? (this.seeds.has(id) && listing.featured)),
         downloads: stats?.downloads ?? 0, users: users.get(id) ?? 0,
+        opens: (appUsage?.opens ?? 0) + (appUsage?.guest_opens ?? 0),
+        playHours: playHoursFromMs(appUsage?.play_ms ?? 0),
+        replays: replays.get(id) ?? 0,
         active: Object.values(activeByShard).reduce((sum, n) => sum + n, 0),
         activeByShard, peak: stats?.peak ?? 0, shardPeak: stats?.shardPeak ?? 0,
       };
@@ -314,8 +343,8 @@ export class Catalog {
     // The host provides the validated manifest, filename, digest and bytes.
     // Only bundled apps may reference a same-origin asset.
     const data = { ...listing, name };
-    for (const key of ["id", "asset", "featured", "downloads", "users", "active", "activeByShard",
-      "peak", "shardPeak", "sha256", "filename", "bytes"]) delete data[key];
+    for (const key of ["id", "asset", "featured", "downloads", "users", "opens", "playHours", "replays",
+      "active", "activeByShard", "peak", "shardPeak", "sha256", "filename", "bytes"]) delete data[key];
     const manifest = JSON.stringify(data);
     const size = new TextEncoder().encode(manifest).length;
     requireValue(size <= 65536, "Manifest exceeds 64 KiB.", 413);
@@ -638,13 +667,14 @@ export class Catalog {
     if (command.owner !== undefined || command.lease !== undefined)
       requireValue(command.owner === actor.id, "Your account changed. End this session to refresh.", 409);
     const listing = this.lookup(id);
-    requireValue(!this.one("SELECT id FROM hidden_releases WHERE id=?",id), "Listing unavailable.",404);
-    requireValue(Number.isSafeInteger(shard) && shard >= 1 && shard <= listing.shards, "Invalid shard.");
-    // One indexed lookup even for a leave that beats its opening ping.
-    const current = this.one(`SELECT v.shard, v.seen, o.session, o.started, o.revision, s.counted, s.oldest
+    // One indexed lookup covering visibility, visit lease, ordering and occupancy.
+    const current = this.one(`SELECT h.id AS hidden, v.shard, v.seen, o.session, o.started, o.revision, s.counted, s.oldest
       FROM (SELECT ? AS id, ? AS actor) AS k
+      LEFT JOIN hidden_releases h ON h.id = k.id
       LEFT JOIN visits v USING(id, actor) LEFT JOIN visit_order o USING(id, actor)
       LEFT JOIN single_occupancy s ON s.id = k.id`, id, actor.id);
+    requireValue(!current.hidden, "Listing unavailable.", 404);
+    requireValue(Number.isSafeInteger(shard) && shard >= 1 && shard <= listing.shards, "Invalid shard.");
     const ordered = command.lease !== undefined;
     if (ordered) {
       if (!this.#advance(actor, command, current, now)) return { id, applied:false };
@@ -656,6 +686,7 @@ export class Catalog {
     }
     const result = ordered ? { id, applied:true } : { id };
     const live = current.seen !== null && current.seen > now - TTL;
+    const delta = live ? Math.max(0, Math.min(now - current.seen, TTL)) : 0;
     const single = listing.shards === 1;
     const forward = current.counted !== null && current.counted <= now;
     const fresh = forward && current.oldest > now - TTL;
@@ -663,6 +694,7 @@ export class Catalog {
       if (current.seen !== null && (ordered || current.shard === shard)) {
         shared.delete(this.#sql);
         this.rows("UPDATE visits SET seen = NULL WHERE id = ? AND actor = ?", id, actor.id);
+        if (delta > 0) this.#recordUsage(id, 0, delta, false);
         if (fresh && live) {
           this.rows("UPDATE single_occupancy SET n = n - 1, counted = ? WHERE id = ?", now, id);
         } else if (!fresh && current.counted !== null) {
@@ -671,21 +703,24 @@ export class Catalog {
       }
       return result;
     }
+    const isOpen = ordered ? command.lease.revision === 1 : !live;
     // A renewal cannot create a new occupancy peak. Use the primary key
     // rather than aggregating every active visitor on each heartbeat.
     // A reversal past the last count can revive other expired leases.
     if (current.shard === shard && live && current.seen <= now && (!single || forward)) {
       // The shard and lifetime count stay the same. A renewal only moves
-      // expiry later, so the old deadline is conservative. Invalidate after
-      // a clock reversal in case the cached count already excluded this lease.
-      if (now < shared.get(this.#sql)?.since) shared.delete(this.#sql);
+      // expiry later, so the old deadline is conservative. Invalidate on
+      // opening launches, clock reversals, or when rounded playHours changes.
+      if (isOpen || now < shared.get(this.#sql)?.since) shared.delete(this.#sql);
       this.rows("UPDATE visits SET seen = ? WHERE id = ? AND actor = ?", now, id, actor.id);
+      this.#recordUsage(id, isOpen ? 1 : 0, delta, !isOpen);
       return result;
     }
     if (current.shard === null) this.#admitVisitor(now);
     shared.delete(this.#sql);
     this.rows(`INSERT INTO visits(id, actor, shard, seen) VALUES (?, ?, ?, ?)
       ON CONFLICT(id, actor) DO UPDATE SET shard = excluded.shard, seen = excluded.seen`, id, actor.id, shard, now);
+    this.#recordUsage(id, isOpen ? 1 : 0, delta, false);
     if (single) {
       // A conservative oldest timestamp can re-count early after a renewal
       // or leave. It never skips an expiry. A future seen timestamp is still
@@ -707,6 +742,63 @@ export class Catalog {
       ON CONFLICT(id) DO UPDATE SET peak = max(peak, excluded.peak),
       shardPeak = max(shardPeak, excluded.shardPeak)`, id, shard, id, now - TTL);
     return result;
+  }
+
+  #recordUsage(id, openDelta, playDelta, checkCache) {
+    if (!openDelta && !playDelta) return;
+    const row = this.one(`INSERT INTO app_usage(id, opens, play_ms) VALUES (?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET opens = opens + excluded.opens,
+        play_ms = play_ms + excluded.play_ms
+      RETURNING play_ms`, id, openDelta, playDelta);
+    if (openDelta || (checkCache && playHoursFromMs(row.play_ms) !== playHoursFromMs(row.play_ms - playDelta))) {
+      shared.delete(this.#sql);
+    }
+  }
+
+  open(id) {
+    this.lookup(id);
+    requireValue(!this.one("SELECT id FROM hidden_releases WHERE id = ?", id), "Listing unavailable.", 404);
+    shared.delete(this.#sql);
+    this.rows(`INSERT INTO app_usage(id, guest_opens) VALUES (?, 1)
+      ON CONFLICT(id) DO UPDATE SET guest_opens = guest_opens + 1`, id);
+    return { id, opened: true };
+  }
+
+  replayCountsStale(now = Date.now(), ttlMs = REPLAY_COUNTS_TTL) {
+    if (this.#replaysRefreshed === null) {
+      this.#replaysRefreshed = this.one("SELECT max(refreshed) AS t FROM replay_counts")?.t ?? 0;
+    }
+    return !this.#replaysRefreshed || now - this.#replaysRefreshed >= ttlMs;
+  }
+
+  setReplayCounts(counts, now = Date.now()) {
+    const entries = counts instanceof Map ? counts.entries()
+      : Array.isArray(counts) ? counts
+      : Object.entries(counts ?? {});
+    const next = new Map();
+    for (const [id, raw] of entries) {
+      const n = Number(raw);
+      if (typeof id === "string" && id.length > 0 && id.length <= 256 && Number.isSafeInteger(n) && n > 0) {
+        next.set(id, n);
+      }
+    }
+    const existing = new Map(this.rows("SELECT id, replays FROM replay_counts").map(row => [row.id, row.replays]));
+    let changed = false;
+    for (const id of existing.keys()) {
+      if (!next.has(id)) {
+        this.rows("DELETE FROM replay_counts WHERE id = ?", id);
+        changed = true;
+      }
+    }
+    for (const [id, replays] of next) {
+      if (existing.get(id) !== replays) changed = true;
+      this.rows(`INSERT INTO replay_counts(id, replays, refreshed) VALUES (?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET replays = excluded.replays, refreshed = excluded.refreshed`,
+      id, replays, now);
+    }
+    this.#replaysRefreshed = now;
+    if (changed) shared.delete(this.#sql);
+    return { changed, count: next.size, refreshed: now };
   }
 
   remote(id) {

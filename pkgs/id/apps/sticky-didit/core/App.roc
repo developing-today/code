@@ -807,7 +807,9 @@ restore = |text| match RocJson.decode(text) {
             safe_notes = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rnotes", 0), safe_need_notes)
             safe_moves = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rmoves", 0), safe_budget + 1)
             safe_score = RocNum.min_u64(RocJson.get_number_u64_or(doc, "score", 0), 100 * safe_round * safe_round + 100)
-            safe_rpoints = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rpoints", 0), RocNum.min_u64(safe_score, 15 * safe_need + 5 * safe_need_notes))
+            # Hint purchases can lower score below earned round points, so
+            # clamp this counter to the round's reachable earnings only.
+            safe_rpoints = RocNum.min_u64(RocJson.get_number_u64_or(doc, "rpoints", 0), 15 * safe_need + 5 * safe_need_notes)
             safe_qstate = if safe_didits >= safe_need and safe_notes >= safe_need_notes {
                 "won"
             } else if safe_moves > safe_budget {
@@ -1120,6 +1122,20 @@ expect {
     and q1.stdio_reply == "BYE"
     and Str.contains(after_quit.stdio_reply, "ERR: session_ended")
     and after_quit.score == 20 and List.len(after_quit.completions) == 1
+}
+
+expect {
+    # Hints reduce the live score without changing this round's earned
+    # points. A snapshot taken after hints must preserve both counters.
+    e1 = stdio_update(stdio_init(0), "expect water 2 Drink water")
+    d1 = stdio_update(e1, "done")
+    h1 = stdio_update(d1, "hint")
+    h2 = stdio_update(h1, "hint")
+    h3 = stdio_update(h2, "hint")
+    restored = restore(snapshot(h3))
+    h3.score == 10 and h3.round_points == 15
+    and restored.score == h3.score and restored.round_points == h3.round_points
+    and snapshot(restored) == snapshot(h3)
 }
 
 expect {

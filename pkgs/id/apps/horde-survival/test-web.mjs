@@ -82,7 +82,7 @@ assert.deepEqual(
   [rec.beat, rec.hp, rec.level, rec.kills, rec.wand, rec.whip, rec.garlic],
   [480, 7, 15, 449, 5, 5, 5],
 );
-assert.match(game.view(), /You outlasted the horde!/);
+assert.match(game.view(), /you outlasted the horde!/i);
 const done = game.snapshot();
 game.update(1, "d");
 game.update(1, "tick");

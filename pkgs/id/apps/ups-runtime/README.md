@@ -32,7 +32,7 @@ An 8-job arcade campaign over the same UPS math. Every job wants one exact whole
 
 ## Platforms, Build, and Test
 
-Declared in `app.toml` (`id = "ups-runtime"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/ups-runtime`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/ups-runtime-web.wasm"`, `purity = "pure"`, `permissions = []`):
+Declared in `app.toml` (`id = "ups-runtime"`, `name = "UPS Runtime"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/ups-runtime"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/ups-runtime-web.wasm"`, `purity = "pure"`, `permissions = []`):
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Wants & inline tests:** `core/App.roc` returns `wants = |_model| "{}"` and includes 46 inline `expect` tests.

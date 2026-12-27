@@ -26,4 +26,4 @@ Declared in `app.toml` (`id = "date-business-days"`, `name = "Date Difference & 
 - **Surface & input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web WASM bundle:** `web/date-business-days-web.wasm`
 - **Capabilities:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` in `core/App.roc`)
-- **Build & test scripts:** `roc test core/main.roc` (144 inline `expect` checks in `core/App.roc`), `program/build.sh`, `web/build.sh`, `stdio/build.sh`, `test-web.mjs`
+- **Build & test scripts:** `roc test core/main.roc` (147 inline `expect` checks in `core/App.roc`), `program/build.sh`, `web/build.sh`, `stdio/build.sh`, `test-web.mjs`

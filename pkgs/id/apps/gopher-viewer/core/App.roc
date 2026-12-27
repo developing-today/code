@@ -19,7 +19,10 @@ import lib.RocText
 ##   `hint` for 25 x level pts (unpaid cost becomes debt repaid from the
 ##   next correct answer, so a hint is never free), `next` after a win for
 ##   a harder banked run and after a loss for a same-level retry (run score
-##   forfeited, banked/level kept, choices rotated). The init seed and the
+##   forfeited, banked/level kept, choices rotated; a loss grades F).
+##   Declared `Buttons: [...]` rows are state-aware (no dead Answer/Hint
+##   after game over, no dead Next mid-run) and every label is a verbatim
+##   command. The init seed and the
 ##   attempt count rotate question order and choice positions, so memorised
 ##   answer numbers do not replay. Additive only: a default idle viewer's
 ##   records/snapshots are byte-identical to the plain viewer.
@@ -261,7 +264,7 @@ update = |model, pid, raw_ev| {
     if pid == 0 and Str.starts_with(raw_ev, "{") {
         handle_host_event(model, raw_ev)
     } else if split.cmd == "" {
-        model
+        with_msg(model, "ERR empty_command try: help")
     } else {
         match split.cmd {
             "open" => cmd_open(model, split.rest)
@@ -269,7 +272,7 @@ update = |model, pid, raw_ev| {
             "search" => cmd_search(model, split.rest)
             "parse" => cmd_parse(model, split.rest)
             "unstuff" => cmd_unstuff(model, split.rest)
-            "back" => cmd_back(model)
+            "back" => if trim_str(split.rest) == "" { cmd_back(model) } else { with_msg(model, "ERR usage: back (no arguments)") }
             "dial" => cmd_dial(model, split.rest)
             "challenge" => cmd_challenge(model, split.rest)
             "answer" => cmd_answer(model, split.rest)
@@ -391,31 +394,35 @@ cmd_follow = |model, rest| {
     } else {
         match List.get(model.items, idx - 1) {
             Err(_) => with_msg(model, "ERR invalid_item_index=${U64.to_str(idx)}")
-            Ok(it) => match it.item_type {
-                "i" => with_msg(model, "INFO: ${it.display}")
-                "0" => if is_remote(it.host) {
-                    start_fetch(model, it.host, it.port, it.selector, Bool.True)
-                } else {
-                    open_selector(model, it.selector, Bool.True)
-                }
-                "1" => if is_remote(it.host) {
-                    start_fetch(model, it.host, it.port, it.selector, Bool.False)
-                } else {
-                    open_selector(model, it.selector, Bool.True)
-                }
-                "7" => {
-                    q = trim_str(Line.sanitize(sub.rest))
-                    if q == "" {
-                        with_msg(model, "SEARCH_PROMPT selector=${it.selector} use: search <query>")
+            Ok(it) => if it.item_type != "7" and trim_str(sub.rest) != "" {
+                with_msg(model, "ERR usage: follow <n> (a query is only for type 7 search items)")
+            } else {
+                match it.item_type {
+                    "i" => with_msg(model, "INFO: ${it.display}")
+                    "0" => if is_remote(it.host) {
+                        start_fetch(model, it.host, it.port, it.selector, Bool.True)
                     } else {
-                        cmd_search(model, q)
+                        open_selector(model, it.selector, Bool.True)
                     }
+                    "1" => if is_remote(it.host) {
+                        start_fetch(model, it.host, it.port, it.selector, Bool.False)
+                    } else {
+                        open_selector(model, it.selector, Bool.True)
+                    }
+                    "7" => {
+                        q = trim_str(Line.sanitize(sub.rest))
+                        if q == "" {
+                            with_msg(model, "SEARCH_PROMPT selector=${it.selector} use: search <query>")
+                        } else {
+                            cmd_search(model, q)
+                        }
+                    }
+                    "h" => with_msg(model, "HTML_LINK ${it.selector}")
+                    "9" => with_msg(model, "BINARY selector=${it.selector} host=${it.host}:${U64.to_str(it.port)}")
+                    "g" => with_msg(model, "GIF selector=${it.selector} host=${it.host}:${U64.to_str(it.port)}")
+                    "I" => with_msg(model, "IMAGE selector=${it.selector} host=${it.host}:${U64.to_str(it.port)}")
+                    _ => open_selector(model, it.selector, Bool.True)
                 }
-                "h" => with_msg(model, "HTML_LINK ${it.selector}")
-                "9" => with_msg(model, "BINARY selector=${it.selector} host=${it.host}:${U64.to_str(it.port)}")
-                "g" => with_msg(model, "GIF selector=${it.selector} host=${it.host}:${U64.to_str(it.port)}")
-                "I" => with_msg(model, "IMAGE selector=${it.selector} host=${it.host}:${U64.to_str(it.port)}")
-                _ => open_selector(model, it.selector, Bool.True)
             }
         }
     }
@@ -871,15 +878,21 @@ layout = |model, _width, _height| {
     challenge_nodes = if model.challenge.active {
         [Ui.section("Challenge", List.map(challenge_view_lines(model), |ln| Ui.text(ln)))]
     } else {
-        [Ui.section("Challenge", [Ui.text(idle_help_line)])]
+        [Ui.section("Challenge", List.map(idle_view_lines, |ln| Ui.text(ln)))]
     }
-    challenge_actions = if model.challenge.active {
+    challenge_actions = if model.challenge.active and model.challenge.phase == "play" {
         [
             Ui.action("answer_1", "answer 1", "Answer 1"),
             Ui.action("answer_2", "answer 2", "Answer 2"),
             Ui.action("answer_3", "answer 3", "Answer 3"),
             Ui.action("answer_4", "answer 4", "Answer 4"),
             Ui.action("hint", "hint", "Hint"),
+            Ui.action("restart", "restart", "Restart"),
+            Ui.action("help", "help", "Help"),
+            Ui.action("challenge_off", "challenge off", "Challenge Off"),
+        ]
+    } else if model.challenge.active {
+        [
             Ui.action("next", "next", "Next"),
             Ui.action("restart", "restart", "Restart"),
             Ui.action("help", "help", "Help"),
@@ -911,8 +924,8 @@ layout = |model, _width, _height| {
         ]),
         List.concat(
             [
-                Ui.action("open_root", "open /", "Root Menu"),
-                Ui.action("open_doc", "open /doc/1", "Sample Doc"),
+                Ui.action("open_root", "open /", "Open /"),
+                Ui.action("open_doc", "open /doc/1", "Open /doc/1"),
                 Ui.action("back", "back", "Back"),
             ],
             challenge_actions,
@@ -950,7 +963,7 @@ stdio_view = |model| {
             "[${idx_s}] (${it.item_type}:${tag}) ${it.display} -> ${it.selector}${deg}"
         })
     }
-    extra = if model.challenge.active { challenge_view_lines(model) } else { [idle_help_line] }
+    extra = if model.challenge.active { challenge_view_lines(model) } else { idle_view_lines }
     Line.format_lines(List.concat(List.concat(header, body), extra))
 }
 
@@ -1078,7 +1091,7 @@ split_command_and_rest = |raw| {
         } else {
             cmd_raw
         }
-        rest_start = if sp < len and RocText.byte_at(bytes, sp) == 32 { sp + 1 } else { sp }
+        rest_start = if sp < len and (RocText.byte_at(bytes, sp) == 32 or RocText.byte_at(bytes, sp) == 9) { sp + 1 } else { sp }
         rest_bytes = if rest_start >= len {
             []
         } else {
@@ -1097,7 +1110,7 @@ skip_leading_spaces = |bytes, idx, len| {
         len
     } else {
         b = RocText.byte_at(bytes, idx)
-        if b == 32 or b == 10 or b == 13 { skip_leading_spaces(bytes, idx + 1, len) } else { idx }
+        if b == 32 or b == 9 or b == 10 or b == 13 { skip_leading_spaces(bytes, idx + 1, len) } else { idx }
     }
 }
 
@@ -1276,7 +1289,7 @@ b64_decode_loop = |bytes, idx, len, acc| {
 # the next correct answer (and deducted before banking a win), so a
 # hint at score 0 is never free. Win by answering at least 4/6
 # correct: grade S = 6/6, A = 5/6, B = 4/6 with score >= 600 x level,
-# else C. `next` mid-game is refused; after a win it banks the run
+# else C; a loss grades F. `next` mid-game is refused; after a win it banks the run
 # score and starts a harder level, after a loss it retries the same
 # level with the run score forfeited (losing cannot farm levels or
 # banked points). `restart` forfeits the run the same way. The init
@@ -1285,8 +1298,10 @@ b64_decode_loop = |bytes, idx, len, acc| {
 # answer numbers fail. `challenge off` or `quit` exits to the viewer
 # keeping banked/level/seed/attempt as a profile (a finished win is
 # banked on exit); restarting resumes that profile. While idle,
-# `answer`/`1`-`4`/`hint`/`next` keep their old viewer behaviour
-# (`OK ev=...`); unknown commands are an explicit ERR, never silent.
+# valid `answer`/`1`-`4`/`hint`/`next` keep their old viewer behaviour
+# (`OK ev=...`); empty/unknown/malformed commands (including stray
+# arguments to `back`/`follow`) are an explicit ERR, never silent.
+# Declared `Buttons: [...]` rows are state-aware with verbatim labels.
 
 idle_challenge : Challenge
 idle_challenge = {
@@ -1339,11 +1354,21 @@ challenge_banked_after_win = |ch| if ch.banked + ch.score >= ch.debt { ch.banked
 challenge_next_level : U64 -> U64
 challenge_next_level = |level| if level >= 99 { 99 } else { level + 1 }
 
-idle_help_line : Str
-idle_help_line = "[Challenge] [Help] arcade quiz: type challenge (6 rounds, 3 lives, answer 4/6 to win) or help"
+idle_view_lines : List(Str)
+idle_view_lines = [
+    "CHALLENGE goal=answer 4/6 correct in 6 rounds, 3 lives - type challenge to start",
+    "Buttons: [Challenge] [Help]",
+]
 
-challenge_button_row : Str
-challenge_button_row = "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Restart] [Help] [Challenge Off]"
+## State-aware declared button row: every label is a verbatim command,
+## and no dead buttons are advertised (Next is locked mid-run;
+## Answer/Hint are over once the run ends).
+challenge_button_row : Challenge -> Str
+challenge_button_row = |ch| if ch.phase == "play" {
+    "Buttons: [Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Restart] [Help] [Challenge Off]"
+} else {
+    "Buttons: [Next] [Restart] [Help] [Challenge Off]"
+}
 
 challenge_msg : Model, Challenge, Str -> Model
 challenge_msg = |model, ch, msg| { ..model, challenge: ch, steps: model.steps + 1, last_msg: msg }
@@ -1424,8 +1449,8 @@ cmd_answer = |model, rest| {
     } else {
         0
     }
-    if trim_str(sub.rest) != "" {
-        with_msg(model, "ERR usage: answer <1-4>")
+    if trim_str(sub.rest) != "" or n == 0 {
+        with_msg(model, "ERR usage: answer <1-4> (or one-four)")
     } else {
         cmd_answer_n(model, n, "answer")
     }
@@ -1463,7 +1488,7 @@ cmd_answer_n = |model, n, ev_name| {
         last_round = ch.round >= 5
         over = new_lives == 0 or last_round
         won_run = over and new_lives > 0 and new_correct >= 4
-        grade = if won_run { challenge_grade(new_correct, new_score, ch.level) } else { "" }
+        grade = if won_run { challenge_grade(new_correct, new_score, ch.level) } else if over { "F" } else { "" }
         round_after = if over and !last_round { ch.round } else if last_round { 6 } else { ch.round + 1 }
         phase_after = if over { "over" } else { "play" }
         new_ch = {
@@ -1489,7 +1514,7 @@ cmd_answer_n = |model, n, ev_name| {
             if won_run {
                 " *** YOU WIN grade=${grade} correct=${U64.to_str(new_correct)}/6 score=${U64.to_str(new_score)} banked=${U64.to_str(ch.banked)} - next banks score into harder level ${U64.to_str(challenge_next_level(ch.level))}, challenge off exits ***"
             } else {
-                " *** GAME OVER correct=${U64.to_str(new_correct)}/6 score=${U64.to_str(new_score)} - next retries level ${U64.to_str(ch.level)} (run score forfeited, banked=${U64.to_str(ch.banked)} kept), challenge off exits ***"
+                " *** GAME OVER grade=F correct=${U64.to_str(new_correct)}/6 score=${U64.to_str(new_score)} - next retries level ${U64.to_str(ch.level)} (run score forfeited, banked=${U64.to_str(ch.banked)} kept), challenge off exits ***"
             }
         } else {
             ""
@@ -1562,6 +1587,28 @@ challenge_grade = |correct, score, level| {
         "-"
     }
 }
+
+## Most gross points `correct` answers can have earned at `level`
+## (latest bases plus the longest streak); restored scores cap here.
+challenge_max_score : U64, U64 -> U64
+challenge_max_score = |correct, level| {
+    base = match correct {
+        0 => 0
+        1 => 250
+        2 => 475
+        3 => 700
+        4 => 925
+        5 => 1150
+        _ => 1375
+    }
+    base * level
+}
+
+## Most banked points a profile/run at `level` can legitimately hold:
+## perfect wins at every earlier level (level 99 repeats, so the
+## flat 10000000 restore cap applies there instead).
+challenge_banked_cap : U64 -> U64
+challenge_banked_cap = |level| if level >= 99 { 10000000 } else { 1375 * (level - 1) * level / 2 }
 
 challenge_display_round : Challenge -> U64
 challenge_display_round = |ch| if ch.round >= 6 { 6 } else { ch.round + 1 }
@@ -1675,7 +1722,8 @@ challenge_banner_line = |ch| {
     if ch.won {
         "*** YOU WIN grade=${ch.grade} correct=${U64.to_str(ch.correct)}/6 score=${U64.to_str(ch.score)} banked=${U64.to_str(ch.banked)} - next banks score into harder level ${U64.to_str(challenge_next_level(ch.level))}, challenge off exits ***"
     } else {
-        "*** GAME OVER correct=${U64.to_str(ch.correct)}/6 score=${U64.to_str(ch.score)} banked=${U64.to_str(ch.banked)} - next retries level ${U64.to_str(ch.level)} (run score forfeited, banked kept), challenge off exits ***"
+        grade_label = if ch.grade == "" { "F" } else { ch.grade }
+        "*** GAME OVER grade=${grade_label} correct=${U64.to_str(ch.correct)}/6 score=${U64.to_str(ch.score)} banked=${U64.to_str(ch.banked)} - next retries level ${U64.to_str(ch.level)} (run score forfeited, banked kept), challenge off exits ***"
     }
 }
 
@@ -1686,7 +1734,7 @@ challenge_view_lines = |model| {
     ch = model.challenge
     hud = challenge_hud_line(ch)
     if ch.phase != "play" {
-        [hud, challenge_banner_line(ch), challenge_button_row]
+        [hud, challenge_banner_line(ch), challenge_button_row(ch)]
     } else {
         q = challenge_question_at(ch)
         danger_lines = if ch.lives == 1 {
@@ -1702,7 +1750,7 @@ challenge_view_lines = |model| {
             List.concat([hud], danger_lines),
             List.concat(
                 ["Q${U64.to_str(challenge_display_round(ch))}/6 ${q.prompt}"],
-                List.concat(choice_lines, [challenge_button_row]),
+                List.concat(choice_lines, [challenge_button_row(ch)]),
             ),
         )
     }
@@ -1748,12 +1796,7 @@ restore_challenge = |obj| match RocJson.get(obj, "challenge") {
         raw_debt = RocJson.get_digits_u64_or(cobj, "debt", 19, 0)
         round = if raw_round > 6 { 6 } else { raw_round }
         level = if raw_level == 0 { 1 } else if raw_level > 99 { 99 } else { raw_level }
-        lives = if raw_lives > 3 { 3 } else { raw_lives }
-        correct = if raw_correct > 6 { 6 } else { raw_correct }
-        score = if raw_score > 10000000 { 10000000 } else { raw_score }
-        banked = if raw_banked > 10000000 { 10000000 } else { raw_banked }
-        streak = if raw_streak > 6 { 6 } else { raw_streak }
-        debt = if raw_debt > 10000 { 10000 } else { raw_debt }
+        banked = if raw_banked > challenge_banked_cap(level) { challenge_banked_cap(level) } else { raw_banked }
         seed = RocJson.get_digits_u64_or(cobj, "seed", 19, 0) % 1000000
         attempt = RocJson.get_digits_u64_or(cobj, "attempt", 19, 0) % 1000000
         if !RocJson.get_bool_or(cobj, "active", Bool.False) {
@@ -1765,6 +1808,22 @@ restore_challenge = |obj| match RocJson.get(obj, "challenge") {
                 attempt: attempt,
             }
         } else {
+            # Answered rounds: `round`, plus the fatal round itself
+            # when lives hit 0 before the last round (round does not
+            # advance on a fatal wrong answer). Correct/lives/score/
+            # streak/debt are then derived or capped to what that
+            # many answers can actually produce, so an inconsistent
+            # or forged state cannot claim correct answers, lives,
+            # score or banked points it never earned.
+            answered = if round >= 6 { 6 } else if raw_lives == 0 { round + 1 } else { round }
+            correct = if raw_correct > answered { answered } else { raw_correct }
+            wrong = answered - correct
+            lives = if wrong >= 3 { 0 } else { 3 - wrong }
+            score_cap = challenge_max_score(correct, level)
+            score = if raw_score > score_cap { score_cap } else { raw_score }
+            streak = if raw_streak > correct { correct } else { raw_streak }
+            debt_cap = 150 * level
+            debt = if raw_debt > debt_cap { debt_cap } else { raw_debt }
             terminal = lives == 0 or round >= 6
             won_run = terminal and lives > 0 and correct >= 4
             {
@@ -1777,9 +1836,9 @@ restore_challenge = |obj| match RocJson.get(obj, "challenge") {
                 lives: lives,
                 streak: streak,
                 correct: correct,
-                hint_used: RocJson.get_bool_or(cobj, "hint_used", Bool.False),
+                hint_used: RocJson.get_bool_or(cobj, "hint_used", Bool.False) and !terminal,
                 won: won_run,
-                grade: if won_run { challenge_grade(correct, score, level) } else { "" },
+                grade: if won_run { challenge_grade(correct, score, level) } else if terminal { "F" } else { "" },
                 seed: seed,
                 attempt: attempt,
                 debt: debt,
@@ -2020,7 +2079,9 @@ expect {
     m_win = update(m5, 1, "answer 4")
     m_start.challenge.active
     and Str.contains(stdio_view(m_start), "CHALLENGE goal=4/6 correct score=0 banked=0 round=1/6 lives=3 streak=0")
-    and Str.contains(stdio_view(m_start), "[Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Next] [Restart] [Help] [Challenge Off]")
+    and Str.contains(stdio_view(m_start), "Buttons: [Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Restart] [Help] [Challenge Off]")
+    and !Str.contains(stdio_view(m_start), "[Next]")
+    and Str.contains(stdio_view(m_win), "Buttons: [Next] [Restart] [Help] [Challenge Off]")
     and Str.contains(view(m_start), "[Answer 1]")
     and m_win.challenge.phase == "over"
     and m_win.challenge.won
@@ -2258,4 +2319,105 @@ expect {
     and crafted.challenge.grade == ""
     and Str.contains(m_crafted_next.last_msg, "ERR challenge_next_locked")
     and Str.contains(stdio_view(m_restart), "[Restart] [Help] [Challenge Off]")
+}
+
+# Challenge (second pass): button-only WIN to completion - every
+# declared `Buttons: [...]` label is typed verbatim, rows are
+# state-aware (no dead Next mid-run, no dead Answer/Hint after the
+# win), and Next escalates to a banked level 2.
+expect {
+    play = |m0, cmds| List.fold(cmds, m0, |m, c| update(m, 1, c))
+    m_idle = init(0)
+    m_start = update(m_idle, 1, "Challenge")
+    m_win = play(m_start, ["Answer 2", "Answer 3", "Answer 4", "Answer 1", "Answer 2", "Answer 4"])
+    m_level2 = update(m_win, 1, "Next")
+    Str.contains(stdio_view(m_idle), "Buttons: [Challenge] [Help]")
+    and Str.contains(stdio_view(m_idle), "goal=answer 4/6 correct")
+    and Str.contains(stdio_view(m_start), "Buttons: [Answer 1] [Answer 2] [Answer 3] [Answer 4] [Hint] [Restart] [Help] [Challenge Off]")
+    and !Str.contains(stdio_view(m_start), "[Next]")
+    and Str.contains(view(m_start), "Buttons: [Answer 1]")
+    and m_win.challenge.won
+    and m_win.challenge.grade == "S"
+    and m_win.challenge.correct == 6
+    and Str.contains(stdio_view(m_win), "Buttons: [Next] [Restart] [Help] [Challenge Off]")
+    and !Str.contains(stdio_view(m_win), "[Answer")
+    and !Str.contains(stdio_view(m_win), "[Hint]")
+    and m_level2.challenge.level == 2
+    and m_level2.challenge.banked == 1375
+    and m_level2.challenge.lives == 3
+    and Str.contains(stdio_view(m_level2), "Buttons: [Answer 1]")
+    and !Str.contains(stdio_view(m_level2), "[Next]")
+}
+
+# Challenge (second pass): button-only LOSE to completion grades F,
+# Next retries the same level with nothing banked, and the rotated
+# retry is then played button-only to a win.
+expect {
+    play = |m0, cmds| List.fold(cmds, m0, |m, c| update(m, 1, c))
+    m_lose = play(init(0), ["Challenge", "Answer 1", "Answer 1", "Answer 1"])
+    m_retry = update(m_lose, 1, "Next")
+    m_win = play(m_retry, ["Answer 2", "Answer 3", "Answer 4", "Answer 1", "Answer 3", "Answer 1"])
+    m_lose.challenge.phase == "over"
+    and !m_lose.challenge.won
+    and m_lose.challenge.grade == "F"
+    and m_lose.challenge.lives == 0
+    and Str.contains(m_lose.last_msg, "GAME OVER grade=F")
+    and Str.contains(stdio_view(m_lose), "GAME OVER grade=F")
+    and Str.contains(stdio_view(m_lose), "Buttons: [Next] [Restart] [Help] [Challenge Off]")
+    and !Str.contains(stdio_view(m_lose), "[Answer")
+    and m_retry.challenge.level == 1
+    and m_retry.challenge.banked == 0
+    and m_retry.challenge.score == 0
+    and m_retry.challenge.lives == 3
+    and m_win.challenge.won
+    and m_win.challenge.grade == "S"
+    and m_win.challenge.score == 1375
+    and snapshot(restore(snapshot(m_lose))) == snapshot(m_lose)
+}
+
+# Challenge (second pass): no silent invalid input (empty, stray
+# arguments, idle out-of-range answer), tab/slash terminal forms are
+# the same commands, and forged snapshots are normalised to what the
+# answered rounds can actually have earned.
+expect {
+    m0 = init(0)
+    m_empty = update(m0, 1, "   ")
+    m_start = update(m0, 1, "\t/challenge")
+    m_ans = update(m_start, 1, "answer\t2")
+    m_back = update(m0, 1, "back please")
+    m_follow = update(m0, 1, "follow 2 please")
+    m_search = update(m0, 1, "follow 4 roc")
+    base = "{\"v\":1,\"app\":\"gopher-viewer\",\"current_selector\":\"/\",\"view_mode\":\"menu\",\"raw_payload\":\"iHi\\tfake\\tgopher.local\\t70\\r\\n.\\r\\n\",\"history\":[],\"last_query\":\"\",\"steps\":0,\"last_msg\":\"READY\",\"net_req\":0,\"challenge\":"
+    forged = restore("${base}{\"active\":true,\"phase\":\"over\",\"round\":0,\"score\":999999,\"banked\":5000,\"level\":1,\"lives\":3,\"streak\":6,\"correct\":6,\"hint_used\":true,\"won\":true,\"grade\":\"S\",\"debt\":9999}}")
+    capped = restore("${base}{\"active\":true,\"phase\":\"over\",\"round\":6,\"score\":999999,\"banked\":999999,\"level\":1,\"lives\":1,\"streak\":6,\"correct\":4,\"hint_used\":true,\"won\":true,\"grade\":\"S\"}}")
+    capped_next = update(capped, 1, "next")
+    profile_forged = restore("${base}{\"active\":false,\"banked\":5000,\"level\":1,\"seed\":0,\"attempt\":0}}")
+    profile_real = restore("${base}{\"active\":false,\"banked\":1375,\"level\":2,\"seed\":0,\"attempt\":1}}")
+    Str.contains(m_empty.last_msg, "ERR empty_command")
+    and m_start.challenge.active
+    and m_ans.challenge.correct == 1
+    and Str.contains(m_back.last_msg, "ERR usage: back")
+    and Str.contains(m_follow.last_msg, "ERR usage: follow")
+    and m_follow.current_selector == "/"
+    and m_search.last_query == "roc"
+    and Str.contains(update(m0, 1, "answer 9").last_msg, "ERR usage: answer")
+    and update(m0, 1, "answer 1").last_msg == "OK ev=answer"
+    and forged.challenge.phase == "play"
+    and !forged.challenge.won
+    and forged.challenge.correct == 0
+    and forged.challenge.score == 0
+    and forged.challenge.streak == 0
+    and forged.challenge.banked == 0
+    and forged.challenge.debt == 150
+    and forged.challenge.grade == ""
+    and capped.challenge.won
+    and capped.challenge.score == 925
+    and capped.challenge.banked == 0
+    and capped.challenge.grade == "B"
+    and !capped.challenge.hint_used
+    and capped_next.challenge.banked == 925
+    and capped_next.challenge.level == 2
+    and profile_forged.challenge.banked == 0
+    and profile_real.challenge.banked == 1375
+    and profile_real.challenge.level == 2
 }

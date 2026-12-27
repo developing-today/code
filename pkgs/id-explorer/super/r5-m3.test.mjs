@@ -342,7 +342,7 @@ test('R5-M3 • fetchCabinetScores queries trust=all, aroundViewer=1, returns vi
   assert.equal(isPoolExcludedId('asteroids'), false)
 })
 
-test('R5-M3 • replay-viewer consent defaults publicGraph=true for eligible apps and false for Pool/opt-out', async () => {
+test('R5-M3 • replay-viewer syncs eligible runs by default, preserves opt-outs, and excludes Pool', async () => {
   assert.deepEqual(normalizeRunConsent({privateArchive: true}), {privateArchive: true, publicGraph: true})
   assert.deepEqual(normalizeRunConsent({privateArchive: true, publicGraph: true}), {privateArchive: true, publicGraph: true})
   assert.deepEqual(normalizeRunConsent({privateArchive: true, publicGraph: false}), {privateArchive: true, publicGraph: false})
@@ -353,9 +353,11 @@ test('R5-M3 • replay-viewer consent defaults publicGraph=true for eligible app
   assert.deepEqual(readRunConsent({storage: emptyStorage, defaultPrivate: true}), {privateArchive: true, publicGraph: true})
   assert.deepEqual(readRunConsent({storage: emptyStorage, defaultPrivate: true, defaultPublic: false}), {privateArchive: true, publicGraph: false})
 
-  // defaultPrivate: false with publicEligible: true preserves saved publicGraph: true
+  // Existing enabled consent stays enabled; explicit opt-out stays private.
   const savedStorage = {getItem: () => JSON.stringify({privateArchive: true, publicGraph: true}), setItem() {}}
   assert.deepEqual(readRunConsent({storage: savedStorage, defaultPrivate: false, publicEligible: true}), {privateArchive: true, publicGraph: true})
+  const legacyStorage = {getItem: () => JSON.stringify({privateArchive: true, publicGraph: false}), setItem() {}}
+  assert.deepEqual(readRunConsent({storage: legacyStorage, publicEligible: true}), {privateArchive: true, publicGraph: false})
   // undefined storage shim behaves identically to null
   const undefStorage = {getItem: () => undefined, setItem() {}}
   assert.deepEqual(readRunConsent({storage: undefStorage, defaultPrivate: true, publicEligible: true}), {privateArchive: true, publicGraph: true})

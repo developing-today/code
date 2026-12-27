@@ -850,7 +850,7 @@ mod cli_tests {
         // the compiled test binary without the source tree, so a
         // CARGO_MANIFEST_DIR runtime read would panic there (Codex P2
         // finding on PR #4619).
-        let fixture_text = include_str!("fixtures/tic-tac-toe-determinism.jsonl");
+        let fixture_text = include_str!("fixtures/tic-tac-toe-duo.jsonl");
 
         // The checked-in fixture verifies clean: the header verdict is a
         // match and the command succeeds.
@@ -878,10 +878,7 @@ mod cli_tests {
 
         // Tamper only the header records: both replays still agree with
         // each other, but they now mismatch the fixture header.
-        let tampered = fixture_text.replace(
-            r#""records":{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#,
-            r#""records":{"board":"XXXXXXXXX","plays":9,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 9 plays"}}"#,
-        );
+        let tampered = fixture_text.replace(r#""board":"XXXOO----""#, r#""board":"XXXXXXXXX""#);
         assert_ne!(tampered, fixture_text);
         let bad = tmp.path().join("tampered.jsonl");
         std::fs::write(&bad, &tampered).unwrap();

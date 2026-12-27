@@ -98,12 +98,12 @@ suites cannot silently pass a broken implementation.
 
 ## Scheduled CI
 
-In GitHub Actions, `.github/workflows/id-check.yml` (inventoried in
-`doc/fleet-schedule-registry.md` Surface 4) runs daily at 08:41 UTC
+In GitHub Actions, [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) (inventoried in
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 4) runs daily at 08:41 UTC
 (`41 8 * * *`) and on `workflow_dispatch` (10–360 minute per-job timeout;
 no `push` or `pull_request` triggers). It executes the guard, the native
 arm64 snapshot determinism test on scheduled runs, the no-world build, and
-the full `pkgs/id` Nix flake check (`pkgs/id/flake.nix`).
+the full `pkgs/id` Nix flake check ([`pkgs/id/flake.nix`](../flake.nix)).
 
-Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass
+Update [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass
 whenever this schedule or entrypoint changes.

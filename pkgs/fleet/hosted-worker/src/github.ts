@@ -10,7 +10,12 @@
 // The rotation mirrors the native fleet gh semantics (#8887, design
 // §1): installation tokens are tried in order, and a rate-limit or
 // permission refusal fails over to the next installation; any other
-// failure surfaces. Tokens are minted per installation from an App
+// failure surfaces. Repo-scoped reads also fail over on 404 (#32398):
+// repository visibility is per-installation (the production rotation
+// spans two orgs), so one installation's 404 is not an answer for a
+// repo another installation can see — only an all-installations 404
+// is final, and list reads surface it as an error, never a silent
+// empty page. Tokens are minted per installation from an App
 // JWT (RS256, WebCrypto) exchanged at GitHub's access_tokens
 // endpoint, and cached until shortly before expiry. The App's
 // private key is configuration referenced by name only (see
@@ -194,6 +199,454 @@ export interface GitHubProjectSurface {
   setProjectItemSingleSelect(projectId: string, itemId: string, fieldId: string, optionId: string): Promise<void>;
 }
 
+// --- Hosted MCP GitHub App surface (#32235: F23, F24, F25) ---
+
+export const PROTECTED_LABELS = ["held", "user/owned", "do-not-auto-edit", "do-not-merge"] as const;
+
+export const ALLOWLISTED_WORKFLOWS = [
+  "fleet-hosted-worker-tests.yml",
+  "mcpx-worker-tests.yml",
+  "github-backup-tests.yml",
+  "github-ci-worker-tests.yml",
+  "fleet-command.yml",
+] as const;
+
+export const MAX_DIFF_FILES = 100;
+export const MAX_LOG_EXCERPT_BYTES = 4096;
+export const MAX_ETAG_CACHE_ENTRIES = 256;
+export const MAX_COOLDOWN_MS = 15 * 60 * 1000;
+export const MAX_WORKFLOW_INPUTS = 10;
+export const MAX_WORKFLOW_INPUT_VALUE_LEN = 256;
+
+const REPO_NAME_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const SAFE_BRANCH_REF_RE = /^[A-Za-z0-9._/-]{1,128}$/;
+const SHA_HEX_RE = /^[0-9a-f]{40}$/i;
+const FORBIDDEN_INPUT_KEY_RE =
+  /(?:^|[_-])(token|secret|password|passwd|apikey|api_key|private[_-]?key|auth|authorization|cookie|credential|pat|cmd|command|shell|exec|script|eval|run)(?:$|[_-])|(ghtoken|githubtoken|authtoken|oauthtoken|mytoken|secretkey|apisecret|clientsecret|sessioncookie|apitoken|apikey|privatekey|credential|passwd|accesskey)/i;
+const SECRET_VALUE_RE =
+  /(ghp_[A-Za-z0-9]{20,}|gho_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,}|ghu_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/;
+const SHELL_META_RE = /[\0\r\n\x0b\x0c\u2028\u2029;|&`<>]|\$\(|\$\{|\uff04/;
+
+export function validateRepoName(repo: string): void {
+  if (!REPO_NAME_RE.test(repo)) {
+    throw new FailClosed(400, "invalid_repo", `invalid repository name: ${repo}`);
+  }
+  const parts = repo.split("/");
+  if (parts.length !== 2 || parts.includes(".") || parts.includes("..")) {
+    throw new FailClosed(400, "invalid_repo", `invalid repository name: ${repo}`);
+  }
+}
+
+export function validateGitRef(ref: string): void {
+  if (!ref || ref.trim() !== ref) {
+    throw new FailClosed(400, "invalid_workflow_input", "workflow ref must be a non-empty trimmed string");
+  }
+  if (SHA_HEX_RE.test(ref)) return;
+  if (
+    !SAFE_BRANCH_REF_RE.test(ref) ||
+    ref.includes("..") ||
+    ref.startsWith("/") ||
+    ref.endsWith("/") ||
+    ref.includes("//")
+  ) {
+    throw new FailClosed(400, "invalid_workflow_input", `unsafe workflow ref: ${ref}`);
+  }
+}
+
+export function validateWorkflowDispatch(input: GitHubDispatchWorkflowInput): void {
+  if (!(ALLOWLISTED_WORKFLOWS as readonly string[]).includes(input.workflowId)) {
+    throw new FailClosed(
+      403,
+      "workflow_not_allowlisted",
+      `workflow ${input.workflowId} is not in the Fleet MCP allowlist`,
+    );
+  }
+  validateGitRef(input.ref);
+  if (input.inputs !== undefined) {
+    if (typeof input.inputs !== "object" || input.inputs === null || Array.isArray(input.inputs)) {
+      throw new FailClosed(400, "invalid_workflow_input", "workflow inputs must be a flat string object");
+    }
+    const entries = Object.entries(input.inputs);
+    if (entries.length > MAX_WORKFLOW_INPUTS) {
+      throw new FailClosed(400, "invalid_workflow_input", `workflow inputs exceed max of ${MAX_WORKFLOW_INPUTS}`);
+    }
+    for (const [k, v] of entries) {
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(k)) {
+        throw new FailClosed(400, "invalid_workflow_input", `invalid workflow input key: ${k}`);
+      }
+      if (FORBIDDEN_INPUT_KEY_RE.test(k)) {
+        throw new FailClosed(403, "workflow_input_forbidden", `forbidden workflow input key: ${k}`);
+      }
+      if (typeof v !== "string") {
+        throw new FailClosed(400, "invalid_workflow_input", `workflow input ${k} must be a string`);
+      }
+      if (v.length > MAX_WORKFLOW_INPUT_VALUE_LEN) {
+        throw new FailClosed(400, "invalid_workflow_input", `workflow input ${k} exceeds max length`);
+      }
+      if (SECRET_VALUE_RE.test(v)) {
+        throw new FailClosed(403, "workflow_input_forbidden", `workflow input ${k} appears to contain a secret`);
+      }
+      if (SHELL_META_RE.test(v)) {
+        throw new FailClosed(403, "workflow_input_forbidden", `workflow input ${k} contains forbidden shell syntax`);
+      }
+    }
+  }
+}
+
+export function redactSecrets(text: string): string {
+  return text
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[REDACTED_PRIVATE_KEY]")
+    .replace(/\b(ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{16,}\b/g, "[REDACTED_GH_TOKEN]")
+    .replace(/\bgithub_pat_[A-Za-z0-9_]{16,}\b/g, "[REDACTED_GH_PAT]")
+    .replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED_AWS_KEY]")
+    .replace(/\bsk-[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_API_KEY]")
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/-]{12,}=*/gi, "$1[REDACTED]")
+    .replace(/((?:token|secret|password|api_key|apikey)\s*[=:]\s*)[^\s"',;]{8,}/gi, "$1[REDACTED]");
+}
+
+function truncateUtf8(text: string, maxBytes: number): { text: string; truncated: boolean; byteLength: number } {
+  const enc = new TextEncoder();
+  const bytes = enc.encode(text);
+  if (bytes.byteLength <= maxBytes) {
+    return { text, truncated: false, byteLength: bytes.byteLength };
+  }
+  const sliced = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, maxBytes));
+  return { text: sliced, truncated: true, byteLength: bytes.byteLength };
+}
+
+export interface GitHubRateLimit {
+  remaining: number;
+  limit: number;
+  resetAt: string | null;
+  used: number;
+}
+
+export interface GitHubBranch {
+  name: string;
+  sha: string;
+  protected: boolean;
+}
+
+export interface GitHubPullRequestSummary {
+  number: number;
+  title: string;
+  state: string;
+  draft: boolean;
+  merged: boolean;
+  mergedAt: string | null;
+  headRef: string;
+  headSha: string;
+  baseRef: string;
+  baseSha: string;
+  headRepo: string | null;
+  isFork: boolean;
+  labels: string[];
+  author: string | null;
+  htmlUrl: string;
+  updatedAt: string | null;
+}
+
+export interface GitHubPullRequestDetail extends GitHubPullRequestSummary {
+  body: string;
+  mergeable: boolean | null;
+  mergeableState: string | null;
+}
+
+export interface GitHubDiffFile {
+  filename: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  changes: number;
+}
+
+export interface GitHubPullRequestDiffSummary {
+  number: number;
+  filesCount: number;
+  additions: number;
+  deletions: number;
+  changes: number;
+  truncated: boolean;
+  files: GitHubDiffFile[];
+}
+
+export interface GitHubReadMeta {
+  source: "github_live" | "github_cache";
+  stale: boolean;
+  generatedAt: string;
+  etag: string | null;
+  rateLimit: GitHubRateLimit | null;
+}
+
+export interface GitHubReadResult<T> {
+  data: T;
+  meta: GitHubReadMeta;
+}
+
+export interface GitHubPaginatedResult<T> {
+  items: T[];
+  page: number;
+  perPage: number;
+  hasNext: boolean;
+  meta: GitHubReadMeta;
+}
+
+export interface GitHubListOpts {
+  perPage?: number;
+  page?: number;
+  limit?: number;
+  bypassCache?: boolean;
+}
+
+export interface GitHubListPullsOpts extends GitHubListOpts {
+  state?: "open" | "closed" | "all";
+}
+
+export interface GitHubListIssuesOpts extends GitHubListOpts {
+  state?: "open" | "closed" | "all";
+}
+
+export interface GitHubCreatePullRequestInput {
+  title: string;
+  body: string;
+  head: string;
+  base: string;
+  draft?: boolean;
+}
+
+export interface GitHubUpdatePullRequestInput {
+  title?: string;
+  body?: string;
+  state?: "open" | "closed";
+}
+
+export interface GitHubMergePullRequestInput {
+  expectedHeadSha: string;
+  mergeMethod?: "merge" | "squash" | "rebase";
+  commitTitle?: string;
+}
+
+export interface GitHubMergeResult {
+  merged: boolean;
+  sha: string | null;
+  message: string;
+  readbackConfirmed: boolean;
+  pr: GitHubPullRequestDetail;
+}
+
+export interface GitHubDispatchWorkflowInput {
+  workflowId: string;
+  ref: string;
+  inputs?: Record<string, string>;
+}
+
+export interface GitHubDispatchWorkflowResult {
+  dispatched: true;
+  repo: string;
+  workflowId: string;
+  ref: string;
+  runId: number | null;
+  runUrl: string | null;
+}
+
+export interface GitHubWorkflowRun {
+  id: number;
+  name: string | null;
+  status: string | null;
+  conclusion: string | null;
+  headSha: string | null;
+  headBranch: string | null;
+  htmlUrl: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  event: string | null;
+}
+
+export interface GitHubWorkflowRunLogsSummary {
+  runId: number;
+  status: string | null;
+  conclusion: string | null;
+  excerpt: string;
+  byteLength: number;
+  truncated: boolean;
+  jobsCount: number;
+  logSource: "jobs_summary" | "logs_archive_unavailable" | "logs_text";
+}
+
+export interface CachedHttpEntry {
+  etag: string | null;
+  status: number;
+  bodyText: string;
+  linkHeader: string | null;
+  cachedAtMs: number;
+  rateLimit: GitHubRateLimit | null;
+}
+
+export interface GitHubEtagCache {
+  get(key: string): Promise<CachedHttpEntry | null> | CachedHttpEntry | null;
+  set(key: string, entry: CachedHttpEntry): Promise<void> | void;
+}
+
+export class MemoryEtagCache implements GitHubEtagCache {
+  private readonly entries = new Map<string, CachedHttpEntry>();
+  private readonly maxEntries: number;
+
+  constructor(maxEntries: number = MAX_ETAG_CACHE_ENTRIES) {
+    this.maxEntries = maxEntries;
+  }
+
+  get(key: string): CachedHttpEntry | null {
+    const entry = this.entries.get(key);
+    if (!entry) return null;
+    // Refresh insertion order for basic LRU eviction.
+    this.entries.delete(key);
+    this.entries.set(key, entry);
+    return entry;
+  }
+
+  set(key: string, entry: CachedHttpEntry): void {
+    if (this.entries.has(key)) this.entries.delete(key);
+    this.entries.set(key, entry);
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+}
+
+/** Minimal KV namespace surface for optional ETag response caching. */
+export interface EtagKvNamespaceLike {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+}
+
+/** Optional KV-backed ETag cache for sharing cached GitHub responses across isolates.
+ * Best-effort: cache read/write errors degrade to a cache miss instead of failing reads. */
+export class KvEtagCache implements GitHubEtagCache {
+  private readonly kv: EtagKvNamespaceLike;
+  private readonly keyPrefix: string;
+  private readonly ttlSeconds: number;
+
+  constructor(kv: EtagKvNamespaceLike, opts: { keyPrefix?: string; ttlSeconds?: number } = {}) {
+    this.kv = kv;
+    this.keyPrefix = opts.keyPrefix ?? "gh_etag:";
+    this.ttlSeconds = opts.ttlSeconds ?? 3600;
+  }
+
+  private async kvKey(url: string): Promise<string> {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url));
+    const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    return `${this.keyPrefix}${hex}`;
+  }
+
+  async get(key: string): Promise<CachedHttpEntry | null> {
+    try {
+      const raw = await this.kv.get(await this.kvKey(key));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<CachedHttpEntry>;
+      if (
+        typeof parsed.status !== "number" ||
+        typeof parsed.bodyText !== "string" ||
+        typeof parsed.cachedAtMs !== "number"
+      ) {
+        return null;
+      }
+      return {
+        etag: typeof parsed.etag === "string" ? parsed.etag : null,
+        status: parsed.status,
+        bodyText: parsed.bodyText,
+        linkHeader: typeof parsed.linkHeader === "string" ? parsed.linkHeader : null,
+        cachedAtMs: parsed.cachedAtMs,
+        rateLimit: parsed.rateLimit ?? null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async set(key: string, entry: CachedHttpEntry): Promise<void> {
+    try {
+      await this.kv.put(await this.kvKey(key), JSON.stringify(entry), { expirationTtl: this.ttlSeconds });
+    } catch {
+      // Cache writes are best-effort; never fail a live GitHub read.
+    }
+  }
+}
+
+export interface GitHubMcpSurface {
+  listBranches(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<GitHubBranch>>;
+  listPullRequests(repo: string, opts?: GitHubListPullsOpts): Promise<GitHubPaginatedResult<GitHubPullRequestSummary>>;
+  getPullRequest(
+    repo: string,
+    number: number,
+    opts?: { bypassCache?: boolean },
+  ): Promise<GitHubReadResult<GitHubPullRequestDetail | null>>;
+  getPullRequestDiffSummary(
+    repo: string,
+    number: number,
+    opts?: { bypassCache?: boolean },
+  ): Promise<GitHubReadResult<GitHubPullRequestDiffSummary | null>>;
+  listIssues(repo: string, opts?: GitHubListIssuesOpts): Promise<GitHubPaginatedResult<GitHubItem>>;
+  getRateLimit(): Promise<GitHubRateLimit>;
+  createPullRequest(repo: string, input: GitHubCreatePullRequestInput): Promise<GitHubPullRequestDetail>;
+  updatePullRequest(
+    repo: string,
+    number: number,
+    input: GitHubUpdatePullRequestInput,
+  ): Promise<GitHubPullRequestDetail>;
+  postPullRequestComment(repo: string, number: number, body: string): Promise<{ url: string; id?: number }>;
+  mergePullRequest(repo: string, number: number, input: GitHubMergePullRequestInput): Promise<GitHubMergeResult>;
+  dispatchWorkflow(repo: string, input: GitHubDispatchWorkflowInput): Promise<GitHubDispatchWorkflowResult>;
+  getWorkflowRun(repo: string, runId: number): Promise<GitHubWorkflowRun | null>;
+  getWorkflowRunLogs(repo: string, runId: number): Promise<GitHubWorkflowRunLogsSummary | null>;
+}
+
+export function parseRateLimitHeaders(headers: Headers): GitHubRateLimit | null {
+  const remRaw = headers.get("x-ratelimit-remaining");
+  const limRaw = headers.get("x-ratelimit-limit");
+  if (remRaw === null && limRaw === null) return null;
+  const remaining = remRaw !== null ? Number(remRaw) : Number.NaN;
+  const limit = limRaw !== null ? Number(limRaw) : Number.NaN;
+  if (!Number.isFinite(remaining) || !Number.isFinite(limit)) return null;
+  const resetRaw = headers.get("x-ratelimit-reset");
+  const resetSec = resetRaw !== null ? Number(resetRaw) : Number.NaN;
+  const usedRaw = headers.get("x-ratelimit-used");
+  const usedParsed = usedRaw !== null ? Number(usedRaw) : Number.NaN;
+  return {
+    remaining,
+    limit,
+    resetAt: Number.isFinite(resetSec) && resetSec > 0 ? new Date(resetSec * 1000).toISOString() : null,
+    used: Number.isFinite(usedParsed) ? usedParsed : Math.max(0, limit - remaining),
+  };
+}
+
+export function parseRetryAfterMs(headers: Headers, nowMs: number): number | null {
+  const retryAfter = headers.get("retry-after");
+  if (retryAfter !== null && retryAfter.trim() !== "") {
+    const trimmed = retryAfter.trim();
+    if (/^\d+$/.test(trimmed)) {
+      return Math.min(MAX_COOLDOWN_MS, Math.max(0, Number(trimmed) * 1000));
+    }
+    const asDate = Date.parse(trimmed);
+    if (Number.isFinite(asDate)) {
+      return Math.min(MAX_COOLDOWN_MS, Math.max(0, asDate - nowMs));
+    }
+  }
+  const rem = headers.get("x-ratelimit-remaining");
+  const reset = headers.get("x-ratelimit-reset");
+  if (rem === "0" && reset !== null && /^\d+$/.test(reset.trim())) {
+    const delta = Number(reset.trim()) * 1000 - nowMs;
+    return Math.min(MAX_COOLDOWN_MS, Math.max(0, delta));
+  }
+  return null;
+}
+
+function findProtectedLabels(labels: readonly string[]): string[] {
+  const lowerProtected = new Set(PROTECTED_LABELS.map((l) => l.trim().toLowerCase()));
+  return labels.filter((l) => lowerProtected.has(l.trim().toLowerCase()));
+}
+
 /** Fixture writer: records every created item in memory (bodies read
  * back exactly as written, which is how the endpoint's acceptance is
  * checked locally) and numbers items per repo, issues and PRs in one
@@ -201,7 +654,13 @@ export interface GitHubProjectSurface {
  * answer from the same recorded items, so a test that mutates a
  * recorded body is simulating a post-create hand-edit on GitHub. */
 export class FixtureGitHubWriter
-  implements GitHubWriter, GitHubItemSource, GitHubCommentSurface, GitHubBodyEditor, GitHubProjectSurface
+  implements
+    GitHubWriter,
+    GitHubItemSource,
+    GitHubCommentSurface,
+    GitHubBodyEditor,
+    GitHubProjectSurface,
+    GitHubMcpSurface
 {
   readonly items: (GitHubCreateInput & GitHubCreatedItem)[] = [];
   /** Comments posted through the fixture surface, in post order —
@@ -437,13 +896,297 @@ export class FixtureGitHubWriter
     }
     item.values[field.name] = option.name;
   }
+
+  // --- Hosted MCP GitHub App surface (#32235: F23, F24, F25) ---
+
+  private readonly branches = new Map<string, GitHubBranch[]>();
+  private readonly pullRequests = new Map<string, GitHubPullRequestDetail>();
+  private readonly prDiffs = new Map<string, GitHubPullRequestDiffSummary>();
+  private readonly workflowRuns = new Map<string, GitHubWorkflowRun>();
+  private readonly workflowLogs = new Map<string, GitHubWorkflowRunLogsSummary>();
+  readonly dispatchedWorkflows: { repo: string; input: GitHubDispatchWorkflowInput }[] = [];
+  fixtureRateLimit: GitHubRateLimit = {
+    remaining: 4500,
+    limit: 5000,
+    resetAt: new Date(Date.now() + 3600_000).toISOString(),
+    used: 500,
+  };
+  private workflowRunCounter = 1000;
+
+  seedBranch(repo: string, branch: GitHubBranch): void {
+    const list = this.branches.get(repo) ?? [];
+    const idx = list.findIndex((b) => b.name === branch.name);
+    if (idx >= 0) list[idx] = { ...branch };
+    else list.push({ ...branch });
+    this.branches.set(repo, list);
+  }
+
+  seedPullRequest(repo: string, pr: GitHubPullRequestDetail): GitHubPullRequestDetail {
+    const copy = { ...pr, labels: [...pr.labels] };
+    this.pullRequests.set(`${repo}#${pr.number}`, copy);
+    const counter = this.counters.get(repo) ?? 0;
+    if (pr.number > counter) this.counters.set(repo, pr.number);
+    return copy;
+  }
+
+  seedPullRequestDiff(repo: string, diff: GitHubPullRequestDiffSummary): void {
+    this.prDiffs.set(`${repo}#${diff.number}`, { ...diff, files: diff.files.map((f) => ({ ...f })) });
+  }
+
+  seedWorkflowRun(repo: string, run: GitHubWorkflowRun): void {
+    this.workflowRuns.set(`${repo}#${run.id}`, { ...run });
+  }
+
+  seedWorkflowLogs(repo: string, summary: GitHubWorkflowRunLogsSummary): void {
+    this.workflowLogs.set(`${repo}#${summary.runId}`, { ...summary });
+  }
+
+  private fixtureMeta(): GitHubReadMeta {
+    return {
+      source: "github_live",
+      stale: false,
+      generatedAt: new Date().toISOString(),
+      etag: null,
+      rateLimit: { ...this.fixtureRateLimit },
+    };
+  }
+
+  async listBranches(repo: string, opts: GitHubListOpts = {}): Promise<GitHubPaginatedResult<GitHubBranch>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const all = (this.branches.get(repo) ?? []).map((b) => ({ ...b }));
+    const start = (page - 1) * perPage;
+    const slice = all.slice(start, start + perPage);
+    return { items: slice, page, perPage, hasNext: start + perPage < all.length, meta: this.fixtureMeta() };
+  }
+
+  async listPullRequests(
+    repo: string,
+    opts: GitHubListPullsOpts = {},
+  ): Promise<GitHubPaginatedResult<GitHubPullRequestSummary>> {
+    validateRepoName(repo);
+    const state = opts.state ?? "open";
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const prefix = `${repo}#`;
+    const all: GitHubPullRequestSummary[] = [];
+    for (const [key, pr] of this.pullRequests.entries()) {
+      if (!key.startsWith(prefix)) continue;
+      if (state !== "all" && pr.state !== state) continue;
+      const { body: _b, mergeable: _m, mergeableState: _ms, ...summary } = pr;
+      void _b;
+      void _m;
+      void _ms;
+      all.push({ ...summary, labels: [...summary.labels] });
+    }
+    all.sort((a, b) => b.number - a.number);
+    const start = (page - 1) * perPage;
+    const slice = all.slice(start, start + perPage);
+    return { items: slice, page, perPage, hasNext: start + perPage < all.length, meta: this.fixtureMeta() };
+  }
+
+  async getPullRequest(
+    repo: string,
+    number: number,
+    _opts: { bypassCache?: boolean } = {},
+  ): Promise<GitHubReadResult<GitHubPullRequestDetail | null>> {
+    void _opts;
+    validateRepoName(repo);
+    const pr = this.pullRequests.get(`${repo}#${number}`);
+    return { data: pr ? { ...pr, labels: [...pr.labels] } : null, meta: this.fixtureMeta() };
+  }
+
+  async getPullRequestDiffSummary(
+    repo: string,
+    number: number,
+    _opts: { bypassCache?: boolean } = {},
+  ): Promise<GitHubReadResult<GitHubPullRequestDiffSummary | null>> {
+    void _opts;
+    validateRepoName(repo);
+    const diff = this.prDiffs.get(`${repo}#${number}`);
+    return { data: diff ? { ...diff, files: diff.files.map((f) => ({ ...f })) } : null, meta: this.fixtureMeta() };
+  }
+
+  async listIssues(repo: string, opts: GitHubListIssuesOpts = {}): Promise<GitHubPaginatedResult<GitHubItem>> {
+    validateRepoName(repo);
+    const state = opts.state ?? "open";
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const all = this.items
+      .filter((i) => i.repo === repo && i.kind === "issue")
+      .map((i) => this.toItem(i))
+      .filter((i) => state === "all" || i.state === state);
+    const start = (page - 1) * perPage;
+    const slice = all.slice(start, start + perPage);
+    return { items: slice, page, perPage, hasNext: start + perPage < all.length, meta: this.fixtureMeta() };
+  }
+
+  async getRateLimit(): Promise<GitHubRateLimit> {
+    return { ...this.fixtureRateLimit };
+  }
+
+  async createPullRequest(repo: string, input: GitHubCreatePullRequestInput): Promise<GitHubPullRequestDetail> {
+    validateRepoName(repo);
+    const created = await this.createItem({
+      repo,
+      kind: "pr",
+      title: input.title,
+      body: input.body,
+      head: input.head,
+      base: input.base,
+    });
+    const detail: GitHubPullRequestDetail = {
+      number: created.number,
+      title: input.title,
+      body: input.body,
+      state: "open",
+      draft: input.draft === true,
+      merged: false,
+      mergedAt: null,
+      headRef: input.head,
+      headSha: "0".repeat(40),
+      baseRef: input.base,
+      baseSha: "0".repeat(40),
+      headRepo: repo,
+      isFork: false,
+      labels: [],
+      author: "fixture-app[bot]",
+      htmlUrl: created.url,
+      updatedAt: new Date().toISOString(),
+      mergeable: true,
+      mergeableState: "clean",
+    };
+    this.pullRequests.set(`${repo}#${created.number}`, detail);
+    return { ...detail, labels: [...detail.labels] };
+  }
+
+  async updatePullRequest(
+    repo: string,
+    number: number,
+    input: GitHubUpdatePullRequestInput,
+  ): Promise<GitHubPullRequestDetail> {
+    validateRepoName(repo);
+    const pr = this.pullRequests.get(`${repo}#${number}`);
+    if (!pr) throw new FailClosed(404, "pr_not_found", `pull request ${repo}#${number} not found`);
+    if (input.title !== undefined) pr.title = input.title;
+    if (input.body !== undefined) pr.body = input.body;
+    if (input.state !== undefined) pr.state = input.state;
+    pr.updatedAt = new Date().toISOString();
+    return { ...pr, labels: [...pr.labels] };
+  }
+
+  async postPullRequestComment(repo: string, number: number, body: string): Promise<{ url: string; id?: number }> {
+    validateRepoName(repo);
+    const res = await this.postIssueComment(repo, number, body);
+    return { url: res.url, id: this.commentCounter };
+  }
+
+  async mergePullRequest(repo: string, number: number, input: GitHubMergePullRequestInput): Promise<GitHubMergeResult> {
+    validateRepoName(repo);
+    const pr = this.pullRequests.get(`${repo}#${number}`);
+    if (!pr) throw new FailClosed(404, "pr_not_found", `pull request ${repo}#${number} not found`);
+    const protectedHit = findProtectedLabels(pr.labels);
+    if (protectedHit.length > 0) {
+      throw new FailClosed(
+        409,
+        "protected_label",
+        `PR ${repo}#${number} carries protected label(s): ${protectedHit.join(", ")}`,
+      );
+    }
+    if (pr.draft || pr.state !== "open" || pr.merged || pr.mergeable === false) {
+      throw new FailClosed(409, "pr_not_mergeable", `PR ${repo}#${number} is not mergeable`);
+    }
+    if (pr.headSha !== input.expectedHeadSha) {
+      throw new FailClosed(
+        409,
+        "head_sha_mismatch",
+        `PR ${repo}#${number} head SHA ${pr.headSha} does not match expected ${input.expectedHeadSha}`,
+      );
+    }
+    pr.merged = true;
+    pr.state = "closed";
+    pr.mergedAt = new Date().toISOString();
+    pr.updatedAt = pr.mergedAt;
+    return {
+      merged: true,
+      sha: pr.headSha,
+      message: "Pull Request successfully merged",
+      readbackConfirmed: true,
+      pr: { ...pr, labels: [...pr.labels] },
+    };
+  }
+
+  async dispatchWorkflow(repo: string, input: GitHubDispatchWorkflowInput): Promise<GitHubDispatchWorkflowResult> {
+    validateRepoName(repo);
+    validateWorkflowDispatch(input);
+    this.dispatchedWorkflows.push({
+      repo,
+      input: { ...input, ...(input.inputs ? { inputs: { ...input.inputs } } : {}) },
+    });
+    this.workflowRunCounter += 1;
+    const runId = this.workflowRunCounter;
+    const runUrl = `https://github.com/${repo}/actions/runs/${runId}`;
+    this.workflowRuns.set(`${repo}#${runId}`, {
+      id: runId,
+      name: input.workflowId,
+      status: "queued",
+      conclusion: null,
+      headSha: /^[0-9a-f]{40}$/i.test(input.ref) ? input.ref : null,
+      headBranch: /^[0-9a-f]{40}$/i.test(input.ref) ? null : input.ref,
+      htmlUrl: runUrl,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      event: "workflow_dispatch",
+    });
+    return {
+      dispatched: true,
+      repo,
+      workflowId: input.workflowId,
+      ref: input.ref,
+      runId,
+      runUrl,
+    };
+  }
+
+  async getWorkflowRun(repo: string, runId: number): Promise<GitHubWorkflowRun | null> {
+    validateRepoName(repo);
+    const run = this.workflowRuns.get(`${repo}#${runId}`);
+    return run ? { ...run } : null;
+  }
+
+  async getWorkflowRunLogs(repo: string, runId: number): Promise<GitHubWorkflowRunLogsSummary | null> {
+    validateRepoName(repo);
+    const logs = this.workflowLogs.get(`${repo}#${runId}`);
+    if (!logs) return null;
+    const redacted = redactSecrets(logs.excerpt);
+    const trunc = truncateUtf8(redacted, MAX_LOG_EXCERPT_BYTES);
+    return {
+      ...logs,
+      excerpt: trunc.text,
+      truncated: logs.truncated || trunc.truncated,
+      byteLength: trunc.byteLength,
+    };
+  }
 }
 
 // --- The App installation-token rotation (production writer).
 
 export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
 
+export interface AppRotationOptions {
+  cache?: GitHubEtagCache;
+  sleepFn?: (ms: number) => Promise<void>;
+  maxBackoffMs?: number;
+}
+
 const GITHUB_API = "https://api.github.com";
+/** GitHub 403s any request without a User-Agent ("Request forbidden
+ * by administrative rules"), and the Workers runtime's fetch sends
+ * none — the #32398 live proof's token exchanges all failed 403
+ * until this header was set on every GitHub call (the bridge door
+ * already sends the same value, src/bridge.ts). */
+const GITHUB_USER_AGENT = "fleet-hosted";
 /** App JWTs may live at most 10 minutes; mint at 9, backdate iat a
  * minute for clock drift (GitHub's documented practice). */
 const APP_JWT_TTL_SECONDS = 540;
@@ -476,18 +1219,40 @@ interface InstallationTokenRefusal {
  * platform fetch).
  */
 export class AppRotationGitHubWriter
-  implements GitHubWriter, GitHubItemSource, GitHubCommentSurface, GitHubBodyEditor, GitHubProjectSurface
+  implements
+    GitHubWriter,
+    GitHubItemSource,
+    GitHubCommentSurface,
+    GitHubBodyEditor,
+    GitHubProjectSurface,
+    GitHubMcpSurface
 {
   private readonly config: GitHubAppConfig;
   private readonly fetchFn: FetchFn;
   private readonly now: () => number;
+  private readonly cache: GitHubEtagCache;
+  private readonly sleepFn: ((ms: number) => Promise<void>) | null;
+  private readonly maxBackoffMs: number;
   private appKey: Promise<CryptoKey> | null = null;
   private readonly tokens = new Map<number, CachedToken>();
+  private readonly cooldowns = new Map<number, number>();
+  private lastRateLimit: GitHubRateLimit | null = null;
 
-  constructor(config: GitHubAppConfig, fetchFn?: FetchFn, now?: () => number) {
+  constructor(config: GitHubAppConfig, fetchFn?: FetchFn, now?: () => number, options: AppRotationOptions = {}) {
     this.config = config;
-    this.fetchFn = fetchFn ?? ((url, init) => fetch(url, init));
+    // Every GitHub call from this writer carries the User-Agent
+    // (see GITHUB_USER_AGENT): wrap the injected/default fetch once
+    // here so no call site can forget it.
+    const baseFetch = fetchFn ?? ((url, init) => fetch(url, init));
+    this.fetchFn = (url, init) => {
+      const headers = new Headers(init?.headers);
+      if (!headers.has("user-agent")) headers.set("user-agent", GITHUB_USER_AGENT);
+      return baseFetch(url, { ...init, headers });
+    };
     this.now = now ?? (() => Date.now());
+    this.cache = options.cache ?? new MemoryEtagCache();
+    this.sleepFn = options.sleepFn ?? null;
+    this.maxBackoffMs = options.maxBackoffMs ?? 2000;
   }
 
   private importAppKey(): Promise<CryptoKey> {
@@ -641,10 +1406,14 @@ export class AppRotationGitHubWriter
 
   /** A GET through the rotation, under the same failover rule as
    * the writes. Returns the response on the first installation that
-   * answers non-failover (200, 404, or a real failure, which
-   * surfaces); throws when every installation refuses failover-style. */
+   * answers non-failover (200, or a real failure, which surfaces);
+   * a 404 fails over to the next installation (#32398: visibility is
+   * per-installation) and only the last installation's 404 is
+   * returned when every installation answers 404; throws when every
+   * installation refuses failover-style. */
   private async getThroughRotation(url: string): Promise<Response> {
     let lastStatus = 0;
+    let lastNotFound: Response | null = null;
     for (const installationId of this.config.installationIds) {
       const token = await this.installationToken(installationId);
       if (typeof token !== "string") {
@@ -659,7 +1428,12 @@ export class AppRotationGitHubWriter
           "x-github-api-version": "2022-11-28",
         },
       });
-      if (res.status === 200 || res.status === 404) return res;
+      if (res.status === 200) return res;
+      if (res.status === 404) {
+        lastNotFound = res;
+        lastStatus = 404;
+        continue; // another installation may see this repo (#32398)
+      }
       const bodyText = await res.text().catch(() => "");
       lastStatus = res.status;
       if (this.isFailoverRefusal(res.status, res.headers, bodyText)) {
@@ -671,6 +1445,7 @@ export class AppRotationGitHubWriter
         `GitHub read failed (HTTP ${res.status}) and is not a rotation failover case`,
       );
     }
+    if (lastNotFound) return lastNotFound;
     throw new FailClosed(
       502,
       "github_read_failed",
@@ -1141,6 +1916,816 @@ export class AppRotationGitHubWriter
         "github_label_failed",
       );
     }
+  }
+
+  // --- Hosted MCP GitHub App surface (#32235: F23, F24, F25) ---
+
+  private recordRateLimit(headers: Headers): GitHubRateLimit | null {
+    const rl = parseRateLimitHeaders(headers);
+    if (rl) this.lastRateLimit = rl;
+    return rl;
+  }
+
+  private isRateLimitRefusal(status: number, headers: Headers, bodyText: string): boolean {
+    if (status === 429) return true;
+    if (status !== 403) return false;
+    if (headers.get("x-ratelimit-remaining") === "0") return true;
+    if (headers.get("retry-after")?.trim()) return true;
+    const lower = bodyText.toLowerCase();
+    return lower.includes("rate limit") || lower.includes("secondary rate limit");
+  }
+
+  private orderedInstallations(): number[] {
+    const nowMs = this.now();
+    const ready: number[] = [];
+    const cooling: { id: number; until: number }[] = [];
+    for (const id of this.config.installationIds) {
+      const until = this.cooldowns.get(id) ?? 0;
+      if (until <= nowMs) ready.push(id);
+      else cooling.push({ id, until });
+    }
+    cooling.sort((a, b) => a.until - b.until);
+    return [...ready, ...cooling.map((c) => c.id)];
+  }
+
+  private recordCooldown(installationId: number, headers: Headers): number | null {
+    const retryMs = parseRetryAfterMs(headers, this.now());
+    if (retryMs !== null) {
+      this.cooldowns.set(installationId, this.now() + retryMs);
+    }
+    return retryMs;
+  }
+
+  private parsePullSummary(raw: Record<string, unknown>): GitHubPullRequestSummary | null {
+    if (typeof raw["number"] !== "number" || typeof raw["html_url"] !== "string") return null;
+    const head = (raw["head"] ?? {}) as Record<string, unknown>;
+    const base = (raw["base"] ?? {}) as Record<string, unknown>;
+    const headRepoObj = head["repo"] as Record<string, unknown> | null | undefined;
+    const baseRepoObj = base["repo"] as Record<string, unknown> | null | undefined;
+    const headRepo = typeof headRepoObj?.["full_name"] === "string" ? (headRepoObj["full_name"] as string) : null;
+    const baseRepo = typeof baseRepoObj?.["full_name"] === "string" ? (baseRepoObj["full_name"] as string) : null;
+    const labels: string[] = [];
+    if (Array.isArray(raw["labels"])) {
+      for (const label of raw["labels"]) {
+        if (typeof label === "string") labels.push(label);
+        else if (typeof label === "object" && label !== null) {
+          const name = (label as Record<string, unknown>)["name"];
+          if (typeof name === "string") labels.push(name);
+        }
+      }
+    }
+    const user = raw["user"] as Record<string, unknown> | null | undefined;
+    const mergedAt = typeof raw["merged_at"] === "string" ? raw["merged_at"] : null;
+    return {
+      number: raw["number"],
+      title: typeof raw["title"] === "string" ? raw["title"] : "",
+      state: typeof raw["state"] === "string" ? raw["state"] : "open",
+      draft: raw["draft"] === true,
+      merged: raw["merged"] === true || mergedAt !== null,
+      mergedAt,
+      headRef: typeof head["ref"] === "string" ? head["ref"] : "",
+      headSha: typeof head["sha"] === "string" ? head["sha"] : "",
+      baseRef: typeof base["ref"] === "string" ? base["ref"] : "",
+      baseSha: typeof base["sha"] === "string" ? base["sha"] : "",
+      headRepo,
+      isFork: headRepo !== null && baseRepo !== null ? headRepo !== baseRepo : headRepoObj?.["fork"] === true,
+      labels,
+      author: typeof user?.["login"] === "string" ? (user["login"] as string) : null,
+      htmlUrl: raw["html_url"],
+      updatedAt: typeof raw["updated_at"] === "string" ? raw["updated_at"] : null,
+    };
+  }
+
+  private parsePullDetail(raw: Record<string, unknown>): GitHubPullRequestDetail | null {
+    const summary = this.parsePullSummary(raw);
+    if (!summary) return null;
+    return {
+      ...summary,
+      body: typeof raw["body"] === "string" ? raw["body"] : "",
+      mergeable: typeof raw["mergeable"] === "boolean" ? raw["mergeable"] : null,
+      mergeableState: typeof raw["mergeable_state"] === "string" ? raw["mergeable_state"] : null,
+    };
+  }
+
+  private async getCachedThroughRotation(
+    url: string,
+    opts: { bypassCache?: boolean; allowStaleFallback?: boolean } = {},
+  ): Promise<{ status: number; bodyText: string; linkHeader: string | null; meta: GitHubReadMeta }> {
+    const bypassCache = opts.bypassCache === true;
+    const allowStaleFallback = opts.allowStaleFallback !== false;
+    const cached = bypassCache ? null : await this.cache.get(url);
+
+    let lastStatus = 0;
+    let sawRateLimit = false;
+    let shortestRetryMs: number | null = null;
+    // #32398: a 404 from one installation is recorded, not returned —
+    // repository visibility is per-installation, so the rotation
+    // continues; only an all-installations 404 is the final answer.
+    let notFound: { status: number; bodyText: string; linkHeader: string | null; meta: GitHubReadMeta } | null = null;
+
+    for (const installationId of this.orderedInstallations()) {
+      const token = await this.installationToken(installationId);
+      if (typeof token !== "string") {
+        lastStatus = token.refusalStatus;
+        if (token.refusalStatus === 429) sawRateLimit = true;
+        continue;
+      }
+      const headers: Record<string, string> = {
+        authorization: `Bearer ${token}`,
+        accept: "application/vnd.github+json",
+        "x-github-api-version": "2022-11-28",
+      };
+      if (cached?.etag && !bypassCache) {
+        headers["if-none-match"] = cached.etag;
+      }
+      const res = await this.fetchFn(url, { method: "GET", headers });
+      const rl = this.recordRateLimit(res.headers);
+
+      if (res.status === 304 && cached) {
+        return {
+          status: 200,
+          bodyText: cached.bodyText,
+          linkHeader: cached.linkHeader,
+          meta: {
+            source: "github_cache",
+            stale: false,
+            generatedAt: new Date(cached.cachedAtMs).toISOString(),
+            etag: cached.etag,
+            rateLimit: rl ?? cached.rateLimit ?? this.lastRateLimit,
+          },
+        };
+      }
+      if (res.status === 200) {
+        const bodyText = await res.text();
+        const etag = res.headers.get("etag");
+        const linkHeader = res.headers.get("link");
+        const nowMs = this.now();
+        await this.cache.set(url, {
+          etag,
+          status: 200,
+          bodyText,
+          linkHeader,
+          cachedAtMs: nowMs,
+          rateLimit: rl ?? this.lastRateLimit,
+        });
+        return {
+          status: 200,
+          bodyText,
+          linkHeader,
+          meta: {
+            source: "github_live",
+            stale: false,
+            generatedAt: new Date(nowMs).toISOString(),
+            etag,
+            rateLimit: rl ?? this.lastRateLimit,
+          },
+        };
+      }
+      if (res.status === 404) {
+        notFound = {
+          status: 404,
+          bodyText: "",
+          linkHeader: null,
+          meta: {
+            source: "github_live",
+            stale: false,
+            generatedAt: new Date(this.now()).toISOString(),
+            etag: null,
+            rateLimit: rl ?? this.lastRateLimit,
+          },
+        };
+        lastStatus = 404;
+        continue; // another installation may see this repo (#32398)
+      }
+      const bodyText = await res.text().catch(() => "");
+      lastStatus = res.status;
+      // IC-3 / F23: MCP reads rotate ONLY on rate-limit refusals (429, or 403
+      // with rate-limit markers) and on repo-scoped 404s (#32398). Hard
+      // 401/403 (including "Resource not accessible by integration") and
+      // 422 fail closed without rotating.
+      if (this.isRateLimitRefusal(res.status, res.headers, bodyText)) {
+        sawRateLimit = true;
+        const retryMs = this.recordCooldown(installationId, res.headers);
+        if (retryMs !== null && (shortestRetryMs === null || retryMs < shortestRetryMs)) {
+          shortestRetryMs = retryMs;
+        }
+        if (this.sleepFn && retryMs !== null && retryMs > 0 && retryMs <= this.maxBackoffMs) {
+          await this.sleepFn(retryMs);
+        }
+        continue;
+      }
+      throw new FailClosed(
+        res.status === 401 || res.status === 403 || res.status === 422 ? res.status : 502,
+        "github_read_failed",
+        `GitHub read failed (HTTP ${res.status}) and is not a rotation failover case`,
+      );
+    }
+
+    // #32398: every installation answered 404 (none rate-limited into
+    // silence) — that IS a definitive answer, so it beats the stale
+    // fallback; callers surface it (item reads as null, list reads
+    // as repo_not_visible), never as live data.
+    if (notFound && !sawRateLimit) return notFound;
+    if (allowStaleFallback && cached) {
+      return {
+        status: 200,
+        bodyText: cached.bodyText,
+        linkHeader: cached.linkHeader,
+        meta: {
+          source: "github_cache",
+          stale: true,
+          generatedAt: new Date(cached.cachedAtMs).toISOString(),
+          etag: cached.etag,
+          rateLimit: this.lastRateLimit ?? cached.rateLimit,
+        },
+      };
+    }
+    if (sawRateLimit) {
+      const hint = shortestRetryMs !== null ? ` (retry after ${Math.ceil(shortestRetryMs / 1000)}s)` : "";
+      throw new FailClosed(429, "github_rate_limited", `GitHub rate limit exhausted across installations${hint}`);
+    }
+    throw new FailClosed(
+      502,
+      "github_read_failed",
+      `GitHub read refused by every installation in the rotation (last HTTP ${lastStatus})`,
+    );
+  }
+
+  private async mutateMcpThroughRotation(
+    method: string,
+    url: string,
+    payload: unknown,
+    errorCode: string,
+    passThroughStatuses: readonly number[] = [404],
+  ): Promise<Response> {
+    let lastStatus = 0;
+    let sawRateLimit = false;
+    let shortestRetryMs: number | null = null;
+    for (const installationId of this.orderedInstallations()) {
+      const token = await this.installationToken(installationId);
+      if (typeof token !== "string") {
+        lastStatus = token.refusalStatus;
+        if (token.refusalStatus === 429) sawRateLimit = true;
+        continue;
+      }
+      const res = await this.fetchFn(url, {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          accept: "application/vnd.github+json",
+          "x-github-api-version": "2022-11-28",
+          ...(payload !== undefined ? { "content-type": "application/json" } : {}),
+        },
+        body: payload !== undefined ? JSON.stringify(payload) : undefined,
+      });
+      this.recordRateLimit(res.headers);
+      if ((res.status >= 200 && res.status < 300) || passThroughStatuses.includes(res.status)) {
+        return res;
+      }
+      const bodyText = await res.text().catch(() => "");
+      lastStatus = res.status;
+      // IC-3 / F23: MCP writes rotate ONLY on rate-limit refusals (429, or 403
+      // with rate-limit markers). Hard 401/403 (including "Resource not
+      // accessible by integration") and 422 fail closed without rotating.
+      if (this.isRateLimitRefusal(res.status, res.headers, bodyText)) {
+        sawRateLimit = true;
+        const retryMs = this.recordCooldown(installationId, res.headers);
+        if (retryMs !== null && (shortestRetryMs === null || retryMs < shortestRetryMs)) {
+          shortestRetryMs = retryMs;
+        }
+        if (this.sleepFn && retryMs !== null && retryMs > 0 && retryMs <= this.maxBackoffMs) {
+          await this.sleepFn(retryMs);
+        }
+        continue;
+      }
+      const statusOut = res.status === 401 || res.status === 403 || res.status === 422 ? res.status : 502;
+      throw new FailClosed(
+        statusOut,
+        errorCode,
+        `GitHub write failed (HTTP ${res.status}) and is not a rotation failover case`,
+      );
+    }
+    if (sawRateLimit) {
+      const hint = shortestRetryMs !== null ? ` (retry after ${Math.ceil(shortestRetryMs / 1000)}s)` : "";
+      throw new FailClosed(429, "github_rate_limited", `GitHub rate limit exhausted across installations${hint}`);
+    }
+    throw new FailClosed(
+      502,
+      errorCode,
+      `GitHub write refused by every installation in the rotation (last HTTP ${lastStatus})`,
+    );
+  }
+
+  async listBranches(repo: string, opts: GitHubListOpts = {}): Promise<GitHubPaginatedResult<GitHubBranch>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const url = `${GITHUB_API}/repos/${repo}/branches?per_page=${perPage}&page=${page}`;
+    const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
+    if (res.status === 404) {
+      // #32398: a list endpoint 404s only when NO configured
+      // installation can see the repo (an empty repo answers 200
+      // with []). That is an error, never a silent empty page.
+      throw new FailClosed(
+        404,
+        "repo_not_visible",
+        `repository ${repo} is not visible to any configured GitHub App installation (branches list 404 across the rotation)`,
+      );
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub branches returned invalid JSON");
+    }
+    if (!Array.isArray(raw)) {
+      throw new FailClosed(502, "github_read_failed", "GitHub branches returned a malformed body");
+    }
+    const items: GitHubBranch[] = [];
+    for (const entry of raw) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const obj = entry as Record<string, unknown>;
+      const commit = obj["commit"] as Record<string, unknown> | undefined;
+      if (typeof obj["name"] !== "string" || typeof commit?.["sha"] !== "string") continue;
+      items.push({ name: obj["name"], sha: commit["sha"], protected: obj["protected"] === true });
+    }
+    return { items, page, perPage, hasNext: nextLinkUrl(res.linkHeader) !== null, meta: res.meta };
+  }
+
+  async listPullRequests(
+    repo: string,
+    opts: GitHubListPullsOpts = {},
+  ): Promise<GitHubPaginatedResult<GitHubPullRequestSummary>> {
+    validateRepoName(repo);
+    const state = opts.state ?? "open";
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const url = `${GITHUB_API}/repos/${repo}/pulls?state=${state}&per_page=${perPage}&page=${page}`;
+    const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
+    if (res.status === 404) {
+      // #32398: see listBranches — an all-installations 404 is an
+      // error (repo_not_visible), never a silent empty page.
+      throw new FailClosed(
+        404,
+        "repo_not_visible",
+        `repository ${repo} is not visible to any configured GitHub App installation (pulls list 404 across the rotation)`,
+      );
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub pulls returned invalid JSON");
+    }
+    if (!Array.isArray(raw)) {
+      throw new FailClosed(502, "github_read_failed", "GitHub pulls returned a malformed body");
+    }
+    const items: GitHubPullRequestSummary[] = [];
+    for (const entry of raw) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const parsed = this.parsePullSummary(entry as Record<string, unknown>);
+      if (parsed) items.push(parsed);
+    }
+    return { items, page, perPage, hasNext: nextLinkUrl(res.linkHeader) !== null, meta: res.meta };
+  }
+
+  async getPullRequest(
+    repo: string,
+    number: number,
+    opts: { bypassCache?: boolean } = {},
+  ): Promise<GitHubReadResult<GitHubPullRequestDetail | null>> {
+    validateRepoName(repo);
+    const url = `${GITHUB_API}/repos/${repo}/pulls/${number}`;
+    const res = await this.getCachedThroughRotation(url, {
+      bypassCache: opts.bypassCache,
+      allowStaleFallback: !opts.bypassCache,
+    });
+    if (res.status === 404) {
+      return { data: null, meta: res.meta };
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub PR returned invalid JSON");
+    }
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new FailClosed(502, "github_read_failed", "GitHub PR returned a malformed body");
+    }
+    return { data: this.parsePullDetail(raw as Record<string, unknown>), meta: res.meta };
+  }
+
+  async getPullRequestDiffSummary(
+    repo: string,
+    number: number,
+    opts: { bypassCache?: boolean } = {},
+  ): Promise<GitHubReadResult<GitHubPullRequestDiffSummary | null>> {
+    validateRepoName(repo);
+    const url = `${GITHUB_API}/repos/${repo}/pulls/${number}/files?per_page=${MAX_DIFF_FILES}`;
+    const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
+    if (res.status === 404) {
+      return { data: null, meta: res.meta };
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub PR files returned invalid JSON");
+    }
+    if (!Array.isArray(raw)) {
+      throw new FailClosed(502, "github_read_failed", "GitHub PR files returned a malformed body");
+    }
+    const files: GitHubDiffFile[] = [];
+    let additions = 0;
+    let deletions = 0;
+    let changes = 0;
+    for (const entry of raw.slice(0, MAX_DIFF_FILES)) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const obj = entry as Record<string, unknown>;
+      if (typeof obj["filename"] !== "string") continue;
+      const add = typeof obj["additions"] === "number" ? obj["additions"] : 0;
+      const del = typeof obj["deletions"] === "number" ? obj["deletions"] : 0;
+      const chg = typeof obj["changes"] === "number" ? obj["changes"] : add + del;
+      additions += add;
+      deletions += del;
+      changes += chg;
+      files.push({
+        filename: obj["filename"],
+        status: typeof obj["status"] === "string" ? obj["status"] : "modified",
+        additions: add,
+        deletions: del,
+        changes: chg,
+      });
+    }
+    const truncated = raw.length > MAX_DIFF_FILES || nextLinkUrl(res.linkHeader) !== null;
+    return {
+      data: { number, filesCount: files.length, additions, deletions, changes, truncated, files },
+      meta: res.meta,
+    };
+  }
+
+  async listIssues(repo: string, opts: GitHubListIssuesOpts = {}): Promise<GitHubPaginatedResult<GitHubItem>> {
+    validateRepoName(repo);
+    const state = opts.state ?? "open";
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const url = `${GITHUB_API}/repos/${repo}/issues?state=${state}&per_page=${perPage}&page=${page}`;
+    const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
+    if (res.status === 404) {
+      // #32398: see listBranches — an all-installations 404 is an
+      // error (repo_not_visible), never a silent empty page.
+      throw new FailClosed(
+        404,
+        "repo_not_visible",
+        `repository ${repo} is not visible to any configured GitHub App installation (issues list 404 across the rotation)`,
+      );
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub issues returned invalid JSON");
+    }
+    if (!Array.isArray(raw)) {
+      throw new FailClosed(502, "github_read_failed", "GitHub issues returned a malformed body");
+    }
+    const items: GitHubItem[] = [];
+    for (const entry of raw) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const item = this.toItem(repo, entry as Record<string, unknown>);
+      if (item && item.kind === "issue") items.push(item);
+    }
+    return { items, page, perPage, hasNext: nextLinkUrl(res.linkHeader) !== null, meta: res.meta };
+  }
+
+  async getRateLimit(): Promise<GitHubRateLimit> {
+    const res = await this.getCachedThroughRotation(`${GITHUB_API}/rate_limit`, {
+      bypassCache: true,
+      allowStaleFallback: false,
+    });
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(res.bodyText) as Record<string, unknown>;
+    } catch {
+      if (this.lastRateLimit) return { ...this.lastRateLimit };
+      throw new FailClosed(502, "github_read_failed", "GitHub rate_limit returned invalid JSON");
+    }
+    const core = ((parsed["resources"] as Record<string, unknown> | undefined)?.["core"] ?? parsed["rate"]) as
+      | Record<string, unknown>
+      | undefined;
+    if (core && typeof core["remaining"] === "number" && typeof core["limit"] === "number") {
+      const rl: GitHubRateLimit = {
+        remaining: core["remaining"],
+        limit: core["limit"],
+        resetAt: typeof core["reset"] === "number" ? new Date(core["reset"] * 1000).toISOString() : null,
+        used: typeof core["used"] === "number" ? core["used"] : Math.max(0, core["limit"] - core["remaining"]),
+      };
+      this.lastRateLimit = rl;
+      return rl;
+    }
+    if (this.lastRateLimit) return { ...this.lastRateLimit };
+    throw new FailClosed(502, "github_read_failed", "GitHub rate_limit returned a malformed body");
+  }
+
+  async createPullRequest(repo: string, input: GitHubCreatePullRequestInput): Promise<GitHubPullRequestDetail> {
+    validateRepoName(repo);
+    const res = await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/pulls`,
+      {
+        title: input.title,
+        body: input.body,
+        head: input.head,
+        base: input.base,
+        ...(input.draft !== undefined ? { draft: input.draft } : {}),
+      },
+      "github_pr_create_failed",
+      [],
+    );
+    const raw = (await res.json()) as Record<string, unknown>;
+    const detail = this.parsePullDetail(raw);
+    if (!detail) {
+      throw new FailClosed(502, "github_pr_create_failed", "GitHub PR create returned a malformed body");
+    }
+    return detail;
+  }
+
+  async updatePullRequest(
+    repo: string,
+    number: number,
+    input: GitHubUpdatePullRequestInput,
+  ): Promise<GitHubPullRequestDetail> {
+    validateRepoName(repo);
+    const payload: Record<string, unknown> = {};
+    if (input.title !== undefined) payload["title"] = input.title;
+    if (input.body !== undefined) payload["body"] = input.body;
+    if (input.state !== undefined) payload["state"] = input.state;
+    const res = await this.mutateMcpThroughRotation(
+      "PATCH",
+      `${GITHUB_API}/repos/${repo}/pulls/${number}`,
+      payload,
+      "github_pr_update_failed",
+      [404],
+    );
+    if (res.status === 404) {
+      throw new FailClosed(404, "pr_not_found", `pull request ${repo}#${number} not found`);
+    }
+    const raw = (await res.json()) as Record<string, unknown>;
+    const detail = this.parsePullDetail(raw);
+    if (!detail) {
+      throw new FailClosed(502, "github_pr_update_failed", "GitHub PR update returned a malformed body");
+    }
+    return detail;
+  }
+
+  async postPullRequestComment(repo: string, number: number, body: string): Promise<{ url: string; id?: number }> {
+    validateRepoName(repo);
+    const res = await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/issues/${number}/comments`,
+      { body },
+      "github_comment_failed",
+      [404],
+    );
+    if (res.status === 404) {
+      throw new FailClosed(404, "pr_not_found", `pull request ${repo}#${number} not found`);
+    }
+    const created = (await res.json()) as { html_url?: unknown; id?: unknown };
+    if (typeof created.html_url !== "string") {
+      throw new FailClosed(502, "github_comment_failed", "GitHub comment returned a malformed body");
+    }
+    return {
+      url: created.html_url,
+      ...(typeof created.id === "number" ? { id: created.id } : {}),
+    };
+  }
+
+  async mergePullRequest(repo: string, number: number, input: GitHubMergePullRequestInput): Promise<GitHubMergeResult> {
+    validateRepoName(repo);
+    const fresh = await this.getPullRequest(repo, number, { bypassCache: true });
+    if (!fresh.data) {
+      throw new FailClosed(404, "pr_not_found", `pull request ${repo}#${number} not found`);
+    }
+    const pr = fresh.data;
+    const protectedHit = findProtectedLabels(pr.labels);
+    if (protectedHit.length > 0) {
+      throw new FailClosed(
+        409,
+        "protected_label",
+        `PR ${repo}#${number} carries protected label(s): ${protectedHit.join(", ")}`,
+      );
+    }
+    if (pr.draft || pr.state !== "open" || pr.merged || pr.mergeable === false) {
+      throw new FailClosed(
+        409,
+        "pr_not_mergeable",
+        `PR ${repo}#${number} is not mergeable (state=${pr.state}, draft=${pr.draft}, merged=${pr.merged}, mergeable=${String(pr.mergeable)})`,
+      );
+    }
+    if (pr.headSha !== input.expectedHeadSha) {
+      throw new FailClosed(
+        409,
+        "head_sha_mismatch",
+        `PR ${repo}#${number} head SHA ${pr.headSha} does not match expected ${input.expectedHeadSha}`,
+      );
+    }
+
+    const payload: Record<string, unknown> = {
+      sha: input.expectedHeadSha,
+      merge_method: input.mergeMethod ?? "merge",
+    };
+    if (input.commitTitle) payload["commit_title"] = input.commitTitle;
+
+    let ambiguous = false;
+    let mergeResponse: Response | null = null;
+    try {
+      mergeResponse = await this.mutateMcpThroughRotation(
+        "PUT",
+        `${GITHUB_API}/repos/${repo}/pulls/${number}/merge`,
+        payload,
+        "github_merge_failed",
+        [404, 405, 409],
+      );
+    } catch (err) {
+      if (
+        err instanceof FailClosed &&
+        (err.status === 401 || err.status === 403 || err.status === 422 || err.status === 429)
+      ) {
+        throw err;
+      }
+      ambiguous = true;
+    }
+
+    if (ambiguous || !mergeResponse) {
+      const readback = await this.getPullRequest(repo, number, { bypassCache: true }).catch(() => null);
+      if (readback?.data?.merged) {
+        return {
+          merged: true,
+          sha: readback.data.headSha,
+          message: "Merge confirmed via post-write readback after ambiguous response",
+          readbackConfirmed: true,
+          pr: readback.data,
+        };
+      }
+      throw new FailClosed(
+        502,
+        "github_merge_ambiguous",
+        `PR ${repo}#${number} merge outcome was ambiguous and post-write readback did not confirm merge`,
+      );
+    }
+
+    if (mergeResponse.status === 404) {
+      throw new FailClosed(404, "pr_not_found", `pull request ${repo}#${number} not found`);
+    }
+    if (mergeResponse.status === 405 || mergeResponse.status === 409) {
+      throw new FailClosed(
+        409,
+        "github_merge_refused",
+        `GitHub refused merge for ${repo}#${number} (HTTP ${mergeResponse.status})`,
+      );
+    }
+
+    const body = (await mergeResponse.json().catch(() => ({}))) as {
+      merged?: unknown;
+      sha?: unknown;
+      message?: unknown;
+    };
+    const readback = await this.getPullRequest(repo, number, { bypassCache: true }).catch(() => null);
+    const confirmed = readback?.data?.merged === true;
+    return {
+      merged: body.merged === true || confirmed,
+      sha: typeof body.sha === "string" ? body.sha : (readback?.data?.headSha ?? null),
+      message: typeof body.message === "string" ? body.message : "Pull Request merge processed",
+      readbackConfirmed: confirmed,
+      pr: readback?.data ?? pr,
+    };
+  }
+
+  async dispatchWorkflow(repo: string, input: GitHubDispatchWorkflowInput): Promise<GitHubDispatchWorkflowResult> {
+    validateRepoName(repo);
+    validateWorkflowDispatch(input);
+    const url = `${GITHUB_API}/repos/${repo}/actions/workflows/${encodeURIComponent(input.workflowId)}/dispatches`;
+    const res = await this.mutateMcpThroughRotation(
+      "POST",
+      url,
+      {
+        ref: input.ref,
+        ...(input.inputs ? { inputs: input.inputs } : {}),
+      },
+      "github_dispatch_failed",
+      [404],
+    );
+    if (res.status === 404) {
+      throw new FailClosed(404, "workflow_not_found", `workflow ${input.workflowId} not found in ${repo}`);
+    }
+    return {
+      dispatched: true,
+      repo,
+      workflowId: input.workflowId,
+      ref: input.ref,
+      runId: null,
+      runUrl: null,
+    };
+  }
+
+  async getWorkflowRun(repo: string, runId: number): Promise<GitHubWorkflowRun | null> {
+    validateRepoName(repo);
+    const url = `${GITHUB_API}/repos/${repo}/actions/runs/${runId}`;
+    const res = await this.getCachedThroughRotation(url, { bypassCache: true, allowStaleFallback: false });
+    if (res.status === 404) return null;
+    let raw: Record<string, unknown>;
+    try {
+      raw = JSON.parse(res.bodyText) as Record<string, unknown>;
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub workflow run returned invalid JSON");
+    }
+    if (typeof raw["id"] !== "number") {
+      throw new FailClosed(502, "github_read_failed", "GitHub workflow run returned a malformed body");
+    }
+    return {
+      id: raw["id"],
+      name: typeof raw["name"] === "string" ? raw["name"] : null,
+      status: typeof raw["status"] === "string" ? raw["status"] : null,
+      conclusion: typeof raw["conclusion"] === "string" ? raw["conclusion"] : null,
+      headSha: typeof raw["head_sha"] === "string" ? raw["head_sha"] : null,
+      headBranch: typeof raw["head_branch"] === "string" ? raw["head_branch"] : null,
+      htmlUrl: typeof raw["html_url"] === "string" ? raw["html_url"] : null,
+      createdAt: typeof raw["created_at"] === "string" ? raw["created_at"] : null,
+      updatedAt: typeof raw["updated_at"] === "string" ? raw["updated_at"] : null,
+      event: typeof raw["event"] === "string" ? raw["event"] : null,
+    };
+  }
+
+  async getWorkflowRunLogs(repo: string, runId: number): Promise<GitHubWorkflowRunLogsSummary | null> {
+    validateRepoName(repo);
+    const run = await this.getWorkflowRun(repo, runId);
+    if (!run) return null;
+    const jobsRes = await this.getCachedThroughRotation(
+      `${GITHUB_API}/repos/${repo}/actions/runs/${runId}/jobs?per_page=30`,
+      { bypassCache: true, allowStaleFallback: false },
+    );
+    if (jobsRes.status === 404) {
+      return {
+        runId,
+        status: run.status,
+        conclusion: run.conclusion,
+        excerpt: "",
+        byteLength: 0,
+        truncated: false,
+        jobsCount: 0,
+        logSource: "logs_archive_unavailable",
+      };
+    }
+    let jobsRaw: { jobs?: unknown[] } = {};
+    try {
+      jobsRaw = JSON.parse(jobsRes.bodyText) as { jobs?: unknown[] };
+    } catch {
+      return {
+        runId,
+        status: run.status,
+        conclusion: run.conclusion,
+        excerpt: "job metadata unavailable",
+        byteLength: 24,
+        truncated: false,
+        jobsCount: 0,
+        logSource: "logs_archive_unavailable",
+      };
+    }
+    const jobs = Array.isArray(jobsRaw.jobs) ? jobsRaw.jobs : [];
+    const lines: string[] = [];
+    for (const rawJob of jobs) {
+      if (typeof rawJob !== "object" || rawJob === null) continue;
+      const job = rawJob as Record<string, unknown>;
+      const jName = typeof job["name"] === "string" ? job["name"] : "unnamed-job";
+      const jStatus = typeof job["status"] === "string" ? job["status"] : "unknown";
+      const jConc = typeof job["conclusion"] === "string" ? job["conclusion"] : "pending";
+      lines.push(`[job] ${jName}: status=${jStatus} conclusion=${jConc}`);
+      const steps = Array.isArray(job["steps"]) ? job["steps"] : [];
+      for (const rawStep of steps) {
+        if (typeof rawStep !== "object" || rawStep === null) continue;
+        const step = rawStep as Record<string, unknown>;
+        if (
+          step["conclusion"] === "failure" ||
+          step["conclusion"] === "cancelled" ||
+          step["conclusion"] === "timed_out"
+        ) {
+          const sName = typeof step["name"] === "string" ? step["name"] : "unnamed-step";
+          lines.push(`  [step-failed] ${sName}: ${String(step["conclusion"])}`);
+        }
+      }
+    }
+    const safe = redactSecrets(lines.join("\n"));
+    const trunc = truncateUtf8(safe, MAX_LOG_EXCERPT_BYTES);
+    return {
+      runId,
+      status: run.status,
+      conclusion: run.conclusion,
+      excerpt: trunc.text,
+      byteLength: trunc.byteLength,
+      truncated: trunc.truncated,
+      jobsCount: jobs.length,
+      logSource: "jobs_summary",
+    };
   }
 }
 

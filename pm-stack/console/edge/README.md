@@ -720,4 +720,5 @@ Cross-reference with `doc/fleet-schedule-registry.md` (Surface 4, Surface 6, and
 - **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):**
   - `.github/workflows/pm-console-nightly.yml` — runs `tsc --noEmit` and `bun test` (monitored by `.github/workflows/main-broken.yml`).
   - `.github/workflows/pm-console-android-offline.yml` — builds and runs the offline Android emulator check.
+  - [`.github/workflows/pm-stack-tests.yml`](../../../.github/workflows/pm-stack-tests.yml) (`pm-stack tests`, job `test`) — runs `npm ci --no-audit --no-fund` (`Install the console's type-check tools`) and `npx tsc --noEmit -p ../tsconfig.json` (`Type-check the console`) from `pm-stack/console/edge` (catalogued under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md)).
 - **Push/dispatch deploy workflows (not scheduled):** `.github/workflows/pm-console-edge-deploy.yml` (automatic main deploy) and `.github/workflows/pm-console-edge-cf-release.yml` (opt-in staged `cf` release).

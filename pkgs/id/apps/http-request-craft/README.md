@@ -33,7 +33,7 @@ bash stdio/build.sh
 
 ## Manifest metadata
 
-`app.toml` declares `[app]` (`id = "http-request-craft"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/http-request-craft"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/http-request-craft-web.wasm"`). In `core/App.roc`, `wants = |_model| "{}"` and 55 inline `expect` checks verify request composition, RFC 9110 validation, code generation, and full winning/losing challenge campaigns.
+`app.toml` declares `[app]` (`id = "http-request-craft"`, `name = "HTTP Request Craft"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/http-request-craft"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/http-request-craft-web.wasm"`). In `core/App.roc`, `wants = |_model| "{}"` and 56 inline `expect` checks verify request composition, RFC 9110 validation, code generation, and full winning/losing challenge campaigns.
 
 ## Challenge mode
 

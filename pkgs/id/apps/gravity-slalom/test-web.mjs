@@ -9,6 +9,14 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 
+// A refused command may explain itself in the saved notice, and changes
+// nothing else.
+const withoutNotice = (text) => {
+  const doc = JSON.parse(text);
+  delete doc.notice;
+  return JSON.stringify(doc);
+};
+
 if (process.argv.length !== 2) throw new Error("Unexpected argument");
 const bytes = await readFile(
   new URL("./web/gravity-slalom-web.wasm", import.meta.url),
@@ -223,10 +231,10 @@ for (let seed = 0; seed < 4; seed++) {
       same(game, q, `seed ${seed} trial ${trial} tick ${q.t}`);
       ticksChecked++;
     }
-    const ended = game.snapshot();
+    const ended = withoutNotice(game.snapshot());
     game.update(1, "tick");
     game.update(1, "pulse 0");
-    assert.equal(game.snapshot(), ended, "the flight is over");
+    assert.equal(withoutNotice(game.snapshot()), ended, "the flight is over");
   }
 }
 

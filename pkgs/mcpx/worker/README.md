@@ -61,6 +61,24 @@ Standard MCP authorization shape, so Claude and ChatGPT can connect:
   under their SHA-256 (`code:<hash>`, `at:<hash>`, `rt:<hash>`),
   never in the clear. Revoke a client by deleting its `at:`/`rt:`
   entries (and its `client:` record) from the namespace.
+- `POST /revoke` — RFC 7009 token revocation accepting JSON or
+  `application/x-www-form-urlencoded` `token` (and optional
+  `token_type_hint`); passing `token` in URL query parameters is
+  rejected with `invalid_request`.
+- `POST /logout` — revokes a specific `agent_id` token family when
+  authenticated with an owner Cloudflare Access JWT, or revokes the
+  caller's own token family when authenticated with an OAuth Bearer
+  token (static machine bearers cannot be revoked via `/logout` and
+  return `invalid_request`).
+- `POST /oauth/bootstrap/mint` — requires an owner Cloudflare Access
+  assertion (`403 access_denied` otherwise) and mints a single-use
+  `mcpx_boot_*` bootstrap token for noninteractive CLI enrollment with
+  validated `seat`, `resource`, `scope`, `repos`, `installations`,
+  `capabilities`, and optional `agent_id`.
+- `POST /oauth/bootstrap/exchange` — exchanges a single-use
+  `mcpx_boot_*` `bootstrap_token` in a JSON body (URL query parameters
+  are rejected with `invalid_request`), with KV replay protection under
+  `boot:<hash>` / `used_boot:<hash>`.
 - `/mcp` (and `/`) without a valid Bearer returns 401 with
   `WWW-Authenticate: Bearer resource_metadata="https://mcpx.security.cab/.well-known/oauth-protected-resource"`,
   which is what sends hosted clients into the OAuth flow.
@@ -164,19 +182,19 @@ To deploy new values after rotating the environment secrets, dispatch
 the same workflow on `main`, choose `deploy`, and set `confirm_action`;
 this uses the same exact-SHA gate as a main push.
 
-Tests (`.github/workflows/mcpx-worker-tests.yml`) run on pushes to `main`
-touching `pkgs/mcpx/worker/**` or the workflow file. `.github/workflows/mcpx-auto-release.yml`
-also triggers on `.github/scripts/cf-worker-version-release.sh`,
-`.github/scripts/record-worker-deploy.sh`, and itself (plus `workflow_dispatch`),
+Tests ([`.github/workflows/mcpx-worker-tests.yml`](../../../.github/workflows/mcpx-worker-tests.yml)) run on pushes to `main`
+touching `pkgs/mcpx/worker/**` or the workflow file. [`.github/workflows/mcpx-auto-release.yml`](../../../.github/workflows/mcpx-auto-release.yml)
+also triggers on [`.github/scripts/cf-worker-version-release.sh`](../../../.github/scripts/cf-worker-version-release.sh),
+[`.github/scripts/record-worker-deploy.sh`](../../../.github/scripts/record-worker-deploy.sh), and itself (plus `workflow_dispatch`),
 and runs those checks before uploading.
 
 ## Schedule / cron posture
 
-`wrangler.toml` and `cloudflare.config.ts` declare no `[triggers]` / `crons`
-and `src/index.ts` exports no `scheduled` handler — `mcpx` is strictly a
+[`wrangler.toml`](wrangler.toml) and [`cloudflare.config.ts`](cloudflare.config.ts) declare no `[triggers]` / `crons`
+and [`src/index.ts`](src/index.ts) exports no `scheduled` handler — `mcpx` is strictly a
 request-driven OAuth/MCP proxy door. There is no nightly CI schedule for
 `pkgs/mcpx/worker/` (the Go `mcpx` daemon's nightly workflows are tracked
-separately in `doc/fleet-schedule-registry.md`, Surface 4).
+separately in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md), Surface 4).
 
 ## Client setup
 

@@ -113,14 +113,14 @@ follow-up that does not gate this PoC.
 
 ## Scheduling and deployment posture
 
-- **Worker Cron Triggers**: neither `wrangler.toml` (`id-worker-poc`, SQLite
-  `WorldObject` Durable Object) nor `d1-journal-poc/wrangler.toml`
+- **Worker Cron Triggers**: neither [`wrangler.toml`](wrangler.toml) (`id-worker-poc`, SQLite
+  `WorldObject` Durable Object) nor [`d1-journal-poc/wrangler.toml`](d1-journal-poc/wrangler.toml)
   (`id-d1-journal-poc`, local-only placeholder D1 bindings) declares any
   Cloudflare `[triggers]` cron schedules.
-- **Platform inventory**: `pm-stack/platform/workers.json` lists both
+- **Platform inventory**: [`pm-stack/platform/workers.json`](../../../pm-stack/platform/workers.json) lists both
   `id-worker-poc` and `id-d1-journal-poc` as `state: "not deployed"`,
   `deploy: "none"`, `workflow: null`, and `address: null` (proof-of-concept
   workers not deployed for service).
 - **Schedule registry**: neither PoC worker has scheduled CI workflows or
   Cloudflare Cron Triggers, so neither requires an entry in
-  `doc/fleet-schedule-registry.md`.
+  [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

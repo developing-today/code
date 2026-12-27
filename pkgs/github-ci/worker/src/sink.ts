@@ -106,7 +106,13 @@ export async function advanceSnapshot(
       `INSERT INTO agent_repo_snapshots (repo, head_sha, fetched_at, fetch_source)
        VALUES (?, ?, ?, 'webhook')
        ON CONFLICT(repo) DO UPDATE SET head_sha = excluded.head_sha,
-         fetched_at = excluded.fetched_at, fetch_source = 'webhook'`,
+         fetched_at = excluded.fetched_at, fetch_source = 'webhook'
+       WHERE agent_repo_snapshots.fetched_at IS NULL
+          OR strftime('%Y-%m-%dT%H:%M:%fZ', excluded.fetched_at) >= strftime('%Y-%m-%dT%H:%M:%fZ', agent_repo_snapshots.fetched_at)
+          OR (
+            strftime('%Y-%m-%dT%H:%M:%fZ', agent_repo_snapshots.fetched_at) IS NULL
+            AND strftime('%Y-%m-%dT%H:%M:%fZ', excluded.fetched_at) IS NOT NULL
+          )`,
       [tArg(repo), tArg(head), tArg(nowIso)],
     );
   } else {
@@ -114,7 +120,13 @@ export async function advanceSnapshot(
       `INSERT INTO agent_repo_snapshots (repo, fetched_at, fetch_source)
        VALUES (?, ?, 'webhook')
        ON CONFLICT(repo) DO UPDATE SET fetched_at = excluded.fetched_at,
-         fetch_source = 'webhook'`,
+         fetch_source = 'webhook'
+       WHERE agent_repo_snapshots.fetched_at IS NULL
+          OR strftime('%Y-%m-%dT%H:%M:%fZ', excluded.fetched_at) >= strftime('%Y-%m-%dT%H:%M:%fZ', agent_repo_snapshots.fetched_at)
+          OR (
+            strftime('%Y-%m-%dT%H:%M:%fZ', agent_repo_snapshots.fetched_at) IS NULL
+            AND strftime('%Y-%m-%dT%H:%M:%fZ', excluded.fetched_at) IS NOT NULL
+          )`,
       [tArg(repo), tArg(nowIso)],
     );
   }

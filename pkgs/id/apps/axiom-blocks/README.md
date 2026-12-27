@@ -16,7 +16,7 @@ Each room displays two synchronized **7×5** planes side-by-side (or stacked whe
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface / input:** `default_surface = "text"`, `line_mode = true`
 - **Purity & permissions (`app.toml`):** `purity = "pure"`, `permissions = ["graph", "graph.read"]`
-- **Runtime `wants` (`game/Game.roc`):** unconditionally emits `{"v":1,"subscribe":[],"requests":[]}` (graph triples are emitted as pure strings in `graph` view and `records` JSON without host capability requests).
+- **Runtime `wants` (`game/Game.roc`):** unconditionally returns `"{}"` (`wants = |_m| "{}"`; graph triples are emitted as pure strings in `graph` view and `records` JSON without host capability requests).
 
 ## Controls
 
@@ -165,7 +165,9 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/axiom-blocks/game/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/axiom-blocks/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/axiom-blocks/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/axiom-blocks/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/axiom-blocks/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app axiom-blocks
 ```
 

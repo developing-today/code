@@ -26,7 +26,7 @@ fleet queue dispatch \
   --dispatch --json
 ```
 
-The command is a dry run unless `--dispatch` is present. Keep the returned local `handle`, `run_id`, `runner_repo`, `portable_id`, and `run_url`. The URL opens the Actions run and logs. Once a GitHub run ID is correlated, JSON includes `portable_id` in the form `OWNER/REPO#RUN_ID`; it works from another workspace with GitHub access.
+The command is a dry run unless `--dispatch` is present. Keep the returned local `handle`, `run_id`, `runner_repo`, `portable_id`, and `run_url`. The URL opens the Actions run and logs. Once a GitHub run ID is correlated, JSON includes `portable_id` in the form `OWNER/REPO#RUN_ID`; it works from another workspace with GitHub access. Portable status and result lookups read GitHub Actions directly. They use an existing `GH_TOKEN`, `GITHUB_TOKEN`, or local `gh` login first; public runs can also be read without a token. Only a run that is not readable that way falls back to the runner's configured credential. Dispatch and cap rules are unchanged.
 
 ```sh
 fleet queue session status <HANDLE> --json

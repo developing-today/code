@@ -4,7 +4,7 @@
 
 ---
 
-# Docs migration plan: hatch-personal / hatch / darwin-nix → developing-today/code
+## Docs migration plan: hatch-personal / hatch / darwin-nix → developing-today/code
 
 Drew's directive, 2026-11-04 ~22:59–23:00 CST. Plan + enumeration only — this
 document does not move anything. Filed as a tracking issue + batch issues in

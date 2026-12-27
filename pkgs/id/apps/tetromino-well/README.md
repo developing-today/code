@@ -8,10 +8,17 @@ Pure multi-platform Roc app targeting `roc-world`, `roc-web-wasm`, `roc-stdio`, 
 
 From `app.toml` and `game/Game.roc`:
 
-- **App metadata**: `id = "tetromino-well"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "puzzle", "replay-overlay"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/tetromino-well"`)
+- **App metadata**: `id = "tetromino-well"`, `name = "Tetromino Well"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "puzzle", "replay-overlay"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/tetromino-well"`)
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/tetromino-well-web.wasm"`
 - **Manifest purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]`
 - **Runtime `wants` envelope**: `Game.program.wants` returns `{}` (zero host capability requests; `id.tetromino-well/v1:` graph triples are emitted inline in `records` and the `graph` view)
+
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program`.
+- **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = ["graph", "graph.read"]`, while `game/Game.roc:1064-1065` implements `wants = |_m| "{}"` (all graph triples are emitted inline via `records` and the `graph` view without host capability requests).
+- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
 
 ## Controls
 
@@ -124,13 +131,15 @@ Failure Markers:
 
 ## Verification
 
-`game/Game.roc` defines 48 inline `expect` tests (including win-to-completion via hint/drop/next, loss-to-completion via drop/next with stage easing, hint-cap/debt surviving reset, junk-as-ERROR, and snapshot meta-extension tamper rejection); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to build `web/tetromino-well-web.wasm` (no `program/build.sh` or `stdio/build.sh` scripts exist).
+`game/Game.roc` defines 50 inline `expect` tests (including win-to-completion via hint/drop/next, loss-to-completion via drop/next with stage easing, hint-cap/debt surviving reset, junk-as-ERROR, and snapshot meta-extension tamper rejection); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh` (`web/build.sh` builds `web/tetromino-well-web.wasm`).
 
 ```sh
 roc test pkgs/id/apps/tetromino-well/game/main.roc
 roc check pkgs/id/apps/tetromino-well/program/main.roc
 roc check pkgs/id/apps/tetromino-well/web/main.roc
 roc check pkgs/id/apps/tetromino-well/stdio/main.roc
+bash pkgs/id/apps/tetromino-well/program/build.sh
 bash pkgs/id/apps/tetromino-well/web/build.sh
+bash pkgs/id/apps/tetromino-well/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app tetromino-well
 ```

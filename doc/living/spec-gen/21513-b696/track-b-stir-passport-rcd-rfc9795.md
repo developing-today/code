@@ -19,12 +19,12 @@ RFC 9795 extends STIR PASSporT (RFC 8225, JWT-based RFC 7519) to cryptographical
 
 ## 2. Four-Mode Integrity Framework and `rcdi` (Sections 4, 6)
 
-| Mode | Signer Authority | URI Refs in `rcd` | Required Protection |
-| :--- | :--- | :--- | :--- |
-| 1 | Authoritative | None | Base PASSporT signature only |
-| 2 | Authoritative | Present | `rcdi` integrity claim MUST be included |
-| 3 | Non-Authoritative (e.g., delegate cert, RFC 9060) | None | Certificate JWT Claim Constraints (RFC 8226 / RFC 9118) |
-| 4 | Non-Authoritative | Present | Both `rcdi` claim AND certificate JWT Claim Constraints (`mustInclude` for `rcd` and `rcdi`, `permittedValues` for `rcdi`) |
+| Mode | Signer Authority                                  | URI Refs in `rcd` | Required Protection                                                                                                        |
+| :--- | :------------------------------------------------ | :---------------- | :------------------------------------------------------------------------------------------------------------------------- |
+| 1    | Authoritative                                     | None              | Base PASSporT signature only                                                                                               |
+| 2    | Authoritative                                     | Present           | `rcdi` integrity claim MUST be included                                                                                    |
+| 3    | Non-Authoritative (e.g., delegate cert, RFC 9060) | None              | Certificate JWT Claim Constraints (RFC 8226 / RFC 9118)                                                                    |
+| 4    | Non-Authoritative                                 | Present           | Both `rcdi` claim AND certificate JWT Claim Constraints (`mustInclude` for `rcd` and `rcdi`, `permittedValues` for `rcdi`) |
 
 - **`rcdi` Structure (Section 6):** JSON object mapping RFC 6901 JSON Pointer keys (e.g., `"/icn"`, `"/jcd/1/3/3"`, `"/jcl"`, `"/jcl/1/3/3"`) to `<alg>-<base64_digest>`.
   - Mandatory hash algorithms: `sha256`, `sha384`, `sha512` (lowercase, no hyphens in algorithm name, followed by `-` `%x2D` and standard Base64 RFC 4648 digest).

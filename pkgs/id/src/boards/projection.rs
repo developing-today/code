@@ -1,3 +1,7 @@
+//! ABI.md drift audit (Run 85): pure Rust board view projection and replica
+//! status types; exposes no FFI/ABI symbols or Roc host shims and introduces
+//! no drift against `pkgs/id/examples/roc-world/ABI.md`,
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`, or `pkgs/id/examples/roc-stdio/platform.roc`.
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};

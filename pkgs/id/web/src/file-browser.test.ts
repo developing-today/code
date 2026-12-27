@@ -90,6 +90,28 @@ describe("file browser", () => {
     unbind();
   });
 
+  it("updates only the old and new rows during keyboard selection changes", () => {
+    const rowsHtml = Array.from(
+      { length: 200 },
+      (_, i) => `<li class="file-item" data-name="file-${i}"><a href="/edit/${i}">file-${i}</a></li>`,
+    ).join("");
+    document.body.innerHTML = `<div id="file-list-content"><ul>${rowsHtml}</ul></div>`;
+    const unbind = bindFileListKeyboard();
+    const list = document.querySelector("ul")!;
+    const firstRow = list.querySelector<HTMLElement>(".file-item")!;
+    const observer = new MutationObserver(() => {});
+    observer.observe(list, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["role", "aria-selected", "tabindex"],
+    });
+
+    firstRow.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    expect(observer.takeRecords()).toHaveLength(4);
+    observer.disconnect();
+    unbind();
+  });
+
   it("activates the active row with Enter/Space and finds rows by type-ahead (#26257)", () => {
     document.body.innerHTML = `
       <div id="file-list-content"><ul>

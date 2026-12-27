@@ -1,6 +1,6 @@
 # Peg Solitaire (peg-solitaire)
 
-Peg Solitaire on the 33-hole English cross board, on `roc-world`, `roc-web-wasm` and `roc-stdio`.
+Peg Solitaire on the 33-hole English cross board, on `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
 The game is pure: it reads no clock and no random source, so the same seed and the same moves give the same game on every surface.
 
@@ -61,17 +61,22 @@ Declared in `app.toml` (`id = "peg-solitaire"`, `name = "Peg Solitaire"`, `versi
 
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/peg-solitaire"` (`wasm_bundle = "web/peg-solitaire-web.wasm"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & capabilities:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` in `game/Game.roc`
+- **Surface & capabilities:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, `wants = |_model| "{}"` at `game/Game.roc:652`
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop` (`game/Game.roc` contains 44 `expect` checks):
+From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 44 `expect` checks):
 
 ```sh
-roc test apps/peg-solitaire/game/main.roc
-bash apps/peg-solitaire/program/build.sh
-bash apps/peg-solitaire/web/build.sh
-bash apps/peg-solitaire/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/peg-solitaire/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/peg-solitaire/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/peg-solitaire/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/peg-solitaire/stdio/build.sh
 ```
 
 The build scripts emit `program/peg-solitaire.wasm`, `web/peg-solitaire-web.wasm`, and `stdio/peg-solitaire-stdio`.
+## Host ABI & Platform Contracts
+
+- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` and `Game.stdio_program` with `wants = |_model| "{}"` (`game/Game.roc:652`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/peg-solitaire-web.wasm`) bind `Game.program`; `stdio/main.roc` (`roc-stdio`) binds `Game.stdio_program`.
+- **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/peg-solitaire"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `text` surface (`line_mode = true`).

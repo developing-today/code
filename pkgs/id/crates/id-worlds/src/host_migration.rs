@@ -254,6 +254,7 @@ impl fmt::Display for MigrationPhase {
 /// signing key (`source_key`), export session nonce (`export_nonce`), and
 /// source rollback metadata (`source_prior_state`, `source_prior_wake`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MigrationReceipt {
     /// Schema version ([`MIGRATION_RECEIPT_VERSION`]).
     pub version: u32,
@@ -285,6 +286,7 @@ pub struct MigrationReceipt {
 /// Durable source-side migration state stored at
 /// `<source_root>/.migrations/<world>.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MigrationRecord {
     /// The Phase 1 receipt.
     pub receipt: MigrationReceipt,
@@ -309,6 +311,7 @@ pub struct MigrationRecord {
 /// already-landed Phase 2 (even after target starts and accepts new writes)
 /// from a genuine Q1 (#20644) collision with an unrelated resident world.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InboundMigrationMarker {
     /// Schema version ([`MIGRATION_RECEIPT_VERSION`]).
     pub version: u32,
@@ -332,6 +335,7 @@ pub struct InboundMigrationMarker {
 
 /// Options controlling an end-to-end or resumed migration.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MigrationOptions {
     /// When `true`, start the imported world on the target supervisor before
     /// committing Phase 3.
@@ -356,6 +360,7 @@ impl Default for MigrationOptions {
 
 /// Result of a completed or resumed end-to-end migration.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct MigrationOutcome {
     /// Receipt pinned at Phase 1.
     pub receipt: MigrationReceipt,
@@ -371,6 +376,7 @@ pub struct MigrationOutcome {
 
 /// Result of Phase 2 target apply (`MigrateApply`, #20627).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ApplyOutcome {
     /// World ID.
     pub world: String,
@@ -405,6 +411,7 @@ impl ApplyOutcome {
 
 /// Result of Phase 3a source commit (`MigrateCommit`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CommitResult {
     /// World ID.
     pub world: String,
@@ -420,6 +427,7 @@ pub struct CommitResult {
 
 /// Result of Phase 3b source rollback (`MigrateRollback`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RollbackResult {
     /// World ID.
     pub world: String,
@@ -2476,4 +2484,70 @@ fn sync_dir_unix(dir: &Path) -> Result<(), MigrationError> {
 #[cfg(not(unix))]
 fn sync_dir_unix(_dir: &Path) -> Result<(), MigrationError> {
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod serde_tests {
+    use super::*;
+
+    #[test]
+    fn test_migration_options_json_roundtrip_and_rejects_unknown_fields() {
+        let opts = MigrationOptions::default();
+        let mut value = serde_json::to_value(&opts).unwrap();
+        let roundtrip: MigrationOptions = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(roundtrip, opts);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<MigrationOptions>(value).unwrap_err();
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_rollback_result_json_roundtrip_and_rejects_unknown_fields() {
+        let res = RollbackResult {
+            world: "world-test".to_owned(),
+            state: LifecycleState::Asleep,
+            rolled_back: true,
+        };
+        let mut value = serde_json::to_value(&res).unwrap();
+        let roundtrip: RollbackResult = serde_json::from_value(value.clone()).unwrap();
+        assert_eq!(roundtrip, res);
+
+        value
+            .as_object_mut()
+            .unwrap()
+            .insert("injected".to_owned(), serde_json::json!(true));
+        let err = serde_json::from_value::<RollbackResult>(value).unwrap_err();
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn test_host_migration_structs_reject_unknown_fields() {
+        let injected = r#"{"injected":true}"#;
+        for err in [
+            serde_json::from_str::<MigrationReceipt>(injected).unwrap_err(),
+            serde_json::from_str::<MigrationRecord>(injected).unwrap_err(),
+            serde_json::from_str::<InboundMigrationMarker>(injected).unwrap_err(),
+            serde_json::from_str::<MigrationOptions>(injected).unwrap_err(),
+            serde_json::from_str::<MigrationOutcome>(injected).unwrap_err(),
+            serde_json::from_str::<ApplyOutcome>(injected).unwrap_err(),
+            serde_json::from_str::<CommitResult>(injected).unwrap_err(),
+            serde_json::from_str::<RollbackResult>(injected).unwrap_err(),
+        ] {
+            assert!(
+                err.to_string().contains("unknown field"),
+                "unexpected error: {err}"
+            );
+        }
+    }
 }

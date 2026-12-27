@@ -56,6 +56,17 @@ class WasmSizeBudget(unittest.TestCase):
         env["ROC_WASM_BUDGET_BYTES"] = "lots"
         self.assertEqual(run("tiny-app", self.bundle(10), env=env).returncode, 2)
 
+    def test_release_mode_warns_up_to_twice_the_ceiling(self):
+        env = {"ID_WASM_BUDGET_WARN": "1"}
+        for size in (409601, 819200):
+            over = run("tiny-app", self.bundle(size), env=env)
+            self.assertEqual(over.returncode, 0, over.stderr)
+            self.assertIn(f"warning: tiny-app is {size} bytes, over its 409600-byte ceiling", over.stderr)
+        self.assertEqual(run("tiny-app", self.bundle(819201), env=env).returncode, 1)
+        quiet = run("tiny-app", self.bundle(409600), env=env)
+        self.assertNotIn("warning", quiet.stderr)
+        self.assertEqual(run("tiny-app", self.bundle(409601), env={"ID_WASM_BUDGET_WARN": "0"}).returncode, 1)
+
     def test_reviewed_override_rows_apply_per_app(self):
         rows = [line.split() for line in OVERRIDES.read_text().splitlines() if line and not line.startswith("#")]
         self.assertTrue(rows, "the override file lists the apps measured over the default")
