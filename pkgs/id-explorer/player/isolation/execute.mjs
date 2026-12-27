@@ -197,8 +197,8 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
       return;
     }
     if (replay) check(recorded && !recorded.binding && recorded.id === id && recorded.ref === ref, "replay");
-    if (reads) await reads.scalar(ref);
-    const data = replay ? recorded.bytes : await object(ref);
+    const local = await reads?.scalar(ref, !replay);
+    const data = replay ? recorded.bytes : local ?? await object(ref);
     check(data.length <= MAX_ANSWER, "result_too_large");
     spend("outputBytes", data.length); // retained private effect transcript
     debit(data.length);
