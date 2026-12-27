@@ -3,13 +3,14 @@ use std::collections::BTreeSet;
 
 use anyhow::{Context as _, Result, ensure};
 use p2panda_core::SigningKey;
-use redb::ReadableDatabase as _;
+use redb::{ReadableDatabase as _, ReadableTable};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{NoteWitness, divergence::Divergence, slot};
 use crate::collab_graph::{
-    Batch, Descriptor, DocumentLog, RECORDS, Snapshot, get, graph, key, snapshot_bytes,
+    Batch, Descriptor, DocumentLog, MergeChange, RECORDS, Snapshot, close, get, graph, key,
+    revision, snapshot_bytes,
 };
 
 /// The author selected one connected group of dependent steps.
@@ -64,6 +65,19 @@ impl MergeReceipt {
             graph(&r.conflict) && seen.insert(&r.conflict)), "invalid merge resolutions");
         Ok(())
     }
+}
+
+// The namespace root and the merge must be signed by the same actor as
+// the talk-page entry. Neither the catalog nor a stored key grants access.
+pub(in crate::collab_graph) fn authenticated_receipt(
+    rows: &impl ReadableTable<&'static str, &'static [u8]>, d: &Descriptor,
+    s: &Snapshot, actor: [u8; 32],
+) -> Result<MergeReceipt> {
+    let origin = revision(rows, &s.doc, &d.origin, d)?;
+    super::admitted(rows, d, &origin, actor)?;
+    super::admitted(rows, d, s, actor)?;
+    let signed: NoteWitness = get(rows, &slot(&s.doc, &s.head))?.context("missing merge witness")?;
+    signed.merge.context("expected a reviewed merge")
 }
 
 /// Output from the trusted editor replaying a signed catalog resolution.
@@ -125,9 +139,10 @@ impl DocumentLog {
     /// It must never write to this store.
     pub fn save_verified_merge(
         &self, d: &Descriptor, parents: &[String; 2], pm: &Value, witness: &NoteWitness,
-        auth: &MergeAuthority<'_>, authorized: impl FnMut(&Batch) -> bool,
+        auth: &MergeAuthority<'_>, change: MergeChange<'_>, authorized: impl FnMut(&Batch) -> bool,
         replay: impl FnOnce(&Divergence, &str) -> Result<ReviewedMerge>,
     ) -> Result<Snapshot> {
+        ensure!(change.signer.verifying_key().as_bytes() == &auth.owner, "wrong merge signer");
         witness.validate(d, pm, parents, None, auth.owner)?;
         ensure!(witness.merge.is_some(), "missing merge receipt");
         self.save(&d.id()?, &witness.head(), parents, None, pm, None, |rows, stored, s, bytes| {
@@ -139,13 +154,15 @@ impl DocumentLog {
             let heads: BTreeSet<String> = get(&prior, &format!("{}/heads", s.doc))?
                 .context("missing merge heads")?;
             let previous: Option<NoteWitness> = get(&prior, &slot(&s.doc, &s.head))?;
+            let retry = previous.is_some();
             let current = match previous {
                 None => heads == parents.iter().cloned().collect(),
                 Some(w) => &w == witness && heads == BTreeSet::from([s.head.clone()]),
             };
             ensure!(current, "merge parent set changed");
             self.replay_merge(s, bytes, witness, auth, authorized, replay)?;
-            self.admit(rows, d, s, witness, auth.owner)
+            self.admit(rows, d, s, witness, auth.owner)?;
+            close::merge::append(rows, d, s, change, retry)
         })
     }
 
@@ -161,6 +178,7 @@ impl DocumentLog {
         let rows = tx.open_table(RECORDS)?;
         let w: NoteWitness = get(&rows, &slot(doc, head))?.context("missing merge witness")?;
         ensure!(w.head() == head, "merge witness changed");
+        close::merge::verify(&rows, &s, auth.owner)?;
         self.replay_merge(&s, &bytes, &w, auth, authorized, replay)
     }
 }
