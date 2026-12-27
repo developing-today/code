@@ -1159,6 +1159,7 @@ mod tests {
     /// Decoding is strict, and a record that decodes is still only
     /// trusted after the §8 checks.
     #[test]
+    #[allow(clippy::type_complexity)] // one-off edit-closure type in a test - see #30153
     fn genesis_record_decoding_is_strict() {
         let artefacts = genesis(9);
         let record = |edit: &dyn Fn(&mut Vec<(Value, Value)>)| {

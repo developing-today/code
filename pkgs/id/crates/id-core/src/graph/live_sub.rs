@@ -45,6 +45,10 @@ pub const CLEAR_VIEW_DIGEST_DOMAIN: &[u8] = b"id/graph-sub/v1/clear-view\0";
 /// policy). Subscribers share a view only under the identical key.
 pub type VisKey = [u8; 32];
 
+/// A delta batch together with its digest: the unit the view's
+/// history stores and [`View::apply_batch`] hands back.
+type BatchWithDigest = (Arc<DeltaBatch>, [u8; 32]);
+
 /// A subscription handle.
 pub type SubId = u64;
 
@@ -318,7 +322,7 @@ struct View {
     head_seq: u64,
     head_digest: [u8; 32],
     policy_epoch: u64,
-    history: VecDeque<(Arc<DeltaBatch>, [u8; 32])>,
+    history: VecDeque<BatchWithDigest>,
     subscribers: BTreeSet<SubId>,
 }
 
@@ -405,7 +409,7 @@ impl View {
         store_epoch: u64,
         retention: usize,
         changes: Vec<Change>,
-    ) -> Result<Option<(Arc<DeltaBatch>, [u8; 32])>, SubError> {
+    ) -> Result<Option<BatchWithDigest>, SubError> {
         let ops: Vec<DeltaOp> = changes.into_iter().filter_map(|c| self.apply(c)).collect();
         if ops.is_empty() {
             return Ok(None);

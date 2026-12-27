@@ -176,7 +176,7 @@ pub fn link(from: &str, relation: &str, to: &str, note: &str, undirected: bool) 
 }
 
 /// Attach a separately addressable assertion without changing its subject.
-pub fn property(subject: &str, key: &str, value: Value) -> Result<Value> {
+pub fn property(subject: &str, key: &str, value: &Value) -> Result<Value> {
     let obj = json!({"kind": "property", "subject": subject, "key": key, "value": value});
     validate(&obj)?;
     Ok(obj)
@@ -308,7 +308,7 @@ mod tests {
         assert!(reference_pack(&objects)?.starts_with(MAGIC_V2));
         let proof = link(&edge, "supports", &shared_id, "source", false)?;
         let proof_id = validate(&proof)?;
-        let rating = property(&proof_id, "confidence", json!(95))?;
+        let rating = property(&proof_id, "confidence", &json!(95))?;
         objects.insert(validate(&rating)?, rating);
         assert!(inventory(&objects).is_err());
         objects.insert(proof_id, proof);
@@ -362,15 +362,15 @@ mod tests {
         assert!(validate(&e).is_err());
         e["undirected"] = json!(false);
         assert!(validate(&e).is_err());
-        let mut p = property(&y, "k", json!(false))?;
+        let mut p = property(&y, "k", &json!(false))?;
         p["extra"] = Value::Null;
         assert!(validate(&p).is_err());
         for value in [json!(null), json!(1.0), json!(1_u64 << 53), json!([1])] {
-            assert!(property(&y, "k", value).is_err());
+            assert!(property(&y, "k", &value).is_err());
         }
-        assert!(property(&y, "\x1ck", json!("")).is_err());
-        assert!(property(&y, &"é".repeat(65), json!(true)).is_err());
-        assert!(property(&y, &"é".repeat(64), json!(true)).is_ok());
+        assert!(property(&y, "\x1ck", &json!("")).is_err());
+        assert!(property(&y, &"é".repeat(65), &json!(true)).is_err());
+        assert!(property(&y, &"é".repeat(64), &json!(true)).is_ok());
         Ok(())
     }
 }
