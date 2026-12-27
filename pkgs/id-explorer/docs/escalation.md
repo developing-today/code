@@ -38,17 +38,20 @@ has no authority.
 ## Private worker integration (#32438)
 
 Only the trusted launch host opts in by supplying `host.escalation` with
-`appKey`, shared `state`, `pause`, `prompt`, `retain` and optional policy
-controls. The launch policy supplies the wallet signer, identity, verifier
+`appKey`, `pause`, `prompt`, `retain` and optional policy controls. The
+connected wallet supplies shared state. A standalone host must provide
+its own. The launch policy supplies the wallet signer, identity, verifier
 and the original host ceiling. No channel opens for replay. Without this
 opt-in the worker continues to refuse permission effects.
 
 The app emits a request in its ABI v1 wants list. The worker settles it in
 an effects round and sends one participant-zero result for that request
 ID. A subsequent wants list can contain the granted operation. Permission
-effects settle serially, with no worker-side batching. The original fuel,
-byte, effect and wall budgets include consent and waiting. A timeout or
-withdrawal closes the channel and signals the private retention callback.
+effects settle in guest callback order. The wallet's optional
+[ride-along policy](ride-conditions.md) can allow adjacent asks to share
+one prompt. The original fuel, byte, effect and wall budgets include
+consent and waiting. A timeout or withdrawal closes the channel and
+signals the private retention callback.
 
 The launch host tracks each new session or one-off grant privately by
 exact object or tick. It charges one use per attempted scalar read,
@@ -57,25 +60,23 @@ before delivery, and clears the table when the run ends. This profile
 refuses standing choices and overlapping launch permissions. The general
 decision module retains its explicit standing option for future hosts.
 
-Activation still needs durable private grant storage, full user condition
-evaluation, app key binding, native UI and the authoring surface. Replay
+Activation still needs durable private grant storage, general capability
+enforcement, app key binding, native UI and the authoring surface. Replay
 of a permission effect remains unsupported.
 
 ## Private permanent denials (#32793)
 
-Create one [denial journal](../player/isolation/denial-store.mjs) per
-authenticated wallet session. The host supplies its user ID, trusted
-wallet verification key and logout signal. For each release bind the
-publisher, app and pinned app key from the trusted host. Pass the same
-logout signal to the launch host and abort it before switching accounts.
+The [connected wallet](../player/isolation/condition-wallet.mjs) creates
+one [denial journal](../player/isolation/denial-store.mjs) per signed
+wallet revision. The host supplies the user ID, signing pair and logout
+signal. It binds the release to the exact publisher, app and pinned app
+key. Abort the signal before switching accounts. Do not wrap the prompt
+or retention callback a second time.
 
 ```js
-const bind = denialJournal({ actor: user, publicKey: keys.publicKey, signal, report })
-const escalation = {
-  ...bind({ publisher, app, appKey, prompt: webEscalationPrompt(surface), retain }),
-  pause,
-}
-const host = { ...controls, signal, escalation }
+const wallet = await conditionWallet({ user, keys, signal, prompt, append, report })
+const escalation = { appKey, prompt: webEscalationPrompt(surface), retain, pause }
+const release = wallet.connect(catalog, identity, { ...controls, escalation })
 ```
 
 The adapter stores only signed `never` records in the private host
@@ -83,6 +84,14 @@ origin's IndexedDB. The original `retain` still handles fresh grants
 and ordinary denials. A suppressed request may produce a signed ordinary
 denial in that writer. The app receives the same `deny` response.
 The journal stores neither guest explanations nor private keys.
+
+A later build cannot bypass a permanent denial by asking at launch.
+The wallet checks the signed admission's launch scopes even when no
+mid-run channel exists. It removes matching scopes before a prompt,
+retires a conflicting warm grant, and checks again before signing and
+after retaining a choice. Other scopes remain eligible. A failed lookup
+refuses privileged startup. Only the authenticated host sees storage
+diagnostics. This journal restores no positive authorization.
 
 An exact lookup binds wallet, publisher, app and either the tick operation
 or an exact graph reference. Before showing a prompt, the adapter checks
@@ -100,7 +109,8 @@ Use the private `report` callback to surface `denial-unavailable` to the
 wallet. Clearing site data removes this device's history. The journal
 does not synchronize across devices or detect deletion of an entire row.
 
-An injected private `store` must implement `read(pair, signal)`, returning
+An injected private `denialStore` on the wallet (the standalone journal
+uses `store`) must implement `read(pair, signal)`, returning
 a signed graph item or `null` for a missing pair, and
 `append(pair, item, signal)`, returning the item ID only after commit.
 Both operations honor abort. The Fleet checks in `pkgs/id-explorer` are

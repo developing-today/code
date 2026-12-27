@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { createLaunchPolicy, DEFAULT_WINDOW_MS, verifiedLaunch, verifyDecision } from "../player/isolation/launch.mjs";
+import { standingJournal } from "../player/isolation/standing-journal.mjs";
+import { catalogDb } from "./catalog-db.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
 const day = 86_400_000;
@@ -53,6 +55,162 @@ function setup(decide, options = {}) {
   });
   return { policy, clock, runs, journal, prompts, host, open: input => policy.open(input, host) };
 }
+
+function device(t) {
+  const db = catalogDb(), withdrawn = new Set();
+  t.after(db.close);
+  let at = Date.now();
+  function open({ user = "u1", keys = wallet, provider = "home", duration = "default",
+    active = (_, __, id) => !withdrawn.has(id), append, select = [tick.op], launchBlocks, windowMs } = {}) {
+    const session = new AbortController();
+    t.after(() => session.abort());
+    const journal = standingJournal({ storage: db, user, keys, provider, active, signal: session.signal });
+    const test = setup(() => ({ selected: select, duration }), { user, keys, journal, launchBlocks, windowMs,
+      ...(append ? { append } : {}), now: () => at });
+    return { ...test, close: () => session.abort() };
+  }
+  const row = () => db.sql.exec("SELECT * FROM wallet_launch_heads WHERE user='u1'").toArray()[0];
+  return { db, open, row, withdrawn, advance: ms => { at += ms; } };
+}
+
+test("standing grant restoration verifies the signed narrowed selection and successful usage across sessions", async t => {
+  const d = device(t), first = d.open();
+  assert.ok((await first.open(await signed(zones([read, tick], [later])))).ok);
+  const [grant] = first.policy.list();
+  first.close();
+  assert.deepEqual(first.policy.list(), []);
+  const saved = JSON.parse(d.row().proof);
+  assert.ok(await verifyDecision(wallet.publicKey, { record: saved.record,
+    signature: Buffer.from(saved.signature, "hex") }));
+  assert.equal(JSON.parse(saved.record).id, grant.id);
+  d.advance(3600);
+  const next = d.open();
+  const updated = await signed(zones([tick, read], [later]), {}, changed);
+  assert.equal((await next.open(updated)).grant, "standing");
+  assert.deepEqual(next.prompts, []);
+  assert.deepEqual(next.runs, [[tick.op]]);
+  const [restored] = next.policy.list();
+  assert.equal(restored.id, grant.id);
+  assert.equal(restored.uses, 2);
+  assert.equal(restored.lastUsed, grant.lastUsed + 3600);
+  assert.equal(restored.expires, grant.expires);
+  assert.ok((await next.open(await signed(zones([read, tick], [])))).ok);
+  assert.equal(next.prompts[0].reason, "changed");
+  assert.deepEqual(next.prompts[0].retained, [tick.op]);
+  assert.deepEqual(next.prompts[0].added, [read.ref]);
+});
+
+test("only a bounded successful use can be restored, including after a run-only replacement", async t => {
+  const d = device(t), input = await signed();
+  for (const duration of ["once", "until-revoked"]) {
+    const session = d.open({ duration });
+    assert.ok((await session.open(input)).ok);
+    assert.equal(session.prompts.length, 1);
+    assert.equal(JSON.parse(JSON.parse(d.row().proof).record).proof, undefined);
+    session.close();
+  }
+  const failed = d.open();
+  failed.host.budget = { fuel: 1 };
+  assert.equal((await failed.open(input)).ok, false);
+  assert.deepEqual(failed.policy.list(), []);
+  const granted = d.open({ duration: day });
+  assert.ok((await granted.open(input)).ok);
+  assert.equal(granted.prompts.length, 1);
+  d.advance(day);
+  const expired = d.open({ duration: "once" });
+  assert.equal((await expired.open(input)).grant, "once");
+  assert.equal(expired.prompts[0].reason, "expired");
+  assert.equal((await expired.open(input)).grant, "once");
+  assert.equal(expired.prompts.length, 2);
+  const renewal = d.open();
+  assert.ok((await renewal.open(input)).ok);
+  assert.equal(renewal.prompts.length, 1);
+  d.advance(120_000);
+  const stale = d.open({ windowMs: 60_000 });
+  assert.ok((await stale.open(input)).ok);
+  assert.equal(stale.prompts[0].reason, "stale");
+});
+
+test("provider changes, scoped withdrawal, fresh status and a new permanent refusal can never widen approval", async t => {
+  const d = device(t), input = await signed();
+  assert.ok((await d.open().open(input)).ok);
+  const moved = d.open({ provider: "other" });
+  assert.ok((await moved.open(input)).ok);
+  assert.equal(moved.prompts[0].reason, "changed");
+  const [granted] = moved.policy.list();
+  d.withdrawn.add(granted.id);
+  const revoked = d.open({ provider: "other" });
+  d.advance(1000);
+  assert.ok((await revoked.open(input)).ok);
+  assert.equal(revoked.prompts[0].reason, "withdrawn");
+  const hidden = d.open({ provider: "other" });
+  hidden.host.status = () => "suspended";
+  await assert.rejects(hidden.open(input), /revoked/);
+  assert.deepEqual(hidden.runs, []);
+  const denied = d.open({ provider: "other", launchBlocks: () => new Set([tick.op]) });
+  assert.equal((await denied.open(input)).grant, "no-grant");
+  assert.deepEqual(denied.runs, [[]]);
+  assert.deepEqual(denied.prompts, []);
+  assert.equal(JSON.parse(JSON.parse(d.row().proof).record).status, "withdrawn");
+  const other = d.open({ user: "other", keys: await keys() });
+  assert.ok((await other.open(input)).ok);
+  assert.equal(other.prompts[0].reason, "first");
+});
+
+test("explicit withdrawal retires a positive proof before logging, even if the append fails", async t => {
+  const d = device(t), input = await signed();
+  const first = d.open({ append: receipt => JSON.parse(receipt.record).decision !== "revoke" });
+  assert.ok((await first.open(input)).ok);
+  const grant = first.policy.list()[0], original = d.row();
+  const pending = first.policy.revoke("peer", "checklist", grant.id);
+  assert.equal(d.row().proof, "");
+  await assert.rejects(pending, /decision-storage/);
+  assert.throws(() => d.db.sql.exec("UPDATE wallet_launch_heads SET proof=?, revision=?",
+    original.proof, original.revision), /stale wallet head/);
+  const next = d.open();
+  assert.ok((await next.open(input)).ok);
+  assert.equal(next.prompts[0].reason, "withdrawn");
+  assert.equal(await first.policy.revoke("peer", "checklist", grant.id), false);
+});
+
+test("a withdrawal racing a restored worker stops delivery and the older session cannot resurrect the grant", async t => {
+  const d = device(t), input = await signed(), first = d.open();
+  assert.ok((await first.open(input)).ok);
+  const id = first.policy.list()[0].id;
+  const other = d.open();
+  let stop;
+  const create = other.host.createWorker;
+  other.host.createWorker = () => {
+    const bridge = create();
+    const post = bridge.postMessage;
+    bridge.postMessage = (...args) => {
+      post(...args);
+      stop = first.policy.revoke("peer", "checklist", id);
+    };
+    return bridge;
+  };
+  const interrupted = await other.open(input);
+  assert.equal(interrupted.reason, "revoked");
+  assert.equal(await stop, true);
+  assert.equal(interrupted.results, undefined);
+  assert.deepEqual(other.policy.list(), []);
+  const fresh = d.open();
+  assert.ok((await fresh.open(input)).ok);
+  assert.equal(fresh.prompts[0].reason, "withdrawn");
+});
+
+test("a damaged head, changed wallet key or unauthenticated journal cannot restore authority", async t => {
+  const d = device(t), input = await signed();
+  assert.ok((await d.open().open(input)).ok);
+  const foreign = d.open({ keys: await keys() });
+  await assert.rejects(foreign.open(input), /standing-unavailable/);
+  assert.deepEqual(foreign.runs, []);
+  assert.throws(() => setup(() => null, { journal: { open() {} } }), /standing-unavailable/);
+  d.db.sql.exec("UPDATE wallet_launch_heads SET revision=revision+1");
+  const stale = d.open();
+  await assert.rejects(stale.open(input), /standing-unavailable/);
+  assert.deepEqual(stale.runs, []);
+});
 
 test("oracle: only the signed launch selection reaches Wasm, carrying across builds by publisher and scope", async () => {
   const h = setup(m => ({ selected: [m.added[0]] }));

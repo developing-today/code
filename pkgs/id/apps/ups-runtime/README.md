@@ -63,3 +63,17 @@ node test-web.mjs
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+
+## Manifest & Platforms
+
+- **Manifest (`app.toml`):** `id = "ups-runtime"`, `name = "UPS Runtime"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`.
+- **Program:** `[program]` `kind = "roc-world"`, `source = "program/"`.
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/ups-runtime"`, `wasm_bundle = "web/ups-runtime-web.wasm"`.
+- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
+- **Purity & permissions:** `purity = "pure"`, `permissions = []`; verified against `core/App.roc:89` (`wants = |_model| "{}"`).
+- **Verification commands (from repo root):**
+  - `nix develop ./pkgs/id --command roc test pkgs/id/apps/ups-runtime/core/main.roc` (46 inline `expect` checks in `core/App.roc`)
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/ups-runtime/program/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/ups-runtime/web/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/ups-runtime/stdio/build.sh`
+  - `node pkgs/id/apps/ups-runtime/test-web.mjs`
