@@ -96,13 +96,8 @@ fn arb_valid_transport_suitability() -> impl Strategy<Value = TransportSuitabili
                 };
                 // Keep preferred and degraded strictly disjoint for valid declarations.
                 let disjoint_deg_mask = deg_mask & !pref_mask;
-                let sanitized_warning = degraded_warning.and_then(|w| {
-                    if w.trim().is_empty() {
-                        None
-                    } else {
-                        Some(w)
-                    }
-                });
+                let sanitized_warning =
+                    degraded_warning.and_then(|w| if w.trim().is_empty() { None } else { Some(w) });
                 TransportSuitability {
                     latency_class,
                     target_tick_hz,
@@ -124,12 +119,14 @@ fn arb_client_transport() -> impl Strategy<Value = ClientTransport> {
         proptest::option::of(0_u32..=120_000_u32),
         proptest::option::of(0_u8..=MAX_CARRIER_TIER),
     )
-        .prop_map(|(carrier, poll_interval_ms, rtt_ms, carrier_tier)| ClientTransport {
-            carrier,
-            poll_interval_ms,
-            rtt_ms,
-            carrier_tier,
-        })
+        .prop_map(
+            |(carrier, poll_interval_ms, rtt_ms, carrier_tier)| ClientTransport {
+                carrier,
+                poll_interval_ms,
+                rtt_ms,
+                carrier_tier,
+            },
+        )
 }
 
 proptest! {

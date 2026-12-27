@@ -573,6 +573,146 @@ class = "ecs-frame-locked"
             self.assertTrue(any("bounds table is malformed" in g for g in gaps), msg=gaps)
             self.assertTrue(any("snapshot.max_bytes is malformed" in g for g in gaps), msg=gaps)
 
+    def test_missing_or_corrupt_chip8_app_files_fail_cleanly_without_tracebacks(self):
+        # Oracle (Q-1): missing apps/chip8, invalid UTF-8 Game.roc, malformed app.toml,
+        # and non-table [platforms] in app.toml emit clean FAIL diagnostics with zero tracebacks.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            decl_dir = tmp_path / "platforms" / "fantasy-console"
+            decl_dir.mkdir(parents=True)
+            for name in ("wasm4.toml", "chip8.toml", "minimal-profile.toml"):
+                shutil.copy2(HERE / name, decl_dir / name)
+
+            # 1. Missing apps/chip8 directory completely -> clean FAIL (no FileNotFoundError).
+            _, errs = MOD.run_checks(declarations_dir=decl_dir, id_root=tmp_path)
+            self.assertTrue(
+                any("failed to read apps/chip8/game/Game.roc" in e for e in errs),
+                msg=f"expected Game.roc FAIL, got {errs}",
+            )
+            self.assertTrue(
+                any("failed to load apps/chip8/app.toml" in e for e in errs),
+                msg=f"expected app.toml FAIL, got {errs}",
+            )
+
+            # 2. Invalid UTF-8 Game.roc and broken TOML app.toml -> clean FAIL.
+            game_dir = tmp_path / "apps" / "chip8" / "game"
+            game_dir.mkdir(parents=True)
+            (game_dir / "Game.roc").write_bytes(b"\xff\xfe\x00\x80")
+            (tmp_path / "apps" / "chip8" / "app.toml").write_text("[broken\n", encoding="utf-8")
+            _, errs = MOD.run_checks(declarations_dir=decl_dir, id_root=tmp_path)
+            self.assertTrue(
+                any("failed to read apps/chip8/game/Game.roc" in e for e in errs),
+                msg=f"expected invalid UTF-8 Game.roc FAIL, got {errs}",
+            )
+            self.assertTrue(
+                any("failed to load apps/chip8/app.toml" in e for e in errs),
+                msg=f"expected malformed app.toml FAIL, got {errs}",
+            )
+
+            # 3. Non-table platforms = "bad" in app.toml -> clean FAIL (no KeyError/TypeError).
+            (tmp_path / "apps" / "chip8" / "app.toml").write_text(
+                'platforms = "bad"\n', encoding="utf-8"
+            )
+            _, errs = MOD.run_checks(declarations_dir=decl_dir, id_root=tmp_path)
+            self.assertTrue(
+                any("app.toml must stay purity='pure'" in e for e in errs),
+                msg=f"expected app.toml purity FAIL, got {errs}",
+            )
+
+            # 4. Q-1 bonus: passing id_root as str and >4300-digit Game.roc constant fail cleanly without tracebacks.
+            (game_dir / "Game.roc").write_text(
+                f"mem_size = {'9' * 5000}\nrom_base = 512\nfont_base = 80\nfb_w = 64\nfb_h = 32\nfb_len = 2048\n",
+                encoding="utf-8",
+            )
+            _, errs = MOD.run_checks(declarations_dir=str(decl_dir), id_root=str(tmp_path))
+            self.assertTrue(
+                any("Game.roc mem_size (4096)" in e for e in errs),
+                msg=f"expected clean mem_size FAIL for >4300-digit int, got {errs}",
+            )
+
+    def test_f3_digit_adjacent_placeholders_and_control_zero_width_chars_rejected(self):
+        # Oracle (F3 / #21467): digit-adjacent placeholder concatenations, ASCII control chars,
+        # and Unicode format/zero-width chars fail closed identically to JS system-registry.mjs,
+        # without false positives on ordinary words containing substrings like 'stone'/'spending'.
+        for bad_ref in (
+            "#21467todo",
+            "todo21467",
+            "#21467pending",
+            "none21467",
+            "placeholder21467",
+            "tbd21467",
+            "unknown21467",
+            "n/a21467",
+            "#21467\x00",
+            "#21467\nTODO",
+            "#21467\r\nok",
+            "#21467 pe\u200bnding",
+            "#21467\u200b",
+            "#21467\ufeff",
+            "#21467 UN\u212aNOWN",
+            "#21467 un\u212anown",
+        ):
+            decl = valid_roc_platform_decl()
+            decl["conformance"]["evidence_ref"] = bad_ref
+            MOD.failures.clear()
+            MOD.check_format(decl, "f3-bad")
+            self.assertTrue(
+                any("evidence_ref" in e for e in MOD.failures),
+                msg=f"expected F3 reject for evidence_ref={bad_ref!r}",
+            )
+
+        for good_ref in (
+            "milestone #21467 report",
+            "spending #21467 conformance",
+            "conformance #21467 ok",
+            "   #21467   ",
+        ):
+            decl = valid_roc_platform_decl()
+            decl["conformance"]["evidence_ref"] = good_ref
+            MOD.failures.clear()
+            MOD.check_format(decl, "f3-good")
+            self.assertEqual(
+                MOD.failures,
+                [],
+                msg=f"expected F3 pass for evidence_ref={good_ref!r}, got {MOD.failures}",
+            )
+
+    def test_huge_toml_integer_literals_fail_cleanly_without_tracebacks(self):
+        # Oracle (R3 Bonus #1): Python 3.12+ tomllib.load raises plain ValueError on
+        # >4300-digit integer literals; declaration TOMLs, apps/chip8/app.toml, and
+        # minimal-profile.toml must all emit clean FAIL diagnostics with zero tracebacks.
+        huge_int = "9" * 5000
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            decl_dir = tmp_path / "platforms" / "fantasy-console"
+            decl_dir.mkdir(parents=True)
+            for name in ("wasm4.toml", "chip8.toml"):
+                shutil.copy2(HERE / name, decl_dir / name)
+
+            # 1. >4300-digit integer in a declaration *.toml file
+            (decl_dir / "huge-int.toml").write_text(f"format_version = {huge_int}\n", encoding="utf-8")
+            # 2. >4300-digit integer in minimal-profile.toml
+            (decl_dir / "minimal-profile.toml").write_text(f"format_version = {huge_int}\n", encoding="utf-8")
+            # 3. >4300-digit integer in apps/chip8/app.toml
+            game_dir = tmp_path / "apps" / "chip8" / "game"
+            game_dir.mkdir(parents=True)
+            shutil.copy2(MOD.ID_ROOT / "apps" / "chip8" / "game" / "Game.roc", game_dir / "Game.roc")
+            (tmp_path / "apps" / "chip8" / "app.toml").write_text(f"version = {huge_int}\n", encoding="utf-8")
+
+            _, errs = MOD.run_checks(declarations_dir=decl_dir, id_root=tmp_path)
+            self.assertTrue(
+                any("huge-int: failed to parse TOML" in e for e in errs),
+                msg=f"expected clean FAIL for huge-int.toml, got {errs}",
+            )
+            self.assertTrue(
+                any("chip8 app: failed to load apps/chip8/app.toml" in e for e in errs),
+                msg=f"expected clean FAIL for huge-int app.toml, got {errs}",
+            )
+            self.assertTrue(
+                any("profile: failed to load minimal-profile.toml" in e for e in errs),
+                msg=f"expected clean FAIL for huge-int minimal-profile.toml, got {errs}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

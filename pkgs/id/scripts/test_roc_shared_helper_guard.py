@@ -28,6 +28,17 @@ class SharedHelperGuard(unittest.TestCase):
         )
         self.assertEqual(guard.main(["--root", str(root)]), 1)
 
+    def test_a_hand_kept_save_note_is_refused(self):
+        body = 'snapshot = |model| RocJson.with_field(snapshot_body(model), "notice", RocJson.String(model.notice))\n'
+        root = self.tree({"apps/demo/game/Game.roc": body})
+        self.assertEqual(
+            [name for _, name, _ in guard.violations(root)], ["save_extra_model"]
+        )
+        shared = 'snapshot = |model| HistorySave.with_note(snapshot_body(model), "notice", model.notice)\n'
+        self.assertEqual(
+            guard.violations(self.tree({"apps/demo/game/Game.roc": shared})), []
+        )
+
     def test_a_renamed_or_shared_call_passes(self):
         root = self.tree({"apps/demo/game/Game.roc": "spots = RocList.indices(9)\n"})
         self.assertEqual(guard.violations(root), [])

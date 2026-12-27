@@ -132,3 +132,7 @@ the format that `crates/id-core/src/idbundle_v2.rs` verifies.
   `local-node`, created at 0, with no stores or worlds and the app as its one
   instance. Pass entries sorted by name.
 - `Backup.digest(backup_id, instances, entries)` is its `manifest_digest`.
+
+## Scheduled CI coverage
+
+Scheduled validation for `id-graph` and the `pkgs/id` workspace is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `10`–`360` minute per-job timeouts).

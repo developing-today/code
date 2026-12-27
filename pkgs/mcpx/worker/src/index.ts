@@ -152,13 +152,7 @@ function mergeToolLists(bridgeTools: McpToolSchema[], fleetTools: McpToolSchema[
   return out;
 }
 
-function makeRpcError(
-  id: unknown,
-  code: number,
-  message: string,
-  error: string,
-  status: number,
-): JsonRpcMessage {
+function makeRpcError(id: unknown, code: number, message: string, error: string, status: number): JsonRpcMessage {
   return {
     jsonrpc: "2.0",
     id: id ?? null,
@@ -170,7 +164,10 @@ function makeRpcError(
   };
 }
 
-async function parseBridgeRpcMessage(passthrough: Response, id: unknown): Promise<{ status: number; message: JsonRpcMessage }> {
+async function parseBridgeRpcMessage(
+  passthrough: Response,
+  id: unknown,
+): Promise<{ status: number; message: JsonRpcMessage }> {
   const contentType = (passthrough.headers.get("content-type") ?? "").toLowerCase();
   const text = await passthrough.text();
   if (contentType.includes("text/event-stream")) {
@@ -328,11 +325,9 @@ export default {
     // Pure legacy bridge path (no fleet scope and no fleet.* tool target).
     if (!hasFleet && !anyFleetTarget) {
       if (!hasBridge) {
-        return json(
-          { error: "insufficient_scope", error_description: 'token lacks "mcpx" or "fleet:*" scope' },
-          403,
-          { "cache-control": "no-store" },
-        );
+        return json({ error: "insufficient_scope", error_description: 'token lacks "mcpx" or "fleet:*" scope' }, 403, {
+          "cache-control": "no-store",
+        });
       }
       if (bridgeCredsMissing(env)) {
         return json({ error: "bridge credentials are not configured" }, 500);
@@ -347,11 +342,9 @@ export default {
         }
         return proxyMcp(request, env, selector!, rawBody);
       }
-      return json(
-        { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } },
-        400,
-        { "cache-control": "no-store" },
-      );
+      return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400, {
+        "cache-control": "no-store",
+      });
     }
 
     const rawOAuthToken = extractBearerSecret(request);
@@ -360,7 +353,12 @@ export default {
     const dispatchSingleMessage = async (
       msg: JsonRpcMessage,
       isSingleRequest: boolean,
-    ): Promise<{ status: number; message: JsonRpcMessage | null; extraHeaders?: Record<string, string>; passthrough?: Response }> => {
+    ): Promise<{
+      status: number;
+      message: JsonRpcMessage | null;
+      extraHeaders?: Record<string, string>;
+      passthrough?: Response;
+    }> => {
       if (isNotification(msg)) {
         if (hasBridge && !bridgeCredsMissing(env) && isSingleRequest) {
           const passthrough = await proxyMcp(request, env, selector!, rawBody);
@@ -386,9 +384,7 @@ export default {
       }
 
       if (msg.method === "tools/list") {
-        const fleetRes = hasFleet
-          ? await fetchAuthorizedFleetTools(env, auth.token, rawOAuthToken)
-          : null;
+        const fleetRes = hasFleet ? await fetchAuthorizedFleetTools(env, auth.token, rawOAuthToken) : null;
 
         if (!hasBridge) {
           if (!fleetRes || !fleetRes.ok) {
@@ -463,7 +459,13 @@ export default {
         if (bridgeCredsMissing(env)) {
           return {
             status: 500,
-            message: makeRpcError(msg.id, JSONRPC_UNAVAILABLE_CODE, "bridge credentials are not configured", "bridge_unconfigured", 500),
+            message: makeRpcError(
+              msg.id,
+              JSONRPC_UNAVAILABLE_CODE,
+              "bridge credentials are not configured",
+              "bridge_unconfigured",
+              500,
+            ),
           };
         }
         const singleBody = isSingleRequest ? rawBody : JSON.stringify(msg);
@@ -491,7 +493,13 @@ export default {
       if (bridgeCredsMissing(env)) {
         return {
           status: 500,
-          message: makeRpcError(msg.id, JSONRPC_UNAVAILABLE_CODE, "bridge credentials are not configured", "bridge_unconfigured", 500),
+          message: makeRpcError(
+            msg.id,
+            JSONRPC_UNAVAILABLE_CODE,
+            "bridge credentials are not configured",
+            "bridge_unconfigured",
+            500,
+          ),
         };
       }
       const singleBody = isSingleRequest ? rawBody : JSON.stringify(msg);

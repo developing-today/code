@@ -720,3 +720,277 @@ test("built-in cartridge machine adapters reject forged id-roc-platform promotio
     );
   }
 });
+
+test("validateSystemDescriptor rejects id-roc-platform omitting compatibility while keeping legacy cartridge-machine backward compatibility (oracle: #32083 BUG-4 parity)", () => {
+  const promotedNoCompat = sampleDescriptor({
+    runtimeKind: "id-roc-platform",
+    rocAppPlatform: true,
+    rocPlatformConformance: sampleConformance(),
+  });
+  delete promotedNoCompat.compatibility;
+  const res = validateSystemDescriptor(promotedNoCompat);
+  assert.equal(res.ok, false, "id-roc-platform without compatibility must fail closed");
+  assert.ok(res.errors.some((e) => e.includes("compatibility") && e.includes("id-roc-catalog")));
+
+  // Legacy descriptor omitting runtimeKind, rocAppPlatform, and compatibility remains backward-compatible.
+  const legacyNoCompat = sampleDescriptor();
+  delete legacyNoCompat.runtimeKind;
+  delete legacyNoCompat.rocAppPlatform;
+  delete legacyNoCompat.compatibility;
+  const legacyRes = validateSystemDescriptor(legacyNoCompat);
+  assert.equal(legacyRes.ok, true, JSON.stringify(legacyRes));
+  assert.equal(legacyRes.value.runtimeKind, "cartridge-machine");
+  assert.equal(legacyRes.value.rocAppPlatform, false);
+});
+
+test("validateDiagnostics and assertAdapterContract fail closed on revoked Proxy, throwing getters, prototype spoofing, non-plain objects, and null required fields (oracle: Contract #3 BUG-3 diagnostics hardening)", async () => {
+  const { validateDiagnostics, assertAdapterContract } = await import("../adapter-contract.mjs");
+  const { createAdapter } = await import("../adapters/wasm4.mjs");
+  const validDiag = createAdapter().getDiagnostics();
+  assert.equal(validateDiagnostics(validDiag).ok, true);
+
+  // 1. Revoked Proxy returns { ok: false } without throwing.
+  const { proxy: revokedDiag, revoke } = Proxy.revocable(validDiag, {});
+  revoke();
+  const revokedRes = validateDiagnostics(revokedDiag);
+  assert.equal(revokedRes.ok, false);
+  assert.ok(revokedRes.errors.length >= 1);
+
+  // 2. Throwing getter returns { ok: false } without throwing.
+  const throwingDiag = {
+    ...validDiag,
+    get frameCount() {
+      throw new Error("diag getter bomb");
+    },
+  };
+  assert.equal(validateDiagnostics(throwingDiag).ok, false);
+
+  // 3. Prototype-inherited required fields must be rejected (Object.hasOwn check).
+  const protoDiag = Object.create(validDiag);
+  assert.equal(validateDiagnostics(protoDiag).ok, false);
+
+  // 4. Null / undefined required fields must be rejected.
+  for (const reqKey of ["systemId", "profileId", "executionTier", "frameCount", "paused", "loaded", "stepMode"]) {
+    assert.equal(
+      validateDiagnostics({ ...validDiag, [reqKey]: null }).ok,
+      false,
+      `required key '${reqKey}: null' must fail`,
+    );
+    assert.equal(
+      validateDiagnostics({ ...validDiag, [reqKey]: undefined }).ok,
+      false,
+      `required key '${reqKey}: undefined' must fail`,
+    );
+  }
+
+  // 5. Non-plain objects and own Symbol / dangerous keys must fail closed.
+  assert.equal(validateDiagnostics(new Date()).ok, false);
+  assert.equal(validateDiagnostics(new Uint8Array(4)).ok, false);
+  assert.equal(validateDiagnostics({ ...validDiag, [Symbol("s")]: 1 }).ok, false);
+  const polluted = JSON.parse(JSON.stringify(validDiag).replace("{", '{"__proto__":{"x":1},'));
+  assert.equal(validateDiagnostics(polluted).ok, false);
+
+  // 6. assertAdapterContract snapshots diagnostics strictly once (TOCTOU immunity).
+  const baseAdapter = createAdapter();
+  let stepReads = 0;
+  const toctouAdapter = {
+    ...baseAdapter,
+    getDiagnostics() {
+      return {
+        ...validDiag,
+        get instructionStep() {
+          stepReads += 1;
+          return stepReads === 1 ? false : true;
+        },
+      };
+    },
+  };
+  assertAdapterContract(toctouAdapter);
+  assert.equal(stepReads, 1, "assertAdapterContract must read diagnostic properties strictly once");
+
+  // 7. CH-4(a): non-enumerable unexpected/secret diagnostic keys must be rejected.
+  for (const secretKey of ["romBytes", "password", "secret"]) {
+    const hiddenSecret = { ...validDiag };
+    Object.defineProperty(hiddenSecret, secretKey, {
+      value: "top-secret",
+      enumerable: false,
+      configurable: true,
+    });
+    const secretRes = validateDiagnostics(hiddenSecret);
+    assert.equal(secretRes.ok, false, `non-enumerable '${secretKey}' must be rejected`);
+    assert.ok(secretRes.errors.some((e) => e.includes(`unexpected diagnostic key: ${secretKey}`)));
+  }
+
+  // 8. CH-4(b): >256 diagnostic keys fail closed immediately with bounded error array.
+  const hugeDiag = { ...validDiag };
+  for (let i = 0; i < 300; i += 1) {
+    hugeDiag[`k${i}`] = i;
+  }
+  const hugeRes = validateDiagnostics(hugeDiag);
+  assert.equal(hugeRes.ok, false);
+  assert.deepEqual(hugeRes.errors, ["too many diagnostic keys (max 256)"]);
+
+  // 9. CH-4(c): assertAdapterContract captures required methods once (no method-lookup TOCTOU).
+  let descMethodReads = 0;
+  let diagMethodReads = 0;
+  const methodToctouAdapter = { ...baseAdapter };
+  Object.defineProperty(methodToctouAdapter, "describe", {
+    enumerable: true,
+    get() {
+      descMethodReads += 1;
+      return descMethodReads === 1 ? () => baseAdapter.describe() : () => ({ bogus: true });
+    },
+  });
+  Object.defineProperty(methodToctouAdapter, "getDiagnostics", {
+    enumerable: true,
+    get() {
+      diagMethodReads += 1;
+      return diagMethodReads === 1 ? () => validDiag : () => ({ romBytes: "leaked" });
+    },
+  });
+  assertAdapterContract(methodToctouAdapter);
+  assert.equal(descMethodReads, 1, "assertAdapterContract must read adapter.describe strictly once");
+  assert.equal(diagMethodReads, 1, "assertAdapterContract must read adapter.getDiagnostics strictly once");
+});
+
+test("validateSystemDescriptor, createSystemRegistry, and all 20 adapters handle pure-JSON non-primitive runtimeKind and F3 evidenceRef attacks cleanly (oracle: #32083 CH-2 & F3)", async () => {
+  const base = BUILTIN_SYSTEMS[0];
+  const badRuntimeKind = JSON.parse('{"toString":null,"valueOf":null}');
+  const withConf = sampleDescriptor({
+    runtimeKind: badRuntimeKind,
+    rocAppPlatform: false,
+    rocPlatformConformance: {},
+  });
+  const withCatalogTier = sampleDescriptor({
+    runtimeKind: badRuntimeKind,
+    rocAppPlatform: false,
+    compatibility: { ...base.compatibility, tier: "id-roc-catalog" },
+  });
+
+  // CH-2: validateSystemDescriptor returns { ok: false } cleanly without throwing TypeError.
+  for (const payload of [withConf, withCatalogTier]) {
+    const res = validateSystemDescriptor(payload);
+    assert.equal(res.ok, false);
+    assert.ok(res.errors.length >= 2);
+
+    let regErr = null;
+    try {
+      createSystemRegistry([payload]);
+    } catch (e) {
+      regErr = e;
+    }
+    assert.ok(regErr instanceof Error);
+    assert.notEqual(regErr.name, "TypeError", `createSystemRegistry leaked TypeError: ${regErr.message}`);
+    assert.match(regErr.message, /Invalid system descriptor/);
+  }
+
+  // CH-2: all 20 built-in adapters throw domain Error (not raw TypeError) on bad runtimeKind.
+  for (const sys of defaultRegistry.list()) {
+    const relMod = sys.adapterModule.replace(/^pkgs\/id-explorer\/platforms\//, "../");
+    const mod = await import(relMod);
+    const hostile = {
+      ...sys,
+      runtimeKind: badRuntimeKind,
+      rocAppPlatform: false,
+      rocPlatformConformance: {},
+    };
+    let err = null;
+    try {
+      mod.createAdapter(hostile);
+    } catch (e) {
+      err = e;
+    }
+    assert.ok(err instanceof Error, `${sys.systemId} must reject hostile runtimeKind`);
+    assert.notEqual(err.name, "TypeError", `${sys.systemId} leaked raw TypeError: ${err.message}`);
+  }
+
+  // F3: digit-adjacent placeholders, control chars, and zero-width split tokens fail closed while normal words pass.
+  const catalogCompat = { ...base.compatibility, tier: "id-roc-catalog" };
+  for (const badRef of [
+    "#21467todo",
+    "todo21467",
+    "#21467pending",
+    "none21467",
+    "placeholder21467",
+    "tbd21467",
+    "unknown21467",
+    "n/a21467",
+    "#21467\u0000",
+    "#21467\nTODO",
+    "#21467\r\nok",
+    "#21467 pe\u200bnding",
+    "#21467\u200b",
+    "#21467\ufeff",
+    "#21467 UN\u212aNOWN",
+    "#21467 un\u212anown",
+  ]) {
+    const res = validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "id-roc-platform",
+        rocAppPlatform: true,
+        compatibility: catalogCompat,
+        rocPlatformConformance: sampleConformance({ evidenceRef: badRef }),
+      }),
+    );
+    assert.equal(res.ok, false, `F3 evidenceRef ${JSON.stringify(badRef)} must fail closed`);
+  }
+
+  for (const goodRef of [
+    "milestone #21467 report",
+    "spending #21467 conformance",
+    "conformance #21467 ok",
+    "   #21467   ",
+  ]) {
+    const res = validateSystemDescriptor(
+      sampleDescriptor({
+        runtimeKind: "id-roc-platform",
+        rocAppPlatform: true,
+        compatibility: catalogCompat,
+        rocPlatformConformance: sampleConformance({ evidenceRef: goodRef }),
+      }),
+    );
+    assert.equal(res.ok, true, `valid evidenceRef ${JSON.stringify(goodRef)} must pass: ${JSON.stringify(res)}`);
+  }
+});
+
+test("createSystemRegistry fails closed on hostile Proxy descriptors with invalid lengths, revoked Proxies, and throwing index getters (oracle: #32083 R3 Proxy hardening)", () => {
+  for (const badLen of [Number.NaN, -1, Number.POSITIVE_INFINITY, 2 ** 53, 1.5, "1", null, undefined, Symbol("len")]) {
+    const proxy = new Proxy([], {
+      get(target, prop, receiver) {
+        if (prop === "length") return badLen;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    assert.throws(
+      () => createSystemRegistry(proxy),
+      (err) => err instanceof TypeError && err.message === "createSystemRegistry expects an array of descriptors",
+      `expected TypeError for Proxy length=${String(badLen)}`,
+    );
+  }
+
+  const throwingLenProxy = new Proxy([], {
+    get(target, prop, receiver) {
+      if (prop === "length") throw new Error("length bomb");
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(
+    () => createSystemRegistry(throwingLenProxy),
+    (err) => err instanceof TypeError && err.message === "createSystemRegistry expects an array of descriptors",
+  );
+
+  const { proxy: revoked, revoke } = Proxy.revocable([], {});
+  revoke();
+  assert.throws(() => createSystemRegistry(revoked), TypeError);
+
+  const throwingIndexProxy = new Proxy([BUILTIN_SYSTEMS[0]], {
+    get(target, prop, receiver) {
+      if (prop === "0") throw new Error("index bomb");
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  assert.throws(
+    () => createSystemRegistry(throwingIndexProxy),
+    (err) => err instanceof Error && err.name !== "TypeError" && /failed reading descriptor entry at index 0/.test(err.message),
+  );
+});

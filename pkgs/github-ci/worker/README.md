@@ -35,6 +35,19 @@ sole receiver for every fleet repo.
   reaches its configured age threshold.
 - `src/mirror.ts` — the #8580 GitHub issue/PR/comment read-model
   mirror (`mirror.sql`).
+- Admin sync-queue endpoints (`src/index.ts`, `src/sync_queue.ts`): both
+  require `Authorization: Bearer <ADMIN_TOKEN>` and fail closed with
+  `503 admin_token_not_configured` when `ADMIN_TOKEN` is unset or
+  `401 unauthorized` on mismatch.
+  - `GET /admin/sync-queue` — lists sync-queue items via
+    `listSyncQueue(env)` (`{ok: true, items}`).
+  - `POST /admin/repair` — accepts an optional JSON object body up to
+    64 KiB (`413 payload_too_large`, `400 bad_json` /
+    `invalid_json_object`) with optional `repos` (array of known
+    `FLEET_REPOS` strings; `400 invalid_repos_list` / `unknown_repo`)
+    and `reset_dead_letter` (boolean, defaults to `true`), enqueues a
+    repair sweep via `enqueueRepairSweep`, and returns
+    `{ok: true, enqueued}`.
 
 ## Broker route (#6925)
 
@@ -75,6 +88,9 @@ broker's own agent token — the value in
 (the #6925 Access service token, vaulted in BWS as
 `cloudflare.access.queue-broker-client-id` /
 `cloudflare.access.queue-broker-client-secret`).
+Optional `ADMIN_TOKEN` enables bearer authentication for
+`GET /admin/sync-queue` and `POST /admin/repair` (both fail closed
+when unset).
 
 ## Run locally
 

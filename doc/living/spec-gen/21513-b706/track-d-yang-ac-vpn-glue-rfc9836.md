@@ -1,7 +1,7 @@
 # Track D (D934-D936): YANG Data Model for Augmenting VPN Service and Network Models with Attachment Circuits (RFC 9836)
 
 - **Batch**: `21513-b706` (`offset-producer-seat`)
-- **Primary Source**: [RFC 9836](https://www.rfc-editor.org/info/rfc9836/) (*A YANG Data Model for Augmenting VPN Service and Network Models with Attachment Circuits*, Proposed Standard, September 2025, IETF OPSAWG; M. Boucadair, Ed., R. Roberts, S. Barguil, O. Gonzalez de Dios)
+- **Primary Source**: [RFC 9836](https://www.rfc-editor.org/info/rfc9836/) (_A YANG Data Model for Augmenting VPN Service and Network Models with Attachment Circuits_, Proposed Standard, September 2025, IETF OPSAWG; M. Boucadair, Ed., R. Roberts, S. Barguil, O. Gonzalez de Dios)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
 ## D934: Core Contract and Augmentation Surface

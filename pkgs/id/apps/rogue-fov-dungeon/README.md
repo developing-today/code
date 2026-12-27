@@ -28,13 +28,13 @@ The view always declares its actions as a verbatim `Buttons:` row (e.g. `Buttons
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `rogue-fov-dungeon` (`version = "0.1.0"`, `[interfaces.web]` `mode = "adapter"`, `route = "/rogue-fov-dungeon"`):
+`app.toml` declares the runtime contract for `rogue-fov-dungeon` (`name = "Rogue FOV Dungeon"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/rogue-fov-dungeon"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
 - **WebAssembly bundle:** `web/rogue-fov-dungeon-web.wasm`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []`
-- **Host capability subscription (`wants`):** `game/Game.roc` returns `{}` (no host subscriptions or requests).
+- **Host capability subscription (`wants`):** `game/Game.roc:1383` returns `{}` (`wants = |_m| "{}"`; no host subscriptions or requests).
 
 Test and build each target from `pkgs/id`:
 

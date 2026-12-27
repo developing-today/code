@@ -20,11 +20,14 @@ read_only, pull_refs_count, and tombstone consistency.
 """
 
 import argparse
+import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -37,13 +40,32 @@ from plain_mirror import FLEET_REPOS
 BASE_URL = "https://git.security.cab"
 CLONE_TIMEOUT_SECONDS = 3600
 API_TIMEOUT_SECONDS = 30
+CLEANUP_ATTEMPTS = 5
+CLEANUP_RETRY_SECONDS = 0.25
+
+# A verify clone is thrown away seconds after it is made, so git's automatic
+# housekeeping is pure cost here — and worse, it is a race: since git 2.47,
+# clone/fetch detach auto-maintenance into the background
+# (maintenance.autoDetach), and the detached process keeps writing into the
+# fresh clone (gc.log, commit-graphs, repacked objects) after the foreground
+# command returns. Deleting the clone in that window fails with ENOTEMPTY
+# (#32430, run 51929582944). Disable every flavour of automatic background
+# work for every git command this script runs.
+GIT_CONFIG_FLAGS = (
+    "-c",
+    "gc.auto=0",
+    "-c",
+    "maintenance.auto=false",
+    "-c",
+    "maintenance.autoDetach=false",
+)
 
 
 def _run_git(args):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     try:
         result = subprocess.run(
-            ["git", *args],
+            ["git", *GIT_CONFIG_FLAGS, *args],
             capture_output=True,
             text=True,
             timeout=CLONE_TIMEOUT_SECONDS,
@@ -58,12 +80,51 @@ def _run_git(args):
     return result.stdout.strip()
 
 
+def _remove_tree(path):
+    """Remove a throwaway tree; retry transient failures, never raise.
+
+    Deleting a directory another process is still writing into fails with
+    ENOTEMPTY (#32430): a short retry lets a lingering writer finish, and if
+    the tree still resists, the caller must not learn about it as a failed
+    verification — the tree lives under a unique per-run staging root, so the
+    next run starts empty regardless. A leftover is reported on stderr with
+    its path instead of flipping a completed verify to FAILED.
+    """
+    for attempt in range(CLEANUP_ATTEMPTS):
+        try:
+            shutil.rmtree(path)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            if attempt + 1 < CLEANUP_ATTEMPTS:
+                time.sleep(CLEANUP_RETRY_SECONDS * (attempt + 1))
+    print(
+        f"github-backup: warning: could not remove temporary tree {path}; "
+        "leaving it for the OS temp reaper",
+        file=sys.stderr,
+    )
+    return False
+
+
+@contextlib.contextmanager
+def _temp_workspace(prefix, dir=None):
+    """Unique temp directory whose cleanup can never raise (see _remove_tree)."""
+    path = tempfile.mkdtemp(prefix=prefix, dir=dir)
+    try:
+        yield path
+    finally:
+        _remove_tree(path)
+
+
 def _validate_repo_name(repo):
     parts = repo.split("/")
     if len(parts) != 2 or not all(
         bundle_cold.REPO_PART.fullmatch(part) for part in parts
     ):
-        raise ValueError(f"repo must be OWNER/REPO using safe path components: {repo!r}")
+        raise ValueError(
+            f"repo must be OWNER/REPO using safe path components: {repo!r}"
+        )
 
 
 def _validate_base_url(url):
@@ -154,9 +215,7 @@ def verify_api_status(
 
 
 def _canonical_ref_tuples(refs_list):
-    return sorted(
-        (r["name"], r["oid"], r.get("peeled")) for r in refs_list
-    )
+    return sorted((r["name"], r["oid"], r.get("peeled")) for r in refs_list)
 
 
 def verify_repo(
@@ -187,7 +246,7 @@ def verify_repo(
         expected = rehost_publish.collect_refs(mirror)
 
     owner, name = repo.split("/", 1)
-    with tempfile.TemporaryDirectory(prefix=f"{owner}-{name}.", dir=staging) as work:
+    with _temp_workspace(prefix=f"{owner}-{name}.", dir=staging) as work:
         clone = os.path.join(work, "repo.git")
         _run_git(["clone", "--bare", f"{base_url.rstrip('/')}/{repo}", clone])
         if include_pull_refs:
@@ -265,7 +324,7 @@ def run_all(
     target_repos = list(FLEET_REPOS) if repos is None else list(repos)
     failures = []
     results = []
-    with tempfile.TemporaryDirectory(prefix="github-backup-rehost-verify-") as staging:
+    with _temp_workspace(prefix="github-backup-rehost-verify-") as staging:
         for repo in target_repos:
             try:
                 if (
@@ -297,9 +356,7 @@ def run_all(
                 continue
             print(
                 f"github-backup: rehost clone {repo}: verified HEAD {head} "
-                f"({refs} heads/tags"
-                + ("+pulls" if include_pull_refs else "")
-                + ")"
+                f"({refs} heads/tags" + ("+pulls" if include_pull_refs else "") + ")"
             )
             results.append({"repo": repo, "ok": True, "head": head, "refs_count": refs})
 

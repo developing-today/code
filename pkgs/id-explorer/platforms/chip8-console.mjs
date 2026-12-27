@@ -181,7 +181,8 @@ export function createChip8Console({
     });
   }
 
-  function browse(opts = {}) {
+  function browse(rawOpts) {
+    const opts = rawOpts !== null && typeof rawOpts === "object" ? rawOpts : {};
     if ("query" in opts || "creator" in opts || "profileId" in opts) {
       filterState = {
         query: opts.query ?? filterState.query,
@@ -307,12 +308,13 @@ export function createChip8Console({
     };
   }
 
-  function insertCartridge({
-    cartridgeId,
-    romBytes,
-    tickrate = CHIP8_DEFAULT_TICKRATE,
-    restoreExistingSave = true,
-  } = {}) {
+  function insertCartridge(rawInsertOpts) {
+    const {
+      cartridgeId,
+      romBytes,
+      tickrate = CHIP8_DEFAULT_TICKRATE,
+      restoreExistingSave = true,
+    } = rawInsertOpts !== null && typeof rawInsertOpts === "object" ? rawInsertOpts : {};
     const profile = getChip8Profile(activeProfileId);
     if (!profile || !profile.supported) {
       lastError = "unsupported_profile";

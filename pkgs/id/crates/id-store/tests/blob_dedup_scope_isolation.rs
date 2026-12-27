@@ -1,3 +1,9 @@
+//! ABI.md drift audit (2026-12-26): pure safe Rust integration test suite for
+//! `id_store::dedup_scope` tenant/jurisdiction/public/local isolation; defines
+//! no `extern "C"`, `#[no_mangle]`, or `unsafe` FFI symbols and does not drift
+//! from `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
+//! or `pkgs/id/examples/roc-stdio/platform.roc`.
+//!
 //! Blob deduplication scopes (#21506): content deduplicates only inside
 //! the scope it is stored in, so a shared bucket's answer never reveals
 //! another tenant's, jurisdiction's or scope's content.

@@ -43,6 +43,10 @@ pub const MAX_MESSAGES_PER_TURN: usize = 4_096;
 
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long a side waits for the other to finish once its own part is
+/// done, so a closing connection never drops the last turn.
+const CLOSE_GRACE: Duration = Duration::from_secs(5);
+
 type AcceptFn = Box<dyn FnMut(&GossipRecord) -> bool + Send>;
 
 enum Policy {
@@ -128,6 +132,12 @@ impl GossipState {
     #[must_use]
     pub const fn log(&self) -> &GossipLog {
         &self.log
+    }
+
+    /// The journals this state follows.
+    #[must_use]
+    pub fn journals(&self) -> Vec<JournalId> {
+        self.peer.journals()
     }
 
     /// The opening turn: this peer's summaries.
@@ -306,6 +316,9 @@ pub async fn gossip_with(
         let (mut send, mut recv) = conn.open_bi().await.context("opening a stream")?;
         let tally = open_exchange(state, &mut recv, &mut send).await?;
         send.finish().context("finishing the stream")?;
+        // The answering side closes once it has read to the end of this
+        // stream; closing first could drop the last turn in flight.
+        let _ = tokio::time::timeout(CLOSE_GRACE, conn.closed()).await;
         Ok::<_, anyhow::Error>(tally)
     })
     .await
@@ -314,18 +327,42 @@ pub async fn gossip_with(
     result
 }
 
+type AfterExchange = Arc<dyn Fn(&GossipState, &ExchangeTally) + Send + Sync>;
+
 /// Answers journal gossip over Iroh. Register with
 /// `Router::builder(..).accept(JOURNAL_GOSSIP_ALPN, JournalGossipProtocol::new(state))`.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct JournalGossipProtocol {
     state: Arc<Mutex<GossipState>>,
+    after: Option<AfterExchange>,
+}
+
+impl std::fmt::Debug for JournalGossipProtocol {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("JournalGossipProtocol")
+            .field("state", &self.state)
+            .field("after", &self.after.is_some())
+            .finish()
+    }
 }
 
 impl JournalGossipProtocol {
     /// Serves `state`.
     #[must_use]
     pub const fn new(state: Arc<Mutex<GossipState>>) -> Self {
-        Self { state }
+        Self { state, after: None }
+    }
+
+    /// Runs `after` once an answered exchange has admitted new records,
+    /// with the state locked, for example to write peer-sent rotations
+    /// back into a journal store.
+    #[must_use]
+    pub fn with_after_exchange(
+        mut self,
+        after: impl Fn(&GossipState, &ExchangeTally) + Send + Sync + 'static,
+    ) -> Self {
+        self.after = Some(Arc::new(after));
+        self
     }
 }
 
@@ -338,9 +375,21 @@ impl ProtocolHandler for JournalGossipProtocol {
         )
         .await;
         match outcome {
-            Ok(Ok(_tally)) => {
+            Ok(Ok(tally)) => {
+                if tally.admitted > 0
+                    && let Some(after) = &self.after
+                    && let Ok(state) = self.state.lock()
+                {
+                    after(&state, &tally);
+                }
                 let _ = send.finish();
-                conn.closed().await;
+                // Read to the end of the opener's stream, so its last turn
+                // has arrived before the connection closes.
+                let _ = tokio::time::timeout(CLOSE_GRACE, async {
+                    while let Ok(Some(_frame)) = read_frame_from(&mut recv).await {}
+                })
+                .await;
+                conn.close(0_u32.into(), b"done");
                 Ok(())
             }
             Ok(Err(error)) => {
@@ -418,6 +467,64 @@ mod tests {
         assert_eq!(opened.sent, 1);
         assert_eq!(answered.sent, 0);
         assert_eq!(opened.turns + answered.turns, 2);
+    }
+
+    #[tokio::test]
+    async fn two_nodes_converge_over_iroh_and_the_hook_sees_what_landed() {
+        use iroh::endpoint::{RelayMode, presets};
+        use iroh::protocol::Router;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        async fn endpoint() -> Endpoint {
+            Endpoint::builder(presets::Minimal)
+                .relay_mode(RelayMode::Disabled)
+                .bind()
+                .await
+                .unwrap()
+        }
+        let server = endpoint().await;
+        let client = endpoint().await;
+        let server_state = Arc::new(state_with(&[1, 2], true));
+        let seen = Arc::new(AtomicUsize::new(0));
+        let hook_seen = Arc::clone(&seen);
+        let protocol = JournalGossipProtocol::new(Arc::clone(&server_state)).with_after_exchange(
+            move |state, tally| {
+                assert_eq!(state.journals(), vec![journal(1)]);
+                hook_seen.fetch_add(tally.admitted, Ordering::SeqCst);
+            },
+        );
+        let router = Router::builder(server.clone())
+            .accept(JOURNAL_GOSSIP_ALPN, protocol)
+            .spawn();
+        let addr = EndpointAddr::from_parts(
+            server.id(),
+            server.bound_sockets().iter().map(|addr| {
+                let ip = if addr.ip().is_unspecified() {
+                    std::net::Ipv4Addr::LOCALHOST.into()
+                } else {
+                    addr.ip()
+                };
+                iroh::TransportAddr::Ip(std::net::SocketAddr::new(ip, addr.port()))
+            }),
+        );
+        let dialer = state_with(&[2, 3, 4], true);
+        let tally = gossip_with(&client, addr, &dialer).await.unwrap();
+        assert_eq!(tally.admitted, 1);
+        let j = journal(1);
+        // The server finishes its side after the dialer's last turn.
+        for _ in 0..50 {
+            if seen.load(Ordering::SeqCst) == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(seen.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            server_state.lock().unwrap().log().summary(&j),
+            dialer.lock().unwrap().log().summary(&j)
+        );
+        assert_eq!(dialer.lock().unwrap().log().summary(&j).count, 4);
+        let _ = router.shutdown().await;
     }
 
     #[tokio::test]

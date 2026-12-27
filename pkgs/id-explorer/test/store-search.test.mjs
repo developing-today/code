@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   buildHaystack,
   buildIndex,
+  createSearchCombobox,
   damerauLevenshtein,
   findPrefixTerms,
   fuse,
@@ -531,3 +532,651 @@ test("oracle: suggest() handles non-finite limits symmetrically and buildHaystac
   assert.equal(infSuggest.filters.length, 1);
 });
 
+test("oracle (#32083): multi-term search requires conjunctive token coverage so single-token hits do not leak across taxonomy boundaries", () => {
+  const taxonomyListings = [
+    {
+      id: "roc-world",
+      title: "Roc World",
+      description: "ID/Roc app platform for world apps.",
+      kind: "platform",
+      category: "Platforms",
+      runtimeKind: "id-roc-platform",
+    },
+    {
+      id: "chip-8",
+      title: "CHIP-8",
+      description: "Step through instructions and examine the registers of ID's Roc CHIP-8 virtual machine.",
+      kind: "cartridge-machine",
+      category: "Cartridge machines",
+      runtimeKind: "cartridge-machine",
+      compatibilityTier: "cartridge-runtime",
+    },
+    {
+      id: "wasm-4",
+      title: "WASM-4",
+      description: "Fantasy console cartridge demonstration.",
+      kind: "cartridge-machine",
+      category: "Cartridge machines",
+      runtimeKind: "cartridge-machine",
+      compatibilityTier: "fixture-preview",
+    },
+    {
+      id: "chip8",
+      title: "CHIP-8 VM",
+      description: "Trace a tiny virtual machine as it draws a sprite on a 64 by 32 display.",
+      kind: "app",
+      category: "Games",
+    },
+    {
+      id: "flock-roc",
+      title: "Flock Roc",
+      description: "Fixture preview written in Roc.",
+      kind: "fixture-subset",
+      category: "Examples & Fixtures",
+      runtimeKind: "fixture-subset",
+    },
+  ];
+  const idx = buildIndex(taxonomyListings);
+
+  // "roc platform" must NOT leak chip-8 or flock-roc (which only match "roc").
+  const rocPlatformIds = search(idx, "roc platform").map((h) => h.id);
+  assert.deepEqual(rocPlatformIds, ["roc-world"]);
+
+  // "cartridge-machine" and "cartridge machine" must NOT leak chip8 (which only matches "machine").
+  assert.deepEqual(search(idx, "cartridge-machine").map((h) => h.id).sort(), ["chip-8", "wasm-4"]);
+  assert.deepEqual(search(idx, "cartridge machine").map((h) => h.id).sort(), ["chip-8", "wasm-4"]);
+
+  // "fixture-subset" must NOT leak wasm-4 (which only matches "fixture" via compatibilityTier "fixture-preview").
+  assert.deepEqual(search(idx, "fixture-subset").map((h) => h.id), ["flock-roc"]);
+
+  // Multi-word typo + last-token prefix still succeeds when all query tokens match.
+  const sampleIdx = buildIndex(SAMPLE_LISTINGS);
+  assert.equal(search(sampleIdx, "rivr slal")[0]?.id, "driftline");
+  // Non-last-token short substring ("ro") + exact token ("platform") still preserved via substring-AND safety net
+  // AND preserves title exactPin=1 and BM25 score ahead of body/tag-only matches (kills S4a).
+  assert.deepEqual(search(idx, "ro platform").map((h) => h.id), ["roc-world"]);
+  const rankingIdx = buildIndex([
+    { id: "a-body", title: "General Utility", description: "Contains ro and platform in body only." },
+    { id: "m-tags", title: "Alpha Helper", description: "Mentions ro here.", tags: ["platform"] },
+    { id: "z-title", title: "Roc Platform", description: "ID/Roc app platform." },
+  ]);
+  const roPlatformHits = search(rankingIdx, "ro platform");
+  assert.equal(roPlatformHits.length, 3);
+  assert.equal(roPlatformHits[0].id, "z-title", "title-matching 'Roc Platform' must rank #1 over body/tag matches");
+  assert.equal(roPlatformHits[0].exactPin, 1, "substring-AND title match must retain exactPin === 1");
+  assert.ok(roPlatformHits[0].score > 1, `expected preserved BM25+title score > 1, got ${roPlatformHits[0].score}`);
+  assert.ok(roPlatformHits[0].score > roPlatformHits[1].score);
+});
+
+test("oracle (DEFECT-1): repeated matching words and 5,000-word distinct punctuation floods stay bounded under <150ms", () => {
+  const packaged = JSON.parse(readFileSync(join(PKG_DIR, "src/packaged.json"), "utf8"));
+  const catalogWithWasm = packaged.map((entry) => ({
+    ...entry,
+    required: Array.isArray(entry.required) && entry.required.length ? entry.required : ["WebAssembly"],
+  }));
+  const idx = buildIndex(catalogWithWasm);
+
+  const distinctPunct = Array.from({ length: 5000 }, (_, i) =>
+    i.toString(2).padStart(13, "0").replace(/0/g, "!").replace(/1/g, "?"),
+  );
+  assert.equal(new Set(distinctPunct).size, 5000);
+
+  const baselineId = search(idx, "id");
+  const baselineWasm = search(idx, "webassembly");
+  assert.ok(baselineId.length > 0);
+  assert.equal(baselineWasm.length, catalogWithWasm.length);
+
+  const stressCases = [
+    ["10KB repeated 'id '", "id ".repeat(3400), baselineId.map((h) => h.id)],
+    ["10KB repeated 'roc '", "roc ".repeat(2550), search(idx, "roc").map((h) => h.id)],
+    ["10KB repeated 'a '", "a ".repeat(5000), search(idx, "a").map((h) => h.id)],
+    ["90KB repeated regex metachars", "((a+)+)$ ".repeat(10000), null],
+    ["webassembly + 5000 distinct punctuation words", "webassembly " + distinctPunct.join(" "), null],
+    ["5000 distinct punctuation words + webassembly", distinctPunct.join(" ") + " webassembly", null],
+  ];
+
+  for (const [label, query, expectedIds] of stressCases) {
+    const t0 = performance.now();
+    const hits = search(idx, query);
+    const elapsedMs = performance.now() - t0;
+    assert.ok(elapsedMs < 150, `${label}: expected < 150ms, took ${elapsedMs.toFixed(2)}ms`);
+    if (expectedIds) {
+      assert.deepEqual(
+        hits.map((h) => h.id),
+        expectedIds,
+        `${label}: deduplicated query must preserve exact ranking and result set`,
+      );
+    }
+  }
+
+  // Verify punctuation flood preserves matchedField regardless of whether punctuation precedes or follows token.
+  const titleFloodIdx = buildIndex([
+    { id: "wasm-title", title: "WebAssembly Workbench", description: "Build tools." },
+    { id: "wasm-body", title: "General Tool", description: "Runs on webassembly." },
+  ]);
+  const forwardHits = search(titleFloodIdx, "webassembly " + distinctPunct.join(" "));
+  const reverseHits = search(titleFloodIdx, distinctPunct.join(" ") + " webassembly");
+  assert.equal(forwardHits[0]?.id, "wasm-title");
+  assert.equal(forwardHits[0]?.matchedField, "title");
+  assert.equal(reverseHits[0]?.id, "wasm-title");
+  assert.equal(reverseHits[0]?.matchedField, "title");
+
+  // Kills S-D1b: MAX_SUBSTRING_WORDS (64) caps Step 5 substring-AND fallback on real packaged.json haystacks.
+  const longestEntry = idx.entries.reduce((a, b) => (b.haystack.length > a.haystack.length ? b : a));
+  const distinctSubs = [];
+  const seenSubs = new Set();
+  for (const len of [2, 3]) {
+    for (let i = 0; i <= longestEntry.haystack.length - len && distinctSubs.length < 65; i += 1) {
+      const sub = longestEntry.haystack.slice(i, i + len);
+      if (
+        /^[a-z]{2,3}$/.test(sub) &&
+        !seenSubs.has(sub) &&
+        !Object.prototype.hasOwnProperty.call(idx.bm25.postings, sub)
+      ) {
+        seenSubs.add(sub);
+        distinctSubs.push(sub);
+      }
+    }
+  }
+  assert.equal(distinctSubs.length, 65, "expected 65 distinct non-token substrings from real packaged.json haystack");
+  const hits64 = search(idx, distinctSubs.slice(0, 64).join(" "));
+  assert.ok(
+    hits64.some((h) => h.id === longestEntry.id),
+    `exact boundary 64 distinct matching substrings must match '${longestEntry.id}'`,
+  );
+  const hits65 = search(idx, distinctSubs.join(" "));
+  assert.equal(
+    hits65.length,
+    0,
+    "65 (> MAX_SUBSTRING_WORDS=64) distinct matching substrings must not trigger unbounded substring-AND fallback",
+  );
+
+  // Synthetic 200-listing / 500-distinct-shared-substring catalog stays <150ms with 0 hits (kills S-D1b DoS regression).
+  const sharedSubs = Array.from({ length: 500 }, (_, i) => "q" + i.toString(36).padStart(2, "0"));
+  assert.equal(new Set(sharedSubs).size, 500);
+  const sharedBlob = sharedSubs.join("");
+  const synthIdx = buildIndex(
+    Array.from({ length: 200 }, (_, i) => ({
+      id: `synth-${i}`,
+      title: `Synthetic Listing ${i}`,
+      description: sharedBlob,
+    })),
+  );
+  const synthT0 = performance.now();
+  const synthHits = search(synthIdx, sharedSubs.join(" "));
+  const synthElapsedMs = performance.now() - synthT0;
+  assert.equal(synthHits.length, 0, "500 shared substrings (> MAX_SUBSTRING_WORDS) must return 0 hits");
+  assert.ok(synthElapsedMs < 150, `200-listing / 500-substring query expected < 150ms, took ${synthElapsedMs.toFixed(2)}ms`);
+});
+
+test("oracle (DEFECT-2): unrelated or hidden last-token prefix matches must not suppress multi-token typo tolerance", () => {
+  const listings = [
+    {
+      id: "flock-roc",
+      title: "Flock Roc",
+      description: "Fixture subset preview written in Roc.",
+      kind: "fixture-subset",
+      runtimeKind: "fixture-subset",
+    },
+    {
+      id: "roc-egui",
+      title: "Roc Egui",
+      description: "Fixture subset preview for egui.",
+      kind: "fixture-subset",
+      runtimeKind: "fixture-subset",
+    },
+    {
+      id: "wasm-4",
+      title: "WASM-4",
+      description: "Fantasy console cartridge machine preview.",
+      kind: "cartridge-machine",
+      runtimeKind: "cartridge-machine",
+      compatibilityTier: "fixture-preview",
+    },
+    {
+      id: "pinball-table",
+      title: "Pinball Table",
+      description: "Arcade pinball physics with high-precision substeps.",
+      kind: "app",
+    },
+    {
+      id: "hidden-fixture-substeps",
+      title: "Hidden Fixture Substeps",
+      description: "Hidden fixture listing with physics substeps.",
+      kind: "app",
+      hidden: true,
+    },
+  ];
+  const idx = buildIndex(listings);
+
+  // Visible unrelated doc ("pinball-table" with "substeps", without "fixture") must not block "subste" -> "subset".
+  assert.deepEqual(
+    search(idx, "fixture subste", { filter: (x) => !x.hidden }).map((h) => h.id).sort(),
+    ["flock-roc", "roc-egui"],
+    "expected visible fixture-subset listings despite unrelated 'substeps' and hidden 'fixture'+'substeps'",
+  );
+
+  // Even without hidden-fixture-substeps present, unrelated visible 'substeps' alone must not drop "fixture subste".
+  const visibleOnlyIdx = buildIndex(listings.filter((x) => !x.hidden));
+  assert.deepEqual(
+    search(visibleOnlyIdx, "fixture subste").map((h) => h.id).sort(),
+    ["flock-roc", "roc-egui"],
+  );
+
+  // Multi-token first-word typo + last-word valid prefix continues to match cleanly without leaks.
+  assert.deepEqual(
+    search(idx, "fixtrue sub", { filter: (x) => !x.hidden }).map((h) => h.id).sort(),
+    ["flock-roc", "roc-egui"],
+  );
+  assert.deepEqual(search(idx, "cartrdge mach").map((h) => h.id), ["wasm-4"]);
+  assert.deepEqual(search(idx, "cartridge mach").map((h) => h.id), ["wasm-4"]);
+  assert.equal(search(buildIndex(SAMPLE_LISTINGS), "rivr slal")[0]?.id, "driftline");
+});
+
+test("oracle (UX-T3-1 / #32083): combobox dropdown renders resolvedCategory honesty and omits duplicate category/genre labels", () => {
+  const listings = [
+    {
+      id: "chip-8",
+      title: "CHIP-8",
+      description: "CHIP-8 cartridge machine profile.",
+      kind: "cartridge-machine",
+      category: "Tool",
+      primaryGenre: "programming",
+      runtimeKind: "cartridge-machine",
+    },
+    {
+      id: "wasm-4",
+      title: "WASM-4",
+      description: "WASM-4 cartridge machine preview.",
+      kind: "cartridge-machine",
+      category: "Tool",
+      primaryGenre: "arcade",
+      runtimeKind: "cartridge-machine",
+    },
+    {
+      id: "flock-roc",
+      title: "Flock Roc",
+      description: "Simulation fixture preview written in Roc.",
+      kind: "fixture-subset",
+      category: "Simulation",
+      primaryGenre: "simulation",
+      runtimeKind: "fixture-subset",
+    },
+    {
+      id: "roc-world",
+      title: "Roc World",
+      description: "ID/Roc app execution platform.",
+      kind: "platform",
+      category: "Tool",
+      primaryGenre: "platform",
+      runtimeKind: "id-roc-platform",
+    },
+    {
+      id: "joust-flap",
+      title: "Joust Flap",
+      description: "Arcade platformer game.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: "platform",
+    },
+  ];
+  const resolveCategory = (x) =>
+    x.kind === "cartridge-machine"
+      ? "Cartridge machines"
+      : x.kind === "fixture-subset"
+        ? "Examples & Fixtures"
+        : x.kind === "platform"
+          ? "Platforms"
+          : x.category;
+
+  const idx = buildIndex(listings, { category: resolveCategory });
+
+  // Hits from search() and fuse() preserve resolvedCategory.
+  const chipHit = search(idx, "chip-8")[0];
+  assert.equal(chipHit.resolvedCategory, "Cartridge machines");
+  const fusedHits = fuse([], [{ id: "wasm-4", score: 0.9 }], 60, idx);
+  assert.equal(fusedHits[0].resolvedCategory, "Cartridge machines");
+
+  // Minimal deterministic DOM mock for exercising createSearchCombobox.renderDropdown().
+  const makeNode = (tag, doc) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      ownerDocument: doc,
+      id: "",
+      value: "",
+      hidden: false,
+      textContent: "",
+      className: "",
+      dataset: {},
+      children: [],
+      parentNode: null,
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+        if (k === "id") node.id = String(v);
+      },
+      getAttribute(k) {
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      append(...kids) {
+        for (const k of kids) {
+          if (!k) continue;
+          k.parentNode = node;
+          node.children.push(k);
+        }
+      },
+      replaceChildren(...kids) {
+        node.children = [];
+        node.append(...kids);
+      },
+      contains(target) {
+        return target === node || node.children.some((c) => c.contains?.(target));
+      },
+      closest() {
+        return null;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatch(type) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn({ type, target: node, isComposing: false, preventDefault() {}, stopPropagation() {} });
+        }
+      },
+    };
+    return node;
+  };
+  const doc = {
+    activeElement: null,
+    createElement(tag) {
+      return makeNode(tag, doc);
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const findAllByClass = (root, cls, out = []) => {
+    if (String(root.className || "").split(/\s+/).includes(cls)) out.push(root);
+    for (const child of root.children ?? []) findAllByClass(child, cls, out);
+    return out;
+  };
+
+  const input = makeNode("input", doc);
+  const listbox = makeNode("div", doc);
+  const combo = createSearchCombobox({
+    input,
+    listbox,
+    getSuggestions: (q) => suggest(idx, q, { appLimit: 6, filterLimit: 4 }),
+    onSelectApp() {},
+    onSelectFilter() {},
+  });
+
+  const expectedMetaByQuery = [
+    ["chip-8", "CHIP-8", "Cartridge machines · Programming"],
+    ["wasm-4", "WASM-4", "Cartridge machines · Arcade"],
+    ["flock-roc", "Flock Roc", "Examples & Fixtures · Simulation"],
+    ["roc-world", "Roc World", "Platforms"],
+    ["joust-flap", "Joust Flap", "Games · Platform"],
+  ];
+
+  for (const [query, expectedTitle, expectedMeta] of expectedMetaByQuery) {
+    input.value = query;
+    input.dispatch("input");
+    const appOpts = findAllByClass(listbox, "search-option-app");
+    const match = appOpts.find(
+      (opt) => findAllByClass(opt, "search-option-title")[0]?.textContent === expectedTitle,
+    );
+    assert.ok(match, `expected combobox option for ${expectedTitle}`);
+    const meta = findAllByClass(match, "search-option-meta")[0]?.textContent;
+    assert.equal(
+      meta,
+      expectedMeta,
+      `combobox meta for ${query} must render ${JSON.stringify(expectedMeta)}, got ${JSON.stringify(meta)}`,
+    );
+  }
+  combo.destroy();
+});
+
+test("oracle (F2-A/B/C / #32083): hostile primaryGenre inputs, fuse() function lookup & spoofing trust boundary, and symmetric plural dedup", () => {
+  const nullProto = Object.create(null);
+  const sym = Symbol("genre");
+  const listings = [
+    {
+      id: "h-nullproto",
+      title: "NullProto App",
+      description: "Null prototype genre test.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: nullProto,
+      genres: [nullProto, "   ", "arcade"],
+    },
+    {
+      id: "h-symbol",
+      title: "Symbol App",
+      description: "Symbol genre test.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: sym,
+      genres: [sym, "puzzle"],
+    },
+    {
+      id: "h-ws",
+      title: "Whitespace App",
+      description: "Whitespace primaryGenre falls back to genres.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: "   ",
+      genres: ["  ", "racing"],
+    },
+    {
+      id: "h-obj",
+      title: "Object App",
+      description: "Object primaryGenre ignored.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: { bad: true },
+      genres: [{ nope: 1 }],
+    },
+    {
+      id: "chip-8",
+      title: "CHIP-8",
+      description: "CHIP-8 cartridge machine profile.",
+      kind: "cartridge-machine",
+      category: "Tool",
+      primaryGenre: "programming",
+    },
+    {
+      id: "dedup-util",
+      title: "Util Dedup",
+      description: "Utilities plural dedup.",
+      kind: "app",
+      category: "Utilities",
+      primaryGenre: "utility",
+    },
+    {
+      id: "dedup-box",
+      title: "Box Dedup",
+      description: "Boxes es plural dedup.",
+      kind: "app",
+      category: "Boxes",
+      primaryGenre: "box",
+    },
+    {
+      id: "dedup-rev-plat",
+      title: "Rev Platform Dedup",
+      description: "Singular category with plural genre.",
+      kind: "app",
+      category: "Platform",
+      primaryGenre: "platforms",
+    },
+    {
+      id: "dedup-chess",
+      title: "Chess NoFalseDedup",
+      description: "Words ending in -ss must not falsely dedup.",
+      kind: "app",
+      category: "Chess",
+      primaryGenre: "ches",
+    },
+  ];
+
+  const resolveCategory = (x) => (x.kind === "cartridge-machine" ? "Cartridge machines" : x.category);
+  const idx = buildIndex(listings, { category: resolveCategory });
+
+  // 1. fuse() supports function lookup, ignores whitespace shadowing, refuses semantic spoofing,
+  //    and ignores non-string byId resolvedCategory values.
+  const fnLookupHits = fuse(
+    [],
+    [{ id: "chip-8", score: 0.8 }],
+    60,
+    (id) => (id === "chip-8" ? { id: "chip-8", title: "CHIP-8", resolvedCategory: "Cartridge machines" } : null),
+  );
+  assert.equal(fnLookupHits[0]?.resolvedCategory, "Cartridge machines");
+
+  const wsLocalHits = fuse(
+    [{ id: "chip-8", resolvedCategory: "   " }],
+    [],
+    60,
+    idx,
+  );
+  assert.equal(
+    wsLocalHits[0]?.resolvedCategory,
+    "Cartridge machines",
+    "whitespace-only local resolvedCategory must not shadow authoritative lookup",
+  );
+
+  const spoofedSemanticOnly = fuse(
+    [],
+    [{ id: "chip-8", score: 0.99, resolvedCategory: "Platforms" }],
+    60,
+    idx,
+  );
+  assert.equal(
+    spoofedSemanticOnly[0]?.resolvedCategory,
+    "Cartridge machines",
+    "semantic hit must NEVER spoof 'Platforms' over authoritative lookup resolvedCategory",
+  );
+
+  const spoofedOverLocal = fuse(
+    [{ id: "chip-8", resolvedCategory: "   " }],
+    [{ id: "chip-8", score: 0.99, resolvedCategory: "Platforms" }],
+    60,
+    idx,
+  );
+  assert.equal(
+    spoofedOverLocal[0]?.resolvedCategory,
+    "Cartridge machines",
+    "semantic hit must NEVER spoof 'Platforms' over authoritative local/lookup entry",
+  );
+
+  const nonStringById = {
+    byId: new Map([["chip-8", { id: "chip-8", listing: listings[4], resolvedCategory: 12345 }]]),
+  };
+  const nonStrHits = fuse([], [{ id: "chip-8", score: 0.5 }], 60, nonStringById);
+  assert.equal(nonStrHits[0]?.resolvedCategory, undefined);
+
+  // 2. Combobox rendering handles hostile inputs without throwing and applies symmetric plural dedup.
+  const makeNode = (tag, doc) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      ownerDocument: doc,
+      id: "",
+      value: "",
+      hidden: false,
+      textContent: "",
+      className: "",
+      dataset: {},
+      children: [],
+      parentNode: null,
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+        if (k === "id") node.id = String(v);
+      },
+      getAttribute(k) {
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      append(...kids) {
+        for (const k of kids) {
+          if (!k) continue;
+          k.parentNode = node;
+          node.children.push(k);
+        }
+      },
+      replaceChildren(...kids) {
+        node.children = [];
+        node.append(...kids);
+      },
+      contains(target) {
+        return target === node || node.children.some((c) => c.contains?.(target));
+      },
+      closest() {
+        return null;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatch(type) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn({ type, target: node, isComposing: false, preventDefault() {}, stopPropagation() {} });
+        }
+      },
+    };
+    return node;
+  };
+  const doc = {
+    activeElement: null,
+    createElement(tag) {
+      return makeNode(tag, doc);
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const findAllByClass = (root, cls, out = []) => {
+    if (String(root.className || "").split(/\s+/).includes(cls)) out.push(root);
+    for (const child of root.children ?? []) findAllByClass(child, cls, out);
+    return out;
+  };
+
+  const input = makeNode("input", doc);
+  const listbox = makeNode("div", doc);
+  const combo = createSearchCombobox({
+    input,
+    listbox,
+    getSuggestions: (q) => suggest(idx, q, { appLimit: 6, filterLimit: 4 }),
+    onSelectApp() {},
+    onSelectFilter() {},
+  });
+
+  const cases = [
+    ["h-nullproto", "NullProto App", "Games · Arcade"],
+    ["h-symbol", "Symbol App", "Games · Puzzle"],
+    ["h-ws", "Whitespace App", "Games · Racing"],
+    ["h-obj", "Object App", "Games"],
+    ["dedup-util", "Util Dedup", "Utilities"],
+    ["dedup-box", "Box Dedup", "Boxes"],
+    ["dedup-rev-plat", "Rev Platform Dedup", "Platform"],
+    ["dedup-chess", "Chess NoFalseDedup", "Chess · Ches"],
+  ];
+
+  for (const [query, expectedTitle, expectedMeta] of cases) {
+    input.value = query;
+    input.dispatch("input");
+    const appOpts = findAllByClass(listbox, "search-option-app");
+    const match = appOpts.find(
+      (opt) => findAllByClass(opt, "search-option-title")[0]?.textContent === expectedTitle,
+    );
+    assert.ok(match, `expected combobox option for ${expectedTitle}`);
+    const meta = findAllByClass(match, "search-option-meta")[0]?.textContent;
+    assert.equal(
+      meta,
+      expectedMeta,
+      `combobox meta for ${query} must render ${JSON.stringify(expectedMeta)}, got ${JSON.stringify(meta)}`,
+    );
+  }
+  combo.destroy();
+});

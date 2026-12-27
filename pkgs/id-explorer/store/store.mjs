@@ -421,13 +421,75 @@ function isLegacyGameFallback(x) {
     LEGACY_GAME_GENRES.has(listingPrimaryGenre(x))
   );
 }
+const normCategoryToken = v => (typeof v === "string" ? v.trim().toLowerCase().replace(/[\s_]+/g, "-") : "");
+const PLATFORM_LISTING_KINDS = new Set(["platform", "id-roc-platform", "roc-app-platform"]);
+const CARTRIDGE_MACHINE_LISTING_KINDS = new Set(["cartridge-machine"]);
+const FIXTURE_LISTING_KINDS = new Set(["fixture-subset", "fixture"]);
+const NON_APP_LISTING_KINDS = new Set([
+  ...PLATFORM_LISTING_KINDS,
+  ...CARTRIDGE_MACHINE_LISTING_KINDS,
+  ...FIXTURE_LISTING_KINDS,
+]);
+function listingTaxonomyTokens(x) {
+  if (!x || typeof x !== "object") return [];
+  return [
+    normCategoryToken(x.kind),
+    normCategoryToken(x.runtimeKind),
+    normCategoryToken(x.programKind),
+    normCategoryToken(x.leaderboardSupport?.reason),
+  ].filter(Boolean);
+}
+function isPlatformCategoryListing(x) {
+  return listingTaxonomyTokens(x).some(t => PLATFORM_LISTING_KINDS.has(t));
+}
+function isCartridgeMachineCategoryListing(x) {
+  return listingTaxonomyTokens(x).some(t => CARTRIDGE_MACHINE_LISTING_KINDS.has(t));
+}
+function isFixtureCategoryListing(x) {
+  if (!x || typeof x !== "object") return false;
+  if (listingTaxonomyTokens(x).some(t => FIXTURE_LISTING_KINDS.has(t))) return true;
+  return typeof x.id === "string" && FIXTURE_APP_IDS.has(x.id.trim().toLowerCase());
+}
+function isNonAppListing(x) {
+  if (!x || typeof x !== "object") return true;
+  return listingTaxonomyTokens(x).some(t => NON_APP_LISTING_KINDS.has(t));
+}
+function isOfficialIdListing(x) {
+  return Boolean(x && typeof x === "object" && x.namespace === "id");
+}
+function isOfficialPlatformListing(x) {
+  return isOfficialIdListing(x) && isPlatformCategoryListing(x);
+}
+function isOfficialCartridgeMachineListing(x) {
+  return (
+    isOfficialIdListing(x) &&
+    !isPlatformCategoryListing(x) &&
+    isCartridgeMachineCategoryListing(x)
+  );
+}
+function isOfficialFixtureSubsetListing(x) {
+  return (
+    isOfficialIdListing(x) &&
+    !isPlatformCategoryListing(x) &&
+    !isCartridgeMachineCategoryListing(x) &&
+    listingTaxonomyTokens(x).some(t => FIXTURE_LISTING_KINDS.has(t))
+  );
+}
+function matchesBrowseTab(tab, x, isSaved = false, isFeatured = false) {
+  if (!x || typeof x !== "object") return false;
+  if (tab === "all") return true;
+  if (tab === "featured") return Boolean(isFeatured);
+  if (tab === "platform") return isOfficialPlatformListing(x);
+  if (tab === "machine") return isOfficialCartridgeMachineListing(x);
+  if (tab === "saved") return Boolean(isSaved);
+  return false;
+}
 function isRawGameListing(x, isRacing) {
   if (!x || typeof x !== "object") return false;
   if (x.namespace !== "id") return false;
-  if (x.kind === "platform" || x.kind === "cartridge-machine" || x.kind === "fixture-subset") return false;
-  if (typeof x.id === "string" && FIXTURE_APP_IDS.has(x.id)) return false;
+  if (isNonAppListing(x) || isFixtureCategoryListing(x)) return false;
   if (isRacing) return true;
-  if (typeof x.id === "string" && HOSTED_GAME_IDS.has(x.id)) return true;
+  if (typeof x.id === "string" && HOSTED_GAME_IDS.has(x.id.trim().toLowerCase())) return true;
   if (x.category === "game" || x.category === "simulation") return true;
   return isLegacyGameFallback(x);
 }
@@ -438,28 +500,28 @@ const CATEGORY_TREE = Object.freeze([
     label: "Community",
     group: "Community",
     isGameGroup: false,
-    match: x => !x || x.namespace !== "id",
+    match: x => !x || typeof x !== "object" || x.namespace !== "id",
   }),
   Object.freeze({
     id: "platforms",
     label: "Platforms",
     group: "Platforms",
     isGameGroup: false,
-    match: x => x.kind === "platform",
+    match: x => isPlatformCategoryListing(x),
   }),
   Object.freeze({
     id: "cartridge-machines",
     label: "Cartridge machines",
     group: "Cartridge machines",
     isGameGroup: false,
-    match: x => x.kind === "cartridge-machine",
+    match: x => isCartridgeMachineCategoryListing(x),
   }),
   Object.freeze({
     id: "examples-fixtures",
     label: "Examples & Fixtures",
     group: "Examples & Fixtures",
     isGameGroup: false,
-    match: x => x.kind === "fixture-subset" || (typeof x.id === "string" && FIXTURE_APP_IDS.has(x.id)),
+    match: x => isFixtureCategoryListing(x),
   }),
   Object.freeze({
     id: "arcade-action",
@@ -591,7 +653,14 @@ function categoryGroup(x) {
 function isGameCategory(x) {
   return categoryNode(x, racing(x)).isGameGroup;
 }
-const isGame = x => !x.hidden && isGameCategory(x);
+// A playable example can appear in both Games and Examples & Fixtures.
+// Runtime samples and cartridge machines remain separate from ID apps.
+function isGame(x) {
+  if (x.hidden) return false;
+  const section = category(x);
+  return isGameCategory(x) || (section === "Examples & Fixtures" && x.kind === "app" &&
+    (x.category === "game" || x.category === "simulation"));
+}
 const keywords = new Map([
   ["sprite-studio","pixel sprites palette animation kenney paint frame editor skins tiles"],
   ["sale-price","discount tax checkout savings price shopping"],
@@ -703,15 +772,14 @@ const modeFilters = [...modeNames].map(([key,label])=>
 
 // Match the actual launch and download routes. A publisher can advertise
 // support for a platform without offering an in-browser session here.
-const isNonAppListing = x => x.kind === "platform" || x.kind === "cartridge-machine" || x.kind === "fixture-subset";
 const availability = [
   ["Touch games","@touch",touchGame],
-  ["Browser apps","@browser",x=>x.namespace==="id" && x.launch && !isNonAppListing(x)],
+  ["Browser apps","@browser",x=>x?.namespace==="id" && x.launch && !isNonAppListing(x)],
   ["Offline HTML","@offline",x=>!!offlineFile(x)],
-  ["Platform previews","@example",x=>x.namespace==="id" && x.kind==="platform"],
-  ["Cartridge machines","@machine",x=>x.namespace==="id" && x.kind==="cartridge-machine"],
-  ["Publisher sites","@site",x=>x.namespace!=="id" && x.launch],
-  ["Download only","@download",x=>!x.launch],
+  ["Platform previews","@example",x=>isOfficialPlatformListing(x)],
+  ["Cartridge machines","@machine",x=>isOfficialCartridgeMachineListing(x)],
+  ["Publisher sites","@site",x=>Boolean(x) && x.namespace!=="id" && x.launch],
+  ["Download only","@download",x=>!x?.launch],
 ];
 function platformOptions() {
   const menu = $("#platform"), before = menu.value;
@@ -1121,7 +1189,11 @@ function directoryAddress() {
 const copies = new Set(), activity = new Set();
 const hasCopy = x=>x.namespace === "id" && copies.has(x.id);
 const resumable = x=>x.namespace === "id" && !x.hidden && activity.has(x.id);
-const openLabel = x=>resumable(x) ? "Resume" : x.kind==="platform" ? "Preview" : x.kind==="cartridge-machine" ? "Open preview" : x.kind==="fixture-subset" ? "Preview" : isGame(x) ? "Play" : "Open";
+const openLabel = x=>resumable(x) ? "Resume" :
+  isOfficialPlatformListing(x) ? "Preview" :
+  isOfficialCartridgeMachineListing(x) ? "Open preview" :
+  isOfficialFixtureSubsetListing(x) ? "Preview" :
+  isGame(x) ? "Play" : "Open";
 function scanCopies() {
   copies.clear();
   activity.clear();
@@ -1162,7 +1234,29 @@ function scanCopies() {
 }
 // BEGIN_DISCOVERY_HELPERS
 const SUPER_LAUNCH_RE = /^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/;
-const NON_APP_KINDS = new Set(["platform", "cartridge-machine", "fixture-subset"]);
+const normDiscoveryToken = v => (typeof v === "string" ? v.trim().toLowerCase().replace(/[\s_]+/g, "-") : "");
+const asArray = v => (Array.isArray(v) ? v : []);
+const safeNum = v => {
+  const n = typeof v === "number" ? v : (typeof v === "string" ? Number(v) : 0);
+  return Number.isFinite(n) ? n : 0;
+};
+const NON_APP_KINDS = new Set([
+  "platform",
+  "cartridge-machine",
+  "fixture-subset",
+  "fixture",
+  "id-roc-platform",
+  "roc-app-platform",
+]);
+function isNonAppItem(x) {
+  if (!x || typeof x !== "object") return true;
+  return (
+    NON_APP_KINDS.has(normDiscoveryToken(x.kind)) ||
+    NON_APP_KINDS.has(normDiscoveryToken(x.runtimeKind)) ||
+    NON_APP_KINDS.has(normDiscoveryToken(x.programKind)) ||
+    NON_APP_KINDS.has(normDiscoveryToken(x.leaderboardSupport?.reason))
+  );
+}
 const REPLAY_EXCLUDED_IDS = new Set([
   "pool", "super-backroom-pool", "backroom-pool", "super-pool",
   "pool-table", "backroom-pool-table", "super-pool-table", "super-backroom-pool-table",
@@ -1185,21 +1279,24 @@ function pickRandomApp(list, currentId = "") {
 
 function isSuperHosted(x) {
   if (!x || typeof x !== "object" || x.hidden) return false;
-  if (x.namespace !== "id" || NON_APP_KINDS.has(x.kind) || x.id === "super") return false;
+  const id = typeof x.id === "string" ? x.id.trim() : "";
+  if (!id || x.namespace !== "id" || isNonAppItem(x) || id.toLowerCase() === "super") return false;
   if (["tool", "utility"].includes(x.category) || x.playStyle === "tool") return false;
-  if (x.id === "rally" || x.id === "lanterns") return true;
+  if (id === "rally" || id === "lanterns") return true;
   return SUPER_LAUNCH_RE.test(typeof x.launch === "string" ? x.launch : "");
 }
 
 function superDeepLink(x) {
   if (!isSuperHosted(x)) return "";
-  return "/try/super/?goto=" + encodeURIComponent(String(x.id));
+  const id = typeof x.id === "string" ? x.id.trim() : "";
+  return "/try/super/?goto=" + encodeURIComponent(id);
 }
 
 function isReplayCapable(x, extraReplay = false) {
   if (!x || typeof x !== "object" || x.hidden) return false;
-  const id = String(x.id || "").trim().toLowerCase();
+  const id = typeof x.id === "string" ? x.id.trim().toLowerCase() : "";
   if (!id || REPLAY_EXCLUDED_IDS.has(id)) return false;
+  if (isNonAppItem(x)) return false;
   if (x.leaderboardSupport?.excluded === true) return false;
   return Boolean(
     x.hasReplayOverlay === true ||
@@ -1212,7 +1309,8 @@ function isReplayCapable(x, extraReplay = false) {
 
 function replayOverlayURL(x, extraReplay = false) {
   if (!isReplayCapable(x, extraReplay)) return "";
-  return "/try/player/replays/?app=" + encodeURIComponent(String(x.id).trim()) + "&overlay=1";
+  const id = typeof x.id === "string" ? x.id.trim() : "";
+  return "/try/player/replays/?app=" + encodeURIComponent(id) + "&overlay=1";
 }
 
 function utcDateKey(date = new Date()) {
@@ -1222,16 +1320,20 @@ function utcDateKey(date = new Date()) {
 
 function dailyFeaturedChallenge(listings, utcDateStr) {
   if (!Array.isArray(listings) || !listings.length) return null;
-  const visibleItems = listings.filter(x => x && typeof x === "object" && !x.hidden && typeof x.id === "string" && x.id.trim());
+  const visibleItems = listings.filter(x =>
+    x && typeof x === "object" && !x.hidden &&
+    typeof x.id === "string" && x.id.trim() && x.id.trim().toLowerCase() !== "super" &&
+    !isNonAppItem(x)
+  );
   if (!visibleItems.length) return null;
   const day = typeof utcDateStr === "string" && /^\d{4}-\d{2}-\d{2}$/.test(utcDateStr.trim())
     ? utcDateStr.trim()
     : utcDateKey();
   const preferred = visibleItems.filter(x =>
-    x.namespace === "id" && !NON_APP_KINDS.has(x.kind) && x.id !== "super" &&
+    x.namespace === "id" && !isNonAppItem(x) && x.id.trim().toLowerCase() !== "super" &&
     (isReplayCapable(x) || x.featured || x.category === "game" || (Array.isArray(x.genres) && x.genres.length > 0))
   );
-  const fallbackId = visibleItems.filter(x => x.namespace === "id" && !NON_APP_KINDS.has(x.kind) && x.id !== "super");
+  const fallbackId = visibleItems.filter(x => x.namespace === "id" && !isNonAppItem(x) && x.id.trim().toLowerCase() !== "super");
   const pool = (preferred.length ? preferred : fallbackId.length ? fallbackId : visibleItems)
     .slice()
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -1252,7 +1354,11 @@ function becauseYouPlayed(listings, recentIds, limit = 6) {
   const playedIds = new Set(recentIds.filter(id => typeof id === "string" && id.trim()).map(id => id.trim()));
   if (!playedIds.size) return [];
   const max = Number.isFinite(limit) && limit > 0 ? Math.min(24, Math.floor(limit)) : 6;
-  const byId = new Map(listings.filter(x => x && typeof x.id === "string").map(x => [x.id, x]));
+  const byId = new Map(
+    listings
+      .filter(x => x && typeof x === "object" && typeof x.id === "string" && x.id.trim())
+      .map(x => [x.id.trim(), x])
+  );
   const playedItems = [...playedIds].map(id => byId.get(id)).filter(x => x && !x.hidden);
   if (!playedItems.length) return [];
   const weights = new Map();
@@ -1262,16 +1368,17 @@ function becauseYouPlayed(listings, recentIds, limit = 6) {
     weights.set(key, (weights.get(key) || 0) + w);
   };
   for (const item of playedItems) {
-    for (const g of item.genres ?? []) bump("g:" + g, 3);
-    for (const m of item.mechanics ?? []) bump("m:" + m, 2);
-    for (const t of item.tags ?? []) bump("t:" + t, 1);
-    if (item.playStyle && item.playStyle !== "tool") bump("p:" + item.playStyle, 2);
-    if (item.category) bump("c:" + item.category, 1);
+    for (const g of asArray(item.genres)) if (typeof g === "string") bump("g:" + g, 3);
+    for (const m of asArray(item.mechanics)) if (typeof m === "string") bump("m:" + m, 2);
+    for (const t of asArray(item.tags)) if (typeof t === "string") bump("t:" + t, 1);
+    if (typeof item.playStyle === "string" && item.playStyle && item.playStyle !== "tool") bump("p:" + item.playStyle, 2);
+    if (typeof item.category === "string" && item.category) bump("c:" + item.category, 1);
   }
   if (!weights.size) return [];
   const scored = [];
   for (const cand of listings) {
-    if (!cand || cand.hidden || playedIds.has(cand.id) || NON_APP_KINDS.has(cand.kind)) continue;
+    const candId = typeof cand?.id === "string" ? cand.id.trim() : "";
+    if (!cand || !candId || cand.hidden || playedIds.has(candId) || isNonAppItem(cand)) continue;
     let score = 0;
     const seen = new Set();
     const check = token => {
@@ -1280,14 +1387,14 @@ function becauseYouPlayed(listings, recentIds, limit = 6) {
       seen.add(key);
       score += weights.get(key) || 0;
     };
-    for (const g of cand.genres ?? []) check("g:" + g);
-    for (const m of cand.mechanics ?? []) check("m:" + m);
-    for (const t of cand.tags ?? []) check("t:" + t);
-    if (cand.playStyle && cand.playStyle !== "tool") check("p:" + cand.playStyle);
-    if (cand.category) check("c:" + cand.category);
-    if (score > 0) scored.push({ item: cand, score, q: Number(cand.qualityScore) || 0 });
+    for (const g of asArray(cand.genres)) if (typeof g === "string") check("g:" + g);
+    for (const m of asArray(cand.mechanics)) if (typeof m === "string") check("m:" + m);
+    for (const t of asArray(cand.tags)) if (typeof t === "string") check("t:" + t);
+    if (typeof cand.playStyle === "string" && cand.playStyle && cand.playStyle !== "tool") check("p:" + cand.playStyle);
+    if (typeof cand.category === "string" && cand.category) check("c:" + cand.category);
+    if (score > 0) scored.push({ item: cand, id: candId, score, q: safeNum(cand.qualityScore) });
   }
-  scored.sort((a, b) => b.score - a.score || b.q - a.q || (a.item.id < b.item.id ? -1 : a.item.id > b.item.id ? 1 : 0));
+  scored.sort((a, b) => b.score - a.score || b.q - a.q || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return scored.slice(0, max).map(entry => entry.item);
 }
 
@@ -1307,21 +1414,21 @@ const MOOD_TOKEN_RE = {
 
 function matchesMood(x, moodId) {
   if (!moodId) return true;
-  const re = Object.hasOwn(MOOD_TOKEN_RE, moodId) ? MOOD_TOKEN_RE[moodId] : null;
+  const re = typeof moodId === "string" && Object.hasOwn(MOOD_TOKEN_RE, moodId) ? MOOD_TOKEN_RE[moodId] : null;
   if (!re) return true;
   if (!x || typeof x !== "object") return false;
   if (moodId === "quick" && x.quickPlay === true) return true;
   const text = [
     x.id, x.title, x.description, x.category, x.playStyle,
-    ...(x.genres ?? []), ...(x.tags ?? []), ...(x.mechanics ?? []),
-  ].filter(Boolean).join(" ");
+    ...asArray(x.genres), ...asArray(x.tags), ...asArray(x.mechanics),
+  ].filter(v => typeof v === "string").join(" ");
   return re.test(text);
 }
 const VERIFIED_CENSUS_STATES = new Set(["verified", "audited", "pass"]);
 
 function isVerifiedListing(x) {
   if (!x || typeof x !== "object" || x.hidden) return false;
-  const id = String(x.id || "").trim().toLowerCase();
+  const id = typeof x.id === "string" ? x.id.trim().toLowerCase() : "";
   if (!id || REPLAY_EXCLUDED_IDS.has(id)) return false;
   if (x.verified === false || x.census?.verified === false) return false;
   if (typeof x.censusStatus === "string") {
@@ -1345,35 +1452,52 @@ const EDITOR_PICKS = ["super","windward","summit-circuit","driftline","asteroids
   "sky-courier","pacifism","flight","powder-gates","skyline-roll","dockyard-dash","chess","checkers",
   "comet-rally","space-invaders","aurora-reach","sprite-studio","irc","phpbb","obsidian"];
 function recommendable(x) {
-  return x?.namespace === "id" && !x.hidden && !["platform","cartridge-machine","fixture-subset"].includes(x.kind) && x.playable !== false &&
-    x.degraded !== true && typeof x.launch === "string" && x.launch.startsWith("/try/") &&
-    !["orbit","cells","colony","burrow"].includes(x.id);
+  if (!x || typeof x !== "object" || x.hidden) return false;
+  const id = typeof x.id === "string" ? x.id.trim().toLowerCase() : "";
+  if (!id || ["orbit","cells","colony","burrow"].includes(id)) return false;
+  const nonApp = new Set(["platform","cartridge-machine","fixture-subset","fixture","id-roc-platform","roc-app-platform"]);
+  const norm = v => (typeof v === "string" ? v.trim().toLowerCase().replace(/[\s_]+/g, "-") : "");
+  return x.namespace === "id" &&
+    !nonApp.has(norm(x.kind)) && !nonApp.has(norm(x.runtimeKind)) &&
+    !nonApp.has(norm(x.programKind)) && !nonApp.has(norm(x.leaderboardSupport?.reason)) &&
+    x.playable !== false &&
+    x.degraded !== true && typeof x.launch === "string" && x.launch.startsWith("/try/");
 }
 function racing(x) {
-  return recommendable(x) && (RACE_TITLES.includes(x.id) ||
-    (x.category === "game" && [x.primaryGenre,...(x.genres ?? []),...(x.tags ?? [])].some(g=>g==="racing"||g==="sailing")));
+  if (!recommendable(x)) return false;
+  const id = x.id.trim().toLowerCase();
+  const genres = Array.isArray(x.genres) ? x.genres : [];
+  const tags = Array.isArray(x.tags) ? x.tags : [];
+  return RACE_TITLES.includes(id) ||
+    (x.category === "game" && [x.primaryGenre, ...genres, ...tags].some(g => g === "racing" || g === "sailing"));
 }
 function featuredListing(x) {
-  return !x.hidden && (x.featured === true || (recommendable(x) &&
-    (x.qualityTier === "featured" || EDITOR_PICKS.includes(x.id))));
+  if (!x || typeof x !== "object" || x.hidden || isNonAppItem(x)) return false;
+  return x.featured === true || (recommendable(x) &&
+    (x.qualityTier === "featured" || EDITOR_PICKS.includes(x.id.trim().toLowerCase())));
 }
 function recommendations(listings, recentIds, limit=6) {
-  const available = listings.filter(recommendable);
-  const played = new Set(recentIds);
-  const source = recentIds.map(id=>available.find(x=>x.id===id)).find(Boolean);
+  const safeListings = Array.isArray(listings) ? listings : [];
+  const available = safeListings.filter(recommendable);
+  const cleanRecent = Array.isArray(recentIds)
+    ? recentIds.filter(id => typeof id === "string" && id.trim()).map(id => id.trim())
+    : [];
+  const played = new Set(cleanRecent);
+  const source = cleanRecent.map(id => available.find(x => x.id.trim() === id)).find(Boolean);
   const picks = new Map();
   function add(item) {
-    if (item && !played.has(item.id) && picks.size < limit) picks.set(item.id,item);
+    const id = typeof item?.id === "string" ? item.id.trim() : "";
+    if (item && id && !played.has(id) && picks.size < limit) picks.set(id, item);
   }
   if (source && racing(source)) {
-    for (const id of RACE_TITLES) add(available.find(x=>x.id===id));
+    for (const id of RACE_TITLES) add(available.find(x => x.id.trim() === id));
   }
   if (source) {
     const similar = source.category === "game" || racing(source)
-      ? available.filter(x=>x.category === "game" || racing(x)) : available;
-    for (const item of becauseYouPlayed(similar, recentIds, limit)) add(item);
+      ? available.filter(x => x.category === "game" || racing(x)) : available;
+    for (const item of becauseYouPlayed(similar, cleanRecent, limit)) add(item);
   }
-  for (const id of EDITOR_PICKS) add(available.find(x=>x.id===id));
+  for (const id of EDITOR_PICKS) add(available.find(x => x.id.trim() === id));
   for (const item of available.filter(featuredListing)) add(item);
   return {source,items:[...picks.values()]};
 }
@@ -1384,9 +1508,9 @@ function listingOrder(mode, suggested=[]) {
   return (a,b)=>{
     const alpha = a.title.localeCompare(b.title) || a.id.localeCompare(b.id);
     if (mode==="title") return alpha;
-    if (metric) return (Number(b[metric])||0)-(Number(a[metric])||0) || alpha;
+    if (metric) return safeNum(b[metric])-safeNum(a[metric]) || alpha;
     return rank(a)-rank(b) || Number(featuredListing(b))-Number(featuredListing(a)) ||
-      (Number(b.qualityScore)||0)-(Number(a.qualityScore)||0) || (Number(b.users)||0)-(Number(a.users)||0) || alpha;
+      safeNum(b.qualityScore)-safeNum(a.qualityScore) || safeNum(b.users)-safeNum(a.users) || alpha;
   };
 }
 // END_DISCOVERY_HELPERS
@@ -1873,7 +1997,7 @@ function filteredDirectoryRows() {
   const mode = $("#directory-mode").value;
   const accepts = modeFilters.find(([,value])=>value===mode)?.[2];
   const filtered = entries().filter(x=>(!accepts || accepts(x)) &&
-    (group === "copies" ? hasCopy(x) : group==="Touch games" ? touchGame(x) : group==="Racing & sailing" ? racing(x) : group==="Games" ? isGameCategory(x) : group==="Tools" ? categoryGroup(x) === "Tools" : !group || category(x) === group) &&
+    (group === "copies" ? hasCopy(x) : group==="Touch games" ? touchGame(x) : group==="Racing & sailing" ? racing(x) : group==="Games" ? isGame(x) : group==="Tools" ? categoryGroup(x) === "Tools" : !group || category(x) === group) &&
     matchesGenreFilter(x, genre) &&
     matchesTopicFilter(x, topic) &&
     matchesTagFilter(x, tag) &&
@@ -1915,6 +2039,24 @@ function renderDirectoryActiveFilters() {
   bar.hidden = false;
   bar.replaceChildren(pill);
 }
+// The directory has its own filters. A mood, publisher or search on the
+// underlying page must never redirect a choice to a different release.
+function selectDirectoryListing(id, mode = "") {
+  directory.close();
+  publisher = activeMood = "";
+  tab = "all";
+  $("#search").value = "";
+  $("#platform").value = mode;
+  browse(id);
+}
+function focusListing() {
+  const title = $("#title");
+  if (title) {
+    title.tabIndex = -1;
+    title.focus({preventScroll:true});
+  }
+  $("#detail").scrollIntoView({block:"start"});
+}
 function renderDirectory() {
   const query = $("#directory-search").value.trim().toLowerCase();
   const group = $("#directory-category").value;
@@ -1937,17 +2079,18 @@ function renderDirectory() {
     const direct = x.namespace === "id" && x.shards === 1 && !!x.launch;
     const item = el("li");
     const row = button("",async ()=>{
-      if (direct) directoryState = {
+      const previous = direct && {
         tab, publisher, id:app.snapshot(), search:$("#search").value, platform:$("#platform").value,
-        genre:activeGenre, topic:activeTopic, tag:activeTag, mechanic:activeMechanic, scroll:list.scrollTop, selected:x.id
+        genre:activeGenre, mood:activeMood, sheetScroll:directory.scrollTop, topic:activeTopic, tag:activeTag, mechanic:activeMechanic, scroll:list.scrollTop, selected:x.id
       };
-      directory.close();
-      publisher = "";
-      tab = "all";
-      $("#search").value = $("#platform").value = "";
-      browse(x.id);
-      if (direct) await launch(x,1);
-      else $("#detail").scrollIntoView({block:"start"});
+      selectDirectoryListing(x.id);
+      if (!direct) return focusListing();
+      directoryState = previous;
+      try { await launch(x,1); }
+      finally {
+        // A redirected conversation or failed launch has no player close event.
+        if (!playerActive && directoryState === previous) directoryState = undefined;
+      }
     });
     row.dataset.id = x.id;
     const label = el("span");
@@ -1967,14 +2110,8 @@ function renderDirectory() {
       info.onclick = event=>{
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        directory.close();
-        tab = "all";
-        $("#search").value = "";
-        $("#platform").value = mode;
-        browse(x.id);
-        $("#title").tabIndex = -1;
-        $("#title").focus({preventScroll:true});
-        $("#detail").scrollIntoView({block:"start"});
+        selectDirectoryListing(x.id, mode);
+        focusListing();
       };
       item.classList.add("game-entry");
       item.append(info);
@@ -2003,7 +2140,7 @@ function openDirectory(slug = "", query = "", state, mode = "", genre = undefine
     if (firstToolIdx >= 0) options.splice(firstToolIdx, 0, "Tools");
     else options.push("Tools");
   }
-  if (entries().some(isGameCategory)) options.unshift("Games");
+  if (entries().some(isGame)) options.unshift("Games");
   if (entries().some(touchGame)) options.unshift("Touch games");
   if (entries().some(racing)) options.push("Racing & sailing");
   scanCopies();
@@ -2028,9 +2165,13 @@ function openDirectory(slug = "", query = "", state, mode = "", genre = undefine
   populateDirectoryTopics(activeTopic);
   populateDirectoryTags(activeTag);
   renderDirectory();
-  if (!directory.open) directory.showModal();
+  if (!directory.open) {
+    directory.showModal();
+    directory.scrollTop = 0;
+  }
   if (state) {
     const list = $("#directory-list");
+    directory.scrollTop = state.sheetScroll ?? 0;
     list.scrollTop = state.scroll;
     [...list.querySelectorAll("button")].find(b=>b.dataset.id===state.selected)?.focus({preventScroll:true});
   }
@@ -2053,12 +2194,8 @@ if ($("#directory-random")) {
   $("#directory-random").onclick = () => {
     const pick = pickRandomApp(filteredDirectoryRows(), selected()?.id || "");
     if (!pick) return;
-    directory.close();
-    publisher = "";
-    tab = "all";
-    $("#search").value = $("#platform").value = "";
-    browse(pick.id);
-    $("#detail").scrollIntoView({block:"start"});
+    selectDirectoryListing(pick.id);
+    focusListing();
   };
 }
 $("#directory-reset").onclick = ()=>{
@@ -2149,6 +2286,7 @@ $("#directory-close").onclick = ()=>directory.close();
 function filterPublisher(namespace) {
   publisher = namespace;
   tab = "all";
+  activeMood = "";
   activeGenre = "";
   activeTopic = "";
   activeTag = "";
@@ -2335,22 +2473,34 @@ function setupHome() {
 
 function updateStoreFiltersSummary() {
   const filters = $(".store-filters");
-  const summary = filters?.querySelector("summary");
-  if (!filters || !summary) return;
-  const sortVal = $("#catalog-sort")?.value;
-  const hasFilter = Boolean(
-    $("#platform")?.value ||
-    activeMood ||
-    activeGenre ||
-    activeTopic ||
-    activeTag ||
-    activeMechanic ||
-    (sortVal && sortVal !== "recommended")
-  );
-  summary.textContent = filters.open ? "Done" : "Filters" + (hasFilter ? " •" : "");
+  if (!filters) return;
+  const count = [$("#platform").value, activeMood, activeGenre, activeTopic, activeTag, activeMechanic].filter(Boolean).length;
+  filters.querySelector("summary").textContent = filters.open ? "Done" :
+    count ? "Filters ("+count+")" : $("#catalog-sort").value !== "recommended" ? "Filters •" : "Filters";
 }
 
-function jumpToListing(id) {
+function renderActiveFilters() {
+  updateStoreFiltersSummary();
+  const strip = $("#active-filters");
+  if (!strip) return;
+  strip.replaceChildren();
+  const remove = (kind, label, clear) => {
+    const chip = button(kind+" · "+label+" ×", () => {
+      clear();
+      browse();
+      (strip.querySelector("button") || $("#search")).focus();
+    });
+    chip.setAttribute("aria-label", "Remove " + kind.toLowerCase() + " filter " + label);
+    strip.append(chip);
+  };
+  const mood = MOOD_CHIPS.find(chip=>chip.id===activeMood);
+  if (mood) remove("Mood", mood.label, () => { activeMood = ""; });
+  const platform = $("#platform");
+  if (platform.value) remove("Availability", platform.selectedOptions[0].text, () => { platform.value = ""; });
+  strip.hidden = !strip.childElementCount;
+}
+
+function jumpToListing(id, scroll = true) {
   if (!id) return;
   publisher = "";
   tab = "all";
@@ -2365,7 +2515,7 @@ function jumpToListing(id) {
   $("#search").value = $("#platform").value = "";
   syncTaxonomyUrl();
   browse(id);
-  $("#detail").scrollIntoView({block:"start"});
+  if (scroll) focusListing();
 }
 function ensureDiscoveryChrome() {
   const tools = $(".tools");
@@ -2787,6 +2937,7 @@ function browse(prefer = app.snapshot()) {
   scanCopies();
   const picks = discoveryPicks();
   renderDiscoveryChrome(picks);
+  renderActiveFilters();
   const scope = $("#platform").value;
   const available = [...availability,...modeFilters].find(([,value])=>value===scope)?.[2] ??
     (x=>!scope || x.platforms.includes(scope.slice(5)));
@@ -2819,8 +2970,7 @@ function browse(prefer = app.snapshot()) {
   const sort = $("#catalog-sort")?.value || "recommended";
   const candidates = data.listings.filter(x=>
     (!publisher || (publisher === x.namespace && !x.hidden)) &&
-    (tab === "all" || (tab === "featured" && featuredListing(x)) || (tab === "platform" && x.kind === "platform") ||
-       (tab === "machine" && x.kind === "cartridge-machine") || (tab === "saved" && onShelf(x))) &&
+    matchesBrowseTab(tab, x, onShelf(x), featuredListing(x)) &&
     available(x) &&
     matchesMood(x, activeMood) &&
     matchesGenreFilter(x, activeGenre) &&
@@ -2846,9 +2996,9 @@ function browse(prefer = app.snapshot()) {
     if (isFeatured) art.append(el("span",null,"preview-strip"));
     const label = el("span", null, "card-label");
     const caption = x.namespace !== "id" ? (x.launch ? "Publisher site" : "Download only") :
-      x.kind === "platform" ? "Browser platform" :
-      x.kind === "cartridge-machine" ? "Cartridge machine" :
-      x.kind === "fixture-subset" ? "Fixture preview" : category(x);
+      isOfficialPlatformListing(x) ? "Browser platform" :
+      isOfficialCartridgeMachineListing(x) ? "Cartridge machine" :
+      isOfficialFixtureSubsetListing(x) ? "Fixture preview" : category(x);
     const titleRow = el("strong",x.title);
     const subtitle = el("small",resumable(x) ? "Resume · "+caption : caption);
     if (x.namespace !== "id") subtitle.append(" · ",publisherName(x.namespace));
@@ -3004,9 +3154,9 @@ function launchGuide(x) {
   const board = builtIn && boardGames.has(x.id);
   const pad = builtIn && (game || commandPad(x.id));
   const offline = offlineFile(x);
-  const presenter = builtIn && x.kind==="platform";
-  const cartridgeMachine = builtIn && x.kind==="cartridge-machine";
-  const fixturePreview = builtIn && x.kind==="fixture-subset";
+  const presenter = isOfficialPlatformListing(x);
+  const cartridgeMachine = isOfficialCartridgeMachineListing(x);
+  const fixturePreview = isOfficialFixtureSubsetListing(x);
   const edition = !builtIn ? (x.launch ? "Publisher website" : "Download only") :
     presenter ? "Browser platform" :
     cartridgeMachine ? "Cartridge machine runtime" :
@@ -3360,21 +3510,21 @@ function show() {
       list.append(el("span",label));
     }
     const caption = x.namespace!=="id" ? "Platforms listed by the publisher" :
-      x.kind==="platform" ? "Platform target" : "Additional targets listed by the app. The web edition opens here.";
+      isOfficialPlatformListing(x) ? "Platform target" : "Additional targets listed by the app. The web edition opens here.";
     info.append(el("p",caption),list);
   } else if (x.namespace==="id" && x.machineTarget) {
     const list = el("div",null,"tags runtimes");
     list.append(el("span",x.machineTarget));
-    const caption = x.kind==="cartridge-machine" ? "Cartridge machine target" : "Fixture preview target";
+    const caption = isOfficialCartridgeMachineListing(x) ? "Cartridge machine target" : "Fixture preview target";
     info.append(el("p",caption),list);
   }
   const compatRows = [
     ["Required",x.required.join(", ") || "None listed"],["Optional",x.optional.join(", ") || "None listed"],
     ["Minimum client FPS",x.minFps],["Recommended FPS",x.recommendedFps],
   ];
-  if (x.namespace==="id" && (x.kind==="cartridge-machine" || x.kind==="fixture-subset")) {
+  if (isOfficialCartridgeMachineListing(x) || isOfficialFixtureSubsetListing(x)) {
     compatRows.unshift(
-      ["Classification",x.kind==="cartridge-machine" ? "Cartridge machine runtime" : "Fixture / SDK preview"],
+      ["Classification",isOfficialCartridgeMachineListing(x) ? "Cartridge machine runtime" : "Fixture / SDK preview"],
       ["ID/Roc app platform","No (requires #21467 conformance)"],
     );
     if (x.compatibilityScope) compatRows.push(["Compatibility scope",x.compatibilityScope]);
@@ -3390,7 +3540,7 @@ function show() {
     const missing = needs.filter(k=>features.get(k.toLowerCase()) === false);
     if (missing.length) body.append(el("p",reason+" · "+missing.join(", "),"warning"));
   }
-  if (x.degraded && !(x.namespace==="id" && (x.kind==="platform" || x.kind==="cartridge-machine" || x.kind==="fixture-subset"))) body.append(el("p",x.degraded));
+  if (x.degraded && !(isOfficialPlatformListing(x) || isOfficialCartridgeMachineListing(x) || isOfficialFixtureSubsetListing(x))) body.append(el("p",x.degraded));
   info.append(el("h2","Session profile"),facts([
     ["Intended for",x.audience],["Target users",x.capacity],["Catalog topology",x.topology],["Shards",x.shards],
     ["Server ticks/s",x.tickRate],["Target server FPS",x.serverFps],
@@ -3581,6 +3731,7 @@ function leave(hidden = false) {
     activeTopic = previous.topic || "";
     activeTag = previous.tag || "";
     activeMechanic = previous.mechanic || "";
+    activeMood = previous.mood || "";
     $("#search").value = previous.search;
     $("#platform").value = previous.platform;
     browse(previous.id);
@@ -3737,13 +3888,10 @@ async function start() {
     people:document.body.hasAttribute("data-people") && !hasOverride(params),
     chooseListing(item) {
       if (!entries().includes(item)) return;
-      tab = "all";
-      publisher = "";
-      $("#search").value = $("#platform").value = "";
-      browse(item.id);
+      jumpToListing(item.id, false);
       if (item.namespace === "id" && item.launch && item.shards === 1 && selected() === item)
         launch(item,1).catch(report);
-      else $("#detail").scrollIntoView({block:"start"});
+      else focusListing();
     },
   });
   openIdShortcut = (raw) => showID.open(raw);
@@ -3813,6 +3961,8 @@ async function start() {
     tab = b.dataset.tab;
     if (tab === "saved") {
       shelf = "saved";
+      activeMood = activeGenre = $("#directory-genre").value = "";
+      syncGenreUrl("");
       $("#search").value = $("#platform").value = "";
     }
     browse();

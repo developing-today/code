@@ -37,7 +37,13 @@ fn arb_sequenced_event_payload() -> impl Strategy<Value = (u8, u64, String, Vec<
     )
 }
 
-fn build_sequenced_event(seq: u64, kind_tag: u8, participant_id: u64, text: String, bytes: Vec<u8>) -> FixtureEvent {
+fn build_sequenced_event(
+    seq: u64,
+    kind_tag: u8,
+    participant_id: u64,
+    text: String,
+    bytes: Vec<u8>,
+) -> FixtureEvent {
     match kind_tag % 4 {
         0 => FixtureEvent::Chat {
             sequence: seq,

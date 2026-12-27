@@ -2,8 +2,8 @@
 
 - **Batch**: `21513-b702`
 - **Track / Cells**: Track E (`E928-E930`)
-- **Primary Source**: [RFC 9816](https://www.rfc-editor.org/info/rfc9816/) -- *Usage and Applicability of BGP Link State (BGP-LS) Shortest Path First (SPF) Routing in Data Centers* (Informational, July 2025, IETF LSVR Working Group; K. Patel, A. Lindem, S. Zandi, G. Dawra, J. Dong; DOI `10.17487/RFC9816`)
-- **Companion Specification**: [RFC 9815](https://www.rfc-editor.org/info/rfc9815/) (*BGP Link State (BGP-LS) Shortest Path First (SPF) Routing*)
+- **Primary Source**: [RFC 9816](https://www.rfc-editor.org/info/rfc9816/) -- _Usage and Applicability of BGP Link State (BGP-LS) Shortest Path First (SPF) Routing in Data Centers_ (Informational, July 2025, IETF LSVR Working Group; K. Patel, A. Lindem, S. Zandi, G. Dawra, J. Dong; DOI `10.17487/RFC9816`)
+- **Companion Specification**: [RFC 9815](https://www.rfc-editor.org/info/rfc9815/) (_BGP Link State (BGP-LS) Shortest Path First (SPF) Routing_)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
 ## 1. Scope and Problem Statement
@@ -24,11 +24,11 @@ RFC 9816 provides deployment guidance complementing RFC 9815 by showing how BGP-
 
 RFC 9816 Section 5.2 contrasts dense single-hop peering with sparse peering models:
 
-| Peering Model | Link Liveness | Session Topology | Operational Trade-Off |
-| --- | --- | --- | --- |
-| Dense single-hop (RFC 7938) | BGP session per link (+ optional BFD) | One session per L3 fabric link | Simple liveness coupling; high session count on 32/64-way ECMP fabrics |
-| Sparse fabric peering | BFD (RFC 5880) + LAGs (IEEE 802.1AX) | Subset of links forming a biconnected graph | Reduces control-plane sessions while maintaining flooding redundancy |
-| Controller-based multi-hop | BFD + out-of-band/discovered controller reachability | Multi-hop sessions to 2+ controllers | Decouples control plane from data path; requires bootstrap reachability |
+| Peering Model               | Link Liveness                                        | Session Topology                            | Operational Trade-Off                                                   |
+| --------------------------- | ---------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------- |
+| Dense single-hop (RFC 7938) | BGP session per link (+ optional BFD)                | One session per L3 fabric link              | Simple liveness coupling; high session count on 32/64-way ECMP fabrics  |
+| Sparse fabric peering       | BFD (RFC 5880) + LAGs (IEEE 802.1AX)                 | Subset of links forming a biconnected graph | Reduces control-plane sessions while maintaining flooding redundancy    |
+| Controller-based multi-hop  | BFD + out-of-band/discovered controller reachability | Multi-hop sessions to 2+ controllers        | Decouples control plane from data path; requires bootstrap reachability |
 
 For sparse peering in Clos fabrics, RFC 9816 Section 5.2.2 defines the **Biconnected Graph Heuristic**:
 

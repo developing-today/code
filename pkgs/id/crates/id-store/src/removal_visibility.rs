@@ -203,7 +203,8 @@ mod tests {
     #[test]
     #[expect(clippy::expect_used)]
     fn serde_rejects_unknown_fields_on_removal_visibility() {
-        let mut record = RemovalVisibility::kept("c7", ContentKind::Document, MembershipState::Voided);
+        let mut record =
+            RemovalVisibility::kept("c7", ContentKind::Document, MembershipState::Voided);
         record.hide = Some(directive());
 
         let mut rec_val = serde_json::to_value(&record).expect("serialise record");

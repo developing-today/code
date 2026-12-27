@@ -2,8 +2,9 @@
 // Oracle: an independent JavaScript port of the exact geometry (numbers
 // a + b*sqrt(2) held as integer pairs), the seeded silhouette, convex clipping,
 // the move rules, the board picture and the hash must match the browser WASM
-// records after every command. Hints and a hand-played route that swaps the
-// matching pieces must both count as solved, and snapshots must round trip.
+// records after every command, with levels, the move budget, capped hints and
+// debt. A hand-played route that swaps the matching pieces must count as
+// solved, and snapshots must round trip.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
@@ -142,11 +143,12 @@ const bounds = polys => {
 };
 const shapesOf = poses => poses.map((p, i) => pieceCorners(i, p));
 // Seeded silhouette: the square with pieces moved to touch the rest, then turned and flipped as a whole.
-function silhouette(puzzle) {
+function silhouette(puzzle, level) {
   let r = BigInt.asUintN(64, BigInt(puzzle)) ^ 7046029254386353131n;
   const roll = n => { r = xs(r); return Number(r % BigInt(n)); };
   let poses = SQUARE;
-  for (let step = 0; step < 8; step++) {
+  // Higher levels move more pieces: 7 + level rounds (8 at level 1).
+  for (let step = 0; step < 7 + level; step++) {
     const i = roll(7);
     for (let tries = 0; tries < 24; tries++) {
       const b = bounds(shapesOf(poses));
@@ -174,12 +176,17 @@ function silhouette(puzzle) {
   return poses.map(p => ({ ...p, at: padd(p.at, pt(dx, dy)) }));
 }
 
-const HELP = "L1 L2 M S1 S2 Q P, then e/ne/n/nw/w/sw/s/se [1-12], turn [cw], or flip; hint, new, reset";
-function newPuzzle(seed, puzzle) {
-  const target = silhouette(puzzle);
-  return { seed: BigInt(seed), puzzle: BigInt.asUintN(64, BigInt(puzzle)), target, poses: TRAY, moves: 0, hints: 0, solved: false, message: "Fit all seven pieces into the outline.", history: [] };
+const HELP = "Send a Buttons command exactly as shown, or type: <piece> e/ne/n/nw/w/sw/s/se [1-12], <piece> turn [cw], <piece> flip, hint, undo, new, reset. A bare piece name focuses it; its one-step moves fill the second Buttons row.";
+const MAX_HINTS = 3, MAX_LEVEL = 8, MAX_DEBT = 9999;
+const budgetFor = l => (l <= 1 ? 36 : l >= MAX_LEVEL ? 22 : 38 - 2 * l);
+const budget = m => budgetFor(m.level);
+const addDebt = (d, c) => Math.min(MAX_DEBT, d + c);
+const hintCharge = h => (h === 0 ? 50 : h === 1 ? 100 : 200);
+const FIT = "Fit all seven pieces into the outline.";
+function freshPuzzle(seed, puzzle, level, debt, history, message) {
+  return { seed: BigInt(seed), puzzle: BigInt.asUintN(64, BigInt(puzzle)), target: silhouette(puzzle, level), poses: TRAY, moves: 0, hints: 0, solved: false, failed: false, level, debt, focus: 0, past: [], notice: "", message, history };
 }
-const init = seed => newPuzzle(seed, seed);
+const init = seed => freshPuzzle(seed, seed, 1, 0, [], FIT);
 const same = (a, b) => a.rot === b.rot && a.flip === b.flip && JSON.stringify(a.at) === JSON.stringify(b.at);
 function progress(m) {
   const mine = shapesOf(m.poses), goal = shapesOf(m.target);
@@ -188,60 +195,119 @@ function progress(m) {
   for (let i = 0; i < 7; i++) for (let j = i + 1; j < 7; j++) if (!isZero(overlap2(mine[i], mine[j]))) overlaps++;
   return { inside, overlaps };
 }
+function grade(m) {
+  if (m.failed) return "F";
+  if (!m.solved) return "-";
+  if (m.hints === 0 && m.moves <= 16 && m.debt === 0) return "S";
+  if (m.hints <= 1 && m.moves <= 22 && m.debt < 50) return "A";
+  if (m.hints <= 2 && m.moves <= 28 && m.debt < 150) return "B";
+  if (m.hints <= MAX_HINTS && m.moves <= budget(m) && m.debt < 300) return "C";
+  return "D";
+}
+function score(m) {
+  const p = progress(m), bonus = m.level > 1 ? (m.level - 1) * 50 : 0;
+  const base = p.inside * 100 + (m.solved ? 500 : 0) + bonus, penalty = p.overlaps * 25 + m.hints * 50 + m.debt;
+  return base > penalty ? base - penalty : 0;
+}
+const movesLeft = m => Math.max(0, budget(m) - m.moves);
+const over = m => m.solved || m.failed;
+const started = m => m.moves > 0 || m.hints > 0 || m.past.length > 0;
 const DIRS = { e: 0, right: 0, ne: 1, n: 2, up: 2, nw: 3, w: 4, left: 4, sw: 5, s: 6, down: 6, se: 7 };
 const DIR_NAMES = ["e", "ne", "n", "nw", "w", "sw", "s", "se"];
 function parse(raw) {
-  if (Buffer.byteLength(raw) > 200) return null;
-  const a = raw.replace(/[A-Z]/g, c => c.toLowerCase()).split(" ").filter(x => x !== "");
-  if (a.length === 1 && ["hint", "new", "reset"].includes(a[0])) return { k: a[0] };
-  const piece = NAMES.findIndex(n => n.toLowerCase() === a[0]);
-  if (piece < 0 || a.length < 2 || a.length > 3) return null;
-  if (a[1] === "flip" && a.length === 2) return { k: "flip", piece };
-  if (a[1] === "turn" && (a.length === 2 || a[2] === "ccw")) return { k: "turn", piece, by: 1 };
+  if (Buffer.byteLength(raw) > 200) return { k: "invalid" };
+  const a = raw.replace(/[A-Z]/g, c => c.toLowerCase()).replace(/\t/g, " ").split(" ").filter(x => x !== "");
+  const n = a.length, piece = NAMES.findIndex(x => x.toLowerCase() === a[0]);
+  if (n === 1 && a[0] === "hint") return { k: "hint" };
+  if (n === 1 && a[0] === "undo") return { k: "undo" };
+  if (n === 1 && (a[0] === "new" || a[0] === "next")) return { k: "new" };
+  if (n === 1 && a[0] === "reset") return { k: "reset" };
+  if (n === 1 && piece >= 0) return { k: "focus", piece };
+  if (piece < 0 || n < 2 || n > 3) return { k: "invalid" };
+  if (a[1] === "flip" && n === 2) return { k: "flip", piece };
+  if (a[1] === "turn" && (n === 2 || a[2] === "ccw")) return { k: "turn", piece, by: 1 };
   if (a[1] === "turn" && a[2] === "cw") return { k: "turn", piece, by: 7 };
   if (Object.hasOwn(DIRS, a[1])) {
-    const n = a.length === 3 ? (/^[0-9]{1,2}$/.test(a[2]) ? Number(a[2]) : 0) : 1;
-    if (n < 1 || n > 12) return null;
-    return { k: "move", piece, dir: DIRS[a[1]], n };
+    const times = n === 3 ? (/^[0-9]{1,2}$/.test(a[2]) && Number(a[2]) >= 1 && Number(a[2]) <= 12 ? Number(a[2]) : 0) : 1;
+    return times === 0 ? { k: "invalid" } : { k: "move", piece, dir: DIRS[a[1]], n: times };
   }
-  return null;
+  return { k: "invalid" };
 }
 function canonical(c) {
   switch (c.k) {
     case "move": return `${NAMES[c.piece]} ${DIR_NAMES[c.dir]}${c.n > 1 ? " " + c.n : ""}`;
     case "turn": return `${NAMES[c.piece]} turn${c.by === 7 ? " cw" : ""}`;
     case "flip": return `${NAMES[c.piece]} flip`;
+    case "focus": return NAMES[c.piece];
     default: return c.k;
   }
 }
+// A refusal changes only the notice; it costs nothing and is never taped.
+const refuse = (m, notice) => ({ ...m, notice });
+const record = (m, c) => ({ ...m, notice: "", history: [...m.history, canonical(c)] });
 function settle(m, poses, message) {
-  const moved = { ...m, poses, moves: m.moves + 1, message };
+  const moved = { ...m, poses, moves: m.moves + 1, message, notice: "", past: [...m.past, { poses: m.poses, moves: m.moves }] };
   const p = progress(moved);
-  return p.inside === 7 && p.overlaps === 0 ? { ...moved, solved: true, message: `Solved in ${moved.moves} moves${m.hints ? ` with ${m.hints} hint${m.hints === 1 ? "" : "s"}` : ""}.` } : moved;
+  if (p.inside === 7 && p.overlaps === 0) {
+    const done = { ...moved, solved: true, debt: Math.max(0, moved.debt - 40) };
+    const tail = m.hints === 0 ? "" : m.hints === 1 ? " with 1 hint" : ` with ${m.hints} hints`;
+    return { ...done, message: `Solved in ${moved.moves} moves${tail}. Grade ${grade(done)}.` };
+  }
+  if (moved.moves >= budget(m)) {
+    const lost = { ...moved, failed: true, debt: addDebt(moved.debt, 50) };
+    return { ...lost, message: `Out of moves (${budget(m)}) - puzzle lost. Grade F, debt now ${lost.debt}. [reset] retries this puzzle, [new] drops a level.` };
+  }
+  return moved;
 }
-function applyCmd(m, c) {
-  if (c.k === "reset") return init(m.seed);
-  if (c.k === "new") return newPuzzle(m.seed, xs(m.puzzle));
-  if (m.solved) return null;
+const OVER = "ERROR: this puzzle is over - nothing changed. Use [new] or [reset].";
+function step(m, c) {
+  switch (c.k) {
+    case "invalid": return refuse(m, `ERROR: unknown command - nothing changed. Send a Buttons command exactly as shown, e.g. [${NAMES[m.focus]} e] or [hint].`);
+    case "reset": {
+      if (!over(m) && !started(m)) return refuse(m, "ERROR: already at the start of this puzzle - nothing changed.");
+      const charge = m.solved ? 60 : m.failed ? 10 : 20 + 10 * m.hints, debt = addDebt(m.debt, charge);
+      return freshPuzzle(m.seed, m.puzzle, m.level, debt, [...m.history, "reset"], `Reset: same puzzle, same level, debt +${charge} (now ${debt}). ${FIT}`);
+    }
+    case "undo": {
+      if (over(m)) return refuse(m, "ERROR: this puzzle is over - undo cannot reopen it. Use [new] or [reset].");
+      if (!m.past.length) return refuse(m, "ERROR: nothing to undo - nothing changed.");
+      const f = m.past[m.past.length - 1], debt = addDebt(m.debt, 15);
+      return { ...m, poses: f.poses, moves: f.moves, past: m.past.slice(0, -1), debt, notice: "", message: `Undone. Debt +15 (now ${debt}); hints and debt are not refunded.`, history: [...m.history, "undo"] };
+    }
+    case "new": {
+      const level = m.solved ? Math.min(MAX_LEVEL, m.level + 1) : m.failed ? Math.max(1, m.level - 1) : m.level;
+      const debt = addDebt(m.debt, over(m) ? 0 : 60);
+      const message = m.solved ? `Level ${level}: more scrambled silhouette, ${budgetFor(level)} moves. ${FIT}`
+        : m.failed ? `Level ${level}: eased silhouette, ${budgetFor(level)} moves. ${FIT}` : `Skipped: debt +60 (now ${debt}), level unchanged. ${FIT}`;
+      return freshPuzzle(m.seed, xs(m.puzzle), level, debt, [...m.history, "new"], message);
+    }
+    case "focus":
+      if (over(m)) return refuse(m, OVER);
+      if (c.piece === m.focus) return refuse(m, `ERROR: ${NAMES[c.piece]} is already focused - nothing changed.`);
+      return { ...record(m, c), focus: c.piece, message: `Focused ${NAMES[c.piece]} - its moves are in the second Buttons row.` };
+  }
+  if (over(m)) return refuse(m, OVER);
   if (c.k === "hint") {
+    if (m.hints >= MAX_HINTS) return refuse(m, `ERROR: hints exhausted (${MAX_HINTS}/${MAX_HINTS}) - nothing changed. Finish by hand, or [reset]/[new] at a debt cost.`);
     const i = m.poses.findIndex((p, k) => !same(p, m.target[k]));
-    if (i < 0) return null;
-    return settle({ ...m, hints: m.hints + 1 }, m.poses.map((p, k) => (k === i ? m.target[i] : p)), `Hint: ${NAMES[i]} is in place.`);
+    if (i < 0) return refuse(m, "ERROR: every piece already matches the outline - nothing changed.");
+    const charge = hintCharge(m.hints);
+    const hinted = { ...record(m, c), hints: m.hints + 1, debt: addDebt(m.debt, charge), focus: i };
+    return settle(hinted, m.poses.map((p, k) => (k === i ? m.target[i] : p)), `Hint: ${NAMES[i]} is in place. Debt +${charge} (now ${hinted.debt}).`);
   }
   const old = m.poses[c.piece];
-  let pose;
-  if (c.k === "flip") pose = { ...old, flip: old.flip ^ 1 };
-  else if (c.k === "turn") pose = { ...old, rot: (old.rot + c.by) % 8 };
-  else { let at = old.at; for (let k = 0; k < c.n; k++) at = padd(at, STEPS[c.dir]); pose = { ...old, at }; }
-  if (!fits(pieceCorners(c.piece, pose))) return null;
-  const verb = c.k === "flip" ? "flipped" : c.k === "turn" ? "turned" : "moved";
-  return settle(m, m.poses.map((p, k) => (k === c.piece ? pose : p)), `${NAMES[c.piece]} ${verb}.`);
+  let pose, verb;
+  if (c.k === "flip") { pose = { ...old, flip: 1 - old.flip }; verb = "flipped"; }
+  else if (c.k === "turn") { pose = { ...old, rot: (old.rot + c.by) % 8 }; verb = "turned"; }
+  else { let at = old.at; for (let k = 0; k < c.n; k++) at = padd(at, STEPS[c.dir]); pose = { ...old, at }; verb = "moved"; }
+  if (!fits(pieceCorners(c.piece, pose))) return refuse(m, `ERROR: ${canonical(c)} would leave the board - nothing changed, no move spent.`);
+  return settle({ ...record(m, c), focus: c.piece }, m.poses.map((p, k) => (k === c.piece ? pose : p)), `${NAMES[c.piece]} ${verb}.`);
 }
+const update = (m, raw) => step(m, parse(raw));
+// The next model, or null when the command is refused (only the notice changes).
 function apply(m, raw) {
-  const c = parse(raw); if (!c) return null;
-  const next = applyCmd(m, c); if (!next) return null;
-  if (c.k === "reset") return next;
-  return { ...next, history: [...m.history, canonical(c)] };
+  const next = update(m, raw);
+  return next.history === m.history && next.moves === m.moves && next.notice !== "" && next.poses === m.poses ? null : next;
 }
 const inPoly = (poly, x, y) => poly.every((a, i) => sign(cross(psub(poly[(i + 1) % poly.length], a), psub(pt(x, y), a))) >= 0);
 // One character per quarter unit across and half a unit down, sampled at points that never lie on an edge.
@@ -258,15 +324,31 @@ function boardLines(m) {
   }
   return lines;
 }
-function view(m) {
+const goalLine = m => `GOAL: fit all 7 pieces inside the outline with no overlaps within ${budget(m)} moves. Solve, then [new] raises the level; run out and [new] eases it. Hints, undo, reset and skipping all add debt.`;
+function dangerLine(m) {
   const p = progress(m);
-  const state = m.solved ? "solved" : "playing";
+  if (m.failed) return `DANGER: out of moves - [reset] retries this puzzle (debt +10), [new] drops a level. Debt ${m.debt} carries either way.`;
+  if (m.solved) return `DANGER: none - solved, grade ${grade(m)}. [new] raises the level; [reset] retrying for a better grade costs debt +60.`;
+  if (movesLeft(m) <= 5) return `DANGER: ${movesLeft(m)} moves left before this puzzle is lost (grade F, debt +50).`;
+  if (p.overlaps > 0) return `DANGER: ${p.overlaps} overlapping pair(s) - a solve needs zero overlaps, and each pair costs score.`;
+  if (m.hints >= MAX_HINTS) return `DANGER: hints exhausted (${MAX_HINTS}/${MAX_HINTS}) - finish by hand, or pay debt to [reset]/[new].`;
+  return `DANGER: none yet - [hint] costs escalating debt (50/100/200, max ${MAX_HINTS}), [undo] +15, skipping with [new] +60.`;
+}
+const row = cmds => `Buttons: ${cmds.map(c => `[${c}]`).join(" ")}`;
+function buttons(m) {
+  if (over(m)) return row(["new", "reset"]);
+  const name = NAMES[m.focus], old = m.poses[m.focus], ok = pose => fits(pieceCorners(m.focus, pose));
+  const controls = [...NAMES.filter(x => x !== name), ...(m.hints < MAX_HINTS ? ["hint"] : []), ...(m.past.length ? ["undo"] : []), "new", ...(started(m) ? ["reset"] : [])];
+  const steps = DIR_NAMES.filter((_, d) => ok({ ...old, at: padd(old.at, STEPS[d]) })).map(d => `${name} ${d}`);
+  const more = [...(ok({ ...old, rot: (old.rot + 1) % 8 }) ? [`${name} turn`] : []), ...(ok({ ...old, rot: (old.rot + 7) % 8 }) ? [`${name} turn cw`] : []), ...(ok({ ...old, flip: 1 - old.flip }) ? [`${name} flip`] : [])];
+  return `${row(controls)}\n${row([...steps, ...more])}`;
+}
+function view(m) {
+  const p = progress(m), state = m.solved ? "solved" : m.failed ? "failed" : "playing";
   return [
-    `TANGRAM  seed=${m.seed}  puzzle ${m.puzzle}  ${state}`,
-    ...boardLines(m),
-    `Inside the outline ${p.inside}/7 · Overlaps ${p.overlaps} · Moves ${m.moves} · Hints ${m.hints}`,
-    m.message,
-    HELP,
+    `TANGRAM  Level ${m.level}  ${state}`, goalLine(m), ...boardLines(m),
+    `Score ${score(m)} · Grade ${grade(m)} · Inside the outline ${p.inside}/7 · Overlaps ${p.overlaps} · Moves ${m.moves}/${budget(m)} · Hints ${m.hints}/${MAX_HINTS} · Debt ${m.debt} · Focus ${NAMES[m.focus]}`,
+    m.message, ...(m.notice ? [m.notice] : []), dangerLine(m), buttons(m), HELP,
   ].join("\n");
 }
 const enc = x => [BigInt.asUintN(64, BigInt(x[0])), BigInt.asUintN(64, BigInt(x[1]))];
@@ -280,32 +362,62 @@ const poseText = (i, p) => `${NAMES[i]} turn ${p.rot} flip ${p.flip} at ${qtext(
 function rec(m) {
   const p = progress(m);
   return {
-    app_id: "tangram", seed: Number(m.seed), puzzle: m.puzzle.toString(), pieces: m.poses.map((x, i) => poseText(i, x)),
-    inside: p.inside, overlaps: p.overlaps, moves: m.moves, hints: m.hints, solved: m.solved, message: m.message,
-    view_board: boardLines(m).join("\n"), hash: hash(m).toString(), history_length: m.history.length,
+    app_id: "tangram", level: m.level, debt: m.debt, grade: grade(m), score: score(m), budget: budget(m), moves_left: movesLeft(m), focus: NAMES[m.focus],
+    failed: m.failed, notice: m.notice, pieces: m.poses.map((x, i) => poseText(i, x)), inside: p.inside, overlaps: p.overlaps, moves: m.moves, hints: m.hints,
+    solved: m.solved, message: m.message, view_board: boardLines(m).join("\n"), hash: hash(m).toString(), history_length: m.history.length,
   };
 }
 
-// Single-step commands that carry piece `from` to the target pose of piece `to`,
-// taking whichever remaining step still fits on the board.
-function route(m, from, to) {
-  const name = NAMES[from], t = m.target[to], o = m.poses[from];
+// The cheapest pose of piece `from` that covers exactly the outline of
+// piece `to`: a symmetric piece has several (rot, flip, at) poses with one
+// shape, so the route need not undo a flip the outline does not show.
+const key = poly => poly.map(([x, y]) => `${x}:${y}`).sort().join(" ");
+const lowest = poly => poly.reduce((best, p) => (sign(sub(p[0], best[0])) < 0 || (isZero(sub(p[0], best[0])) && sign(sub(p[1], best[1])) < 0) ? p : best));
+function cheapestPose(m, from, to) {
+  const o = m.poses[from], goal = pieceCorners(to, m.target[to]), want = key(goal), low = lowest(goal);
+  let best = null;
+  for (let rot = 0; rot < 8; rot++) for (let flip = 0; flip < 2; flip++) {
+    const here = pieceCorners(from, { rot, flip, at: o.at }), shift = psub(low, lowest(here));
+    const at = padd(o.at, shift);
+    if (key(pieceCorners(from, { rot, flip, at })) !== want) continue;
+    const plan = steps(o, { rot, flip, at });
+    if (plan && (!best || plan.cost < best.cost)) best = plan;
+  }
+  return best;
+}
+// The flip, turns and runs that take pose o to pose t, or null when the
+// offset is not a whole number of steps.
+function steps(o, t) {
   const dx = [t.at[0][0] - o.at[0][0], t.at[0][1] - o.at[0][1]], dy = [t.at[1][0] - o.at[1][0], t.at[1][1] - o.at[1][1]];
   const u = dx[1] / 4, v = dy[1] / 4, pr = (u + v) / 2, sq = (u - v) / 2, ex = dx[0] / 8, ey = dy[0] / 8;
+  if (![pr, sq, ex, ey].every(Number.isInteger)) return null;
   const left = {};
   const need = (d, n) => { if (n) left[d] = n; };
   need(pr >= 0 ? "ne" : "sw", Math.abs(pr)); need(sq >= 0 ? "se" : "nw", Math.abs(sq));
   need(ex >= 0 ? "e" : "w", Math.abs(ex)); need(ey >= 0 ? "n" : "s", Math.abs(ey));
-  let flip = t.flip !== o.flip, turns = (t.rot - o.rot + 8) % 8;
+  const flip = t.flip !== o.flip, raw = (t.rot - o.rot + 8) % 8, cw = raw > 4, turns = cw ? 8 - raw : raw;
+  const cost = (flip ? 1 : 0) + turns + Object.values(left).reduce((c, n) => c + Math.ceil(n / 12), 0);
+  return { left, flip, turns, cw, cost };
+}
+// Commands that carry piece `from` onto the outline of piece `to`, taking
+// the longest run in each direction that still fits on the board.
+function route(m, from, to) {
+  const name = NAMES[from], plan = cheapestPose(m, from, to);
+  if (!plan) throw new Error(`no pose of ${name} covers ${NAMES[to]}`);
+  let { left, flip, turns } = plan;
   const out = [];
   let cur = m;
-  for (let guard = 0; guard < 200; guard++) {
-    const options = [...(flip ? [`${name} flip`] : []), ...(turns ? [`${name} turn`] : []), ...Object.keys(left).map(d => `${name} ${d}`)];
+  for (let guard = 0; guard < 200 && !over(cur); guard++) {
+    // Longest runs first, across every direction still owed.
+    const runs = Object.keys(left).flatMap(d => Array.from({ length: Math.min(left[d], 12) }, (_, k) => [Math.min(left[d], 12) - k, d]))
+      .sort((a, b) => b[0] - a[0]).map(([n, d]) => (n > 1 ? `${name} ${d} ${n}` : `${name} ${d}`));
+    const options = [...(flip ? [`${name} flip`] : []), ...(turns ? [`${name} turn${plan.cw ? " cw" : ""}`] : []), ...runs];
     if (!options.length) break;
     const c = options.find(c => apply(cur, c));
     if (!c) throw new Error(`stuck moving ${name}`);
     cur = apply(cur, c); out.push(c);
-    if (c.endsWith("flip")) flip = false; else if (c.endsWith("turn")) turns--; else { const d = c.split(" ")[1]; if (!--left[d]) delete left[d]; }
+    const w = c.split(" ");
+    if (w[1] === "flip") flip = false; else if (w[1] === "turn") turns--; else { const n = Number(w[2] ?? 1); left[w[1]] -= n; if (!left[w[1]]) delete left[w[1]]; }
   }
   return { cmds: out, model: cur };
 }
@@ -319,29 +431,35 @@ let checked = 0;
 function agree(app, ref, label) {
   const got = app.records(), want = rec(ref);
   for (const key of Object.keys(want)) assert.deepEqual(got[key], want[key], `${label}: ${key}`);
-  assert.equal(got.app_result.outcome, ref.solved ? "finished" : "in_progress", `${label}: outcome`);
+  assert.equal(got.app_result.outcome, ref.solved ? "finished" : ref.failed ? "failed" : "in_progress", `${label}: outcome`);
+  // The seed and puzzle number would regenerate the outline, so neither is public.
+  assert.ok(!("seed" in got) && !("puzzle" in got), `${label}: seed or puzzle leaked`);
+  assert.equal(app.view(), view(ref), `${label}: view`);
   checked++;
 }
+// The notice rides in the snapshot; a refused command changes nothing else.
+const settled = snap => { const { notice, ...rest } = JSON.parse(snap); return JSON.stringify(rest); };
 async function drive(app, ref, commands, label) {
   for (const cmd of commands) {
-    const before = app.snapshot();
+    const before = settled(app.snapshot());
     app.update(1, cmd);
-    const next = apply(ref, cmd);
-    if (next) ref = next;
-    else assert.equal(app.snapshot(), before, `${label}: rejected ${cmd} changed state`);
+    const next = update(ref, cmd);
+    if (!apply(ref, cmd)) assert.equal(settled(app.snapshot()), before, `${label}: refused ${cmd} changed state`);
+    ref = next;
     agree(app, ref, `${label} after ${cmd}`);
   }
   return ref;
 }
 
 const VERBS = ["e", "ne", "n", "nw", "w", "sw", "s", "se", "up", "down", "left", "right", "turn", "turn cw", "turn ccw", "flip"];
-const NOISE = ["", "fly", "L3 e", "L1", "L1 e 0", "L1 e 13", "hint now", "q turn left", "P s 3 4", "L1 constructor"];
+const NOISE = ["", "fly", "L3 e", "L1 e 0", "L1 e 13", "hint now", "q turn left", "P s 3 4", "L1 constructor", "undo"];
+let byHand = 0;
 for (const seed of [0, 1, 7, 42, 2026]) {
-  // A seeded random session of moves, turns, flips, hints and noise.
+  // A seeded random session of moves, turns, flips, focus, hints and noise;
+  // it usually runs the 36-move budget out and loses the puzzle.
   const app = await WebWasmApp.instantiate(bytes, BigInt(seed));
   let ref = init(seed);
   agree(app, ref, `seed ${seed} start`);
-  assert.equal(app.view(), view(ref), `seed ${seed}: view`);
   let r = BigInt(seed) + 77n;
   const script = [];
   for (let k = 0; k < 60; k++) {
@@ -350,43 +468,44 @@ for (const seed of [0, 1, 7, 42, 2026]) {
     const count = 1 + Number((r >> 30n) % 4n);
     if (kind === 0) script.push("hint");
     else if (kind === 1) script.push(NOISE[Number((r >> 40n) % 10n)]);
+    else if (kind === 2) script.push(piece);
     else if (kind < 8 && !verb.startsWith("turn") && verb !== "flip") script.push(`${piece.toLowerCase()} ${verb} ${count}`);
     else script.push(`${piece} ${verb}`);
   }
   ref = await drive(app, ref, script, `seed ${seed}`);
-  assert.equal(app.view(), view(ref), `seed ${seed}: view after play`);
   const saved = app.snapshot();
   const resumed = await WebWasmApp.instantiate(bytes, 5n);
   resumed.restore(saved);
   assert.equal(resumed.snapshot(), saved, `seed ${seed}: snapshot round trip`);
   assert.equal(resumed.view(), app.view(), `seed ${seed}: restored view`);
 
-  // Hints finish the puzzle, after which only new and reset are taken.
-  ref = await drive(app, ref, Array(7).fill("hint"), `seed ${seed} hints`);
-  assert.equal(app.records().solved, true, `seed ${seed}: hints solve`);
-  const done = app.snapshot();
-  app.update(1, "hint");
-  app.update(1, "L1 e");
-  assert.equal(app.snapshot(), done, `seed ${seed}: a solved puzzle must not change`);
-
-  // Playing it by hand with the two large and the two small triangles
-  // swapped is just as good a solution.
-  const fresh = await WebWasmApp.instantiate(bytes, BigInt(seed));
-  const { cmds, model } = solveSwapped(init(seed));
-  assert.equal(model.solved, true, `seed ${seed}: the swapped route solves`);
-  await drive(fresh, init(seed), cmds, `seed ${seed} by hand`);
-  assert.equal(fresh.records().hints, 0, `seed ${seed}: no hints used`);
-  assert.equal(fresh.records().solved, true, `seed ${seed}: solved by hand`);
+  // Reset to the same puzzle, then play it by hand with the two large and
+  // the two small triangles swapped: just as good a solution.
+  ref = await drive(app, ref, ["reset"], `seed ${seed} reset`);
+  const { cmds, model } = solveSwapped(ref);
+  ref = await drive(app, ref, cmds, `seed ${seed} by hand`);
+  assert.equal(ref.solved, model.solved);
+  if (ref.solved) {
+    byHand++;
+    assert.equal(app.records().hints, 0, `seed ${seed}: no hints used`);
+    // A solved puzzle takes only new and reset; new raises the level.
+    ref = await drive(app, ref, ["hint", "L1 e", "undo", "new"], `seed ${seed} solved`);
+    assert.equal(app.records().level, 2, `seed ${seed}: new after a solve raises the level`);
+  }
+  // Hints are capped at three per puzzle, however they are spent.
+  ref = await drive(app, ref, ["hint", "hint", "undo", "hint", "hint"], `seed ${seed} hints`);
+  assert.ok(app.records().hints <= 3, `seed ${seed}: at most three hints`);
 }
+// An outline turned by an odd multiple of 45 degrees puts every piece an
+// irrational offset away, which takes more commands than the 36-move budget
+// allows without hints; seeds 0 and 1 are turned evenly and must solve.
+assert.ok(byHand >= 2, `the swapped route should solve the evenly turned seeds by hand (${byHand} of 5)`);
 
 // A new puzzle, reset and illegal input.
 const app = await WebWasmApp.instantiate(bytes, 9n);
-await drive(app, init(9), ["L1 w 2", "new", "hint", "new", "reset", "Q n"], "new and reset");
+await drive(app, init(9), ["L1 w 2", "new", "hint", "new", "reset", "Q n", "reset"], "new and reset");
 const quiet = await WebWasmApp.instantiate(bytes, 3n);
-for (const bad of [...NOISE, "L1 up up", "L1 flip x", "L1 e x", "P s 3", "x".repeat(201)]) {
-  const before = quiet.snapshot();
-  quiet.update(1, bad);
-  assert.equal(quiet.snapshot(), before, `illegal command changed state: ${bad}`);
-}
-assert.ok(quiet.view().startsWith("TANGRAM  seed=3"));
-console.log(`Tangram web WASM matched the reference after ${checked} checks across 5 seeds`);
+await drive(quiet, init(3), [...NOISE, "L1", "L1 up up", "L1 flip x", "L1 e x", "P s 3", "x".repeat(201), "reset"], "illegal input");
+assert.equal(quiet.records().history_length, 0, "illegal input is never taped");
+assert.ok(quiet.view().startsWith("TANGRAM  Level 1  playing"));
+console.log(`Tangram web WASM matched the reference after ${checked} checks across 5 seeds, ${byHand} solved by hand`);

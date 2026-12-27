@@ -109,7 +109,7 @@ checks the SQLite snapshot before filing it under `db-backups/d1/`.
 
 ## Future ideas not yet specced
 
-- ~~A single owning epic for the whole backups family (register X19 note).~~ *(Resolved by the ratified P8 Storage program in `doc/living/storage-program.md`, tracking epic developing-today/code#8805.)*
+- ~~A single owning epic for the whole backups family (register X19 note).~~ _(Resolved by the ratified P8 Storage program in `doc/living/storage-program.md`, tracking epic developing-today/code#8805.)_
 
 ## Links
 

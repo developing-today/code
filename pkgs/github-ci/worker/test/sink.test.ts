@@ -140,7 +140,9 @@ describe("advanceSnapshot default_branch guard (#6945)", () => {
     expect(captured).toHaveLength(1);
     expect(captured[0].sql).not.toContain("head_sha");
     expect(captured[0].sql).toContain("WHERE agent_repo_snapshots.fetched_at IS NULL");
-    expect(captured[0].sql).toContain("strftime('%Y-%m-%dT%H:%M:%fZ', excluded.fetched_at) >= strftime('%Y-%m-%dT%H:%M:%fZ', agent_repo_snapshots.fetched_at)");
+    expect(captured[0].sql).toContain(
+      "strftime('%Y-%m-%dT%H:%M:%fZ', excluded.fetched_at) >= strftime('%Y-%m-%dT%H:%M:%fZ', agent_repo_snapshots.fetched_at)",
+    );
     expect(captured[0].args.map((a) => a.value)).not.toContain(SHA);
   });
 
@@ -182,9 +184,9 @@ describe("advanceSnapshot default_branch guard (#6945)", () => {
   it("both head and !head branches recover from malformed existing fetched_at", async () => {
     const headCaptured: CapturedInsert[] = [];
     vi.stubGlobal("fetch", fakeTurso({ exists: true, defBranch: "main" }, headCaptured));
-    await expect(
-      advanceSnapshot(queueEnv, "developing-today/code", SHA, "refs/heads/main", NOW, "main"),
-    ).resolves.toBe(true);
+    await expect(advanceSnapshot(queueEnv, "developing-today/code", SHA, "refs/heads/main", NOW, "main")).resolves.toBe(
+      true,
+    );
     expect(headCaptured).toHaveLength(1);
     expect(headCaptured[0].sql).toContain("strftime('%Y-%m-%dT%H:%M:%fZ', agent_repo_snapshots.fetched_at) IS NULL");
     expect(headCaptured[0].sql).toContain("strftime('%Y-%m-%dT%H:%M:%fZ', excluded.fetched_at) IS NOT NULL");

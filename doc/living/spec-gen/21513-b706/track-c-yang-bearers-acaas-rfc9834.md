@@ -1,7 +1,7 @@
 # Track C (C934-C936): YANG Data Models for Bearers and Attachment Circuits as a Service (ACaaS) (RFC 9834)
 
 - **Batch**: `21513-b706` (`offset-producer-seat`)
-- **Primary Source**: [RFC 9834](https://www.rfc-editor.org/rfc/rfc9834.txt) (*YANG Data Models for Bearers and Attachment Circuits as a Service (ACaaS)*, Proposed Standard, September 2025, IETF OPSAWG; M. Boucadair, Ed., R. Roberts, Ed., O. Gonzalez de Dios, S. Barguil, B. Wu)
+- **Primary Source**: [RFC 9834](https://www.rfc-editor.org/rfc/rfc9834.txt) (_YANG Data Models for Bearers and Attachment Circuits as a Service (ACaaS)_, Proposed Standard, September 2025, IETF OPSAWG; M. Boucadair, Ed., R. Roberts, Ed., O. Gonzalez de Dios, S. Barguil, B. Wu)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
 ## C934: Core Contract and Service Model Architecture

@@ -42,15 +42,19 @@ class HostedSeedFleetAuthTests(unittest.TestCase):
         # Oracle: token is base64-encoded into GIT_CONFIG_VALUE_0 only; raw token
         # and encoded value are redacted from any raised RuntimeError message.
         secret = "ghs_SUPERSECRET_TOKEN_VALUE_12345"
-        expected_b64 = base64.b64encode(f"x-access-token:{secret}".encode("utf-8")).decode(
-            "ascii"
-        )
+        expected_b64 = base64.b64encode(
+            f"x-access-token:{secret}".encode("utf-8")
+        ).decode("ascii")
         env, redact = hosted_seed_fleet._build_git_auth_env(
             {"GITHUB_SOURCE_TOKEN": secret}
         )
         self.assertEqual(env["GIT_CONFIG_COUNT"], "1")
-        self.assertEqual(env["GIT_CONFIG_KEY_0"], "http.https://github.com/.extraheader")
-        self.assertEqual(env["GIT_CONFIG_VALUE_0"], f"AUTHORIZATION: basic {expected_b64}")
+        self.assertEqual(
+            env["GIT_CONFIG_KEY_0"], "http.https://github.com/.extraheader"
+        )
+        self.assertEqual(
+            env["GIT_CONFIG_VALUE_0"], f"AUTHORIZATION: basic {expected_b64}"
+        )
         self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
         self.assertIn(secret, redact)
         self.assertIn(expected_b64, redact)
@@ -69,10 +73,14 @@ class HostedSeedFleetAuthTests(unittest.TestCase):
         )
         with (
             patch.dict(os.environ, {"GITHUB_SOURCE_TOKEN": secret}, clear=True),
-            patch.object(hosted_seed_fleet.subprocess, "run", return_value=fake_proc) as run_mock,
+            patch.object(
+                hosted_seed_fleet.subprocess, "run", return_value=fake_proc
+            ) as run_mock,
         ):
             with self.assertRaises(RuntimeError) as ctx:
-                hosted_seed_fleet._git(["clone", "--mirror", "--", "https://github.com/o/r.git", "/tmp/x"])
+                hosted_seed_fleet._git(
+                    ["clone", "--mirror", "--", "https://github.com/o/r.git", "/tmp/x"]
+                )
         err_msg = str(ctx.exception)
         self.assertNotIn(secret, err_msg)
         self.assertNotIn(expected_b64, err_msg)
@@ -124,8 +132,13 @@ class HostedSeedFleetAuthTests(unittest.TestCase):
             real_git = hosted_seed_fleet._git
 
             def local_git(args, *, token_env=None, return_stdout=False):
-                mapped = [origin if a == "https://github.com/owner/repo.git" else a for a in args]
-                return real_git(mapped, token_env=token_env, return_stdout=return_stdout)
+                mapped = [
+                    origin if a == "https://github.com/owner/repo.git" else a
+                    for a in args
+                ]
+                return real_git(
+                    mapped, token_env=token_env, return_stdout=return_stdout
+                )
 
             with (
                 patch.dict(os.environ, {"GITHUB_SOURCE_TOKEN": secret}, clear=True),
@@ -136,7 +149,9 @@ class HostedSeedFleetAuthTests(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
             dest = os.path.join(root, "owner/repo.git")
-            got_pr = git("--git-dir", dest, "rev-parse", "refs/pull/3/head").stdout.strip()
+            got_pr = git(
+                "--git-dir", dest, "rev-parse", "refs/pull/3/head"
+            ).stdout.strip()
             self.assertEqual(got_pr, pr_oid)
             with open(os.path.join(dest, "config"), encoding="utf-8") as fh:
                 config_text = fh.read()
@@ -167,15 +182,21 @@ class HostedSeedFleetAuthTests(unittest.TestCase):
             with patch.object(hosted_seed_fleet, "_git") as git_mock:
                 with redirect_stderr(StringIO()):
                     self.assertEqual(
-                        hosted_seed_fleet.main(["--root", root, "--repo", "bad/../../x"]),
+                        hosted_seed_fleet.main(
+                            ["--root", root, "--repo", "bad/../../x"]
+                        ),
                         2,
                     )
                     self.assertEqual(
-                        hosted_seed_fleet.main(["--root", root, "--token-env", "bad-var"]),
+                        hosted_seed_fleet.main(
+                            ["--root", root, "--token-env", "bad-var"]
+                        ),
                         2,
                     )
                     self.assertEqual(
-                        hosted_seed_fleet.main(["--root", root, "--token-env", "ghs_secret"]),
+                        hosted_seed_fleet.main(
+                            ["--root", root, "--token-env", "ghs_secret"]
+                        ),
                         2,
                     )
                 self.assertFalse(os.path.exists(root))

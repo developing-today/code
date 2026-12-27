@@ -221,9 +221,6 @@ behind it is, and `cluster_floor` is the safe compaction floor across peers.
 - `EpochFence`
   - Types: `State`.
   - Functions: `init`, `current_epoch`, `is_stale`, `is_current`, `accept`, `advance`.
-- `SequenceGap`
-  - Types: `State`.
-  - Functions: `init`, `next_expected`, `is_duplicate`, `is_in_order`, `gap_size`, `accept`, `reset`.
 - `ReplicaLag`
   - Types: `Thresholds`, `Health`.
   - Functions: `init`, `lag_of`, `classify`, `is_caught_up`, `is_critical`.
@@ -236,3 +233,12 @@ behind it is, and `cluster_floor` is the safe compaction floor across peers.
 - `DeliveryWindow`
   - Types: `State`, `Disposition`.
   - Functions: `init`, `next_expected`, `window_size`, `delivered_count`, `max_acceptable`, `classify`, `advance_in_order`.
+- `CausalWindow`
+  - Types: `Arrival`, `State`.
+  - Functions: `init`, `high_water_mark`, `remaining_buffer`, `classify`, `buffer_out_of_order`, `advance_contiguous`, `flush_buffered`.
+- `CreditFlow`
+  - Types: `State`.
+  - Functions: `init`, `available`, `max_credits`, `in_flight`, `can_send`, `consume`, `replenish`, `reset`.
+- `FrontierClock`
+  - Types: `State`.
+  - Functions: `init`, `unacked_local`, `remote_lag`, `gc_floor`, `is_converged`, `advance_local`, `advance_remote`, `acknowledge`.

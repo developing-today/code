@@ -31,12 +31,12 @@ Applying **`bao-tree`'s `.obao4` 16 KiB chunk-group Merkle outboard** and **cras
 
 ### 2.1 Why 16 KiB Chunk Groups (`.obao4`) Matter for R2 & Nix
 
-Reference `bao` stores BLAKE3 Merkle parent hashes down to 1 KiB (`1024`-byte) chunks, which adds roughly **6.25% storage overhead** (64 bytes per parent node per 1 KiB leaf). `bao-tree` (`iroh-blobs`) stops the outboard at **`16 KiB` chunk groups** ($2^4$ KiB → `.obao4` extension), keeping the raw data file completely unmodified while cutting outboard overhead by $16	imes$ ([Iroh Blob Store Design Challenges](https://www.iroh.computer/blog/blob-store-design-challenges)):
+Reference `bao` stores BLAKE3 Merkle parent hashes down to 1 KiB (`1024`-byte) chunks, which adds roughly **6.25% storage overhead** (64 bytes per parent node per 1 KiB leaf). `bao-tree` (`iroh-blobs`) stops the outboard at **`16 KiB` chunk groups** ($2^4$ KiB → `.obao4` extension), keeping the raw data file completely unmodified while cutting outboard overhead by $16 imes$ ([Iroh Blob Store Design Challenges](https://www.iroh.computer/blog/blob-store-design-challenges)):
 
 - **Exact Outboard Overhead**: Each pair of 16 KiB chunk groups requires one 64-byte parent node (two 32-byte BLAKE3 hashes), yielding **~0.39% storage overhead** ($64 / 16{,}384$ bytes, plus an 8-byte length prefix).
   - A **100 MiB** compressed Nix NAR needs only **~400 KiB** for its `.obao4` sidecar.
   - A **10 GiB** ML weight file or container image needs only **~40 MiB** for its `.obao4` sidecar.
-  - Any blob $\le 16	ext{ KiB}$ has a **0-byte outboard** and requires no `.obao4` sidecar at all.
+  - Any blob $\le 16 ext{ KiB}$ has a **0-byte outboard** and requires no `.obao4` sidecar at all.
 - **Fast Corruption Detection**: A client notices corrupted or spoofed bytes after receiving **at most 16 KiB** of data, and learns the blob's approximate size within a factor of 2 after the first validated chunk (and exact verified size once the final chunk arrives).
 
 ### 2.2 Interaction with Nix `.narinfo` & Compression
@@ -53,7 +53,7 @@ Per [Iroh Engineering's analysis](https://www.iroh.computer/blog/blob-store-desi
 - **Why Per-Chunk `fsync` Kills Throughput**: At a typical 5 ms SSD `fsync`, syncing after every 1 KiB chunk caps downloads at **200 KB/s**; syncing after every 16 KiB chunk group caps downloads at **3.2 MB/s**.
 - **Why `msync` / `FlushViewOfFile` Are Insufficient**: OS page caches can flush dirty pages to disk in arbitrary order even without explicit `msync` calls, risking a persisted `.bitfield` claiming chunks are valid when `.data` or `.obao4` blocks never reached disk.
 - **The Deferred Bitfield Protocol**:
-  1. Keep three files per incomplete large blob: `<hash>.data`, `<hash>.obao4`, and `<hash>.bitfield` (keeping tiny complete blobs $\le 16	ext{ KiB}$ inline in `redb` to avoid millions of tiny filesystem inodes).
+  1. Keep three files per incomplete large blob: `<hash>.data`, `<hash>.obao4`, and `<hash>.bitfield` (keeping tiny complete blobs $\le 16 ext{ KiB}$ inline in `redb` to avoid millions of tiny filesystem inodes).
   2. Write verified chunks to `.data` and hashes to `.obao4` in any order **without per-chunk `fsync`** (all chunk transitions are monotonic: absent → present, so concurrent multi-source downloads commute).
   3. Track newly validated chunk ranges **in memory only**.
   4. On a periodic checkpoint interval (e.g., every few seconds or every $N$ MiB), call `fsync` on `.data` and `.obao4` first, then write the dirty bitfield ranges and `fsync` `.bitfield`.
@@ -63,12 +63,12 @@ Per [Iroh Engineering's analysis](https://www.iroh.computer/blog/blob-store-desi
 
 Using verified [Cloudflare R2 pricing (updated Dec 15, 2026)](https://developers.cloudflare.com/r2/pricing/):
 
-| Cost Dimension | Cloudflare R2 Standard Rate | Impact of `.obao4` Sidecar Pattern |
-| :--- | :--- | :--- |
-| **Storage** | \$0.015/GB-month → **\$0.0185/GB-month** (Jan 1, 2027 new / Mar 15, 2027 existing PAYG); 10 GB free | Negligible: **+0.39%** (~40 MiB per 10 GiB of cached NARs/weights) |
-| **Class A Operations (Writes)** | \$4.50 / million (1M free/month) | Doubles `PutObject` count for objects $> 16	ext{ KiB}$ (+1 write per `.obao4`), negligible for Nix caches |
-| **Class B Operations (Reads)** | \$0.36 / million (10M free/month); billable units round up | **Primary tuning lever**: 1 `GetObject` for `.obao4` + 1 `GetObject` per HTTP `Range` request; coalesce ranges into 8–64 MiB windows (never 16 KiB HTTP requests!) |
-| **Egress Bandwidth** | **\$0.00 (Free)**; default up to 100 Gbps/account | Free re-fetches of small checkpoint windows on crash; zero egress penalty for P2P + R2 hybrid distribution |
+| Cost Dimension                  | Cloudflare R2 Standard Rate                                                                         | Impact of `.obao4` Sidecar Pattern                                                                                                                                 |
+| :------------------------------ | :-------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Storage**                     | \$0.015/GB-month → **\$0.0185/GB-month** (Jan 1, 2027 new / Mar 15, 2027 existing PAYG); 10 GB free | Negligible: **+0.39%** (~40 MiB per 10 GiB of cached NARs/weights)                                                                                                 |
+| **Class A Operations (Writes)** | \$4.50 / million (1M free/month)                                                                    | Doubles `PutObject` count for objects $> 16 ext{ KiB}$ (+1 write per `.obao4`), negligible for Nix caches                                                          |
+| **Class B Operations (Reads)**  | \$0.36 / million (10M free/month); billable units round up                                          | **Primary tuning lever**: 1 `GetObject` for `.obao4` + 1 `GetObject` per HTTP `Range` request; coalesce ranges into 8–64 MiB windows (never 16 KiB HTTP requests!) |
+| **Egress Bandwidth**            | **\$0.00 (Free)**; default up to 100 Gbps/account                                                   | Free re-fetches of small checkpoint windows on crash; zero egress penalty for P2P + R2 hybrid distribution                                                         |
 
 **Key Economic Rule**: Never issue one HTTP `Range` request per 16 KiB chunk group against R2—downloading a 10 GiB file in 16 KiB requests would burn 655,360 Class B operations! Instead, fetch the `.obao4` sidecar in 1 Class B read, verify locally, and stream `.data` in **16–64 MiB contiguous HTTP `Range` requests** (only ~160–640 Class B reads for 10 GiB), verifying each 16 KiB chunk group in-memory as bytes arrive off the TCP/QUIC socket.
 
@@ -83,7 +83,7 @@ Using verified [Cloudflare R2 pricing (updated Dec 15, 2026)](https://developers
 
 - **WebAssembly (Browser / Edge Launchpad Clients)**: BLAKE3 + `bao-tree` compiles cleanly to `wasm32-unknown-unknown`, letting browser-based Launchpad or ROC Arcade clients verify streamed `.wasm` game bundles or asset packs in 16 KiB increments before execution—without buffering a 200 MiB bundle in RAM first. Note that browser OPFS / IndexedDB lacks POSIX `fsync` ordering, so browser clients should checkpoint bitfields at transaction boundaries.
 - **Android (`id` / Mobile Asset Sync)**: Mobile networks drop frequently; combining `.obao4` sidecars with 4–16 MiB HTTP Range requests over cellular/Wi-Fi lets Android clients resume large offline sync snapshots or game asset packs cleanly across app kills with minimal battery and bandwidth waste.
-- **Linux / macOS / Windows (`fleet` & Homelab Nodes)**: Avoiding `mmap` write-ordering assumptions and using explicit `fsync(.data, .obao4)` → `fsync(.bitfield)` works uniformly across ext4, ZFS, APFS, and NTFS without hitting FAT32/EXT2 directory-inode limits (thanks to `redb` inline storage for blobs $\le 16	ext{ KiB}$).
+- **Linux / macOS / Windows (`fleet` & Homelab Nodes)**: Avoiding `mmap` write-ordering assumptions and using explicit `fsync(.data, .obao4)` → `fsync(.bitfield)` works uniformly across ext4, ZFS, APFS, and NTFS without hitting FAT32/EXT2 directory-inode limits (thanks to `redb` inline storage for blobs $\le 16 ext{ KiB}$).
 
 ## 6. Evidence Hygiene: Verified Facts vs. Claims vs. Speculation
 
@@ -100,7 +100,7 @@ Using verified [Cloudflare R2 pricing (updated Dec 15, 2026)](https://developers
 
 - **`id` (Large Attachment & Snapshot Sync)**: Reuse `bao-tree` `.obao4` + deferred bitfields for resumable, content-addressed `id` blob attachments and backup snapshots synced over `iroh` or R2.
 - **Roc (Toolchain & ROC Arcade Asset Distribution)**: Distribute large Roc compiler tarballs and ROC Arcade game asset packs with `.obao4` sidecars so players and builders get 16 KiB incremental verification and instant resume on spotty connections.
-- **Launchpad (Artifact & Binary Cache Publishing)**: Extend Launchpad's Cloudflare R2 upload pipeline to emit `<artifact>.obao4` sidecars alongside any artifact $> 16	ext{ KiB}$ (only +0.39% storage cost) and publish the BLAKE3 root hash in release manifests.
+- **Launchpad (Artifact & Binary Cache Publishing)**: Extend Launchpad's Cloudflare R2 upload pipeline to emit `<artifact>.obao4` sidecars alongside any artifact $> 16 ext{ KiB}$ (only +0.39% storage cost) and publish the BLAKE3 root hash in release manifests.
 - **Super (ML Weights & Container Layer Caching)**: Use `.obao4` + 32–64 MiB R2 Range windows + deferred bitfields for multi-GB model weights and VM disk images so homelab Threadripper nodes recover instantly after power-cycling without multi-minute BLAKE3 re-scans.
 - **Fleet (Cloudflare R2 Nix Binary Cache)**: Adopt Option A (`.nar.zst` + `.nar.zst.obao4` sidecars on R2) to keep full backward compatibility with stock Nix substituters while giving Fleet node provisioners crash-safe, verified, resumable substitution at \$0 egress.
 

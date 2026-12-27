@@ -69,7 +69,7 @@ trace_limit : U64
 trace_limit = 48
 
 help_line : Str
-help_line = "Controls: step N, wire|head|tail|erase X Y, line X1 Y1 X2 Y2, cycle X Y, probe X Y, load blank|wire|clock|diode (fresh run), clear, hint (-100 pts once, caps grade), next (after WIN), restart (keeps level/banked), reset"
+help_line = "Controls: step N, wire|erase X Y, head|tail X Y (source X 0-4 except blank), line X1 Y1 X2 Y2, cycle X Y, probe X Y, load blank|wire|clock|diode (fresh run), clear, hint (-100 pts once, caps grade), next (after WIN), restart (keeps level/banked, hint cost kept), reset"
 
 ## Declared button row for the default-controls deck: every label is itself a
 ## text command, so buttons and terminal accept exactly the same commands.
@@ -103,7 +103,7 @@ notice_text = |code|
     else if code == 9 { "The probe is already on that cell - nothing changed." }
     else if code == 10 { "That line changes nothing - every cell is already wire." }
     else if code == 11 { "next is locked until a WIN - restart to retry, or load a fresh run." }
-    else if code == 12 { "Too close to the target probe - electrons must travel there, not be painted beside it." }
+    else if code == 12 { "Electron injection is source-only - paint heads/tails at X 0 to 4 so they must travel to the target probe (blank is unrestricted)." }
     else if code == 13 { "Hint shown (-100 pts, grade capped at B this challenge)." }
     else if code == 14 { "Hint hidden (the cost is not refunded)." }
     else if code == 15 { "Loaded preset - fresh run at level 1, banked score cleared." }
@@ -180,13 +180,14 @@ char_of_cell = |cell| if cell == 1 { 35 } else if cell == 2 { 72 } else if cell 
 target_probe : Model -> U64
 target_probe = |model| (List.get(presets, model.preset) ?? { name: "blank", rows: [], probe: no_probe }).probe
 
-## Painting a head/tail within two cells of the target probe would let a
-## player mint pulses on the spot instead of delivering electrons.
-too_close_to_target : Model, U64 -> Bool
-too_close_to_target = |model, index| {
-    target = target_probe(model)
-    target < size and abs_diff(index % width, target % width) <= 2 and abs_diff(index / width, target / width) <= 2
-}
+## Painting a head/tail anywhere down the wire would let a player mint
+## pulses a few ticks from the target probe (three cells away was enough)
+## instead of delivering electrons from the source. On the delivery
+## presets injection is source-only (the left edge, where every preset's
+## electron starts and where a repeat pulse is repainted); blank is a
+## build-it-yourself board and stays unrestricted, as do legacy labs.
+injection_blocked : Model, U64 -> Bool
+injection_blocked = |model, index| !model.legacy and model.preset != 0 and index % width > 4
 
 ## Outcome codes: 0 playing, 1 won, 2 lost. A won/lost arcade challenge is
 ## terminal: board commands are refused with a notice until hint, load,
@@ -200,10 +201,13 @@ settle : Model -> Model
 settle = |model| if model.outcome == 0 and goal_met(model) { { ..model, outcome: 1 } } else { model }
 
 ## Next challenge: after a win the score is banked and the level (and with it
-## the goal target) escalates. Legacy labs advance exactly as they always did.
+## the goal target) escalates. Legacy labs advance to the next preset as
+## they always did, but never bank score or raise the level - the
+## pre-arcade lab had neither, and a fabricated or flag-flipped legacy
+## snapshot must not become a progression farm.
 advance : Model -> Model
 advance = |model|
-    if model.outcome == 1 {
+    if model.outcome == 1 and !model.legacy {
         load_preset({ ..model, banked: score(model), level: model.level + 1 }, (model.preset + 1) % List.len(presets))
     } else {
         load_preset(model, (model.preset + 1) % List.len(presets))
@@ -214,13 +218,16 @@ advance = |model|
 ## Every rejection is free - no tick, no history, no score change - but it
 ## always says why. Anti-farming: load starts a fresh run (level 1, banked
 ## cleared) so the easiest preset cannot be replayed at a high level for
-## banked points, and next is locked until a win so presets cannot be
-## skipped around to the easiest one. Legacy labs keep the old freedoms so
-## their recorded histories replay exactly.
+## banked points, next is locked until a win so presets cannot be
+## skipped around to the easiest one, and restart keeps a paid hint paid
+## (the knowledge survives the retry, so the cost and grade cap do too;
+## only abandoning the run via load/reset clears it, with the banked
+## score). Legacy labs keep the old freedoms so their recorded histories
+## replay exactly, but they never bank or level (see advance).
 attempt : Model, Str -> { model : Model, accepted : Bool, notice : U64 }
 attempt = |model, raw| match parse_command(raw) {
     Reset => { model: init(model.seed), accepted: Bool.False, notice: 0 }
-    Restart => { model: load_preset(model, model.preset), accepted: Bool.True, notice: 16 }
+    Restart => { model: { ..load_preset(model, model.preset), hint_used: if model.legacy { Bool.False } else { model.hint_used } }, accepted: Bool.True, notice: 16 }
     Hint => {
         showing = !model.hint
         first = showing and !model.hint_used and model.outcome == 0
@@ -231,7 +238,7 @@ attempt = |model, raw| match parse_command(raw) {
     Paint(index, cell) =>
         if blocked(model) { reject(model, 7) }
         else if cell_at(model.cells, index) == cell { reject(model, 8) }
-        else if (cell == 2 or cell == 3) and !model.legacy and too_close_to_target(model, index) { reject(model, 12) }
+        else if (cell == 2 or cell == 3) and injection_blocked(model, index) { reject(model, 12) }
         else { accept(settle({ ..paint(model, index, cell), edits: model.edits + 1 })) }
     Line(from, to) => {
         cells = line_cells(from, to)
@@ -243,7 +250,7 @@ attempt = |model, raw| match parse_command(raw) {
     Cycle(index) => {
         cell = (cell_at(model.cells, index) + 1) % 4
         if blocked(model) { reject(model, 7) }
-        else if (cell == 2 or cell == 3) and !model.legacy and too_close_to_target(model, index) { reject(model, 12) }
+        else if (cell == 2 or cell == 3) and injection_blocked(model, index) { reject(model, 12) }
         else { accept(settle({ ..paint(model, index, cell), edits: model.edits + 1 })) }
     }
     Probe(index) =>
@@ -381,6 +388,9 @@ index_of = |args, offset| {
 }
 
 ## A click-classified primary pointer release cycles the cell under it.
+## A valid JSON event that is not a click stays silent (it is not a
+## command attempt), but brace-led text that is not even JSON is junk
+## typed at the terminal and gets the usual unknown-command notice.
 pointer : Str -> Command
 pointer = |raw| match RocJson.decode(raw) {
     Ok(event) => {
@@ -390,7 +400,7 @@ pointer = |raw| match RocJson.decode(raw) {
         y = press.y
         if valid and x < width and y < height { Cycle(y * width + x) } else { Invalid(0) }
     }
-    Err(_) => Invalid(0)
+    Err(_) => Invalid(1)
 }
 
 paint : Model, U64, U8 -> Model
@@ -594,7 +604,8 @@ hint_text = |model|
 ## Win/lose/danger feedback, always naming the way out.
 status_text : Model -> Str
 status_text = |model|
-    if model.outcome == 1 { "WIN! grade ${grade(model)} - ${goal_text(model)} done with ${ticks_left(model).to_str()} ticks to spare. next banks ${score(model).to_str()} pts and raises the level; restart retries." }
+    if model.outcome == 1 and model.legacy { "WIN! grade ${grade(model)} - ${goal_text(model)} done with ${ticks_left(model).to_str()} ticks to spare. next advances to the next preset (legacy lab: no score is banked, no level raised); restart retries." }
+    else if model.outcome == 1 { "WIN! grade ${grade(model)} - ${goal_text(model)} done with ${ticks_left(model).to_str()} ticks to spare. next banks ${score(model).to_str()} pts and raises the level; restart retries." }
     else if model.outcome == 2 { "LOSE: grade F - out of ticks (${budget(model).to_str()}) before the goal. restart retries level ${model.level.to_str()} with banked score kept, or load a fresh run." }
     else if count_cells(model, 2) == 0 { "DANGER: no electron running - paint a head next to a tail or wire. ${goal_text(model)} - ${ticks_left(model).to_str()} ticks left." }
     else if ticks_left(model) <= 10 { "DANGER: only ${ticks_left(model).to_str()} ticks left - ${goal_text(model)}" }
@@ -802,8 +813,8 @@ expect {
 expect {
     base = load("clock")
     List.all([
-        "", "nonsense", "step 0", "step 101", "step two", "step 5 please", "next please", "wire 24 0", "wire 0 12", "wire 1 1",
-        "erase 0 0", "line 0 0 5 2", "line 0 0 30 0", "probe 20 2", "load nowhere", "head 1", "hint now",
+        "", "nonsense", "{nonsense", "step 0", "step 101", "step two", "step 5 please", "next please", "wire 24 0", "wire 0 12", "wire 1 1",
+        "erase 0 0", "line 0 0 5 2", "line 0 0 30 0", "probe 20 2", "load nowhere", "head 1", "hint now", "head 10 2", "tail 10 2", "cycle 10 2",
     ], |cmd| {
         after = update(base, 0, cmd)
         after.cells == base.cells and after.tick == base.tick and after.history == base.history
@@ -817,12 +828,12 @@ expect update(load("wire"), 0, "  STEP\t5 ").tick == 5 and update(load("wire"), 
 # Replay and snapshots: the same script gives the same hash, and a restored
 # game continues exactly like the uninterrupted one.
 script : List(Str)
-script = ["load clock", "step 10", "line 20 2 20 8", "probe 20 8", "step 25", "erase 5 3", "STEP 7", "head 23 2"]
+script = ["load clock", "step 10", "line 20 2 20 8", "probe 20 8", "step 25", "erase 5 3", "STEP 7", "head 0 2"]
 
 expect {
     a = List.fold(script, init(3), |m, cmd| update(m, 0, cmd))
     b = List.fold(script, init(3), |m, cmd| update(m, 0, cmd))
-    hash(a) == hash(b) and a == b and (List.last(a.history) ?? "") == "head 23 2" and List.contains(a.history, "step 7")
+    hash(a) == hash(b) and a == b and (List.last(a.history) ?? "") == "head 0 2" and List.contains(a.history, "step 7")
 }
 expect {
     walk = List.fold(script, { model: init(3), ok: restore(snapshot(init(3))) == init(3) }, |acc, cmd| {
@@ -912,7 +923,7 @@ expect {
 
 # Second pass anti-farming: load cannot replay the easiest preset at a
 # high level for banked points, the hint costs points and caps the grade
-# (and does not stay shown for free after a restart), the probe cannot be
+# (restart hides it but does not refund it), the probe cannot be
 # chased for goal pulses, heads cannot be painted beside the target probe,
 # blank pulses and board-filling wire mint no score, and the blank goal
 # stays reachable at any level.
@@ -925,8 +936,11 @@ expect {
     clean = update(load("wire"), 0, "step 100")
     hinted = update(update(load("wire"), 0, "hint"), 0, "step 100")
     restarted = update(update(load("wire"), 0, "hint"), 0, "restart")
+    restarted_won = update(restarted, 0, "step 100")
     score(hinted) == score(clean) - 100 and grade(clean) == "S" and grade(hinted) == "B"
-        and restarted.hint == Bool.False and restarted.hint_used == Bool.False
+        and restarted.hint == Bool.False and restarted.hint_used == Bool.True
+        and update(restarted, 0, "hint").notice == 24
+        and restarted_won.outcome == 1 and score(restarted_won) == score(hinted) and grade(restarted_won) == "B"
         and Str.contains(view(init(1)), "GOAL:") and Str.contains(view(init(1)), "grade S")
 }
 expect {
@@ -962,4 +976,43 @@ expect {
     legacy.tick == 100 and legacy.outcome == 1 and pulses(legacy) == 1 and goal_met(legacy)
         and restore(doc) == legacy and restore(snapshot(legacy)) == legacy
         and update(legacy, 0, "step").tick == 101
+}
+
+# Third pass: mid-board electron injection is refused on every delivery
+# preset (a head three cells from the probe used to mint a pulse in three
+# ticks, repeatably), blank stays unrestricted, and the honest route
+# still plays to a win, a loss, and a winning retry.
+expect {
+    base = load("wire")
+    won = update(base, 0, "step 100")
+    lost = update(update(base, 0, "erase 2 1"), 0, "step 100")
+    retried = update(update(lost, 0, "restart"), 0, "step 100")
+    List.all(["head 10 1", "tail 10 1", "cycle 10 1", "head 18 0", "head 18 2"], |cmd| {
+        after = update(base, 0, cmd)
+        after.notice == 12 and after.cells == base.cells and after.history == base.history and after.tick == base.tick
+    })
+        and update(load("clock"), 0, "head 17 2").notice == 12
+        and update(load("diode"), 0, "head 16 2").notice == 12
+        and cell_at(update(load("blank"), 0, "head 10 1").cells, 34) == 2
+        and won.outcome == 1 and won.tick == 19
+        and lost.outcome == 2 and lost.tick == 30 and Str.contains(view(lost), "LOSE:")
+        and retried.outcome == 1 and retried.tick == 19 and restore(snapshot(retried)) == retried
+}
+# A fabricated or flag-flipped legacy snapshot is a free sandbox, not a
+# farm: it may skip presets and step past verdicts as the old lab did,
+# but winning there banks nothing and raises no level, and the WIN line
+# says so instead of promising a bank.
+expect {
+    board = Str.join_with(board_rows(init(1)), "")
+    doc = "{\"version\":1,\"seed\":1,\"history\":[],\"tick\":0,\"board\":\"${board}\",\"hash\":\"${hash(init(1)).to_str()}\"}"
+    legacy = restore(doc)
+    skipped = update(legacy, 0, "next")
+    won = update(legacy, 0, "step 100")
+    advanced = update(won, 0, "next")
+    legacy.legacy and skipped.preset == 2 and skipped.level == 1 and skipped.banked == 0
+        and won.outcome == 1 and Str.contains(view(won), "legacy lab: no score is banked")
+        and !Str.contains(view(won), "next banks")
+        and advanced.preset == 2 and advanced.level == 1 and advanced.banked == 0
+        and update(advanced, 0, "load wire").banked == 0
+        and restore(snapshot(advanced)) == advanced
 }

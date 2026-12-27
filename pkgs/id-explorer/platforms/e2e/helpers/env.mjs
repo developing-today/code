@@ -61,9 +61,10 @@ export function runCli(
   args = [],
   { cwd = getRepoRoot(), env = process.env, timeoutMs = 30000, input = undefined } = {},
 ) {
+  const effectiveEnv = { PYTHONDONTWRITEBYTECODE: "1", ...env };
   const res = spawnSync(cmd, args, {
     cwd,
-    env,
+    env: effectiveEnv,
     timeout: timeoutMs,
     encoding: "utf8",
     input,
@@ -76,6 +77,17 @@ export function runCli(
     signal: res.signal ?? null,
     error: res.error ?? null,
   };
+}
+
+/**
+ * Run python3 in isolated, bytecode-free mode (`-I -B` + `PYTHONDONTWRITEBYTECODE=1`).
+ */
+export function runPythonIsolated(args = [], opts = {}) {
+  const extraEnv = opts?.env ?? process.env;
+  return runCli("python3", ["-I", "-B", ...args], {
+    ...opts,
+    env: { ...extraEnv, PYTHONDONTWRITEBYTECODE: "1" },
+  });
 }
 
 /**
@@ -208,10 +220,17 @@ export async function loadPlaywright() {
     const detected = execFileSync(
       "python3",
       [
+        "-I",
+        "-B",
         "-c",
         "import playwright, pathlib; print(pathlib.Path(playwright.__file__).parent / 'driver/package/index.mjs')",
       ],
-      { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] },
+      {
+        encoding: "utf8",
+        timeout: 5000,
+        stdio: ["ignore", "pipe", "ignore"],
+        env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" },
+      },
     ).trim();
     if (detected && existsSync(detected)) {
       driverPath = detected;
@@ -253,6 +272,7 @@ const MIME_TYPES = Object.freeze({
   ".css": "text/css; charset=utf-8",
   ".wasm": "application/wasm",
   ".json": "application/json; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
   ".svg": "image/svg+xml",
   ".png": "image/png",
   ".ico": "image/x-icon",
@@ -267,18 +287,18 @@ function isLexicallyWithin(baseDir, candidate) {
   return resolvedCand === resolvedBase || resolvedCand.startsWith(resolvedBase + path.sep);
 }
 
-function isWithin(baseDir, candidate) {
+function isWithin(baseDir, candidate, fallbackAllowedRoot = null) {
   if (!isLexicallyWithin(baseDir, candidate)) return false;
   if (!existsSync(candidate)) return true;
   try {
     const realCand = realpathSync(candidate);
     const realBase = realpathSync(baseDir);
     if (isLexicallyWithin(realBase, realCand)) return true;
-    // Allow isolated /tmp E2E repo overlays whose symlinks target files within the harness's
-    // own worktree root, while strictly refusing symlinks escaping to arbitrary host paths (e.g. /etc/passwd).
-    if (existsSync(DEFAULT_REPO_ROOT)) {
-      const realDefaultRoot = realpathSync(DEFAULT_REPO_ROOT);
-      if (isLexicallyWithin(realDefaultRoot, realCand)) return true;
+    // Allow isolated /tmp E2E repo overlays whose symlinks target files strictly within the
+    // matching allowed subtree of the harness's own worktree (NEVER the entire repo root!).
+    if (fallbackAllowedRoot && existsSync(fallbackAllowedRoot)) {
+      const realFallback = realpathSync(fallbackAllowedRoot);
+      if (isLexicallyWithin(realFallback, realCand)) return true;
     }
     return false;
   } catch {
@@ -297,18 +317,51 @@ function isRegularFile(filePath) {
 function isBlockedExplorerRelFile(relFile) {
   const normalized = path.posix.normalize(String(relFile || "").replace(/\/+/g, "/")).replace(/^\/+/, "");
   const lower = normalized.toLowerCase();
+  const segments = lower.split("/").filter(Boolean);
+  const base = segments.length > 0 ? segments[segments.length - 1] : "";
   return (
     lower.startsWith("src/") ||
     lower.startsWith("test/") ||
-    lower === ".git" ||
-    lower.startsWith(".git/") ||
-    lower.includes("/.git/") ||
-    lower === "package.json" ||
-    lower === "wrangler.toml" ||
+    segments.includes(".git") ||
+    segments.includes("node_modules") ||
+    base === "package.json" ||
+    base === "package-lock.json" ||
+    base === "pnpm-lock.yaml" ||
+    /^wrangler[^/]*\.(?:toml|jsonc|json)$/.test(base) ||
+    base.startsWith("deploy.") ||
+    base.startsWith("dockerfile") ||
+    base === ".env" ||
+    base.startsWith(".env.") ||
+    base === ".dev.vars" ||
+    base.startsWith(".dev.vars.") ||
     lower === "super/shop-server.mjs" ||
     lower === "super/places-server.mjs" ||
     lower === "super/world.mjs"
   );
+}
+
+function isBlockedExplorerRealPath(baseDir, candidate, fallbackAllowedRoot = null) {
+  if (!existsSync(candidate)) return false;
+  try {
+    const realCand = realpathSync(candidate);
+    const realBases = [realpathSync(baseDir)];
+    if (fallbackAllowedRoot && existsSync(fallbackAllowedRoot)) {
+      realBases.push(realpathSync(fallbackAllowedRoot));
+    }
+    const defaultExplorer = path.join(DEFAULT_REPO_ROOT, "pkgs", "id-explorer");
+    if (existsSync(defaultExplorer)) {
+      realBases.push(realpathSync(defaultExplorer));
+    }
+    for (const realBase of realBases) {
+      if (isLexicallyWithin(realBase, realCand)) {
+        const realRel = path.relative(realBase, realCand).split(path.sep).join("/");
+        if (isBlockedExplorerRelFile(realRel)) return true;
+      }
+    }
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -321,6 +374,17 @@ export async function startStaticExplorerServer(repoRoot = getRepoRoot()) {
   const explorerRoot = path.join(root, "pkgs/id-explorer");
   const webRuntimeRoot = path.join(root, "pkgs/id/examples/roc-web-wasm/web");
   const builtTryRoot = path.join(explorerRoot, "built/try");
+
+  const fallbackExplorerRoot = path.join(DEFAULT_REPO_ROOT, "pkgs", "id-explorer");
+  const fallbackBuiltTryRoot = path.join(DEFAULT_REPO_ROOT, "pkgs", "id-explorer", "built", "try");
+  const fallbackWebRuntimeRoot = path.join(
+    DEFAULT_REPO_ROOT,
+    "pkgs",
+    "id",
+    "examples",
+    "roc-web-wasm",
+    "web",
+  );
 
   function resolveAsset(pathname) {
     if (!pathname.startsWith("/try/")) return null;
@@ -348,7 +412,11 @@ export async function startStaticExplorerServer(repoRoot = getRepoRoot()) {
     // 1. Prefer real built/try assets if staged.
     if (existsSync(builtTryRoot)) {
       const builtPath = path.resolve(builtTryRoot, relFile);
-      if (isWithin(builtTryRoot, builtPath) && isRegularFile(builtPath)) {
+      if (
+        isWithin(builtTryRoot, builtPath, fallbackBuiltTryRoot) &&
+        !isBlockedExplorerRealPath(builtTryRoot, builtPath, fallbackBuiltTryRoot) &&
+        isRegularFile(builtPath)
+      ) {
         return { body: readFileSync(builtPath), ext: path.extname(builtPath) };
       }
     }
@@ -356,7 +424,9 @@ export async function startStaticExplorerServer(repoRoot = getRepoRoot()) {
     // 2. Virtualized roc-web-wasm web assets when built/ is absent in source worktree.
     if (relFile === "runtime.mjs" || relFile === "store/runtime.mjs" || relFile === "player/runtime.mjs") {
       const p = path.join(webRuntimeRoot, "runtime.mjs");
-      if (isWithin(webRuntimeRoot, p) && isRegularFile(p)) return { body: readFileSync(p), ext: ".mjs" };
+      if (isWithin(webRuntimeRoot, p, fallbackWebRuntimeRoot) && isRegularFile(p)) {
+        return { body: readFileSync(p), ext: ".mjs" };
+      }
     }
     if (
       relFile === "player/renderer.mjs" ||
@@ -366,15 +436,19 @@ export async function startStaticExplorerServer(repoRoot = getRepoRoot()) {
       relFile === "player/styles.css"
     ) {
       const p = path.join(webRuntimeRoot, relFile.slice("player/".length));
-      if (isWithin(webRuntimeRoot, p) && isRegularFile(p)) return { body: readFileSync(p), ext: path.extname(p) };
+      if (isWithin(webRuntimeRoot, p, fallbackWebRuntimeRoot) && isRegularFile(p)) {
+        return { body: readFileSync(p), ext: path.extname(p) };
+      }
     }
     if (relFile === "live/run-replay.mjs") {
       const p = path.join(webRuntimeRoot, "run-replay.mjs");
-      if (isWithin(webRuntimeRoot, p) && isRegularFile(p)) return { body: readFileSync(p), ext: ".mjs" };
+      if (isWithin(webRuntimeRoot, p, fallbackWebRuntimeRoot) && isRegularFile(p)) {
+        return { body: readFileSync(p), ext: ".mjs" };
+      }
     }
     if (relFile === "player/catalog.json") {
       const packagedPath = path.join(explorerRoot, "src/packaged.json");
-      if (isWithin(explorerRoot, packagedPath) && isRegularFile(packagedPath)) {
+      if (isWithin(explorerRoot, packagedPath, fallbackExplorerRoot) && isRegularFile(packagedPath)) {
         const raw = JSON.parse(readFileSync(packagedPath, "utf8"));
         return {
           body: Buffer.from(JSON.stringify(raw.filter((x) => !x.service))),
@@ -385,7 +459,11 @@ export async function startStaticExplorerServer(repoRoot = getRepoRoot()) {
 
     // 3. Direct static file under pkgs/id-explorer/.
     const directPath = path.resolve(explorerRoot, relFile);
-    if (isWithin(explorerRoot, directPath) && isRegularFile(directPath)) {
+    if (
+      isWithin(explorerRoot, directPath, fallbackExplorerRoot) &&
+      !isBlockedExplorerRealPath(explorerRoot, directPath, fallbackExplorerRoot) &&
+      isRegularFile(directPath)
+    ) {
       return { body: readFileSync(directPath), ext: path.extname(directPath) };
     }
 
@@ -395,12 +473,20 @@ export async function startStaticExplorerServer(repoRoot = getRepoRoot()) {
     if (/^\/try\/system\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?\/$/.test(collapsedPathname)) {
       if (existsSync(builtTryRoot)) {
         const builtSpa = path.resolve(builtTryRoot, "system/index.html");
-        if (isWithin(builtTryRoot, builtSpa) && isRegularFile(builtSpa)) {
+        if (
+          isWithin(builtTryRoot, builtSpa, fallbackBuiltTryRoot) &&
+          !isBlockedExplorerRealPath(builtTryRoot, builtSpa, fallbackBuiltTryRoot) &&
+          isRegularFile(builtSpa)
+        ) {
           return { body: readFileSync(builtSpa), ext: ".html" };
         }
       }
       const directSpa = path.resolve(explorerRoot, "system/index.html");
-      if (isWithin(explorerRoot, directSpa) && isRegularFile(directSpa)) {
+      if (
+        isWithin(explorerRoot, directSpa, fallbackExplorerRoot) &&
+        !isBlockedExplorerRealPath(explorerRoot, directSpa, fallbackExplorerRoot) &&
+        isRegularFile(directSpa)
+      ) {
         return { body: readFileSync(directSpa), ext: ".html" };
       }
     }
@@ -410,7 +496,7 @@ export async function startStaticExplorerServer(repoRoot = getRepoRoot()) {
   const server = http.createServer((req, res) => {
     try {
       const rawUrl = req.url || "/";
-      if (/%2e|%2f|%5c|%00|\0/i.test(rawUrl)) {
+      if (/%2e|%2f|%5c|%00|\0|\\/i.test(rawUrl)) {
         res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
         res.end("Bad Request");
         return;
@@ -426,7 +512,12 @@ export async function startStaticExplorerServer(repoRoot = getRepoRoot()) {
         return;
       }
 
-      if (pathname === "/try/player" || pathname === "/try/super" || pathname === "/try/platforms") {
+      if (
+        pathname === "/try/player" ||
+        pathname === "/try/super" ||
+        pathname === "/try/platforms" ||
+        pathname === "/try/store"
+      ) {
         res.writeHead(308, { Location: `${pathname}/${parsed.search}` });
         res.end();
         return;

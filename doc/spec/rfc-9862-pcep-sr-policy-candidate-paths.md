@@ -34,12 +34,12 @@ SR Policy Identifiers (`<Headend, Color, Endpoint>`) and Candidate Path Identifi
 
 Only one instance of each TLV type is processed per SRPA; duplicates MUST be silently ignored. Missing mandatory TLVs trigger `PCErr` Error-Type `6`, Error-value `21` (`Missing SR Policy Mandatory TLV`).
 
-| TLV Name | Type | Requirement | Length / Format | Notes |
-| --- | --- | --- | --- | --- |
-| `SRPOLICY-POL-NAME` | `56` | Optional | Variable (`> 0`, 4-octet zero-padded) | Printable ASCII ([RFC 20](https://www.rfc-editor.org/info/rfc20)), no NULL; recommended max 255 bytes. |
-| `SRPOLICY-CPATH-ID` | `57` | Mandatory | Fixed `28` bytes | 8-bit `Proto-Origin` (per [RFC 9857](https://www.rfc-editor.org/info/rfc9857) Section 8.4; `10` in `PCInitiate`), 24-bit Reserved, 32-bit `Originator ASN` (`0` if unset), 128-bit `Originator Address`, 32-bit `Discriminator`. |
-| `SRPOLICY-CPATH-NAME` | `58` | Optional | Variable (`> 0`, 4-octet zero-padded) | Printable ASCII, no NULL; recommended max 255 bytes. |
-| `SRPOLICY-CPATH-PREFERENCE` | `59` | Optional | Fixed `4` bytes | 32-bit unsigned `Preference`; defaults to `100` when absent. |
+| TLV Name                    | Type | Requirement | Length / Format                       | Notes                                                                                                                                                                                                                            |
+| --------------------------- | ---- | ----------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SRPOLICY-POL-NAME`         | `56` | Optional    | Variable (`> 0`, 4-octet zero-padded) | Printable ASCII ([RFC 20](https://www.rfc-editor.org/info/rfc20)), no NULL; recommended max 255 bytes.                                                                                                                           |
+| `SRPOLICY-CPATH-ID`         | `57` | Mandatory   | Fixed `28` bytes                      | 8-bit `Proto-Origin` (per [RFC 9857](https://www.rfc-editor.org/info/rfc9857) Section 8.4; `10` in `PCInitiate`), 24-bit Reserved, 32-bit `Originator ASN` (`0` if unset), 128-bit `Originator Address`, 32-bit `Discriminator`. |
+| `SRPOLICY-CPATH-NAME`       | `58` | Optional    | Variable (`> 0`, 4-octet zero-padded) | Printable ASCII, no NULL; recommended max 255 bytes.                                                                                                                                                                             |
+| `SRPOLICY-CPATH-PREFERENCE` | `59` | Optional    | Fixed `4` bytes                       | 32-bit unsigned `Preference`; defaults to `100` when absent.                                                                                                                                                                     |
 
 ## 3. SR Policy Signaling Extensions (Section 5)
 
@@ -47,12 +47,12 @@ Only one instance of each TLV type is processed per SRPA; duplicates MUST be sil
 
 Must be exchanged in `OPEN` alongside `ASSOC-Type-List` containing Type `6`. Receiving an SRPA without `SRPOLICY-CAPABILITY` exchanged MUST trigger `PCErr` Error-Type `10`, Error-value `44` (`Missing SRPOLICY-CAPABILITY TLV`) and session closure (Section 5.1).
 
-| Bit (MSB=0) | Flag | Meaning |
-| --- | --- | --- |
-| `27` | `L-flag` | Stateless Operation (`PCReq`/`PCRep` support for SR Policy) |
-| `29` | `I-flag` | Invalidation (`INVALIDATION` TLV support) |
-| `30` | `E-flag` | Explicit NULL Label Policy (`EXPLICIT-NULL-LABEL-POLICY` TLV support) |
-| `31` | `P-flag` | Computation Priority (`COMPUTATION-PRIORITY` TLV support) |
+| Bit (MSB=0) | Flag     | Meaning                                                               |
+| ----------- | -------- | --------------------------------------------------------------------- |
+| `27`        | `L-flag` | Stateless Operation (`PCReq`/`PCRep` support for SR Policy)           |
+| `29`        | `I-flag` | Invalidation (`INVALIDATION` TLV support)                             |
+| `30`        | `E-flag` | Explicit NULL Label Policy (`EXPLICIT-NULL-LABEL-POLICY` TLV support) |
+| `31`        | `P-flag` | Computation Priority (`COMPUTATION-PRIORITY` TLV support)             |
 
 ### LSP Object TLVs (Section 5.2)
 

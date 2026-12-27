@@ -253,7 +253,11 @@ describe("F18: RFC 8707 resource/audience binding", () => {
   it("oracle(RFC 8707): rejects unknown resource on /token (authorization_code and refresh_token)", async () => {
     const { env } = makeTestEnv();
     stubFetch();
-    const { tokenRes } = await authorizeAndExchange(env, { resource: RESOURCE }, { resource: "https://other.example/mcp" });
+    const { tokenRes } = await authorizeAndExchange(
+      env,
+      { resource: RESOURCE },
+      { resource: "https://other.example/mcp" },
+    );
     expect(tokenRes.status).toBe(400);
     expect(((await tokenRes.json()) as { error: string }).error).toBe("invalid_target");
 
@@ -463,7 +467,12 @@ describe("F20: server-side capability enforcement", () => {
     const nsRes = await worker.fetch(mcpPost("/mcp?ns=codedb", access_token), env);
     expect(nsRes.status).toBe(403);
     const toolRes = await worker.fetch(
-      mcpPost("/mcp", access_token, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "mcpx_namespaces", arguments: {} } }),
+      mcpPost("/mcp", access_token, {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "mcpx_namespaces", arguments: {} },
+      }),
       env,
     );
     expect(toolRes.status).toBe(403);
@@ -502,7 +511,14 @@ describe("F20: server-side capability enforcement", () => {
     });
     const { access_token } = (await tokenRes.json()) as { access_token: string };
 
-    for (const path of ["/mcp?ns=foo&ns=*", "/mcp?ns=*&ns=foo", "/mcp?ns=foo&ns=foo", "/mcp?ns=foo&ns=bar", "/mcp?ns=foo&NS=*", "/mcp?NS=foo&ns=*"]) {
+    for (const path of [
+      "/mcp?ns=foo&ns=*",
+      "/mcp?ns=*&ns=foo",
+      "/mcp?ns=foo&ns=foo",
+      "/mcp?ns=foo&ns=bar",
+      "/mcp?ns=foo&NS=*",
+      "/mcp?NS=foo&ns=*",
+    ]) {
       const res = await worker.fetch(mcpPost(path, access_token), env);
       expect(res.status, path).toBe(403);
       expect(((await res.json()) as { error: string }).error).toBe("insufficient_scope");

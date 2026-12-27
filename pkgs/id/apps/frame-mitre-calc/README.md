@@ -21,9 +21,9 @@ This `featured` utility includes `id-utility-kit` workspace support:
 
 ## Manifest, Build, and Test
 
-- **App ID & Route:** `frame-mitre-calc` (`version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/frame-mitre-calc`, `wasm_bundle = "web/frame-mitre-calc-web.wasm"`).
+- **App ID, Genres & Route (`app.toml`):** `frame-mitre-calc` (`name = "Picture Frame & Mitre Cut Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/frame-mitre-calc`, `wasm_bundle = "web/frame-mitre-calc-web.wasm"`).
 - **Supported Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
-- **Purity & Wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
+- **Purity & Wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:80` returns `wants = |_model| "{}"`).
 - **Tests & Build:** `roc test core/main.roc` (38 inline `expect` tests in `core/App.roc`), `bash program/build.sh`, `bash web/build.sh`, `bash stdio/build.sh`, and `node test-web.mjs` (from `pkgs/id/apps/frame-mitre-calc/`).
 
 ## Challenge campaign

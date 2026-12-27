@@ -8,13 +8,18 @@ Level 1 is five rounds — decode a path, decode a form query value where `+` me
 
 ## Hosts and checks
 
-Use `example` to try it and `reset` to start over. Declared in `app.toml` (`id = "url-codec"`, `name = "URL and Percent-Encoding Workbench"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/url-codec"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/url-codec-web.wasm"`, `purity = "pure"`, `permissions = []`), all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) run the same pure Roc program (`wants = |_model| "{}"`, 57 inline `expect` tests in `core/App.roc`) and request no permissions. A host can save the snapshot string, which contains the original inputs in plain text.
+Use `example` to try it and `reset` to start over. Declared in `app.toml` (`id = "url-codec"`, `name = "URL and Percent-Encoding Workbench"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/url-codec"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/url-codec-web.wasm"`, `purity = "pure"`, `permissions = []`), all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) run the same pure Roc program (`wants = |_model| "{}"` at `core/App.roc:160`, 57 inline `expect` tests in `core/App.roc`) and request no permissions. A host can save the snapshot string, which contains the original inputs in plain text.
 
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
+From the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/url-codec/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/url-codec/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/url-codec/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/url-codec/stdio/build.sh
 ```
+## Host ABI & Platform Contracts
+
+- **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:160`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/url-codec-web.wasm`) bind `App.program`; `stdio/main.roc` (`roc-stdio`) binds `App.stdio_program`.
+- **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/url-codec"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).

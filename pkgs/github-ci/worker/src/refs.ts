@@ -182,10 +182,7 @@ function isExpiredProcessingLease(existingReceivedAt: string | null, incomingRec
  * If a mock or non-Hrana backend omits `affected_row_count`, the call falls
  * through without issuing an extra round-trip (single-writer tests rely on this).
  */
-export async function claimDelivery(
-  env: SinkEnv,
-  rec: Omit<DeliveryRecord, "status">,
-): Promise<ClaimDeliveryResult> {
+export async function claimDelivery(env: SinkEnv, rec: Omit<DeliveryRecord, "status">): Promise<ClaimDeliveryResult> {
   const q = new Turso(env.TURSO_QUEUE_URL, env.TURSO_QUEUE_TOKEN);
   await q.execute(EVENT_INGEST_DDL[0]);
   const existingRes = await q.execute(

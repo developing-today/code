@@ -211,6 +211,15 @@ impl GossipPeer {
         }
     }
 
+    /// The journals this peer follows, in genesis-digest order.
+    #[must_use]
+    pub fn journals(&self) -> Vec<JournalId> {
+        self.follows
+            .iter()
+            .map(|digest| journal_from(*digest))
+            .collect()
+    }
+
     /// Whether this peer follows `journal`.
     #[must_use]
     pub fn follows(&self, journal: &JournalId) -> bool {

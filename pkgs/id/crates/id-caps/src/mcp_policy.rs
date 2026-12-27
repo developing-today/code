@@ -2142,7 +2142,10 @@ mod serde_tests {
             window_secs: 60,
         };
         let mut rl_val = serde_json::to_value(&rl).unwrap();
-        assert_eq!(serde_json::from_value::<RateLimit>(rl_val.clone()).unwrap(), rl);
+        assert_eq!(
+            serde_json::from_value::<RateLimit>(rl_val.clone()).unwrap(),
+            rl
+        );
         rl_val
             .as_object_mut()
             .unwrap()
@@ -2186,7 +2189,10 @@ mod serde_tests {
             replenishes_at: None,
         };
         let mut pk_val = serde_json::to_value(&park).unwrap();
-        assert_eq!(serde_json::from_value::<ParkEvent>(pk_val.clone()).unwrap(), park);
+        assert_eq!(
+            serde_json::from_value::<ParkEvent>(pk_val.clone()).unwrap(),
+            park
+        );
         pk_val
             .as_object_mut()
             .unwrap()

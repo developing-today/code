@@ -23,10 +23,22 @@ fn view(label: &[u8]) -> ViewId {
     ViewId::of_definition(label)
 }
 
-fn sample_frontier(posts_seq: u64, posts_tomb: u64, votes_seq: u64, votes_tomb: u64, rel_cp: u64) -> Frontier {
+fn sample_frontier(
+    posts_seq: u64,
+    posts_tomb: u64,
+    votes_seq: u64,
+    votes_tomb: u64,
+    rel_cp: u64,
+) -> Frontier {
     Frontier::from_inputs([
-        (InputId::from("posts"), InputFrontier::list(posts_seq, posts_tomb)),
-        (InputId::from("votes"), InputFrontier::list(votes_seq, votes_tomb)),
+        (
+            InputId::from("posts"),
+            InputFrontier::list(posts_seq, posts_tomb),
+        ),
+        (
+            InputId::from("votes"),
+            InputFrontier::list(votes_seq, votes_tomb),
+        ),
         (InputId::from("members"), InputFrontier::relation(rel_cp)),
     ])
 }
@@ -54,9 +66,7 @@ fn token_canonical_round_trip_and_malformed_cbor_rejection() {
     ));
 
     // Unknown top-level field must be rejected (every field is critical).
-    let extra_field = Value::Map(vec![
-        (Value::Text("extra".to_owned()), Value::UInt(1)),
-    ]);
+    let extra_field = Value::Map(vec![(Value::Text("extra".to_owned()), Value::UInt(1))]);
     let extra_bytes = encode_canonical(&extra_field).expect("encode map");
     assert_eq!(
         FreshnessToken::decode(&extra_bytes),
@@ -65,13 +75,19 @@ fn token_canonical_round_trip_and_malformed_cbor_rejection() {
 
     // Mixing list kind with a relation checkpoint field must be rejected.
     let mixed_input = Value::Map(vec![
-        (Value::Text("view_id".to_owned()), Value::Bytes(vid.0.to_vec())),
+        (
+            Value::Text("view_id".to_owned()),
+            Value::Bytes(vid.0.to_vec()),
+        ),
         (
             Value::Text("frontier".to_owned()),
             Value::Map(vec![(
                 Value::Text("posts".to_owned()),
                 Value::Map(vec![
-                    (Value::Text("kind".to_owned()), Value::Text("list".to_owned())),
+                    (
+                        Value::Text("kind".to_owned()),
+                        Value::Text("list".to_owned()),
+                    ),
                     (Value::Text("head_seq".to_owned()), Value::UInt(1)),
                     (Value::Text("tombstone_revision".to_owned()), Value::UInt(0)),
                     (Value::Text("checkpoint".to_owned()), Value::UInt(5)),
@@ -83,7 +99,10 @@ fn token_canonical_round_trip_and_malformed_cbor_rejection() {
             Value::Text("server".to_owned()),
             Value::Bytes(server.verifying_key().to_bytes().to_vec()),
         ),
-        (Value::Text("signature".to_owned()), Value::Bytes(vec![0; 64])),
+        (
+            Value::Text("signature".to_owned()),
+            Value::Bytes(vec![0; 64]),
+        ),
     ]);
     let mixed_bytes = encode_canonical(&mixed_input).expect("encode map");
     assert_eq!(
@@ -210,7 +229,13 @@ fn retention_floor_boundary_and_aged_out_token_trigger_resync() {
     // Token sitting exactly on oldest_reachable is still delta-eligible.
     let at_floor = FreshnessToken::issue(vid, floor.clone(), 100, &server).expect("issue");
     assert!(matches!(
-        check_freshness(Some(&at_floor), &vid, &server.verifying_key(), &current, &floor),
+        check_freshness(
+            Some(&at_floor),
+            &vid,
+            &server.verifying_key(),
+            &current,
+            &floor
+        ),
         FreshnessVerdict::Delta { .. }
     ));
 

@@ -47,7 +47,8 @@ export function computeBackoffSeconds(
   maxSeconds: number = DEFAULT_MAX_BACKOFF_SECONDS,
 ): number {
   const safeBase = Number.isFinite(baseSeconds) && baseSeconds > 0 ? baseSeconds : DEFAULT_BASE_BACKOFF_SECONDS;
-  const safeMax = Number.isFinite(maxSeconds) && maxSeconds > 0 ? maxSeconds : Math.max(safeBase, DEFAULT_MAX_BACKOFF_SECONDS);
+  const safeMax =
+    Number.isFinite(maxSeconds) && maxSeconds > 0 ? maxSeconds : Math.max(safeBase, DEFAULT_MAX_BACKOFF_SECONDS);
   const effectiveBase = Math.min(safeBase, safeMax);
   // Fail safe to the upper bound for Infinity / NaN / non-finite attempts.
   if (!Number.isFinite(attempt)) return safeMax;
@@ -226,11 +227,22 @@ export function enqueueRehostSyncStmt(input: EnqueueSyncInput): Stmt {
   };
 }
 
-export function markSyncFailureStmt(
-  repo: string,
-  transition: RetryTransition,
-  nowIso: string = queueNow(),
-): Stmt {
+/**
+ * Mark a row dispatched (#32397): status -> running and stamp
+ * last_dispatched_at. The dispatcher pairs this with a dispatch
+ * record (src/dispatch.ts) carrying the generation it dispatched,
+ * so completion reconciles against that exact generation.
+ */
+export function markSyncRunningStmt(repo: string, nowIso: string = queueNow()): Stmt {
+  return {
+    sql: `UPDATE github_rehost_sync_queue
+          SET status = 'running', last_dispatched_at = ?, updated_at = ?
+          WHERE repo = ?`,
+    args: [tArg(nowIso), tArg(nowIso), tArg(repo)],
+  };
+}
+
+export function markSyncFailureStmt(repo: string, transition: RetryTransition, nowIso: string = queueNow()): Stmt {
   return {
     sql: `UPDATE github_rehost_sync_queue
           SET status = ?, attempts = ?, next_retry_at = ?, last_error = ?, updated_at = ?

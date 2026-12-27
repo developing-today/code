@@ -158,7 +158,7 @@ fn node(
         "text",
     )?;
     let id = add(objects, file)?;
-    add(objects, graph::property(&id, key, json!(value))?)?;
+    add(objects, graph::property(&id, key, &json!(value))?)?;
     Ok(id)
 }
 
@@ -194,19 +194,19 @@ fn append(
     )?;
     add(
         objects,
-        graph::property(&message, "group", json!(group.to_hex()))?,
+        graph::property(&message, "group", &json!(group.to_hex()))?,
     )?;
-    add(objects, graph::property(&message, "topic", json!(topic))?)?;
+    add(objects, graph::property(&message, "topic", &json!(topic))?)?;
     if let Some(category) = &draft.category {
         add(
             objects,
-            graph::property(&message, "category", json!(category))?,
+            graph::property(&message, "category", &json!(category))?,
         )?;
     }
     if include_text {
         add(
             objects,
-            graph::property(&message, "text", json!(draft.text))?,
+            graph::property(&message, "text", &json!(draft.text))?,
         )?;
     }
     for (relation, cited) in [("replyTo", draft.reply_to), ("quotes", draft.quote)] {

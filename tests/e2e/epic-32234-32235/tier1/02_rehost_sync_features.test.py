@@ -34,7 +34,9 @@ class TestTier1M2RehostSyncFeatures(unittest.TestCase):
 
     def test_f8_pr_head_publishing_and_fork_isolation(self) -> None:
         """Oracle: PROJECT.md F8 / IC-1 — same-repo PR heads publish, untrusted fork PR heads excluded unless allowlisted."""
-        work, mirror, oids = make_planned_mirror(self.root, "developing-today", "demo-repo")
+        work, mirror, oids = make_planned_mirror(
+            self.root, "developing-today", "demo-repo"
+        )
         git(mirror, "update-ref", "refs/pull/10/head", oids["feat/branch-a"])
         git(mirror, "update-ref", "refs/pull/11/head", oids["feat/branch-a"])
 
@@ -87,17 +89,29 @@ class TestTier1M2RehostSyncFeatures(unittest.TestCase):
             text=True,
             capture_output=True,
         )
-        self.assertEqual(res.returncode, 0, f"rehost_publish failed:\n{res.stdout}\n{res.stderr}")
-        refs_doc = json.loads((self.store / "fleet-git-rehost/developing-today/demo-repo/refs.json").read_text())
+        self.assertEqual(
+            res.returncode, 0, f"rehost_publish failed:\n{res.stdout}\n{res.stderr}"
+        )
+        refs_doc = json.loads(
+            (
+                self.store / "fleet-git-rehost/developing-today/demo-repo/refs.json"
+            ).read_text()
+        )
         ref_names = [r["name"] for r in refs_doc["refs"]]
         self.assertIn("refs/pull/10/head", ref_names)
         self.assertNotIn("refs/pull/11/head", ref_names)
         self.assertEqual(refs_doc["source_provenance"], "github-hosted-sync")
-        self.assertTrue((self.store / "fleet-git-rehost/developing-today/demo-repo/pulls.json").is_file())
+        self.assertTrue(
+            (
+                self.store / "fleet-git-rehost/developing-today/demo-repo/pulls.json"
+            ).is_file()
+        )
 
     def test_f9_generation_manifest_and_tombstones(self) -> None:
         """Oracle: PROJECT.md F9 / IC-1 — deleting a branch across publishes emits a tombstone and immutable generation manifest."""
-        work, mirror, oids = make_planned_mirror(self.root, "developing-today", "tomb-repo")
+        work, mirror, oids = make_planned_mirror(
+            self.root, "developing-today", "tomb-repo"
+        )
         res1 = subprocess.run(
             [
                 sys.executable,
@@ -114,9 +128,16 @@ class TestTier1M2RehostSyncFeatures(unittest.TestCase):
             capture_output=True,
         )
         self.assertEqual(res1.returncode, 0, f"gen1 failed: {res1.stderr}")
-        refs1 = json.loads((self.store / "fleet-git-rehost/developing-today/tomb-repo/refs.json").read_text())
+        refs1 = json.loads(
+            (
+                self.store / "fleet-git-rehost/developing-today/tomb-repo/refs.json"
+            ).read_text()
+        )
         gen1 = refs1["generation_id"]
-        gen1_manifest = self.store / f"fleet-git-rehost/developing-today/tomb-repo/generations/{gen1}/manifest.json"
+        gen1_manifest = (
+            self.store
+            / f"fleet-git-rehost/developing-today/tomb-repo/generations/{gen1}/manifest.json"
+        )
         self.assertTrue(gen1_manifest.is_file(), "gen1 manifest must exist")
 
         # Delete feat/branch-a and republish
@@ -137,16 +158,24 @@ class TestTier1M2RehostSyncFeatures(unittest.TestCase):
             capture_output=True,
         )
         self.assertEqual(res2.returncode, 0, f"gen2 failed: {res2.stderr}")
-        refs2 = json.loads((self.store / "fleet-git-rehost/developing-today/tomb-repo/refs.json").read_text())
+        refs2 = json.loads(
+            (
+                self.store / "fleet-git-rehost/developing-today/tomb-repo/refs.json"
+            ).read_text()
+        )
         gen2 = refs2["generation_id"]
         self.assertNotEqual(gen1, gen2)
-        self.assertTrue(gen1_manifest.is_file(), "previous generation manifest must stay immutable")
+        self.assertTrue(
+            gen1_manifest.is_file(), "previous generation manifest must stay immutable"
+        )
         tomb_refs = [t["ref"] for t in refs2.get("tombstones", [])]
         self.assertIn("refs/heads/feat/branch-a", tomb_refs)
 
     def test_f10_incremental_delta_pack_publish(self) -> None:
         """Oracle: PROJECT.md F10 / IC-1 — --incremental emits a delta pack referencing the base pack."""
-        work, _mirror, _oids = make_planned_mirror(self.root, "developing-today", "inc-repo")
+        work, _mirror, _oids = make_planned_mirror(
+            self.root, "developing-today", "inc-repo"
+        )
         r1 = subprocess.run(
             [
                 sys.executable,
@@ -186,7 +215,11 @@ class TestTier1M2RehostSyncFeatures(unittest.TestCase):
             capture_output=True,
         )
         self.assertEqual(r2.returncode, 0, f"incremental publish failed: {r2.stderr}")
-        refs2 = json.loads((self.store / "fleet-git-rehost/developing-today/inc-repo/refs.json").read_text())
+        refs2 = json.loads(
+            (
+                self.store / "fleet-git-rehost/developing-today/inc-repo/refs.json"
+            ).read_text()
+        )
         self.assertTrue(refs2.get("generation_id"))
         gen_manifest = json.loads(
             (
@@ -201,7 +234,14 @@ class TestTier1M2RehostSyncFeatures(unittest.TestCase):
     def test_f11_hosted_seed_fleet_env_var_auth_hygiene(self) -> None:
         """Oracle: PROJECT.md F11 — rejects invalid token env var names before touching disk/network."""
         res = subprocess.run(
-            [sys.executable, str(self.seed), "--root", str(self.root / "seed"), "--token-env", "123-BAD-NAME"],
+            [
+                sys.executable,
+                str(self.seed),
+                "--root",
+                str(self.root / "seed"),
+                "--token-env",
+                "123-BAD-NAME",
+            ],
             text=True,
             capture_output=True,
         )

@@ -60,11 +60,11 @@ fn golden() -> Vec<(TypedValue, &'static str)> {
             "02000000000000001169642d76616c75652d636f6465632f763100000000000000001069642d76616c75652f746578742f7631000000000000000131",
         ),
         (
-            TypedValue::tuple(vec![]),
+            TypedValue::tuple(&[]),
             "02000000000000001169642d76616c75652d636f6465632f763100000000000000001169642d76616c75652f7475706c652f763100000000000000080000000000000000",
         ),
         (
-            TypedValue::tuple(vec![TypedValue::integer(1), TypedValue::text("a")]),
+            TypedValue::tuple(&[TypedValue::integer(1), TypedValue::text("a")]),
             "02000000000000001169642d76616c75652d636f6465632f763100000000000000001169642d76616c75652f7475706c652f76310000000000000056000000000000000200000000000000001369642d76616c75652f696e74656765722f76310000000000000008000000000000000100000000000000001069642d76616c75652f746578742f7631000000000000000161",
         ),
         (
@@ -151,7 +151,7 @@ fn null_empty_bytes_empty_tuple_zero_int_and_empty_text_are_distinct_vectors() {
     let values = vec![
         TypedValue::null(),
         TypedValue::bytes(vec![]),
-        TypedValue::tuple(vec![]),
+        TypedValue::tuple(&[]),
         TypedValue::integer(0),
         TypedValue::text(""),
     ];
@@ -213,7 +213,7 @@ fn typed_accessors_reject_the_wrong_type() {
             found: "id-value/null/v1".to_owned(),
         })
     );
-    assert_eq!(TypedValue::tuple(vec![]).as_tuple(), Ok(Vec::new()));
+    assert_eq!(TypedValue::tuple(&[]).as_tuple(), Ok(Vec::new()));
     assert_eq!(
         TypedValue::integer(0).as_tuple(),
         Err(ValueError::WrongType {
@@ -271,7 +271,7 @@ fn unknown_critical_type_rejects() {
         Ok(TypedValue::integer(1))
     );
     // Criticality applies inside tuples too.
-    let nested = TypedValue::tuple(vec![TypedValue::opaque(
+    let nested = TypedValue::tuple(&[TypedValue::opaque(
         TypeId::registered("x-example/unknown/v9"),
         vec![0x00],
     )]);
@@ -334,7 +334,7 @@ fn decode_validates_known_type_payload_shapes() {
         })
     );
     // Tuple payload must parse as count-prefixed typed elements.
-    let mut bad_tuple = TypedValue::tuple(vec![]).encode();
+    let mut bad_tuple = TypedValue::tuple(&[]).encode();
     bad_tuple.pop();
     assert_eq!(TypedValue::decode(&bad_tuple), Err(ValueError::Truncated));
 }

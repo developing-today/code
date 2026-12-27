@@ -7,11 +7,11 @@
  *   filesystem discovery, test execution, subprocess spawn, or report write.
  *
  * Usage:
- *   node pkgs/id-explorer/platforms/e2e/run_e2e.mjs --tier <1|2|3|4|all> [--json <path>] [--repo-root <path>]
+ *   node pkgs/id-explorer/platforms/e2e/run_e2e.mjs --tier <1|2|3|4|5|all> [--json <path>] [--repo-root <path>]
  *   node pkgs/id-explorer/platforms/e2e/run_e2e.mjs --help
  *
  * Options:
- *   --tier <1|2|3|4|all>   Required (unless --help). Selects tier(s) to execute.
+ *   --tier <1|2|3|4|5|all>   Required (unless --help). Selects tier(s) to execute.
  *   --json <path>          Optional. Writes structured id.vm-e2e-report/v1 JSON summary.
  *   --repo-root <path>     Optional. Target repository root (must exist and be a directory).
  *                          Defaults to this runner's enclosing repository root.
@@ -24,7 +24,7 @@
  *   - Any stray positional argument
  *   - Any missing, empty, whitespace-only, or '-'-prefixed option value
  *   - Combining --help with --tier, --json, or --repo-root
- *   - Any --tier value outside {1, 2, 3, 4, all}
+ *   - Any --tier value outside {1, 2, 3, 4, 5, all}
  *   - Missing --tier when --help is not passed
  *   - Nonexistent or non-directory --repo-root path
  *   - --json pointing to an existing directory or through a non-directory parent path
@@ -42,6 +42,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -54,7 +55,7 @@ const SELF_PATH = fileURLToPath(import.meta.url);
 const E2E_DIR = path.dirname(SELF_PATH);
 const DEFAULT_REPO_ROOT = path.resolve(E2E_DIR, "../../../..");
 
-const ALLOWED_TIERS = new Set(["1", "2", "3", "4", "all"]);
+const ALLOWED_TIERS = new Set(["1", "2", "3", "4", "5", "all"]);
 const VALUE_OPTIONS = new Set(["--tier", "--json", "--repo-root"]);
 
 export class UsageError extends Error {
@@ -67,11 +68,11 @@ export class UsageError extends Error {
 export function formatUsage() {
   return [
     "Usage:",
-    "  node pkgs/id-explorer/platforms/e2e/run_e2e.mjs --tier <1|2|3|4|all> [--json <path>] [--repo-root <path>]",
+    "  node pkgs/id-explorer/platforms/e2e/run_e2e.mjs --tier <1|2|3|4|5|all> [--json <path>] [--repo-root <path>]",
     "  node pkgs/id-explorer/platforms/e2e/run_e2e.mjs --help",
     "",
     "Options:",
-    "  --tier <1|2|3|4|all>  Required unless --help. Tier to execute.",
+    "  --tier <1|2|3|4|5|all>  Required unless --help. Tier to execute.",
     "  --json <path>         Write structured id.vm-e2e-report/v1 JSON report.",
     "  --repo-root <path>    Target repository root (existing directory).",
     "  --help                Show this usage message and exit 0.",
@@ -141,7 +142,7 @@ export function parseCliArgs(argv) {
     if (token === "--tier") {
       if (!ALLOWED_TIERS.has(val)) {
         throw new UsageError(
-          `invalid --tier '${val}' (allowed: 1, 2, 3, 4, all)`,
+          `invalid --tier '${val}' (allowed: 1, 2, 3, 4, 5, all)`,
         );
       }
       opts.tier = val;
@@ -163,7 +164,7 @@ export function parseCliArgs(argv) {
   }
 
   if (!opts.tier) {
-    throw new UsageError("missing required option '--tier <1|2|3|4|all>'");
+    throw new UsageError("missing required option '--tier <1|2|3|4|5|all>'");
   }
 
   if (!existsSync(opts.repoRoot)) {
@@ -735,7 +736,7 @@ export async function runE2eSuite({
   quiet = false,
   signal = null,
 }) {
-  const tierKeys = tier === "all" ? ["tier1", "tier2", "tier3", "tier4"] : [`tier${tier}`];
+  const tierKeys = tier === "all" ? ["tier1", "tier2", "tier3", "tier4", "tier5"] : [`tier${tier}`];
 
   const report = {
     schema: "id.vm-e2e-report/v1",
@@ -802,7 +803,11 @@ export async function runE2eSuite({
     for (const fileName of testFiles) {
       if (signal?.aborted) break;
       const absFile = path.join(tierPath, fileName);
-      const childEnv = { ...process.env, E2E_REPO_ROOT: report.repoRoot };
+      const childEnv = {
+        ...process.env,
+        PYTHONDONTWRITEBYTECODE: "1",
+        E2E_REPO_ROOT: report.repoRoot,
+      };
       delete childEnv.NODE_TEST_CONTEXT;
       const res = await runNodeTestFile(absFile, {
         cwd: report.repoRoot,
@@ -935,7 +940,15 @@ async function main(argv) {
   process.exit(report.exitCode);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === SELF_PATH) {
+function canonicalPath(p) {
+  try {
+    return realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+if (process.argv[1] && canonicalPath(process.argv[1]) === canonicalPath(SELF_PATH)) {
   main(process.argv.slice(2)).catch((err) => {
     const msg = err instanceof Error ? err.stack || err.message : String(err);
     process.stderr.write(`runner error: ${msg}\n`);

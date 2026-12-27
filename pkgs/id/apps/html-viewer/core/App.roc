@@ -566,8 +566,12 @@ ch_parse = |game| {
             } else {
                 "p"
             }
-            hinted_c = phase_c == "p" and (List.get(parts, 8) ?? "") == "1"
-            hints_cap = if phase_c == "p" { round_c + 1 } else { round_c }
+            # A loss ends the current round without advancing it, so a hint
+            # paid for on that round remains part of the reachable state.
+            # Wins have advanced through all six rounds and have no current
+            # hint marker to preserve.
+            hinted_c = (phase_c == "p" or phase_c == "l") and (List.get(parts, 8) ?? "") == "1"
+            hints_cap = if phase_c == "w" { round_c } else { round_c + 1 }
             hints_raw = ch_clamp(ch_field_num(parts, 7), 0, hints_cap)
             hints_c = if hinted_c and hints_raw == 0 { 1 } else { hints_raw }
             streak_cap = if phase_c == "l" { 0 } else { round_c }
@@ -2776,7 +2780,21 @@ expect {
     and bad_json.current_path == "/sample"
 }
 
-# 17. Oracle lock: while a round is live, open/follow/embed/sanitize/
+# 17. A self-generated lost state round-trips after paying for a hint.
+# The snapshot oracle is byte equality after restore; losing on the first
+# question must retain its one hint and debt instead of normalising them away.
+expect {
+    hinted = update(update(init(0), 1, "challenge"), 1, "hint")
+    wrong1 = update(hinted, 1, "answer 1")
+    wrong2 = update(wrong1, 1, "answer 1")
+    lost = update(wrong2, 1, "answer 1")
+    restored = restore(snapshot(lost))
+    Str.contains(lost.game, "ch1:1:0:0:0:0:0:1:1:l:30:0")
+    and snapshot(restored) == snapshot(lost)
+    and Str.contains(ch_hud(restored.game), "Hints:1")
+}
+
+# 18. Oracle lock: while a round is live, open/follow/embed/sanitize/
 # validate are refused (they would reveal counts/clamp answers), starting
 # from /xss pins the page to /sample, and challenge off unlocks browsing.
 expect {

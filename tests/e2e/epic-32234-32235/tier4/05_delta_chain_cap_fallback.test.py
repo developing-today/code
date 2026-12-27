@@ -36,7 +36,9 @@ class TestTier4S5DeltaChainCapFallback(unittest.TestCase):
         repo = "developing-today/chain-cap"
         seen_incremental = []
         for step in range(4):
-            make_planned_mirror(self.root, "developing-today", "chain-cap", extra_commits=1)
+            make_planned_mirror(
+                self.root, "developing-today", "chain-cap", extra_commits=1
+            )
             res = subprocess.run(
                 [
                     sys.executable,
@@ -58,18 +60,33 @@ class TestTier4S5DeltaChainCapFallback(unittest.TestCase):
                 capture_output=True,
             )
             self.assertEqual(res.returncode, 0, f"step {step} failed: {res.stderr}")
-            refs = json.loads((self.store / f"fleet-git-rehost/{repo}/refs.json").read_text())
+            refs = json.loads(
+                (self.store / f"fleet-git-rehost/{repo}/refs.json").read_text()
+            )
             seen_incremental.append(bool(refs.get("incremental", False)))
             gen_manifest = json.loads(
-                (self.store / f"fleet-git-rehost/{repo}/generations/{refs['generation_id']}/manifest.json").read_text()
+                (
+                    self.store
+                    / f"fleet-git-rehost/{repo}/generations/{refs['generation_id']}/manifest.json"
+                ).read_text()
             )
             # Every manifest MUST keep delta count <= max_delta_chain (2)
-            delta_count = sum(1 for p in gen_manifest.get("packs", []) if p.get("kind") == "delta")
-            self.assertLessEqual(delta_count, 2, f"delta chain exceeded cap at step {step}: {gen_manifest}")
+            delta_count = sum(
+                1 for p in gen_manifest.get("packs", []) if p.get("kind") == "delta"
+            )
+            self.assertLessEqual(
+                delta_count,
+                2,
+                f"delta chain exceeded cap at step {step}: {gen_manifest}",
+            )
 
         # First generation is always base; after exceeding cap, at least one subsequent publish falls back to base
         self.assertFalse(seen_incremental[0], "first publish must be a base pack")
-        self.assertIn(False, seen_incremental[1:], f"expected base fallback within 4 steps: {seen_incremental}")
+        self.assertIn(
+            False,
+            seen_incremental[1:],
+            f"expected base fallback within 4 steps: {seen_incremental}",
+        )
 
 
 if __name__ == "__main__":

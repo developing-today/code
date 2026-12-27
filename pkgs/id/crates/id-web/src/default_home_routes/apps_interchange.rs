@@ -897,10 +897,9 @@ mod serde_deny_unknown_fields_tests {
         .unwrap_err();
         assert!(att_err.to_string().contains("unknown field"));
 
-        let obj_req_err = serde_json::from_str::<InterchangeObjectPostReq>(
-            r#"{"id": "o1", "unexpected": true}"#,
-        )
-        .unwrap_err();
+        let obj_req_err =
+            serde_json::from_str::<InterchangeObjectPostReq>(r#"{"id": "o1", "unexpected": true}"#)
+                .unwrap_err();
         assert!(obj_req_err.to_string().contains("unknown field"));
 
         let evt_req_err = serde_json::from_str::<InterchangeEventPostReq>(
@@ -915,16 +914,14 @@ mod serde_deny_unknown_fields_tests {
         .unwrap_err();
         assert!(exp_req_err.to_string().contains("unknown field"));
 
-        let imp_req_err = serde_json::from_str::<InterchangeImportReq>(
-            r#"{"in_dir": "in", "unexpected": true}"#,
-        )
-        .unwrap_err();
+        let imp_req_err =
+            serde_json::from_str::<InterchangeImportReq>(r#"{"in_dir": "in", "unexpected": true}"#)
+                .unwrap_err();
         assert!(imp_req_err.to_string().contains("unknown field"));
 
-        let nexp_err = serde_json::from_str::<NativeExportReq>(
-            r#"{"out_dir": "out", "unexpected": true}"#,
-        )
-        .unwrap_err();
+        let nexp_err =
+            serde_json::from_str::<NativeExportReq>(r#"{"out_dir": "out", "unexpected": true}"#)
+                .unwrap_err();
         assert!(nexp_err.to_string().contains("unknown field"));
 
         let nimp_err = serde_json::from_str::<NativeImportReq>(

@@ -443,7 +443,9 @@ export function isMirrorMetaStale(
   if (candidates.length === 0) return true;
   const newestMs = Math.max(...candidates);
   const staleAfter =
-    typeof meta.stale_after_seconds === "number" && Number.isFinite(meta.stale_after_seconds) && meta.stale_after_seconds > 0
+    typeof meta.stale_after_seconds === "number" &&
+    Number.isFinite(meta.stale_after_seconds) &&
+    meta.stale_after_seconds > 0
       ? meta.stale_after_seconds
       : DEFAULT_META_STALE_AFTER_SECONDS;
   return (nowMs - newestMs) / 1000 > staleAfter;

@@ -237,7 +237,8 @@ def classify_pull_entry(meta, *, repo, allowed_fork_owners):
     for candidate in (
         meta.get("visibility"),
         ((meta.get("head") or {}).get("repo") or {}).get("visibility")
-        if isinstance(meta.get("head"), dict) and isinstance(meta["head"].get("repo"), dict)
+        if isinstance(meta.get("head"), dict)
+        and isinstance(meta["head"].get("repo"), dict)
         else None,
     ):
         if isinstance(candidate, str) and candidate.strip().lower() in (
@@ -380,7 +381,9 @@ def classify_refs(
             entry["kind"] = (
                 "head"
                 if name.startswith("refs/heads/")
-                else "tag" if name.startswith("refs/tags/") else "other"
+                else "tag"
+                if name.startswith("refs/tags/")
+                else "other"
             )
             entry["eligible"] = True
             entry["fork"] = False
@@ -447,7 +450,9 @@ def normalize_pulls_for_publish(
         labels = entry.get("labels")
         if isinstance(labels, list):
             norm_labels = [
-                lbl["name"] if isinstance(lbl, dict) and isinstance(lbl.get("name"), str) else str(lbl)
+                lbl["name"]
+                if isinstance(lbl, dict) and isinstance(lbl.get("name"), str)
+                else str(lbl)
                 for lbl in labels
             ]
         else:
@@ -600,7 +605,9 @@ def _valid_pack_entry(entry):
 
 
 def _existing_oids_in_mirror(mirror, candidate_oids):
-    valid = [oid for oid in candidate_oids if isinstance(oid, str) and OID_RE.fullmatch(oid)]
+    valid = [
+        oid for oid in candidate_oids if isinstance(oid, str) and OID_RE.fullmatch(oid)
+    ]
     if not valid:
         return []
     output = _git(
@@ -738,7 +745,10 @@ def build_incremental_pack(
             }, None
 
         if len(prev_deltas) >= max_delta_chain:
-            return None, f"delta_chain_limit_reached:{len(prev_deltas)}>={max_delta_chain}"
+            return (
+                None,
+                f"delta_chain_limit_reached:{len(prev_deltas)}>={max_delta_chain}",
+            )
 
         base_name = os.path.join(staging, "delta")
         delta_hash = _git(
@@ -1261,9 +1271,7 @@ def main(argv=None):
         try:
             pulls_metadata = load_pulls_metadata(args.pulls_metadata)
         except (OSError, ValueError) as exc:
-            print(
-                f"github-backup: invalid --pulls-metadata: {exc}", file=sys.stderr
-            )
+            print(f"github-backup: invalid --pulls-metadata: {exc}", file=sys.stderr)
             return 2
 
     root = (

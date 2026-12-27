@@ -596,17 +596,18 @@ mod serde_deny_unknown_fields_tests {
         let empty: BackupCreateReq = serde_json::from_str("{}").unwrap();
         assert!(empty.backup_id.is_none());
 
-        let named: BackupCreateReq =
-            serde_json::from_str(r#"{"backup_id":"bkp-001"}"#).unwrap();
+        let named: BackupCreateReq = serde_json::from_str(r#"{"backup_id":"bkp-001"}"#).unwrap();
         assert_eq!(named.backup_id.as_deref(), Some("bkp-001"));
     }
 
     #[test]
     fn backup_create_req_rejects_unknown_fields() {
-        let err = serde_json::from_str::<BackupCreateReq>(
-            r#"{"backup_id":"bkp-001","overwrite":true}"#,
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        let err =
+            serde_json::from_str::<BackupCreateReq>(r#"{"backup_id":"bkp-001","overwrite":true}"#)
+                .unwrap_err();
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }

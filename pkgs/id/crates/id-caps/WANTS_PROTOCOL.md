@@ -25,28 +25,41 @@ A program returns a UTF-8 JSON object from `plaza_wants`:
 
 Parsing rules enforced by `id_caps::world_caps::parse_wants`:
 
-- `v` (optional integer): if present, must equal `WANTS_VERSION = 1`.
+- Document size is checked before JSON parsing: UTF-8 byte length must be at
+  most `MAX_WANTS_BYTES` (`65536`).
 - Duplicate JSON keys anywhere in the document are **rejected** at parse time
   (`id_core::json_unique::parse_json_without_duplicate_keys`), preventing
   last-wins collapsing of `v`, `subscribe`, `requests`, or request `args`.
-- Top-level value must be a JSON object.
-- `subscribe` (optional array of strings): at most `MAX_WANTS_ENTRIES` entries;
-  each spec must be `1..=MAX_NAME_BYTES` bytes. Entries are parsed via
+- Top-level value must be a JSON object. Unknown top-level keys (outside `v`,
+  `subscribe`, `requests`) and unknown per-request keys (outside `id`, `cap`,
+  `args`) are silently ignored.
+- `v` (optional unsigned integer): if present, must equal `WANTS_VERSION = 1`
+  (`version.as_u64() == Some(1)`; `null` and floats such as `1.0` are rejected).
+- `subscribe` (optional array of strings; if present, must be a JSON array, not
+  `null`): at most `MAX_WANTS_ENTRIES` entries; each spec must be
+  `1..=MAX_NAME_BYTES` bytes (byte length only; unlike `request.id`, control
+  characters are not rejected at parse time). Entries are parsed via
   `Subscription::parse` and deduplicated into a `BTreeSet<Subscription>` before
   interval-count limits are checked:
   - `"players"` → `Subscription::Players`.
-  - `"time.tick:<ms>"` with `ms: u64` and `ms > 0` → `Subscription::Tick(ms)`
-    (at most `MAX_TICK_INTERVALS` distinct `time.tick` intervals per document,
-    enforced at parse time after deduplication). Zero or non-numeric intervals
-    parse as `Subscription::Unknown(spec)`; valid intervals below the world's
+  - `"time.tick:<ms>"` with `<ms>` parsed via Rust `u64::from_str` and `ms > 0`
+    → `Subscription::Tick(ms)` (at most `MAX_TICK_INTERVALS` distinct
+    `time.tick` intervals per document, enforced at parse time after
+    deduplication). Leading zeros and a leading `+` (for example,
+    `"time.tick:00500"` or `"time.tick:+500"`) parse to the same `u64`,
+    deduplicate, and canonicalize via `Subscription::spec()` to
+    `"time.tick:<ms>"`. Zero or non-numeric intervals parse as
+    `Subscription::Unknown(spec)`; valid intervals below the world's
     `min_tick_ms` floor are refused at subscription-application time by
     `id-worlds` (`apply_subscriptions` via `subscription_refused_event` with
     `error: "bad_args"`), not rejected by `parse_wants`.
-  - `"loc.watch"` (canonicalized to `MIN_LOC_WATCH_INTERVAL_MS = 5000`) or
-    `"loc.watch:<ms>"` with `ms >= MIN_LOC_WATCH_INTERVAL_MS` →
-    `Subscription::LocWatch(ms)` (at most `MAX_LOC_WATCHES` distinct
-    `loc.watch` subscriptions per document, enforced at parse time after
-    deduplication). A `loc.watch*` spec that fails
+  - `"loc.watch"` (canonicalized via `Subscription::spec()` to
+    `"loc.watch:5000"`, `MIN_LOC_WATCH_INTERVAL_MS = 5000`) or
+    `"loc.watch:<ms>"` with `<ms>` parsed via `u64::from_str` and
+    `ms >= MIN_LOC_WATCH_INTERVAL_MS` → `Subscription::LocWatch(ms)` (at most
+    `MAX_LOC_WATCHES` distinct `loc.watch` subscriptions per document, enforced
+    at parse time after deduplication; leading zeros and a leading `+`
+    canonicalize identically to `time.tick`). A `loc.watch*` spec that fails
     `parse_loc_watch_interval_ms` (sub-floor interval, non-numeric interval, or
     foreign suffix) does not fail `parse_wants`; it parses as
     `Subscription::Unknown(spec)` and is refused once per spec at
@@ -55,14 +68,17 @@ Parsing rules enforced by `id_caps::world_caps::parse_wants`:
   - Any other non-empty spec up to `MAX_NAME_BYTES` parses as
     `Subscription::Unknown(spec)` (with `sub.cap() == spec`) and is decided by
     `CapLedger::decide`.
-- `requests` (optional array of objects): at most `MAX_WANTS_ENTRIES` entries.
+- `requests` (optional array of objects; if present, must be a JSON array, not
+  `null`): at most `MAX_WANTS_ENTRIES` entries, preserved in input order.
   - `id`: required string, `1..=MAX_NAME_BYTES` bytes, no control characters,
     unique within `requests`.
-  - `cap`: required string, `1..=MAX_NAME_BYTES` bytes.
-  - `args`: optional; if present, **must be a JSON object or `null`**
-    (numbers, strings, arrays, and booleans are rejected so handlers cannot
-    silently widen omitted-field defaults). Serialized `args` must be at most
-    `MAX_ARGS_BYTES` bytes.
+  - `cap`: required string, `1..=MAX_NAME_BYTES` bytes (byte length only;
+    control characters are not rejected at parse time and unknown names are
+    later decided by `CapLedger::decide`).
+  - `args`: optional (defaults to `null` when omitted); if present, **must be a
+    JSON object or `null`** (numbers, strings, arrays, and booleans are
+    rejected so handlers cannot silently widen omitted-field defaults).
+    Serialized `args` must be at most `MAX_ARGS_BYTES` bytes.
 
 ## 2. Enforced Limits
 

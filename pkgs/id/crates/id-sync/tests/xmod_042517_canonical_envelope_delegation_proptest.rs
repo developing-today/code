@@ -44,14 +44,14 @@ fn arb_reply_route() -> impl Strategy<Value = ReplyRouteV1> {
         any::<u8>(),
         prop::option::of(prop::collection::vec(any::<u8>(), 0..=32)),
     )
-        .prop_map(|(adapter, address, min_security_tier, correlation)| {
-            ReplyRouteV1 {
+        .prop_map(
+            |(adapter, address, min_security_tier, correlation)| ReplyRouteV1 {
                 adapter,
                 address,
                 min_security_tier,
                 correlation,
-            }
-        })
+            },
+        )
 }
 
 fn hex_lower(bytes: &[u8]) -> String {

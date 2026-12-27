@@ -324,7 +324,10 @@ mod serde_deny_unknown_fields_tests {
     #[test]
     fn event_create_and_body_reject_unknown_fields() {
         let event_err = serde_json::from_str::<Event>(r#"{"injected":true}"#).unwrap_err();
-        assert!(event_err.to_string().contains("unknown field"), "{event_err}");
+        assert!(
+            event_err.to_string().contains("unknown field"),
+            "{event_err}"
+        );
 
         let create_err = serde_json::from_str::<Create>(r#"{"injected":true}"#).unwrap_err();
         assert!(
@@ -332,8 +335,7 @@ mod serde_deny_unknown_fields_tests {
             "{create_err}"
         );
 
-        let body_err =
-            serde_json::from_str::<Body>(r#"{"Veto":{"injected":true}}"#).unwrap_err();
+        let body_err = serde_json::from_str::<Body>(r#"{"Veto":{"injected":true}}"#).unwrap_err();
         assert!(body_err.to_string().contains("unknown field"), "{body_err}");
     }
 }

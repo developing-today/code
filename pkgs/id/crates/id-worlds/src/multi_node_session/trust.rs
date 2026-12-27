@@ -173,6 +173,7 @@ pub enum CrossHostTrustError {
 /// Signed attestation issued by a host asserting authority and policy over one
 /// world at a monotonic epoch (`#20629`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HostAttestation {
     /// Canonical Ed25519 verifying key bytes of the attesting host.
     pub host_key: [u8; 32],
@@ -277,6 +278,7 @@ impl HostAttestation {
 /// Explicit signed cross-world effect frame transmitted from an attested
 /// source host/world to an independent target world (`#20629`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CrossWorldFrame {
     /// Signed attestation of the source host and source world.
     pub source_attestation: HostAttestation,
@@ -375,6 +377,7 @@ impl CrossWorldFrame {
 /// Trust policy governing which remote host keys, TTLs, clock skews, and
 /// carrier tiers are accepted for cross-host admission (`#20629`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CrossHostTrustPolicy {
     /// Pinned remote host verifying keys mapped to human-readable labels.
     pub pinned_hosts: BTreeMap<[u8; 32], String>,
@@ -426,6 +429,7 @@ impl CrossHostTrustPolicy {
 /// Stateful verifier enforcing [`CrossHostTrustPolicy`], per-`(host_key,
 /// world_id)` epoch monotonicity, and per-route nonce replay protection.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CrossHostTrustStore {
     policy: CrossHostTrustPolicy,
     highest_epochs: BTreeMap<([u8; 32], String), u64>,
@@ -933,5 +937,70 @@ mod proptests {
             );
             prop_assert_eq!(store.last_nonce(&vk_bytes, &src_world, &dst_world), Some(n2));
         }
+    }
+
+    #[test]
+    fn multi_node_trust_structs_reject_unknown_fields() {
+        let key = SigningKey::from_bytes(&[9; 32]);
+        let att = HostAttestation::sign(
+            &key,
+            "world-a",
+            1,
+            [0x11; 32],
+            true,
+            1_700_000_000_000,
+            60_000,
+        )
+        .unwrap();
+        let mut val = serde_json::to_value(&att).unwrap();
+        assert_eq!(
+            serde_json::from_value::<HostAttestation>(val.clone()).unwrap(),
+            att
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<HostAttestation>(val).is_err());
+
+        let frame = CrossWorldFrame::sign(
+            &key,
+            att,
+            "world-b",
+            "alice",
+            1,
+            vec![1, 2, 3],
+        )
+        .unwrap();
+        let mut val = serde_json::to_value(&frame).unwrap();
+        assert_eq!(
+            serde_json::from_value::<CrossWorldFrame>(val.clone()).unwrap(),
+            frame
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<CrossWorldFrame>(val).is_err());
+
+        let policy = CrossHostTrustPolicy::default();
+        let mut val = serde_json::to_value(&policy).unwrap();
+        assert_eq!(
+            serde_json::from_value::<CrossHostTrustPolicy>(val.clone()).unwrap(),
+            policy
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<CrossHostTrustPolicy>(val).is_err());
+
+        let store = CrossHostTrustStore::default();
+        let mut val = serde_json::to_value(&store).unwrap();
+        assert_eq!(
+            serde_json::from_value::<CrossHostTrustStore>(val.clone()).unwrap(),
+            store
+        );
+        val.as_object_mut()
+            .unwrap()
+            .insert("extra_field".to_owned(), serde_json::json!(true));
+        assert!(serde_json::from_value::<CrossHostTrustStore>(val).is_err());
     }
 }

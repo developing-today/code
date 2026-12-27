@@ -89,8 +89,7 @@ fn arb_boundary_char() -> impl Strategy<Value = char> {
 }
 
 fn arb_boundary_string() -> impl Strategy<Value = String> {
-    prop::collection::vec(arb_boundary_char(), 0..=12)
-        .prop_map(|chars| chars.into_iter().collect())
+    prop::collection::vec(arb_boundary_char(), 0..=12).prop_map(|chars| chars.into_iter().collect())
 }
 
 fn arb_opt_path() -> impl Strategy<Value = Option<String>> {
@@ -189,7 +188,12 @@ fn assertion_cbor(
         ("tenant_scope", cbor_text(TENANT)),
     ];
     entries.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then_with(|| a.0.cmp(b.0)));
-    Value::Map(entries.into_iter().map(|(k, v)| (cbor_text(k), v)).collect())
+    Value::Map(
+        entries
+            .into_iter()
+            .map(|(k, v)| (cbor_text(k), v))
+            .collect(),
+    )
 }
 
 fn build_envelope(

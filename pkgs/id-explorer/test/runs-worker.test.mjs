@@ -1184,13 +1184,13 @@ test("Oracle: Iteration 6 R5-CHAL2-VERIFY-RAW worker /try/runs/:id/frames reject
   }
 });
 
-test("Oracle: R5-M1 omitted consent defaults publicGraph=true (Pool=false), explicit opt-out stays private, and /frames auto-verifies inline", async (t) => {
+test("Oracle: omitted consent uses default sync and /frames auto-publishes eligible runs", async (t) => {
   const wasmBytes = buildSyntheticRocWasmBytes();
   const mf = await launchWorker(t, wasmBytes);
   const alice = await signIn(mf);
   const bob = await signIn(mf);
 
-  // 1. Omitted consent on non-Pool app defaults publicGraph=true and auto-verifies on run end
+  // 1. Omitted consent on an eligible non-Pool app uses the default sync-on setting.
   const rallyId = "r5m1-auto-rally-001";
   const settings = { hz: 60, mode: "practice" };
   const s = new RunSession({
@@ -1228,19 +1228,28 @@ test("Oracle: R5-M1 omitted consent defaults publicGraph=true (Pool=false), expl
   assert.equal(endRes.syncState, "synced");
   assert.equal(endRes.run.trust, "verified");
   assert.equal(endRes.run.replayed, true);
-  assert.ok(endRes.graphActionId, "auto-verify should publish app.run.v1 graphActionId");
+  assert.ok(endRes.graphActionId, "default sync should publish an app.run.v1 graph action");
 
-  // Visible immediately to anonymous reader without manual /verify
   const anonGet = await ok(api(mf, `/try/runs/${rallyId}`));
   const anonBundle = await anonGet.json();
   assert.equal(anonBundle.header.consent.publicGraph, true);
   assert.equal(anonBundle.summary.trust, "verified");
 
+  const syncOffId = "r5m1-sync-off-001";
+  await ok(api(mf, "/try/runs/start", {
+    method: "POST",
+    headers: { origin, cookie: alice.cookie, "content-type": "application/json" },
+    body: JSON.stringify({ ...headerNoConsent, runId: syncOffId, consent: { privateArchive: false } }),
+  }));
+  const syncOff = await (await ok(api(mf, `/try/runs/${syncOffId}`, { headers: { cookie: alice.cookie } }))).json();
+  assert.equal(syncOff.header.consent.privateArchive, false);
+  assert.equal(syncOff.header.consent.publicGraph, false, "disabling sync must also disable publication");
+
   const pubList = await (await ok(api(mf, "/try/runs?appId=rally"))).json();
   assert.ok(pubList.items.some((r) => r.runId === rallyId && r.trust === "verified"));
 
   const actions = await (await ok(api(mf, `/try/graph/api?actionsFor=${encodeURIComponent(subjectOf("id:app/rally"))}&verb=app.run.v1`))).json();
-  assert.ok(actions.items.length >= 1, "auto-verify must publish app.run.v1");
+  assert.ok(actions.items.some((r) => r.id === endRes.graphActionId), "default sync should publish app.run.v1");
 
   // Calling /verify afterwards is idempotent
   const vAgain = await (await ok(api(mf, `/try/runs/${rallyId}/verify`, {

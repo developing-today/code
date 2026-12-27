@@ -2,7 +2,7 @@
 # Verify the installer accepts a main checkout and installs units that
 # point at it. Oracle: a fresh `git init` checkout (a main worktree by
 # construction) installs with exit 0, the export service bakes in the
-# checkout's path, and systemctl is invoked; nothing outside the
+# checkout's path, and all retired timers are disabled, not enabled; nothing outside the
 # sandbox HOME is touched.
 # Command line: no arguments.
 if [[ $# -ne 0 ]]; then
@@ -25,7 +25,7 @@ cp "$here"/fleet-queue-backup-*.service "$here"/fleet-queue-backup-*.timer \
   "$here"/install-units.sh "$checkout/infra/fleet-queue-backup/systemd"
 cat >"$bin/systemctl" <<'EOF'
 #!/usr/bin/env bash
-touch "$HOME/systemctl-was-called"
+printf '%s\n' "$*" >> "$HOME/systemctl-commands"
 EOF
 chmod +x "$bin/systemctl"
 
@@ -39,7 +39,7 @@ if [[ $status -ne 0 ]]; then
     "$status" "$output" >&2
   exit 1
 fi
-if [[ ! -e $unit || ! -e "$home/systemctl-was-called" ]]; then
+if [[ ! -e $unit || ! -e "$home/systemctl-commands" ]]; then
   printf 'FAIL: units were not installed from the main checkout (status=%s)\n%s\n' \
     "$status" "$output" >&2
   exit 1
@@ -49,4 +49,10 @@ if ! grep -qF "$checkout/infra/fleet-queue-backup/systemd/run-export.sh" "$unit"
   cat "$unit" >&2
   exit 1
 fi
-echo 'test-install-units-main-checkout.sh: main checkout accepted and installed'
+cat >"$tmp/expected-commands" <<'EOF'
+--user daemon-reload
+--user disable --now fleet-queue-backup-export.timer fleet-queue-backup-export-d1.timer fleet-queue-backup-d1-home.timer
+--user list-timers fleet-queue-backup-* --no-pager
+EOF
+diff -u "$tmp/expected-commands" "$home/systemctl-commands"
+echo 'test-install-units-main-checkout.sh: installed historical units without enabling schedules'

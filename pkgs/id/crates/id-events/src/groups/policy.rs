@@ -662,7 +662,9 @@ mod serde_deny_unknown_fields_tests {
                 .contains("unknown field")
         );
 
-        let role_rules = RoleRules { change: Role::Admin };
+        let role_rules = RoleRules {
+            change: Role::Admin,
+        };
         let mut rr_val = serde_json::to_value(role_rules).unwrap();
         assert_eq!(
             serde_json::from_value::<RoleRules>(rr_val.clone()).unwrap(),
