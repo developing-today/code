@@ -20,7 +20,7 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
   };
   const receipt = order => marketReceipt(book(order.unit), order);
   function authorize(order, event) {
-    if (order.fulfilment !== "instant-digital") return false;
+    if (order.fulfilment !== "instant-digital") return env.MARKET_ESCROW?.authorize(order, event) === true;
     const tx = receipt(order);
     if (event.action === "cancel") return tx === null;
     if (!tx || tx.market.buyer !== order.buyer || tx.market.seller !== order.seller ||
@@ -42,6 +42,7 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
   } });
   const grants = new MarketEntitlements(storage, { orders, registry: env.CURRENCY_REGISTRY, operator, sign, eligible,
     authority: unit => registeredPolicy(env, unit).authority,
+    escrow: unit => env.MARKET_ESCROW?.audit(unit),
     lookup: (unit, id) => cloudflareLedger(env, unit).verify(id),
     revoked: (unit, id) => entitlementRevoked(book(unit), id) });
   const pending = new Map();

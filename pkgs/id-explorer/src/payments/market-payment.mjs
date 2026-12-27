@@ -28,6 +28,14 @@ export function marketReceipt(ledger, order) {
 // when writing the signed outputs. A concurrent cancel or listing removal
 // loses the race if and only if the payment is already committed.
 export function marketAdmission(ledger, intent, policy) {
+  if (intent.ops.some(op => op?.kind !== "marketplace-order" && op?.order_id !== undefined)) {
+    check(policy.currency_id && ledger.env.MARKET_ESCROW && intent.ops.length === 1);
+    return ledger.env.MARKET_ESCROW.admit(ledger, intent);
+  }
+  check(!intent.ops.some(op => /^escrow-[a-f0-9]{64}$/.test(op?.hold_id) ||
+    (op?.kind !== "marketplace-order" && (op?.listing_id !== undefined ||
+      (["release", "refund"].includes(op?.kind) && op?.fee !== undefined)))));
+  check(!/^marketesc-[a-f0-9]{64}$/.test(intent.submission_id));
   if (!intent.ops.some(op => op?.kind === "marketplace-order")) {
     check(!/^market-[a-f0-9]{64}$/.test(intent.submission_id));
     return null;

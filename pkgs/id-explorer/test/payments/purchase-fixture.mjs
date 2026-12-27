@@ -138,5 +138,5 @@ export async function purchaseFixture(t) {
     return host.service.start({ record, signature: await sign(buyer.key, "purchase-intent", record) });
   }
   return { state, host, restart, begin, steam, buyer, owner, ledger, currency, journal, object,
-    authority, steamId, transid, windowMs, env, actors, names, policy, registry, catalog };
+    authority, steamId, transid, windowMs, env, actors, names, policy, registry, catalog, resolve };
 }

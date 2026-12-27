@@ -230,6 +230,7 @@ export class CurrencyLedger {
     const result = await this.record("outputs", { tx_id, submission_id, intent_hash: intentHash, at,
       status, reason: reason ?? null, outputs,
       ...(staged && market && { market: market.record }),
+      ...(staged && market?.escrow && { escrow: market.escrow }),
       ...(staged && admission.policy.currency_id && { currency_id: admission.policy.currency_id,
         registry_head: admission.policy.registry_head }),
       ...(staged && admission.policy.bindings && { proposal_hash: requestId }),
