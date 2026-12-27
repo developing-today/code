@@ -20,25 +20,6 @@ import type { EditorView, NodeView } from "prosemirror-view";
  * presentational, so the image's own description has to be carried in
  * the button's name or screen readers lose it.
  */
-/**
- * Meaningful default alt text derived from a file name (#26259):
- * directory and extension dropped, separators and camelCase split
- * into words, camera-style numeric suffixes kept. Returns "" only
- * when the name carries no words at all, so callers can distinguish
- * "no description available" from a deliberate decorative empty alt
- * (the image browser's decorative option sets that explicitly).
- */
-export function altTextFromFileName(fileName: string): string {
-  const base = fileName.split(/[\\/]/).pop() ?? "";
-  const stem = base.replace(/\.[A-Za-z0-9]{1,8}$/, "");
-  const words = stem
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/[_-]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  return words;
-}
-
 function editLabel(alt: unknown): string {
   return typeof alt === "string" && alt.trim() !== "" ? `Edit image alt text: ${alt}` : "Edit image alt text";
 }
@@ -84,7 +65,7 @@ export class ImageNodeView implements NodeView {
 
     const img = document.createElement("img");
     img.src = node.attrs.src || "";
-    if (node.attrs.alt != null) img.alt = node.attrs.alt;
+    if (node.attrs.alt) img.alt = node.attrs.alt;
     if (node.attrs.title) img.title = node.attrs.title;
     if (node.attrs.width) {
       img.style.width = `${node.attrs.width}px`;
@@ -168,25 +149,25 @@ export class ImageNodeView implements NodeView {
     // programmatic name without a page-global id that could be duplicated.
     label.appendChild(input);
 
-    const finish = (save: boolean, restoreFocus: boolean) => {
-      if (this.popover !== popover) return;
+    // Commit on Enter or blur
+    const commit = () => {
       const newAlt = input.value;
-      // Remove first so any blur from removal cannot commit a second time,
-      // including when the explicit action was Escape.
-      this.hidePopover();
-      if (save && newAlt !== (this.node.attrs.alt || "")) {
+      if (newAlt !== (this.node.attrs.alt || "")) {
         this.updateAttrs({ alt: newAlt });
       }
-      if (restoreFocus && this.dom.isConnected) this.dom.focus();
+      this.hidePopover();
     };
     input.addEventListener("keydown", (e) => {
-      if (e.key !== "Enter" && e.key !== "Escape") return;
-      if (e.isComposing) return;
-      e.preventDefault();
-      e.stopPropagation();
-      finish(e.key === "Enter", true);
+      if (e.key === "Enter") {
+        e.preventDefault();
+        commit();
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.hidePopover();
+      }
     });
-    input.addEventListener("blur", () => finish(true, false));
+    input.addEventListener("blur", commit);
 
     // Show width/height info
     const sizeInfo = document.createElement("span");
@@ -202,15 +183,14 @@ export class ImageNodeView implements NodeView {
     this.popover = popover;
 
     // Focus the input
-    requestAnimationFrame(() => {
-      if (this.popover === popover && input.isConnected) input.focus();
-    });
+    requestAnimationFrame(() => input.focus());
   }
 
   private hidePopover(): void {
-    const popover = this.popover;
-    this.popover = null;
-    popover?.remove();
+    if (this.popover) {
+      this.popover.remove();
+      this.popover = null;
+    }
   }
 
   // ── Resize ──
@@ -300,8 +280,7 @@ export class ImageNodeView implements NodeView {
     // (#1392).
     const nextSrc = node.attrs.src || "";
     if (this.img.getAttribute("src") !== nextSrc) this.img.src = nextSrc;
-    if (node.attrs.alt == null) this.img.removeAttribute("alt");
-    else this.img.alt = node.attrs.alt;
+    if (node.attrs.alt != null) this.img.alt = node.attrs.alt;
     this.dom.setAttribute("aria-label", editLabel(node.attrs.alt));
     if (node.attrs.title != null) this.img.title = node.attrs.title;
 

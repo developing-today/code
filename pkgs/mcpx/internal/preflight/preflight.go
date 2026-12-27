@@ -181,30 +181,11 @@ func writable(path string, info os.FileInfo) bool {
 type TypeCheckMode string
 
 const (
-	TypeCheckOff TypeCheckMode = "off"
-	// TypeCheckSyntax asks only whether the selected runtime can parse
-	// the program (#1911 slice 3). It resolves no imports and checks no
-	// types: see SyntaxCheck.
-	TypeCheckSyntax TypeCheckMode = "syntax"
+	TypeCheckOff    TypeCheckMode = "off"
 	TypeCheckTypes  TypeCheckMode = "types"
 	TypeCheckOn     TypeCheckMode = TypeCheckTypes // legacy name for callers
 	TypeCheckStrict TypeCheckMode = "strict"
 )
-
-// ShouldSkipJSCheck is the script.checkJs gate (#1911 slice 2): when
-// checkJs is off, a JavaScript entry is not type checked at all —
-// Deno would otherwise still report // @ts-check pragma errors in it.
-// TypeScript entries are never skipped by this gate.
-func ShouldSkipJSCheck(entry string, checkJs bool) bool {
-	if checkJs {
-		return false
-	}
-	switch strings.ToLower(filepath.Ext(entry)) {
-	case ".js", ".mjs", ".cjs":
-		return true
-	}
-	return false
-}
 
 // TypeCheck resolves and checks a program without running it.
 //
@@ -259,9 +240,6 @@ func TypeCheckWithPolicyExplicit(ctx context.Context, runtimeBin, entry string, 
 	r := &Report{}
 	if mode == TypeCheckOff || mode == "" {
 		return r
-	}
-	if mode == TypeCheckSyntax {
-		return SyntaxCheck(ctx, SyntaxRuntime{Kind: RuntimeKindOf(runtimeBin), Bin: runtimeBin}, entry, timeout, execDir, onError, onUnsupported, explicit)
 	}
 	base := filepath.Base(runtimeBin)
 	checker := runtimeBin

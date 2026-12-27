@@ -18,7 +18,7 @@ Do the form in front of you. Do not convert one form into another.
 
 ### Step 1: Read the notification
 
-The push for class `needs-user` (formerly `needs-drew`) carries the question and its options in the notification data. The service worker in `aggregator/src/sw-source.ts` turns the first two options into notification actions. Options past the first two are not on the notification. Open the answer page for those options; Step 3 covers that page.
+The push for class `needs-drew` carries the question and its options in the notification data. The service worker in `aggregator/src/sw-source.ts` turns the first two options into notification actions. Options past the first two are not on the notification. Open the answer page for those options; Step 3 covers that page.
 
 ### Step 2: Tap an option
 
@@ -67,7 +67,7 @@ Use submit-all on the page to answer the set in one pass.
 
 ### Step 3: Confirm the fan-out
 
-Resolutions land in the aggregator's decisions store through `recordResolutions` in `aggregator/src/decisions.ts`. The store exports them as decision resolution records for the ledger and fleet-feed path. `scripts/sync-decision-events.ts` drains the decision-event outbox to the `fleet-platform` store (Cloudflare D1 via `d1-gateway` by default, with a Turso rollback override via `DECISION_EVENTS_TURSO_URL` / `FLEET_PLATFORM_URL`) and to the decision-events Worker, which fans new batches out to the set page's live subscribers. The dropped-thread catcher applies the resolutions to the Muse-side ledger per question.
+Resolutions land in the aggregator's decisions store through `recordResolutions` in `aggregator/src/decisions.ts`. The store exports them as decision resolution records for the ledger and fleet-feed path. `scripts/sync-decision-events.ts` drains the decision-event outbox to Turso (the `fleet-platform` store) and to the decision-events Worker, which fans new batches out to the set page's live subscribers. The dropped-thread catcher applies the resolutions to the Muse-side ledger per question.
 
 ## Path C: answer from the console
 
@@ -101,7 +101,7 @@ One correction to older design text, recorded as D4: the aggregator service neve
 
 When the laptop is unreachable, the console edge holds the action instead of dropping it. The edge replays the held action through the same action table when the host returns. The console's `#more/away` view shows what the edge holds: held actions and kept answers. Do not re-submit a held action from a second surface; the replay delivers the first one.
 
-The edge answer-intake route in the notify relay is a separate path, routed in its code; it is not the live answering path until the laptop-side relay wiring lands. See [Tutorial: trace a push notification from event to answer](trace-a-push.md) and D5.
+The edge answer-intake route in the notify relay is a separate path, and it is not routed. See [Tutorial: trace a push notification from event to answer](trace-a-push.md) and D5.
 
 ## You are done when
 

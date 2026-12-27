@@ -30,11 +30,9 @@
   stdenvNoCC,
   bun,
   makeWrapper,
-  pkgs,
 }:
 let
   manifest = lib.importJSON ../../pm-stack/aggregator/package.json;
-  pmProjector = pkgs.callPackage ../pm-projector/package.nix { };
 
   src = lib.fileset.toSource {
     root = ../../pm-stack/aggregator;
@@ -84,7 +82,7 @@ let
 
     outputHashAlgo = "sha256";
     outputHashMode = "recursive";
-    outputHash = "sha256-lruT2g937MaAWhOS2Ss/99wfOdtjC+csj1UyfSyK7Yk=";
+    outputHash = "sha256-mUS1vV4fMmlRl73NSQT7X8yBqvknvQSGZ47H1jscRcI=";
   };
 in
 stdenvNoCC.mkDerivation {
@@ -102,10 +100,6 @@ stdenvNoCC.mkDerivation {
     mkdir -p $out/libexec/pm-aggregator $out/bin
     cp -R . $out/libexec/pm-aggregator/
     cp -R ${nodeModules}/node_modules $out/libexec/pm-aggregator/node_modules
-    # The in-process projector reader imports the projector's store module
-    # through the same relative path as the source checkout. Reuse the
-    # projector derivation so its runtime dependency closure stays intact.
-    ln -s ${pmProjector}/libexec/pm-projector $out/libexec/projector
     cp ${../../pm-stack/kaneo-projects.json} $out/libexec/pm-aggregator/kaneo-projects.json
     # src/sources/fixtures.ts imports ../../../grist/seed/roadmap.json
     # relative to its own file; keep that relative shape inside the
@@ -124,8 +118,6 @@ stdenvNoCC.mkDerivation {
       --add-flags "run $out/libexec/pm-aggregator/scripts/quota-weekly-review.ts"
     makeWrapper ${lib.getExe bun} $out/bin/pm-aggregator-check-watchdog-heartbeat \
       --add-flags "run $out/libexec/pm-aggregator/scripts/check-watchdog-heartbeat.ts"
-    makeWrapper ${lib.getExe bun} $out/bin/pm-aggregator-refresh-standing-decision-sets \
-      --add-flags "run $out/libexec/pm-aggregator/scripts/refresh-standing-decision-sets.ts"
     runHook postInstall
   '';
 

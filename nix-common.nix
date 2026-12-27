@@ -1,9 +1,13 @@
-# Shared Nix configuration for shell.nix and flake-backed dev shells
+# Shared Nix configuration for shell.nix and flake.nix
 #
-# This file provides common packages, environment variables and shell hooks.
-# The flake.lock provides exact version pinning for the flake's dependencies.
+# This file ensures both environments have identical packages, environment
+# variables, and shell hooks. The flake.lock provides exact version pinning.
 #
-# `shell.nix` and `lib/default.nix` both import this file as `nixCommon`.
+# Usage in flake.nix:
+#   nixCommon = import ./nix-common.nix { inherit pkgs; };
+#
+# Usage in shell.nix:
+#   nixCommon = import ./nix-common.nix { inherit pkgs; };
 #
 # Package management: add dev dependencies here only (never directly to
 # shell.nix or flake.nix). Both shells and the system profile mirror this list.

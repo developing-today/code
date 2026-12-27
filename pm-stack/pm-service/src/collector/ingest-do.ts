@@ -45,10 +45,7 @@ export class MemoryIngestStorage implements IngestStorage {
 
 /** One board's ingest cursors + rate-budget state (IngestDO state). */
 export interface IngestState {
-  /** Monotonic serialized-operation revision; absent on legacy state.
-   * A fetched candidate may land only while its revision is current. */
-  revision?: number;
-  /** ETag of the board's last committed export; the next run's
+  /** ETag of the board's last fetched export; the next run's
    * first-page request is conditional on it. */
   etag: string | null;
   /** Watermark: generatedAt of the last snapshot that landed. */
@@ -92,11 +89,7 @@ export class IngestDO {
     const task = async (): Promise<T> => {
       const state = await this.state();
       const { result, next } = await run(state);
-      // Returning the same state is a read-only/no-op operation (notably
-      // discarding a superseded candidate); it must not invalidate newer work.
-      if (next !== state) {
-        await this.storage.put(STATE_KEY, { ...next, revision: (state.revision ?? 0) + 1 });
-      }
+      await this.storage.put(STATE_KEY, next);
       return result;
     };
     const result = this.tail.then(task, task);
