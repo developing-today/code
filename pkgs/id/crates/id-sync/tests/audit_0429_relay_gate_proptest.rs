@@ -85,7 +85,7 @@ proptest! {
         match d_fwd {
             GateDecision::Forward(forwarded) => {
                 prop_assert_eq!(forwarded.hops.len(), 1);
-                prop_assert_eq!(&forwarded.hops[0].relay_id, &gate.relay_id());
+                prop_assert_eq!(&forwarded.hops[0].relay, &gate.relay_id());
                 prop_assert!(forwarded.verify_envelope().is_ok());
                 prop_assert!(forwarded.check_hops().is_ok());
             }
