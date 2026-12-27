@@ -2704,7 +2704,7 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
       );
       assert.equal(await page.getAttribute("#search", "aria-expanded"), "false");
 
-      // Select topic="finance", collapse .store-filters -> summary shows "Filters •", external #active-taxonomy-pills stays visible
+      // Select topic="finance", collapse .store-filters -> summary shows "Filters (1)", external #active-taxonomy-pills stays visible
       await page.fill("#search", "");
       await page.selectOption("#list-topic", "finance");
       await page.click(".store-filters summary");
@@ -2723,7 +2723,7 @@ describe("Tier 5 — Adversarial Hardening & Edge-Case Integration (T5-01..T5-13
           clientWidth: document.documentElement.clientWidth,
         };
       });
-      assert.ok(filterPillState.summary.includes("Filters •"), `collapsed summary must show 'Filters •' (got "${filterPillState.summary}")`);
+      assert.equal(filterPillState.summary, "Filters (1)", `collapsed summary must show 'Filters (1)' (got "${filterPillState.summary}")`);
       assert.equal(filterPillState.insideDetails, false, "#active-taxonomy-pills must live outside .store-filters");
       assert.equal(filterPillState.visible, true, "#active-taxonomy-pills must remain visibly rendered when .store-filters collapses");
       assert.ok(

@@ -4033,7 +4033,11 @@ async function start() {
     chooseListing(item) {
       if (!entries().includes(item)) return;
       cancelSemanticSearch("header");
-      jumpToListing(item.id, false);
+      tab = "all";
+      publisher = "";
+      clearIncompatibleAppFilters(item);
+      $("#search").value = $("#platform").value = "";
+      browse(item.id);
       if (item.namespace === "id" && safeLocalLaunch(item.launch) && item.shards === 1 && selected() === item)
         launch(item,1).catch(report);
       else focusListing();
