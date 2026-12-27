@@ -27,23 +27,28 @@ export function receiptPolicy(ops, at, policy) {
 export function statement(ledger, { account, after, limit }) {
   requireLedger(publicKey(account) && Number.isSafeInteger(after) && after >= 0 &&
     Number.isInteger(limit) && limit > 0 && limit <= 100, "bad-page");
+  const physical = key => ledger.postingAccount ? ledger.postingAccount(key) : key;
+  const owner = physical(account);
+  const mine = key => key === account || (publicKey(key) && physical(key) === owner);
   const rows = ledger.sql.exec(`
     SELECT tx.rowid AS seq, tx.id FROM ledger_tx AS tx
     WHERE tx.rowid > ? AND (
       EXISTS (SELECT 1 FROM ledger_nonce n WHERE n.caller = ? AND n.id = tx.id)
-      OR (json_extract(tx.data, '$.status') = 'settled' AND EXISTS (
-        SELECT 1 FROM json_each(tx.data, '$.ops') leg
+      OR (json_extract(tx.data, '$.status') = 'settled' AND (
+        EXISTS (SELECT 1 FROM json_each(tx.data, '$.outputs') line
+          WHERE json_extract(line.value,'$.account') = ?)
+        OR EXISTS (SELECT 1 FROM json_each(tx.data, '$.ops') leg
         WHERE ? IN (json_extract(leg.value,'$.from'), json_extract(leg.value,'$.to'),
                     json_extract(leg.value,'$.actor.principal'))
-      ))) ORDER BY tx.rowid LIMIT ?`, after, account, account, limit + 1).toArray();
+      )))) ORDER BY tx.rowid LIMIT ?`, after, account, owner, account, limit + 1).toArray();
   const items = rows.slice(0, limit).map(({ id }) => {
     const tx = ledger.transaction(id);
-    const legs = tx.ops.filter(op => [op.from, op.to, op.actor.principal].includes(account));
+    const legs = tx.ops.filter(op => [op.from, op.to, op.actor.principal].some(mine));
     const counterparties = [...new Set(legs.flatMap(op => [op.from, op.to])
-      .filter(other => publicKey(other) && other !== account))];
+      .filter(other => publicKey(other) && !mine(other)))];
     return { tx_id: id, at: tx.at, status: tx.status, reason: tx.reason, counterparties,
-      ops: legs, outputs: tx.outputs.filter(line => line.account === account),
-      obligations: (tx.obligations ?? []).filter(item => [item.from, item.to].includes(account)),
+      ops: legs, outputs: tx.outputs.filter(line => line.account === owner),
+      obligations: (tx.obligations ?? []).filter(item => [item.from, item.to].some(mine)),
       reversed_by: tx.reversed_by ?? null };
   });
   return { items, next: rows.length > limit ? rows[limit - 1].seq : null };
