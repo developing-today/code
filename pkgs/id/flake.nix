@@ -1327,6 +1327,18 @@
                   # certificates and panics; rustls-native-certs honours
                   # SSL_CERT_FILE.
                   export SSL_CERT_FILE="${testSslCertFile}"
+
+                  # The D5 graph tests read golden JSON files through
+                  # pkgs/id/doc, which dangles in this package-only source.
+                  # Materialize the canonical fixtures before cargo test.
+                  if [ -L doc ]; then rm doc; fi
+                  mkdir -p doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures
+                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json} \
+                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json
+                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json} \
+                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json
+                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json} \
+                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json
                 '';
 
                 meta = commonMeta // {
