@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 anyhow = "1"
+id-core = { path = "../id-core", default-features = false }
 id-worlds = { path = "../id-worlds", default-features = false }
 iroh = "1"
 serde = { version = "1", features = ["derive"] }

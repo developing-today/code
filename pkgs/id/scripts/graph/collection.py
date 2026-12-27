@@ -1,6 +1,7 @@
 """A portable, single-reader ID collection. Object identity never includes placement."""
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,15 @@ from blake3 import blake3
 
 PREFIX = "content/raw-blake3-256."
 MAGIC = b"id.graph-pack/v1\n"
+MAGIC_V2 = b"id.graph-pack/v2\n"
+
+
+def pack_magic(objects):
+    if any(o["kind"] == "property" or "undirected" in o for o in objects.values()):
+        return MAGIC_V2
+    return MAGIC
+
+
 MAX_HEADER = 8 << 20
 MAX_PAYLOAD = 1 << 30
 MAX_PACK = 4 << 30
@@ -26,8 +36,20 @@ def unique(pairs):
     return result
 
 
+def _finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("non-finite JSON number")
+    return value
+
+
+def _reject_constant(name):
+    raise ValueError("non-finite JSON number")
+
+
 def decode(data):
-    return json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+    return json.loads(data.decode("utf-8"), object_pairs_hook=unique,
+                      parse_constant=_reject_constant, parse_float=_finite_float)
 
 
 def encode(value):
@@ -50,6 +72,18 @@ def label(value, limit=1024):
         raise ValueError("missing or oversized label")
 
 
+def _sources(sources):
+    if (not isinstance(sources, (list, tuple))
+            or not all(isinstance(source, str) for source in sources)):
+        raise ValueError("sources must be a list of strings")
+    return sorted(set(sources))
+
+
+def _require_bool(value, name):
+    if type(value) is not bool:
+        raise ValueError(name + " must be a boolean")
+
+
 def validate(obj):
     if not isinstance(obj, dict):
         raise ValueError("expected a descriptor")
@@ -67,12 +101,27 @@ def validate(obj):
             label(source)
         if obj["sources"] != sorted(set(obj["sources"])):
             raise ValueError("noncanonical sources")
-    elif kind == "link" and set(obj) == {"kind", "from", "to", "relation", "note"}:
+    elif kind == "link":
+        required = {"kind", "from", "to", "relation", "note"}
+        if set(obj) not in (required, required | {"undirected"}):
+            raise ValueError("bad link fields")
+        if "undirected" in obj and (
+            obj["undirected"] is not True or not isinstance(obj["from"], str)
+            or not isinstance(obj["to"], str) or obj["from"] > obj["to"]
+        ):
+            raise ValueError("expected canonical undirected endpoints")
         digest(obj["from"])
         digest(obj["to"])
         label(obj["relation"], 128)
         if obj["note"] != "":
             label(obj["note"], 4096)
+    elif kind == "property" and set(obj) == {"kind", "subject", "key", "value"}:
+        digest(obj["subject"])
+        label(obj["key"], 128)
+        value = obj["value"]
+        if not (type(value) is bool or (type(value) is int and abs(value) < 2**53)
+                or (isinstance(value, str) and len(value.encode()) <= 4096)):
+            raise ValueError("expected boolean, safe integer or string up to 4096 bytes")
     else:
         raise ValueError("unknown descriptor")
     return cid(encode(obj))
@@ -86,6 +135,9 @@ def inventory(objects):
         if obj["kind"] == "file":
             if sizes.setdefault(obj["hash"], obj["size"]) != obj["size"]:
                 raise ValueError("inconsistent content sizes")
+        elif obj["kind"] == "property":
+            if obj["subject"] not in objects:
+                raise ValueError("unresolved property subject")
         elif obj["from"] not in objects or obj["to"] not in objects:
             raise ValueError("unresolved link")
     return dict(sorted(sizes.items()))
@@ -115,9 +167,30 @@ class Collection:
         self.bucket = Path(root) / "blobs"
         self.bucket.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.db = sqlite3.connect(Path(root) / "graph.sqlite3")
+        # Expression indexes backfill on first open, including legacy databases.
+        # SQLite maintains them transactionally even for older writers. Cast the
+        # stored UTF-8 BLOB explicitly rather than relying on JSON BLOB coercion.
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS objects(id TEXT PRIMARY KEY, descriptor BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS cache(hash TEXT PRIMARY KEY, data BLOB);
+            CREATE INDEX IF NOT EXISTS graph_from ON objects(
+                json_extract(CAST(descriptor AS TEXT), '$.from'),
+                json_extract(CAST(descriptor AS TEXT), '$.relation'))
+                WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link';
+            CREATE INDEX IF NOT EXISTS graph_to ON objects(
+                json_extract(CAST(descriptor AS TEXT), '$.to'),
+                json_extract(CAST(descriptor AS TEXT), '$.relation'))
+                WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link';
+            CREATE INDEX IF NOT EXISTS graph_relation ON objects(
+                json_extract(CAST(descriptor AS TEXT), '$.relation'))
+                WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='link';
+            CREATE INDEX IF NOT EXISTS graph_subject ON objects(
+                json_extract(CAST(descriptor AS TEXT), '$.subject'),
+                json_extract(CAST(descriptor AS TEXT), '$.key'))
+                WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='property';
+            CREATE INDEX IF NOT EXISTS graph_hash ON objects(
+                json_extract(CAST(descriptor AS TEXT), '$.hash'))
+                WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file';
         """)
 
     def close(self):
@@ -134,7 +207,7 @@ class Collection:
 
     def reference(self, key, size, name, sources, fmt):
         obj = dict(kind="file", hash=key, size=size, label=name,
-                   sources=sorted(set(sources)), format=fmt)
+                   sources=_sources(sources), format=fmt)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             validate(obj)
@@ -142,17 +215,35 @@ class Collection:
             return self.insert(obj)
 
     def check_sizes(self, sizes):
-        for key, size in inventory(self.objects()).items():
-            if key in sizes and size != sizes[key]:
+        for key, size in sizes.items():
+            conflict = self.db.execute("""
+                SELECT 1 FROM objects
+                WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file'
+                  AND json_extract(CAST(descriptor AS TEXT), '$.hash')=?
+                  AND json_extract(CAST(descriptor AS TEXT), '$.size')<>? LIMIT 1
+            """, (key, size)).fetchone()
+            if conflict:
                 raise ValueError("content size conflicts with local reference")
 
-    def link(self, subject, relation, target, note=""):
+    def annotate(self, subject, key, value):
+        with self.db:
+            digest(subject)
+            if not self.db.execute("SELECT 1 FROM objects WHERE id=?", (subject,)).fetchone():
+                raise ValueError("unknown subject")
+            return self.insert(dict(kind="property", subject=subject, key=key, value=value))
+
+    def link(self, subject, relation, target, note="", *, undirected=False):
+        _require_bool(undirected, "undirected")
         with self.db:
             for key in (subject, target):
                 if not self.db.execute("SELECT 1 FROM objects WHERE id=?", (key,)).fetchone():
                     raise ValueError("unknown object")
-            return self.insert({"kind": "link", "from": subject, "relation": relation,
-                                "to": target, "note": note})
+            obj = {"kind": "link", "from": subject, "relation": relation,
+                   "to": target, "note": note}
+            if undirected:
+                obj["undirected"] = True
+                obj["from"], obj["to"] = sorted((subject, target))
+            return self.insert(obj)
 
     def stage(self, stream, size, tmp, expected=None):
         if not 0 <= size <= MAX_PAYLOAD:
@@ -174,6 +265,7 @@ class Collection:
 
     def add(self, path, name=None, sources=(), fmt="bytes", expected=None):
         """Attach a file, or hydrate an existing reference with exact bytes."""
+        sources = _sources(sources)
         path = Path(path)
         with tempfile.TemporaryDirectory(dir=self.bucket) as tmp, path.open("rb") as src:
             size = os.fstat(src.fileno()).st_size
@@ -182,16 +274,18 @@ class Collection:
                 raise ValueError("input grew during read")
             with self.db:
                 self.db.execute("BEGIN IMMEDIATE")
-                sizes = inventory(self.objects())
-                if expected is not None and expected not in sizes:
+                if expected is not None and not self.db.execute("""
+                    SELECT 1 FROM objects
+                    WHERE json_extract(CAST(descriptor AS TEXT), '$.kind')='file'
+                      AND json_extract(CAST(descriptor AS TEXT), '$.hash')=? LIMIT 1
+                """, (expected,)).fetchone():
                     raise ValueError("unknown reference")
-                if sizes.get(key, size) != size:
-                    raise ValueError("content size mismatch")
+                self.check_sizes({key: size})
                 self.publish({key: staged})
                 if expected is not None:
                     return key
                 return self.insert(dict(kind="file", hash=key, size=size, label=name or path.name,
-                                        sources=sorted(set(sources)), format=fmt))
+                                        sources=sources, format=fmt))
 
     def placement(self, key):
         row = self.db.execute("SELECT data IS NULL FROM cache WHERE hash=?", (key,)).fetchone()
@@ -228,6 +322,7 @@ class Collection:
 
     def pack(self, path, full=False, only=None, requested=None):
         """One canonical header, followed by unique raw payloads in hash order."""
+        _require_bool(full, "full")
         objects = self.objects()
         if only is not None or requested is not None:
             hashes = [only] if only is not None else requested
@@ -244,7 +339,7 @@ class Collection:
         if len(header) > MAX_HEADER or (full and sum(sizes.values()) > MAX_PACK):
             raise ValueError("pack limit exceeded")
         with exclusive_output(path) as out:
-            out.write(MAGIC + len(header).to_bytes(4, "big") + header)
+            out.write(pack_magic(objects) + len(header).to_bytes(4, "big") + header)
             if full:
                 for key, size in sizes.items():
                     self.write_content(dict(hash=key, size=size), out)
@@ -252,7 +347,8 @@ class Collection:
 
     def unpack(self, path):
         with Path(path).open("rb") as src, tempfile.TemporaryDirectory(dir=self.bucket) as tmp:
-            if src.read(len(MAGIC)) != MAGIC:
+            magic = src.read(len(MAGIC))
+            if magic not in (MAGIC, MAGIC_V2):
                 raise ValueError("unknown graph pack")
             length = int.from_bytes(src.read(4), "big")
             if not 0 < length <= MAX_HEADER:
@@ -265,6 +361,8 @@ class Collection:
                 raise ValueError("invalid graph pack header")
             objects = header["objects"]
             sizes = inventory(objects)
+            if magic != pack_magic(objects):
+                raise ValueError("wrong pack version for descriptors")
             staged = {}
             if header["full"]:
                 if sum(sizes.values()) > MAX_PACK:

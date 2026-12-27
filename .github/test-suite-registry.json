@@ -141,6 +141,14 @@
       "status": "mapped"
     },
     {
+      "id": "id.scripts.portable-graph",
+      "paths": ["pkgs/id/scripts/graph/test_*.py"],
+      "invocation": "cd pkgs/id/scripts/graph && python3 -m pip install -r requirements.txt && python3 -m unittest discover -v",
+      "venue": null,
+      "status": "uncovered",
+      "reason": "Run on demand via Fleet in a python:3.12-trixie container with pinned BLAKE3 and Oxigraph wheels. The nightly ID guard has no Python package installation step. The graph README documents separate native interoperability checks."
+    },
+    {
       "id": "id.scripts.bagit-snapshot",
       "paths": ["pkgs/id/scripts/test_bagit_snapshot.py"],
       "invocation": "python3 pkgs/id/scripts/test_bagit_snapshot.py -v",
@@ -151,6 +159,23 @@
         "dispatchable": true
       },
       "status": "mapped"
+    },
+    {
+      "id": "id.scripts.preservation-fixture",
+      "paths": [
+        "pkgs/id/scripts/preservation-fixture.py",
+        "pkgs/id/scripts/test-preservation-fixture.py",
+        "pkgs/id/preservation/fixtures/offline-recovery-v1/**"
+      ],
+      "invocation": "python3 -I pkgs/id/scripts/test-preservation-fixture.py -v; python3 -I pkgs/id/scripts/preservation-fixture.py verify pkgs/id/preservation/fixtures/offline-recovery-v1",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "guard / Test offline preservation fixture manifest",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Offline-only fixture digest/file-set verifier; no host build or recovery claim."
     },
     {
       "id": "id.scripts.capability-catalogue",
@@ -660,6 +685,24 @@
         22762
       ],
       "notes": "Same-build Rapier 2D checkpoint replay of a fixed-step contact scene driven by bounded impulses derived from the checked-in FLOCK1 Roc policy trace; not cross-engine parity or a live authority handoff."
+    },
+    {
+      "id": "id.examples.flock-comparison",
+      "paths": [
+        "pkgs/id/examples/flock-comparison/**",
+        "pkgs/id/examples/flock-rapier-replay/src/**",
+        "pkgs/id/examples/flock-avian/src/**"
+      ],
+      "invocation": "cargo test --manifest-path examples/flock-comparison/Cargo.toml --locked (test-rust-examples flake check)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check (test-rust-examples)",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "related_issues": [22773, 22762],
+      "notes": "Headless FLOCK1 comparison of normalized Rapier and Avian physical measurements; backend-local replay remains the exactness oracle and this does not establish portable state or production handoff."
     },
     {
       "id": "id.examples.flock-component.contract",
@@ -4619,12 +4662,12 @@
       "invocation": "bun test plugin/core/",
       "venue": {
         "workflow": ".github/workflows/mcpx.yml",
-        "job_step": "Plugin tests (bun)",
+        "job_step": "bun test plugin/core",
         "state": "active",
         "dispatchable": true
       },
       "status": "mapped",
-      "notes": "Shared daemon client tests remain active after the v1 OpenCode adapter retirement; the V2 adapter imports this packaged core directly."
+      "notes": "Shared daemon client tests run in the mcpx test workflow's dedicated bun test plugin/core step; the V2 adapter imports this packaged core directly."
     },
     {
       "id": "mcpx.worker",

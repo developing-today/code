@@ -31,3 +31,8 @@ record codec and immutable cursor behavior. It is also in `scripts/roc-test.sh`.
 [Design and remaining scope](../../../../doc/2026-12-11T15-31-00Z_feature_journal_descriptors/2026-12-11T15-31-00Z_feature_journal_descriptors.md).
 Graph queries/deltas, schema codegen and host forgery/revocation tests remain
 outside this slice of #21986.
+
+`reopen_at_receipt` compares the receipt's journal and predecessor with the
+current handle before moving to its acknowledged head. The caller must
+authenticate and validate the host response first. A stale or different-journal
+receipt does not advance the handle, and no append is performed here.

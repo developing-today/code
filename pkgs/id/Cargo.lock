@@ -5303,6 +5303,7 @@ name = "id-android-remote"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "id-core",
  "id-worlds",
  "iroh",
  "iroh-blobs",

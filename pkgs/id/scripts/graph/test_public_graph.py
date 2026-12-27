@@ -1,0 +1,98 @@
+"""Offline oracles for Launchpad reads. No test contacts a live graph."""
+from contextlib import closing, redirect_stderr, redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from collection import Collection, cid, encode, validate
+import public_graph as client
+
+
+class ReaderTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.out = self.root / "download"
+        self.data = "café".encode()
+        obj = dict(kind="file", label="hello", format="text", sources=[],
+                   size=len(self.data), hash=cid(self.data))
+        self.item = dict(object=obj, id=validate(obj), text=self.data.decode(), seq=8)
+        env = patch.dict(os.environ, {}, clear=True)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_destination_and_cursor_oracle(self):
+        page = dict(items=[self.item], next=8)
+        with patch("public_graph.fetch", return_value=encode(page)) as get:
+            with redirect_stdout(io.StringIO()) as out:
+                client.main(["room", "chat"])
+            get.assert_called_once_with(client.PUBLIC, {"room": "chat"})
+            self.assertEqual(json.loads(out.getvalue()), page)
+            target = "https://other.example/api"
+            with redirect_stdout(io.StringIO()):
+                client.main(["--endpoint", target, "room", "forum", "--before=9"])
+            get.assert_called_with(target, {"room": "forum", "before": 9})
+
+    def test_zero_requests_for_explicit_peers_or_invalid_arguments(self):
+        with patch("public_graph.fetch") as get, redirect_stderr(io.StringIO()):
+            for args in (["--peer", "abc"], ["--iroh", "abc"], ["--dns", "example.org"],
+                         ["--endpoint="], ["--endpoint=http://other.example"],
+                         ["--endpoint=https://other.example/?room=x"], ["--end", "https://x"]):
+                with self.assertRaises(SystemExit):
+                    client.main([*args, "room", "chat"])
+            for name in ("ID_DNS", "ID_PEER", "ID_IROH_ID", "ID_GRAPH_ENDPOINT"):
+                with patch.dict(os.environ, {name: ""}), self.assertRaises(SystemExit):
+                    client.main(["room", "chat"])
+            with self.assertRaises(SystemExit):
+                client.main(["room", "forum", "--before", "0"])
+            get.assert_not_called()
+
+    def test_descriptor_and_content_digest_oracles(self):
+        with patch("public_graph.fetch", return_value=encode(self.item)):
+            with self.assertRaises(ValueError):
+                client.main(["get", cid(b"other")])
+        for field in ({"id": cid(b"other")}, {"text": "wrong"}):
+            with self.assertRaises(ValueError):
+                client.check_item(self.item | field)
+        client.check_item(dict(object={"kind": "pack"}, id=cid(b"pin")))
+        cmd = ["blob", self.item["id"], str(self.out)]
+        with patch("public_graph.fetch", side_effect=[encode(self.item), b"wrong"]):
+            with self.assertRaises(ValueError):
+                client.main(cmd)
+            self.assertFalse(self.out.exists())
+        with patch("public_graph.fetch", side_effect=[encode(self.item), self.data]):
+            client.main(cmd)
+            self.assertEqual(self.out.read_bytes(), self.data)
+
+    def test_local_codec_is_pack_oracle_for_pin_mode_and_payload(self):
+        file = self.root / "src"
+        file.write_bytes(self.data)
+        refs, full = self.root / "refs", self.root / "full"
+        with closing(Collection(self.root / "sender")) as c:
+            item = c.add(file)
+            c.link(item, "copy", item)
+            c.pack(refs)
+            c.pack(full, full=True)
+        pin = cid(refs.read_bytes())
+        data = full.read_bytes()
+        for incoming, expected, mode in (
+            (data, cid(b"wrong"), True), (data, pin, False),
+            (refs.read_bytes(), pin, True), (data[:-1] + b"!", pin, True),
+        ):
+            with self.assertRaises(ValueError):
+                client.save_pack(incoming, expected, mode, self.out)
+            self.assertFalse(self.out.exists())
+        for mode, source in ((False, refs), (True, full)):
+            dest = self.root / ("verified-" + source.name)
+            with patch("public_graph.fetch", return_value=source.read_bytes()) as get:
+                client.main(["pack", pin, str(dest)] + (["--full"] if mode else []))
+                get.assert_called_once_with(client.PUBLIC, {"pack": pin, "full": int(mode)})
+            self.assertEqual(dest.read_bytes(), source.read_bytes())
+            with self.assertRaises(FileExistsError):
+                client.save_pack(data, pin, True, dest)
+            self.assertEqual(dest.read_bytes(), source.read_bytes())

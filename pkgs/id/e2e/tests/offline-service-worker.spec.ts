@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test, expect, type Page } from "@playwright/test";
+import { BLOBS_CACHE_NAME } from "../../web/src/sw-policy";
 
 /**
  * Offline service worker E2E (#14774 slice 2, design #13918).
@@ -169,7 +170,7 @@ test.describe("Offline service worker", () => {
     }
   });
 
-  test("a newly installed worker replaces caches from other builds", async ({ page, baseURL }) => {
+  test("a newly installed worker drops old builds but preserves immutable and unrelated caches", async ({ page, baseURL }) => {
     test.skip(!(await openControlled(page, VISITED)), "service workers need a secure context");
     await page.goto(VISITED);
     const visited = new URL(VISITED, baseURL).toString();
@@ -181,14 +182,21 @@ test.describe("Offline service worker", () => {
     // Leave the caches an older build would have left, then install the
     // worker afresh: its activate step must delete them and keep this
     // build's caches.
+    const blobPath = "/blob/RetentionFixture";
+    const unrelatedCache = "offline-e2e-unrelated";
+    const unrelatedPath = "/unrelated-cache-fixture";
     await page.evaluate(
-      async ({ shell, pages }) => {
+      async ({ shell, pages, blobs, blobPath, unrelatedCache, unrelatedPath }) => {
         await (await caches.open(shell)).put("/stale-shell", new Response("old shell"));
         await (await caches.open(pages)).put("/stale-page", new Response("old page"));
+        await (await caches.open(blobs)).put(blobPath, new Response("immutable fixture"));
+        await (await caches.open(unrelatedCache)).put(unrelatedPath, new Response("unrelated fixture"));
       },
-      { shell: STALE_SHELL, pages: STALE_PAGES },
+      { shell: STALE_SHELL, pages: STALE_PAGES, blobs: BLOBS_CACHE_NAME, blobPath, unrelatedCache, unrelatedPath },
     );
-    expect(await cacheNames(page)).toEqual(expect.arrayContaining([STALE_SHELL, STALE_PAGES]));
+    expect(await cacheNames(page)).toEqual(
+      expect.arrayContaining([STALE_SHELL, STALE_PAGES, BLOBS_CACHE_NAME, unrelatedCache]),
+    );
 
     await page.evaluate(async () => {
       for (const registration of await navigator.serviceWorker.getRegistrations()) {
@@ -204,6 +212,14 @@ test.describe("Offline service worker", () => {
       .toEqual([]);
     const after = await cacheNames(page);
     expect(after.some((n) => n.startsWith(SHELL_PREFIX))).toBe(true);
+    expect(after).toEqual(expect.arrayContaining([BLOBS_CACHE_NAME, unrelatedCache]));
+    const retained = await page.evaluate(async ({ blobPath, unrelatedCache, unrelatedPath }) => {
+      // A synthetic blob path with no server record must resolve via the worker.
+      const response = await fetch(blobPath);
+      const unrelated = await caches.match(unrelatedPath, { cacheName: unrelatedCache });
+      return { status: response.status, blob: await response.text(), unrelated: await unrelated?.text() };
+    }, { blobPath, unrelatedCache, unrelatedPath });
+    expect(retained).toEqual({ status: 200, blob: "immutable fixture", unrelated: "unrelated fixture" });
     for (const name of current.filter((n) => n.startsWith(SHELL_PREFIX))) {
       expect(after).toContain(name);
     }

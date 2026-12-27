@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Verify a checked-in offline recovery fixture without network access.
+
+Command-line contract: exactly `verify FIXTURE-DIR`. Unknown commands,
+flags, extra positionals, and flag-shaped fixture paths are usage errors.
+This command reads only; it starts no subprocess and writes no files.
+"""
+
+import hashlib
+import json
+from pathlib import Path
+import re
+
+SCHEMA = "id-preservation-fixture/v1"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _safe_relative(root: Path, raw: object) -> Path | None:
+    if not isinstance(raw, str) or not raw or Path(raw).is_absolute():
+        return None
+    if ".." in Path(raw).parts:
+        return None
+    path = root / raw
+    try:
+        path.resolve(strict=False).relative_to(root.resolve())
+    except (OSError, ValueError):
+        return None
+    return path
+
+
+def _has_rights_evidence(value: object) -> bool:
+    if not isinstance(value, dict):
+        return False
+    license_name = value.get("license")
+    evidence = value.get("evidence")
+    evidence_ok = (
+        isinstance(evidence, str) and bool(evidence.strip())
+    ) or (
+        isinstance(evidence, list)
+        and bool(evidence)
+        and all(isinstance(item, str) and item.strip() for item in evidence)
+    )
+    return isinstance(license_name, str) and bool(license_name.strip()) and evidence_ok
+
+
+def verify_fixture(fixture: Path) -> dict[str, object]:
+    """Verify bundled bytes and report identifier-only dependencies separately."""
+    errors: list[str] = []
+    verified_bytes: list[str] = []
+    identifier_only: list[str] = []
+    root = fixture.resolve()
+    if not root.is_dir():
+        return {
+            "ok": False,
+            "errors": [f"fixture directory does not exist: {fixture}"],
+            "verified_bytes": verified_bytes,
+            "identifier_only": identifier_only,
+            "unmanifested_files": [],
+        }
+
+    manifest_path = root / "manifest.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        return {
+            "ok": False,
+            "errors": [f"cannot read manifest.json: {error}"],
+            "verified_bytes": verified_bytes,
+            "identifier_only": identifier_only,
+            "unmanifested_files": [],
+        }
+
+    if not isinstance(manifest, dict) or manifest.get("schema") != SCHEMA:
+        errors.append(f"manifest schema must be {SCHEMA}")
+        manifest = {}
+
+    fixture_id = manifest.get("fixture_id")
+    if not isinstance(fixture_id, str) or not fixture_id.strip():
+        errors.append("manifest fixture_id must be a non-empty string")
+
+    application = manifest.get("application")
+    if not isinstance(application, dict) or not all(
+        isinstance(application.get(field), str) and application[field].strip()
+        for field in ("id", "name", "version", "entrypoint")
+    ):
+        errors.append("manifest application must name id, name, version, and entrypoint")
+
+    runtime = manifest.get("runtime")
+    if not isinstance(runtime, dict) or not all(
+        isinstance(runtime.get(field), str) and runtime[field].strip()
+        for field in ("host_abi", "interpreter", "interpreter_version", "availability", "fallback_instructions")
+    ):
+        errors.append("manifest runtime must identify the host ABI, interpreter/version, availability, and fallback")
+
+    toolchain = manifest.get("toolchain")
+    if not isinstance(toolchain, dict) or not toolchain:
+        errors.append("manifest toolchain must record observed/pinned tool versions")
+    else:
+        for name, observation in toolchain.items():
+            if not isinstance(name, str) or not isinstance(observation, dict):
+                errors.append("toolchain entries must map tool names to observation objects")
+                continue
+            if not any(isinstance(observation.get(field), str) and observation[field].strip() for field in ("version", "status")):
+                errors.append(f"toolchain entry lacks an observed version/status: {name}")
+
+    examples = manifest.get("examples")
+    if not isinstance(examples, list) or len(examples) < 2:
+        errors.append("manifest must include at least two known input/output examples")
+    else:
+        for index, example in enumerate(examples, start=1):
+            if not isinstance(example, dict) or not all(
+                isinstance(example.get(field), str) and example[field].strip()
+                for field in ("input", "output")
+            ):
+                errors.append(f"example {index} must include non-empty input and output strings")
+
+    for field in ("build_instructions", "launch_instructions"):
+        steps = manifest.get(field)
+        if not isinstance(steps, list) or not steps or any(not isinstance(step, str) or not step.strip() for step in steps):
+            errors.append(f"manifest {field} must contain non-empty instruction strings")
+
+    components = manifest.get("components")
+    if not isinstance(components, list) or not components:
+        errors.append("manifest components must be a non-empty array")
+        components = []
+
+    component_ids: set[str] = set()
+    declared_paths: set[str] = {"manifest.json"}
+    for component in components:
+        if not isinstance(component, dict):
+            errors.append("component entries must be objects")
+            continue
+        component_id = component.get("id")
+        availability = component.get("availability")
+        required = component.get("required")
+        if not isinstance(component_id, str) or not component_id.strip():
+            errors.append("component id must be a non-empty string")
+            continue
+        if component_id in component_ids:
+            errors.append(f"duplicate component id: {component_id}")
+            continue
+        component_ids.add(component_id)
+        component_ok = True
+
+        if availability == "bundled":
+            files = component.get("files")
+            rights = component.get("rights")
+            if not isinstance(files, list) or not files:
+                errors.append(f"bundled component has no files: {component_id}")
+                component_ok = False
+                files = []
+            if not _has_rights_evidence(rights):
+                errors.append(f"bundled component lacks redistribution-rights evidence: {component_id}")
+                component_ok = False
+            for file in files:
+                if not isinstance(file, dict):
+                    errors.append(f"invalid file record in component: {component_id}")
+                    component_ok = False
+                    continue
+                raw_path = file.get("path")
+                path = _safe_relative(root, raw_path)
+                if path is None:
+                    errors.append(f"unsafe or invalid path in {component_id}: {raw_path!r}")
+                    component_ok = False
+                    continue
+                rel = path.relative_to(root).as_posix()
+                if rel in declared_paths:
+                    errors.append(f"duplicate fixture path: {rel}")
+                    component_ok = False
+                    continue
+                declared_paths.add(rel)
+                expected_size = file.get("size_bytes")
+                expected_digest = file.get("sha256")
+                if not isinstance(expected_size, int) or isinstance(expected_size, bool) or expected_size < 0:
+                    errors.append(f"invalid size_bytes for {component_id}: {rel}")
+                    component_ok = False
+                    continue
+                if not isinstance(expected_digest, str) or SHA256_RE.fullmatch(expected_digest) is None:
+                    errors.append(f"invalid sha256 for {component_id}: {rel}")
+                    component_ok = False
+                    continue
+                try:
+                    data = path.read_bytes()
+                except OSError:
+                    if required is True:
+                        errors.append(f"missing required component: {component_id} ({rel})")
+                    else:
+                        errors.append(f"missing optional component: {component_id} ({rel})")
+                    component_ok = False
+                    continue
+                actual_digest = hashlib.sha256(data).hexdigest()
+                if len(data) != expected_size:
+                    errors.append(f"size mismatch: {component_id} ({rel})")
+                    component_ok = False
+                if actual_digest != expected_digest:
+                    errors.append(f"digest mismatch: {component_id} ({rel})")
+                    component_ok = False
+            if component_ok:
+                verified_bytes.append(component_id)
+        elif availability == "identifier-only":
+            locator = component.get("locator")
+            content_id = component.get("content_id")
+            fallback = component.get("fallback")
+            if not isinstance(locator, str) or not locator.strip():
+                errors.append(f"identifier-only component has no locator: {component_id}")
+                component_ok = False
+            if content_id is not None and (not isinstance(content_id, str) or not content_id.strip()):
+                errors.append(f"invalid content_id for identifier-only component: {component_id}")
+                component_ok = False
+            if not _has_rights_evidence(component.get("rights")):
+                errors.append(f"identifier-only component lacks rights/fallback evidence: {component_id}")
+                component_ok = False
+            if not isinstance(fallback, dict) or not isinstance(fallback.get("instructions"), str) or not fallback["instructions"].strip():
+                errors.append(f"identifier-only component lacks a usable fallback: {component_id}")
+                component_ok = False
+            if component_ok:
+                identifier_only.append(component_id)
+        else:
+            errors.append(f"unknown availability for component {component_id}: {availability!r}")
+
+    actual_paths = {
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.is_file() and path != manifest_path
+    }
+    unmanifested = sorted(actual_paths - declared_paths)
+    if unmanifested:
+        errors.extend(f"unmanifested fixture file: {path}" for path in unmanifested)
+
+    return {
+        "ok": not errors,
+        "fixture_id": fixture_id if isinstance(fixture_id, str) else None,
+        "errors": errors,
+        "verified_bytes": verified_bytes,
+        "identifier_only": identifier_only,
+        "unmanifested_files": unmanifested,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    import sys
+
+    args = sys.argv[1:] if argv is None else argv
+    if len(args) != 2 or args[0] != "verify" or args[1].startswith("-"):
+        print(f"usage: {Path(sys.argv[0]).name} verify FIXTURE-DIR", file=sys.stderr)
+        return 2
+    report = verify_fixture(Path(args[1]))
+    for error in report["errors"]:
+        print(f"ERROR: {error}", file=sys.stderr)
+    if report["ok"]:
+        print(
+            f"VERIFIED {report['fixture_id']}: "
+            f"{len(report['verified_bytes'])} byte components, "
+            f"{len(report['identifier_only'])} identifier-only references; offline, no network used"
+        )
+        return 0
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

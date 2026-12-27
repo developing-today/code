@@ -2855,10 +2855,12 @@
         ["cargo test --manifest-path examples/rust-colony/Cargo.toml --locked"],
         ["cargo test --manifest-path examples/rust-sketch/Cargo.toml"],
         ["cargo test --manifest-path examples/flock-rapier-replay/Cargo.toml --locked"],
+        ["cargo test --manifest-path examples/flock-avian/Cargo.toml --locked"],
+        ["cargo test --manifest-path examples/flock-comparison/Cargo.toml --locked"],
         ["cargo test --manifest-path examples/flock-component/Cargo.toml --locked"]
       ],
       "dependencies": [],
-      "doc": "members, including the standalone guests and the Rapier replay slice (#22773).",
+      "doc": "members, including the standalone guests and FLOCK1 solver fixtures (#22773).",
       "name": "test-rust-examples",
       "parameters": [],
       "priors": 0,

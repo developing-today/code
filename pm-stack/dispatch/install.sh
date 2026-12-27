@@ -4,10 +4,10 @@
 # Mirrors the aggregator's install.sh: copies this package to
 # ~/pm-stack/dispatch, renders the service env file from
 # ~/secrets/pm-stack.sops.yaml (keys by name; values never printed or
-# committed), installs the user systemd unit from pm-stack/systemd/,
-# restarts ONLY when the deployed tree or deployment inputs changed,
-# and fails loudly unless /health reports the build version it just
-# deployed.
+# committed), installs the user systemd unit from pm-stack/systemd/
+# (fallback hosts only — see MANAGED_UNIT below), restarts ONLY when
+# the deployed tree or deployment inputs changed, and fails loudly
+# unless /health reports the build version it just deployed.
 #
 # Secrets layout:
 # - From the sops file: github_app_id, github_private_key_base64
@@ -48,6 +48,16 @@ SECRETS_ENV="$HOME/secrets/dispatch.env"
 UNIT_SRC="$HOME/pm-stack/systemd/pm-dispatch.service"
 [ -f "$UNIT_SRC" ] || UNIT_SRC="$SRC/../systemd/pm-dispatch.service"
 UNIT_DST="$HOME/.config/systemd/user/pm-dispatch.service"
+# NixOS/Home Manager-managed host (#23342): the unit path is a symlink
+# into the read-only Nix store. Copying the hand-written unit onto it
+# follows the symlink and fails (after the env file was rewritten,
+# before the restart — leaving the service on stale config). When the
+# destination is a symlink, Nix owns the unit: never write through it
+# and never `systemctl enable` it; still render env/tree and restart
+# the managed service on change. A regular/absent destination is the
+# fallback host path and keeps the hand-unit install.
+MANAGED_UNIT=0
+[ -L "$UNIT_DST" ] && MANAGED_UNIT=1
 TAILNET_IP="${TAILNET_IP:-100.99.113.103}"
 PORT="${DISPATCH_PORT:-4879}"
 
@@ -135,7 +145,11 @@ if [ "$CHANGED" -eq 1 ]; then
   } >"$ENV_FILE"
   chmod 600 "$ENV_FILE"
 
-  cp "$UNIT_SRC" "$UNIT_DST"
+  if [ "$MANAGED_UNIT" -eq 1 ]; then
+    echo "pm-dispatch.service is Nix-managed ($UNIT_DST -> $(readlink "$UNIT_DST")); not overwriting the managed unit"
+  else
+    cp "$UNIT_SRC" "$UNIT_DST"
+  fi
 
   cd "$DST"
   bun install --silent
@@ -144,7 +158,9 @@ if [ "$CHANGED" -eq 1 ]; then
 fi
 
 systemctl --user daemon-reload
-systemctl --user enable pm-dispatch.service
+# Enablement is Nix-owned on a managed host; only the fallback
+# hand-installed unit is enabled here.
+[ "$MANAGED_UNIT" -eq 1 ] || systemctl --user enable pm-dispatch.service
 if [ "$CHANGED" -eq 1 ]; then
   systemctl --user restart pm-dispatch.service
 elif ! systemctl --user is-active --quiet pm-dispatch.service; then

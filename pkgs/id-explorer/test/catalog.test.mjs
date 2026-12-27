@@ -168,3 +168,22 @@ test("oracle: live and peak counts match a lease model over 2,000 generated even
   assert.equal(expired.peak, peak);
   assert.equal(expired.shardPeak, shardPeak);
 });
+
+test("oracle: admin suspension hides aliases and bytes until explicitly restored",t=>{
+  const {read,write,download} = setup(t);
+  const {id} = write(alice,upload(alice.id));
+  write(admin,{op:"alias",id,alias:"a"});
+  const hide = {op:"hide",id,hidden:true};
+  assert.throws(()=>write(bob,hide),{status:403});
+  write(admin,hide);
+  assert.equal(read(bob).aliases.a,undefined);
+  assert.equal(read(alice).listings.some(x=>x.id===id),false);
+  assert.equal(read(admin).listings.find(x=>x.id===id).hidden,true);
+  assert.throws(()=>download(id),{status:404});
+  assert.throws(()=>write(bob,{op:"ping",id,shard:1}),{status:404});
+  write(alice,upload(alice.id));
+  assert.throws(()=>download(id),{status:404});
+  write(admin,{...hide,hidden:false});
+  assert.equal(read(bob).aliases.a,id);
+  assert.equal(download(id).filename,"tool.roc");
+});

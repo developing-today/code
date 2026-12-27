@@ -1,0 +1,108 @@
+import { graphResponse } from "./graph.mjs";
+import { hasOverride, withTarget } from "../community/target.mjs";
+import { PublisherAccounts } from "./identity.mjs";
+import { starterResponse } from "./starter";
+import { storeResponse } from "./store.mjs";
+import { sweepPackages } from "./r2.mjs";
+
+interface Env {
+  STORE: DurableObjectNamespace;
+  PACKAGES: R2Bucket;
+  GRAPH: D1Database;
+  GRAPH_BLOBS: R2Bucket;
+  STARTER: Fetcher;
+  VERSION?: string;
+}
+
+export class PublicLaunchpad {
+  accounts: PublisherAccounts;
+  constructor(private state: DurableObjectState, private env: Env) {
+    this.accounts = new PublisherAccounts(state.storage);
+  }
+  // Bound write attempts before hashing, storage or remote I/O. An expired
+  // window is reusable even after hibernation. Quotas remain provisional.
+  admitGraph(actor: string) {
+    const sql = this.state.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS graph_limits(actor TEXT PRIMARY KEY, window_start INTEGER, n INTEGER)");
+    const minute = Math.floor(Date.now()/60000);
+    sql.exec("DELETE FROM graph_limits WHERE window_start < ?",minute);
+    return sql.exec(`INSERT INTO graph_limits VALUES(?,?,1)
+      ON CONFLICT(actor) DO UPDATE SET n=n+1 WHERE n<30 RETURNING n`,actor,minute).toArray().length === 1;
+  }
+  async alarm() {
+    await sweepPackages(this.state.storage,this.env.PACKAGES);
+  }
+  async fetch(request: Request) {
+    if (new URL(request.url).pathname === "/try/store/auth") return this.accounts.handle(request);
+    if (new URL(request.url).pathname === "/try/graph/api") {
+      return graphResponse(request,this.env,await this.accounts.actor(request),
+        (id: string) => this.admitGraph(id));
+    }
+    // Explorer can invoke this object over its private binding after verifying
+    // the owner. The public ingress constructs its own header allowlist.
+    const curator = request.headers.get("x-explorer-curator");
+    const actor = curator ? {id:curator,admin:true} : await this.accounts.actor(request);
+    const response = await storeResponse(request,this.state.storage,actor,this.env.STARTER,this.env.PACKAGES);
+    if (!curator) response.headers.set("X-Launchpad-Accounts","passkeys");
+    return response;
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === "/") return Response.redirect(new URL("/try/store/"+url.search,url),302);
+    if (url.pathname === "/version") return Response.json({version:env.VERSION || "local"});
+    if (url.pathname === "/.well-known/id-graph" && request.method === "GET")
+      return Response.json({
+        version:1, visibility:"public", endpoint:new URL("/try/graph/api",url).href,
+        rooms:{chat:"chat",forum:"forum",collections:"connections"},
+        formats:["id.graph-pack/v1","id.graph-pack/v2"], publication:"launchpad-session",
+      },{headers:{"Access-Control-Allow-Origin":"*"}});
+    // Anonymous reads bypass the global catalog actor.
+    if (url.pathname === "/try/graph/api" && request.method === "GET" && !request.headers.has("cookie"))
+      return graphResponse(request,env);
+    if (["/try/store/api","/try/store/auth","/try/graph/api"].includes(url.pathname)) {
+      const headers = new Headers();
+      for (const key of ["content-type","content-length","cookie","origin"]) {
+        const value = request.headers.get(key);
+        if (value) headers.set(key,value);
+      }
+      return env.STORE.get(env.STORE.idFromName("catalog")).fetch(
+        new Request(request,{headers}),
+      );
+    }
+    if (url.pathname.startsWith("/try/") || url.pathname === "/try") {
+      const result = await starterResponse(request,env.STARTER);
+      if (!result.ok || request.method !== "GET" ||
+          !result.headers.get("content-type")?.startsWith("text/html")) return result;
+      // Only inject on the public deployment. Neither static exports nor the
+      // Access-protected Explorer inherit Launchpad networking.
+      const rewrite = new HTMLRewriter().on("a[href]", {
+        element(el) {
+          const href=el.getAttribute("href");
+          if (href && new URL(href,url).pathname.startsWith("/try/"))
+            el.setAttribute("href",withTarget(href,url));
+        },
+      });
+      const path=url.pathname.slice(5).split("/").filter(Boolean);
+      const room=path[0]==="graph"?"connections":path[0]==="services"?path[1]:path[0];
+      if (room === "store" && !hasOverride(url.searchParams)) rewrite.on("#notice", {
+        element(el) {
+          el.before('<nav class="graph-links" aria-label="Public graph">' +
+            '<strong>Public graph</strong><a href="/try/player/?app=irc">Chat</a>' +
+            '<a href="/try/player/?app=phpbb">Forum</a>' +
+            '<a href="/try/graph/">Connections</a></nav>',{html:true});
+        },
+      });
+      if (room !== "store") rewrite.on("body", {
+        element(el) {
+          if (room && room!=="player" && /^[a-z0-9_-]+$/.test(room)) el.setAttribute("data-graph-room",room);
+          el.append('<script type="module" src="/try/community/panel.mjs"></script>',{html:true});
+        },
+      });
+      return rewrite.transform(result);
+    }
+    return new Response("Not found",{status:404});
+  },
+};

@@ -2,6 +2,7 @@ import json
 from datetime import UTC, datetime
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from selection import (
     ACTION,
@@ -53,6 +54,26 @@ class SelectionTests(unittest.TestCase):
         chosen = resolve_handler(selection, two, "calendar-copy")
         self.assertEqual(chosen.recipient.id, "calendar-copy")
 
+    def test_removed_recipient_does_not_fall_back_to_a_different_handler(self):
+        value = fixture()
+        original = json.loads(json.dumps(value))
+        alternative = Handler("calendar-copy", (CONTENT_TYPE,), (ACTION,))
+        both = [MEETING_PLANNER_HANDLER, alternative]
+        selection = DateSelection.parse(value, now=NOW)
+        preview = resolve_handler(selection, both, recipient=MEETING_PLANNER_HANDLER.id)
+        self.assertEqual(preview.recipient, MEETING_PLANNER_HANDLER)
+
+        with self.assertRaisesRegex(ValueError, "Choose one of the listed handlers"):
+            create_meeting_draft(value, [alternative], recipient=preview.recipient.id, now=NOW)
+        self.assertEqual(value, original)
+
+        resolution, draft = create_meeting_draft(
+            value, [alternative], recipient=alternative.id, now=NOW)
+        self.assertEqual(resolution.recipient, alternative)
+        self.assertEqual(draft.recipient, alternative.id)
+        self.assertEqual(draft.selected_date, selection.selected_date)
+        self.assertEqual(value, original)
+
     def test_cancel_closes_only_local_draft_and_keeps_source_selection(self):
         value = fixture()
         original = json.loads(json.dumps(value))
@@ -63,17 +84,36 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(draft.status, "draft")
         self.assertEqual(value, original)
 
+    def test_ready_preview_cannot_create_a_draft_at_expiry(self):
+        value = fixture()
+        original = json.loads(json.dumps(value))
+        selection = DateSelection.parse(value, now=NOW)
+        handlers = [MEETING_PLANNER_HANDLER]
+        preview = resolve_handler(selection, handlers)
+        self.assertEqual(preview.status, "ready")
+
+        with patch("selection.plan") as planner:
+            with self.assertRaisesRegex(ValueError, "Selection has expired"):
+                create_meeting_draft(
+                    value, handlers, recipient=preview.recipient.id, now=selection.expires_at)
+            planner.assert_not_called()
+        self.assertEqual(value, original)
+
     def test_unknown_version_extra_source_data_and_expiry_cannot_create_draft(self):
         for mutate in (
             lambda value: value.update(version=2),
             lambda value: value.update(note_body="private source text"),
+            lambda value: value["selection"].update(note_body="nested private text"),
             lambda value: value.update(expires_at="2026-03-08T12:00:00Z"),
         ):
             value = fixture()
             mutate(value)
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                create_meeting_draft(value, [MEETING_PLANNER_HANDLER], now=NOW)
-            self.assertNotIn("draft", value)
+            original = json.loads(json.dumps(value))
+            with self.subTest(value=value), patch("selection.plan") as planner:
+                with self.assertRaises(ValueError):
+                    create_meeting_draft(value, [MEETING_PLANNER_HANDLER], now=NOW)
+                planner.assert_not_called()
+                self.assertEqual(value, original)
 
     def test_expiry_requires_timezone(self):
         value = fixture()

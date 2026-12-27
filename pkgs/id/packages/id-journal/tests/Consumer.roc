@@ -42,3 +42,34 @@ expect {
     second = Journal.append(handle, { title: "b", ordinal: 2 })
     first.previous_id == second.previous_id and handle.latest_id == Ok("existing-head")
 }
+
+expect {
+    receipt : Journal.AppendReceipt
+    receipt = { starting_id: "another-root", previous_id: Ok("existing-head"), appended_id: "head-2" }
+    match Journal.reopen_at_receipt(handle, receipt) {
+        Ok(next) => {
+            request = Journal.append(next, { title: "b", ordinal: 2 })
+            request.starting_id == "another-root" and request.previous_id == Ok("head-2") and
+                request.entry_cbor == [98, 2] and handle.latest_id == Ok("existing-head")
+        }
+        _ => Bool.False
+    }
+}
+
+expect {
+    receipt : Journal.AppendReceipt
+    receipt = { starting_id: "different-root", previous_id: Ok("existing-head"), appended_id: "head-2" }
+    match Journal.reopen_at_receipt(handle, receipt) {
+        Err(DifferentJournal) => Bool.True
+        _ => Bool.False
+    }
+}
+
+expect {
+    receipt : Journal.AppendReceipt
+    receipt = { starting_id: "another-root", previous_id: Ok("older-head"), appended_id: "head-2" }
+    match Journal.reopen_at_receipt(handle, receipt) {
+        Err(StalePredecessor) => Bool.True
+        _ => Bool.False
+    }
+}

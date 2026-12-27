@@ -13,6 +13,12 @@ Journal := {}.{
         entry_cbor : List(U8),
     }.{}
 
+    AppendReceipt := {
+        starting_id : Str,
+        previous_id : Try(Str, [Genesis]),
+        appended_id : Str,
+    }.{}
+
     ## Bind an entry type through its encoder; no reflection is required.
     open : Str, Try(Str, [Genesis]), (entry -> List(U8)) -> JournalHandle(entry)
     open = |starting_id, latest_id, encode_cbor| { starting_id, latest_id, encode_cbor }
@@ -24,5 +30,18 @@ Journal := {}.{
         starting_id: handle.starting_id,
         previous_id: handle.latest_id,
         entry_cbor: (handle.encode_cbor)(entry),
+    }
+
+    ## Call only with an already authenticated and validated host receipt.
+    ## This is a cursor comparison, not signature or authority validation.
+    reopen_at_receipt : JournalHandle(entry), AppendReceipt -> Try(JournalHandle(entry), [DifferentJournal, StalePredecessor])
+    reopen_at_receipt = |handle, receipt| {
+        if receipt.starting_id != handle.starting_id {
+            Err(DifferentJournal)
+        } else if receipt.previous_id != handle.latest_id {
+            Err(StalePredecessor)
+        } else {
+            Ok(open(handle.starting_id, Ok(receipt.appended_id), handle.encode_cbor))
+        }
     }
 }

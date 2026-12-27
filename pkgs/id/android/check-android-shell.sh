@@ -47,6 +47,9 @@ assert "rawMessages.size != 1" in source, "one and only one NDEF message may be 
 assert "PendingIntent.FLAG_MUTABLE" in source and "Build.VERSION_CODES.S" in source, "NFC dispatch must allow the system to attach tag data on Android 12+"
 assert "NdefUriDecoder.Record(record.tnf, record.type, record.payload)" in source
 assert "NdefUriDecoder.decode(records)" in source
+assert "validateNdefCandidate(decoded.uriText())" in source, "NDEF candidates must reach canonical validation"
+assert "native.nativeValidateIdUri(candidate)" in source, "candidate validation must use the native canonical parser"
+assert "NdefReadOutcome.Malformed" in source and "NdefReadOutcome.ParserUnavailable" in source, "malformed and unavailable parser outcomes must differ"
 for outcome in ("ReaderUnavailable", "Denied", "Canceled", "Offline", "UnsupportedPayload"):
   assert f"NdefReadOutcome.{outcome}" in source, f"missing typed NDEF outcome: {outcome}"
 handler = source.split("private fun handleNdefIntent", 1)[1].split("@Suppress(\"DEPRECATION\")", 1)[0]
@@ -67,6 +70,7 @@ assert '"cargo"' in gradle and '"ndk"' in gradle, "Gradle must build the Rust br
 native = (root / "../crates/id-android-remote/src/android_jni.rs").read_text()
 core = (root / "../crates/id-android-remote/src/lib.rs").read_text()
 assert "nativeStart" in native and "nativeSnapshot" in native and "nativeStop" in native
+assert "nativeValidateIdUri" in native and "IdUri::parse(&candidate)" in native, "validation must use id_core's canonical parser"
 assert "WorldClient" in core and "WorldProtocol" not in core + native, "the Android process must be a client only"
 assert "VpnService" not in source and "VpnService" not in manifest.attrib
 print("PASS: Android remote-drive shell, touch relay, foreground read-only NDEF dispatch, and typed reader states are wired; optional NFC; no VPN or implicit host")

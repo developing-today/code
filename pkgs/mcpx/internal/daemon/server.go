@@ -621,7 +621,15 @@ func (s *Server) publish() error {
 	daemonKey := ""
 	if cfg := s.currentConfig(); cfg != nil {
 		cfgPath = cfg.Path
-		daemonKey = FingerprintConfig(cfg.Sources)
+		// No sources means no key: FingerprintConfig hashes an empty
+		// list to the non-empty SHA-256 prefix e3b0c44298fc, which
+		// would advertise a daemon key that names neither the unkeyed
+		// socket nor the unkeyed info file (Paths.ForConfig("")), so
+		// clients would look for a keyed daemon that does not exist.
+		// Keyed configs keep the fingerprint (#23259).
+		if len(cfg.Sources) > 0 {
+			daemonKey = FingerprintConfig(cfg.Sources)
+		}
 	}
 	return s.paths.WriteInfo(Info{
 		PID:        os.Getpid(),

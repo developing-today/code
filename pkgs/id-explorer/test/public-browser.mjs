@@ -1,0 +1,169 @@
+// Run after build-starter.sh in the Fleet browser environment. This process
+// has its own workerd, temporary SQLite and R2 storage, and virtual passkey.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { build } from "esbuild";
+import { chromium } from "playwright-core";
+
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const { outputFiles } = await build({
+  entryPoints: ["src/public.ts"], format: "esm", bundle: true,
+  write: false, external: ["cloudflare:*", "node:*"],
+});
+const origin = "https://id.test";
+const home = origin + "/try/store/";
+const types = {
+  html: "text/html", js: "text/javascript", mjs: "text/javascript",
+  css: "text/css", wasm: "application/wasm", json: "application/json",
+};
+async function assets(req) {
+  let path = new URL(req.url).pathname;
+  if (path.endsWith("/")) path += "index.html";
+  if (!path.startsWith("/try/")) return new Response(null, {status: 404});
+  const type = types[path.split(".").pop()] ?? "application/octet-stream";
+  try {
+    return new Response(await readFile("built" + path), {headers: {"content-type": type}});
+  } catch (error) {
+    if (error.code === "ENOENT") return new Response(null, {status: 404});
+    throw error;
+  }
+}
+const options = {
+  host: "127.0.0.1", port: 0, https: true, cf: {},
+  workers: [{
+    name: "launchpad",
+    modules: [{type: "ESModule", path: "public.mjs", contents: outputFiles[0].text}],
+    compatibilityDate: "2026-10-01",
+    compatibilityFlags: ["nodejs_compat"],
+    durableObjects: {STORE: {className: "PublicLaunchpad", useSQLite: true}},
+    serviceBindings: {STARTER: assets},
+    r2Buckets: {PACKAGES: "launchpad-test-packages"},
+  }],
+};
+
+async function exercise(page, mf) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("WebAuthn.enable");
+  await cdp.send("WebAuthn.addVirtualAuthenticator", {
+    options: {
+      protocol: "ctap2", transport: "internal",
+      hasResidentKey: true, hasUserVerification: true, isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  const errors = [];
+  page.setDefaultTimeout(20000);
+  page.on("pageerror", err => errors.push(err.message));
+  page.on("response", response => {
+    if (response.status() >= 400) errors.push(new URL(response.url()).pathname + " " + response.status());
+  });
+  const catalog = () => page.evaluate(async () => (await fetch("/try/store/api")).json());
+  const signedIn = active => page.waitForFunction(expected => {
+    const button = document.getElementById("account");
+    return button && !button.hidden && !button.disabled &&
+      (button.textContent.trim() === "Sign out") === expected;
+  }, active);
+
+  try {
+    // Oracle: an anonymous visitor can browse. Only an authenticated
+    // account has a namespace. Client-supplied actor fields confer no rights.
+    const clientHeaders = {"x-publisher": "u-" + "a".repeat(64), "x-curator": "1"};
+    const guest = await (await mf.dispatchFetch(home + "api", {headers: clientHeaders})).json();
+    assert.equal(guest.actor.guest, true);
+    assert.equal(guest.actor.admin, false);
+    assert.deepEqual(guest.namespaces, []);
+    const listing = {namespace: clientHeaders["x-publisher"], name: "Visitor", version: "1",
+      kind: "app", description: "demo", platforms: ["Web"], topology: "local"};
+    const denied = await mf.dispatchFetch(home + "api", {
+      method: "POST", headers: {...clientHeaders, origin, "content-type": "application/json"},
+      body: JSON.stringify({op: "publish", listing, filename: "visitor.dat", base64: "YWJj"}),
+    });
+    assert.ok([401,403].includes(denied.status), "Guest publication must be refused");
+    await denied.text();
+
+    await page.goto(home);
+    await page.locator("#title").waitFor();
+    await signedIn(false);
+    await page.click("#account");
+    await page.click("#register");
+    await signedIn(true);
+    const {actor, namespaces, maxPackageBytes} = await catalog();
+    assert.match(actor.id, /^u-[a-f0-9]{64}$/);
+    assert.equal(actor.admin, false);
+    assert.deepEqual(namespaces, [actor.id]);
+    const hasSession = async () => (await page.context().cookies(origin))
+      .some(c => c.name === "__Host-launchpad" && c.secure && c.httpOnly && c.sameSite === "Strict");
+    assert.ok(await hasSession(), "Expected a Secure HttpOnly session cookie");
+    await page.reload();
+    await signedIn(true);
+    assert.equal((await catalog()).actor.id, actor.id);
+
+    // Oracle: the release is larger than the inline limit, is stored
+    // once in R2, and round-trips byte-for-byte under the current ID.
+    const bytes = Buffer.alloc(1024 * 1024 + 37);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = (i * 43 + 5) & 255;
+    assert.ok(maxPackageBytes >= bytes.length);
+    const name = "Large / launchpad test";
+    await page.click("#publish");
+    const form = page.locator(".pub-form");
+    const field = key => form.locator("[name=" + key + "]");
+    assert.equal(await field("namespace").inputValue(), actor.id);
+    await field("name").fill(name);
+    await field("description").fill("Round-trip a binary package");
+    await field("version").fill("1.0");
+    await field("platforms").fill("Web");
+    await field("release").setInputFiles({
+      name: "large.bin", mimeType: "application/octet-stream", buffer: bytes,
+    });
+    await form.locator('button[type="submit"]').click();
+    await page.locator("#title").filter({hasText: name}).waitFor();
+    const item = (await catalog()).listings.find(x => x.name === name);
+    assert.equal(item.namespace, actor.id);
+    assert.equal(item.sha256, createHash("sha256").update(bytes).digest("hex"));
+    const bucket = await mf.getR2Bucket("PACKAGES");
+    const { objects } = await bucket.list();
+    assert.deepEqual(objects.map(o => o.size), [bytes.length]);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.click("#download")]);
+    assert.ok((await readFile(await download.path())).equals(bytes), "Downloaded bytes differ");
+
+    // Oracle: signing out clears the session and the same passkey brings
+    // back exactly the original namespace, release and write access.
+    await page.click("#account");
+    await signedIn(false);
+    assert.equal((await catalog()).actor.guest, true);
+    assert.equal((await page.context().cookies(origin)).some(c => c.name === "__Host-launchpad"), false);
+    await page.click("#account");
+    await page.click("#login");
+    await signedIn(true);
+    const restored = await catalog();
+    assert.equal(restored.actor.id, actor.id);
+    assert.deepEqual(restored.namespaces, [actor.id]);
+    assert.equal(restored.listings.find(x => x.id === item.id).namespace, actor.id);
+    assert.deepEqual(errors, []);
+    console.log("Verified guest access, passkey registration, R2 publication, download and returning publisher");
+  } catch (error) {
+    console.error("Public Launchpad test", errors, await page.locator("#notice,.pub-error,[role=alert]").allTextContents());
+    throw error;
+  }
+}
+
+if (process.env.ID_BROWSER_FONTS) process.env.FONTCONFIG_FILE = process.env.ID_BROWSER_FONTS;
+const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+let browser;
+try {
+  // Real HTTPS requests preserve File bodies and Set-Cookie processing.
+  // Trust the local Miniflare certificate only in this disposable context.
+  const {port} = await mf.ready;
+  browser = await chromium.launch({
+    executablePath: process.env.CHROME_BIN,
+    args: ["--no-proxy-server", "--host-resolver-rules=MAP id.test 127.0.0.1:" + port + ", MAP * ~NOTFOUND"],
+  });
+  const context = await browser.newContext({ignoreHTTPSErrors: true, serviceWorkers: "block"});
+  await exercise(await context.newPage(), mf);
+} finally {
+  await browser?.close();
+  await mf.dispose();
+}

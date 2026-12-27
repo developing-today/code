@@ -2134,6 +2134,74 @@ mod tests {
         assert_eq!(world.view().unwrap(), 0x7fc0_0000_u32.to_le_bytes());
     }
 
+    // Matched one-word ABI peers. The operand is loaded from guest memory
+    // initialized by the host, rather than a constant folded by the compiler.
+    fn arithmetic_view_guest(expression: &str) -> String {
+        format!(
+            r#"(module
+               (memory (export "memory") 1 1)
+               (func (export "plaza_alloc") (param i32) (result i32) (i32.const 512))
+               (func (export "plaza_free") (param i32 i32))
+               (func (export "plaza_init") (param i64) (result i32)
+                 (i32.store (i32.const 0) (i32.wrap_i64 (local.get 0)))
+                 (i32.const 0))
+               (func (export "plaza_update") (param i32 i32 i32 i32) (result i32) (local.get 0))
+               (func (export "plaza_view") (param i32) (result i32)
+                 (i32.store (i32.const 32) {expression})
+                 (i32.const 32))
+               (func (export "plaza_out_len") (result i32) (i32.const 4)))"#
+        )
+    }
+
+    #[test]
+    #[ignore = "diagnostic timing: synthetic sandbox view-call baseline"]
+    fn bench_arithmetic_nan_view_baseline() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        const CALLS: u32 = 2_000;
+        const REPS: usize = 5;
+        const SEED: u64 = 0x7fa0_0001;
+        let cases = [
+            (
+                "integer",
+                "(i32.add (i32.load (i32.const 0)) (i32.const 1))",
+                0x7fa0_0002_u32,
+            ),
+            (
+                "arithmetic_nan",
+                "(i32.reinterpret_f32 (f32.add (f32.load (i32.const 0)) (f32.const 1)))",
+                0x7fc0_0000_u32,
+            ),
+        ];
+        for (label, expression, expected) in cases {
+            let runner = compile(&arithmetic_view_guest(expression), SandboxLimits::default())
+                .expect("matched arithmetic guest compiles");
+            let profile = runner.runtime_profile().runtime_profile_id();
+            let mut guest = runner.instantiate(SEED).expect("guest initializes");
+            let expected = expected.to_le_bytes();
+            for _ in 0..128 {
+                assert_eq!(guest.view().expect("warm view succeeds"), expected);
+            }
+            let mut samples = [0; REPS];
+            for sample in &mut samples {
+                let started = Instant::now();
+                for _ in 0..CALLS {
+                    black_box(guest.view().expect("view succeeds"));
+                }
+                *sample = started.elapsed().as_nanos() / u128::from(CALLS);
+                assert_eq!(guest.view().expect("post-sample view succeeds"), expected);
+            }
+            samples.sort_unstable();
+            println!(
+                "profile arithmetic_view case={label} arch={} runtime={profile} calls_per_rep={CALLS} reps={REPS} median_ns={} min_ns={}",
+                std::env::consts::ARCH,
+                samples[REPS / 2],
+                samples[0],
+            );
+        }
+    }
+
     #[test]
     fn journal_replay_reproduces_the_live_snapshot_bytes() {
         // Oracle (#18745): a recorded journal replayed into a fresh

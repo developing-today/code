@@ -73,6 +73,9 @@ class GraphSearchTest(unittest.TestCase):
         @contextmanager
         def service(binary, directory, documents):
             path = directory / "index.db"
+            self.assertEqual(documents[0]["source"], {
+                "source_id": "graph-text", "revision_id": digest("red car")
+            })
             provider.index_documents(path, documents)
             db = sqlite3.connect(path)
             try:

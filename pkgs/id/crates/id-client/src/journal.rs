@@ -33,7 +33,9 @@
 //! valid journal recoverable and visibly reports unsynchronized work).
 //! A journal opened with [`ClientJournal::open_with_storage_budget`]
 //! refuses a save *before* writing when the journal directory already
-//! holds at least the budgeted bytes, so a refused save changes
+//! holds at least the budgeted bytes, and a measurement that cannot
+//! inspect every path refuses the save the same way instead of
+//! trusting a partial count, so a refused save changes
 //! nothing: every earlier event stays readable, in this process and
 //! after a reopen. [`ClientJournal::unsynchronized`] is the visible
 //! report: the events this journal authored that no clean session has
@@ -44,7 +46,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use id_core::connectivity::{DIAL_TIMEOUT, connect};
 use id_events::event_store::sync::ALPN;
 use id_events::event_sync::SESSION_DEADLINE;
@@ -127,20 +129,26 @@ pub struct ClientJournal {
     budget: Option<u64>,
 }
 
-/// The bytes held by the files under `dir`, recursively. Entries that
-/// vanish or cannot be read while measuring are skipped: the figure is
-/// a budget check, not an audit.
-fn dir_bytes(dir: &Path) -> u64 {
+/// The bytes held by the files under `dir`, recursively.
+///
+/// The measurement is complete or it fails: a directory that cannot
+/// be listed, an entry that cannot be inspected, or a file whose
+/// metadata cannot be read is an error, never a skipped byte. A
+/// partial count would understate usage and let a budgeted save
+/// through that the budget should have refused, so the caller treats
+/// any measurement failure as a refusal before writing.
+fn dir_bytes(dir: &Path) -> Result<u64> {
     let mut total = 0u64;
     let mut stack = vec![dir.to_path_buf()];
     while let Some(path) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&path) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
+        let entries = std::fs::read_dir(&path)
+            .with_context(|| format!("cannot list {}", path.display()))?;
+        for entry in entries {
+            let entry = entry
+                .with_context(|| format!("cannot inspect an entry of {}", path.display()))?;
+            let file_type = entry
+                .file_type()
+                .with_context(|| format!("cannot inspect {}", entry.path().display()))?;
             // Symlinks are not journal contents: ignoring them avoids both
             // counting bytes outside the journal and traversing cycles.
             if file_type.is_symlink() {
@@ -148,12 +156,15 @@ fn dir_bytes(dir: &Path) -> u64 {
             }
             if file_type.is_dir() {
                 stack.push(entry.path());
-            } else if let Ok(metadata) = entry.metadata() {
+            } else {
+                let metadata = entry
+                    .metadata()
+                    .with_context(|| format!("cannot read metadata of {}", entry.path().display()))?;
                 total = total.saturating_add(metadata.len());
             }
         }
     }
-    total
+    Ok(total)
 }
 
 #[cfg(test)]
@@ -176,7 +187,42 @@ mod tests {
         symlink(journal.path(), nested.join("ancestor")).unwrap();
         symlink(external.path().join("large"), journal.path().join("external-file")).unwrap();
 
-        assert_eq!(dir_bytes(journal.path()), b"ordinary event".len() as u64);
+        assert_eq!(
+            dir_bytes(journal.path()).unwrap(),
+            b"ordinary event".len() as u64
+        );
+    }
+
+    #[test]
+    fn storage_budget_measurement_fails_on_a_missing_directory() {
+        let journal = tempfile::tempdir().unwrap();
+        assert!(dir_bytes(&journal.path().join("missing")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn storage_budget_measurement_fails_on_an_unreadable_subtree() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let journal = tempfile::tempdir().unwrap();
+        let locked = journal.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("event"), b"hidden event").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Portable seam: a privileged runner (root) can still list a
+        // mode-000 directory, so the failure cannot be reproduced
+        // there; skip the oracle instead of asserting a lie.
+        if std::fs::read_dir(&locked).is_ok() {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let measured = dir_bytes(journal.path());
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            measured.is_err(),
+            "an unreadable subtree measured as complete"
+        );
     }
 }
 
@@ -253,8 +299,10 @@ impl ClientJournal {
     /// Fails if the store refuses the write (for example on a full disk),
     /// or if the journal was opened with a storage budget and the
     /// journal directory already holds at least the budgeted bytes.
-    /// Either way the refusal happens before anything is written, so
-    /// the journal still holds every earlier event.
+    /// A budget measurement that cannot inspect every path also fails
+    /// here, rather than acting on a partial count. Either way the
+    /// refusal happens before anything is written, so the journal
+    /// still holds every earlier event.
     pub async fn save(&self, media_type: &str, content: &[u8]) -> Result<Hash> {
         // The budget check and the publish share the events lock, so the
         // measurement a save acts on cannot go stale while another save
@@ -263,7 +311,14 @@ impl ClientJournal {
         // written, exactly as a sequential save would be.
         let mut events = self.events.lock().await;
         if let Some(budget) = self.budget {
-            let used = dir_bytes(&self.dir);
+            let used = dir_bytes(&self.dir).with_context(|| {
+                format!(
+                    "cannot measure the journal storage in {}: the budget cannot be \
+                     enforced, so the save was refused before writing, and the journal \
+                     is unchanged",
+                    self.dir.display()
+                )
+            })?;
             if used >= budget {
                 bail!(
                     "the journal storage is full: {used} of {budget} budgeted bytes \

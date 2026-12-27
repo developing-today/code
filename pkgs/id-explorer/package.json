@@ -1,8 +1,10 @@
 {
   "dependencies": {
+    "@simplewebauthn/server": "14.2.0",
     "@cloudflare/containers": "^0.3.7"
   },
   "devDependencies": {
+    "@noble/hashes": "2.0.1",
     "esbuild": "0.25.12",
     "wrangler": "^4.0.0"
   },

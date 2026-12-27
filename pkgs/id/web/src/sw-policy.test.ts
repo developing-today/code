@@ -355,6 +355,25 @@ describe("createShellWorker", () => {
     expect((await worker.respond(navigate("/")))?.status).toBe(503);
   });
 
+  it("returns the live navigation even when caching the page runs out of space", async () => {
+    let online = true;
+    const { caches, worker } = setup(async () => {
+      if (!online) throw new TypeError("offline");
+      return html("<p>from network</p>");
+    });
+    const pages = await caches.open(pagesCacheName(MANIFEST));
+    const put = vi.spyOn(pages, "put").mockRejectedValueOnce(
+      new DOMException("storage full", "QuotaExceededError"),
+    );
+
+    const live = await worker.respond(navigate("/files"));
+    expect(put).toHaveBeenCalledOnce();
+    expect(live?.status).toBe(200);
+    expect(await live?.text()).toBe("<p>from network</p>");
+    online = false;
+    expect((await worker.respond(navigate("/files")))?.status).toBe(503);
+  });
+
   it("forgets a previously saved page when the origin now says no-store", async () => {
     let disconnected = false;
     let withdraw = false;

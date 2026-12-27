@@ -1,0 +1,40 @@
+"""Usage: catalog.py --write | --check. Derive the catalog from packaged ID manifests."""
+import argparse
+import json
+import re
+import tomllib
+from pathlib import Path
+
+root = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser(allow_abbrev=False)
+mode = parser.add_mutually_exclusive_group(required=True)
+mode.add_argument("--write", action="store_true")
+mode.add_argument("--check", action="store_true")
+args = parser.parse_args()
+
+rows = []
+for path in sorted((root.parent / "id/apps").glob("*/app.toml")):
+    manifest = tomllib.loads(path.read_text())
+    app = manifest["app"]
+    key = app["id"]
+    if key != path.parent.name or not re.fullmatch(r"[a-z0-9-]+", key):
+        raise ValueError(f"unexpected app ID in {path}")
+    service = manifest["program"]["kind"] == "local-service"
+    target = root / "services" / key / "index.html" if service else path.parent / "web/build.sh"
+    if not target.is_file():
+        raise ValueError(f"missing browser target for {key}")
+    p = manifest.get("platforms", {})
+    rows.append(dict(id=key, title=app["name"], version=app["version"],
+                     description=app["description"], service=service,
+                     permissions=p.get("permissions", []),
+                     platforms=["Web", *p.get("supported", [])],
+                     surface=p.get("default_surface", "html")))
+if not rows:
+    raise ValueError("No packaged apps found")
+out = root / "src/packaged.json"
+result = json.dumps(rows, ensure_ascii=False, indent=2) + "\n"
+if args.write:
+    out.write_text(result)
+elif result != out.read_text():
+    raise SystemExit("Regenerate packaged.json with python3 catalog.py --write")
+print(f"Found {len(rows)} ID apps ({sum(not r['service'] for r in rows)} Roc modules)")

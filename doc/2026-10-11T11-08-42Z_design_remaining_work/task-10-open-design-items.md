@@ -15,9 +15,13 @@ The concurrency checks need the events back to the removal's causal past (design
 - p2panda-spaces handles multi-device group encryption. It is not production-ready (see task 05), so the design needs a plan without it.
 - The warnings count recipient devices, so device counts matter for the size tiers.
 
+Decided (IDEA-0137, #22201): each device has its own key and its own chain; the account key authorises devices only through signed `device.add` / `device.revoke` delegations, and a delegation signed by any other key changes nothing. Removing an account removes its devices. The warnings count an account's currently authorised devices — the device set, not the delegation events — and the group-encryption plan does not depend on p2panda-spaces. Implemented in the store layer as `device_delegations` in `pkgs/id/crates/id-store` (lane 1937-D slice): the persisted delegation record and per-account device set, the foreign-signer and self-as-device rejections, and the single authorisation and device-count decisions every surface reads.
+
 ## 3. Fork recovery
 
 A forked chain is frozen (task 02). Recovery: managers remove the author, then re-enrolment under a new device key (recommended). Decide the UI and the steps.
+
+Decided (IDEA-0126, #22190; decision 17): removal and re-enrolment under a new device key. The chain freezes at the fork point with the fork proof stored; events after the fork point are not applied; managers remove the author; the author re-enrols only under a new device key — the forked key itself is refused. Implemented in the store layer as `fork_recovery` in `pkgs/id/crates/id-store` (lane 1737-D slice): the persisted fork proof and recovery record, the per-event application decision for a frozen chain, and the recovery progression (awaiting removal → awaiting re-enrolment → recovered). The quarantine alternative (IDEA-0301) remains deferred.
 
 ## 4. Content on removal
 

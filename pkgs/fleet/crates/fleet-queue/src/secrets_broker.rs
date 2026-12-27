@@ -98,7 +98,11 @@
 //!      ~/.config/secrets-broker/watermark, #13948 S2),
 //!      SECRETS_BROKER_CACHE_FILE (default
 //!      ~/.config/secrets-broker/cache/last-good-cache.json; owner-only
-//!      atomic snapshot of the last-good secret set; override must be absolute),
+//!      atomic snapshot of the last-good secret set, ChaCha20-Poly1305
+//!      sealed under a key derived from the broker token — values are
+//!      never written in the clear; a pre-sealing version-1 plaintext
+//!      snapshot is still read once for migration and rewritten sealed
+//!      on the next persist; override must be absolute),
 //!      SECRETS_BROKER_TTL_S (default 900, minimum 30 — validated
 //!      at startup, #5860),
 //!      SECRETS_BROKER_PUT (1/true enables POST /put, #18693; off
@@ -115,6 +119,15 @@
 //! persisted watermark is the SINGLE quantity the peer chain
 //! consumes (S3 exposes it, S4 compares and adopts it); no second
 //! un-skewed timestamp exists.
+//!
+//! Socket self-heal (durability fix, 2026-12-10): a seat supervisor
+//! that restarts the broker can unlink the UDS socket file while
+//! this process still holds the listening socket — the file is then
+//! gone for the rest of the process's life and every socket health
+//! check fails against a healthy broker, which reads as "broker
+//! down" and invites more restarts. When this process bound the
+//! socket itself, a watchdog re-binds it if the file disappears; if
+//! a live broker owns the path by then, the watchdog stands down.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -155,6 +168,92 @@ struct PersistedCache {
     projects: HashMap<String, String>,
     last_refresh: Option<u64>,
     last_refresh_leg: Option<String>,
+}
+
+/// On-disk envelope for a snapshot (cache file format version 2): the
+/// `PersistedCache` JSON, ChaCha20-Poly1305 sealed under a key derived
+/// from the broker token. The file never carries a value — or a name —
+/// in the clear, so the snapshot is only readable by a process holding
+/// the broker token, the same credential that already gates every
+/// read. Sealing is the broker's own mechanism (ring, the crate's
+/// crypto stack); the owner-only file/directory discipline below is
+/// kept as the second layer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+struct SealedCacheFile {
+    version: u32,
+    sealed: String,
+}
+
+const SEALED_CACHE_FILE_VERSION: u32 = 2;
+
+/// Derive the cache sealing key from the broker token. The domain
+/// separator keeps this key independent of every other use of the
+/// token (bearer auth compares the token itself, never a hash of it).
+fn sealed_cache_key(token: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"fleet-secrets-broker sealed cache v2\0");
+    hasher.update(token.as_bytes());
+    hasher.finalize().into()
+}
+
+fn hex_encode(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hex_decode(s: &str) -> Option<Vec<u8>> {
+    if !s.len().is_multiple_of(2) {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok())
+        .collect()
+}
+
+/// Seal a snapshot payload. Output is hex(nonce || ciphertext||tag)
+/// with a fresh random nonce per seal.
+fn seal_cache_payload(token: &str, plaintext: &[u8]) -> Result<String, String> {
+    use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
+    use ring::rand::{SecureRandom, SystemRandom};
+    let key = sealed_cache_key(token);
+    let unbound =
+        UnboundKey::new(&CHACHA20_POLY1305, &key).map_err(|_| "cache key rejected".to_string())?;
+    let key = LessSafeKey::new(unbound);
+    let mut nonce_bytes = [0u8; 12];
+    SystemRandom::new()
+        .fill(&mut nonce_bytes)
+        .map_err(|_| "cache nonce generation failed".to_string())?;
+    let nonce = Nonce::assume_unique_for_key(nonce_bytes);
+    let mut buffer = plaintext.to_vec();
+    key.seal_in_place_append_tag(nonce, Aad::empty(), &mut buffer)
+        .map_err(|_| "cache seal failed".to_string())?;
+    let mut out = nonce_bytes.to_vec();
+    out.extend_from_slice(&buffer);
+    Ok(hex_encode(&out))
+}
+
+/// Open a payload produced by `seal_cache_payload`. Any mismatch —
+/// wrong token, tampered bytes, truncation — is an error, never a
+/// partial plaintext.
+fn open_cache_payload(token: &str, sealed_hex: &str) -> Result<Vec<u8>, String> {
+    use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, Nonce, UnboundKey};
+    let raw = hex_decode(sealed_hex.trim()).ok_or("cache payload is not hex")?;
+    if raw.len() <= 12 {
+        return Err("cache payload too short".to_string());
+    }
+    let (nonce_bytes, ciphertext) = raw.split_at(12);
+    let key = sealed_cache_key(token);
+    let unbound =
+        UnboundKey::new(&CHACHA20_POLY1305, &key).map_err(|_| "cache key rejected".to_string())?;
+    let key = LessSafeKey::new(unbound);
+    let nonce = Nonce::try_assume_unique_for_key(nonce_bytes)
+        .map_err(|_| "cache nonce invalid".to_string())?;
+    let mut buffer = ciphertext.to_vec();
+    let plain = key
+        .open_in_place(nonce, Aad::empty(), &mut buffer)
+        .map_err(|_| "cache open failed (wrong token or tampered)".to_string())?;
+    Ok(plain.to_vec())
 }
 
 /// One in-flight refresh's progress (#13081): the unix time it
@@ -233,7 +332,7 @@ struct State {
 
 /// Restore a persisted cache into a fresh broker state.
 fn restore_cache_snapshot(state: &Arc<State>, path: &std::path::Path) -> Result<bool, String> {
-    let Some(snapshot) = read_cache_snapshot_file(path)? else {
+    let Some(snapshot) = read_cache_snapshot_file(path, &state.peer_token)? else {
         return Ok(false);
     };
     *state.secrets.write().unwrap() = snapshot.secrets;
@@ -785,10 +884,56 @@ fn ensure_private_cache_directory(path: &std::path::Path) -> Result<(), String> 
     Ok(())
 }
 
+/// Decode cache file bytes into a snapshot. The sealed envelope
+/// (format version 2) is the only form written now; a version-1
+/// plaintext snapshot written by a pre-sealing build is still read —
+/// once, for migration — and the next persist rewrites it sealed.
+/// A snapshot is only valid complete: version 1 payload with a
+/// successful-refresh watermark.
+fn decode_cache_snapshot(bytes: &[u8], token: &str) -> Result<PersistedCache, String> {
+    let snapshot = if let Ok(envelope) = serde_json::from_slice::<SealedCacheFile>(bytes) {
+        if envelope.version != SEALED_CACHE_FILE_VERSION {
+            return Err(format!(
+                "unsupported sealed cache version {}",
+                envelope.version
+            ));
+        }
+        let plain = open_cache_payload(token, &envelope.sealed)?;
+        serde_json::from_slice::<PersistedCache>(&plain).map_err(|error| {
+            format!(
+                "sealed cache decode failed at line {} column {}",
+                error.line(),
+                error.column()
+            )
+        })?
+    } else {
+        serde_json::from_slice::<PersistedCache>(bytes).map_err(|error| {
+            format!(
+                "cache decode failed at line {} column {}",
+                error.line(),
+                error.column()
+            )
+        })?
+    };
+    if snapshot.version != 1 {
+        return Err(format!(
+            "unsupported cache snapshot version {}",
+            snapshot.version
+        ));
+    }
+    if snapshot.last_refresh.is_none() {
+        return Err("cache snapshot has no successful-refresh watermark".to_string());
+    }
+    Ok(snapshot)
+}
+
 /// Read a complete persisted snapshot. Missing or invalid state is a cold
 /// start; a permissive or non-regular file is rejected rather than serving
 /// secret material from an unexpected path.
-fn read_cache_snapshot_file(path: &std::path::Path) -> Result<Option<PersistedCache>, String> {
+fn read_cache_snapshot_file(
+    path: &std::path::Path,
+    token: &str,
+) -> Result<Option<PersistedCache>, String> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -827,23 +972,7 @@ fn read_cache_snapshot_file(path: &std::path::Path) -> Result<Option<PersistedCa
     }
     let bytes =
         std::fs::read(path).map_err(|error| format!("cache read failed: {}", error.kind()))?;
-    let snapshot: PersistedCache = serde_json::from_slice(&bytes).map_err(|error| {
-        format!(
-            "cache decode failed at line {} column {}",
-            error.line(),
-            error.column()
-        )
-    })?;
-    if snapshot.version != 1 {
-        return Err(format!(
-            "unsupported cache snapshot version {}",
-            snapshot.version
-        ));
-    }
-    if snapshot.last_refresh.is_none() {
-        return Err("cache snapshot has no successful-refresh watermark".to_string());
-    }
-    Ok(Some(snapshot))
+    Ok(Some(decode_cache_snapshot(&bytes, token)?))
 }
 
 /// Atomically write a complete snapshot. The temporary file is created
@@ -852,14 +981,21 @@ fn read_cache_snapshot_file(path: &std::path::Path) -> Result<Option<PersistedCa
 fn write_cache_snapshot_file(
     path: &std::path::Path,
     snapshot: &PersistedCache,
+    token: &str,
 ) -> Result<(), String> {
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .ok_or("cache path has no parent directory")?;
     ensure_private_cache_directory(parent)?;
-    let bytes =
+    let inner =
         serde_json::to_vec(snapshot).map_err(|error| format!("cache encode failed: {error}"))?;
+    let envelope = SealedCacheFile {
+        version: SEALED_CACHE_FILE_VERSION,
+        sealed: seal_cache_payload(token, &inner)?,
+    };
+    let bytes =
+        serde_json::to_vec(&envelope).map_err(|error| format!("cache encode failed: {error}"))?;
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -922,7 +1058,7 @@ fn persist_cache_snapshot(state: &State) -> Result<(), String> {
         return Ok(());
     }
     let path = cache_file_path()?;
-    write_cache_snapshot_file(&path, &snapshot)
+    write_cache_snapshot_file(&path, &snapshot, &state.peer_token)
 }
 
 /// Parse an RFC 3339 timestamp (`bws secret list` `revisionDate`,
@@ -1902,6 +2038,51 @@ pub fn parse_ttl_s(raw: Option<&str>) -> Result<TtlParse, String> {
     }
 }
 
+/// How often the socket watchdog checks that the UDS socket file
+/// this process bound still exists (durability fix, 2026-12-10).
+const UDS_SOCKET_WATCHDOG_INTERVAL: Duration = Duration::from_secs(20);
+
+/// Serve one bound UDS listener with the broker's handler. Shared by
+/// the initial bind in `run` and the socket watchdog's re-bind, so
+/// both serve the identical surface.
+fn spawn_uds_server(listener: std::os::unix::net::UnixListener, state: &Arc<State>, token: &str) {
+    let st = Arc::clone(state);
+    let tok = token.to_string();
+    std::thread::spawn(move || {
+        let pre_tok = tok.clone();
+        crate::uds_http::serve_with_precheck(
+            listener,
+            move |head| {
+                // #6515: same pre-body gate as the TCP loop.
+                let content_length = head
+                    .header("Content-Length")
+                    .and_then(|v| v.parse::<u64>().ok());
+                pre_body_refusal(
+                    &head.method,
+                    &head.target,
+                    head.header("X-Agent-Token"),
+                    &pre_tok,
+                    content_length,
+                )
+                .map(|(status, value)| {
+                    (
+                        status,
+                        serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
+                    )
+                })
+            },
+            move |req| {
+                let (status, value) = handle_http(&st, &tok, req);
+                crate::uds_http::log_ctx_trip("secrets-broker", req, status);
+                (
+                    status,
+                    serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
+                )
+            },
+        );
+    });
+}
+
 pub fn run() -> i32 {
     // Stage-2 broker resilience: on the sandbox the broker is a
     // local capability, never a LAN surface — force loopback
@@ -2071,59 +2252,86 @@ pub fn run() -> i32 {
     let socket_path = fleet_config::Config::load()
         .unwrap_or_default()
         .secrets_broker_socket();
-    match crate::uds_http::bind_socket(&socket_path) {
+    let uds_owned = match crate::uds_http::bind_socket(&socket_path) {
         Ok(Some(listener)) => {
-            let st = Arc::clone(&state);
-            let tok = token.clone();
             crate::log::info(
                 "secrets-broker",
                 &format!("listening on uds {}", socket_path.display()),
             );
-            std::thread::spawn(move || {
-                let pre_tok = tok.clone();
-                crate::uds_http::serve_with_precheck(
-                    listener,
-                    move |head| {
-                        // #6515: same pre-body gate as the TCP loop.
-                        let content_length = head
-                            .header("Content-Length")
-                            .and_then(|v| v.parse::<u64>().ok());
-                        pre_body_refusal(
-                            &head.method,
-                            &head.target,
-                            head.header("X-Agent-Token"),
-                            &pre_tok,
-                            content_length,
-                        )
-                        .map(|(status, value)| {
-                            (
-                                status,
-                                serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
-                            )
-                        })
-                    },
-                    move |req| {
-                        let (status, value) = handle_http(&st, &tok, req);
-                        crate::uds_http::log_ctx_trip("secrets-broker", req, status);
-                        (
-                            status,
-                            serde_json::to_vec(&value).unwrap_or_else(|_| b"{}".to_vec()),
-                        )
-                    },
-                );
-            });
+            spawn_uds_server(listener, &state, &token);
+            true
         }
-        Ok(None) => crate::log::info(
-            "secrets-broker",
-            &format!(
-                "uds {} already owned by a live broker; TCP only",
-                socket_path.display()
-            ),
-        ),
-        Err(e) => crate::log::info(
-            "secrets-broker",
-            &format!("cannot bind uds {}: {e}; TCP only", socket_path.display()),
-        ),
+        Ok(None) => {
+            crate::log::info(
+                "secrets-broker",
+                &format!(
+                    "uds {} already owned by a live broker; TCP only",
+                    socket_path.display()
+                ),
+            );
+            false
+        }
+        Err(e) => {
+            crate::log::info(
+                "secrets-broker",
+                &format!("cannot bind uds {}: {e}; TCP only", socket_path.display()),
+            );
+            false
+        }
+    };
+    if uds_owned {
+        // Socket self-heal (durability fix, 2026-12-10): a seat
+        // supervisor restarting the broker can unlink this socket
+        // file while this process still holds the listening socket
+        // (e.g. it kills by pattern, sleeps briefly, removes the
+        // file, and its replacement spawn then dies on the TCP bind
+        // because this process never exited). The kernel listener
+        // keeps the old inode, but every path-based health check
+        // fails from then on, which reads as "broker down" and
+        // invites more restarts. If the file disappears, re-bind:
+        // `bind_socket` re-checks liveness first, so if another live
+        // broker has taken the path over in the meantime, this
+        // watchdog stands down instead of fighting over it.
+        let watch_state = Arc::clone(&state);
+        let watch_token = token.clone();
+        let watch_path = socket_path.clone();
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(UDS_SOCKET_WATCHDOG_INTERVAL);
+                if watch_path.exists() {
+                    continue;
+                }
+                match crate::uds_http::bind_socket(&watch_path) {
+                    Ok(Some(listener)) => {
+                        crate::log::info(
+                            "secrets-broker",
+                            &format!(
+                                "uds socket file {} was removed externally; re-bound",
+                                watch_path.display()
+                            ),
+                        );
+                        spawn_uds_server(listener, &watch_state, &watch_token);
+                    }
+                    Ok(None) => {
+                        crate::log::info(
+                            "secrets-broker",
+                            &format!(
+                                "uds {} is now owned by a live broker; socket watchdog standing down",
+                                watch_path.display()
+                            ),
+                        );
+                        break;
+                    }
+                    Err(e) => crate::log::info(
+                        "secrets-broker",
+                        &format!(
+                            "uds re-bind of {} failed: {e}; will retry",
+                            watch_path.display()
+                        ),
+                    ),
+                }
+            }
+        });
     }
 
     let pre_token = token.clone();
@@ -2275,8 +2483,9 @@ mod tests {
         handle_request_with_body_and_readthrough, hmac_sha256, install_list_refresh,
         keyed_set_hash, load_watermark, note_refresh_fetch, now_unix, parse_delta_entries,
         parse_list_entries, parse_peer_secrets, parse_rfc3339_unix, parse_ttl_s, persist_watermark,
-        pre_body_refusal, refresh_with_upstream, resolve_list_id, restore_cache_snapshot,
-        secrets_list_prefix, secrets_list_project, url_decode, write_cache_snapshot_file,
+        open_cache_payload, pre_body_refusal, read_cache_snapshot_file, refresh_with_upstream,
+        resolve_list_id, restore_cache_snapshot, seal_cache_payload, secrets_list_prefix,
+        secrets_list_project, url_decode, write_cache_snapshot_file,
     };
     use serde_json::{Value, json};
     use std::sync::Mutex as StdMutex;
@@ -2768,7 +2977,7 @@ mod tests {
             last_refresh: Some(1_700_000_000),
             last_refresh_leg: Some("upstream-full".to_string()),
         };
-        write_cache_snapshot_file(&path, &snapshot).unwrap();
+        write_cache_snapshot_file(&path, &snapshot, "tok").unwrap();
         let state = empty_state();
 
         let restored = restore_cache_snapshot(&state, &path).expect("cache file is valid");
@@ -2812,6 +3021,144 @@ mod tests {
         );
         assert_eq!(project_listing["names"], json!(["alpha"]));
 
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    fn canary_snapshot() -> PersistedCache {
+        PersistedCache {
+            version: 1,
+            secrets: HashMap::from([(
+                "alpha".to_string(),
+                CachedSecret {
+                    id: "id-alpha".to_string(),
+                    value: "alpha-value-cleartext-canary".to_string(),
+                    fetched_at_unix: 1_700_000_010,
+                },
+            )]),
+            projects: HashMap::from([("alpha".to_string(), "project-a".to_string())]),
+            last_refresh: Some(1_700_000_000),
+            last_refresh_leg: Some("upstream-full".to_string()),
+        }
+    }
+
+    #[test]
+    fn sealed_cache_file_never_contains_names_or_values_in_the_clear() {
+        // Oracle: the bytes on disk contain neither a secret value nor
+        // a secret name — the snapshot only exists sealed — and the
+        // same file restores under the same token.
+        let directory = private_cache_test_dir("sealed-content");
+        let path = directory.join("last-good-cache.json");
+        let snapshot = canary_snapshot();
+        write_cache_snapshot_file(&path, &snapshot, "tok").unwrap();
+        let raw = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        assert!(
+            !raw.contains("alpha-value-cleartext-canary"),
+            "cache file must not contain a value in the clear"
+        );
+        assert!(
+            !raw.contains("alpha"),
+            "cache file must not contain a name in the clear"
+        );
+        assert!(raw.contains("\"sealed\""), "cache file is a sealed envelope");
+        let state = empty_state();
+        assert!(restore_cache_snapshot(&state, &path).unwrap());
+        assert_eq!(
+            state.secrets.read().unwrap()["alpha"].value,
+            "alpha-value-cleartext-canary"
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn sealed_cache_refuses_wrong_token_and_tampering() {
+        // Oracle: a snapshot sealed under one token does not open
+        // under another, and a single flipped hex digit is refused.
+        let directory = private_cache_test_dir("sealed-refusal");
+        let path = directory.join("last-good-cache.json");
+        write_cache_snapshot_file(&path, &canary_snapshot(), "tok").unwrap();
+        assert!(
+            read_cache_snapshot_file(&path, "other-token").is_err(),
+            "wrong token must refuse the snapshot"
+        );
+        let mut raw = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        let pos = raw
+            .rfind(|c: char| c.is_ascii_hexdigit())
+            .expect("sealed payload is hex");
+        let replacement = if raw.as_bytes()[pos] == b'0' { "1" } else { "0" };
+        raw.replace_range(pos..pos + 1, replacement);
+        std::fs::write(&path, &raw).unwrap();
+        assert!(
+            read_cache_snapshot_file(&path, "tok").is_err(),
+            "tampered snapshot must be refused"
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn legacy_plaintext_cache_still_restores_for_migration() {
+        // Oracle: a version-1 plaintext snapshot (written by a
+        // pre-sealing build) restores, and re-persisting the same
+        // snapshot produces a sealed file.
+        let directory = private_cache_test_dir("legacy-migration");
+        let path = directory.join("last-good-cache.json");
+        let snapshot = canary_snapshot();
+        std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        super::set_owner_private_permissions(&path, 0o600).unwrap();
+        let state = empty_state();
+        assert!(restore_cache_snapshot(&state, &path).unwrap());
+        assert_eq!(*state.secrets.read().unwrap(), snapshot.secrets);
+        write_cache_snapshot_file(&path, &snapshot, "tok").unwrap();
+        let raw = String::from_utf8(std::fs::read(&path).unwrap()).unwrap();
+        assert!(raw.contains("\"sealed\""), "re-persisted cache is sealed");
+        assert!(!raw.contains("alpha-value-cleartext-canary"));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    proptest! {
+        #[test]
+        fn seal_open_round_trips_any_payload(
+            token in "[ -~]{1,64}",
+            payload in prop::collection::vec(any::<u8>(), 0..512),
+        ) {
+            // Oracle: opening a sealed payload under the same token
+            // returns exactly the bytes that were sealed.
+            let sealed = seal_cache_payload(&token, &payload).unwrap();
+            prop_assert_eq!(open_cache_payload(&token, &sealed).unwrap(), payload);
+        }
+
+        #[test]
+        fn seal_open_refuses_any_other_token(
+            token in "[ -~]{1,64}",
+            other in "[ -~]{1,64}",
+            payload in prop::collection::vec(any::<u8>(), 1..128),
+        ) {
+            // Oracle: a payload sealed under one token never opens
+            // under a different one.
+            prop_assume!(token != other);
+            let sealed = seal_cache_payload(&token, &payload).unwrap();
+            prop_assert!(open_cache_payload(&other, &sealed).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn uds_socket_rebinds_after_external_unlink() {
+        // Oracle: after an external actor removes the socket file of a
+        // live listener, bind_socket re-binds the same path — the step
+        // the socket watchdog performs.
+        let directory = private_cache_test_dir("uds-rebind");
+        let path = directory.join("broker.sock");
+        let first = crate::uds_http::bind_socket(&path)
+            .unwrap()
+            .expect("first bind owns the socket");
+        assert!(path.exists());
+        std::fs::remove_file(&path).unwrap();
+        let second = crate::uds_http::bind_socket(&path)
+            .unwrap()
+            .expect("re-bind after unlink owns the socket again");
+        assert!(path.exists());
+        drop(first);
+        drop(second);
         std::fs::remove_dir_all(directory).unwrap();
     }
 
@@ -2870,7 +3217,7 @@ mod tests {
             last_refresh_leg: Some("upstream-full".to_string()),
         };
 
-        write_cache_snapshot_file(&path, &snapshot).expect("snapshot persists");
+        write_cache_snapshot_file(&path, &snapshot, "tok").expect("snapshot persists");
         assert_eq!(
             std::fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
             0o700
@@ -2900,7 +3247,7 @@ mod tests {
             .insert("alpha".to_string(), "project-a".to_string());
         *state.last_refresh.write().unwrap() = Some(300);
         *state.last_refresh_leg.write().unwrap() = Some("upstream-full".to_string());
-        write_cache_snapshot_file(&path, &cache_snapshot(&state)).expect("seed disk snapshot");
+        write_cache_snapshot_file(&path, &cache_snapshot(&state), "tok").expect("seed disk snapshot");
         let before_memory = cache_snapshot(&state);
         let before_disk = std::fs::read(&path).unwrap();
 
@@ -2931,7 +3278,7 @@ mod tests {
             .insert("alpha".to_string(), "project-a".to_string());
         *state.last_refresh.write().unwrap() = Some(300);
         *state.last_refresh_leg.write().unwrap() = Some("upstream-full".to_string());
-        write_cache_snapshot_file(&path, &cache_snapshot(&state)).expect("seed disk snapshot");
+        write_cache_snapshot_file(&path, &cache_snapshot(&state), "tok").expect("seed disk snapshot");
         let before_memory = cache_snapshot(&state);
         let before_disk = std::fs::read(&path).unwrap();
         let partial = json!([

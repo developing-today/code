@@ -1,0 +1,570 @@
+{
+  "application": {
+    "entrypoint": "source/pkgs/id/apps/calc-basic/program/main.roc",
+    "id": "calc-basic",
+    "name": "Calculator",
+    "permissions": [],
+    "purity": "pure",
+    "version": "0.1.0"
+  },
+  "build_instructions": [
+    "From complete checkout, enter `nix develop ./pkgs/id`.",
+    "In `pkgs/id/apps/calc-basic`, run `roc test core/main.roc`, then `bash program/build.sh`; toolchain guard checks bundled pkgs/id/nix/roc-version.",
+    "This capture host has a Roc pin mismatch and lacks wasm-opt/wasm-tools on PATH. Build is documented, not claimed successful."
+  ],
+  "captured_at": "2026-12-12T04:20:00Z",
+  "components": [
+    {
+      "availability": "bundled",
+      "files": [
+        {
+          "path": "save/calc-basic.snapshot.json",
+          "sha256": "dae19edc7673ff0c029f99544516d6ea194269d04219bb87afc733ac35ecb2aa",
+          "size_bytes": 81
+        }
+      ],
+      "id": "synthetic-save",
+      "kind": "synthetic-save",
+      "required": true,
+      "rights": {
+        "evidence": [
+          "Synthetic calculator state authored for this fixture; no user or third-party data.",
+          "Repository license texts are bundled under licenses/."
+        ],
+        "license": "MIT OR Apache-2.0"
+      }
+    },
+    {
+      "availability": "bundled",
+      "files": [
+        {
+          "path": "source/pkgs/id/apps/calc-basic/README.md",
+          "sha256": "1ef5698c14dca0aa5a74fdbd0588e5380afbef10ed2048319df719528491332d",
+          "size_bytes": 1394
+        },
+        {
+          "path": "source/pkgs/id/apps/calc-basic/app.toml",
+          "sha256": "56a0e5a0ed3b9d83c33732c5c58dd46021d5bad02e69066c4f5aa0c7983c87bb",
+          "size_bytes": 571
+        },
+        {
+          "path": "source/pkgs/id/apps/calc-basic/core/App.roc",
+          "sha256": "6655d936b5b290f642dcff7097211ba3a60f45d77e2ab519b616ad5b2fcea1a4",
+          "size_bytes": 18577
+        },
+        {
+          "path": "source/pkgs/id/apps/calc-basic/core/main.roc",
+          "sha256": "47d712f42e5437ec8298baafb6c64e0cdb8124a794735cf8700726da7ade21a6",
+          "size_bytes": 149
+        },
+        {
+          "path": "source/pkgs/id/apps/calc-basic/program/.gitignore",
+          "sha256": "9823da735937931b82bd7bf3e142a507275df36ccba3f9621d848ecc9e08e80f",
+          "size_bytes": 7
+        },
+        {
+          "path": "source/pkgs/id/apps/calc-basic/program/build.sh",
+          "sha256": "6b5a3d3ce979029525b4dc3186e4349a0ff76ea73ab70da419e3f01c6c6a449b",
+          "size_bytes": 851
+        },
+        {
+          "path": "source/pkgs/id/apps/calc-basic/program/main.roc",
+          "sha256": "c4a4ae594ab6e514967461db62504cc0c334e99820fe8dabf89eb234d626f909",
+          "size_bytes": 168
+        },
+        {
+          "path": "source/pkgs/id/apps/calc-basic/stdio/.gitignore",
+          "sha256": "9ff4af5e8a71a66f5494bdfae26390acfaea36dec1b93b0b1a2c1f0cffe17301",
+          "size_bytes": 8
+        },
+        {
+          "path": "source/pkgs/id/apps/calc-basic/stdio/build.sh",
+          "sha256": "624834e0a336342129d60f69cb018ebf9c9379c8e76b72dfb25d6bc778f43f8a",
+          "size_bytes": 521
+        },
+        {
+          "path": "source/pkgs/id/apps/calc-basic/stdio/main.roc",
+          "sha256": "d2c06c06d0314989784caa611e33f9b8e3ef8a28000125fcf690481f4f5e8693",
+          "size_bytes": 174
+        },
+        {
+          "path": "source/pkgs/id/apps/calc-basic/web/.gitignore",
+          "sha256": "9823da735937931b82bd7bf3e142a507275df36ccba3f9621d848ecc9e08e80f",
+          "size_bytes": 7
+        },
+        {
+          "path": "source/pkgs/id/apps/calc-basic/web/build.sh",
+          "sha256": "da6f0989ddb492a7f251ab19250a8198cc8122ee0cff4451b471a9eb7776e274",
+          "size_bytes": 903
+        },
+        {
+          "path": "source/pkgs/id/apps/calc-basic/web/main.roc",
+          "sha256": "fde559b274a23704222289ef2de85d75e6df1937a93e1e32e354bb5e2b0defca",
+          "size_bytes": 171
+        }
+      ],
+      "id": "application-source",
+      "kind": "application-source",
+      "required": true,
+      "rights": {
+        "evidence": [
+          "Copied from this repository at the recorded source commit.",
+          "Root LICENSE-MIT and LICENSE-APACHE-2.0 are bundled verbatim."
+        ],
+        "license": "MIT OR Apache-2.0"
+      }
+    },
+    {
+      "availability": "bundled",
+      "files": [
+        {
+          "path": "source/pkgs/id/examples/roc-world/ABI.md",
+          "sha256": "3ce85b233fca2d747fb229542e24fad0b4af3b33d3b31cde4820ba2349b5e839",
+          "size_bytes": 16154
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/Key.roc",
+          "sha256": "e67c74e3fae21eb067053594efdb899f601eecbaa8030a7eff9fdc92c26e0497",
+          "size_bytes": 25516
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/Line.roc",
+          "sha256": "8cc9f00a50bcc3b41ced4ae6df3fd9818fe7c0046576e1b44acc81fb0eaa75da",
+          "size_bytes": 29990
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/README.md",
+          "sha256": "7b3cc026da0e27ddca96110367fe34f0d1c8ae85357d559362cff2d7dca315a9",
+          "size_bytes": 10673
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/RocCap.roc",
+          "sha256": "433dff699a4e2e16d133e43ba43fd12fae8afdbc4c388c0e02d38475ae52592b",
+          "size_bytes": 11311
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/RocGrid.roc",
+          "sha256": "26b327fd9a1b418e0c70e816c8ed3dbe7048b9717ec2f9d5ed09844ac8cb8419",
+          "size_bytes": 3284
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/RocJson.roc",
+          "sha256": "a9c9b8e3050a9bbb8b7c34950be41d8616c92fc236218117fa60aafa0a1ae3e3",
+          "size_bytes": 20146
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/RocText.roc",
+          "sha256": "10e7eef38a053a8eccd95acf837202e47f32b6e4d352f3940a43fd3c51a8e3fe",
+          "size_bytes": 2853
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/Screen.roc",
+          "sha256": "eae4dc75c3476943fc38ca11a903444394edd1c9af0bf63e7fb2fb65a5ac8c5e",
+          "size_bytes": 21221
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/Term.roc",
+          "sha256": "a73c35bd8dc686b74c2d802899a3334bb4b7daf3226978e4934548662f83105c",
+          "size_bytes": 9507
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/Ui.roc",
+          "sha256": "d88c4ab7f4a09bd8a112e6846ccb2e71630846f8ee7cdacddc5c02df974e1c87",
+          "size_bytes": 69436
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/Viewer.roc",
+          "sha256": "a80971559607dd18b0a10b9ead594599b74af204dbc40e49c238abafbbbe57e2",
+          "size_bytes": 2320
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/build-host.sh",
+          "sha256": "20874eb2a0a324a143cd047320fa70d2b51de096e3791b9a05bad6efab1dfdbf",
+          "size_bytes": 231
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/build-native.sh",
+          "sha256": "8ba5ebbcd8f95efee059da206862263494adc3a05784e9b78d375ad61c553472",
+          "size_bytes": 1385
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/host/.gitignore",
+          "sha256": "1187a98e869f364033a92cc3b0b1efee4b05c9abde80cddc44fbf2665fd3efef",
+          "size_bytes": 21
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/host/build.zig",
+          "sha256": "3bf8ca89ef7cba1b93397fdf526a46ba9547f4a67fd2f4ccdb495df95ce9749e",
+          "size_bytes": 1476
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/host/build.zig.zon",
+          "sha256": "5a4c7c869d0f348c61f36dc0f7b693a080279567ca85b27153704cc870408fd8",
+          "size_bytes": 216
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/host/src/host.zig",
+          "sha256": "26b063d0b42a822fa38fc3afbf148102b571c0a8ef92b46c8bb0f51159bb8011",
+          "size_bytes": 4877
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/host/src/native_worker.zig",
+          "sha256": "384bbd86a4a5e7737f6c1a6d4174a2fcac87e50dd24bc14efd97a29d6387361c",
+          "size_bytes": 8099
+        },
+        {
+          "packaging_transform": "removed one terminal blank line only; semantic bytes unchanged",
+          "path": "source/pkgs/id/examples/roc-world/host/src/roc_platform_abi.zig",
+          "sha256": "4fb5241395b42cb0a217794efc891cf9e68b616cb429af1b31664fe67fa8a258",
+          "size_bytes": 37426,
+          "source_git_blob": "52aef7ad3f391bbbadefda5f84a0115cb0ae844f",
+          "source_sha256": "0a4b440b735ed24fc574023b7217b71e286beae778ea891acba1cb6911614363"
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/package.roc",
+          "sha256": "d4f7e08724ed6402c2f7e901ed54f1560abf77d2a10a380820c439f67fffa647",
+          "size_bytes": 477
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/platform-no-caps.roc",
+          "sha256": "e1d1dc136585d4aa2ca803d71c3115b53ec42291a0e9314d3226750e8e9a86de",
+          "size_bytes": 2654
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/platform-pure.roc",
+          "sha256": "713f1cabd54572c084dc78c5ff67a4a9d5b46bda633d48998c63a6e834aa2f59",
+          "size_bytes": 2677
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/platform.roc",
+          "sha256": "833a4d24ff807005e58b4c363c352fda0f6f0080adbb05ffd14838bd3fe4deca",
+          "size_bytes": 2386
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/test-platform-pure.sh",
+          "sha256": "28a8570eac74cd4199876f3377e1a9ccfb3b35927bac8434877b442ea6ec74b9",
+          "size_bytes": 21794
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/viewer-tests/Consumer.roc",
+          "sha256": "fe310197c73239dc478cb5b1ab5525d44757f408487f4df70918a8d2156ebc84",
+          "size_bytes": 1535
+        },
+        {
+          "path": "source/pkgs/id/examples/roc-world/viewer-tests/package.roc",
+          "sha256": "e4d540d4e26b85a74559c8a6b64ce2f598c1644a118f9a36936e677c2bb6253b",
+          "size_bytes": 47
+        }
+      ],
+      "id": "roc-world-platform-source",
+      "kind": "roc-world-platform-source",
+      "required": true,
+      "rights": {
+        "evidence": [
+          "Copied from this repository at the recorded source commit.",
+          "Root LICENSE-MIT and LICENSE-APACHE-2.0 are bundled verbatim."
+        ],
+        "license": "MIT OR Apache-2.0"
+      }
+    },
+    {
+      "availability": "bundled",
+      "files": [
+        {
+          "path": "source/pkgs/id/crates/id-worlds/Cargo.toml",
+          "sha256": "08f235a06e515aeeb4ead14fbf2839964b411df67a1024437e023194341023ca",
+          "size_bytes": 7402
+        },
+        {
+          "path": "source/pkgs/id/crates/id-worlds/src/sandbox.rs",
+          "sha256": "5a9d98214385cde8938699207aa57f3f96b91b4499b9b39245efbe13e606b22b",
+          "size_bytes": 227106
+        }
+      ],
+      "id": "id-world-runtime-source",
+      "kind": "id-world-runtime-source",
+      "required": true,
+      "rights": {
+        "evidence": [
+          "id-worlds Cargo.toml declares MIT OR Apache-2.0.",
+          "Root LICENSE-MIT and LICENSE-APACHE-2.0 are bundled verbatim."
+        ],
+        "license": "MIT OR Apache-2.0"
+      }
+    },
+    {
+      "availability": "bundled",
+      "files": [
+        {
+          "path": "source/pkgs/id/examples/roc-toolchain.sh",
+          "sha256": "79eb671a119754427ae200c5ad6c0aab7c1562896d40ae427afc6ef190a81d58",
+          "size_bytes": 846
+        },
+        {
+          "path": "source/pkgs/id/nix/roc-version",
+          "sha256": "07b2ce94cd353fc4adf56f0a0cc3fd1e06f8ff2ee54317d1e1c94b4ab271092a",
+          "size_bytes": 27
+        },
+        {
+          "path": "source/pkgs/id/rust-toolchain.toml",
+          "sha256": "35fd0f909e9b564a876ca97958564e13b0387bf3d3cd2a6c9a5ad5af946f96ea",
+          "size_bytes": 1056
+        },
+        {
+          "path": "source/pkgs/id/Cargo.toml",
+          "sha256": "81b7ce296ec7d0535aab1eea945e3042ae9b1b9587de85a162a5f9de4cd6072f",
+          "size_bytes": 21747
+        },
+        {
+          "path": "source/pkgs/id/Cargo.lock",
+          "sha256": "66559b835a285285369a1cc17143f58e40113a12126650a4c4186f92e9f005df",
+          "size_bytes": 318028
+        },
+        {
+          "path": "source/pkgs/id/flake.nix",
+          "sha256": "93f0f28311a0c8aa6fefdbd53cd84bc19e2e88623c6420c5125f2034f0f6a1d9",
+          "size_bytes": 68561
+        },
+        {
+          "path": "source/pkgs/id/nix-common.nix",
+          "sha256": "9992429947ed95a0423c771e1aba295929e32d5e5efb054468b34254d77e25b1",
+          "size_bytes": 14429
+        }
+      ],
+      "id": "toolchain-pins",
+      "kind": "toolchain-pins",
+      "required": true,
+      "rights": {
+        "evidence": [
+          "Copied from this repository at the recorded source commit.",
+          "Root license texts are bundled verbatim."
+        ],
+        "license": "MIT OR Apache-2.0"
+      }
+    },
+    {
+      "availability": "bundled",
+      "files": [
+        {
+          "path": "licenses/LICENSE-MIT",
+          "sha256": "62366805f3ffac509887cc37b11d76e53876a7fcacb0dc2bcbd110e0f0c45847",
+          "size_bytes": 1099
+        },
+        {
+          "path": "licenses/LICENSE-APACHE-2.0",
+          "sha256": "cc4d4de0920b0d3912203b5d9aa76728ac4a11087f55da9ea00576db7d1e34e2",
+          "size_bytes": 10141
+        }
+      ],
+      "id": "rights-notices",
+      "kind": "rights-notices",
+      "required": true,
+      "rights": {
+        "evidence": [
+          "Bundled verbatim from repository root."
+        ],
+        "license": "license texts"
+      }
+    },
+    {
+      "availability": "bundled",
+      "files": [
+        {
+          "path": "README.md",
+          "sha256": "e23fa4a8d39ba9e02d711e1ecc7f8a34a2f1ca4115088c5ae29f51881592ef76",
+          "size_bytes": 3408
+        }
+      ],
+      "id": "fixture-documentation",
+      "kind": "fixture-documentation",
+      "required": true,
+      "rights": {
+        "evidence": [
+          "Authored for this repository; root license texts are bundled verbatim."
+        ],
+        "license": "MIT OR Apache-2.0"
+      }
+    },
+    {
+      "availability": "identifier-only",
+      "content_id": "sha256:9c9d2210f5722677e03b5ac910e3381686a701907a188d9a31ee8fac3d961b7f",
+      "fallback": {
+        "instructions": "Use pinned Roc through Nix; build remains unverified because capture version mismatches the pin.",
+        "mode": "read-only/source-build"
+      },
+      "id": "roc-compiler",
+      "kind": "build-tool",
+      "locator": "/run/current-system/sw/bin/roc",
+      "required": true,
+      "rights": {
+        "evidence": "Observed local binary; not redistributed.",
+        "license": "Roc compiler license not asserted; binary not redistributed."
+      }
+    },
+    {
+      "availability": "identifier-only",
+      "content_id": "sha256:e3b4ce4cbb0e424ca9ec64468c4cc78235e634e0b3ce5e3c48d68842890c4291",
+      "fallback": {
+        "instructions": "Use repository-pinned toolchain through Nix; build remains unverified.",
+        "mode": "read-only/source-build"
+      },
+      "id": "rustc-toolchain",
+      "kind": "build-tool",
+      "locator": "/etc/profiles/per-user/user/bin/rustc",
+      "required": true,
+      "rights": {
+        "evidence": "Observed local compiler; repository rust-toolchain.toml is bundled.",
+        "license": "Rust toolchain binary not redistributed."
+      }
+    },
+    {
+      "availability": "identifier-only",
+      "content_id": "sha256:0151a15e76775821219a98697e594ce3c710c5f07d67ae386805465f069e544f",
+      "fallback": {
+        "instructions": "Use zig_0_16 from the ID Nix shell.",
+        "mode": "read-only/source-build"
+      },
+      "id": "zig-host-tool",
+      "kind": "build-tool",
+      "locator": "/etc/profiles/per-user/user/bin/zig",
+      "required": true,
+      "rights": {
+        "evidence": "Observed local compiler; ID Nix shell pins zig_0_16.",
+        "license": "Zig binary not redistributed."
+      }
+    },
+    {
+      "availability": "identifier-only",
+      "content_id": "not-observed-on-capture-path",
+      "fallback": {
+        "instructions": "Use binaryen from the ID Nix shell.",
+        "mode": "read-only/source-build"
+      },
+      "id": "wasm-opt",
+      "kind": "build-tool",
+      "locator": "nixpkgs-attribute:binaryen",
+      "required": true,
+      "rights": {
+        "evidence": "Required by guest build; absent from capture PATH.",
+        "license": "Binaryen binary not redistributed."
+      }
+    },
+    {
+      "availability": "identifier-only",
+      "content_id": "not-observed-on-capture-path",
+      "fallback": {
+        "instructions": "Use wasm-tools from the ID Nix shell.",
+        "mode": "read-only/source-build"
+      },
+      "id": "wasm-tools",
+      "kind": "build-tool",
+      "locator": "nixpkgs-attribute:wasm-tools",
+      "required": true,
+      "rights": {
+        "evidence": "Required by guest build; absent from capture PATH.",
+        "license": "wasm-tools binary not redistributed."
+      }
+    },
+    {
+      "availability": "identifier-only",
+      "content_id": "git:5cd9ab0436e821d93b40e2a5ed7421d3b824fec6",
+      "fallback": {
+        "instructions": "Build the ID host from pinned source/Nix derivation; not exercised by this slice.",
+        "mode": "read-only/source-build"
+      },
+      "id": "id-host-binary",
+      "kind": "host-runtime-binary",
+      "locator": "nix-flake:./pkgs/id#id-lib",
+      "required": true,
+      "rights": {
+        "evidence": "ID binary absent; `id` on PATH is GNU coreutils.",
+        "license": "ID binary not redistributed."
+      }
+    },
+    {
+      "availability": "identifier-only",
+      "content_id": "sha256:263d6a66a772efff2c98a1aa367e8e61dae32d2ecf95f85f4776733762322aa7",
+      "fallback": {
+        "instructions": "Use an already available Cargo/Nix dependency store and bundled lock; this verifier performs no network fetch.",
+        "mode": "read-only/source-build"
+      },
+      "id": "wasmtime-crate",
+      "kind": "runtime-dependency",
+      "locator": "crates.io:wasmtime@49.0.7",
+      "required": true,
+      "rights": {
+        "evidence": "Version and checksum from bundled Cargo.lock; source crate bytes not bundled.",
+        "license": "Apache-2.0 WITH LLVM-exception; verified from local registry metadata."
+      }
+    }
+  ],
+  "examples": [
+    {
+      "input": "0.1 + 0.2",
+      "oracle": "Roc Dec exact base-10 arithmetic; README.md and core/App.roc.",
+      "output": "0.3"
+    },
+    {
+      "input": "restore save/calc-basic.snapshot.json; then ans * 3",
+      "oracle": "Snapshot stores ans=0.3; same Roc Dec evaluator.",
+      "output": "0.9"
+    }
+  ],
+  "fixture_id": "calc-basic-offline-recovery-v1",
+  "launch_instructions": [
+    "Stage app.toml and the built guest as <apps-dir>/calc-basic/app.toml and <apps-dir>/calc-basic/program/calc-basic.wasm.",
+    "With a locally built ID binary, run `id --data-dir <scratch>/data serve --ephemeral --no-relay --no-gossip --no-mdns --bind 127.0.0.1 --apps-dir <apps-dir> --html-port 0`; use the printed local port at /native/calc-basic.",
+    "Use the app records projection to export resulting data. No host launch, profile parity, or end-to-end recovery is claimed in this fixture slice."
+  ],
+  "recovery": {
+    "codec": "calc-basic Roc snapshot JSON: steps, ans, mem, tape",
+    "export_projection": "App.records emits app_id, ans, mem, tape; host export not exercised in this slice.",
+    "save_path": "save/calc-basic.snapshot.json",
+    "synthetic_trace": [
+      "0.1 + 0.2",
+      "m+"
+    ]
+  },
+  "runtime": {
+    "abi_path": "source/pkgs/id/examples/roc-world/ABI.md",
+    "abi_version": 1,
+    "availability": "source and lock metadata bundled; built host/guest binaries are identifier-only",
+    "fallback_instructions": "Build with the repository-pinned Nix environment and locked dependencies; this slice does not claim execution.",
+    "host_abi": "Plaza guest ABI v1",
+    "interpreter": "id-worlds Wasmtime sandbox",
+    "interpreter_version": "id-worlds 0.1.0 / Wasmtime 49.0.7"
+  },
+  "schema": "id-preservation-fixture/v1",
+  "source_commit": "5cd9ab0436e821d93b40e2a5ed7421d3b824fec6",
+  "toolchain": {
+    "id-cli": {
+      "status": "ID binary not found; system `id` is GNU coreutils 9.12"
+    },
+    "nix": {
+      "status": "observed capture host",
+      "version": "2.36pre20261020_f3f18483"
+    },
+    "python": {
+      "status": "observed verifier runtime",
+      "version": "3.14.8"
+    },
+    "roc": {
+      "status": "observed; mismatches required nightly-2026-10-04-130536d",
+      "version": "nightly-2026-10-06-c34079d"
+    },
+    "rustc": {
+      "status": "observed; repository pin is 1.99.1",
+      "version": "1.99.0"
+    },
+    "wasm-opt": {
+      "status": "not found on capture PATH; Nix shell provides binaryen"
+    },
+    "wasm-tools": {
+      "status": "not found on capture PATH; Nix shell provides wasm-tools"
+    },
+    "zig": {
+      "status": "observed; Nix pins zig_0_16",
+      "version": "0.17.0"
+    }
+  }
+}

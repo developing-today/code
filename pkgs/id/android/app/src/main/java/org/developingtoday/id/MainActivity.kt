@@ -26,6 +26,9 @@ import org.json.JSONObject
 
 private sealed interface NdefReadOutcome {
     data class Candidate(val uriText: String) : NdefReadOutcome
+    data class Validated(val canonicalUri: String) : NdefReadOutcome
+    data object Malformed : NdefReadOutcome
+    data object ParserUnavailable : NdefReadOutcome
     data class UnsupportedPayload(val reason: NdefUriDecoder.Rejection) : NdefReadOutcome
     data object ReaderUnavailable : NdefReadOutcome
     data object Denied : NdefReadOutcome
@@ -294,10 +297,20 @@ class MainActivity : Activity() {
             NdefUriDecoder.Record(record.tnf, record.type, record.payload)
         }
         when (val decoded = NdefUriDecoder.decode(records)) {
-            is NdefUriDecoder.Candidate -> showNdefOutcome(NdefReadOutcome.Candidate(decoded.uriText()))
+            is NdefUriDecoder.Candidate -> showNdefOutcome(validateNdefCandidate(decoded.uriText()))
             is NdefUriDecoder.Rejected -> showNdefOutcome(NdefReadOutcome.UnsupportedPayload(decoded.reason()))
         }
         setIntent(Intent(this, MainActivity::class.java))
+    }
+
+    private fun validateNdefCandidate(candidate: String): NdefReadOutcome {
+        val native = bridge ?: return NdefReadOutcome.ParserUnavailable
+        return try {
+            native.nativeValidateIdUri(candidate)?.let(NdefReadOutcome::Validated)
+                ?: NdefReadOutcome.Malformed
+        } catch (_: UnsatisfiedLinkError) {
+            NdefReadOutcome.ParserUnavailable
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -311,6 +324,9 @@ class MainActivity : Activity() {
         ndefOutcome = outcome
         ndefStatusView?.text = when (outcome) {
             is NdefReadOutcome.Candidate -> "NDEF ID candidate ready (not opened)"
+            is NdefReadOutcome.Validated -> "Valid ID URI candidate (not opened): ${outcome.canonicalUri}"
+            NdefReadOutcome.Malformed -> "Malformed ID URI candidate"
+            NdefReadOutcome.ParserUnavailable -> "ID URI parser unavailable; candidate not opened"
             is NdefReadOutcome.UnsupportedPayload -> "Unsupported NDEF payload: ${outcome.reason.name}"
             NdefReadOutcome.ReaderUnavailable -> "NFC reader unavailable"
             NdefReadOutcome.Denied -> "NFC reader access denied"

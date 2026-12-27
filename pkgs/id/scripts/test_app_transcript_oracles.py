@@ -73,6 +73,50 @@ class TranscriptOracleTests(unittest.TestCase):
                 previous = step["after"]
         self.assertEqual(checked, UNCHANGED.keys())
 
+    def test_cells_glider_replays_independently_after_checkpoint(self):
+        case = next(case for case in self.vectors["scenarios"] if case["id"] == "cells/translated-glider")
+        setup = case["setup"]
+        self.assertEqual((setup["rule"], setup["neighborhood"], setup["boundary"], setup["clock"]),
+                         ("B3/S23", "Moore-8", "dead-exterior", "manual"))
+        width, height = setup["board"]
+        board = {(x, y) for y in range(height) for x in range(width)}
+        initial = {tuple(cell) for cell in case["initial"]["live"]}
+        self.assertLessEqual(initial, board)
+        self.assertEqual(len(initial), len(case["initial"]["live"]))
+        live = initial.copy()
+        generation = case["initial"]["generation"]
+        receipts = {}
+
+        for step in case["steps"]:
+            with self.subTest(step=step["n"]):
+                action = step["input"]
+                if action["kind"] == "Step":
+                    next_live = set()
+                    for x, y in board:
+                        neighbors = sum(
+                            (x + dx, y + dy) in live
+                            for dx in (-1, 0, 1)
+                            for dy in (-1, 0, 1)
+                            if (dx, dy) != (0, 0)
+                        )
+                        if neighbors == 3 or (neighbors == 2 and (x, y) in live):
+                            next_live.add((x, y))
+                    live = next_live
+                    generation += 1
+                    receipts[action["event"]] = (generation, frozenset(live))
+                else:
+                    self.assertEqual(action["kind"], "CheckpointAndReopen")
+                    generation, saved = receipts[action["at"]]
+                    live = set(saved)
+                expected = step["after"]
+                self.assertEqual(generation, expected["generation"])
+                self.assertEqual(
+                    [[x, y] for x, y in sorted(live, key=lambda cell: (cell[1], cell[0]))],
+                    expected["live"],
+                )
+        self.assertEqual(generation, 4)
+        self.assertEqual(live, {(x + 1, y + 1) for x, y in initial})
+
     def test_replay_and_reopen_point_to_earlier_commits(self):
         for case in self.vectors["scenarios"]:
             seen = set()

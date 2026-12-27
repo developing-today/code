@@ -1,0 +1,53 @@
+:root {
+  color-scheme: dark;
+  font: 16px/1.5 system-ui, sans-serif;
+  background: #0b111c;
+  color: #f2f6ff;
+  --accent: #80f1c6;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main { max-width: 56rem; margin: auto; padding: clamp(1rem, 4vw, 2.5rem); overflow-wrap: anywhere; }
+h1, h2, p { margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.2; letter-spacing: -.04em; }
+h2 { font-size: 1.25rem; }
+p, small { color: #bac9dd; }
+small { display: block; font-size: .88rem; }
+header > small { color: var(--accent); font-weight: bold; letter-spacing: .1em; text-transform: uppercase; }
+section, article {
+  padding: clamp(.85rem, 2.4vw, 1.35rem);
+  background: #151e2c;
+  border: 1px solid #314054;
+  border-radius: 1rem;
+}
+section { margin-top: 1rem; }
+article { background: #101827; }
+.stack, header, form, section, article, label { display: grid; grid-template-columns: minmax(0, 1fr); gap: .85rem; }
+header, label { gap: .35rem; }
+.row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: end; }
+.row > label { flex: 1 1 12rem; min-width: 0; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .9rem; }
+input, select, textarea, button {
+  border: 1px solid #485c76;
+  border-radius: .5rem;
+  padding: .65rem .75rem;
+  background: #0b111c;
+  color: inherit;
+  font: inherit;
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
+}
+input[type=datetime-local] { appearance: none; }
+button { width: auto; background: #233247; justify-self: start; font-weight: 600; cursor: pointer; }
+button.primary { color: #09271e; background: var(--accent); border-color: transparent; }
+button:hover { border-color: var(--accent); }
+:focus-visible { outline: 2px solid #ffcd88; outline-offset: 3px; }
+textarea { resize: vertical; }
+[role=status]:not(:empty), [role=alert]:not(:empty) { margin-top: .9rem; color: var(--accent); }
+[role=alert]:not(:empty) { color: #ffbc95; }
+#text { margin: 0; white-space: pre-wrap; font: inherit; }
+.slot { display: grid; gap: .4rem; }
+.slot span { font-variant-numeric: tabular-nums; }
+.slot strong { font-size: .9rem; color: var(--accent); }

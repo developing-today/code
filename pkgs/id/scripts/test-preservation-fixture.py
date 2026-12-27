@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Tests for the offline preservation fixture verifier.
+
+Oracle: the manifest's declared fixture file set and independently computed
+SHA-256 values. A deliberately removed required file must be reported as
+missing bytes, never treated as present from its content identifier.
+"""
+
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).with_name("preservation-fixture.py")
+SPEC = importlib.util.spec_from_file_location("preservation_fixture", SCRIPT)
+if SPEC is None or SPEC.loader is None:
+    raise RuntimeError(f"cannot load verifier: {SCRIPT}")
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+verify_fixture = MODULE.verify_fixture
+
+FIXTURE = Path(__file__).parents[1] / "preservation" / "fixtures" / "offline-recovery-v1"
+EXPECTED_BUNDLED_IDS = {
+    "synthetic-save",
+    "application-source",
+    "roc-world-platform-source",
+    "id-world-runtime-source",
+    "toolchain-pins",
+    "rights-notices",
+    "fixture-documentation",
+}
+EXPECTED_IDENTIFIER_IDS = {
+    "roc-compiler",
+    "rustc-toolchain",
+    "zig-host-tool",
+    "wasm-opt",
+    "wasm-tools",
+    "id-host-binary",
+    "wasmtime-crate",
+}
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def fixture_document(root: Path) -> dict[str, object]:
+    saved = b'{"state":"synthetic"}\n'
+    (root / "save").mkdir(parents=True)
+    (root / "save" / "state.json").write_bytes(saved)
+    return {
+        "schema": "id-preservation-fixture/v1",
+        "fixture_id": "test-fixture",
+        "application": {"id": "test-app", "name": "Test app", "version": "1", "entrypoint": "source/main"},
+        "runtime": {"host_abi": "test-abi", "interpreter": "test-host", "interpreter_version": "1", "availability": "identifier-only", "fallback_instructions": "Use the source-build fallback."},
+        "toolchain": {"test-tool": {"version": "1.0"}},
+        "components": [
+            {
+                "id": "synthetic-save",
+                "kind": "saved-state",
+                "availability": "bundled",
+                "required": True,
+                "rights": {"license": "CC0-1.0", "evidence": "authored for this test"},
+                "files": [
+                    {
+                        "path": "save/state.json",
+                        "size_bytes": len(saved),
+                        "sha256": digest(saved),
+                    }
+                ],
+            },
+            {
+                "id": "host-runtime",
+                "kind": "runtime-reference",
+                "availability": "identifier-only",
+                "locator": "repo-path:pkgs/id/crates/id-worlds/src/sandbox.rs",
+                "content_id": "sha256:" + "a" * 64,
+                "rights": {"license": "MIT OR Apache-2.0", "evidence": "not redistributed; source licenses retained"},
+                "fallback": {"mode": "source-build", "instructions": "Use the checked-in repository source."},
+            },
+        ],
+        "examples": [{"input": "a", "output": "1"}, {"input": "b", "output": "2"}],
+        "build_instructions": ["build from the recorded source"],
+        "launch_instructions": ["launch the recovered app"],
+    }
+
+
+class PreservationFixtureTest(unittest.TestCase):
+    def test_checked_in_fixture_matches_its_independent_file_set(self) -> None:
+        report = verify_fixture(FIXTURE)
+        self.assertTrue(report["ok"], report["errors"])
+        self.assertEqual(set(report["verified_bytes"]), EXPECTED_BUNDLED_IDS)
+        self.assertEqual(set(report["identifier_only"]), EXPECTED_IDENTIFIER_IDS)
+        manifest = json.loads((FIXTURE / "manifest.json").read_text())
+        self.assertEqual(len(manifest["examples"]), 2)
+        self.assertEqual(manifest["fixture_id"], "calc-basic-offline-recovery-v1")
+
+    def test_missing_required_component_is_not_satisfied_by_identifier(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = fixture_document(root)
+            (root / "manifest.json").write_text(json.dumps(document))
+            (root / "save" / "state.json").unlink()
+
+            report = verify_fixture(root)
+
+        self.assertFalse(report["ok"])
+        self.assertEqual(report["verified_bytes"], [])
+        self.assertEqual(report["identifier_only"], ["host-runtime"])
+        self.assertTrue(
+            any("missing required component: synthetic-save" in error for error in report["errors"]),
+            report["errors"],
+        )
+
+    def test_bundled_digest_mismatch_fails_the_oracle(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            document = fixture_document(root)
+            (root / "manifest.json").write_text(json.dumps(document))
+            (root / "save" / "state.json").write_bytes(b'{"state":"changed"}\n')
+
+            report = verify_fixture(root)
+
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("digest mismatch: synthetic-save" in error for error in report["errors"]), report["errors"])
+
+    def test_cli_rejects_unaccounted_arguments_before_reading_fixture(self) -> None:
+        result = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "verify", "/missing", "extra"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("usage:", result.stderr)
+        self.assertNotIn("cannot read manifest", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

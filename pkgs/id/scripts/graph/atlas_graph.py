@@ -25,7 +25,13 @@ def _atlas_provider():
 def _atlas_ranking(binary, texts, query):
     # Atlas Notes stores content_hash UNIQUE. Use one ephemeral session per
     # distinct text, then expand to every authorized object after ranking.
-    documents = [{"provenance_id": key, "text": texts[key]} for key in sorted(texts)]
+    # The provider orders source revisions before constructing sessions.
+    # This projection indexes immutable text groups, not individual aliases.
+    documents = [
+        {"source": {"source_id": "graph-text", "revision_id": key},
+         "provenance_id": key, "text": texts[key]}
+        for key in sorted(texts)
+    ]
     with tempfile.TemporaryDirectory() as directory:
         with _atlas_provider().running_atlas(binary, Path(directory), documents) as atlas:
             hits = atlas.search(query)
@@ -76,7 +82,7 @@ def _semantic_ranking(vectors, query, texts):
 
 
 def search(documents: dict[str, str], query: str, *, binary: str | None = None,
-           vectors: dict | None = None) -> list[dict]:
+           vectors: dict | None = None, embed=None) -> list[dict]:
     """Fuse lexical and optional local cosine ranks, then fan out equal text.
 
     Supply only current, readable revisions. The SHA-256 keys are temporary
@@ -98,6 +104,11 @@ def search(documents: dict[str, str], query: str, *, binary: str | None = None,
         texts[key] = text
         ids.setdefault(key, []).append(object_id)
 
+    if embed is not None:
+        if vectors is not None:
+            raise ValueError("choose either generated or precomputed embeddings")
+        if texts:
+            vectors = embed(texts, query)
     semantic = [] if vectors is None else _semantic_ranking(vectors, query, texts)
     if binary is not None and texts:
         lexical = _atlas_ranking(binary, texts, query)

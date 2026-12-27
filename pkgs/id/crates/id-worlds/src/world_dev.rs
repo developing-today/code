@@ -3280,6 +3280,7 @@ mod watch_tests {
         // stops when the candidate is active.
         let mut known = sources.snapshot_id();
         let mut samples: Vec<u128> = Vec::new();
+        let mut discover_samples: Vec<u128> = Vec::new();
         let mut compile_samples: Vec<u128> = Vec::new();
         let mut promote_samples: Vec<u128> = Vec::new();
         for n in 0..22u32 {
@@ -3293,7 +3294,7 @@ mod watch_tests {
             let candidate_snapshot = changed.snapshot_id();
             let compile_start = Instant::now();
             let (candidate, _, _) = compile_sources(&changed, None, None, seed).await.unwrap();
-            let compile_ms = compile_start.elapsed().as_millis();
+            let promote_start = Instant::now();
             let report = session
                 .promote(
                     &candidate,
@@ -3308,22 +3309,33 @@ mod watch_tests {
                 "cycle {n}: {:?}",
                 report.detail
             );
-            let elapsed = started.elapsed().as_millis();
+            let active = Instant::now();
             known = candidate_snapshot;
             if n >= 2 {
+                // Capture adjacent stages from one cycle before sorting any series.
+                let discover_ms = compile_start.duration_since(started).as_millis();
+                let compile_ms = promote_start.duration_since(compile_start).as_millis();
+                let promote_ms = active.duration_since(promote_start).as_millis();
+                let elapsed = active.duration_since(started).as_millis();
+                eprintln!(
+                    "phase5 sample: cycle={n} total_ms={elapsed} save_discover_ms={discover_ms} compile_ms={compile_ms} promote_ms={promote_ms}"
+                );
                 samples.push(elapsed);
+                discover_samples.push(discover_ms);
                 compile_samples.push(compile_ms);
-                promote_samples.push(elapsed - compile_ms);
+                promote_samples.push(promote_ms);
             }
         }
         samples.sort_unstable();
         let rank = (samples.len() * 95).div_ceil(100);
         let p95 = samples[rank - 1];
+        discover_samples.sort_unstable();
         compile_samples.sort_unstable();
         promote_samples.sort_unstable();
         let median = |v: &Vec<u128>| v[v.len() / 2];
         eprintln!(
-            "phase5 bench: cold_start_ms={cold_ms} samples_ms={samples:?} p95_ms={p95} compile_median_ms={} promote_median_ms={}",
+            "phase5 bench: cold_start_ms={cold_ms} samples_ms={samples:?} p95_ms={p95} save_discover_median_ms={} compile_median_ms={} promote_median_ms={}",
+            median(&discover_samples),
             median(&compile_samples),
             median(&promote_samples)
         );

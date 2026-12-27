@@ -1917,6 +1917,58 @@ class TestValidateCrawlUrl(unittest.TestCase):
             self.assertEqual(followed.full_url, "http://example.org/plain", target)
             self.assertIsNone(followed.get_header("Authorization"), target)
 
+    def test_redirect_handler_relative_location_inherits_base_userinfo(self):
+        # #23203: with the real Location header present, a relative
+        # Location resolves against the credentialed request URL, so
+        # the followed request keeps the base's credentials; an
+        # absolute Location (same- or cross-origin) without userinfo
+        # inherits nothing, and a target with its own userinfo uses
+        # its own — the Worker's new URL(location, current) semantics.
+        import base64
+        import urllib.request
+
+        def basic(credentials):
+            return "Basic " + base64.b64encode(credentials).decode("ascii")
+
+        handler = app._ValidatingRedirectHandler()
+        req = urllib.request.Request("http://first:secret@example.com/start")
+        app._apply_userinfo_auth(req)
+        self.assertEqual(req.full_url, "http://example.com/start")
+
+        followed = handler.redirect_request(
+            req, None, 302, "Found", {"location": "/landing"}, "http://example.com/landing"
+        )
+        self.assertEqual(followed.full_url, "http://example.com/landing")
+        self.assertEqual(followed.get_header("Authorization"), basic(b"first:secret"))
+
+        # A second relative hop inherits again (chain state is kept).
+        followed2 = handler.redirect_request(
+            followed, None, 302, "Found", {"location": "/next"}, "http://example.com/next"
+        )
+        self.assertEqual(followed2.get_header("Authorization"), basic(b"first:secret"))
+
+        for location, target in (
+            ("http://example.com/plain", "http://example.com/plain"),
+            ("http://example.org/plain", "http://example.org/plain"),
+            ("//example.org/plain", "http://example.org/plain"),
+        ):
+            followed = handler.redirect_request(
+                req, None, 302, "Found", {"location": location}, target
+            )
+            self.assertEqual(followed.full_url, target, location)
+            self.assertIsNone(followed.get_header("Authorization"), location)
+
+        followed = handler.redirect_request(
+            req,
+            None,
+            302,
+            "Found",
+            {"location": "http://user:pass@example.org/land"},
+            "http://user:pass@example.org/land",
+        )
+        self.assertEqual(followed.full_url, "http://example.org/land")
+        self.assertEqual(followed.get_header("Authorization"), basic(b"user:pass"))
+
 
 class TestFetchCrawl(unittest.TestCase):
     # _fetch_crawl fetches an already-validated URL (validation is
@@ -2145,7 +2197,11 @@ class TestFetchCrawl(unittest.TestCase):
     def test_redirect_to_userinfo_target_fetches_with_its_auth(self):
         # #622: redirect targets carrying userinfo fetch the same way
         # as userinfo start URLs, and a credentialed start URL's
-        # Authorization is not carried onto a plain redirect target.
+        # Authorization is not carried onto a plain ABSOLUTE redirect
+        # target. A RELATIVE target is a different case (#23203): the
+        # Worker resolves it against the credentialed URL and the
+        # credentials carry — pinned by the last block below and by
+        # test_relative_redirect_from_credentialed_start_keeps_auth.
         # The validating handler refuses 127.0.0.1 targets by design,
         # so validation is stubbed to isolate the redirect/auth
         # mechanics (the same reason the #576 test uses a plain
@@ -2176,7 +2232,38 @@ class TestFetchCrawl(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(
                 self.seen,
-                [("/to-plain", basic(b"first:secret")), ("/landing", None)],
+                [
+                    ("/to-plain", basic(b"first:secret")),
+                    ("/landing", basic(b"first:secret")),
+                ],
+            )
+
+    def test_relative_redirect_from_credentialed_start_keeps_auth(self):
+        # #23203: the acceptance shape — a credentialed start URL
+        # whose response is a same-origin relative redirect
+        # (Location: /landing) delivers exactly the start URL's Basic
+        # credentials to /landing, matching the Worker path, which
+        # resolves the Location against the credentialed URL.
+        import base64
+        import urllib.request
+        from unittest import mock
+
+        def basic(credentials):
+            return "Basic " + base64.b64encode(credentials).decode("ascii")
+
+        opener = urllib.request.build_opener(app._ValidatingRedirectHandler)
+        with (
+            mock.patch.object(app, "_OPENER", opener),
+            mock.patch.object(app, "validate_crawl_url", lambda url: url),
+        ):
+            self.seen.clear()
+            status, _ = app._fetch_crawl(
+                f"http://user:pass@127.0.0.1:{self.port}/to-plain"
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                self.seen,
+                [("/to-plain", basic(b"user:pass")), ("/landing", basic(b"user:pass"))],
             )
 
     def test_ascii_punctuation_percent_encoded_per_component(self):

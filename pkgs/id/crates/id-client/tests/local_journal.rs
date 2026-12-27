@@ -215,6 +215,59 @@ async fn test_a_full_journal_refuses_a_save_and_stays_readable() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn test_an_unreadable_journal_subtree_refuses_a_save_and_writes_nothing() {
+    // A budget measurement that cannot inspect every path must refuse
+    // the save before writing, not act on the partial count: an
+    // unreadable subtree hides bytes, so a save accepted on the
+    // visible count could push the journal past its budget.
+    let dir = tempfile::tempdir().unwrap();
+    let key = [11; 32];
+    let kept = {
+        let journal = ClientJournal::open(dir.path(), SigningKey::from_bytes(&key)).unwrap();
+        journal.save("text/plain", b"kept one").await.unwrap()
+    };
+
+    let budgeted =
+        ClientJournal::open_with_storage_budget(dir.path(), SigningKey::from_bytes(&key), 1 << 40)
+            .unwrap();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let locked = dir.path().join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::write(locked.join("event"), b"hidden event").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+
+        // Portable seam: a privileged runner (root) can still list a
+        // mode-000 directory, so the failure cannot be reproduced
+        // there; restore and skip instead of asserting a lie.
+        if std::fs::read_dir(&locked).is_ok() {
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+        let refused = budgeted.save("text/plain", b"never written").await;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = refused.expect_err("a save past an unreadable subtree was accepted");
+        assert!(
+            error.to_string().contains("cannot measure"),
+            "the refusal does not name the failed measurement: {error}"
+        );
+    }
+
+    // The last valid journal is intact, and a save succeeds again once
+    // every path is inspectable.
+    assert!(budgeted.holds(kept).await);
+    assert_eq!(budgeted.unsynchronized().await.unwrap(), vec![kept]);
+    let after = budgeted
+        .save("text/plain", b"after recovery")
+        .await
+        .unwrap();
+    assert_eq!(budgeted.unsynchronized().await.unwrap(), vec![kept, after]);
+}
+
 /// The bytes held by the files under `dir`, recursively. Test-only
 /// mirror of the journal's own budget measurement.
 fn test_dir_bytes(dir: &std::path::Path) -> u64 {

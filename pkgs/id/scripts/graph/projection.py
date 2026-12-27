@@ -10,7 +10,7 @@ from pyoxigraph import Literal, NamedNode, Quad, Store
 from collection import MAX_INLINE, decode, inventory
 
 NS = "urn:id:"
-PREFIXES = {"id": NS, "rel": NS + "relation:", "field": NS + "field:"}
+PREFIXES = {"id": NS, "rel": NS + "relation:", "field": NS + "field:", "prop": NS + "property:"}
 
 
 def node(name):
@@ -95,10 +95,24 @@ def project(collection, *, verifier=None, expand=False):
     for key, obj in objects.items():
         subject = node(key)
         add(subject, "kind", Literal(obj["kind"]))
+        if obj["kind"] == "property":
+            owner = node(obj["subject"])
+            predicate = "property:" + quote(obj["key"], safe="")
+            literal = Literal(obj["value"])
+            add(owner, predicate, literal)
+            add(owner, "property", subject)
+            add(subject, "subject", owner)
+            add(subject, "predicate", node(predicate))
+            add(subject, "object", literal)
+            continue
         if obj["kind"] == "link":
             origin, target = node(obj["from"]), node(obj["to"])
             relation = "relation:" + quote(obj["relation"], safe="")
             add(origin, relation, target)
+            symmetric = obj.get("undirected", False)
+            add(subject, "undirected", Literal(symmetric))
+            if symmetric and origin != target:
+                add(target, relation, origin)
             add(subject, "subject", origin)
             add(subject, "predicate", node(relation))
             add(subject, "object", target)
@@ -138,6 +152,8 @@ def searchable(collection):
     for key, obj in collection.objects().items():
         if obj["kind"] == "link":
             text = obj["note"] or obj["relation"]
+        elif obj["kind"] == "property":
+            text = obj["key"] + " " + json.dumps(obj["value"], ensure_ascii=False)
         elif (obj["format"] in ("text", "json") and obj["size"] <= MAX_INLINE
               and collection.placement(obj["hash"]) != "missing"):
             text = collection.read(obj).decode("utf-8")

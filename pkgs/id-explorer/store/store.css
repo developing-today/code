@@ -113,3 +113,19 @@ dialog::backdrop{background:#03070ec9}
   .actions button{font-size:14px;padding-inline:12px}
   footer{justify-content:space-between}
 }
+#form #proof{display:grid;gap:.75rem;margin-top:1rem}
+#proof input,#proof textarea{display:block;width:100%}
+#form>p{margin:.8em 0}
+#form>details{margin-top:1.5em}
+#scope{font-size:14px;color:var(--muted);margin:0 0 1rem}
+.art.tone1{background:linear-gradient(135deg,#264488,#966ce2)}
+.art.tone2{background:linear-gradient(155deg,#943836,#e59551)}
+.art.tone3{background:linear-gradient(145deg,#104279,#4eb5cc)}
+.art.tone4{background:linear-gradient(170deg,#372976,#c24b88)}
+.art.tone5{background:linear-gradient(155deg,#264458,#9b8cd4)}
+.art.tone6{background:linear-gradient(130deg,#20635c,#75a749)}
+.art.tone7{background:linear-gradient(155deg,#6d1f45,#cc6157)}
+@media(max-width:440px){.bar{flex-wrap:wrap;gap:4px}.logo{font-size:16px}header button{font-size:12px}}
+
+.graph-links{display:flex;gap:.5rem 1rem;flex-wrap:wrap;margin:.75rem 0;font-size:.9rem}
+.graph-links strong{color:var(--muted)}

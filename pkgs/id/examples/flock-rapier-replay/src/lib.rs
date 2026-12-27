@@ -87,6 +87,70 @@ pub struct BodyState {
     pub sleeping: bool,
 }
 
+/// Named physical measurements for the fixed FLOCK1 fixture. This report is
+/// deliberately not a solver-state interchange format.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComparisonMetrics {
+    pub finite_state: bool,
+    pub max_normalized_resting_penetration: f32,
+    pub contact_start_count: usize,
+    pub contact_stop_count: usize,
+    pub sleep_event_count: usize,
+    pub wake_event_count: usize,
+    pub peak_projectile_speed: f32,
+    pub dual_wall_contact_ticks: usize,
+}
+
+/// Run the checked-in FLOCK1 trace with the pinned seed and measure physical
+/// invariants independently of any other solver.
+pub fn comparison_metrics() -> Result<ComparisonMetrics, String> {
+    let mut replay = Replay::from_shared_policy(7)?;
+    let mut finite_state = true;
+    let mut max_normalized_resting_penetration = 0.0_f32;
+    let mut dual_wall_contact_ticks = 0;
+    let lower = ContactId::new(WALL_LOWER_ID, PROJECTILE_ID);
+    let upper = ContactId::new(WALL_UPPER_ID, PROJECTILE_ID);
+    for _ in 0..TOTAL_TICKS {
+        replay.step()?;
+        let states = replay.body_states();
+        let contacts = active_contacts(&replay.world);
+        if contacts.contains(&lower) && contacts.contains(&upper) {
+            dual_wall_contact_ticks += 1;
+        }
+        finite_state &= states.iter().all(|body| {
+            [
+                body.x,
+                body.y,
+                body.rotation,
+                body.velocity_x,
+                body.velocity_y,
+                body.angular_velocity,
+            ]
+            .iter()
+            .all(|value| value.is_finite())
+        });
+        if replay.tick() < RESTING_BODY_WAKE_TICK {
+            if let Some(resting) = states.iter().find(|body| body.id == RESTING_BODY_ID) {
+                // A unit-height resting body sits on a floor whose top is y=-3.5.
+                max_normalized_resting_penetration =
+                    max_normalized_resting_penetration.max((-3.0 - resting.y).max(0.0));
+            }
+        }
+    }
+    let events = replay.application_events();
+    let count = |kind| events.iter().filter(|event| event.kind == kind).count();
+    Ok(ComparisonMetrics {
+        finite_state,
+        max_normalized_resting_penetration,
+        contact_start_count: count(EventKind::ContactStarted),
+        contact_stop_count: count(EventKind::ContactStopped),
+        sleep_event_count: count(EventKind::BodySlept),
+        wake_event_count: count(EventKind::BodyWoke),
+        peak_projectile_speed: replay.peak_projectile_speed,
+        dual_wall_contact_ticks,
+    })
+}
+
 pub struct Replay {
     format_version: u16,
     world: PhysicsWorld,
@@ -351,7 +415,7 @@ fn parse_flock1(text: &str) -> Result<Vec<PolicyRow>, String> {
 }
 
 fn impulse_tape(rows: &[PolicyRow], seed: u64) -> Vec<ImpulseAction> {
-    let scale = 16 + (seed % 5) as i32;
+    let scale = POLICY_IMPULSE_SCALE + (seed % 5) as i32;
     let mut actions = Vec::new();
     for row in rows {
         if row.wind_x != 0 || row.wind_y != 0 {

@@ -113,7 +113,7 @@ An earlier documentation disagreement (LIB-15) is resolved: the `dht` feature co
 
 ## Dependents
 
-Two production consumers depend on the facade from outside the split family: `id-native-shell` and `id-hw-shell`, each with `default-features = false, features = ["world"]` (see [Guest apps and shells as consumers](guests-and-shells.md)). Inside the workspace, `id-store` dev-depends on the facade: its `store_traits` tests run against the real `EventStore`, and a comment at `crates/id-store/Cargo.toml` in the `[dev-dependencies]` section states that production code in `id-store` never names the facade. Direct-crate-path use inside the facade's own `src/` runs the other way: mentions of `id_<crate>::` count `id-core` 32, `id-worlds` 23, `id-store` 23, `id-events` 16, `id-currency-registry` 15, `id-directory` 11, `id-cli` 11, `id-sync` 10, `id-groups` 7, and `id-caps` 5.
+Four production consumers depend on the facade from outside the split family: `id-native-shell`, `id-hw-shell`, `id-tui-shell` and `id-firmware`, each with `default-features = false, features = ["world"]` (see [Guest apps and shells as consumers](guests-and-shells.md)). Inside the workspace, `id-store` dev-depends on the facade: its `store_traits` tests run against the real `EventStore`, and a comment at `crates/id-store/Cargo.toml` in the `[dev-dependencies]` section states that production code in `id-store` never names the facade. Direct-crate-path use inside the facade's own `src/` runs the other way: mentions of `id_<crate>::` count `id-core` 32, `id-worlds` 23, `id-store` 23, `id-events` 16, `id-currency-registry` 15, `id-directory` 11, `id-cli` 11, `id-sync` 10, `id-groups` 7, and `id-caps` 5.
 
 ## Embedding examples from real call sites
 

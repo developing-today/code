@@ -59,3 +59,41 @@ fn declared_tag_compiles_and_an_undeclared_tag_is_rejected() {
         "{negative}"
     );
 }
+
+#[test]
+#[ignore = "requires ID_ROC_PINNED and a fresh ID_ROC_FIXTURE_DIR; run on Fleet"]
+fn optional_integer_request_field_is_type_checked() {
+    let compiler = std::path::PathBuf::from(env::var_os("ID_ROC_PINNED").unwrap());
+    let root = std::path::PathBuf::from(env::var_os("ID_ROC_FIXTURE_DIR").unwrap());
+    let requirements = CapRequirementsDoc {
+        schema_version: 1,
+        required: CapExpr::atom("chat.history"),
+        optional: vec![],
+    };
+    let declaration = generate_cap_req(&requirements, PurityLevel::UnscopedImpure).unwrap();
+    const TAG: &str = "Req636861742E686973746F7279"; // registry name chat.history
+    let fixture = |count: &str| {
+        format!(
+            "Fixture := {{}}.{{}}\n\n{declaration}\n\
+             request : CapReq\nrequest = {TAG}({{ count: {count} }})\n\n\
+             expect match request {{\n    {TAG}(_) => Bool.True\n}}\n"
+        )
+    };
+
+    for (name, count) in [("optional-absent", "Absent"), ("optional-number", "Present(7)")] {
+        let (passed, output) = run_roc(&compiler, &root.join(name), &fixture(count));
+        println!("Optional request compiler result ({name}):\n{output}");
+        assert!(passed && output.contains("All (1) tests passed"), "{output}");
+    }
+
+    let (passed, output) = run_roc(
+        &compiler,
+        &root.join("optional-wrong-type"),
+        &fixture("Present(\"seven\")"),
+    );
+    println!("Optional request wrong-type compiler result:\n{output}");
+    assert!(
+        !passed && output.contains("Present") && output.to_lowercase().contains("type mismatch"),
+        "{output}"
+    );
+}

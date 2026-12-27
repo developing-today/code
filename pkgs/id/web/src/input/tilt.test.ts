@@ -109,6 +109,33 @@ describe("browser tilt activation", () => {
     expect(deactivate).toBeUndefined();
   });
 
+  it("does not deliver a sample to later subscribers after one stops the provider", async () => {
+    const listeners = new Set<(event: BrowserMotionEvent) => void>();
+    const provider = createBrowserTiltProvider({
+      addMotionListener: (listener) => listeners.add(listener),
+      removeMotionListener: (listener) => listeners.delete(listener),
+      now: () => 0,
+      permission: async () => "granted",
+    });
+    const stop = provider.subscribe(() => provider.stop());
+    const samples: unknown[] = [];
+    provider.subscribe((sample) => samples.push(sample));
+    const emit = () => {
+      for (const listener of listeners) listener({ rotationRate: { alpha: 0, beta: 0, gamma: 0 } });
+    };
+
+    expect(await provider.activate()).toEqual({ status: "active" });
+    emit();
+    expect(listeners.size).toBe(0);
+    expect(samples).toEqual([]);
+
+    stop();
+    expect(await provider.activate()).toEqual({ status: "active" });
+    emit();
+    expect(samples).toHaveLength(1);
+    provider.stop();
+  });
+
   it("does not register or emit when activation is denied or support is missing", async () => {
     const listeners = new Set<(event: BrowserMotionEvent) => void>();
     const denied = createBrowserTiltProvider({

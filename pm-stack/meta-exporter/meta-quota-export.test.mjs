@@ -23,6 +23,7 @@ import {
   parseBillingBanner,
   parsePaygBalance,
   parseSubscriptionQuota,
+  selectPaygFrame,
   successDocument,
 } from "./meta-quota-export.mjs";
 
@@ -173,6 +174,55 @@ test("parsePaygBalance: reads the iframe text, absence stays null", () => {
   assert.equal(parsePaygBalance("Current balance\n$1,234.56"), 1234.56);
   assert.equal(parsePaygBalance("nothing relevant here"), null);
   assert.equal(parsePaygBalance(undefined), null);
+});
+
+// #23257: the PAYG iframe is selected only when its team_id proves it
+// is the team the quota read used; otherwise the balance stays absent
+// rather than becoming another team's balance.
+const billingFrame = (team, id = "f1") => ({
+  type: "iframe",
+  id,
+  url: `https://billing.dev.meta.ai/billing?team_id=${team}`,
+  webSocketDebuggerUrl: `ws://127.0.0.1:19222/devtools/page/${id}`,
+});
+
+test("selectPaygFrame: a single matching iframe is selected", () => {
+  const targets = [
+    { type: "page", url: "https://dev.meta.ai/?team_id=111", webSocketDebuggerUrl: "ws://x/page" },
+    billingFrame("111"),
+  ];
+  assert.equal(selectPaygFrame(targets, "111")?.id, "f1");
+});
+
+test("selectPaygFrame: a non-matching iframe is never selected", () => {
+  const targets = [billingFrame("222")];
+  assert.equal(selectPaygFrame(targets, "111"), null);
+});
+
+test("selectPaygFrame: two matching iframes are ambiguous, not first-wins", () => {
+  const targets = [billingFrame("111", "f1"), billingFrame("111", "f2")];
+  assert.equal(selectPaygFrame(targets, "111"), null);
+});
+
+test("selectPaygFrame: an iframe with no team_id proves nothing", () => {
+  const targets = [{ type: "iframe", id: "f1", url: "https://billing.dev.meta.ai/billing", webSocketDebuggerUrl: "ws://x/f1" }];
+  assert.equal(selectPaygFrame(targets, "111"), null);
+});
+
+test("selectPaygFrame: one matching frame wins among several billing iframes", () => {
+  const targets = [billingFrame("222", "f1"), billingFrame("111", "f2"), billingFrame("333", "f3")];
+  assert.equal(selectPaygFrame(targets, "111")?.id, "f2");
+});
+
+test("selectPaygFrame: non-billing targets and malformed URLs are ignored", () => {
+  const targets = [
+    { type: "iframe", id: "f0", url: "https://other.example/?team_id=111", webSocketDebuggerUrl: "ws://x/f0" },
+    { type: "iframe", id: "f1", url: "https://billing.dev.meta.ai/billing?team_id=111", webSocketDebuggerUrl: "ws://x/f1" },
+    { type: "iframe", id: "f2", url: "::::not a url", webSocketDebuggerUrl: "ws://x/f2" },
+  ];
+  assert.equal(selectPaygFrame(targets, "111")?.id, "f1");
+  assert.equal(selectPaygFrame(null, "111"), null);
+  assert.equal(selectPaygFrame([], "111"), null);
 });
 
 test("documents: success carries the spec fields; failure carries none", () => {
