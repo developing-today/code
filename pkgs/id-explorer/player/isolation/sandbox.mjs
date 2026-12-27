@@ -26,7 +26,7 @@ function limits(policy) {
   return Object.freeze(budget);
 }
 
-async function admit({ record, signature }, { authority, status, pins, grants }, signal) {
+export async function admit({ record, signature }, { authority, status, pins, grants }, signal) {
   check(typeof record === "string" && record.length <= 65536 &&
     signature instanceof Uint8Array && signature.length === 64, "admission");
   const verified = await crypto.subtle.verify("Ed25519", authority, signature, encode(record));

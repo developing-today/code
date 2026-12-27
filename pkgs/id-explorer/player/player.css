@@ -2310,32 +2310,46 @@ body:has(#game-dialog[open]) {
 }
 
 .session-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 2fr);
   gap: 6px;
   margin-bottom: 8px;
 }
 
+@media (max-width: 540px) {
+  .session-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .session-tabs button {
-  flex: 1 1 auto;
   min-height: 44px;
   font-size: 0.9rem;
 }
 
-.session-tabs button[aria-selected="true"] {
-  border-color: var(--accent, #6de2c6);
-  background: rgba(110, 226, 198, 0.14);
+.session-tabs button[aria-checked="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #09271e;
 }
 
-[data-session-tab="play"]
-  #controls
-  :is(#manage-slots, #deal, #progress, #recovery, #copies, #pair-box, #controls > details:last-child) {
+/* Focus always shows the pad. Restore the selected filter on exit. */
+[data-focus] #session-tabs {
   display: none;
 }
 
-[data-session-tab="saves"] #controls :is(#keys, #seats, #line, #scorebook, #deal, #pair-box) {
+[data-session-tab="play"] #controls > :is(#progress, #pair-box, details:not(#scorebook)) {
   display: none;
 }
 
-[data-session-tab="share"] #controls :is(#keys, #line, #manage-slots, #progress, #recovery, #copies) {
+body:not([data-focus]):is([data-session-tab="saves"], [data-session-tab="share"])
+  #controls > :is(#keys, #line, #hint, .pad-mode-bar, .ld-manual) {
+  /* Override game-specific grid and flex layouts, including virtual decks. */
+  display: none !important;
+}
+
+body:not([data-focus])[data-session-tab="saves"] #controls :is(#seats, #scorebook, #deal, #pair-box),
+body:not([data-focus])[data-session-tab="share"] #controls :is(#manage-slots, #progress, #recovery, #copies) {
   display: none;
 }
 
@@ -3664,4 +3678,122 @@ body[data-cabinet="play"] .virtual-stick-knob {
   max-height: 160px;
   overflow-y: auto;
   font-size: 0.78rem;
+}
+
+/* Keep recovery in the player header or the cabinet Options view. */
+body.bar-bottom:not([data-cabinet]) #main-content {
+  display: flex;
+  flex-direction: column;
+}
+body.bar-bottom:not([data-cabinet]) #main-content > header {
+  order: 1;
+}
+body.bar-bottom[data-cabinet="play"][data-state="ready"] #main-content:not(.bc) {
+  grid-template-areas: "field" "pad" "bar";
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+body.bar-bottom[data-cabinet="play"][data-state="ready"] #main-content:not(.bc):has(> .tool-form:not([hidden], :empty)) {
+  grid-template-areas: "tool" "field" "pad" "bar";
+  grid-template-rows: auto minmax(120px, 1fr) auto auto;
+}
+@media (min-aspect-ratio: 5 / 4) and (min-width: 480px) {
+  body.bar-bottom[data-cabinet="play"][data-state="ready"] #main-content:not(.bc):not(:has(> .tool-form:not([hidden], :empty))) {
+    grid-template-areas: "field pad" "field bar";
+    grid-template-columns: minmax(0, 1fr) clamp(240px, 34vw, 380px);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+}
+body.no-deck-hints #hint,
+#keys .deck-hidden {
+  display: none !important;
+}
+body:has(#keys .deck-floating) #main-content > header {
+  position: relative;
+  z-index: 9;
+}
+body[data-cabinet="tools"]:has(#keys .deck-floating) #main-content > header {
+  position: sticky;
+}
+#keys .deck-floating,
+#deck-preview .deck-floating {
+  position: fixed !important;
+  left: var(--deck-left) !important;
+  top: var(--deck-top) !important;
+  width: var(--deck-size) !important;
+  height: var(--deck-size) !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  box-sizing: border-box;
+  z-index: 5;
+  padding: 2px;
+  overflow: hidden;
+}
+#deck-editor {
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  padding: 0;
+  background: #08121ec9;
+  color: var(--text);
+}
+.deck-tools {
+  position: relative;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: center;
+  gap: 4px;
+  max-width: 560px;
+  max-height: min(128px, 44dvh);
+  overflow: auto;
+  margin: auto;
+  background: var(--surface);
+  padding: 4px;
+  box-sizing: border-box;
+  font-size: 12px;
+}
+.deck-tools :is(button, select, input) {
+  min-width: 0;
+  padding: 2px;
+  font-size: inherit;
+  accent-color: var(--accent);
+}
+.deck-tools input[type="checkbox"] {
+  min-height: 0;
+  margin: 0 3px 0 0;
+  vertical-align: middle;
+}
+.deck-tools label {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+#deck-item,
+#deck-size {
+  grid-column: span 2;
+  width: 100%;
+}
+#deck-info {
+  grid-column: 1 / -1;
+  text-align: center;
+  font-size: 12px;
+}
+#deck-preview button {
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  border-radius: 24%;
+}
+#deck-preview .deck-floating[aria-pressed="true"] {
+  color: var(--bg);
+  background: var(--accent);
+  z-index: 6;
 }
