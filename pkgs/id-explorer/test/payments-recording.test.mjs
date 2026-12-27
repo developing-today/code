@@ -111,7 +111,7 @@ test("#32538 public recordings join late signatures and contestations without ch
 });
 
 test("#32538 independently diagnose broken bytes, false trust, missing evidence and forged acknowledgments", async t => {
-  const { buyer, seller, prepare } = await fixture(t);
+  const { buyer, seller, prepare, authority } = await fixture(t);
   const { tx, inputs, signed, object, options, proof } = await prepare();
   const broken = structuredClone(object);
   broken.bytes[0] ^= 1;
@@ -150,6 +150,15 @@ test("#32538 independently diagnose broken bytes, false trust, missing evidence 
   assert.equal((await change(p => { p.recording = tx.tx_id; })).lookup, "broken");
   assert.equal((await change(p => { p.receipts[0].evidence.record.detail.signature = "a".repeat(128); }))
     .countersignatures, "broken");
+  // A fresh authority signature is still not the buyer's acknowledgment.
+  const replacement = await options.lookup(unit, tx.tx_id);
+  const event = replacement.receipts[0].evidence;
+  event.record.detail.signature = await sign(seller.key, "after", event.record.detail.record);
+  event.signature = await sign(authority.key, "event", event.record);
+  event.hash = commitment("entry", { record: event.record, signature: event.signature });
+  const forged = await verifyRecording(object, { ...options, lookup: () => replacement });
+  assert.equal(forged.elements.countersignatures, "broken");
+  assert.equal(forged.elements.outputs, "verified");
   assert.equal((await change(p => { p.receipts.reverse(); p.receipts[0].account = buyer.id; }))
     .countersignatures, "missing");
   await proof(seller, "contest", "contest", { rationale: "disputed" });
@@ -226,6 +235,9 @@ test("#32538 scoped actor, escrow and reversal links expose no private terms or 
   const sale = await prepare(await proposal(unit, "charge", [charge], [app], { chains: [chain] }));
   assert.deepEqual(sale.signed.record.legs[0].actor, actor);
   assert.equal(new TextDecoder().decode(sale.object.bytes).includes("private-shop"), false);
+  const lost = structuredClone(sale.inputs);
+  lost.proposal.chains.length = 0;
+  await assert.rejects(createRecording(lost));
   const admin = { ...direct(operator), admin_id: operator.id, capability_id: "admin-1" };
   const undo = { kind: "reversal", actor: admin, reversal_of: sale.tx.tx_id,
     from: seller.id, to: buyer.id, amount: "5", rationale: "operator-review" };
@@ -240,4 +252,23 @@ test("#32538 scoped actor, escrow and reversal links expose no private terms or 
   assert.deepEqual(unilateral.receipts.map(row => row.state), ["not-expected"]);
   await revoked.proof(seller, "contest", "challenge", { rationale: "wrong-account" });
   assert.equal((await verifyRecording(revoked.object, revoked.options)).contested, true);
+});
+
+test("#32538 two acknowledgments cannot represent all parties in a three-party transaction", async t => {
+  const { buyer, seller, operator, prepare } = await fixture(t);
+  const transfer = (from, to) => ({ kind: "transfer", from: from.id, to: to.id, amount: "5", actor: direct(from) });
+  const cycle = await proposal(unit, "ordered", [transfer(buyer, seller), transfer(seller, operator)],
+    [buyer, seller, operator]);
+  const { object, options, proof } = await prepare(cycle);
+  await proof(buyer, "after", "buyer");
+  await proof(seller, "after", "seller");
+  const partial = await verifyRecording(object, options);
+  assert.equal(partial.verified, true);
+  assert.equal(partial.countersignatures, null);
+  assert.deepEqual(partial.legs, ["both-signed", "one-signed"]);
+  assert.deepEqual(partial.counts, { signed: 2, expected: 3 });
+  await proof(operator, "after", "operator");
+  const full = await verifyRecording(object, options);
+  assert.deepEqual(full.legs, ["both-signed", "both-signed"]);
+  assert.deepEqual(full.counts, { signed: 3, expected: 3 });
 });

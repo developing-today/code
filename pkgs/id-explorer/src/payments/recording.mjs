@@ -132,6 +132,15 @@ export async function createRecording({ tx, proposal, settlement, checkpoint, se
   for (const proof of signatures) {
     check(required.delete(proof.signer) && await verifies(proof.signer, proof.signature, "intent", intent));
   }
+  // A delegate's authenticated intent pins the exact historical chain.
+  // Re-check its bytes without applying later revocations retroactively.
+  const chains = new Map((snapshot.proposal.chains ?? []).map(chain => [commitment("chain", chain), chain]));
+  for (const { actor } of ops) {
+    if (actor.mode === "direct") continue;
+    const chain = chains.get(actor.chain_hash);
+    check(Array.isArray(chain) && chain.at(-1)?.grant?.id === actor.capability_id &&
+      chain.at(-1).grant.delegate === actor.signer);
+  }
   const subject = { schema, kind: "transfer-recording", unit, tx_id, operator, authority, at,
     digest: commitment("outputs", result), output_signature: signature };
   const entry = snapshot.settlement;
@@ -144,6 +153,7 @@ export async function createRecording({ tx, proposal, settlement, checkpoint, se
   const record = { ...subject, visibility: approved ? "withheld" : "public", approval: approved,
     policy: receipt, parties: receipt.parties, legs: ops.map(op => leg(op, !approved)),
     postings: approved ? null : postings(result.outputs), settlement: settlementLink, checkpoint: anchor };
+  shape(record);
   const proof = await sign(secret, "recording", record);
   check(await verifies(authority, proof, "recording", record));
   return { record, signature: proof };
@@ -268,7 +278,14 @@ async function inspectEvents(report, record, current, now) {
     return;
   }
   elements.countersignatures = count ? "verified" : "unsigned";
-  report.countersignatures = count > 1 ? "both-signed" : count ? "one-signed" : "unsigned";
+  const signed = new Set(report.receipts.filter(row => row.state === "signed").map(row => row.account));
+  const label = n => n === 2 ? "both-signed" : n === 1 ? "one-signed" : n === 0 ? "unsigned" : null;
+  report.legs = record.legs.map(({ from, to }) =>
+    label([...new Set([from, to])].filter(id => signed.has(id)).length));
+  report.counts = { signed: count, expected: record.policy.class === "C" ? 0 : record.parties.length };
+  // Three or more parties can only be represented exactly by the individual
+  // party statuses and leg labels, never by treating two as a quorum.
+  report.countersignatures = record.parties.length > 2 && count > 1 ? null : label(count);
 }
 
 async function fetchProof(fn, ...args) {
