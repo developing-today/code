@@ -119,11 +119,11 @@ proptest! {
 
         let h1 = sig.history.iter().find(|h| h.registry_key == reg_key(21)).unwrap();
         prop_assert!(h1.relisted());
-        prop_assert!(matches!(h1.current(), Some(HistoryState::Listed { .. })));
+        prop_assert!(matches!(h1.current(), Some(HistoryState::Listed { .. })), "expected Listed history state");
 
         let h2 = sig.history.iter().find(|h| h.registry_key == reg_key(22)).unwrap();
         prop_assert!(!h2.relisted());
-        prop_assert!(matches!(h2.current(), Some(HistoryState::Delisted { .. })));
+        prop_assert!(matches!(h2.current(), Some(HistoryState::Delisted { .. })), "expected Delisted history state");
     }
 
     #[test]

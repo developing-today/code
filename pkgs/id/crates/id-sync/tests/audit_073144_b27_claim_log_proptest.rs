@@ -288,6 +288,6 @@ proptest! {
         prop_assert!(matches!(
             unbound_err,
             ClaimError::Binding(BindingError::UnboundKey { .. })
-        ));
+        ), "expected UnboundKey binding error");
     }
 }

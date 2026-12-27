@@ -162,7 +162,7 @@ proptest! {
         prop_assert!(matches!(
             blocked,
             Err(ServingRefusal::OwnerConcurrencyExceeded { .. })
-        ));
+        ), "expected OwnerConcurrencyExceeded refusal");
 
         serving.end_owner_fetch("owner-d");
         let Ok(page) = serving.serve_page(&ctx, &snapshot, 0) else {
@@ -193,7 +193,7 @@ proptest! {
         }
 
         let refused = serving.serve_page(&ctx, &snapshot, 0);
-        prop_assert!(matches!(refused, Err(ServingRefusal::RateLimited { .. })));
+        prop_assert!(matches!(refused, Err(ServingRefusal::RateLimited { .. })), "expected RateLimited refusal");
 
         let next_window_ms = now_ms.saturating_add(RATE_WINDOW_MS).saturating_add(1);
         serving.prune(next_window_ms);

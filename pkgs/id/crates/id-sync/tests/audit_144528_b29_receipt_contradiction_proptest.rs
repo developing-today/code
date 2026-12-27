@@ -337,7 +337,7 @@ proptest! {
         prop_assert!(matches!(
             finding_statement(&huge),
             Err(CommitmentError::StatementTooLarge { len }) if len > MAX_STATEMENT_BYTES
-        ));
+        ), "expected StatementTooLarge for oversized peer");
     }
 
     #[test]

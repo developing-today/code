@@ -224,7 +224,7 @@ proptest! {
         prop_assert!(matches!(
             gate.decide(&after_revoke, 2_003),
             GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "expected NotAuthorized refusal after revocation");
         prop_assert_eq!(gate.dedupe_len(), 1);
     }
 

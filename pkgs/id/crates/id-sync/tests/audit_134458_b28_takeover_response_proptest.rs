@@ -89,9 +89,9 @@ proptest! {
         prop_assert_eq!(br.object_count(), br.objects.len());
 
         let exp_prior = &br.records["rec-prior"];
-        prop_assert!(matches!(exp_prior.status, RecordStatus::Flagged { .. }));
+        prop_assert!(matches!(exp_prior.status, RecordStatus::Flagged { .. }), "expected Flagged record status");
         let exp_suspect = &br.records["rec-suspect"];
-        prop_assert!(matches!(exp_suspect.status, RecordStatus::Quarantined { .. }));
+        prop_assert!(matches!(exp_suspect.status, RecordStatus::Quarantined { .. }), "expected Quarantined record status");
 
         prop_assert_eq!(resp.historical_validity("rec-prior"), Some(HistoricalValidity::Indeterminate));
         prop_assert_eq!(resp.historical_validity("rec-suspect"), Some(HistoricalValidity::Indeterminate));
