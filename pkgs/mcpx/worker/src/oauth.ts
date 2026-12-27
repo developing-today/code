@@ -1,3 +1,5 @@
+import { LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL } from "./launchpad-mcp";
+
 // OAuth 2.1 authorization-server front for the mcpx
 // Worker (#13657). Hosted MCP clients (Claude, ChatGPT) connect to
 // https://mcpx.security.cab/mcp from their own servers, so they
@@ -37,6 +39,7 @@ export const SCOPES_SUPPORTED = [
   "fleet:test",
   "fleet:pr:write",
   "fleet:pr:merge",
+  LAUNCHPAD_CATALOG_SCOPE,
 ] as const;
 export const OWNER_EMAIL = "drewrypope@gmail.com";
 
@@ -75,6 +78,8 @@ interface PendingRecord {
 }
 
 interface CodeRecord {
+  /** Set only by an Access-verified, explicitly approved catalog grant. */
+  launchpad_owner_grant?: true;
   client_id: string;
   redirect_uri: string;
   code_challenge: string;
@@ -91,6 +96,8 @@ interface CodeRecord {
 }
 
 export interface TokenRecord {
+  /** Set only by an Access-verified, explicitly approved catalog grant. */
+  launchpad_owner_grant?: true;
   client_id: string;
   agent_id: string;
   seat: string;
@@ -124,6 +131,8 @@ export interface AgentRecord {
 }
 
 interface BootstrapRecord {
+  /** Set only by an Access-verified, explicitly approved catalog grant. */
+  launchpad_owner_grant?: true;
   client_id: string;
   agent_id: string;
   seat: string;
@@ -331,10 +340,18 @@ function validateInstallations(raw: unknown): { ok: true; installations: string[
 
 function isValidCapability(cap: string): boolean {
   if (cap === "*" || cap === "ns:*" || cap.includes("..")) return false;
-  if (cap === "mcpx:discovery" || cap === "mcpx:bridge:*") return true;
+  if (cap === LAUNCHPAD_CATALOG_TOOL || cap === "mcpx:discovery" || cap === "mcpx:bridge:*") return true;
   if (CAPABILITY_NS_PATTERN.test(cap)) return true;
   if (CAPABILITY_FLEET_PATTERN.test(cap) && cap !== "fleet") return true;
   return false;
+}
+
+function hasLaunchpadGrantPair(scope: string, capabilities: readonly string[]): boolean {
+  return scope.split(/\s+/).includes(LAUNCHPAD_CATALOG_SCOPE) && capabilities.includes(LAUNCHPAD_CATALOG_TOOL);
+}
+
+function hasMismatchedLaunchpadGrant(scope: string, capabilities: readonly string[]): boolean {
+  return scope.split(/\s+/).includes(LAUNCHPAD_CATALOG_SCOPE) !== capabilities.includes(LAUNCHPAD_CATALOG_TOOL);
 }
 
 function validateCapabilities(raw: unknown): { ok: true; capabilities: string[] } | { ok: false; error: string } {
@@ -722,6 +739,9 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   if (!capabilitiesResult.ok) {
     return authorizeErrorPage(400, capabilitiesResult.error);
   }
+  if (hasMismatchedLaunchpadGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
+    return authorizeErrorPage(400, "Launchpad requires both its exact catalog scope and tool capability.");
+  }
   const ttlResult = validateTtlSeconds(params.get("ttl_seconds"), ACCESS_TOKEN_TTL_S, MAX_ACCESS_TOKEN_TTL_S);
   if (!ttlResult.ok) {
     return authorizeErrorPage(400, ttlResult.error);
@@ -826,6 +846,7 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
 
   const code = randomToken(32);
   const record: CodeRecord = {
+    ...(hasLaunchpadGrantPair(pending.scope, pending.capabilities) ? { launchpad_owner_grant: true as const } : {}),
     client_id: pending.client_id,
     redirect_uri: pending.redirect_uri,
     code_challenge: pending.code_challenge,
@@ -848,6 +869,8 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
 // Token endpoint (F18, F19, F21).
 
 interface TokenGrant {
+  /** Set only by an Access-verified, explicitly approved catalog grant. */
+  launchpad_owner_grant?: true;
   client_id: string;
   agent_id: string;
   seat: string;
@@ -866,6 +889,9 @@ async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Prom
   const accessToken = randomToken(32);
   const refreshToken = randomToken(32);
   const baseFields = {
+    ...(grant.launchpad_owner_grant === true && hasLaunchpadGrantPair(grant.scope, grant.capabilities)
+      ? { launchpad_owner_grant: true as const }
+      : {}),
     client_id: grant.client_id,
     agent_id: grant.agent_id,
     seat: grant.seat,
@@ -993,6 +1019,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       capabilities: record.capabilities,
       family_id: record.family_id,
       token_ttl_s: record.token_ttl_s,
+      launchpad_owner_grant: record.launchpad_owner_grant,
     });
   }
 
@@ -1075,6 +1102,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       seat: record.seat,
       resource: record.resource,
       scope: nextScope,
+      launchpad_owner_grant: record.launchpad_owner_grant,
       repos: record.repos ?? [],
       installations: record.installations ?? [],
       capabilities: record.capabilities ?? [],
@@ -1255,6 +1283,10 @@ export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Pr
   const agentIdResult = validateAgentId(body.agent_id);
   if (!agentIdResult.ok) return oauthError("invalid_request", agentIdResult.error);
 
+  if (hasMismatchedLaunchpadGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
+    return oauthError("invalid_scope", "Launchpad requires both its exact catalog scope and tool capability.");
+  }
+
   const bootTtlResult = validateTtlSeconds(body.ttl_seconds, BOOTSTRAP_DEFAULT_TTL_S, BOOTSTRAP_MAX_TTL_S);
   if (!bootTtlResult.ok) return oauthError("invalid_request", bootTtlResult.error);
 
@@ -1289,6 +1321,7 @@ export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Pr
   await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
 
   const record: BootstrapRecord = {
+    ...(hasLaunchpadGrantPair(scopeResult.scope, capabilitiesResult.capabilities) ? { launchpad_owner_grant: true as const } : {}),
     client_id: clientId,
     agent_id: agentId,
     seat: seatResult.seat,
@@ -1397,8 +1430,12 @@ export async function bootstrapExchangeEndpoint(request: Request, env: OAuthEnv)
       ? body.client_id.trim()
       : record.client_id;
 
+  if (record.launchpad_owner_grant === true && clientId !== record.client_id) {
+    return oauthError("invalid_grant", "client_id does not match the private bootstrap grant");
+  }
   return issueTokens(env, {
     client_id: clientId,
+    launchpad_owner_grant: record.launchpad_owner_grant,
     agent_id: record.agent_id,
     seat: record.seat,
     resource: record.resource,
