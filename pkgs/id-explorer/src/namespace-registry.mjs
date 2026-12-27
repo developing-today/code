@@ -142,3 +142,45 @@ export async function publishPrimary(db, authority, actor, requested, check) {
   await db.batch(batch);
   return { id: genesis.id, owner: actor, claimId: proof.id };
 }
+
+// A ledger unit is a separate DO. Its configured operator must use the
+// catalog's one primary root, even before that operator signs in. This
+// private DO request is never forwarded from a public Worker route.
+export const internalPrimary = "/internal/namespace/ledger-primary";
+
+export async function operatorClaim(request, env, authority) {
+  const url = new URL(request.url);
+  const unit = url.searchParams.get("unit"), key = url.searchParams.get("key");
+  const actor = url.searchParams.get("actor");
+  const policy = unit && Object.hasOwn(env.LEDGER_UNITS ?? {}, unit) && env.LEDGER_UNITS[unit];
+  if (request.method !== "POST" || url.origin !== "https://namespace.internal" ||
+      url.pathname !== internalPrimary || !validPersonID(actor) || !policy ||
+      actor !== "u-" + policy.operator || !isHome(key) || policy.authority !== key) {
+    return new Response(null, { status: 403 });
+  }
+  const { claim } = await authority.primary(actor);
+  return Response.json(claim, { headers: { "cache-control": "no-store" } });
+}
+
+export function operatorAuthority({ accountStore, unit, authorityKey }, path) {
+  const unitHash = digest(utf8.encode("id.ledger/unit/v1\n" + JSON.stringify(unit))).split(".").at(-1);
+  if (!accountStore || typeof unit !== "string" || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(unit) ||
+      !isHome(authorityKey) || !path.startsWith("ledger/" + unitHash + "/") ||
+      !/^ledger\/[a-f0-9]{64}\/[1-9][0-9]*$/.test(path)) return null;
+  return {
+    async primary(actor) {
+      const catalog = accountStore.get(accountStore.idFromName("catalog"));
+      const query = new URLSearchParams({ unit, actor, key: authorityKey });
+      const response = await catalog.fetch("https://namespace.internal" + internalPrimary + "?" + query, { method: "POST" });
+      if (!response.ok) throw new Error("Operator account authority unavailable");
+      // Trust comes from the private STORE binding, not from any caller-
+      // selected origin, signature or public graph entry.
+      const claim = await response.json();
+      const home = claim?.event?.home;
+      if (claim?.event?.actor !== actor || !await verifyPrimaryClaim(claim, home)) {
+        throw new Error("Invalid operator account receipt");
+      }
+      return { genesis: primaryGenesis(home, actor), proof: graphRecord(claim), claim };
+    },
+  };
+}

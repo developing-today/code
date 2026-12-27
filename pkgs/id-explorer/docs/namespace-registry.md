@@ -34,3 +34,10 @@ transaction. The public API accepts `u-<hex>/path` or
 `content/raw-blake3-256.<hex>/path` and returns the current display name
 alongside the stable ID and claim graph ID. A name target still must exist
 on the public graph. Private surfaces require their own authority checks.
+
+Operator checkpoint writers use the same persistent catalog identity
+through the private `STORE` binding. The catalog issues the operator's
+primary receipt only for the configured ledger unit, operator and authority.
+The checkpoint adapter only accepts the unit's exact ledger path. The
+account receipt attests namespace assignment. Verification of the signed
+checkpoint and operator policy belongs to the ledger before binding.

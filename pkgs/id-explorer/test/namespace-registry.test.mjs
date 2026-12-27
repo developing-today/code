@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { descriptor, digest } from "../graph/pack.mjs";
-import { NamespaceAuthority, primaryGenesis, verifyPrimaryClaim } from "../src/namespace-registry.mjs";
+import { NamespaceAuthority, operatorAuthority, operatorClaim, primaryGenesis, verifyPrimaryClaim } from "../src/namespace-registry.mjs";
 import { NAME_TABLES, resolveName, namesOf } from "../src/graph-names.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
@@ -82,4 +82,32 @@ test("a projected spelling or owner change preserves ID lookup and private rows 
   query("UPDATE graph_namespaces SET visibility='private'");
   await assert.rejects(resolve(), /Unknown/);
   assert.deepEqual((await namesOf(db, target, 10, 999)).items, []);
+});
+
+test("only the configured ledger identity receives the operator's persistent catalog root", async t => {
+  // Oracle: the authenticated session and the private catalog DO return
+  // byte-identical evidence. A wrong unit, authority, path or actor fails.
+  const storage = catalogDb();
+  t.after(storage.close);
+  const authority = new NamespaceAuthority(storage);
+  const unit = "arcade", authorityKey = "a".repeat(64);
+  const unitHash = digest(new TextEncoder().encode('id.ledger/unit/v1\n"arcade"')).split(".").at(-1);
+  const path = "ledger/" + unitHash + "/8";
+  const env = { LEDGER_UNITS: { arcade: { operator: account(3).slice(2), authority: authorityKey } } };
+  const accountStore = {
+    idFromName: name => name,
+    get(name) {
+      assert.equal(name, "catalog");
+      return { fetch: (url, init) => operatorClaim(new Request(url, init), env, authority) };
+    },
+  };
+  const options = { accountStore, unit, authorityKey };
+  const service = operatorAuthority(options, path);
+  assert.deepEqual(await service.primary(account(3)), await authority.primary(account(3)));
+  assert.equal(operatorAuthority(options, "ledger/" + "a".repeat(64) + "/9"), null);
+  assert.equal(operatorAuthority(options, "other/file"), null);
+  assert.equal(operatorAuthority({ ...options, unit: "other" }, path), null);
+  await assert.rejects(service.primary(account(1)), /unavailable/);
+  await assert.rejects(operatorAuthority({ ...options, authorityKey: "b".repeat(64) }, path).primary(account(3)),
+    /unavailable/);
 });

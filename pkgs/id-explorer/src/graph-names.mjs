@@ -4,7 +4,7 @@
 //
 // `<namespace>/<path>` is owned by the account whose public ID is the
 // namespace. The version is optional: up to three numbers, no pre-releases.
-import { NAMESPACE_TABLES, publishPrimary, stableId } from "./namespace-registry.mjs";
+import { NAMESPACE_TABLES, operatorAuthority, publishPrimary, stableId } from "./namespace-registry.mjs";
 
 const PATH = /^[a-z0-9][a-z0-9_.-]{0,63}(?:\/[a-z0-9][a-z0-9_.-]{0,63}){0,7}$/;
 const OWNER = /^u-[0-9a-f]{64}$/;
@@ -86,12 +86,14 @@ export async function namesOf(db, target, limit, before) {
   return { items: results.slice(0, limit).map(row), next: results.length > limit ? results[limit - 1].seq : null };
 }
 
-export async function bindName(db, message, actor, created, { check, exists, authority }) {
+export async function bindName(db, message, actor, created, options) {
+  const { check, exists } = options;
   check(message && typeof message === "object" && !Array.isArray(message) &&
     Object.keys(message).every(key => ["name", "target", "version"].includes(key)),
   "Expected a name, a target and an optional version");
   const at = splitName(message.name);
   check(at, "Expected a name such as u-<id>/art/hero");
+  const authority = options.authority ?? operatorAuthority(options, at.path);
   check(authority, "Account authority unavailable", 503);
   check(at.namespace === actor || stableId.test(at.namespace), "You can only move names under your own ID", 403);
   const version = message.version ?? "";
