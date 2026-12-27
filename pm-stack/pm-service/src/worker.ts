@@ -289,13 +289,21 @@ export async function handlePmServiceFetch(
   if (path === MCPX_CLIENT_PAGE || isMcpxClientAdminPath(path)) {
     const registry = configuredMcpxRegistry(env);
     if (!registry) {
-      return withSessionCookie(new Response('{"error":"not_found"}', { status: 404, headers: {
-        "content-type": "application/json", "cache-control": "no-store",
-      } }));
+      return withSessionCookie(
+        new Response('{"error":"not_found"}', {
+          status: 404,
+          headers: {
+            "content-type": "application/json",
+            "cache-control": "no-store",
+          },
+        }),
+      );
     }
-    return withSessionCookie(path === MCPX_CLIENT_PAGE
-      ? renderMcpxClientPage(req, principal, registry, PM_MCPX_ORIGIN)
-      : await handleMcpxClientAdmin(req, principal, registry, PM_MCPX_ORIGIN));
+    return withSessionCookie(
+      path === MCPX_CLIENT_PAGE
+        ? renderMcpxClientPage(req, principal, registry, PM_MCPX_ORIGIN)
+        : await handleMcpxClientAdmin(req, principal, registry, PM_MCPX_ORIGIN),
+    );
   }
   const uiPage = createAgentCredentialsUiHandler()(req);
   if (uiPage) return withSessionCookie(uiPage);

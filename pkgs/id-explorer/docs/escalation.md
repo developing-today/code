@@ -74,9 +74,9 @@ key. Abort the signal before switching accounts. Do not wrap the prompt
 or retention callback a second time.
 
 ```js
-const wallet = await conditionWallet({ user, keys, signal, prompt, append, report })
-const escalation = { appKey, prompt: webEscalationPrompt(surface), retain, pause }
-const release = wallet.connect(catalog, identity, { ...controls, escalation })
+const wallet = await conditionWallet({ user, keys, signal, prompt, append, report });
+const escalation = { appKey, prompt: webEscalationPrompt(surface), retain, pause };
+const release = wallet.connect(catalog, identity, { ...controls, escalation });
 ```
 
 The adapter stores only signed `never` records in the private host

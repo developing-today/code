@@ -49,8 +49,7 @@ from a shared tick sequence. Rendering frequency remains a host choice.
 - **`Grid`**: `Board`, `Cell`, `Direction`, `Edges`, `Route`, `RouteVisit`.
 - **`StepClock`**: `Batch`, `StepMode`, `ClockState`, `Cursor`, `Observation` (inspection helpers include `is_assisted` and `remaining_to_next_tick`).
 - **`Animation`**: `Mode`, `Sample`, `TimedMode`.
-- **`SpringEase`**: value-only fixed-point easing module (`scale` and functions; no extra nominal types).
-- **`SpringEase`**: fixed-point easing and signed integer interpolation functions; no exported types.
+- **`SpringEase`**: value-only fixed-point easing and signed integer interpolation module (`scale` and functions; no extra nominal types).
 
 Run `roc test packages/id-scene/tests/package.roc` from `pkgs/id` with the
 repository compiler on the remote runner.
@@ -62,3 +61,8 @@ TooSmall instead. Pointer picking excludes letterbox margins and maps to
 the first logical cell covered by each pixel, so some cells are not
 individually selectable when the display is smaller than the canvas.
 Each extent is bounded to U32 (larger values return `ExtentTooLarge`); use `Viewport.pick_contained` to map pixels on a `Contain` result. Existing whole-number scaling is unchanged.
+
+## Package export boundary and test entry list
+
+- **Exposed package modules (`package.roc`)**: `package [Viewport, Camera, Grid, StepClock, Animation, SpringEase] { foundation: "../id-foundation/package.roc" }` (`StepClock.roc` imports `foundation.Ascii`; all other five modules have zero imports).
+- **Test entry list (`tests/package.roc`)**: `package [Consumer, ContainConsumer, AnimationDurationConsumer] { scene: "../package.roc" }`. Additional test modules `CameraEase0110z.roc`, `SceneClock2009z.roc`, and `ViewportParity0400z.roc` exist in `tests/` but are not yet listed in `tests/package.roc`.

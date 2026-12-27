@@ -1045,11 +1045,7 @@ export class UnavailableRehostClient implements RehostClient {
     };
   }
 
-  async getPullChecks(
-    repo: string,
-    number: number,
-    opts: { headSha?: string } = {},
-  ): Promise<RehostPrChecksResult> {
+  async getPullChecks(repo: string, number: number, opts: { headSha?: string } = {}): Promise<RehostPrChecksResult> {
     return {
       available: false,
       stale: true,

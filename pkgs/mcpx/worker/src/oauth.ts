@@ -445,9 +445,13 @@ export function authorizationServerMetadata(hasManaged = false): Response {
     revocation_endpoint: `${ISSUER}/revoke`,
     revocation_endpoint_auth_methods_supported: ["none"],
     response_types_supported: ["code"],
-    grant_types_supported: hasManaged ? ["authorization_code", "refresh_token", "client_credentials"] : ["authorization_code", "refresh_token"],
+    grant_types_supported: hasManaged
+      ? ["authorization_code", "refresh_token", "client_credentials"]
+      : ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: hasManaged ? ["none", "client_secret_basic", "client_secret_post"] : ["none"],
+    token_endpoint_auth_methods_supported: hasManaged
+      ? ["none", "client_secret_basic", "client_secret_post"]
+      : ["none"],
     scopes_supported: [...SCOPES_SUPPORTED],
     resource: RESOURCE,
     service_documentation: "https://github.com/developing-today/code/issues/32235",
@@ -1328,7 +1332,9 @@ export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Pr
   await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
 
   const record: BootstrapRecord = {
-    ...(hasLaunchpadGrantPair(scopeResult.scope, capabilitiesResult.capabilities) ? { launchpad_owner_grant: true as const } : {}),
+    ...(hasLaunchpadGrantPair(scopeResult.scope, capabilitiesResult.capabilities)
+      ? { launchpad_owner_grant: true as const }
+      : {}),
     client_id: clientId,
     agent_id: agentId,
     seat: seatResult.seat,

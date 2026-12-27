@@ -48,6 +48,12 @@ expect_parser() {
     exit 1
   fi
 }
+payment="$TMP/.github/workflows/id-payment-fuzz.yml"
+for change in 's#src/payments/#src/#' '/player\/isolation/d' '/^  push:/a\    tags: ["**"]' 's/^  push:/  pull_request:/' ; do
+  sed "$change" "$BASE/.github/workflows/id-payment-fuzz.yml" >"$payment"
+  expect_fail 'changed payment simulation scope should fail'
+done
+cp "$BASE/.github/workflows/id-payment-fuzz.yml" "$payment"
 for event in pull_request pull_request_target pull_request_review pull_request_review_comment merge_group; do
   printf 'on:\n  %s:\njobs: {}\n' "$event" >"$TMP/.github/workflows/fixture.yml"
   expect_fail "$event should fail"

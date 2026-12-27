@@ -2,19 +2,19 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9654 |
-| Title | Online Certificate Status Protocol (OCSP) Nonce Extension |
-| Category | Standards Track (Proposed Standard) |
-| Published | August 2024 |
-| Obsoletes | RFC 8954 |
-| Updates | RFC 6960 |
-| Author | H. Sharma, Ed. (Netskope) |
-| Working Group / Area | LAMPS / Security (SEC) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9654 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9654/ |
+| Field                | Value                                                     |
+| -------------------- | --------------------------------------------------------- |
+| RFC Number           | RFC 9654                                                  |
+| Title                | Online Certificate Status Protocol (OCSP) Nonce Extension |
+| Category             | Standards Track (Proposed Standard)                       |
+| Published            | August 2024                                               |
+| Obsoletes            | RFC 8954                                                  |
+| Updates              | RFC 6960                                                  |
+| Author               | H. Sharma, Ed. (Netskope)                                 |
+| Working Group / Area | LAMPS / Security (SEC)                                    |
+| Stream               | IETF                                                      |
+| DOI                  | 10.17487/RFC9654                                          |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9654/                  |
 
 ## 1. Overview and Scope
 
@@ -26,12 +26,12 @@ The primary change from RFC 8954 is raising the maximum allowed Nonce length fro
 
 The Nonce extension is carried inside `requestExtensions` of an `OCSPRequest` and echoed verbatim inside `responseExtensions` of a `ResponseData` structure:
 
-| Parameter | Normative Value |
-| --- | --- |
-| Extension OID | `id-pkix-ocsp-nonce` (`1.3.6.1.5.5.7.48.1.2`) |
-| ASN.1 Definition | `Nonce ::= OCTET STRING (SIZE(1..128))` |
-| Encapsulation | Encoded as an ASN.1 `OCTET STRING` inside the extension's `extnValue` `OCTET STRING` |
-| Syntax Bounds | Minimum `1` octet (backward compatibility with RFC 6960), maximum `128` octets |
+| Parameter        | Normative Value                                                                      |
+| ---------------- | ------------------------------------------------------------------------------------ |
+| Extension OID    | `id-pkix-ocsp-nonce` (`1.3.6.1.5.5.7.48.1.2`)                                        |
+| ASN.1 Definition | `Nonce ::= OCTET STRING (SIZE(1..128))`                                              |
+| Encapsulation    | Encoded as an ASN.1 `OCTET STRING` inside the extension's `extnValue` `OCTET STRING` |
+| Syntax Bounds    | Minimum `1` octet (backward compatibility with RFC 6960), maximum `128` octets       |
 
 ## 3. Normative Nonce Length and Processing Rules (Section 2.1)
 
@@ -43,14 +43,14 @@ RFC 9654 defines distinct requirements for requesters and responders:
 4. **Mandatory rejection of out-of-bounds lengths**: Responders MUST reject any OCSP request whose Nonce length is **0 octets** or **greater than 128 octets** by returning `OCSPResponseStatus = malformedRequest (1)`.
 5. **Legacy RFC 8954 interoperability**: Responders strictly implementing RFC 8954 only accept nonces up to 32 octets and will reject or ignore nonces exceeding 32 octets; requesters needing broad interoperability with legacy responders should use 32-octet nonces.
 
-| Nonce Length (Octets) | Requester Rule (RFC 9654) | Responder Rule (RFC 9654) |
-| --- | --- | --- |
-| `0` | Invalid (MUST NOT send) | MUST reject with `malformedRequest (1)` |
-| `1..15` | MUST NOT generate (RFC 6960 legacy syntax only) | MAY echo or omit Nonce in response |
-| `16..31` | MUST NOT generate (32-octet requester floor) | MUST accept and echo (when Nonce is supported) |
-| `32` | Recommended interoperability length (minimum for RFC 9654 requesters) | MUST accept and echo (when Nonce is supported) |
-| `33..128` | Permitted | MAY accept and echo, or MAY omit Nonce in response |
-| `> 128` | Invalid (MUST NOT send) | MUST reject with `malformedRequest (1)` |
+| Nonce Length (Octets) | Requester Rule (RFC 9654)                                             | Responder Rule (RFC 9654)                          |
+| --------------------- | --------------------------------------------------------------------- | -------------------------------------------------- |
+| `0`                   | Invalid (MUST NOT send)                                               | MUST reject with `malformedRequest (1)`            |
+| `1..15`               | MUST NOT generate (RFC 6960 legacy syntax only)                       | MAY echo or omit Nonce in response                 |
+| `16..31`              | MUST NOT generate (32-octet requester floor)                          | MUST accept and echo (when Nonce is supported)     |
+| `32`                  | Recommended interoperability length (minimum for RFC 9654 requesters) | MUST accept and echo (when Nonce is supported)     |
+| `33..128`             | Permitted                                                             | MAY accept and echo, or MAY omit Nonce in response |
+| `> 128`               | Invalid (MUST NOT send)                                               | MUST reject with `malformedRequest (1)`            |
 
 ## 4. Security Considerations (Section 3.1)
 
@@ -62,10 +62,10 @@ RFC 9654 defines distinct requirements for requesters and responders:
 
 RFC 9654 replaces Section 5 of RFC 8954 and provides both 1998-syntax (normative) and 2008-syntax ASN.1 modules, registered in the IANA `SMI Security for PKIX Module Identifier` registry (`1.3.6.1.5.5.7.0`):
 
-| Decimal | Description | Syntax / Status | Reference |
-| --- | --- | --- | --- |
-| `111` | `id-mod-ocsp-2024-88` (`OCSP-2024-88`) | 1998 ASN.1 (normative) | RFC 9654 |
-| `112` | `id-mod-ocsp-2024-08` (`OCSP-2024-08`) | 2008 ASN.1 | RFC 9654 |
+| Decimal | Description                            | Syntax / Status        | Reference |
+| ------- | -------------------------------------- | ---------------------- | --------- |
+| `111`   | `id-mod-ocsp-2024-88` (`OCSP-2024-88`) | 1998 ASN.1 (normative) | RFC 9654  |
+| `112`   | `id-mod-ocsp-2024-08` (`OCSP-2024-08`) | 2008 ASN.1             | RFC 9654  |
 
 ## 6. Implementation Checklist
 

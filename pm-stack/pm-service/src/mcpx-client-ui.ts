@@ -181,14 +181,26 @@ export function renderMcpxClientPage(
 ): Response {
   const url = new URL(request.url);
   const headers = new Headers({
-    "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
-    "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
   });
-  if (request.method !== "GET" || url.origin !== expectedOrigin || url.pathname !== MCPX_CLIENT_PAGE ||
-      !registry.canManage(principal)) return new Response("Not found", { status: 404, headers });
+  if (
+    request.method !== "GET" ||
+    url.origin !== expectedOrigin ||
+    url.pathname !== MCPX_CLIENT_PAGE ||
+    !registry.canManage(principal)
+  )
+    return new Response("Not found", { status: 404, headers });
   const nonce = crypto.randomUUID().replace(/-/g, "");
-  headers.set("content-security-policy",
-    "default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce +
-    "'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+  headers.set(
+    "content-security-policy",
+    "default-src 'none'; script-src 'nonce-" +
+      nonce +
+      "'; style-src 'nonce-" +
+      nonce +
+      "'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  );
   return new Response(html(nonce), { headers });
 }

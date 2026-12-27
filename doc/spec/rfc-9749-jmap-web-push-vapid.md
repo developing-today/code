@@ -2,17 +2,17 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9749 |
-| Title | Use of Voluntary Application Server Identification (VAPID) in JSON Meta Application Protocol (JMAP) Web Push |
-| Category | Standards Track (Proposed Standard) |
-| Published | March 2025 |
-| Authors | D. Gultsch |
-| Working Group / Area | JMAP / Applications and Real-Time (ART) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9749 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9749/ |
+| Field                | Value                                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------------------------ |
+| RFC Number           | RFC 9749                                                                                                     |
+| Title                | Use of Voluntary Application Server Identification (VAPID) in JSON Meta Application Protocol (JMAP) Web Push |
+| Category             | Standards Track (Proposed Standard)                                                                          |
+| Published            | March 2025                                                                                                   |
+| Authors              | D. Gultsch                                                                                                   |
+| Working Group / Area | JMAP / Applications and Real-Time (ART)                                                                      |
+| Stream               | IETF                                                                                                         |
+| DOI                  | 10.17487/RFC9749                                                                                             |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9749/                                                                     |
 
 ## 1. Overview and Scope
 

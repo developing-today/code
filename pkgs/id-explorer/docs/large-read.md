@@ -23,13 +23,13 @@ A native JavaScript host can use `createPullSource` directly. The private
 D1/R2 adapter is `graphChunkSource`. The fetch adapter uses the same source
 through `pullResponse`. Each stateless GET carries exactly five parameters.
 
-| Parameter | Meaning |
-| --- | --- |
-| object | Pinned graph descriptor ID |
-| kind | manifest, group or chunk |
-| index | Zero for the manifest, otherwise group or absolute chunk ordinal |
-| offset | Byte offset within the selected metadata node or chunk |
-| count | Maximum metadata bytes or exact fragment bytes, at most 44 KiB |
+| Parameter | Meaning                                                          |
+| --------- | ---------------------------------------------------------------- |
+| object    | Pinned graph descriptor ID                                       |
+| kind      | manifest, group or chunk                                         |
+| index     | Zero for the manifest, otherwise group or absolute chunk ordinal |
+| offset    | Byte offset within the selected metadata node or chunk           |
+| count     | Maximum metadata bytes or exact fragment bytes, at most 44 KiB   |
 
 The server derives the requested entry from the authenticated descriptor
 and two-level manifest. It never accepts a storage key from the caller.

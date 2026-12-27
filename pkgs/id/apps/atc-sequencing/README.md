@@ -87,3 +87,28 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/program/build.s
 nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/atc-sequencing/stdio/build.sh
 ```
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`, 8-field record at `game/Game.roc:37-47`) targeting the
+  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  via `Inspect.stdio(Game.program)` targeting the native `x64musl` 3-callback
+  stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: implements the host capability protocol in
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  at `game/Game.roc:478-485`, matching `purity = "impure"` and
+  `permissions = ["time.tick"]` in `app.toml`: emits
+  `{"v":1,"subscribe":["time.tick:<speed>"],"requests":[]}` while
+  `outcome == "in_progress"` and unpaused (`1000` ms on wave 1, `800` ms on
+  wave 2, `600` ms on wave 3, stepping `-50` ms per endless wave down to a
+  `300` ms floor at `wave >= 9`), and `"{}"` when paused, won, or lost.

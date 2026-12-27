@@ -81,13 +81,7 @@ import {
   LAUNCHPAD_CATALOG_TOOL,
   searchLaunchpadCatalog,
 } from "./launchpad-mcp";
-import {
-  ID_NAV_SCHEMA,
-  ID_NAV_SCOPE,
-  ID_NAV_TOOL,
-  callIdNav,
-  type IdNavEnv,
-} from "./id-mcp";
+import { ID_NAV_SCHEMA, ID_NAV_SCOPE, ID_NAV_TOOL, callIdNav, type IdNavEnv } from "./id-mcp";
 
 import { handleManagedMcp, managedBearer } from "./managed-mcp";
 
@@ -170,7 +164,11 @@ async function fetchBridgeToolsList(
   let res: Response;
   try {
     res = await proxyMcp(
-      subReq, env, selector, JSON.stringify(message), AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
+      subReq,
+      env,
+      selector,
+      JSON.stringify(message),
+      AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
     );
   } catch {
     return { ok: false, kind: "unavailable", error: "bridge_tools_unavailable" };
@@ -197,14 +195,14 @@ async function fetchBridgeToolsList(
 
 function launchpadToolTarget(message: JsonRpcMessage): boolean {
   const name = message.params?.name;
-  return message.method === "tools/call" && typeof name === "string" &&
-    normalizeToolName(name).startsWith("launchpad.");
+  return (
+    message.method === "tools/call" && typeof name === "string" && normalizeToolName(name).startsWith("launchpad.")
+  );
 }
 
 function idNavToolTarget(message: JsonRpcMessage): boolean {
   const name = message.params?.name;
-  return message.method === "tools/call" && typeof name === "string" &&
-    normalizeToolName(name).startsWith("id.");
+  return message.method === "tools/call" && typeof name === "string" && normalizeToolName(name).startsWith("id.");
 }
 
 export function mergeToolLists(bridgeTools: McpToolSchema[], hostedTools: McpToolSchema[]): McpToolSchema[] {
@@ -373,24 +371,28 @@ export default {
     const hasBridge = hasBridgeScope(auth.token);
     const hasNsParam = [...url.searchParams.keys()].some((k) => k.toLowerCase() === "ns");
     // This direct private namespace is not an upstream bridge selector.
-    const launchpadGrant = auth.source === "oauth" && auth.token.launchpad_owner_grant === true && !hasNsParam
-      ? {
-          ownerVerified: true,
-          scopes: auth.token.scope.split(/\s+/).filter(Boolean),
-          capabilities: auth.token.capabilities,
-        }
-      : undefined;
-    const hasLaunchpad = launchpadGrant !== undefined &&
+    const launchpadGrant =
+      auth.source === "oauth" && auth.token.launchpad_owner_grant === true && !hasNsParam
+        ? {
+            ownerVerified: true,
+            scopes: auth.token.scope.split(/\s+/).filter(Boolean),
+            capabilities: auth.token.capabilities,
+          }
+        : undefined;
+    const hasLaunchpad =
+      launchpadGrant !== undefined &&
       launchpadGrant.scopes.includes(LAUNCHPAD_CATALOG_SCOPE) &&
       launchpadGrant.capabilities.includes(LAUNCHPAD_CATALOG_TOOL);
-    const idNavGrant = auth.source === "oauth" && auth.token.id_owner_grant === true && !hasNsParam
-      ? {
-          ownerVerified: true,
-          scopes: auth.token.scope.split(/\s+/).filter(Boolean),
-          capabilities: auth.token.capabilities,
-        }
-      : undefined;
-    const hasIdNav = idNavGrant !== undefined &&
+    const idNavGrant =
+      auth.source === "oauth" && auth.token.id_owner_grant === true && !hasNsParam
+        ? {
+            ownerVerified: true,
+            scopes: auth.token.scope.split(/\s+/).filter(Boolean),
+            capabilities: auth.token.capabilities,
+          }
+        : undefined;
+    const hasIdNav =
+      idNavGrant !== undefined &&
       idNavGrant.scopes.includes(ID_NAV_SCOPE) &&
       idNavGrant.capabilities.includes(ID_NAV_TOOL);
     const hasHostedNamespace = hasFleet || hasLaunchpad || hasIdNav;
@@ -467,7 +469,11 @@ export default {
       if (isNotification(msg)) {
         if (hasBridge && !bridgeCredsMissing(env) && isSingleRequest) {
           const passthrough = await proxyMcp(
-            request, env, selector!, rawBody, AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
+            request,
+            env,
+            selector!,
+            rawBody,
+            AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
           );
           // Only an already authorized hosted namespace can keep working
           // during a bridge outage; never hide an authorization denial.
@@ -481,7 +487,11 @@ export default {
       if (msg.method === "initialize") {
         if (hasBridge && !bridgeCredsMissing(env) && isSingleRequest) {
           const passthrough = await proxyMcp(
-            request, env, selector!, rawBody, AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
+            request,
+            env,
+            selector!,
+            rawBody,
+            AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
           );
           // Only an already authorized hosted namespace can keep working
           // during a bridge outage; never hide an authorization denial.
@@ -495,7 +505,11 @@ export default {
       if (msg.method === "ping") {
         if (hasBridge && !bridgeCredsMissing(env) && isSingleRequest) {
           const passthrough = await proxyMcp(
-            request, env, selector!, rawBody, AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
+            request,
+            env,
+            selector!,
+            rawBody,
+            AbortSignal.timeout(BRIDGE_CONTROL_TIMEOUT_MS),
           );
           // Only an already authorized hosted namespace can keep working
           // during a bridge outage; never hide an authorization denial.
@@ -533,16 +547,17 @@ export default {
             if (fleetStatus) providers.push(fleetStatus);
             if (hasLaunchpad) providers.push({ provider: "launchpad", status: "ok" });
             if (hasIdNav) providers.push({ provider: "id", status: "ok" });
-            const result = fleetRes && !fleetRes.ok
-              ? {
-                  tools,
-                  _meta: {
-                    fleet_tools_error: scrubSecrets(fleetRes.error, secrets),
-                    fleet_tools_status: fleetRes.status,
-                    providers,
-                  },
-                }
-              : { tools };
+            const result =
+              fleetRes && !fleetRes.ok
+                ? {
+                    tools,
+                    _meta: {
+                      fleet_tools_error: scrubSecrets(fleetRes.error, secrets),
+                      fleet_tools_status: fleetRes.status,
+                      providers,
+                    },
+                  }
+                : { tools };
             return {
               status: 200,
               extraHeaders: { "cache-control": "no-store" },
@@ -584,7 +599,11 @@ export default {
               ),
             };
           }
-          const status = fleetRes ? fleetRes.status : (bridgeRes.kind === "unauthorized" ? bridgeRes.http_status ?? 403 : 503);
+          const status = fleetRes
+            ? fleetRes.status
+            : bridgeRes.kind === "unauthorized"
+              ? (bridgeRes.http_status ?? 403)
+              : 503;
           const errCode = fleetRes ? fleetRes.error : bridgeRes.error;
           const errMsg = fleetRes ? scrubSecrets(fleetRes.message, secrets) : "upstream tools unavailable";
           return {
@@ -644,7 +663,13 @@ export default {
             return {
               status: 403,
               extraHeaders: { "cache-control": "no-store" },
-              message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, "Launchpad catalog access not granted", "forbidden_capability", 403),
+              message: makeRpcError(
+                msg.id,
+                JSONRPC_FORBIDDEN_CODE,
+                "Launchpad catalog access not granted",
+                "forbidden_capability",
+                403,
+              ),
             };
           }
           const args = msg.params?.arguments;
@@ -657,7 +682,9 @@ export default {
               message: makeRpcError(
                 msg.id,
                 status === 400 ? -32602 : status === 403 ? JSONRPC_FORBIDDEN_CODE : JSONRPC_UNAVAILABLE_CODE,
-                result.error === "catalog_unavailable" ? "Launchpad catalog unavailable" : "Launchpad catalog request refused",
+                result.error === "catalog_unavailable"
+                  ? "Launchpad catalog unavailable"
+                  : "Launchpad catalog request refused",
                 result.error,
                 status,
               ),
@@ -667,10 +694,14 @@ export default {
           return {
             status: 200,
             extraHeaders: { "cache-control": "no-store" },
-            message: { jsonrpc: "2.0", id: msg.id ?? null, result: {
-              structuredContent: data,
-              content: [{ type: "text", text: JSON.stringify(data) }],
-            }},
+            message: {
+              jsonrpc: "2.0",
+              id: msg.id ?? null,
+              result: {
+                structuredContent: data,
+                content: [{ type: "text", text: JSON.stringify(data) }],
+              },
+            },
           };
         }
         if (idNavToolTarget(msg)) {
@@ -678,18 +709,25 @@ export default {
             return {
               status: 403,
               extraHeaders: { "cache-control": "no-store" },
-              message: makeRpcError(msg.id, JSONRPC_FORBIDDEN_CODE, "id.nav access not granted", "forbidden_capability", 403),
+              message: makeRpcError(
+                msg.id,
+                JSONRPC_FORBIDDEN_CODE,
+                "id.nav access not granted",
+                "forbidden_capability",
+                403,
+              ),
             };
           }
           const args = msg.params?.arguments;
           const result = await callIdNav(idNavGrant, args === undefined ? {} : args, env);
           if (!result.ok) {
             const status = result.error === "invalid_args" ? 400 : result.error === "forbidden_capability" ? 403 : 503;
-            const errMsg = result.error === "id_nav_unconfigured"
-              ? "id.nav executor is not configured"
-              : result.error === "id_nav_unavailable"
-                ? "id.nav executor unavailable"
-                : "id.nav request refused";
+            const errMsg =
+              result.error === "id_nav_unconfigured"
+                ? "id.nav executor is not configured"
+                : result.error === "id_nav_unavailable"
+                  ? "id.nav executor unavailable"
+                  : "id.nav request refused";
             return {
               status,
               extraHeaders: { "cache-control": "no-store" },
@@ -705,10 +743,14 @@ export default {
           return {
             status: 200,
             extraHeaders: { "cache-control": "no-store" },
-            message: { jsonrpc: "2.0", id: msg.id ?? null, result: {
-              structuredContent: result.data,
-              content: [{ type: "text", text: JSON.stringify(result.data) }],
-            }},
+            message: {
+              jsonrpc: "2.0",
+              id: msg.id ?? null,
+              result: {
+                structuredContent: result.data,
+                content: [{ type: "text", text: JSON.stringify(result.data) }],
+              },
+            },
           };
         }
         if (messageTargetsFleet(msg)) {
@@ -749,7 +791,11 @@ export default {
         const singleBody = isSingleRequest ? rawBody : JSON.stringify(msg);
         const subReq = isSingleRequest ? request : clonePostRequestWithBody(request, singleBody);
         const passthrough = await proxyMcp(
-          subReq, env, selector!, singleBody, AbortSignal.timeout(BRIDGE_TOOL_CALL_TIMEOUT_MS),
+          subReq,
+          env,
+          selector!,
+          singleBody,
+          AbortSignal.timeout(BRIDGE_TOOL_CALL_TIMEOUT_MS),
         );
         if (isSingleRequest) {
           return { status: passthrough.status, message: null, passthrough };

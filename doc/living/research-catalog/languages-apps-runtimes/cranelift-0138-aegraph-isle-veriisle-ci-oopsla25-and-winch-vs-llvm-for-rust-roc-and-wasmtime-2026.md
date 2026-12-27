@@ -31,7 +31,7 @@ Instead of LLVM's traditional multi-pass peephole pipeline (which suffers from p
 
 ### 2. In-Tree `VeriISLE` Formal Verification (`OOPSLA 2025` & Wasmtime CI `#14207`)
 
-Building on the ASPLOS 2024 VeriISLE paper (*Lightweight, Modular Verification for WebAssembly-to-Native Instruction Selection*) and the **OOPSLA 2025** paper (*Scaling Instruction-Selection Verification against Authoritative ISA Semantics*, McLoughlin, Sheng, Fallin, Parno, Brown, VanHattum), `cranelift-isle-veri` now runs directly inside Wasmtime's main CI workflow (`#14207`, `ISLE verifier full check` triggered on `cranelift/codegen/**/*.isle` and `cranelift/isle` changes) ([VeriISLE README](https://github.com/bytecodealliance/wasmtime/blob/main/cranelift/isle/veri/README.md)):
+Building on the ASPLOS 2024 VeriISLE paper (_Lightweight, Modular Verification for WebAssembly-to-Native Instruction Selection_) and the **OOPSLA 2025** paper (_Scaling Instruction-Selection Verification against Authoritative ISA Semantics_, McLoughlin, Sheng, Fallin, Parno, Brown, VanHattum), `cranelift-isle-veri` now runs directly inside Wasmtime's main CI workflow (`#14207`, `ISLE verifier full check` triggered on `cranelift/codegen/**/*.isle` and `cranelift/isle` changes) ([VeriISLE README](https://github.com/bytecodealliance/wasmtime/blob/main/cranelift/isle/veri/README.md)):
 
 - **Dual SMT solvers & shared CI cache**: Uses **`cvc5`** by default and **`z3`** for `solver_z3`-tagged rules (such as floating-point ops), caching SMT queries under `isle-veri-cache-v1-<hash>` and publishing `isle-veri-cache.tar.gz` on rolling dev releases so local developers verify incrementally (`./cranelift/isle/veri/verify.sh`).
 - **Authoritative ARM ASL derivation**: For AArch64, VeriISLE distills vendor-provided **ARM Architecture Specification Language (ASL)** via **`ASLp`** into checked-in specs (`cranelift/codegen/src/isa/aarch64/spec/`), removing hand-written ISA-model drift.
@@ -47,24 +47,24 @@ Building on the ASPLOS 2024 VeriISLE paper (*Lightweight, Modular Verification f
 
 In a 3-week sprint (Mozilla, UCSD, Akamai, F5), Wasmtime maintainers ran a multi-agent LLM security harness targeting Cranelift, Winch, and `src/runtime/` `unsafe` Rust, uncovering **11 security advisories** (plus 1 user-reported Low issue, patched in Wasmtime `43.0.1`, `42.0.2`, `36.0.7`, `24.0.7`)—triple all advisories published in 2025 and doubling the project's lifetime Critical advisories ([Wasmtime April 9, 2026 Advisories](https://bytecodealliance.org/articles/wasmtime-security-advisories)):
 
-| Advisory / CVE | Severity | Component | Root Cause & Operational Lesson |
-| --- | --- | --- | --- |
-| `CVE-2026-34987` (`GHSA-xx5w-cvp6-jv83`) | **Critical (9.0)** | **Winch** | Linear-memory sandbox escape via crafted guest Wasm (`25.0.0`–`43.0.0`). |
+| Advisory / CVE                           | Severity           | Component               | Root Cause & Operational Lesson                                                                                                                               |
+| ---------------------------------------- | ------------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CVE-2026-34987` (`GHSA-xx5w-cvp6-jv83`) | **Critical (9.0)** | **Winch**               | Linear-memory sandbox escape via crafted guest Wasm (`25.0.0`–`43.0.0`).                                                                                      |
 | `CVE-2026-34971` (`GHSA-jhxm-h53p-jm7w`) | **Critical (9.0)** | **Cranelift (AArch64)** | Guest heap-access lowering bug introduced in `32.0.0`. **Updating VeriISLE immediately caught it**—proving out-of-tree verification drifts without CI gating. |
-| `CVE-2026-34944` (`GHSA-qqfj-4vcm-26hv`) | Moderate (4.1) | **Cranelift (x86-64)** | `f64x2.splat` with SSE3 disabled loaded 8 extra bytes (segfault/unused OOB load if signal traps disabled). |
-| `CVE-2026-35186` / `34946` / `34945` | Mod–Low (6.1–2.3) | **Winch** | `table.grow` masking, `table.fill` host panic, and 64-bit `table.size` host data leak. |
+| `CVE-2026-34944` (`GHSA-qqfj-4vcm-26hv`) | Moderate (4.1)     | **Cranelift (x86-64)**  | `f64x2.splat` with SSE3 disabled loaded 8 extra bytes (segfault/unused OOB load if signal traps disabled).                                                    |
+| `CVE-2026-35186` / `34946` / `34945`     | Mod–Low (6.1–2.3)  | **Winch**               | `table.grow` masking, `table.fill` host panic, and 64-bit `table.size` host data leak.                                                                        |
 
-- **Key takeaways**: (1) **x86-64 Cranelift had zero Critical sandbox escapes**; (2) **Winch accounted for 4 of 6 compiler CVEs** despite being simpler; (3) **no continuous AArch64 fuzzing** existed because Google OSS-Fuzz lacked AArch64 runners; and (4) Component Model string transcoding (`CVE-2026-34941`, `35195`, `34942`) failed on *invalid* inputs because fuzzers only tested valid strings.
+- **Key takeaways**: (1) **x86-64 Cranelift had zero Critical sandbox escapes**; (2) **Winch accounted for 4 of 6 compiler CVEs** despite being simpler; (3) **no continuous AArch64 fuzzing** existed because Google OSS-Fuzz lacked AArch64 runners; and (4) Component Model string transcoding (`CVE-2026-34941`, `35195`, `34942`) failed on _invalid_ inputs because fuzzers only tested valid strings.
 
 ## Design Trade-Offs vs. LLVM & Cross-Platform Implications
 
-| Dimension | Cranelift (`0.138`) | Winch (Baseline) | LLVM (`22`–`23`) |
-| --- | --- | --- | --- |
-| **Compile speed** | Fast (~5–7× faster than LLVM in typical dev/JIT loops) | Fastest (single-pass, no IR) | Slowest (heavy mid/backend passes, LTO) |
-| **Generated code speed** | Near-LLVM on Wasm/scalar code (`aegraph` closed gap); weaker loop vectorization | Unoptimized baseline | Peak throughput, auto-vectorization, PGO/BOLT |
-| **Binary / build footprint** | Pure Rust (`7.5 MB` crate source); easy static link, zero C++ | Pure Rust, smallest | Multi-hundred-MB C++ library |
-| **Security & formal verification** | In-tree `VeriISLE` CI (AArch64 ASL + mid-end `opt`); strongest on x86-64 | Higher CVE density in 2026; newer | Broadest fuzzing, no ISLE-style SMT proof |
-| **Language / ABI limits** | Enforces seq-cst atomics; external `gimli` DWARF; Wasmtime-first focus | Wasm-only | Full C/C++/Rust/Zig ABI, weak atomics, full DWARF |
+| Dimension                          | Cranelift (`0.138`)                                                             | Winch (Baseline)                  | LLVM (`22`–`23`)                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------- |
+| **Compile speed**                  | Fast (~5–7× faster than LLVM in typical dev/JIT loops)                          | Fastest (single-pass, no IR)      | Slowest (heavy mid/backend passes, LTO)           |
+| **Generated code speed**           | Near-LLVM on Wasm/scalar code (`aegraph` closed gap); weaker loop vectorization | Unoptimized baseline              | Peak throughput, auto-vectorization, PGO/BOLT     |
+| **Binary / build footprint**       | Pure Rust (`7.5 MB` crate source); easy static link, zero C++                   | Pure Rust, smallest               | Multi-hundred-MB C++ library                      |
+| **Security & formal verification** | In-tree `VeriISLE` CI (AArch64 ASL + mid-end `opt`); strongest on x86-64        | Higher CVE density in 2026; newer | Broadest fuzzing, no ISLE-style SMT proof         |
+| **Language / ABI limits**          | Enforces seq-cst atomics; external `gimli` DWARF; Wasmtime-first focus          | Wasm-only                         | Full C/C++/Rust/Zig ABI, weak atomics, full DWARF |
 
 - **Cross-platform / Android / Wasm**: Cranelift compiles cleanly for Linux `x86_64`/`aarch64`, macOS Apple Silicon, Windows, and Android `aarch64` without cross-compiling C++ LLVM. On Android/iOS where runtime JIT (`W^X`) is restricted, pair Cranelift AOT (`*.cwasm` pinned to exact Wasmtime patch release) or Wasmtime's **Pulley** interpreter (`pulley-interpreter =51.0.0`).
 

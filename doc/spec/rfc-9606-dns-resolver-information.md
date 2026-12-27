@@ -2,17 +2,17 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9606 |
-| Title | DNS Resolver Information |
-| Category | Standards Track (Proposed Standard) |
-| Published | June 2024 |
-| Authors | T. Reddy.K (Nokia), M. Boucadair (Orange) |
+| Field                | Value                                              |
+| -------------------- | -------------------------------------------------- |
+| RFC Number           | RFC 9606                                           |
+| Title                | DNS Resolver Information                           |
+| Category             | Standards Track (Proposed Standard)                |
+| Published            | June 2024                                          |
+| Authors              | T. Reddy.K (Nokia), M. Boucadair (Orange)          |
 | Working Group / Area | Adaptive DNS Discovery (ADD) / Internet Area (INT) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9606 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9606/ |
+| Stream               | IETF                                               |
+| DOI                  | 10.17487/RFC9606                                   |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9606/           |
 
 ## 1. Overview and Scope
 
@@ -40,11 +40,11 @@ Resolver selection algorithms and user-facing policy presentation are explicitly
 
 ## 4. Initial Registered Keys (Section 5)
 
-| Key | Syntax | Meaning and Normative Rules |
-| --- | --- | --- |
-| `qnamemin` | Boolean (no `=`) | Optional. Presence indicates the resolver enables QNAME minimisation (RFC 9156) to reduce privacy-sensitive data sent to authoritative servers. |
-| `exterr` | Comma-separated codes/ranges (e.g., `15-17`, `4,15-17`) | Optional. Lists Extended DNS Error (EDE, RFC 8914) INFO-CODE decimal values the resolver can return (ranges use `-`; non-contiguous entries are comma-separated). If an unlisted EDE is received, clients may re-query `RESINFO` and discard inaccurate resolver info on persistent mismatch; resolvers updating capabilities may close TLS to prompt re-fetch. |
-| `infourl` | `https://...` URL | Optional. Diagnostic URL for IT staff pointing to unstructured resolver information (e.g., DoH APIs, HTTP status codes, problem reporting). Server MUST support only `text/html`. Client MUST reject non-`https` schemes and ignore invalid URLs. |
+| Key        | Syntax                                                  | Meaning and Normative Rules                                                                                                                                                                                                                                                                                                                                     |
+| ---------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `qnamemin` | Boolean (no `=`)                                        | Optional. Presence indicates the resolver enables QNAME minimisation (RFC 9156) to reduce privacy-sensitive data sent to authoritative servers.                                                                                                                                                                                                                 |
+| `exterr`   | Comma-separated codes/ranges (e.g., `15-17`, `4,15-17`) | Optional. Lists Extended DNS Error (EDE, RFC 8914) INFO-CODE decimal values the resolver can return (ranges use `-`; non-contiguous entries are comma-separated). If an unlisted EDE is received, clients may re-query `RESINFO` and discard inaccurate resolver info on persistent mismatch; resolvers updating capabilities may close TLS to prompt re-fetch. |
+| `infourl`  | `https://...` URL                                       | Optional. Diagnostic URL for IT staff pointing to unstructured resolver information (e.g., DoH APIs, HTTP status codes, problem reporting). Server MUST support only `text/html`. Client MUST reject non-`https` schemes and ignore invalid URLs.                                                                                                               |
 
 ### Example Record (Section 6)
 

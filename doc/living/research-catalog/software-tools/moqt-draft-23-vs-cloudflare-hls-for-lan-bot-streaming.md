@@ -51,15 +51,15 @@ For streaming a LAN bot's live video feed to `~50+` concurrent viewers inside a 
 
 ## Benchmarks, Latency & Protocol Matrix
 
-| Criterion | Classic HLS (Cloudflare) | LL-HLS (Cloudflare) | `MOQT` (`WebTransport`, `moq-rs`) | WebRTC SFU (e.g., `mediasoup`) |
-| :--- | :--- | :--- | :--- | :--- |
-| **Glass-to-Glass Latency** | `15–30s` | `2–5s` (`PART-HOLD-BACK >= 3`) | `<0.5–1.0s` (sub-second) | `0.2–0.5s` |
-| **Discord Activity Proxy Support** | Native via URL Mappings | Native via URL Mappings (HTTP/2) | Blocked / requires direct H3 `CONNECT` | Blocked / requires direct UDP/ICE/TURN |
-| **50–500+ Viewer Fan-Out Cost** | CDN-cached; negligible origin load | CDN-cached; ~`7.2k` req/hr/viewer (`1s` parts) | Relay deduplication; single uplink | ~`250` A/V viewers/core; SFU bandwidth |
-| **Wire Stability (Dec 2026)** | RFC 8216 (stable) | Mature Apple/CDN standard | Rapidly churning (`moq-rs` on `draft-18` vs. `draft-23`) | Mature W3C/IETF standard |
-| **Browser Codec / Player Stack** | `hls.js` / native Safari | `hls.js` LL-HLS / native Safari | `WebTransport` + WebCodecs (`moq-js`) | Native `RTCPeerConnection` |
+| Criterion                          | Classic HLS (Cloudflare)           | LL-HLS (Cloudflare)                            | `MOQT` (`WebTransport`, `moq-rs`)                        | WebRTC SFU (e.g., `mediasoup`)         |
+| :--------------------------------- | :--------------------------------- | :--------------------------------------------- | :------------------------------------------------------- | :------------------------------------- |
+| **Glass-to-Glass Latency**         | `15–30s`                           | `2–5s` (`PART-HOLD-BACK >= 3`)                 | `<0.5–1.0s` (sub-second)                                 | `0.2–0.5s`                             |
+| **Discord Activity Proxy Support** | Native via URL Mappings            | Native via URL Mappings (HTTP/2)               | Blocked / requires direct H3 `CONNECT`                   | Blocked / requires direct UDP/ICE/TURN |
+| **50–500+ Viewer Fan-Out Cost**    | CDN-cached; negligible origin load | CDN-cached; ~`7.2k` req/hr/viewer (`1s` parts) | Relay deduplication; single uplink                       | ~`250` A/V viewers/core; SFU bandwidth |
+| **Wire Stability (Dec 2026)**      | RFC 8216 (stable)                  | Mature Apple/CDN standard                      | Rapidly churning (`moq-rs` on `draft-18` vs. `draft-23`) | Mature W3C/IETF standard               |
+| **Browser Codec / Player Stack**   | `hls.js` / native Safari           | `hls.js` LL-HLS / native Safari                | `WebTransport` + WebCodecs (`moq-js`)                    | Native `RTCPeerConnection`             |
 
-*Source grounding*: [Fora Soft 2026](https://www.forasoft.com/blog/article/webrtc-video-steaming-app-vs-hls), [Discord Activities Networking](https://docs.discord.com/developers/activities/development-guides/networking), [`cloudflare/moq-rs`](https://github.com/cloudflare/moq-rs).
+_Source grounding_: [Fora Soft 2026](https://www.forasoft.com/blog/article/webrtc-video-steaming-app-vs-hls), [Discord Activities Networking](https://docs.discord.com/developers/activities/development-guides/networking), [`cloudflare/moq-rs`](https://github.com/cloudflare/moq-rs).
 
 ## Trade-Offs, Failure Modes & Mitigations
 

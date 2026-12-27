@@ -62,7 +62,8 @@ REGISTRY=(
 )
 
 # Sanctioned push exceptions: workflows whose non-main push trigger is
-# sanctioned by name in ci-policy.md. Exactly one entry:
+# sanctioned by name in ci-policy.md. The payment exception is checked
+# separately against its entire push block (#32587).
 # rebuild-flake-lock.yml is not CI — it is the automation half of the
 # laptop repo-keeper handoff (#12520), and a push to rebuild/** is its
 # input mechanism (sanction recorded in ci-policy.md, 2026-12-01,
@@ -71,6 +72,7 @@ REGISTRY=(
 # non-main push still fails.
 SANCTIONED_PUSH_EXCEPTIONS=(
   "rebuild-flake-lock.yml"
+  "id-payment-fuzz.yml"
 )
 
 # Waivers: workflow-file|tier-leg|phase issue. Each waiver records a
@@ -895,6 +897,28 @@ for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
     fi
     if [ "$allowed" -ne 1 ]; then
       printf '::error::PR-derived trigger forbidden outside the path-limited id-docs and deploy-flake-checks exceptions: %q\n' "$wf"
+      fail=1
+    fi
+  fi
+  if [[ $(basename "$wf") == id-payment-fuzz.yml ]]; then
+    # Guard against wider filters and silently removing the gate.
+    actual="$(awk '/^  push:/ {p=1} /^  workflow_dispatch:/ {p=0} p {print}' "$wf")"
+    expected="$(cat <<'PAYMENTS'
+  push:
+    branches: ["**"]
+    paths:
+      - "pkgs/id-explorer/src/payments/**"
+      - "pkgs/id-explorer/player/isolation/conditions.mjs"
+      - "pkgs/id-explorer/test/payment*.mjs"
+      - "pkgs/id-explorer/test/payments/**"
+      - "pkgs/id-explorer/test/payment-fuzz/**"
+      - ".github/workflows/id-payment-fuzz.yml"
+      - ".github/scripts/id-payment-*.sh"
+PAYMENTS
+)"
+    if [[ "$actual" != "$expected" ]] || ! grep -qF 'id-payment-fuzz.yml' "$POLICY" ||
+      ! printf '%s\n' "$triggers" | grep -qx push; then
+      printf '::error::Expected the exact #32587 payment push trigger: %q\n' "$wf"
       fail=1
     fi
   fi

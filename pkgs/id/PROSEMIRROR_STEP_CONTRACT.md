@@ -126,8 +126,56 @@ keep their own codecs. Graph IDs use the canonical
 IDs, author keys and node IDs use 32 bytes shown as lowercase hex. Reject
 unknown fields and duplicate keys. Only project exactly representable
 integers to JSON. Never round a native counter. Schema validation
-alone confers no authority. Live persistence and CLI resolution still need
-implementation.
+alone confers no authority.
+
+### Private host and local lookup
+
+Select one private collection per authenticated local principal. Keep the
+[document log](crates/id-store/src/collab_graph.rs) in `collab.redb` at
+its root. The store does not apply a remote principal's grants. The host
+must select the collection and check access before serving any data.
+The local CLI refuses group documents pending membership checks.
+
+Use [the editor adapter](web/src/collab-graph.ts) with a trusted
+`GraphHost` and explicit enablement. The native
+[session bridge](crates/id-web/src/collab/graph.rs) requires an independent
+authorization check, the signed note creation and revision records, and
+the pinned full editor transform. Keep one bridge per session. The caller
+owns the author key and signs a position before durable acceptance. Send
+the original MessagePack frame and the signed header together to the host.
+Only publish an acknowledgement after acceptance. A failure while writing
+the acknowledgement cannot roll back an accepted operation.
+
+For namespace documents, call
+[`GraphStore::bind_document`](src/graph/document.rs) with the verified
+document ID and the namespace signer. Only the descriptor and the signed
+association enter the portable collection. The raw editor state and
+author log stay in the document store. After closing the writer, read
+the same local collection by exact ID or by publisher key and path.
+
+```sh
+id cat --document-store "$collection" --document-key "$note_owner" "$doc"
+id cat --document-store "$collection" --document-key "$note_owner" --document-owner "$publisher" notes/team
+id cat --document-store "$collection" --document-key "$note_owner" --document-head "$revision" "$doc"
+```
+
+Pin the trusted note owner's public key separately from the alias signer.
+The note signature verifies the revision. Local filesystem permissions
+and the host's per-principal collection provide read access. Knowing a
+public key does not grant access to the host. Unverified imported
+projections stay unavailable even when their content hash matches.
+
+The output is the verified checkpoint's exact UTF-8 PM JSON with no added
+newline. Pending steps require session catch-up. A signed name with several
+winning bindings is ambiguous. A document with several heads requires a
+revision pin or explicit merge. A failed read never falls back to the
+ordinary file or network resolver.
+
+The integration checks exchange a synthetic two-step edit between the real
+editor and Rust host. The producer and consumer use fresh paths within one
+runner. `ID_PM_FOLD_CLI` selects a test-only pinned process. No route
+executes a process named by the editor or a remote peer. The host's
+identity credentials and note authorization are fixtures in these tests.
 
 ### 1. Descriptor
 
@@ -300,3 +348,47 @@ A full integration run must additionally verify these outcomes.
 | Concurrent writers | Catch-up follows the host sequence. Reordering, a bad signer or altered body fails at the affected batch. Preserve competing heads through range sync. |
 | Session close and retry | Exactly one host-signed entry, correct batch range or null, and no cursor graph objects. |
 | Replay labels | Live is captured-only. Complete verified closed history is class 1. Name the missing range for class 2 when state survives elsewhere. Lost state is class 3. Withheld evidence and invalid signatures are separate from lost state. |
+
+### Fleet proof for the private host
+
+For a fresh sparse checkout, run the following in the Fleet runner from
+the repository root on the pushed SHA. Include the pinned Rust toolchain
+and Bun in the runner environment. Cargo reads files under `contract` and
+`nix` during compilation. TypeScript also imports `browser/src`. For an
+Explorer payment regression run on this runner, install Explorer's Node
+dependencies before running the Worker suites. The fuzzer itself needs
+no npm install.
+
+```sh
+set -eu
+git sparse-checkout add pkgs/id pkgs/id-explorer
+cd pkgs/id
+out=$(mktemp -d)
+export ID_GRAPH_COLLECTION="$out/collection"
+mkdir "$ID_GRAPH_COLLECTION"
+export ID_PM_FOLD_CLI="$PWD/web/src/test-fixtures/fold-graph-editor.ts"
+(
+  cd web
+  bun install --frozen-lockfile
+  bun run typecheck
+  bun run test src/collab-graph-editor.test.ts src/collab-graph.test.ts src/collab.test.ts src/editor.test.ts src/collab-step-budget.test.ts src/prosemirror-step-corpus.test.ts
+  ID_GRAPH_EDITOR_WRITE="$out/seed.json" bun run test src/collab-graph-native.test.ts
+)
+cargo test --locked -p id-store --lib collab_graph
+cargo test --locked -p id-store --test collab_graph --test collab_witness
+ID_GRAPH_EDITOR_WRITE="$out/seed.json" ID_GRAPH_EDITOR_READ="$out/receipts.json" \
+  cargo test --locked -p id-web --lib collab::graph -- --include-ignored
+(cd web && ID_GRAPH_EDITOR_READ="$out/receipts.json" bun run test src/collab-graph-native.test.ts)
+cargo test --locked -p id-cli --lib test_cli_parse_cat
+cargo test --locked -p id --no-default-features --lib graph::document::tests
+ID_GRAPH_EDITOR_READ="$out/receipts.json" \
+  cargo test --locked -p id --no-default-features --test collab_graph_cat -- --include-ignored
+```
+
+Each invocation of the editor exchange runs one direction. Require both
+directions and the native test in the same checkout. The input and receipt
+files and private collection must be new. The CLI reads the same closed
+collection by graph ID, signed name and revision pin. Its stdout must
+match the editor bytes exactly. A mismatched owner must get no bytes. The explicit native tests use a pinned editor fixture
+and synthetic signing identities. They neither publish a collection nor
+enable an HTTP endpoint.
