@@ -53,7 +53,7 @@ export function provisionalAdmission(ledger, policy, intent, ticket, market) {
       return;
     }
     if (market) {
-      check(intent.ops.length === 1 && intent.ops[0].kind === "marketplace-order" && market.current());
+      check(intent.ops.length === 1 && (market.escrow || intent.ops[0].kind === "marketplace-order") && market.current());
       acceptProvisional(service.policy, { kind: "purchase", to: market.record.seller, purpose: market.record.purpose });
       return;
     }

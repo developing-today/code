@@ -74,7 +74,7 @@ function compensate(from, to, previous) {
   merge(to, take(from, rest));
 }
 
-async function verifyPrefix({ unit, operator, authority, checkpoint, journal, resolve }) {
+export async function verifyPrefix({ unit, operator, authority, checkpoint, journal, resolve }) {
   const { record, signature, binding } = checkpoint;
   const name = "u-" + operator + "/ledger/" + commitment("unit", unit).split(".").at(-1) + "/" + record.count;
   check(record.unit === unit && record.operator === operator && record.authority === authority &&
@@ -104,7 +104,7 @@ async function verifyPrefix({ unit, operator, authority, checkpoint, journal, re
   return settled;
 }
 
-async function checkedRecord({ unit, operator, authority, resolve, lookup, journal }, event, objects) {
+export async function checkedRecord({ unit, operator, authority, resolve, lookup, journal }, event, objects) {
   const { tx_id } = event.record;
   const current = structuredClone(await lookup(unit, tx_id));
   const object = objects.get(current?.recording);
@@ -214,7 +214,7 @@ function replay(unit, trueUnit, entitlements, exchange, treasury) {
           exchanges.add(leg.exchange_id);
         }
         holds.set(hold_id, { from, to, custodian, parts: take(wallet(from), amount, origin),
-          origin, holder: leg.from, exchange_id: leg.exchange_id });
+          origin, holder: leg.from, exchange_id: leg.exchange_id, released: new Map() });
       } else if (kind === "release" || kind === "refund") {
         const hold = holds.get(hold_id);
         check(hold);
@@ -224,9 +224,18 @@ function replay(unit, trueUnit, entitlements, exchange, treasury) {
         to = await address(to, postings[pos + 1]?.account);
         await address(kind === "release" ? hold.to : hold.from, to);
         line(hold.custodian, -amount, "held");
-        line(to, amount);
+        const cost = amountOf(leg.fee ?? "0", true);
+        check(cost <= amount && (!cost || (kind === "release" && graphId(leg.order_id))));
+        line(to, amount - cost);
+        if (kind === "release" && graphId(leg.order_id)) line("fees", cost, "available", "fee");
         const delivered = take(hold.parts, amount);
-        if (kind === "release") await capture(delivered);
+        if (kind === "release") {
+          // A grant earned by the final milestone depends on every
+          // purchase used in this order, including earlier fee shares.
+          merge(hold.released, delivered);
+          await capture(leg.order_id ? hold.released : delivered);
+          merge(wallet("fees"), take(delivered, cost));
+        }
         merge(wallet(to), delivered);
       } else if (kind === "reversal") {
         const sale = sales.get(leg.reversal_of);

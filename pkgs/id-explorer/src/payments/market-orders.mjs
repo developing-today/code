@@ -81,6 +81,11 @@ function advance(order, id, record, operator) {
     case "deliver":
       check(state === "funded" && (actor === seller || admin));
       return { ...next, state: "delivered", delivery: evidence };
+    case "resolve":
+      // The outer default or a signed case can dispose of the money
+      // without claiming delivery or fabricating a digital entitlement.
+      check(!instant && state === "funded" && admin && !order.delivery);
+      return { ...next, state: "completed", settlement: evidence };
     case "complete":
       check((state === "delivered" && (actor === buyer || admin)) || (state === "disputed" && admin));
       if (instant) check(order.delivery && evidence === funding);

@@ -148,6 +148,7 @@ export function stage(ops, view, now, fees = { bps: 0, flat: "0" }, tx_id) {
         post(custodian, "held", amount, kind);
         holds.set(hold_id, { hold_id, owner: from, beneficiary: to, custodian, conditions, expires,
           ...(op.minted && { minted: true }),
+          ...(op.order_id && { order_id: op.order_id }),
           ...(op.exchange_id && { purchase_id: op.purchase_id, issuance: op.issuance }),
           on_expiry, remaining: op.amount, amount: op.amount, state: "open" });
         break;
@@ -160,9 +161,16 @@ export function stage(ops, view, now, fees = { bps: 0, flat: "0" }, tx_id) {
           "hold-party-mismatch");
         const left = BigInt(hold.remaining) - amount;
         requireLedger(left >= 0n, "overdrawn-hold");
-        if (now >= hold.expires) requireLedger(kind === hold.on_expiry && left === 0n, "hold-expired");
+        // Market admission replays the signed deadlines and any decision
+        // in the same commit. Generic holds have only their outer default.
+        requireLedger(op.order_id === hold.order_id, "hold-order-mismatch");
+        if (!hold.order_id && now >= hold.expires)
+          requireLedger(kind === hold.on_expiry && left === 0n, "hold-expired");
+        const fee = amountOf(op.fee ?? "0", true);
+        requireLedger(fee <= amount && (!fee || (kind === "release" && hold.order_id)), "bad-escrow-fee");
         post(hold.custodian, "held", -amount, kind);
-        post(to, "available", amount, kind);
+        post(to, "available", amount - fee, kind);
+        if (kind === "release" && hold.order_id) post("fees", "available", fee, "fee");
         holds.set(hold_id, { ...hold, remaining: String(left), state: left ? "open" : "closed" });
         break;
       }

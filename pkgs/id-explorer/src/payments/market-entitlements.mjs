@@ -2,6 +2,7 @@
 // classification or availability of the bytes. The content host applies
 // its own visibility, provenance and closure checks on every use.
 import { descriptor, digest } from "../../graph/pack.mjs";
+import { isEscrowAudit } from "./escrow-audit.mjs";
 import { isMarketOrder } from "./market-orders.mjs";
 import { commitment, verifies } from "./signing.mjs";
 import { amountOf, identifier, publicKey, requireLedger } from "./stage.mjs";
@@ -56,11 +57,12 @@ function target(order) {
     return order.funding;
   }
   // A funding hold is not payment to the seller.
-  check(order.state === "completed" && graphId(order.settlement) && order.settlement !== order.funding);
+  check(order.state === "completed" && graphId(order.delivery) &&
+    graphId(order.settlement) && order.settlement !== order.funding);
   return order.settlement;
 }
 
-function amounts(order, result) {
+function amounts(order, result, hold) {
   const { id, buyer, seller, amount, fee, fees, purpose } = order;
   const listing = order.listing === null ? null : order.listing_id;
   check(same(result.market, { order: id, listing, buyer, seller, amount, fee, fees, purpose }));
@@ -68,6 +70,15 @@ function amounts(order, result) {
   check(Number.isInteger(fees.bps) && fees.bps >= 0 && fees.bps <= 10_000 &&
     charge === cost * BigInt(fees.bps) / 10_000n + amountOf(fees.flat, true) && charge <= cost);
   const instant = order.fulfilment === "instant-digital";
+  if (hold) {
+    // A single final posting can be only the last fraction of the
+    // purchase. The authenticated replay checked each posting and fee.
+    check(!instant && same(result.market, hold.market) && result.escrow?.agreement === hold.agreement &&
+      hold.state === "closed" && hold.settlement === result.tx_id && hold.released === amount &&
+      hold.refunded === "0" && hold.entries.at(-1).digest === commitment("outputs", result));
+    return;
+  }
+  check(!result.escrow);
   const kind = instant ? "marketplace-order" : "release";
   check(same(result.outputs, [
     { kind, account: instant ? buyer : "escrow", balance: instant ? "available" : "held", amount: "-" + amount },
@@ -91,9 +102,9 @@ function deliveryRecord(order, tx_id, operator, ids) {
 }
 
 export class MarketEntitlements {
-  #storage; #orders; #registry; #authority; #operator; #sign; #lookup; #revoked; #eligible;
+  #storage; #orders; #registry; #authority; #operator; #sign; #lookup; #revoked; #eligible; #escrow;
 
-  constructor(storage, { orders, registry, operator, authority, sign, lookup, revoked, eligible }) {
+  constructor(storage, { orders, registry, operator, authority, sign, lookup, revoked, eligible, escrow }) {
     check(publicKey(operator) && (publicKey(authority) || typeof authority === "function") &&
       [sign, lookup, revoked, eligible].every(fn => typeof fn === "function"));
     this.#storage = storage;
@@ -105,6 +116,7 @@ export class MarketEntitlements {
     this.#lookup = lookup;
     this.#revoked = revoked;
     this.#eligible = eligible;
+    this.#escrow = escrow;
     this.#sql(`CREATE TABLE IF NOT EXISTS market_deliveries(
       id TEXT PRIMARY KEY, order_id TEXT NOT NULL UNIQUE, tx_id TEXT NOT NULL UNIQUE, data TEXT NOT NULL)`);
     this.#sql(`CREATE TABLE IF NOT EXISTS market_grants(
@@ -140,6 +152,18 @@ export class MarketEntitlements {
       this.#registry.policy(order.unit, { includeFrozen: true })?.operator === this.#operator);
   }
 
+  #hold(order) {
+    const audit = this.#escrow?.(order.unit);
+    check(isEscrowAudit(audit) && audit.unit === order.unit && audit.operator === this.#operator &&
+      audit.authority === this.#authority(order.unit));
+    const hold = audit.order(order.id);
+    check(hold && order.fulfilment !== "instant-digital" && hold.funding === order.funding &&
+      hold.currency_id === this.#registry.head(order.unit)?.id && hold.terms === order.terms &&
+      hold.from === order.buyer && hold.to === order.seller && hold.amount === order.amount &&
+      hold.market.listing === (order.listing === null ? null : order.listing_id));
+    return hold;
+  }
+
   async #payment(id) {
     const order = this.#orders.head(id);
     check(isMarketOrder(order) && order.id === id && await this.#orders.verify(id));
@@ -154,7 +178,8 @@ export class MarketEntitlements {
       (order.fulfilment !== "instant-digital" || record.at < order.valid_until) &&
       proof.reversed_by === null && proof.digest === commitment("outputs", record) &&
       await verifies(authority, signature, "outputs", record));
-    amounts(order, record);
+    const replay = order.fulfilment !== "instant-digital" && (record.escrow || this.#escrow);
+    amounts(order, record, replay ? this.#hold(order) : null);
     this.#current(order, authority, currency);
     return { order, proof, currency, authority, tx_id };
   }
@@ -232,15 +257,27 @@ export class MarketEntitlements {
   // #32556 replay needs the exact historical set, including withdrawn
   // grants. An incomplete marketplace delivery must block the replay.
   entitlements = async ({ unit, tx_id, index, leg }) => {
-    if (leg.kind !== "marketplace-order") return [];
+    const release = leg.kind === "release" && leg.order_id !== undefined;
+    if (!release && leg.kind !== "marketplace-order") return [];
     check(index === 0 && graphId(tx_id) && graphId(leg.order_id));
+    const order = this.#orders.head(leg.order_id);
+    check(isMarketOrder(order) && order.unit === unit && order.buyer === leg.from && order.seller === leg.to &&
+      (leg.listing_id ?? null) === (order.listing === null ? null : order.listing_id) &&
+      await this.#orders.verify(order.id));
+    if (release) {
+      const hold = this.#hold(order);
+      const entry = hold.entries.find(item => item.tx_id === tx_id);
+      check(hold.hold_id === leg.hold_id && entry?.kind === "release" &&
+        entry.amount === leg.amount && entry.fee === (leg.fee ?? "0"));
+      if (hold.settlement !== tx_id || hold.refunded !== "0") return [];
+      check(hold.released === order.amount && order.settlement === tx_id);
+      if (!order.delivery) return [];
+    } else {
+      check(order.fulfilment === "instant-digital" && order.funding === tx_id &&
+        order.amount === leg.amount && (leg.fee ?? "0") === order.fee);
+    }
     const row = this.#sql("SELECT * FROM market_deliveries WHERE tx_id=?", tx_id)[0];
     check(row?.order_id === leg.order_id);
-    const order = this.#orders.head(row.order_id);
-    check(isMarketOrder(order) && order.funding === tx_id && order.unit === unit &&
-      order.amount === leg.amount && order.buyer === leg.from && order.seller === leg.to &&
-      (leg.listing_id ?? null) === (order.listing === null ? null : order.listing_id) &&
-      (leg.fee ?? "0") === order.fee && await this.#orders.verify(order.id));
     const ids = await this.#bundle(row);
     for (const id of ids) {
       await verifyMarketEntitlement(this.grant(id), { unit, tx_id, order: row.order_id,
