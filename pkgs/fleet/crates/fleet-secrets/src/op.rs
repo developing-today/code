@@ -170,6 +170,21 @@ impl OpSource {
     /// credential is the same self-loaded service-account token as
     /// [`OpSource::from_environment`].
     pub fn from_config(config: &fleet_config::Config) -> Option<OpSource> {
+        let (vault, field) = Self::configured_vault_field(config, None);
+        Self::from_values(
+            vault.as_deref(),
+            field.as_deref(),
+            Box::new(OpTokenRunner::from_environment()),
+        )
+    }
+
+    /// Resolve the vault and field shared by the Connect and CLI
+    /// sources. An explicit per-call vault wins, then the environment,
+    /// then the config aliases.
+    pub(crate) fn configured_vault_field(
+        config: &fleet_config::Config,
+        selected_vault: Option<&str>,
+    ) -> (Option<String>, Option<String>) {
         let env_vault = std::env::var(Self::VAULT_ENV)
             .ok()
             .map(|v| v.trim().to_string())
@@ -178,13 +193,14 @@ impl OpSource {
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty());
-        let vault = env_vault.or_else(|| config.secrets_op_vault());
+        let vault = selected_vault
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_string)
+            .or(env_vault)
+            .or_else(|| config.secrets_op_vault());
         let field = env_field.or_else(|| config.secrets_op_field());
-        Self::from_values(
-            vault.as_deref(),
-            field.as_deref(),
-            Box::new(OpTokenRunner::from_environment()),
-        )
+        (vault, field)
     }
 
     /// The backup-path source (#17140): [`OpSource::from_config`]
@@ -200,11 +216,7 @@ impl OpSource {
             return Some(op);
         }
         op_service_account_token()?;
-        let field = std::env::var(Self::FIELD_ENV)
-            .ok()
-            .map(|f| f.trim().to_string())
-            .filter(|f| !f.is_empty())
-            .or_else(|| config.secrets_op_field());
+        let (_, field) = Self::configured_vault_field(config, None);
         Self::discover(
             Box::new(OpTokenRunner::from_environment()),
             field.as_deref(),
@@ -239,7 +251,7 @@ impl OpSource {
         Self::from_values(Some(names[0]), field, runner)
     }
 
-    fn is_segment(s: &str) -> bool {
+    pub(crate) fn is_segment(s: &str) -> bool {
         !s.is_empty()
             && !s
                 .chars()

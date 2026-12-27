@@ -45,9 +45,11 @@ impl OpConnectSource {
             .trim_end_matches('/')
             .to_string();
         let token_file = token_file.filter(|path| !path.as_os_str().is_empty())?;
-        let vault = vault.map(str::trim).filter(|value| valid_segment(value))?;
+        let vault = vault
+            .map(str::trim)
+            .filter(|value| OpSource::is_segment(value))?;
         let field = match field.map(str::trim).filter(|value| !value.is_empty()) {
-            Some(value) if valid_segment(value) => value,
+            Some(value) if OpSource::is_segment(value) => value,
             Some(_) => return None,
             None => OpSource::DEFAULT_FIELD,
         };
@@ -82,21 +84,7 @@ impl OpConnectSource {
         if !config.secrets_op_connect_read() {
             return None;
         }
-        let env_vault = std::env::var(OpSource::VAULT_ENV)
-            .ok()
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty());
-        let env_field = std::env::var(OpSource::FIELD_ENV)
-            .ok()
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty());
-        let vault = selected_vault
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-            .or(env_vault)
-            .or_else(|| config.secrets_op_vault());
-        let field = env_field.or_else(|| config.secrets_op_field());
+        let (vault, field) = OpSource::configured_vault_field(config, selected_vault);
         Self::from_values(
             config.secrets_op_connect_url().as_deref(),
             config.secrets_op_connect_token_file(),
@@ -216,7 +204,7 @@ impl OpConnectSource {
         let url = format!(
             "{}/v1/vaults/{vault_id}/items?filter={}",
             self.base_url,
-            percent_encode_query_value(&filter)
+            super::percent_encode_query_value(&filter)
         );
         let response = self.request_json(&url, token, name, "item list")?;
         let items = response
@@ -279,31 +267,11 @@ impl SecretSource for OpConnectSource {
     }
 }
 
-fn valid_segment(value: &str) -> bool {
-    !value.is_empty()
-        && !value.chars().any(|character| {
-            character == '/' || character == '?' || character == '#' || character.is_control()
-        })
-}
-
 fn valid_connect_id(value: &str) -> bool {
     value.len() == 26
         && value
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
-}
-
-fn percent_encode_query_value(value: &str) -> String {
-    let mut output = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                output.push(byte as char)
-            }
-            _ => output.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    output
 }
 
 #[cfg(test)]

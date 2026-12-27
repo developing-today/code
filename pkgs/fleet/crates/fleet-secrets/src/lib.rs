@@ -923,14 +923,8 @@ impl Resolver {
                 Resolver::new(sources)
             }
             StoreKind::OnePassword => {
-                let vault = selection
-                    .vault
-                    .clone()
-                    .or_else(|| std::env::var(OpSource::VAULT_ENV).ok())
-                    .or_else(|| config.secrets_op_vault());
-                let field = std::env::var(OpSource::FIELD_ENV)
-                    .ok()
-                    .or_else(|| config.secrets_op_field());
+                let (vault, field) =
+                    OpSource::configured_vault_field(config, selection.vault.as_deref());
                 let mut sources: Vec<Box<dyn SecretSource>> = Vec::new();
                 if let Some(connect) = OpConnectSource::from_config(config, vault.as_deref()) {
                     sources.push(Box::new(connect));
