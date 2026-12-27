@@ -1,169 +1,23 @@
-//! Property-based tests for [`id_worlds::world`] audit log / OTLP export /
-//! grants replay (`src/world/audit.rs`) and [`id_worlds::world::spill_pool`]
+//! Property-based tests for [`id_worlds::world::spill_pool`]
 //! (`src/world/spill_pool.rs`) (Wave 60 audit, Refs #20785).
+//!
+//! REMOVED-PREMISE excision (fix-forward r10): the audit-log / OTLP export /
+//! grants-replay half of this series was excised. It constructed
+//! `world::AuditRecord`, which is `pub(crate)` by design on current main
+//! (`pub(crate) struct AuditRecord` in `src/world/actor.rs`, re-exported only
+//! `pub(crate)` in `src/world/mod.rs`) with no public constructor, and read its
+//! `pub(crate)` fields; landing it would require widening production
+//! visibility, which the fix-forward lane never does. The spill_pool half
+//! below is unchanged from the published series.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-
-use std::collections::BTreeSet;
 
 use id_worlds::world::spill_pool::{
     FAILOVER_REVOKE_REASON, FailoverCause, FailoverPlanError, LeaseAction, PoolMember,
     READER_OBSERVATION_CYCLES, SpillPool,
 };
-use id_worlds::world::{
-    AuditRecord, DO_WRITE_LEASE_HOLDER, GrantsState, JournalEntry, WorldAuditLog, WriteLease,
-    export_otlp_json, replay_grants,
-};
+use id_worlds::world::{DO_WRITE_LEASE_HOLDER, JournalEntry, WriteLease};
 use proptest::prelude::*;
-
-const MAX_RETAINED_AUDIT_RECORDS: usize = 4096;
-
-fn make_audit_record(
-    timestamp_ms: u64,
-    world_id: String,
-    actor: String,
-    action: String,
-    outcome: String,
-    correlation_id: String,
-    parameters: serde_json::Value,
-) -> AuditRecord {
-    AuditRecord {
-        schema_version: 2,
-        timestamp_ms,
-        world_id: world_id.clone(),
-        actor,
-        action,
-        parameters,
-        outcome,
-        target: world_id,
-        correlation_id,
-    }
-}
-
-#[derive(Clone, Debug)]
-enum AuditOp {
-    UpdateCaps {
-        accepted: bool,
-        revoke: Vec<String>,
-        grant: Vec<String>,
-    },
-    SetCapsCeiling {
-        accepted: bool,
-        ceiling: Vec<String>,
-    },
-    ProviderUse {
-        outcome: String,
-        capability: String,
-    },
-    OtherAdmin {
-        accepted: bool,
-    },
-}
-
-fn cap_name_strategy() -> impl Strategy<Value = String> {
-    prop::sample::select(vec![
-        "kv".to_owned(),
-        "blob".to_owned(),
-        "notify".to_owned(),
-        "http.fetch".to_owned(),
-        "ws.connect".to_owned(),
-        "*".to_owned(),
-    ])
-}
-
-fn audit_op_strategy() -> impl Strategy<Value = AuditOp> {
-    prop_oneof![
-        (
-            any::<bool>(),
-            prop::collection::vec(cap_name_strategy(), 0..4),
-            prop::collection::vec(cap_name_strategy(), 0..4),
-        )
-            .prop_map(|(accepted, revoke, grant)| AuditOp::UpdateCaps {
-                accepted,
-                revoke,
-                grant,
-            }),
-        (
-            any::<bool>(),
-            prop::collection::vec(cap_name_strategy(), 0..4),
-        )
-            .prop_map(|(accepted, ceiling)| AuditOp::SetCapsCeiling { accepted, ceiling }),
-        (
-            prop::sample::select(vec![
-                "first_use_grant".to_owned(),
-                "allowed".to_owned(),
-                "denied".to_owned(),
-            ]),
-            cap_name_strategy(),
-        )
-            .prop_map(|(outcome, capability)| AuditOp::ProviderUse {
-                outcome,
-                capability,
-            }),
-        any::<bool>().prop_map(|accepted| AuditOp::OtherAdmin { accepted }),
-    ]
-}
-
-fn op_to_record(idx: usize, op: &AuditOp) -> AuditRecord {
-    let ts = 1_700_000_000_000u64.saturating_add(u64::try_from(idx).unwrap());
-    match op {
-        AuditOp::UpdateCaps {
-            accepted,
-            revoke,
-            grant,
-        } => make_audit_record(
-            ts,
-            "world-prop".to_owned(),
-            "admin".to_owned(),
-            "UpdateCaps".to_owned(),
-            if *accepted {
-                "accepted".to_owned()
-            } else {
-                "refused".to_owned()
-            },
-            format!("corr:{idx}"),
-            serde_json::json!({"revoke": revoke, "grant": grant}),
-        ),
-        AuditOp::SetCapsCeiling { accepted, ceiling } => make_audit_record(
-            ts,
-            "world-prop".to_owned(),
-            "admin".to_owned(),
-            "SetCapsCeiling".to_owned(),
-            if *accepted {
-                "accepted".to_owned()
-            } else {
-                "denied".to_owned()
-            },
-            format!("corr:{idx}"),
-            serde_json::json!({"ceiling": ceiling}),
-        ),
-        AuditOp::ProviderUse {
-            outcome,
-            capability,
-        } => make_audit_record(
-            ts,
-            "world-prop".to_owned(),
-            "guest".to_owned(),
-            "provider_use".to_owned(),
-            outcome.clone(),
-            String::new(),
-            serde_json::json!({"capability": capability}),
-        ),
-        AuditOp::OtherAdmin { accepted } => make_audit_record(
-            ts,
-            "world-prop".to_owned(),
-            "admin".to_owned(),
-            "ReloadProgram".to_owned(),
-            if *accepted {
-                "accepted".to_owned()
-            } else {
-                "error".to_owned()
-            },
-            format!("corr:{idx}"),
-            serde_json::json!({}),
-        ),
-    }
-}
 
 fn make_eligible_member(
     pool: &mut SpillPool,
@@ -193,124 +47,6 @@ fn make_eligible_member(
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
-
-    #[test]
-    fn world_audit_log_preserves_order_and_jsonl_roundtrip(
-        ops in prop::collection::vec(audit_op_strategy(), 0..32),
-    ) {
-        let log = WorldAuditLog::new();
-        prop_assert!(log.is_empty());
-        let expected: Vec<AuditRecord> = ops
-            .iter()
-            .enumerate()
-            .map(|(idx, op)| op_to_record(idx, op))
-            .collect();
-        for rec in &expected {
-            log.record(rec.clone());
-        }
-        prop_assert_eq!(log.len(), expected.len());
-        prop_assert_eq!(log.is_empty(), expected.is_empty());
-        prop_assert_eq!(log.records(), expected);
-
-        let jsonl = log.to_jsonl();
-        let parsed: Vec<AuditRecord> = jsonl
-            .lines()
-            .map(|line| serde_json::from_str::<AuditRecord>(line).unwrap())
-            .collect();
-        prop_assert_eq!(parsed, expected);
-    }
-
-    #[test]
-    fn replay_grants_matches_reference_model(
-        ops in prop::collection::vec(audit_op_strategy(), 0..40),
-    ) {
-        let records: Vec<AuditRecord> = ops
-            .iter()
-            .enumerate()
-            .map(|(idx, op)| op_to_record(idx, op))
-            .collect();
-        let mut expected = GrantsState::default();
-        for op in &ops {
-            match op {
-                AuditOp::UpdateCaps {
-                    accepted: true,
-                    revoke,
-                    grant,
-                } => {
-                    for cap in revoke {
-                        expected.granted.remove(cap);
-                    }
-                    for cap in grant {
-                        expected.granted.insert(cap.clone());
-                    }
-                }
-                AuditOp::SetCapsCeiling {
-                    accepted: true,
-                    ceiling,
-                } => {
-                    expected.ceiling = Some(ceiling.iter().cloned().collect::<BTreeSet<_>>());
-                }
-                AuditOp::ProviderUse {
-                    outcome,
-                    capability,
-                } if outcome == "first_use_grant" => {
-                    expected.granted.insert(capability.clone());
-                }
-                _ => {}
-            }
-        }
-        prop_assert_eq!(replay_grants(&records), expected);
-    }
-
-    #[test]
-    fn export_otlp_json_maps_severity_nanos_and_correlation_id(
-        ts_ms in any::<u64>(),
-        outcome in prop::sample::select(vec![
-            "accepted".to_owned(),
-            "allowed".to_owned(),
-            "first_use_grant".to_owned(),
-            "refused".to_owned(),
-            "denied".to_owned(),
-            "error".to_owned(),
-        ]),
-        has_corr in any::<bool>(),
-    ) {
-        let corr = if has_corr {
-            "corr-42".to_owned()
-        } else {
-            String::new()
-        };
-        let rec = make_audit_record(
-            ts_ms,
-            "world-otlp".to_owned(),
-            "admin".to_owned(),
-            "UpdateCaps".to_owned(),
-            outcome.clone(),
-            corr,
-            serde_json::json!({"grant": ["kv"]}),
-        );
-        let payload = export_otlp_json(std::slice::from_ref(&rec));
-        let log_records = payload["resourceLogs"][0]["scopeLogs"][0]["logRecords"]
-            .as_array()
-            .unwrap();
-        prop_assert_eq!(log_records.len(), 1);
-        let entry = &log_records[0];
-
-        let is_success = matches!(outcome.as_str(), "accepted" | "allowed" | "first_use_grant");
-        prop_assert_eq!(entry["severityNumber"].as_u64(), Some(if is_success { 9 } else { 13 }));
-        prop_assert_eq!(
-            entry["severityText"].as_str(),
-            Some(if is_success { "INFO" } else { "WARN" })
-        );
-        let expected_nanos = u128::from(ts_ms).saturating_mul(1_000_000).to_string();
-        prop_assert_eq!(entry["timeUnixNano"].as_str(), Some(expected_nanos.as_str()));
-
-        let attrs = entry["attributes"].as_array().unwrap();
-        let has_corr_attr = attrs
-            .iter()
-            .any(|attr| attr["key"].as_str() == Some("audit.correlation_id"));
-        prop_assert_eq!(has_corr_attr, has_corr);
-    }
 
     #[test]
     fn pool_member_observation_window_consecutive_idempotent_and_reset(
@@ -517,31 +253,4 @@ proptest! {
             ]
         );
     }
-}
-
-#[test]
-fn world_audit_log_evicts_oldest_beyond_capacity() {
-    let log = WorldAuditLog::new();
-    let overflow = 37usize;
-    for idx in 0..(MAX_RETAINED_AUDIT_RECORDS + overflow) {
-        log.record(make_audit_record(
-            u64::try_from(idx).unwrap(),
-            "world-cap".to_owned(),
-            "admin".to_owned(),
-            "UpdateCaps".to_owned(),
-            "accepted".to_owned(),
-            format!("c:{idx}"),
-            serde_json::json!({}),
-        ));
-    }
-    assert_eq!(log.len(), MAX_RETAINED_AUDIT_RECORDS);
-    let records = log.records();
-    assert_eq!(
-        records.first().unwrap().timestamp_ms,
-        u64::try_from(overflow).unwrap()
-    );
-    assert_eq!(
-        records.last().unwrap().timestamp_ms,
-        u64::try_from(MAX_RETAINED_AUDIT_RECORDS + overflow - 1).unwrap()
-    );
 }
