@@ -79,7 +79,8 @@ function showSecret(record) {
   el("copy").focus();
 }
 function showBootstrapSecret(record) {
-  el("secret").textContent = "Bootstrap token: " + record.bootstrap_token + "\\nAgent ID: " + record.agent_id + "\\nExpires at: " + record.expires_at;
+  const expiresAt = typeof record.expires_at === "number" ? date(record.expires_at) : String(record.expires_at);
+  el("secret").textContent = "Bootstrap token: " + record.bootstrap_token + "\\nAgent ID: " + record.agent_id + "\\nExpires at: " + expiresAt;
   el("one-time").hidden = false;
   el("copy").focus();
 }

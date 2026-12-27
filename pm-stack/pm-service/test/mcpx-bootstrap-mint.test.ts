@@ -26,7 +26,7 @@ const owner: ResolvedPrincipal = {
 
 const mintedBody = {
   bootstrap_token: "mcpx_boot_" + "a".repeat(32),
-  expires_at: "2026-12-27T16:05:00.000Z",
+  expires_at: 1_800_000_300,
   expires_in: 300,
   agent_id: "agent-123",
   seat: "dev-agent",

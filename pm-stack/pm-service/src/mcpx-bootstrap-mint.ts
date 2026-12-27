@@ -23,7 +23,7 @@ export type BootstrapMintResult =
       status: 201;
       body: {
         bootstrap_token: string;
-        expires_at: string;
+        expires_at: number;
         expires_in: number;
         agent_id: string;
         seat: string;
