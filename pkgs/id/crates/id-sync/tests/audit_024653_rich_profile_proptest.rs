@@ -248,7 +248,7 @@ proptest! {
         let (frame, meta, decoded) = decode_rich_frame(&rich_session, &wire).unwrap();
         prop_assert_eq!(frame.flags, 0);
         prop_assert_eq!(meta.sync_state, SyncState::OfflineAuthored);
-        prop_assert_eq!(decoded, msg);
+        prop_assert_eq!(decoded.clone(), msg);
 
         // Capability-stripped Rich session refuses Prefetch hints with FeatureDisallowed.
         let mut stripped_cfg = NegotiationConfig::for_profile(WireProfile::Rich);
