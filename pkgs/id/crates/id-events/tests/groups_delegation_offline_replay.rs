@@ -3,8 +3,8 @@
 //! Defensive offline-replay verification tests for `id_events::groups::delegation` (Refs #169).
 
 use id_events::groups::{
-    Body, Create, Delegate, Delegation, Event, Key, MemberOp, Outcome, Policy, Refusal, RemoveMode,
-    Role, Template, fold,
+    Body, Create, Delegate, Delegation, Event, Key, MemberOp, Outcome, Policy, Projection, Refusal,
+    RemoveMode, Role, Template, fold,
 };
 use p2panda_core::Hash;
 
@@ -14,6 +14,12 @@ fn key(n: u8) -> Key {
 
 fn id(label: &str) -> Hash {
     Hash::digest(label.as_bytes())
+}
+
+fn outcome_of(proj: &Projection, label: &str) -> Outcome {
+    proj.outcome(&id(label))
+        .expect("fold records an outcome for every event")
+        .clone()
 }
 
 fn after(names: &[&str]) -> Vec<Hash> {
@@ -110,10 +116,10 @@ fn admin_scope_self_grant_and_non_redelegatable_chain_are_refused() {
         grant("g23", 2, g, 3, Role::Write, false, None, Some(40), &["g12"]),
     ];
     let proj = fold(&events).unwrap();
-    assert_eq!(proj.outcomes[&id("bad_admin")], Outcome::Refused(Refusal::BadScope));
-    assert_eq!(proj.outcomes[&id("bad_self")], Outcome::Refused(Refusal::BadGrantee));
-    assert_eq!(proj.outcomes[&id("g12")], Outcome::Accepted);
-    assert_eq!(proj.outcomes[&id("g23")], Outcome::Refused(Refusal::NoChain));
+    assert_eq!(outcome_of(&proj, "bad_admin"), Outcome::Refused(Refusal::BadScope));
+    assert_eq!(outcome_of(&proj, "bad_self"), Outcome::Refused(Refusal::BadGrantee));
+    assert_eq!(outcome_of(&proj, "g12"), Outcome::Applied);
+    assert_eq!(outcome_of(&proj, "g23"), Outcome::Refused(Refusal::NoChain));
 }
 
 #[test]
@@ -125,7 +131,7 @@ fn bounded_grant_fails_closed_on_untimestamped_and_expired_actions() {
         add_member("a3", 1, g, 3, Role::Write, &["a2"]),
         // Bounded redelegatable grant 1 -> 2 expiring at t = 100.
         grant("g12", 1, g, 2, Role::Write, true, Some(100), Some(50), &["a3"]),
-        // Before expiry (t = 99) => Accepted.
+        // Before expiry (t = 99) => Applied.
         grant("ok_before", 2, g, 3, Role::Write, false, None, Some(99), &["g12"]),
         // Exact boundary (t = 100) => Expired => NoChain.
         grant("refuse_at_bound", 2, g, 3, Role::Write, false, None, Some(100), &["g12"]),
@@ -133,13 +139,13 @@ fn bounded_grant_fails_closed_on_untimestamped_and_expired_actions() {
         grant("refuse_untimestamped", 2, g, 3, Role::Write, false, None, None, &["g12"]),
     ];
     let proj = fold(&events).unwrap();
-    assert_eq!(proj.outcomes[&id("ok_before")], Outcome::Accepted);
+    assert_eq!(outcome_of(&proj, "ok_before"), Outcome::Applied);
     assert_eq!(
-        proj.outcomes[&id("refuse_at_bound")],
+        outcome_of(&proj, "refuse_at_bound"),
         Outcome::Refused(Refusal::NoChain)
     );
     assert_eq!(
-        proj.outcomes[&id("refuse_untimestamped")],
+        outcome_of(&proj, "refuse_untimestamped"),
         Outcome::Refused(Refusal::NoChain)
     );
 }
@@ -150,7 +156,7 @@ fn crossing_grant_enforces_world_name_and_write_scope_ceiling() {
     let events = vec![
         create_group("g", 1, Policy::default()),
         add_member("a2", 1, g, 2, Role::Manage, &["g"]),
-        // Valid crossing (Write, non-empty world) => Accepted.
+        // Valid crossing (Write, non-empty world) => Applied.
         evt(
             "cross_ok",
             1,
@@ -219,17 +225,17 @@ fn crossing_grant_enforces_world_name_and_write_scope_ceiling() {
         ),
     ];
     let proj = fold(&events).unwrap();
-    assert_eq!(proj.outcomes[&id("cross_ok")], Outcome::Accepted);
+    assert_eq!(outcome_of(&proj, "cross_ok"), Outcome::Applied);
     assert_eq!(
-        proj.outcomes[&id("cross_manage")],
+        outcome_of(&proj, "cross_manage"),
         Outcome::Refused(Refusal::NotCrossable)
     );
     assert_eq!(
-        proj.outcomes[&id("cross_blank")],
+        outcome_of(&proj, "cross_blank"),
         Outcome::Refused(Refusal::NotCrossable)
     );
     assert_eq!(
-        proj.outcomes[&id("cross_ctrl")],
+        outcome_of(&proj, "cross_ctrl"),
         Outcome::Refused(Refusal::NotCrossable)
     );
 }
@@ -260,7 +266,7 @@ fn veto_requires_causal_visibility_and_grantor_or_manager_authority() {
             Some(35),
             Body::Veto { grant: id("g12") },
         ),
-        // Grantor of record (1) vetoing after g12 => Accepted, cutting 2 -> 3 chain.
+        // Grantor of record (1) vetoing after g12 => Applied, cutting 2 -> 3 chain.
         evt(
             "veto_ok",
             1,
@@ -273,16 +279,16 @@ fn veto_requires_causal_visibility_and_grantor_or_manager_authority() {
     ];
     let proj = fold(&events).unwrap();
     assert_eq!(
-        proj.outcomes[&id("veto_unseen")],
+        outcome_of(&proj, "veto_unseen"),
         Outcome::Refused(Refusal::UnknownGrant)
     );
     assert_eq!(
-        proj.outcomes[&id("veto_non_mgr")],
+        outcome_of(&proj, "veto_non_mgr"),
         Outcome::Refused(Refusal::NotManager)
     );
-    assert_eq!(proj.outcomes[&id("veto_ok")], Outcome::Accepted);
+    assert_eq!(outcome_of(&proj, "veto_ok"), Outcome::Applied);
     assert_eq!(
-        proj.outcomes[&id("after_veto")],
+        outcome_of(&proj, "after_veto"),
         Outcome::Refused(Refusal::NoChain)
     );
 }
@@ -316,10 +322,10 @@ fn keep_prior_removal_does_not_revive_old_grants_after_re_add() {
         grant("post_readd", 2, g, 3, Role::Write, false, None, Some(60), &["readd2"]),
     ];
     let proj = fold(&events).unwrap();
-    assert_eq!(proj.outcomes[&id("rm2")], Outcome::Accepted);
-    assert_eq!(proj.outcomes[&id("readd2")], Outcome::Accepted);
+    assert_eq!(outcome_of(&proj, "rm2"), Outcome::Applied);
+    assert_eq!(outcome_of(&proj, "readd2"), Outcome::Applied);
     assert_eq!(
-        proj.outcomes[&id("post_readd")],
+        outcome_of(&proj, "post_readd"),
         Outcome::Refused(Refusal::NoChain)
     );
 }
@@ -339,6 +345,12 @@ fn delegation_fold_is_order_independent_under_reversed_offline_replay() {
 
     let p_fwd = fold(&forward).unwrap();
     let p_rev = fold(&reversed).unwrap();
-    assert_eq!(p_fwd.outcomes, p_rev.outcomes);
-    assert_eq!(p_fwd.groups[&g].grants, p_rev.groups[&g].grants);
+    for name in ["g", "a2", "a3", "g12", "g23"] {
+        assert_eq!(outcome_of(&p_fwd, name), outcome_of(&p_rev, name));
+    }
+    assert_eq!(p_fwd.group(&g), p_rev.group(&g));
+    assert_eq!(
+        p_fwd.grants_in_force().collect::<Vec<_>>(),
+        p_rev.grants_in_force().collect::<Vec<_>>()
+    );
 }

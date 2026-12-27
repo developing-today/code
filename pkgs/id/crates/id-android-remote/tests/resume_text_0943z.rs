@@ -77,7 +77,9 @@ fn text_resize_and_grid_enforce_upper_and_lower_bounds() -> Result<(), String> {
         return Err("over-max resize_frame must fail".to_owned());
     }
 
-    let (cols, rows) = grid_for_surface(1080, 1920, 18.0, 36.0);
+    let Some((cols, rows)) = grid_for_surface(1080.0, 1920.0, 18.0, 36.0) else {
+        return Err("grid_for_surface returned None for a laid-out surface".to_owned());
+    };
     if cols == 0 || rows == 0 || cols > MAX_GRID_COLUMNS || rows > MAX_GRID_ROWS {
         return Err(format!("grid_for_surface out of bounds: ({cols}, {rows})"));
     }

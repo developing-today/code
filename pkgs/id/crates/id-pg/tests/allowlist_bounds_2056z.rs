@@ -3,10 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_pg::{
-    CollectionAllowlist, ColumnDecl, DEFAULT_MAX_LIMIT, RESERVED_PARAM_NAMES, is_plain_identifier,
-    is_usable_field_name,
-};
+use id_pg::{CollectionAllowlist, ColumnDecl, DEFAULT_MAX_LIMIT};
 
 fn base_allowlist() -> CollectionAllowlist {
     CollectionAllowlist {
@@ -36,20 +33,52 @@ fn base_allowlist() -> CollectionAllowlist {
 
 #[test]
 fn identifier_and_reserved_param_checks_reject_unsafe_or_directive_names() {
-    assert!(is_plain_identifier("items"));
-    assert!(is_plain_identifier("_internal_2"));
-    assert!(!is_plain_identifier(""));
-    assert!(!is_plain_identifier("2fast"));
-    assert!(!is_plain_identifier("a,b"));
-    assert!(!is_plain_identifier("a(b)"));
-    assert!(!is_plain_identifier("a b"));
-    assert!(!is_plain_identifier("public.items"));
-
-    for reserved in RESERVED_PARAM_NAMES {
-        assert!(is_plain_identifier(reserved));
-        assert!(!is_usable_field_name(reserved));
+    // The identifier helpers are not re-exported at the crate root on
+    // current main; CollectionAllowlist::validate() is the public surface
+    // that enforces them (schema/relation via is_plain_identifier, column
+    // names via is_usable_field_name), so the checks run through it.
+    fn with_relation(relation: &str) -> CollectionAllowlist {
+        let mut allowlist = base_allowlist();
+        allowlist.relation = relation.to_owned();
+        allowlist
     }
-    assert!(is_usable_field_name("created_at"));
+    fn with_column(name: &str) -> CollectionAllowlist {
+        let mut allowlist = base_allowlist();
+        allowlist.columns.push(ColumnDecl {
+            name: name.to_owned(),
+            filterable: false,
+            orderable: false,
+        });
+        allowlist
+    }
+
+    assert!(with_relation("items").validate().is_ok());
+    assert!(with_relation("_internal_2").validate().is_ok());
+    assert!(with_relation("").validate().is_err());
+    assert!(with_relation("2fast").validate().is_err());
+    assert!(with_relation("a,b").validate().is_err());
+    assert!(with_relation("a(b)").validate().is_err());
+    assert!(with_relation("a b").validate().is_err());
+    assert!(with_relation("public.items").validate().is_err());
+
+    // The reserved PostgREST parameter names (production
+    // RESERVED_PARAM_NAMES): plain identifiers as relation names, but
+    // never usable as field names.
+    for reserved in [
+        "select",
+        "order",
+        "limit",
+        "offset",
+        "or",
+        "and",
+        "not",
+        "columns",
+        "on_conflict",
+    ] {
+        assert!(with_relation(reserved).validate().is_ok());
+        assert!(with_column(reserved).validate().is_err());
+    }
+    assert!(with_column("created_at").validate().is_ok());
 }
 
 #[test]

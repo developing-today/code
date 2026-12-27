@@ -158,7 +158,7 @@ fn class_allows_and_plane_decision_cover_authorization_vs_transport() {
 
     let denied = PlaneDecision {
         authorization: Err(Denial::RelayNotGranted),
-        carrier: Some(LinkKind::Relay),
+        carrier: Some(LinkKind::Query),
     };
     assert!(!denied.allowed());
     assert!(!denied.is_authorized());
