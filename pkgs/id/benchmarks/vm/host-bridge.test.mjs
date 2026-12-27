@@ -9,12 +9,14 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   CHIP8_STDIO_BINARY_DEFAULT,
   HOST_BRIDGE_WORKLOAD_IDS,
   HostBridgeUnavailableError,
+  createStdioVmHost,
   getHostBridgeWorkloads,
   resolveChip8StdioBinary,
 } from "./host-bridge.mjs";
@@ -170,3 +172,135 @@ test(
     }
   },
 );
+
+function listVmbenchHostDirs() {
+  return fs
+    .readdirSync(os.tmpdir())
+    .filter((name) => name.startsWith("vmbench-host-"))
+    .sort();
+}
+
+test("resolveChip8StdioBinary rejects directories and non-executable files with HostBridgeUnavailableError and CLI exit 2", () => {
+  // Oracle: #3352 strict CLI contract requires exit 2 (HostBridgeUnavailableError)
+  // when CHIP8_STDIO_BINARY points to a directory (/tmp) or non-executable file (chmod 644).
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vm-host-bridge-broken-bin-"));
+  try {
+    // 1. Directory path (/tmp)
+    const dirBin = os.tmpdir();
+    assert.throws(
+      () => resolveChip8StdioBinary({ CHIP8_STDIO_BINARY: dirBin }),
+      (err) => err instanceof HostBridgeUnavailableError && err.message.includes(dirBin),
+    );
+    const dirProc = spawnSync(
+      process.execPath,
+      [RUNNER_PATH, "--workload", "chip8-roc-host", "--frames", "4", "--reps", "1"],
+      {
+        encoding: "utf8",
+        env: { ...process.env, CHIP8_STDIO_BINARY: dirBin },
+        timeout: 5000,
+      },
+    );
+    assert.equal(dirProc.status, 2, `expected exit 2 for directory binary, got ${dirProc.status}: ${dirProc.stderr}`);
+    assert.ok(
+      dirProc.stderr.includes("usage error:") && dirProc.stderr.includes(dirBin),
+      `expected usage error naming ${dirBin}, got: ${dirProc.stderr}`,
+    );
+
+    // 2. Non-executable file (chmod 644)
+    const nonExecBin = path.join(tmpDir, "non-exec.sh");
+    fs.writeFileSync(nonExecBin, "#!/bin/sh\necho 'READY chip8'\n", { mode: 0o644 });
+    fs.chmodSync(nonExecBin, 0o644);
+    assert.throws(
+      () => resolveChip8StdioBinary({ CHIP8_STDIO_BINARY: nonExecBin }),
+      (err) => err instanceof HostBridgeUnavailableError && err.message.includes(nonExecBin),
+    );
+    const nonExecProc = spawnSync(
+      process.execPath,
+      [RUNNER_PATH, "--workload", "chip8-roc-host", "--frames", "4", "--reps", "1"],
+      {
+        encoding: "utf8",
+        env: { ...process.env, CHIP8_STDIO_BINARY: nonExecBin },
+        timeout: 5000,
+      },
+    );
+    assert.equal(
+      nonExecProc.status,
+      2,
+      `expected exit 2 for non-executable binary, got ${nonExecProc.status}: ${nonExecProc.stderr}`,
+    );
+    assert.ok(
+      nonExecProc.stderr.includes("usage error:") && nonExecProc.stderr.includes(nonExecBin),
+      `expected usage error naming ${nonExecBin}, got: ${nonExecProc.stderr}`,
+    );
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("createStdioVmHost fails fast without hanging or leaking /tmp/vmbench-host-* on bad banner, immediate crash, and mid-session crash", () => {
+  // Oracle: Parent holds no write handle to outPath FIFO and cleans up FDs/dir in
+  // try/catch + close(), so bad banners, immediate crashes, and mid-session crashes
+  // all fail in <2s with 0 leaked /tmp/vmbench-host-* directories.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "vm-host-bridge-crash-"));
+  try {
+    // 1. Bad banner script
+    const badBannerScript = path.join(tmpDir, "bad-banner.sh");
+    fs.writeFileSync(badBannerScript, '#!/bin/sh\necho "BOGUS BANNER"\nsleep 30\n', { mode: 0o700 });
+    fs.chmodSync(badBannerScript, 0o700);
+    const beforeBadBanner = listVmbenchHostDirs();
+    const t0 = performance.now();
+    assert.throws(
+      () => createStdioVmHost(badBannerScript),
+      /unexpected chip8-stdio banner: "BOGUS BANNER"/,
+    );
+    assert.ok(
+      performance.now() - t0 < 2000,
+      `bad-banner failure took too long: ${(performance.now() - t0).toFixed(1)}ms`,
+    );
+    assert.deepEqual(listVmbenchHostDirs(), beforeBadBanner, "bad-banner leaked /tmp/vmbench-host-* dir");
+
+    // 2. Immediate crash script (exit 1)
+    const immediateCrashScript = path.join(tmpDir, "immediate-crash.sh");
+    fs.writeFileSync(immediateCrashScript, "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+    fs.chmodSync(immediateCrashScript, 0o700);
+    const beforeCrash = listVmbenchHostDirs();
+    const t1 = performance.now();
+    assert.throws(
+      () => createStdioVmHost(immediateCrashScript),
+      /chip8-stdio closed its output unexpectedly/,
+    );
+    assert.ok(
+      performance.now() - t1 < 2000,
+      `immediate-crash failure took too long: ${(performance.now() - t1).toFixed(1)}ms`,
+    );
+    assert.deepEqual(listVmbenchHostDirs(), beforeCrash, "immediate-crash leaked /tmp/vmbench-host-* dir");
+
+    // 3. Mid-session crash script
+    const midCrashScript = path.join(tmpDir, "mid-crash.sh");
+    fs.writeFileSync(
+      midCrashScript,
+      '#!/bin/sh\necho "READY chip8"\nread -r line\nexit 1\n',
+      { mode: 0o700 },
+    );
+    fs.chmodSync(midCrashScript, 0o700);
+    const beforeMid = listVmbenchHostDirs();
+    const host = createStdioVmHost(midCrashScript);
+    try {
+      const t2 = performance.now();
+      assert.throws(
+        () => host.dispatch("records"),
+        /chip8-stdio closed its output unexpectedly/,
+      );
+      assert.ok(
+        performance.now() - t2 < 2000,
+        `mid-session crash took too long: ${(performance.now() - t2).toFixed(1)}ms`,
+      );
+    } finally {
+      host.close();
+    }
+    assert.deepEqual(listVmbenchHostDirs(), beforeMid, "mid-session crash leaked /tmp/vmbench-host-* dir");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

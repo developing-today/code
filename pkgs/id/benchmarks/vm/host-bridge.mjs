@@ -27,7 +27,7 @@ import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { generateInputStream, sha256Hex } from "./workloads.mjs";
+import { sha256Hex } from "./workloads.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PKGS_DIR = path.resolve(HERE, "..", "..", "..");
@@ -39,25 +39,60 @@ const ADAPTER_PATH = path.join(PKGS_DIR, "id-explorer/platforms/adapters/chip8.m
 const FIXTURES_DIR = path.join(PKGS_DIR, "id-explorer/platforms/fixtures/chip8");
 
 export const HOST_BRIDGE_SEED = 0x43483850;
+const DEFAULT_READ_TIMEOUT_MS = 10_000;
+const SLEEP_SAB = new Int32Array(new SharedArrayBuffer(4));
 
 export class HostBridgeUnavailableError extends Error {}
 
 export function resolveChip8StdioBinary(env = process.env) {
   const bin = env.CHIP8_STDIO_BINARY || CHIP8_STDIO_BINARY_DEFAULT;
-  if (!fs.existsSync(bin)) {
+  let stat;
+  try {
+    stat = fs.statSync(bin);
+  } catch {
     throw new HostBridgeUnavailableError(
       `chip8-stdio binary not found at ${bin}; build it with ` +
         "`bash pkgs/id/apps/chip8/stdio/build.sh` (needs roc) or set CHIP8_STDIO_BINARY",
     );
   }
+  if (!stat.isFile()) {
+    throw new HostBridgeUnavailableError(
+      `chip8-stdio binary path is not a regular file: ${bin}; set CHIP8_STDIO_BINARY to an executable file`,
+    );
+  }
+  try {
+    fs.accessSync(bin, fs.constants.X_OK);
+  } catch {
+    throw new HostBridgeUnavailableError(
+      `chip8-stdio binary is not executable: ${bin}; run chmod +x or set CHIP8_STDIO_BINARY`,
+    );
+  }
   return bin;
 }
 
-function readLineSync(fd) {
+function readLineSync(fd, timeoutMs = DEFAULT_READ_TIMEOUT_MS) {
   const chunks = [];
   const buf = Buffer.allocUnsafe(65536);
+  const start = performance.now();
+  const deadline = start + timeoutMs;
   for (;;) {
-    const n = fs.readSync(fd, buf, 0, buf.length, null);
+    let n;
+    try {
+      n = fs.readSync(fd, buf, 0, buf.length, null);
+    } catch (err) {
+      if (err && (err.code === "EAGAIN" || err.code === "EWOULDBLOCK" || err.code === "EINTR")) {
+        const now = performance.now();
+        const remaining = deadline - now;
+        if (remaining <= 0) {
+          throw new Error(`chip8-stdio timed out waiting for output after ${timeoutMs}ms`);
+        }
+        if (now - start >= 3) {
+          Atomics.wait(SLEEP_SAB, 0, 0, Math.min(2, Math.max(1, Math.ceil(remaining))));
+        }
+        continue;
+      }
+      throw err;
+    }
     if (n === 0) throw new Error("chip8-stdio closed its output unexpectedly");
     const nl = buf.indexOf(0x0a, 0);
     if (nl >= 0 && nl < n) {
@@ -73,34 +108,88 @@ function readLineSync(fd) {
  * Synchronous Game.roc VM host bridge over the compiled chip8-stdio binary.
  * Protocol: one request line -> exactly one reply line.
  */
-export function createStdioVmHost(binary, { executionTier = "roc-stdio" } = {}) {
+export function createStdioVmHost(
+  binary,
+  { executionTier = "roc-stdio", readTimeoutMs = DEFAULT_READ_TIMEOUT_MS } = {},
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vmbench-host-"));
   const inPath = path.join(dir, "in");
   const outPath = path.join(dir, "out");
-  execFileSync("mkfifo", [inPath, outPath]);
-  // O_RDWR on a FIFO never blocks on open and avoids EOF if a peer closes.
-  const inFd = fs.openSync(inPath, fs.constants.O_RDWR);
-  const outFd = fs.openSync(outPath, fs.constants.O_RDWR);
-  const child = spawn(binary, [], { stdio: [inFd, outFd, "ignore"] });
+  let tmpInRd = null;
+  let inFd = null;
+  let childInFd = null;
+  let outFd = null;
+  let childOutFd = null;
+  let child = null;
+  let cleanedUp = false;
   let closed = false;
   let spawnError = null;
-  child.on("error", (e) => {
-    spawnError = e;
-  });
+
+  function closeFd(fd) {
+    if (fd === null) return null;
+    try {
+      fs.closeSync(fd);
+    } catch {}
+    return null;
+  }
+
+  function cleanup() {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    closed = true;
+    if (child) {
+      try {
+        child.kill("SIGKILL");
+      } catch {}
+    }
+    tmpInRd = closeFd(tmpInRd);
+    inFd = closeFd(inFd);
+    childInFd = closeFd(childInFd);
+    outFd = closeFd(outFd);
+    childOutFd = closeFd(childOutFd);
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {}
+  }
+
+  let banner;
+  try {
+    execFileSync("mkfifo", [inPath, outPath]);
+    // Open inPath without blocking: a temporary non-blocking reader unblocks
+    // O_WRONLY (parent write end) and blocking O_RDONLY (child stdin).
+    tmpInRd = fs.openSync(inPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    inFd = fs.openSync(inPath, fs.constants.O_WRONLY);
+    childInFd = fs.openSync(inPath, fs.constants.O_RDONLY);
+    tmpInRd = closeFd(tmpInRd);
+
+    // Open outPath with O_RDONLY|O_NONBLOCK in the parent and O_WRONLY only for
+    // the child so the parent keeps no write handle; child exit delivers EOF.
+    outFd = fs.openSync(outPath, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+    childOutFd = fs.openSync(outPath, fs.constants.O_WRONLY);
+
+    child = spawn(binary, [], { stdio: [childInFd, childOutFd, "ignore"] });
+    child.on("error", (e) => {
+      spawnError = e;
+    });
+
+    // Immediately close child ends in the parent after spawn().
+    childInFd = closeFd(childInFd);
+    childOutFd = closeFd(childOutFd);
+
+    banner = readLineSync(outFd, readTimeoutMs);
+    if (!banner.startsWith("READY chip8")) {
+      throw new Error(`unexpected chip8-stdio banner: ${JSON.stringify(banner)}`);
+    }
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
 
   function send(line) {
     if (closed) throw new Error("chip8-stdio host already closed");
     if (spawnError) throw spawnError;
     fs.writeSync(inFd, `${line}\n`);
-    return readLineSync(outFd);
-  }
-
-  const banner = readLineSync(outFd);
-  if (!banner.startsWith("READY chip8")) {
-    try {
-      child.kill("SIGKILL");
-    } catch {}
-    throw new Error(`unexpected chip8-stdio banner: ${JSON.stringify(banner)}`);
+    return readLineSync(outFd, readTimeoutMs);
   }
 
   return {
@@ -126,18 +215,9 @@ export function createStdioVmHost(binary, { executionTier = "roc-stdio" } = {}) 
       if (closed) return;
       try {
         fs.writeSync(inFd, "quit\n");
-        readLineSync(outFd);
+        readLineSync(outFd, Math.min(readTimeoutMs, 1000));
       } catch {}
-      closed = true;
-      try {
-        child.kill("SIGKILL");
-      } catch {}
-      for (const fd of [inFd, outFd]) {
-        try {
-          fs.closeSync(fd);
-        } catch {}
-      }
-      fs.rmSync(dir, { recursive: true, force: true });
+      cleanup();
     },
   };
 }
@@ -205,21 +285,24 @@ function buildHostWorkload(spec, binary, createChip8Adapter) {
         let memBytes = 0;
 
         for (let f = 0; f < inputs.length; f += 1) {
+          let frameSkipped = false;
           const tFrameStart = performance.now();
           const tAbiStart = performance.now();
           const inRes = adapter.setInput(keysForInput(inputs[f]));
           const tAbiEnd = performance.now();
-          if (inRes && inRes.ok === false) ticksSkipped += 1;
+          if (inRes && inRes.ok === false) frameSkipped = true;
 
           const tGuestStart = performance.now();
           const res = adapter.runFrame();
           const tGuestEnd = performance.now();
-          if (!res || res.ok === false || res.skipped === true) ticksSkipped += 1;
+          if (!res || res.ok === false || res.skipped === true) frameSkipped = true;
 
           const tRenderStart = performance.now();
           const frame = adapter.getFrame();
           const tRenderEnd = performance.now();
-          if (!frame || typeof frame.width !== "number") ticksSkipped += 1;
+          if (!frame || typeof frame.width !== "number") frameSkipped = true;
+
+          if (frameSkipped) ticksSkipped += 1;
 
           const guestElapsed = tGuestEnd - tGuestStart;
           frameTimes.push(tRenderEnd - tFrameStart);
@@ -264,7 +347,7 @@ function buildHostWorkload(spec, binary, createChip8Adapter) {
           restoreMs,
           inputToVisibleMsAvg: inputToVisibleTotal / inputs.length,
           finalDigest,
-          ticksExecuted: inputs.length - ticksSkipped,
+          ticksExecuted: Math.max(0, inputs.length - ticksSkipped),
           ticksSkipped,
           peakMemoryBytes: memBytes,
           fuelUsedMaxPerFrame: Number.isInteger(diag.fuelUsed) ? diag.fuelUsed : 0,
