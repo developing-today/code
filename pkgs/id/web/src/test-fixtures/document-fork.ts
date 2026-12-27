@@ -34,7 +34,7 @@ export function documentFork(actor: string, native?: GraphDivergence) {
     right: { head: id(3), pm: pm("a green cat!"), batches: [batch(11, replace(3, 8, "green"), replace(12, 12, "!"))] },
   };
   const revision = (tip: GraphDivergence["base"]) =>
-    ({ ...graphDocumentRevision(path.doc, tip), document, classification: "private" });
+    ({ ...graphDocumentRevision(path.doc, tip), document: path.doc, classification: "private" });
   const base = revision(path.base), left = revision(path.left), right = revision(path.right);
   let enabled = true;
   const documentMerge = graphDocumentMerge((_pins, reader) => {

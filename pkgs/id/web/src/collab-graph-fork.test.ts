@@ -45,3 +45,14 @@ describe("private Explorer document proposals (#32509)", () => {
     expect(() => documentMerge(inputs, "reader")).toThrow(/reader/);
   });
 });
+
+it("binds imported frame arrays to their native descriptor instead of the synthetic fixture", () => {
+  const { path } = documentFork("reader");
+  path.doc = "content/raw-blake3-256." + "b".repeat(64);
+  const native = JSON.parse(JSON.stringify(path, (_key, value) => value instanceof Uint8Array ? [...value] : value));
+  const { documentMerge, base, left, right } = documentFork("reader", native);
+  for (const item of [base, left, right]) expect(item.document).toBe(path.doc);
+  expect(documentMerge({ base, left, right, resolutions: [] }, "reader").conflicts).toHaveLength(1);
+  native.left.batches[0].frame[1] = 257;
+  expect(() => documentFork("reader", native)).toThrow(/native frame/);
+});
