@@ -33,7 +33,8 @@ Declared in `app.toml` (`id = "crown-crossing"`, `name = "Crown Crossing"`, `ver
 - **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "text"`, `line_mode = true`
 - **Web Interface:** `mode = "adapter"`, `route = "/crown-crossing"`, `wasm_bundle = "web/crown-crossing-web.wasm"`
-- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_m| "{}"` in `game/Game.roc`)
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` exports the 8-field `program` record — `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore` — with `wants = |_m| "{}"` and 50 inline `expect` tests)
+- **Living Specifications & Build:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `stdio/main.roc` binds `Inspect.stdio(Game.program)`, and `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`
 - **Tests:** 50 inline `expect` tests in `game/Game.roc` (`roc test game/main.roc`), covering a win and a loss to completion at each level, button-only and alias commands, hint cap/repeat and danger feedback, unearned-bonus and other exploit regressions, and legacy `C1` plus new `C2` snapshot round trips and forged-snapshot rejection
 
 Build and check from `pkgs/id/apps/crown-crossing/`:
