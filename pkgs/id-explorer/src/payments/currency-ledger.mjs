@@ -195,6 +195,12 @@ export class CurrencyLedger {
       admission = appPolicy(this.env, this.unit, { proposal }, at);
       requireLedger(admission.policy.authority === this.policy.authority, "authority-changed");
       requireLedger(admission.policy.currency_id === this.policy.currency_id, "currency-changed");
+      // Submission IDs are unit-wide. A signed ordinary transfer must not
+      // consume a predictable hosted checkout ID before its confirmation.
+      if (admission.policy.provisional_policy && /^(purchase|reverse)-[0-9a-f]{64}$/.test(submission_id))
+        requireLedger(caller === admission.policy.operator && nonce === submission_id &&
+          intent.ops.every(op => op?.kind === (submission_id.startsWith("purchase-")
+            ? "purchase-issuance" : "revocation")), "reserved-purchase-submission");
       const usage = await verifyParties(proposal, admission.policy, at);
       if (original?.intent_hash === intentHash) return original;
       requireLedger(!retry, "idempotency-conflict");
