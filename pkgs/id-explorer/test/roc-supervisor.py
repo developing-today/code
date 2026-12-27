@@ -48,7 +48,7 @@ def fixture(**limits):
         "compiler": sha(ELF.read_bytes()), "source": "source", "platform": "platform", "host": "host",
         "inputs": [{"path": path, "id": role, "sha256": sha(payloads[path])}
                    for path, role in zip(payloads, ("source", "platform", "host"))],
-        "options": ["build", ENTRY, "--target=wasm32", "--wasm-memory=8454144", "--output=result.wasm"],
+        "options": ["build", "--no-cache", "--jobs=1", ENTRY, "--target=wasm32", "--wasm-memory=8454144", "--output=result.wasm"],
         "isolation": {"network": False, "hostAccess": False, "isolate": sha(SCRIPT.read_bytes()),
                       "budget": dict({"timeMs": 5000, "work": 2000, "memoryBytes": 1 << 30,
                                       "outputBytes": 4096}, **limits)},
