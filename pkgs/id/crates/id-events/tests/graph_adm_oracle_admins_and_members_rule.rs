@@ -2,8 +2,6 @@
 //!
 //! Refs #10192
 
-#![expect(clippy::expect_used)]
-
 use std::collections::BTreeSet;
 
 use id_core::graph::append_list::{AdmissionOutcome, AttributeSubmission, PendingId};

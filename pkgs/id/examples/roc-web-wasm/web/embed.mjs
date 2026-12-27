@@ -1,8 +1,7 @@
 /**
  * Embeddable `<roc-wasm-app>` custom element, fail-closed capability bridge
  * (`CapBridge`), and persistent live session pool (`WasmSessionPool`) for
- * `roc-web-wasm` (driving the `web_*` ABI v1 and `web_wants`/`web_update`
- * capability protocol specified in `../ABI.md`).
+ * `roc-web-wasm`.
  *
  * Safe to import in Node.js (without `HTMLElement` or `customElements`) as well
  * as browsers. All DOM construction uses `createElement` / `textContent` only.
@@ -446,12 +445,10 @@ export class CapBridge {
    */
   static parseCapsAttribute(attr) {
     if (attr === null || attr === undefined) return ["layout.self"];
-    const raw = safeString(attr, "");
-    if (hasControlChars(raw)) return ["layout.self"];
-    const trimmed = raw.trim();
+    const trimmed = safeString(attr, "").trim();
     if (!trimmed) return ["layout.self"];
     const parts = trimmed
-      .split(/[ ,]+/)
+      .split(/[\s,]+/)
       .map((s) => s.trim())
       .filter((s) => s.length > 0 && !hasControlChars(s));
     return parts.length > 0 ? Array.from(new Set(parts)) : ["layout.self"];

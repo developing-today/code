@@ -20,13 +20,6 @@
 //!   the migration enforces, so the acceptance behaviour is testable
 //!   without a database. The SQL behaviour itself is verified
 //!   against a real Postgres by `scripts/test-migration.sh`;
-//! - the deterministic account factory ([`factory`], slice F2 of the
-//!   #2062 design, issue #2318) for BLAKE3-derived idempotent
-//!   `TigerBeetle` account specs;
-//! - the refundable-grants control-plane service ([`grants`], slice G1
-//!   of the #2065 design, issue #2294, with [`MIGRATION_0002_UP`] /
-//!   [`MIGRATION_0002_DOWN`] creating `grant_record`) for
-//!   pending-transfer grants and correction lineage;
 //! - behind the `postgres` feature, `PostgresStore`: the same seam
 //!   written through to those tables (#10070 item 1), tested against
 //!   a real Postgres by `scripts/test-postgres-store.sh`.
@@ -67,7 +60,7 @@ pub use store::{CurrencyRegistrySnapshot, InMemoryStore, Store, StoreError};
 /// sequences and function, and the never-delete guard.
 pub const MIGRATION_0001_UP: &str = include_str!("../migrations/0001_currency_registry.up.sql");
 
-/// The second migration: the `grant_record` table of the refundable-
+/// The second migration: the `grant` table of the refundable-
 /// grants design (section 2.3), its live-key-hash uniqueness
 /// index, and the reconciler's pending-window sweep index.
 pub const MIGRATION_0002_UP: &str = include_str!("../migrations/0002_grants.up.sql");

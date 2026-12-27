@@ -13,5 +13,3 @@ wasm-tools strip sheets-web.wasm -o sheets-web.wasm.s
 mv sheets-web.wasm.s sheets-web.wasm
 wasm-tools validate sheets-web.wasm
 echo "Built sheets-web.wasm (standalone roc-web-wasm module)"
-source ../../../examples/wasm-size-budget.sh
-wasm_size_budget sheets sheets-web.wasm

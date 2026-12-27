@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { everyday } from "./src/everyday.mjs";
-import { writeMidway } from "./midway-release.mjs";
+import { offlinePlayer } from "./offline-player.mjs";
 
 if (process.argv.length !== 3 || !/^\.\/starter-stage\.[a-zA-Z0-9]+\/try$/.test(process.argv[2])) {
   console.error("usage: node portable.mjs ./starter-stage.<id>/try");
@@ -21,22 +21,18 @@ const bundle = await build({
   write: false, define: { EMBEDDED_APPS: JSON.stringify(wasm) },
 });
 const css = await read("style.css", "utf8");
-// Both hosted templates include a multiline SVG favicon. Drop only that
-// embedded icon and keep rejecting unexpected links in the finished files.
-const embeddedIcon = /<link\s+rel="icon"\s+type="image\/svg\+xml"\s+href="data:image\/svg\+xml,[^"]*"\s*\/?>/;
 const page = (await read("index.html", "utf8"))
   .replace(/<link rel="stylesheet" href="\.\/style\.css"\s*\/?>/, () =>
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\' \'wasm-unsafe-eval\'; style-src \'unsafe-inline\'; form-action \'none\'; base-uri \'none\'">' +
     "<style>" + css + "</style>")
   .replace('<script type="module" src="./app.mjs"></script>', "")
-  .replace(embeddedIcon, "")
   .replace(/<header>[\s\S]*?<\/header>/, "<header><strong>ID · Everyday apps</strong>Offline edition</header>")
   .replace(/<nav class="utilities"[^>]*>[\s\S]*?<\/nav\s*>/, "")
   .replace(/<p id="inspect-csv">[\s\S]*?<\/p>/, "")
   .replace(/<noscript\s*>[\s\S]*?<\/noscript\s*>/, "<noscript>Enable JavaScript to use this file.</noscript>")
   .replace(/<section aria-labelledby="explore">[\s\S]*?<\/section>/, "")
   .replace("</body>", () => "<script>" + bundle.outputFiles[0].text + "</script></body>");
-if (/\b(?:href|src)="(?!#|data:)/.test(page)) throw new Error("Unexpected external link in offline edition");
+if (/\b(?:href|src)="(?!#)/.test(page)) throw new Error("Unexpected external link in offline edition");
 await writeFile(join(dir, "everyday.download"), page);
 
 // Table Workshop is also distributed as one self-contained file. It
@@ -46,7 +42,6 @@ const tableBundle = await build({
 });
 const tableCss = await read("tables/workshop.css", "utf8");
 const workshop = (await read("tables/index.html", "utf8"))
-  .replace(embeddedIcon, "")
   .replace(/<header>[\s\S]*?<\/header>/, "<header><strong>ID · Table Workshop</strong>Offline edition</header>")
   .replace(/<p id="get-offline">[\s\S]*?<\/p>/, "")
   .replace('<link rel="stylesheet" href="./workshop.css" />', () =>
@@ -54,7 +49,7 @@ const workshop = (await read("tables/index.html", "utf8"))
     "<style>" + tableCss + "</style>")
   .replace('<script type="module" src="./app.mjs"></script>', "")
   .replace("</body>", () => "<script>" + tableBundle.outputFiles[0].text + "</script></body>");
-if (/\b(?:href|src)="(?!#|data:)/.test(workshop)) throw new Error("Unexpected external link in offline workshop");
+if (/\b(?:href|src)="(?!#)/.test(workshop)) throw new Error("Unexpected external link in offline workshop");
 await writeFile(join(dir,"tables.download"),workshop);
 
 // Use the staged player and its exact compiled game set. No third-party
@@ -103,4 +98,15 @@ for (const {id} of games) {
 }
 await writeFile(join(dir,"player/club/openings.mjs"),"export const scenes="+JSON.stringify(scenes)+
   ";\nexport default Object.fromEntries(Object.entries(scenes).map(([k,v])=>[k,v[0]]));\n");
-await writeMidway(dir,games,modules);
+const arcade = await build({
+  entryPoints:[join(dir,"player/player.mjs")], format:"iife", bundle:true, minify:true,
+  write:false, define:{MIDWAY_EDITION:JSON.stringify({catalog:games,wasm:modules})},
+});
+const playerCss = await read("player/player.css","utf8")+"\n"+await read("player/boards.css","utf8");
+const shell = offlinePlayer(await read("player/index.html","utf8"))
+  .replace("</head>",()=>`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+    <style>*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui}
+    ${playerCss}</style></head>`)
+  .replace("</body>",()=>"<script>"+arcade.outputFiles[0].text+"</script></body>");
+if (/\b(?:href|src)="/.test(shell.split("<script>")[0])) throw new Error("External Midway resource");
+await writeFile(join(dir,"midway.download"),shell);

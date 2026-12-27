@@ -19,18 +19,18 @@ use std::collections::BTreeSet;
 fn base_declaration() -> IntranetDeclaration {
     let boundary = BoundaryDeclaration::new(BoundaryDeclarationBody {
         capability: CapabilityKind::Network,
-        scope: ScopeRef::Server("srv-b40".to_owned()),
+        scope: ScopeRef::Server("srv-b40".to_string()),
         subject_class: SubjectClass::Server,
         evidence_req: EvidenceRequirement {
             minimum_assurance: AssuranceLevel::SelfDeclared,
             accepted_sources: BTreeSet::new(),
         },
-        enforcement: std::iter::once(EnforcementPoint::Login).collect(),
+        enforcement: [EnforcementPoint::Login].into_iter().collect(),
         failure: FailureBehaviour::Deny,
         data_ref: None,
         enabled: true,
         version: 4,
-        declared_by: ActorId("admin".to_owned()),
+        declared_by: ActorId("admin".to_string()),
         declared_at: 100,
     })
     .expect("valid boundary declaration");
@@ -45,14 +45,16 @@ fn base_declaration() -> IntranetDeclaration {
         .collect(),
         required_points: BTreeSet::new(),
         required: BTreeSet::new(),
-        ip_ranges: vec!["10.0.0.0/8".to_owned()],
-        overlay_peers: std::iter::once("peer-alice".to_owned()).collect(),
-        mtls_identities: std::iter::once("spiffe://corp.example/alice".to_owned()).collect(),
-        idp_issuers: std::iter::once("idp.corp.example".to_owned()).collect(),
+        ip_ranges: vec!["10.0.0.0/8".to_string()],
+        overlay_peers: ["peer-alice".to_string()].into_iter().collect(),
+        mtls_identities: ["spiffe://corp.example/alice".to_string()]
+            .into_iter()
+            .collect(),
+        idp_issuers: ["idp.corp.example".to_string()].into_iter().collect(),
         idp_min_assurance: AssuranceLevel::OrgAttested,
         failure: FailureBehaviour::Deny,
         step_up: StepUpPolicy {
-            events: std::iter::once(StepUpEvent::AdminAction).collect(),
+            events: [StepUpEvent::AdminAction].into_iter().collect(),
             window_seconds: 600,
         },
         degraded: Some(DegradedOutcome::FailClosed),
@@ -61,7 +63,7 @@ fn base_declaration() -> IntranetDeclaration {
             privacy: Vec::new(),
         },
         break_glass: Some(BreakGlassPolicy {
-            role: "oncall-admin".to_owned(),
+            role: "oncall-admin".to_string(),
         }),
     }
 }
@@ -78,10 +80,10 @@ use id_core::intranet::gate_generic_activity;
 #[test]
 fn gate_plain_allow_is_unlogged_and_step_up_trigger_gates_and_logs() {
     let decl = base_declaration();
-    let scope = ScopeRef::Server("srv-b40".to_owned());
-    let actor = ActorId("alice".to_owned());
+    let scope = ScopeRef::Server("srv-b40".to_string());
+    let actor = ActorId("alice".to_string());
     let ev = reachable(NetworkEvidence {
-        overlay_peer: Some("peer-alice".to_owned()),
+        overlay_peer: Some("peer-alice".to_string()),
         ..Default::default()
     });
 

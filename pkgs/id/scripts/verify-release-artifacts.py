@@ -99,13 +99,13 @@ def verify(manifest_path, profile, mappings):
     return readback(manifest_path, profile, mappings)[0]
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--receipt", action="store_true", help="include the exact manifest digest and checked byte count")
     parser.add_argument("manifest")
     parser.add_argument("profile")
     parser.add_argument("mapping", nargs="+")
-    args = parser.parse_args(argv)
+    args = parser.parse_args()
     try:
         count, manifest_digest, checked_bytes = readback(args.manifest, args.profile, args.mapping)
     except (OSError, ValueError) as exc:

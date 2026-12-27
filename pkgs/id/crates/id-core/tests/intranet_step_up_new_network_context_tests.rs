@@ -11,7 +11,7 @@ use id_core::intranet::{StepUpEvent, StepUpPolicy, StepUpState};
 #[test]
 fn new_network_remembers_seen_contexts_per_subject() {
     let policy = StepUpPolicy {
-        events: std::iter::once(StepUpEvent::NewNetwork).collect(),
+        events: [StepUpEvent::NewNetwork].into_iter().collect(),
         window_seconds: 60,
     };
     let mut state = StepUpState::default();

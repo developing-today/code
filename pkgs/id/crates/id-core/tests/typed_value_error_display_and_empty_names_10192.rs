@@ -30,6 +30,6 @@ fn rejects_empty_type_name_and_non_utf8_profile_and_formats_errors() {
         ValueError::DepthLimit,
     ];
     for err in sample_errors {
-        assert_ne!(err.to_string(), "");
+        assert!(!err.to_string().is_empty());
     }
 }

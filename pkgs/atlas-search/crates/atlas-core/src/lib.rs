@@ -80,7 +80,6 @@ pub mod id_projection;
 pub mod join;
 pub mod label_migration;
 pub mod latency;
-pub mod launchpad;
 pub mod local;
 pub mod manifest;
 pub mod memory;

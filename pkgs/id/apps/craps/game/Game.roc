@@ -1,6 +1,4 @@
 import lib.RocJson
-import rng.Rng
-import lib.RocText
 
 # One player against the house in Craps, with play chips only: the player
 # starts with 100 chips and plays until they have doubled them to 200 or
@@ -30,8 +28,6 @@ Model : {
     wins : U64,
     losses : U64,
     note : Str,
-    stake : U64,
-    streak : I64,
 }
 
 Game := {}.{
@@ -50,8 +46,8 @@ Game := {}.{
     program = { init, update, view, layout, records, wants, snapshot, restore }
 }
 
-stakes : List(U64)
-stakes = [10, 20, 50]
+stake : U64
+stake = 10
 
 goal : U64
 goal = 200
@@ -63,7 +59,7 @@ tally_cap = 99999
 init : U64 -> Model
 init = |seed| {
     rng = if seed == 0 { 2685821657736338717 } else { seed }
-    { seed: seed, rng: rng, bank: 100, bet: "", point: 0, die_a: 0, die_b: 0, wins: 0, losses: 0, note: "", stake: 10, streak: 0 }
+    { seed: seed, rng: rng, bank: 100, bet: "", point: 0, die_a: 0, die_b: 0, wins: 0, losses: 0, note: "" }
 }
 
 capped : U64 -> U64
@@ -74,19 +70,14 @@ over = |model| model.bank == 0 or model.bank >= goal
 
 update : Model, U64, Str -> Model
 update = |model, _pid, ev| {
-    trimmed = RocText.trim(ev)
+    trimmed = trim_ascii(ev)
     if trimmed == "reset" or trimmed == "RESET" {
         init(model.seed)
     } else if over(model) {
-        if trimmed == "next" or trimmed == "n" or action_of(trimmed) == "next" { init(model.seed + 1) } else { model }
+        model
     } else {
         action = action_of(trimmed)
-        if action == "next" {
-            model
-        } else if action == "stake" and model.bet == "" {
-            next_stake = if model.stake == 10 { 20 } else if model.stake == 20 { 50 } else { 10 }
-            { ..model, stake: next_stake, note: "" }
-        } else if (action == "pass" or action == "dont") and model.bet == "" and model.bank >= model.stake {
+        if (action == "pass" or action == "dont") and model.bet == "" and model.bank >= stake {
             { ..model, bet: action, note: "" }
         } else if action == "roll" and model.bet != "" {
             roll(model)
@@ -100,8 +91,8 @@ update = |model, _pid, ev| {
 ## "l" for a loss, "s" for a push, "" while the round goes on.
 roll : Model -> Model
 roll = |model| {
-    first = Rng.step(model.rng)
-    second = Rng.step(first)
+    first = xorshift(model.rng)
+    second = xorshift(first)
     a = 1 + first % 6
     b = 1 + second % 6
     total = a + b
@@ -126,9 +117,9 @@ roll = |model| {
         }
     rolled = { ..model, rng: second, die_a: a, die_b: b }
     if outcome == "w" {
-        { ..rolled, bank: model.bank + model.stake, wins: capped(model.wins + 1), bet: "", point: 0, note: "w", streak: if model.streak > 0 { model.streak + 1 } else { 1 } }
+        { ..rolled, bank: model.bank + stake, wins: capped(model.wins + 1), bet: "", point: 0, note: "w" }
     } else if outcome == "l" {
-        { ..rolled, bank: model.bank - model.stake, losses: capped(model.losses + 1), bet: "", point: 0, note: "l", streak: if model.streak < 0 { model.streak - 1 } else { -1 } }
+        { ..rolled, bank: model.bank - stake, losses: capped(model.losses + 1), bet: "", point: 0, note: "l" }
     } else if outcome == "s" {
         { ..rolled, bet: "", point: 0, note: "s" }
     } else if model.point == 0 {
@@ -149,13 +140,11 @@ view = |model| {
         "${model.die_a.to_str()} + ${model.die_b.to_str()} = ${total.to_str()}"
     }
     bet = if model.bet == "pass" {
-        "pass bet ${model.stake.to_str()}"
+        "pass bet 10"
     } else if model.bet == "dont" {
-        "don't pass bet ${model.stake.to_str()}"
-    } else if model.bank < model.stake {
-        "stake ${model.stake.to_str()} too big for bank - press stake"
+        "don't pass bet 10"
     } else {
-        "no bet, stake ${model.stake.to_str()}"
+        "no bet"
     }
     point = if model.point == 0 "point off" else "point ${model.point.to_str()}"
     status = if over(model) {
@@ -166,24 +155,15 @@ view = |model| {
         "next=bet"
     }
     note = if model.note == "w" {
-        " (won ${model.stake.to_str()})"
+        " (won 10)"
     } else if model.note == "l" {
-        " (lost ${model.stake.to_str()})"
+        " (lost 10)"
     } else if model.note == "s" {
         " (push)"
     } else {
         ""
     }
-    streak = if model.streak >= 3 {
-        " HOT STREAK ${model.streak.to_str()}"
-    } else if model.streak <= -3 {
-        " cold streak ${model.streak.to_str()}"
-    } else if model.bank <= 20 and !(over(model)) {
-        " LOW BANK"
-    } else {
-        ""
-    }
-    "${dice}\n[pass] [don't] [roll] [stake] [next]\nbank ${model.bank.to_str()} / goal ${goal.to_str()} won ${model.wins.to_str()} lost ${model.losses.to_str()}\n${bet}, ${point}\n${status}${note}${streak}"
+    "${dice}\n[pass] [don't] [roll]\nbank ${model.bank.to_str()} won ${model.wins.to_str()} lost ${model.losses.to_str()}\n${bet}, ${point}\n${status}${note}"
 }
 
 ## This program wants nothing from the host.
@@ -242,9 +222,7 @@ snapshot = |model| {
         "-"
     }
     note = if model.note == "" "-" else model.note
-    stake_code = if model.stake == 20 { "1" } else if model.stake == 50 { "2" } else { "0" }
-    streak_code = RocText.zero_pad((model.streak + 50).to_u64_wrap(), 2)
-    "${bet}${RocText.zero_pad(model.point, 2)}${model.die_a.to_str()}${model.die_b.to_str()}${RocText.zero_pad(model.bank, 3)}${RocText.zero_pad(model.wins, 5)}${RocText.zero_pad(model.losses, 5)}${note}${RocText.zero_pad(model.rng, 20)}${RocText.zero_pad(model.seed, 20)}${stake_code}${streak_code}"
+    "${bet}${pad(model.point, 2)}${model.die_a.to_str()}${model.die_b.to_str()}${pad(model.bank, 3)}${pad(model.wins, 5)}${pad(model.losses, 5)}${note}${pad(model.rng, 20)}${pad(model.seed, 20)}"
 }
 
 ## A snapshot is only taken back if play could leave it: a point only with
@@ -274,17 +252,14 @@ restore = |text| {
     bet_ok = bet_code == "p" or bet_code == "d" or bet_code == "-"
     point_ok = point == 0 or (point >= 4 and point <= 10 and point != 7 and bet != "")
     dice_ok = (a == 0 and b == 0) or (a >= 1 and a <= 6 and b >= 1 and b <= 6)
-    stake_code = if List.len(bytes) == 62 { digit_at(bytes, 59) } else { 0 }
-    streak_raw = if List.len(bytes) == 62 { number_at(bytes, 60, 2) } else { 50 }
-    stake = if stake_code == 1 { 20 } else if stake_code == 2 { 50 } else { 10 }
-    bank_ok = bank % 10 == 0 and bank <= 300 and stake_code <= 2 and streak_raw <= 99 and (bet == "" or stake <= bank)
+    bank_ok = bank % 10 == 0 and bank <= goal
     ended = bank == 0 or bank >= goal
     note_ok = note_code == "-" or note_code == "w" or note_code == "l" or note_code == "s"
-    if !(List.len(bytes) == 59 or List.len(bytes) == 62) or !bet_ok or !point_ok or !dice_ok or !bank_ok or !note_ok or rng == 0 or (ended and bet != "") {
+    if List.len(bytes) != 59 or !bet_ok or !point_ok or !dice_ok or !bank_ok or !note_ok or rng == 0 or (ended and bet != "") {
         init(0)
     } else {
         note = if note_code == "-" "" else note_code
-        { seed: seed, rng: rng, bank: bank, bet: bet, point: point, die_a: a, die_b: b, wins: wins, losses: losses, note: note, stake: stake, streak: streak_raw.to_i64_wrap() - 50 }
+        { seed: seed, rng: rng, bank: bank, bet: bet, point: point, die_a: a, die_b: b, wins: wins, losses: losses, note: note }
     }
 }
 
@@ -295,12 +270,76 @@ encode_or_crash = |value| match RocJson.encode(value) {
     Err(_) => crash "craps attempted to encode an invalid or oversized JSON value"
 }
 
+bytes_to_str : List(U8), Str -> Str
+bytes_to_str = |bytes, fallback| match Str.from_utf8(bytes) {
+    Ok(text) => text
+    Err(_) => fallback
+}
+
+trim_ascii : Str -> Str
+trim_ascii = |text| {
+    bytes = Str.to_utf8(text)
+    trimmed = trim_end(trim_start(bytes))
+    bytes_to_str(trimmed, "")
+}
+
+trim_start : List(U8) -> List(U8)
+trim_start = |bytes| match List.first(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
+
+trim_end : List(U8) -> List(U8)
+trim_end = |bytes| match List.last(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
+
+field = |value, key|
+    match RocJson.get(value, key) {
+        Ok(found) => found
+        Err(_) => RocJson.Null
+    }
+
+string_field : RocJson, Str -> Str
+string_field = |value, key|
+    match RocJson.as_string(field(value, key)) {
+        Ok(text) => text
+        Err(_) => ""
+    }
+
+bool_field : RocJson, Str -> Bool
+bool_field = |value, key|
+    match RocJson.as_bool(field(value, key)) {
+        Ok(b) => b
+        Err(_) => Bool.False
+    }
+
 ## A non-negative integer field; 255 when absent or not a U64.
+u64_field : RocJson, Str -> U64
+u64_field = |value, key|
+    match RocJson.as_number(field(value, key)) {
+        Ok(text) =>
+            match U64.from_str(text) {
+                Ok(n) => n
+                Err(_) => 255
+            }
+
+        Err(_) => 255
+    }
+
+xorshift : U64 -> U64
+xorshift = |state| {
+    s = if state == 0 { 88172645463325252 } else { state }
+    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
+    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
+    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
+}
 
 byte_str : List(U8), U64 -> Str
 byte_str = |bytes, index|
     match List.get(bytes, index) {
-        Ok(b) => RocText.text_of([b])
+        Ok(b) => bytes_to_str([b], "")
         Err(_) => ""
     }
 
@@ -308,14 +347,12 @@ byte_str = |bytes, index|
 ## one of those.
 action_of : Str -> Str
 action_of = |ev|
-    if ev == "pass" or ev == "PASS" or ev == "p" {
+    if ev == "pass" or ev == "PASS" {
         "pass"
-    } else if ev == "dont" or ev == "DONT" or ev == "d" or ev == "don't" {
+    } else if ev == "dont" or ev == "DONT" {
         "dont"
-    } else if ev == "roll" or ev == "ROLL" or ev == "r" or ev == "x" or ev == "enter" or ev == "space" {
+    } else if ev == "roll" or ev == "ROLL" {
         "roll"
-    } else if ev == "stake" or ev == "s" {
-        "stake"
     } else {
         match RocJson.decode(ev) {
             Ok(doc) => click_action(doc)
@@ -327,10 +364,10 @@ action_of = |ev|
 ## [roll] (15-20). Only the click-classified primary `release` counts.
 click_action : RocJson -> Str
 click_action = |doc| {
-    is_release = RocJson.get_string_or(doc, "type", "") == "pointer" and RocJson.get_string_or(doc, "event", "") == "release"
-    is_click = is_release and RocJson.get_string_or(doc, "button", "") == "primary" and RocJson.get_bool_or(doc, "is_click", Bool.False)
-    x = RocJson.get_number_u64_or(doc, "x", 255)
-    y = RocJson.get_number_u64_or(doc, "y", 255)
+    is_release = string_field(doc, "type") == "pointer" and string_field(doc, "event") == "release"
+    is_click = is_release and string_field(doc, "button") == "primary" and bool_field(doc, "is_click")
+    x = u64_field(doc, "x")
+    y = u64_field(doc, "y")
     if !is_click or y != 1 {
         ""
     } else if x <= 5 {
@@ -339,10 +376,6 @@ click_action = |doc| {
         "dont"
     } else if x >= 15 and x <= 20 {
         "roll"
-    } else if x >= 22 and x <= 28 {
-        "stake"
-    } else if x >= 30 and x <= 35 {
-        "next"
     } else {
         ""
     }
@@ -372,6 +405,13 @@ number_at = |bytes, start, width| {
 }
 
 ## `n` in decimal, padded with zeros to `width` digits.
+pad : U64, U64 -> Str
+pad = |n, width| {
+    text = n.to_str()
+    short = width - List.len(Str.to_utf8(text))
+    zeros = bytes_to_str(List.drop_last(twenty_zeros, 20 - short), "")
+    "${zeros}${text}"
+}
 
 # --- expects ---------------------------------------------------------------
 
@@ -379,7 +419,7 @@ run : U64, List(Str) -> Model
 run = |seed, inputs| List.fold(inputs, init(seed), |m, ev| update(m, 1, ev))
 
 expect init(3).bank == 100 and init(3).bet == "" and init(3).die_a == 0
-expect view(init(3)) == "no roll yet\n[pass] [don't] [roll] [stake] [next]\nbank 100 / goal 200 won 0 lost 0\nno bet, stake 10, point off\nnext=bet"
+expect view(init(3)) == "no roll yet\n[pass] [don't] [roll]\nbank 100 won 0 lost 0\nno bet, point off\nnext=bet"
 
 # A bet comes before a roll, and only one bet is on at a time.
 expect run(3, ["roll"]) == init(3)
@@ -390,12 +430,12 @@ expect {
     rolled = run(3, ["pass", "roll"])
     rolled.die_a == 4 and rolled.die_b == 1 and rolled.rng != init(3).rng
 }
-expect view(run(3, ["pass", "roll"])) == "4 + 1 = 5\n[pass] [don't] [roll] [stake] [next]\nbank 100 / goal 200 won 0 lost 0\npass bet 10, point 5\nnext=roll"
+expect view(run(3, ["pass", "roll"])) == "4 + 1 = 5\n[pass] [don't] [roll]\nbank 100 won 0 lost 0\npass bet 10, point 5\nnext=roll"
 
 # A total that is not settled on the come-out becomes the point.
 expect {
     pointed = run(3, ["pass", "roll"])
-    pointed.point == 5 and pointed.bet == "pass"
+    pointed.point == 5 and pointed.bet == "pass" and view(pointed) == "4 + 1 = 5\n[pass] [don't] [roll]\nbank 100 won 0 lost 0\npass bet 10, point 5\nnext=roll"
 }
 
 # Don't pass stands off on a come-out 12.
@@ -412,8 +452,8 @@ doubled = run(3, ["pass", "roll", "roll", "roll", "roll", "pass", "roll", "roll"
 bust : Model
 bust = run(3, ["dont", "roll", "roll", "roll", "roll", "dont", "roll", "roll", "roll", "dont", "roll", "roll", "roll", "roll", "roll", "roll", "roll", "roll", "roll", "roll", "roll", "roll", "dont", "roll", "dont", "roll", "dont", "roll", "dont", "roll", "dont", "roll", "roll", "dont", "roll", "dont", "roll", "dont", "roll", "dont", "roll", "dont", "roll", "roll", "roll", "roll", "roll", "roll", "dont", "roll", "dont", "roll", "roll", "roll", "dont", "roll", "roll", "dont", "roll", "roll"])
 
-expect doubled.bank == 200 and doubled.wins == 14 and doubled.losses == 4 and Str.contains(view(doubled), "result=doubled (won 10)")
-expect bust.bank == 0 and bust.wins == 3 and bust.losses == 13 and Str.contains(view(bust), "result=bust (lost 10)")
+expect doubled.bank == 200 and doubled.wins == 14 and doubled.losses == 4 and view(doubled) == "6 + 1 = 7\n[pass] [don't] [roll]\nbank 200 won 14 lost 4\nno bet, point off\nresult=doubled (won 10)"
+expect bust.bank == 0 and bust.wins == 3 and bust.losses == 13 and view(bust) == "5 + 5 = 10\n[pass] [don't] [roll]\nbank 0 won 3 lost 13\nno bet, point off\nresult=bust (lost 10)"
 expect update(doubled, 1, "pass") == doubled and update(bust, 1, "roll") == bust
 expect Str.contains(records(doubled), "\"summary\":\"Doubled up to 200 chips\"")
 expect Str.contains(records(bust), "\"summary\":\"Bust\"")
@@ -421,7 +461,7 @@ expect Str.contains(records(init(3)), "\"outcome\":\"in_progress\"")
 expect update(bust, 1, "reset") == init(3)
 
 # Snapshots round-trip, and states play could not leave restore a new game.
-expect snapshot(run(3, ["pass", "roll"])) == "p05411000000000000-0345897896187325561800000000000000000003050" and restore("p05411000000000000-0345897896187325561800000000000000000003") == run(3, ["pass", "roll"])
+expect snapshot(run(3, ["pass", "roll"])) == "p05411000000000000-0345897896187325561800000000000000000003"
 expect restore(snapshot(init(3))) == init(3)
 expect restore(snapshot(run(3, ["pass", "roll"]))) == run(3, ["pass", "roll"])
 expect restore(snapshot(doubled)) == doubled
@@ -442,11 +482,6 @@ expect update(run(3, ["pass"]), 1, click_release("17", "1")) == run(3, ["pass", 
 expect update(init(3), 1, click_release("6", "1")) == init(3)
 expect update(init(3), 1, click_release("2", "0")) == init(3)
 expect update(init(3), 1, press_at) == init(3)
-expect run(3, ["stake"]).stake == 20 and run(3, ["stake", "stake"]).stake == 50 and run(3, ["stake", "stake", "stake"]).stake == 10
-expect run(3, ["stake", "pass", "stake"]).stake == 20
-expect restore(snapshot(run(3, ["stake", "stake", "pass"]))) == run(3, ["stake", "stake", "pass"])
-expect update(doubled, 1, "next") == init(4) and update(bust, 1, "next") == init(4)
-expect run(21, ["stake", "dont", "roll"]).bank == 100
 
 # Resume from a mid-game checkpoint: the rest of the game rolls the same
 # dice as the game played straight through.

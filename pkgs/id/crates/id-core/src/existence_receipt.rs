@@ -1,5 +1,3 @@
-//! Existence acknowledgements bound to the shared B19 receipt schema.
-//!
 //! Existence acknowledgements bound to the shared B19 receipt schema
 //! (slice A9115-existence-receipt, issue #10256; parent #9115; settled
 //! design: `doc/2026-11-13T03-40-00Z_design_id-atlas-summit/
@@ -64,8 +62,6 @@
 //! The crate-root export belongs to the wiring slice (9110-02 line);
 //! until it names this module, the integration test includes it by
 //! path, as the neighbouring ID slices do.
-
-use std::fmt;
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 
@@ -184,24 +180,11 @@ impl<'a> Reader<'a> {
 }
 
 impl ExistsAck {
-    /// Exact byte length of [`ExistsAck::canonical_bytes`] without allocating.
-    #[must_use]
-    pub const fn canonical_len(&self) -> usize {
-        RECEIPT_DOMAIN.len() + 273 + self.responder.len() + self.scope.len()
-    }
-
-    /// Whether `now` falls inside a non-empty `[valid_from, valid_until]` interval.
-    #[must_use]
-    pub const fn is_valid_at(&self, now: LogicalTime) -> bool {
-        self.valid_from <= self.valid_until && now >= self.valid_from && now <= self.valid_until
-    }
-
     /// The canonical bytes the signature covers: the B19 receipt
     /// layout for the `verified_present` kind.
     #[must_use]
     pub fn canonical_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.canonical_len());
-        out.extend_from_slice(RECEIPT_DOMAIN);
+        let mut out = RECEIPT_DOMAIN.to_vec();
         out.extend_from_slice(&self.receipt_id);
         out.push(TAG_VERIFIED_PRESENT);
         out.extend_from_slice(&self.challenge);
@@ -313,34 +296,6 @@ pub enum AckError {
     PresenceMismatch,
 }
 
-impl fmt::Display for AckError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Malformed => f.write_str("malformed existence acknowledgement encoding"),
-            Self::UnknownAssertion(tag) => {
-                write!(f, "unknown B19 receipt assertion tag {tag}")
-            }
-            Self::WrongAssertion(tag) => {
-                write!(f, "B19 receipt assertion tag {tag} is not verified_present")
-            }
-            Self::InvalidInterval => {
-                f.write_str("existence acknowledgement validity interval is empty")
-            }
-            Self::BadKey => f.write_str("existence acknowledgement responder key is invalid"),
-            Self::BadSignature => {
-                f.write_str("existence acknowledgement signature verification failed")
-            }
-            Self::NotYetValid => f.write_str("existence acknowledgement is not yet valid"),
-            Self::Expired => f.write_str("existence acknowledgement has expired"),
-            Self::PresenceMismatch => {
-                f.write_str("existence acknowledgement presence response does not match content")
-            }
-        }
-    }
-}
-
-impl std::error::Error for AckError {}
-
 /// Check an ack body against content the caller holds: the subject
 /// digest must be the content's digest and the response must be the
 /// B19 presence response over the challenge and the content.
@@ -446,7 +401,6 @@ pub struct VerifiedAck {
 impl VerifiedAck {
     /// The assertion this ack makes: always `verified_present`.
     #[must_use]
-    #[allow(clippy::unused_self)] // per-instance accessor by design - see #30153
     pub const fn assertion(&self) -> &'static str {
         ASSERTION_VERIFIED_PRESENT
     }
@@ -467,24 +421,6 @@ impl VerifiedAck {
     #[must_use]
     pub const fn epoch(&self) -> u64 {
         self.ack.body.epoch
-    }
-
-    /// The digest of the content proven present.
-    #[must_use]
-    pub const fn subject_digest(&self) -> Digest32 {
-        self.ack.body.subject_digest
-    }
-
-    /// The logical time when the responder observed the content.
-    #[must_use]
-    pub const fn observed_at(&self) -> LogicalTime {
-        self.ack.body.observed_at
-    }
-
-    /// The Ed25519 verifying key bound in the signed ack body.
-    #[must_use]
-    pub const fn responder_key(&self) -> KeyBytes {
-        self.ack.body.responder_key
     }
 }
 
@@ -549,12 +485,6 @@ impl ExistenceEvidence {
 /// The internal outcome of an existence query. `NotPresent` and
 /// `Indeterminate` are distinct results: a responder that answered
 /// "not here" is not the same as one that could not answer.
-// The verified ack is carried by value on purpose: this is a
-// value-semantics result handed to the caller, not a type stored in
-// bulk, and boxing the payload would change the public shape of the
-// enum (construction and matching at every call site) for no
-// behavioral gain.
-#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExistenceResult {
     /// A verified ack proves the subject present.
@@ -568,10 +498,6 @@ pub enum ExistenceResult {
 /// The external, policy-facing outcome: policy may coalesce
 /// `NotPresent` and `Indeterminate`, which must never be told apart
 /// outside the internal result.
-// Same by-value rationale as `ExistenceResult` above: a result handed
-// to policy code, not a bulk-stored type; boxing would change the
-// public enum shape without a behavioral gain.
-#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoalescedExistence {
     /// A verified ack proves the subject present.
@@ -581,92 +507,12 @@ pub enum CoalescedExistence {
 }
 
 impl ExistenceResult {
-    /// Whether this result carries a verified existence acknowledgement.
-    #[must_use]
-    pub const fn is_present(&self) -> bool {
-        matches!(self, Self::Present(_))
-    }
-
-    /// Borrow the verified acknowledgement when this result is [`ExistenceResult::Present`].
-    #[must_use]
-    pub const fn as_verified(&self) -> Option<&VerifiedAck> {
-        match self {
-            Self::Present(ack) => Some(ack),
-            Self::NotPresent | Self::Indeterminate => None,
-        }
-    }
-
     /// The coalesced external view of this result.
     #[must_use]
     pub fn coalesced(self) -> CoalescedExistence {
         match self {
             Self::Present(ack) => CoalescedExistence::VerifiedPresent(ack),
             Self::NotPresent | Self::Indeterminate => CoalescedExistence::NotVerified,
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn canonical_len_validity_and_verified_accessors_match_signed_ack() -> Result<(), AckError> {
-        let key = SigningKey::from_bytes(&[7u8; 32]);
-        let responder = Responder::new("node-alpha", key, [9u8; 32]);
-        let content = b"verified payload";
-        let ctx = AckContext {
-            receipt_id: [1u8; 32],
-            recipient_key: [2u8; 32],
-            observed_at: 100,
-            epoch: 4,
-            valid_from: 100,
-            valid_until: 200,
-        };
-        let signed = responder.answer_challenge(content, [3u8; 32], "tenant:prod", ctx)?;
-        assert_eq!(
-            signed.body.canonical_len(),
-            signed.body.canonical_bytes().len()
-        );
-        assert!(!signed.body.is_valid_at(99));
-        assert!(signed.body.is_valid_at(100));
-        assert!(signed.body.is_valid_at(200));
-        assert!(!signed.body.is_valid_at(201));
-
-        let mut inverted = signed.body.clone();
-        inverted.valid_from = 250;
-        inverted.valid_until = 200;
-        assert!(!inverted.is_valid_at(225));
-
-        let verified = verify(&signed, 150)?;
-        assert_eq!(verified.subject_digest(), subject_digest(content));
-        assert_eq!(verified.observed_at(), 100);
-        assert_eq!(verified.responder_key(), responder.verifying_key());
-
-        let present = ExistenceResult::Present(verified);
-        assert!(present.is_present());
-        assert!(present.as_verified().is_some());
-        assert!(!ExistenceResult::NotPresent.is_present());
-        assert!(ExistenceResult::Indeterminate.as_verified().is_none());
-        Ok(())
-    }
-
-    #[test]
-    fn ack_error_display_and_std_error_are_non_empty() {
-        let variants = [
-            AckError::Malformed,
-            AckError::UnknownAssertion(99),
-            AckError::WrongAssertion(TAG_ACCEPTED),
-            AckError::InvalidInterval,
-            AckError::BadKey,
-            AckError::BadSignature,
-            AckError::NotYetValid,
-            AckError::Expired,
-            AckError::PresenceMismatch,
-        ];
-        for err in variants {
-            let err_ref: &dyn std::error::Error = &err;
-            assert_ne!(err_ref.to_string(), "");
         }
     }
 }

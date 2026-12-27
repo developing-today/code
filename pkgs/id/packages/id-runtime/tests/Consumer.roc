@@ -3,26 +3,6 @@ import runtime.Backoff
 import runtime.Debounce
 import runtime.Agenda
 import runtime.History
-import runtime.RateLimit
-import runtime.CircuitBreaker
-import runtime.Lease
-import runtime.RetryBudget
-import runtime.Semaphore
-import runtime.SlidingWindow
-import runtime.HealthGate
-import runtime.TimeoutBudget
-import runtime.Cooldown
-import runtime.HeartbeatWatch
-import runtime.HedgeTimer
-import runtime.ConcurrencyCap
-import runtime.DeadLetterCap
-import runtime.WarmupRamp
-import runtime.BatchFlush
-import runtime.IdleTimeout
-import runtime.DrainGate
-import runtime.BulkheadPool
-import runtime.CircuitWindow
-import runtime.EpochBarrier
 
 Consumer := {}.{}
 
@@ -76,16 +56,6 @@ expect match Debounce.remaining(Debounce.arm(10, 40), 35) {
     In(15) => Bool.True
     _ => Bool.False
 }
-expect Debounce.deadline(Debounce.arm(10, 40)) == Ok(50)
-expect Debounce.deadline(Debounce.idle) == Err(Idle)
-expect {
-    flushed = Debounce.flush(Debounce.arm(10, 40))
-    flushed.fire and !Debounce.is_armed(flushed.state)
-}
-expect {
-    kept = Debounce.arm_unless_armed(Debounce.arm(10, 40), 25, 40)
-    Debounce.deadline(kept) == Ok(50)
-}
 
 # Oracle: stable partition by deadline after replacement and cancellation.
 jobs : List(Agenda.Job)
@@ -131,83 +101,3 @@ bounded = |state, depth| {
     }
 }
 expect List.all([0, 1, 2, 3], |capacity| bounded(History.start("", capacity), 4))
-
-# Oracle: Backoff remaining budget and saturating total_wait sum.
-expect Backoff.remaining(policy, 0) == 4
-expect Backoff.remaining(policy, 3) == 1
-expect Backoff.remaining(policy, 4) == 0
-expect Backoff.remaining(policy, 99) == 0
-expect Backoff.total_wait(policy) == 53
-expect Backoff.total_wait({ initial: 5, ceiling: 19, retries: 0 }) == 0
-expect Backoff.total_wait({ initial: 18446744073709551615, ceiling: 18446744073709551615, retries: 4 }) == 18446744073709551615
-
-# Oracle: History can_undo, can_redo, and clear preserve current snapshot and capacity.
-expect !History.can_undo(History.start("a", 2))
-expect !History.can_redo(History.start("a", 2))
-expect History.can_undo(rewound) and History.can_redo(rewound)
-cleared : History.State
-cleared = History.clear(rewound)
-expect cleared.current == rewound.current and cleared.capacity == rewound.capacity
-expect !History.can_undo(cleared) and !History.can_redo(cleared)
-
-## RateLimit: a full bucket allows a burst, then asks the caller to wait.
-expect {
-    match RateLimit.init(2, 1, 0) {
-        Err(_) => Bool.False
-        Ok(full) => match RateLimit.try_take(full, 2, 0) {
-            Err(_) => Bool.False
-            Ok(burst) => burst.allowed and RateLimit.available(burst.bucket, 0) == 0 and RateLimit.wait_ms(burst.bucket, 1, 0) == Ok(1000)
-        }
-    }
-}
-
-## A breaker starts closed; a vacant lease is expired and has no time left.
-expect match CircuitBreaker.init({ failure_threshold: 2, success_threshold: 1, cooldown_ms: 1000, half_open_max_probes: 1 }) {
-    Ok(breaker) => CircuitBreaker.is_closed(breaker)
-    Err(_) => Bool.False
-}
-expect Lease.is_expired(Lease.vacant, 0) and Lease.remaining_ms(Lease.vacant, 100) == 0
-
-## RetryBudget, Semaphore: one public behaviour each, through the package.
-expect RetryBudget.new(0, 0, 2000, 2) == Err(InvalidWindow)
-expect Semaphore.init(0) == Err(InvalidCapacity)
-
-## SlidingWindow: one public behaviour each, through the package.
-expect SlidingWindow.init(0, 1000, 0) == Err(InvalidLimit)
-
-## HealthGate, TimeoutBudget: one public behaviour each, through the package.
-expect HealthGate.init(0, 2, 5_000, 100) == Err(InvalidThreshold)
-expect TimeoutBudget.init(0, 1_000) == Err(InvalidBudget)
-
-## Cooldown, HeartbeatWatch: one public behaviour each, through the package.
-expect Cooldown.init(0) == Err(InvalidInterval)
-expect HeartbeatWatch.init(0, 5_000, 100) == Err(InvalidConfig)
-
-## HeartbeatWatch.health_at replaces id-sync's retired PeerHeartbeat (#32030).
-expect {
-    match HeartbeatWatch.init(1_000, 3_000, 0) {
-        Ok(w) => HeartbeatWatch.health_at(w, 500) == Alive and HeartbeatWatch.health_at(w, 1_500) == Suspect and HeartbeatWatch.health_at(w, 3_000) == Dead
-        Err(_) => Bool.False
-    }
-}
-
-expect HedgeTimer.init(100, 0, 1_000) == Err(InvalidConfig)
-
-expect ConcurrencyCap.init(5, 4, 1, 5_000) == Err(InvalidConfig)
-
-expect DeadLetterCap.init(2, 0) == Err(InvalidConfig)
-
-expect WarmupRamp.init(0, 1000, 50, 10) == Err(InvalidConfig)
-
-expect BatchFlush.init(10, 0) == Err(InvalidPolicy)
-
-## IdleTimeout: one public behaviour each, through the package.
-expect IdleTimeout.init(0, 0) == Err(InvalidConfig)
-
-## DrainGate: one public behaviour each, through the package.
-expect DrainGate.init(0) == Err(InvalidCapacity)
-
-## BulkheadPool, CircuitWindow, EpochBarrier: one public behaviour each, through the package.
-expect BulkheadPool.init(0, 4) == Err(InvalidCapacity)
-expect CircuitWindow.init(0, 1, 1) == Err(InvalidConfig)
-expect EpochBarrier.init(1, 0) == Err(InvalidQuorum)

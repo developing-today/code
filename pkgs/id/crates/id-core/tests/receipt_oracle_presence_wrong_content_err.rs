@@ -1,11 +1,11 @@
-//! Existence receipt oracle: `check_presence` mismatch refusal.
+//! Existence receipt oracle: check_presence mismatch refusal.
 //!
 //! Refs #10192
 
-#![expect(clippy::expect_used)]
-
 use ed25519_dalek::SigningKey;
-use id_core::existence_receipt::{AckContext, AckError, Responder, check_presence};
+use id_core::existence_receipt::{
+    AckContext, AckError, Responder, check_presence,
+};
 
 #[test]
 fn check_presence_rejects_different_content_bytes() {

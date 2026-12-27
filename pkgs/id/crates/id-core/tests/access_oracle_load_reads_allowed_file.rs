@@ -1,8 +1,6 @@
-//! `AccessPolicy` oracle: `load_allowed_nodes` reads `ALLOWED_NODES_FILE`.
+//! AccessPolicy oracle: load_allowed_nodes reads ALLOWED_NODES_FILE.
 //!
 //! Refs #10192
-
-#![expect(clippy::expect_used)]
 
 use id_core::access::{ALLOWED_NODES_FILE, load_allowed_nodes};
 use iroh_base::SecretKey;

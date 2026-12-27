@@ -8,11 +8,9 @@ terraform {
     }
   }
 
-  # Remote state stored in Cloudflare R2 via the S3-compatible backend.
-  # Bucket and endpoint configuration are supplied via backend-r2.hcl.example
-  # (or .github/workflows/tofu-cloudflare.yml with vars.CLOUDFLARE_TFSTATE_BUCKET
-  # and R2 credentials from Fleet/BWS).
-  backend "s3" {}
+  # Local state for now, mirroring infra/dns (which keeps an encrypted
+  # state file in-repo). State files are gitignored here; see README.md.
+  backend "local" {}
 }
 
 # The provider reads its API token from the CLOUDFLARE_API_TOKEN

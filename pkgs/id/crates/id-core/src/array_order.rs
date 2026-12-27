@@ -32,7 +32,7 @@ use std::cmp::Ordering;
 
 /// Compare two slots: null before bytes; bytes unsigned
 /// lexicographic with a strict prefix before its extension.
-pub fn cmp_slot(a: Option<&Vec<u8>>, b: Option<&Vec<u8>>) -> Ordering {
+pub fn cmp_slot(a: &Option<Vec<u8>>, b: &Option<Vec<u8>>) -> Ordering {
     match (a, b) {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Less,
@@ -58,7 +58,7 @@ pub fn cmp_bytes(a: &[u8], b: &[u8]) -> Ordering {
 /// shared slot is equal, the shorter address sorts first.
 pub fn cmp_address(a: &[Option<Vec<u8>>], b: &[Option<Vec<u8>>]) -> Ordering {
     for (x, y) in a.iter().zip(b.iter()) {
-        match cmp_slot(x.as_ref(), y.as_ref()) {
+        match cmp_slot(x, y) {
             Ordering::Equal => {}
             ord => return ord,
         }

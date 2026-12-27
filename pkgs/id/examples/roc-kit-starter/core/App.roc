@@ -1,13 +1,6 @@
-## Pure starter app core implementing both the 8-function ABI v1 program record
-## (`App.program`: `init`, `update`, `view`, `layout`, `records`, `wants`,
-## `snapshot`, `restore` for `../../roc-world/ABI.md` and
-## `../../roc-web-wasm/ABI.md`, including non-trapping `restore` fallback and
-## UTF-8 byte-length bounds) and the 3-function `App.stdio_program` adapter for
-## `../../roc-stdio/platform.roc` (exposed by `main.roc`).
 import interaction.Validate
 import kit.Commands
 import kit.Panel
-import kit.RunEnvelope
 import runtime.History
 
 ## One draft model shared by the semantic and plain-text hosts.
@@ -38,14 +31,14 @@ App := {}.{
     }
 }
 
-Model : { seed : U64, history : History.State, message : Str, ok : Bool }
+Model : { history : History.State, message : Str, ok : Bool }
 
 title = "Draft Pad"
 app_id = "draft-pad"
 help = "Save one line at a time (120 UTF-8 bytes max). Undo and redo work until you close the app. In a terminal, type set followed by your text, or use undo, redo, example or reset."
 
 init : U64 -> Model
-init = |seed| { seed, history: History.start("", 20), message: "Write a line or try the example. In a terminal, enter set Pick up bread.", ok: Bool.True }
+init = |_seed| { history: History.start("", 20), message: "Write a line or try the example. In a terminal, enter set Pick up bread.", ok: Bool.True }
 
 wants : Model -> Str
 wants = |_model| "{}"
@@ -80,9 +73,9 @@ stdio_view : Model -> Str
 stdio_view = |model| Panel.text(panel(model))
 
 records : Model -> Str
-records = |model| RunEnvelope.starter_records(panel(model), {
+records = |model| Panel.editable_records(panel(model), {
     label: "Draft", verb: "set", submit: "Save draft", limit: 120, value: model.history.current,
-}, model.seed)
+})
 
 reject : Model, Str -> Model
 reject = |model, message| { ..model, ok: Bool.False, message }
@@ -93,7 +86,7 @@ update = |model, _pid, raw| match Commands.read(raw, 160) {
     Multiline => reject(model, Commands.multiline_message)
     Help => { ..model, ok: Bool.True, message: help }
     TooLong => reject(model, "Command too long. Use at most 160 UTF-8 bytes.")
-    Reset => init(model.seed)
+    Reset => init(0)
     Example => edit(model, "Meet by the clock at noon")
     Submit(words) => {
         verb = Commands.arg(words, 0)
@@ -101,10 +94,10 @@ update = |model, _pid, raw| match Commands.read(raw, 160) {
             edit(model, Str.join_with(List.drop_first(words, 1), " "))
         } else if words == ["undo"] {
             if List.is_empty(model.history.past) { reject(model, "Nothing to undo.") }
-            else { { ..model, history: History.undo(model.history), message: "Edit undone.", ok: Bool.True } }
+            else { { history: History.undo(model.history), message: "Edit undone.", ok: Bool.True } }
         } else if words == ["redo"] {
             if List.is_empty(model.history.future) { reject(model, "Nothing to redo.") }
-            else { { ..model, history: History.redo(model.history), message: "Edit restored.", ok: Bool.True } }
+            else { { history: History.redo(model.history), message: "Edit restored.", ok: Bool.True } }
         } else {
             reject(model, "Unknown command. Try set Pick up bread")
         }
@@ -115,7 +108,7 @@ edit : Model, Str -> Model
 edit = |model, text| match Validate.required(text, 120) {
     Err(Blank) => reject(model, "Write some text after set.")
     Err(TooLong) => reject(model, "Draft too long. Use at most 120 UTF-8 bytes.")
-    Ok(value) => { ..model, history: History.push(model.history, value), message: "Draft updated.", ok: Bool.True }
+    Ok(value) => { history: History.push(model.history, value), message: "Draft updated.", ok: Bool.True }
 }
 
 ## Only persist the current draft. Require canonical input, never replay arbitrary commands.

@@ -106,8 +106,8 @@ only — stored labels and wire serialization keep their historical
 spellings (#13506).
 
 The via-service client presents a per-seat bearer token — env
-`ATLAS_SEARCH_TOKEN`, else the JSON file at `ATLAS_SEARCH_CLIENT_CONFIG`,
-else **`~/.config/atlas-search/client.json`** (a JSON object with one token
+`ATLAS_SEARCH_TOKEN`, else the JSON file at
+**`~/.config/atlas-search/client.json`** (a JSON object with one token
 string field, file mode 0600). Identities are named in the service config,
 and the **server** clamps `--max-sensitivity` to the identity's ceiling:
 identity `drew-cli` → `sensitive`; identity `sandbox-scripts` →
@@ -139,12 +139,7 @@ Its guarantees:
   FTS-only jobs and a cold service work without it. Its load state is what
   `/health` reports. The model is the Snowflake
   `snowflake-arctic-embed-m-v2.0` model at a pinned snapshot revision; the
-  model directory resolves from `ATLAS_MODEL_DIR` or the Nix closure, and
-  the ONNX Runtime shared library resolves from `ATLAS_ORT_LIB`, then
-  `~/.local/state/atlas-search/ort/libonnxruntime.so`, then the packaged
-  Nix closure path (`ATLAS_SEARCH_ORT_LIB_DEFAULT`). For tests,
-  `ATLAS_SEARCH_QVEC_FILE` (a JSON array of floats) substitutes a fixed
-  query vector.
+  model directory resolves from `ATLAS_MODEL_DIR` or the Nix closure.
 - **A mechanically read-only backend**: the Turso backend's token comes only
   from the service config chain, never the environment; the resolution chain
   is env, the Bitwarden item named `atlas-ro`, or the turso CLI's

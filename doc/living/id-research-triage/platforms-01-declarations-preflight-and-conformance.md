@@ -7,14 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21541`, `#21549`, `#13623`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`2026-12-27`, verified at `6b927894a9`)**: Core `id-caps` implementations for the entries triaged above have landed:
->
-> - **`IDEA-0479`, `IDEA-0524`, `IDEA-0525` (issue links backfilled in code)**: Landed in `pkgs/id/crates/id-caps/src/world_facts.rs` (793 lines; `WorldFacts`, `PersistencePolicy`, `WorldFactsRefusal`, `#18843` step 2), `pkgs/id/crates/id-caps/src/platform_declaration.rs` (627 lines; `PlatformDeclaration`, `PlatformRefusal`, `validate_platform_declaration`, `#18876`), and `pkgs/id/crates/id-caps/src/preflight.rs` (1,767 lines; `DeclaredSide`, `ScannedSide`, `OfferedSide`, `DisagreementKind`, `#18877`).
-> - **`IDEA-0526` (Packet P1-A)**: Platform operand and optional specialization degradation landed in `pkgs/id/crates/id-caps/src/platform_operand.rs` (345 lines; `Fallback`, `OptionalSpecialization`, `Absence`, `Degraded`, `RequiredAbsent`, `PlatformComposition`, `evaluate_on_platform`, `#22891`) with contract tests in `pkgs/id/crates/id-caps/tests/wants_protocol_platform_operand_contract.rs`.
-> - **`IDEA-0528` (Packet P1-B)**: Signed ECS workload performance evidence and deterministic fixture sampling landed in `pkgs/id/crates/id-caps/src/platform_performance.rs` (844 lines; `PlatformPerformanceEvidence`, `SignedPlatformPerformanceEvidence`, `classify_performance_evidence`, `assess_update_budget`) and `pkgs/id/crates/id-caps/src/platform_performance_fixture.rs` (441 lines; `EcsWorkloadFixture`, `GuestRuntimeProfile`, `HostProfile`, `measure_signed_evidence`).
-> - **`IDEA-0529` (Packet P1-C)**: Conformance kit corpus and runner live in `pkgs/id/crates/id-caps/src/conformance_kit.rs` (1,252 lines; `ConformanceSuite`, `ConformanceCaseResult`, `ConformanceReport`, `passes_exact_cases`, `run_core_conformance_kit`; note Packet P1-C's acceptance criteria below cite `platform_conformance_kit.rs`, which does not exist).
-> - **`IDEA-0652` (Packet P1-D)**: Epoch-to-epoch specialization parity-drift detection landed in `pkgs/id/crates/id-caps/src/specialization.rs` (2,047 lines; `PlatformParitySnapshot`, `ParityDriftSeverity`, `ParityDriftFinding`, `ParityDriftReport`, `detect_parity_drift`, `detect_upgrade_parity_drift`) and `pkgs/id/crates/id-caps/src/session_synth/synth.rs` (1,248 lines; `capture_parity_snapshot_with_aliases`).
-
 ## 1. Entry Accounting Table (8 Entries)
 
 | Entry ID    | Tier | Disposition                                           | Target Packet / Existing Issue / Reason                                                                                                      |

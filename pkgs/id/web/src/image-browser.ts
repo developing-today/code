@@ -7,8 +7,6 @@
 
 import type { Schema } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
-import { altTextFromFileName } from "./image-node-view";
-import { fetchWorldGet } from "./world-http";
 
 // ============================================================================
 // Types
@@ -176,23 +174,19 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
   let selectedImage: ImageEntry | null = null;
   let closed = false;
   const pendingThumbs = new Map<Element, () => void>();
-  const observer =
-    typeof IntersectionObserver === "function"
-      ? new IntersectionObserver(
-          (entries) => {
-            if (closed) return;
-            for (const entry of entries) {
-              if (!entry.isIntersecting) continue;
-              const load = pendingThumbs.get(entry.target);
-              if (!load) continue;
-              pendingThumbs.delete(entry.target);
-              observer?.unobserve(entry.target);
-              load();
-            }
-          },
-          { root: grid, rootMargin: "120px 0px" },
-        )
-      : null;
+  const observer = typeof IntersectionObserver === "function"
+    ? new IntersectionObserver((entries) => {
+        if (closed) return;
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const load = pendingThumbs.get(entry.target);
+          if (!load) continue;
+          pendingThumbs.delete(entry.target);
+          observer?.unobserve(entry.target);
+          load();
+        }
+      }, { root: grid, rootMargin: "120px 0px" })
+    : null;
 
   function updateInsertState(): void {
     alt.disabled = selectedImage === null || decorative.checked;
@@ -257,23 +251,15 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
       thumb.className = "pm-image-browser-thumb";
       thumb.setAttribute("aria-hidden", "true");
       thumb.loading = observer ? "eager" : "lazy";
-      thumb.addEventListener(
-        "load",
-        () => {
-          if (closed) return;
-          placeholder.hidden = true;
-          thumb.removeAttribute("aria-hidden");
-          thumb.classList.add("is-ready");
-        },
-        { once: true },
-      );
-      thumb.addEventListener(
-        "error",
-        () => {
-          if (!closed) placeholder.textContent = "Preview unavailable";
-        },
-        { once: true },
-      );
+      thumb.addEventListener("load", () => {
+        if (closed) return;
+        placeholder.hidden = true;
+        thumb.removeAttribute("aria-hidden");
+        thumb.classList.add("is-ready");
+      }, { once: true });
+      thumb.addEventListener("error", () => {
+        if (!closed) placeholder.textContent = "Preview unavailable";
+      }, { once: true });
       media.append(placeholder, thumb);
 
       const load = () => {
@@ -299,7 +285,7 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
         card.setAttribute("aria-pressed", "true");
         if (selectedImage !== img) {
           selectedImage = img;
-          alt.value = altTextFromFileName(img.name);
+          alt.value = img.name.trim();
           decorative.checked = false;
         }
         updateInsertState();
@@ -419,7 +405,7 @@ function parseImagePage(data: unknown): ImageListPage {
 
 async function fetchImagePage(after?: string): Promise<ImageListPage> {
   const query = after !== undefined ? `?after=${encodeURIComponent(after)}` : "";
-  const response = await fetchWorldGet(fetch, `/api/images${query}`);
+  const response = await fetch(`/api/images${query}`);
   if (!response.ok) {
     throw new Error(`Failed to fetch images: ${response.status}`);
   }

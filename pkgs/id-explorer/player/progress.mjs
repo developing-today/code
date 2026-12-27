@@ -1,4 +1,3 @@
-import {accountSuffix} from "./club/identity.mjs";
 // A versioned private working copy. Only the host can access the backup
 // API. The public host separately saves the user's named checkpoints.
 import { validProgress } from "./saves.mjs";
@@ -135,15 +134,6 @@ export async function progressOwner(refresh=false) {
   } catch { return undefined; }
 }
 
-export function gameBackupEnabled() {
-  try { return privateSaves?.backupsEnabled()===true; } catch { return false; }
-}
-
-export async function signedInDevice(owner) {
-  if (!/^u-[a-f0-9]{64}$/.test(owner)) return false;
-  try { return await account()===owner; } catch { return false; }
-}
-
 export async function deviceOwner(owner) {
   try { return !!owner && !!await privateSaves?.isDeviceOwner(owner); }
   catch { return false; }
@@ -161,7 +151,6 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
   let owner, slot, row, previousSession = true, active = false;
   let localTimer, cloudTimer, lastUpload = 0, retry = 0;
   let ready = false, pending = false, pendingDisk = 0, busy = false, reading = false;
-  let checkpointOnDevice = false;
   let stopped = "", warning = "", remote, changes = 0;
   let saved = Promise.resolve(), manualOpened = false, parked;
 
@@ -169,17 +158,16 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     const clash = remote && row?.copy && remote.head !== row.base;
     const locked = !ready || !!stopped || busy || reading;
     const note = stopped || warning || (!ready ? "Opening…" :
-      !checkpointOnDevice && (pendingDisk || pending) ? "Saving on device…" :
+      pendingDisk || pending ? "Saving on device…" :
       owner && !allowed() ? (row.copy ? "Saved locally · " : "")+"Cloud backups paused" :
       clash ? "Changed on another device" :
       !row.copy && remote?.head ? "Backup available" :
-      !row.copy && enabled() ? "Cloudflare sync on" :
-      !row.copy ? owner && !row.enabled ? "Sync this app" : "Cached locally" :
-      row.enabled && row.earlier ? "Earlier version · Cached locally" :
-      row.enabled && !row.unsent && row.base && remote?.head === row.base ?
-        (meta.id==="abyss-ledger" ? "Synced to Cloudflare graph" : "Synced to Cloudflare") :
-      row.enabled && row.unsent ? "Cached locally · Sync pending" :
-      previousSession ? "Checkpoint from "+when(row.copy.time) : "Cached locally");
+      !row.copy && enabled() ? "Private backup on" :
+      !row.copy ? owner && !row.enabled ? "Back up this app" : "On this device" :
+      row.enabled && row.earlier ? "Earlier version · Saved on device" :
+      row.enabled && !row.unsent && row.base && remote?.head === row.base ? "Backed up" :
+      row.enabled && row.unsent ? "Saved on device · Backup pending" :
+      previousSession ? "Checkpoint from "+when(row.copy.time) : "Saved on device");
     if ($("note").textContent !== note) $("note").textContent = note;
     const openCloud=automatic && !row?.copy && !!latest();
     $("resume").textContent=openCloud ? "Open latest backup" : "Open checkpoint";
@@ -209,11 +197,7 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     pendingDisk++;
     // Requests in one database are sequenced in creation order. Enqueue
     // immediately so a pagehide flush can finish after the document exits.
-    const next = row;
-    saved = slot(revision,next).then(()=>{
-      // Report the durable checkpoint, not each brief write during live play.
-      checkpointOnDevice = !!next.copy;
-    }).catch(error=>{
+    saved = slot(revision,row).catch(error=>{
       if (!stopped) stop(error.message === conflict ? conflict : "Device storage unavailable. Save manually.");
     }).finally(()=>{pendingDisk--;draw();});
     draw();
@@ -267,7 +251,6 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     remote = data;
     $("history").replaceChildren(...remote.history.map(({id,savedAt,bytes},i)=>{
       const button = document.createElement("button");
-      button.type = "button";
       button.textContent = (i===0 ? "Latest" : "Version "+(i+1))+" · "+when(savedAt)+" · "+Math.ceil(bytes/1024)+" KB";
       button.onclick = ()=>restore({id,time:savedAt});
       return button;
@@ -453,7 +436,6 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     slot = await openSlot([namespace,meta.id,meta.version],automatic && !!owner && device);
     const existing = await slot();
     row = existing ?? {revision:0,base:null,enabled:false,unsent:false};
-    checkpointOnDevice = !!row.copy;
     // Legacy sessions had no explicit preference marker. A disabled
     // account with prior backup history must stay disabled. A new or
     // never-backed-up working copy now follows the host default.
@@ -461,7 +443,7 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
     if (manualOpened && row.enabled) persist({enabled:false,preference:false});
     ready = true;
     $("description").textContent =
-      (owner ? "Private to "+(device ? "device" : "Launchpad")+" ID"+accountSuffix(owner)+". "
+      (owner ? "Private to "+(device ? "device" : "Launchpad")+" ID · "+owner.slice(-8)+". "
         : "Anyone using this browser profile can open device saves. ")+
       "Open checkpoint restores the last committed changes. "+
       (namespace==="unverified" ? "Account unavailable. These offline saves stay separate." : "");
@@ -473,21 +455,6 @@ export function installProgress(meta,{ownerAtOpen,device,clearSession,hosted,loc
   }
   const opened = begin().catch(()=>stop("Device storage unavailable. Save manually."));
   return {changed,flush,forget,lock:()=>stop(switched),
-    async preserveBeforeNewRun(captureCurrent) {
-      await opened;
-      if (stopped || !ready || reading) return false;
-      // A manually resumed run can advance from clock ticks alone, which
-      // ordinary autosave deliberately ignores until the first player input.
-      // An explicit new run must archive it, but not a pristine start screen.
-      if (active || captureCurrent) {
-        changed();
-        flush();
-      }
-      await saved;
-      if (stopped || warning.startsWith("This position")) return false;
-      previousSession = true;
-      return true;
-    },
     checkpoint() {
       if (!automatic || stopped) return;
       changed();

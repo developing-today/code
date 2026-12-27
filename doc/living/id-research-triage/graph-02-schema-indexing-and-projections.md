@@ -7,13 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#2240`, `#6439`, `#2031`, `#3788`, `#6377`, `#6381`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27, `main` at `09672f844e`):** Packet G2-A and related schema-migration plumbing triaged at `842e72beb099` now have landed implementations in `pkgs/id/crates/id-core/src/graph/`:
->
-> - **`IDEA-0569` (Packet G2-A, `#21521` & `#23175`):** `pkgs/id/crates/id-core/src/graph/external_write.rs` (`SchemaRegistry`, `SchemaDef`, `FieldSpec`, `FieldType`, `Submission`, `ValidateError`) implements the capability-scoped typed write pipeline core.
-> - **`IDEA-0243` (Packet G2-A, `#23175`):** `pkgs/id/crates/id-core/src/graph/schema_lineage.rs` (`schema_preimage`, `schema_id`, `Succession`, `Derivative`, `LineageError`) implements version lineage, signed cross-schema derivatives, and admission fan-out.
-> - **Related expand-contract migration & lens plumbing (`IDEA-0637`, `#22023`, `#22947`):** `pkgs/id/crates/id-core/src/graph/lens_migration.rs` (`LensMigration`, `RoutedWrite`, `forward`, `backward`) and `pkgs/id/crates/id-core/src/graph/schema_migration.rs` (`MigrationPlan`, `TickBudget`, `Phase`, `Watermark`).
-> - **Still open:** Packet G2-B (`IDEA-0636` standalone Cambria lens runtime), Packet G2-C (`#2240` / `#6439`), Packet G2-D (`#2031` / `#3788`), Packet G2-E (`IDEA-0236` / `IDEA-0241`), and Packet G2-F (`#6377` / `#6381`).
-
 ## 1. Entry Accounting Table (10 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                 |

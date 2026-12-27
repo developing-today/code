@@ -351,7 +351,7 @@ mod tests {
         db.insert(forged)?;
         let key = names::key(&owner, "apps/chat")?;
         for bad in [json!("not nested JSON"), json!(true), json!(7)] {
-            db.insert(id_core::portable_graph::property(&a, &key, &bad)?)?;
+            db.insert(id_core::portable_graph::property(&a, &key, bad)?)?;
         }
         let complete = db.names(&owner, None, Some("apps"), None, None)?;
         assert_eq!(

@@ -44,22 +44,8 @@ participant:
 | `colour_dependence` | `none` (no information carried by colour) or `required`.                               |
 | `text_alternatives` | `full` (every state reachable as text), `partial`, or `none`.                          |
 
-Three apps in `pkgs/id/apps/*/app.toml` currently carry an
-`[accessibility]` declaration: `apps/chip8`, `apps/copper-current`,
-and `apps/loom-loop`. The first carrier, `apps/chip8`, is audited
-by `gate.py` against the app's own sources: its keypad commands
-(`KeyDown`/`KeyUp`), its Fx0A blocking key wait (retry at `pc - 2`;
-no input expires), its monochrome framebuffer, and its stdio surface
-plus Screen JSON rendering (`apps/chip8/game/Game.roc` and
-`apps/chip8/stdio/main.roc`). A declaration that drifts from the
-app fails the gate.
-
-## Gate CLI contract (`gate.py` & `fixtures.json`)
-
-- **Arguments & exit codes**: `gate.py` accepts no CLI arguments (exiting `2` with `usage: gate.py  (takes no arguments)` on stderr if any argument is passed), exits `1` printing `FAIL ...` lines on any fixture or declaration failure, and exits `0` printing `GATE_OK <N> fixtures x 2 shells pass; chip8 accessibility declaration audited truthful` on success.
-- **Fixture corpus & shells**: `fixtures.json` defines 4 named fixtures (`focus-preserved-across-insert`, `stale-pointer-admits-zero`, `announce-once-per-accepted-operation`, `labelled-button-one-name-one-action`) executed against `SHELLS = {"native": NativeShell, "web": WebShell}`.
-
-## Scheduled verification & fleet registry
-
-- **Workspace CI workflow:** [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) runs on a daily `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch` (`10–360 min` per-job timeouts covering `pkgs/id` workspace verification).
-- **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).
+The first carrier is `apps/chip8`, audited by the gate against the
+app's own sources: its keypad commands (`KeyDown`/`KeyUp`), its
+Fx0A blocking key wait (retry at `pc - 2`; no input expires), its
+monochrome framebuffer, and its stdio surface plus Screen JSON
+rendering. A declaration that drifts from the app fails the gate.

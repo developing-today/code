@@ -110,9 +110,7 @@ export function isKnownPagePath(pathname: string): boolean {
     pathname === "/console" ||
     pathname.startsWith("/console/") ||
     pathname.startsWith("/api/") ||
-    pathname.startsWith("/.well-known/") ||
-    pathname === "/settings/mcpx-clients" ||
-    pathname === "/agent-credentials"
+    pathname.startsWith("/.well-known/")
   )
     return true;
   if (manifestRouteFor(pathname) !== null) return true;

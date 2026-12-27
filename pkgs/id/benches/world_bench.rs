@@ -13,9 +13,8 @@
 //!
 //! The workloads and the surface each one measures:
 //!
-//! - `guest_replay` — replaying N committed input events: `WorldCore::restore`
-//!   over a journal of N `Committed` input events (committed chat is applied
-//!   to core state directly and never replayed; #1403), then the restored
+//! - `guest_replay` — replaying N committed events: `WorldCore::restore`
+//!   over a journal of N `Committed` chat events, then the restored
 //!   `replay` events are pushed through a `WorldProgram` (an in-process
 //!   counting guest). The wasm sandbox replay path is environment-gated
 //!   (it needs the nix-built host), so this measures the host-side replay
@@ -95,9 +94,7 @@
 //!   tier being run — the 100x tier holds more concurrent active leases
 //!   than the 1,024 default; see #16266), and
 //!   `ID_BENCH_MW_GUEST_BURN_CONCURRENCY` (the guest burn bound; unset
-//!   keeps the auto-sized default; see #19350), and
-//!   `ID_BENCH_MW_JOURNAL_ACK_MODE` (`sync` default, `batched`, `async`;
-//!   see `src/bench_ack_mode.rs`, #557). After the
+//!   keeps the auto-sized default; see #19350). After the
 //!   timed load it also
 //!   prints one `profile many_worlds ...` line aggregating the world
 //!   actors' own metrics (journal-append and command latency histograms,
@@ -276,11 +273,6 @@ mod stress;
 
 #[path = "world_bench/chat_pacing.rs"]
 mod chat_pacing;
-
-#[path = "world_bench/histogram.rs"]
-mod histogram;
-
-use histogram::{delta_histogram, histogram_mean_us, histogram_percentile_field, merge_histograms};
 
 /// The fixed seed of every bench run on the core: a bench run must
 /// be replayable from its spec (#5891, determinism before realism).
@@ -470,6 +462,94 @@ fn percentile(samples: &[Duration], fraction: f64) -> f64 {
     sorted[index]
 }
 
+/// Merge per-world latency histograms into one. All snapshots share the
+/// actor metrics' bucket bounds, so bucket counts, totals, and sums add
+/// directly; percentiles read back off the merged buckets are bucket
+/// upper bounds (the same approximation `HistogramSnapshot::p95_us`
+/// documents), while means from `sum_us / count` are exact.
+fn merge_histograms(snapshots: &[id::world::HistogramSnapshot]) -> id::world::HistogramSnapshot {
+    let mut merged = id::world::HistogramSnapshot {
+        bucket_bounds_us: snapshots
+            .first()
+            .map(|snapshot| snapshot.bucket_bounds_us.clone())
+            .unwrap_or_default(),
+        ..Default::default()
+    };
+    for snapshot in snapshots {
+        merged.count += snapshot.count;
+        merged.sum_us += snapshot.sum_us;
+        if merged.buckets.len() < snapshot.buckets.len() {
+            merged.buckets.resize(snapshot.buckets.len(), 0);
+        }
+        for (index, bucket) in snapshot.buckets.iter().enumerate() {
+            merged.buckets[index] += bucket;
+        }
+    }
+    merged
+}
+
+/// Per-phase difference of two cumulative latency histograms taken from
+/// the same world's metrics: the observations recorded between the two
+/// snapshots. Bucket counts, totals, and sums subtract directly because
+/// both snapshots share the actor metrics' bucket bounds.
+fn delta_histogram(
+    after: &id::world::HistogramSnapshot,
+    before: &id::world::HistogramSnapshot,
+) -> id::world::HistogramSnapshot {
+    let mut delta = id::world::HistogramSnapshot {
+        bucket_bounds_us: after.bucket_bounds_us.clone(),
+        ..Default::default()
+    };
+    delta.count = after.count.saturating_sub(before.count);
+    delta.sum_us = after.sum_us.saturating_sub(before.sum_us);
+    delta.buckets = after
+        .buckets
+        .iter()
+        .enumerate()
+        .map(|(index, bucket)| {
+            bucket.saturating_sub(before.buckets.get(index).copied().unwrap_or(0))
+        })
+        .collect();
+    delta
+}
+
+/// Approximate percentile in microseconds from a bucketed histogram:
+/// the upper bound of the first bucket holding the percentile
+/// observation; the overflow bucket reports `u64::MAX`.
+fn histogram_percentile_us(histogram: &id::world::HistogramSnapshot, fraction: f64) -> u64 {
+    if histogram.count == 0 {
+        return 0;
+    }
+    let target = (histogram.count as f64 * fraction).ceil() as u64;
+    let mut cumulative = 0_u64;
+    for (index, bucket) in histogram.buckets.iter().enumerate() {
+        cumulative += bucket;
+        if cumulative >= target {
+            return histogram
+                .bucket_bounds_us
+                .get(index)
+                .copied()
+                .unwrap_or(u64::MAX);
+        }
+    }
+    u64::MAX
+}
+
+/// Format one histogram percentile for a profile line. A percentile
+/// landing in the overflow bucket comes back as `u64::MAX` - a
+/// saturation sentinel, not a measurement - so print the word
+/// `saturated` instead of the raw constant (#15094).
+fn histogram_percentile_field(histogram: &id::world::HistogramSnapshot, fraction: f64) -> String {
+    match histogram_percentile_us(histogram, fraction) {
+        u64::MAX => "saturated".to_string(),
+        value => value.to_string(),
+    }
+}
+
+fn histogram_mean_us(histogram: &id::world::HistogramSnapshot) -> u64 {
+    histogram.sum_us.checked_div(histogram.count).unwrap_or(0)
+}
+
 fn checkpoint_sequences(dir: &Path) -> Result<Vec<u64>> {
     let journal = std::fs::read_to_string(dir.join("journal.jsonl"))?;
     let entries: Vec<JournalEntry> = journal
@@ -628,18 +708,17 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
     // the same bounded 5-second cadence as `PhaseProgress`.
     let expected_commands = ticks as usize * config.active_worlds;
     let inputs_acked = Arc::new(AtomicUsize::new(0));
-    let (receivers, ticker) =
-        spawn_staggered_ticker(load_started, ticks, interval_nanos, config.active_worlds)?;
-    for (world, mut rx) in active.iter().zip(receivers) {
+    for (index, world) in active.iter().enumerate() {
         let handle = world.lease.service().world().clone();
         let token = world.token.clone();
         let inputs_acked = Arc::clone(&inputs_acked);
+        let phase_nanos = index as u64 * interval_nanos / config.active_worlds as u64;
         pending.spawn(async move {
             let mut samples = Vec::with_capacity(ticks as usize);
-            for _ in 0..ticks {
-                let Some(deadline) = rx.recv().await else {
-                    return Err(anyhow::anyhow!("many-worlds ticker ended early"));
-                };
+            for tick in 0..ticks {
+                let deadline =
+                    load_started + Duration::from_nanos(tick * interval_nanos + phase_nanos);
+                tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)).await;
                 let input_started = Instant::now();
                 let wake_lateness = input_started.saturating_duration_since(deadline);
                 handle.input(token.clone(), b"inc".to_vec()).await?;
@@ -681,7 +760,6 @@ async fn bench_many_worlds(root: &Path, quick: bool) -> Result<()> {
         completed_tasks += 1;
         load_progress.tick(completed_tasks);
     }
-    let _ = ticker.join();
     load_inputs_heartbeat.abort();
     eprintln!(
         "progress many_worlds phase=load_inputs done={}/{} elapsed_secs={:.1}",
@@ -1146,48 +1224,32 @@ async fn spin_worlds(
 /// channel, so wake lateness is now the channel handoff, not the
 /// epoll timer. The tick still carries its absolute deadline, the
 /// input path is unchanged, and the sample triple keeps its meaning.
-fn spawn_staggered_ticker(
+fn spawn_precise_ticker(
     start: Instant,
     ticks: u64,
     interval_nanos: u64,
-    lanes: usize,
 ) -> Result<(
-    Vec<tokio::sync::mpsc::UnboundedReceiver<Instant>>,
+    tokio::sync::mpsc::UnboundedReceiver<Instant>,
     std::thread::JoinHandle<()>,
 )> {
-    let (senders, receivers): (Vec<_>, Vec<_>) = (0..lanes)
-        .map(|_| tokio::sync::mpsc::unbounded_channel())
-        .unzip();
-    let name = if lanes == 1 {
-        "fuel-spin-ticker"
-    } else {
-        "many-worlds-ticker"
-    };
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let handle = std::thread::Builder::new()
-        .name(name.to_owned())
+        .name("fuel-spin-ticker".to_owned())
         .spawn(move || {
             for tick in 0..ticks {
-                let mut alive = false;
-                for (index, tx) in senders.iter().enumerate() {
-                    if tx.is_closed() {
-                        continue;
-                    }
-                    alive = true;
-                    let phase = index as u64 * interval_nanos / lanes as u64;
-                    let deadline = start + Duration::from_nanos(tick * interval_nanos + phase);
-                    let now = Instant::now();
-                    if deadline > now {
-                        std::thread::sleep(deadline - now);
-                    }
-                    let _ = tx.send(deadline);
+                let deadline = start + Duration::from_nanos(tick * interval_nanos);
+                let now = Instant::now();
+                if deadline > now {
+                    std::thread::sleep(deadline - now);
                 }
-                if !alive {
+                if tx.send(deadline).is_err() {
+                    // The driver is gone (error path); stop ticking.
                     break;
                 }
             }
         })
-        .map_err(|error| anyhow::anyhow!("spawn {name} thread: {error}"))?;
-    Ok((receivers, handle))
+        .map_err(|error| anyhow::anyhow!("spawn fuel-spin ticker thread: {error}"))?;
+    Ok((rx, handle))
 }
 
 /// Submit `ticks` victim inputs on absolute deadlines. Each sample is the
@@ -1198,7 +1260,7 @@ fn spawn_staggered_ticker(
 /// for the world to acknowledge. The two component percentiles are
 /// diagnostic and must not be added to estimate a combined percentile.
 ///
-/// Ticks come from [`spawn_staggered_ticker`], a dedicated thread keeping
+/// Ticks come from [`spawn_precise_ticker`], a dedicated thread keeping
 /// the schedule with a blocking sleep, instead of the runtime timer:
 /// the runtime's epoll-based wakeups land ~1-2 ms late on the reference
 /// host and that harness noise — not the guest scheduler — was failing
@@ -1210,8 +1272,7 @@ async fn drive_victim(
     interval_nanos: u64,
 ) -> Result<Vec<(Duration, Duration, Duration)>> {
     let mut samples = Vec::with_capacity(usize::try_from(ticks)?);
-    let (mut rxs, ticker) = spawn_staggered_ticker(start, ticks, interval_nanos, 1)?;
-    let mut rx = rxs.remove(0);
+    let (mut rx, ticker) = spawn_precise_ticker(start, ticks, interval_nanos)?;
     let mut outcome = Ok(());
     for _ in 0..ticks {
         let Some(deadline) = rx.recv().await else {
@@ -2111,12 +2172,6 @@ use load_workloads::{
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    if args
-        .get(1)
-        .is_some_and(|arg| arg == "--stress-mem-phase-worker")
-    {
-        return stress::run_stress_mem_phase_worker(&args[2..]);
-    }
     let quick = args.iter().any(|arg| arg == "--quick");
     let only = args
         .iter()
@@ -2373,13 +2428,12 @@ fn main() -> Result<()> {
 /// deadlines, in schedule order, each kept by the blocking sleep —
 /// never early, and late by at most a generous bound (a broken
 /// ticker that slept the whole phase at once would breach it).
-async fn check_precise_ticker_delivers_the_schedule_in_order() -> Result<()> {
+async fn check_precise_ticker_delivers_the_schedule_in_order() {
     let ticks = 10_u64;
     let interval_nanos = 2_000_000_u64;
     let start = Instant::now() + Duration::from_millis(5);
-    let (mut rxs, ticker) =
-        spawn_staggered_ticker(start, ticks, interval_nanos, 1).context("spawn ticker")?;
-    let mut rx = rxs.remove(0);
+    let (mut rx, ticker) =
+        spawn_precise_ticker(start, ticks, interval_nanos).expect("spawn ticker");
     let mut received = Vec::new();
     while let Some(deadline) = rx.recv().await {
         let lateness = Instant::now().saturating_duration_since(deadline);
@@ -2402,20 +2456,17 @@ async fn check_precise_ticker_delivers_the_schedule_in_order() -> Result<()> {
             Duration::from_nanos(interval_nanos)
         );
     }
-    Ok(())
 }
 
 /// Oracle: dropping the receiver ends the ticker thread promptly
 /// instead of letting it sleep out the whole schedule.
-async fn check_precise_ticker_stops_when_the_driver_is_gone() -> Result<()> {
+async fn check_precise_ticker_stops_when_the_driver_is_gone() {
     let start = Instant::now() + Duration::from_millis(5);
-    let (rx, ticker) =
-        spawn_staggered_ticker(start, 10_000, 10_000_000, 1).context("spawn ticker")?;
+    let (rx, ticker) = spawn_precise_ticker(start, 10_000, 10_000_000).expect("spawn ticker");
     drop(rx);
     std::thread::sleep(Duration::from_millis(200));
     assert!(ticker.is_finished());
     let _ = ticker.join();
-    Ok(())
 }
 
 /// Run the precise-ticker oracles as a bench dispatch
@@ -2426,9 +2477,9 @@ fn bench_ticker_selfcheck() -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(check_precise_ticker_delivers_the_schedule_in_order())?;
+    runtime.block_on(check_precise_ticker_delivers_the_schedule_in_order());
     println!("selfcheck precise_ticker_delivers_the_schedule_in_order ... ok");
-    runtime.block_on(check_precise_ticker_stops_when_the_driver_is_gone())?;
+    runtime.block_on(check_precise_ticker_stops_when_the_driver_is_gone());
     println!("selfcheck precise_ticker_stops_when_the_driver_is_gone ... ok");
     Ok(())
 }
@@ -2440,40 +2491,11 @@ mod tests {
 
     #[tokio::test]
     async fn precise_ticker_delivers_the_schedule_in_order() {
-        check_precise_ticker_delivers_the_schedule_in_order()
-            .await
-            .unwrap();
+        check_precise_ticker_delivers_the_schedule_in_order().await;
     }
 
     #[tokio::test]
     async fn precise_ticker_stops_when_the_driver_is_gone() {
-        check_precise_ticker_stops_when_the_driver_is_gone()
-            .await
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn many_worlds_ticker_delivers_staggered_deadlines_in_order() {
-        // Oracle (#28258 item 4): one ticker delivers exact staggered
-        // deadlines `start + tick*interval + idx*interval/worlds` in order.
-        let start = Instant::now() + Duration::from_millis(5);
-        let interval_nanos = 6_000_000_u64;
-        let ticks = 3_u64;
-        let worlds = 3_usize;
-        let (receivers, ticker) =
-            spawn_staggered_ticker(start, ticks, interval_nanos, worlds).unwrap();
-        let mut all = Vec::new();
-        for (idx, mut rx) in receivers.into_iter().enumerate() {
-            for tick in 0..ticks {
-                let got = rx.recv().await.unwrap();
-                let phase = idx as u64 * interval_nanos / worlds as u64;
-                let expected = start + Duration::from_nanos(tick * interval_nanos + phase);
-                assert_eq!(got, expected);
-                all.push(got);
-            }
-            assert!(rx.recv().await.is_none());
-        }
-        ticker.join().unwrap();
-        assert_eq!(all.len(), ticks as usize * worlds);
+        check_precise_ticker_stops_when_the_driver_is_gone().await;
     }
 }

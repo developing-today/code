@@ -11,11 +11,6 @@ export function validClientId(id) {
     /^[0-9]+(?:-[a-zA-Z0-9_-]+)?\.apps\.googleusercontent\.com$/.test(id);
 }
 
-export function androidPresenters(value) {
-  const ids = typeof value === "string" ? value.split(",").map(x=>x.trim()) : [];
-  return ids.length <= 2 && ids.every(validClientId) ? ids : [];
-}
-
 // Public errors identify the recovery step without returning provider data.
 const messages = {
   google_invalid:"We couldn’t verify Google’s response. Start a new sign-in.",
@@ -77,7 +72,7 @@ async function signingKey(kid) {
   }
 }
 
-export async function verifyGoogleClaims(credential,clientId,nonce,androidClientId) {
+export async function verifyGoogle(credential,clientId,nonce,androidClientId) {
   requireValid(validClientId(clientId) && typeof credential === "string" && credential.length <= 16384);
   requireValid(typeof nonce === "string" && /^[A-Za-z0-9_-]{16,256}$/.test(nonce));
   const parts = credential.split(".");
@@ -95,20 +90,14 @@ export async function verifyGoogleClaims(credential,clientId,nonce,androidClient
   const aud = Array.isArray(c.aud) ? c.aud : [c.aud];
   // Server configuration may list the two exact registered presenters.
   // Never derive an authorized party from a project prefix or app input.
-  const allowed = androidPresenters(androidClientId);
+  const allowed = typeof androidClientId === "string" ? androidClientId.split(",").map(x=>x.trim()) : [];
   const presenter = c.azp === undefined || c.azp === clientId ||
-    allowed.includes(c.azp);
+    (allowed.length <= 2 && allowed.every(validClientId) && allowed.includes(c.azp));
   requireValid(aud.length === 1 && aud[0] === clientId && presenter,"google_client");
   requireValid(c.nonce === nonce,"google_nonce");
   requireValid(typeof c.sub === "string" && /^[!-~]{1,255}$/.test(c.sub));
   requireValid(Number.isSafeInteger(c.exp) && Number.isSafeInteger(c.iat) &&
     c.iat > 0 && c.iat <= now+60 && c.exp > now && c.exp > c.iat,"google_time");
   requireValid(c.nbf === undefined || (Number.isSafeInteger(c.nbf) && c.nbf <= now),"google_time");
-  const email = c.email_verified === true && typeof c.email === "string" && c.email.length <= 320
-    ? c.email.trim().toLowerCase() : null;
-  return { sub: c.sub, email };
-}
-
-export async function verifyGoogle(credential,clientId,nonce,androidClientId) {
-  return (await verifyGoogleClaims(credential,clientId,nonce,androidClientId)).sub;
+  return c.sub;
 }

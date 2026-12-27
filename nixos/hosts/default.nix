@@ -86,7 +86,6 @@ in
           enable = true;
           projectorSocketActivation = true;
           aggregatorSocketActivation = true;
-          aggregatorDeployManaged = true;
           dispatchSocketActivation = true;
         };
       }
@@ -110,8 +109,8 @@ in
           enable = true;
           readyForAgentSocketActivation = true;
         };
-        # Power guard (code#1687): neutralize UPower's direct critical
-        # action and confirm sustained battery readings before sleep.
+        # Power guard (code#1687): confirm critical battery readings
+        # before UPower can hybrid-sleep the machine.
         services.power-guard.enable = true;
       }
       {
@@ -235,14 +234,6 @@ in
         home-manager.users.user = {
           imports = [ ../home/queue-coverage-reconcile.nix ];
           services.queue-coverage-reconcile.enable = true;
-        };
-      }
-      {
-        # Daily lane-share report (code#1657): refresh the eight-day
-        # document before the morning readout from the terminal ledger.
-        home-manager.users.user = {
-          imports = [ ../home/lane-share-daily.nix ];
-          services.lane-share-daily.enable = true;
         };
       }
       {

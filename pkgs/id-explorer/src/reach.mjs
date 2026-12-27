@@ -113,9 +113,9 @@ export class FleetWater {
     }
     this.changed();
   }
-  add(ws, isLookout = false) {
+  add(ws) {
     const now=Date.now();
-    this.members.set(ws,{last:now,credit:12,seq:-1,row:null,isLookout});
+    this.members.set(ws,{last:now,credit:12,seq:-1,row:null});
     ws.addEventListener("message",e=>{
       try { this.receive(ws,e.data); } catch { this.drop(ws,4010,"Sector busy"); }
     });
@@ -128,21 +128,13 @@ export class FleetWater {
   }
 }
 export function serveReach(host, state, request) {
-  const url=new URL(request.url);
-  const z=zone(url);
-  if (url.origin!=="https://reach.internal") return reject(404,"Unknown origin");
+  const z=zone(request.url);
   if (z<0 || request.headers.get("Upgrade")?.toLowerCase()!=="websocket") return reject(400,"Missing sector");
   const sea=host.water ??= new FleetWater(z,state.storage.sql,host.env.STORE);
   if(sea.z!==z) return reject(409,"Wrong sector");
-  const isLookout=request.headers.get("X-Reach-Lookout")==="1";
-  let publicCount=0, lookoutCount=0;
-  for (const entry of sea.members.values()) {
-    if (entry.isLookout) lookoutCount++;
-    else publicCount++;
-  }
-  if (isLookout ? lookoutCount>=8 : publicCount>=256) return reject(503,"Sector busy");
+  if(sea.members.size>=256) return reject(503,"Sector busy");
   const [client,server]=Object.values(new WebSocketPair());
   server.accept();
-  sea.add(server,isLookout);
+  sea.add(server);
   return new Response(null,{status:101,webSocket:client});
 }

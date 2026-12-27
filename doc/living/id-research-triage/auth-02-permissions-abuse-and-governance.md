@@ -7,13 +7,6 @@
 - **Dedupe evidence**: Checked live GitHub issues (`#21488`, `#21495`, `#21527`, `#21470`, `#21550`, `#2723`, `#1067`, `#1063`) and `pkgs/id/crates/id-cli/src/cli/groups.rs:75`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27, `main` at `c5d3918d04`):** Three governance/moderation entries triaged at `84deec1545da` now have landed crate modules in `pkgs/id/`:
->
-> - **`IDEA-0548` (`#21488`):** `pkgs/id/crates/id-caps/src/admission_lock.rs` (`LockExpr`, `LockRef`, `Verb`, `LockError`) and `pkgs/id/crates/id-caps/src/world_powers.rs` (`WorldPowers`, `power_to_change_tag`).
-> - **`IDEA-0554` (`#21495`):** `pkgs/id/crates/id-caps/src/parcel.rs` (`ParcelPolicy`, `ParcelRecord`, `ParcelMap`), `pkgs/id/crates/id-caps/src/constitution.rs` (`Charter`, `Authority`, `Power`, `Threshold`, `Proposal`, `Outcome`), and `pkgs/id/crates/id-caps/src/constitution_workflow.rs`.
-> - **`IDEA-0598` (`#21550`):** `pkgs/id/crates/id-core/src/graph/moderation_label.rs` (`Label`, `LabelFields`, `LabelAction`, signed `id.label/1` verification) and `pkgs/id/crates/id-core/src/graph/moderation_mute_list.rs`.
-> - **Confirmed still open:** `IDEA-0096` (`id group join` remains marked unavailable at `pkgs/id/crates/id-cli/src/cli/groups.rs:75`), Packets A2-B, A2-C, and A2-D, and `#2723` / `#21527`.
-
 ## 1. Entry Accounting Table (14 Entries)
 
 | Entry ID    | Tier | Disposition                                 | Target Packet / Existing Issue / Reason                                                                                                                                      |
