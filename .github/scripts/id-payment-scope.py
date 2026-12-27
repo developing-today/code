@@ -11,6 +11,7 @@ import time
 
 SHA = re.compile(r"[a-f0-9]{40}")
 PAGE_SIZE = 100
+MAX_METADATA_LOOKUPS = 256
 
 
 def filters():
@@ -76,8 +77,14 @@ def select(revisions):
     # than timing out, retrying or trusting incomplete event file lists.
     deadline = time.monotonic() + 90
     selected = []
+    lookups = 0
     for sha in revisions:
-        if sha != tip and time.monotonic() < deadline:
+        if (
+            sha != tip
+            and lookups < MAX_METADATA_LOOKUPS
+            and time.monotonic() < deadline
+        ):
+            lookups += 1
             try:
                 endpoint = f"repos/{repo}/commits/{sha}?per_page={PAGE_SIZE}"
                 raw = subprocess.check_output(
@@ -100,9 +107,13 @@ if __name__ == "__main__":
     items = json.load(sys.stdin)
     if (
         not isinstance(items, list)
-        or not 0 < len(items) <= 256
+        or not 0 < len(items) <= 2049
         or not all(isinstance(s, str) and SHA.fullmatch(s) for s in items)
         or os.environ.get("GITHUB_SHA") not in items
     ):
         sys.exit("Invalid payment revision list")
+    # The caller appends the immutable tip, which can already be present.
+    items = list(dict.fromkeys(items))
+    if len(items) > 2048:
+        sys.exit("Incomplete payment push inventory: tip outside the event window")
     print(json.dumps(select(items), separators=(",", ":")))

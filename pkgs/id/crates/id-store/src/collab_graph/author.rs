@@ -1,5 +1,5 @@
 //! Signed author logs with a separate host order per session.
-use anyhow::{Context as _, Result, bail, ensure};
+use anyhow::{Context as _, Result, ensure};
 use p2panda_core::{AnyHeader, Hash, Header, SigningKey};
 use redb::{ReadableDatabase as _, ReadableTable};
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,24 @@ use serde_json::Value;
 use super::{DocumentLog, MAX_INDEX, RECORDS, Through, descriptor, get, graph, key, put, revision, wire};
 
 const SCHEMA: &str = "id.collab.steps/v1";
+
+/// A conflicting signed header was recorded, without accepting its body.
+/// Only an independent writer racing for the same session position may
+/// rebase on the accepted stream. The host still checks its subscription.
+#[derive(Debug)]
+pub struct DocumentConflict {
+    /// The committed position the writer must observe before resubmitting.
+    /// Author forks and unrelated histories never receive a rebase hint.
+    pub rebase_at: Option<u64>,
+}
+
+impl std::fmt::Display for DocumentConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("conflicting signed document operation")
+    }
+}
+
+impl std::error::Error for DocumentConflict {}
 
 /// Authenticated session opening. A reset requires another session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,10 +333,20 @@ impl DocumentLog {
         let slot = slot(&batch.doc, &batch.session);
         let author = format!("{}/author/{}", batch.doc, batch.author);
         let tip: Tip = get(&rows, &author)?.unwrap_or_default();
+        let mut rebase_at = None;
         if batch.sequence < cursor.sequence {
             let (old, stored) = read(&rows, session, &classification, batch.sequence)?;
             if stored == *signed {
                 return Ok(old);
+            }
+            if old.author != batch.author
+                && old.previous_batch == batch.previous_batch
+                && old.base_version == batch.base_version
+                && batch.author_sequence == tip.next && batch.backlink == tip.previous
+                && (tip.next == 0 ||
+                    get::<String>(&rows, &format!("{author}/{}", tip.next - 1))? == tip.previous)
+            {
+                rebase_at = Some(batch.sequence);
             }
         }
         if batch.sequence < cursor.sequence || batch.author_sequence < tip.next {
@@ -328,7 +356,7 @@ impl DocumentLog {
             rows.insert(conflict.as_str(), signed.header.as_slice())?;
             drop(rows);
             tx.commit()?;
-            bail!("conflicting signed document operation");
+            return Err(DocumentConflict { rebase_at }.into());
         }
         ensure!(batch.author_sequence == tip.next && batch.backlink == tip.previous,
             "author position mismatch");

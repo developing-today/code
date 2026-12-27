@@ -17,7 +17,7 @@ mod author;
 mod chunks;
 mod wire;
 pub mod witness;
-pub use author::{Batch, Session, SignedBatch};
+pub use author::{Batch, DocumentConflict, Session, SignedBatch};
 
 const RECORDS: TableDefinition<'static, &'static str, &'static [u8]> =
     TableDefinition::new("collab_records_v1");
