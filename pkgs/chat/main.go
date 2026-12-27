@@ -12,14 +12,15 @@ import (
 	"syscall"
 	"time"
 
-	"charm.land/bubbles/v2/textarea"
-	"charm.land/bubbles/v2/viewport"
-	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	"charm.land/ssh"
-	wish "charm.land/wish/v2"
-	bm "charm.land/wish/v2/bubbletea"
-	lm "charm.land/wish/v2/logging"
+	"github.com/charmbracelet/bubbles/textarea"
+	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/ssh"
+	"github.com/charmbracelet/wish"
+	bm "github.com/charmbracelet/wish/bubbletea"
+	lm "github.com/charmbracelet/wish/logging"
+	"github.com/muesli/termenv"
 )
 
 const (
@@ -232,7 +233,7 @@ func newApp() *app {
 		wish.WithAddress(fmt.Sprintf("%s:%d", host, port)),
 		wish.WithHostKeyPath(".ssh/term_info_ed25519"),
 		wish.WithMiddleware(
-			bm.MiddlewareWithProgramHandler(a.ProgramHandler),
+			bm.MiddlewareWithProgramHandler(a.ProgramHandler, termenv.ANSI256),
 			a.sessionCleanupMiddleware,
 			lm.Middleware(),
 		),
@@ -339,13 +340,11 @@ func initialModel() model {
 	ta.SetHeight(3)
 
 	// Remove cursor line styling
-	styles := ta.Styles()
-	styles.Focused.CursorLine = lipgloss.NewStyle()
-	ta.SetStyles(styles)
+	ta.FocusedStyle.CursorLine = lipgloss.NewStyle()
 
 	ta.ShowLineNumbers = false
 
-	vp := viewport.New(viewport.WithWidth(30), viewport.WithHeight(5))
+	vp := viewport.New(30, 5)
 	vp.SetContent(`Welcome to the chat room!
 Type a message and press Enter to send.`)
 
@@ -374,11 +373,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.viewport, vpCmd = m.viewport.Update(msg)
 
 	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
-		switch msg.String() {
-		case "ctrl+c", "esc":
+	case tea.KeyMsg:
+		switch msg.Type {
+		case tea.KeyCtrlC, tea.KeyEsc:
 			return m, tea.Quit
-		case "enter":
+		case tea.KeyEnter:
 			// An empty or whitespace-only input sends nothing (#3273):
 			// broadcasting it would append a bare "name: " line to every
 			// session's history. The textarea is left exactly as it is.
@@ -414,10 +413,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(tiCmd, vpCmd)
 }
 
-func (m model) View() tea.View {
-	return tea.NewView(fmt.Sprintf(
+func (m model) View() string {
+	return fmt.Sprintf(
 		"%s\n\n%s",
 		m.viewport.View(),
 		m.textarea.View(),
-	) + "\n\n")
+	) + "\n\n"
 }

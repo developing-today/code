@@ -4,9 +4,6 @@
 # pkgs/id/nix/zig-version and the SDK refuses to build under any other
 # compiler, so a drifted toolchain fails loudly instead of producing a
 # guest module the host may reject.
-# ABI reference: guards the pinned Zig toolchain (`../../nix/zig-version`) used
-# by `./src/root.zig` to build import-free `wasm32-freestanding` guests matching
-# `../roc-world/ABI.md` (`plaza_abi_version() -> 1`).
 #
 # Usage: zig-toolchain.sh
 #   Accepts no positional arguments.
@@ -32,7 +29,7 @@ if ! ID_ZIG_ACTUAL_OUTPUT="$("$ID_ZIG_BIN" version 2>&1)"; then
   exit 1
 fi
 
-if [[ $ID_ZIG_ACTUAL_OUTPUT != "$ID_ZIG_EXPECTED_VERSION" ]]; then
+if [[ "$ID_ZIG_ACTUAL_OUTPUT" != "$ID_ZIG_EXPECTED_VERSION" ]]; then
   printf 'Zig toolchain mismatch: expected %s from %s, got %s from %s; refusing to build.\n' \
     "$ID_ZIG_EXPECTED_VERSION" "$ID_ZIG_VERSION_FILE" "$ID_ZIG_ACTUAL_OUTPUT" "$ID_ZIG_BIN" >&2
   exit 1

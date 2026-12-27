@@ -283,59 +283,30 @@ export class ReferenceStore {
    * false; removing an unknown id fails closed. */
   removeReference(referenceId: string, opts: { actor: string; now?: string }): boolean {
     const actor = parseBindingId(opts.actor);
-    const found = this.sql.exec("SELECT * FROM content_reference WHERE reference_id = ?", referenceId).toArray()[0];
+    const found = this.sql
+      .exec("SELECT * FROM content_reference WHERE reference_id = ?", referenceId)
+      .toArray()[0];
     if (!found) {
       throw new FailClosed(404, "reference_not_found", `no reference ${referenceId} in this database`);
     }
     const row = toReferenceRow(found);
     if (row.tombstoned_at !== null) return false;
     const now = opts.now ?? new Date().toISOString();
-    this.sql.exec("UPDATE content_reference SET tombstoned_at = ? WHERE reference_id = ?", now, referenceId);
+    this.sql.exec(
+      "UPDATE content_reference SET tombstoned_at = ? WHERE reference_id = ?",
+      now,
+      referenceId,
+    );
     this.appendEvent("reference.removed", { ...row, tombstoned_at: now }, actor, now);
     return true;
   }
 
-  /** Point lookup for a single reference by primary key. */
-  getReference(referenceId: string): ReferenceRow | null {
-    const found = this.sql.exec("SELECT * FROM content_reference WHERE reference_id = ?", referenceId).toArray()[0];
-    return found ? toReferenceRow(found) : null;
-  }
-
   /** All references (live and tombstoned) to a content ID in this
-   * database, oldest first. The GC sweep uses the full set. */
+   * database, oldest first. The access check filters further; the
+   * GC sweep uses the full set. */
   referencesFor(contentId: string): ReferenceRow[] {
     return this.sql
-      .exec(
-        "SELECT * FROM content_reference WHERE content_id = ? ORDER BY created_at, reference_id",
-        parseContentId(contentId),
-      )
-      .toArray()
-      .map(toReferenceRow);
-  }
-
-  /** Live (non-tombstoned) references to a content ID, optionally
-   * filtered to a single partition in SQLite so hot-path access checks
-   * skip historical tombstoned rows. */
-  liveReferencesFor(contentId: string, partition?: Partition): ReferenceRow[] {
-    const id = parseContentId(contentId);
-    if (partition !== undefined) {
-      return this.sql
-        .exec(
-          `SELECT * FROM content_reference
-           WHERE content_id = ? AND jurisdiction = ? AND sensitivity_tier = ? AND tombstoned_at IS NULL
-           ORDER BY created_at, reference_id`,
-          id,
-          partition.jurisdiction,
-          partition.tier,
-        )
-        .toArray()
-        .map(toReferenceRow);
-    }
-    return this.sql
-      .exec(
-        "SELECT * FROM content_reference WHERE content_id = ? AND tombstoned_at IS NULL ORDER BY created_at, reference_id",
-        id,
-      )
+      .exec("SELECT * FROM content_reference WHERE content_id = ? ORDER BY created_at, reference_id", parseContentId(contentId))
       .toArray()
       .map(toReferenceRow);
   }
@@ -354,12 +325,6 @@ export class ReferenceStore {
   /** Outbox events after a consumer cursor (`seq`), oldest first.
    * Delivery is at-least-once; consumers dedupe by event_id. */
   outboxAfter(afterSeq: number, limit = 500): ReferenceEvent[] {
-    if (!Number.isSafeInteger(afterSeq) || afterSeq < 0) {
-      throw new FailClosed(400, "invalid_outbox_cursor", "outbox cursor must be a non-negative safe integer");
-    }
-    if (!Number.isSafeInteger(limit) || limit <= 0) {
-      throw new FailClosed(400, "invalid_outbox_limit", "outbox limit must be a positive safe integer");
-    }
     return this.sql
       .exec("SELECT * FROM reference_outbox WHERE seq > ? ORDER BY seq LIMIT ?", afterSeq, limit)
       .toArray()
@@ -397,8 +362,6 @@ export interface AccessRequest {
    * Consulted only for tier `public`, only for publication
    * references. */
   publicDb?: ReferenceStore;
-  /** When set, authorizedDbs rows satisfy access only if created_by matches owner. */
-  owner?: string;
 }
 
 export interface AccessDecision {
@@ -431,9 +394,8 @@ function samePartition(row: ReferenceRow, partition: Partition): boolean {
 export function checkAccess(req: AccessRequest): AccessDecision {
   const contentId = parseContentId(req.contentId);
   for (const store of req.authorizedDbs) {
-    for (const row of store.liveReferencesFor(contentId, req.partition)) {
+    for (const row of store.referencesFor(contentId)) {
       if (row.tombstoned_at !== null) continue;
-      if (req.owner !== undefined && row.created_by !== req.owner) continue;
       if (!samePartition(row, req.partition)) continue;
       if (!classPermits(row.class, req.partition)) continue;
       return {
@@ -446,7 +408,7 @@ export function checkAccess(req: AccessRequest): AccessDecision {
     }
   }
   if (req.partition.tier === "public" && req.publicDb) {
-    for (const row of req.publicDb.liveReferencesFor(contentId, req.partition)) {
+    for (const row of req.publicDb.referencesFor(contentId)) {
       if (row.tombstoned_at !== null) continue;
       if (!samePartition(row, req.partition)) continue;
       if (row.class !== "publication") continue;

@@ -370,12 +370,8 @@ func (s *Service) runPromptHook(ctx context.Context, phase string, h Hook, hctx 
 	// sampling and plugin providers forward the request as given,
 	// so leaving it empty lost the operator's default on those
 	// paths (Codex review, PR #9021). An explicit per-hook model
-	// always wins. Between the two sits prompt.model, the per-operation
-	// override for prompts (#1925).
+	// always wins.
 	reqModel := h.Model
-	if reqModel == "" {
-		reqModel = s.PromptModel
-	}
 	if reqModel == "" {
 		reqModel = s.ModelDefault
 	}

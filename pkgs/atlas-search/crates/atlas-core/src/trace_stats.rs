@@ -316,12 +316,10 @@ pub struct FeedbackVote {
 }
 
 /// Aggregation weight for a requester kind (design section 6.3):
-/// the owner and other human users 1.0, agents 0.25, anonymous
-/// 0.1. The legacy kind `drew` (#13507 A7, renamed to `owner`)
-/// keeps its 1.0 weight for records read without normalisation.
+/// Drew and other human users 1.0, agents 0.25, anonymous 0.1.
 pub fn requester_weight(kind: &str) -> f64 {
     match kind {
-        "owner" | "drew" | "user" => 1.0,
+        "drew" | "user" => 1.0,
         "agent" => 0.25,
         _ => 0.1,
     }

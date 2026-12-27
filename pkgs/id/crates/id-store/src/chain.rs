@@ -132,10 +132,9 @@ pub struct ChainExt {
     /// The ID of the `document.put` a `document.remove` removes, and `None` for every other kind.
     /// It is signed with the header (P5.6).
     pub removes: Option<Hash>,
-    /// The note operation of a `note.create`, `note.revise` or `note.set_access`, and
-    /// `None` for every other kind. It is the note's body (#3814): signed with the
-    /// header, so an event carries its whole note operation, and sync needs no
-    /// separate body.
+    /// The note operation of a `note.create` or `note.revise`, and `None` for every
+    /// other kind. It is the note's body (#3814): signed with the header, so an event
+    /// carries its whole note operation, and sync needs no separate body.
     pub note: Option<NoteOp>,
     /// The note link operation of a `note.link`, and `None` for every other kind.
     /// It is the link body (#3816): signed with the header, so an event carries
@@ -648,7 +647,7 @@ pub fn decode(bytes: &[u8]) -> Result<Event, ChainError> {
 /// Decodes strictly, and accepts the bytes only if they are the canonical
 /// encoding of the value they hold. The value rules then apply to the whole
 /// header.
-pub(crate) fn canonical_value(bytes: &[u8]) -> Result<Value<'static>, ChainError> {
+fn canonical_value(bytes: &[u8]) -> Result<Value<'static>, ChainError> {
     let value = DecodeOptions::new()
         .strictness(Strictness::STRICT)
         .recursion_limit(RECURSION_LIMIT)

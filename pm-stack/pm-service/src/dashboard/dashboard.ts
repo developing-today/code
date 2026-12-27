@@ -15,7 +15,7 @@
  *   /releases         milestone snapshots and close-out cards
  *   /attention        needs-attention: open reconcile findings and the
  *                     collector-checked invariants over the snapshots
- *   /quota            quota/usage: latest tenant projection with freshness
+ *   /quota            quota/usage: named as not yet in the tenant store
  *
  * Read-only: GETs only, SELECTs only, no token read or written on this
  * path (E §2.3). Absence renders honestly: a board with no snapshot
@@ -29,12 +29,10 @@ import type { ReleaseSnapshot } from "../read-api/releases.ts";
 import {
   loadBoardSummariesAsync,
   loadPoolAsync,
-  loadQuotaProjectionAsync,
   loadReleaseSnapshotsAsync,
   loadRoadmapRowsAsync,
 } from "../read-api/async-store.ts";
-import { eventsProjectionJson } from "../read-api/events-projection.ts";
-import type { BoardSummary, QuotaProjectionSnapshot } from "../read-api/store.ts";
+import type { BoardSummary } from "../read-api/store.ts";
 import { freshnessFromSummaries, programFromPool, type ProgramView } from "../read-api/waves.ts";
 
 export interface DashboardDeps {
@@ -159,7 +157,6 @@ const NAV: [string, string][] = [
   ["/releases", "Releases"],
   ["/attention", "Needs attention"],
   ["/quota", "Quota"],
-  ["/events", "Events"],
 ];
 
 const CSS = `body{font:14px/1.45 system-ui,sans-serif;margin:0;color:#1f2328;background:#fff}
@@ -305,47 +302,28 @@ export function renderRoadmap(rows: readonly RoadmapRow[], renderedAt: string): 
 /** Same lossless Epic partition and freshness derivation as /api/program.json.
  * Editorial program and health data are deliberately not inferred from pool rows. */
 export function renderProgram(program: ProgramView, boards: readonly BoardSummary[], renderedAt: string): Response {
-  const table = (items: readonly ProjectPoolItem[], empty: string) =>
-    items.length
-      ? `<table><thead><tr><th>Item</th><th>Title</th><th>Board</th><th>Status</th><th>State</th></tr></thead><tbody>${items
-          .map(
-            (item) =>
-              `<tr><td>${itemLink(item.ref)}</td><td>${e(item.title)}</td><td>${e(item.boardId ?? "")}</td><td>${e(item.status ?? "")}</td><td>${e(item.state)}</td></tr>`,
-          )
-          .join("")}</tbody></table>`
-      : `<p class="muted">${e(empty)}</p>`;
+  const table = (items: readonly ProjectPoolItem[], empty: string) => items.length
+    ? `<table><thead><tr><th>Item</th><th>Title</th><th>Board</th><th>Status</th><th>State</th></tr></thead><tbody>${items.map((item) =>
+      `<tr><td>${itemLink(item.ref)}</td><td>${e(item.title)}</td><td>${e(item.boardId ?? "")}</td><td>${e(item.status ?? "")}</td><td>${e(item.state)}</td></tr>`,
+    ).join("")}</tbody></table>`
+    : `<p class="muted">${e(empty)}</p>`;
   const groups = program.epics.length
-    ? program.epics
-        .map(
-          (group) => `<section><h2>${itemLink(group.ref)}</h2>
+    ? program.epics.map((group) => `<section><h2>${itemLink(group.ref)}</h2>
 <h3>Epic headers</h3>${table(group.headers, "No Epic header in the tenant pool.")}
-<h3>Items</h3>${table(group.items, "No child items in the tenant pool.")}</section>`,
-        )
-        .join("")
+<h3>Items</h3>${table(group.items, "No child items in the tenant pool.")}</section>`).join("")
     : '<p class="muted">No Epic groups in the tenant pool.</p>';
   const freshness = freshnessFromSummaries(boards);
   const latest = freshness.latestSnapshotAt
     ? `Latest snapshot: ${e(freshness.latestSnapshotAt)}`
     : "No snapshots have landed yet.";
   const snapshots = boards.length
-    ? `<ul>${boards
-        .map(
-          ({ board, snapshot }) =>
-            `<li>${e(board.id)}: ${
-              snapshot
-                ? `${e(snapshot.snapshotId)} · ${e(snapshot.generatedAt)} · ${e(snapshot.writer)} epoch ${e(snapshot.epoch)}`
-                : "no snapshot yet"
-            }</li>`,
-        )
-        .join("")}</ul>`
+    ? `<ul>${boards.map(({ board, snapshot }) => `<li>${e(board.id)}: ${snapshot
+      ? `${e(snapshot.snapshotId)} · ${e(snapshot.generatedAt)} · ${e(snapshot.writer)} epoch ${e(snapshot.epoch)}`
+      : "no snapshot yet"}</li>`).join("")}</ul>`
     : '<p class="muted">The registry has no boards.</p>';
-  return page(
-    "Program",
-    `<p>Epic groups from the Project pool. Editorial program and health summaries are not in this projection.</p>
+  return page("Program", `<p>Epic groups from the Project pool. Editorial program and health summaries are not in this projection.</p>
 <p class="muted">${latest}</p>${snapshots}${groups}
-<h2>Unassigned</h2>${table(program.unassigned, "No unassigned items.")}`,
-    renderedAt,
-  );
+<h2>Unassigned</h2>${table(program.unassigned, "No unassigned items.")}`, renderedAt);
 }
 
 export function renderReleases(releases: readonly ReleaseSnapshot[], renderedAt: string): Response {
@@ -399,21 +377,11 @@ export function renderAttention(
   return page("Needs attention", `<h2>Coverage and audit</h2>${audit}<h2>Open findings</h2>${open}`, renderedAt);
 }
 
-export function renderQuota(snapshot: QuotaProjectionSnapshot | null, renderedAt: string): Response {
-  if (!snapshot) {
-    return page(
-      "Quota",
-      `<p>The quota projection is not loaded. No quota or usage values are available from the tenant store yet.</p>
-<p class="muted">Data freshness: latestSnapshotAt: null</p>`,
-      renderedAt,
-    );
-  }
+export function renderQuota(renderedAt: string): Response {
   return page(
     "Quota",
-    `<dl><dt>Source</dt><dd>${e(snapshot.source)}</dd>
-<dt>Snapshot</dt><dd>${e(snapshot.snapshotId)}</dd>
-<dt>Data freshness</dt><dd>${e(snapshot.generatedAt)}</dd></dl>
-<h2>Quota and usage</h2><pre>${e(JSON.stringify(snapshot.quota, null, 2))}</pre>`,
+    `<p>Quota and usage are not in the tenant store yet. The laptop aggregator reads them from its own stores, and no
+hosted slice lands them in this database, so this page shows nothing rather than numbers it cannot back.</p>`,
     renderedAt,
   );
 }
@@ -438,7 +406,6 @@ export function createDashboardHandler(deps: DashboardDeps): (req: Request) => P
       path === "/releases" ||
       path === "/attention" ||
       path === "/quota" ||
-      path === "/events" ||
       BOARD_PATH.test(path) ||
       ITEM_PATH.test(path);
     if (!owned) return null;
@@ -458,27 +425,7 @@ export function createDashboardHandler(deps: DashboardDeps): (req: Request) => P
       const [findings, boards] = await Promise.all([loadOpenFindingsAsync(deps.db), loadBoardSummariesAsync(deps.db)]);
       return renderAttention(findings, auditChecks(boards), at);
     }
-    if (path === "/quota") return renderQuota(await loadQuotaProjectionAsync(deps.db), at);
-    if (path === "/events") {
-      const result = await eventsProjectionJson(deps.db, new URL(req.url).searchParams, () => at);
-      if (result.status === 400) return page("Events", `<p>${e(result.body.error)}</p>`, at, 400);
-      if (result.status === 503)
-        return page(
-          "Events",
-          `<p>The events projection is not loaded. No event history is available from the tenant store yet.</p>
-<p class="muted">Data freshness: latestSnapshotAt: null</p>`,
-          at,
-        );
-      return page(
-        "Events",
-        `<p>This is a captured source page. Source health, activity coverage/gaps and pagination are copied evidence, not hosted guarantees. Filtering and pagination are not supported here.</p>
-<dl><dt>Source</dt><dd>${e(result.body.source)}</dd>
-<dt>Snapshot</dt><dd>${e(result.body.freshness?.snapshotId)}</dd>
-<dt>Data freshness</dt><dd>${e(result.body.freshness?.latestSnapshotAt)}</dd></dl>
-<h2>Captured events page</h2><pre>${e(JSON.stringify(result.body.page, null, 2))}</pre>`,
-        at,
-      );
-    }
+    if (path === "/quota") return renderQuota(at);
     const boardMatch = BOARD_PATH.exec(path);
     if (boardMatch) {
       let id: string;

@@ -10,10 +10,9 @@
  * `hosted-per-user` disclosure context with the same per-query
  * Durable Object cache. Callers authenticated by AGENT_TOKENS
  * each search under their own ceiling; callers on the shared
- * gate token search under the surface pin. Corpus scoping
- * (#16880) resolves with the ceiling: an agent whose policy
- * names a corpus allowlist searches only within it, enforced
- * in the service's branch queries and verified on the way back.
+ * gate token search under the surface pin. Corpus scoping is the
+ * named follow-on slice (no corpus dimension exists in the
+ * branch queries yet) and is deliberately not improvised here.
  *
  * Nothing else is exposed: cache purge is a write and cache
  * inspect is an operator/audit surface, so neither becomes a
@@ -37,7 +36,7 @@ const SEARCH_TOOL = {
   name: "search",
   description:
     "Search the unified Atlas index — all of Drew's Atlas databases — for a natural-language query. " +
-    "Runs under your agent ceiling (at most internal) in the hosted-per-user disclosure context. " +
+    "Runs under your agent ceiling (at most personal) in the hosted-per-user disclosure context. " +
     "Returns the search envelope: cache status, the result list with per-hit provenance, " +
     "and the effective ceiling the service enforced.",
   inputSchema: {
@@ -50,17 +49,6 @@ const SEARCH_TOOL = {
         maximum: 50,
         default: 10,
         description: "Maximum number of results to return.",
-      },
-      no_cache: {
-        type: "boolean",
-        default: false,
-        description: "Skip every cache read; the search runs and its result refreshes the cache entry.",
-      },
-      realtime: {
-        type: "boolean",
-        default: false,
-        description:
-          "Serve only a fresh cache entry; a stale (or unproven-fresh) entry is never served — the search runs and refreshes it.",
       },
     },
     required: ["query"],
@@ -144,7 +132,6 @@ async function handleMessage(
   protocolVersion: string | null,
   agentId: string,
   ceiling: Ceiling,
-  corpora?: readonly string[],
 ): Promise<Record<string, unknown> | null> {
   if (!("id" in msg)) return null;
   const id: JsonRpcId = msg.id ?? null;
@@ -161,7 +148,7 @@ async function handleMessage(
         capabilities: { tools: {} },
         serverInfo: SERVER_INFO,
         instructions:
-          "Atlas search: one tool, `search`, over Drew's unified Atlas index under your agent ceiling (at most internal). Results are cached per query and ceiling; a repeat query is served from cache.",
+          "Atlas search: one tool, `search`, over Drew's unified Atlas index under your agent ceiling (at most personal). Results are cached per query and ceiling; a repeat query is served from cache.",
       });
     }
     case "ping":
@@ -183,23 +170,9 @@ async function handleMessage(
       const query = normalizeQuery(args.query);
       if (!query) return rpcError(id, -32602, "arguments.query must not be empty");
       const k = clampK(args.k);
-      // Cache flags (#9092 A3, issue #18629): absent = false;
-      // present must be a boolean, refused like any other
-      // malformed argument rather than silently dropped.
-      if (args.no_cache !== undefined && typeof args.no_cache !== "boolean") {
-        return rpcError(id, -32602, "arguments.no_cache must be a boolean");
-      }
-      if (args.realtime !== undefined && typeof args.realtime !== "boolean") {
-        return rpcError(id, -32602, "arguments.realtime must be a boolean");
-      }
       let outcome: Awaited<ReturnType<typeof executeSearch>>;
       try {
-        outcome = await executeSearch(env, query, k, {
-          ceiling,
-          corpora,
-          noCache: args.no_cache === true,
-          realtime: args.realtime === true,
-        });
+        outcome = await executeSearch(env, query, k, { ceiling });
       } catch (error) {
         await recordQueryAudit(agentId, ceiling, query, k, 500);
         throw error;
@@ -233,13 +206,7 @@ function jsonResponse(status: number, body: unknown): Response {
  * applied the gate and resolved the caller's policy ceiling;
  * this owns the JSON-RPC layer only.
  */
-export async function handleMcp(
-  req: Request,
-  env: SearchEnv,
-  agentId: string,
-  ceiling: Ceiling,
-  corpora?: readonly string[],
-): Promise<Response> {
+export async function handleMcp(req: Request, env: SearchEnv, agentId: string, ceiling: Ceiling): Promise<Response> {
   const raw = await readTextUpTo(req);
   if (raw === null) {
     return jsonResponse(413, rpcError(null, -32600, "body is larger than the 64 KiB limit"));
@@ -261,7 +228,7 @@ export async function handleMcp(
         responses.push(rpcError(null, -32600, "invalid request: batch items must be objects"));
         continue;
       }
-      const resp = await handleMessage(item as JsonRpcMessage, env, protocolVersion, agentId, ceiling, corpora);
+      const resp = await handleMessage(item as JsonRpcMessage, env, protocolVersion, agentId, ceiling);
       if (resp !== null) responses.push(resp);
     }
     if (responses.length === 0) return new Response(null, { status: 202 });
@@ -270,7 +237,7 @@ export async function handleMcp(
   if (typeof parsed !== "object" || parsed === null) {
     return jsonResponse(400, rpcError(null, -32600, "invalid request: body must be a JSON object or batch"));
   }
-  const resp = await handleMessage(parsed as JsonRpcMessage, env, protocolVersion, agentId, ceiling, corpora);
+  const resp = await handleMessage(parsed as JsonRpcMessage, env, protocolVersion, agentId, ceiling);
   if (resp === null) return new Response(null, { status: 202 });
   return jsonResponse(200, resp);
 }

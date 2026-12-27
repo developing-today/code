@@ -23,17 +23,14 @@
 //! the broker knows its own verified completions locally and
 //! absorbs the re-filing itself, no probe involved.
 //!
-//! One completed kind is not completed issue work (#16007,
-//! widened #16349): a triage task completes by filing its fix
-//! follow-on, so a completed triage row must NOT absorb a triage
-//! re-filing in either the dedupe-key check or the
-//! completed-identity check below — the fresh triage task is the
-//! reassessment an open labelled issue asks for, and `/coverage`
-//! (live rows only) must be able to see it afterwards. A re-triage
-//! re-serves no fix work: the follow-on it files carries the
-//! deterministic fix key, still absorbed by the #13091 done-fix
-//! rule, and a closed issue retires the revival at claim time
-//! (#10626).
+//! One completed kind is not completed issue work (#16007): a
+//! triage task completes by filing its fix follow-on, so when that
+//! follow-on later fails or is cancelled (or never landed) and no
+//! live or completed follow-on covers the issue, a completed triage
+//! row must NOT absorb the reconciliation re-filing in either the
+//! dedupe-key check or the completed-identity check below — the
+//! fresh triage task is the recovery path, and `/coverage` (live
+//! rows only) must be able to see it afterwards.
 //!
 //! Only kinds that work one issue one way take part: small_fix,
 //! triage, and pr_shepherd (per PR set). ci_investigation,
@@ -155,80 +152,6 @@ pub fn work_identity(row: &Value) -> Option<WorkIdentity> {
     })
 }
 
-/// The base form of a dedupe key (#20632): a dispatch filing
-/// suffixes its key with `:dispatch:<token>` to file a distinct
-/// row for the same work, so the base key and any dispatch-suffixed
-/// variant of it name ONE (repo, issue, kind) work identity. Filing-
-/// time suppression must compare keys in this base form, or a live
-/// dispatch-suffixed task is invisible to a base-key filing (and a
-/// base-key holder is invisible to a dispatch-suffixed filing).
-pub fn dedupe_key_base(key: &str) -> &str {
-    match key.find(":dispatch:") {
-        Some(idx) => &key[..idx],
-        None => key,
-    }
-}
-
-/// The live task, in any queue, whose dedupe key is `base_key` or a
-/// dispatch-suffixed variant of it (#20632), oldest first. The
-/// holder's payload need not yield a work identity — a dispatch
-/// row's packet shape is the dispatcher's, not the repo-task
-/// family's — so this match is on the key alone. Quarantined
-/// (invalid) rows never absorb a filing, mirroring holds_identity.
-pub(crate) fn live_dedupe_key_holder(
-    t: &TursoBackend,
-    base_key: &str,
-) -> Result<Option<Value>, TErr> {
-    let rows = t.query_objs(
-        &format!(
-            "SELECT {TASK_COLS} FROM tasks \
-             WHERE status IN ('queued', 'claimed', 'parked', 'handed_off', 'blocked') \
-               AND (dedupe_key = ? \
-                    OR substr(dedupe_key, 1, length(?) + 10) = ? || ':dispatch:') \
-             ORDER BY id ASC"
-        ),
-        &[
-            Arg::Text(base_key.to_string()),
-            Arg::Text(base_key.to_string()),
-            Arg::Text(base_key.to_string()),
-        ],
-        &TASK_JSON_COLS,
-    )?;
-    Ok(rows.into_iter().find(|row| {
-        // Re-check the live/key conditions in Rust as well as in
-        // SQL: the SQL is the production filter, but the row is
-        // only a holder when it is genuinely live, unquarantined,
-        // and its key really is the base key or a dispatch variant
-        // of it.
-        let status = row.get("status").and_then(|v| v.as_str()).unwrap_or("");
-        let key = row.get("dedupe_key").and_then(|v| v.as_str()).unwrap_or("");
-        claim_guard_reason(row).is_none()
-            && matches!(
-                status,
-                "queued" | "claimed" | "parked" | "handed_off" | "blocked"
-            )
-            && dedupe_key_base(key) == base_key
-            && !key.is_empty()
-    }))
-}
-
-/// The machine-readable collision a dedupe-key-variant hit reports
-/// (#20632): same shape family as dedupe_match_detail, with its own
-/// rule so a filer can tell a key-form match from an exact hit.
-pub fn dedupe_key_variant_detail(row: &Value) -> Value {
-    json!({
-        "rule": "dedupe_key_dispatch_variant",
-        "task_id": row.get("id").cloned().unwrap_or(Value::Null),
-        "status": row.get("status").cloned().unwrap_or(Value::Null),
-        "queue": row.get("queue").cloned().unwrap_or(Value::Null),
-        "dedupe_key": row.get("dedupe_key").cloned().unwrap_or(Value::Null),
-        "hint": "a live task already holds this work under a dispatch-suffixed \
-                 dedupe key (the base key and its :dispatch: variants are one \
-                 work identity, #20632); attach follow-ups to the existing \
-                 task instead of filing a duplicate",
-    })
-}
-
 /// The packet's `dedupe_override` reason, when it names one.
 pub fn dedupe_override(packet: &Value) -> Option<String> {
     let payload = packet.get("payload").unwrap_or(packet);
@@ -273,25 +196,14 @@ pub(crate) fn live_identity_holder(
     kind: &str,
 ) -> Result<Option<Value>, TErr> {
     let rows = if kind == "prompt" {
-        // #22062: constrain prompt candidates by submission ID in SQL
-        // BEFORE materialization — the unfiltered form loaded every
-        // live prompt row's payload/progress/result to find one
-        // identity. The Rust re-check (holds_identity: canonical repo
-        // identity + quarantine) still runs on the bounded result.
-        // No LIMIT: an unrelated or invalid candidate must never hide
-        // the actual holder.
         t.query_objs(
             &format!(
                 "SELECT {TASK_COLS} FROM tasks \
                  WHERE status IN ('queued', 'claimed', 'parked', 'handed_off', 'blocked') \
                    AND json_extract(payload, '$.kind') = ? \
-                   AND json_extract(payload, '$.prompt.id') = ? \
                  ORDER BY id ASC"
             ),
-            &[
-                Arg::Text(kind.to_string()),
-                Arg::Text(identity.prompt_id.clone().unwrap_or_default()),
-            ],
+            &[Arg::Text(kind.to_string())],
             &TASK_JSON_COLS,
         )?
     } else {
@@ -320,21 +232,14 @@ pub(crate) fn done_identity_holder(
     kind: &str,
 ) -> Result<Option<Value>, TErr> {
     let rows = if kind == "prompt" {
-        // #22062: same SQL-side prompt-ID constraint as the live
-        // lookup above; completed prompt history grows unboundedly,
-        // so this was the quadratic half of the defect.
         t.query_objs(
             &format!(
                 "SELECT {TASK_COLS} FROM tasks \
                  WHERE status = 'done' \
                    AND json_extract(payload, '$.kind') = ? \
-                   AND json_extract(payload, '$.prompt.id') = ? \
                  ORDER BY id ASC"
             ),
-            &[
-                Arg::Text(kind.to_string()),
-                Arg::Text(identity.prompt_id.clone().unwrap_or_default()),
-            ],
+            &[Arg::Text(kind.to_string())],
             &TASK_JSON_COLS,
         )?
     } else {
@@ -353,6 +258,56 @@ pub(crate) fn done_identity_holder(
     Ok(rows
         .into_iter()
         .find(|row| holds_completed_identity(row, identity)))
+}
+
+/// #16007: whether a completed triage's issue is left uncovered by
+/// its fix follow-ons. Recovery is needed when no follow-on is live
+/// (queued/claimed/parked/handed_off/blocked) and none completed:
+/// every follow-on failed or was cancelled, or none ever landed.
+/// A live follow-on still covers the issue (the completed triage
+/// absorbs the re-filing), and a completed follow-on is the work
+/// actually done (it absorbs too).
+pub fn triage_recovery_needed(follow_on_statuses: &[&str]) -> bool {
+    !follow_on_statuses
+        .iter()
+        .any(|s| LIVE_STATUSES.contains(s) || *s == "done")
+}
+
+/// The statuses of every fix follow-on of the triage work named by
+/// `identity` (#16007): rows in any queue whose work identity is the
+/// fix-family identity for the same repo and issue — the follow-on
+/// a triage completion files (`small_fix`, #7016). Status strings
+/// only; `triage_recovery_needed` decides what they mean.
+pub(crate) fn triage_follow_on_statuses(
+    t: &TursoBackend,
+    identity: &WorkIdentity,
+) -> Result<Vec<String>, TErr> {
+    let fix_identity = WorkIdentity {
+        repo: identity.repo.clone(),
+        issue: identity.issue,
+        family: "fix".to_string(),
+        prompt_id: None,
+        prs: Vec::new(),
+    };
+    let rows = t.query_objs(
+        &format!(
+            "SELECT {TASK_COLS} FROM tasks \
+             WHERE json_extract(payload, '$.kind') = 'small_fix' \
+               AND CAST(json_extract(payload, '$.issue.number') AS INTEGER) = ? \
+             ORDER BY id ASC"
+        ),
+        &[Arg::Int(identity.issue)],
+        &TASK_JSON_COLS,
+    )?;
+    Ok(rows
+        .iter()
+        .filter(|row| work_identity(row).as_ref() == Some(&fix_identity))
+        .filter_map(|row| {
+            row.get("status")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        })
+        .collect())
 }
 
 /// The machine-readable report when an enqueue's dedupe key already
@@ -529,24 +484,6 @@ mod tests {
     }
 
     #[test]
-    fn dedupe_key_base_strips_only_the_dispatch_suffix_20632() {
-        assert_eq!(
-            dedupe_key_base("repo-health:v1:fix:developing-today/code:issue:13879"),
-            "repo-health:v1:fix:developing-today/code:issue:13879"
-        );
-        assert_eq!(
-            dedupe_key_base(
-                "repo-health:v1:fix:developing-today/code:issue:13879:dispatch:13879c01"
-            ),
-            "repo-health:v1:fix:developing-today/code:issue:13879"
-        );
-        // A key that merely contains the word is untouched unless the
-        // colon-delimited segment is present.
-        assert_eq!(dedupe_key_base("k:dispatchx:1"), "k:dispatchx:1");
-        assert_eq!(dedupe_key_base(""), "");
-    }
-
-    #[test]
     fn override_needs_a_reason() {
         assert_eq!(
             dedupe_override(&json!({"payload": {"dedupe_override": " parallel spike "}})),
@@ -590,46 +527,53 @@ mod tests {
     }
 
     #[test]
-    fn triage_refiling_is_never_absorbed_by_done_rows_16349() {
-        // #16349 oracle: a triage re-file is a reassessment, never
-        // re-served work, so NEITHER completed-work absorption in
-        // verb_enqueue consults anything before reviving it — no
-        // follow-on status check, no holder lookup. The same-key
-        // terminal hit and the done work-identity holder both skip
-        // kind triage unconditionally; every other kind keeps the
-        // #13091 absorption (both terminal reports remain in the
-        // enqueue body).
-        let src = include_str!("claim.rs");
-        let start = src.find("fn verb_enqueue(").unwrap();
-        let body = &src[start..];
-        assert!(
-            !body.contains("triage_recovery_filing("),
-            "triage revive is unconditional; the follow-on check is gone"
-        );
-        // Completed non-triage work still absorbs: both terminal
-        // reports remain in the enqueue body, each behind its own
-        // triage gate.
-        let key_branch = body.find("dedupe_match_detail(row, true)").unwrap();
-        let ident_branch = body.find("done_work_identity").unwrap();
-        assert_eq!(body.matches("kind != \"triage\"").count(), 2);
-        assert!(body[..key_branch].rfind("kind != \"triage\"").is_some());
-        assert!(body[..ident_branch].rfind("kind != \"triage\"").is_some());
+    fn triage_recovery_only_when_no_follow_on_covers_the_issue_16007() {
+        // #16007 oracle: a completed triage task with an open issue
+        // and a failed or cancelled fix follow-on is re-queueable —
+        // the recovery filing must not be absorbed.
+        assert!(triage_recovery_needed(&["failed"]));
+        assert!(triage_recovery_needed(&["cancelled"]));
+        assert!(triage_recovery_needed(&["failed", "cancelled"]));
+        // No follow-on ever landed: nothing covers the issue either.
+        assert!(triage_recovery_needed(&[]));
+        // A live follow-on covers the issue: no recovery triage.
+        for status in ["queued", "claimed", "parked", "handed_off", "blocked"] {
+            assert!(!triage_recovery_needed(&[status]), "{status}");
+            assert!(!triage_recovery_needed(&["failed", status]), "{status}");
+        }
+        // A completed follow-on is the work done: no recovery triage,
+        // even alongside an earlier failed attempt.
+        assert!(!triage_recovery_needed(&["done"]));
+        assert!(!triage_recovery_needed(&["failed", "done"]));
+        assert!(!triage_recovery_needed(&["cancelled", "done"]));
     }
 
     #[test]
-    fn prompt_holder_lookups_constrain_candidates_by_prompt_id_in_sql_22062() {
-        // #22062 oracle: BOTH prompt holder lookups (live + done)
-        // filter candidates by payload.prompt.id in SQL, so enqueue
-        // never materializes unrelated prompt history to find one
-        // identity. The Rust-side holds_identity re-check stays.
-        let src = include_str!("work_identity.rs");
-        // Assemble the needle so the source-text oracle cannot count itself.
-        let predicate = ["json_extract(payload, '$.prompt.id')", " = ?"].join("");
+    fn triage_recovery_is_checked_in_both_done_absorption_paths_16007() {
+        // #16007 wiring oracle: BOTH completed-work absorptions in
+        // verb_enqueue — the same-dedupe-key terminal hit and the
+        // done work-identity holder — consult the triage recovery
+        // check before returning the completed triage row, so the
+        // same-key and the same-work-identity re-filings both file a
+        // fresh claimable triage task in the recovery state.
+        let src = include_str!("claim.rs");
+        let start = src.find("fn verb_enqueue(").unwrap();
+        let body = &src[start..];
+        let key_branch = body
+            .find("dedupe_match_detail(row, true)")
+            .unwrap_or(usize::MAX);
         assert_eq!(
-            src.matches(&predicate).count(),
+            body.matches("triage_recovery_filing(").count(),
             2,
-            "live and done prompt lookups must both constrain by prompt.id in SQL"
+            "both done-absorption paths must check triage recovery"
         );
+        let first_check = body.find("triage_recovery_filing(").unwrap();
+        let done_identity = body.find("done_identity_holder(").unwrap();
+        assert!(first_check < key_branch || first_check < done_identity);
+        // Completed non-triage work still absorbs: both terminal
+        // reports remain in the enqueue body.
+        assert!(body.contains("dedupe_match_detail(row, true)"));
+        assert!(body.contains("done_work_identity"));
     }
 
     #[test]

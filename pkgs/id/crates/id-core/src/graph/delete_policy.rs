@@ -95,7 +95,6 @@ pub(crate) fn apply_clear_policy(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::{
         ClearAuthority, ClearMarker, ServerDeletePolicy, apply_clear_policy,
@@ -192,7 +191,7 @@ mod tests {
             .expect("nonqualifying marker is deferred");
             assert_eq!(outcome, TransitionOutcome::Deferred);
             assert_eq!(state.state(), &DeletionState::Available);
-            assert_eq!(state.evidence(), []);
+            assert!(state.evidence().is_empty());
         }
     }
 
