@@ -50,3 +50,17 @@ This generated table lists options consumed by the supported V2 adapter.
 | `disabledTools` | `MCPX_PLUGIN_DISABLED_TOOLS` | — | model-facing mcpx tools hidden from every session. |
 
 <!-- END GENERATED -->
+
+## Nightly CI schedule
+
+This plugin is tested on main by two scheduled workflows inventoried in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+under Surface 4:
+
+- [`.github/workflows/mcpx-test.yml`](../../../../.github/workflows/mcpx-test.yml):
+  runs the `plugin-ts` job (`10 min` timeout) in `pkgs/mcpx/plugin/opencode` nightly
+  at `17 7 * * *` (`07:17 UTC`) and on `workflow_dispatch`.
+- [`.github/workflows/mcpx.yml`](../../../../.github/workflows/mcpx.yml):
+  runs `plugin-sync` (`30 min`), `test` (`30 min`), and `plugin` (`15 min`,
+  `bun test plugin/opencode/v2/`) nightly at `23 3 * * *` (`03:23 UTC`), on `push`,
+  and on `workflow_dispatch`.
