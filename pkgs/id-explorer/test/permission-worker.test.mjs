@@ -4,6 +4,7 @@ import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
+import { conditionWallet } from "../player/isolation/condition-wallet.mjs";
 import { rideAlongPolicy } from "../player/isolation/conditions.mjs";
 import { escalationState } from "../player/isolation/escalation.mjs";
 import { createLaunchPolicy, verifyDecision } from "../player/isolation/launch.mjs";
@@ -81,6 +82,126 @@ async function expected(bytes, ...events) {
   for (const event of events) plain.sendHostEvent(event);
   return plain.recordsRaw();
 }
+
+function denials() {
+  const rows = new Map();
+  return {
+    rows,
+    read: key => structuredClone(rows.get(key) ?? null),
+    append(key, item) { rows.set(key, structuredClone(item)); return item.id; },
+  };
+}
+
+async function connected(t, denialStore, { user = "fixture", keys = wallet, answer = "once", append } = {}) {
+  const session = new AbortController();
+  t.after(() => session.abort());
+  const launches = [], prompts = [], receipts = [], reports = [];
+  const host = await conditionWallet({
+    user, keys, signal: session.signal, denialStore, store: { read: () => undefined },
+    prompt(model) { launches.push(model); return { selected: model.added }; },
+    append(proof) { receipts.push(JSON.parse(proof.record)); return append ? append(proof) : true; },
+    report: code => reports.push(code),
+  });
+  const catalog = { watchPublication: () => () => {}, published: () => true };
+  function connect(h, escalation = true) {
+    const { app, publisher, buildSha256 } = JSON.parse(h.input.record);
+    const extra = escalation ? {
+      ...h.extra,
+      prompt(model) { prompts.push(model); return [{ action: answer }]; },
+    } : undefined;
+    const release = host.connect(catalog, { app, publisher, buildSha256 }, {
+      ...h.host, escalation: extra, releaseSignal: new AbortController().signal,
+    });
+    return actions => release.run({ ...h.input, actions });
+  }
+  return { connect, session, launches, prompts, receipts, reports };
+}
+
+test("connected wallet honors signed never in Wasm after logout, key rotation and a move to launch", async t => {
+  const store = denials();
+  const ask = await fixture();
+  const first = await connected(t, store, { answer: "never" });
+  const run = first.connect(ask);
+  const deny = await expected(ask.input.bytes, result({ status: "deny" }));
+  assert.deepEqual((await run([effects, records])).results, [deny]);
+  assert.equal(first.prompts.length, 1);
+  assert.equal(store.rows.size, 1);
+  first.session.abort();
+  await refusal(run([effects]), "revoked");
+
+  const next = await connected(t, store);
+  ask.extra.appKey = "e".repeat(64);
+  assert.deepEqual((await next.connect(ask)([effects, records])).results, [deny]);
+  assert.deepEqual(next.prompts, []);
+  const atLaunch = await fixture({ before: time, priv: { askedFor: [tick], canAskFor: [] } });
+  await refusal(next.connect(atLaunch, false)([inputTick]));
+  assert.deepEqual(next.launches, []);
+  assert.deepEqual(atLaunch.trace.allowed, [[]]);
+  const mixed = await fixture({ before: {}, priv: { askedFor: [tick, read], canAskFor: [] } });
+  assert.equal((await next.connect(mixed)([records])).ok, true);
+  assert.deepEqual(next.launches.map(model => model.added), [[read.ref]]);
+  assert.deepEqual(mixed.trace.allowed, [[read.ref]]);
+  assert.deepEqual(next.reports, []);
+  const other = await connected(t, store, { user: "other", keys: await pair() });
+  assert.equal((await other.connect(atLaunch)([inputTick])).ok, true);
+  assert.deepEqual(other.launches.map(model => model.added), [[tick.op]]);
+});
+
+test("a concurrent never retires a warm launch grant and fences signing races", async t => {
+  const store = denials();
+  const ask = await fixture(), promoted = await fixture({ before: time, priv: { askedFor: [tick], canAskFor: [] } });
+  const first = await connected(t, store), second = await connected(t, store, { answer: "never" });
+  const run = first.connect(promoted);
+  assert.ok((await run([inputTick])).ok);
+  assert.ok((await run([inputTick])).ok);
+  assert.equal(first.launches.length, 1);
+  assert.ok((await second.connect(ask)([effects])).ok);
+  await refusal(run([inputTick]));
+  assert.equal(first.launches.length, 1);
+  assert.deepEqual(first.receipts.map(row => row.decision), ["grant", "revoke"]);
+  assert.deepEqual(promoted.trace.allowed, [[tick.op], [tick.op], []]);
+
+  const racing = denials();
+  const refusing = await connected(t, racing, { answer: "never" });
+  const granting = await connected(t, racing, {
+    async append() { await refusing.connect(ask)([effects]); return true; },
+  });
+  await refusal(granting.connect(promoted)([inputTick]));
+  assert.equal(racing.rows.size, 1);
+  assert.equal(promoted.trace.allowed.length, 3);
+});
+
+test("missing denial storage or an invalid wallet signature cannot open either prompt", async t => {
+  const store = denials(), ask = await fixture();
+  const first = await connected(t, store, { answer: "never" });
+  assert.ok((await first.connect(ask)([effects])).ok);
+  const deny = await expected(ask.input.bytes, result({ status: "deny" }));
+  for (const storage of [store, { read() { throw Error("private fault"); } }]) {
+    const wallet = await connected(t, storage, { keys: await pair() });
+    const launch = await fixture({ before: time, priv: { askedFor: [tick], canAskFor: [] } });
+    await refusal(wallet.connect(launch)([inputTick]));
+    assert.deepEqual(launch.trace.allowed, []);
+    assert.deepEqual((await wallet.connect(ask)([effects, records])).results, [deny]);
+    assert.deepEqual(wallet.prompts, []);
+    assert.deepEqual(wallet.launches, []);
+    assert.deepEqual(wallet.reports, ["denial-unavailable", "denial-unavailable"]);
+  }
+});
+
+test("logout while screening launch permissions aborts storage before a prompt or guest can start", async t => {
+  const started = Promise.withResolvers(), held = Promise.withResolvers();
+  const session = await connected(t, { read(key, signal) { started.resolve(signal); return held.promise; } });
+  const launch = await fixture({ before: time, priv: { askedFor: [tick], canAskFor: [] } });
+  const pending = session.connect(launch)([inputTick]);
+  const signal = await started.promise;
+  session.session.abort();
+  held.resolve(null);
+  await refusal(pending, "revoked");
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(session.launches, []);
+  assert.deepEqual(session.receipts, []);
+  assert.deepEqual(launch.trace.allowed, []);
+});
 
 test("oracle: a signed one-off receipt reaches Wasm before a metered tick but never becomes a launch grant", async () => {
   const { run, trace, input, policy } = await fixture({ after: time });
