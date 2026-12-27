@@ -9,6 +9,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent implementation records
 
+- [Graph-native namespace delegation leases (#21508)](2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease/2026-12-12T13-14-00Z_feature_id_namespace_delegation_lease.md) — signed `id.ns.delegation/v1` record, caller-clock renewal and component-prefix authorization contract; consumer-chain admission remains separate; lane oc-code-07.
 - [ID graph namespace binding leases, first slice (#21508)](2026-12-12T07-44-49Z_feature_id_namespace_binding_lease/2026-12-12T07-44-49Z_feature_id_namespace_binding_lease.md) — initial scope and verification plan for signed `id.ns.binding/v1` records; resolver wiring and other namespace record kinds remain open; lane oc-code-07.
 - [Typed-ID equipment lending, first slice (#22588)](2026-12-12T02-24-11Z_feature_typed-id-lending-slice/2026-12-12T02-24-11Z_feature_typed-id-lending-slice.md) — shared synthetic lending core with typed checkout/return on web and terminal; restart, offline conflict and optional hardware criteria stay open.
 - [Local admission for federation-scoped provider declarations (#22114)](2026-12-11T17-17-23Z_design_id_federated_provider_admission/2026-12-11T17-17-23Z_design_id_federated_provider_admission.md) — each registry explicitly configures a federation intent and independently admits its declarations; key rotation remains a new identity; lane oc-code-04.
