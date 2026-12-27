@@ -62,9 +62,9 @@ proptest! {
         prop_assert_eq!(id_after, id_before);
         prop_assert!(relayed.verify_envelope().is_ok());
         prop_assert!(relayed.check_hops().is_ok());
-        prop_assert!(chain_contains_relay(&relayed.hops, &hop.relay_id));
+        prop_assert!(chain_contains_relay(&relayed.hops, &hop.relay));
         prop_assert_eq!(
-            relay_refusal(&relayed.hops, &hop.relay_id, DEFAULT_MAX_HOPS),
+            relay_refusal(&relayed.hops, &hop.relay, DEFAULT_MAX_HOPS),
             Some(RelayRefusal::AlreadyInChain)
         );
         prop_assert!(check_hop_chain(&id_before, &relayed.hops, DEFAULT_MAX_HOPS).is_ok());
