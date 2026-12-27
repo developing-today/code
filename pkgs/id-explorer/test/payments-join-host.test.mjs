@@ -19,7 +19,7 @@ const direct = id => ({ mode: "direct", principal: id, signer: id });
 
 // Each pair of parties approves just its own transfer. Only the execution
 // orders identify the other contracts or their relative positions.
-async function fixture(t, { short = false, deny = false } = {}) {
+async function fixture(t, { short = false, deny = false, ownDeny = false } = {}) {
   const { owner, buyer: a, authority, currency, actors, env, catalog, object, resolve } = await purchaseFixture(t);
   const [b, c, x, y, z, w, q, issuer] = await Promise.all(Array.from({ length: 8 }, signer));
   const main = currency.unit, units = [main, local];
@@ -62,9 +62,12 @@ async function fixture(t, { short = false, deny = false } = {}) {
   ]) {
     const op = { kind: "transfer", actor: direct(from.id), from: from.id, to: to.id,
       amount, fee: "0", contingent: "all" };
+    const split = ownDeny && from === a;
+    const legs = split ? [{ ...op, amount: "8" }, { ...op, amount: "1" }] : [op];
     const record = contractTerms({ unit, creator: from.id, nonce: "private-leg-" + ids.length,
-      template: { stages: [{ ops: [op] }] }, threshold,
+      template: { stages: [{ ops: legs }] }, threshold,
       executors: keys.map(key => ({ principal: key.id, delegable: false })),
+      ...(split && { denials: [{ action: "combine", when: { field: "from", is: a.id } }] }),
       ...(deny && unit === local && { denials: [{ action: "combine", when: { field: "contract", is: ids[0] } }] }) });
     const signature = await sign(from.key, "contract-create", record);
     const { id } = await host.book.create({ record, signature });
@@ -149,7 +152,7 @@ async function fixture(t, { short = false, deny = false } = {}) {
       for (const value of secrets) assert.equal(text.includes(value), false);
     }
   }
-  return { ids, core, main, a, shares, events, published, balances, tips, restart, host: () => host };
+  return { ids, core, main, a, x, shares, events, published, balances, tips, restart, host: () => host };
 }
 
 test("#32579 one stored quorum joins unrelated approvals and pays the next component from staged credits", async t => {
@@ -228,6 +231,24 @@ test("#32579 matching signed peer-contract denial refuses the whole join without
   }
   assert.deepEqual(tips(), initial);
   assert.deepEqual(await balances(), before);
+});
+
+test("#32579 joining other contracts preserves a denial that matches only this component's own legs", async t => {
+  const { ids, x, shares, host, tips, balances } = await fixture(t, { ownDeny: true });
+  const initial = tips();
+  const { book } = host();
+  const record = book.command(ids[0], { action: "execute", actor: direct(x.id), nonce: "standalone" });
+  await assert.rejects(book.submit({ record, signature: await sign(x.key, "contract-order", record) }),
+    /contract-denied/);
+  // A is a recipient on another leg, but only the first contract names
+  // A as a sender. A peer-only check would let this joined order through.
+  await assert.rejects(book.submit(await shares()), /contract-denied/);
+  for (const id of ids) {
+    assert.deepEqual(book.head(id).counters, zero);
+    assert.equal(book.head(id).held.length, 0);
+  }
+  assert.deepEqual(await balances(), before);
+  assert.deepEqual(tips(), initial);
 });
 
 test("#32579 a crash after one participant writes can recover from any joined contract without paying twice", async t => {
