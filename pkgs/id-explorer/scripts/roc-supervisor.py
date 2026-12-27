@@ -5,6 +5,7 @@ stdin is {recipe, files: {relativePath: base64}} from the trusted service.
 stdout is {wasm: base64, used} or {error}. No shell, wrapper or signing key.
 Linux x86-64 only. Requires chroot, privilege drop and libseccomp.so.2.
 """
+
 import base64
 import ctypes as c
 import errno
@@ -50,31 +51,72 @@ def inputs(plan):
     # Recheck paths and SHA-256 against those exact decisions before staging.
     check(set(plan) == {"recipe", "files"})
     recipe, files = plan["recipe"], plan["files"]
-    check(recipe["schema"] == "id.roc.recipe/v1" and recipe["abi"] == "id.roc-web-wasm/v1")
+    check(
+        recipe["schema"] == "id.roc.recipe/v1" and recipe["abi"] == "id.roc-web-wasm/v1"
+    )
     check(re.fullmatch("[a-zA-Z0-9_-]{1,128}", recipe["app"]))
     entry = "apps/" + recipe["app"] + "/web/main.roc"
-    check(recipe["options"] == ["build", "--no-cache", "--jobs=1", entry, "--target=wasm32", "--wasm-memory=8454144",
-                                "--output=/scratch/result.wasm"], "builder-options")
+    check(
+        recipe["options"]
+        == [
+            "build",
+            "--no-cache",
+            "--jobs=1",
+            entry,
+            "--target=wasm32",
+            "--wasm-memory=8454144",
+            "--output=/scratch/result.wasm",
+        ],
+        "builder-options",
+    )
     profile = recipe["isolation"]
-    check(profile["network"] is False and profile["hostAccess"] is False and
-          profile["isolate"] == hashlib.sha256(PROFILE.read_bytes()).hexdigest(), "isolate-pin")
+    check(
+        profile["network"] is False
+        and profile["hostAccess"] is False
+        and profile["isolate"] == hashlib.sha256(PROFILE.read_bytes()).hexdigest(),
+        "isolate-pin",
+    )
     limits = profile["budget"]
-    bounds = {"work": 120000, "timeMs": 120000, "memoryBytes": 64 << 30, "outputBytes": 8 * MIB}
-    check(set(limits) == set(bounds) and
-          all(type(limits[k]) is int and 0 < limits[k] <= v for k, v in bounds.items()), "build-budget")
+    bounds = {
+        "work": 120000,
+        "timeMs": 120000,
+        "memoryBytes": 64 << 30,
+        "outputBytes": 8 * MIB,
+    }
+    check(
+        set(limits) == set(bounds)
+        and all(
+            type(limits[k]) is int and 0 < limits[k] <= v for k, v in bounds.items()
+        ),
+        "build-budget",
+    )
     check(isinstance(files, dict) and 3 <= len(recipe["inputs"]) == len(files) <= 128)
     data, ids = {}, {}
     remaining = 6 * MIB
     for item in recipe["inputs"]:
         path = item["path"]
-        check(path not in data and len(path) <= 1024 and
-              (path in (HOST, PLATFORM) or MODULE.fullmatch(path) or WORLD.fullmatch(path)))
+        check(
+            path not in data
+            and len(path) <= 1024
+            and (
+                path in (HOST, PLATFORM)
+                or MODULE.fullmatch(path)
+                or WORLD.fullmatch(path)
+            )
+        )
         raw = base64.b64decode(files[path], validate=True)
-        check(0 < len(raw) <= remaining and hashlib.sha256(raw).hexdigest() == item["sha256"])
+        check(
+            0 < len(raw) <= remaining
+            and hashlib.sha256(raw).hexdigest() == item["sha256"]
+        )
         remaining -= len(raw)
         data[path], ids[path] = raw, item["id"]
-    check(ids[entry] == recipe["source"] and ids[HOST] == recipe["host"] and
-          ids[PLATFORM] == recipe["platform"] and len(set(ids.values())) == len(ids))
+    check(
+        ids[entry] == recipe["source"]
+        and ids[HOST] == recipe["host"]
+        and ids[PLATFORM] == recipe["platform"]
+        and len(set(ids.values())) == len(ids)
+    )
     return recipe, data
 
 
@@ -85,13 +127,19 @@ def stage(root, compiler, recipe, files):
     sha = hashlib.sha256()
     with compiler.open("rb") as source, binary.open("xb") as target:
         meta = os.fstat(source.fileno())
-        check(stat.S_ISREG(meta.st_mode) and 0 < meta.st_size <= 512 * MIB, "compiler-pin")
+        check(
+            stat.S_ISREG(meta.st_mode) and 0 < meta.st_size <= 512 * MIB, "compiler-pin"
+        )
         while block := source.read(MIB):
             check(target.tell() + len(block) <= meta.st_size, "compiler-pin")
             sha.update(block)
             target.write(block)
     with binary.open("rb") as source:
-        check(source.read(6) == b"\x7fELF\x02\x01" and sha.hexdigest() == recipe["compiler"], "compiler-pin")
+        check(
+            source.read(6) == b"\x7fELF\x02\x01"
+            and sha.hexdigest() == recipe["compiler"],
+            "compiler-pin",
+        )
     binary.chmod(0o555)
     for path, raw in files.items():
         dest = root / path
@@ -113,7 +161,12 @@ def stage(root, compiler, recipe, files):
 
 
 class Compare(c.Structure):
-    _fields_ = [("index", c.c_uint), ("op", c.c_int), ("mask", c.c_uint64), ("value", c.c_uint64)]
+    _fields_ = [
+        ("index", c.c_uint),
+        ("op", c.c_int),
+        ("mask", c.c_uint64),
+        ("value", c.c_uint64),
+    ]
 
 
 def filter_for_roc():
@@ -122,15 +175,25 @@ def filter_for_roc():
     lib.seccomp_init.restype = c.c_void_p
     lib.seccomp_load.argtypes = [c.c_void_p]
     lib.seccomp_syscall_resolve_name.argtypes = [c.c_char_p]
-    lib.seccomp_rule_add_array.argtypes = [c.c_void_p, c.c_uint32, c.c_int, c.c_uint, c.POINTER(Compare)]
-    allow, deny = 0x7fff0000, 0x00050000
+    lib.seccomp_rule_add_array.argtypes = [
+        c.c_void_p,
+        c.c_uint32,
+        c.c_int,
+        c.c_uint,
+        c.POINTER(Compare),
+    ]
+    allow, deny = 0x7FFF0000, 0x00050000
     ctx = lib.seccomp_init(deny | errno.EPERM)
     check(ctx, "seccomp")
 
     def rule(name, *conditions, action=allow):
         number = lib.seccomp_syscall_resolve_name(name.encode("ascii"))
         args = (Compare * len(conditions))(*conditions)
-        check(number >= 0 and lib.seccomp_rule_add_array(ctx, action, number, len(args), args) == 0, "seccomp")
+        check(
+            number >= 0
+            and lib.seccomp_rule_add_array(ctx, action, number, len(args), args) == 0,
+            "seccomp",
+        )
 
     # No networking, process creation, signals to other tasks, credential
     # changes, mount/namespace operations, ptrace, BPF, or asynchronous I/O.
@@ -156,7 +219,7 @@ def filter_for_roc():
     # clone3 hides flags behind a pointer. Use legacy thread-only clone
     # with shared memory and signal handlers, no new namespaces or CSIGNAL.
     rule("clone3", action=deny | errno.ENOSYS)
-    rule("clone", Compare(0, 7, 0x7e0309ff, 0x10900))  # SCMP_CMP_MASKED_EQ
+    rule("clone", Compare(0, 7, 0x7E0309FF, 0x10900))  # SCMP_CMP_MASKED_EQ
     rule("ioctl", action=deny | errno.ENOTTY)
     return lib, ctx
 
@@ -177,16 +240,25 @@ def confine(root, limits, log_fd, parent):
     os.setgroups([])
     os.setresgid(65534, 65534, 65534)
     os.setresuid(65534, 65534, 65534)
-    check(os.getresuid() == (65534,) * 3 and os.getresgid() == (65534,) * 3 and
-          not os.getgroups(), "privileges")
+    check(
+        os.getresuid() == (65534,) * 3
+        and os.getresgid() == (65534,) * 3
+        and not os.getgroups(),
+        "privileges",
+    )
     # Explicitly clear capability sets even on a host with unusual securebits.
     caps = (c.c_uint * 2)(0x20080522, 0)  # _LINUX_CAPABILITY_VERSION_3
     check(libc.syscall(126, caps, (c.c_uint * 6)()) == 0, "privileges")  # capset
     check(libc.prctl(38, 1, 0, 0, 0) == 0, "privileges")  # PR_SET_NO_NEW_PRIVS
-    check(libc.prctl(1, signal.SIGKILL, 0, 0, 0) == 0 and os.getppid() == parent, "parent")
+    check(
+        libc.prctl(1, signal.SIGKILL, 0, 0, 0) == 0 and os.getppid() == parent, "parent"
+    )
     for key, value in [
-        (resource.RLIMIT_CORE, 0), (resource.RLIMIT_NOFILE, 256), (resource.RLIMIT_NPROC, 64),
-        (resource.RLIMIT_FSIZE, limits["outputBytes"]), (resource.RLIMIT_AS, limits["memoryBytes"]),
+        (resource.RLIMIT_CORE, 0),
+        (resource.RLIMIT_NOFILE, 256),
+        (resource.RLIMIT_NPROC, 64),
+        (resource.RLIMIT_FSIZE, limits["outputBytes"]),
+        (resource.RLIMIT_AS, limits["memoryBytes"]),
         (resource.RLIMIT_CPU, math.ceil(limits["work"] / 1000)),
     ]:
         resource.setrlimit(key, (value, value))
@@ -297,14 +369,29 @@ def monitor(pid, start, output, fd, limits):
     check(0 < output_size <= limits["outputBytes"], "build-output")
     with os.fdopen(os.open(output, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
         data = stream.read(limits["outputBytes"] + 1)
-    check(data.startswith(b"\0asm\1\0\0\0") and len(data) + diagnostics <= limits["outputBytes"], "build-output")
-    return {"wasm": base64.b64encode(data).decode("ascii"),
-            "used": {"timeMs": max(1, elapsed), "memoryBytes": usage.ru_maxrss * 1024,
-                     "work": work, "outputBytes": len(data) + diagnostics}}
+    check(
+        data.startswith(b"\0asm\1\0\0\0")
+        and len(data) + diagnostics <= limits["outputBytes"],
+        "build-output",
+    )
+    return {
+        "wasm": base64.b64encode(data).decode("ascii"),
+        "used": {
+            "timeMs": max(1, elapsed),
+            "memoryBytes": usage.ru_maxrss * 1024,
+            "work": work,
+            "outputBytes": len(data) + diagnostics,
+        },
+    }
 
 
 def build(plan, compiler):
-    check(sys.platform == "linux" and os.uname().machine == "x86_64" and os.geteuid() == 0, "isolation")
+    check(
+        sys.platform == "linux"
+        and os.uname().machine == "x86_64"
+        and os.geteuid() == 0,
+        "isolation",
+    )
     recipe, files = inputs(plan)
     limits = recipe["isolation"]["budget"]
     with tempfile.TemporaryDirectory(prefix="id-roc-", dir="/tmp") as private:
@@ -331,7 +418,11 @@ def build(plan, compiler):
 def main():
     args = sys.argv[1:]
     if len(args) != 2 or args[0] != "--compiler" or not args[1].startswith("/"):
-        print("usage: roc-supervisor.py --compiler /absolute/roc", repr(args)[:512], file=sys.stderr)
+        print(
+            "usage: roc-supervisor.py --compiler /absolute/roc",
+            repr(args)[:512],
+            file=sys.stderr,
+        )
         return 2
     try:
         raw = sys.stdin.buffer.read(10 * MIB + 1)

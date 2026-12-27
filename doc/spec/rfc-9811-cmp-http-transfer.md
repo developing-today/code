@@ -42,11 +42,11 @@ Where `p/<name>` identifies a certificate profile or CA/RA endpoint label and `<
 
 When a CA or RA pushes unsolicited CMP announcements via HTTP `POST` -- specifically CA Key Update (`[15]`), Certificate (`[16]`), Revocation (`[17]`), or CRL (`[18]`) announcements -- the receiver responds with an empty HTTP body and one of:
 
-| HTTP Status | Meaning |
-| :--- | :--- |
-| `201 Created` | The pushed announcement was stored or is already present. |
+| HTTP Status    | Meaning                                                                      |
+| :------------- | :--------------------------------------------------------------------------- |
+| `201 Created`  | The pushed announcement was stored or is already present.                    |
 | `202 Accepted` | The pushed announcement was accepted and queued for asynchronous processing. |
-| `4xx` / `5xx` | The receiver rejected or failed to process the pushed announcement. |
+| `4xx` / `5xx`  | The receiver rejected or failed to process the pushed announcement.          |
 
 ## 6. Security Considerations
 

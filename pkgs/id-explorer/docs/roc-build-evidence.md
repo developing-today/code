@@ -70,11 +70,11 @@ poll and after exit for a maximum of 256 entries, 16 directory levels and
 No guest script, host compiler helper, network or shared cache is available.
 The compiler receives no credentials or service handles.
 
-| Counter | Enforcement and evidence |
-| --- | --- |
-| timeMs | Parent measures monotonic elapsed time from fork through exit and kills overruns. |
-| work | CPU milliseconds for the entire thread group. Parent checks the process CPU clock and final user plus kernel CPU time. A hard CPU limit backs the watchdog. |
-| memoryBytes | Hard virtual address-space limit. The receipt reports peak resident bytes from the kernel. |
+| Counter     | Enforcement and evidence                                                                                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| timeMs      | Parent measures monotonic elapsed time from fork through exit and kills overruns.                                                                                                                                              |
+| work        | CPU milliseconds for the entire thread group. Parent checks the process CPU clock and final user plus kernel CPU time. A hard CPU limit backs the watchdog.                                                                    |
+| memoryBytes | Hard virtual address-space limit. The receipt reports peak resident bytes from the kernel.                                                                                                                                     |
 | outputBytes | Hard size limit per file. Only the regular file at /scratch/result.wasm is collected after exit. The receipt counts the final file size plus discarded stdout and stderr. Rewrites do not accumulate as additional disk bytes. |
 
 The compiler boundary accepts at most 120 seconds of wall time and CPU
@@ -172,13 +172,13 @@ inputs, object IDs, dependency paths and settings stay out of receipts.
 Each worker measures the following completed stages with its own monotonic
 clock. A refusal can leave later stages unobserved.
 
-| Observation | Interval |
-| --- | --- |
+| Observation      | Interval                                                                                                |
+| ---------------- | ------------------------------------------------------------------------------------------------------- |
 | `verificationMs` | Worker execution entry through artifact hash check, graph setup and Wasm validation and instrumentation |
-| `instantiateMs` | Wasm compilation and instantiation through the ABI version check |
-| `initMs` | Guest initialization through the first accepted wants document |
-| `firstViewMs` | Worker execution entry through the first returned guest view, if requested |
-| `actionsMs` | Entire nonempty action sequence including any effect waits |
+| `instantiateMs`  | Wasm compilation and instantiation through the ABI version check                                        |
+| `initMs`         | Guest initialization through the first accepted wants document                                          |
+| `firstViewMs`    | Worker execution entry through the first returned guest view, if requested                              |
+| `actionsMs`      | Entire nonempty action sequence including any effect waits                                              |
 
 `firstViewMs` overlaps the earlier stages. The parent measures the wider
 `elapsedMs` interval independently. Explicit host startup observations

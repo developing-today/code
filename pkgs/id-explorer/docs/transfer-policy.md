@@ -8,15 +8,15 @@ confers no permission to read, share, cache or transmit any item.
 
 ## Settings
 
-| Key | Unit and interpretation | Starting value | Tighter host limit |
-| --- | --- | --- | --- |
-| `cover` | Minimum reusable bundle coverage of the miss set | 0.80 | Higher |
-| `waste` | Maximum reused bundle waste fraction | 0.35 | Lower |
-| `diff` | Exclusive upper bound on differing bytes divided by object size | 0.70 | Lower |
-| `smallBatch` | Inclusive upper bound on the small miss count | 8 | Lower |
-| `flatBytes` | Upper byte limit for flat objects | Unset | Lower |
-| `assemblyFloorBytes` | Minimum total miss bytes for assembly | Unset | Higher |
-| `loadVeto` | Server load fraction for an assembly veto | Unset | Lower |
+| Key                  | Unit and interpretation                                         | Starting value | Tighter host limit |
+| -------------------- | --------------------------------------------------------------- | -------------- | ------------------ |
+| `cover`              | Minimum reusable bundle coverage of the miss set                | 0.80           | Higher             |
+| `waste`              | Maximum reused bundle waste fraction                            | 0.35           | Lower              |
+| `diff`               | Exclusive upper bound on differing bytes divided by object size | 0.70           | Lower              |
+| `smallBatch`         | Inclusive upper bound on the small miss count                   | 8              | Lower              |
+| `flatBytes`          | Upper byte limit for flat objects                               | Unset          | Lower              |
+| `assemblyFloorBytes` | Minimum total miss bytes for assembly                           | Unset          | Higher             |
+| `loadVeto`           | Server load fraction for an assembly veto                       | Unset          | Lower              |
 
 Fractions are finite numbers from zero to one. Counts and bytes are
 nonnegative safe integers. An absent optional threshold resolves to

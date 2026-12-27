@@ -5,12 +5,17 @@ import type { ResolvedPrincipal } from "../src/front-door.ts";
 
 const origin = "https://pm.security.cab";
 const principal: ResolvedPrincipal = {
-  accountId: "owner-account", bindingId: "owner-binding", roles: ["owner"], providerSub: "google-owner",
-  issuer: "https://accounts.google.com", tokenId: "test-session",
+  accountId: "owner-account",
+  bindingId: "owner-binding",
+  roles: ["owner"],
+  providerSub: "google-owner",
+  issuer: "https://accounts.google.com",
+  tokenId: "test-session",
 };
-const request = (cookie?: string, host = origin) => new Request(host + MCPX_CLIENT_PAGE, {
-  headers: cookie ? { cookie: "__Host-pm_session=" + cookie } : {},
-});
+const request = (cookie?: string, host = origin) =>
+  new Request(host + MCPX_CLIENT_PAGE, {
+    headers: cookie ? { cookie: "__Host-pm_session=" + cookie } : {},
+  });
 function environment(overrides: Partial<ResolvedPrincipal> = {}): PmServiceEnv {
   const now = 1800000000000;
   const p = { ...principal, ...overrides };
@@ -20,7 +25,11 @@ function environment(overrides: Partial<ResolvedPrincipal> = {}): PmServiceEnv {
     PM_MCPX_OWNER_ACCOUNT: principal.accountId,
     PM_MCPX_OWNER_BINDING: principal.bindingId,
     PM_MCPX_OWNER_SUB: principal.providerSub,
-    PM_AUTH_DB: { prepare() { throw new Error("Rendering must not query the registry"); } },
+    PM_AUTH_DB: {
+      prepare() {
+        throw new Error("Rendering must not query the registry");
+      },
+    },
     BROWSER_OAUTH: {
       now: () => now,
       resolveLivePrincipal: async () => p,

@@ -21,6 +21,7 @@ The NHC attribute data comprises a next-hop header (using RFC 4760 Section 3 enc
 - **Characteristic TLV:** `Characteristic Code` (2-octet uint16) | `Characteristic Length` (2-octet uint16; `0` means null value) | `Characteristic Value` (variable).
 
 Encoding invariants:
+
 - Speakers MUST NOT send duplicate TLVs with identical `(Code, Length, Value)`, though receivers MUST tolerate duplicates.
 - Multiple TLVs with the same `Characteristic Code` and distinct values are allowed only as defined by that characteristic's specification.
 - TLVs MUST be sorted in increasing order of `Characteristic Code` on send; receivers MUST accept TLVs in any order.
@@ -29,6 +30,7 @@ Encoding invariants:
 ## 3. Sending, Receiving, and Aggregation Rules (Sections 2.2-2.4)
 
 ### 3.1 Sending and Propagation
+
 - **Originating:** Set the NHC header next hop equal to the route's advertised next hop `N`.
 - **Propagating without changing `N`:** Propagate the NHC unchanged by default (with optional per-characteristic or per-session policy control).
 - **Changing `N`:** MUST NOT propagate the received NHC unchanged; SHOULD construct a fresh NHC vouching only for characteristics the speaker supports.
@@ -36,12 +38,14 @@ Encoding invariants:
 - **Anycast next hops (Section 2.2.4):** MUST NOT advertise a characteristic unless all nodes sharing the anycast next-hop IP support it.
 
 ### 3.2 Receiving and Route Selection
+
 - **Semantic next-hop match:** Compare the NHC header address against the route's BGP next hop. If they do not match semantically (for example, matching the global IPv6 address even if a link-local address was stripped during IBGP propagation per RFC 2545), the NHC MUST be discarded without further processing (MAY be logged).
 - **Unknown Characteristic Codes:** MUST be ignored; MUST NOT be treated as an error.
 - **Route-selection loop prevention:** Presence of an NHC characteristic SHOULD NOT alter BGP route selection unless (a) tunneling is used to reach the next hop, (b) the route was learned via EBGP, or (c) explicit operator configuration guarantees AS-wide uniform interpretation.
 - **Private / Experimental codes (Section 2.3.1):** On receipt from an external (non-confederation EBGP) peer, speakers SHOULD disregard and strip codes in the Private (`65400-65499`) and Experimental (`65500-65534`) ranges unless explicitly configured to accept them.
 
 ### 3.3 Error Handling (Section 2.4)
+
 - **Malformed NHC length:** If `header_len + sum(4 + TLV_len) != Attribute Length`, handle via **attribute discard** (RFC 7606).
 - **Empty NHC (zero TLVs):** MAY be treated as malformed; MUST NOT be propagated further.
 - **Malformed individual TLV:** SHOULD ignore and remove only that TLV while processing remaining TLVs normally (unless overridden by the TLV's spec).
@@ -49,6 +53,7 @@ Encoding invariants:
 ## 4. BGP Identifier Characteristic (`BGPID`, Section 3)
 
 When a BGP route carries ONLY a link-local next hop (no global address), address collisions across adjacent peering links can cause false-positive semantic matches (Appendix A). To prevent this:
+
 - Any speaker advertising a link-local-only next hop with an NHC MUST include the **BGPID TLV**:
   - `Characteristic Code = 3`, `Characteristic Length = 8`
   - Value: 4-octet `BGP Identifier` (RFC 4271/6286) + 4-octet `AS Number` (RFC 6793, matching the sender's OPEN to that peer).

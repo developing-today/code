@@ -26,15 +26,15 @@ With **Kotlin `2.5.0` Swift Export** reaching **Beta on December 9, 2026** ([Jet
 
 ### Topology Comparison: Single-FFI Direct vs. Dual-FFI (Rust -> KMP -> Swift Export)
 
-| Dimension | Single-FFI Direct (`UniFFI` -> Kotlin & Swift) | Dual-FFI (`UniFFI` -> KMP -> Swift Export) |
-| :--- | :--- | :--- |
-| **Android Call Path** | Compose/Kotlin -> `UniFFI` -> Rust `.so` (16 KB aligned) | Compose/KMP -> `UniFFI` -> Rust `.so` (16 KB aligned) |
-| **iOS Call Path** | SwiftUI -> `UniFFI` Swift bindings -> Rust `.xcframework` | SwiftUI -> **Swift Export** -> KMP ViewModel -> `cinterop` -> Rust |
-| **FFI Hops on iOS** | **1 hop** (Rust C-ABI <-> Swift) | **2 hops** (Rust C-ABI <-> Kotlin/Native <-> Swift Export) |
-| **Shared UI / ViewModel** | Business logic & state live in Rust; thin native shells | ViewModels & optional Compose Multiplatform UI shared in Kotlin |
-| **iOS Minimum Target** | Flexible (iOS 15/16+ as set by Rust/SwiftUI) | **iOS 18+ required** (Kotlin `2.5.0` Swift Export Beta floor) |
-| **iOS Packaging** | XCFramework / SwiftPM (CocoaPods optional) | Direct Xcode Gradle phase or SwiftPM (**no CocoaPods**) |
-| **Cancellation & Async** | Rust `Future` driven directly by Swift Concurrency executor | Swift Task cancels Kotlin coroutine -> cancels Rust `Future` |
+| Dimension                 | Single-FFI Direct (`UniFFI` -> Kotlin & Swift)              | Dual-FFI (`UniFFI` -> KMP -> Swift Export)                         |
+| :------------------------ | :---------------------------------------------------------- | :----------------------------------------------------------------- |
+| **Android Call Path**     | Compose/Kotlin -> `UniFFI` -> Rust `.so` (16 KB aligned)    | Compose/KMP -> `UniFFI` -> Rust `.so` (16 KB aligned)              |
+| **iOS Call Path**         | SwiftUI -> `UniFFI` Swift bindings -> Rust `.xcframework`   | SwiftUI -> **Swift Export** -> KMP ViewModel -> `cinterop` -> Rust |
+| **FFI Hops on iOS**       | **1 hop** (Rust C-ABI <-> Swift)                            | **2 hops** (Rust C-ABI <-> Kotlin/Native <-> Swift Export)         |
+| **Shared UI / ViewModel** | Business logic & state live in Rust; thin native shells     | ViewModels & optional Compose Multiplatform UI shared in Kotlin    |
+| **iOS Minimum Target**    | Flexible (iOS 15/16+ as set by Rust/SwiftUI)                | **iOS 18+ required** (Kotlin `2.5.0` Swift Export Beta floor)      |
+| **iOS Packaging**         | XCFramework / SwiftPM (CocoaPods optional)                  | Direct Xcode Gradle phase or SwiftPM (**no CocoaPods**)            |
+| **Cancellation & Async**  | Rust `Future` driven directly by Swift Concurrency executor | Swift Task cancels Kotlin coroutine -> cancels Rust `Future`       |
 
 ### Async Stream Bridging (`Rust Channel` -> `Kotlin Flow` / `Swift AsyncSequence`)
 

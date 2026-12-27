@@ -127,19 +127,19 @@ half.
 
 ### Worker configuration (`pkgs/desktop-commander/worker/wrangler.toml`)
 
-| Setting                         | Value                                                              | Meaning                                                                                |
-| ------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| Worker name                     | `desktop-commander`                                                | The Worker that holds the public door.                                                 |
-| `workers_dev`                   | `false`                                                            | No `workers.dev` door; the custom domain is the only door.                             |
-| Route                           | `commander.security.cab`                                           | From `worker/config.json`: the Worker's custom domain.                                 |
-| `BRIDGE_BASE` (var)             | `https://commander-link.security.cab`                              | The bridge door the Worker proxies to.                                                 |
-| `ACCESS_TEAM_DOMAIN` (var)      | `snowy-sun-58a9.cloudflareaccess.com`                              | The Access team domain hosting the JWKS the Worker verifies `/authorize` JWTs against. |
-| `ACCESS_AUD` (var)              | `c6ddf0a5c0ba8742c0a3c74d12495bf5c4fe9bf6f01f604d62583cb2ed353879` | Audience of the Access app scoped to `/authorize`.                                     |
+| Setting                         | Value                                                              | Meaning                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| Worker name                     | `desktop-commander`                                                | The Worker that holds the public door.                                                               |
+| `workers_dev`                   | `false`                                                            | No `workers.dev` door; the custom domain is the only door.                                           |
+| Route                           | `commander.security.cab`                                           | From `worker/config.json`: the Worker's custom domain.                                               |
+| `BRIDGE_BASE` (var)             | `https://commander-link.security.cab`                              | The bridge door the Worker proxies to.                                                               |
+| `ACCESS_TEAM_DOMAIN` (var)      | `snowy-sun-58a9.cloudflareaccess.com`                              | The Access team domain hosting the JWKS the Worker verifies `/authorize` JWTs against.               |
+| `ACCESS_AUD` (var)              | `c6ddf0a5c0ba8742c0a3c74d12495bf5c4fe9bf6f01f604d62583cb2ed353879` | Audience of the Access app scoped to `/authorize`.                                                   |
 | `VERSION` (var)                 | `unknown` (stamped with `GITHUB_SHA` per deploy)                   | Deployed commit returned by `GET /version` (#15793 criterion 1); stamped via `cloudflare.config.ts`. |
-| `OAUTH_KV` (KV binding)         | namespace id `ea675d3c7d5b4f3b9f1cecae82e57d1b`                    | OAuth clients, codes and tokens, keyed by SHA-256 as described above.                  |
-| `ACCESS_CLIENT_ID` (secret)     | —                                                                  | Bridge-door service token id, uploaded per version at publish time.                    |
-| `ACCESS_CLIENT_SECRET` (secret) | —                                                                  | Bridge-door service token secret, uploaded per version at publish time.                |
-| `MACHINE_BEARER` (secret)       | —                                                                  | The machine bearer for `/mcp`, uploaded per version at publish time.                   |
+| `OAUTH_KV` (KV binding)         | namespace id `ea675d3c7d5b4f3b9f1cecae82e57d1b`                    | OAuth clients, codes and tokens, keyed by SHA-256 as described above.                                |
+| `ACCESS_CLIENT_ID` (secret)     | —                                                                  | Bridge-door service token id, uploaded per version at publish time.                                  |
+| `ACCESS_CLIENT_SECRET` (secret) | —                                                                  | Bridge-door service token secret, uploaded per version at publish time.                              |
+| `MACHINE_BEARER` (secret)       | —                                                                  | The machine bearer for `/mcp`, uploaded per version at publish time.                                 |
 
 ### Secrets, by name only
 

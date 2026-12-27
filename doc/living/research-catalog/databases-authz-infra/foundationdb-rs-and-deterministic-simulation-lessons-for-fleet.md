@@ -16,14 +16,14 @@ FoundationDB's defining engineering advantage is not merely strict serializabili
 
 ## 1. Rust DST Comparison: `turmoil` vs. `madsim` vs. Custom Traits
 
-| Dimension | `tokio-rs/turmoil` (`turmoil` + `turmoil-net` + `turmoil-fs` + `turmoil-io-uring`) | `madsim-rs/madsim` | Custom `INetwork` / `IFile` / `IClock` Traits |
-| --- | --- | --- | --- |
-| **License** | MIT | Apache-2.0 | Repo-native (zero external runtime fork) |
-| **Execution Model** | Single-threaded multi-host simulation with manual or seeded-RNG fault injection | Replaces `tokio`/`tonic` crates via `RUSTFLAGS="--cfg madsim"` | Pure dependency-injected state machine / sans-IO |
-| **Network Faults** | Latency, packet drops, partitions, host crashes/restarts (`turmoil-net`) | Process kill, network disconnect, latency, partitions | Full control (including QUIC/WebSocket framing) |
-| **Disk / Torn-Write Faults** | Built-in `turmoil-fs` (`std::fs`/`tokio::fs` drop-in) + `turmoil-io-uring` with torn writes & crashes | Primarily network/RPC focused; disk durability requires extra shims | Direct port of FDB `AsyncFileNonDurable` page-level torn writes & `fsync` reordering |
-| **Ecosystem Friction** | Low for new crates; requires swapping `tokio::net`/`tokio::fs` imports | Higher: pins specific forked `madsim-tokio` / `madsim-tonic` versions | Zero fork drift, but requires upfront trait discipline |
-| **Best Fit in `developing-today/code`** | Integration-level multi-node `Fleet` & `id` sync cluster tests | Heavy `tonic` gRPC microservices (e.g., RisingWave pattern) | Core `id` storage engine / WAL / Raft state machines (also Wasm-compatible) |
+| Dimension                               | `tokio-rs/turmoil` (`turmoil` + `turmoil-net` + `turmoil-fs` + `turmoil-io-uring`)                    | `madsim-rs/madsim`                                                    | Custom `INetwork` / `IFile` / `IClock` Traits                                        |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| **License**                             | MIT                                                                                                   | Apache-2.0                                                            | Repo-native (zero external runtime fork)                                             |
+| **Execution Model**                     | Single-threaded multi-host simulation with manual or seeded-RNG fault injection                       | Replaces `tokio`/`tonic` crates via `RUSTFLAGS="--cfg madsim"`        | Pure dependency-injected state machine / sans-IO                                     |
+| **Network Faults**                      | Latency, packet drops, partitions, host crashes/restarts (`turmoil-net`)                              | Process kill, network disconnect, latency, partitions                 | Full control (including QUIC/WebSocket framing)                                      |
+| **Disk / Torn-Write Faults**            | Built-in `turmoil-fs` (`std::fs`/`tokio::fs` drop-in) + `turmoil-io-uring` with torn writes & crashes | Primarily network/RPC focused; disk durability requires extra shims   | Direct port of FDB `AsyncFileNonDurable` page-level torn writes & `fsync` reordering |
+| **Ecosystem Friction**                  | Low for new crates; requires swapping `tokio::net`/`tokio::fs` imports                                | Higher: pins specific forked `madsim-tokio` / `madsim-tonic` versions | Zero fork drift, but requires upfront trait discipline                               |
+| **Best Fit in `developing-today/code`** | Integration-level multi-node `Fleet` & `id` sync cluster tests                                        | Heavy `tonic` gRPC microservices (e.g., RisingWave pattern)           | Core `id` storage engine / WAL / Raft state machines (also Wasm-compatible)          |
 
 ### Key Verified Findings on Rust DST Crates
 

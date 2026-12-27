@@ -23,7 +23,7 @@ For `developing-today/code`—especially **`id`** (accountable handle/key bindin
 
 ### 1. Combined Tree (`Prefix Tree` + `Left-Balanced Log Tree`)
 
-Plain append-only logs (Certificate Transparency RFC 6962, C2SP `tlog-tiles`) prove append-only consistency efficiently, but cannot prove that a returned key is the *latest* version for a user without full-log scanning. Conversely, a standalone Merkle prefix tree supports $O(\log N)$ search proofs, but cannot cheaply prove that nothing was silently deleted between epochs. Drawing on `Merkle^2` and `OPTIKS`, `draft-ietf-keytrans-protocol-06` combines both ([Key Transparency Protocol `-06`](https://datatracker.ietf.org/doc/draft-ietf-keytrans-protocol/)):
+Plain append-only logs (Certificate Transparency RFC 6962, C2SP `tlog-tiles`) prove append-only consistency efficiently, but cannot prove that a returned key is the _latest_ version for a user without full-log scanning. Conversely, a standalone Merkle prefix tree supports $O(\log N)$ search proofs, but cannot cheaply prove that nothing was silently deleted between epochs. Drawing on `Merkle^2` and `OPTIKS`, `draft-ietf-keytrans-protocol-06` combines both ([Key Transparency Protocol `-06`](https://datatracker.ietf.org/doc/draft-ietf-keytrans-protocol/)):
 
 - **History-independent Prefix Tree**: Maps `VRF(label || version)` (`RFC 9381`) to an HMAC-based commitment `HMAC(Kc, opening || label || version || UpdateValue)`. Removing expired leaves collapses parent nodes back to canonical form, enabling storage pruning. Leaf hashes use domain separator `0x02`, prefix parents use `0x03`.
 - **Left-Balanced Log Tree**: Each log entry stores `(uint64 timestamp_ms, HashValue prefix_tree_root)` (domain separators `0x00` for leaves, `0x01` for parents). Arbitrary numbers of prefix-tree updates can be **batched** into a single log entry for high write throughput.
@@ -31,28 +31,28 @@ Plain append-only logs (Certificate Transparency RFC 6962, C2SP `tlog-tiles`) pr
 
 ### 2. Binary Ladders, Distinguished Log Entries & Pruning
 
-- **Binary Ladders**: To prove that version `v` is the *greatest* version of a label at a log entry, the server returns a non-interactive sequence of prefix-tree inclusion/non-inclusion proofs probing powers of two minus one (`0, 1, 3, 7, ...`) until the first non-inclusion, followed by binary search down to `v` (max version `2^32 - 1`). Redundant lookups across log entries in the same response are omitted via left-inclusion / right-non-inclusion deduplication.
-- **Reasonable Monitoring Window (`RMW`) & Distinguished Log Entries**: A deterministic recursive rule marks roughly one log entry per `RMW` as **distinguished**. Distinguished status is *stable* (once distinguished, always distinguished) and acts as a common synchronization point so contacts only monitor recently inserted keys until their direct path intersects the next distinguished entry.
-- **Maximum Lifetime & Pruning**: Operators may set `optional<uint64> maximum_lifetime` (`> RMW`). Once a log entry ages past `maximum_lifetime`, searches skip it (recursing right) without binary ladders—allowing the server to prune historical prefix-tree versions and retain only $O(\log N)$ expired log entries while keeping the *most recent* version of every active label unexpired.
+- **Binary Ladders**: To prove that version `v` is the _greatest_ version of a label at a log entry, the server returns a non-interactive sequence of prefix-tree inclusion/non-inclusion proofs probing powers of two minus one (`0, 1, 3, 7, ...`) until the first non-inclusion, followed by binary search down to `v` (max version `2^32 - 1`). Redundant lookups across log entries in the same response are omitted via left-inclusion / right-non-inclusion deduplication.
+- **Reasonable Monitoring Window (`RMW`) & Distinguished Log Entries**: A deterministic recursive rule marks roughly one log entry per `RMW` as **distinguished**. Distinguished status is _stable_ (once distinguished, always distinguished) and acts as a common synchronization point so contacts only monitor recently inserted keys until their direct path intersects the next distinguished entry.
+- **Maximum Lifetime & Pruning**: Operators may set `optional<uint64> maximum_lifetime` (`> RMW`). Once a log entry ages past `maximum_lifetime`, searches skip it (recursing right) without binary ladders—allowing the server to prune historical prefix-tree versions and retain only $O(\log N)$ expired log entries while keeping the _most recent_ version of every active label unexpired.
 - **Deduplicated `CombinedTreeProof`**: Packs `timestamps`, `prefix_proofs`, `prefix_roots`, and a batched `InclusionProof` in algorithm-traversal order so prover and verifier run identical queue-driven logic with minimal wire overhead.
 
 ### 3. Three Deployment Modes & Fork Detection
 
-| Deployment Mode (`DeploymentMode`) | Trust Assumption | Client Monitoring Burden | Best Fit |
-| --- | --- | --- | --- |
-| **`contactMonitoring` (`1`)** | No third party; relies on owner + contact monitoring + OOB/anonymous fork checks | High for recently inserted keys (tracks `MonitorMapEntry` until next distinguished entry); requires OOB/OHTTP fork checks | Decentralized or single-operator deployments avoiding third-party trust |
-| **`thirdPartyManagement` (`2`)** | Service operator and Third-Party Manager do not collude | Lowest (manager runs log; operator signs `UpdateTBS` with `leaf_public_key`, handles `skipped_versions` on desync) | Web/ephemeral clients prone to local state loss |
-| **`thirdPartyAuditing` (`3`)** | Service operator and Third-Party Auditor do not collude | Low (server bundles `AuditorTreeHead` within `max_auditor_lag`; auditor verifies `AuditorUpdate` diffs asynchronously) | High-scale messaging (WhatsApp/Messenger + Cloudflare model) |
+| Deployment Mode (`DeploymentMode`) | Trust Assumption                                                                 | Client Monitoring Burden                                                                                                  | Best Fit                                                                |
+| ---------------------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| **`contactMonitoring` (`1`)**      | No third party; relies on owner + contact monitoring + OOB/anonymous fork checks | High for recently inserted keys (tracks `MonitorMapEntry` until next distinguished entry); requires OOB/OHTTP fork checks | Decentralized or single-operator deployments avoiding third-party trust |
+| **`thirdPartyManagement` (`2`)**   | Service operator and Third-Party Manager do not collude                          | Lowest (manager runs log; operator signs `UpdateTBS` with `leaf_public_key`, handles `skipped_versions` on desync)        | Web/ephemeral clients prone to local state loss                         |
+| **`thirdPartyAuditing` (`3`)**     | Service operator and Third-Party Auditor do not collude                          | Low (server bundles `AuditorTreeHead` within `max_auditor_lag`; auditor verifies `AuditorUpdate` diffs asynchronously)    | High-scale messaging (WhatsApp/Messenger + Cloudflare model)            |
 
 - **Partition-Resistant Fork Detection**: Even with linearizable consistency proofs, a malicious log can show permanent forked views to isolated user groups unless clients cross-check `DistinguishedHead` root lists via a **third-party auditor/manager**, an **anonymous channel** (e.g., Oblivious HTTP [RFC 9458]), or **peer-to-peer gossip** (e.g., QR/Iroh peer exchange). Any detected fork yields non-repudiable cryptographic evidence.
 - **Non-Interactive Credentials (`Standard` & `Provisional`)**: For anonymous group messaging (MLS with encrypted handshakes or Sealed Sender), senders fetch their own `SearchResponse` and embed a `Credential` inside encrypted messages. Recipients verify `Standard` credentials offline against recently cached distinguished log entries; `Provisional` credentials (for brand-new keys) pass initial verification and finalize via a sender-supplied `CredentialUpdate` once the next distinguished entry lands.
 
 ### 4. Registered Cipher Suites (`draft-ietf-keytrans-protocol-06`, Section 17.1)
 
-| Value | Cipher Suite | Hash | Signature | VRF (`RFC 9381`) | `VRF.Np` | `Nc` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `0x0001` | `KT_128_SHA256_P256` (`Recommended: Y`) | SHA-256 | ECDSA P-256 | `ECVRF-P256-SHA256-TAI` | 81 B | 16 B |
-| `0x0002` | `KT_128_SHA256_Ed25519` (`Recommended: Y`) | SHA-256 | Ed25519 (RFC 8032) | `ECVRF-EDWARDS25519-SHA512-TAI` (32 B trunc) | 80 B | 16 B |
+| Value    | Cipher Suite                               | Hash    | Signature          | VRF (`RFC 9381`)                             | `VRF.Np` | `Nc` |
+| -------- | ------------------------------------------ | ------- | ------------------ | -------------------------------------------- | -------- | ---- |
+| `0x0001` | `KT_128_SHA256_P256` (`Recommended: Y`)    | SHA-256 | ECDSA P-256        | `ECVRF-P256-SHA256-TAI`                      | 81 B     | 16 B |
+| `0x0002` | `KT_128_SHA256_Ed25519` (`Recommended: Y`) | SHA-256 | Ed25519 (RFC 8032) | `ECVRF-EDWARDS25519-SHA512-TAI` (32 B trunc) | 80 B     | 16 B |
 
 Both suites fix `Hash.Nh = 32`, `VRF.Nh = 32`, and `Kc = 0xd821f8790d97709796b4d7903357c3f5`. Notably, **no post-quantum cipher suite** (e.g., ML-DSA + PQ VRF) is standardized yet in `-06`; future suites require IANA Specification Required registration via `kt-reg-review@ietf.org`.
 

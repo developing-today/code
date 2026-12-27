@@ -61,17 +61,17 @@ the boundary. To replay a decision, call `replay(ledger)` on the journal.
 It verifies the private receipt and exact child revision, rechecks read
 access and returns the original trace without consulting live rankings.
 
-| Host member | Contract |
-| --- | --- |
-| `view(id)` | Return `GraphForks.view(id, reader)` with file bytes as a Uint8Array. |
-| `similar(id)` | Optional. Return a bounded list of already-scoped candidate IDs. Each object's bytes are read and checked again before comparison. |
-| `preview(input)` | Call `GraphForks.preview(input, reader)` for the exact base, left, right and resolutions. Document merge adapters use the same conflict and proof contract. |
-| `commit({operation,data,output})` | Check publication intent, bind the actor and current namespace era, sign a fresh control command and await `GraphForks.commit(signed, output)`. Return the signed catalog record. |
-| `query` | A typed global query for the ranked follow action. |
-| `resolve(parent, options)` | Offer an exact child pin or the result of the session's typed query through the journal. |
-| `remember(record)` | Revalidate and retain the latest offered decision with fields in order `{parent,target,rule,trace}`. Return the immutable ledger graph ID. An invalid response never marks the selection saved. |
-| `choices(parent)` | Return accessible decisions from the last 32 entries in chronological order, each including its `ledger` ID. |
-| `signal` | Optional session AbortSignal. |
+| Host member                       | Contract                                                                                                                                                                                        |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `view(id)`                        | Return `GraphForks.view(id, reader)` with file bytes as a Uint8Array.                                                                                                                           |
+| `similar(id)`                     | Optional. Return a bounded list of already-scoped candidate IDs. Each object's bytes are read and checked again before comparison.                                                              |
+| `preview(input)`                  | Call `GraphForks.preview(input, reader)` for the exact base, left, right and resolutions. Document merge adapters use the same conflict and proof contract.                                     |
+| `commit({operation,data,output})` | Check publication intent, bind the actor and current namespace era, sign a fresh control command and await `GraphForks.commit(signed, output)`. Return the signed catalog record.               |
+| `query`                           | A typed global query for the ranked follow action.                                                                                                                                              |
+| `resolve(parent, options)`        | Offer an exact child pin or the result of the session's typed query through the journal.                                                                                                        |
+| `remember(record)`                | Revalidate and retain the latest offered decision with fields in order `{parent,target,rule,trace}`. Return the immutable ledger graph ID. An invalid response never marks the selection saved. |
+| `choices(parent)`                 | Return accessible decisions from the last 32 entries in chronological order, each including its `ledger` ID.                                                                                    |
+| `signal`                          | Optional session AbortSignal.                                                                                                                                                                   |
 
 ## Browser evidence
 
