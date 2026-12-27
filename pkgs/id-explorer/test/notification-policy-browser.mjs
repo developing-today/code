@@ -136,7 +136,9 @@ try {
     assert.deepEqual(await read("a"), stored);
     if (replace) {
       assert.equal(await offline.isChecked(), true);
-      assert.doesNotMatch(await region.innerText(), /Account A|Could not confirm/);
+      assert.deepEqual(await region.locator("bdi").allTextContents(), ["Account B"]);
+      assert.equal(await region.getByRole("status").textContent(), "");
+      assert.doesNotMatch(await region.innerText(), /\bAccount A\b|Could not confirm/);
     } else assert.equal(await page.locator("main").textContent(), "");
   }
   assert.deepEqual(errors, []);
