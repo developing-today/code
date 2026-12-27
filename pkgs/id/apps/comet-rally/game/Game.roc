@@ -75,7 +75,7 @@ alias = |key|
     else if key == "presume" { "resume" }
     else if key == "restart" { "retry" }
     else if key == "newgame" { "reset" }
-    else if key == "nextrace" or key == "mirror" { "next" }
+    else if key == "nextrace" or key == "mirror" or key == "n" { "next" }
     else if key == "tip" { "hint" }
     else if key == "commands" { "help" }
     else if key == "replay" { "trace" }
@@ -544,7 +544,7 @@ score : Model -> U64
 score = |m| {
     bonus = if m.phase == "won" { 100 + 48 - m.turns + (3 - m.driver.hits) * 20 } else { 0 }
     raw = m.driver.row * 5 + m.driver.gate_points + bonus
-    if raw > m.debt { raw - m.debt } else { 0 }
+    (if raw > m.debt { raw - m.debt } else { 0 }) * m.difficulty / 2
 }
 
 ## S is a clean, debt-free win in 18 turns or fewer on Normal/Hard
@@ -554,7 +554,7 @@ score = |m| {
 grade : Model -> Str
 grade = |m|
     if m.phase == "won" and m.driver.hits == 0 and m.turns <= 18 and m.debt == 0 and m.difficulty >= 2 { "S" }
-    else if m.phase == "won" and score(m) >= 700 and m.debt == 0 { "A" }
+    else if m.phase == "won" and score(m) * 2 >= 700 * m.difficulty and m.debt == 0 { "A" }
     else if m.phase == "won" { "B" }
     else if m.driver.row >= 40 { "C" }
     else if m.driver.row >= 24 { "D" }
@@ -769,6 +769,11 @@ expect update(play(init(0), "v"), 1, "reset").difficulty == 3
     and update(play(init(0), "v"), 1, "reset").seed == 0
 expect Str.contains(view(init(0)), "GOAL: row 48 first. Next gate lane")
 
+## Merge oracle: N key works alongside [Next]/aliases; uppercase drives.
+expect update(finish, 1, "N").seed == 1 and update(finish, 1, "n") == update(finish, 1, "next")
+    and update(init(0), 1, "W") == update(init(0), 1, "w")
+    and Str.contains(update(init(0), 1, "n").notice, "Next unlocks")
+
 # Lane VN: every declared button label parses verbatim (brackets/case/
 # spaces), uppercase and word aliases drive, and dead presses explain
 # themselves instead of silently doing nothing.
@@ -885,3 +890,4 @@ expect {
         and Str.contains(view(update(play(init(0), "w"), 1, "pause")), "[Quit]")
         and update(init(0), 1, "[Quit]").quit
 }
+

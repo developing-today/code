@@ -10,7 +10,7 @@
 | **Title**              | Backroom Pool Table                                                                                                                                                                                                         |
 | **Status**             | `implemented-on-main`                                                                                                                                                                                                       |
 | **Type**               | `world-furniture`                                                                                                                                                                                                           |
-| **Genre / Tags / Era** | Billiards / cue-sports simulation; persistent-world, physics, scoreless, social; tabletop                                                                                                                                   |
+| **Genre / Tags / Era** | Billiards / cue-sports simulation; persistent-world, physics, social, opt-in scored challenge; tabletop                                                                                                                                   |
 | **Catalog Issue(s)**   | #28437, #28443 (Spec 2 Super World persistent mini-games)                                                                                                                                                                   |
 | **Program Issue(s)**   | #27657, #27684 (Backroom camera + CRT), #28315                                                                                                                                                                              |
 | **Code Location**      | `pkgs/id-explorer/super/backroom.mjs (tests: `pkgs/id-explorer/super/backroom.test.mjs`, docs: `pkgs/id-explorer/super/backroom.md`)`                                                                                       |
@@ -24,12 +24,12 @@ Persistent shared billiards table inside the Super World backroom. Any visitor c
 ## Mechanics
 
 - **Aim & Power:** Select cue angle and strike power; release to launch real-time ball-to-ball and cushion collision physics.
-- **Persistent Shared State:** Table state persists across all visitors in the primary Super instance; intentionally scoreless social play.
+- **Persistent Shared State:** Table state persists across all visitors in the primary Super instance; scoreless social play by default, with an opt-in local scored challenge (15 balls, ≤20 shots).
 - **History & Reset:** Every shot, player attribution, and rack reset is recorded.
 
 ## Features
 
-- **Current Status (`main`):** Present in `pkgs/id-explorer/super/backroom.mjs` (persistent, scoreless backroom pool).
+- **Current Status (`main`):** Present in `pkgs/id-explorer/super/backroom.mjs` (persistent backroom pool, scoreless by default + opt-in challenge).
 - **Open Gaps from Feedback:** Confirm/upgrade smooth physics interpolation across full-power hits (no end-state teleporting) and expose the simulation as a standalone `pkgs/id/apps/pool/` app rendered inside Super with full ID Graph shot history.
 
 ## Tech & Protocol Contracts
@@ -47,7 +47,7 @@ Persistent shared billiards table inside the Super World backroom. Any visitor c
 
 | Field              | Value / Target                                          |
 | ------------------ | ------------------------------------------------------- |
-| Table mode         | Persistent, scoreless, multi-visitor                    |
+| Table mode         | Persistent, multi-visitor; scoreless default, opt-in local challenge                    |
 | Animation          | Continuous physics substep playback (no end-state snap) |
 | Persistence target | ID Graph shot/reset history queryable via `id` CLI      |
 

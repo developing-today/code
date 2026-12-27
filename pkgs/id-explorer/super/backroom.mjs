@@ -1,4 +1,5 @@
-// The world owns movement, audio and synchronization. These are shared, scoreless fixtures.
+// The world owns movement, audio and synchronization. These are shared fixtures;
+// pool is scoreless social play by default, with an opt-in local challenge mode.
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x))
 const radius = 12
 const holes = [[48,48],[340,42],[632,48],[48,332],[340,338],[632,332]]
@@ -101,6 +102,27 @@ export function shoot(from,angle,power) {
     frames.push(reset)
   }
   return frames
+}
+
+// Opt-in scored challenge atop the social table: clear 15 balls in at
+// most 20 shots. Local to the challenger; the shared record stays
+// scoreless and other visitors' shots are not counted.
+export function challengeStart() {
+  return {shots:0,score:0,pocketed:0,scratches:0,over:false,cleared:false,rating:''}
+}
+export function challengeShot(state,before,frames) {
+  if (!state || state.over || !Array.isArray(before) || !Array.isArray(frames) || !frames.length) return state
+  const after=frames.at(-1)
+  const pocketed=before.filter((b,i)=>i>0 && b && !after[i]).length
+  const scratch=frames.some(f=>!f[0])
+  const shots=state.shots+1
+  const totalPocketed=state.pocketed+pocketed
+  const cleared=totalPocketed>=15
+  const over=cleared || shots>=20
+  let score=state.score+pocketed*100-(scratch?50:0)
+  if (cleared) score+=500-shots*10
+  const rating=!over ? '' : cleared ? (shots<=12?'S':shots<=16?'A':'B') : (totalPocketed>=10?'C':'D')
+  return {shots,score,pocketed:totalPocketed,scratches:state.scratches+(scratch?1:0),over,cleared,rating}
 }
 
 export function raycastAim(balls,angle,maxLen=800) {
@@ -325,7 +347,7 @@ export function pickBall(balls,p) {
 
 function pool(root,api) {
   root.innerHTML=`<canvas width="1360" height="848" tabindex="0" aria-label="Pool table. Use arrows to aim and set power. Space takes a shot. In edit mode use Tab controls to select a ball and arrows to move it."></canvas>
-    <div class="br-tools"><button type="button" data-edit aria-pressed="false">Edit</button><button type="button" data-rack>Rack</button>
+    <div class="br-tools"><button type="button" data-edit aria-pressed="false">Edit</button><button type="button" data-rack>Rack</button><button type="button" data-challenge>Challenge</button><span data-status role="status"></span>
     <div class="br-aim-group" data-aim-controls>
       <button type="button" data-aim="-1" aria-label="Aim counter-clockwise">↺</button>
       <button type="button" data-fine aria-pressed="false">Fine</button>
@@ -343,19 +365,19 @@ function pool(root,api) {
   const find=s=>root.querySelector(s)
   const el=find('canvas'), ctx=el.getContext('2d')
   const portrait=matchMedia('(max-width: 590px) and (orientation: portrait)')
-  const hit=find('[data-hit]'), editButton=find('[data-edit]'), rackButton=find('[data-rack]')
+  const hit=find('[data-hit]'), editButton=find('[data-edit]'), rackButton=find('[data-rack]'), challengeButton=find('[data-challenge]'), status=find('[data-status]')
   const aimControls=find('[data-aim-controls]'), aimLeft=find('[data-aim="-1"]'), aimRight=find('[data-aim="1"]'), fineButton=find('[data-fine]')
   const editPad=find('[data-edit-pad]')
   const nudgeUp=find('[data-nudge="up"]'), nudgeLeft=find('[data-nudge="left"]'), nudgeDown=find('[data-nudge="down"]'), nudgeRight=find('[data-nudge="right"]')
   const range=find('input'), select=find('select')
   for (let i=0;i<16;i++) select.add(new Option(i ? 'Ball '+i : 'Cue',String(i)))
-  let angle=0, edit=false, fine=false, rolling=false, closed=false, drag=null, activePointer=null, picked=-1, last=null
+  let angle=0, edit=false, fine=false, rolling=false, closed=false, drag=null, activePointer=null, picked=-1, last=null, challenge=null
   let repeatDelay=null, repeatTick=null, repeatPointer=null, repeatButton=null
   const resetHoldClicks=[]
   let balls=rack().balls
   const hostWindow=globalThis.window
   const hostDocument=hostWindow?.document || globalThis.document
-  const extraButtons=[aimLeft,aimRight,fineButton,nudgeUp,nudgeLeft,nudgeDown,nudgeRight].filter(Boolean)
+  const extraButtons=[aimLeft,aimRight,fineButton,nudgeUp,nudgeLeft,nudgeDown,nudgeRight,challengeButton].filter(Boolean)
   const onRepeatWindowEnd=e=>{
     if (repeatPointer!==null && (e?.pointerId===undefined || e.pointerId===repeatPointer)) {
       const clearClick=e?.type==='pointercancel' || (repeatButton!==null && !(repeatButton===e?.target || repeatButton.contains?.(e?.target)))
@@ -463,11 +485,18 @@ function pool(root,api) {
     accept(s,frames,opts)
     if (api.write('pool',s)===false) accept(api.read('pool',rack()))
   }
+  const showChallenge=()=>{
+    if (!status) return
+    status.textContent=!challenge ? '' : challenge.over
+      ? `Challenge ${challenge.cleared?'cleared':'over'}: ${challenge.score} pts, ${challenge.pocketed}/15 in ${challenge.shots} shots — rating ${challenge.rating}. Challenge again?`
+      : `Challenge: ${challenge.score} pts, ${challenge.pocketed}/15 pocketed, shot ${challenge.shots+1}/20`
+  }
   function strike() {
     if (closed || rolling || edit || !balls[0]) return
     api.sound('pool')
     const power=+range.value/100
     const frames=shoot(balls,angle,power)
+    if (challenge && !challenge.over) { challenge=challengeShot(challenge,balls,frames); showChallenge() }
     save({balls:frames.at(-1),shot:{from:balls,angle,power}},frames)
   }
   function relocate(x,y,commit,opts) {
@@ -558,7 +587,8 @@ function pool(root,api) {
     select.hidden=!edit
     draw()
   }
-  rackButton.onclick=()=>{ if (!closed && !rolling) save({...rack(),racked:true}) }
+  rackButton.onclick=()=>{ if (!closed && !rolling) { if (challenge) { challenge=challengeStart(); showChallenge() } save({...rack(),racked:true}) } }
+  if (challengeButton) challengeButton.onclick=()=>{ if (!closed && !rolling) { challenge=challengeStart(); showChallenge(); save({...rack(),racked:true}) } }
   range.oninput=select.onchange=()=>{ if (!closed && !rolling) draw() }
   hit.onclick=strike
   function point(e) {

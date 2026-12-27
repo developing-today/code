@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  rack,place,shoot,raycastAim,createPoolAnimator,
+  rack,place,shoot,raycastAim,createPoolAnimator,challengeStart,challengeShot,
   chessStart,move,legal,
   checkersStart,checkersLegal,checkersMove,checkersWinner,validCheckers,
   tableStart,normalizeTable,seatViewsBlack,TABLE_HISTORY_MAX,
@@ -235,6 +235,8 @@ test('ORA-BR-POOL-POINTER • F7 throwing setPointerCapture + outside release cl
     '[data-hit]':{disabled:false,hidden:false},
     '[data-edit]':{disabled:false,textContent:'Edit',setAttribute(){}},
     '[data-rack]':{disabled:false},
+    '[data-challenge]':{disabled:false},
+    '[data-status]':{textContent:''},
     input:{value:'85',parentNode:{hidden:false}},
     select:{value:'0',hidden:true,add(){}}
   }
@@ -300,21 +302,30 @@ test('ORA-BR-POOL-POINTER • F7 throwing setPointerCapture + outside release cl
   for(const set of winListeners.values()) assert.equal(set.size,0,'window listeners cleaned up on close')
 })
 
-test('ORA-BR-POOL-SCORELESS • S11.4/S13.10 pool engine and UI remain strictly scoreless and untutorialized',()=>{
+test('ORA-BR-POOL-CHALLENGE • social table stays scoreless by default; opt-in challenge scores pocketed balls, scratches and the clear',()=>{
   const r=rack()
   assert.equal('score' in r,false)
   assert.equal('rank' in r,false)
   assert.equal('leaderboard' in r,false)
-  const moved=place(r.balls,1,150,150)
-  assert.equal(Array.isArray(moved),true)
-  const frames=shoot(r.balls,0,.7)
-  for(const frame of frames){
-    assert.equal(Array.isArray(frame),true)
-    assert.equal(frame.length,16)
-  }
-  const src=readFileSync(new URL('./backroom.mjs',import.meta.url),'utf8')
-  const poolSrc=src.slice(src.indexOf('function pool('),src.indexOf('const color='))
-  assert.doesNotMatch(poolSrc,/score|leaderboard|high score|points|tutorial|how to play|winner|win\b/i)
+  // Pocket one ball: +100, one shot counted.
+  const lone=[[190,190],...Array(15).fill(null)]
+  const before=place(place(lone,0,340,190),1,340,120)
+  let c=challengeShot(challengeStart(),before,shoot(before,-Math.PI/2,.6))
+  assert.deepEqual([c.shots,c.pocketed,c.score,c.over],[1,1,100,false])
+  // Scratch: -50.
+  const scratchBefore=place(lone,0,340,120)
+  c=challengeShot(c,scratchBefore,shoot(scratchBefore,-Math.PI/2,.5))
+  assert.deepEqual([c.shots,c.scratches,c.score],[2,1,50])
+  // Clearing the last ball ends the challenge with the clear bonus and a rating.
+  const almost={shots:11,score:1400,pocketed:14,scratches:0,over:false,cleared:false,rating:''}
+  c=challengeShot(almost,before,shoot(before,-Math.PI/2,.6))
+  assert.deepEqual([c.over,c.cleared,c.rating],[true,true,'S'])
+  assert.equal(c.score,1400+100+500-120)
+  // Shot limit ends an uncleared challenge; further shots do not count.
+  const late={shots:19,score:0,pocketed:3,scratches:0,over:false,cleared:false,rating:''}
+  c=challengeShot(late,scratchBefore,shoot(scratchBefore,0,.3))
+  assert.deepEqual([c.over,c.cleared,c.rating],[true,false,'D'])
+  assert.equal(challengeShot(c,before,shoot(before,-Math.PI/2,.6)),c)
 })
 
 test('ORA-BR-SEAT-ROUTE • #27771 collisions stop south from north chair and west aisle connects all seats to sink and fridge',()=>{
