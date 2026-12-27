@@ -175,6 +175,11 @@ export class EscrowEvidence {
     return Object.freeze(state);
   }
 
+  deliverable(order, milestone) {
+    const terms = this.#agreement(order);
+    return terms.milestones.some(row => row.name === milestone) && this.#open(terms, milestone) === true;
+  }
+
   history(order, after = 0, limit = 100) {
     check(epoch(after) && epoch(limit) && limit > 0 && limit <= 100);
     return Object.freeze(this.snapshot(order).actions.slice(after, after + limit));
