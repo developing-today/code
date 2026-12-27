@@ -1,4 +1,4 @@
-//! Private Fleet oracle for #32507. No arguments or listener. Only the local
+//! Private Fleet oracle for #32507. Optional --serve binds loopback only. The local
 //! test harness may drive these two deterministic editor identities over
 //! JSON lines. Browser proposals go through the real signed document log,
 //! live subscription and locked editor. Replay reopens the database from disk.
@@ -20,7 +20,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
-const MAX_EDITS: u64 = 6;
+#[path = "collab_graph_authority/serve.rs"]
+mod serve;
+
+const MAX_EDITS: u64 = 64;
 const MAX_REQUEST: u64 = 256 * 1024;
 
 fn key(seed: u8) -> SigningKey {
@@ -108,6 +111,9 @@ struct Initial {
     opening: Value,
     pm: Value,
     authority: String,
+    peer: Option<bool>,
+    origin: Option<String>,
+    distinct: Option<serve::distinct::Keys>,
 }
 
 #[derive(Deserialize)]
@@ -120,6 +126,7 @@ struct Cursor {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
+    Connect { sender: usize, #[serde(default)] stale: bool },
     Sign { sender: usize, frame: Vec<u8> },
     Accept { sender: usize, frame: Vec<u8>, header: Vec<u8> },
     Join { sender: usize, resume: Box<Cursor>, peer: bool },
@@ -176,12 +183,17 @@ fn verify(
         .is_some_and(|(record, bytes)| record == batch && bytes == signed))
 }
 
-#[tokio::main(flavor = "current_thread")]
+#[tokio::main(flavor = "multi_thread", worker_threads = 3)]
 async fn main() -> Result<()> {
-    ensure!(std::env::args_os().len() == 1, "usage: collab_graph_authority");
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let socket_mode = args.len() == 1 && args[0] == "--serve";
+    let relay = args.len() == 1 && args[0] == "--relay-proof";
+    ensure!(args.is_empty() || socket_mode || relay,
+        "usage: collab_graph_authority [--serve | --relay-proof]");
     let mut input = io::stdin().lock();
-    let Initial { action, saved, mut opening, pm, authority } =
+    let Initial { action, saved, mut opening, pm, authority, peer, origin, distinct } =
         request(&mut input)?.context("missing init")?;
+    ensure!(relay == distinct.is_some(), "separate fixture identities required");
     ensure!(action == "init" && authority == graph(b"fixture access"), "wrong fixture");
     let editor = PathBuf::from(std::env::var_os("ID_GRAPH_EDITOR").context("ID_GRAPH_EDITOR")?);
     ensure!(editor.is_absolute() && std::fs::read(&editor)?.as_slice()
@@ -192,13 +204,16 @@ async fn main() -> Result<()> {
         "rich", &graph(b"editor"), "private",
     )?;
     ensure!(descriptor == saved.descriptor, "wrong document descriptor");
-    opening["host"] = json!(hex_encode(key(91).verifying_key().as_bytes()));
+    let members = if let Some(keys) = &distinct {
+        keys.members(&opening)?
+    } else {
+        opening["host"] = json!(hex_encode(key(91).verifying_key().as_bytes()));
+        [key(92), key(93)].map(|k| *k.verifying_key().as_bytes())
+    };
     let mut scoped = opening.clone();
     scoped["doc"] = json!(descriptor.id()?);
     let session: Session = serde_json::from_value(scoped)?;
     ensure!(session.initial_head == descriptor.origin && session.initial_version == 0);
-    let signers = [key(92), key(93)];
-    let members = signers.each_ref().map(|k| *k.verifying_key().as_bytes());
     let policy = Arc::new(Policy { editor, descriptor, initial: pm, session, members, authority });
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("document.redb");
@@ -212,6 +227,16 @@ async fn main() -> Result<()> {
     let doc = open(&log, &policy)?;
     let authors = members.map(|id| hex_encode(&id));
     reply(&json!({"opening":opening, "authors":authors}))?;
+    if let Some(keys) = distinct {
+        ensure!(peer == Some(true), "peer transport required");
+        return serve::distinct::run(input, dir.path(), policy, doc, log, origin.context("origin")?, keys).await;
+    }
+    if socket_mode {
+        return serve::run(input, dir.path(), policy, doc, log, origin.context("origin")?,
+            peer.context("transport")?).await;
+    }
+    ensure!(peer.is_none() && origin.is_none(), "unexpected transport");
+    let signers = [key(92), key(93)];
     let host = ed25519_dalek::SigningKey::from_bytes(&[91; 32]);
     let pin = host.verifying_key().to_bytes();
     let mut directory = Directory::default();
@@ -221,6 +246,7 @@ async fn main() -> Result<()> {
     let deadline = Duration::from_secs(2);
     while let Some(command) = request::<Request>(&mut input)? {
         match command {
+            Request::Connect { .. } => bail!("--serve required"),
             Request::Join { sender, resume, peer } => {
                 let viewer = policy.member(sender)?;
                 // Publish from the commit stream. Observe independently from

@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
-# Expand the push itself. Never substitute a moving branch for one failed SHA.
+# Usage: id-payment-commits.sh (no arguments). Output the recorder inventory
+# and an ordered matrix of at most 256 groups. No revision is retried.
 set -euo pipefail
+if (($#)); then
+  printf 'Unexpected argument: %q\n' "$1" >&2
+  exit 2
+fi
 sha='^[a-f0-9]{40}$'
 [[ $GITHUB_SHA =~ $sha ]]
 wip=${PAYMENT_FUZZ_SIGNIFICANT_WIP:-}
 if [[ $GITHUB_EVENT_NAME == push ]]; then
-  # Event file lists can be absent or truncated. Validate every identity
-  # before asking the exact-commit selector to remove unrelated history.
+  # Reject inconsistent or truncated push evidence. Never turn an unknown
+  # range into a green tip-only run. GitHub sends up to 2048 push commits.
   revisions=$(jq -ec --arg head "$GITHUB_SHA" '
-    reduce (.commits[]?.id, $head) as $id ([]; if index($id) == null then . + [$id] else . end) |
-    if length > 256 or any(.[]; type != "string" or (test("^[a-f0-9]{40}$")|not))
-      then error("invalid or oversized payment matrix") else . end
+    if (.commits | type) != "array" or (.commits | length) > 2048 or
+       (has("size") and .size != (.commits | length))
+      then error("missing or incomplete payment push inventory") else . end |
+    [.commits[].id, $head]
   ' "$GITHUB_EVENT_PATH")
   revisions=$(python3 -I "$(dirname "$0")/id-payment-scope.py" <<<"$revisions")
 elif [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
@@ -23,4 +29,15 @@ elif [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
 else
   exit 1
 fi
-printf 'revisions=%s\n' "$revisions"
+# Keep scalar matrix entries. A named step and a separate artifact in each
+# slot give the assessor an exact SHA even when a sibling fails (#32972).
+matrix=$(jq -ec '
+  if length < 1 or length > 2048 then error("invalid payment group count") else . end |
+  {include: [range(0; length; 8) as $offset |
+    .[$offset:$offset+8] |
+    {label: (if length == 1 then "simulate (\(.[0]))"
+             else "simulate group \($offset/8+1)" end)} +
+    (to_entries | map({key: ("slot" + (.key|tostring)), value}) | from_entries)
+  ]}
+' <<<"$revisions")
+printf 'revisions=%s\nmatrix=%s\n' "$revisions" "$matrix"

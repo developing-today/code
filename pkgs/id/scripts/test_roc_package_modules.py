@@ -1,5 +1,6 @@
 """Tests for roc_package_modules.py."""
 
+import re
 import sys
 import tempfile
 import unittest
@@ -78,6 +79,25 @@ class PackageModules(unittest.TestCase):
             }
         )
         self.assertEqual(guard.orphans(root), [])
+
+    def test_shared_consumer_manifests_list_their_witnesses(self):
+        # These packages run through scripts/roc-test.sh. Every top-level
+        # consumer with its own expectations belongs in the test manifest.
+        for package in (
+            "id-codec", "id-color", "id-layout", "id-pathfinding",
+            "id-schedule", "id-spatial", "id-text-tools", "id-ui",
+        ):
+            with self.subTest(package=package):
+                tests = guard.ROOT / "packages" / package / "tests"
+                header = guard.HEADER.search((tests / "package.roc").read_text(encoding="utf-8"))
+                self.assertIsNotNone(header)
+                listed = {name.strip() for name in header.group(1).split(",") if name.strip()}
+                witnesses = {
+                    path.stem for path in tests.glob("*.roc")
+                    if re.search(r"^expect\b", path.read_text(encoding="utf-8"), re.MULTILINE)
+                }
+                self.assertIn("Consumer", witnesses)
+                self.assertEqual(sorted(witnesses - listed), [])
 
     def test_the_repository_has_no_uncompiled_modules(self):
         self.assertEqual(guard.orphans(guard.ROOT), [])

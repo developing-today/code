@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { generate } from "./payment-fuzz/generate.mjs";
 import { generateIntegrated } from "./payment-fuzz/integrated-cases.mjs";
+import { measuredCase } from "./payment-fuzz/signed-cases.mjs";
 import { failureId, identity, link, promote, readCorpus } from "./payment-fuzz/promote.mjs";
 
 const first = "1".repeat(40), second = "2".repeat(40);
@@ -165,7 +166,7 @@ test("#32587 manual verification of main records only the exact main SHA unless 
 
 test("#32587 publisher CLI writes only its trusted corpus and returns safe machine-readable IDs", t => {
   const { root, dir, env, put, read } = fixture(t);
-  for (const module of ["promote.mjs", "generate.mjs", "integrated-cases.mjs"])
+  for (const module of ["promote.mjs", "generate.mjs", "integrated-cases.mjs", "signed-cases.mjs"])
     copyFileSync(new URL("./payment-fuzz/" + module, import.meta.url), join(root, module));
   const run = (...args) => spawnSync(process.execPath, [join(root, "promote.mjs"), ...args],
     { shell: false, encoding: "utf8", env });
@@ -180,4 +181,23 @@ test("#32587 publisher CLI writes only its trusted corpus and returns safe machi
   assert.equal(linked.status, 0, linked.stderr);
   assert.deepEqual(JSON.parse(linked.stdout), { id, status: "fixed", fixes: [17] });
   assert.equal(readCorpus(read()).at(-1).id, id);
+});
+
+test("#32971 trusted promotion recomputes signed inputs and rejects altered or free-form evidence", t => {
+  const { put, publish, read } = fixture(t);
+  const sample = measuredCase(2051);
+  const observed = structuredClone(sample.expected);
+  observed.signed.balances[3] = "0";
+  const row = { ...sample, backend: "integrated", commit: first, status: "unresolved", fixes: [], observed };
+  const forged = structuredClone(row);
+  forged.input.signed.amount = "100000";
+  put([forged], "integrated");
+  assert.throws(() => publish());
+  const privateText = structuredClone(row);
+  privateText.observed.signed.journal.push("private value");
+  put([privateText], "integrated");
+  assert.throws(() => publish());
+  put([row], "integrated");
+  assert.deepEqual(publish(), { added: [failureId(row)], duplicates: 0 });
+  assert.deepEqual(readCorpus(read()).at(-1).observed, observed);
 });

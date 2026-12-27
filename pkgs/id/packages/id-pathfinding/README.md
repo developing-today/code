@@ -133,10 +133,10 @@ Run with the repository-pinned Roc compiler on Fleet:
 roc test pkgs/id/packages/id-pathfinding/tests/package.roc
 ```
 
-- `package.roc` exports one zero-dependency module: `GridPath`.
-- `Heuristic.roc` (12 `expect` assertions) is present on disk in the package root but is not yet exported by `package.roc`; it defines `Cell` and admissible 2D integer grid heuristics (`abs_diff`, `manhattan`, `chebyshev`, `octile_scaled`, `squared_euclidean`, `weighted_manhattan`, `is_adjacent_4`, `is_adjacent_8`).
-- `tests/package.roc` currently exports three consumer test modules (`Consumer`, `MultiFlowConsumer`, `AstarConsumer`; 55 `expect` assertions total).
-- Three additional test modules are present under `tests/` but are not yet wired into `tests/package.roc`, so `roc test` does not execute them until wired:
-  - `tests/GridPathEdge1925z.roc` (4 `expect` assertions; imports `routes.GridPath`).
-  - `tests/GridPathFlow0716z.roc` (4 `expect` assertions; imports `routes.GridPath` and `routes.Heuristic`, requiring `Heuristic` to be exported).
-  - `tests/Heuristic2320z.roc` (4 `expect` assertions; imports `routes.Heuristic`, requiring `Heuristic` to be exported).
+The package exports `GridPath` and `Heuristic`. The latter provides
+Manhattan, Chebyshev, scaled octile and squared Euclidean distance helpers,
+weighted Manhattan distance and four-way and eight-way adjacency predicates.
+
+The consumer package runs `GridPathFlow0716z` and `Heuristic2320z`
+alongside `Consumer`, `MultiFlowConsumer` and `AstarConsumer`.
+`GridPathEdge1925z` covers additional grid and routing boundaries.

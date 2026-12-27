@@ -66,6 +66,10 @@ function fakeHolderNamespace(opts: { delayMs?: number; mode?: string } = {}) {
   const calls: Array<{ name: string; path: string }> = [];
 
   const namespace = {
+    jurisdiction(region: string) {
+      assert.equal(region, "us");
+      return namespace;
+    },
     idFromName(name: string) {
       return name;
     },
@@ -164,7 +168,7 @@ test("holderTick enforces bounded wave concurrency and shard call budget during 
   assert.equal(res.state.phase, "record");
   assert.equal(res.state.recordIndex, 10);
   assert.equal(calls.length, 10);
-  assert.ok(getPeak() <= 3, `expected peak concurrency <= 3, got ${getPeak()}`);
+  assert.equal(getPeak(), 3);
   assert.ok(meta.has("blob_holder_backfill"));
   assert.ok(meta.has("blob_holder_report"));
 });
@@ -202,5 +206,5 @@ test("holderTick rotates sweep shards and promotes only when BLOB_HOLDER_GC is l
   assert.equal(res.report.errors, 0);
   assert.equal(res.state.sweepIndex, 3);
   assert.equal(calls.length, 6);
-  assert.ok(getPeak() <= 2, `expected peak concurrency <= 2, got ${getPeak()}`);
+  assert.equal(getPeak(), 2);
 });

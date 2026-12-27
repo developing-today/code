@@ -934,6 +934,7 @@ for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
       - ".github/workflows/id-payment-fuzz.yml"
       - ".github/scripts/id-payment-*.sh"
       - ".github/scripts/id-payment-scope.py"
+      - ".github/actions/id-payment-revision/action.yml"
 PAYMENTS
     )"
     if [[ $actual != "$expected" ]] || ! grep -qF 'id-payment-fuzz.yml' "$POLICY" ||
