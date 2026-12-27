@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { MessageChannel } from "node:worker_threads";
+import { once } from "node:events";
+import { openConnectedRelease } from "../player/isolation/release-client.mjs";
+import { PublisherAccounts } from "../src/identity.mjs";
+import { serveRelease } from "../src/release-service.mjs";
+import { isNamedRelease } from "../src/named-release.mjs";
+import { owner, setup, sha } from "./release-fixture.mjs";
+
+const refused = /release-unavailable/;
+const event = (target, name) => once(target, name, { signal: AbortSignal.timeout(8000) });
+const stopped = signal => signal.aborted ? Promise.resolve() : event(signal, "abort");
+
+async function fixture(t, route = "reviewed", backing = false) {
+  const f = await setup(t, route, backing);
+  const { host, db, status } = f;
+  const accounts = new PublisherAccounts(db);
+  const request = new Request("https://id.test", { headers: { cookie: "__Host-launchpad=" + "a".repeat(64) } });
+  const session = await accounts.session(request);
+  db.sql.exec("INSERT INTO web_sessions VALUES(?,?,?)", session, owner, Date.now() + 60_000);
+  const receipts = [], readers = [];
+  const runtime = {
+    reader: owner, home: host.home, authority: host.authority, pins: host.pins,
+    budget: host.budget, createWorker: host.createWorker, observe: meter => receipts.push(meter),
+  };
+  const policy = {
+    ceiling: host.ceiling, eligible: reader => reader === owner && status.eligible,
+    sourceAllowed: (reader, id) => reader === owner && host.sourceAllowed(id),
+    evidenceAllowed: reader => reader === owner,
+  };
+  const archive = {
+    read(reader, id) {
+      readers.push(reader);
+      return { ...host.read(id), privateAnnotation: "archive-only" };
+    },
+    buildEvidence: (reader, id) => reader === owner ? host.buildEvidence(id) : null,
+    admission: (reader, id) => reader === owner ? host.admission(id) : null,
+    status: (reader, app, hash, signal, record) => reader === owner && app === f.app &&
+      hash === sha(f.wasm.bytes) && record === status.packet.record && !signal.aborted ? "active" : "revoked",
+  };
+  function pair(options = {}) {
+    const { port1, port2 } = new MessageChannel();
+    const service = serveRelease(port1, options.request ?? request, {
+      storage: db, accounts, home: host.home, authority: host.authority,
+      pins: host.pins, archive, policy, signal: options.signal,
+    });
+    t.after(() => { service.disconnect(); port2.close(); });
+    return { service, server: port1, client: port2 };
+  }
+  async function open(options = {}) {
+    const { service, server, client } = pair(options);
+    const release = await openConnectedRelease(client, options.query ?? f.query, { ...runtime, ...options.runtime });
+    t.after(release.disconnect);
+    return { service, release, server, client };
+  }
+  return { ...f, runtime, session, policy, receipts, readers, archive, pair, open };
+}
+
+for (const route of ["reviewed", "first-party", "service-roc"]) {
+  test("private session verifies " + route + " through the named sandbox and meters the real worker", async t => {
+    const f = await fixture(t, route);
+    const { release, service } = await f.open();
+    assert.ok(isNamedRelease(release));
+    assert.equal(release.route, route);
+    assert.equal(release.binding, f.pin.binding);
+    assert.equal(release.artifact, f.wasm.id);
+    assert.equal(release.sourceLabel, route === "service-roc" ? "source" : "source not available");
+    if (route === "service-roc") assert.deepEqual((await release.readSource()).bytes, f.source.bytes);
+    else await assert.rejects(release.readSource(), refused);
+    assert.ok(f.readers.length && f.readers.every(reader => reader === owner));
+    assert.equal("files" in release || "admission" in release || "port" in release, false);
+    const demo = await release.checkDemo(f.demo.id);
+    assert.ok(demo.summary.replayed && demo.summary.restored && demo.summary.touchCommands === 1);
+    const result = await release.run({ actions: [{ op: "view" }] });
+    assert.ok(result.ok && result.metering.fuel > 0 && f.receipts.some(r => r.fuel > 0));
+    await assert.rejects(release.run({ bytes: f.wasm.bytes }), refused);
+    release.disconnect();
+    await stopped(service.signal);
+  });
+}
+
+test("absent, replaced and wrong-account sessions cannot borrow an eligible publisher", async t => {
+  const f = await fixture(t);
+  await assert.rejects(f.open({ request: new Request("https://id.test") }), refused);
+  await assert.rejects(f.open({ runtime: { reader: "u-" + "2".repeat(64) } }), refused);
+  assert.deepEqual(f.readers, []);
+  const { release } = await f.open();
+  f.db.sql.exec("DELETE FROM web_sessions WHERE hash=?", f.session);
+  await assert.rejects(release.run(), refused);
+  assert.equal(release.signal.aborted, true);
+});
+
+test("a private port exposes neither an arbitrary graph read nor its caller's archive row", async t => {
+  const f = await fixture(t, "reviewed", true);
+  const { client, service } = f.pair();
+  const channel = crypto.randomUUID();
+  const answer = event(client, "message");
+  client.postMessage({ channel, seq: 1, op: "open", reader: owner, query: f.query });
+  const [{ value }] = await answer;
+  assert.equal(value.files.has(f.source.id), false);
+  assert.deepEqual([...value.files.keys()], [f.manifest.id, f.wasm.id, f.demo.id]);
+  for (const row of value.files.values()) assert.deepEqual(Object.keys(row).sort(), ["bytes", "file"]);
+  assert.equal(JSON.stringify(value).includes(f.session), false);
+  const before = f.readers.length;
+  client.postMessage({ channel, seq: 2, op: "read", id: f.source.id });
+  await stopped(service.signal);
+  assert.equal(f.readers.length, before);
+});
+
+test("the player rechecks the signed name, admission and exact Wasm across the channel", async t => {
+  const f = await fixture(t);
+  for (const tamper of [
+    value => { value.binding.signed.event.path = "apps/other"; },
+    value => { value.admission.signature[0] ^= 1; },
+    value => { value.files.get(f.wasm.id).bytes[0] ^= 1; },
+    value => { value.files.delete(f.demo.id); },
+  ]) {
+    const { server, client } = f.pair();
+    const send = server.postMessage.bind(server);
+    server.postMessage = packet => {
+      const copy = structuredClone(packet);
+      if (copy.seq === 1) tamper(copy.value);
+      send(copy);
+    };
+    await assert.rejects(openConnectedRelease(client, f.query, f.runtime), refused);
+  }
+});
+
+test("a denied source cannot travel with a signed build, and withdrawing a grant interrupts transfer", async t => {
+  const f = await fixture(t, "service-roc");
+  f.status.allowed = false;
+  const { release: hidden } = await f.open();
+  assert.equal(hidden.source, null);
+  assert.ok(!f.reads.includes(f.source.id));
+  await assert.rejects(hidden.readSource(), refused);
+  hidden.disconnect();
+  f.status.allowed = true;
+  const { release } = await f.open();
+  const read = f.archive.read;
+  f.archive.read = (reader, id) => {
+    if (id === f.source.id) f.status.allowed = false;
+    return read(reader, id);
+  };
+  await assert.rejects(release.readSource(), refused);
+  await stopped(release.signal);
+  f.policy.evidenceAllowed = () => false;
+  await assert.rejects(f.open(), refused);
+});
+
+test("admission replacement, name movement and lost namespace eligibility require a fresh lease", async t => {
+  const f = await fixture(t);
+  const { release } = await f.open();
+  const original = f.status.packet;
+  f.status.packet = await f.reissue({ expires: Date.now() + 120_000 });
+  await assert.rejects(release.run(), refused);
+  f.status.packet = original;
+  const { release: moved } = await f.open();
+  await f.publish(f.manifest);
+  await assert.rejects(moved.run(), refused);
+  const { release: pinned } = await f.open({ query: { ...f.query, pin: f.pin } });
+  assert.equal(pinned.binding, f.pin.binding);
+  f.status.eligible = false;
+  await assert.rejects(pinned.run(), refused);
+});
+
+test("committed hide and restore interrupt a pending worker without reviving the old revision", async t => {
+  const f = await fixture(t);
+  const begun = Promise.withResolvers();
+  let terminations = 0;
+  const { release } = await f.open({ runtime: {
+    createWorker: () => ({ postMessage: () => begun.resolve(), terminate: () => { ++terminations; } }),
+  } });
+  const running = release.run();
+  await begun.promise;
+  f.hide();
+  f.hide(false);
+  await assert.rejects(running, refused);
+  assert.equal(terminations, 1);
+  assert.equal(release.current(), false);
+  assert.ok(f.receipts.some(receipt => receipt.outcome === "revoked"));
+  assert.ok((await f.open()).release.current());
+});
+
+test("a replayed response or a silent authority closes an idle connected cache", async t => {
+  const f = await fixture(t);
+  const { server, release } = await f.open();
+  server.postMessage({ channel: crypto.randomUUID(), seq: 1, value: true });
+  await stopped(release.signal);
+  assert.equal(release.signal.reason, "disconnected");
+  const { server: silent, release: stale } = await f.open();
+  silent.postMessage = () => {};
+  await stopped(stale.signal);
+  assert.equal(stale.signal.reason, "disconnected");
+  await assert.rejects(stale.run(), refused);
+});
