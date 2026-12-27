@@ -6706,8 +6706,12 @@ fn test_graph_fork_cli() {
 
     let root = TempDir::new().unwrap();
     let dir = root.path();
-    for (path, data) in [("base", "one\r\nbase\n"), ("left", "one\r\nleft\n"),
-        ("right", "one\r\nright\n"), ("edit", "personal\n")] {
+    for (path, data) in [
+        ("base", "one\r\nbase\n"),
+        ("left", "one\r\nleft\n"),
+        ("right", "one\r\nright\n"),
+        ("edit", "personal\n"),
+    ] {
         fs::write(dir.join(path), data).unwrap();
     }
     let graph = |args: &[&str]| {
@@ -6728,7 +6732,14 @@ fn test_graph_fork_cli() {
         serde_json::from_str(&graph(&argv)).unwrap()
     };
     let refused = |args: &[&str]| {
-        let mut argv = vec!["graph", "--store", "collection", "fork", "--binding", anchor];
+        let mut argv = vec![
+            "graph",
+            "--store",
+            "collection",
+            "fork",
+            "--binding",
+            anchor,
+        ];
         argv.extend_from_slice(args);
         assert!(!run_cmd(&argv, dir).status.success(), "{args:?}");
     };
@@ -6739,16 +6750,33 @@ fn test_graph_fork_cli() {
     let right = b["target"].as_str().unwrap();
     assert_ne!(left, right);
     let diff = fork(&["compare", left, right]);
-    assert_eq!(diff["edits"], json!([{"start":1,"end":2,"before":"left\n","after":"right\n"}]));
+    assert_eq!(
+        diff["edits"],
+        json!([{"start":1,"end":2,"before":"left\n","after":"right\n"}])
+    );
     assert_eq!(diff["leftProof"], a["proof"]);
-    assert_eq!(fork(&["compare", left, &cid(b"unknown")])["comparison"], "unknown");
-    assert_eq!(fork(&["inspect", base])["children"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        fork(&["compare", left, &cid(b"unknown")])["comparison"],
+        "unknown"
+    );
+    assert_eq!(
+        fork(&["inspect", base])["children"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
     let personal = fork(&["update", right, "edit", "--public"]);
     assert_eq!(personal["revision"]["nominated"], false);
     assert_eq!(personal["revision"]["public"], true);
     let private = fork(&["update", left, "edit"]);
     assert_eq!(private["revision"]["public"], false);
-    refused(&["create", private["target"].as_str().unwrap(), "right", "--public"]);
+    refused(&[
+        "create",
+        private["target"].as_str().unwrap(),
+        "right",
+        "--public",
+    ]);
     let preview = fork(&["merge", base, left, right]);
     let review = preview["review"].as_str().unwrap();
     let conflicts = preview["preview"]["merge"]["conflicts"].as_array().unwrap();
@@ -6758,9 +6786,19 @@ fn test_graph_fork_cli() {
     assert_eq!(conflicts[0]["right"], "right\n");
     refused(&["merge", base, left, right, "--review", review]);
     refused(&["merge", base, right, left, "--review", review]);
-    let resolutions = json!([{"conflict":conflicts[0]["conflict"],"choice":"edit","text":"both\n"}]);
+    let resolutions =
+        json!([{"conflict":conflicts[0]["conflict"],"choice":"edit","text":"both\n"}]);
     fs::write(dir.join("resolve.json"), resolutions.to_string()).unwrap();
-    let merged = fork(&["merge", base, left, right, "--review", review, "--resolutions", "resolve.json"]);
+    let merged = fork(&[
+        "merge",
+        base,
+        left,
+        right,
+        "--review",
+        review,
+        "--resolutions",
+        "resolve.json",
+    ]);
     assert_eq!(merged["revision"]["parents"], json!([left, right]));
     let merged_id = merged["target"].as_str().unwrap();
     graph(&["get", merged_id, "./merged.txt"]);
@@ -6774,25 +6812,58 @@ fn test_graph_fork_cli() {
         let report = json!({"winner":winner,"ranked":[winner],"trace":{
             "schema":"id.namespace.ranking/v1","via":"ranked","weights":cid(b"weights"),
             "target":target,"winner":binding["id"],"policy":policy,"explicit":false
-        }}).to_string();
+        }})
+        .to_string();
         fs::write(dir.join("rank.json"), &report).unwrap();
-        fork(&["follow", base, "rank.json", "--expect", &cid(report.as_bytes()),
-            "--policy", &policy, "--reason", "selected by my resolver"])
+        fork(&[
+            "follow",
+            base,
+            "rank.json",
+            "--expect",
+            &cid(report.as_bytes()),
+            "--policy",
+            &policy,
+            "--reason",
+            "selected by my resolver",
+        ])
     };
     let first = follow("notes/a", left);
     let second = follow("notes/b", right);
     assert_eq!(first["selection"]["target"], left);
     assert_eq!(second["selection"]["target"], right);
-    refused(&["follow", base, "rank.json", "--expect", &cid(b"wrong"),
-        "--policy", &policy, "--reason", "wrong snapshot"]);
+    refused(&[
+        "follow",
+        base,
+        "rank.json",
+        "--expect",
+        &cid(b"wrong"),
+        "--policy",
+        &policy,
+        "--reason",
+        "wrong snapshot",
+    ]);
     assert_eq!(fork(&["replay", pin["choice"].as_str().unwrap()]), pin);
     assert_eq!(fork(&["replay", first["choice"].as_str().unwrap()]), first);
 
     // A second device can read this authorized collection but cannot
     // issue an assertion on behalf of the name owner.
     let other = TempDir::new().unwrap();
-    let attack = run_cmd(&["graph", "--store", dir.join("collection").to_str().unwrap(),
-        "fork", "--binding", anchor, "pin", base, right, "--reason", "impersonation"], other.path());
+    let attack = run_cmd(
+        &[
+            "graph",
+            "--store",
+            dir.join("collection").to_str().unwrap(),
+            "fork",
+            "--binding",
+            anchor,
+            "pin",
+            base,
+            right,
+            "--reason",
+            "impersonation",
+        ],
+        other.path(),
+    );
     assert!(!attack.status.success());
     assert!(String::from_utf8_lossy(&attack.stderr).contains("signing owner"));
 

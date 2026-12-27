@@ -34,7 +34,10 @@ fn edits(base: &[&str], side: &[&str]) -> Result<Vec<Edit>> {
     }
     let (base, side) = (&base[prefix..n], &side[prefix..m]);
     let (n, m) = (base.len(), side.len());
-    ensure!((n + 1) * (m + 1) <= 4_000_000, "comparison exceeds bounded line matrix");
+    ensure!(
+        (n + 1) * (m + 1) <= 4_000_000,
+        "comparison exceeds bounded line matrix"
+    );
     let mut lengths = vec![vec![0_u16; m + 1]; n + 1];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
@@ -66,7 +69,11 @@ fn edits(base: &[&str], side: &[&str]) -> Result<Vec<Edit>> {
                 j += 1;
             }
         }
-        changes.push(Edit { start: prefix + start, end: prefix + i, text });
+        changes.push(Edit {
+            start: prefix + start,
+            end: prefix + i,
+            text,
+        });
     }
     Ok(changes)
 }
@@ -74,10 +81,15 @@ fn edits(base: &[&str], side: &[&str]) -> Result<Vec<Edit>> {
 pub(super) fn compare(left: &str, right: &str) -> Result<Value> {
     let base = lines(left)?;
     let changes = edits(&base, &lines(right)?)?;
-    let hunks = changes.iter().map(|e| json!({
-        "start":e.start, "end":e.end,
-        "before":base[e.start..e.end].concat(), "after":e.text
-    })).collect::<Vec<_>>();
+    let hunks = changes
+        .iter()
+        .map(|e| {
+            json!({
+                "start":e.start, "end":e.end,
+                "before":base[e.start..e.end].concat(), "after":e.text
+            })
+        })
+        .collect::<Vec<_>>();
     Ok(json!(hunks))
 }
 
@@ -134,8 +146,11 @@ pub(super) fn merge(ids: [&str; 3], contents: [&str; 3]) -> Result<Merge> {
     let base = lines(contents[0])?;
     let left = edits(&base, &lines(contents[1])?)?;
     let right = edits(&base, &lines(contents[2])?)?;
-    let mut changes: Vec<_> = left.iter().map(|e| (0, e))
-        .chain(right.iter().map(|e| (1, e))).collect();
+    let mut changes: Vec<_> = left
+        .iter()
+        .map(|e| (0, e))
+        .chain(right.iter().map(|e| (1, e)))
+        .collect();
     changes.sort_by_key(|(_, e)| (e.start, e.end));
     let (mut cursor, mut i) = (0, 0);
     let mut text = String::new();
@@ -163,12 +178,31 @@ pub(super) fn merge(ids: [&str; 3], contents: [&str; 3]) -> Result<Merge> {
         } else if a == original {
             text.push_str(&b);
         } else {
-            let span = Span { schema: "id.fork.conflict/v1", base: base_id,
-                left: left_id, right: right_id, start, end };
+            let span = Span {
+                schema: "id.fork.conflict/v1",
+                base: base_id,
+                left: left_id,
+                right: right_id,
+                start,
+                end,
+            };
             // The web resolver uses graphRecord over this exact field order.
             let bytes = serde_json::to_vec(&span)?;
-            let conflict = validate(&file(&cid(&bytes), bytes.len() as u64, span.schema, &[], "record")?)?;
-            conflicts.push(Conflict { conflict, start, end, base: original, left: a, right: b });
+            let conflict = validate(&file(
+                &cid(&bytes),
+                bytes.len() as u64,
+                span.schema,
+                &[],
+                "record",
+            )?)?;
+            conflicts.push(Conflict {
+                conflict,
+                start,
+                end,
+                base: original,
+                left: a,
+                right: b,
+            });
             pieces.push(std::mem::take(&mut text));
         }
         cursor = end;
@@ -181,24 +215,41 @@ pub(super) fn merge(ids: [&str; 3], contents: [&str; 3]) -> Result<Merge> {
         "right":{"id":right_id, "edits":right},
         "conflicts":conflicts,
     });
-    Ok(Merge { report, pieces, conflicts })
+    Ok(Merge {
+        report,
+        pieces,
+        conflicts,
+    })
 }
 
 impl Merge {
     pub(super) fn resolve(&self, value: Value) -> Result<String> {
         let rows = value.as_array().context("expected resolution array")?;
-        ensure!(rows.len() <= 4096 && rows.iter().all(|row|
-            row.get("text").is_none() || row["text"].is_string()), "invalid resolution data");
+        ensure!(
+            rows.len() <= 4096
+                && rows
+                    .iter()
+                    .all(|row| row.get("text").is_none() || row["text"].is_string()),
+            "invalid resolution data"
+        );
         let answers: Vec<Resolution> = serde_json::from_value(value)?;
-        ensure!(answers.len() == self.conflicts.len(), "resolve every conflict exactly once");
+        ensure!(
+            answers.len() == self.conflicts.len(),
+            "resolve every conflict exactly once"
+        );
         let mut by_id = BTreeMap::new();
         for answer in answers {
-            ensure!(by_id.insert(answer.conflict.clone(), answer).is_none(), "duplicate resolution");
+            ensure!(
+                by_id.insert(answer.conflict.clone(), answer).is_none(),
+                "duplicate resolution"
+            );
         }
         let mut text = String::new();
         for (i, conflict) in self.conflicts.iter().enumerate() {
             text.push_str(&self.pieces[i]);
-            let answer = by_id.remove(&conflict.conflict).context("unresolved conflict")?;
+            let answer = by_id
+                .remove(&conflict.conflict)
+                .context("unresolved conflict")?;
             let replacement = match (answer.choice.as_str(), &answer.text) {
                 ("left", None) => &conflict.left,
                 ("right", None) => &conflict.right,
@@ -219,7 +270,10 @@ mod tests {
 
     #[test]
     fn test_fork_disjoint_edits_keep_exact_endings() -> Result<()> {
-        let m = merge(["base", "left", "right"], ["a\r\nb\nc", "A\r\nb\nc", "a\r\nb\nC"])?;
+        let m = merge(
+            ["base", "left", "right"],
+            ["a\r\nb\nc", "A\r\nb\nc", "a\r\nb\nC"],
+        )?;
         assert_eq!(m.resolve(json!([]))?, "A\r\nb\nC");
         let m = merge(["a", "b", "c"], ["", "one", "two"])?;
         assert!(m.resolve(json!([])).is_err());
@@ -227,7 +281,10 @@ mod tests {
         let answer = json!({"choice":"edit","conflict":conflict,"text":"both"});
         assert_eq!(m.resolve(json!([answer]))?, "both");
         assert!(m.resolve(json!([answer, answer])).is_err());
-        assert!(m.resolve(json!([{"choice":"left","conflict":"wrong"}])).is_err());
+        assert!(
+            m.resolve(json!([{"choice":"left","conflict":"wrong"}]))
+                .is_err()
+        );
         Ok(())
     }
 }
