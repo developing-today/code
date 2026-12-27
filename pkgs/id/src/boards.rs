@@ -5097,6 +5097,7 @@ mod tests {
         assert!(SignedBoardObject::from_artifact(tampered).is_err());
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_lineage_replays_deterministically_through_the_pinned_package() {
         let creator = key(51);
@@ -5174,10 +5175,12 @@ mod tests {
     /// Build a wasm tic-tac-toe graph with an accepted challenge and
     /// one alternating lineage over `actions` (even indices are X,
     /// odd are O), returning the graph, the game hash, and the head.
+    #[cfg(feature = "sandbox-exec")]
     fn wasm_game_lineage(actions: &[&str]) -> (BoardGraph, ArtifactHash, ArtifactHash) {
         wasm_game_lineage_with_genesis(actions, "---------")
     }
 
+    #[cfg(feature = "sandbox-exec")]
     fn wasm_game_lineage_with_genesis(
         actions: &[&str],
         genesis: &str,
@@ -5663,6 +5666,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_fork_from_save_point_replays_both_lines_independently() {
         // Oracle: issue #6161 acceptance + design #2054 section 4
@@ -5837,6 +5841,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_handoff_acceptance_begins_the_recipients_leg() {
         // Oracle: design #2054 section 4 + Codex P1 on PR #8552 —
@@ -5945,6 +5950,7 @@ mod tests {
         assert_eq!(graph.game_main_line_head(&game_hash), Some(head));
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_handoff_chain_keeps_earlier_legs_authorized() {
         // Oracle: Codex P1 on PR #8552 — authorization is monotone
@@ -6065,6 +6071,7 @@ mod tests {
             .unwrap();
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_fork_preserves_the_saved_states_seat_phase() {
         // Oracle: Codex P1 on PR #8552 — a save taken mid-rotation
@@ -6156,6 +6163,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_save_point_on_a_fork_line_uses_fork_participants() {
         // Oracle: Codex P2 on PR #8552 — a fork's own participants
@@ -6248,6 +6256,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_fork_must_preserve_the_saved_seat_layout() {
         // Oracle: Codex P1 on PR #8552 — a fork that changes the
@@ -6313,6 +6322,7 @@ mod tests {
             .unwrap();
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_handoff_leg_inside_a_fork_instance() {
         // Oracle: Codex P2 on PR #8552 — accepted handoffs govern
@@ -6426,6 +6436,7 @@ mod tests {
             .unwrap();
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_handoff_recipient_resolves_against_the_saved_instance() {
         // Oracle: Codex P2 on PR #8552 — for an independently
@@ -6528,6 +6539,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_source_line_handoff_does_not_govern_a_fork() {
         // Oracle: Codex P2 on PR #8552 — instance scoping of leg
@@ -6615,6 +6627,7 @@ mod tests {
             .unwrap();
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_base_turn_cannot_build_on_a_fork_turn() {
         // Oracle: Codex P2 on PR #8552 — omitting fork_ref must
@@ -6682,6 +6695,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_leg_evidence_travels_with_a_board_fork_citation() {
         // Oracle: Codex P2 on PR #8552 — a BoardFork citing a
@@ -6783,6 +6797,7 @@ mod tests {
         assert!(replica.get(&leg_turn).is_some());
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_replay_rejects_actions_the_package_ignores() {
         // Codex P1 on PR #8327, its exact example: X signs turn 0
@@ -6829,6 +6844,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "sandbox-exec")]
     #[test]
     fn game_replay_rejects_genesis_that_is_not_the_package_initial_state() {
         // Codex P2 on PR #8327, its exact example: genesis "X--------"
@@ -6872,6 +6888,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "sandbox-exec")]
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(10))]
 
@@ -6921,6 +6938,7 @@ mod tests {
     /// position, names an empty in-range cell in a game not yet won;
     /// the final board is then fully determined. Oracle for
     /// `game_replay_matches_ttt_oracle_for_arbitrary_action_sequences`.
+    #[cfg(feature = "sandbox-exec")]
     fn tic_tac_toe_oracle(actions: &[String]) -> Result<String, ()> {
         let mut board = [b'-'; 9];
         let mut plays = 0usize;
@@ -6950,6 +6968,7 @@ mod tests {
         Ok(String::from_utf8(board.to_vec()).unwrap())
     }
 
+    #[cfg(feature = "sandbox-exec")]
     proptest! {
         // Each case compiles the pinned wasm package in a fresh
         // sandbox (~seconds), so the case count is kept small; the
