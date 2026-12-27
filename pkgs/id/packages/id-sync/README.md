@@ -32,20 +32,12 @@ A new stream has a committed position of 0.
    `Err(ZeroLimit)`, `Err(Exhausted)`), and `Outbox.replay_after(queue, sent_through, limit)`
    pages past a local send cursor (`Err(BeyondTail)` if `sent_through` exceeds
    the tail). Retries reuse IDs. A send does not remove anything.
-   pending list. Capacity counts items. Bound payload bytes in the host.
-2. Persist successful `enqueue` results before sending. On `Full`, apply
-   backpressure. `replay(queue, limit)` returns a batch with the first ID and
-   consecutive items. Retries reuse IDs. A send does not remove anything.
 3. Run `Cursor.inspect(committed, id)` on receipt. Atomically persist the
    application change and new position on `Apply`. Ignore duplicates. On
    `Gap(needed)`, request the missing prefix. Reject sequence 0. For batches
    of verified sequence IDs, `Cursor.contiguous_through(committed, sequences)`
    and `Cursor.contiguous_in_window(committed, bound, sequences)` compute the
    longest gap-free prefix without skipping gaps or moving backwards.
-   (`Err(BeyondTail)`) or `Outbox.acknowledge_sent(queue, sent_through, confirmed)`
-   (which additionally rejects receipts past `sent_through` with `Err(BeyondSent)`).
-   Stale receipts leave the queue intact.
-   `Gap(needed)`, request the missing prefix. Reject sequence 0.
 4. Feed the receiver's validated cumulative position to `Outbox.acknowledge`
    (or `Outbox.acknowledge_sent` to also reject receipts beyond the last sent
    sequence with `BeyondSent`). Use `Outbox.replay_after` to resume replay after
@@ -166,22 +158,6 @@ the current winner), use `Register.merge_checked(current, changes, limit)`
 - `Register`
   - Types: `Entry := { stamp : LogicalClock.Stamp, content : [Present(Str), Deleted] }`.
   - Functions: `present`, `deleted`, `is_deleted`, `is_present`, `value`, `value_or` (returns present text or fallback on tombstone), `text_bytes`, `dominates` (`Bool.True` when `a.stamp` strictly succeeds `b.stamp`), `same_stamp`, `merge`, `merge_all`, `merge_checked` (caps batch size up to 256), `merge_checked_with_limits` (adds UTF-8 `text_bytes` budget check).
-   retained replay, snapshot recovery, a lagging peer and inconsistent bounds,
-   and `Cursor.replay_window(committed, pruned_through, head, limit)` returns a
-   bounded inclusive range `Replay({ first, last })` (or `EmptyBudget` when
-   `limit == 0` during replay). Installing a snapshot must also install its
-   position. Start a fresh stream identity if the sequence space runs out.
-   Never wrap or reuse IDs.
-Persist a unique writer ID and its tick (`LogicalClock.zero(writer)` creates
-an initial stamp at tick 0). Use `advance` for a new local event, `reserve` to
-allocate a bounded inclusive batch (`Err(EmptyBatch)` or `Err(Exhausted)`),
-`receive` when observing a remote event, and `compare`, `is_before`, `is_after`,
-or `max` to order stamps. Exhausted clocks return `Err(Exhausted)`.
-
-`Watermark` tracks how far a replica has applied a remote log: `advance` and
-`observe_target` never move backward, `lag` and `progress_bps` report how far
-behind it is, and `cluster_floor` is the safe compaction floor across peers.
-
 - `VectorClock`
   - Types: `Entry := { node : U64, tick : U64 }`.
   - Functions: `u64_max`, `empty`, `tick_of` (`0` when absent), `set_tick` (keeps ascending `node` order and omits zero ticks), `increment` (`Try(List(Entry), [Exhausted])`), `increment_saturating`, `merge` (pointwise maximum), `compare` (`Equal`, `Before`, `After`, or `Concurrent`), `is_concurrent`, `dominates`, `is_descendant_of`, `node_count`, `max_tick`.
