@@ -18,7 +18,7 @@
 //   period starts converted to America/Chicago wall dates; uncertain
 //   boundaries are never presented as exact.
 
-import type { ReportRecord, ReportRecordBlock } from "./report-records.ts";
+import type { ReportRecord } from "./report-records.ts";
 
 export const SPACES = ["Fleet", "PM stack", "Atlas", "ID"] as const;
 export type SpaceKey = (typeof SPACES)[number];
@@ -151,19 +151,12 @@ export interface SpecialReport {
 export interface TimelineDay {
   day: string;
   recordIds: string[];
-  reportBlocks: TimelineReportBlocks[];
   designMilestones: DesignMilestone[];
   specialReports: SpecialReport[];
 }
 
-export interface TimelineReportBlocks {
-  recordId: string;
-  blocks: Array<Pick<ReportRecordBlock, "id" | "text" | "classification">>;
-}
-
 export interface TimelineWeek {
   week: string;
-  reportBlocks: TimelineReportBlocks[];
   days: TimelineDay[];
 }
 
@@ -239,8 +232,6 @@ export function buildTimelineIndex(options: BuildTimelineOptions): TimelineIndex
   const monthToWeeks = new Map<string, Set<string>>();
   const quarterToMonths = new Map<string, Set<string>>();
   const dayRecords = new Map<string, string[]>();
-  const dayReportBlocks = new Map<string, TimelineReportBlocks[]>();
-  const weekReportBlocks = new Map<string, TimelineReportBlocks[]>();
   const recordRefs: TimelineRecordRef[] = [];
 
   for (const record of options.records) {
@@ -249,24 +240,8 @@ export function buildTimelineIndex(options: BuildTimelineOptions): TimelineIndex
       const day = ctWallDate(record.period.periodStart);
       dayIds.add(day);
       (dayRecords.get(day) ?? dayRecords.set(day, []).get(day)!).push(record.id);
-      (dayReportBlocks.get(day) ?? dayReportBlocks.set(day, []).get(day)!).push({
-        recordId: record.id,
-        blocks: record.blocks.map(({ id, text, classification }) => ({
-          id,
-          text,
-          ...(classification ? { classification } : {}),
-        })),
-      });
     } else if (record.period.kind === "weekly") {
       const monday = mondayOfWeek(record.period.id);
-      (weekReportBlocks.get(monday) ?? weekReportBlocks.set(monday, []).get(monday)!).push({
-        recordId: record.id,
-        blocks: record.blocks.map(({ id, text, classification }) => ({
-          id,
-          text,
-          ...(classification ? { classification } : {}),
-        })),
-      });
       if (!monthToWeeks.has(wall.slice(0, 7))) void 0;
       // Register the week under its month and quarter via its Monday wall date.
       const month = monday.slice(0, 7);
@@ -360,15 +335,10 @@ export function buildTimelineIndex(options: BuildTimelineOptions): TimelineIndex
             .map((day) => ({
               day,
               recordIds: [...(dayRecords.get(day) ?? [])].sort(),
-              reportBlocks: [...(dayReportBlocks.get(day) ?? [])].sort((a, b) => a.recordId.localeCompare(b.recordId)),
               designMilestones: [...(milestoneByDay.get(day) ?? [])],
               specialReports: [...(specialByDay.get(day) ?? [])],
             }));
-          return {
-            week,
-            reportBlocks: [...(weekReportBlocks.get(week) ?? [])].sort((a, b) => a.recordId.localeCompare(b.recordId)),
-            days,
-          };
+          return { week, days };
         });
       return { month, weeks };
     });

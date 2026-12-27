@@ -2,11 +2,11 @@
 
 Source: `pkgs/id/crates/id-cli/src/cli/mod.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
 
-This chapter covers the commands that store, retrieve and search for files: `put`, `put-hash`, `send`, `get`, `get-hash`, `cat`, `list` and `migrate-tags`, followed by the search family `find`, `search`, `show` and `peek`, and local store compaction (`compact`). The global flags accepted by every command are defined in [The id command line](cli.md). Tags attached to stored files are covered in [The tag family](cli-tags.md).
+This chapter covers the commands that store, retrieve and search for files: `put`, `put-hash`, `send`, `get`, `get-hash`, `cat`, `list` and `migrate-tags`, followed by the search family `find`, `search`, `show` and `peek`. The global flags accepted by every command are defined in [The id command line](cli.md). Tags attached to stored files are covered in [The tag family](cli-tags.md).
 
 ## The remote-node rule
 
-Every command in this chapter except `put-hash`, `send`, `migrate-tags` and `compact` accepts a remote target by position:
+Every command in this chapter except `put-hash`, `send` and `migrate-tags` accepts a remote target by position:
 
 ```
 id get 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef config.json
@@ -39,7 +39,6 @@ Behaviour notes:
 - With `--content`, the single positional argument is the stored name, not a path. Supplying zero or more than one name fails with `--content requires exactly one name argument`. The `--help` summary line for `--content` states the requirement ("Read content from stdin instead of file paths (requires exactly one name argument)"); an earlier summary line omitted it (discrepancy CLI-14, resolved). The requirement is also stated in the field documentation and enforced by the handler.
 - With no files and no stdin input, `put` fails with `no files provided`.
 - When several files are stored and some fail, the failures are collected into one aggregated error, `some puts failed:` followed by the individual failures, and the command exits 1.
-- Local file and stdin uploads stream through disk-backed temporary staging (`open_store_at`, `add_path_temp` with `ImportMode::TryReference`/`Copy`, and `add_reader_persistent` in `crates/id-cli/src/commands/put.rs`) instead of buffering entire files into RAM.
 
 Worked example (toy data):
 
@@ -70,7 +69,6 @@ Behaviour notes:
 
 - `SOURCE` is a single file path, or `-` for stdin. The content is stored by hash only, with no named tag — the single-source form of `put --hash-only`.
 - `put-hash` takes no remote-node positional: its one argument is always the source.
-- Both file paths and stdin (`-`) stream through disk-backed staging (`open_store_at`, `add_path_temp`, `add_reader_persistent`) in bounded memory rather than buffering the full input in RAM.
 
 Worked example (toy data):
 
@@ -173,21 +171,16 @@ id output|out [SOURCES]...
 
 Aliases: `output`, `out`.
 
-| Flag               | Argument       | Default  | Meaning                                                                                                                                   |
-| ------------------ | -------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `--document-store` | directory path | — (none) | Read one verified ProseMirror checkpoint from an authorized local graph collection (`collab.redb`). Requires `--document-key`; conflicts with `--stdin`, `--hash`, `--name-only` and `--no-relay`. |
-| `--document-key`   | hex public key | — (none) | Pinned 64-character lowercase hex public key of the note owner in this local collection. Requires `--document-store`.                     |
-| `--document-owner` | hex public key | — (none) | Exact signing public key for resolving a bound document name in the local graph collection. Requires `--document-store`.                  |
-| `--document-head`  | revision ID    | — (none) | Pin a specific signed revision. Without a pin, the document must have exactly one head. Requires `--document-store`.                      |
-| `--stdin`          | none (switch)  | off      | Read more sources from stdin, split on newline, tab or comma. Conflicts with `--document-store`.                                          |
-| `--hash`           | none (switch)  | off      | Treat all sources as hashes. Conflicts with `--name-only` and `--document-store`.                                                         |
-| `--name-only`      | none (switch)  | off      | Treat all sources as names only, skipping hash interpretation. Conflicts with `--hash` and `--document-store`.                            |
-| `--no-relay`       | none (switch)  | off      | Disable relay servers for a remote operation. Conflicts with `--document-store`.                                                          |
+| Flag          | Argument      | Default | Meaning                                                                                 |
+| ------------- | ------------- | ------- | --------------------------------------------------------------------------------------- |
+| `--stdin`     | none (switch) | off     | Read more sources from stdin, split on newline, tab or comma.                           |
+| `--hash`      | none (switch) | off     | Treat all sources as hashes. Conflicts with `--name-only`.                              |
+| `--name-only` | none (switch) | off     | Treat all sources as names only, skipping hash interpretation. Conflicts with `--hash`. |
+| `--no-relay`  | none (switch) | off     | Disable relay servers for a remote operation.                                           |
 
 Behaviour notes:
 
 - `cat` is `get` forced to stdout: sources resolve by the same name-then-hash rule, and the content is written to stdout. `cat` has no `--stdout` flag, because stdout is its only destination.
-- With `--document-store <DIR>` and `--document-key <KEY>`, `cat` reads one verified ProseMirror checkpoint directly from `<DIR>/collab.redb` (`pkgs/id/src/graph/document.rs`, #32506) and writes the exact UTF-8 ProseMirror JSON bytes to stdout with no added newline. Pass either a document descriptor ID or — together with `--document-owner <KEY>` — a signed document name. This mode runs before data-directory initialization and never falls back to the ordinary blob/file store on failure. Group-owned documents are refused locally pending membership checks (`group access requires a membership check`).
 
 Worked example (toy data):
 
@@ -196,7 +189,7 @@ $ id cat shopping.txt
 rice, lentils, tea
 ```
 
-Failure shapes: a missing source fails with `file not found` or `file not found on remote` (exit 1). In `--document-store` mode, passing zero or multiple sources fails with `provide exactly one document descriptor or signed name`, a non-canonical `--document-key` fails with `noncanonical note owner`, and an unresolved or multi-binding name under `--document-owner` fails with `missing or ambiguous signed document name` (all exit 1). `--hash` together with `--name-only`, `--document-store` without `--document-key` (or `--document-key`/`--document-owner`/`--document-head` without `--document-store`), or `--document-store` combined with `--stdin`, `--hash`, `--name-only` or `--no-relay` are clap errors (exit 2).
+Failure shapes: a missing source fails with `file not found` or `file not found on remote` (exit 1). `--hash` together with `--name-only` is a clap conflict (exit 2).
 
 ## `list`
 
@@ -420,36 +413,6 @@ oats, honey
 ```
 
 Failure shapes: no matches fails with `no matches found for: <queries>` (exit 1). `--lines 0` is a value-parser error (exit 2). `--head-only` with `--tail-only`, `--chars` with `--words`, and `--first` with `--last` are clap conflicts (exit 2).
-
-## `compact`
-
-Run a one-shot retention pass over the local event store (`events.redb`), permanently reclaiming caller-declared live-class message bytes under a `CompactionPolicy` while preserving durable kinds, checkpoints, and each author's recent applied history (#2056, #5534). Compacted events keep their presence, applied verdict, and causal edges as residue in the `compacted` table. Source: `Command::Compact` in `pkgs/id/crates/id-cli/src/cli/mod.rs` and `pkgs/id/crates/id-cli/src/commands/compact.rs`.
-
-```
-id compact [--retain-recent <N>] [--redb] [--data-dir <DIR>] [--json]
-```
-
-| Flag              | Argument | Default | Meaning                                                                                                                |
-| ----------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `--retain-recent` | `u32`    | `100`   | How many of each author's most recent applied events are always retained.                                              |
-| `--redb`          | switch   | off     | Compact all node `redb` store files in place using `redb::Database::compact()`.                                        |
-| `--data-dir`      | `DIR`    | `.`     | Node data directory to compact when `--redb` is set (defaults to `.`).                                                 |
-| `--json`          | switch   | off     | Print one JSON object (with `command` first, or a pretty-printed redb report with `--redb`) instead of a summary line. |
-
-Behaviour notes:
-
-- The node-wide default live class is `CHAT_MESSAGE_KIND`; retention is opt-in, so any kind not declared live by the policy is retained.
-- Default output prints `compact reclaimed=<N> retain_recent=<N> live_kind=<KIND>`.
-- With `--redb`, `id compact` compacts all `.redb` stores under `--data-dir` (default `.`) in place and prints `compact redb stores=<N> before=<BYTES> after=<BYTES> reclaimed=<BYTES>` (or pretty-printed JSON with `--json`).
-- Local-only: the store directory admits one opener, so `id compact` fails clearly (exit 1) if `id serve` currently holds the store lock rather than blocking on it.
-
-Worked example:
-
-```
-$ id compact
-$ id compact --retain-recent 50 --json
-$ id compact --redb --data-dir ./data --json
-```
 
 ## Exit behaviour for this chapter
 

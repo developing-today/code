@@ -1,5 +1,3 @@
-//! Typed location values, carried inside an explicit tenant/namespace scope.
-//!
 //! Typed location values: R2, laptop and Drive locators, always
 //! carried inside an explicit tenant/namespace scope (slice
 //! A9115-locator-types, issue #10200; parent #9115; settled design:
@@ -109,35 +107,11 @@ impl LocatorKind {
             Self::Drive => "drive",
         }
     }
-
-    /// Parse an explicit locator kind tag (`r2`, `laptop`, or `drive`).
-    ///
-    /// # Errors
-    ///
-    /// [`LocationError::UnsupportedLocatorKind`] for any unrecognised tag.
-    pub fn parse_tag(tag: &str) -> Result<Self, LocationError> {
-        match tag {
-            "r2" => Ok(Self::R2),
-            "laptop" => Ok(Self::Laptop),
-            "drive" => Ok(Self::Drive),
-            other => Err(LocationError::UnsupportedLocatorKind {
-                tag: other.to_owned(),
-            }),
-        }
-    }
 }
 
 impl fmt::Display for LocatorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.tag())
-    }
-}
-
-impl FromStr for LocatorKind {
-    type Err = LocationError;
-
-    fn from_str(tag: &str) -> Result<Self, Self::Err> {
-        Self::parse_tag(tag)
     }
 }
 
@@ -165,7 +139,7 @@ fn object_key(value: impl Into<String>) -> Result<String, LocationError> {
     if value.is_empty() {
         return Err(LocationError::EmptyField { field: "key" });
     }
-    if value.chars().any(char::is_control) {
+    if value.chars().any(|c| c.is_control()) {
         return Err(LocationError::InvalidField {
             field: "key",
             problem: "must not contain control characters",
@@ -188,7 +162,7 @@ fn laptop_path(value: impl Into<String>) -> Result<String, LocationError> {
             problem: "must be an absolute path",
         });
     }
-    if value.chars().any(char::is_control) {
+    if value.chars().any(|c| c.is_control()) {
         return Err(LocationError::InvalidField {
             field: "path",
             problem: "must not contain control characters",
@@ -372,33 +346,6 @@ impl TypedLocator {
         }
     }
 
-    /// Borrow the inner [`R2Locator`] when this value is [`TypedLocator::R2`].
-    #[must_use]
-    pub const fn as_r2(&self) -> Option<&R2Locator> {
-        match self {
-            Self::R2(r2) => Some(r2),
-            Self::Laptop(_) | Self::Drive(_) => None,
-        }
-    }
-
-    /// Borrow the inner [`LaptopLocator`] when this value is [`TypedLocator::Laptop`].
-    #[must_use]
-    pub const fn as_laptop(&self) -> Option<&LaptopLocator> {
-        match self {
-            Self::Laptop(laptop) => Some(laptop),
-            Self::R2(_) | Self::Drive(_) => None,
-        }
-    }
-
-    /// Borrow the inner [`DriveLocator`] when this value is [`TypedLocator::Drive`].
-    #[must_use]
-    pub const fn as_drive(&self) -> Option<&DriveLocator> {
-        match self {
-            Self::Drive(drive) => Some(drive),
-            Self::R2(_) | Self::Laptop(_) => None,
-        }
-    }
-
     /// The canonical tagged text form (see the module docs).
     #[must_use]
     pub fn to_tagged_string(&self) -> String {
@@ -460,7 +407,7 @@ impl TypedLocator {
                 Ok(Self::Drive(DriveLocator::new(account, file_id, url)?))
             }
             other => Err(LocationError::UnsupportedLocatorKind {
-                tag: other.to_owned(),
+                tag: other.to_string(),
             }),
         }
     }
@@ -539,7 +486,7 @@ impl LocationRef {
         if tenant_scope.trim().is_empty() {
             return Err(LocationError::MissingTenantScope);
         }
-        if tenant_scope.chars().any(char::is_control) {
+        if tenant_scope.chars().any(|c| c.is_control()) {
             return Err(LocationError::InvalidField {
                 field: "tenant_scope",
                 problem: "must not contain control characters",
@@ -554,19 +501,19 @@ impl LocationRef {
 
     /// The typed locator.
     #[must_use]
-    pub const fn locator(&self) -> &TypedLocator {
+    pub fn locator(&self) -> &TypedLocator {
         &self.locator
     }
 
     /// The kind of the locator.
     #[must_use]
-    pub const fn kind(&self) -> LocatorKind {
+    pub fn kind(&self) -> LocatorKind {
         self.locator.kind()
     }
 
     /// The namespace the location was observed in.
     #[must_use]
-    pub const fn namespace(&self) -> &NamespaceId {
+    pub fn namespace(&self) -> &NamespaceId {
         &self.namespace
     }
 
@@ -574,78 +521,5 @@ impl LocationRef {
     #[must_use]
     pub fn tenant_scope(&self) -> &str {
         &self.tenant_scope
-    }
-
-    /// Whether this reference belongs to the exact `(namespace, tenant_scope)` pair.
-    #[must_use]
-    pub fn in_scope(&self, namespace: &NamespaceId, tenant_scope: &str) -> bool {
-        &self.namespace == namespace && self.tenant_scope == tenant_scope
-    }
-
-    /// Consume the reference and return its `(locator, namespace, tenant_scope)` parts.
-    #[must_use]
-    pub fn into_parts(self) -> (TypedLocator, NamespaceId, String) {
-        (self.locator, self.namespace, self.tenant_scope)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn locator_kind_parse_tag_and_from_str_round_trip() -> Result<(), LocationError> {
-        for kind in [LocatorKind::R2, LocatorKind::Laptop, LocatorKind::Drive] {
-            assert_eq!(LocatorKind::parse_tag(kind.tag())?, kind);
-            assert_eq!(kind.to_string().parse::<LocatorKind>()?, kind);
-        }
-        assert_eq!(
-            LocatorKind::parse_tag("s3"),
-            Err(LocationError::UnsupportedLocatorKind {
-                tag: "s3".to_owned(),
-            })
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn typed_locator_variant_accessors_match_only_own_variant() -> Result<(), LocationError> {
-        let r2 = TypedLocator::from(R2Locator::new("acct", "bucket", "a/b.bin")?);
-        assert!(r2.as_r2().is_some());
-        assert!(r2.as_laptop().is_none());
-        assert!(r2.as_drive().is_none());
-
-        let laptop = TypedLocator::from(LaptopLocator::new("workstation", "/tmp/data.bin")?);
-        assert!(laptop.as_laptop().is_some());
-        assert!(laptop.as_r2().is_none());
-        assert!(laptop.as_drive().is_none());
-
-        let drive = TypedLocator::from(DriveLocator::new(
-            "user",
-            "file123",
-            "https://drive.google.com/file/d/file123/view",
-        )?);
-        assert!(drive.as_drive().is_some());
-        assert!(drive.as_r2().is_none());
-        assert!(drive.as_laptop().is_none());
-        Ok(())
-    }
-
-    #[test]
-    fn location_ref_in_scope_and_into_parts() -> Result<(), Box<dyn std::error::Error>> {
-        let ns_a = NamespaceId::new("alpha")?;
-        let ns_b = NamespaceId::new("beta")?;
-        let locator = TypedLocator::from(R2Locator::new("acct", "bucket", "obj/1")?);
-        let loc_ref = LocationRef::new(locator.clone(), ns_a.clone(), "tenant:acme")?;
-
-        assert!(loc_ref.in_scope(&ns_a, "tenant:acme"));
-        assert!(!loc_ref.in_scope(&ns_b, "tenant:acme"));
-        assert!(!loc_ref.in_scope(&ns_a, "tenant:other"));
-
-        let (out_loc, out_ns, out_scope) = loc_ref.into_parts();
-        assert_eq!(out_loc, locator);
-        assert_eq!(out_ns, ns_a);
-        assert_eq!(out_scope, "tenant:acme");
-        Ok(())
     }
 }

@@ -41,7 +41,7 @@
 import { createHmac } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { listAnswers, needsUserAnswerHandle, type NeedsUserQuestion } from "./needs-drew.ts";
+import { listAnswers, needsDrewAnswerHandle, type NeedsDrewQuestion } from "./needs-drew.ts";
 import { readBrokerToken } from "./queue.ts";
 import { resolveBwsSecret } from "./secrets.ts";
 
@@ -103,7 +103,10 @@ export interface ApplyFailureIncident {
  *  "high"; the throat vocabulary is critical | warning | info and only
  *  critical pushes, so high maps to critical. */
 export function buildApplyFailureIncident(
-  rec: Pick<ApplyRecord, "answerId" | "ledgerId" | "handle" | "approve" | "answeredAt">,
+  rec: Pick<
+    ApplyRecord,
+    "answerId" | "ledgerId" | "handle" | "approve" | "answeredAt"
+  >,
   brokerError: string,
 ): ApplyFailureIncident {
   const verdict = rec.approve ? "approve" : "deny";
@@ -155,7 +158,7 @@ export function toHouseIso(atMs: number): string {
 /** Map a recorded answer to its approve boolean. Tier-2 offers
  *  deny/approve-now; tier-3 approve/deny. Unknown option shapes are
  *  not an approval — the caller records them `rejected`. */
-export function approveFromAnswer(question: NeedsUserQuestion): boolean | null {
+export function approveFromAnswer(question: NeedsDrewQuestion): boolean | null {
   const optionId = question.answer?.optionId?.trim().toLowerCase() ?? "";
   if (optionId === "approve" || optionId === "approve-now" || optionId === "yes") return true;
   if (optionId === "deny" || optionId === "no") return false;
@@ -168,7 +171,7 @@ export function approveFromAnswer(question: NeedsUserQuestion): boolean | null {
  *  ledgerId, so one ledgerId yields at most one answer_id; a second
  *  answer for the same handle arrives under a different ledgerId
  *  (extension ordinal) and is superseded, never sent. */
-export function answerIdFor(question: NeedsUserQuestion): string | null {
+export function answerIdFor(question: NeedsDrewQuestion): string | null {
   if (!question.answer) return null;
   return `${question.ledgerId}@${question.answer.at}`;
 }
@@ -270,7 +273,7 @@ export interface ApplierDeps {
   brokerTokenFile: string;
   keyName?: string;
   now?: () => number;
-  listAnswersFn?: (file: string) => Promise<NeedsUserQuestion[]>;
+  listAnswersFn?: (file: string) => Promise<NeedsDrewQuestion[]>;
   readTokenFn?: (file: string) => Promise<string | null>;
   resolveKeyFn?: (name: string) => Promise<string | null>;
   decideFn?: DecideFn;
@@ -278,9 +281,13 @@ export interface ApplierDeps {
   /** S4: raise one failure incident. Defaults to the alerts throat
    *  (postIncident + alert tick); inject in tests. A throw or a null
    *  store leaves the alert pending for the next tick. */
-  raiseAlertFn?: (incident: ApplyFailureIncident) => Promise<{ created: boolean } | void>;
+  raiseAlertFn?: (
+    incident: ApplyFailureIncident,
+  ) => Promise<{ created: boolean } | void>;
   getAlertsStoreFn?: () => Promise<{
-    postIncident: (incident: ApplyFailureIncident) => Promise<unknown>;
+    postIncident: (
+      incident: ApplyFailureIncident,
+    ) => Promise<unknown>;
   } | null>;
 }
 
@@ -375,7 +382,7 @@ export async function runApplierTick(deps: ApplierDeps): Promise<ApplierTickResu
     alertsPending: 0,
   };
   const answers = await (deps.listAnswersFn ?? listAnswers)(deps.needsDrewFile);
-  const brokered = answers.filter((q) => needsUserAnswerHandle(q) !== null);
+  const brokered = answers.filter((q) => needsDrewAnswerHandle(q) !== null);
   result.checked = brokered.length;
   if (brokered.length === 0) return result;
 
@@ -402,7 +409,10 @@ export async function runApplierTick(deps: ApplierDeps): Promise<ApplierTickResu
    *  or a raiseAlertFn failure returns false and the alert stays
    *  pending in the ledger for the next tick. */
   const raiseApplyAlert = async (
-    rec: Pick<ApplyRecord, "answerId" | "ledgerId" | "handle" | "approve" | "answeredAt">,
+    rec: Pick<
+      ApplyRecord,
+      "answerId" | "ledgerId" | "handle" | "approve" | "answeredAt"
+    >,
     brokerError: string,
   ): Promise<boolean> => {
     const incident = buildApplyFailureIncident(rec, brokerError);
@@ -435,7 +445,7 @@ export async function runApplierTick(deps: ApplierDeps): Promise<ApplierTickResu
   const pending: ApplyRecord[] = [];
   const alertAttempted = new Set<string>();
   for (const q of brokered) {
-    const handle = needsUserAnswerHandle(q);
+    const handle = needsDrewAnswerHandle(q);
     if (!handle) continue;
     const answerId = answerIdFor(q);
     if (!answerId) continue;
@@ -566,7 +576,9 @@ export async function runApplierTick(deps: ApplierDeps): Promise<ApplierTickResu
         // pending in this row for the re-raise sweep below.
         const attempts = (existing?.attempts ?? 0) + 1;
         failedRecord.attempts = attempts;
-        failedRecord.nextRetryAt = new Date(tickNowMs + applyRetryDelayMs(attempts)).toISOString();
+        failedRecord.nextRetryAt = new Date(
+          tickNowMs + applyRetryDelayMs(attempts),
+        ).toISOString();
         result.failed += 1;
         result.errors.push(`${answerId}: ${res.error}`);
         // A retry of an already-alerted failure keeps the original
@@ -592,7 +604,8 @@ export async function runApplierTick(deps: ApplierDeps): Promise<ApplierTickResu
   const pendingIds = new Set(pending.map((r) => r.answerId));
   for (const rec of byAnswer.values()) {
     if (rec.state !== "failed" || rec.alertRaisedAt) continue;
-    if (pendingIds.has(rec.answerId) || alertAttempted.has(rec.answerId)) continue;
+    if (pendingIds.has(rec.answerId) || alertAttempted.has(rec.answerId))
+      continue;
     const stamp = new Date(now()).toISOString();
     if (await raiseApplyAlert(rec, rec.note ?? "unknown broker error")) {
       pending.push({ ...rec, alertRaisedAt: stamp, updatedAt: stamp });
@@ -607,7 +620,8 @@ export async function runApplierTick(deps: ApplierDeps): Promise<ApplierTickResu
     for (const rec of byAnswer.values()) merged.set(rec.answerId, rec);
     for (const rec of pending) merged.set(rec.answerId, rec);
     for (const rec of merged.values()) {
-      if (rec.state === "failed" && !rec.alertRaisedAt) result.alertsPending += 1;
+      if (rec.state === "failed" && !rec.alertRaisedAt)
+        result.alertsPending += 1;
     }
   }
 

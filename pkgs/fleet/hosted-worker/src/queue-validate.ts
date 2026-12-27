@@ -180,22 +180,10 @@ export function validateNotBeforeAt(value: Json, field: string, now: number): st
 // The validator proper (validate.rs, transcribed).
 // ---------------------------------------------------------------------------
 
-/** The corrected #19177 free-integer contract; priority is an
- * ordering value, not a member of a finite set of bands. */
-export const PRIORITY_MIN = 1;
-export const PRIORITY_MAX = 999;
-/** Customary numeric anchors for the two queue bands (#7030). */
+export const PRIORITY_SCALE = [10, 20, 30, 40, 50, 70, 90];
 export const EXPEDITE_PRIORITY = 15;
 export const NEXT_UP_PRIORITY = 25;
-export const KINDS = [
-  "pr_shepherd",
-  "triage",
-  "small_fix",
-  "ci_investigation",
-  "second_pass",
-  "feature_slice",
-  "prompt",
-];
+export const KINDS = ["pr_shepherd", "triage", "small_fix", "ci_investigation", "second_pass", "feature_slice", "prompt"];
 export const FLEET_REPOS = [
   "developing-today/code",
   "developing-today/opencode",
@@ -262,10 +250,7 @@ function manualSchemaErrors(p: Json): string[] {
   if (get(obj, "kind") === "prompt") {
     const prompt = get(obj, "prompt");
     const id = isObj(prompt) ? get(prompt, "id") : undefined;
-    if (
-      typeof id !== "string" ||
-      !/^prompt:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)
-    ) {
+    if (typeof id !== "string" || !/^prompt:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id)) {
       errs.push("payload.prompt.id: must be a canonical prompt:<UUIDv4>");
     }
   }
@@ -830,11 +815,11 @@ export function validatePacket(packet: Json, now: number): [string[], string[]] 
   }
   const priority = get(packet, "priority");
   if (priority === undefined) {
-    errors.push(`packet.priority: required (integer ${PRIORITY_MIN}..=${PRIORITY_MAX})`);
+    errors.push("packet.priority: required (numeric priority from the design scale: 10, 20, 30, 40, 50, 70, 90)");
   } else if (asI64(priority) !== null) {
     const v = asI64(priority) as number;
-    if (v < PRIORITY_MIN || v > PRIORITY_MAX) {
-      errors.push(`packet.priority: ${v} is out of range (integer ${PRIORITY_MIN}..=${PRIORITY_MAX})`);
+    if (!PRIORITY_SCALE.includes(v)) {
+      errors.push(`packet.priority: ${v} is not on the design scale ${debugList(PRIORITY_SCALE)}`);
     }
   } else {
     errors.push("packet.priority: must be an integer");

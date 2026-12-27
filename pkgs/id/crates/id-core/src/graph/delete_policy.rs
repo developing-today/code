@@ -95,11 +95,10 @@ pub(crate) fn apply_clear_policy(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::{
-        ClearAuthority, ClearMarker, ServerDeletePolicy, apply_clear_policy,
-        authorizes_clear_delete,
+        apply_clear_policy, authorizes_clear_delete, ClearAuthority, ClearMarker,
+        ServerDeletePolicy,
     };
     use crate::graph::deletion::{DeletionState, DeletionStateMachine, TransitionOutcome};
     use p2panda_core::SigningKey;
@@ -192,7 +191,7 @@ mod tests {
             .expect("nonqualifying marker is deferred");
             assert_eq!(outcome, TransitionOutcome::Deferred);
             assert_eq!(state.state(), &DeletionState::Available);
-            assert_eq!(state.evidence(), []);
+            assert!(state.evidence().is_empty());
         }
     }
 

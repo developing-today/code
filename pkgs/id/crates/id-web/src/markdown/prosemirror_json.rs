@@ -314,18 +314,10 @@ pub(crate) fn convert_node<'a>(node: &'a AstNode<'a>, active_marks: &[Mark]) -> 
             // atom node carrying the raw tag, so the save direction emits
             // it verbatim (NodeValue::HtmlInline) instead of the comrak
             // text renderer backslash-escaping it as literal text.
-            // #24497: preserve the parser's actual mark membership instead
-            // of guessing it from neighbouring text on save. The flag also
-            // preserves a known-EMPTY set through PM's omission of empty
-            // `marks` arrays. Marks themselves stay native so Rich edits work.
-            let mut atom = json!({
+            json!({
                 "type": "html_inline",
-                "attrs": {"html": html, "markdownMarksKnown": true}
-            });
-            if let Some(marks) = text_node_with_marks("html", active_marks).get("marks") {
-                atom["marks"] = marks.clone();
-            }
-            atom
+                "attrs": {"html": html}
+            })
         }
 
         NodeValue::Table(table) => {
@@ -754,12 +746,6 @@ pub(crate) fn collect_text<'a>(node: &'a AstNode<'a>, text: &mut String) {
 /// escaped `\\*`) stay literal when the stored form is re-parsed on
 /// save. Nested images/links inside an alt are serialized recursively,
 /// so a nested-link alt round-trips instead of flattening.
-///
-/// #24441: literal tilde runs and entity-like `&...;` text are escaped
-/// too (an unescaped `~~` reparses as strikethrough and an unescaped
-/// `&amp;` as a decoded `&`), and a nested link/image destination
-/// containing spaces is emitted in CommonMark angle form — emitted
-/// bare it reparses as plain text and the nested node is lost.
 pub(crate) fn get_alt_markdown<'a>(node: &'a AstNode<'a>) -> String {
     let mut out = String::new();
     for child in node.children() {
@@ -772,14 +758,11 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
     let data = node.data.borrow();
     match &data.value {
         NodeValue::Text(t) => {
-            let chars: Vec<char> = t.chars().collect();
-            for (i, ch) in chars.iter().enumerate() {
-                if matches!(ch, '\\' | '*' | '_' | '`' | '[' | ']' | '~')
-                    || (*ch == '&' && is_entity_like(&chars[i + 1..]))
-                {
+            for ch in t.chars() {
+                if matches!(ch, '\\' | '*' | '_' | '`' | '[' | ']') {
                     out.push('\\');
                 }
-                out.push(*ch);
+                out.push(ch);
             }
         }
         NodeValue::Code(c) => {
@@ -837,7 +820,7 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
                 collect_alt_markdown(child, out);
             }
             out.push_str("](");
-            out.push_str(&alt_destination(&url));
+            out.push_str(&url);
             if !title.is_empty() {
                 out.push_str(" \"");
                 out.push_str(&title.replace('"', "\\\""));
@@ -854,7 +837,7 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
                 collect_alt_markdown(child, out);
             }
             out.push_str("](");
-            out.push_str(&alt_destination(&url));
+            out.push_str(&url);
             if !title.is_empty() {
                 out.push_str(" \"");
                 out.push_str(&title.replace('"', "\\\""));
@@ -868,57 +851,6 @@ pub(crate) fn collect_alt_markdown<'a>(node: &'a AstNode<'a>, out: &mut String) 
                 collect_alt_markdown(child, out);
             }
         }
-    }
-}
-
-/// #24441: does the text after a literal `&` form an entity reference
-/// (`&name;`, `&#123;`, `&#x1F;`)? Only then can an unescaped `&` be
-/// decoded on re-parse, so only then is the `&` itself escaped; a bare
-/// `&` (e.g. "fish & chips") stays bare, as before.
-fn is_entity_like(rest: &[char]) -> bool {
-    if rest.first() == Some(&'#') {
-        let body = &rest[1..];
-        let (digits, hex) = if body.first() == Some(&'x') || body.first() == Some(&'X') {
-            (&body[1..], true)
-        } else {
-            (body, false)
-        };
-        let n = digits
-            .iter()
-            .take_while(|c| {
-                if hex {
-                    c.is_ascii_hexdigit()
-                } else {
-                    c.is_ascii_digit()
-                }
-            })
-            .count();
-        return n >= 1 && digits.get(n) == Some(&';');
-    }
-    let n = rest
-        .iter()
-        .take_while(|c| c.is_ascii_alphanumeric())
-        .count();
-    n >= 2 && rest.first().is_some_and(|c| c.is_ascii_alphabetic()) && rest.get(n) == Some(&';')
-}
-
-/// #24441: serialize a nested link/image destination for an alt. A
-/// destination containing spaces must use the CommonMark angle form;
-/// emitted bare it reparses as plain text and the nested node is lost.
-/// Angle brackets and backslashes must be escaped inside angle form;
-/// otherwise they terminate the destination or consume a literal backslash.
-/// A line break cannot occur in angle form, so those URLs keep the bare form.
-fn alt_destination(url: &str) -> String {
-    let needs_angle = url.contains(' ') || url.contains('\t');
-    let angle_ok = !url.contains(['\n', '\r']);
-    if needs_angle && angle_ok {
-        let escaped = url
-            .replace('\\', "\\\\")
-            .replace('<', "\\<")
-            .replace('>', "\\>");
-        format!("<{escaped}>")
-    } else {
-        url.to_owned()
     }
 }
 

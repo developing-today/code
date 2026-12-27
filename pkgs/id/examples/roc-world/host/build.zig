@@ -1,7 +1,3 @@
-//! Builds the `wasm32-freestanding` Plaza ABI v1 host object
-//! (`src/host.zig` -> `../targets/wasm32/host.wasm`) linked by
-//! `../platform.roc` for the 16 `plaza_*` exports in `../ABI.md`.
-
 const std = @import("std");
 
 pub fn build(b: *std.Build) void {
