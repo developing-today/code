@@ -38,6 +38,8 @@ async function fixture(t, federationConfig = null) {
       import { NamespaceFederation } from "./src/namespace-federation.mjs";
       import { NamespaceDelegates } from "./src/namespace-delegates.mjs";
       import { NamespaceWeights } from "./src/namespace-weights.mjs";
+      import { NamespaceOverrides } from "./src/namespace-overrides.mjs";
+      import { OverridePolicies, signOverridePolicy } from "./src/namespace-override-policy.mjs";
       import { NamespaceSearch } from "./src/namespace-search.mjs";
       import { rankClaims } from "./src/namespace-collisions.mjs";
       import { NamespaceSignals } from "./src/namespace-signals.mjs";
@@ -160,7 +162,31 @@ async function fixture(t, federationConfig = null) {
                 });
                 const result = await search.resolve({ name: "qotd", kind: "text" }, user.id);
                 const weights = await store.response(result.trace.weights).json();
-                return Response.json({ ...result, weights });
+                // This private fixture pins an ephemeral host signer. An
+                // exact replay must never ask search to choose a new head.
+                const host = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+                const admin = Array.from(new Uint8Array(await crypto.subtle.exportKey("raw", host.publicKey)),
+                  n => n.toString(16).padStart(2, "0")).join("");
+                const policies = new OverridePolicies(authority, admin);
+                const version = await policies.commit(await signOverridePolicy(host.privateKey, {
+                  admin, previous: null, context: "quote", reason: "Test exact quote selection",
+                  settings: { pre1: "newest-within-branch", nonSemVer: "float-to-newest", tie: "ascii" },
+                }));
+                const policy = await policies.prepare("quote");
+                let retracted = false;
+                const overrides = new NamespaceOverrides(authority, {
+                  policy, key: () => admin, signer: () => host.privateKey, historical: key => key === admin,
+                  ranking: () => { if (retracted) throw Error("unexpected ranking"); return result; },
+                  eligible: row => row.target === answer.target && row.binding === answer.id && !retracted,
+                  privileged: () => null, requireConfirmation: () => false,
+                  local: id => ({ eligible: id === answer.target, safe: true, held: true, authoritative: true,
+                    publishable: true, retracted }),
+                });
+                const chosen = await overrides.resolve({ context: "quote", app: proof(30), user: user.id,
+                  device: proof(31), query: { name: "qotd", kind: "text" }, records: [] });
+                retracted = true;
+                const replay = await overrides.replay(chosen.id), check = await overrides.replay(chosen.id, "check");
+                return Response.json({ ...result, weights, version, chosen, replay, check });
               }
               if (op === "canonical-facts" || op === "canonical-audit") {
                 const facts = new NamespaceSignals(authority, {
@@ -302,6 +328,14 @@ test("operator signs two canonical answers across workerd device sessions and re
   assert.equal(ranked.winner.target, current.target);
   assert.equal(ranked.trace.mode, "live");
   assert.equal(ranked.weights.kind, "text");
+  assert.equal(ranked.chosen.trace.policy, ranked.version);
+  assert.equal(ranked.chosen.trace.via, "server-canonical");
+  assert.equal(ranked.chosen.target, current.target);
+  assert.equal(ranked.replay.target, current.target);
+  assert.equal(ranked.replay.retracted, true);
+  assert.equal(ranked.replay.runnable, true);
+  assert.equal(ranked.check.runnable, false);
+  assert.equal(ranked.check.publishable, false);
   assert.ok(ranked.weights.values.own > ranked.weights.values.contact);
   const facts = await send(user, namespace, "canonical-facts");
   assert.equal(facts.canonical, true);
