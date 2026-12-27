@@ -423,7 +423,7 @@ fn ref_hex(r: &ObjectRef) -> String {
         ObjectRef::Content(id) => id.digest(),
         ObjectRef::Envelope(id) => id.content_id().digest(),
     };
-    digest.iter().map(|b| format!("{b:02x}")).collect()
+    crate::hex::hex_encode(digest)
 }
 
 /// The view id of the whole board view: hash(board, projection,
