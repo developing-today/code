@@ -1,1 +1,1 @@
-package [Consumer] { layout: "../package.roc" }
+package [Consumer, FlexTrack2320z] { layout: "../package.roc" }
