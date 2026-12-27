@@ -6,6 +6,9 @@ import { publishCheckpoint } from "./checkpoints.mjs";
 import { attest, receiptPolicy, statement, verification } from "./evidence.mjs";
 import { authorityKey, commitment, sign, verifyParties } from "./signing.mjs";
 import { prepareEntitlementRevocations } from "./entitlement-revocations.mjs";
+import { exchangeAccess, exchangeVisible } from "./exchange.mjs";
+import { registeredPolicy } from "./registered-unit.mjs";
+import { marketAdmission } from "./market-payment.mjs";
 import { provisionalAdmission } from "./provisional-gate.mjs";
 import { emptyAccount, identifier, LedgerError, publicKey, requireLedger, stage } from "./stage.mjs";
 
@@ -70,7 +73,7 @@ export class CurrencyLedger {
     if (this.unit === unit) return;
     const units = this.env.LEDGER_UNITS;
     if (!units || !Object.hasOwn(units, unit)) throw Error("Unregistered currency");
-    const policy = units[unit];
+    const policy = registeredPolicy(this.env, unit);
     if (!publicKey(policy?.issuer) || !publicKey(policy?.operator) || !publicKey(policy?.authority))
       throw Error("Missing currency policy");
     this.secret = await authorityKey(this.env.LEDGER_SIGNER, policy.authority);
@@ -78,10 +81,12 @@ export class CurrencyLedger {
     if (!this.load("unit")) {
       this.storage.transactionSync(() => {
         this.save("unit", unit);
+        if (policy.currency_id) this.save("currency_id", policy.currency_id);
         for (const id of ["issuance", "fees", "revoked", "escrow"]) this.save("account:" + id, emptyAccount(id));
       });
     }
     requireLedger(this.load("unit") === unit, "unit-mismatch");
+    requireLedger((this.load("currency_id") ?? undefined) === policy.currency_id, "currency-changed");
     // An upgraded unit can have a checkpoint and no remaining alarm.
     if (hasBacklog(this) && await this.storage.getAlarm() === null)
       await this.storage.setAlarm(Date.now() + 1000);
@@ -165,7 +170,7 @@ export class CurrencyLedger {
     if (await this.storage.getAlarm() === null) await this.storage.setAlarm(at + checkpointInterval);
   }
 
-  async submit(proposal, invalidated = false) {
+  async submit(proposal, invalidated = false, ticket = null) {
     const intent = proposal?.intent;
     requireLedger(intent?.unit === this.unit && publicKey(intent.caller) &&
       identifier(intent.idempotency_key) && identifier(intent.submission_id) &&
@@ -181,14 +186,23 @@ export class CurrencyLedger {
     // Invalid proofs get their own durable failure without allowing a
     // stranger to consume a signer's idempotency key.
     const failed = this.transaction(requestId);
-    if (failed) return failed;
+    if (failed && !ticket) return failed;
     const at = Date.now();
-    let authenticated = false, reason, staged, admission, permitted;
+    let authenticated = false, reason, staged, admission, permitted, market;
     const spent = new Map();
     try {
       requireLedger(!invalidated, invalidated || "app-binding-changed");
+      exchangeAccess(this, intent, ticket);
       admission = appPolicy(this.env, this.unit, { proposal }, at);
       requireLedger(admission.policy.authority === this.policy.authority, "authority-changed");
+      requireLedger(admission.policy.currency_id === this.policy.currency_id, "currency-changed");
+      // Submission IDs are unit-wide. A signed ordinary transfer must not
+      // consume a predictable hosted checkout ID before its confirmation.
+      if (admission.policy.provisional_policy && /^(purchase|reverse)-[0-9a-f]{64}$/.test(submission_id))
+        requireLedger(caller === admission.policy.operator && nonce === submission_id &&
+          intent.ops.every(op => op?.kind === (submission_id.startsWith("purchase-")
+            ? "purchase-issuance" : "revocation")), "reserved-purchase-submission");
+      market = marketAdmission(this, intent, admission.policy);
       const usage = await verifyParties(proposal, admission.policy, at);
       if (original?.intent_hash === intentHash) return original;
       requireLedger(!retry, "idempotency-conflict");
@@ -201,10 +215,12 @@ export class CurrencyLedger {
         requireLedger(n <= cap, "cumulative-cap");
         spent.set(id, String(n));
       }
-      permitted = provisionalAdmission(this, admission.policy, intent);
-      staged = this.stagePayments(intent.ops, at, admission.policy.fees, transactionId);
+      permitted = provisionalAdmission(this, admission.policy, intent, ticket, market);
+      staged = this.stagePayments(intent.ops, ticket?.at ?? at, market?.record.fees ?? admission.policy.fees, transactionId);
     } catch (error) {
-      if (!(error instanceof LedgerError)) throw error;
+      // A coordinator decision is already final. A transient freeze or
+      // outage must pause its delivery, never consume its terminal nonce.
+      if (ticket?.at !== undefined || !(error instanceof LedgerError)) throw error;
       reason = error.message;
     }
 
@@ -213,6 +229,10 @@ export class CurrencyLedger {
     const outputs = staged?.outputs ?? [];
     const result = await this.record("outputs", { tx_id, submission_id, intent_hash: intentHash, at,
       status, reason: reason ?? null, outputs,
+      ...(staged && market && { market: market.record }),
+      ...(staged && market?.escrow && { escrow: market.escrow }),
+      ...(staged && admission.policy.currency_id && { currency_id: admission.policy.currency_id,
+        registry_head: admission.policy.registry_head }),
       ...(staged && admission.policy.bindings && { proposal_hash: requestId }),
       ...(staged && admission.bindings.length && { app_bindings: admission.bindings }),
       ...(staged && { receipt: receiptPolicy(intent.ops, at, admission.policy) }),
@@ -242,6 +262,8 @@ export class CurrencyLedger {
       // Signing and scheduling yield. Pin the same active registry heads
       // inside the final write, including app proposals on direct transfers.
       if (staged && (!admission.current() || staged.addressesCurrent?.() === false)) return "app-binding-changed";
+      if (staged && market && !market.current()) return "market-order-changed";
+      if (staged && ticket && !ticket.current()) return "exchange-unavailable";
       if (staged && !permitted.current()) return "payment-policy-changed";
       if (staged) {
         for (const [id, row] of staged.accounts) this.save("account:" + id, row);
@@ -255,6 +277,8 @@ export class CurrencyLedger {
       }
       this.save("proposal:" + tx_id, proposal);
       this.sql.exec("INSERT INTO ledger_tx VALUES (?,?)", tx_id, JSON.stringify(tx));
+      if (staged && market) market.commit(tx_id);
+      if (staged && ticket) ticket.commit(tx_id);
       writeRevocations?.();
       for (const event of journal)
         this.sql.exec("INSERT INTO ledger_log VALUES (?,?,?)", event.record.seq, event.hash, JSON.stringify(event));
@@ -262,11 +286,15 @@ export class CurrencyLedger {
     });
     // On a race, no write occurred. Keep the serial lane and record the
     // failed authorization without consuming a nonce or spending a cap.
-    if (typeof committed === "string") return this.submit(proposal, committed);
+    if (typeof committed === "string") {
+      requireLedger(ticket?.at === undefined, committed);
+      return this.submit(proposal, committed);
+    }
     return tx;
   }
 
   async checkpoint() {
+    exchangeVisible(this);
     const published = await this.publishTip();
     await publishRecordings(this);
     return published;
@@ -301,6 +329,7 @@ export class CurrencyLedger {
     return this.serial(async () => {
       try {
         await this.open(this.load("unit"));
+        exchangeVisible(this);
         if (hasBacklog(this)) {
           await publishRecordings(this);
           // A short continuation alarm cannot publish another hourly
@@ -323,6 +352,7 @@ export class CurrencyLedger {
       const { unit, op, value } = message;
       const result = await this.serial(async () => {
         await this.open(unit);
+        exchangeVisible(this);
         switch (op) {
           case "submit": return this.submit(value);
           case "account": return this.account(value);

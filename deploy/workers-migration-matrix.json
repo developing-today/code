@@ -447,7 +447,7 @@
       "protected_environments": [],
       "health_url": "https://fleet-hosted.developing-today.workers.dev/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "5eb3995459ed4cd9a5824cd56ef7fe445ee15f23",
+      "last_deployed_commit": "83c15cdc8390b238af29312c846b7ebf73e9dcd6",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-versions",
@@ -700,7 +700,7 @@
       "protected_environments": ["mcpx-production"],
       "health_url": "https://mcpx.security.cab/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "84cf52bbc1904a6dd744219bfd68521646d8fb59",
+      "last_deployed_commit": "5db4d01e7265c68b6105f2d1e1f70b47228ab50f",
       "baseline_missing": false,
       "secrets_referenced": [
         "BRIDGE_ACCESS_CLIENT_ID",
