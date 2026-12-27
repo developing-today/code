@@ -57,3 +57,25 @@ Historical replay verifies exact pins without requiring a current head.
 parents and independently verifies against the catalog's signed decision.
 A new fork, a forged decision, a stale parent, a different editor result
 or a revoked grant leaves the old heads and their proofs intact.
+
+---
+
+## 2026-12-27T22-44-01Z Update: signed merge audit trail
+
+The signed note parents and catalog receipt prove the merge operation.
+The document's talk-page chain must also record its place among sessions.
+Append one owner-signed `Merge` entry inside the admission transaction.
+Reference the new revision, both parents in review order, common base,
+catalog record, proof and resulting graph object by content ID. Check the
+retained changelog head under the writer lock and verify the note and
+origin signatures whenever a reader encounters a merge entry.
+
+Use the existing selection journal and ranking policy for document
+revisions. A private edit can be pinned. Only nominated public children
+can win a ranked follow. Changing the winner leaves exact pins intact.
+
+**Verified when** a session, reviewed merge and later session verify as
+one signed chain after restart. Retries leave exactly one merge entry,
+a stale head or wrong signer rolls back the note and dangling entries
+block replay. The typed ranking fixture chooses two successive public
+document winners while retaining the original pin.

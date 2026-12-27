@@ -4,6 +4,9 @@ use id_store::collab_graph::{Descriptor, DocumentLog, Session, Snapshot, Through
 use id_store::collab_graph::witness::{
     divergence::Divergence, merge::{Choice, MergeAuthority, MergeReceipt, Resolution, ReviewedMerge},
 };
+use id_core::id_shape::{ContentId, HashProfile};
+use id_store::collab_graph::{MergeChange, SessionClose};
+use id_store::talk_page::{ChangeKind, EntryRef, verify_chain_to_head};
 use p2panda_core::SigningKey;
 use redb::{Database, ReadableTable as _, TableDefinition};
 use serde_json::{Value, json};
@@ -280,6 +283,18 @@ fn resolved_color_preserves_punctuation_and_both_parents_through_cold_replay() -
     assert_eq!(review.pm, pm("a blue cat!"));
     assert_eq!(review.receipt.resolutions.len(), 1);
     assert_eq!(review.receipt.resolutions[0].choice, Choice::Left);
+    let signer = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+    let local = f.session("disconnected", &f.d.origin);
+    let through = f.log.batches(&local, "private")?[0].0.through();
+    let participants = [f.owner];
+    let close = SessionClose {
+        participants: &participants, opened_at: 1, closed_at: 2, ceiling: "private",
+        expected_head: None, expected_through: Some(&through),
+    };
+    let first = f.log.close_session(&local, &signer, close, |_, _, _| true)?;
+    let change = MergeChange {
+        signer: &signer, merged_at: 3, expected_head: Some(first.entry.checkpoint()?),
+    };
     let w = NoteWitness::merge(&f.key, &f.d, &parents, &review)?;
     assert!(w.validate(&f.d, &review.pm, &[parents[1].clone(), parents[0].clone()], None, f.owner).is_err());
     let mut tampered = serde_json::to_value(&w)?;
@@ -288,8 +303,18 @@ fn resolved_color_preserves_punctuation_and_both_parents_through_cold_replay() -
     assert!(altered.validate(&f.d, &review.pm, &parents, None, f.owner).is_err());
     assert!(f.log.save_verified(&f.d, &parents, None, &review.pm, &w, f.owner,
         |_, _, _| Ok(())).is_err());
-    assert!(f.log.save_verified_merge(&f.d, &parents, &review.pm, &w, &auth,
+    assert!(f.log.save_verified_merge(&f.d, &parents, &review.pm, &w, &auth, change,
         |_| false, replay).is_err());
+    let foreign = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+    for invalid in [
+        MergeChange { signer: &foreign, ..change },
+        MergeChange { expected_head: None, ..change },
+    ] {
+        assert!(f.log.save_verified_merge(&f.d, &parents, &review.pm, &w, &auth, invalid,
+            |_| true, replay).is_err());
+        assert!(f.log.snapshot(&f.doc, &w.head(), "private").is_err());
+        assert_eq!(f.log.document_changelog(&f.doc, "private")?, [first.entry.clone()]);
+    }
     for incorrect in [false, true] {
         let mut wrong = review.clone();
         if incorrect {
@@ -297,31 +322,71 @@ fn resolved_color_preserves_punctuation_and_both_parents_through_cold_replay() -
         } else {
             wrong.receipt.proof = graph("f");
         }
-        assert!(f.log.save_verified_merge(&f.d, &parents, &review.pm, &w, &auth,
+        assert!(f.log.save_verified_merge(&f.d, &parents, &review.pm, &w, &auth, change,
             |_| true, |_, _| Ok(wrong)).is_err());
         assert!(f.log.latest(&f.doc, "private").is_err());
         assert!(f.log.snapshot(&f.doc, &w.head(), "private").is_err());
     }
-    let save = || f.log.save_verified_merge(&f.d, &parents, &review.pm, &w, &auth,
+    let save = || f.log.save_verified_merge(&f.d, &parents, &review.pm, &w, &auth, change,
         |op| op.authority == graph("c"), replay);
     let saved = save()?;
     assert_eq!(saved.parents.as_slice(), &parents);
     assert_eq!(saved, save()?);
     assert_eq!(f.log.latest(&f.doc, "private")?.0, saved);
-    assert!(f.log.save_verified_merge(&f.d, &parents, &review.pm, &w, &auth,
+    assert!(f.log.save_verified_merge(&f.d, &parents, &review.pm, &w, &auth, change,
         |_| true, |_, _| anyhow::bail!("grant withdrawn")).is_err());
+    let chain = f.log.document_changelog(&f.doc, "private")?;
+    assert_eq!(chain.len(), 2);
+    assert_eq!(chain[0], first.entry);
+    let merge = chain[1].signed();
+    assert_eq!(merge.kind(), ChangeKind::Merge);
+    assert_eq!(merge.actor(), &f.owner);
+    assert_eq!(merge.prev_hash(), Some(first.entry.entry_hash()?));
+    assert_eq!(merge.authored_at(), 3);
+    assert_eq!(merge.refs().len(), 7);
+    let refs = [&saved.head, &parents[0], &parents[1], &review.receipt.base,
+        &review.receipt.catalog, &review.receipt.proof, &review.receipt.target];
+    for (entry, raw) in merge.refs().iter().zip(refs) {
+        let value = raw.rsplit('.').next().context("reference")?;
+        let digest: [u8; 32] = hex::decode(value)?.as_slice().try_into()?;
+        assert_eq!(*entry, EntryRef::Content(ContentId::new(HashProfile::RawBlake3_256, digest)));
+    }
+    let later = f.session("after-merge", &saved.head);
+    let last = f.log.close_session(&later, &signer, SessionClose {
+        expected_head: Some(chain[1].checkpoint()?), expected_through: None,
+        opened_at: 4, closed_at: 5, ..close
+    }, |_, _, _| true)?;
+    assert_eq!(saved, save()?);
     let next = f.seal(&[saved.head.clone()], None, "later")?;
     assert!(save().is_err());
     assert_eq!(f.log.latest(&f.doc, "private")?.0, next);
     drop(f.log);
-    let cold = DocumentLog::open_existing(path)?;
+    let cold = DocumentLog::open_existing(&path)?;
+    let entries = cold.document_changelog(&f.doc, "private")?;
+    assert_eq!(entries, [first.entry.clone(), chain[1].clone(), last.entry.clone()]);
+    let object = hex::decode(f.doc.split_once('.').context("descriptor")?.1)?;
+    verify_chain_to_head(&object, None, &entries, Some(last.entry.checkpoint()?))?;
+    assert!(cold.document_changelog(&f.doc, "public").is_err());
+    assert_eq!(cold.session_close(&local, "private")?.context("session")?.entry, first.entry);
+    assert_eq!(cold.session_close(&later, "private")?.context("later")?.entry, last.entry);
     let result = cold.verified_merge(&f.doc, &saved.head, &auth, |_| true, replay)?;
     assert_eq!(result, review);
     assert!(cold.verified_merge(&f.doc, &next.head, &auth, |_| true, replay).is_err());
     assert!(cold.verified_merge(&f.doc, &saved.head, &auth, |_| false, replay).is_err());
     assert_eq!(cold.verified_snapshot(&f.doc, Some(&saved.head), f.owner, "private")?.0, saved);
+    drop(cold);
+    let db = Database::open(&path)?;
+    let tx = db.begin_write()?;
+    let key = format!("{}/changelog/{:016x}/merge-{}", f.doc, 1, saved.head);
+    tx.open_table(RECORDS)?.remove(key.as_str())?.context("merge entry")?;
+    tx.commit()?;
+    drop(db);
+    let damaged = DocumentLog::open_existing(&path)?;
+    assert!(damaged.document_changelog(&f.doc, "private").is_err());
+    assert!(damaged.verified_merge(&f.doc, &saved.head, &auth, |_| true, replay).is_err());
     if evidence.is_some() {
         println!("PASS native signed fork, Chromium choice, repeated editor verification and cold merge replay");
+        println!("PASS session / merge / session signed chain, exact parent refs and gap rejection");
     }
     Ok(())
 }
@@ -335,7 +400,9 @@ fn third_head_invalidates_a_review_before_admission() -> Result<()> {
     let third = f.seal(&[f.d.origin.clone()], None, "a third edit")?;
     let build = graph("e");
     let auth = MergeAuthority { owner: f.owner, ceiling: "private", build: &build };
-    let error = f.log.save_verified_merge(&f.d, &parents, &review.pm, &w, &auth, |_| true,
+    let signer = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+    let change = MergeChange { signer: &signer, merged_at: 7, expected_head: None };
+    let error = f.log.save_verified_merge(&f.d, &parents, &review.pm, &w, &auth, change, |_| true,
         |_, _| Ok(review.clone())).unwrap_err();
     assert!(error.to_string().contains("parent set changed"));
     assert!(f.log.snapshot(&f.doc, &w.head(), "private").is_err());
