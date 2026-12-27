@@ -142,3 +142,49 @@ test("a verified tree still requires the whole-content commitment and every chun
   await assert.rejects(collect(readChunkedObject(store, id, file, { maxBytes, start: 0, end: 1 })), /chunk digest/);
   await assert.rejects(storeChunkedObject([bytes], store, { maxBytes, expectedHash: hash }), /expected whole/);
 });
+
+test("range oracle isolates the requested bytes even through the backing buffer and honors cancellation", async () => {
+  const store = memory(), bytes = fixture(CDC.min), maxBytes = bytes.length;
+  const { id, file } = await storeChunkedObject([bytes], store, { maxBytes });
+  const hash = digest(bytes);
+  const read = options => collect(readChunkedObject(store, id, file, { maxBytes, start: 7, end: 8, ...options }));
+  const [single] = await read();
+  assert.deepEqual(new Uint8Array(single.buffer), bytes.slice(7, 8));
+  single[0] ^= 1;
+  assert.deepEqual(store.chunks.get(hash), bytes);
+  const controller = new AbortController();
+  let pulls = 0;
+  store.getChunk = key => {
+    pulls++;
+    controller.abort();
+    return store.chunks.get(key);
+  };
+  assert.deepEqual(await read({ end: 7 }), []);
+  assert.equal(pulls, 0);
+  await assert.rejects(read({ signal: controller.signal }), { name: "AbortError" });
+  assert.equal(pulls, 1);
+});
+
+test("a fully rehashed manifest cannot substitute non-CDC boundaries", async () => {
+  // Oracle: identical bytes, different cut from the pinned chunker.
+  const source = fixture(CDC.max + 2);
+  const [first] = await collect(contentChunks([source], source.length));
+  const split = first.length === CDC.min ? first.length + 1 : first.length - 1;
+  const bytes = source.slice(0, first.length + 2);
+  const hash = digest(bytes), size = bytes.length, store = memory();
+  const chunks = [bytes.slice(0, split), bytes.slice(split)].map(part => {
+    store.putChunk(digest(part), part);
+    return [digest(part), part.length];
+  });
+  function put(node) {
+    const data = new TextEncoder().encode(JSON.stringify(node));
+    const file = { kind: "file", format: "json", label: node.schema, size: data.length, hash: digest(data), sources: [] };
+    const id = descriptor(file);
+    store.putNode(id, file, data);
+    return id;
+  }
+  const group = put({ schema: "id.chunk-group/v1", chunks });
+  const root = put({ schema: MANIFEST, chunker: CDC, hash, size, count: 2, groups: [[group, size, 2]] });
+  const file = { kind: "file", format: "bytes", label: "id.chunked/v1", hash, size, sources: ["id:chunks/v1/" + root] };
+  await assert.rejects(collect(readChunkedObject(store, descriptor(file), file, { maxBytes: size })), /CDC boundary/);
+});

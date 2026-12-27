@@ -2421,3 +2421,29 @@ test("CDC graph ingestion publishes only after readback and preserves pack ident
   value.bodyBytes[value.size - 1] ^= 1;
   assert.equal((await get("blob=" + oid + "&offset=0&length=1")).status, 503);
 });
+
+test("legacy media and flat copies cannot mask a failing CDC range", async t => {
+  // Oracle: explicit legacy IDs retain their original media path. New graph
+  // reads by whole hash or descriptor require the verified CDC copy.
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const db = makeD1Adapter(sqlite), bucket = makeR2Mock();
+  const bytes = new Uint8Array((4 << 20) + 123);
+  bytes[0] = 93;
+  const hash = digest(bytes);
+  const legacy = await putLargeGraphBlob(db, bucket, bytes);
+  await bucket.put("public/v1/" + hash, bytes);
+  sqlite.prepare("INSERT INTO blobs(hash,size,data) VALUES(?,?,NULL)").run(hash, bytes.length);
+  const file = { kind: "file", format: "bytes", label: "alias", hash, size: bytes.length, sources: [] };
+  const oid = descriptor(file);
+  const graph = { objects: new Map([[oid, file]]), blobs: new Map([[hash, bytes]]) };
+  assert.equal((await putChunkedPack(db, bucket, graph)).dedupedBlobs, 0);
+  assert.equal((await putChunkedPack(db, bucket, graph)).dedupedBlobs, 1);
+  const read = ref => getGraphBlobRange(db, bucket, ref, { offset: 0, length: 1 });
+  const first = sqlite.prepare(`SELECT c.r2_key FROM blob_chunks c JOIN blob_manifests m
+    ON c.manifest_id = m.id WHERE m.mode = 'cdc-v1' AND c.idx = 0`).get();
+  bucket.store.get(first.r2_key).bodyBytes[111] ^= 1;
+  for (const ref of [hash, oid]) await assert.rejects(read(ref), /failed verification/);
+  const { stream } = await read(legacy.id);
+  assert.deepEqual(new Uint8Array(await new Response(stream).arrayBuffer()), bytes.slice(0, 1));
+});
