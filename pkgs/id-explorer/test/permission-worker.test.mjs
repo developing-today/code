@@ -4,6 +4,7 @@ import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
+import { rideAlongPolicy } from "../player/isolation/conditions.mjs";
 import { escalationState } from "../player/isolation/escalation.mjs";
 import { createLaunchPolicy, verifyDecision } from "../player/isolation/launch.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
@@ -21,7 +22,7 @@ const request = (scope, args = {}) => ({ requests: [{ id: "ask", cap: "permissio
   args: { scope, maxUses: 3, expires: Date.now() + 90_000, reason: "Private explanation", ...args } }] });
 const result = value => ({ cap: "result", id: "ask", ok: true, value });
 
-async function fixture({ before = request(tick), after = {}, priv = {} } = {}) {
+async function fixture({ before = request(tick), after = {}, priv = {}, rideAlong } = {}) {
   const bytes = buildSyntheticRocWasmBytes({}, {
     wants: JSON.stringify(before), afterUpdateWants: JSON.stringify(after),
   });
@@ -34,7 +35,7 @@ async function fixture({ before = request(tick), after = {}, priv = {} } = {}) {
   const signature = new Uint8Array(await crypto.subtle.sign("Ed25519", issuer.privateKey, encode(record)));
   const input = { record, signature, bytes };
   const trace = { elapsed: 0, phase: [], prompts: [], entries: [], allowed: [] };
-  const policy = createLaunchPolicy({ user: "fixture", keys: wallet, now: () => Date.now() + trace.elapsed,
+  const policy = createLaunchPolicy({ user: "fixture", keys: wallet, rideAlong, now: () => Date.now() + trace.elapsed,
     prompt: () => ({ selected: [] }), append: () => true });
   const extra = {
     appKey: "d".repeat(64), state: escalationState(),
@@ -208,4 +209,92 @@ test("oracle: a stalled private journal cannot keep the host paused after revoca
   await refusal(h.run([effects]), "revoked");
   assert.equal(cancelled, true);
   assert.deepEqual(h.trace.phase, ["pause", "resume"]);
+});
+
+function asks() {
+  const first = request(tick).requests[0];
+  const second = { ...request(read).requests[0], id: "read" };
+  return { before: { requests: [first, second] }, after: { requests: [second] } };
+}
+const allowedTogether = attributes => rideAlongPolicy({ user: "fixture", attributes,
+  rules: [{ effect: "share", when: { field: "maxUses", lte: 3 } }] });
+
+test("wallet policy at open shares only eligible asks and keeps each signed result in guest order", async () => {
+  for (const [together, rideAlong] of [[false, undefined], [true, allowedTogether()], [false, rideAlongPolicy({ user: "fixture", rules: [
+    { effect: "share", when: { field: "maxUses", lte: 3 } },
+    { effect: "separate", when: { field: "op", is: "graph.get" } },
+  ] })]]) {
+    const h = await fixture({ ...asks(), rideAlong, priv: { canAskFor: [tick] } });
+    h.extra.prompt = model => {
+      h.trace.prompts.push(model);
+      return model.requests.map(({ scope }) => ({ action: scope.op === tick.op ? "once" : "deny" }));
+    };
+    const outcome = await h.run([effects, records]);
+    assert.equal(outcome.ok, true, outcome.reason);
+    assert.deepEqual(h.trace.allowed, [[]]);
+    assert.deepEqual(h.trace.prompts.map(p => p.requests.length), together ? [2] : [1, 1]);
+    assert.match(h.trace.prompts.at(-1).requests.at(-1).warning, /exceeds/);
+    assert.equal(outcome.metering.effects, 2);
+    const events = [];
+    for (const { id, bytes } of h.trace.entries) {
+      const { record, signature } = JSON.parse(new TextDecoder().decode(bytes));
+      assert.ok(await verifyDecision(wallet.publicKey, { record, signature: Buffer.from(signature, "hex") }));
+      const { grant, outOfCeiling, scope } = JSON.parse(record);
+      events.push([scope, outOfCeiling, grant && { id, ...grant }]);
+    }
+    assert.equal(events.length, 2);
+    const capability = events[0][2];
+    assert.equal(capability.maxUses, 1);
+    assert.deepEqual(events, [[tick, false, capability], [read, true, null]]);
+    assert.deepEqual(outcome.results, [await expected(h.input.bytes, result({ status: "grant", capability }),
+      { cap: "result", id: "read", ok: true, value: { status: "deny" } })]);
+    assert.deepEqual(h.policy.list(), []);
+  }
+});
+
+test("the signed zone gate precedes host metadata lookup and a shared prompt never overrides an explicit block", async () => {
+  for (const noAdditional of [true, false]) {
+    let lookups = 0;
+    const rideAlong = rideAlongPolicy({ user: "fixture", rules: [
+      { effect: "share", when: { field: "maxUses", lte: 3 } },
+      { effect: "block", when: { field: "namespace", is: "vault" } },
+    ], attributes(query) {
+      ++lookups;
+      assert.deepEqual(Object.keys(query), ["app", "publisher", "buildSha256", "op", "ref"]);
+      return { namespace: query.op === tick.op ? "vault" : "public" };
+    } });
+    const h = await fixture({ ...asks(), rideAlong, priv: { noAdditional } });
+    const outcome = await h.run([effects, records]);
+    assert.equal(outcome.ok, true, outcome.reason);
+    assert.equal(lookups === 0, noAdditional);
+    assert.deepEqual(h.trace.prompts.flatMap(m => m.requests.map(r => r.scope)), noAdditional ? [] : [read]);
+    assert.deepEqual(h.trace.allowed, [[]]);
+  }
+});
+
+test("a disappeared ask cannot receive a staged result and group presentation remains bounded", async () => {
+  const h = await fixture({ before: asks().before, rideAlong: allowedTogether() });
+  h.extra.prompt = () => [{ action: "deny" }, { action: "once" }];
+  const outcome = await h.run([effects, records]);
+  assert.equal(outcome.ok, true, outcome.reason);
+  assert.equal(outcome.metering.effects, 2);
+  assert.equal(h.trace.entries.length, 2);
+  assert.deepEqual(outcome.results, [await expected(h.input.bytes, result({ status: "deny" }))]);
+
+  const capped = await fixture({ ...asks(), rideAlong: allowedTogether() });
+  capped.host.budget = { effects: 1 };
+  await refusal(capped.run([effects]), "effects");
+  assert.deepEqual(capped.trace.prompts.map(m => m.requests.length), [1]);
+  const stopped = await fixture({ ...asks(), rideAlong: allowedTogether() });
+  const release = new AbortController();
+  stopped.host.releaseSignal = release.signal;
+  let shown;
+  stopped.extra.prompt = model => {
+    shown = model.requests.length;
+    release.abort();
+    return [{ action: "once" }, { action: "once" }];
+  };
+  await refusal(stopped.run([effects]), "revoked");
+  assert.equal(shown, 2);
+  assert.deepEqual(stopped.trace.entries, []);
 });
