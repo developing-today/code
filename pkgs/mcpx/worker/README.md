@@ -164,13 +164,13 @@ Worker-side filtering.
 
 ## Secrets — by name only, never values
 
-| Where                                | Name                                                                                                                                        |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| fleet secrets (Bitwarden)            | `cloudflare.access.mcpx-link-client-id` / `-client-secret` — bridge-door token the Worker presents                                          |
-| fleet secrets (Bitwarden)            | `cloudflare.api-token-mcpx-worker` — scoped deploy token                                                                                    |
-| fleet secrets (Bitwarden)            | `mcpx.machine-bearer` — the /mcp machine bearer                                                                                             |
-| fleet secrets (Bitwarden)            | `cloudflare.tunnel.sandbox-link-token` — the sandbox-link tunnel the bridge door rides                                                      |
-| GitHub environment `mcpx-production` | `MCPX_WORKER_CF_TOKEN` (same deploy token), `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`; optional `FLEET_HOSTED_BASE` (var or secret) and `FLEET_HOSTED_SERVICE_TOKEN` (`#32235`, `#32388`) |
+| Where                                | Name                                                                                                                                                                                                                                                                         |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| fleet secrets (Bitwarden)            | `cloudflare.access.mcpx-link-client-id` / `-client-secret` — bridge-door token the Worker presents                                                                                                                                                                           |
+| fleet secrets (Bitwarden)            | `cloudflare.api-token-mcpx-worker` — scoped deploy token                                                                                                                                                                                                                     |
+| fleet secrets (Bitwarden)            | `mcpx.machine-bearer` — the /mcp machine bearer                                                                                                                                                                                                                              |
+| fleet secrets (Bitwarden)            | `cloudflare.tunnel.sandbox-link-token` — the sandbox-link tunnel the bridge door rides                                                                                                                                                                                       |
+| GitHub environment `mcpx-production` | `MCPX_WORKER_CF_TOKEN` (same deploy token), `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`; optional `FLEET_HOSTED_BASE` (var or secret) and `FLEET_HOSTED_SERVICE_TOKEN` (`#32235`, `#32388`)                                                   |
 | Worker version secrets               | Required: `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` (uploaded per version by `mcpx-auto-release.yml`); optional: `FLEET_HOSTED_BASE`, `FLEET_HOSTED_SERVICE_TOKEN` (uploaded when set), `ID_NAV_BASE`, `ID_NAV_SERVICE_TOKEN` (`wrangler.toml`, `#32388`) |
 
 ## Deploys and rollback

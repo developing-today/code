@@ -30,21 +30,22 @@ For `developing-today/code`, existing PAYG R2 accounts keep `$0.015 / GB-month` 
 
 Verified from [Cloudflare R2 Pricing](https://developers.cloudflare.com/r2/pricing/) and [R2 Changelog (`Dec 8, 2026`)](https://developers.cloudflare.com/changelog/product/r2/):
 
-| Dimension | R2 Standard (2027 Rate) | R2 Infrequent Access (IA) | Monthly Free Tier (Standard Only) |
-| :--- | :--- | :--- | :--- |
-| **Storage** | `$0.0185 / GB-month` (was `$0.015`) | `$0.01 / GB-month` (30-day min) | `10 GB-month` |
-| **Class A Ops (writes/lists)** | `$4.50 / million` | `$9.00 / million` | `1 million` |
-| **Class B Ops (reads)** | `$0.36 / million` | `$0.90 / million` | `10 million` |
-| **Data Retrieval (processing)** | `$0.00` | `$0.01 / GB` | None (IA has no free tier) |
-| **Internet Egress** | Free | Free | Free |
-| **Buckets per Account** | First `100,000` included; `$0.10 / mo` each above (up to `1,000,000`) | Shared across classes | `100,000` buckets |
+| Dimension                       | R2 Standard (2027 Rate)                                               | R2 Infrequent Access (IA)       | Monthly Free Tier (Standard Only) |
+| :------------------------------ | :-------------------------------------------------------------------- | :------------------------------ | :-------------------------------- |
+| **Storage**                     | `$0.0185 / GB-month` (was `$0.015`)                                   | `$0.01 / GB-month` (30-day min) | `10 GB-month`                     |
+| **Class A Ops (writes/lists)**  | `$4.50 / million`                                                     | `$9.00 / million`               | `1 million`                       |
+| **Class B Ops (reads)**         | `$0.36 / million`                                                     | `$0.90 / million`               | `10 million`                      |
+| **Data Retrieval (processing)** | `$0.00`                                                               | `$0.01 / GB`                    | None (IA has no free tier)        |
+| **Internet Egress**             | Free                                                                  | Free                            | Free                              |
+| **Buckets per Account**         | First `100,000` included; `$0.10 / mo` each above (up to `1,000,000`) | Shared across classes           | `100,000` buckets                 |
 
 ### Concrete Cost & Break-Even Analysis
+
 - **Billing-unit ceiling rounding**: Cloudflare rounds every billable dimension **up** to the next whole unit (`1,000,001` ops bills as `2 million`; `1.1 GB-month` bills as `2 GB-month`; `1.1 GB` IA retrieval bills as `2 GB`).
 - **Standard vs. IA break-even**:
   - Storage savings on IA = `$0.0185 - $0.01 = $0.0085 / GB-month`.
   - Reading `1 GB` once from IA costs `$0.01` in retrieval processing alone (excluding the 2.5x higher Class B op rate and 2x Class A op rate).
-  - Ignoring op fees, IA is cheaper than Standard **only when a stored GB is read fewer than `0.85` times per month** (roughly less than once every **36 days**), *and* lives at least **30 days** (because IA charges a 30-day minimum storage duration even if deleted or overwritten early).
+  - Ignoring op fees, IA is cheaper than Standard **only when a stored GB is read fewer than `0.85` times per month** (roughly less than once every **36 days**), _and_ lives at least **30 days** (because IA charges a 30-day minimum storage duration even if deleted or overwritten early).
 - **1 TB Nix Binary Cache / Build Artifact Example (post-Mar 15, 2027)**:
   - **1,000 GB Standard** (`990 GB` billable after `10 GB` free): `$18.32/mo` storage (up from `$14.85/mo`, `+$3.47/mo`), `$0.00` for `<= 1M` writes and `<= 10M` reads, `$0.00` egress—even if CI runners pull `50 TB/month` of NARs.
   - **1,000 GB Infrequent Access** read once/month: `$10.00` storage + `$10.00` retrieval + `$9.00` (`1,000` writes rounded up to `1M`? No—Cloudflare's own billing example charges `$9.00` for `1,000` writes due to 1M-unit rounding on IA!) + `$0.90` (`1M` reads) = **`$29.90/mo`**—**63% more expensive** than Standard (`$18.32/mo`)!
@@ -53,7 +54,9 @@ Verified from [Cloudflare R2 Pricing](https://developers.cloudflare.com/r2/prici
 ## 3. Architecture, Limits & 2025–2026 Feature Evolution
 
 ### 3.1 Core Limits & Consistency (`Dec 15, 2026`)
+
 Verified from [Cloudflare R2 Limits](https://developers.cloudflare.com/r2/platform/limits/):
+
 - **Object & upload limits**: `5 TiB` max object size (`5 GiB` single-part, `4.995 TiB` multipart, `10,000` parts max), `8,192 bytes` object metadata, unlimited objects per bucket.
 - **Per-key write concurrency**: **`1` concurrent write per second to the same object key**—a critical constraint for lockfiles, mutable manifests (`nix-cache-info`, Iceberg metadata pointers, or SlateDB manifest CAS). Use immutable content-addressed keys (`nar/<hash>.nar.zst`) or conditional writes / Durable Object coordination for hot pointers.
 - **Bandwidth & API throttling**:
@@ -62,17 +65,22 @@ Verified from [Cloudflare R2 Limits](https://developers.cloudflare.com/r2/platfo
   - Cloudflare REST API is limited to `1,200` requests / 5 minutes account-wide; always use the S3-compatible API or Workers R2 bindings for data-plane traffic.
 
 ### 3.2 Local Uploads (`Feb 3, 2026` Open Beta)
+
 With `wrangler r2 bucket local-uploads enable <BUCKET_NAME>`, R2 writes incoming object data to storage infrastructure near the uploading client and asynchronously replicates to the bucket's primary region while preserving **strong consistency** for immediate reads.
+
 - **Vendor-reported benchmark**: Cloudflare observed **up to 75% reduction in Time to Last Byte (TTLB)** for cross-region uploads (illustrative p50 dropping from ~`2 s` to ~`500 ms`), with **zero extra fee** beyond standard Class A operations.
 - **Caveat**: Still in Open Beta as of Dec 2026; verify behavior with jurisdictional buckets before enabling on regulated data.
 
 ### 3.3 R2 Data Catalog (Basin Catalog) & Automated Table Maintenance (`Oct 2025–Sep 2026`)
+
 R2 Data Catalog embeds a managed **Apache Iceberg REST Catalog** inside an R2 bucket (queryable by Basin SQL / R2 SQL, DuckDB, Spark, Snowflake, PyIceberg):
+
 - **Billing (enabled `Aug 3, 2026`)**: `$9.00 / million` catalog metadata ops (`1M` free/mo); automatic compaction `$0.005 / GB` (`10 GB` free/mo) + `$2.00 / million` objects (`1M` free/mo). Standard R2 storage/ops bill separately.
 - **Orphan data-file cleanup (`Apr 22, 2026`)**: `wrangler r2 bucket catalog snapshot-expiration enable <bucket> --older-than-days 7 --retain-last 10` now deletes **both** expired Iceberg metadata manifests and unreferenced Parquet data files, eliminating external Spark `remove_orphan_files` cron jobs.
 - **Security & governance (`Jul–Sep 2026`)**: Read-only catalog tokens (`Admin Read only` + read-only R2 storage permission, `Jul 13, 2026`) enforce least-privilege credential vending; manual object deletion in Wrangler/dashboard warns of Iceberg corruption (`Jul 7, 2026`, plus `--cf-r2-data-catalog-check` on `r2 buckets jobs create`); and table-level Maintenance tabs (`Sep 16, 2026`) + GraphQL Analytics (`r2CatalogDataOperationsAdaptiveGroups`, `r2CatalogTableMaintenanceAdaptiveGroups`) expose compaction/expiration telemetry.
 
 ### 3.4 Jurisdictions, Sippy, Data Access Logs & Containers FUSE
+
 - **`us` jurisdiction (`Aug 17, 2026`)**: Explicit US storage & processing residency via `https://<ACCOUNT_ID>.us.r2.cloudflarestorage.com` or `jurisdiction: "us"` in Wrangler; **immutable after bucket creation**.
 - **Sippy multi-cloud migration (`Jul 24, 2026`)**: On-demand lazy copy-on-read now supports **Azure Blob Storage** (SAS/key) and **any S3-compatible provider** (MinIO, Garage, SeaweedFS, Ceph RGW) alongside AWS S3 and GCS. Caveat: objects `> 199 MiB` may require multiple GETs to finish copying, and concurrent cache misses can trigger duplicate origin fetches.
 - **Data Access Logs (`Sep 4, 2026` GA; Observability billing `Dec 1, 2026`)**: Logs object ops across S3 API, Workers bindings, API/dashboard, and public domains—but **only status codes `< 400`**, **best-effort async** (may delay or omit events, unsuitable as a strict compliance audit trail), and **non-jurisdictional buckets only**.

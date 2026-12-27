@@ -1800,7 +1800,7 @@ export function buildPrReviewRow(payload: Obj, repo: string): PrReviewRow {
     commit_id: str(review, "commit_id"),
     html_url: str(review, "html_url"),
     submitted_at: str(review, "submitted_at"),
-    dismissed_at: dismissed ? str(review, "dismissed_at") ?? queueNow() : str(review, "dismissed_at"),
+    dismissed_at: dismissed ? (str(review, "dismissed_at") ?? queueNow()) : str(review, "dismissed_at"),
   };
 }
 
@@ -1921,13 +1921,7 @@ export function buildStatusSummaryRow(payload: Obj, repo: string): CheckSummaryR
         ? rawId
         : null);
   const conclusion =
-    rawState === "success"
-      ? "success"
-      : rawState === "failure"
-        ? "failure"
-        : rawState === "error"
-          ? "failure"
-          : null;
+    rawState === "success" ? "success" : rawState === "failure" ? "failure" : rawState === "error" ? "failure" : null;
   const status = rawState === "pending" ? "in_progress" : rawState ? "completed" : null;
   const updatedAt = str(payload, "updated_at") ?? str(payload, "created_at");
   return {
@@ -2010,4 +2004,3 @@ export async function mirrorStatusEvent(env: SinkEnv, payload: Obj, repo: string
   }
   await mirrorBatch(env, "status", repo, [checkSummaryUpsertStmt(row)]);
 }
-

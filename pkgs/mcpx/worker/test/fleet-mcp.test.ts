@@ -382,51 +382,58 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     expect(fleetCalls).toHaveLength(0);
   });
 
-  it.each(["network", 503] as const)("keeps authorized hosted tools usable when the bridge is unavailable (%s)", async (bridgeFailure) => {
-    const { env, kv } = makeEnv();
-    const token = "tok_dual_bridge_offline";
-    await seedAccessToken(kv, token, {
-      scope: "mcpx fleet:read",
-      capabilities: ["mcpx:discovery", "fleet.enrollment.status"],
-    });
-    const { bridgeCalls, fleetCalls } = makeFaithfulUpstreams({ bridgeFailure });
-    const init = await worker.fetch(
-      mcpPost({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }, token),
-      env,
-    );
-    expect(init.status).toBe(200);
-    expect(await init.json()).toMatchObject({ result: { serverInfo: { name: "mcpx" } } });
-    const notification = await worker.fetch(
-      mcpPost({ jsonrpc: "2.0", method: "notifications/initialized" }, token), env,
-    );
-    expect(notification.status).toBe(202);
-    const ping = await worker.fetch(mcpPost({ jsonrpc: "2.0", id: 2, method: "ping" }, token), env);
-    expect(await ping.json()).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
-    const list = await worker.fetch(mcpPost({ jsonrpc: "2.0", id: 3, method: "tools/list" }, token), env);
-    expect(list.status).toBe(200);
-    const body = await list.json() as { result: { tools: Array<{ name: string }>; _meta: unknown } };
-    expect(body.result.tools.map((tool) => tool.name)).toEqual(["fleet.enrollment.status"]);
-    expect(body.result._meta).toEqual({
-      bridge_tools_error: "bridge_tools_unavailable",
-      providers: [
-        {
-          provider: "bridge",
-          status: "degraded",
-          error: "bridge_tools_unavailable",
-          ...(bridgeFailure === 503 ? { http_status: 503 } : { http_status: 502 }),
-        },
-        { provider: "fleet", status: "ok" },
-      ],
-    });
-    expect(bridgeCalls).toHaveLength(4);
-    const call = await worker.fetch(
-      mcpPost({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } }, token),
-      env,
-    );
-    expect(call.status).toBe(200);
-    expect(fleetCalls).toHaveLength(2);
-    expect(bridgeCalls).toHaveLength(4);
-  });
+  it.each(["network", 503] as const)(
+    "keeps authorized hosted tools usable when the bridge is unavailable (%s)",
+    async (bridgeFailure) => {
+      const { env, kv } = makeEnv();
+      const token = "tok_dual_bridge_offline";
+      await seedAccessToken(kv, token, {
+        scope: "mcpx fleet:read",
+        capabilities: ["mcpx:discovery", "fleet.enrollment.status"],
+      });
+      const { bridgeCalls, fleetCalls } = makeFaithfulUpstreams({ bridgeFailure });
+      const init = await worker.fetch(
+        mcpPost({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }, token),
+        env,
+      );
+      expect(init.status).toBe(200);
+      expect(await init.json()).toMatchObject({ result: { serverInfo: { name: "mcpx" } } });
+      const notification = await worker.fetch(
+        mcpPost({ jsonrpc: "2.0", method: "notifications/initialized" }, token),
+        env,
+      );
+      expect(notification.status).toBe(202);
+      const ping = await worker.fetch(mcpPost({ jsonrpc: "2.0", id: 2, method: "ping" }, token), env);
+      expect(await ping.json()).toEqual({ jsonrpc: "2.0", id: 2, result: {} });
+      const list = await worker.fetch(mcpPost({ jsonrpc: "2.0", id: 3, method: "tools/list" }, token), env);
+      expect(list.status).toBe(200);
+      const body = (await list.json()) as { result: { tools: Array<{ name: string }>; _meta: unknown } };
+      expect(body.result.tools.map((tool) => tool.name)).toEqual(["fleet.enrollment.status"]);
+      expect(body.result._meta).toEqual({
+        bridge_tools_error: "bridge_tools_unavailable",
+        providers: [
+          {
+            provider: "bridge",
+            status: "degraded",
+            error: "bridge_tools_unavailable",
+            ...(bridgeFailure === 503 ? { http_status: 503 } : { http_status: 502 }),
+          },
+          { provider: "fleet", status: "ok" },
+        ],
+      });
+      expect(bridgeCalls).toHaveLength(4);
+      const call = await worker.fetch(
+        mcpPost(
+          { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } },
+          token,
+        ),
+        env,
+      );
+      expect(call.status).toBe(200);
+      expect(fleetCalls).toHaveLength(2);
+      expect(bridgeCalls).toHaveLength(4);
+    },
+  );
 
   it("lists and calls hosted Fleet and private Launchpad under one owner grant while the laptop is offline", async () => {
     const { env, kv } = makeEnv();
@@ -443,11 +450,14 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       expect(headers.get("cookie")).toBeNull();
       return Response.json([{ id: "chess", title: "Chess", service: false, private_id: "do not return" }]);
     });
-    vi.stubGlobal("fetch", vi.fn((input: unknown, init?: RequestInit) =>
-      String(input) === "https://id-launchpad.developing-today.workers.dev/try/player/catalog.json"
-        ? catalogCalls(input, init)
-        : handler(input, init),
-    ));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: unknown, init?: RequestInit) =>
+        String(input) === "https://id-launchpad.developing-today.workers.dev/try/player/catalog.json"
+          ? catalogCalls(input, init)
+          : handler(input, init),
+      ),
+    );
     const init = await worker.fetch(
       mcpPost({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } }, token),
       env,
@@ -461,19 +471,37 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
       },
     });
     const beforeCalls = bridgeCalls.length;
-    const catalog = await worker.fetch(mcpPost({
-      jsonrpc: "2.0", id: 3, method: "tools/call",
-      params: { name: "launchpad.catalog.search", arguments: { query: "Chess" } },
-    }, token), env);
+    const catalog = await worker.fetch(
+      mcpPost(
+        {
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "launchpad.catalog.search", arguments: { query: "Chess" } },
+        },
+        token,
+      ),
+      env,
+    );
     expect(catalog.status).toBe(200);
     const text = await catalog.text();
-    expect(JSON.parse(text)).toMatchObject({ result: { structuredContent: { results: [{ id: "chess", title: "Chess" }] } } });
+    expect(JSON.parse(text)).toMatchObject({
+      result: { structuredContent: { results: [{ id: "chess", title: "Chess" }] } },
+    });
     expect(text).not.toContain("private_id");
     expect(catalogCalls).toHaveBeenCalledTimes(1);
-    const fleet = await worker.fetch(mcpPost({
-      jsonrpc: "2.0", id: 4, method: "tools/call",
-      params: { name: "fleet.enrollment.status", arguments: {} },
-    }, token), env);
+    const fleet = await worker.fetch(
+      mcpPost(
+        {
+          jsonrpc: "2.0",
+          id: 4,
+          method: "tools/call",
+          params: { name: "fleet.enrollment.status", arguments: {} },
+        },
+        token,
+      ),
+      env,
+    );
     expect(fleet.status).toBe(200);
     expect(bridgeCalls).toHaveLength(beforeCalls);
   });
@@ -1376,7 +1404,9 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     expect(authorizeFleetToolCall(token, tool, { repo, number: 91 }).ok).toBe(true);
     expect(authorizeFleetToolCall(token, tool, { repo: "other-org/private", number: 91 }).ok).toBe(false);
     expect(authorizeFleetToolCall({ ...token, scope: "fleet:test" }, tool, { repo, number: 91 }).ok).toBe(false);
-    expect(authorizeFleetToolCall({ ...token, capabilities: ["fleet.repo.issues.list"] }, tool, { repo, number: 91 }).ok).toBe(false);
+    expect(
+      authorizeFleetToolCall({ ...token, capabilities: ["fleet.repo.issues.list"] }, tool, { repo, number: 91 }).ok,
+    ).toBe(false);
   });
 
   it("PBT: authorizeFleetToolCall matches exact permission model across 1000 random combinations [oracle: IC-2/IC-3 authorization model]", () => {

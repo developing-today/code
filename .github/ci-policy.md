@@ -1,7 +1,7 @@
-# CI policy — automatic CI runs nightly on main, with narrow PR exceptions
+# CI policy — automatic CI runs nightly on main, with named exceptions
 
 Owner ruling, 2026-11-13: turn off push and PR triggers and required checks
-that run CI except on main, with the narrow PR exceptions recorded below.
+that run CI except on main, with the narrow exceptions recorded below.
 This supersedes the fast-PR-tier rules from #1779/#7089 and the November 8
 PR-only guard dispositions.
 
@@ -69,8 +69,18 @@ A red `host-eval` therefore means "fix work is filed and routed", never
 ## Trigger contract
 
 - Automatic CI runs on a nightly `schedule`, not on push (2026-11-16 ruling
-  above). The only push triggers left are deploys, and any push trigger is
-  still restricted to exactly `branches: [main]`.
+  above). Push triggers are restricted to main except for the two named
+  non-main cases below.
+- **Payment simulation (#32587, #32939, 2026-12-27).** The per-commit
+  requirement applies to payment branches and main. `id-payment-fuzz.yml`
+  runs on branch pushes touching the payments directory, the specific
+  wallet, consent, purchase, storage, release and ledger entry points,
+  their payment tests, or the simulation workflow and scripts. The agreement
+  checker pins these paths individually (#32970). Once a push matches, test
+  every revision and the tip even when per-commit paths are missing.
+  Simulation has read-only access. Only a clean main
+  job can propose failure corpus PRs. No PR events, tag runs, cancellation,
+  auto-retries or automatic budget increases.
 - `pull_request`, `pull_request_target`, PR review/comment, and `merge_group`
   triggers are forbidden except for the named app-roster and deploy check
   guards below. PR-only venues otherwise become manual-only, not new
@@ -112,7 +122,7 @@ A red `host-eval` therefore means "fix work is filed and routed", never
   the diff is flake.lock alone. The branch push is its input mechanism,
   so its `push` trigger on `branches: [rebuild/**]` is sanctioned here
   and excepted by name in `check-ci-policy-agreement.sh`. It runs no
-  test CI, and no other non-main push trigger is sanctioned.
+  test CI, and is independent of the payment gate above.
 - **Conformance pass, 2026-12-01 (#17965).** The `pull_request` legs
   that had accumulated on eleven test/deploy workflows
   (atlas-search-python-tests, d1-gateway-deploy,

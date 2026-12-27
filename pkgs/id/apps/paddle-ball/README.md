@@ -53,39 +53,39 @@ ball on an edge column while play goes on, both sides at five, a forged
 pause flag on a finished match, or a non-canonical tail) restores a new
 game.
 
-## Platforms and targets
+## Manifest & Platforms
 
-`app.toml` declares `id = "paddle-ball"` (`name = "Paddle Ball"`, `version = "0.1.0"`,
-`primary_genre = "arcade"`, `genres = ["arcade", "action"]`),
-`[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web]`
-with `mode = "adapter"` and `route = "/paddle-ball"`,
-`supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`,
-`default_surface = "text"`, `line_mode = false`,
-`wasm_bundle = "web/paddle-ball-web.wasm"`, `purity = "impure"`, and
-`permissions = ["time.tick"]` (`game/Game.roc:448` `wants` subscribes to
-`time.tick:<pace_ms(model)>` while active and unpaused, returning `{}` when
-paused or over):
+Declared in `app.toml`:
 
-- `roc-world` target: `program/main.roc` (`program/build.sh` -> `program/paddle-ball.wasm`)
-- `roc-web-wasm` target: `web/main.roc` (`web/build.sh` -> `web/paddle-ball-web.wasm`)
-- `roc-stdio` target: `stdio/main.roc` (`stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`)
-
-## Build and test
+- **Identity:** `id = "paddle-ball"`, `name = "Paddle Ball"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/paddle-ball"`
+- **Supported platforms (3):** `roc-world`, `roc-web-wasm`, and `roc-stdio` (`default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/paddle-ball-web.wasm"`)
+- **Purity & wants:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:448` `wants` subscribes to `time.tick:<pace_ms(model)>` while active and unpaused, returning `{}` when paused or over; 49 inline `expect` checks in `game/Game.roc`)
+- **Build & test:** `stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`, while `program/build.sh` and `web/build.sh` build `program/paddle-ball.wasm` and `web/paddle-ball-web.wasm`. From the repository root:
 
 ```sh
-# Run the 49 inline `expect` tests in game/Game.roc
-roc test game/main.roc
-
-cd program
-ROC=/path/to/roc ZIG=zig ./build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/paddle-ball/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/paddle-ball/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/paddle-ball/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/paddle-ball/stdio/build.sh
 ```
 
-For the web bundle (`web/paddle-ball-web.wasm`):
+## Host ABI & Platform Contracts
 
-```sh
-cd web
-ROC=/path/to/roc ./build.sh
-```
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio_resettable(Game.program)` via `id-midway-kit`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 
 CI builds and tests it with the pinned Roc toolchain in the `id roc game`
 workflow's board-games job.

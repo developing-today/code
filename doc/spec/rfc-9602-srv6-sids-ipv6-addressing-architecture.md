@@ -2,17 +2,17 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9602 |
-| Title | Segment Routing over IPv6 (SRv6) Segment Identifiers in the IPv6 Addressing Architecture |
-| Category | Informational |
-| Published | October 2024 |
-| Author | S. Krishnan (Cisco) |
-| Working Group / Area | IPv6 Maintenance (6MAN) / Internet Area (INT) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9602 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9602/ |
+| Field                | Value                                                                                    |
+| -------------------- | ---------------------------------------------------------------------------------------- |
+| RFC Number           | RFC 9602                                                                                 |
+| Title                | Segment Routing over IPv6 (SRv6) Segment Identifiers in the IPv6 Addressing Architecture |
+| Category             | Informational                                                                            |
+| Published            | October 2024                                                                             |
+| Author               | S. Krishnan (Cisco)                                                                      |
+| Working Group / Area | IPv6 Maintenance (6MAN) / Internet Area (INT)                                            |
+| Stream               | IETF                                                                                     |
+| DOI                  | 10.17487/RFC9602                                                                         |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9602/                                                 |
 
 ## 1. Overview and Scope
 
@@ -36,18 +36,18 @@ In Compressed-SID (C-SID) encodings, a single 128-bit Segment List entry acts as
 
 To signal explicitly that SRv6 SIDs do not conform to RFC 4291 and to enable simple fail-closed edge filtering around SR Domains, RFC 9602 allocates `5f00::/16` in the IANA `IANA IPv6 Special-Purpose Address Registry`:
 
-| Attribute | Value |
-| --- | --- |
-| Address Block | `5f00::/16` |
-| Name | `Segment Routing (SRv6) SIDs` |
-| RFC | RFC 9602 |
-| Allocation Date | `2024-04` |
-| Termination Date | `N/A` |
-| Source | `True` |
-| Destination | `True` |
-| Forwardable | `True` |
-| Globally Reachable | `False` |
-| Reserved-by-Protocol | `False` |
+| Attribute            | Value                         |
+| -------------------- | ----------------------------- |
+| Address Block        | `5f00::/16`                   |
+| Name                 | `Segment Routing (SRv6) SIDs` |
+| RFC                  | RFC 9602                      |
+| Allocation Date      | `2024-04`                     |
+| Termination Date     | `N/A`                         |
+| Source               | `True`                        |
+| Destination          | `True`                        |
+| Forwardable          | `True`                        |
+| Globally Reachable   | `False`                       |
+| Reserved-by-Protocol | `False`                       |
 
 ### DNS Guidance
 

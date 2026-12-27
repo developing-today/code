@@ -15,11 +15,11 @@ exact data. Submit the signed command to `await forks.commit(signed,
 objects come from the verified object store. New revisions must have
 fresh graph IDs. Descriptor, length and byte hash must all agree.
 
-| Operation | Signed data |
-| --- | --- |
-| `fork`, `update` | `target`, one-element `parents`, `base` equal to that parent, `classification`, `nominated` |
-| `merge` | The same fields with ordered left and right `parents`, their shared `base`, explicit `resolutions` and the merge engine's `proof` ID |
-| `related` | Existing `source`, `target` and `classification`. Omit the second argument to commit. |
+| Operation        | Signed data                                                                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `fork`, `update` | `target`, one-element `parents`, `base` equal to that parent, `classification`, `nominated`                                          |
+| `merge`          | The same fields with ordered left and right `parents`, their shared `base`, explicit `resolutions` and the merge engine's `proof` ID |
+| `related`        | Existing `source`, `target` and `classification`. Omit the second argument to commit.                                                |
 
 Classification may remain the same or become more restrictive than
 each input and the issuing namespace. Only public revisions may be

@@ -23,11 +23,11 @@ Node and Link NLRIs MUST carry `Protocol-ID = 4` (direct); Local and Remote Node
 
 ### 3.1 Newly Assigned BGP-LS-SPF TLVs
 
-| TLV Type | Name | Length | Purpose and Values |
-| :--- | :--- | :--- | :--- |
-| `1181` | Sequence Number | 8 octets | Mandatory unsigned 64-bit strictly increasing counter per self-originated NLRI (surviving cold restarts via non-volatile wrap/boot count in high 32 bits). Missing TLV 1181 is malformed (`treat-as-withdraw`). |
-| `1184` | SPF Status | 1 octet | Shared across Node, Link, and Prefix NLRIs. Absent means up/reachable/transit-capable. Reserved values (`0`, `255`) are malformed (`treat-as-withdraw`); unknown values are propagated but ignored in SPF. |
-| `1185` | Address Family Link Descriptor | 1 octet | SHOULD accompany Link Local/Remote Identifiers (TLV 258) on unnumbered links (`1` = IPv4, `2` = IPv6; `0`/`255` reserved/malformed). Separate TLVs allow dual-stack unnumbered links. |
+| TLV Type | Name                           | Length   | Purpose and Values                                                                                                                                                                                              |
+| :------- | :----------------------------- | :------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `1181`   | Sequence Number                | 8 octets | Mandatory unsigned 64-bit strictly increasing counter per self-originated NLRI (surviving cold restarts via non-volatile wrap/boot count in high 32 bits). Missing TLV 1181 is malformed (`treat-as-withdraw`). |
+| `1184`   | SPF Status                     | 1 octet  | Shared across Node, Link, and Prefix NLRIs. Absent means up/reachable/transit-capable. Reserved values (`0`, `255`) are malformed (`treat-as-withdraw`); unknown values are propagated but ignored in SPF.      |
+| `1185`   | Address Family Link Descriptor | 1 octet  | SHOULD accompany Link Local/Remote Identifiers (TLV 258) on unnumbered links (`1` = IPv4, `2` = IPv6; `0`/`255` reserved/malformed). Separate TLVs allow dual-stack unnumbered links.                           |
 
 Early-allocated TLVs `1180` (SPF Capability), `1182` (IPv4 Link Prefix Length), and `1183` (IPv6 Link Prefix Length) are deprecated.
 

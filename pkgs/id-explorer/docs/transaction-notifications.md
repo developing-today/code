@@ -13,11 +13,11 @@ A new account starts with notifications enabled for all transactions. The
 master switch retains the selection when turned off. Choose one class
 and tap **Save preferences** to commit.
 
-| Class | Trusted condition while enabled |
-| --- | --- |
-| All transactions | Any transaction |
-| Failures only | The transaction failed |
-| Multi-stage transactions | The transaction has multiple stages |
+| Class                              | Trusted condition while enabled           |
+| ---------------------------------- | ----------------------------------------- |
+| All transactions                   | Any transaction                           |
+| Failures only                      | The transaction failed                    |
+| Multi-stage transactions           | The transaction has multiple stages       |
 | Transactions with an offline party | At least one party is known to be offline |
 
 [notification-policy.mjs](../player/isolation/notification-policy.mjs)

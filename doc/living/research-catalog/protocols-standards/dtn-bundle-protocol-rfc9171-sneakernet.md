@@ -26,6 +26,7 @@ BPv7 ([RFC 9171](https://www.rfc-editor.org/rfc/rfc9171), published January 2022
 ### Bundle Structure & Control Flags
 
 Every BPv7 bundle is a CBOR indefinite-length array containing a **Primary Block**, zero or more **Canonical Extension Blocks** (identified by unique block numbers), and a **Payload Block** ([RFC 9171](https://www.rfc-editor.org/rfc/rfc9171)). Integrity checks use optional CBOR byte-string CRCs (16-bit for CRC type `1`, 32-bit for CRC type `2`). Primary-block processing control flags govern:
+
 - Fragmentation (`is fragment`, `must not be fragmented`).
 - Administrative records (`payload is administrative record`), which force `"Transmit status report if block can't be processed"` to zero on all canonical blocks to prevent report storms.
 - Lifecycle status reporting (reception, forwarding, delivery, deletion, plus status timestamps) and application acknowledgment requests.
@@ -33,23 +34,24 @@ Every BPv7 bundle is a CBOR indefinite-length array containing a **Primary Block
 ### BPSec (`RFC 9172`) Security Operations & Block Ordering
 
 BPSec applies cryptographic services per target block (`OP(service, target)`):
+
 - **Block Integrity Block (BIB)**: Authenticates one or more target blocks (e.g., payload or primary block). A BIB **MUST NOT** target another security block (BIB or BCB) and **MUST NOT** be verified if its target is also encrypted by a BCB ([RFC 9172](https://www.rfc-editor.org/info/rfc9172/)).
 - **Block Confidentiality Block (BCB)**: Encrypts target block-type-specific data **in-place** and provides ciphertext integrity. When both plaintext integrity and encryption are required, `RFC 9172` Section 3.9 mandates a BCB whose security context produces an integrity result rather than stacking a separate BIB and BCB on the same target ([RFC 9172](https://www.rfc-editor.org/info/rfc9172/)).
 - **Mandatory Decryption & Fail-Closed Discard**: Receiving nodes that are security acceptors (or the bundle destination) must decrypt BCBs and strip satisfied operations; if an encrypted payload block fails authentication/decryption, the entire bundle **MUST be discarded** ([RFC 9172](https://www.rfc-editor.org/info/rfc9172/)).
 
 ### Store-and-Forward vs. Content-Addressed Sync Comparison
 
-| Dimension | BPv7 (`RFC 9171`) + BPSec (`RFC 9172`) | `id` Private Archive (`BLAKE3`/`Bao` + `Carrier`) | `p2panda` / `Iroh` Local-First Sync |
-| :--- | :--- | :--- | :--- |
-| **Unit of Transfer** | Self-contained CBOR bundle (EID + TTL + blocks) | Content-addressed blob / Merkle-verified Bao stream | Signed operation log / CRDT delta stream |
-| **Transport Decoupling** | Native CLAs (TCPCLv4, UDP, BLE, LoRa, USB drop) | Pluggable `Carrier` adapters (`#13929`) | QUIC (`Iroh`) + relay / local mDNS |
-| **Partial Verification** | Reactive/proactive bundle fragmentation (offset-based) | Incremental 16 KiB Bao outboard/inboard Merkle proofs | Per-operation signature verification |
-| **Security Model** | Per-block BIB/BCB (requires acceptor source binding) | End-to-end AEAD + Ed25519/MLS capability envelopes | Capability/group encryption (Keyhive/p2panda) |
-| **TTL & Eviction** | Built-in creation timestamp + lifetime eviction | Explicit retention / pin policy | Log compaction / shallow snapshots |
+| Dimension                | BPv7 (`RFC 9171`) + BPSec (`RFC 9172`)                 | `id` Private Archive (`BLAKE3`/`Bao` + `Carrier`)     | `p2panda` / `Iroh` Local-First Sync           |
+| :----------------------- | :----------------------------------------------------- | :---------------------------------------------------- | :-------------------------------------------- |
+| **Unit of Transfer**     | Self-contained CBOR bundle (EID + TTL + blocks)        | Content-addressed blob / Merkle-verified Bao stream   | Signed operation log / CRDT delta stream      |
+| **Transport Decoupling** | Native CLAs (TCPCLv4, UDP, BLE, LoRa, USB drop)        | Pluggable `Carrier` adapters (`#13929`)               | QUIC (`Iroh`) + relay / local mDNS            |
+| **Partial Verification** | Reactive/proactive bundle fragmentation (offset-based) | Incremental 16 KiB Bao outboard/inboard Merkle proofs | Per-operation signature verification          |
+| **Security Model**       | Per-block BIB/BCB (requires acceptor source binding)   | End-to-end AEAD + Ed25519/MLS capability envelopes    | Capability/group encryption (Keyhive/p2panda) |
+| **TTL & Eviction**       | Built-in creation timestamp + lifetime eviction        | Explicit retention / pin policy                       | Log compaction / shallow snapshots            |
 
 ## 4. Failure Modes & Security Gotchas
 
-1. **BPSec Insider Substitution & Cross-Bundle Splice Attacks**: Formal analysis in the Tamarin prover ([`draft-gupthaa-dtn-bpsec-source-binding-00`, Oct 2026](https://www.ietf.org/archive/id/draft-gupthaa-dtn-bpsec-source-binding-00.html)) proved that accepting a BCB/BIB from *any* authorized node allows a compromised intermediate source to strip and re-secure a forged payload under its own keys, even under `RFC 9172` Section 8.2.2's mitigation. Furthermore, placing a separate BIB on the primary block does not bind it to the payload, allowing blocks from two genuine bundles by the same sender to be spliced together. Mitigations require **Acceptor Rules R1–R5**: pin authoritative security sources per flow/block (treating the ASB `Security Source` field as an untrusted hint), fail closed when missing, and enforce primary-block bit `0` in the payload BIB's `RFC 9173` integrity scope flags.
+1. **BPSec Insider Substitution & Cross-Bundle Splice Attacks**: Formal analysis in the Tamarin prover ([`draft-gupthaa-dtn-bpsec-source-binding-00`, Oct 2026](https://www.ietf.org/archive/id/draft-gupthaa-dtn-bpsec-source-binding-00.html)) proved that accepting a BCB/BIB from _any_ authorized node allows a compromised intermediate source to strip and re-secure a forged payload under its own keys, even under `RFC 9172` Section 8.2.2's mitigation. Furthermore, placing a separate BIB on the primary block does not bind it to the payload, allowing blocks from two genuine bundles by the same sender to be spliced together. Mitigations require **Acceptor Rules R1–R5**: pin authoritative security sources per flow/block (treating the ASB `Security Source` field as an untrusted hint), fail closed when missing, and enforce primary-block bit `0` in the payload BIB's `RFC 9173` integrity scope flags.
 2. **Fragmentation vs. Verified Streaming**: BPv7 fragmentation splits payloads at arbitrary byte offsets without per-chunk cryptographic trees, meaning corrupted or reordered sneakernet fragments cannot be verified independently until reassembly. Setting the `must not be fragmented` flag and chunking large payloads at the application layer with `BLAKE3`/`Bao` avoids unverified partial buffering.
 3. **Clock Skew & Premature TTL Eviction**: BPv7 lifetime checks depend on creation timestamps (DTN time since 2000-01-01). Air-gapped microcontrollers or drifted mobile devices without NTP can accidentally mint expired bundles or evict valid sneakernet drops prematurely unless `creation_timestamp = 0` (with Age extension block) is used.
 4. **Codec vs. Daemon Scope Gap in Rust**: [`dtn7/bp7-rs`](https://github.com/dtn7/bp7-rs) implements BPv7 CBOR encoding/decoding and validation only—it does **not** include BPSec cryptography, routing, or CLAs (which live separately in `dtn7-rs` or `dtn7-kotlin` for BPSec; [DTN7 Project](https://dtn7.github.io/)).

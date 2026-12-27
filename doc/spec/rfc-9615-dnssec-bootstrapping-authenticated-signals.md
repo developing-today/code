@@ -2,18 +2,18 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9615 |
-| Title | Automatic DNSSEC Bootstrapping Using Authenticated Signals from the Zone's Operator |
-| Category | Standards Track (Proposed Standard) |
-| Published | July 2024 |
-| Updates | RFC 7344, RFC 8078 |
-| Authors | P. Thomassen, N. Wisiol (deSEC) |
-| Working Group / Area | DNSOP / Operations and Management (OPS) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9615 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9615/ |
+| Field                | Value                                                                               |
+| -------------------- | ----------------------------------------------------------------------------------- |
+| RFC Number           | RFC 9615                                                                            |
+| Title                | Automatic DNSSEC Bootstrapping Using Authenticated Signals from the Zone's Operator |
+| Category             | Standards Track (Proposed Standard)                                                 |
+| Published            | July 2024                                                                           |
+| Updates              | RFC 7344, RFC 8078                                                                  |
+| Authors              | P. Thomassen, N. Wisiol (deSEC)                                                     |
+| Working Group / Area | DNSOP / Operations and Management (OPS)                                             |
+| Stream               | IETF                                                                                |
+| DOI                  | 10.17487/RFC9615                                                                    |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9615/                                            |
 
 ## 1. Overview and Scope
 
@@ -75,7 +75,7 @@ Parental agents may initiate bootstrapping validation in response to any of the 
 
 RFC 9615 registers two entries in the IANA `Underscored and Globally Scoped DNS Node Names` registry (RFC 8552):
 
-| RR Type | `_NODE NAME` | Reference |
-| --- | --- | --- |
-| `CDS` | `_signal` | RFC 9615 |
-| `CDNSKEY` | `_signal` | RFC 9615 |
+| RR Type   | `_NODE NAME` | Reference |
+| --------- | ------------ | --------- |
+| `CDS`     | `_signal`    | RFC 9615  |
+| `CDNSKEY` | `_signal`    | RFC 9615  |

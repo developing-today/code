@@ -532,7 +532,9 @@ class RehostSyncFeatureTests(unittest.TestCase):
             os.path.isfile(os.path.join(self.bucket_dir, "owner/repo", d1["pack"]))
         )
         self.assertTrue(
-            os.path.isfile(os.path.join(self.bucket_dir, "owner/repo", full_pack["key"]))
+            os.path.isfile(
+                os.path.join(self.bucket_dir, "owner/repo", full_pack["key"])
+            )
         )
 
     def test_incremental_summary_json_and_atomic_pointer_retention(self):
@@ -610,7 +612,9 @@ class RehostSyncFeatureTests(unittest.TestCase):
         with patch.object(
             rehost_publish, "_upload_and_verify_file", side_effect=fail_manifest
         ):
-            with self.assertRaisesRegex(RuntimeError, "simulated manifest upload failure"):
+            with self.assertRaisesRegex(
+                RuntimeError, "simulated manifest upload failure"
+            ):
                 rehost_publish.publish_repo(
                     "owner/repo", self.root, "test-bucket", incremental=True
                 )

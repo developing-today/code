@@ -14,20 +14,26 @@ Automatic HTTP-to-HTTPS `3xx` redirects are standard UX for human-facing web pag
 ## 2. Server Recommendations (Section 2)
 
 ### 2.1 Pre-Connection Signals (Section 2.1)
+
 Authenticated HTTP API servers SHOULD deploy **both** mechanisms together:
+
 - **HSTS (RFC 6797):** Instructs clients that have previously connected over HTTPS to require HTTPS on future requests.
 - **HTTPS DNS records (RFC 9460):** Signals secure-only transport at initial connection establishment (closing HSTS's first-connection gap, though vulnerable to active DNS blocking).
 
 ### 2.2 Connection Blocking (Section 2.2)
+
 - Where feasible, API servers MAY refuse unencrypted connections outright (for example, not listening on TCP port `80`), forcing misconfigured clients to fail immediately before sending credentials to the authentic server.
 - Alternatively, servers MAY restrict port `80` access to trusted private/VPN or virtual interfaces. (Note: connection blocking alone does not stop an active on-path attacker impersonating port `80`.)
 
 ### 2.3 Credential Restriction Metadata (Section 2.3)
+
 - Cookie-based credentials SHOULD carry the `Secure` attribute (RFC 6265 Section 4.1.2.5).
 - Bearer tokens MAY adopt the `secret-token` URI format (RFC 8959) to signal secure-context restrictions to clients.
 
 ### 2.4 Disclosure Response and Credential Revocation (Sections 2.4-2.4.1)
+
 When a server cannot disable port `80` (for example, shared hostnames with unauthenticated pages):
+
 - **Return `403 Forbidden` (not `3xx`):** Servers SHOULD respond with HTTP status `403` (RFC 9110) to EVERY unencrypted request carrying any credential, regardless of whether the credential is valid.
 - **No validity oracle:** The server MUST return the exact same response over the insecure channel whether the presented credential is valid or invalid; any distinction MUST only appear on subsequent use over a secure channel.
 - **Immediate revocation (Section 2.4.1):** Servers SHOULD immediately revoke credentials (API keys, Bearer tokens, raw secrets) exposed over plaintext HTTP, and MAY report the revocation reason when the credential is next presented over HTTPS.

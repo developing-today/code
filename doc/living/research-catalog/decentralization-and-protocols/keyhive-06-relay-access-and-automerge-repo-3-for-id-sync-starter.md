@@ -35,7 +35,7 @@ Adopting **Keyhive** (`0.6` architecture introducing `Keyline`, `BeeKEM` CGKA ha
 
 ## Architecture, History & Evolution
 
-1. **From Document-ID-as-Capability to Convergent Capabilities (`Keyline`)**: Early `Automerge` apps relied on unguessable document URLs—if a URL leaked, the document became world-writable with no way to revoke a collaborator. Ink & Switch designed **Keyhive** around *convergent capabilities* (`concap`): a state-based CRDT certificate set (`Keyline`) that works offline and under network partitions without a central authorization server ([Keyhive Notebook 01](https://www.inkandswitch.com/keyhive/notebook/01/); [Keyhive Design Glossary](https://github.com/inkandswitch/keyhive/blob/main/design/glossary.md)).
+1. **From Document-ID-as-Capability to Convergent Capabilities (`Keyline`)**: Early `Automerge` apps relied on unguessable document URLs—if a URL leaked, the document became world-writable with no way to revoke a collaborator. Ink & Switch designed **Keyhive** around _convergent capabilities_ (`concap`): a state-based CRDT certificate set (`Keyline`) that works offline and under network partitions without a central authorization server ([Keyhive Notebook 01](https://www.inkandswitch.com/keyhive/notebook/01/); [Keyhive Design Glossary](https://github.com/inkandswitch/keyhive/blob/main/design/glossary.md)).
 2. **Concurrent Group Key Agreement (`BeeKEM`) & Causal Encryption**: Standard MLS/TreeKEM assumes a total-order delivery service. `BeeKEM` adapts TreeKEM's binary X25519 tree into an op-based CRDT (`CgkaBatch` applied in causal order) so concurrent offline additions, rotations, and revocations merge deterministically without a central sequencer, while `keyhive_content` implements Cryptree-like causal key derivation so a key to a chunk unlocks its causal predecessors ([Keyhive Notebook](https://www.inkandswitch.com/keyhive/notebook/); [This Month in Automerge: Nov 2026](https://automerge.org/blog/2026-november/)).
 3. **`Beelay` -> `Subduction` + `Sedimentree` in `automerge-repo 3.0`**: Instead of plugging raw network/storage adapters directly into `Repo` (v2), `automerge-repo 3.0` delegates persistence and sync to a `SedimentreeBackend` (`SubductionBackend`). `Sedimentree` slices the commit graph deterministically wherever commit hashes end in trailing zero bits (forming larger strata for older history and smaller chunks for recent tips). Each chunk is compressed and encrypted independently, enabling `Subduction` relays to reconcile diffs using only metadata hashes ([This Month in Automerge: Nov 2026](https://automerge.org/blog/2026-november/); [Automerge Storage Docs](https://automerge.org/docs/reference/under-the-hood/storage/)).
 
@@ -58,16 +58,16 @@ For `id`, every space-level permission topology (e.g., `Space -> Admin -> Device
 
 ## Benchmarks, Scaling & Architecture Comparison
 
-| Capability | Legacy `automerge-repo 2.x` | `automerge-repo 3.0` (`Subduction` Only) | `automerge-repo 3.0` + `Keyhive 0.6+` (`KeyhiveBackend`) |
-| :--- | :--- | :--- | :--- |
-| **Document ID Format** | 16-byte IDs | 32-byte IDs (16-byte legacy URLs accepted) | 32-byte IDs bound to Keyhive document identity |
-| **Relay Server Memory** | Often hydrates docs in RAM to run sync protocol | Low RAM: reconciles `Sedimentree` hashes/fragments | Low RAM: reconciles encrypted `Sedimentree` hashes only |
-| **Access Control** | Unguessable URL (all-or-nothing, non-revocable) | Custom app/transport auth | `Keyline` CRDT (`relay` / `read` / `edit` / `admin`) + revocation |
-| **Encryption** | Transport TLS only (server sees plaintext) | Transport TLS only (server sees plaintext) | E2EE via `BeeKEM` CGKA + `keyhive_content` causal keys |
-| **Key Rotation Cost** | N/A | N/A | `O(log N)` path updates (`17` encryptions for `100k` members) |
-| **Production Readiness** | Mature (legacy) | Released Dec 2026 (`v3.0`) | **Alpha** — external red-team audit pending (2027) |
+| Capability               | Legacy `automerge-repo 2.x`                     | `automerge-repo 3.0` (`Subduction` Only)           | `automerge-repo 3.0` + `Keyhive 0.6+` (`KeyhiveBackend`)          |
+| :----------------------- | :---------------------------------------------- | :------------------------------------------------- | :---------------------------------------------------------------- |
+| **Document ID Format**   | 16-byte IDs                                     | 32-byte IDs (16-byte legacy URLs accepted)         | 32-byte IDs bound to Keyhive document identity                    |
+| **Relay Server Memory**  | Often hydrates docs in RAM to run sync protocol | Low RAM: reconciles `Sedimentree` hashes/fragments | Low RAM: reconciles encrypted `Sedimentree` hashes only           |
+| **Access Control**       | Unguessable URL (all-or-nothing, non-revocable) | Custom app/transport auth                          | `Keyline` CRDT (`relay` / `read` / `edit` / `admin`) + revocation |
+| **Encryption**           | Transport TLS only (server sees plaintext)      | Transport TLS only (server sees plaintext)         | E2EE via `BeeKEM` CGKA + `keyhive_content` causal keys            |
+| **Key Rotation Cost**    | N/A                                             | N/A                                                | `O(log N)` path updates (`17` encryptions for `100k` members)     |
+| **Production Readiness** | Mature (legacy)                                 | Released Dec 2026 (`v3.0`)                         | **Alpha** — external red-team audit pending (2027)                |
 
-*Source grounding*: [This Month in Automerge: Nov 2026](https://automerge.org/blog/2026-november/), [This Month in Automerge: Dec 2026](https://automerge.org/blog/2026-december/), [Automerge Concepts](https://automerge.org/docs/reference/concepts/).
+_Source grounding_: [This Month in Automerge: Nov 2026](https://automerge.org/blog/2026-november/), [This Month in Automerge: Dec 2026](https://automerge.org/blog/2026-december/), [Automerge Concepts](https://automerge.org/docs/reference/concepts/).
 
 ## Trade-Offs, Failure Modes & Mitigations
 

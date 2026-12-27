@@ -34,6 +34,7 @@ A server MAY deploy EoQ alongside EoT or as a replacement for EoT, and clients M
 ### 3.1 EPP Data Unit Format (Section 5)
 
 To preserve transport pluggability with EoT (RFC 5734), every EPP data unit consists of:
+
 - **Total Length (32 bits, unsigned big-endian network byte order):** Total length of the data unit in octets, INCLUDING the 4-octet header itself. The XML payload length equals `Total Length - 4`.
 - **EPP XML Instance (variable length):** Exactly one complete EPP XML message. Batching multiple EPP commands in a single data unit is forbidden.
 
@@ -41,10 +42,10 @@ To preserve transport pluggability with EoT (RFC 5734), every EPP data unit cons
 
 Because QUIC streams are instantiated when data is sent, the client initializes an EoQ connection by sending an EoQ Connection Start Packet formatted as a Section 5 data unit whose payload is the exact 20-octet ASCII constant `"EoQ Connection Start"`:
 
-| Field | Length | Value |
-| --- | --- | --- |
-| Total Length | 4 octets (big-endian) | `0x00000018` (24 octets) |
-| Constant Payload | 20 octets (ASCII) | `"EoQ Connection Start"` |
+| Field            | Length                | Value                    |
+| ---------------- | --------------------- | ------------------------ |
+| Total Length     | 4 octets (big-endian) | `0x00000018` (24 octets) |
+| Constant Payload | 20 octets (ASCII)     | `"EoQ Connection Start"` |
 
 If the received Start Packet is invalid (for example, `Total Length != 24` or payload mismatch), the server MUST close that QUIC stream (and MAY send an error indication first).
 
@@ -67,6 +68,7 @@ If the received Start Packet is invalid (for example, `Total Length != 24` or pa
 ## 6. 0-RTT and Session Resumption Rules (Section 8.8)
 
 EPP commands fall into three classes: session management, queries, and transform commands.
+
 - **Strict 0-RTT restriction:** ONLY read-only EPP query commands MAY be sent in 0-RTT STREAM frames. Session management and transform commands MUST NOT use 0-RTT.
 - **Replay and privacy hygiene:** Clients SHOULD use TLS 1.3 resumption tickets only once (RFC 9846). Servers SHOULD issue tickets with a reasonable lifetime (for example, 6 hours) and SHOULD implement anti-replay protections per RFC 9846 Section 8.
 
