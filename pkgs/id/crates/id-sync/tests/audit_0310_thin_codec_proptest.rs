@@ -53,6 +53,7 @@ fn arb_message(room_id: String, sync_state: SyncState) -> impl Strategy<Value = 
             room_id: r2.clone(),
             epoch,
             head_seq,
+            sync_state: ss,
         }),
         (
             any::<u64>(),
