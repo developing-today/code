@@ -2,6 +2,7 @@
 // wallet and trusted origin. A decision narrows the existing host ceiling.
 // These signed receipts are evidence, never bearer credentials.
 import { check } from "./instrument.mjs";
+import { checkRideAlong } from "./conditions.mjs";
 import { admit, defaultBudget, runIsolated } from "./sandbox.mjs";
 import { permissionChannel } from "./permission-channel.mjs";
 
@@ -124,7 +125,8 @@ function selection(answer, declared, at, windowMs) {
  * Discarding this wallet session discards standing authority (fail closed).
  * The host supplies grants as a ceiling, never an app-supplied permission.
  */
-export function createLaunchPolicy({ user, keys, prompt, append, now = Date.now, windowMs = DEFAULT_WINDOW_MS }) {
+export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, now = Date.now, windowMs = DEFAULT_WINDOW_MS }) {
+  checkRideAlong(rideAlong, user);
   check(typeof user === "string" && user.length > 0 && user.length <= 128 && validTime(windowMs) &&
     typeof prompt === "function" && typeof append === "function", "launch-policy");
   const standing = new Map(), active = new Map();
@@ -224,7 +226,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, now = Date.now,
       // the full host ceiling separate from the initial user selection.
       const extra = host.escalation;
       run.openPermissions = extra ? (starting, abort) => permissionChannel(snapshot, {
-        actor: user, keys, now, appKey: extra.appKey, state: extra.state,
+        actor: user, keys, now, rideAlong, appKey: extra.appKey, state: extra.state,
         retain: extra.retain, pause: extra.pause, prompt: extra.prompt, classify: extra.classify,
         timeoutMs: extra.timeoutMs, cooldownMs: extra.cooldownMs, maxRequests: extra.maxRequests,
         windowMs: extra.windowMs, authority: run.authority, pins: run.pins, status: run.status,
@@ -264,7 +266,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, now = Date.now,
         ({ publisher, app, selected: [...selected], expires, uses, lastUsed, id,
           noAdditional: declared.noAdditional, expiresInMs: expires === null ? null : expires - at }));
   }
-  const policy = Object.freeze({ open, list, revoke, subscribe });
+  const policy = Object.freeze({ open, list, revoke, subscribe, owns: owner => owner === user });
   policies.add(policy);
   return policy;
 }
