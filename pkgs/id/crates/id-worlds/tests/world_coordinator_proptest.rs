@@ -5,14 +5,34 @@
 //! conflict rejection, cancellation fencing after export dispatch/observation,
 //! journal recovery equivalence, and jurisdiction partition enforcement.
 
+use std::path::Path;
+
+use id_worlds::host::{HostFile, WorldRecord};
 use id_worlds::world::{
     Coordinator, CoordinatorError, EntityOwner, ExportReceipt, HandoffStage, ImportReceipt,
     ObserveOutcome, ReconcileOutcome, STUCK_THRESHOLD_MS, TransitStage,
 };
 use proptest::prelude::*;
 
+/// Build a `WorldRecord` carrying `jurisdiction` through the public
+/// catalog seam (`HostFile::bind_jurisdiction`), as current production
+/// requires for `Coordinator::new_for_world`.
+fn world_with_jurisdiction(jurisdiction: &str) -> WorldRecord {
+    let mut host = HostFile::empty(Path::new("/srv/id-worlds"));
+    host.worlds
+        .insert("arena".to_owned(), WorldRecord::default());
+    host.bind_jurisdiction("arena", jurisdiction).unwrap();
+    host.worlds.remove("arena").unwrap()
+}
+
 fn arb_id() -> impl Strategy<Value = String> {
     "[a-z][a-z0-9_-]{1,15}"
+}
+
+/// Jurisdiction labels are restricted by production validation to
+/// lowercase ASCII letters, digits and `-` (no `_`).
+fn arb_jurisdiction() -> impl Strategy<Value = String> {
+    "[a-z][a-z0-9-]{1,15}"
 }
 
 fn arb_hex_digest() -> impl Strategy<Value = String> {
@@ -122,7 +142,7 @@ proptest! {
         let Ok(completion) = coord.complete(&handoff_id) else {
             return Err(TestCaseError::fail("complete failed"));
         };
-        prop_assert_eq!(completion.entity_ref, entity);
+        prop_assert_eq!(completion.entity_ref, entity.clone());
         prop_assert_eq!(completion.source_region, source_region);
         prop_assert_eq!(completion.target_region, target_region);
         prop_assert_eq!(completion.new_owner_epoch, init_owner_epoch.saturating_add(1));
@@ -286,8 +306,8 @@ proptest! {
     /// to `TransitStage::Stuck` at `STUCK_THRESHOLD_MS`.
     #[test]
     fn jurisdiction_enforcement_and_stuck_transit_stage(
-        world_jurisdiction in arb_id(),
-        other_jurisdiction in arb_id(),
+        world_jurisdiction in arb_jurisdiction(),
+        other_jurisdiction in arb_jurisdiction(),
         entity in arb_id(),
         source_region in arb_id(),
         target_region in arb_id(),
@@ -299,7 +319,8 @@ proptest! {
         prop_assume!(world_jurisdiction != other_jurisdiction);
         prop_assume!(source_region != target_region);
 
-        let Ok(mut coord) = Coordinator::new_for_world(1, &world_jurisdiction) else {
+        let world = world_with_jurisdiction(&world_jurisdiction);
+        let Ok(mut coord) = Coordinator::new_for_world(&world, &world_jurisdiction, 1) else {
             return Err(TestCaseError::fail("new_for_world failed"));
         };
         prop_assert_eq!(coord.world_jurisdiction(), Some(world_jurisdiction.as_str()));
