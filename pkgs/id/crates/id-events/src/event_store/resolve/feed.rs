@@ -1,13 +1,13 @@
 //! Account membership derived from the event store in one read snapshot.
-//! Only the settled, account-key group.op profile has an unambiguous
-//! mapping to both p2panda-auth and document access history.
+//! Account roles come exclusively from signed group.op actions. A signed
+//! group.event can separately carry the administrator's choice of scheme.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::super::{EventStore, EventStoreStorage, compaction, ingest};
-use super::{AuthId, GroupEvent, GroupRole, Hash, Membership, StoreError, author_of,
+use super::{AuthId, GroupEvent, GroupRole, Hash, StoreError, author_of,
     bridge_action, corrupt, load, resolve, role_of};
-use crate::groups::{Outcome, fold};
+use crate::groups::{Body, Outcome, Policy, event, fold};
 use id_core::membership::body::{TAG, decode_body};
 
 // Document admission replays every prefix to catch intervening removals.
@@ -15,8 +15,11 @@ use id_core::membership::body::{TAG, decode_body};
 const MAX_EVENTS: usize = 256;
 
 impl<B: EventStoreStorage> EventStore<B> {
-    /// Reconstruct the complete applied account membership operations of
-    /// one group in deterministic causal order. IDs are signed header hashes.
+    /// Reconstruct the complete applied account membership operations
+    /// and encryption policy of one group in causal order. The policy
+    /// carrier must be a canonical group.event signed by the group admin,
+    /// with a matching author, group and signed frontier. Its inner ID
+    /// is local to the payload. All output IDs are signed header hashes.
     /// The caller must independently synchronize the store, serialize its
     /// use with ingest and pin the signed document access frontier.
     ///
@@ -30,14 +33,18 @@ impl<B: EventStoreStorage> EventStore<B> {
         self.db.with_read(|rows| {
             let (stored, forks, headers) = load(rows)?;
             let residue = compaction::load_residue_rows(rows)?;
-            let resolved = resolve(&stored, &forks, &headers, &residue)?;
-            let Some(layer) = resolved.membership.as_ref().filter(|m| m.has_group(*group)) else {
+            let mut resolved = resolve(&stored, &forks, &headers, &residue)?;
+            let Some(layer) = resolved.membership.as_mut().filter(|m| m.has_group(*group)) else {
                 return Ok(None);
             };
             let Some(view) = resolved.projection.as_ref().and_then(|p| p.group(group)) else {
                 return Ok(None);
             };
             let mut selected = BTreeMap::new();
+            let Some(creator) = stored.iter().find(|s| s.event.id == *group) else {
+                return Ok(None);
+            };
+            let admin = author_of(&creator.event);
             for item in &stored {
                 let event = &item.event;
                 let ext = &event.header.extensions;
@@ -50,8 +57,22 @@ impl<B: EventStoreStorage> EventStore<B> {
                 // Decoding the stored header verified its signature. Recheck the
                 // exact body here. An actions-table entry alone can also come
                 // from ingest_with_action, which is not proof of authorship.
-                if item.action.is_none() && ext.kind != TAG && event.header.payload_hash.is_none() {
-                    continue;
+                if item.action.is_none() {
+                    if ext.kind != TAG && ext.kind != event::TAG && event.header.payload_hash.is_none() {
+                        continue;
+                    }
+                    // A withheld payload could conceal a pending removal.
+                    // An unprivileged sender cannot introduce one and must
+                    // not be able to freeze a group with a bare header.
+                    if author_of(event) != admin {
+                        let mut after = ext.after.clone();
+                        after.extend(event.header.backlink);
+                        let authority = layer.access_at_position(&after, *group, author_of(event))
+                            .map_err(|err| corrupt(err.to_string()))?;
+                        if !authority.is_some_and(|role| role.is_manage()) {
+                            continue;
+                        }
+                    }
                 }
                 let Some(body) = rows.get("bodies", event.id.as_bytes())? else {
                     return Ok(None);
@@ -61,6 +82,31 @@ impl<B: EventStoreStorage> EventStore<B> {
                 let action = decode_body(&body).map_err(|err| corrupt(err.to_string()))?;
                 if action != item.action {
                     return Ok(None);
+                }
+                if ext.kind == event::TAG {
+                    // This profile has one admin, the creator. The fold
+                    // checks that authority again at the causal position.
+                    if author_of(event) != admin {
+                        if action.is_some() {
+                            return Ok(None);
+                        }
+                        continue;
+                    }
+                    let Ok(wire) = event::decode(&body) else { return Ok(None) };
+                    let event::EventBody::Group(Body::Policy(policy)) = wire.body else {
+                        continue;
+                    };
+                    if wire.author != admin || wire.group != Some(*group) || ext.after != wire.after
+                        || wire.after.is_empty() || selected.len() == MAX_EVENTS
+                        || policy != (Policy { scheme: policy.scheme.clone(), ..Policy::default() })
+                    {
+                        return Ok(None);
+                    }
+                    selected.insert(event.id, GroupEvent {
+                        id: event.id, author: admin, group: Some(*group),
+                        after: Vec::new(), at: wire.at, body: Body::Policy(policy),
+                    });
+                    continue;
                 }
                 let Some(action) = action else {
                     if ext.kind == TAG {
@@ -76,9 +122,19 @@ impl<B: EventStoreStorage> EventStore<B> {
                 };
                 selected.insert(event.id, mapped);
             }
-            let Some(events) = ordered(layer, selected) else { return Ok(None) };
+            let mut parents = HashMap::new();
+            for event in stored.iter().map(|s| &s.event).chain(headers.iter()) {
+                parents.insert(event.id, (event.header.extensions.after.as_slice(), event.header.backlink));
+            }
+            for item in &residue {
+                parents.insert(item.id, (item.after.as_slice(), item.backlink));
+            }
+            let Some(events) = ordered(&parents, selected) else { return Ok(None) };
             let Ok(settled) = fold(&events) else { return Ok(None) };
-            if settled.group(group) != Some(view)
+            let Some(projected) = settled.group(group) else { return Ok(None) };
+            let mut expected = view.clone();
+            expected.policy.scheme.clone_from(&projected.policy.scheme);
+            if projected != &expected
                 || events.iter().any(|e| settled.outcome(&e.id) != Some(&Outcome::Applied))
             {
                 return Ok(None);
@@ -96,30 +152,36 @@ impl<B: EventStoreStorage> EventStore<B> {
     }
 }
 
-// Use the admission gate's per-group causal frontier, including backlinks
-// and paths through content. Contract refused placeholders to their parents.
-fn ordered(layer: &Membership, mut pending: BTreeMap<Hash, GroupEvent>) -> Option<Vec<GroupEvent>> {
+// Contract the same signed edges as the admission layer, passing through
+// unrelated content, other groups, compacted history and refused operations.
+// Retain policy nodes too, since group.op itself cannot express a scheme.
+fn ordered(
+    parents: &HashMap<Hash, (&[Hash], Option<Hash>)>,
+    mut pending: BTreeMap<Hash, GroupEvent>,
+) -> Option<Vec<GroupEvent>> {
     let ids: BTreeSet<Hash> = pending.keys().copied().collect();
     for event in pending.values_mut() {
-        let mut stack = layer.dependencies(&event.id)?.to_vec();
+        let mut stack = vec![event.id];
         let mut seen = BTreeSet::new();
         while let Some(id) = stack.pop() {
             if !seen.insert(id) {
                 continue;
             }
-            if ids.contains(&id) {
+            if id != event.id && ids.contains(&id) {
                 event.after.push(id);
             } else {
-                stack.extend_from_slice(layer.dependencies(&id)?);
+                let (after, backlink) = parents.get(&id)?;
+                stack.extend_from_slice(after);
+                stack.extend(*backlink);
             }
         }
         event.after.sort_unstable();
     }
     let mut events = Vec::with_capacity(pending.len());
     while !pending.is_empty() {
-        let id = pending.iter().find(|(_, event)| {
+        let (&id, _) = pending.iter().find(|(_, event)| {
             event.after.iter().all(|id| !pending.contains_key(id))
-        })?.0.to_owned();
+        })?;
         events.push(pending.remove(&id)?);
     }
     Some(events)

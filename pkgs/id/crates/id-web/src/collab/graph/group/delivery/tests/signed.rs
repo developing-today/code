@@ -218,3 +218,79 @@ fn signed_membership_and_cold_replica_gate_live_group_delivery() -> Result<()> {
     assert_eq!(first.audit_at(true, Position::default())?.1.author, hex_encode(&key(2)));
     Ok(())
 }
+
+#[test]
+fn signed_internal_opt_in_requires_the_admin_and_current_encryption_keys() -> Result<()> {
+    use id_events::groups::{Body as GroupBody, Event, Policy, event};
+    let paths = [tempfile::tempdir()?, tempfile::tempdir()?];
+    let mut a = EventStore::open(paths[0].path(), WaitingLimits::default(), 0)?;
+    let mut b = EventStore::open(paths[1].path(), WaitingLimits::default(), 0)?;
+    let g = ingest([&mut a, &mut b], None, 0, None, &operation("create", 3, 1)?)?;
+    let owner = format!("content/raw-blake3-256.{}", g.to_hex());
+    let d = Descriptor::new(&"44".repeat(32), "group", &owner, "rich", &owner, "internal")?;
+    let opening = Session {
+        doc: d.id()?, session: "internal".into(), host: hex_encode(&key(99)),
+        initial_head: d.origin.clone(), initial_version: 0,
+    };
+    let admin = signer(1);
+    let base = AccessChange { signer: &admin, at_ms: 1_000, ceiling: TIER, expected_head: None };
+    let mut log = DocumentLog::open(paths[0].path().join("internal.redb"))?;
+    let mut doc = SignedGroup::new(&a, &mut log, &d, g)?;
+    let initial = doc.membership(g, base)?;
+    let hints = directory(&opening, &d.origin, &initial)?;
+    let live = Live { directory: &hints, carrier: Carrier::Iroh, opening: &opening,
+        position: Position::default(), actor: key(1), host: key(99), leaf: None,
+        now_ms: 30_000, ceiling: "internal" };
+    let allow = |_: &Key, tier: &str| tier == "internal";
+    let words = frame(0)?;
+    let clear = doc.send(live, &admin, &words, None, allow)?;
+    assert!(clear.audit(false).is_ok());
+    assert!(clear.audit(true).is_err());
+
+    let scheme = Scheme { name: encryption::DATASCHEME.into(), version: encryption::SCHEME_V1 };
+    let mut policy = Event {
+        id: Hash::from_bytes([0; 32]), author: key(1), group: Some(g),
+        after: vec![g], at: Some(31),
+        body: GroupBody::Policy(Policy { scheme: Some(scheme), ..Policy::default() }),
+    };
+    policy.id = Hash::digest(serde_json::to_vec(&policy)?);
+    let bytes = event::encode(&policy)?;
+    let ext = ChainExt {
+        kind: event::TAG.into(), group: Some(g), after: vec![g],
+        tag: None, document: None, removes: None, note: None, link: None,
+        checkpoint: None, rotation: None, chat: None, anchor: None, thread: None,
+    };
+    // An outsider with a matching body and no admin signature cannot
+    // impose a policy or stall access by sending a header alone.
+    let other = p2panda_core::SigningKey::from_bytes(&[99; 32]);
+    let lie = chain::sign(&other, 0, None, Some(&bytes), ext.clone())?;
+    a.ingest(&lie.bytes, 0)?;
+    a.ingest_with_body(&lie.bytes, Some(&bytes), 0)?;
+    b.ingest(&lie.bytes, 0)?;
+    assert_eq!(a.membership_history(&g)?.context("admin")?.len(), 1);
+    assert_eq!(a.membership_history(&g)?, b.membership_history(&g)?);
+    let account = p2panda_core::SigningKey::from_bytes(&[1; 32]);
+    let signed = chain::sign(&account, 1, Some(g), Some(&bytes), ext)?;
+    for store in [&mut a, &mut b] {
+        store.ingest(&signed.bytes, 0)?;
+        assert!(store.membership_history(&g)?.is_none());
+        store.ingest_with_body(&signed.bytes, Some(&bytes), 0)?;
+    }
+    assert_eq!(a.membership_history(&g)?, b.membership_history(&g)?);
+    let change = AccessChange { at_ms: 31_000, expected_head: Some(tip(&log, &opening)?), ..base };
+    let mut doc = SignedGroup::new(&a, &mut log, &d, g)?;
+    assert!(doc.membership(lie.id, change).is_err());
+    let opted = doc.membership(signed.id, change)?;
+    let new_hints = directory(&opening, &d.origin, &opted)?;
+    let current = Live { directory: &new_hints, now_ms: 31_000, ..live };
+    assert!(doc.send(current, &admin, &words, None, allow).is_err());
+    let mut keys = devices(&doc.audience(&opening, key(1), check(31), allow)?, &[1, 3])?;
+    let [writer, reader] = keys.as_mut_slice() else { anyhow::bail!("devices") };
+    assert!(doc.join(live, Some(writer), allow).is_err());
+    let packet = doc.send(current, &admin, &words, Some(writer), allow)?;
+    assert_eq!(packet.audit(true)?.1.authority, opted);
+    let viewer = Live { actor: key(3), ..current };
+    assert!(doc.receive(viewer, &clear, Some(reader), allow).is_err());
+    assert_eq!(doc.receive(viewer, &packet, Some(reader), allow)?.frame, words);
+    Ok(())
+}
