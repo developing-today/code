@@ -4,7 +4,7 @@
 import { appPolicy } from "./app-policy.mjs";
 import { bundleAccess } from "./bundle-admission.mjs";
 import { verifyObject } from "./bundle-terms.mjs";
-import { cycleId, cycleIntent, verifyContractProof } from "./contract-proof.mjs";
+import { cycleId, cycleIntent, joinedContract, verifyContractProof } from "./contract-proof.mjs";
 import { ContractStages, stagePlan } from "./contract-stages.mjs";
 import { ContractBook, isContractOrder } from "./contract-terms.mjs";
 import { CycleDecisions } from "./cycle-decision.mjs";
@@ -39,7 +39,7 @@ function prepareUnit(ledger, contract, step, all, decisions) {
     return ledger.env.CYCLE === decisions && ledger.tip().tip === previous &&
       admission.current() && access.unused(intent);
   };
-  const cash = [], opened = new Set();
+  const cash = [], opened = new Map();
   const permitted = op => access.current(op.kind === "hold" || op.kind === "release" ?
     { ...op, kind: "transfer" } : op);
   let staged = { accounts: new Map(), holds: new Map(), outputs: [], reversed: new Set() };
@@ -47,7 +47,7 @@ function prepareUnit(ledger, contract, step, all, decisions) {
   return {
     unit, proposal, tx_id, active,
     current: () => active() && index === ops.length && ops.every(permitted) && staged.addressesCurrent?.() !== false,
-    async next() {
+    async next(origin = contract.id) {
       const op = ops[index++];
       check(permitted(op));
       if (op.kind === "object-transfer") {
@@ -55,11 +55,13 @@ function prepareUnit(ledger, contract, step, all, decisions) {
         verifyObject(op, await access.object(op));
         return;
       }
-      if (op.kind === "hold") opened.add(op.hold_id);
+      if (op.kind === "hold") opened.set(op.hold_id, origin);
       // Only these parties signed both this reservation and its release.
       // Existing market, exchange and unrelated holds stay operator-only.
-      if (op.kind === "release" && !opened.has(op.hold_id))
-        check(ledger.load("cycle-hold:" + op.hold_id) === contract.id && ledger.hold(op.hold_id)?.custodian === op.from);
+      if (op.kind === "release" && !opened.has(op.hold_id)) {
+        check(ledger.load("cycle-hold:" + op.hold_id) === origin && ledger.hold(op.hold_id)?.custodian === op.from);
+        opened.set(op.hold_id, origin);
+      }
       cash.push(op);
       staged = ledger.stagePayments(cash, at, policy.fees, tx_id);
     },
@@ -74,7 +76,7 @@ function prepareUnit(ledger, contract, step, all, decisions) {
       const tx = { ...result.record, signature: result.signature, ops };
       const journal = await ledger.prepareJournal(tx, result, proposal_hash, staged);
       await ledger.schedule(at);
-      const write = { previous, accounts: [...staged.accounts], holds: [...staged.holds], tx, journal, proposal };
+      const write = { previous, accounts: [...staged.accounts], holds: [...staged.holds], origins: [...opened], tx, journal, proposal };
       const hash = pin(write);
       check(active());
       ledger.save(pending, { id, hash, write });
@@ -83,11 +85,22 @@ function prepareUnit(ledger, contract, step, all, decisions) {
   };
 }
 
-async function prepare(step, ledgers, decisions, trust) {
-  const { order, stages, actors, position, attempt, at } = step;
+function reference(order) {
   check(isContractOrder(order) && order.current());
-  const contract = { id: step.contract, order: order.id, attempt, position, epoch: order.epoch,
-    action: order.action, actors, unbounded: order.terms.unbounded };
+  return { id: order.contract, order: order.id, attempt: order.attempt, position: order.index, epoch: order.epoch,
+    action: order.action, actors: order.actors, unbounded: order.terms.unbounded };
+}
+
+async function prepare(step, ledgers, decisions, trust) {
+  const { stages, orders, at } = step;
+  const contract = orders ? joinedContract(orders.map(reference)) : reference(step.order);
+  if (orders) {
+    const ends = orders.map(o => o.terms.expires).filter(n => n !== null);
+    const terms = { unit: step.unit, expires: ends.length ? Math.min(...ends) : null };
+    const proof = { components: orders.map(o => o.proof) };
+    check(new TextEncoder().encode(JSON.stringify(proof)).length <= 768 * 1024);
+    step = { ...step, order: { terms, proof } };
+  }
   const id = cycleId(contract);
   check(!decisions.decision(id));
   const all = stages.flatMap(s => s.ops);
@@ -103,7 +116,7 @@ async function prepare(step, ledgers, decisions, trust) {
   for (const [index, stage] of stages.entries()) {
     if (!step.check(index)) return { failure: "condition", index, reason: "condition-unmet", current };
     try {
-      for (const op of stage.ops) await parts.get(op.unit ?? step.unit).next();
+      for (const op of stage.ops) await parts.get(op.unit ?? step.unit).next(stage.origin);
     } catch (error) {
       if (!(error instanceof LedgerError)) throw error;
       return { failure: "leg", index, reason: error.message, current };
@@ -120,7 +133,8 @@ async function prepare(step, ledgers, decisions, trust) {
       const saved = ledgers.get(unit).load(pending);
       return saved?.id === id && saved.hash === hash && pin(saved.write) === hash;
     }),
-    commit: () => decisions.commit({ id, contract: contract.id, submission_id, digest, transactions }),
+    commit: () => decisions.commit({ id, contract: contract.id, submission_id, digest, transactions },
+      contract.components?.map(c => c.id)),
     deliver: () => deliverCycle(decisions.decision(id), ledgers, decisions, trust.afterApply),
   };
 }
@@ -132,13 +146,19 @@ export function cycleContracts(storage, trust) {
   const stages = new ContractStages(storage, { rate: trust.rate, now: trust.now,
     prepare: step => prepare(step, running.get(step.contract), decisions, trust) });
   const book = new ContractBook(storage, { ...trust, inFlight: id => stages.inFlight(id),
-    totals: id => stages.totals(id), execute: order => enter(order.contract, order) });
+    totals: id => stages.totals(id), execute: order => enter(order.contract, order),
+    join: orders => enter(orders[0].contract, null, orders) });
 
-  async function enter(id, order) {
-    const { terms } = book.head(id);
-    const plan = stagePlan(terms.template, { platformRate: () => true });
-    const units = [...new Set(plan.flatMap(step => step.stages.flatMap(leaf =>
-      leaf.ops.map(op => op.unit ?? terms.unit))))].sort();
+  async function enter(id, order, orders) {
+    const ids = orders ? orders.map(item => item.contract) : [id];
+    const pendingFor = () => new Map(ids.flatMap(key => decisions.pending(key).map(d => [d.id, d])));
+    const required = ids.flatMap(key => {
+      const { terms } = book.head(key);
+      const plan = stagePlan(terms.template, { platformRate: () => true });
+      return plan.flatMap(step => step.stages.flatMap(leaf => leaf.ops.map(op => op.unit ?? terms.unit)));
+    });
+    for (const d of pendingFor().values()) required.push(...d.transactions.map(t => t.unit));
+    const units = [...new Set(required)].sort();
     const ledgers = new Map();
     async function acquire(index) {
       if (index < units.length) {
@@ -154,8 +174,11 @@ export function cycleContracts(storage, trust) {
       check(!running.has(id));
       running.set(id, ledgers);
       try {
-        for (const decision of decisions.pending(id))
+        for (const decision of pendingFor().values())
           await deliverCycle(decision, ledgers, decisions, trust.afterApply);
+        if (orders) return await stages.joined(orders);
+        const state = book.head(id);
+        if (!order && state.running && !state.execution.length) return state;
         return await (order ? stages.run(order, book) : stages.recover(book, id));
       } finally { running.delete(id); }
     }

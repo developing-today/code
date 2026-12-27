@@ -47,7 +47,10 @@ export class CycleDecisions {
     this.#sql(`CREATE TABLE IF NOT EXISTS cycle_applied(
       decision TEXT NOT NULL REFERENCES cycle_decisions(id), unit TEXT NOT NULL, hash TEXT NOT NULL,
       PRIMARY KEY(decision,unit))`);
-    for (const table of ["cycle_decisions", "cycle_applied"]) {
+    this.#sql(`CREATE TABLE IF NOT EXISTS cycle_members(
+      contract TEXT NOT NULL, decision TEXT NOT NULL REFERENCES cycle_decisions(id),
+      PRIMARY KEY(contract,decision))`);
+    for (const table of ["cycle_decisions", "cycle_applied", "cycle_members"]) {
       for (const action of ["UPDATE", "DELETE"])
         this.#sql(`CREATE TRIGGER IF NOT EXISTS retain_${table}_${action}
           BEFORE ${action} ON ${table} BEGIN SELECT RAISE(ABORT,'immutable cycle'); END`);
@@ -67,13 +70,17 @@ export class CycleDecisions {
 
   #sql(query, ...args) { return this.#storage.sql.exec(query, ...args).toArray(); }
 
-  commit(input) {
+  commit(input, members = []) {
     const record = capture(input);
     const existing = this.decision(record.id);
     const body = JSON.stringify(record);
     if (existing) check(JSON.stringify(existing) === body);
     else this.#sql("INSERT INTO cycle_decisions VALUES(?,?,?,?,?)",
       record.id, record.contract, record.submission_id, body, commitment("cycle-decision", record));
+    for (const contract of members) {
+      check(graph(contract));
+      this.#sql("INSERT OR IGNORE INTO cycle_members VALUES(?,?)", contract, record.id);
+    }
     return true;
   }
 
@@ -117,12 +124,13 @@ export class CycleDecisions {
 
   pending(contract) {
     check(graph(contract));
-    const ids = this.#sql(`SELECT d.id FROM cycle_decisions d WHERE contract=? AND
+    const ids = this.#sql(`SELECT d.id FROM cycle_decisions d
+      WHERE (contract=? OR d.id IN (SELECT decision FROM cycle_members WHERE contract=?)) AND
       (SELECT COUNT(*) FROM cycle_applied a WHERE a.decision=d.id)<>json_array_length(d.body,'$.transactions')
-      ORDER BY d.rowid`, contract);
+      ORDER BY d.rowid`, contract, contract);
     return freeze(ids.map(({ id }) => {
       const record = this.decision(id);
-      check(record.contract === contract && this.#applied(record).size < record.transactions.length);
+      check(this.#applied(record).size < record.transactions.length);
       return record;
     }));
   }
