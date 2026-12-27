@@ -714,11 +714,19 @@ pub(crate) fn claim_pick_once(
         } else {
             default_pick_predicate()
         };
+        // The full predicates below still govern eligibility. Explicitly
+        // expose their implied status set so D1 can seek its existing index.
+        // Break exact priority/age ties by id, not by status index order.
+        let pick_status = if handoff_pick {
+            "status = 'handed_off'"
+        } else {
+            "status IN ('queued', 'parked', 'handed_off')"
+        };
         let pick_sql = format!(
-            "SELECT id FROM tasks WHERE 1=1 \
+            "SELECT id FROM tasks WHERE {pick_status} \
            AND payload IS NOT NULL AND payload <> '' AND payload <> '{{}}' \
            AND ( {pick_predicate} ) {PLATFORM_LIMIT_PICK_CLAUSE}{} \
-         ORDER BY (priority IS NULL), priority ASC, created_at ASC LIMIT 1",
+         ORDER BY (priority IS NULL), priority ASC, created_at ASC, id ASC LIMIT 1",
             scope.sql
         );
         let budget_arg = match remaining_budget_minutes {
