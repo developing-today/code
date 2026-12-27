@@ -1,0 +1,199 @@
+{
+  "task": {
+    "id": 12945,
+    "queue": "repo-health-opencode-pilot",
+    "title": "fix(ai): claude-code provider OAuth renewal — refresh + mandatory atomic write-back (#1818)",
+    "priority": 30,
+    "status": "done",
+    "dedupe_key": "repo-health:v1:fix:developing-today-forks/opencode:issue:1818",
+    "created_at": "2026-11-08T05:42:38Z",
+    "not_before": null,
+    "worker_id": "repo-worker-opencode",
+    "claimed_at": "2026-11-08T12:40:57Z",
+    "lease_until": null,
+    "lane_id": "3fe37e8a-c61b-419c-9e97-769ecd264d5d",
+    "platform": null,
+    "attempts": 4,
+    "max_attempts": 1000,
+    "claim_provider": null,
+    "claim_model": null,
+    "claim_variant": null,
+    "claim_session_id": null,
+    "resume_session_id": null,
+    "progress": {
+      "lane": "opencode",
+      "execution_lane": "opencode",
+      "next": "poll CI up to 5 minutes, then park if pending",
+      "last_checkpoint": {
+        "stage": "pr_opened",
+        "at": "2026-11-08T12:46:15Z"
+      },
+      "origin": "openchamber-scheduled-lane",
+      "lane_id": "3fe37e8a-c61b-419c-9e97-769ecd264d5d",
+      "artifact": "https://github.com/developing-today-forks/opencode/pull/2126",
+      "branch": "queue/12945-1818-claude-code-oauth-renewal",
+      "worktree": "/home/user/git/fleet/12945-1818-claude-code-oauth-renewal",
+      "base": "origin/main a34791c203",
+      "tests": "claude-code-auth 42 pass; claude-code 11 pass; quota 188 pass; typecheck clean; oxlint 0; prettier applied",
+      "pr": 2126
+    },
+    "payload": {
+      "schema": "repo-task/v1",
+      "kind": "small_fix",
+      "repo": "developing-today-forks/opencode",
+      "issue": {
+        "number": 1818,
+        "url": "https://github.com/developing-today-forks/opencode/issues/1818",
+        "title": "claude-code provider: no OAuth renewal — emulation depends on the real CLI keeping ~/.claude/.credentials.json fresh",
+        "state_checked_at": "2026-11-08T05:43:00Z"
+      },
+      "problem": "The claude-code provider performs no OAuth renewal: parseCredentialsFile reads only accessToken + expiresAt, and an expired file credential fails loudly (expiredMessage) even though a valid single-use refresh token sits in the same file. The sign-in half landed in PR #1861 (closes #1852); the renewal half (queue task 10996) never merged. Implement refresh + mandatory atomic write-back using the already-merged writeCredential helper.",
+      "evidence": [
+        "Triage task 11856 (2026-11-08, lane 3fe37e8a-c61b-419c-9e97-769ecd264d5d) re-verified on main f7152ad4f1: packages/ai/src/providers/claude-code-auth.ts parseCredentialsFile destructures only accessToken + expiresAt; no refresh code exists anywhere in packages/ai.",
+        "PR #1861 merged 2026-11-06T16:32:28Z added beginClaudeCodeSignIn + writeCredential (atomic temp+rename, 0600, full claudeAiOauth blob, unrelated fields preserved) — the shared write seam this fix must reuse.",
+        "Issue #1818 triage (task 10990, 2026-11-06) LIVE PROBE verdict: Anthropic rotates the Claude Code client's refresh token on every refresh (original token returns 400 invalid_grant afterwards). Endpoint POST https://platform.claude.com/v1/oauth/token, client_id 9d1c250a-e61b-44d9-88ed-5944d1962f5e, form-encoded grant_type=refresh_token, snake_case response. Memory-only refresh is therefore NOT viable; refresh and write-back must be one atomic operation with no discard path.",
+        "Issue #1818 design comment (2026-11-06) fixes the failure rule: exchange succeeds + write-back fails => discard the rotated pair, named error, file untouched, no in-memory-only credential (an unpersisted rotated token is a burned login).",
+        "Queue task 10996 (the original fix packet) was parked by a code-lane worker that never performed implementation or PR work; no branch or open PR for renewal exists (git branch -a and gh pr list checked 2026-11-08)."
+      ],
+      "acceptance": [
+        "parseCredentialsFile reads refreshToken (and refreshTokenExpiresAt when present) from the claudeAiOauth blob; ClaudeCodeCredential exposes refreshToken.",
+        "On an expired (or near-expiry) credentials-file credential, the provider performs exactly ONE refresh-token exchange against the OAuth token endpoint with the Claude Code client identity, form-encoded, and writes the full rotated credential set back through writeCredential (atomic temp+rename, 0600, unrelated fields preserved) BEFORE the new access token is used.",
+        "A successful exchange whose write-back fails discards the rotated tokens, leaves the file untouched, and raises a named token-free error; no in-memory-only credential is retained.",
+        "A failed refresh (invalid_grant, transport, non-200) keeps the fail-loud floor: a named, actionable error naming the in-product claude-code sign-in; tokens are never logged.",
+        "Concurrent expired requests share exactly one inflight refresh exchange.",
+        "The CLAUDE_CODE_OAUTH_TOKEN env fall-through (#1752) and the explicit config/accessToken overrides are unchanged.",
+        "Tests cover: refresh+write-back round-trip (rotated pair persisted, resolveCredential returns the new token); write-failure injection (tokens discarded, file byte-identical, named error); invalid_grant (named re-login error, no write); concurrent expired requests (one exchange); refreshToken absent (today's expiredMessage behavior preserved); tokens never logged.",
+        "packages/ai typecheck, oxlint, and prettier clean; bun test test/provider/claude-code-auth.test.ts and test/provider/claude-code.test.ts pass."
+      ],
+      "scope": {
+        "include": [
+          "packages/ai/src/providers/claude-code-auth.ts (parseCredentialsFile, resolveCredential/loadCredentialEffect, new refresh helper reusing writeCredential)",
+          "packages/ai/test/provider/claude-code-auth.test.ts",
+          "Header comment updates in claude-code-auth.ts that currently state the provider deliberately does not refresh"
+        ],
+        "exclude": [
+          "Sign-in initiation (already landed in PR #1861 / #1852)",
+          "packages/ai/src/quota/providers/claude.ts (quota side; may consume the refreshed file as a regression check only)",
+          "Any second credential store: ~/.claude/.credentials.json stays the single canonical store",
+          "Live interop verification against a real claude.ai login (cannot run in CI; mocked-endpoint tests cover the contract)"
+        ]
+      },
+      "tests": [
+        "bun test packages/ai/test/provider/claude-code-auth.test.ts",
+        "bun test packages/ai/test/provider/claude-code.test.ts",
+        "bun test packages/ai/test/quota.test.ts (credential resolution regression)",
+        "bun run typecheck (packages/ai); oxlint + prettier --check on changed files"
+      ],
+      "risk": {
+        "level": "medium",
+        "flags": ["credential-write-path", "single-use-refresh-token", "burned-login-hazard", "done-task-only-audit"]
+      },
+      "priority_reason": "Remainder of a partially landed issue (#1818) whose fix task never landed; the provider's liveness silently depends on the real CLI being run every ~8h. Medium risk: a refresh whose rotated result is dropped burns the shared login, so the write-back must be atomic and tested.",
+      "timebox_minutes": 45,
+      "max_attempts": 3,
+      "context_refs": [
+        "https://github.com/developing-today-forks/opencode/issues/1818",
+        "https://github.com/developing-today-forks/opencode/pull/1861",
+        "https://github.com/developing-today-forks/opencode/issues/1852",
+        "https://github.com/developing-today/code/issues/7016"
+      ],
+      "dedupe": {
+        "checked_at": "2026-11-08T05:43:00Z",
+        "basis": "Enqueued by triage task 11856 (OpenChamber scheduled lane 3fe37e8a-c61b-419c-9e97-769ecd264d5d) after the done-task-only audit; no live equivalent exists (task 10996 is parked in repo-health-code-shadow with no implementation; no open renewal PR)."
+      }
+    },
+    "park_kind": null,
+    "wait_kind": null,
+    "ready_condition": null,
+    "last_error": null,
+    "blocked_deps": null,
+    "dep_next_recheck_at": null,
+    "dep_blocked_until": null,
+    "labels": [],
+    "labels_synced_at": null
+  },
+  "notes": [],
+  "note_count": 0,
+  "history": [
+    {
+      "id": 30421,
+      "kind": "claimed",
+      "created_at": "2026-11-08T09:55:45Z",
+      "session_id": null,
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim_repo_task_turso"
+    },
+    {
+      "id": 32786,
+      "kind": "lease_expired",
+      "created_at": "2026-11-08T10:40:46Z",
+      "session_id": null,
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "expire_leases"
+    },
+    {
+      "id": 33235,
+      "kind": "claimed",
+      "created_at": "2026-11-08T10:49:17Z",
+      "session_id": null,
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim_repo_task_turso"
+    },
+    {
+      "id": 35834,
+      "kind": "lease_expired",
+      "created_at": "2026-11-08T11:34:22Z",
+      "session_id": null,
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "expire_leases"
+    },
+    {
+      "id": 35894,
+      "kind": "claimed",
+      "created_at": "2026-11-08T11:35:11Z",
+      "session_id": null,
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim_repo_task_turso"
+    },
+    {
+      "id": 38723,
+      "kind": "lease_expired",
+      "created_at": "2026-11-08T12:20:21Z",
+      "session_id": null,
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "expire_leases"
+    },
+    {
+      "id": 40085,
+      "kind": "claimed",
+      "created_at": "2026-11-08T12:40:57Z",
+      "session_id": null,
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim_repo_task_turso"
+    },
+    {
+      "id": 40990,
+      "kind": "completed",
+      "created_at": "2026-11-08T12:53:18Z",
+      "session_id": null,
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "complete_task_turso"
+    }
+  ]
+}

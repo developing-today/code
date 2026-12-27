@@ -48,10 +48,10 @@ Startup prints a warning when a web listener is bound without `--web-token`. On 
 
 | Flag                           | Default | Effect                                                                                                                                                              |
 | ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--world`                      | off     | Host a multiplayer world. Requires `--world-admin-token <TOKEN>`.                                                                                                   |
+| `--world`                      | off     | Host a multiplayer world. Requires the `world-state` capability and `--world-admin-token <TOKEN>`.                                                                  |
 | `--world-admin-token <TOKEN>`  | unset   | The admin token for the hosted world. The environment variable `ID_WORLD_ADMIN_TOKEN` sets the same value. The value is never printed in this book.                 |
 | `--world-name <NAME>`          | `lobby` | Name of the default world. Its files live in `.id-worlds/<NAME>/` inside the data directory. The name uses the characters `a-z`, `0-9`, `-` and `_`.                |
-| `--world-module <FILE>`        | none    | A precompiled Wasm module (Roc ABI) to load into the world. Requires `--world` and a build with the `sandbox` feature.                                              |
+| `--world-module <FILE>`        | none    | A precompiled Wasm module (Roc ABI) to load into the world. Requires `--world`, `world-state` and `sandbox-exec`.                                                   |
 | `--world-checkpoint-every <N>` | `1000`  | Journal events between checkpoints. `0` never trims the journal.                                                                                                    |
 | `--world-max-open <N>`         | `256`   | Maximum open worlds.                                                                                                                                                |
 | `--world-max-sessions <N>`     | `1024`  | Maximum world sessions.                                                                                                                                             |
@@ -99,12 +99,20 @@ id host list    /var/lib/id-primary/.id-worlds
 id host stop    /var/lib/id-primary/.id-worlds lobby --actor alice
 id host start   /var/lib/id-primary/.id-worlds lobby --actor alice
 id host pin     /var/lib/id-primary/.id-worlds lobby
+id host disk-limit /var/lib/id-primary/.id-worlds lobby 10737418240
+id host jurisdiction /var/lib/id-primary/.id-worlds lobby eu
+id host region  /var/lib/id-primary/.id-worlds lobby north lobby-north
 id host export  /var/lib/id-primary/.id-worlds lobby /var/lib/id-primary/lobby.idworld
 ```
 
 - **Start:** opens an asleep world whatever its wake mode is.
 - **Stop:** records the world asleep and drains it. Sessions still attached see the world close.
 - **Archive and restore:** follow the lifecycle. A live world is stopped before it is archived, and an archived world is restored before it starts.
+- **Disk limit:** caps the bytes a world may hold on disk (journal, modules and other files, as `id host inspect` counts them). A world over its limit is not woken, by a client or by `id host start`, until the limit is raised or lifted with `off`. A live world is never paused for it.
+- **Jurisdiction and regions:** `id host jurisdiction` binds a world to a jurisdiction label, and `id host region` binds a region of a coordinator world to a shard world with the same jurisdiction. Both bindings are permanent: repeating one changes nothing, and a different label or shard is refused without changing the host file. Owner registration, handoffs and their recovery read owner jurisdictions from these bindings, never from the caller.
+- **CPU and memory limits:** come from the world's own execution profile, resolved beneath the host's ceilings; a request can only lower a bound. `id host inspect` prints them on its `run-limits` line, marked `(world request)` when the world asked for any. A guest call over its fuel or memory bound is refused and the world stays live.
+- **Egress:** a world's only outbound path is `http.fetch`, bounded by the host's fetch allowlist. A host-mode data root lists no hosts, so `id host inspect` prints `egress none` and a hosted world makes no outbound fetch. Where hosts are listed, each world gets at most 10 fetches a minute, with 2 KiB URLs and 32 KiB responses.
+- **Storage pressure:** `id host propose-archive <root> <asleep-bytes>` lists the asleep worlds whose archiving would bring asleep storage within that budget, least recently changed first. Pinned worlds are never proposed. It only proposes: automation never archives, so nothing changes until you run `id host archive`.
 - **Export:** the node writes the file itself, with the host key at `.id-worlds/host.key`. The path must be one the service may write, such as its state directory.
 - **Restart:** worlds recorded live are reopened after a restart, and a world that fails replay fails the start loudly.
 
@@ -169,10 +177,10 @@ Without a gallery directory, the gallery routes answer 404. Operating the galler
 
 ## Server config and ephemeral mode
 
-| Flag                     | Default | Effect                                                                                                                                                                                                                                                                                                                                 |
-| ------------------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--server-config <FILE>` | none    | Load an operator server-config TOML file: provisioned users and groups, create policy, pull policy, budgets, residency and boundaries. A malformed file fails startup and names the parse error. Loading requires a build with the `world` feature. The key list is in [Configuration and environment](../reference/configuration.md). |
-| `--ephemeral`            | off     | Use an in-memory store. All content is lost when the process exits. No `.iroh-store` on disk is the record for an ephemeral node.                                                                                                                                                                                                      |
+| Flag                     | Default | Effect                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `--server-config <FILE>` | none    | Load an operator server-config TOML file: provisioned users and groups, create policy, pull policy, budgets, residency and boundaries. A malformed file fails startup and names the parse error. Loading requires `world-state` (legacy alias `world`). The key list is in [Configuration and environment](../reference/configuration.md). |
+| `--ephemeral`            | off     | Use an in-memory store. All content is lost when the process exits. No `.iroh-store` on disk is the record for an ephemeral node.                                                                                                                                                                                                          |
 
 An ephemeral node is the right shape for a throwaway test peer and the wrong shape for anything whose files must survive the terminal closing. Nothing about `--ephemeral` is written to the data directory's store, because there is no store.
 

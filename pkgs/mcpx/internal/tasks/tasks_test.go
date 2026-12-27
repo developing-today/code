@@ -550,15 +550,20 @@ func TestRetentionAcrossReopenRunsFromCompletion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
 	}
-	t1, _ := st1.Start(tasks.Caller(""), 400, func(ctx context.Context) (any, *tasks.Fault) {
-		time.Sleep(300 * time.Millisecond)
+	// The margins are wide on purpose (#18294): under -race on a loaded
+	// runner, Close and the reopen alone took longer than the 100ms of
+	// slack the old 400ms TTL left. Now the task is past its TTL by
+	// creation time (2.0s run + 0.6s wait > 2.5s) but has about 1.9s of
+	// slack measured from completion.
+	t1, _ := st1.Start(tasks.Caller(""), 2500, func(ctx context.Context) (any, *tasks.Fault) {
+		time.Sleep(2 * time.Second)
 		return map[string]any{"data": "kept"}, nil
 	})
 	if _, _, err := st1.Result(context.Background(), t1.TaskID); err != nil {
 		t.Fatalf("t1 result: %v", err)
 	}
 	_ = st1.Close()
-	time.Sleep(200 * time.Millisecond) // 500ms from creation, 200ms from finishing
+	time.Sleep(600 * time.Millisecond) // 2.6s from creation, 0.6s from finishing
 
 	st2, err := tasks.Open(dbPath)
 	if err != nil {

@@ -397,7 +397,11 @@ impl std::fmt::Display for BoardTokenError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::MissingCommentsMark { topic } => {
-                write!(f, "board view: rendered topic {} has no comments-list mark", ref_hex(topic))
+                write!(
+                    f,
+                    "board view: rendered topic {} has no comments-list mark",
+                    ref_hex(topic)
+                )
             }
             Self::Token(e) => write!(f, "board view: token issuance failed: {e}"),
         }
@@ -478,16 +482,18 @@ fn comments_input(topic: &ObjectRef) -> InputId {
 
 /// The frontier the whole-view token speaks for: the topics mark
 /// plus every rendered topic's comments mark (design §2.2).
-fn view_frontier(view: &BoardThreadView, marks: &BoardListMarks) -> Result<Frontier, BoardTokenError> {
+fn view_frontier(
+    view: &BoardThreadView,
+    marks: &BoardListMarks,
+) -> Result<Frontier, BoardTokenError> {
     let mut frontier = Frontier::new();
     frontier.insert(InputId::new(TOPICS_INPUT), marks.topics.frontier());
     for topic in &view.topics {
-        let mark = marks
-            .comments_by_topic
-            .get(&topic.topic.object_id)
-            .ok_or(BoardTokenError::MissingCommentsMark {
+        let mark = marks.comments_by_topic.get(&topic.topic.object_id).ok_or(
+            BoardTokenError::MissingCommentsMark {
                 topic: topic.topic.object_id,
-            })?;
+            },
+        )?;
         frontier.insert(comments_input(&topic.topic.object_id), mark.frontier());
     }
     Ok(frontier)
@@ -518,7 +524,14 @@ pub fn project_board_with_tokens(
     signing_key: &SigningKey,
 ) -> Result<BoardThreadView, BoardTokenError> {
     let mut view = project_board_with_tombstones(board, topics, comments_by_topic, tombstones);
-    attach_tokens(&mut view, board, marks, policy_revision, issued_at, signing_key)?;
+    attach_tokens(
+        &mut view,
+        board,
+        marks,
+        policy_revision,
+        issued_at,
+        signing_key,
+    )?;
     Ok(view)
 }
 
@@ -535,12 +548,11 @@ fn attach_tokens(
     signing_key: &SigningKey,
 ) -> Result<(), BoardTokenError> {
     for topic in &mut view.topics {
-        let mark = marks
-            .comments_by_topic
-            .get(&topic.topic.object_id)
-            .ok_or(BoardTokenError::MissingCommentsMark {
+        let mark = marks.comments_by_topic.get(&topic.topic.object_id).ok_or(
+            BoardTokenError::MissingCommentsMark {
                 topic: topic.topic.object_id,
-            })?;
+            },
+        )?;
         let mut frontier = Frontier::new();
         frontier.insert(comments_input(&topic.topic.object_id), mark.frontier());
         topic.token = Some(FreshnessToken::issue(
@@ -703,10 +715,16 @@ impl std::fmt::Display for BoardPageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::CursorMismatch => {
-                write!(f, "board view: page cursor is malformed or for another board")
+                write!(
+                    f,
+                    "board view: page cursor is malformed or for another board"
+                )
             }
             Self::CursorStale => {
-                write!(f, "board view: page cursor position no longer exists; resync")
+                write!(
+                    f,
+                    "board view: page cursor position no longer exists; resync"
+                )
             }
             Self::Token(e) => write!(f, "board view: page token issuance failed: {e}"),
         }
@@ -1011,7 +1029,14 @@ pub fn project_board_page_with_tokens(
     issued_at: u64,
     signing_key: &SigningKey,
 ) -> Result<BoardPage, BoardPageError> {
-    let mut page = project_board_page(board, topics, comments_by_topic, tombstones, budgets, cursor)?;
+    let mut page = project_board_page(
+        board,
+        topics,
+        comments_by_topic,
+        tombstones,
+        budgets,
+        cursor,
+    )?;
     attach_tokens(
         &mut page.view,
         board,

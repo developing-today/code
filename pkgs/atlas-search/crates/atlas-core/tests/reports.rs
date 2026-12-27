@@ -86,15 +86,21 @@ fn a_report_tree_stages_with_full_provenance() {
         assert!(source.starts_with("research-reports:"), "source {source}");
         let meta: serde_json::Value =
             serde_json::from_str(item.meta.as_deref().expect("provenance meta")).unwrap();
-        assert_eq!(meta["corpus"], "research-reports");
-        assert_eq!(meta["source_ref"], source);
-        assert_eq!(meta["zone"], "fleet");
-        assert_eq!(meta["sensitivity"], "internal");
+        assert_eq!(meta["schema_version"], 1);
+        assert_eq!(meta["fields"]["kind"], "prose");
+        assert_eq!(meta["fields"]["sensitivity"], "personal");
+        assert_eq!(meta["extras"]["corpus"], "research-reports");
+        assert_eq!(meta["extras"]["source_ref"], source);
+        assert_eq!(meta["extras"]["zone"], "fleet");
+        assert_eq!(meta["extras"]["sensitivity"], "internal");
         assert!(
-            meta["updated_at"].is_string(),
+            meta["extras"]["updated_at"].is_string(),
             "updated_at provenance comes from the source file: {meta}"
         );
-        assert!(meta["agent"].is_null(), "agent is carried only where known");
+        assert!(
+            meta["extras"]["agent"].is_null(),
+            "agent is carried only where known"
+        );
         assert_eq!(item.chunk_count, 1, "a short report is one chunk");
     }
     let texts: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();

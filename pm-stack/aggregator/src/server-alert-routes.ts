@@ -7,7 +7,7 @@ import { raiseNeedsUser, validateNeedsUser } from "./needs-drew.ts";
 import { getDecisionSet, raiseDecisionSet, validateDecisionSet } from "./decisions.ts";
 import { setStackHealth, validateStackHealth } from "./stack-health.ts";
 import { validateHealthHook, type HealthHookRecord } from "./health-hook.ts";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import {
   getAlertsStore,
   requestAlertTick,
@@ -18,6 +18,7 @@ import {
   validateNewSubscription,
 } from "./alerts.ts";
 import { requestNotifyRelaySubscriptionSync } from "./notify-relay.ts";
+import { consoleCandidateStore, validateConsoleCandidateBatch } from "./console-candidates.ts";
 import { onQuestionRaised } from "./needs-user.ts";
 import { VAPID_PUBLIC_KEY } from "./push.ts";
 import { resolveBwsSecret } from "./secrets.ts";
@@ -52,7 +53,34 @@ export async function alertsIntakeAuthorized(req: Request): Promise<boolean> {
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function handleAlertIntakeRoutes(req: Request, path: string): Promise<Response | null> {
+export async function handleAlertIntakeRoutes(
+  req: Request,
+  path: string,
+  storeGetter: typeof getAlertsStore = getAlertsStore,
+): Promise<Response | null> {
+  // #14084 S4: the app compares this shared key and endpoint marks at
+  // startup, then posts an already-authorized subscription if needed.
+  // Return only hashes: the endpoint and its encryption keys stay private.
+  if (path === "/api/push/status") {
+    if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
+    try {
+      const store = await storeGetter();
+      if (!store) return json({ error: "alerts store unavailable" }, 503);
+      const subscriptions = await store.listSubscriptions();
+      const response = json({
+        key: VAPID_PUBLIC_KEY,
+        devices: subscriptions.length,
+        known: subscriptions.map((subscription) =>
+          createHash("sha256").update(subscription.endpoint).digest("base64url").slice(0, 16),
+        ),
+      });
+      response.headers.set("cache-control", "no-store");
+      return response;
+    } catch {
+      return json({ error: "alerts store unavailable" }, 503);
+    }
+  }
+
   // --- Alert throat (#3676): subscription API -------------------------
   // #13979: method gating precedes the store check so a removed GET
   // stays a 405 even when the alerts store is unavailable (fixtures /
@@ -111,6 +139,32 @@ export async function handleAlertIntakeRoutes(req: Request, path: string): Promi
     if (!store) return json({ error: "alerts store unavailable" }, 503);
     const summary = await sendClassTestPush(store, cfg.publicOrigin, cls);
     return json(summary);
+  }
+
+  // --- #14084 S3: console producer intake ------------------------------
+  // The console Notifier submits trouble candidates here instead of
+  // pushing them itself. Same bearer as the incident intake
+  // (pm-aggregator.alerts-intake-token, resolved by name); a 200 means
+  // the batch is on disk and will ride the next alert tick.
+  if (path === "/api/notifications/console-candidates") {
+    if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
+    if (!(await alertsIntakeAuthorized(req))) return json({ error: "unauthorized" }, 401);
+    let body: unknown;
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      return json({ error: "invalid console candidate body" }, 400);
+    }
+    const parsed = validateConsoleCandidateBatch(body);
+    if (!parsed.ok) return json({ error: parsed.error }, 400);
+    try {
+      const { active } = await consoleCandidateStore(cfg.notificationsFile).apply(parsed.value);
+      requestAlertTick();
+      return json({ accepted: parsed.value.candidates.length, cleared: parsed.value.cleared.length, active });
+    } catch (err) {
+      console.error(`console candidate intake: store failed (${err instanceof Error ? err.message : "error"})`);
+      return json({ error: "console candidate store unavailable" }, 503);
+    }
   }
 
   // --- Alert throat (#3676): incident intake + ack/close --------------
@@ -326,6 +380,12 @@ export async function handleAlertPreferences(
   path: string,
   prov: () => ReturnType<Source["provenance"]>,
 ): Promise<Response> {
+  // #14084 S4: the console owns the app's notification controls. Keep
+  // the aggregator's old bookmark as a direct route to that screen.
+  if (path === "/alerts/preferences") {
+    return Response.redirect("https://pm.security.cab/console/#more/notify", 302);
+  }
+
   // #3318: subscription preferences — per-class toggles, quiet
   // hours, this-browser state, per-class test sends. Writes go
   // through the existing /api/push/subscriptions upsert; this

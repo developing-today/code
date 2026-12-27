@@ -10,6 +10,7 @@
 // unknown or provisional — never filled in.
 import { createHash } from "node:crypto";
 import type { Incident, IncidentEvent } from "./alerts.ts";
+import { esc } from "./esc.ts";
 import { validateHealthHook, type HealthHookRecord } from "./health-hook.ts";
 
 export const C6_PAGE_SCHEMA = "c6.page-data/v1";
@@ -438,14 +439,6 @@ export function validatePageEnvelope(value: unknown): { ok: true } | { ok: false
 }
 
 // --- Rendering ---------------------------------------------------------------
-
-const esc = (value: unknown): string =>
-  String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
 
 function fmtDuration(totalSeconds: number): string {
   const h = Math.floor(totalSeconds / 3600);

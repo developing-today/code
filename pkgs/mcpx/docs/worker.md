@@ -50,11 +50,15 @@ a boundary it was not issued for:
   The bridge leg carries the Worker's own Access service token
   (`CF-Access-Client-Id` / `CF-Access-Client-Secret`) instead, and any
   Access headers the caller sent are stripped.
-- The daemon itself is loopback-only and unauthenticated; it trusts its
-  only caller, the local bridge proxy. This door is therefore the
-  daemon's security boundary, which is why the filtering below lives
-  here and not in the daemon — until daemon-side authentication lands
-  ([#13659](https://github.com/developing-today/code/issues/13659)).
+- The daemon itself is loopback-only and, as the door reaches it,
+  unauthenticated; it trusts its only caller, the local bridge proxy.
+  Daemon-side keys and ceilings have landed
+  ([#13659](https://github.com/developing-today/code/issues/13659),
+  [daemon authentication](daemon-auth.md)), but the bridge does not
+  present a daemon key yet. This door is therefore still the daemon's
+  security boundary, which is why the filtering below lives here. How
+  the selector maps onto daemon ceilings once the bridge carries keys
+  is [below](#how-the-selector-maps-onto-daemon-ceilings).
 - Only `/mcp` (and its bare-path twin `/`) is proxied. The daemon's
   `/v1/*` API is never proxied and has no public path.
 
@@ -212,6 +216,48 @@ is not JSON-RPC the gate can police — unparseable, or carrying no
 `method` at all — is forwarded untouched; the gate fails open on shape
 and closed on meaning.
 
+### How the selector maps onto daemon ceilings
+
+The daemon now authenticates HTTP callers with per-user keys and
+resolves each key to a named capability ceiling
+([daemon authentication](daemon-auth.md), section 2.3). A keyed caller
+can call only the tools its ceiling allows, and the daemon's namespace,
+tool and search listings drop everything else (section 2.7.3). The
+design record fixes how this door's selector maps onto those ceilings
+(section 2.6):
+
+- **One daemon key per door credential.** The machine bearer maps to a
+  key with user `door` and label `door-machine`. Each registered OAuth
+  client maps to its own key, user `door` and label
+  `door-client-<client_id>`, provisioned by the bridge when the client
+  registers. The caller's own bearer is still removed at the door; the
+  daemon key is issued only for the bridge-to-daemon leg.
+- **The selector narrows the ceiling.** Effective exposure is the key's
+  ceiling intersected with the selector. An absent `ns` still means
+  discovery only, and a list still means exactly those namespaces.
+  `*` means no narrowing, so it exposes the key's ceiling and nothing
+  wider: under a key with the `discovery` ceiling, `ns=*` is still
+  discovery only. A client can narrow its exposure, or ask up to its
+  ceiling, but never widen it.
+- **The door keeps filtering.** Door-side request gating and response
+  filtering stay as defense in depth when the mapping lands. Retiring
+  them is a later decision made on measurements, and `/v1` stays
+  unproxied.
+
+| `ns`   | Exposure without daemon keys (today) | Exposure with daemon keys                  |
+| ------ | ------------------------------------ | ------------------------------------------ |
+| absent | discovery, enforced by this door     | discovery, by the door and the key ceiling |
+| `a,b`  | namespaces `a` and `b`, by this door | the key's ceiling narrowed to `a` and `b`  |
+| `*`    | the whole daemon                     | the key's ceiling, never wider             |
+
+Status: the key store, the `auth.mode` gate, keyed tool-call ceilings
+and ceiling-filtered listings are on main. The bridge presenting keys,
+and with it the `*` cap in the last row, is slice 7 of the design
+record, still open on #13659 together with client migration (slice 6)
+and gateway-tool mapping and quotas. Until slice 7 lands, leave
+`auth.mode` at `off` on the host behind this door: `required` refuses
+every HTTP caller without a valid key, and the bridge presents none.
+
 ## Configuration and secret reference
 
 Every load-bearing name below is spelled as it appears in
@@ -241,7 +287,7 @@ Where the values live, by name only:
 | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | fleet secrets                        | `cloudflare.access.mcpx-link-client-id`, `cloudflare.access.mcpx-link-client-secret` (the bridge-door token), `mcpx.machine-bearer`, `cloudflare.api-token-mcpx-worker` (the scoped deploy token), `cloudflare.tunnel.sandbox-link-token` (the tunnel the bridge door rides) |
 | GitHub environment `mcpx-production` | `MCPX_WORKER_CF_TOKEN`, `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`                                                                                                                                                                           |
-| Worker version secrets               | `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` — uploaded per version by the publish workflow, from the environment secrets                                                                                                                                    |
+| Worker version secrets               | `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` — uploaded per version by `mcpx-auto-release.yml` from the environment secrets                                                                                                                                  |
 
 Fixed in code, not configuration: the issuer and resource
 (`https://mcpx.security.cab` and `…/mcp`), the scope `mcpx`, the owner
@@ -271,39 +317,31 @@ email (`OWNER_EMAIL`), and the lifetimes — code and pending approval
 `mcpx-worker-tests.yml` workflow runs them on pushes and pull requests
 that touch the directory.
 
-**Publishing** is a two-step versions flow, modelled on the
-desktop-commander and id-mail publisher–promoter pairs, and uploading
-never moves traffic by itself:
+Main pushes under `pkgs/mcpx/worker/` use
+`mcpx-auto-release.yml`. The workflow typechecks and tests the Worker,
+uploads the merge SHA with the existing `mcpx-production` environment
+secrets, verifies the candidate retains its three required secrets and
+the configured `OAUTH_KV` namespace, stages at 0%, requires the
+version-overridden `/version` answer to equal the merge SHA, then
+promotes and records it. Production run
+[46955901160](https://github.com/developing-today/code/actions/runs/46955901160)
+deployed `1ad8dc675ff2739fe66d944828766a94972cb4f0`; live `/version`
+and the platform registry report the same SHA. The first-deploy and
+publish-workflow issues #13770 and #13754 are resolved.
 
-1. _Publish_ — `mcpx-worker-publish.yml`, manual dispatch on `main`
-   with `confirm_upload`: tests, a credential-free dry run, then
-   `upload-version.mjs` creates a Worker version with the version
-   secrets file. The run emits a provenance artifact
-   (`mcpx-worker-upload-<run_id>-<run_attempt>`) naming
-   the version, its tag (`mcpx-<sha12>-run-<id>-attempt-<n>`)
-   and the baseline it was built against.
-2. _Promote_ — `mcpx-worker-promote.yml`, manual dispatch naming the
-   publish run and attempt, with `confirm_promotion`:
-   `verify-upload-run.mjs` vouches that the run was a successful manual
-   publish on `main`; `promote.mjs` checks the live deployment still
-   matches the manifest baseline (or already serves exactly this
-   version, an idempotent no-op) and deploys that one version at 100%.
-
-As of this chapter's writing the publish step is the known break in
-the chain: the workflow has failed on `main`
-([#13754](https://github.com/developing-today/code/issues/13754))
-because the Worker does not yet exist on the Cloudflare account —
-a versions upload cannot be a Worker's first deployment
-([#13770](https://github.com/developing-today/code/issues/13770)).
-Until a first full deployment exists, treat every "live" statement in
-this chapter as describing the code's behaviour, verified by its test
-suite, not a probed endpoint.
+To roll back, dispatch `mcpx-auto-release.yml` from `main`, choose
+`rollback`, enter the full version UUID, and confirm the action. The
+workflow verifies the version bindings before deployment, checks
+`/version` and `/healthz`, restores the prior version if the check
+fails, and records the commit serving after rollback. To deploy rotated
+Worker secret values, dispatch the workflow with `deploy` and
+confirmation; it uses the same exact-SHA gate as a main push.
 
 **Revocation and rotation.** Revoke an OAuth client by deleting its
 `at:` / `rt:` entries (and its `client:` record) from `OAUTH_KV`.
 Rotate the machine bearer or the bridge service token in fleet
 secrets, update the `mcpx-production` environment from them, and
-publish + promote a new version — the Worker-side values are
+dispatch the confirmed `deploy` operation. Worker-side values are
 per-version secrets, so rotation is a deployment, not an edit.
 
 **Client setup.** Hosted clients add the custom connector
@@ -318,23 +356,21 @@ exposure with `?ns=` on the URL.
 The door's own items, in the order they should be worked — the same
 shape as the programme's issue map, narrowed to this Worker:
 
-| Order | Issue                                                                                                                                                      | What it is                                                                                                                                                                                                                                      | Depends on                                                                                                 |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| 1     | [#13770](https://github.com/developing-today/code/issues/13770) — mcpx Worker does not exist on the Cloudflare account                                     | the publish workflow cannot upload a first version; a first full deployment has to happen before the versions flow can run                                                                                                                      | nothing in code; it is an account/deployment step                                                          |
-| 2     | [#13754](https://github.com/developing-today/code/issues/13754) — main CI failure: mcpx worker publish workflow                                            | the recorded `main` failure of that publish step                                                                                                                                                                                                | #13770 resolved, then a green publish + promote run                                                        |
-| 3     | [#13657](https://github.com/developing-today/code/issues/13657) — public endpoint at mcpx.security.cab with OAuth/Google-SSO front door and machine bearer | the door's specification and acceptance list: discovery documents, registration, authorize/token behaviour, machine-bearer access from outside, `/` ≡ `/mcp`, the 401 shape, the service-token-only bridge door, the pipeline proven end to end | the implementation (#13697, closed) and a live deployment (order 1–2) to check the acceptance list against |
-| 4     | [#13659](https://github.com/developing-today/code/issues/13659) — per-user/per-key authentication in the daemon                                            | moves authentication into the Go daemon and resolves each identity to a CapabilityCeiling / PolicySession; the `ns` selector then _maps onto_ a ceiling instead of being enforced by Worker-side filtering                                      | #13657's door as the interim boundary; its own design record first. Does not block the door                |
-| —     | [#13697](https://github.com/developing-today/code/issues/13697) — public front-door Worker with OAuth and selector enforcement                             | the implementation of #13657, including this Worker's source and tests — **closed**                                                                                                                                                             | —                                                                                                          |
-| —     | [#13404](https://github.com/developing-today/code/issues/13404) — self-hosted Desktop Commander MCP endpoint                                               | the proven pattern this door mirrors: Worker front door, Access gate, laptop bridge (covered in the fleet book)                                                                                                                                 | —                                                                                                          |
+| Order | Issue                                                                                                                                                      | What it is                                                                                                                                                                                                 | Depends on                                                                                                |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| 1     | [#13770](https://github.com/developing-today/code/issues/13770) — mcpx Worker does not exist on the Cloudflare account                                     | Resolved: the first production release is live and the registry records its exact SHA (run #46955901160).                                                                                                  | —                                                                                                         |
+| 2     | [#13754](https://github.com/developing-today/code/issues/13754) — main CI failure: mcpx worker publish workflow                                            | Resolved: `mcpx-auto-release.yml` runs on main pushes, verifies the exact candidate SHA, promotes, and records it.                                                                                         | —                                                                                                         |
+| 3     | [#13657](https://github.com/developing-today/code/issues/13657) — public endpoint at mcpx.security.cab with OAuth/Google-SSO front door and machine bearer | The live endpoint and automatic exact-SHA release are available; the issue remains open for its OAuth, Access, and client-setup acceptance checks.                                                         | The implementation (#13697, closed) is live; interactive connector setup remains a separate hands action. |
+| 4     | [#13659](https://github.com/developing-today/code/issues/13659) — per-user/per-key authentication in the daemon                                            | moves authentication into the Go daemon and resolves each identity to a CapabilityCeiling / PolicySession; the `ns` selector then _maps onto_ a ceiling instead of being enforced by Worker-side filtering | #13657's door as the interim boundary; its own design record first. Does not block the door               |
+| —     | [#13697](https://github.com/developing-today/code/issues/13697) — public front-door Worker with OAuth and selector enforcement                             | the implementation of #13657, including this Worker's source and tests — **closed**                                                                                                                        | —                                                                                                         |
+| —     | [#13404](https://github.com/developing-today/code/issues/13404) — self-hosted Desktop Commander MCP endpoint                                               | the proven pattern this door mirrors: Worker front door, Access gate, laptop bridge (covered in the fleet book)                                                                                            | —                                                                                                         |
 
 Dependency map, in words: #13404 proved the shape; #13697 built the
-mcpx door from it for #13657; #13770 blocks #13754's workflow, and
-both block the live half of #13657's acceptance; #13659 is the
+mcpx door from it for #13657; U6 verified the automatic release and
+live version record, resolving #13770 and #13754. Issue #13659 is the
 follow-on that retires this chapter's central assumption — that
 exposure policy lives in the proxy — once the daemon can hold it
-itself. The Google identity behind the `/authorize` Access application
-rests on the Access Google OAuth client recorded in
-[#12417](https://github.com/developing-today/code/issues/12417).
+itself.
 
 ## Disagreement rulings (register #13965, items M2–M6)
 
@@ -417,6 +453,9 @@ Each ruling below cites the evidence it rests on; M1 needed no ruling
 - The selector is chosen by the caller, not assigned to the caller:
   any holder of a valid bearer can ask for `?ns=*`. The selector is an
   exposure control for well-behaved clients, not an authorization
-  boundary between callers — that boundary is #13659's work.
+  boundary between callers. That boundary is #13659's work: the
+  daemon side has landed, and the bridge presenting per-client keys is
+  still open (see
+  [How the selector maps onto daemon ceilings](#how-the-selector-maps-onto-daemon-ceilings)).
 - The daemon behind the bridge is unauthenticated by design; the door
   is the boundary, and nothing else may be given a path to the bridge.

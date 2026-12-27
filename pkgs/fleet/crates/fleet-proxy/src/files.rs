@@ -312,6 +312,14 @@ pub trait FilesTransport {
     /// and return the reply body. A reply carrying an `error`
     /// field, or a non-200 status, is an error.
     fn post(&mut self, path: &str, body: Value) -> Result<Value, ClientError>;
+
+    /// Direct tailnet address for the daemon reached by this transport,
+    /// when the caller has an endpoint discovery result. The RPC path
+    /// still uses the broker; delegated copies use this address only
+    /// for source-daemon-to-destination-daemon bytes.
+    fn direct_endpoint(&self) -> Option<&str> {
+        None
+    }
 }
 
 /// The production transport: one framed `Request`/`Response`
@@ -324,19 +332,39 @@ pub struct BrokerFilesTransport {
     socket: PathBuf,
     token_file: PathBuf,
     port: u16,
+    direct_endpoint: Option<String>,
 }
 
 impl BrokerFilesTransport {
     pub fn new(config: &Config) -> Self {
+        let target_host = config
+            .proxy
+            .target_host
+            .as_deref()
+            .unwrap_or(fleet_config::DEFAULT_TARGET_HOST);
+        let authority = if target_host.contains(':') && !target_host.starts_with('[') {
+            format!("[{target_host}]")
+        } else {
+            target_host.to_string()
+        };
+        let direct_endpoint = target_host
+            .parse::<std::net::IpAddr>()
+            .ok()
+            .map(|_| format!("http://{authority}:{}", fleet_config::PORT_LAPTOP_AGENT));
         BrokerFilesTransport {
             socket: config.broker_socket(),
             token_file: config.default_token_file(),
             port: fleet_config::PORT_LAPTOP_AGENT,
+            direct_endpoint,
         }
     }
 }
 
 impl FilesTransport for BrokerFilesTransport {
+    fn direct_endpoint(&self) -> Option<&str> {
+        self.direct_endpoint.as_deref()
+    }
+
     fn post(&mut self, path: &str, body: Value) -> Result<Value, ClientError> {
         let request = Request {
             method: "POST".to_string(),
@@ -601,6 +629,101 @@ pub fn is_unsupported_direct_copy(error: &ClientError) -> bool {
         return false;
     };
     text.contains("/files/copy") && text.contains("unknown route")
+}
+
+/// Whether a daemon lacks either side of the cross-daemon capability
+/// protocol. Only an unknown route is safe to fall back from; a failure
+/// after source streaming begins stays an error so the caller does not
+/// unknowingly relay a second copy.
+pub fn is_unsupported_delegated_copy(error: &ClientError) -> bool {
+    let ClientError::Transport(text) = error else {
+        return false;
+    };
+    ["/files/delegation/mint", "/files/copy-delegated"]
+        .iter()
+        .any(|route| {
+            text.contains(route)
+                && (text.contains("unknown route") || text.contains("no such route"))
+        })
+}
+
+/// Ask the destination to mint a single-path capability, then ask the
+/// source daemon to transfer the file directly to the destination's
+/// tailnet endpoint. Only the small metadata envelope crosses this
+/// transport; file chunks move daemon-to-daemon.
+pub fn copy_file_delegated(
+    source_transport: &mut dyn FilesTransport,
+    destination_transport: &mut dyn FilesTransport,
+    source_path: &str,
+    destination_path: &str,
+    mode: Option<u32>,
+    destination_url: &str,
+) -> Result<DirectCopyReport, ClientError> {
+    validate_remote_path(source_path)?;
+    validate_remote_path(destination_path)?;
+    let source = rpc_stat(source_transport, source_path, true)?;
+    if !source.exists {
+        return Err(ClientError::Transport(format!(
+            "daemon has no file at {source_path}"
+        )));
+    }
+    if source.is_dir {
+        return Err(ClientError::Usage(format!(
+            "{source_path} is a directory; recursive copy is deferred in v1"
+        )));
+    }
+    let sha256 = source.sha256.clone().ok_or_else(|| {
+        ClientError::Transport("daemon stat returned no sha256 for a delegated copy".to_string())
+    })?;
+    let mut mint = json!({
+        "path": destination_path,
+        "sha256": sha256,
+        "size": source.size,
+    });
+    if let Some(mode) = mode {
+        mint["mode"] = json!(mode);
+    }
+    let capability = destination_transport
+        .post("/files/delegation/mint", mint)?
+        .get("capability")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| {
+            ClientError::Transport("destination returned no copy capability".to_string())
+        })?;
+    let mut request = json!({
+        "source": source_path,
+        "destination_url": destination_url,
+        "path": destination_path,
+        "sha256": sha256,
+        "size": source.size,
+        "mode": mode,
+        "capability": capability,
+    });
+    // No file payload belongs in the caller-to-source request.
+    if request.get("data_b64").is_some() {
+        return Err(ClientError::Transport(
+            "delegated copy request unexpectedly contains file bytes".to_string(),
+        ));
+    }
+    let reply = source_transport.post("/files/copy-delegated", std::mem::take(&mut request))?;
+    let size = reply.get("size").and_then(Value::as_u64).unwrap_or(0);
+    let landed_sha = reply
+        .get("sha256")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if size != source.size || landed_sha != sha256 {
+        return Err(ClientError::Transport(format!(
+            "daemon delegated copy reports size {size} sha256 {landed_sha}, expected {} {sha256}",
+            source.size
+        )));
+    }
+    Ok(DirectCopyReport {
+        size,
+        sha256,
+        resumed_from: 0,
+    })
 }
 
 /// Delegated direct-path copy (#14219): ask the daemon to copy
@@ -1948,6 +2071,7 @@ mod tests {
             socket: socket.clone(),
             token_file: dir.join("token"),
             port: fleet_config::PORT_LAPTOP_AGENT,
+            direct_endpoint: None,
         };
         let data = patterned_bytes(CHUNK_SIZE + 777);
         let report = put_bytes(&mut t, "/srv/sock.bin", &data, true).unwrap();

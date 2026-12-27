@@ -19,3 +19,12 @@ line_mode = true
 wasm_bundle = "web/chip8-web.wasm"
 purity = "pure"
 permissions = []
+
+# Accessibility declaration (IDEA-0511): what this app requires of
+# its participant, disclosed before they join. Audited against the
+# app's sources by pkgs/id/accessibility/gate.py.
+[accessibility]
+input_modalities = ["keypad"]
+timing_pressure = "blocking-wait"
+colour_dependence = "none"
+text_alternatives = "full"

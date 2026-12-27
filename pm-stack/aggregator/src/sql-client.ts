@@ -25,4 +25,10 @@ export function sqlInt(v: number): string {
 export interface SqlClient {
   ref: string;
   query<T = Record<string, unknown>>(sql: string, writeContext?: TursoWriteContext): Promise<T[]>;
+  /** Execute an ordered set of statements on one stream. Each SQL
+   * statement is one batch step; the caller owns transaction/condition
+   * control so it can make multi-statement invariants atomic. */
+  batch?(steps: readonly { sql: string; condition?: SqlBatchCondition }[]): Promise<void>;
 }
+
+export type SqlBatchCondition = { type: "ok"; step: number } | { type: "not"; cond: SqlBatchCondition };

@@ -245,6 +245,29 @@ func consumerSettings() []Setting {
 			Name:     "Sampling token ceiling", Short: "maxTokens on the sampling request",
 		},
 		{
+			Path: "prompt.model", Scope: ScopeDaemon, Kind: KindString, Default: "",
+			Name:  "Prompt model",
+			Short: "the model or profile intent generation and prompt hooks use when the request names none",
+			Long: "The per-operation model override for prompts (#1925): a " +
+				"provider/model id or a model.profiles name. An intent " +
+				"request or prompt hook that names its own model keeps it; " +
+				"one that names none uses prompt.model, then model.default. " +
+				"Empty means model.default alone. Script-side generate and " +
+				"sampling.answerLocally are not prompts and keep model.default.",
+		},
+		{
+			Path: "repair.model", Scope: ScopeDaemon, Kind: KindString, Default: "",
+			Name:  "Repair model",
+			Short: "the model or profile used when a generated script needs repair",
+			Long: "The per-operation model override for script repair (#1925). " +
+				"When the model layer is active, this model or profile " +
+				"overrides the generation model for repair only. Empty reuses the " +
+				"model selected for generation, then prompt.model/model.default. " +
+				"It does not select a provider or cause generation by itself; " +
+				"configure model.provider and the corresponding provider settings. " +
+				"On the legacy provider path it remains a provider-native model id.",
+		},
+		{
 			Path: "prompt.runTimeout", Scope: ScopeCall, Hot: true, Kind: KindDuration, Default: defaults.RunTimeout.String(),
 			Name: "Recipe run timeout", Short: "how long a recipe or generated script may run",
 		},

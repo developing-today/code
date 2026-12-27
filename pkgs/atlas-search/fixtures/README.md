@@ -36,6 +36,39 @@ different runtime: it carries the vendored 1.31.1 build,
 code#6765.) Align the runtime or re-record the fixtures (below) —
 never read cross-version deltas as parity evidence.
 
+## Laptop regression runner (#5350)
+
+The model test remains ignored in ordinary Actions: inference is laptop-only.
+Actions runs `tests/test_gate_a_runner.py` to check the runner's fail-closed
+contract without a model, compiler, credentials, or network. No new timer is
+installed; invoke the actual regression ceremony explicitly on the laptop:
+
+```sh
+fleet shell --target laptop --cwd <LAPTOP_WORKTREE> --build -- \
+  nix develop path:./pkgs/atlas-search#gate-a --command \
+  python3 -I pkgs/atlas-search/tools/run_gate_a.py --laptop
+```
+
+`--build` takes the Fleet build lock. The Nix shell supplies the pinned Rust
+compiler and vendored ONNX Runtime; the runner refuses missing, unknown, or
+mismatched runtime versions. Model files are reused only after SHA256 checks,
+otherwise downloaded from the fixture's pinned HF revision, verified in unique
+staging files, then atomically promoted. Defaults match `fetch-model`'s state
+directory; `--model-dir PATH` and `--ort-lib PATH` are explicit overrides.
+This may build the runtime and download the ~1.2 GB model on a cold machine.
+No production DB, service, token, corpus text, or generator is needed.
+
+The oracle is **committed `embed-probes.json`**, never regenerated here. The
+runner executes exactly `gate_a_bit_identity` with `--ignored --exact`, requires
+one executed passing test, then flips one bit in a temporary copy of the first
+expected single vector. The second run must fail specifically with `Gate A
+FAILED — per-probe deltas`; a compile/load/version failure is not a successful
+negative control. The copy is removed even on failure; tracked fixtures stay
+untouched. Bit differences, including signed zero/NaN payloads, decide parity.
+The final PASS means both controls completed, not that the runner merely started.
+Same-version runtime builds can still differ numerically: any positive-control
+failure remains a failed ceremony, never permission to loosen the oracle.
+
 ## Regenerating
 
 `gen_fixtures.py` is the recorded, rerunnable generator — run it on

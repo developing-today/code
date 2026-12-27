@@ -1,0 +1,26 @@
+[
+  {
+    "sha": "16e632cfc5773e13c912c32f0c1b5d762302295c",
+    "filename": "packages/ai/src/quota/providers/antigravity.ts",
+    "status": "modified",
+    "additions": 9,
+    "deletions": 0,
+    "changes": 9,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/e87aa73ba5daaf3acfa027da755296002983b041/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fantigravity.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/e87aa73ba5daaf3acfa027da755296002983b041/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fantigravity.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Fproviders%2Fantigravity.ts?ref=e87aa73ba5daaf3acfa027da755296002983b041",
+    "patch": "@@ -377,6 +377,15 @@ export const transformModels = (\n     } else {\n       const quotaInfo = asObject(modelData?.quotaInfo)\n       const remainingFraction = toNumber(quotaInfo?.remainingFraction)\n+      // No figure, no window (window contract rule 4, #1912): a\n+      // fallback quotaInfo with no usable remainingFraction carries\n+      // no quota figure, so the model publishes no window at all —\n+      // the entry is omitted, not published as an all-null window\n+      // with a label fabricated from its reset time (or the 5h\n+      // default). Same disposition as codex #1762 and meta #1907.\n+      // Omitting the entry also keeps an all-figureless models\n+      // payload from reading as a successful quota read.\n+      if (remainingFraction === null) continue\n       const remainingPercent = remainingFraction !== null ? Math.round(remainingFraction * 100) : null\n       const usedPercent = remainingPercent !== null ? Math.min(100, Math.max(0, 100 - remainingPercent)) : null\n       const resetAt = toTimestamp(quotaInfo?.resetTime)"
+  },
+  {
+    "sha": "f7007bf70ac8d55df495d62fefd147c849b5bc37",
+    "filename": "packages/ai/test/quota.test.ts",
+    "status": "modified",
+    "additions": 48,
+    "deletions": 0,
+    "changes": 48,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/e87aa73ba5daaf3acfa027da755296002983b041/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/e87aa73ba5daaf3acfa027da755296002983b041/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fquota.test.ts?ref=e87aa73ba5daaf3acfa027da755296002983b041",
+    "patch": "@@ -1602,6 +1602,54 @@ describe(\"antigravity quota bucket labelling (#1768)\", () => {\n   })\n })\n \n+describe(\"antigravity quota transformModels fallback figure check (#1912)\", () => {\n+  // No figure, no window (window contract rule 4): the per-model\n+  // fallback branch must not publish a window when quotaInfo carries\n+  // no usable remainingFraction. Disposition: the model entry is\n+  // omitted (codex #1762 / meta #1907 drop-the-window precedent).\n+  test(\"a model with no quotaInfo publishes no entry\", () => {\n+    expect(transformModels({ models: { \"gemini-x\": {} } } as never, [])).toEqual({})\n+  })\n+\n+  test(\"a model with an empty quotaInfo publishes no entry\", () => {\n+    expect(transformModels({ models: { \"gemini-x\": { quotaInfo: {} } } } as never, [])).toEqual({})\n+  })\n+\n+  test(\"a reset-only quotaInfo publishes no entry — no label is derived from a reset alone\", () => {\n+    expect(\n+      transformModels(\n+        { models: { \"gemini-x\": { quotaInfo: { resetTime: \"2027-01-01T00:00:00Z\" } } } } as never,\n+        [],\n+      ),\n+    ).toEqual({})\n+  })\n+\n+  test(\"a present remainingFraction still publishes its window (control)\", () => {\n+    const resetTime = new Date(Date.now() + 60 * 60 * 1000).toISOString()\n+    const models = transformModels(\n+      { models: { \"gemini-x\": { quotaInfo: { remainingFraction: 0.5, resetTime } } } } as never,\n+      [],\n+    )\n+    expect(models[\"gemini-x\"]?.windows[\"5h\"]?.usedPercent).toBe(50)\n+    expect(models[\"gemini-x\"]?.windows[\"5h\"]?.remainingPercent).toBe(50)\n+  })\n+\n+  test(\"figure-less models are omitted while figured models remain\", () => {\n+    const resetTime = new Date(Date.now() + 60 * 60 * 1000).toISOString()\n+    const models = transformModels(\n+      {\n+        models: {\n+          \"gemini-x\": {},\n+          \"gemini-y\": { quotaInfo: { remainingFraction: 0.25, resetTime } },\n+        },\n+      } as never,\n+      [],\n+    )\n+    expect(Object.keys(models)).toEqual([\"gemini-y\"])\n+    expect(models[\"gemini-y\"]?.windows[\"5h\"]?.usedPercent).toBe(75)\n+  })\n+})\n+\n describe(\"normalizeTimestamp non-positive handling (#1857)\", () => {\n   test(\"non-positive spellings convert to null, never 1969/1970 credential expiries\", () => {\n     expect(normalizeTimestamp(-5000)).toBeNull()"
+  }
+]

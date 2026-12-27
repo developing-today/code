@@ -44,6 +44,8 @@ The census vocabulary in this section is the shipped vocabulary. The 2026-10-26 
 
 The aggregator prompt surface (`/chat`) is a threaded question channel. Routes: `POST /api/prompt`, `GET /api/prompt/threads`, `GET /api/prompt/thread/\<id\>`, attachments under `/api/prompt/\<id\>/attachments/…`, `PATCH /api/prompt/\<id\>`, `GET /api/prompt/unread-count`, and a WebSocket at `/ws/prompt/\<id\>`. A prompt submitted with notifications on produces a `prompt`-class push when it is answered or fails.
 
+When `PM_AGG_PROMPT_QUEUE` names a fleet queue, each submission is also enqueued as a `kind: prompt` task whose payload carries the prompt (`payload.prompt.id`, text, target, mode) and its answer route. The lane that claims the task runs the prompt and writes the outcome back with `bun run scripts/prompt-answer.ts <prompt-id> --answer-file <path>` (or `--answer <text>`, or `--error <reason>` when it cannot be answered) from `pm-stack/aggregator`. The script sends the `PATCH /api/prompt/<id>`, which fires the completion push and releases a waiting sync request, and exits non-zero unless the prompt reads back as answered or failed.
+
 The console `#ask` view is the owner-facing form of the same idea, built on GitHub and the queue instead of the aggregator store. `ask.send` files an issue and enqueues a top-band (priority 10) triage packet, marked `<!-- owner-prompt:v1 -->`. Replies are read back from the issue. `ask.reply` and `ask.close` complete the action set.
 
 ## F5. Dashboard comments and discuss

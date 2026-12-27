@@ -22,14 +22,14 @@ function evidenceEditor(ids){
  field('Observed price (USD, optional)','price','','number')+field('Rating out of 5 (optional)','rating','','number')+field('Review count (optional)','reviewCount','','number')+field('Source author / reviewer (optional)','sourceAuthor')+
  field('Picture source link (opens only when clicked)','photoUrl','','url')+'<label class="wide">Or attach your picture <input name="picture" type="file" accept="image/jpeg,image/png,image/webp"></label><div id="evidence-photo-status" class="wide"><small>JPEG, PNG or WebP, up to 5 MB input. Locally resized to a small preview; the original is not uploaded. Review screenshots for personal information first.</small></div>'+
  area('Your comment / core details','comment'), f=>{
-  if(evidencePhotoBusy){alert('Wait for the picture preview to finish.');return false}
+  if(evidencePhotoBusy)throw Error('Wait for the picture preview to finish.');
   const title=tidy(f.title),url=link(f.url),photoUrl=link(f.photoUrl);
-  if(!title){alert('Give the evidence a title.');return false}
-  if((f.url&&!url)||(f.photoUrl&&!photoUrl)){alert('Use HTTP or HTTPS source links.');return false}
-  if(f.price!==''&&(!Number.isFinite(+f.price)||+f.price<0)||f.rating!==''&&(!Number.isFinite(+f.rating)||+f.rating<0||+f.rating>5)||f.reviewCount!==''&&(!Number.isInteger(+f.reviewCount)||+f.reviewCount<0)){alert('Check the price, 0–5 rating, and whole-number review count.');return false}
+  if(!title)throw Error('Give the evidence a title.');
+  if((f.url&&!url)||(f.photoUrl&&!photoUrl))throw Error('Use HTTP or HTTPS source links.');
+  if(f.price!==''&&(!Number.isFinite(+f.price)||+f.price<0)||f.rating!==''&&(!Number.isFinite(+f.rating)||+f.rating<0||+f.rating>5)||f.reviewCount!==''&&(!Number.isInteger(+f.reviewCount)||+f.reviewCount<0))throw Error('Check the price, 0–5 rating, and whole-number review count.');
   const picture=evidencePhotoDraft;
   const total=(current().evidence??[]).reduce((n,r)=>n+(r.picture?.data?.length||0),0)+(picture?.data?.length||0);
-  if(total>280000){alert('This store reached its picture-preview budget. Use a picture link instead.');return false}
+  if(total>280000)throw Error('This store reached its picture-preview budget. Use a picture link instead.');
   const record={schema:'bedaway.market-evidence',version:1,id:uid(),targets:ids,type:f.evidenceType,title:title.slice(0,200),url,market:tidy(f.market).slice(0,120),price:f.price===''?null:+f.price,currency:'USD',rating:f.rating===''?null:+f.rating,reviewCount:f.reviewCount===''?null:+f.reviewCount,sourceAuthor:tidy(f.sourceAuthor).slice(0,160),photoUrl,picture,comment:prose(f.comment).slice(0,6000),capture:prose(f.capture).slice(0,12000),capturedAt:new Date().toISOString(),author:userSettings.nickname||'Member',device,archived:false,verification:'User-supplied, not independently verified'};
   apply('Attached market evidence: '+record.title,s=>(s.evidence??=[]).push(record));
  },'Save reviewed evidence');

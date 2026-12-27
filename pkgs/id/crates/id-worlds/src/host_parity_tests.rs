@@ -314,7 +314,7 @@ async fn a_local_host_and_a_hosted_node_agree_on_the_same_journal() {
 
 /// The same echo program the sandbox tests use: `plaza_update` returns
 /// the participant id and never traps, `plaza_view` presents "hello".
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 const ECHO: &str = r#"
     (module
       (memory (export "memory") 1 1)
@@ -332,7 +332,7 @@ const ECHO: &str = r#"
 /// Everything world-visible about a program world on one side: the
 /// replay of the installed program, the view it presents, the module
 /// file it was restored from, and the world's own input ceiling.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 #[derive(Debug, PartialEq, Eq)]
 struct ProgramObservation {
     sequence: u64,
@@ -346,7 +346,7 @@ struct ProgramObservation {
     at_ceiling: bool,
 }
 
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 async fn observe_program(
     service: &WorldService,
     report: &OpenReport,
@@ -389,7 +389,7 @@ async fn observe_program(
 /// program from the same content-addressed module file, replay the same
 /// inputs to the same view, and enforce the same input ceiling, and a
 /// host-only setting must change none of it.
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 #[tokio::test]
 async fn a_program_world_replays_identically_on_a_local_host_and_a_hosted_node() {
     use crate::sandbox::{Sandbox, SandboxLimits};
@@ -580,7 +580,7 @@ async fn a_local_host_and_a_hosted_node_resolve_names_alike() {
 /// A program world on both sides: a real Wasm module, content-addressed
 /// under `modules/`, replayed to the same state, and held to the same
 /// ceilings (#10698, the program half of the P6 checklist).
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 mod runaway {
     use super::*;
     use crate::world_session::module_hash;

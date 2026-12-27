@@ -90,6 +90,95 @@ def _gh(args):
     return result.stdout.strip()
 
 
+# The hosted publisher mints the Actions-policy guard its own App token
+# (#15539 two-token split): the publish token is granted only contents +
+# workflows, so the guard's Actions-permissions calls authenticate with
+# GH_GUARD_TOKEN when the publisher provides one. Three states:
+#   - variable unset (laptop/local runs): guard uses the ambient gh auth,
+#     exactly as before the split;
+#   - variable set and non-empty: guard calls run under that token;
+#   - variable set but empty (the fault-isolated guard-token step failed
+#     because the installation does not grant actions/administration):
+#     the guard is skipped with a loud warning — the publish legs are not
+#     held hostage to a permission the App does not have.
+GUARD_TOKEN_ENV = "GH_GUARD_TOKEN"
+
+
+def _guard_gh(args):
+    """Run a guard `gh api` call under GH_GUARD_TOKEN instead of GH_TOKEN."""
+    previous = os.environ.get("GH_TOKEN")
+    os.environ["GH_TOKEN"] = os.environ[GUARD_TOKEN_ENV]
+    try:
+        return _gh(args)
+    finally:
+        if previous is None:
+            del os.environ["GH_TOKEN"]
+        else:
+            os.environ["GH_TOKEN"] = previous
+
+
+def _actions_enabled(repository, gh=_gh):
+    raw = gh([f"repos/{repository}/actions/permissions", "--jq", ".enabled"])
+    if raw == "true":
+        return True
+    if raw == "false":
+        return False
+    raise RuntimeError(
+        f"unexpected Actions permissions answer for {repository}: {raw[:120]!r}"
+    )
+
+
+def ensure_actions_disabled(repository):
+    """Assert a plain mirror never runs GitHub Actions (#18167).
+
+    A mirror with Actions enabled runs the mirrored codebase's own
+    scheduled workflows inside the mirror repo; their bot commits land
+    on the mirror's main and the copy diverges from its source — the
+    #17325 root cause, which stayed silent until a freshness alert
+    noticed. So the publish step defends the invariant itself: read
+    the Actions permissions, re-disable when they are found enabled,
+    read back, and fail the sync loudly when the mirror does not read
+    disabled afterwards. Returns True when a re-disable was needed.
+
+    Guard-token states (#15539): with GH_GUARD_TOKEN set but empty the
+    guard cannot run — the hosted publisher's guard-token step failed
+    because the App installation does not grant the guard permissions —
+    so the check is skipped with a loud warning and the publish proceeds;
+    the freshness probe remains the backstop that notices a mirror whose
+    Actions were in fact enabled. With a guard token present (or the
+    variable unset, the laptop case) the loud-failure doctrine above is
+    unchanged.
+    """
+    if GUARD_TOKEN_ENV in os.environ and not os.environ[GUARD_TOKEN_ENV]:
+        print(
+            f"github-backup: WARNING: {GUARD_TOKEN_ENV} is empty; skipping "
+            f"the Actions-policy guard for {repository} — the guard token "
+            "could not be created, so this publish is not verified "
+            "Actions-disabled (#15539)",
+            file=sys.stderr,
+        )
+        return False
+    gh = _guard_gh if os.environ.get(GUARD_TOKEN_ENV) else _gh
+    if not _actions_enabled(repository, gh):
+        return False
+    gh(
+        [
+            f"repos/{repository}/actions/permissions",
+            "--method",
+            "PUT",
+            "-F",
+            "enabled=false",
+        ]
+    )
+    if _actions_enabled(repository, gh):
+        raise RuntimeError(
+            f"plain mirror {repository} still has GitHub Actions enabled "
+            "after a re-disable attempt; refusing to publish a mirror "
+            "that can commit back to itself"
+        )
+    return True
+
+
 def sync_mirror(source, destination):
     """Push all source refs and verify the destination has the identical set."""
     if not valid_mirror(source):
@@ -102,6 +191,11 @@ def sync_mirror(source, destination):
     # Push replacement refs before changing GitHub metadata or pruning: GitHub
     # refuses deletion of a repository's current default branch.
     repository = _github_repository(destination)
+    if repository:
+        # Before any ref is pushed: a push into an Actions-enabled
+        # mirror can trigger the mirrored workflows immediately
+        # (#18167, follow-on of #17325).
+        ensure_actions_disabled(repository)
     default_branch = None
     if repository:
         default_branch = _gh([f"repos/{repository}", "--jq", ".default_branch"])

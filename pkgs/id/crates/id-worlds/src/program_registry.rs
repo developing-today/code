@@ -540,6 +540,8 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
+                http_fetch_sources: &[],
+                level: None,
             },
             author,
         )
@@ -793,6 +795,8 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
+                http_fetch_sources: &[],
+                level: None,
             },
             &bob(),
         )

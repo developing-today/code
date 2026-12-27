@@ -1,0 +1,21 @@
+[app]
+id = "calc-graph"
+name = "Function plotter"
+version = "0.1.0"
+description = "Plots y = f(x) as Unicode Braille (2x4 dots per cell) with an exact sample table, roots and extrema, on Roc Dec; pan and zoom the viewport."
+
+[program]
+kind = "roc-world"
+source = "program/"
+
+[interfaces.web]
+mode = "adapter"
+route = "/calc-graph"
+
+[platforms]
+supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]
+default_surface = "semantic"
+line_mode = true
+wasm_bundle = "web/calc-graph-web.wasm"
+purity = "pure"
+permissions = []

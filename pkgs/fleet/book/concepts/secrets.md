@@ -157,14 +157,14 @@ The resolution chain (`Resolver::default_chain`):
 2. **Cloudflare door (when configured).** Between the local broker leg
    and the laptop broker leg sits the secrets door of the fleet-hosted
    Worker (#17180, wired in #17181): an HTTPS `GET
-   /v1/secrets/lookup?name=<name>` answered from the door's
+/v1/secrets/lookup?name=<name>` answered from the door's
    Cloudflare-side store, which the sync path keeps current from the
    vaults. The leg joins the chain only when `[secrets]
-   cloudflare_door_token_file` names a token file — the door has no
+cloudflare_door_token_file` names a token file — the door has no
    broker to read a file for it, so fleet-secrets reads that file
    itself and sends the door-scoped service token as a Bearer token,
    in memory only. The door's base URL is `[secrets]
-   cloudflare_door_url`, defaulting to the fleet-hosted Worker. The
+cloudflare_door_url`, defaulting to the fleet-hosted Worker. The
    full order is therefore: local broker -> Cloudflare door -> laptop
    broker -> `bws` -> `op`. A door answer of `found: false` is a
    fall-through, not a definitive absence — the Cloudflare store is a

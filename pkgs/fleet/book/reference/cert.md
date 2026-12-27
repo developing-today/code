@@ -18,8 +18,8 @@ chain      build | test
 bundle     inspect
 format     convert | verify
 inventory  list | show | search | audit
-key        generate | inspect | import | export | rotate
-publish    plan | apply --bundle <dir> --staging-dir <dir> | verify (status deferred, production-gated)
+key        generate | inspect | import | export | escrow | restore | rotate
+publish    plan | apply | status --bundle <dir> --staging-dir <dir> | verify (local only; live publication gated)
 dns        plan | render | verify (offline CAA + TLSA/DANE change-sets)
 batch      validate | plan | apply | status (reviewed, all-or-nothing)
 trust      export | stage | ack | activate | retire | status | inspect | pin | verify | install-plan
@@ -70,17 +70,29 @@ directory. Consult `fleet cert explain signer-source` for the exact rule.
 - **`inventory`** provides read-only `list`, `show`, `search` and `audit`
   across certificate bundles. Audit reports drift, missing/orphaned material
   and upcoming expiries; it exits 1 when expired material or drift is found.
-- **`key`** generates, inspects, imports, exports and rotates keys. Import
+- **`key`** generates, inspects, imports, exports, escrows, restores and rotates keys. Import
   takes an unencrypted PKCS#8 key (DER or PEM) and refuses it unless it loads
   under the named algorithm, before anything is written. Export is the
-  public half only (SubjectPublicKeyInfo, PEM or DER) — private-key export
-  stays behind the #9155 custody gates. Rotate mints a fresh successor key
+  public half only by default (SubjectPublicKeyInfo, PEM or DER). Private
+  export (`export --private`) and `escrow` require `--recipient <age1pq...>`
+  and write an age v1 encrypted file; they never write raw private key bytes.
+  `restore` requires `--identity-file`, an explicit algorithm, and a new
+  output path; the decrypted PKCS#8 key is validated before an owner-only
+  file is created. Tests use synthetic keys and ephemeral post-quantum age
+  identities only. Production root escrow remains behind the #9155 custody
+  gate. Rotate mints a fresh successor key
   in a new owner-only file and leaves the previous key in place; retiring it
   is a separate, explicit step. Escrow and restore are not part of the
-  currently built surface.
-- **`publish plan|apply|verify`** plans, applies and verifies publication.
-  `apply` takes `--bundle <dir> --staging-dir <dir>`; only `status` remains
-  deferred (production-gated).
+  production-root workflow until its gate is cleared.
+- **`publish plan|apply|status|verify`** operates offline on local publication
+  mirrors. `apply --bundle <dir> --staging-dir <dir>` stages public artifacts;
+  `status` takes those same two required flags plus optional `--json` and
+  checks each public file against the bundle's SHA-256 and size manifest.
+  Status never writes or creates an absent staging directory. It exits 0
+  for in-sync, 1 for drift/error, 2 for usage; no positionals, live targets
+  or output-file flags are accepted. JSON is the verification report
+  (`bundle`, `published_dir`, `valid`, `checks`), not a publication receipt.
+  Live publication and live endpoint status remain production-gated (#9155).
 - **`dns`** plans, renders and verifies offline CAA + TLSA/DANE change-sets.
 - **`batch`** validates, plans, applies and reports status for reviewed,
   all-or-nothing batches.

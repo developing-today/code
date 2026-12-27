@@ -12,9 +12,10 @@ Flags:
                            mount table so cross-book URLs are validated accurately.
   --json                   Emit machine-readable JSON report to stdout.
   --strict-no-baseline     Disable narrow pre-existing upstream allowlists.
-  --skip-repo-invariants   Skip pkgs/mcpx/README.md symlink and single
-                           doc/agents/priority-playbook.md checks (for isolated
-                           single-book test fixtures).
+  --skip-repo-invariants   Skip pkgs/mcpx/README.md symlink, single
+                           doc/agents/priority-playbook.md, and atlas-search
+                           section drift checks (for isolated single-book
+                           test fixtures).
 
 Exit codes:
   0  All checks passed (0 errors)
@@ -94,7 +95,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--skip-repo-invariants",
         action="store_true",
-        help="Skip repo-wide symlink and priority-playbook invariants.",
+        help="Skip repo-wide symlink, priority-playbook, and atlas-search invariants.",
     )
     return parser
 

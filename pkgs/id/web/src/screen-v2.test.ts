@@ -82,6 +82,9 @@ describe("Screen v2 patches", () => {
     });
     expect(applied?.cells[1]).toEqual(cell("x", ["sys.color.blue"]));
     expect(applied?.cells[0].tags).toEqual(BLUE_CAPE_TAGS);
+    // The applied surface stays a valid v2 surface: unchanged cells were
+    // validated on input and patch cells above, so apply need not rescan it.
+    expect(applied && isValidScreenSurfaceV2(applied)).toBe(true);
     expect(
       applyScreenPatchV2(before, {
         version: 2,

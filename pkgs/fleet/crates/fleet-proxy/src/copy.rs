@@ -18,12 +18,11 @@
 //! The transfers are the hash-verified `/files/*` paths of
 //! [`crate::files`]: local to remote is a put, remote to local is a
 //! get, both resumable through their deterministic temps. Remote to
-//! remote on the SAME host is delegated (#14219): one
-//! [`crate::files::copy_file_direct`] request and the daemon moves
-//! the bytes itself, into the destination's deterministic temp and
-//! atomically over it — a pre-#14219 daemon (unknown route) falls
-//! back to the caller relay, as do two different remotes: get into
-//! a local spool, then put.
+//! remote on the same host uses [`crate::files::copy_file_direct`];
+//! different remotes use destination-scoped delegation when the
+//! destination has a direct tailnet endpoint. In both cases daemons
+//! move bytes directly; older or undiscoverable peers fall back to the
+//! caller relay.
 
 use std::path::{Path, PathBuf};
 
@@ -31,8 +30,9 @@ use fleet_config::Config;
 
 use crate::client::{ClientError, ensure_broker};
 use crate::files::{
-    BrokerFilesTransport, FilesTransport, copy_file_direct, get_file, is_unsupported_direct_copy,
-    parse_transfer_args, put_file, validate_remote_path,
+    BrokerFilesTransport, FilesTransport, copy_file_delegated, copy_file_direct, get_file,
+    is_unsupported_delegated_copy, is_unsupported_direct_copy, parse_transfer_args, put_file,
+    validate_remote_path,
 };
 
 pub const COPY_USAGE: &str = "\
@@ -48,9 +48,9 @@ NAME is 'local', 'localhost', this host's fleet location, or a known
 remote (laptop). Every transfer is SHA-256 verified and lands by
 atomic rename; an interrupted copy resumes unless --no-resume.
 Remote to remote on the same host is delegated to that host's
-daemon (#14219): the bytes never pass through this host; a daemon
-without the copy route, and copies between different hosts, relay
-through this host. Directories and stdin/stdout are 'fleet proxy put
+daemon (#14219). Different remote hosts use a scoped destination
+capability when direct tailnet addressing is available; otherwise the
+copy relays through this host. Directories and stdin/stdout are 'fleet proxy put
 -r' and 'fleet proxy get -' / 'put -'.
 Exit codes: 2 usage, 3 transport, 69 capability-unavailable.";
 
@@ -370,6 +370,37 @@ fn execute_relay(
     connect: &mut Connect<'_>,
     log: &mut dyn FnMut(&str),
 ) -> Result<CopyReport, ClientError> {
+    let mut from = connect(from_remote)?;
+    let mut to = connect(to_remote)?;
+    if from_remote != to_remote {
+        if let Some(destination_url) = to.direct_endpoint().map(str::to_string) {
+            match copy_file_delegated(
+                from.as_mut(),
+                to.as_mut(),
+                from_path,
+                to_path,
+                mode,
+                &destination_url,
+            ) {
+                Ok(report) => {
+                    log(&format!(
+                        "fleet proxy copy: delegated {from_remote}:{from_path} -> {to_remote}:{to_path}"
+                    ));
+                    return Ok(CopyReport {
+                        size: report.size,
+                        sha256: report.sha256,
+                    });
+                }
+                Err(error) if is_unsupported_delegated_copy(&error) => {
+                    log(
+                        "fleet proxy copy: peer lacks delegated-copy routes; relaying through this host",
+                    );
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
     let spool = spool_dir.join(format!(
         "fleet-proxy-copy-{}-{}.spool",
         std::process::id(),
@@ -379,11 +410,9 @@ fn execute_relay(
             .unwrap_or(0)
     ));
     let result = (|| -> Result<CopyReport, ClientError> {
-        let mut from = connect(from_remote)?;
         // The spool is ours alone: no resume across runs.
         let got = get_file(from.as_mut(), from_path, &spool, None, false, log)?;
         drop(from);
-        let mut to = connect(to_remote)?;
         let put = put_file(to.as_mut(), &spool, to_path, mode, resume, log)?;
         if put.sha256 != got.sha256 {
             return Err(ClientError::Transport(format!(
@@ -693,6 +722,109 @@ mod tests {
             }
             Ok(reply)
         }
+    }
+
+    #[derive(Default)]
+    struct PeerPair {
+        source: HashMap<String, Vec<u8>>,
+        destination: HashMap<String, Vec<u8>>,
+        mode: Option<u32>,
+        source_reads: usize,
+        destination_writes: usize,
+        controller_payload_bytes: usize,
+    }
+
+    struct PeerTransport {
+        pair: Arc<Mutex<PeerPair>>,
+        source: bool,
+    }
+
+    impl FilesTransport for PeerTransport {
+        fn post(&mut self, route: &str, body: Value) -> Result<Value, ClientError> {
+            let mut pair = self.pair.lock().unwrap();
+            let path = body["path"].as_str().unwrap_or("").to_string();
+            let reply = if route == "/files/stat" && self.source {
+                match pair.source.get(&path) {
+                    Some(bytes) => json!({
+                        "exists": true, "type": "file", "size": bytes.len(),
+                        "sha256": sha256_hex(bytes),
+                    }),
+                    None => json!({"exists": false, "type": "missing", "size": 0}),
+                }
+            } else if route == "/files/delegation/mint" && !self.source {
+                json!({"capability": "destination-scoped-test-capability"})
+            } else if route == "/files/copy-delegated" && self.source {
+                pair.controller_payload_bytes += serde_json::to_vec(&body).unwrap().len();
+                if body.get("data_b64").is_some() {
+                    json!({"error": "controller request included file bytes"})
+                } else if let Some(bytes) = pair.source.get(body["source"].as_str().unwrap_or("")) {
+                    let bytes = bytes.clone();
+                    pair.destination.insert(path.clone(), bytes.clone());
+                    pair.mode = body["mode"].as_u64().map(|mode| mode as u32);
+                    json!({"size": bytes.len(), "sha256": sha256_hex(&bytes)})
+                } else {
+                    json!({"error": "no such source file"})
+                }
+            } else if route == "/files/read" && self.source {
+                pair.source_reads += 1;
+                json!({"error": "unexpected controller read"})
+            } else if route == "/files/write" && !self.source {
+                pair.destination_writes += 1;
+                json!({"error": "unexpected controller write"})
+            } else {
+                json!({"error": format!("unknown route {route}")})
+            };
+            if let Some(error) = reply.get("error").and_then(Value::as_str) {
+                Err(ClientError::Transport(error.to_string()))
+            } else {
+                Ok(reply)
+            }
+        }
+
+        fn direct_endpoint(&self) -> Option<&str> {
+            (!self.source).then_some("http://100.64.0.2:9911")
+        }
+    }
+
+    #[test]
+    fn different_remotes_delegate_without_controller_file_bytes_or_spool() {
+        let dir = scratch("delegated-remotes");
+        let pair = Arc::new(Mutex::new(PeerPair::default()));
+        let data = bytes(5 * 1024 * 1024 + 17);
+        pair.lock()
+            .unwrap()
+            .source
+            .insert("/srv/source.bin".into(), data.clone());
+        let plan = Plan::Relay {
+            from_remote: "source".into(),
+            from_path: "/srv/source.bin".into(),
+            to_remote: "destination".into(),
+            to_path: "/srv/destination.bin".into(),
+        };
+        let mut connect = |remote: &str| -> Result<Box<dyn FilesTransport>, ClientError> {
+            match remote {
+                "source" => Ok(Box::new(PeerTransport {
+                    pair: pair.clone(),
+                    source: true,
+                })),
+                "destination" => Ok(Box::new(PeerTransport {
+                    pair: pair.clone(),
+                    source: false,
+                })),
+                _ => Err(ClientError::Usage(format!("unknown test remote {remote}"))),
+            }
+        };
+        let report = execute(&plan, Some(0o600), true, &dir, &mut connect, &mut |_| {}).unwrap();
+        let pair = pair.lock().unwrap();
+        assert_eq!(report.size, data.len() as u64);
+        assert_eq!(report.sha256, sha256_hex(&data));
+        assert_eq!(pair.destination.get("/srv/destination.bin"), Some(&data));
+        assert_eq!(pair.mode, Some(0o600));
+        assert_eq!(pair.source_reads, 0);
+        assert_eq!(pair.destination_writes, 0);
+        assert!(pair.controller_payload_bytes < 4096);
+        assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn scratch(tag: &str) -> PathBuf {

@@ -47,9 +47,10 @@ Three unit families exist in the current system, and the rollup schema stores an
 | **PAYG dollars**              | charges pipeline (#1057) matched charges only           | Money Drew actually paid, per service/pool and period                                                                                    | merged with estimates; force-attributed when unmatched |
 | **Plan-pool share-of-window** | quota windows' `percent` / `usedPct` against `resetsAt` | How much of a fixed plan window a scope consumed — the only honest measure for plan pools, whose price is flat                           | priced out at API list rates                           |
 
-Two traps are named and banned in the schema, not just in prose:
+Three traps are named and banned in the schema, not just in prose:
 
 - **OpenCode's per-session `cost`** is a list-price estimate. It may appear in session drill-down labelled exactly "list-price estimate"; it is excluded from the dollars column, and no rollup sums it with matched charges.
+- **A matched service is not a PAYG charge (#19406).** Matching "ChatGPT Subscription" to OpenAI says whose charge it is, not how it is billed. The charges pipeline classifies each charge as `payg`, `subscription` or `unknown` from its source descriptor before matching replaces it with the service name (`classifyBillingType`, charges-match.ts), from explicit descriptor words only. Only `payg` charges enter the PAYG dollars; subscription and unknown charges stay out of that measure and are shown per month with their classification (`nonPaygCharges`, spend-dollars.ts), and PAYG plus non-PAYG dollars still reconcile exactly to the month's matched total.
 - **No exchange rate between families.** There is no tokens→dollars or share→dollars conversion anywhere in the design, including "for display only". A scope's spend is a three-column fact, not a number. Any future request for a single figure is a new design decision for Drew (see open questions), not an implementation detail.
 
 ## 3. Windows and history

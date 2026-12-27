@@ -501,6 +501,9 @@ describe("launch-path request logging (#6992)", () => {
       expect(line).toBeDefined();
       expect(line).toContain("status=502");
       expect(line).toContain("enqueue=");
+      // Oracle: an enqueue failure's concrete message is present in the one-line
+      // completion record, so the service journal identifies the responding hop.
+      expect(line).toMatch(/error="[^"]*queue unavailable"/);
     } finally {
       spy.mockRestore();
     }

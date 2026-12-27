@@ -511,6 +511,79 @@ setTimeout(() => { process.stdout.write(b.subarray(4)); }, 30);
         hangSrv.close();
       }
 
+      // Regression (Iter 4): zero-response same-origin critical subresource net::ERR_ABORTED recovers cleanly
+      // with zero leaked console/page errors, real HTTP 404 is NOT retried/masked, and 3x persistent aborts fail closed.
+      let okHtmlHits = 0;
+      let missingHtmlHits = 0;
+      let missing404Hits = 0;
+      const subAbortSrv = await http.startMockHttpServer((req, res) => {
+        if (req.url === '/ok.html') {
+          okHtmlHits += 1;
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          res.end('<!doctype html><html><body><script type="module" src="/mod.mjs"></script></body></html>');
+        } else if (req.url === '/mod.mjs') {
+          res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8' });
+          res.end('window.__subAbortModLoaded = "READY";\n');
+        } else if (req.url === '/missing.html') {
+          missingHtmlHits += 1;
+          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+          res.end('<!doctype html><html><body><script type="module" src="/missing-404.mjs"></script></body></html>');
+        } else if (req.url === '/missing-404.mjs') {
+          missing404Hits += 1;
+          res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+          res.end('not found');
+        } else {
+          res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+          res.end('not found');
+        }
+      });
+      let failUntilOkHtmlHit = 1;
+      let modFetches = 0;
+      const unsubFetch = page.cdp.on('Fetch.requestPaused', (params) => {
+        modFetches += 1;
+        if (okHtmlHits <= failUntilOkHtmlHit) {
+          page.cdp.send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'Aborted' }).catch(() => {});
+        } else {
+          page.cdp.send('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
+        }
+      });
+      try {
+        await page.cdp.send('Fetch.enable', {
+          patterns: [{ urlPattern: `${subAbortSrv.url}/mod.mjs` }],
+        });
+        const pageErrsBefore = page.getPageErrors().length;
+        const consoleErrsBefore = page.getConsoleErrors().length;
+        await page.goto(`${subAbortSrv.url}/ok.html`, { timeoutMs: 8000 });
+        assertEqual(okHtmlHits, 2, '1x subresource ERR_ABORTED must trigger exactly 1 retry');
+        assert(modFetches >= 2, `expected >= 2 module fetches across abort+retry, got ${modFetches}`);
+        assertEqual(
+          await page.evaluate('window.__subAbortModLoaded'),
+          'READY',
+          'recovered ES module subresource must execute cleanly',
+        );
+        assertEqual(page.getPageErrors().length, pageErrsBefore, 'recovered retry must not leak pageErrors');
+        assertEqual(page.getConsoleErrors().length, consoleErrsBefore, 'recovered retry must not leak consoleErrors');
+
+        await page.goto(`${subAbortSrv.url}/missing.html`, { timeoutMs: 5000 });
+        assertEqual(missingHtmlHits, 1, 'real HTTP 404 document must NOT be retried');
+        assertEqual(missing404Hits, 1, 'real HTTP 404 ES module must NOT be retried');
+
+        okHtmlHits = 0;
+        failUntilOkHtmlHit = 99;
+        modFetches = 0;
+        await assertRejects(
+          () => page.goto(`${subAbortSrv.url}/ok.html`, { timeoutMs: 8000 }),
+          'SUBRESOURCE_ABORTED',
+          'persistent 3x zero-response subresource net::ERR_ABORTED must fail closed',
+        );
+        assertEqual(okHtmlHits, 3, 'persistent subresource ERR_ABORTED must exhaust all 3 attempts before failing closed');
+        assert(modFetches >= 3, `expected >= 3 module fetches across 3 aborted attempts, got ${modFetches}`);
+      } finally {
+        unsubFetch();
+        await page.cdp.send('Fetch.disable', {}).catch(() => {});
+        await subAbortSrv.close();
+      }
+
       // Regression (Iter 3/5): synchronous JS main-thread freeze must deterministically honor goto() AND waitForReadyStateComplete() timeout budgets (zero setTimeout race!)
       const freezeSrv = await http.startMockHttpServer((_req, res) => {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
@@ -1060,6 +1133,10 @@ catch (e) { console.log('CAUGHT:' + e.code); }`,
   // 9. Rust Ephemeral Offline Cargo Probe (positive + 3 failure kinds + TOML parser)
   checks.push(await runCheck('probe.rust.ephemeral_offline_cargo_and_toml', async () => {
     const cacheDir = path.join(workRoot, 'rust-cache');
+    const rustBuildTimeoutMs = Math.max(
+      240000,
+      Number.isFinite(compliantCtx.timeoutMs) ? compliantCtx.timeoutMs : 0,
+    );
     const contractCode = `
 use id_caps::{CAP_CLASS_TABLE_VERSION, CompositionMode, ImpurityKind, PurityClass, classify_capability, evaluate_composition};
 
@@ -1085,8 +1162,8 @@ fn main() {
       repoRoot: compliantCtx.repoRoot,
       crateDeps: ['id-caps'],
       mainRs: contractCode,
-      cacheDir,
       offline: true,
+      timeoutMs: rustBuildTimeoutMs,
     });
     assert(okRes.ok && okRes.result?.version === 3 && okRes.result?.embed_isolated === true, `Compliant Rust probe failed: ${okRes.error}`);
 
@@ -1109,6 +1186,7 @@ fn main() {
       crateDeps: ['id-caps'],
       mainRs: contractCode,
       cacheDir,
+      timeoutMs: rustBuildTimeoutMs,
     });
     assert(!apiRes.ok && apiRes.failureKind === 'MISSING_PUBLIC_API', `Expected MISSING_PUBLIC_API, got ${apiRes.failureKind}: ${apiRes.error}`);
 
@@ -1121,6 +1199,7 @@ fn main() {
       crateDeps: ['id-caps'],
       mainRs: contractCode,
       cacheDir,
+      timeoutMs: rustBuildTimeoutMs,
     });
     assert(!semRes.ok && semRes.failureKind === 'ASSERTION_FAILED', `Expected ASSERTION_FAILED, got ${semRes.failureKind}`);
 
@@ -1133,6 +1212,7 @@ fn main() {
       crateDeps: ['id-caps'],
       mainRs: contractCode,
       cacheDir,
+      timeoutMs: rustBuildTimeoutMs,
     });
     assert(!openRes.ok && openRes.failureKind === 'ASSERTION_FAILED', `Expected ASSERTION_FAILED on fail-open cap, got ${openRes.failureKind}`);
 
@@ -1188,7 +1268,7 @@ line_mode = true
       repoRoot: relRepo,
       crateDeps: ['id-caps'],
       mainRs: 'fn main() { assert_eq!(id_caps::CAP_CLASS_TABLE_VERSION, 3); }',
-      cacheDir,
+      timeoutMs: rustBuildTimeoutMs,
     });
     assert(relRes.ok, `Relative repoRoot must compile cleanly: ${relRes.error}`);
     const nullRepoRes = await rust.runRustContractProbe({

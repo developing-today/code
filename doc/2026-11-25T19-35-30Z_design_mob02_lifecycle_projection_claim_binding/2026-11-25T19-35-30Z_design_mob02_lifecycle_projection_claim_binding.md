@@ -803,10 +803,16 @@ field, label or persisted row changes. `expedite=15` and
 
 ## 11. Open questions
 
-1. **Staleness bounds.** Production values of
-   `stale_after_ms.fleet_broker` and `.session_adapter` are not set
-   here. The lease duration and heartbeat cadence of the claimant are
-   the natural anchor, but this record does not assert their values.
+1. **Staleness bounds — decided.** Set both
+   `stale_after_ms.fleet_broker` and `.session_adapter` to `300000`
+   (five minutes). The broker bound matches the existing queue snapshot
+   cutoff `QUEUE_STALE_MS` (`pm-stack/aggregator/src/queue.ts:26`); using
+   that same conservative source-read cutoff for session evidence avoids
+   granting it a longer unmeasured freshness window. The claimant lease
+   and heartbeat govern claim ownership and renewal, not read freshness,
+   so they do not extend this bound. Revisit only if production
+   measurements show normal source reads exceed five minutes; runtime
+   adoption and live acceptance remain separate gates.
 2. **Claim-to-bind window.** The claimant flow binds after launch
    (`turso_queue/lifecycle.rs:1442`, "collect -> launch -> bind" in
    the #9046 comment at `:1525-1528`), so a just-claimed task shows

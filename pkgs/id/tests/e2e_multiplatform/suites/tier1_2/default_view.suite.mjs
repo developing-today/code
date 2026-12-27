@@ -111,6 +111,11 @@ export function getTests() {
         const browser = await ctx.probes.dom.launchBrowser({ timeoutMs: 15000 });
         try {
           const page = await browser.openPage(`${baseUrl}/`, { width: 1440, height: 900 });
+          await page.waitForFunction('typeof window.__idWasmHost?.whenIdle === "function"', {
+            timeoutMs: 5000,
+            label: 'default_view __idWasmHost ready',
+          });
+          await page.evaluate('window.__idWasmHost.whenIdle()');
 
           // Verify all 4 stream kinds rendered
           const kinds = await page.evaluate(`Array.from(document.querySelectorAll('#stream-entries .stream-entry')).map(e => e.getAttribute('data-kind'))`);
@@ -124,15 +129,7 @@ export function getTests() {
           await page.fill('#stream-reply-to', 'st-1');
           await page.fill('#stream-body', uniqueMsg);
 
-          const waiter = page.cdp.createEventWaiter('Page.loadEventFired', 8000);
-          waiter.promise.catch(() => {});
-          try {
-            await page.click('#stream-submit');
-            await waiter.promise;
-            await page.waitForReadyStateComplete(5000);
-          } finally {
-            waiter.cancel();
-          }
+          await page.waitForNavigationAfter(() => page.click('#stream-submit'), { timeoutMs: 8000 });
 
           // Reload and verify persistence
           await page.goto(`${baseUrl}/`);
@@ -167,21 +164,58 @@ export function getTests() {
         const browser = await ctx.probes.dom.launchBrowser({ timeoutMs: 15000 });
         try {
           const page = await browser.openPage(`${baseUrl}/`, { width: 1440, height: 900 });
+          await page.waitForFunction('typeof window.__idWasmHost?.whenIdle === "function"', {
+            timeoutMs: 5000,
+            label: 'default_view __idWasmHost ready',
+          });
+          await page.evaluate('window.__idWasmHost.whenIdle()');
+
+          const embedUpgrade = await page.evaluate(`(() => {
+            const el = document.getElementById('child-embed-pane');
+            const stage = el?.shadowRoot?.querySelector('.roc-stage');
+            return {
+              defined: Boolean(customElements.get('roc-wasm-app')),
+              isRealPool: Boolean(window.__idWasmHost?.isRealSessionPool()),
+              sessionState: el?.sessionState ?? null,
+              stageVisible: Boolean(stage && !stage.hidden),
+              stageTextLen: stage ? String(stage.textContent || '').trim().length : 0,
+            };
+          })()`);
+          ctx.assert.assertEqual(embedUpgrade.defined, true, '<roc-wasm-app> custom element registered on default view');
+          ctx.assert.assertEqual(embedUpgrade.isRealPool, true, 'Default view backed by real WasmSessionPool');
+          ctx.assert.assertEqual(embedUpgrade.sessionState, 'ready', '#child-embed-pane reached ready state');
+          ctx.assert.assertEqual(embedUpgrade.stageVisible, true, '#child-embed-pane Shadow DOM .roc-stage visible');
+          ctx.assert.assert(embedUpgrade.stageTextLen > 0, '#child-embed-pane rendered non-empty Shadow DOM view');
+
           const beforeTabs = await page.queryInfo('#open-tabs-list .app-tab');
           const beforeBg = await page.queryInfo('#bg-count');
-          ctx.assert.assertEqual(beforeTabs.count, 1, 'Initial open tabs count == 1');
-          ctx.assert.assertEqual(beforeBg.attrs['data-bg-count'], '1', 'Initial background count == 1');
+          const beforeCount = beforeTabs.count;
+          ctx.assert.assert(beforeCount >= 1, 'Initial open tabs count >= 1');
+          ctx.assert.assertEqual(beforeBg.attrs['data-bg-count'], String(beforeCount), 'Initial background count matches tabs');
 
           await page.click('#btn-launch-app');
+          await page.evaluate('window.__idWasmHost.whenIdle()');
 
           const afterTabs = await page.queryInfo('#open-tabs-list .app-tab');
           const afterBg = await page.queryInfo('#bg-count');
           const embedPane = await page.queryInfo('#child-embed-pane');
-          ctx.assert.assertEqual(afterTabs.count, 2, 'Clicking [+ Launch App] adds open tab');
-          ctx.assert.assertEqual(afterBg.attrs['data-bg-count'], '2', '[Background (N)] incremented to 2');
-          ctx.assert.assertIncludes(afterBg.text, 'Background (2)', 'Background label updated');
+          const tracked = await page.evaluate('window.__idWasmHost.listTrackedSessions()');
+          const newest = tracked[tracked.length - 1];
+          ctx.assert.assertEqual(afterTabs.count, beforeCount + 1, 'Clicking [+ Launch App] adds open tab');
+          ctx.assert.assertEqual(afterBg.attrs['data-bg-count'], String(beforeCount + 1), '[Background (N)] incremented');
+          ctx.assert.assertIncludes(afterBg.text, `Background (${beforeCount + 1})`, 'Background label updated');
+          ctx.assert.assertEqual(newest?.inPool, true, 'Newly launched session is mounted in real WasmSessionPool');
           ctx.assert.assertEqual(embedPane.attrs.mode, 'embed', 'Impure child pane contained with mode="embed"');
+
+          const serverSessions = (await safeHttp(ctx, `${baseUrl}/api/sessions`)).json();
+          ctx.assert.assertEqual(serverSessions.ok, true, 'GET /api/sessions succeeded');
+          ctx.assert.assertEqual(
+            serverSessions.sessions.some((s) => s.session_id === newest.session_id),
+            true,
+            `Server /api/sessions persisted newly launched session ${newest.session_id}`,
+          );
           ctx.assert.assertEqual(page.getPageErrors().length, 0, 'Zero page errors');
+          ctx.assert.assertEqual(page.getConsoleErrors().length, 0, 'Zero console errors');
         } finally {
           await browser.close();
         }
@@ -216,7 +250,9 @@ export function getTests() {
           await page.goto(`${baseUrl}/`);
 
           // Confirm page scripts truly did not execute
-          const jsRan = await page.evaluate('typeof window.__idSessionPool !== "undefined"');
+          const jsRan = await page.evaluate(
+            'typeof window.__idWasmHost !== "undefined" || customElements.get("roc-wasm-app") !== undefined',
+          );
           ctx.assert.assertEqual(jsRan, false, 'Page JS MUST NOT run when script execution disabled');
 
           // Confirm all 5 regions AND <noscript> zero-JS nav render visibly
@@ -228,15 +264,7 @@ export function getTests() {
           // Native HTML <form method="POST"> submission without JS
           const msg = `ZeroJS POST ${Date.now()}`;
           await page.fill('#stream-body', msg);
-          const waiter = page.cdp.createEventWaiter('Page.loadEventFired', 8000);
-          waiter.promise.catch(() => {});
-          try {
-            await page.click('#stream-submit');
-            await waiter.promise;
-            await page.waitForReadyStateComplete(5000);
-          } finally {
-            waiter.cancel();
-          }
+          await page.waitForNavigationAfter(() => page.click('#stream-submit'), { timeoutMs: 8000 });
 
           await page.goto(`${baseUrl}/`);
           const streamText = (await page.queryInfo('#stream-entries')).text;
@@ -294,6 +322,10 @@ export function getTests() {
         const browser = await ctx.probes.dom.launchBrowser({ timeoutMs: 15000 });
         try {
           const page = await browser.openPage(`${baseUrl}/`, { width: 1440, height: 900 });
+          await page.waitForFunction('typeof window.__idWasmHost?.whenIdle === "function"', {
+            timeoutMs: 5000,
+            label: 'default_view responsive module handlers ready',
+          });
 
           // 1. Full breakpoint sweep with EXPLICIT Edge Case #5 dimensions
           const bpRes = await page.verifyResponsiveBreakpoints(EDGE5_BREAKPOINTS, { tolerancePx: 1 });
@@ -388,17 +420,42 @@ export function getTests() {
         const browser = await ctx.probes.dom.launchBrowser({ timeoutMs: 15000 });
         try {
           const page = await browser.openPage(`${baseUrl}/`, { width: 1440, height: 900 });
+          await page.waitForFunction('typeof window.__idWasmHost?.whenIdle === "function"', {
+            timeoutMs: 5000,
+            label: 'default_view __idWasmHost ready',
+          });
+          await page.evaluate('window.__idWasmHost.whenIdle()');
+          ctx.assert.assertEqual(
+            await page.evaluate('window.__idWasmHost.isRealSessionPool()'),
+            true,
+            'Default view must run genuine WasmSessionPool',
+          );
 
-          // Launch a second live session & tick counters
+          // Launch a second live WASM session & tick real WASM sessions twice
           await page.click('#btn-launch-app');
-          await page.evaluate('window.__tickSessions()');
-          await page.evaluate('window.__tickSessions()');
-          const before = await page.evaluate(`window.__idSessionPool.sessions.map(s => ({
-            session_id: s.session_id, slot_id: s.slot_id, counter: s.counter, restartCount: s.restartCount
-          }))`);
-          ctx.assert.assertEqual(before.length, 2, 'Two live sessions active before resize');
-          ctx.assert.assertEqual(before[0].restartCount, 0, 'Initial restartCount === 0');
-          ctx.assert.assert(before[0].counter >= 3, 'Session state counter ticked');
+          await page.evaluate('window.__idWasmHost.whenIdle()');
+          await page.evaluate('window.__idWasmHost.tickSessions()');
+          await page.evaluate('window.__idWasmHost.tickSessions()');
+
+          const fullBefore = await page.evaluate('window.__idWasmHost.listTrackedSessions()');
+          const before = fullBefore.map((s) => ({
+            session_id: s.session_id,
+            slot_id: s.slot_id,
+            counter: s.counter,
+            restartCount: s.restartCount,
+            inPool: s.inPool,
+          }));
+          ctx.assert.assert(before.length >= 2, 'At least two live WASM sessions active before resize');
+          for (const s of fullBefore) {
+            ctx.assert.assertEqual(s.inPool, true, `Session ${s.session_id} mounted in real WasmSessionPool`);
+            ctx.assert.assertEqual(s.restartCount, 0, `Session ${s.session_id} initial restartCount === 0`);
+            ctx.assert.assert(s.counter >= 2, `Session ${s.session_id} state advanced`);
+          }
+          const launchedAsteroids = fullBefore.find((s) => s.app_id === 'asteroids');
+          ctx.assert.assert(
+            launchedAsteroids && launchedAsteroids.tickCount >= 2,
+            'Launched asteroids WASM session must accumulate real WasmSessionPool ticks >= 2',
+          );
 
           // Sweep XL -> LG -> MD -> SM, cycle ALL 5 mobile pages, return to XL
           for (const bp of EDGE5_BREAKPOINTS) {
@@ -411,18 +468,20 @@ export function getTests() {
             }
           }
 
-          const after = await page.evaluate(`window.__idSessionPool.sessions.map(s => ({
-            session_id: s.session_id, slot_id: s.slot_id, counter: s.counter, restartCount: s.restartCount
+          const after = await page.evaluate(`window.__idWasmHost.listTrackedSessions().map(s => ({
+            session_id: s.session_id, slot_id: s.slot_id, counter: s.counter, restartCount: s.restartCount, inPool: s.inPool
           }))`);
 
           ctx.assert.assertDeepEqual(
             after,
             before,
-            'session_id, slot_id, counter, and restartCount===0 MUST be identically preserved across XL->LG->MD->SM->XL',
+            'session_id, slot_id, counter, inPool, and restartCount===0 MUST be identically preserved across XL->LG->MD->SM->XL',
           );
           for (const s of after) {
             ctx.assert.assertEqual(s.restartCount, 0, `Session ${s.session_id} had zero restarts`);
           }
+          ctx.assert.assertEqual(page.getPageErrors().length, 0, 'Zero page errors');
+          ctx.assert.assertEqual(page.getConsoleErrors().length, 0, 'Zero console errors');
         } finally {
           await browser.close();
         }

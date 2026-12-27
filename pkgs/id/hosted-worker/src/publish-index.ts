@@ -243,11 +243,7 @@ export async function publish(
   // (2) Signer binding: the claimed key must be the publisher
   // binding's bound key. A missing or inactive binding, or a key
   // mismatch, fails closed — signature presence alone is not identity.
-  const binding = one(
-    sql,
-    "SELECT iroh_id, status FROM binding WHERE binding_id = ?",
-    input.publisherBindingId,
-  );
+  const binding = one(sql, "SELECT iroh_id, status FROM binding WHERE binding_id = ?", input.publisherBindingId);
   if (
     binding?.status !== "active" ||
     typeof binding.iroh_id !== "string" ||
@@ -374,16 +370,8 @@ export type RetractResult =
  * the public plane stops serving the content at once. Both writes
  * commit in one transaction; every refusal writes nothing.
  */
-export function retract(
-  sql: PublishIndexSql,
-  input: RetractInput,
-  deps: PublishIndexDeps = {},
-): RetractResult {
-  const record = one(
-    sql,
-    "SELECT tenant_id, retracted_at FROM publish_record WHERE publish_id = ?",
-    input.publishId,
-  );
+export function retract(sql: PublishIndexSql, input: RetractInput, deps: PublishIndexDeps = {}): RetractResult {
+  const record = one(sql, "SELECT tenant_id, retracted_at FROM publish_record WHERE publish_id = ?", input.publishId);
   if (!record) return { ok: false, reason: "not_found" };
   if (record.retracted_at !== null) return { ok: false, reason: "already_retracted" };
   const grant = one(

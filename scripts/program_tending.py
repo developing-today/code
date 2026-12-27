@@ -72,6 +72,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -150,6 +151,34 @@ def _parse_ts(value: str) -> dt.datetime | None:
         return None
 
 
+# The credentialed GitHub helpers below must never follow redirects:
+# urlopen's default redirect handler re-sends the Authorization header
+# to the redirect target (#19278). Reuse the fleet-wide NoRedirect
+# opener from fleet_turso.py instead of growing another copy; it is
+# loaded by path because this script runs under `python3 -I`, so the
+# scripts directory is not on sys.path.
+import importlib.util as _importlib_util
+
+_ft_spec = _importlib_util.spec_from_file_location(
+    "fleet_turso", Path(__file__).resolve().parent / "fleet_turso.py"
+)
+fleet_turso = _importlib_util.module_from_spec(_ft_spec)
+_ft_spec.loader.exec_module(fleet_turso)
+
+
+def _gh_open(req: urllib.request.Request):
+    """Open a credentialed GitHub request, failing closed on any 3xx."""
+    try:
+        return fleet_turso.open_request(req, timeout=30)
+    except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            raise RuntimeError(
+                f"GitHub API redirected the request (HTTP {exc.code}); "
+                "refusing to follow a redirect with the job token"
+            ) from exc
+        raise
+
+
 def _gh_headers() -> dict:
     headers = {"Accept": "application/vnd.github+json"}
     # The workflow hands this job a token (#6860): send it when present
@@ -174,7 +203,7 @@ def _gh_api(path: str) -> list:
     headers = _gh_headers()
     while url:
         req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with _gh_open(req) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             nxt = resp.headers.get("Link", "")
         if isinstance(data, list):
@@ -196,7 +225,7 @@ def _gh_write(path: str, payload: dict) -> dict:
         headers={**_gh_headers(), "Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with _gh_open(req) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -251,7 +280,7 @@ def _gh_graphql(query: str, variables: dict | None = None) -> dict:
         headers={**_gh_headers(), "Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with _gh_open(req) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     if isinstance(data, dict) and data.get("errors"):
         raise RuntimeError(f"graphql errors: {data['errors']}")

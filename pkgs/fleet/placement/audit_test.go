@@ -18,7 +18,7 @@ func TestAuditRecordsAgree(t *testing.T) {
 	for _, a := range []Answers{
 		{Task: "mechanical", Q1Mechanical: true},
 		{Task: "judgement", Q4Judgement: true, PoolReadAt: &fresh},
-		{Task: "exception", ExceptionID: "E1-2026-11-23-1", ExceptionOption: "Muse", PoolReadAt: &fresh},
+		{Task: "exception", ExceptionID: "E1-2026-11-23-1", ExceptionOption: "Muse", Machine: "amd-6", MachineView: "healthy, tier 1", PoolReadAt: &fresh},
 	} {
 		rec, err := Evaluate(p, a, now)
 		if err != nil {
@@ -39,6 +39,9 @@ func TestAuditRecordsAgree(t *testing.T) {
 	}
 	if len(report.Exceptions) != 1 || report.Exceptions[0].ExceptionID != "E1-2026-11-23-1" {
 		t.Fatalf("exceptions = %+v, want the one E1 record listed", report.Exceptions)
+	}
+	if report.Exceptions[0].Machine != "amd-6" || report.Exceptions[0].MachineView != "healthy, tier 1" {
+		t.Fatalf("exception audit entry must retain its machine placement: %+v", report.Exceptions[0])
 	}
 }
 
@@ -73,18 +76,20 @@ func TestAuditRecordsFindDisagreements(t *testing.T) {
 		Option: "Muse", Rule: "exception", PoolReadAt: base.PoolReadAt,
 		Supervision: base.Supervision, PolicyVersion: p.Version.String(),
 	}
+	badMachine := base
+	badMachine.Machine = "amd-6"
 
-	records := []Record{wrongOption, wrongSupervision, wrongReadAt, nonPoolReadAt, wrongVersion, badException}
+	records := []Record{wrongOption, wrongSupervision, wrongReadAt, nonPoolReadAt, wrongVersion, badException, badMachine}
 	report := AuditRecords(p, records, 0)
 	if report.Agreements != 0 {
-		t.Fatalf("agreements = %d, want 0 for six tampered records", report.Agreements)
+		t.Fatalf("agreements = %d, want 0 for seven tampered records", report.Agreements)
 	}
 	kinds := map[string]int{}
 	for _, f := range report.Findings {
 		kinds[f.Kind]++
 	}
 	for _, want := range []string{
-		FindingRuleOption, FindingSupervision, FindingPoolReadAt, FindingPolicyVersion, FindingMissingException,
+		FindingRuleOption, FindingSupervision, FindingPoolReadAt, FindingPolicyVersion, FindingMissingException, FindingMachineView,
 	} {
 		if kinds[want] == 0 {
 			t.Fatalf("no %s finding in %+v", want, report.Findings)

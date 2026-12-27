@@ -9,11 +9,12 @@
 //! - The runtime: [`world`] (core, actor, replica, replication,
 //!   handle), [`world_session`], [`world_hub`], [`world_net`],
 //!   [`world_store`], [`world_records`], [`world_compile`],
-//!   [`world_functions`], [`world_native`], [`world_fixture`],
-//!   [`world_cache`] and, under the `sandbox` feature, [`sandbox`] —
+//!   [`world_functions`], [`world_intent`], [`world_native`], [`world_fixture`],
+//!   [`world_cache`] and, under the `sandbox-exec` feature, [`sandbox`] —
 //!   the wasmtime guest runner whose fuel budgets are the split's
-//!   determinism canary — and `world_function_host`, the per-function
-//!   instances behind [`world_functions`].
+//!   determinism canary — `world_function_host`, the per-function
+//!   instances behind [`world_functions`], and `world_function_tick`,
+//!   the per-tick mapping over them.
 //! - [`host`]: host mode's supervisor state for #10693 (packet P1) — the
 //!   lifecycle host file, transitions, rebuild, per-state census, and
 //!   the replaying supervisor over one data root; [`host_opener`] puts
@@ -45,6 +46,9 @@
 //!   design D1-D3): export, verify and fork, fully offline.
 //! - [`program_update`]: update discovery and the update envelope
 //!   decision for installed program bundles (#8546, design v2 §§4–5).
+//! - [`release_manifest`]: the release manifest — the journal-format
+//!   support window this build reads and writes, derived from the
+//!   journal constants so it cannot drift from the binary (#18850).
 //! - [`program_publish_state`]: draft / published journal facts per
 //!   program version (#13742), keyed to the #6278 bundle record.
 //! - [`safety_appeal`]: appeals against logged moderation actions,
@@ -101,6 +105,7 @@ pub mod host_snapshots;
 pub mod input_framing;
 pub mod kitty_graphics;
 pub mod kitty_still;
+pub mod multi_transport;
 #[cfg(unix)]
 pub mod node_control;
 pub mod program_bundle;
@@ -112,28 +117,34 @@ pub mod program_registry;
 pub mod program_registry_net;
 pub mod program_registry_pkarr;
 pub mod program_update;
+pub mod release_manifest;
+pub mod release_preflight;
 pub mod safety_appeal;
 pub mod safety_report;
 pub mod safety_review_queue;
 pub mod safety_transparency;
-pub mod multi_transport;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub mod sandbox;
 mod session_host;
 pub mod shell_contract;
+pub mod shell_listing;
 pub mod world;
 pub mod world_cache;
 pub mod world_compile;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub mod world_dev;
 pub mod world_doctor;
 pub mod world_export;
 pub mod world_fixture;
-#[cfg(feature = "sandbox")]
+#[cfg(feature = "sandbox-exec")]
 pub mod world_function_host;
+#[cfg(feature = "sandbox-exec")]
+pub mod world_function_tick;
 pub mod world_functions;
 pub mod world_hub;
+pub mod world_intent;
 pub mod world_line;
+pub mod world_memo;
 pub mod world_native;
 pub mod world_net;
 pub mod world_owner_report;

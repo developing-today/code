@@ -72,7 +72,7 @@ fleet dispatch launch --repo <owner/name> --prompt <text> [options]
   --title <text>          default: the prompt's first line
   --model <provider/id>   model hint for the session
   --directory <path>      must be the repo's laptop primary or inside it
-  --priority <p>          integer 10-90, or critical|high|normal|low
+  --priority <p>          integer 1..=999, or critical|high|normal|low
   --issue / --no-issue    create the tracking issue (default: issue)
   --wait / --no-wait      wait for the launch to complete (default: wait)
 ```
@@ -89,8 +89,9 @@ applied because the client omits the fields. `--prompt` + `--prompt-file`
 together is a usage error (never a silent preference), as are
 `--issue --no-issue` and `--wait --no-wait` in either order. `--priority`
 crosses the wire as a JSON number when it parses as an integer, otherwise
-as the raw string — validating the 10–90 range and the named scale is the
-service's job, not the thin client's.
+as the raw string — validating the 1..=999 integer range and named-band
+inputs is the service's job, not the thin client's. The names retain their
+customary anchors; an explicit in-range integer is accepted unchanged.
 
 ### `enqueue`
 
@@ -98,7 +99,7 @@ service's job, not the thin client's.
 fleet dispatch enqueue --repo <owner/name> --title <text> --prompt <text> [options]
   --prompt-file <path>    read the prompt from a file
   --kind <kind>           triage|small_fix|pr_shepherd|ci_investigation (default: triage)
-  --priority <p>          integer 10-90, or critical|high|normal|low
+  --priority <p>          integer 1..=999, or critical|high|normal|low
   --model <provider/id>   stored as the payload's model hint only
   --issue                 create a tracking issue first (default: no issue)
   --issue-number <n>      attach to this existing issue instead

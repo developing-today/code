@@ -1,0 +1,25 @@
+name: developing-today-backup automatic deploy
+
+# U6 automatic release. The reusable workflow runs Worker tests, uploads
+# the exact main commit with the existing runtime secrets, stages it at 0%,
+# verifies /version through the candidate override, then promotes and records.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "infra/github-backup/worker/**"
+      - ".github/scripts/cf-worker-version-release.sh"
+      - ".github/workflows/cf-worker-versions-release.yml"
+      - ".github/workflows/developing-today-backup-deploy.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/cf-worker-versions-release.yml
+    with:
+      worker: developing-today-backup
+      operation: deploy
+      record_workflow: developing-today-backup-deploy.yml
+    secrets: inherit

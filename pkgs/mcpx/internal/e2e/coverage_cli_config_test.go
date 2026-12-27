@@ -103,3 +103,55 @@ func TestCoverageCLIPluginList(t *testing.T) {
 		t.Fatalf("plugin list with nothing discoverable:\n%s", out)
 	}
 }
+
+// TestCoverageCLIInstallOpenCodeLifecycle exercises `mcpx install
+// opencode` and `mcpx uninstall opencode` end to end (#10471): the
+// feature-coverage guard required both commands once they shipped.
+// The project config keeps its comment through both edits, and a
+// second run of each command is a reported no-op.
+func TestCoverageCLIInstallOpenCodeLifecycle(t *testing.T) {
+	e := newEnv(t, "{}")
+	cfg := filepath.Join(e.dir, "opencode.jsonc")
+	seed := "{\n  // kept by install and uninstall\n  \"theme\": \"system\"\n}\n"
+	if err := os.WriteFile(cfg, []byte(seed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	read := func() string {
+		t.Helper()
+		body, err := os.ReadFile(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+
+	out := e.run("install", "opencode")
+	if !strings.Contains(out, "added mcpx to opencode.jsonc") {
+		t.Fatalf("first install:\n%s", out)
+	}
+	body := read()
+	for _, want := range []string{"kept by install and uninstall", `"mcpx"`, `"serve"`, `"system"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("installed config lacks %q:\n%s", want, body)
+		}
+	}
+
+	out = e.run("install", "opencode")
+	if !strings.Contains(out, "already configured in opencode.jsonc") {
+		t.Fatalf("second install:\n%s", out)
+	}
+
+	out = e.run("uninstall", "opencode")
+	if !strings.Contains(out, "removed mcpx from opencode.jsonc") {
+		t.Fatalf("first uninstall:\n%s", out)
+	}
+	body = read()
+	if strings.Contains(body, `"serve"`) || !strings.Contains(body, "kept by install and uninstall") {
+		t.Fatalf("uninstalled config:\n%s", body)
+	}
+
+	out = e.run("uninstall", "opencode")
+	if !strings.Contains(out, "no mcpx registration in opencode.jsonc") {
+		t.Fatalf("second uninstall:\n%s", out)
+	}
+}

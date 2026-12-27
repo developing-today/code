@@ -226,6 +226,58 @@ impl RelaySinks {
             ),
         }
     }
+
+    /// Fetch `world_key` from every relay and return the valid
+    /// announcement with the highest `seq` at `now` (Unix seconds),
+    /// together with the pre-join facts record that rode in the same
+    /// packet (#18843 step 3b). The facts always come from the
+    /// winning announcement's own payload — never from a different
+    /// relay's packet. A payload whose announcement resolves but
+    /// whose facts record is forged or malformed does not win: the
+    /// pair is only as trustworthy as its weaker half.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no relay served a valid announcement-and-facts
+    /// pair.
+    pub async fn fetch_with_facts<H: BridgeHttp>(
+        &self,
+        http: &mut H,
+        world_key: &[u8; 32],
+        now: u64,
+    ) -> Result<(
+        SignedAnnouncement,
+        Option<id_caps::world_facts::SignedWorldFacts>,
+    )> {
+        let mut best: Option<(
+            SignedAnnouncement,
+            Option<id_caps::world_facts::SignedWorldFacts>,
+        )> = None;
+        let mut reasons = Vec::new();
+        for (base, payload) in self.fetch_payloads(http, world_key).await {
+            let resolved = payload.and_then(|body| {
+                crate::world_facts_pkarr::resolve_with_facts(world_key, &body, now)
+            });
+            match resolved {
+                Ok(pair) => {
+                    if best.as_ref().is_none_or(|(current, _)| {
+                        pair.0.announcement.seq > current.announcement.seq
+                    }) {
+                        best = Some(pair);
+                    }
+                }
+                Err(error) => reasons.push(format!("{base}: {error:#}")),
+            }
+        }
+        match best {
+            Some(pair) => Ok(pair),
+            None if reasons.is_empty() => bail!("no pkarr relay is configured"),
+            None => bail!(
+                "no pkarr relay served a valid announcement: {}",
+                reasons.join("; ")
+            ),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -306,6 +358,7 @@ mod tests {
             issued_at: 0,
             expires_at: 1,
             seq: 0,
+            facts_hash: None,
         };
         (key, fields)
     }

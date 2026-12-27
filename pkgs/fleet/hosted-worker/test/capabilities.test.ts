@@ -35,12 +35,15 @@ test("health answers publicly with the hosted door's identity", async () => {
     "stamping",
     "query",
     "queue",
+    "actions-exec",
     "ingestion",
     "sync",
     "bridge",
     "kv",
     "kv-upload",
     "secrets",
+    "decisions",
+    "feed",
   ]);
   assert.deepEqual(body.auth, { rp_configured: true, tenancy_configured: true, service_auth_configured: true });
 });
@@ -124,12 +127,15 @@ test("capabilities mirrors the native shape with hosted values", async () => {
       ["stamping", "#12585"],
       ["query", "#12587"],
       ["queue", "#12589"],
+      ["actions-exec", "#18230"],
       ["ingestion", "#12590"],
       ["sync", "#12591"],
       ["bridge", "#14373"],
       ["kv", "#13316"],
       ["kv-upload", "#13318"],
       ["secrets", "#17180"],
+      ["decisions", "#18224"],
+      ["feed", "#18229"],
     ],
   );
   const doorById = new Map(doc.doors.map((d) => [d.id, d]));
@@ -146,6 +152,10 @@ test("capabilities mirrors the native shape with hosted values", async () => {
   assert.equal(doorById.get("kv-upload")?.state, "live");
   // #17180 added the secrets door.
   assert.equal(doorById.get("secrets")?.state, "live");
+  // #18224 added the decisions door.
+  assert.equal(doorById.get("decisions")?.state, "live");
+  // #18229 added the feed door.
+  assert.equal(doorById.get("feed")?.state, "live");
 });
 
 // Health reports metadata durability (#16096). Oracle: buildDeps in
@@ -160,6 +170,7 @@ test(
     assert.deepEqual(((await unset.json()) as { storage: unknown }).storage, {
       d1_bound: false,
       metadata_durable: false,
+      feed_kv_bound: false,
     });
 
     const boundConfig = configFromEnv({ QUEUE_D1: d1 });
@@ -173,6 +184,7 @@ test(
     assert.deepEqual((JSON.parse(setText) as { storage: unknown }).storage, {
       d1_bound: true,
       metadata_durable: true,
+      feed_kv_bound: false,
     });
     // A boolean, never binding details.
     assert.doesNotMatch(setText, /fleet-queue|c17186b0/);

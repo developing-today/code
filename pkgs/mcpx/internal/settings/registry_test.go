@@ -384,13 +384,12 @@ func TestPluginEnvironmentNamesAreTheContractWithTheTypeScript(t *testing.T) {
 		"plugin.backend":        "MCPX_PLUGIN_BACKEND",
 		"plugin.discoveryRetry": "MCPX_PLUGIN_DISCOVERY_RETRY",
 		"plugin.toolTiming":     "MCPX_PLUGIN_TOOL_TIMING",
-		"plugin.env":            "MCPX_PLUGIN_ENV",
 		"plugin.instructions":   "MCPX_PLUGIN_INSTRUCTIONS",
 		"plugin.tools":          "MCPX_PLUGIN_TOOLS",
 		"plugin.remember":       "MCPX_PLUGIN_REMEMBER",
 		"plugin.annotate":       "MCPX_PLUGIN_ANNOTATE",
-		"plugin.headless":       "MCPX_PLUGIN_HEADLESS",
 		"plugin.daemonTools":    "MCPX_PLUGIN_DAEMON_TOOLS",
+		"plugin.pinnedEndpoint": "MCPX_PLUGIN_PINNED_ENDPOINT",
 		"plugin.disabledTools":  "MCPX_PLUGIN_DISABLED_TOOLS",
 	} {
 		set, ok := s.Lookup(path)

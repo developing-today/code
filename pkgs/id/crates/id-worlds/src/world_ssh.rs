@@ -379,6 +379,7 @@ enum ShellMode {
     Text,
 }
 
+#[derive(Clone)]
 struct Login {
     world: Option<String>,
     capability: String,
@@ -661,7 +662,7 @@ impl Handler for SshClient {
                 }
             }
         };
-        let first = join_frame(login);
+        let module_login = login.clone();
         session.channel_success(channel)?;
 
         let (input, frames) = mpsc::channel(INPUT_QUEUE);
@@ -683,7 +684,7 @@ impl Handler for SshClient {
             channel,
             frames,
             blobs: self.blobs.clone(),
-            first: Some(first),
+            first: None,
             first_resize,
             capability: login.capability.clone(),
             mode,
@@ -739,6 +740,8 @@ impl Handler for SshClient {
                 documents_store: Some(io.blobs.clone()),
                 ..SessionConfig::default()
             };
+            let module = active_module(&hub, &module_login).await;
+            io.first = Some(join_frame(&module_login, &module));
             io.enter_display().await;
             io.start_terminal_probe().await;
             run_session_with(&hub, &mut io, config).await;
@@ -871,12 +874,53 @@ fn command_frame(command: &WorldCommand, capability: &str) -> Option<String> {
     Some(frame.to_string())
 }
 
-fn join_frame(login: &Login) -> String {
+fn join_frame(login: &Login, module: &ActiveModule) -> String {
     let mut join = json!({ "type": "join", "capability": login.capability });
     if let Some(world) = &login.world {
         join["world"] = json!(world);
     }
+    if let Some(hash) = &module.hash {
+        join["expected_module_hash"] = json!(hash);
+    }
+    if let Some(identity) = &module.release_identity {
+        join["expected_release_identity"] = json!(identity);
+    }
     join.to_string()
+}
+
+/// The module identity a terminal shell's join is bound to (#19253).
+#[derive(Debug, Default)]
+struct ActiveModule {
+    hash: Option<String>,
+    release_identity: Option<String>,
+}
+
+/// Read the module the login's world runs as its capability sees it.
+///
+/// A terminal cannot verify a signed release itself, so the gateway binds
+/// the join to the module active when the shell opens. Admission compares
+/// both values in the world's actor, so an install that lands between this
+/// read and the join still refuses it. A world this capability cannot read
+/// yields no identity, and the join is refused as before.
+async fn active_module(hub: &WorldHub, login: &Login) -> ActiveModule {
+    let Ok(lease) = hub.lease(login.world.as_deref(), None).await else {
+        return ActiveModule::default();
+    };
+    let token = crate::world::JoinCapability::from_wire(login.capability.clone());
+    let Ok(snapshot) = lease.service().world().snapshot(token).await else {
+        return ActiveModule::default();
+    };
+    let release_identity = match snapshot.active_module_provenance.as_ref() {
+        Some(crate::world::ModuleProvenance::Bundle(bundle)) => bundle
+            .release_manifest
+            .as_deref()
+            .map(crate::program_bundle::release_manifest_identity),
+        _ => None,
+    };
+    ActiveModule {
+        hash: snapshot.active_module_hash,
+        release_identity,
+    }
 }
 
 /// [`SessionIo`] for the frame protocol on an exec channel: the same
@@ -3913,7 +3957,12 @@ mod tests {
 
         let cap = &host.capability;
         let join = crate::world_net::route_frame(
-            &serde_json::json!({"type": "join", "capability": cap, "after": null}),
+            &serde_json::json!({
+                "type": "join",
+                "capability": cap,
+                "expected_module_hash": "ab".repeat(32),
+                "after": null
+            }),
             Some("lobby"),
         );
         write_frame(&mut iroh_send, join.as_bytes()).await.unwrap();
@@ -4093,7 +4142,12 @@ mod tests {
             Some(russh::ChannelMsg::Success)
         ));
         let join = crate::world_net::route_frame(
-            &serde_json::json!({"type": "join", "capability": host.capability, "after": null}),
+            &serde_json::json!({
+                "type": "join",
+                "capability": host.capability,
+                "expected_module_hash": "ab".repeat(32),
+                "after": null
+            }),
             Some("lobby"),
         );
         channel
@@ -4144,7 +4198,13 @@ mod tests {
                 command_mode,
                 key: None,
             };
-            assert_eq!(check(&join_frame(&login), Phase::Opening), "join");
+            assert_eq!(
+                check(
+                    &join_frame(&login, &ActiveModule::default()),
+                    Phase::Opening
+                ),
+                "join"
+            );
         }
         for input in [
             SshInputFrame::Bytes(b"\x1b[A".to_vec()),
@@ -4849,7 +4909,7 @@ mod tests {
         server.abort();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_shell_plays_the_world_with_incremental_ansi_views() {
         use iroh_blobs::store::mem::MemStore;
@@ -4966,7 +5026,7 @@ mod tests {
         server.abort();
     }
 
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     #[tokio::test]
     async fn a_shell_plays_the_world_in_command_mode_using_input_command() {
         use iroh_blobs::store::mem::MemStore;

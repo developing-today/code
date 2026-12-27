@@ -14,23 +14,37 @@
       </div>
       <div class="launcher-controls">
         <label class="group-label" for="layout-preset-select">Layout:</label>
-        <select id="layout-preset-select" class="select-input" aria-label="Workspace layout preset">
+        <select
+          id="layout-preset-select"
+          class="select-input"
+          aria-label="Workspace layout preset"
+        >
           <option value="single">Single</option>
           <option value="split_h">Split Horizontal</option>
           <option value="split_v">Split Vertical</option>
           <option value="quarters">Quarters (2×2)</option>
           <option value="id_default_home">Default Home (5-Region)</option>
         </select>
-        <span id="pool-bg-count" class="badge badge-muted" data-bg-count="0">Background (0)</span>
+        <span id="pool-bg-count" class="badge badge-muted" data-bg-count="0"
+          >Background (0)</span
+        >
       </div>
     </header>
 
     <section class="catalog-bar" aria-label="App Categories and Launcher">
-      <nav class="category-tabs" id="category-tabs" aria-label="App Categories"></nav>
+      <nav
+        class="category-tabs"
+        id="category-tabs"
+        aria-label="App Categories"
+      ></nav>
       <nav class="game-tabs" id="game-tabs" aria-label="Choose an app"></nav>
     </section>
 
-    <section class="session-pool-bar" id="session-pool-bar" aria-label="Live Session Pool">
+    <section
+      class="session-pool-bar"
+      id="session-pool-bar"
+      aria-label="Live Session Pool"
+    >
       <span class="group-label">Live Sessions (zero restarts):</span>
       <ul id="session-pills" class="session-pills"></ul>
     </section>
@@ -43,10 +57,16 @@
             <p id="game-subtitle" class="subtitle"></p>
           </div>
           <div class="stage-actions">
-            <button type="button" id="btn-background" class="btn">Background</button>
+            <button type="button" id="btn-background" class="btn">
+              Background
+            </button>
             <button type="button" id="btn-restart" class="btn">Restart</button>
-            <button type="button" id="btn-save" class="btn">Save Snapshot</button>
-            <button type="button" id="btn-load" class="btn">Load Snapshot</button>
+            <button type="button" id="btn-save" class="btn">
+              Save Snapshot
+            </button>
+            <button type="button" id="btn-load" class="btn">
+              Load Snapshot
+            </button>
           </div>
         </div>
 
@@ -66,27 +86,79 @@
         <div class="controls-bar">
           <div id="seat-controls" class="control-group" hidden>
             <span class="group-label">Active Seat:</span>
-            <button type="button" id="btn-seat-1" class="btn btn-sm active">Player 1</button>
-            <button type="button" id="btn-seat-2" class="btn btn-sm">Player 2</button>
-            <button type="button" id="btn-leave-seat" class="btn btn-sm">Hand Seat to AI</button>
+            <button type="button" id="btn-seat-1" class="btn btn-sm active">
+              Player 1
+            </button>
+            <button type="button" id="btn-seat-2" class="btn btn-sm">
+              Player 2
+            </button>
+            <button type="button" id="btn-leave-seat" class="btn btn-sm">
+              Hand Seat to AI
+            </button>
           </div>
 
           <div id="tick-controls" class="control-group" hidden>
             <span class="group-label">Clock:</span>
-            <button type="button" id="btn-tick-toggle" class="btn btn-sm">Pause</button>
-            <button type="button" id="btn-tick-speed" class="btn btn-sm">Speed: 1×</button>
-            <button type="button" id="btn-tick-step" class="btn btn-sm">Step Tick</button>
+            <button type="button" id="btn-tick-toggle" class="btn btn-sm">
+              Pause
+            </button>
+            <button type="button" id="btn-tick-speed" class="btn btn-sm">
+              Speed: 1×
+            </button>
+            <button type="button" id="btn-tick-step" class="btn btn-sm">
+              Step Tick
+            </button>
           </div>
 
           <div class="control-group keypad" id="keypad">
-            <button type="button" class="btn btn-sm" data-key="ArrowLeft" title="Left">←</button>
-            <button type="button" class="btn btn-sm" data-key="ArrowUp" title="Up">↑</button>
-            <button type="button" class="btn btn-sm" data-key="ArrowDown" title="Down">↓</button>
-            <button type="button" class="btn btn-sm" data-key="ArrowRight" title="Right">→</button>
-            <button type="button" class="btn btn-sm btn-primary" data-key="Enter" title="Enter / Select">
+            <button
+              type="button"
+              class="btn btn-sm"
+              data-key="ArrowLeft"
+              title="Left"
+            >
+              ←
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              data-key="ArrowUp"
+              title="Up"
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              data-key="ArrowDown"
+              title="Down"
+            >
+              ↓
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              data-key="ArrowRight"
+              title="Right"
+            >
+              →
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm btn-primary"
+              data-key="Enter"
+              title="Enter / Select"
+            >
               Enter
             </button>
-            <button type="button" class="btn btn-sm" data-key=" " title="Space / Fire">Space</button>
+            <button
+              type="button"
+              class="btn btn-sm"
+              data-key=" "
+              title="Space / Fire"
+            >
+              Space
+            </button>
           </div>
         </div>
 

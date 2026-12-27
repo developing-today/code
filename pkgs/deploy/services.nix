@@ -28,6 +28,10 @@
   webhookGatewaySinkDeploy,
   pmAggregator,
   pmProjector,
+  bash,
+  coreutils,
+  sigtermWitness,
+  pmAggregatorBackendReady,
   pmTunnel,
   irohRelay,
   irohDnsServer,
@@ -365,7 +369,7 @@
     args = [ ];
     environment = {
       HATCH_PERSONAL_REPO = "dezren39/hatch-personal";
-      HATCH_PERSONAL_REV = "ae79c332a78a7ba39b6dacd0f30228384d58dfdc";
+      HATCH_PERSONAL_REV = "16a9729afa6ba7ba89ef80b37f0feaf9d53a75d7";
       HATCH_WORKER_PATH = "workspace/webhook-gateway";
     };
     secrets = [ ]; # resolved by the deploy app itself at deploy time
@@ -434,29 +438,101 @@
   # ~/.local/state/pm-projector (mode 600, rendered from the pm-stack
   # SOPS file; credentials carried BY NAME there) and the tunnel token
   # file rendered by the pm-kaneo deploy flow. These definitions are
-  # registration only - the activation cutover is the bundled slice
-  # Drew ruled on 2026-11-22, and it must port the module's full
-  # Environment/EnvironmentFile set before any of these targets is
-  # activated through the deploy CLI.
+  # registration only. The pm-aggregator target declares its machine-local
+  # working directory, EnvironmentFile paths, and explicit Environment
+  # parity; process-wrapper semantics and the Home Manager unit-ownership
+  # handoff still precede activation through the deploy CLI.
   pm-aggregator = {
     package = pmAggregator;
     entryPoint = "bin/pm-aggregator";
     args = [ ];
+    # Keep every explicit Environment entry in sync with the active
+    # NixOS unit; the target regression test compares the two maps.
     environment = {
       PM_AGG_PORT = "4870"; # services.pm-stack.aggregatorPort default
       PM_PROJECTOR_URL = "http://127.0.0.1:7801";
+      PM_CORE_PROJECTOR_PORT = "7802"; # private loopback embedded listener
+      PM_CORE_PROJECTOR_DATABASE_URL = "file:/home/user/.local/state/pm-projector/projector.db";
       # The package bundles kaneo-projects.json; the module pins the
       # reader at the bundled copy the same way.
       PM_KANEO_PROJECTS_FILE = "${pmAggregator}/libexec/pm-aggregator/kaneo-projects.json";
+      PM_AGG_COVERAGE_SNAPSHOT_FILE = "/home/user/.local/state/pm-aggregator/coverage-snapshot.json";
+      PM_AGG_ROADMAP_ANNOTATIONS_FILE = "/home/user/.local/state/pm-aggregator/roadmap-annotations.json";
+      PM_AGG_EVENTS_FILE = "/home/user/.local/state/pm-aggregator/events.json";
+      PM_AGG_VIEWS_FILE = "/home/user/.local/state/pm-aggregator/views.json";
+      PM_AGG_FRESHNESS_FILE = "/home/user/.local/state/pm-aggregator/freshness.json";
+      PM_AGG_FRESHNESS_PORT = "4871";
+      PM_AGG_ACTIVITY_FILE = "/home/user/.local/state/pm-aggregator/activity-ingestion.json";
+      PM_AGG_STORE_BACKEND = "turso";
+      PM_AGG_STORE_WRITER = "pm-aggregator.service";
+      CLOUDFLARE_ACCOUNT_ID = "234b866b99ce2b142d7963d8d139cbfa";
+      PM_AGG_D1_DATABASE_ID = "57d15925-b0b8-4466-a92c-c200a6af4c45";
+      QUOTA_CURRENT_PATH = "/home/user/.local/state/pm-aggregator/quota-current.json";
+      QUOTA_HEARTBEAT_PATH = "/home/user/.local/state/pm-aggregator/quota-gatherer-heartbeat.json";
+      QUOTA_GATHERER_STATE_PATH = "/home/user/.local/state/pm-aggregator/quota-gatherer-state.json";
+      QUOTA_SNAPSHOTS_DIR = "/home/user/.local/state/pm-aggregator/snapshots";
+      POOL_STATE_PATH = "/home/user/.local/state/opencode-claimant/pool-state.json";
+      QUOTA_VIEW_PATH = "/home/user/hatch-personal/workspace/goals/stewardship-commission-recurring-review-and-dispatch/hidden_files/visibility/quota-view.md";
+      QUOTA_REGISTRY_PATH = "/home/user/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/provider-quota-registry.md";
+      ORCHESTRATION_PATH = "/home/user/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/orchestration.json";
+      DNS_REGISTER_PATH = "/home/user/hatch-personal/workspace/goals/stand-up-lab-cluster-talm-talos-cozystack-postgres-rustfs/files/dns-domain-register.md";
+      AA_OPENCODE_CONFIG_PATH = "/home/user/git/code/.opencode/opencode.jsonc";
+      CHARGE_CANDIDATES_PATH = "/home/user/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/charges-candidates.json";
+      CHARGES_SURFACED_STATE_PATH = "/home/user/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/charges-surfaced-state.json";
+      CLAUDE_LAUNCH_RECORDS_PATH = "/home/user/hatch-personal/workspace/goals/keep-the-four-repos-healthy/hidden_files/claude-launch-records.jsonl";
+      USAGE_SNAPSHOT_OUTBOX_PATH = "/home/user/.local/state/pm-aggregator/usage-snapshot-outbox.jsonl";
+      SANDBOX_OPENCODE_URL = "http://127.0.0.1:13420";
+      OPENCODE_SERVER_URL = "http://127.0.0.1:13420";
+      OPENCODE_SESSION_SOURCE = "opencode-laptop";
+      OPENCODE_SERVER_PASSWORD_FILE = "/home/user/.local/state/pm-aggregator/opencode-server-password";
+      PM_AGG_FRESHNESS_URL = "http://127.0.0.1:4871/publish";
+      BWS_BIN = "/run/current-system/sw/bin/bws";
+      BWS_ACCESS_TOKEN_FILE = "/home/user/.config/bws/access-token";
+      PM_AGG_DIGESTS_DIR = "/home/user/.local/state/pm-aggregator/digests";
     };
-    # Credentials arrive via the state .env (the unit's
-    # EnvironmentFile) and the BWS token file the app reads itself -
-    # no broker-resolved secret names, the laptop-agent shape.
+    workingDirectory = "/home/user/.local/state/pm-aggregator";
+    environmentFiles = [
+      "/home/user/.local/state/pm-aggregator/.env"
+      "-/home/user/.local/state/opencode/mistral-api-key.env"
+    ];
+    # Preserve the active unit's best-effort credential refresh and
+    # signal attribution before considering a one-unit cutover. The
+    # deploy renderer composes this argv prefix with its generation link.
+    execStartPre = [
+      {
+        argv = [ "/home/user/.local/bin/fleet-feed-oc-password.sh" ];
+        ignoreFailure = true;
+      }
+    ];
+    execStartPrefix = [
+      "${sigtermWitness}/bin/sigterm-witness"
+      "--log"
+      "/home/user/.local/state/pm-aggregator/sigterm-witness.log"
+      "${coreutils}/bin/env"
+      "PM_AGG_HOSTS=127.0.0.1"
+      "PM_AGG_PORT=14870"
+      "PM_AGG_FRESHNESS_PORT=14871"
+    ];
+    execStartPost = [
+      {
+        argv = [
+          "${bash}/bin/bash"
+          "${pmAggregatorBackendReady}"
+          "14870"
+          "30"
+        ];
+        ignoreFailure = false;
+      }
+    ];
+    # File contents stay on the laptop; the generation carries only
+    # their paths. The BWS token is read by the app from its existing
+    # local token file, not copied into this registry.
     secrets = [ ];
     user = "user";
     ports = [
       4870 # dashboard HTTP
       4871 # freshness /publish IPC, loopback
+      7802 # embedded projector listener, loopback
     ];
     restart = "on-failure";
     healthCheck = "http://127.0.0.1:4870/health";
@@ -523,8 +599,9 @@
   # (the Tunnel carries no UDP). The tunnel-mode config rides inside
   # the package (iroh-relay.nix bundles the relay kit's tunnel.toml),
   # so the generic renderer deploys this target from the entry alone.
-  # Registration only: activation (unit install, the iroh-relay
-  # user, the tunnel hostname) is a later slice.
+  # The amd pilot's NixOS one-shot invokes the system-scope deploy path;
+  # the existing sandbox-link tunnel already routes relay.security.cab
+  # to this loopback origin.
   # Slice 2 carries the kit unit's stop behavior into the rendered
   # unit: KillSignal=SIGINT (the relay ignores SIGTERM and exits
   # cleanly on SIGINT) and RestartSec=3. No live DNS or secret values
@@ -557,13 +634,11 @@
   # (HTTP /pkarr + /dns-query) and answers for them over DNS, so a
   # seat can resolve a NodeId without n0's public instance. The
   # bundled config (iroh-dns-server.nix) binds both planes to
-  # loopback only: the public door (DNS delegation + the pkarr
-  # hostname under our zones) is #14717's publication slice, and
-  # activation (unit install, the iroh-dns-server user, the zone
-  # names in the bundled config) is a later slice, exactly as the
-  # relay's slice 1 registered before activating. Registration
-  # only. The server holds only signed public packets - no keys,
-  # no plaintext, no secrets (design §2.4).
+  # loopback and serves pkarr.security.cab as its DoH/pkarr origin.
+  # The amd pilot's NixOS one-shot invokes the system-scope deploy
+  # path; the existing sandbox-link tunnel publishes the HTTP/DoH
+  # door. UDP DNS stays local. The server holds only signed public
+  # packets - no keys, no plaintext, no secrets (design §2.4).
   iroh-dns-server = {
     package = irohDnsServer;
     entryPoint = "bin/iroh-dns-server";

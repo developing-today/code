@@ -87,8 +87,11 @@ func consumerOps() []Op {
 		},
 		{
 			Name: "recipe_remove", Method: "DELETE", Path: "/v1/recipes/{name}",
+			// Not Idempotent: each remove can expose a same-name recipe
+			// shadowed in a farther directory, so repeating the identical
+			// request deletes that one too (#21338). A client must not
+			// retry it without asking.
 			Permission: PermissionAdmin,
-			Idempotent: true,
 			Command:    "recipes remove",
 			Summary:    "Remove a saved recipe",
 			Description: "Deletes the visible recipe file from the directory that " +

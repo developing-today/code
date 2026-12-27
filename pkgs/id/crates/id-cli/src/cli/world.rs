@@ -49,7 +49,7 @@ pub struct WorldRuntimeArgs {
 /// Phase 1 of the crate split (#3447): `RuntimeLimits::from_args` lives in
 /// `id-core`'s `world_limits` and validates through this trait, which the
 /// CLI argument struct implements here in its own crate.
-#[cfg(feature = "world")]
+#[cfg(feature = "world-state")]
 impl id_caps::world_limits::WorldLimitArgs for WorldRuntimeArgs {
     fn world_fuel(&self) -> u64 {
         self.world_fuel
@@ -288,6 +288,15 @@ pub struct WorldJoinArgs {
     /// Disable relay servers (direct connection only).
     #[arg(long)]
     pub no_relay: bool,
+    /// Bind the join to this module hash instead of verifying the
+    /// world's signed release first (#19253): for a module you trust
+    /// some other way, such as a raw module you installed yourself.
+    #[arg(long, value_name = "HASH")]
+    pub module_hash: Option<String>,
+    /// With `--module-hash`: the release identity (the SHA-256 of the
+    /// signed manifest) to bind the join to as well.
+    #[arg(long, value_name = "HASH", requires = "module_hash")]
+    pub release_identity: Option<String>,
 }
 
 /// The arguments of `id world sshtunnel`, extracted into
@@ -663,6 +672,13 @@ pub struct WorldLogsArgs {
     /// Disable relay servers (direct connection only).
     #[arg(long)]
     pub no_relay: bool,
+    /// Bind the tail's join to this module hash instead of verifying
+    /// the world's signed release first (as for `id world join`).
+    #[arg(long, value_name = "HASH")]
+    pub module_hash: Option<String>,
+    /// With `--module-hash`: the release identity to bind as well.
+    #[arg(long, value_name = "HASH", requires = "module_hash")]
+    pub release_identity: Option<String>,
 }
 
 /// The arguments of `id world stats`, extracted into
@@ -1038,6 +1054,9 @@ pub enum WorldCommand {
         /// one pass. Fails if any shell fails.
         #[arg(long, value_name = "FILE", conflicts_with = "check")]
         check_suite: Option<PathBuf>,
+        /// Emit a machine-readable, evidence-bound suite report.
+        #[arg(long, requires = "check_suite")]
+        json: bool,
     },
     /// Measure a compiled `.wasm` world program's fuel use, offline.
     ///
@@ -1162,7 +1181,6 @@ pub enum WorldCommand {
     /// bundle. A program with no matching bundle is recorded in the
     /// world's `template-gaps.json` instead. Local only; no host or
     /// network is contacted.
-    #[cfg(feature = "sandbox")]
     TemplateCreate {
         /// Template file written by `id world template-export`.
         template: PathBuf,
@@ -1193,7 +1211,6 @@ pub enum WorldCommand {
     /// program whose exact bundle is given with `--bundle`, through the
     /// same verification as a sideloaded bundle. Programs still missing
     /// stay recorded. Local only; no host or network is contacted.
-    #[cfg(feature = "sandbox")]
     TemplateResume {
         /// Directory of the template-created world.
         dir: PathBuf,
@@ -1243,6 +1260,10 @@ pub enum WorldCommand {
     /// Inspect or copy a durable world's journal file (F11.12 journal
     /// format management). Local only; no host is contacted.
     Journal(WorldJournalArgs),
+    /// Discover, apply or follow updates to a durable world's installed
+    /// program bundle (#8546). Local only: the world is opened offline
+    /// for one owner act, and no host or registry is contacted.
+    Program(WorldProgramArgs),
     /// Publish a signed world announcement to pkarr relays (#10706).
     ///
     /// Signs with the world key in `--key-file` (an owner-only file,
@@ -1304,6 +1325,87 @@ pub struct WorldLookupArgs {
     /// developing-today relay.
     #[arg(long = "relay")]
     pub relays: Vec<String>,
+}
+
+/// The arguments of `id world program`: an owner act on a durable
+/// world's installed program bundle (#8546).
+#[derive(Args, Debug)]
+pub struct WorldProgramArgs {
+    #[command(subcommand)]
+    pub action: ProgramCommand,
+}
+
+/// How a bundle install follows later versions of its program.
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgramPolicyArg {
+    /// Exactly the installed content hash; nothing changes without a new
+    /// install.
+    Pinned,
+    /// Discover later versions on the install's own (author, name) line.
+    Tracking,
+}
+
+/// What `id world program` does to a durable world's installed bundle.
+#[derive(Subcommand, Debug)]
+pub enum ProgramCommand {
+    /// List which of the given bundle files are later releases of the
+    /// world's installed program line. Changes nothing.
+    Updates {
+        /// Directory of the world (the one holding `journal.jsonl`).
+        dir: PathBuf,
+        /// A program bundle file to check (repeatable).
+        #[arg(long = "bundle", value_name = "FILE")]
+        bundles: Vec<PathBuf>,
+        /// Print one JSON object instead of text lines.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Update the world's installed program to a later release from a
+    /// bundle file. The running state carries into the new version. An
+    /// update outside the envelope (a new ABI, wider capabilities) only
+    /// applies with `--approve`; without it nothing changes.
+    Update {
+        /// Directory of the world (the one holding `journal.jsonl`).
+        dir: PathBuf,
+        /// The program bundle file of the later release.
+        #[arg(long = "bundle", value_name = "FILE")]
+        bundle: PathBuf,
+        /// An author key (64 hex characters) whose bundles the world
+        /// trusts (repeatable). With none, the world keeps no trust list.
+        #[arg(long = "trust-key", value_name = "HEX")]
+        trust_keys: Vec<String>,
+        /// Deterministic seed supplied to the program's initializer.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Approve an update that falls outside the envelope.
+        #[arg(long)]
+        approve: bool,
+        /// Print one JSON object instead of text lines.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the world's bundle installs, oldest first, as its journal
+    /// records them: each version, its journal sequence and the policy
+    /// chosen at that install. Reads only; the world is not opened.
+    History {
+        /// Directory of the world (the one holding `journal.jsonl`).
+        dir: PathBuf,
+        /// Print one JSON object instead of text lines.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Set how the world's bundle install follows later versions. The
+    /// change is journaled and survives a restart.
+    Policy {
+        /// Directory of the world (the one holding `journal.jsonl`).
+        dir: PathBuf,
+        /// The policy to set.
+        #[arg(value_enum)]
+        policy: ProgramPolicyArg,
+        /// Print one JSON object instead of text lines.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// The arguments of `id world journal`: a subcommand over a world

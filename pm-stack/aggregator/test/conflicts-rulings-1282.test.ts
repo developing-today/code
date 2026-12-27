@@ -95,7 +95,8 @@ describe("validateRulingInput (#1282 slice 2)", () => {
     }
   });
 
-  test("rejects anything outside the slice-2 class", () => {
+  test("rejects classes without a ruling path and trusted values from another class", () => {
+    expect(validateRulingInput({ classId: "quota-records", trusted: "derived" }).ok).toBe(false);
     expect(validateRulingInput({ classId: "kaneo-vs-github", trusted: "derived" }).ok).toBe(false);
     expect(validateRulingInput({ classId: "project-vs-derived", trusted: "kaneo" }).ok).toBe(false);
     expect(validateRulingInput({ classId: "project-vs-derived", trusted: "derived", reason: "x".repeat(501) }).ok).toBe(

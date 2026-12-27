@@ -1,11 +1,14 @@
 package org.developingtoday.id
 
 import android.app.Activity
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.SystemClock
 import android.os.Looper
 import android.text.InputType
+import android.util.Log
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -36,38 +39,102 @@ class MainActivity : Activity() {
         val surface = TextView(this).apply {
             text = "Remote app surface\n\nConnect to a live app to view its screen."
             textSize = 16f
-            gravity = Gravity.CENTER
+            // A host view is a grid of cells: a monospace face anchored
+            // at the top-left keeps each column and row at a fixed
+            // place, so the cell under a finger is the cell the app drew.
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.TOP or Gravity.START
             setBackgroundColor(0xffeeeeee.toInt())
         }
         statusView = status
         surfaceView = surface
-        // Tap relay (#1831 slice S3c): a tap on the live surface is
-        // mapped from device pixels to the surface cell under the
-        // finger — the text layout's line is the row and the
-        // character offset within the line is the column — and
-        // queued to the native session with its measured hold time.
+        // Touch relay (#1831 slices S3c and S3d): every raw touch
+        // sample on the live surface is mapped from device pixels to
+        // the surface cell under the finger (the text layout's line is
+        // the row, the character offset within the line is the
+        // column) and queued to the native session, whose gesture
+        // translator turns the samples into the design's tap, drag,
+        // long press and cancel frames. A second finger is queued too,
+        // so the translator refuses it by name instead of the shell
+        // dropping it.
         var downAtMs = 0L
+        var hadMultipleContacts = false
+        var flingVelocity: Pair<Float, Float>? = null
+        val flingDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(event: MotionEvent): Boolean = true
+
+            override fun onFling(first: MotionEvent?, last: MotionEvent, vx: Float, vy: Float): Boolean {
+                if (!hadMultipleContacts) flingVelocity = Pair(vx, vy)
+                return true
+            }
+        })
+        // Long-press classification remains exclusively in AndroidGestures.
+        flingDetector.setIsLongpressEnabled(false)
         surface.setOnTouchListener { view, event ->
+            val sessionId = activeSession
+            val native = bridge
+            val layout = (view as TextView).layout
+            if (sessionId == null || native == null || layout == null) {
+                return@setOnTouchListener false
+            }
+            fun cellOf(index: Int): Pair<Int, Int> {
+                val line = layout.getLineForVertical(event.getY(index).toInt())
+                val offset = layout.getOffsetForHorizontal(line, event.getX(index))
+                return Pair(offset - layout.getLineStart(line), line)
+            }
+            fun send(action: Int, index: Int) {
+                val (col, line) = cellOf(index)
+                native.nativeTouch(sessionId, action, event.getPointerId(index), col, line)
+            }
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    // Keep the enclosing ScrollView from taking the
+                    // gesture over, so a drag reaches the app.
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                    hadMultipleContacts = false
+                    flingVelocity = null
                     downAtMs = SystemClock.uptimeMillis()
-                    true
+                    send(NativeBridge.TOUCH_DOWN, 0)
                 }
-                MotionEvent.ACTION_UP -> {
-                    val sessionId = activeSession
-                    val native = bridge
-                    val layout = (view as TextView).layout
-                    if (sessionId != null && native != null && layout != null) {
-                        val line = layout.getLineForVertical(event.y.toInt())
-                        val offset = layout.getOffsetForHorizontal(line, event.x)
-                        val col = offset - layout.getLineStart(line)
-                        val heldMs = (SystemClock.uptimeMillis() - downAtMs).coerceAtLeast(0)
-                        native.nativeTap(sessionId, col, line, heldMs)
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    hadMultipleContacts = true
+                    send(NativeBridge.TOUCH_DOWN, event.actionIndex)
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    for (index in 0 until event.pointerCount) {
+                        send(NativeBridge.TOUCH_MOVE, index)
                     }
-                    true
                 }
-                else -> false
+                MotionEvent.ACTION_POINTER_UP -> send(NativeBridge.TOUCH_UP, event.actionIndex)
+                MotionEvent.ACTION_UP -> {
+                    send(NativeBridge.TOUCH_UP, 0)
+                    val (col, line) = cellOf(0)
+                    val heldMs = (SystemClock.uptimeMillis() - downAtMs).coerceAtLeast(0)
+                    // The relay time and the time a new view is first
+                    // shown (below) give the tap-to-view latency.
+                    Log.i(LOG_TAG, "tap relayed col=$col line=$line heldMs=$heldMs uptimeMs=${SystemClock.uptimeMillis()}")
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    for (index in 0 until event.pointerCount) {
+                        native.nativeTouch(sessionId, NativeBridge.TOUCH_CANCEL, event.getPointerId(index), 0, 0)
+                    }
+                }
+                else -> return@setOnTouchListener false
             }
+            // Feed the detector AFTER raw Up: no scroll duplicates a down
+            // contact's drag. Android velocity is pixels/sec; convert to
+            // signed cell deltas (scroll direction opposes finger travel).
+            flingDetector.onTouchEvent(event)
+            if (event.actionMasked == MotionEvent.ACTION_UP && !hadMultipleContacts) {
+                flingVelocity?.let { (vx, vy) ->
+                    val (col, line) = cellOf(0)
+                    val cellWidth = surface.paint.measureText("M").coerceAtLeast(1f)
+                    val cellHeight = surface.lineHeight.coerceAtLeast(1)
+                    native.nativeFling(sessionId, col, line, -vx.toDouble() / cellWidth, -vy.toDouble() / cellHeight)
+                }
+            }
+            flingVelocity = null
+            true
         }
         val address = EditText(this).apply {
             hint = "Node ID, node-ID@IP:port, or Iroh EndpointAddr JSON"
@@ -112,7 +179,15 @@ class MainActivity : Activity() {
             addView(surface, LinearLayout.LayoutParams(-1, 0, 3f))
         }
         content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        setContentView(ScrollView(this).apply { addView(content) })
+        // Fill the viewport: inside a ScrollView a weighted child is
+        // measured with no height to share, so without this the status
+        // line and the live surface would both be zero pixels tall.
+        setContentView(
+            ScrollView(this).apply {
+                isFillViewport = true
+                addView(content)
+            },
+        )
 
         try {
             bridge = NativeBridge()
@@ -165,10 +240,19 @@ class MainActivity : Activity() {
                     val state = snapshot.optString("status", "error")
                     when (state) {
                         "connected" -> {
-                            status.text = "Connected to live app"
+                            val notice = snapshot.optString("notice", "")
+                            status.text = if (notice.isBlank() || snapshot.isNull("notice")) {
+                                "Connected to live app"
+                            } else {
+                                "Connected to live app ($notice)"
+                            }
                             val view = snapshot.optJSONObject("view")
                             val text = view?.optString("data").orEmpty()
-                            surface.text = if (text.isBlank()) "Remote app returned an empty view." else text
+                            val shown = if (text.isBlank()) "Remote app returned an empty view." else text
+                            if (shown != surface.text.toString()) {
+                                surface.text = shown
+                                Log.i(LOG_TAG, "view shown uptimeMs=${SystemClock.uptimeMillis()} text=$shown")
+                            }
                         }
                         "connecting" -> status.text = "Connecting to world host…"
                         "error" -> {
@@ -214,5 +298,9 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         stopSession()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val LOG_TAG = "IdRemote"
     }
 }

@@ -42,8 +42,10 @@ pub const NORMALIZER_VERSION: u32 = 1;
 /// Word-shingle width (the design's 5-shingles).
 pub const SHINGLE_WIDTH: usize = 5;
 
-/// The design's near-exact tier threshold on Jaccard similarity,
-/// used when `jaccard_threshold` is left at its 0.0 default.
+/// The design's near-exact tier threshold on Jaccard similarity. The
+/// query path reads `jaccard_threshold` from the versioned parameter
+/// defaults (`query-parameters-v1.json`), which ship this value; a
+/// test pins the two together.
 pub const DEFAULT_NEAR_EXACT_THRESHOLD: f64 = 0.60;
 
 /// Standard-tier weights (the design's exact formula):
@@ -330,6 +332,16 @@ pub fn rescore_fused(
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shipped_threshold_default_is_the_design_value() {
+        // #5774: the default lives in the versioned parameter file;
+        // the query path no longer substitutes a code constant.
+        assert_eq!(
+            atlas_proto::SearchParametersV1::default().jaccard_threshold,
+            DEFAULT_NEAR_EXACT_THRESHOLD
+        );
+    }
 
     #[test]
     fn xxhash64_reference_vectors() {

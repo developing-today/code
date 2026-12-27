@@ -9,6 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { PUSH_REGISTRY_DDL, PUSH_REGISTRY_TABLES } from "../src/push-registry.ts";
 import {
+  OPTIONAL_SOURCE_TABLES,
   PUSH_REGISTRY_COPY_TABLES,
   copyPushRegistry,
   hashPushRegistry,
@@ -121,6 +122,60 @@ describe("push registry copy + verify (#15561 slice 2)", () => {
     } finally {
       a.close();
       b.close();
+    }
+  });
+
+  test("a pre-S2 source without push_sends copies and verifies as an empty sends table", async () => {
+    const sourceDb = seededDb();
+    sourceDb.exec("drop table push_sends");
+    const destDb = new Database(":memory:");
+    try {
+      const absent: string[] = [];
+      const counts = await copyPushRegistry(client(sourceDb), client(destDb), PUSH_REGISTRY_DDL, absent);
+      expect(absent).toEqual(["push_sends"]);
+      expect(counts.push_sends).toBe(0);
+      expect(counts.push_endpoints).toBe(1);
+      const report = await verifyPushRegistryCopy(client(sourceDb), client(destDb));
+      expect(report.match).toBe(true);
+      expect(report.absentInSource).toEqual(["push_sends"]);
+    } finally {
+      sourceDb.close();
+      destDb.close();
+    }
+  });
+
+  test("a refresh from a pre-S2 source clears stale destination sends", async () => {
+    const sourceDb = seededDb();
+    sourceDb.exec("drop table push_sends");
+    const destDb = seededDb();
+    try {
+      await copyPushRegistry(client(sourceDb), client(destDb), PUSH_REGISTRY_DDL);
+      expect(destDb.query("select count(*) as n from push_sends").get()).toEqual({ n: 0 });
+      expect((await verifyPushRegistryCopy(client(sourceDb), client(destDb))).match).toBe(true);
+    } finally {
+      sourceDb.close();
+      destDb.close();
+    }
+  });
+
+  test("only push_sends may be absent: any other missing table, or a missing destination table, fails", async () => {
+    expect([...OPTIONAL_SOURCE_TABLES]).toEqual(["push_sends"]);
+    const sourceDb = seededDb();
+    sourceDb.exec("drop table push_item_stages");
+    const destDb = new Database(":memory:");
+    try {
+      await expect(copyPushRegistry(client(sourceDb), client(destDb), PUSH_REGISTRY_DDL)).rejects.toThrow();
+    } finally {
+      sourceDb.close();
+      destDb.close();
+    }
+    const fullSource = seededDb();
+    const emptyDest = new Database(":memory:");
+    try {
+      await expect(verifyPushRegistryCopy(client(fullSource), client(emptyDest))).rejects.toThrow();
+    } finally {
+      fullSource.close();
+      emptyDest.close();
     }
   });
 });

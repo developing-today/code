@@ -14,7 +14,11 @@ const USAGE: &str = "Usage: fleet session bind [--session-id ID] [--force]\n\nRe
 /// This command owns its whole argument list. Validate before Git, marker I/O,
 /// environment mutation or HTTP. In particular, never scan another domain's tail.
 pub fn run(args: &[String]) -> i32 {
-    run_with(args, initialize, clear_stale_marker)
+    run_with(args, initialize_for_bind, clear_stale_marker)
+}
+
+fn initialize_for_bind(explicit: Option<&str>) -> Result<Option<String>, String> {
+    initialize_with_persistence(explicit, true)
 }
 
 fn run_with(
@@ -193,6 +197,7 @@ fn resolve_marker(
     fleet_env: Option<&str>,
     opencode_env: Option<&str>,
     marker_is_live: impl FnOnce(&str) -> bool,
+    persist_identity: bool,
 ) -> Result<Resolution, String> {
     let supplied_identity = nonempty(explicit).is_some()
         || nonempty(fleet_env).is_some()
@@ -213,7 +218,10 @@ fn resolve_marker(
         marker.as_deref(),
         marker_is_live,
     )?;
-    if supplied_identity && let Resolution::Session(id) = &resolved {
+    if persist_identity
+        && supplied_identity
+        && let Resolution::Session(id) = &resolved
+    {
         std::fs::write(path, format!("{id}\n"))
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     }
@@ -332,8 +340,26 @@ fn session_record_is_live(body: &str, session_id: &str) -> bool {
 /// supplied identities. With no supplied identity, a marker is used only when
 /// the OpenCode session endpoint confirms it exists.
 pub fn initialize(explicit: Option<&str>) -> Result<Option<String>, String> {
+    initialize_with_persistence(explicit, false)
+}
+
+fn initialize_with_persistence(
+    explicit: Option<&str>,
+    force_persist: bool,
+) -> Result<Option<String>, String> {
     let fleet_env = std::env::var("FLEET_SESSION_ID").ok();
     let opencode_env = std::env::var("OPENCODE_SESSION_ID").ok();
+    let ephemeral_env = if force_persist {
+        None
+    } else {
+        std::env::var("FLEET_SESSION_EPHEMERAL").ok()
+    };
+    let ephemeral = ephemeral_identity_mode(
+        explicit,
+        fleet_env.as_deref(),
+        opencode_env.as_deref(),
+        ephemeral_env.as_deref(),
+    );
     let root = worktree_root()?;
     let resolved = initialize_at(
         root.as_deref(),
@@ -341,6 +367,7 @@ pub fn initialize(explicit: Option<&str>) -> Result<Option<String>, String> {
         fleet_env.as_deref(),
         opencode_env.as_deref(),
         session_is_live,
+        !ephemeral,
     )?;
     if let Resolution::Session(id) = resolved {
         // Explicit values and recovered marker values apply to this process;
@@ -352,12 +379,26 @@ pub fn initialize(explicit: Option<&str>) -> Result<Option<String>, String> {
     }
 }
 
+fn ephemeral_identity_mode(
+    explicit: Option<&str>,
+    fleet_env: Option<&str>,
+    opencode_env: Option<&str>,
+    ephemeral: Option<&str>,
+) -> bool {
+    ephemeral == Some("1")
+        && [explicit, fleet_env, opencode_env]
+            .into_iter()
+            .flatten()
+            .any(|id| checked_identity(id).is_ok())
+}
+
 fn initialize_at(
     root: Option<&Path>,
     explicit: Option<&str>,
     fleet_env: Option<&str>,
     opencode_env: Option<&str>,
     marker_is_live: impl FnOnce(&str) -> bool,
+    persist_identity: bool,
 ) -> Result<Resolution, String> {
     match root {
         Some(root) => resolve_marker(
@@ -366,6 +407,7 @@ fn initialize_at(
             fleet_env,
             opencode_env,
             marker_is_live,
+            persist_identity,
         ),
         None => resolve(explicit, fleet_env, opencode_env, None, marker_is_live),
     }
@@ -491,20 +533,40 @@ mod tests {
         let path = marker_path(&root);
 
         assert_eq!(
-            resolve_marker(&path, None, None, Some("ses_active"), |_| false),
+            resolve_marker(&path, None, None, Some("ses_active"), |_| false, true),
             Ok(Resolution::Session("ses_active".into()))
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "ses_active\n");
         assert_eq!(
-            resolve_marker(&path, Some("ses_explicit"), None, None, |_| false),
+            resolve_marker(&path, Some("ses_explicit"), None, None, |_| false, true),
             Ok(Resolution::Session("ses_explicit".into()))
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "ses_explicit\n");
         assert_eq!(
-            resolve_marker(&path, None, None, None, |id| id == "ses_explicit"),
+            resolve_marker(&path, None, None, None, |id| id == "ses_explicit", true),
             Ok(Resolution::Session("ses_explicit".into()))
         );
 
+        std::fs::write(&path, "ses_foreignended20224\n").unwrap();
+        assert_eq!(
+            resolve_marker(&path, None, Some("ses_lanea"), None, |_| false, false),
+            Ok(Resolution::Session("ses_lanea".into()))
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "ses_foreignended20224\n"
+        );
+        assert_eq!(
+            resolve_marker(
+                &path,
+                None,
+                None,
+                None,
+                |id| id == "ses_foreignended20224",
+                false
+            ),
+            Ok(Resolution::Session("ses_foreignended20224".into()))
+        );
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(root).unwrap();
     }
@@ -523,11 +585,11 @@ mod tests {
         let path = marker_path(&root);
         std::fs::write(&path, [0xff, 0xfe]).unwrap();
         assert_eq!(
-            resolve_marker(&path, Some("ses_explicit"), None, None, |_| false),
+            resolve_marker(&path, Some("ses_explicit"), None, None, |_| false, true),
             Ok(Resolution::Session("ses_explicit".into()))
         );
         assert_eq!(
-            resolve_marker(&path, None, Some("ses_env"), None, |_| false),
+            resolve_marker(&path, None, Some("ses_env"), None, |_| false, true),
             Ok(Resolution::Session("ses_env".into()))
         );
         std::fs::remove_file(path).unwrap();
@@ -535,13 +597,42 @@ mod tests {
     }
 
     #[test]
+    fn ephemeral_write_suppression_requires_opt_in_and_valid_identity() {
+        assert!(ephemeral_identity_mode(
+            None,
+            Some("ses_laneA"),
+            None,
+            Some("1")
+        ));
+        assert!(!ephemeral_identity_mode(
+            None,
+            Some("bad-id"),
+            None,
+            Some("1")
+        ));
+        assert!(!ephemeral_identity_mode(None, None, None, Some("1")));
+        assert!(!ephemeral_identity_mode(
+            None,
+            Some("ses_laneA"),
+            None,
+            None
+        ));
+        assert!(!ephemeral_identity_mode(
+            None,
+            Some("ses_laneA"),
+            None,
+            Some("true")
+        ));
+    }
+
+    #[test]
     fn no_worktree_still_resolves_environment_identity() {
         assert_eq!(
-            initialize_at(None, None, Some("ses_env"), None, |_| false),
+            initialize_at(None, None, Some("ses_env"), None, |_| false, true),
             Ok(Resolution::Session("ses_env".into()))
         );
         assert_eq!(
-            initialize_at(None, Some("ses_explicit"), None, None, |_| false),
+            initialize_at(None, Some("ses_explicit"), None, None, |_| false, true),
             Ok(Resolution::Session("ses_explicit".into()))
         );
     }

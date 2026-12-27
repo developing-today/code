@@ -4755,6 +4755,7 @@ mod tests {
             let message = next_collab_message(client).await;
             let matched = match (want, &message) {
                 ("init", CollabMessage::Init { .. }) => true,
+                ("update", CollabMessage::Update { .. }) => true,
                 ("ack", CollabMessage::Ack { .. }) => true,
                 ("checkpointed", CollabMessage::Checkpointed { .. }) => true,
                 ("error", CollabMessage::Error { .. }) => true,
@@ -4764,6 +4765,203 @@ mod tests {
                 return message;
             }
         }
+    }
+
+    #[allow(clippy::unwrap_used, clippy::panic)]
+    #[tokio::test]
+    async fn test_two_client_note_checkpoint_wire_catch_up_broadcast_and_final_leave() {
+        use axum::Router;
+        use futures::SinkExt;
+        use iroh::endpoint::{Endpoint, RelayMode, presets};
+        use iroh_blobs::{api::Store, store::mem::MemStore};
+        use iroh_docs::protocol::Docs;
+        use iroh_gossip::net::Gossip;
+        use tokio_tungstenite::tungstenite::Message as ClientMessage;
+
+        // Oracle: a late client receives A's earlier step in the
+        // catch-up Update, then receives A's next step live with A's
+        // client id. Leaving with B alone must not end the note session;
+        // the last departure records the session after its checkpoint.
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .relay_mode(RelayMode::Disabled)
+            .bind()
+            .await
+            .unwrap();
+        let store: Store = MemStore::new().into();
+        let gossip = Gossip::builder().spawn(endpoint.clone());
+        let docs = Docs::memory()
+            .spawn(endpoint.clone(), store.clone(), gossip)
+            .await
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let tags = Arc::new(
+            id_store::tags::TagStore::init_in(
+                &docs,
+                "collab-note-two-client-wire-test",
+                dir.path().join("meta"),
+            )
+            .await
+            .unwrap(),
+        );
+        let mut state = crate::AppState::new(
+            store,
+            None,
+            "collab-note-two-client-wire-test".to_owned(),
+            tags,
+            [8; 32],
+            dir.path().join(".identity.redb"),
+        )
+        .await
+        .unwrap();
+        let snapshot_path = dir.path().join(NOTE_CHECKPOINT_SNAPSHOT_FILE_NAME);
+        state.collab = Arc::new(CollabState::new().with_note_snapshot_path(snapshot_path));
+
+        let note = Hash::from_bytes([42u8; 32]);
+        let doc = state
+            .collab
+            .get_or_create_for_note(&note, "", Some(b"# Wire note\n"), Some("wire.md"))
+            .await;
+        let app = Router::new()
+            .route("/ws/collab/{doc_id}", axum::routing::get(ws_collab_handler))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let url = format!("ws://{addr}/ws/collab/{}", note_session_key(&note));
+
+        // A opens the note and publishes its first step before B joins.
+        let (mut a, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        a.send(ClientMessage::Binary(
+            CollabMessage::Steps {
+                version: 0,
+                steps: vec![serde_json::json!({
+                    "stepType": "replace", "from": 0, "to": 0, "marker": "a1"
+                })],
+                client_id: 42,
+            }
+            .encode()
+            .into(),
+        ))
+        .await
+        .unwrap();
+        assert!(matches!(
+            wait_for_message(&mut a, "init").await,
+            CollabMessage::Init { .. }
+        ));
+        assert!(matches!(
+            wait_for_message(&mut a, "ack").await,
+            CollabMessage::Ack { version: 1 }
+        ));
+
+        // B's first frame is a stale version probe. Its socket sends
+        // Init and the catch-up Update before rejecting that probe.
+        let (mut b, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        b.send(ClientMessage::Binary(
+            CollabMessage::Steps {
+                version: 999,
+                steps: vec![serde_json::json!({
+                    "stepType": "replace", "from": 0, "to": 0, "marker": "probe"
+                })],
+                client_id: 77,
+            }
+            .encode()
+            .into(),
+        ))
+        .await
+        .unwrap();
+        assert!(matches!(
+            wait_for_message(&mut b, "init").await,
+            CollabMessage::Init { .. }
+        ));
+        let CollabMessage::Update { steps, client_ids } = wait_for_message(&mut b, "update").await
+        else {
+            panic!("expected B's catch-up Update");
+        };
+        assert_eq!(steps[0]["marker"], "a1");
+        assert_eq!(client_ids, vec![42], "catch-up preserves A's attribution");
+
+        // A's later step is broadcast live, with the same client id.
+        a.send(ClientMessage::Binary(
+            CollabMessage::Steps {
+                version: 1,
+                steps: vec![serde_json::json!({
+                    "stepType": "replace", "from": 0, "to": 0, "marker": "a2"
+                })],
+                client_id: 42,
+            }
+            .encode()
+            .into(),
+        ))
+        .await
+        .unwrap();
+        assert!(matches!(
+            wait_for_message(&mut a, "ack").await,
+            CollabMessage::Ack { version: 2 }
+        ));
+        let CollabMessage::Update { steps, client_ids } = wait_for_message(&mut b, "update").await
+        else {
+            panic!("expected B's live Update");
+        };
+        assert_eq!(steps[0]["marker"], "a2");
+        assert_eq!(
+            client_ids,
+            vec![42],
+            "the live update remains attributed to A"
+        );
+
+        // Checkpoint publication is client-driven. B leaving cannot
+        // end the session; A's final departure records its session end.
+        let updated_text = "# Updated note from A";
+        a.send(ClientMessage::Binary(
+            CollabMessage::Checkpoint {
+                text: updated_text.to_owned(),
+            }
+            .encode()
+            .into(),
+        ))
+        .await
+        .unwrap();
+        assert!(matches!(
+            wait_for_message(&mut a, "checkpointed").await,
+            CollabMessage::Checkpointed { .. }
+        ));
+        b.close(None).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while doc.client_count.load(std::sync::atomic::Ordering::SeqCst) != 1 {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("B disconnects while A keeps the session open");
+        assert!(state.collab.note_changelog(note).await.is_empty());
+
+        let expected_content =
+            DocumentRef::for_bytes("text/markdown", updated_text.as_bytes()).unwrap();
+        assert_eq!(
+            state.collab.note_head_content(note).await.unwrap(),
+            Some(expected_content.clone())
+        );
+        a.close(None).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while state.collab.note_changelog(note).await.is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("A's final departure records the note session");
+        assert_eq!(state.collab.note_changelog(note).await.len(), 1);
+        let events = state.collab.note_events().await;
+        let record = NoteCheckpoints::from_events(events)
+            .unwrap()
+            .record(note)
+            .unwrap()
+            .expect("A's updated note was checkpointed");
+        assert_eq!(record.heads.len(), 1);
+        assert_eq!(record.revisions[0].content, expected_content);
+
+        server.abort();
     }
 
     #[tokio::test]

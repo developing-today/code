@@ -7,15 +7,48 @@
 // only bearer credential in the system is the platform's
 // account-level API token held by provisioning, never on this path.
 //
-// This slice covers the append/read/head seam only: append one signed
-// event's exact bytes under (author, seq, id), read the event back,
-// and read the author's chain head. Fork, waiting, blob and export
-// behavior stays in `bridge-store.ts` on the Durable Object path.
+// It covers the append/read/head seam (append one signed event's
+// exact bytes under (author, seq, id), read it back, read the
+// author's chain head), the pull leg's reads (known authors, heads,
+// and a bounded page of the sync set beyond per-author frontiers in
+// (author, seq) order, the order the Durable Object store's pull
+// serves), and fork state: a recorded fork proof keeps both signed
+// headers and freezes the author's chain at the lowest proof, as the
+// Durable Object store does. Waiting events are held under the same
+// limits, with their missing dependencies, until each dependency is
+// present. `ingestBatch` runs the native decision procedure and
+// release drain over all of it, step for step with `bridge-store.ts`
+// (the parity suite drives both with the same signed events). Blobs
+// and export stay on the Durable Object path.
 //
 // Oracle: the #15538 acceptance criterion — a D1 adapter appends and
 // reads an event plus chain head through an explicit per-tenant D1
 // binding, using D1's asynchronous binding API, with no Turso
 // credential or broad tenant-path token.
+
+import { DEFAULT_WAITING_LIMITS, type IngestOutcome, type WaitingLimits } from "./bridge-store.ts";
+import { bytesToHex } from "./ed25519.ts";
+import { decodeEvent, parseEvent, type SignedEvent } from "./event.ts";
+import { assertVerifiedBridgeBatch, type VerifiedBridgeBatch } from "./bridge-auth.ts";
+
+function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((byte, index) => byte === right[index]);
+}
+
+function encodeWireBatch(events: Uint8Array[]): Uint8Array {
+  const size = 4 + events.reduce((sum, event) => sum + 4 + event.length, 0);
+  const out = new Uint8Array(size);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, events.length);
+  let at = 4;
+  for (const event of events) {
+    view.setUint32(at, event.length);
+    at += 4;
+    out.set(event, at);
+    at += event.length;
+  }
+  return out;
+}
 
 // The small async statement surface this adapter uses. It mirrors
 // the D1 binding API (`prepare`/`bind`/`run`/`all`/`first`), so a
@@ -40,9 +73,81 @@ export interface D1StoredEvent {
   bytes: Uint8Array;
 }
 
+/** A session checkpoint's identity, kept beside a stored event so a
+ * later checkpoint can check its predecessor (decision step 5). */
+interface D1Checkpoint {
+  header: Uint8Array;
+  seq: string;
+}
+
+type Decision =
+  | { t: "duplicate" }
+  | { t: "refuse"; reason: "frozen" | "malformed"; message: string }
+  | { t: "fork"; first: D1ProofEvent; second: D1ProofEvent }
+  | { t: "wait"; deps: string[] }
+  | { t: "park" }
+  | { t: "store" };
+
+/** The two lowest distinct ids among the candidates: the fork proof. */
+function twoLowest(candidates: D1ProofEvent[]): { first: D1ProofEvent; second: D1ProofEvent } {
+  const byId = new Map<string, D1ProofEvent>();
+  for (const c of candidates) byId.set(c.id, c);
+  const sorted = [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return { first: sorted[0], second: sorted[1] };
+}
+
+/** The canonical shape the Durable Object store's `canonical()`
+ * returns, compared across stores and against replay. */
+export interface D1CanonicalShape {
+  chains: Record<string, { next_seq: number; head: string | null; frozen: boolean }>;
+  applied: Record<string, string[]>;
+  waiting: string[];
+  proofs: string[];
+}
+
 export interface D1ChainHead {
   next_seq: number;
   head: string | null;
+}
+
+/** One author's chain head, as the pull and HELLO legs report it. */
+export interface D1AuthorHead extends D1ChainHead {
+  author: string;
+}
+
+/** An open fork, in the Durable Object store's report shape. */
+export interface D1ConflictReport {
+  id: string;
+  author: string;
+  seq: number;
+  event_ids: [string, string];
+}
+
+/** One signed header of a fork proof pair. */
+export interface D1ProofEvent {
+  id: string;
+  bytes: Uint8Array;
+}
+
+/** An event held until its dependencies are present. */
+export interface D1WaitingEvent extends D1StoredEvent {
+  /** Ids this event still waits for. */
+  deps: string[];
+  /** Parked events wait for a rule outside their dependencies (a
+   * checkpoint predecessor that is present but not yet applied). */
+  parked: boolean;
+  arrivedAt: number;
+  /** Monotonic arrival order within this store. */
+  arrival: number;
+}
+
+export type D1HoldOutcome = "held" | "already" | "full";
+
+/** A bounded page of stored events beyond the caller's frontiers.
+ * `more` is true when at least one further event was left out. */
+export interface D1EventPage {
+  events: D1StoredEvent[];
+  more: boolean;
 }
 
 function blobToBytes(value: unknown): Uint8Array {
@@ -56,15 +161,56 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS bridge_events (
      author TEXT NOT NULL, seq INTEGER NOT NULL, id TEXT NOT NULL,
      bytes BLOB NOT NULL,
+     checkpoint_header BLOB, checkpoint_seq TEXT,
      PRIMARY KEY (author, seq))`,
   `CREATE UNIQUE INDEX IF NOT EXISTS bridge_events_by_id ON bridge_events(id)`,
   `CREATE TABLE IF NOT EXISTS bridge_chains (
      author TEXT PRIMARY KEY, next_seq INTEGER NOT NULL,
      head TEXT)`,
+  `CREATE TABLE IF NOT EXISTS bridge_forks (
+     author TEXT NOT NULL, seq INTEGER NOT NULL,
+     first_id TEXT NOT NULL, second_id TEXT NOT NULL,
+     PRIMARY KEY (author, seq))`,
+  // A proof header carries its own author and seq, so reading it
+  // back needs no event parser on this path.
+  `CREATE TABLE IF NOT EXISTS bridge_proof_headers (
+     id TEXT PRIMARY KEY, author TEXT NOT NULL, seq INTEGER NOT NULL,
+     bytes BLOB NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS bridge_waiting (
+     id TEXT PRIMARY KEY, author TEXT NOT NULL, seq INTEGER NOT NULL,
+     bytes BLOB NOT NULL, arrived_at INTEGER NOT NULL,
+     arrival INTEGER NOT NULL, parked INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_author_seq ON bridge_waiting(author, seq)`,
+  // The missing dependencies are rows, not a JSON list: an id that
+  // becomes present is one DELETE, and "releasable" is a NOT EXISTS.
+  `CREATE TABLE IF NOT EXISTS bridge_waiting_by_dep (
+     dep TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (dep, id))`,
+  `CREATE INDEX IF NOT EXISTS bridge_waiting_by_dep_id ON bridge_waiting_by_dep(id)`,
+  `CREATE TABLE IF NOT EXISTS bridge_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)`,
 ];
 
+// The sync set for one author beyond a frontier: stored events, fork
+// proof headers and waiting events, keyed once by id. Binds
+// (author, from) three times.
+const SYNC_FROM = `
+  SELECT seq, id, bytes FROM bridge_events WHERE author = ? AND seq >= ?
+  UNION ALL
+  SELECT seq, id, bytes FROM bridge_proof_headers
+   WHERE author = ? AND seq >= ? AND id NOT IN (SELECT id FROM bridge_events)
+  UNION ALL
+  SELECT seq, id, bytes FROM bridge_waiting
+   WHERE author = ? AND seq >= ?
+     AND id NOT IN (SELECT id FROM bridge_events)
+     AND id NOT IN (SELECT id FROM bridge_proof_headers)
+  ORDER BY seq, id`;
+
+const syncBinds = (author: string, from: number) => [author, from, author, from, author, from];
+
 export class D1BridgeStore {
-  constructor(private readonly db: D1Binding) {
+  constructor(
+    private readonly db: D1Binding,
+    private readonly limits: WaitingLimits = DEFAULT_WAITING_LIMITS,
+  ) {
     if (!db || typeof db.prepare !== "function") {
       throw new Error("D1BridgeStore requires a per-tenant D1 binding");
     }
@@ -79,12 +225,16 @@ export class D1BridgeStore {
   /** Append one signed event's exact bytes. The sequence must extend
    * the author's stored prefix; anything else is a verification
    * refusal, never a silent overwrite. */
-  async appendEvent(event: D1StoredEvent): Promise<D1ChainHead> {
+  async appendEvent(event: D1StoredEvent, checkpoint: D1Checkpoint | null = null): Promise<D1ChainHead> {
     if (!event.author || !event.id || !Number.isSafeInteger(event.seq) || event.seq < 0) {
       throw new Error("malformed event: author, seq and id are required");
     }
     if (!(event.bytes instanceof Uint8Array) || event.bytes.length === 0) {
       throw new Error("malformed event: bytes are required");
+    }
+    const proof = await this.lowestProof(event.author);
+    if (proof !== null && event.seq >= proof.seq) {
+      throw new Error(`frozen: author ${event.author} is frozen at sequence ${proof.seq}`);
     }
     const head = await this.chainHead(event.author);
     if (event.seq !== head.next_seq) {
@@ -93,11 +243,17 @@ export class D1BridgeStore {
     const next: D1ChainHead = { next_seq: event.seq + 1, head: event.id };
     await this.db.batch([
       this.db
-        .prepare("INSERT INTO bridge_events (author, seq, id, bytes) VALUES (?, ?, ?, ?)")
-        .bind(event.author, event.seq, event.id, event.bytes),
+        .prepare(
+          "INSERT INTO bridge_events (author, seq, id, bytes, checkpoint_header, checkpoint_seq) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(event.author, event.seq, event.id, event.bytes, checkpoint?.header ?? null, checkpoint?.seq ?? null),
       this.db
         .prepare("INSERT OR REPLACE INTO bridge_chains (author, next_seq, head) VALUES (?, ?, ?)")
         .bind(event.author, next.next_seq, next.head),
+      // An applied event is no longer waiting, and is no longer
+      // anyone's missing dependency.
+      ...this.leaveWaiting(event.id),
+      ...this.markPresent(event.id),
     ]);
     return next;
   }
@@ -109,6 +265,675 @@ export class D1BridgeStore {
       .first<{ id: unknown; bytes: unknown }>();
     if (row === null) return null;
     return { author, seq, id: String(row.id), bytes: blobToBytes(row.bytes) };
+  }
+
+  /** Every stored chain event with its exact signed bytes, in
+   * (author, seq) order — `BridgeStore.appliedEvents`, the event
+   * source of a two-source export once the log is D1-resident. */
+  async appliedEvents(): Promise<D1StoredEvent[]> {
+    const { results } = await this.db
+      .prepare("SELECT author, seq, id, bytes FROM bridge_events ORDER BY author, seq")
+      .bind()
+      .all<{ author: unknown; seq: unknown; id: unknown; bytes: unknown }>();
+    return results.map((r) => ({
+      author: String(r.author),
+      seq: Number(r.seq),
+      id: String(r.id),
+      bytes: blobToBytes(r.bytes),
+    }));
+  }
+
+  /** Bytes this store holds, for the tenant D1 plane of the budget
+   * ladder (#15538) — `BridgeStore.storedBytes`, measured the same
+   * way: the signed bytes of stored, waiting and proof-header events. */
+  async storedBytes(): Promise<number> {
+    const row = await this.db
+      .prepare(
+        `SELECT
+         (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_events) AS events,
+         (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_waiting) AS waiting,
+         (SELECT COALESCE(SUM(LENGTH(bytes)), 0) FROM bridge_proof_headers) AS proofs`,
+      )
+      .bind()
+      .first<{ events: unknown; waiting: unknown; proofs: unknown }>();
+    return row === null ? 0 : Number(row.events) + Number(row.waiting) + Number(row.proofs);
+  }
+
+  /** Events in the waiting pool (delivery pending), as
+   * `BridgeStore.waitingCount` counts them for the custody surface. */
+  async waitingCount(): Promise<number> {
+    const row = await this.db.prepare("SELECT COUNT(*) AS n FROM bridge_waiting").bind().first<{ n: unknown }>();
+    return row === null ? 0 : Number(row.n);
+  }
+
+  /** Every author this store holds a chain or an event for, sorted. */
+  async knownAuthors(): Promise<string[]> {
+    const { results } = await this.db
+      .prepare(
+        "SELECT author FROM bridge_chains UNION SELECT author FROM bridge_events UNION SELECT author FROM bridge_proof_headers UNION SELECT author FROM bridge_waiting ORDER BY author",
+      )
+      .bind()
+      .all<{ author: unknown }>();
+    return results.map((row) => String(row.author));
+  }
+
+  /** Chain heads for the given authors, or for every known author. */
+  async heads(authors?: string[]): Promise<D1AuthorHead[]> {
+    const list = authors ?? (await this.knownAuthors());
+    const out: D1AuthorHead[] = [];
+    for (const author of list) {
+      out.push({ author, ...(await this.chainHead(author)) });
+    }
+    return out;
+  }
+
+  /** Stored events at or beyond each author's frontier (an author
+   * the caller has not seen starts at 0), in (author, seq) order and
+   * at most `maxEvents` of them. Frontiers are the resumption
+   * mechanism: a caller that lost its state passes none and replays
+   * from the start. */
+  async eventsFrom(positions: ReadonlyMap<string, number>, maxEvents: number): Promise<D1EventPage> {
+    if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) {
+      throw new Error("maxEvents must be a positive integer");
+    }
+    const events: D1StoredEvent[] = [];
+    for (const author of await this.knownAuthors()) {
+      const from = positions.get(author) ?? 0;
+      const remaining = maxEvents - events.length;
+      // One row past the page tells us whether more remain.
+      const { results } = await this.db
+        .prepare(`${SYNC_FROM} LIMIT ?`)
+        .bind(...syncBinds(author, Math.max(0, from)), remaining + 1)
+        .all<{ seq: unknown; id: unknown; bytes: unknown }>();
+      for (const row of results) {
+        if (events.length === maxEvents) return { events, more: true };
+        events.push({ author, seq: Number(row.seq), id: String(row.id), bytes: blobToBytes(row.bytes) });
+      }
+      if (events.length === maxEvents) {
+        // The page is full exactly at this author's end; anything a
+        // later author holds beyond its frontier is still more.
+        return { events, more: await this.anyBeyond(positions, author) };
+      }
+    }
+    return { events, more: false };
+  }
+
+  /** Whether any author sorted after `after` holds an event at or
+   * beyond its frontier. */
+  private async anyBeyond(positions: ReadonlyMap<string, number>, after: string): Promise<boolean> {
+    for (const author of await this.knownAuthors()) {
+      if (author <= after) continue;
+      const from = Math.max(0, positions.get(author) ?? 0);
+      const row = await this.db
+        .prepare(`${SYNC_FROM} LIMIT 1`)
+        .bind(...syncBinds(author, from))
+        .first<{ id: unknown }>();
+      if (row !== null) return true;
+    }
+    return false;
+  }
+
+  /** Record a fork proof: both signed headers are kept as evidence
+   * and the author's chain freezes at the lowest proof. The applied
+   * prefix is capped there; stored events past it stay stored, as
+   * in the Durable Object store, and no later append is accepted. */
+  async recordFork(author: string, seq: number, first: D1ProofEvent, second: D1ProofEvent): Promise<D1ChainHead> {
+    if (!author || !Number.isSafeInteger(seq) || seq < 0) {
+      throw new Error("malformed fork: author and seq are required");
+    }
+    for (const proofEvent of [first, second]) {
+      if (!proofEvent.id || !(proofEvent.bytes instanceof Uint8Array) || proofEvent.bytes.length === 0) {
+        throw new Error("malformed fork: both proof headers need an id and bytes");
+      }
+    }
+    if (first.id === second.id) throw new Error("malformed fork: the proof needs two distinct events");
+    const lowest = await this.lowestProof(author);
+    const freezeAt = lowest === null ? seq : Math.min(lowest.seq, seq);
+    const run = await this.storedRun(author);
+    const next = Math.min(run, freezeAt);
+    const head = next > 0 ? ((await this.storedEvent(author, next - 1))?.id ?? null) : null;
+    const statements = [
+      this.db
+        .prepare("INSERT OR REPLACE INTO bridge_forks (author, seq, first_id, second_id) VALUES (?, ?, ?, ?)")
+        .bind(author, seq, first.id, second.id),
+      ...[first, second].map((proofEvent) =>
+        this.db
+          .prepare("INSERT OR IGNORE INTO bridge_proof_headers (id, author, seq, bytes) VALUES (?, ?, ?, ?)")
+          .bind(proofEvent.id, author, seq, proofEvent.bytes),
+      ),
+      this.db
+        .prepare("INSERT OR REPLACE INTO bridge_chains (author, next_seq, head) VALUES (?, ?, ?)")
+        .bind(author, next, head),
+      // A proof header is present (native `present`).
+      ...this.markPresent(first.id),
+      ...this.markPresent(second.id),
+    ];
+    await this.db.batch(statements);
+    return { next_seq: next, head };
+  }
+
+  /** The sync set as keys: stored events, fork proof headers and
+   * waiting events, each id once — `BridgeStore.syncEntries`. */
+  async syncEntries(): Promise<{ author: string; seq: number; id: string }[]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT author, seq, id FROM bridge_events
+         UNION SELECT author, seq, id FROM bridge_proof_headers
+         UNION SELECT author, seq, id FROM bridge_waiting`,
+      )
+      .bind()
+      .all<{ author: unknown; seq: unknown; id: unknown }>();
+    const byId = new Map<string, { author: string; seq: number; id: string }>();
+    for (const r of results) {
+      const id = String(r.id);
+      if (!byId.has(id)) byId.set(id, { author: String(r.author), seq: Number(r.seq), id });
+    }
+    return [...byId.values()];
+  }
+
+  /** An event held in any form (stored, proof header, waiting), with
+   * its exact signed bytes — `BridgeStore.heldEvent`. */
+  async heldEvent(id: string): Promise<{ author: string; seq: number; id: string; bytes: Uint8Array } | null> {
+    for (const table of ["bridge_events", "bridge_proof_headers", "bridge_waiting"]) {
+      const row = await this.db
+        .prepare(`SELECT author, seq, bytes FROM ${table} WHERE id = ?`)
+        .bind(id)
+        .first<{ author: unknown; seq: unknown; bytes: unknown }>();
+      if (row !== null) return { author: String(row.author), seq: Number(row.seq), id, bytes: blobToBytes(row.bytes) };
+    }
+    return null;
+  }
+
+  /** Open fork reports, sorted by (author, seq). No branch is
+   * selected: each report names both signed event ids. */
+  async conflictReports(): Promise<D1ConflictReport[]> {
+    const { results } = await this.db
+      .prepare("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq")
+      .bind()
+      .all<{ author: unknown; seq: unknown; first_id: unknown; second_id: unknown }>();
+    return results.map((row) => {
+      const author = String(row.author);
+      const seq = Number(row.seq);
+      const event_ids = [String(row.first_id), String(row.second_id)].sort() as [string, string];
+      return { id: `fork:${author}:${seq}:${event_ids[0]}:${event_ids[1]}`, author, seq, event_ids };
+    });
+  }
+
+  /** Whether the author's chain is frozen by a recorded fork. */
+  async isFrozen(author: string): Promise<boolean> {
+    return (await this.lowestProof(author)) !== null;
+  }
+
+  /** Present: stored, or a fork proof header. */
+  async isPresent(id: string): Promise<boolean> {
+    const row = await this.db
+      .prepare(
+        "SELECT 1 AS x FROM bridge_events WHERE id = ? UNION ALL SELECT 1 AS x FROM bridge_proof_headers WHERE id = ?",
+      )
+      .bind(id, id)
+      .first<{ x: unknown }>();
+    return row !== null;
+  }
+
+  /** Hold an event until `deps` are present, under the Durable
+   * Object store's waiting limits. Dependencies already present are
+   * dropped here, so a held event waits only for what is missing. */
+  async holdEvent(
+    event: D1StoredEvent,
+    deps: readonly string[],
+    parked: boolean,
+    nowMs: number,
+    limits: WaitingLimits = this.limits,
+  ): Promise<D1HoldOutcome> {
+    if (!event.author || !event.id || !Number.isSafeInteger(event.seq) || event.seq < 0) {
+      throw new Error("malformed event: author, seq and id are required");
+    }
+    if (!(event.bytes instanceof Uint8Array) || event.bytes.length === 0) {
+      throw new Error("malformed event: bytes are required");
+    }
+    if (!Number.isSafeInteger(nowMs)) throw new Error("nowMs must be an integer");
+    const existing = await this.db
+      .prepare("SELECT 1 AS x FROM bridge_waiting WHERE id = ?")
+      .bind(event.id)
+      .first<{ x: unknown }>();
+    if (existing !== null) return "already";
+    const byAuthor = await this.count("SELECT COUNT(*) AS n FROM bridge_waiting WHERE author = ?", event.author);
+    if (byAuthor >= limits.perAuthor) return "full";
+    if ((await this.count("SELECT COUNT(*) AS n FROM bridge_waiting")) >= limits.total) return "full";
+    const missing: string[] = [];
+    for (const dep of new Set(deps)) {
+      if (dep !== event.id && !(await this.isPresent(dep))) missing.push(dep);
+    }
+    await this.db.batch([
+      this.db
+        .prepare(
+          "INSERT INTO bridge_meta (key, value) VALUES ('arrival', 1) ON CONFLICT(key) DO UPDATE SET value = value + 1",
+        )
+        .bind(),
+      this.db
+        .prepare(
+          "INSERT INTO bridge_waiting (id, author, seq, bytes, arrived_at, arrival, parked) VALUES (?, ?, ?, ?, ?, (SELECT value FROM bridge_meta WHERE key = 'arrival'), ?)",
+        )
+        .bind(event.id, event.author, event.seq, event.bytes, nowMs, parked ? 1 : 0),
+      ...missing.map((dep) =>
+        this.db.prepare("INSERT OR IGNORE INTO bridge_waiting_by_dep (dep, id) VALUES (?, ?)").bind(dep, event.id),
+      ),
+    ]);
+    return "held";
+  }
+
+  /** One held event with the dependencies it still waits for. */
+  async waitingEvent(id: string): Promise<D1WaitingEvent | null> {
+    const row = await this.db
+      .prepare("SELECT author, seq, bytes, arrived_at, arrival, parked FROM bridge_waiting WHERE id = ?")
+      .bind(id)
+      .first<Record<string, unknown>>();
+    if (row === null) return null;
+    const { results } = await this.db
+      .prepare("SELECT dep FROM bridge_waiting_by_dep WHERE id = ? ORDER BY dep")
+      .bind(id)
+      .all<{ dep: unknown }>();
+    return {
+      author: String(row.author),
+      seq: Number(row.seq),
+      id,
+      bytes: blobToBytes(row.bytes),
+      deps: results.map((r) => String(r.dep)),
+      parked: Number(row.parked) !== 0,
+      arrivedAt: Number(row.arrived_at),
+      arrival: Number(row.arrival),
+    };
+  }
+
+  /** Held events with no missing dependency and not parked, in
+   * arrival order: the candidates a release pass tries next. */
+  async releasable(): Promise<D1WaitingEvent[]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT id FROM bridge_waiting w
+          WHERE w.parked = 0
+            AND NOT EXISTS (SELECT 1 FROM bridge_waiting_by_dep d WHERE d.id = w.id)
+          ORDER BY w.arrival`,
+      )
+      .bind()
+      .all<{ id: unknown }>();
+    const out: D1WaitingEvent[] = [];
+    for (const row of results) {
+      const held = await this.waitingEvent(String(row.id));
+      if (held !== null) out.push(held);
+    }
+    return out;
+  }
+
+  /** Stop holding an event (released elsewhere, or refused). */
+  async dropWaiting(id: string): Promise<void> {
+    await this.db.batch(this.leaveWaiting(id));
+  }
+
+  /** Drop every held event that arrived `maxAgeMs` or more before
+   * `nowMs`; returns their ids. */
+  async expireWaiting(nowMs: number, maxAgeMs: number = this.limits.maxAgeMs): Promise<string[]> {
+    const { results } = await this.db
+      .prepare("SELECT id FROM bridge_waiting WHERE arrived_at + ? <= ? ORDER BY arrival")
+      .bind(maxAgeMs, nowMs)
+      .all<{ id: unknown }>();
+    const ids = results.map((r) => String(r.id));
+    if (ids.length > 0) await this.db.batch(ids.flatMap((id) => this.leaveWaiting(id)));
+    return ids;
+  }
+
+  // ----- ingest ----------------------------------------------------
+
+  /** One batch, decided in order (the native ingest_batch), exactly
+   * as `BridgeStore.ingestBatch` decides it. Entries are verified
+   * events, or a decode refusal recorded in place. */
+  async ingestBatch(entries: (SignedEvent | { malformed: string })[], nowMs: number): Promise<IngestOutcome[]> {
+    await this.expireWaiting(nowMs);
+    const outcomes: IngestOutcome[] = [];
+    for (const entry of entries) {
+      if ("malformed" in entry) {
+        outcomes.push({ kind: "refused", reason: "malformed", message: entry.malformed });
+        continue;
+      }
+      outcomes.push(await this.ingestOne(entry, nowMs));
+    }
+    return outcomes;
+  }
+
+  /** Production Bridge ingress: require authenticated receipt evidence
+   * for this binding, topic, and exact wire batch before any mutation. */
+  async ingestVerifiedBatch(
+    receipt: VerifiedBridgeBatch,
+    bindingId: string,
+    topic: "push" | "ws",
+    wireBatch: Uint8Array,
+    rawEvents: Uint8Array[],
+    nowMs: number,
+  ): Promise<IngestOutcome[]> {
+    assertVerifiedBridgeBatch(receipt, bindingId, topic, wireBatch);
+    if (!sameBytes(encodeWireBatch(rawEvents), wireBatch)) {
+      throw new Error("Bridge events do not match the receipted batch");
+    }
+    const entries: SignedEvent[] = [];
+    for (const bytes of rawEvents) {
+      try {
+        entries.push(await decodeEvent(bytes));
+      } catch (error) {
+        throw new Error(
+          `the entire Bridge batch is refused before mutation: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    return this.ingestBatch(entries, nowMs);
+  }
+
+  /** The canonical shape, comparable with `BridgeStore.canonical()`. */
+  async canonical(): Promise<D1CanonicalShape> {
+    const chains: D1CanonicalShape["chains"] = {};
+    const applied: Record<string, string[]> = {};
+    for (const author of await this.knownAuthors()) {
+      const head = await this.chainHead(author);
+      chains[author] = { ...head, frozen: await this.isFrozen(author) };
+      const ids: string[] = [];
+      for (let seq = 0; seq < head.next_seq; seq++) {
+        const at = await this.storedEvent(author, seq);
+        if (at) ids.push(at.id);
+      }
+      applied[author] = ids;
+    }
+    const waiting = (
+      await this.db.prepare("SELECT id FROM bridge_waiting ORDER BY id").bind().all<{ id: unknown }>()
+    ).results.map((r) => String(r.id));
+    const proofs = (
+      await this.db
+        .prepare("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq")
+        .bind()
+        .all<{ author: unknown; seq: unknown; first_id: unknown; second_id: unknown }>()
+    ).results.map((r) => `${String(r.author)}:${Number(r.seq)}:${String(r.first_id)}:${String(r.second_id)}`);
+    return { chains, applied, waiting, proofs };
+  }
+
+  private async ingestOne(event: SignedEvent, nowMs: number): Promise<IngestOutcome> {
+    const decision = await this.decide(event);
+    switch (decision.t) {
+      case "duplicate":
+        return { kind: "duplicate", id: event.id };
+      case "refuse":
+        return { kind: "refused", reason: decision.reason, message: decision.message };
+      case "fork":
+        await this.recordFork(event.authorHex, event.seq, decision.first, decision.second);
+        await this.drain([]);
+        return { kind: "fork", author: event.authorHex, seq: event.seq };
+      case "store": {
+        await this.storeSigned(event);
+        const released: string[] = [];
+        await this.drain(released);
+        return { kind: "accepted", id: event.id, released };
+      }
+      case "wait":
+      case "park": {
+        const held = await this.holdEvent(
+          { author: event.authorHex, seq: event.seq, id: event.id, bytes: event.bytes },
+          decision.t === "wait" ? decision.deps : [],
+          decision.t === "park",
+          nowMs,
+        );
+        if (held === "full") {
+          return { kind: "refused", reason: "waiting_full", message: "the waiting set is full" };
+        }
+        return { kind: "waiting", id: event.id };
+      }
+    }
+  }
+
+  /** The native decision procedure (ingest.rs `decide_in`), step for
+   * step with `BridgeStore`. Reads only; the caller applies it. */
+  private async decide(event: SignedEvent): Promise<Decision> {
+    const author = event.authorHex;
+    // (1) Already stored, or itself a fork proof header: a duplicate.
+    if ((await this.isStoredId(event.id)) || (await this.isProofHeaderOf(author, event.id))) {
+      return { t: "duplicate" };
+    }
+    const proof = await this.lowestProofPair(author);
+    // (2) Conflicts at this position: a stored event, or a held rival.
+    const conflicts: D1ProofEvent[] = [];
+    const stored = await this.storedEvent(author, event.seq);
+    if (stored && stored.id !== event.id) conflicts.push({ id: stored.id, bytes: stored.bytes });
+    const { results: rivals } = await this.db
+      .prepare("SELECT id, bytes FROM bridge_waiting WHERE author = ? AND seq = ? AND id != ? ORDER BY arrival")
+      .bind(author, event.seq, event.id)
+      .all<{ id: unknown; bytes: unknown }>();
+    for (const rival of rivals) conflicts.push({ id: String(rival.id), bytes: blobToBytes(rival.bytes) });
+    if (proof) {
+      const frozen = (): Decision => ({
+        t: "refuse",
+        reason: "frozen",
+        message: `the author's chain is frozen at sequence ${proof.seq}`,
+      });
+      if (event.seq > proof.seq) return frozen();
+      if (event.seq === proof.seq) {
+        const pair = twoLowest([
+          ...conflicts,
+          { id: proof.first_id, bytes: await this.bytesOf(proof.first_id) },
+          { id: proof.second_id, bytes: await this.bytesOf(proof.second_id) },
+          { id: event.id, bytes: event.bytes },
+        ]);
+        if (pair.first.id === proof.first_id && pair.second.id === proof.second_id) return frozen();
+        return { t: "fork", first: pair.first, second: pair.second };
+      }
+    }
+    // (3) A conflict at an unfrozen position: the two lowest ids are
+    // the fork proof.
+    if (conflicts.length > 0) {
+      const pair = twoLowest([...conflicts, { id: event.id, bytes: event.bytes }]);
+      return { t: "fork", first: pair.first, second: pair.second };
+    }
+    // (4) Dependencies: `after` hashes that are not present.
+    const waits: string[] = [];
+    for (const dep of event.afterHex) {
+      if (!(await this.isPresent(dep))) waits.push(dep);
+    }
+    // (5) A session checkpoint depends on its predecessor, which must
+    // be the previous segment of the same session.
+    if (event.checkpoint && event.checkpoint.prev) {
+      const prevHex = bytesToHex(event.checkpoint.prev);
+      const storedPrev = await this.storedCheckpoint(prevHex);
+      if (storedPrev) {
+        const sameSession =
+          storedPrev.author === event.authorHex &&
+          storedPrev.header !== null &&
+          bytesToHex(storedPrev.header) === bytesToHex(event.checkpoint.headerEncoding);
+        const previousSegment = storedPrev.seq !== null && BigInt(storedPrev.seq) + 1n === event.checkpoint.segmentSeq;
+        if (!sameSession || !previousSegment) {
+          return {
+            t: "refuse",
+            reason: "malformed",
+            message: "the previous checkpoint is not the previous segment of this session",
+          };
+        }
+      } else if (await this.isPresent(prevHex)) {
+        return { t: "park" };
+      } else {
+        waits.push(prevHex);
+      }
+    }
+    // (6) The backlink must name the stored event just below.
+    if (event.seq > 0) {
+      const below = await this.storedEvent(author, event.seq - 1);
+      const linked = below !== null && below.id === event.backlinkHex;
+      if (!linked) {
+        if (event.backlinkHex && !(await this.isPresent(event.backlinkHex))) {
+          waits.push(event.backlinkHex);
+        } else {
+          return { t: "park" };
+        }
+      }
+    }
+    if (waits.length > 0) return { t: "wait", deps: waits };
+    return { t: "store" };
+  }
+
+  /** Re-decide held events with nothing missing, in arrival order,
+   * until none are ready — the native release drain. Applied ids are
+   * collected in application order. */
+  private async drain(released: string[]): Promise<void> {
+    for (;;) {
+      const next = await this.db
+        .prepare(
+          `SELECT id, author, seq, bytes, arrived_at, arrival FROM bridge_waiting w
+            WHERE w.parked = 0
+              AND NOT EXISTS (SELECT 1 FROM bridge_waiting_by_dep d WHERE d.id = w.id)
+            ORDER BY w.arrival LIMIT 1`,
+        )
+        .bind()
+        .first<Record<string, unknown>>();
+      if (next === null) return;
+      const row = {
+        id: String(next.id),
+        author: String(next.author),
+        seq: Number(next.seq),
+        bytes: blobToBytes(next.bytes),
+        arrivedAt: Number(next.arrived_at),
+        arrival: Number(next.arrival),
+      };
+      await this.db.batch(this.leaveWaiting(row.id));
+      // The bytes were signature-verified when they first arrived.
+      const event = parseEvent(row.bytes);
+      const decision = await this.decide(event);
+      switch (decision.t) {
+        case "duplicate":
+        case "refuse":
+          // A proof header is never dropped: it parks, so later
+          // arrivals at its position still conflict with it.
+          if (await this.isProofHeaderOf(row.author, row.id)) await this.rehold(row, [], true);
+          break;
+        case "fork":
+          await this.recordFork(row.author, row.seq, decision.first, decision.second);
+          break;
+        case "store": {
+          await this.storeSigned(event);
+          const chain = await this.chainHead(row.author);
+          if (row.seq < chain.next_seq) released.push(row.id);
+          break;
+        }
+        case "wait":
+          await this.rehold(row, decision.deps, false);
+          break;
+        case "park":
+          await this.rehold(row, [], true);
+          break;
+      }
+    }
+  }
+
+  private async storeSigned(event: SignedEvent): Promise<void> {
+    await this.appendEvent(
+      { author: event.authorHex, seq: event.seq, id: event.id, bytes: event.bytes },
+      event.checkpoint
+        ? { header: event.checkpoint.headerEncoding, seq: event.checkpoint.segmentSeq.toString() }
+        : null,
+    );
+  }
+
+  /** Put a drained event back, keeping its arrival and age. */
+  private async rehold(
+    row: { id: string; author: string; seq: number; bytes: Uint8Array; arrivedAt: number; arrival: number },
+    deps: readonly string[],
+    parked: boolean,
+  ): Promise<void> {
+    await this.db.batch([
+      this.db
+        .prepare(
+          "INSERT OR REPLACE INTO bridge_waiting (id, author, seq, bytes, arrived_at, arrival, parked) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(row.id, row.author, row.seq, row.bytes, row.arrivedAt, row.arrival, parked ? 1 : 0),
+      ...[...new Set(deps)].map((dep) =>
+        this.db.prepare("INSERT OR IGNORE INTO bridge_waiting_by_dep (dep, id) VALUES (?, ?)").bind(dep, row.id),
+      ),
+    ]);
+  }
+
+  private async isStoredId(id: string): Promise<boolean> {
+    return (await this.db.prepare("SELECT 1 AS x FROM bridge_events WHERE id = ?").bind(id).first()) !== null;
+  }
+
+  private async isProofHeaderOf(author: string, id: string): Promise<boolean> {
+    return (
+      (await this.db
+        .prepare("SELECT 1 AS x FROM bridge_proof_headers WHERE author = ? AND id = ?")
+        .bind(author, id)
+        .first()) !== null
+    );
+  }
+
+  private async lowestProofPair(author: string): Promise<{ seq: number; first_id: string; second_id: string } | null> {
+    const row = await this.db
+      .prepare("SELECT seq, first_id, second_id FROM bridge_forks WHERE author = ? ORDER BY seq ASC LIMIT 1")
+      .bind(author)
+      .first<{ seq: unknown; first_id: unknown; second_id: unknown }>();
+    if (row === null) return null;
+    return { seq: Number(row.seq), first_id: String(row.first_id), second_id: String(row.second_id) };
+  }
+
+  /** A held event's bytes: stored, a proof header, or waiting. */
+  private async bytesOf(id: string): Promise<Uint8Array> {
+    for (const table of ["bridge_events", "bridge_proof_headers", "bridge_waiting"]) {
+      const row = await this.db.prepare(`SELECT bytes FROM ${table} WHERE id = ?`).bind(id).first<{ bytes: unknown }>();
+      if (row !== null) return blobToBytes(row.bytes);
+    }
+    throw new Error(`proof header bytes missing for ${id}`);
+  }
+
+  private async storedCheckpoint(
+    id: string,
+  ): Promise<{ author: string; header: Uint8Array | null; seq: string | null } | null> {
+    const row = await this.db
+      .prepare("SELECT author, checkpoint_header, checkpoint_seq FROM bridge_events WHERE id = ?")
+      .bind(id)
+      .first<{ author: unknown; checkpoint_header: unknown; checkpoint_seq: unknown }>();
+    if (row === null) return null;
+    return {
+      author: String(row.author),
+      header: row.checkpoint_header ? blobToBytes(row.checkpoint_header) : null,
+      seq: (row.checkpoint_seq as string | null) ?? null,
+    };
+  }
+
+  private leaveWaiting(id: string): D1BoundStatement[] {
+    return [
+      this.db.prepare("DELETE FROM bridge_waiting WHERE id = ?").bind(id),
+      this.db.prepare("DELETE FROM bridge_waiting_by_dep WHERE id = ?").bind(id),
+    ];
+  }
+
+  /** An id became present: it stops being a dependency anywhere. */
+  private markPresent(id: string): D1BoundStatement[] {
+    return [this.db.prepare("DELETE FROM bridge_waiting_by_dep WHERE dep = ?").bind(id)];
+  }
+
+  private async count(query: string, ...values: string[]): Promise<number> {
+    const row = await this.db
+      .prepare(query)
+      .bind(...values)
+      .first<{ n: unknown }>();
+    return row === null ? 0 : Number(row.n);
+  }
+
+  private async lowestProof(author: string): Promise<{ seq: number } | null> {
+    const row = await this.db
+      .prepare("SELECT seq FROM bridge_forks WHERE author = ? ORDER BY seq ASC LIMIT 1")
+      .bind(author)
+      .first<{ seq: unknown }>();
+    return row === null ? null : { seq: Number(row.seq) };
+  }
+
+  /** Appends are contiguous from 0, so the stored run is the count. */
+  private async storedRun(author: string): Promise<number> {
+    const row = await this.db
+      .prepare("SELECT COUNT(*) AS n FROM bridge_events WHERE author = ?")
+      .bind(author)
+      .first<{ n: unknown }>();
+    return row === null ? 0 : Number(row.n);
   }
 
   async chainHead(author: string): Promise<D1ChainHead> {

@@ -23,7 +23,6 @@ import {
   type MobileVerbRequest,
   type OwnerPolicyView,
   PRIORITY_MIRROR_LABELS,
-  QUEUE_V1_GOLDEN,
   type SourceOfTruthChange,
   type WorkItemFacts,
   inboundPriorityLabelIsEcho,
@@ -193,7 +192,6 @@ describe("MOB-06 failing-test list from the slice", () => {
       ownerPolicyRef: POLICY_REF,
     };
     const cases: [MobileVerbRequest, string][] = [
-      [{ ...base, value: 35 }, "NONCANONICAL_PRIORITY"],
       [{ ...base, value: 20, labels: ["priority/very-high"] }, "NONCANONICAL_PRIORITY"],
       [{ ...base, value: 20, labels: ["P1"] }, "NONCANONICAL_PRIORITY"],
       [{ ...base, value: 20, labels: ["priority/low"] }, "CONTRADICTORY_PRIORITY_LABELS"],
@@ -216,6 +214,33 @@ describe("MOB-06 failing-test list from the slice", () => {
       );
       expect(r.kind).toBe("allow");
       if (r.kind === "allow") expect(r.changes[0].fields.after).toBe(value);
+    }
+  });
+
+  test("every in-range integer is accepted unchanged without a mirror label", () => {
+    const base = {
+      verb: "priority.set" as const,
+      reason: "triage",
+      ownerPolicyRef: POLICY_REF,
+      labels: [],
+    };
+    // Oracle: exhaust the accepted domain 1..=999; each write preserves
+    // its exact integer, including values without a named mirror label.
+    for (let value = 1; value <= 999; value++) {
+      const result = planMobileAction(facts(), { ...base, value }, policy(), DREW);
+      expect(result.kind).toBe("allow");
+      if (result.kind === "allow") {
+        expect(result.changes[0].fields.after).toBe(value);
+        expect(result.rerunPriorityMapping).toBe(true);
+      }
+      expect(priorityLabelFor(value)).toBe(PRIORITY_MIRROR_LABELS.get(value) ?? null);
+    }
+
+    for (const value of [0, 1000, -1, 1.5, Number.NaN]) {
+      expect(planMobileAction(facts(), { ...base, value }, policy(), DREW)).toMatchObject({
+        kind: "deny",
+        code: "PRIORITY_OUT_OF_RANGE",
+      });
     }
   });
 
@@ -391,7 +416,7 @@ describe("golden corpus: every verb, one result, one owner change, no sync loop"
   }
 
   test("every priority write re-runs the #9200 mapping", () => {
-    for (const value of QUEUE_V1_GOLDEN.keys()) {
+    for (const value of [1, 10, 15, 25, 137, 999]) {
       const r = planMobileAction(
         facts(),
         {

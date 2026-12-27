@@ -51,15 +51,15 @@ The 1.5.0 post declares 1.5.0 the last feature release of 2026. Until January n0
 
 **No new releases shipped in the window (2026-11-23 → 2026-11-30)** in any of the swept repos, and **no new n0 blog posts** — the blog index still shows 98 articles with the newest dated 2026-11-19. This matches the announced heads-down period (§1.5). Latest releases on record, verified via the GitHub API on 2026-11-30:
 
-| Repo | Latest release | Date |
-| --- | --- | --- |
-| n0-computer/iroh | v1.5.0 | 2026-11-19 |
-| n0-computer/iroh-blobs | v0.104.1 | 2026-11-04 |
-| n0-computer/iroh-gossip | v0.103.0 | 2026-11-16 |
-| n0-computer/irpc | v1.0.0 | 2026-11-09 |
-| n0-computer/sendme | v0.37.1 | 2026-10-21 |
-| n0-computer/dumbpipe | v0.40.2 | 2026-11-19 |
-| n0-computer/iroh-docs | v0.100.0 | 2026-05-27 |
+| Repo                    | Latest release | Date       |
+| ----------------------- | -------------- | ---------- |
+| n0-computer/iroh        | v1.5.0         | 2026-11-19 |
+| n0-computer/iroh-blobs  | v0.104.1       | 2026-11-04 |
+| n0-computer/iroh-gossip | v0.103.0       | 2026-11-16 |
+| n0-computer/irpc        | v1.0.0         | 2026-11-09 |
+| n0-computer/sendme      | v0.37.1        | 2026-10-21 |
+| n0-computer/dumbpipe    | v0.40.2        | 2026-11-19 |
+| n0-computer/iroh-docs   | v0.100.0       | 2026-05-27 |
 
 What 1.5.0 shipped (for the migration-impact record): stream affinity — pinning a `SendStream` to a chosen path (`StreamAffinity::Sticky`), blocking a stream's data on all paths (`Block`), or the default connection-chosen path (`Any`) — via noq's `SendStream::set_affinity`; new `PathListStream` wait helpers (`wait_any` / `wait_none` / `wait_closed`); relay URLs with a path prefix now work (relay behind a reverse proxy), with `RELAY_PATH` / `RELAY_PROBE_PATH` deprecated in favour of `RELAY_RELATIVE_PATH` / `RELAY_PROBE_RELATIVE_PATH`. Source: https://www.iroh.computer/blog/iroh-1-5-0
 

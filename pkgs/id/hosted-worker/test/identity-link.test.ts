@@ -109,7 +109,8 @@ test("migration 0002 creates identity_link + identity_link_event with the sectio
   const version = db.prepare("SELECT value FROM meta WHERE name = 'schema_version'").get() as {
     value: string;
   };
-  assert.equal(version.value, "2");
+  // 0002 set "2"; later migrations (0003, #15538) move it on.
+  assert.ok(Number(version.value) >= 2);
   const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).map((r) => r.name);
   assert.deepEqual(cols("identity_link"), [
     "link_id",

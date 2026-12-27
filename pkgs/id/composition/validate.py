@@ -95,7 +95,17 @@ def main() -> int:
             fail(f"unrepresentable feature selected or catalogued: {name}")
 
     # --- 1. every root feature catalogued or declared -------------------
-    tree_names = {f.get("tree") for f in features.values() if f.get("tree")}
+    tree_names: set[str] = set()
+    for name, f in features.items():
+        if f.get("tree"):
+            tree_name = f["tree"]
+            if tree_name in tree_names:
+                fail(f"root cargo feature `{tree_name}` claimed by multiple catalogue features")
+            tree_names.add(tree_name)
+        for alias in f.get("tree_aliases", []):
+            if alias in tree_names:
+                fail(f"root cargo feature alias `{alias}` on `{name}` collides with another tree name/alias")
+            tree_names.add(alias)
     for rf in sorted(root_features):
         if rf not in tree_names and rf not in unrepresentable:
             fail(f"root cargo feature `{rf}` is neither catalogued (tree) nor unrepresentable")
@@ -109,6 +119,9 @@ def main() -> int:
             fail(f"feature `{name}`: shipped needs `tree` or `unconditional`")
         if f.get("tree") and f["tree"] not in root_features:
             fail(f"feature `{name}`: tree `{f['tree']}` not a root cargo feature")
+        for alias in f.get("tree_aliases", []):
+            if alias not in root_features:
+                fail(f"feature `{name}`: tree_alias `{alias}` not a root cargo feature")
         for req in f.get("requires", []):
             if req not in features:
                 fail(f"feature `{name}`: requires unknown feature `{req}`")

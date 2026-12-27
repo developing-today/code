@@ -1,0 +1,26 @@
+[
+  {
+    "sha": "c90a5b22a337bb366508bee823b47a961873f064",
+    "filename": "packages/ai/src/quota/utils.ts",
+    "status": "modified",
+    "additions": 6,
+    "deletions": 1,
+    "changes": 7,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/213d3e8220e9a64cd55e816fdd963b9f45d19f63/packages%2Fai%2Fsrc%2Fquota%2Futils.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/213d3e8220e9a64cd55e816fdd963b9f45d19f63/packages%2Fai%2Fsrc%2Fquota%2Futils.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Fsrc%2Fquota%2Futils.ts?ref=213d3e8220e9a64cd55e816fdd963b9f45d19f63",
+    "patch": "@@ -122,7 +122,12 @@ export const toUsageWindow = (input: {\n   const hasFiniteUsedPercent = typeof usedPercent === \"number\" && Number.isFinite(usedPercent)\n   return {\n     usedPercent,\n-    remainingPercent: hasFiniteUsedPercent ? Math.max(0, 100 - usedPercent) : null,\n+    // The derived percent is capped on BOTH sides (#1904): an\n+    // over-100 usedPercent (turso publish-truthfully disposition,\n+    // code#6227) derives 0 remaining, and a negative usedPercent\n+    // derives at most 100 - never a remainingPercent above 100.\n+    // usedPercent itself is published unchanged.\n+    remainingPercent: hasFiniteUsedPercent ? Math.min(100, Math.max(0, 100 - usedPercent)) : null,\n     windowSeconds: input.windowSeconds ?? null,\n     resetAfterSeconds: calculateResetAfterSeconds(resetAt),\n     resetAt,"
+  },
+  {
+    "sha": "223d229902b4cd6cb498a7c8f6ee322c19030ad1",
+    "filename": "packages/ai/test/quota.test.ts",
+    "status": "modified",
+    "additions": 23,
+    "deletions": 1,
+    "changes": 24,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/213d3e8220e9a64cd55e816fdd963b9f45d19f63/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/213d3e8220e9a64cd55e816fdd963b9f45d19f63/packages%2Fai%2Ftest%2Fquota.test.ts",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/packages%2Fai%2Ftest%2Fquota.test.ts?ref=213d3e8220e9a64cd55e816fdd963b9f45d19f63",
+    "patch": "@@ -3,7 +3,7 @@ import { parseMistralBudget } from \"../src/quota/providers/mistral.js\"\n import { parseSubscriptionQuota } from \"../src/quota/providers/meta.js\"\n import { tursoWindows } from \"../src/quota/providers/turso.js\"\n import { parseGroqResetSeconds, provider as groqProvider } from \"../src/quota/providers/groq.js\"\n-import { normalizeTimestamp, QUOTA_RESPONSE_MAX_BYTES, readQuotaJson, toNumber, toTimestamp } from \"../src/quota/utils.js\"\n+import { normalizeTimestamp, QUOTA_RESPONSE_MAX_BYTES, readQuotaJson, toNumber, toTimestamp, toUsageWindow } from \"../src/quota/utils.js\"\n import { parseCommandCodeCredits } from \"../src/quota/providers/command-code.js\"\n import { parseOpenCodeGoUsage } from \"../src/quota/providers/opencode-go.js\"\n import { parseBucket, transformModels, transformSummary } from \"../src/quota/providers/antigravity.js\"\n@@ -1459,3 +1459,25 @@ describe(\"readQuotaJson byte cap (#1877)\", () => {\n     expect(parsed).toEqual({ note: \"\\u20AC\".repeat(1_000) })\n   })\n })\n+\n+describe(\"toUsageWindow remainingPercent derivation (#1904)\", () => {\n+  test(\"a negative usedPercent derives at most 100% remaining, never above it\", () => {\n+    expect(toUsageWindow({ usedPercent: -20 }).remainingPercent).toBe(100)\n+    expect(toUsageWindow({ usedPercent: -5 }).remainingPercent).toBe(100)\n+  })\n+\n+  test(\"usedPercent itself is published unchanged (provider disposition preserved)\", () => {\n+    expect(toUsageWindow({ usedPercent: -20 }).usedPercent).toBe(-20)\n+    // Turso publish-truthfully over-100 case (code#6227): the used\n+    // figure stands and the derived remaining floors at 0, as before.\n+    expect(toUsageWindow({ usedPercent: 150 }).usedPercent).toBe(150)\n+    expect(toUsageWindow({ usedPercent: 150 }).remainingPercent).toBe(0)\n+  })\n+\n+  test(\"in-range derivations are exactly as before (controls)\", () => {\n+    expect(toUsageWindow({ usedPercent: 0 }).remainingPercent).toBe(100)\n+    expect(toUsageWindow({ usedPercent: 50 }).remainingPercent).toBe(50)\n+    expect(toUsageWindow({ usedPercent: 100 }).remainingPercent).toBe(0)\n+    expect(toUsageWindow({ usedPercent: null }).remainingPercent).toBeNull()\n+  })\n+})"
+  }
+]

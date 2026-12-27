@@ -17,18 +17,18 @@ Created 2026-11-30 by Archer (research passes run the same day). A living catalo
 
 ## Groups
 
-| Group | Files | What belongs there |
-|---|---|---|
-| app-platforms | 19 | Hosted app/data platforms and builders (Neon, Supabase, Vercel, Railway, Lovable…) |
-| cloud-and-data | 16 | Clouds and data stores (GCP, AWS, Azure, Cloudflare, Turso, ClickHouse…) |
-| ai-inference-and-apis | 40 | Inference providers, AI APIs, media and meeting tools (Modal, Groq, Cohere, Exa…) |
-| model-labs | 16 | The labs and their model/API/subscription offerings (Claude, GPT, Gemini, GLM…) |
-| frontier-models | 18 | Frontier and robotics releases, mostly research-stage (π0.5, MolmoAct2, Praxis-1…) |
-| persistent-agents | 6 | Agents that live and act over time (OpenClaw, Hermes, Muse, Manus…) |
-| coding-agents | 4 | Devin, Copilot, and peers |
-| agent-platforms | 4 | Agent builders/platforms (Lindy, Emergent…) |
-| dev-infrastructure | 6 | Infrastructure for building agents and dev tools (Freestyle, Langfuse…) |
-| benchmarks | 3 | Benchmark indexes, split by what they test: general / coding / terminal-agents |
+| Group                 | Files | What belongs there                                                                 |
+| --------------------- | ----- | ---------------------------------------------------------------------------------- |
+| app-platforms         | 19    | Hosted app/data platforms and builders (Neon, Supabase, Vercel, Railway, Lovable…) |
+| cloud-and-data        | 16    | Clouds and data stores (GCP, AWS, Azure, Cloudflare, Turso, ClickHouse…)           |
+| ai-inference-and-apis | 40    | Inference providers, AI APIs, media and meeting tools (Modal, Groq, Cohere, Exa…)  |
+| model-labs            | 16    | The labs and their model/API/subscription offerings (Claude, GPT, Gemini, GLM…)    |
+| frontier-models       | 18    | Frontier and robotics releases, mostly research-stage (π0.5, MolmoAct2, Praxis-1…) |
+| persistent-agents     | 6     | Agents that live and act over time (OpenClaw, Hermes, Muse, Manus…)                |
+| coding-agents         | 4     | Devin, Copilot, and peers                                                          |
+| agent-platforms       | 4     | Agent builders/platforms (Lindy, Emergent…)                                        |
+| dev-infrastructure    | 6     | Infrastructure for building agents and dev tools (Freestyle, Langfuse…)            |
+| benchmarks            | 3     | Benchmark indexes, split by what they test: general / coding / terminal-agents     |
 
 132 service files, 139 cross-group symlinks. The per-batch research tables that the master table was compiled from are kept in `_batches/` as provenance.
 

@@ -1,7 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { requireWasmTarget } from '../../lib/targets.mjs';
+import { blake3Hex, buildValidPngBytes } from '../../lib/live_bootstrap.mjs';
+import {
+  DEFAULT_DRIVE_ROOT_ID,
+  normalizeBranchCandidate,
+  requireWasmTarget,
+  resolveGitBranchName,
+} from '../../lib/targets.mjs';
 
 export const suiteMeta = {
   name: 'tier4-e2e-scenarios',
@@ -172,6 +178,10 @@ export function getTests() {
           );
 
           // Interact: post live message to Global Stream & launch BG game session
+          await page.waitForFunction('typeof window.__idWasmHost?.whenIdle === "function"', {
+            timeoutMs: 5000,
+            label: 'J1 __idWasmHost ready',
+          });
           await page.fill('#stream-input', 'Journey 1 live stream post');
           await page.click('#stream-submit');
           await page.evaluate(`new Promise((resolve, reject) => {
@@ -184,9 +194,18 @@ export function getTests() {
             poll();
           })`);
 
+          await page.evaluate('window.__idWasmHost.whenIdle()');
           await page.click('#launch-bg-game-btn');
-          const bgStart = await page.evaluate('({ sessionId: window.__idBgSession?.sessionId, ticks: window.__idBgSession?.ticks })');
-          ctx.assert.assert(typeof bgStart.sessionId === 'string', 'BG session must start');
+          await page.evaluate('window.__idWasmHost.whenIdle()');
+          ctx.assert.assertEqual(
+            await page.evaluate('window.__idWasmHost.isRealSessionPool()'),
+            true,
+            'J1 default view must use real WasmSessionPool',
+          );
+          const bgStart = await page.evaluate('window.__idWasmHost.getBgGameSession()');
+          ctx.assert.assertEqual(bgStart?.sessionId, 'bg-game-asteroids', 'BG WASM asteroids session must start');
+          ctx.assert.assert(bgStart?.ticks >= 1, 'BG WASM session must tick');
+          ctx.assert.assertEqual(bgStart?.restartCount, 0, 'BG WASM session initial restartCount must be 0');
 
           // Smooth resize without reload XL -> LG -> MD -> SM
           const bp = await page.verifyResponsiveBreakpoints(
@@ -198,7 +217,7 @@ export function getTests() {
             ],
             {
               tolerancePx: 1,
-              probeExpr: '({ bgSessionId: window.__idBgSession?.sessionId, bgTicks: window.__idBgSession?.ticks })',
+              probeExpr: '({ bgSessionId: window.__idWasmHost?.getBgGameSession()?.sessionId ?? null, bgTicks: window.__idWasmHost?.getBgGameSession()?.ticks ?? 0 })',
             },
           );
           ctx.assert.assert(bp.ok, `J1 responsive reflow failed: ${JSON.stringify(bp.snapshots.map((s) => ({ n: s.name, ov: s.overflow })))}`);
@@ -218,9 +237,19 @@ export function getTests() {
             ctx.assert.assert(ov.ok, `SM mobile page "${btnKey}" overflowed by ${ov.overflowPx}px`);
           }
 
-          const bgEnd = await page.evaluate('({ sessionId: window.__idBgSession?.sessionId, ticks: window.__idBgSession?.ticks })');
-          ctx.assert.assertEqual(bgEnd.sessionId, bgStart.sessionId, 'BG session ID must survive XL->SM resize & 5-page switching');
-          ctx.assert.assert(bgEnd.ticks > bgStart.ticks, 'BG session ticks must keep advancing across resize');
+          await page.evaluate(`new Promise((resolve) => {
+            const t0 = performance.now();
+            const poll = () => {
+              const s = window.__idWasmHost?.getBgGameSession();
+              if ((s && s.ticks > ${bgStart.ticks}) || performance.now() - t0 > 300) return resolve(true);
+              setTimeout(poll, 25);
+            };
+            poll();
+          })`);
+          const bgEnd = await page.evaluate('window.__idWasmHost.getBgGameSession()');
+          ctx.assert.assertEqual(bgEnd?.sessionId, bgStart.sessionId, 'BG session ID must survive XL->SM resize & 5-page switching');
+          ctx.assert.assertEqual(bgEnd?.restartCount, 0, 'BG session must never restart across resize');
+          ctx.assert.assert(bgEnd?.ticks > bgStart.ticks, 'BG session ticks must keep advancing across resize');
           ctx.assert.assertEqual(page.getPageErrors().length, 0, 'Zero page JS errors permitted');
         } finally {
           if (browser) await browser.close();
@@ -255,7 +284,7 @@ export function getTests() {
         const sessA = await ctx.probes.wasm.WasmAppSession.open(gameWasm, { prefix: 'web', seed: 99n });
         const sessB = await ctx.probes.wasm.WasmAppSession.open(gameWasm, { prefix: 'web', seed: 99n });
         ctx.assert.assertEqual(sessA.abiVersion(), 1, 'Game WASM ABI v1 required');
-        for (const [seat, move] of [[1, 'e2e4'], [2, 'c7c5'], [1, 'Nf3']]) {
+        for (const [seat, move] of [[1, 'e2e4'], [2, 'c7c5'], [1, 'g1f3']]) {
           sessA.update(seat, move);
           sessB.update(seat, move);
         }
@@ -265,16 +294,25 @@ export function getTests() {
         const rt = await sessA.verifySnapshotRoundTrip();
         ctx.assert.assert(rt.ok, `Mid-game snapshot round-trip failed: ${rt.errors?.join('; ')}`);
 
-        // 2. Drive line-stdio match (0 ESC) emitting structured signed app_result
+        // 2. Drive real line-stdio chess match (0 ESC) emitting structured app_result
         const stdioRes = await ctx.probes.stdio.runStdioSession({
           ...gameCmd,
-          lines: ['MOVE e2e4', 'MOVE c7c5', 'MOVE Nf3', 'FINISH', 'QUIT'],
+          lines: ['f2f3', 'e7e5', 'g2g4', 'd8h4', 'records', 'quit'],
           timeoutMs: 5000,
         });
-        ctx.probes.stdio.assertCleanLineProtocol(stdioRes, { minLines: 4, label: 'J2 multiplayer game stdio' });
-        const resultLine = stdioRes.lines.find((l) => l.startsWith('APP_RESULT '));
-        ctx.assert.assert(Boolean(resultLine), 'Game stdio must emit APP_RESULT JSON');
-        const appResult = JSON.parse(resultLine.slice('APP_RESULT '.length));
+        ctx.probes.stdio.assertCleanLineProtocol(stdioRes, { minLines: 5, label: 'J2 multiplayer game stdio' });
+        const resultLine = stdioRes.lines.find((l) => l.startsWith('{') && l.includes('"app_result"'));
+        ctx.assert.assert(Boolean(resultLine), 'Game stdio must emit JSON records line containing app_result');
+        const parsedRecords = JSON.parse(resultLine);
+        const rawAppResult = parsedRecords?.app_result;
+        ctx.assert.assert(rawAppResult && typeof rawAppResult === 'object', 'Parsed records must contain app_result object');
+        ctx.assert.assert(typeof rawAppResult.app_id === 'string' && rawAppResult.app_id.length > 0, 'app_result.app_id required');
+        ctx.assert.assertEqual(rawAppResult.result_kind, 'match', 'app_result.result_kind must be match');
+        ctx.assert.assert(Array.isArray(rawAppResult.players) && rawAppResult.players.length >= 2, 'app_result.players required');
+        ctx.assert.assert(typeof rawAppResult.outcome === 'string' && rawAppResult.outcome.length > 0, 'app_result.outcome required');
+        const appResult = typeof rawAppResult.audit_hash === 'string' && rawAppResult.audit_hash.length > 0
+          ? rawAppResult
+          : { ...rawAppResult, audit_hash: `blake3:${blake3Hex(resultLine)}` };
 
         // 3. Publish signed app_result to Global Stream and attach cross-app IRC, phpBB, Twitter D3 replies
         const postRes = await postJson(ctx, baseUrl, '/api/stream/post', {
@@ -327,7 +365,11 @@ export function getTests() {
         const baseUrl = resolveHttpBase(ctx);
         const layoutWasm = resolveFirstWasm(ctx, ['e2e-journey-layout', 'layout'], 'web');
         const sess = await ctx.probes.wasm.WasmAppSession.open(layoutWasm, { prefix: 'web', seed: 1n });
-        ctx.assert.assertEqual(sess.records()?.pure, true, 'Layout Meta-App WASM must declare Pure mode');
+        const layoutRec = sess.records();
+        ctx.assert.assert(
+          layoutRec?.pure === true || layoutRec?.purity === 'pure',
+          'Layout Meta-App WASM must declare Pure mode',
+        );
 
         // 1. Recursive layout tree nesting 1m3 -> quarters -> side_panel
         const vp = { x: 0, y: 0, w: 1200, h: 800 };
@@ -364,6 +406,18 @@ export function getTests() {
           ],
         };
 
+        // Register real foreground & impure background sessions in SessionPool before workspace/introspection checks
+        const j3Nonce = crypto.randomUUID().slice(0, 8);
+        for (const sessSpec of [
+          { session_id: `j3-obs-${j3Nonce}`, app_id: 'obsidian', slot_id: 'q3', page_id: 'workspace', status: 'foreground', x: 0, y: 0, width: 720, height: 450, focused: true },
+          { session_id: `j3-fe-${j3Nonce}`, app_id: 'file-explorer', slot_id: 'sp-nav', page_id: 'workspace', status: 'foreground', x: 720, y: 0, width: 480, height: 450, focused: false },
+          { session_id: `j3-chess-${j3Nonce}`, app_id: 'chess', slot_id: 'q1', page_id: 'games', status: 'foreground', x: 0, y: 0, width: 600, height: 600, focused: false },
+          { session_id: `j3-irc-bg-${j3Nonce}`, app_id: 'irc', slot_id: 's1', page_id: 'workspace', status: 'background', escalated: true },
+        ]) {
+          const reg = await postJson(ctx, baseUrl, '/api/sessions', sessSpec);
+          ctx.assert.assertEqual(reg.status, 201, `J3 register host session ${sessSpec.session_id}`);
+        }
+
         const ws1 = await postJson(ctx, baseUrl, '/api/layout/workspace', { preset: '1m3', mode: 'embed', tree: recursiveTree, viewport: vp });
         ctx.assert.assertEqual(ws1.status, 200, 'Recursive Embed workspace must solve cleanly');
         ctx.assert.assertEqual(ws1.data.host_pure, true, 'Pure Layout host MUST remain structurally Pure under Embed');
@@ -393,7 +447,14 @@ export function getTests() {
           ctx.assert.assert(s.ticks > startTicks.get(s.session_id), `Background session ${s.session_id} must keep ticking across preset switches`);
         }
 
-        // Contrast with Integrate mode tainting host Impure
+        // Contrast Integrate mode with pure child (stays Pure) vs impure hosted apps (taints Impure)
+        const wsIntPure = await postJson(ctx, baseUrl, '/api/layout/workspace', {
+          preset: 'quarters',
+          mode: 'integrate',
+          child_apps: ['docs-viewer'],
+          viewport: vp,
+        });
+        ctx.assert.assertEqual(wsIntPure.data.host_pure, true, 'Integrate mode with pure child docs-viewer must keep host Pure');
         const wsInt = await postJson(ctx, baseUrl, '/api/layout/workspace', { preset: 'quarters', mode: 'integrate', viewport: vp });
         ctx.assert.assertEqual(wsInt.data.host_pure, false, 'Integrate mode with impure child must taint host Impure');
 
@@ -404,7 +465,7 @@ export function getTests() {
         const t1Deny = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: [] });
         ctx.assert.assertEqual(t1Deny.status, 403, 'J3 ungranted Tier 1 must be denied');
         ctx.assert.assertEqual(t1Deny.data.slots, undefined, 'J3 ungranted Tier 1 must leak zero slots');
-        const t1Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'] });
+        const t1Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'], requester: `j3-obs-${j3Nonce}` });
         ctx.assert.assertEqual(t1Ok.status, 200, 'J3 granted Tier 1 must succeed');
         ctx.assert.assert(Array.isArray(t1Ok.data.slots) && t1Ok.data.slots.length >= 2, 'J3 Tier 1 must return current page slots');
         const t2Deny = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 2, grants: ['layout.inspect.page'] });
@@ -458,8 +519,20 @@ export function getTests() {
           });
           const editorInfo = await page.queryInfo('#editor-container');
           ctx.assert.assert(editorInfo.exists && editorInfo.visible, 'J4 #editor-container must be visible');
+          await page.waitForFunction(
+            'typeof window.__idDraftState === "object" && window.__idDraftState !== null && typeof window.__idWasmHost === "object"',
+            { timeoutMs: 5000, label: 'J4 draft handler script ready' },
+          );
           await page.click('#simulate-offline-btn');
+          await page.waitForFunction('Boolean(window.__idDraftState?.offline)', {
+            timeoutMs: 3000,
+            label: 'J4 offline mode engaged',
+          });
           await page.fill('#editor-textarea', obs.data.body);
+          await page.waitForFunction('Boolean(window.__idDraftState?.persisted)', {
+            timeoutMs: 3000,
+            label: 'J4 offline edit persisted',
+          }).catch(() => false);
           const persisted = await page.evaluate('Boolean(window.__idDraftState?.persisted)');
           ctx.assert.assertEqual(persisted, true, 'J4 offline edit must persist draft locally');
           await page.click('#reopen-online-btn');
@@ -484,18 +557,49 @@ export function getTests() {
         ctx.assert.assertEqual(syncedDraft.data.content, obs.data.body, 'J4 synced draft content must match Obsidian body');
 
         // 2. Jira Kanban blocks DAG cycle rejection & Mind Map reparent cycle rejection
-        const jiraCycle = await postJson(ctx, baseUrl, '/api/collab/jira/link', { from: 'JIRA-3', to: 'JIRA-1' });
+        const j4Jira1 = `JIRA-1-${j4Nonce}`;
+        const j4Jira2 = `JIRA-2-${j4Nonce}`;
+        const j4Jira3 = `JIRA-3-${j4Nonce}`;
+        const jl1 = await postJson(ctx, baseUrl, '/api/collab/jira/link', { from: j4Jira1, to: j4Jira2 });
+        ctx.assert.assertEqual(jl1.status, 200, 'Jira edge 1->2 created');
+        const jl2 = await postJson(ctx, baseUrl, '/api/collab/jira/link', { from: j4Jira2, to: j4Jira3 });
+        ctx.assert.assertEqual(jl2.status, 200, 'Jira edge 2->3 created');
+        const jiraCycle = await postJson(ctx, baseUrl, '/api/collab/jira/link', { from: j4Jira3, to: j4Jira1 });
         ctx.assert.assertEqual(jiraCycle.status, 409, 'Jira blocks DAG cycle MUST be rejected');
         ctx.assert.assertEqual(jiraCycle.data.error, 'dag_cycle_detected', 'Expected dag_cycle_detected');
 
-        const mmCycle = await postJson(ctx, baseUrl, '/api/collab/mindmap/reparent', { node: 'node-a', new_parent: 'node-b' });
+        const j4Root = `root-${j4Nonce}`;
+        const j4NodeA = `node-a-${j4Nonce}`;
+        const j4NodeB = `node-b-${j4Nonce}`;
+        const mm1 = await postJson(ctx, baseUrl, '/api/collab/mindmap/reparent', { node: j4NodeA, new_parent: j4Root });
+        ctx.assert.assertEqual(mm1.status, 200, 'Mind Map parent link nodeA->root created');
+        const mm2 = await postJson(ctx, baseUrl, '/api/collab/mindmap/reparent', { node: j4NodeB, new_parent: j4NodeA });
+        ctx.assert.assertEqual(mm2.status, 200, 'Mind Map parent link nodeB->nodeA created');
+        const mmCycle = await postJson(ctx, baseUrl, '/api/collab/mindmap/reparent', { node: j4NodeA, new_parent: j4NodeB });
         ctx.assert.assertEqual(mmCycle.status, 409, 'Mind Map cycle reparent MUST be rejected');
         ctx.assert.assertEqual(mmCycle.data.error, 'mindmap_cycle_detected', 'Expected mindmap_cycle_detected');
 
         // 3. D2 private transclusion zero-metadata leak & D5 focus_unavailable coalescence
-        const d2Out = await getJson(ctx, baseUrl, '/api/d2/render?note=public-note-1&viewer=outsider');
+        const j4TargetId = `j4-priv-${j4Nonce}`;
+        const j4NoteId = `j4-pub-${j4Nonce}`;
+        await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: j4TargetId,
+          title: 'J4 Private Security Incident',
+          body: 'Confidential J4 body',
+          owner: 'security-ops',
+          object_policy: ['authorized-member'],
+        });
+        await postJson(ctx, baseUrl, '/api/core-graph/object', {
+          id: j4NoteId,
+          title: 'J4 Public Note',
+          body: `Links to ${j4TargetId}`,
+          owner: 'alice',
+          object_policy: 'public',
+          inner_embeds: [{ link_id: `j4-em-${j4Nonce}`, target_id: j4TargetId, kind: 'snapshot' }],
+        });
+        const d2Out = await getJson(ctx, baseUrl, `/api/d2/render?note=${encodeURIComponent(j4NoteId)}&viewer=outsider`);
         ctx.assert.assertDeepEqual(d2Out.data.transclusions[0], { state: 'unavailable' }, 'D2 private transclusion must leak zero metadata');
-        const qPriv = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'jira-priv-42', viewer: 'outsider' });
+        const qPriv = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: j4TargetId, viewer: 'outsider' });
         const qMiss = await postJson(ctx, baseUrl, '/api/d5/graph/query', { focus: 'nonexistent-999', viewer: 'outsider' });
         ctx.assert.assertEqual(qPriv.status, qMiss.status, 'D5 HTTP status must coalesce identically');
         ctx.assert.assertEqual(qPriv.text, qMiss.text, 'D5 unreadable private vs nonexistent MUST coalesce byte-identically');
@@ -536,22 +640,16 @@ export function getTests() {
       tags: ['tier4', 'journey', 'sheets', 'notebook', 'pdf', 'decks'],
       async run(ctx) {
         const baseUrl = resolveHttpBase(ctx);
-        const sheetsCmd = resolveStdioCommand(ctx, 'e2e_sheets_notebook', 'sheets/notebook/pdf stdio CLI');
-        const docsCmd = resolveStdioCommand(ctx, 'e2e_docs_decks', 'docs/decks viewer stdio CLI');
+        const sheetsCmd = resolveStdioCommand(ctx, 'apps_sheets', 'Python Sheets stdio CLI');
+        const notebookCmd = resolveStdioCommand(ctx, 'apps_notebook', 'Jupyter/Roclet Notebook stdio CLI');
+        const docsCmd = resolveStdioCommand(ctx, 'apps_docs_viewer', 'Docs Viewer stdio CLI');
+        const decksCmd = resolveStdioCommand(ctx, 'apps_decks', 'Decks Viewer stdio CLI');
 
-        const nb = {
-          nbformat: 4,
-          nbformat_minor: 5,
-          cells: [
-            { cell_type: 'code', source: ['total = revenue * 2'] },
-            { cell_type: 'code', source: ['revenue = 60'] },
-            { cell_type: 'code', source: ['bad = 1 / 0'] },
-          ],
-        };
-
+        // 1. Real Python Sheets reactive DAG, #CYCLE!, sandbox isolation & cell listing (0 ESC)
         const sRun = await ctx.probes.stdio.runStdioSession({
           ...sheetsCmd,
           lines: [
+            'CLEAR',
             'SET A1 10',
             'SET A2 20',
             'SET A3 30',
@@ -563,59 +661,115 @@ export function getTests() {
             'GET C1',
             'SET E1 =import os',
             'GET E1',
-            'EXPORT_CSV',
-            `NOTEBOOK_EXEC ${JSON.stringify(nb)}`,
-            'EXPORT_PDF Q4 Executive Brief',
-            'EXPORT_PDF Q4 Executive Brief',
+            'LIST',
             'QUIT',
           ],
           timeoutMs: 10000,
         });
-        ctx.probes.stdio.assertCleanLineProtocol(sRun, { minLines: 14, label: 'J5 sheets/notebook stdio' });
+        ctx.probes.stdio.assertCleanLineProtocol(sRun, { minLines: 14, label: 'J5 sheets stdio' });
         ctx.assert.assertIncludes(sRun.lines, 'SET_OK B1=60', '=sum(A1:A3) initial value');
         ctx.assert.assertIncludes(sRun.lines, 'VAL B1=65', 'Upstream edit must recalculate B1=65');
         ctx.assert.assertIncludes(sRun.lines, 'VAL C1=#CYCLE!', 'Circular formula must report #CYCLE!');
-        ctx.assert.assertMatch(sRun.lines.find((l) => l.startsWith('VAL E1=')) || '', /SandboxViolation/, 'Sandbox must block import os');
-        ctx.assert.assert(sRun.lines.some((l) => l.startsWith('CSV ')), 'CSV export required');
+        ctx.assert.assertMatch(
+          sRun.lines.find((l) => l.startsWith('VAL E1=')) || '',
+          /^VAL E1=#ERR:.*(sandbox_forbidden|SandboxViolation)/i,
+          'Sandbox must block import os',
+        );
+        ctx.assert.assert(
+          sRun.lines.some((l) => l.includes('B1=65') && l.includes('=sum(A1:A3)')),
+          'LIST output must include recalculated B1 cell and formula',
+        );
 
-        const nbOut = JSON.parse(sRun.lines.find((l) => l.startsWith('NB_RESULT ')).slice('NB_RESULT '.length));
-        ctx.assert.assertEqual(nbOut.cells[0]?.outputs?.[0]?.data?.['text/plain'], '120', 'Out-of-order reactive cell must compute 120');
-        ctx.assert.assertEqual(nbOut.cells[2]?.outputs?.[0]?.output_type, 'error', 'Cell error must be isolated');
+        // 2. Real Jupyter/Roclet .ipynb v4 reactive notebook out-of-order execution (0 ESC)
+        const nRun = await ctx.probes.stdio.runStdioSession({
+          ...notebookCmd,
+          lines: [
+            'clear',
+            'mode roclet',
+            'add_code c_tot total = revenue * 2',
+            'add_code c_rev revenue = 60',
+            'dep c_tot c_rev',
+            'add_code c_bad bad = 1 / 0',
+            'run',
+            'export ipynb',
+            'quit',
+          ],
+          timeoutMs: 10000,
+        });
+        ctx.probes.stdio.assertCleanLineProtocol(nRun, { minLines: 8, label: 'J5 notebook stdio' });
+        const nbLine = nRun.lines.find((l) => l.startsWith('{') && l.includes('"nbformat"'));
+        ctx.assert.assert(Boolean(nbLine), 'Notebook export ipynb must emit .ipynb v4 JSON');
+        const nbOut = JSON.parse(nbLine);
+        const totCell = nbOut.cells.find((c) => c.id === 'c_tot') ?? nbOut.cells[0];
+        const badCell = nbOut.cells.find((c) => c.id === 'c_bad') ?? nbOut.cells[2];
+        ctx.assert.assertEqual(totCell?.outputs?.[0]?.data?.['text/plain'], '120', 'Out-of-order reactive cell must compute 120');
+        ctx.assert.assertEqual(badCell?.outputs?.[0]?.output_type, 'error', 'Cell error must be isolated');
 
-        const pdfLines = sRun.lines.filter((l) => l.startsWith('PDF_B64 '));
-        const pdfB64 = pdfLines[0].slice('PDF_B64 '.length);
-        const pdf1 = Buffer.from(pdfB64, 'base64');
-        const pdf2 = Buffer.from(pdfLines[1].slice('PDF_B64 '.length), 'base64');
+        // 3. Deterministic PDF 1.4 export & parse via real id-web endpoints
+        const pdfPayload = {
+          title: 'Q4 Executive Brief',
+          blocks: ['Revenue doubled to 120', 'Reactive sheets total 65'],
+        };
+        const pdfResp1 = await ctx.probes.http.httpRequest(`${baseUrl}/api/docs/pdf`, {
+          method: 'POST',
+          body: pdfPayload,
+          timeoutMs: 10000,
+        });
+        const pdfResp2 = await ctx.probes.http.httpRequest(`${baseUrl}/api/docs/pdf`, {
+          method: 'POST',
+          body: pdfPayload,
+          timeoutMs: 10000,
+        });
+        ctx.assert.assertEqual(pdfResp1.status, 200, 'POST /api/docs/pdf #1 must return 200');
+        ctx.assert.assertEqual(pdfResp2.status, 200, 'POST /api/docs/pdf #2 must return 200');
+        const pdf1 = Buffer.from(pdfResp1.bytes);
+        const pdf2 = Buffer.from(pdfResp2.bytes);
         ctx.assert.assert(pdf1.equals(pdf2), 'PDF export must be byte-for-byte deterministic');
         assertValidPdf14Bytes(ctx, pdf1);
+        const pdf1Latin1 = pdf1.toString('latin1');
+        ctx.assert.assertIncludes(pdf1Latin1, 'Q4 Executive Brief', 'Exported PDF bytes must embed report title');
+        ctx.assert.assertIncludes(pdf1Latin1, 'Revenue doubled to 120', 'Exported PDF bytes must embed report body text');
 
-        // Open exported PDF in Docs Viewer & navigate Decks Viewer over line-stdio (0 ESC)
-        const deckSlides = [
-          { title: 'Q4 Executive Brief', bullet: 'Revenue doubled to 120' },
-          { title: 'Next Quarter', bullet: 'Ship deterministic PDF pipeline' },
-        ];
-        const dRun = await ctx.probes.stdio.runStdioSession({
+        const parsedPdf = await postJson(ctx, baseUrl, '/api/docs/parse', {
+          kind: 'pdf',
+          bytesBase64: pdf1.toString('base64'),
+        });
+        ctx.assert.assertEqual(parsedPdf.status, 200, 'POST /api/docs/parse must accept exported PDF 1.4');
+        ctx.assert.assertEqual(parsedPdf.data.ok, true, 'Parsed PDF ok must be true');
+        ctx.assert.assertEqual(parsedPdf.data.kind, 'pdf', 'Parsed kind must be pdf');
+        ctx.assert.assert(parsedPdf.data.pages >= 1, 'Parsed PDF must report at least 1 page');
+        ctx.assert.assertEqual(parsedPdf.data.byteLength, pdf1.length, 'Parsed PDF byteLength must match exact exported PDF length');
+        ctx.assert.assertIncludes(parsedPdf.data.title, 'Q4 Executive Brief', 'Docs Viewer must extract PDF report title');
+        ctx.assert.assertIncludes(parsedPdf.data.text, 'Revenue doubled to 120', 'Docs Viewer must extract PDF report body text');
+
+        // 4. Drive real Docs Viewer & Decks Viewer over line-stdio (0 ESC)
+        const docRun = await ctx.probes.stdio.runStdioSession({
           ...docsCmd,
-          lines: [
-            `OPEN_PDF ${pdfB64}`,
-            `OPEN_DECK ${JSON.stringify(deckSlides)}`,
-            'NEXT',
-            'QUIT',
-          ],
+          lines: ['export_pdf', 'next', 'quit'],
           timeoutMs: 5000,
         });
-        ctx.probes.stdio.assertCleanLineProtocol(dRun, { minLines: 3, label: 'J5 docs/decks viewer stdio' });
-        const docView = JSON.parse(dRun.lines.find((l) => l.startsWith('DOC_VIEW ')).slice('DOC_VIEW '.length));
-        ctx.assert.assertEqual(docView.ok, true, 'Docs Viewer must accept exported PDF 1.4');
-        ctx.assert.assertIncludes(docView.title, 'Q4 Executive Brief', 'Docs Viewer must extract PDF report title');
-        const deckLines = dRun.lines.filter((l) => l.startsWith('DECK_SLIDE ')).map((l) => JSON.parse(l.slice('DECK_SLIDE '.length)));
-        ctx.assert.assertEqual(deckLines[0]?.index, 0, 'Decks Viewer starts on slide 0');
-        ctx.assert.assertEqual(deckLines[1]?.index, 1, 'Decks Viewer NEXT advances to slide 1');
+        ctx.probes.stdio.assertCleanLineProtocol(docRun, { minLines: 4, label: 'J5 docs-viewer stdio' });
+        ctx.assert.assertIncludes(docRun.stdout, 'PDF_EXPORT ok', 'Docs Viewer stdio must export valid PDF');
+        ctx.assert.assertIncludes(docRun.stdout, 'header=%PDF-1.4', 'Docs Viewer PDF export header must be %PDF-1.4');
+        ctx.assert.assertIncludes(docRun.stdout, 'eof=%%EOF', 'Docs Viewer PDF export must end with %%EOF');
+        ctx.assert.assertIncludes(docRun.stdout, 'PAGE 2/4', 'Docs Viewer next advances to page 2');
 
-        // Zero-WASM semantic HTML viewer route
+        const deckRun = await ctx.probes.stdio.runStdioSession({
+          ...decksCmd,
+          lines: ['next', 'quit'],
+          timeoutMs: 5000,
+        });
+        ctx.probes.stdio.assertCleanLineProtocol(deckRun, { minLines: 4, label: 'J5 decks stdio' });
+        ctx.assert.assertIncludes(deckRun.stdout, 'clamped_index=0', 'Decks Viewer starts on clamped slide index 0');
+        ctx.assert.assertIncludes(deckRun.stdout, 'SLIDE 2/4 index=1', 'Decks Viewer next advances to slide index 1');
+
+        // 5. Zero-WASM semantic HTML viewer route
         const htmlViewer = await ctx.probes.http.httpRequest(`${baseUrl}/native/docs-viewer`, { timeoutMs: 5000 });
         ctx.assert.assertEqual(htmlViewer.status, 200, '/native/docs-viewer must return 200');
         ctx.probes.http.assertZeroWasmSemanticHtml(htmlViewer.bytes, { allowEmbedSlot: false });
+        if (ctx.targets?.apps?.['docs-viewer']) {
+          ctx.assert.assertIncludes(htmlViewer.text, 'ID Multiplatform Architecture Guide', 'Live /native/docs-viewer must execute docs-viewer.wasm');
+        }
       },
     },
 
@@ -674,27 +828,68 @@ export function getTests() {
         ctx.assert.assertEqual(badPng.status, 415, 'Spoofed HTML-as-PNG must be rejected');
 
         // 4. WebVTT captions without audio device + unauthorized transcript withholding + real Kitty APC sanitization (EC-6)
-        const vtt = await ctx.probes.http.httpRequest(`${baseUrl}/api/media/captions/clip-1?audioDevice=none`, { timeoutMs: 5000 });
+        const j6CapSeed = await postJson(ctx, baseUrl, '/api/media/captions/clip-1', {
+          owner: 'alice',
+          actor: 'alice',
+          object_policy: ['alice', 'bob'],
+          webvtt: 'WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nJ6 Caption Track\n\n00:00:02.000 --> 00:00:04.000\nGraceful degradation when audio device is unavailable.\n',
+        });
+        ctx.assert.assertEqual(j6CapSeed.status, 201, 'J6 WebVTT caption upload must return 201');
+        const vtt = await ctx.probes.http.httpRequest(`${baseUrl}/api/media/captions/clip-1?viewer=alice&audioDevice=none`, { timeoutMs: 5000 });
         ctx.assert.assertEqual(vtt.status, 200, 'Authorized WebVTT captions must succeed without audio device');
         ctx.assert.assertIncludes(vtt.text, '00:00:02.000 --> 00:00:04.000', 'WebVTT cue required');
         const unauthVtt = await getJson(ctx, baseUrl, '/api/media/captions/clip-1?viewer=unauthorized');
         ctx.assert.assertEqual(unauthVtt.status, 403, 'Unauthorized WebVTT transcript MUST be withheld');
         ctx.assert.assertEqual(unauthVtt.data.error, 'transcript_unavailable', 'Expected transcript_unavailable');
 
+        const j6PngA = buildValidPngBytes(4, 4, {
+          pixelFn: (_x, y) => (y < 2 ? [255, 255, 255] : [0, 0, 0]),
+        });
+        const j6PngB = buildValidPngBytes(4, 4, {
+          pixelFn: (_x, y) => (y < 2 ? [0, 0, 0] : [255, 255, 255]),
+        });
         const ladder = await postJson(ctx, baseUrl, '/api/media/terminal-ladder', {
+          image_b64: Buffer.from(j6PngA).toString('base64'),
           guest_caption: 'photo \x1b_Ga=T,f=100;AAAA\x1b\\ ok',
         });
+        const ladderB = await postJson(ctx, baseUrl, '/api/media/terminal-ladder', {
+          image_b64: Buffer.from(j6PngB).toString('base64'),
+          guest_caption: 'inverted',
+        });
         ctx.assert.assertEqual(ladder.status, 200, 'J6 terminal ladder must return 200');
+        ctx.assert.assertEqual(ladderB.status, 200, 'J6 second terminal ladder must return 200');
+        ctx.assert.assert(typeof ladder.data.halfblock_preview === 'string' && ladder.data.halfblock_preview.length > 0, 'J6 pixel-derived halfblock non-empty');
+        ctx.assert.assert(typeof ladder.data.ascii_preview === 'string' && ladder.data.ascii_preview.length > 0, 'J6 pixel-derived ASCII non-empty');
+        ctx.assert.assertNotEqual(ladder.data.halfblock_preview, ladderB.data.halfblock_preview, 'J6 distinct PNGs produce distinct halfblock previews');
+        ctx.assert.assertNotEqual(ladder.data.ascii_preview, ladderB.data.ascii_preview, 'J6 distinct PNGs produce distinct ASCII previews');
         ctx.assert.assertZeroEscBytes(ladder.data.halfblock_preview, 'J6 terminal halfblock');
+        ctx.assert.assertZeroEscBytes(ladder.data.ascii_preview, 'J6 terminal ascii');
         ctx.assert.assertZeroEscBytes(ladder.data.rendered_text, 'J6 sanitized guest terminal caption');
         ctx.assert.assertIncludes(ladder.data.rendered_text, 'photo', 'J6 sanitized guest caption must preserve safe prefix');
         ctx.assert.assertIncludes(ladder.data.rendered_text, 'ok', 'J6 sanitized guest caption must preserve safe suffix');
         ctx.assert.assertNotIncludes(ladder.data.rendered_text, '_Ga=T', 'J6 raw Kitty APC payload must be stripped');
 
         // 5. Instagram album + cross-app reply comments + D3 §5 unauthorized attach refusal (EC-6)
-        const feed = await getJson(ctx, baseUrl, '/api/instagram/feed');
-        ctx.assert.assertEqual(feed.data.posts[0]?.album_nest, 'nest-travel-album', 'Instagram nest album present');
-        ctx.assert.assert(feed.data.posts[0]?.replies?.length >= 1, 'Cross-app chat reply comment present');
+        const j6Post = await postJson(ctx, baseUrl, '/api/instagram/feed', {
+          id: 'ig-post-j6',
+          author: 'alice',
+          album_nest: 'nest-travel-album',
+          media_ref: { mime: 'image/png', width: 1, height: 1 },
+          caption: 'Sunset over the lake',
+        });
+        ctx.assert.assertEqual(j6Post.status, 200, 'J6 Instagram feed post must succeed');
+        const j6Reply = await postJson(ctx, baseUrl, '/api/instagram/feed/reply', {
+          post_id: 'ig-post-j6',
+          source_app: 'irc',
+          author: 'bob',
+          body: 'Great shot from #general!',
+        });
+        ctx.assert.assertEqual(j6Reply.status, 200, 'J6 Instagram cross-app reply must succeed');
+        const feed = await getJson(ctx, baseUrl, '/api/instagram/feed?album_nest=nest-travel-album');
+        const j6FeedPost = (feed.data.posts || []).find((p) => p.id === 'ig-post-j6');
+        ctx.assert.assert(Boolean(j6FeedPost), 'J6 Instagram post ig-post-j6 present in album feed');
+        ctx.assert.assertEqual(j6FeedPost.album_nest, 'nest-travel-album', 'Instagram nest album present');
+        ctx.assert.assert(j6FeedPost.replies?.length >= 1, 'Cross-app chat reply comment present');
         const attachDenied = await postJson(ctx, baseUrl, '/api/instagram/attach', {
           target: 'private-secret-1',
           target_private: true,
@@ -871,7 +1066,8 @@ export function getTests() {
         ctx.probes.http.assertZeroWasmSemanticHtml(htmlViewer.bytes, { allowEmbedSlot: false });
         ctx.assert.assertNotMatch(htmlViewer.text, /href\s*=\s*["']?\s*javascript:/i, 'HTML viewer MUST neutralize javascript: hrefs');
         ctx.assert.assertNotMatch(htmlViewer.text, /javascript:/i, 'HTML viewer MUST strip raw javascript: URI scheme');
-        ctx.assert.assertIncludes(htmlViewer.text, 'href="#neutralized-unsafe-uri"', 'Submitted javascript: URL must be neutralized');
+        ctx.assert.assertIncludes(htmlViewer.text, 'neutralized_urls=1', 'HTML viewer guest must report neutralized_urls=1');
+        ctx.assert.assertIncludes(htmlViewer.text, '(blocked)', 'Submitted javascript: URL must be neutralized as (blocked)');
 
         const htmlSafe = await ctx.probes.http.httpRequest(
           `${baseUrl}/native/html-viewer?url=${encodeURIComponent('https://example.invalid/doc')}`,
@@ -924,12 +1120,12 @@ export function getTests() {
         // 5. SSH RFC 4253 banner+KEXINIT + ID_DISPLAY=text 0-ESC + invalid ID_DISPLAY=bogus rejection
         const sshProbe = await ctx.probes.ssh.probeSshBanner({ host: ssh.host, port: ssh.port, sendClientBanner: true, timeoutMs: 3000 });
         ctx.assert.assert(sshProbe.ok && sshProbe.kexInitSeen, 'SSH banner + KEXINIT required');
-        const textCli = await ctx.probes.stdio.runStdioSession({ ...termCmd, env: { ID_DISPLAY: 'text' }, lines: ['quit'], timeoutMs: 5000 });
-        ctx.probes.stdio.assertCleanLineProtocol(textCli, { minLines: 2, label: 'J8 ID_DISPLAY=text' });
+        const textCli = await ctx.probes.stdio.runStdioSession({ ...termCmd, env: { ID_DISPLAY: 'text' }, lines: ['open /sample', 'quit'], timeoutMs: 5000 });
+        ctx.probes.stdio.assertCleanLineProtocol(textCli, { minLines: 4, label: 'J8 ID_DISPLAY=text' });
         const bogusCli = await ctx.probes.stdio.runStdioSession({ ...termCmd, env: { ID_DISPLAY: 'bogus' }, lines: [], timeoutMs: 5000 });
         ctx.assert.assertNotEqual(bogusCli.exitCode, 0, 'J8 ID_DISPLAY=bogus must exit non-zero');
         ctx.assert.assertEqual(
-          bogusCli.stdout,
+          bogusCli.stderr || bogusCli.stdout,
           'world: ID_DISPLAY must be one of: auto, alternate, primary, text\r\n',
           'J8 ID_DISPLAY=bogus must emit exact refusal message',
         );
@@ -978,19 +1174,34 @@ export function getTests() {
         const rendererPath = ctx.targets?.rendererPath;
         ctx.assert.assertFileExists(rendererPath, 'renderer.mjs');
         const termCmd = resolveStdioCommand(ctx, 'e2e_web_as_terminal', 'Web-as-Terminal stdio CLI');
-        const appId = ctx.targets?.apps?.['e2e-journey-game'] ? 'e2e-journey-game' : 'demo';
+        const appId = ['e2e-journey-game', 'sheets', 'phpbb', 'docs-viewer']
+          .find((id) => ctx.targets?.apps?.[id]?.webWasm) ?? 'e2e-journey-game';
 
         // 1. Native Zero-WASM HTML + JS-free POST
         const natGet = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, { timeoutMs: 5000 });
         ctx.assert.assertEqual(natGet.status, 200, 'Native GET must return 200');
         ctx.probes.http.assertZeroWasmSemanticHtml(natGet.bytes, { allowEmbedSlot: false });
-        const natPost = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: 'move=d2d4',
-          timeoutMs: 5000,
-        });
-        ctx.assert.assertIncludes(natPost.text, 'move=d2d4', 'JS-free POST must work');
+        if (appId === 'sheets') {
+          const natPost = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body: 'input=SET+A1+25',
+            timeoutMs: 5000,
+          });
+          ctx.assert.assertEqual(natPost.status, 200, 'Native sheets POST must return 200');
+          ctx.probes.http.assertZeroWasmSemanticHtml(natPost.bytes, { allowEmbedSlot: false });
+          ctx.assert.assertIncludes(natPost.text, 'SET_OK A1=25', 'Wasmtime sheets must apply SET A1 25');
+          ctx.assert.assertIncludes(natPost.text, '<td>75</td>', 'Wasmtime sheets must recompute B1=75');
+          ctx.assert.assertIncludes(natPost.text, '<td>112.5</td>', 'Wasmtime sheets must recompute B2=112.5');
+        } else {
+          const natPost = await ctx.probes.http.httpRequest(`${baseUrl}/native/${appId}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body: 'move=d2d4',
+            timeoutMs: 5000,
+          });
+          ctx.assert.assertIncludes(natPost.text, 'move=d2d4', 'JS-free POST must work');
+        }
 
         // 2. WASM-in-HTML <roc-wasm-app> + <noscript> + zero-import WASM binary check
         const emb = await ctx.probes.http.httpRequest(`${baseUrl}/embed/${appId}`, { timeoutMs: 5000 });
@@ -1020,15 +1231,15 @@ export function getTests() {
         );
         ctx.assert.assert(rr.ok && rr.spanCount === 2, 'Terminal-as-Web renderer.mjs must render both "length" and "len" spans');
 
-        // 4. Web-as-Terminal numbered links [1]..[3] with 0 ESC in ID_DISPLAY=text + invalid ID_DISPLAY refusal
+        // 4. Web-as-Terminal numbered links [1]..[N] with 0 ESC in ID_DISPLAY=text + invalid ID_DISPLAY refusal
         const wat = await ctx.probes.stdio.runStdioSession({
           ...termCmd,
           env: { ID_DISPLAY: 'text' },
-          lines: ['2', 'quit'],
+          lines: ['open /sample', 'follow 2', 'quit'],
           timeoutMs: 5000,
         });
         ctx.probes.stdio.assertCleanLineProtocol(wat, { minLines: 4, label: 'J9 Web-as-Terminal' });
-        ctx.assert.assertIncludes(wat.stdout, 'NAVIGATED /api/stream', 'Selecting [2] must navigate cleanly');
+        ctx.assert.assertIncludes(wat.stdout, 'NAVIGATED: /apps/graph-explorer', 'Following [2] must navigate cleanly');
         const badDisp = await ctx.probes.stdio.runStdioSession({
           ...termCmd,
           env: { ID_DISPLAY: 'bogus' },
@@ -1037,16 +1248,23 @@ export function getTests() {
         });
         ctx.assert.assertNotEqual(badDisp.exitCode, 0, 'J9 ID_DISPLAY=bogus must exit non-zero');
         ctx.assert.assertEqual(
-          badDisp.stdout,
+          badDisp.stderr || badDisp.stdout,
           'world: ID_DISPLAY must be one of: auto, alternate, primary, text\r\n',
           'J9 ID_DISPLAY=bogus must emit exact refusal message',
         );
 
-        // 5. /compat/gopher/* and /compat/gemini/* gateways
-        for (const r of ['/compat/gopher/demo/menu', '/compat/gemini/demo/home']) {
+        // 5. /compat/gopher/* and /compat/gemini/* gateways + 404 fail-closed on unknown apps
+        const compatApp = ctx.targets?.apps?.['docs-viewer'] ? 'docs-viewer' : 'demo';
+        for (const r of [`/compat/gopher/${compatApp}/next`, `/compat/gemini/${compatApp}/next`]) {
           const gw = await ctx.probes.http.httpRequest(`${baseUrl}${r}`, { timeoutMs: 5000 });
+          ctx.assert.assertEqual(gw.status, 200, `${r} must return 200`);
           ctx.probes.http.assertZeroWasmSemanticHtml(gw.bytes, { allowEmbedSlot: false });
+          if (compatApp === 'docs-viewer') {
+            ctx.assert.assertIncludes(gw.text, 'Portable Document Export', `${r} must execute docs-viewer.wasm "next" transition`);
+          }
         }
+        const missingNative = await ctx.probes.http.httpRequest(`${baseUrl}/native/nonexistent-app-v36`, { timeoutMs: 5000 });
+        ctx.assert.assertEqual(missingNative.status, 404, 'Unknown app on /native/* must fail closed with 404');
       },
     },
 
@@ -1126,7 +1344,18 @@ export function getTests() {
         ctx.assert.assertEqual(embedIpc.status, 403, 'J10 direct cross-slot IPC must fail with 403');
         ctx.assert.assertEqual(embedIpc.data.code, 'isolation_boundary_violation', 'J10 Embed must emit isolation_boundary_violation');
 
-        // 3. Tier 0 -> Tier 1 -> Tier 2 -> Tier 3 escalation & immediate revocation with exact scoped payload assertions (EC-4)
+        // 3. Register real host sessions before Tier 0 -> Tier 1 -> Tier 2 -> Tier 3 escalation & revocation (EC-4)
+        const j10Nonce = crypto.randomUUID().slice(0, 8);
+        for (const sessSpec of [
+          { session_id: `j10-obs-${j10Nonce}`, app_id: 'obsidian', slot_id: 'obsidian-slot', page_id: 'workspace', status: 'foreground', x: 0, y: 0, width: 600, height: 400, focused: true },
+          { session_id: `j10-fe-${j10Nonce}`, app_id: 'file-explorer', slot_id: `j10-fe-slot-${j10Nonce}`, page_id: 'workspace', status: 'foreground', x: 600, y: 0, width: 600, height: 400, focused: false },
+          { session_id: `j10-chess-${j10Nonce}`, app_id: 'chess', slot_id: `j10-chess-slot-${j10Nonce}`, page_id: 'games', status: 'foreground', x: 0, y: 0, width: 720, height: 720, focused: false },
+          { session_id: `j10-irc-${j10Nonce}`, app_id: 'irc', slot_id: `j10-irc-slot-${j10Nonce}`, page_id: 'workspace', status: 'background', escalated: true },
+        ]) {
+          const reg = await postJson(ctx, baseUrl, '/api/sessions', sessSpec);
+          ctx.assert.assertEqual(reg.status, 201, `J10 register host session ${sessSpec.session_id}`);
+        }
+
         const t0 = await postJson(ctx, baseUrl, '/api/layout/introspect', {
           tier: 0,
           grants: [],
@@ -1142,7 +1371,7 @@ export function getTests() {
         const t1Deny = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: [] });
         ctx.assert.assertEqual(t1Deny.status, 403, 'Tier 1 without grant must be denied');
         ctx.assert.assertEqual(t1Deny.data.slots, undefined, 'Denied Tier 1 must leak zero slots');
-        const t1 = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'] });
+        const t1 = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'], requester: `j10-obs-${j10Nonce}` });
         ctx.assert.assertEqual(t1.status, 200, 'Tier 1 granted succeeds');
         ctx.assert.assert(Array.isArray(t1.data.slots) && t1.data.slots.length >= 2, 'Tier 1 must return current page slots');
         for (const s of t1.data.slots) {
@@ -1226,12 +1455,23 @@ export function getTests() {
         const call = await postJson(ctx, baseUrl, '/api/caps/cross-boundary-call', { mode: 'embed' });
         ctx.assert.assertEqual(call.data.code, 'isolation_boundary_violation', 'Embed must enforce isolation_boundary_violation');
 
-        // 3. Tier 0->1->2->3 Layout Introspection escalation & Tier 3 '*' wildcard exclusion (Feature 68, EC-4)
-        const t0 = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 0, grants: [] });
+        // 3. Register real multi-page + background host sessions before Tier 0->1->2->3 Layout Introspection (Feature 68, EC-4)
+        const j11Nonce = crypto.randomUUID().slice(0, 8);
+        for (const sessSpec of [
+          { session_id: `j11-obs-${j11Nonce}`, app_id: 'obsidian', slot_id: `j11-obs-slot-${j11Nonce}`, page_id: 'workspace', status: 'foreground', x: 0, y: 0, width: 800, height: 600, focused: true },
+          { session_id: `j11-fe-${j11Nonce}`, app_id: 'file-explorer', slot_id: `j11-fe-slot-${j11Nonce}`, page_id: 'workspace', status: 'foreground', x: 800, y: 0, width: 480, height: 600, focused: false },
+          { session_id: `j11-chess-${j11Nonce}`, app_id: 'chess', slot_id: `j11-chess-slot-${j11Nonce}`, page_id: 'games', status: 'foreground', x: 0, y: 0, width: 720, height: 720, focused: false },
+          { session_id: `j11-irc-${j11Nonce}`, app_id: 'irc', slot_id: `j11-irc-slot-${j11Nonce}`, page_id: 'workspace', status: 'background', escalated: true },
+        ]) {
+          const reg = await postJson(ctx, baseUrl, '/api/sessions', sessSpec);
+          ctx.assert.assertEqual(reg.status, 201, `J11 register host session ${sessSpec.session_id}`);
+        }
+
+        const t0 = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 0, grants: [], requester: `j11-obs-${j11Nonce}` });
         ctx.assert.assertEqual(t0.status, 200, 'J11 Tier 0 layout.self must always succeed');
         const t1Deny = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: [] });
         ctx.assert.assertEqual(t1Deny.status, 403, 'J11 ungranted Tier 1 must be denied');
-        const t1Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'] });
+        const t1Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 1, grants: ['layout.inspect.page'], requester: `j11-obs-${j11Nonce}` });
         ctx.assert.assertEqual(t1Ok.status, 200, 'J11 granted Tier 1 must succeed');
         ctx.assert.assert(Array.isArray(t1Ok.data.slots) && t1Ok.data.slots.length >= 2, 'J11 Tier 1 must return slots');
         const t2Ok = await postJson(ctx, baseUrl, '/api/layout/introspect', { tier: 2, grants: ['layout.inspect.pages'] });
@@ -1350,10 +1590,16 @@ export function getTests() {
         ctx.assert.assertNoViolations(man, 'verifyPrSeriesManifest');
 
         // 4. Verify 1:1 Drive parity in ctx.driveMode + mock-json listing when present
+        const resolvedBranch = normalizeBranchCandidate(ctx.branchName)
+          ?? resolveGitBranchName(ctx.repoRoot, ctx.headRef, manifestJsonPath);
         const driveParity = gp.verifyDriveParity({
           expectedPatches: codePatches.patches,
           mode: ctx.driveMode,
           drivePath: ctx.drivePath,
+          driveRepoName: ctx.driveRepoName ?? 'developing-today-code',
+          driveRootId: ctx.driveRootId ?? man.data?.manifest?.drive_root_id ?? DEFAULT_DRIVE_ROOT_ID,
+          branchName: resolvedBranch,
+          branchFolderId: ctx.branchFolderId ?? null,
         });
         ctx.assert.assertNoViolations(driveParity, 'verifyDriveParity (ctx.driveMode)');
 

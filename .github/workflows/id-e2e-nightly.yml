@@ -68,7 +68,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
@@ -78,6 +78,13 @@ jobs:
             # throttles (HTTP 418), fall back to building from source
             # instead of hard-failing the check on the narinfo fetch.
             fallback = true
+            # #20442: the full check lost the runner ("received a shutdown
+            # signal") while several Rust workspace derivations compiled
+            # at once under max-jobs 4 / cores 0 (all 4 vCPUs each). Two
+            # builds of two cores each keep about the same CPU in use with
+            # half as many rustc processes resident.
+            max-jobs = 2
+            cores = 2
 
       # Same store cache as the PR gate, so the nightly run starts warm
       # and unchanged derivations are not rebuilt from cold (#288).
@@ -90,6 +97,17 @@ jobs:
           # error. The GitHub Actions cache is the cache.
           use-flakehub: false
           use-gha-cache: true
+      # #20442: extra swap so a memory peak during the full check slows
+      # the build instead of taking the runner down. Disk is not the
+      # limit here (85-108 GB free after the reclaim below in past runs).
+      - name: Add swap
+        run: |
+          sudo fallocate -l 16G /swapfile-id
+          sudo chmod 600 /swapfile-id
+          sudo mkswap /swapfile-id
+          sudo swapon /swapfile-id
+          free -m
+          swapon --show
 
       # Enable KVM for NixOS VM integration tests
       - name: Enable KVM
@@ -153,7 +171,7 @@ jobs:
           setsid bash -c '
             while true; do
               sleep 300
-              echo "[nightly-watchdog] still running: phase=$(cat "$1" 2>/dev/null || echo unknown), watchdog elapsed ${SECONDS}s"
+              echo "[nightly-watchdog] still running: phase=$(cat "$1" 2>/dev/null || echo unknown), watchdog elapsed ${SECONDS}s, $(free -m | awk "/^(Mem|Swap):/ {printf \"%s used %s/%s MiB, \", \$1, \$3, \$2}")disk avail $(df -h --output=avail / | tail -n 1 | xargs)"
             done
           ' _ "$PHASE_FILE" &
           WATCHDOG=$!
@@ -168,10 +186,16 @@ jobs:
           budget_for() {
             # Build + test bounds (see header): the test phase itself
             # is bounded by each check's own internal timeouts.
+            # 2026-12-07: 5400s no longer covers a cold `id` build for
+            # the VM checks. Run 47749594200 was still compiling the
+            # `id` derivation's test targets (checkPhase) when the
+            # nixos-playwright-e2e budget expired, before any VM
+            # started. The VM checks now get 9000s, still inside the
+            # step's 270 minutes.
             case "$1" in
-              nixos-integration) echo 7200 ;;
-              nixos-playwright-e2e) echo 5400 ;;
-              nixos-e2e|nixos-serve) echo 5400 ;;
+              nixos-integration) echo 9000 ;;
+              nixos-playwright-e2e) echo 9000 ;;
+              nixos-e2e|nixos-serve) echo 9000 ;;
               *) echo 5400 ;;
             esac
           }
@@ -212,7 +236,7 @@ jobs:
       # or a named failure is attachable to the issue, not scrollback.
       - name: Upload flake check log
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-flake-check-log
           path: flake-check.log

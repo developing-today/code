@@ -44,12 +44,69 @@
 // Usage:
 //   node agy-lane-automations.mjs [--dry-run] [--target N]
 //        [--project-id ID] [--uninstall]
+// Parse strictly before reading config or changing any sidecar (#3352).
 // Runs on the laptop. Zero dependencies. Node >= 18.
 import {
   readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync, rmSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname } from "node:path";
+
+const USAGE = "Usage: node agy-lane-automations.mjs [--dry-run] [--target <0..64>] [--project-id <id>] [--uninstall]";
+function parseArgs(argv) {
+  const values = {};
+  const seen = new Set();
+  const valueOptions = new Set(["--target", "--project-id"]);
+  const booleanOptions = new Set(["--dry-run", "--uninstall"]);
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (!token.startsWith("--")) throw new Error(`unexpected argument: ${token}`);
+    const equals = token.indexOf("=");
+    const name = equals < 0 ? token : token.slice(0, equals);
+    const inline = equals < 0 ? null : token.slice(equals + 1);
+    if (seen.has(name)) throw new Error(`${name} was given more than once`);
+    if (booleanOptions.has(name)) {
+      if (inline !== null) throw new Error(`${name} does not take a value`);
+      seen.add(name);
+      values[name] = true;
+      continue;
+    }
+    if (!valueOptions.has(name)) throw new Error(`unrecognised argument: ${token}`);
+    const value = inline === null ? argv[++i] : inline;
+    if (value === undefined || value === "" || value.startsWith("--")) {
+      throw new Error(`${name} needs a value`);
+    }
+    seen.add(name);
+    values[name] = value;
+  }
+
+  let target = null;
+  if (seen.has("--target")) {
+    if (!/^\d+$/.test(values["--target"])) throw new Error("--target must be an integer from 0 through 64");
+    target = Number(values["--target"]);
+    if (!Number.isSafeInteger(target) || target > 64) throw new Error("--target must be an integer from 0 through 64");
+  }
+  if (seen.has("--project-id") && !values["--project-id"].trim()) {
+    throw new Error("--project-id must not be empty");
+  }
+  if (values["--uninstall"] && (seen.has("--target") || seen.has("--project-id"))) {
+    throw new Error("--uninstall cannot be combined with --target or --project-id");
+  }
+  return {
+    dryRun: Boolean(values["--dry-run"]),
+    target,
+    projectId: values["--project-id"] || null,
+    uninstall: Boolean(values["--uninstall"]),
+  };
+}
+
+let OPTIONS;
+try {
+  OPTIONS = parseArgs(process.argv.slice(2));
+} catch (error) {
+  console.error(`[agy-lane-automations] usage error: ${error.message}\n${USAGE}`);
+  process.exit(2);
+}
 
 const HOME = homedir();
 const HERE = dirname(new URL(import.meta.url).pathname);
@@ -58,18 +115,12 @@ const CONFIG_FILE = join(HOME, ".gemini/config/config.json");
 const TARGET_FILE = join(HOME, ".config/fleet/agy-lanes-target");
 const TEMPLATE = join(HERE, "lane-brief-template.txt");
 const FIRE_SRC = join(HERE, "agy-lane-fire.mjs");
-const DRY = process.argv.includes("--dry-run");
-const UNINSTALL = process.argv.includes("--uninstall");
-
-function argVal(name) {
-  const i = process.argv.indexOf(name);
-  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : null;
-}
+const DRY = OPTIONS.dryRun;
+const UNINSTALL = OPTIONS.uninstall;
 function log(...a) { console.log(new Date().toISOString(), "[agy-lane-automations]", ...a); }
 
 function readTarget() {
-  const cli = argVal("--target");
-  if (cli) { const n = parseInt(cli, 10); if (Number.isFinite(n)) return n; }
+  if (OPTIONS.target !== null) return OPTIONS.target;
   try {
     const n = parseInt(readFileSync(TARGET_FILE, "utf8").trim(), 10);
     if (Number.isFinite(n) && n >= 0 && n <= 64) return n;
@@ -126,7 +177,7 @@ function main() {
   }
 
   const template = readFileSync(TEMPLATE, "utf8");
-  let projectId = argVal("--project-id") || process.env.AGY_PROJECT_ID || null;
+  let projectId = OPTIONS.projectId || process.env.AGY_PROJECT_ID || null;
   if (!projectId) {
     for (const v of Object.values(config.sidecars)) {
       if (v && typeof v === "object" && v.projectId) { projectId = v.projectId; break; }

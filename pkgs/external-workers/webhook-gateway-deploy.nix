@@ -28,7 +28,7 @@ writeShellApplication {
   ];
   text = ''
     export HATCH_PERSONAL_REPO="dezren39/hatch-personal"
-    export HATCH_PERSONAL_REV="ae79c332a78a7ba39b6dacd0f30228384d58dfdc"
+    export HATCH_PERSONAL_REV="16a9729afa6ba7ba89ef80b37f0feaf9d53a75d7"
     export HATCH_WORKER_PATH="workspace/webhook-gateway"
     repo_root=$(git rev-parse --show-toplevel)
     exec bash "$repo_root/pkgs/external-workers/webhook-gateway-deploy.sh" "$@"

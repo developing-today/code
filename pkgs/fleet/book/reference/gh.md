@@ -167,7 +167,9 @@ fleet gh closures [<item>]
 
 ### Behaviour
 
-Reads back the closure log. The policy layer behind it: `issue|pr close|reopen` through the rotation must carry a `--reason` from the taxonomy — `implemented`, `superseded`, `cancelled`, `started-incorrectly` — enforced with the policy error "Please give a reason. This is required by policy." The reason is written into the close comment, and every successful close or reopen appends one `fleet-closure/v1` JSON-line record to `closure-records.jsonl` in the fleet state directory (backed up with it); `closures` prints the log, optionally filtered to one item. A close whose only reason carrier is the composed comment itself (fleet's own generated arguments re-entering a fleet, #16150) is accepted: the reason, free text and successor are recovered from the comment's exact composed shape and re-validated as usual.
+Reads back the closure log. The policy layer behind it: `issue|pr close|reopen` through the rotation must carry a `--reason` from the taxonomy — `implemented`, `superseded`, `cancelled`, `started-incorrectly` — enforced with the policy error "Please give a reason. This is required by policy." The reason is written into the close comment, and every successful close or reopen appends one `fleet-closure/v1` JSON-line record to `closure-records.jsonl` in the fleet state directory (backed up with it); `closures` prints the log, optionally filtered to one item. Each record carries a non-null `binding.run_id` (#19493): an inherited `FLEET_RUN_ID` is preserved, and a missing one is minted uniquely for that closure operation. A close whose only reason carrier is the composed comment itself (fleet's own generated arguments re-entering a fleet, #16150) is accepted: the reason, free text and successor are recovered from the comment's exact composed shape and re-validated as usual.
+
+Close/reopen calls require an explicit item number or URL. In particular, `fleet gh pr close` and `fleet gh pr reopen` do not infer the current branch's PR as native `gh` does: missing selectors are refused before invoking `gh`, so they cannot bypass reason enforcement or closure attribution. Use, for example, `fleet gh pr close 123 --reason cancelled`.
 
 Help: `fleet gh closures --help` prints the verb's own usage and exits 0.
 
@@ -197,16 +199,16 @@ fleet gh sync-label-ensure --repo OWNER/REPO --label LABEL --color COLOR --descr
 fleet gh sync-issue-close --repo OWNER/REPO <number> --reason REASON
 ```
 
-| Verb                | Canonical call it rewrites to                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------ |
-| `sync-labels`       | `<issue\|pr> view <n> --repo R --json labels --jq [.labels[].name]` — the item's label names, JSON list |
-| `sync-view`         | `<issue\|pr> view <n> --repo R --json labels,state,title`                                              |
-| `sync-comment`      | `<issue\|pr> comment <n> --repo R --body T`                                                             |
-| `sync-issue-create` | `issue create --repo R --title T --body B [--label L]...`                                              |
-| `sync-issue-get`    | `api repos/R/issues/<n>` — one issue's API JSON                                                        |
-| `sync-labels-add`   | `issue edit <n> --repo R --add-label L...`                                                             |
+| Verb                | Canonical call it rewrites to                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `sync-labels`       | `<issue\|pr> view <n> --repo R --json labels --jq [.labels[].name]` — the item's label names, JSON list             |
+| `sync-view`         | `<issue\|pr> view <n> --repo R --json labels,state,title`                                                           |
+| `sync-comment`      | `<issue\|pr> comment <n> --repo R --body T`                                                                         |
+| `sync-issue-create` | `issue create --repo R --title T --body B [--label L]...`                                                           |
+| `sync-issue-get`    | `api repos/R/issues/<n>` — one issue's API JSON                                                                     |
+| `sync-labels-add`   | `issue edit <n> --repo R --add-label L...`                                                                          |
 | `sync-label-ensure` | `label create L --repo R --color C --description D --force` — create the label, or update it when it already exists |
-| `sync-issue-close`  | `issue close <n> --repo R --reason REASON`, where REASON is a fleet closure reason (below)             |
+| `sync-issue-close`  | `issue close <n> --repo R --reason REASON`, where REASON is a fleet closure reason (below)                          |
 
 ### Behaviour
 

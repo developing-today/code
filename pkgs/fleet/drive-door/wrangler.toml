@@ -1,0 +1,43 @@
+# drive-door (2026-12-08): the fleet's hosted READ door to the
+# Google Drive patch-exchange folders (the @gdrive-patch-series
+# exchange). Seat egress and the Workspace connector have both
+# proven unreliable for Drive reads; this Worker reads Drive from
+# Cloudflare with a dedicated service account instead, so the
+# integrator and the landing lanes have one dependable door.
+#
+# Deployed only through the CF-1 versions standard
+# (.github/workflows/cf-worker-versions-release.yml, worker row
+# "drive-door"): versions upload, versions deploy, health gate on
+# /health. The workflow stamps the VERSION var per deploy (#15793);
+# /health and /version report it.
+#
+# Secrets and caller provisioning are managed separately; values
+# never belong in this file:
+#   CALLER_TOKEN_SHA256  a [vars] JSON table installed at deploy time:
+#                        { "<sha256hex>": { "label": "...",
+#                        "routes": ["drive:read"], "active": true } }
+#                        — service-token records keyed by SHA-256
+#                        (fleet-hosted tenancy style). ABSENT in this
+#                        file on purpose: an unconfigured deployment
+#                        fails closed (503 on every authenticated
+#                        route) until callers are provisioned.
+#   GOOGLE_SA_KEY_JSON   a Worker SECRET holding the drive-door-reader
+#                        service account's JSON key. The SA is shared
+#                        as Viewer on exactly the four exchange roots
+#                        (see src/index.ts ROOTS); it has no other
+#                        grant. Until the secret is installed the
+#                        Drive routes answer 503
+#                        credential_not_configured — fail closed —
+#                        while /health and /version still answer.
+name = "drive-door"
+main = "src/index.ts"
+compatibility_date = "2025-09-15"
+workers_dev = true
+
+[observability]
+enabled = true
+
+# The deployed version's metadata, reported by /health when no
+# VERSION var was stamped (the d1-gateway pattern).
+[version_metadata]
+binding = "CF_VERSION_METADATA"

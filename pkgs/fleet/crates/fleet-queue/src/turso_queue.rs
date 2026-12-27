@@ -1293,6 +1293,105 @@ mod tests {
         );
     }
 
+    /// #19310: the #16007 recovery at the enqueue surface, for a fix
+    /// follow-on that ended without doing the work. `fix_status` is
+    /// the follow-on's terminal state; `key` is the re-filed triage
+    /// key (the standard key, or another key for the same work).
+    fn enqueue_triage_after_unfinished_follow_on_19310(fix_status: &str, key: &str) {
+        let standard = "repo-health:v1:triage:developing-today/code:issue:10283";
+        let done_triage = task_row_13091(4242, "done", &payload_16349(10283), standard);
+        let fix = task_row_13091(
+            4244,
+            fix_status,
+            &payload_13091(10283),
+            "repo-health:v1:fix:developing-today/code:issue:10283",
+        );
+        let fresh = task_row_13091(4243, "queued", &payload_16349(10283), key);
+        let same_key = key == standard;
+        let (url, captured) = stub_pipeline_routed_13091(vec![
+            (
+                "repo-health:v1:fix:developing-today/code:issue:10283",
+                task_select_reply_13091(vec![fix.clone()]),
+            ),
+            ("= 'small_fix'", task_select_reply_13091(vec![fix])),
+            (
+                "dedupe_key = ?",
+                task_select_reply_13091(if same_key {
+                    vec![done_triage.clone()]
+                } else {
+                    vec![]
+                }),
+            ),
+            ("status IN (", task_select_reply_13091(vec![])),
+            (
+                "status = 'done'",
+                task_select_reply_13091(if same_key { vec![] } else { vec![done_triage] }),
+            ),
+            ("INSERT INTO tasks", insert_ok_13091(4243)),
+            (
+                "FROM tasks WHERE id = ?",
+                task_select_reply_13091(vec![fresh]),
+            ),
+        ]);
+        let backend = TursoBackend::new(url, "test".to_string(), ureq::agent());
+        let mut packet = packet_16349(10283);
+        packet["dedupe_key"] = json!(key);
+        let req = json!({"queue": "repo-health-code-pilot", "packet": packet});
+        let out = verb_enqueue(&backend, &req);
+        assert_eq!(out["ok"], true, "{out}");
+        assert_eq!(out["row"]["id"], 4243, "{out}");
+        assert_eq!(out["row"]["status"], "queued", "{out}");
+        assert!(
+            out.get("dedupe_match").is_none_or(Value::is_null),
+            "a done triage must not absorb the recovery filing: {out}"
+        );
+        assert!(
+            out.get("work_identity_collision")
+                .is_none_or(Value::is_null),
+            "no done holder absorbs a triage re-file: {out}"
+        );
+        if same_key {
+            assert_eq!(out["revived_from"]["task_id"], 4242, "{out}");
+        }
+        let bodies = captured.lock().unwrap();
+        assert!(
+            bodies.iter().any(|b| b.contains("INSERT INTO tasks")),
+            "a {fix_status} fix follow-on must leave a fresh triage task: {bodies:?}"
+        );
+    }
+
+    #[test]
+    fn enqueue_triage_after_failed_follow_on_files_recovery_19310() {
+        enqueue_triage_after_unfinished_follow_on_19310(
+            "failed",
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+    }
+
+    #[test]
+    fn enqueue_triage_after_cancelled_follow_on_files_recovery_19310() {
+        enqueue_triage_after_unfinished_follow_on_19310(
+            "cancelled",
+            "repo-health:v1:triage:developing-today/code:issue:10283",
+        );
+    }
+
+    #[test]
+    fn enqueue_triage_under_another_key_after_failed_follow_on_files_recovery_19310() {
+        enqueue_triage_after_unfinished_follow_on_19310(
+            "failed",
+            "repo-health:v1:triage:developing-today/code:issue:10283:dispatch:0123abcd",
+        );
+    }
+
+    #[test]
+    fn enqueue_triage_under_another_key_after_cancelled_follow_on_files_recovery_19310() {
+        enqueue_triage_after_unfinished_follow_on_19310(
+            "cancelled",
+            "repo-health:v1:triage:developing-today/code:issue:10283:dispatch:0123abcd",
+        );
+    }
+
     #[test]
     fn enqueue_terminal_key_match_reports_dedupe_match_10627() {
         // The fleet monitor's 2026-11-25 finding on #10627: a fresh

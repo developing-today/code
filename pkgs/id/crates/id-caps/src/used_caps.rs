@@ -49,7 +49,7 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::Value;
 
 use crate::world_caps::{
-    ImpurityKind, PROVIDER_REGISTRY, ProviderRegistry, PurityClass, Subscription,
+    ImpurityKind, PROVIDER_REGISTRY, ProviderRegistry, PurityClass, PurityLevel, Subscription,
     UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION, is_known,
 };
 
@@ -94,6 +94,10 @@ pub struct PurityPartition {
     pub certified: bool,
     /// True iff `certified && used_impure.is_empty()`.
     pub certified_pure: bool,
+    /// Derived Track G [`PurityLevel`] (`IDEA-0615`): lattice join of
+    /// `registry.min_purity_level_for_name(name)` across `used`, forced to
+    /// [`PurityLevel::UnscopedImpure`] whenever `!certified`.
+    pub derived_level: PurityLevel,
 }
 
 /// The derived used-set (§6.1). Built only through [`UsedCaps::new`],
@@ -200,7 +204,13 @@ impl UsedCaps {
         let mut used_pure = BTreeSet::new();
         let mut used_impure = BTreeSet::new();
         let mut impurities = BTreeMap::new();
+        let mut derived_level = if self.certified {
+            PurityLevel::L1Pure
+        } else {
+            PurityLevel::UnscopedImpure
+        };
         for name in &self.used {
+            derived_level = derived_level.join(registry.min_purity_level_for_name(name));
             match registry.purity_for_name(name) {
                 PurityClass::Pure => {
                     used_pure.insert(name.clone());
@@ -218,6 +228,7 @@ impl UsedCaps {
             impurities,
             certified: self.certified,
             certified_pure,
+            derived_level,
         }
     }
 
@@ -907,7 +918,22 @@ fn parse_module(path: &Path, text: &str) -> Result<Module, UsedCapsError> {
     if let Some(kw @ ("app" | "package" | "platform" | "module")) = ident(tokens.first()) {
         module.kind = Some(kw.to_owned());
         i = 1;
-        while i < tokens.len() && !(tokens[i].line_start && tokens[i].col == 0) {
+        // The header runs until the first depth-0 column-0 token past
+        // its opening line. Depth matters: a multi-line header whose
+        // closing brace sits in column 0 (the starter apps' `app`
+        // headers, which add package entries beside `pf: platform`)
+        // is still header, not a top-level item.
+        let mut depth = 0isize;
+        while i < tokens.len() {
+            let t = &tokens[i];
+            if depth == 0 && i > 1 && t.line_start && t.col == 0 {
+                break;
+            }
+            match t.tok {
+                Tok::Op("(" | "[" | "{") => depth += 1,
+                Tok::Op(")" | "]" | "}") => depth -= 1,
+                _ => {}
+            }
             i += 1;
         }
         module.header = tokens[..i].to_vec();
@@ -1523,6 +1549,26 @@ impl<'c> Scanner<'c> {
     }
 }
 
+/// A token slice that is exactly one dotted reference (`Game.program`,
+/// `init`), as its dotted name; `None` for anything else.
+fn dotted_name(tokens: &[Token]) -> Option<String> {
+    if tokens.is_empty() || tokens.len() % 2 == 0 {
+        return None;
+    }
+    let mut name = String::new();
+    for (idx, token) in tokens.iter().enumerate() {
+        if idx % 2 == 1 {
+            if !op(Some(token), ".") {
+                return None;
+            }
+            name.push('.');
+        } else {
+            name.push_str(ident(Some(token))?);
+        }
+    }
+    Some(name)
+}
+
 /// The platform's declared exports for an app (the fields of its
 /// required program record), resolved to definitions; for a package,
 /// every definition of its exposed modules.
@@ -1562,19 +1608,49 @@ fn declared_entry_points(
                     app.path.display()
                 ))
             })?;
+            // The program record may be written inline, or the app may
+            // re-export a package module's record with one reference
+            // (`program = Game.program` — the starter apps' shape, whose
+            // game package owns the record). Follow that one hop; the
+            // record's fields then resolve in the record's own module.
+            let mut record_module = 0usize;
+            let mut record_def = value.clone();
             let record = match program.body.as_slice() {
                 [open, inside @ .., close]
                     if open.tok == Tok::Op("{") && close.tok == Tok::Op("}") =>
                 {
-                    inside
+                    inside.to_vec()
                 }
-                _ => {
-                    return Err(UsedCapsError::EntryPoints(format!(
-                        "{}.{value} is not a record literal",
-                        app.stem
-                    )));
+                body => {
+                    let reference = dotted_name(body);
+                    let node = reference
+                        .as_deref()
+                        .and_then(|name| scanner.resolve(0, name).ok().flatten());
+                    let Some(node) = node else {
+                        return Err(UsedCapsError::EntryPoints(format!(
+                            "{}.{value} is not a record literal",
+                            app.stem
+                        )));
+                    };
+                    let target = &scanner.closure.modules[node.0].defs[&node.1];
+                    match target.body.as_slice() {
+                        [open, inside @ .., close]
+                            if open.tok == Tok::Op("{") && close.tok == Tok::Op("}") =>
+                        {
+                            record_module = node.0;
+                            record_def = node.1.clone();
+                            inside.to_vec()
+                        }
+                        _ => {
+                            return Err(UsedCapsError::EntryPoints(format!(
+                                "{}.{value} is not a record literal",
+                                app.stem
+                            )));
+                        }
+                    }
                 }
             };
+            let record = record.as_slice();
             let mut given: BTreeMap<String, Option<Node>> = BTreeMap::new();
             for part in split_commas(record) {
                 let Some(field) = ident(part.first()) else {
@@ -1587,7 +1663,7 @@ fn declared_entry_points(
                 };
                 let target = match expr {
                     [one] => ident(Some(one))
-                        .map(|name| scanner.resolve(0, name))
+                        .map(|name| scanner.resolve(record_module, name))
                         .transpose()
                         .map_err(|reference| UsedCapsError::UnresolvedReference {
                             definition: qname(&app.stem, &value),
@@ -1607,7 +1683,9 @@ fn declared_entry_points(
                 })?;
                 // A field set to an inline expression seeds at the whole
                 // program record (an over-approximation).
-                let node = target.clone().unwrap_or_else(|| (0, value.clone()));
+                let node = target
+                    .clone()
+                    .unwrap_or_else(|| (record_module, record_def.clone()));
                 out.insert(scanner.label(&node), node);
             }
         }
@@ -1828,6 +1906,57 @@ Cap := { next : U64 }.{
             used.entry_points(),
             &names(&["main.init", "main.update", "main.wants"])
         );
+    }
+
+    // The starter apps' header shape: multi-line, a package entry
+    // beside `pf: platform`, and the closing brace in column 0. The
+    // header skip must consume that brace as header, not fail on it
+    // as an unrecognised top-level item (#18877 fixture evidence).
+    #[test]
+    fn multiline_app_header_with_package_entry_scans() {
+        let mut files = tree(&app("init = |_seed| 0\n"));
+        files.insert(
+            PathBuf::from("/fx/app/main.roc"),
+            "app [program] {\n    pf: platform \"../pf/platform.roc\",\n    lib: \"../lib/main.roc\",\n}\n\nimport pf.Cap\nimport lib.Lib\n\nprogram = { init, update, wants }\n\ninit = |_seed| Lib.greet(Cap.read_request(\"r0\"))\n\nupdate = |model, _pid, _ev| model\n\nwants = |_model| \"{}\"\n"
+                .to_owned(),
+        );
+        files.insert(
+            PathBuf::from("/fx/lib/main.roc"),
+            "package [Lib] {}\n".to_owned(),
+        );
+        files.insert(
+            PathBuf::from("/fx/lib/Lib.roc"),
+            "greet = |n| n\n".to_owned(),
+        );
+        let used = derive_used_caps(&files, Path::new("/fx/app/main.roc"), None).unwrap();
+        assert_eq!(used.used(), &names(&["records.read"]));
+        assert!(used.certified());
+    }
+
+    // The starter apps' entry shape: the app module only re-exports
+    // its game package's program record (`program = Game.program`).
+    // Entry-point derivation follows that one reference and seeds
+    // from the record in the package module.
+    #[test]
+    fn program_record_reached_through_a_package_reference_scans() {
+        let mut files = tree(&app("init = |_seed| 0\n"));
+        files.insert(
+            PathBuf::from("/fx/app/main.roc"),
+            "app [program] {\n    pf: platform \"../pf/platform.roc\",\n    lib: \"../lib/main.roc\",\n}\n\nimport lib.Lib\n\nprogram = Lib.program\n"
+                .to_owned(),
+        );
+        files.insert(
+            PathBuf::from("/fx/lib/main.roc"),
+            "package [Lib] {}\n".to_owned(),
+        );
+        files.insert(
+            PathBuf::from("/fx/lib/Lib.roc"),
+            "program = { init, update, wants }\n\ninit = |_seed| 0\n\nupdate = |model, _pid, _ev| model\n\nwants = |_model| \"{\\\"subscribe\\\":[\\\"players\\\"]}\"\n"
+                .to_owned(),
+        );
+        let used = derive_used_caps(&files, Path::new("/fx/app/main.roc"), None).unwrap();
+        assert_eq!(used.used(), &names(&["players"]));
+        assert!(used.certified());
     }
 
     // §9.2
@@ -2252,6 +2381,39 @@ Cap := { next : U64 }.{
         assert_eq!(
             pure_used.used_impure_with(&empty_registry),
             names(&["layout.self", "embed.slot"])
+        );
+        assert_eq!(
+            pure_used
+                .partition_by_purity_with(&empty_registry)
+                .derived_level,
+            PurityLevel::UnscopedImpure
+        );
+
+        // 6. Track G derived_level lattice join and invariant check (IDEA-0615).
+        assert_eq!(
+            pure_used.partition_by_purity().derived_level,
+            PurityLevel::L1Pure
+        );
+        assert_eq!(mixed_part.derived_level, PurityLevel::UnscopedImpure);
+        assert_eq!(dyn_part.derived_level, PurityLevel::UnscopedImpure);
+        assert_eq!(
+            partial.partition_by_purity().derived_level,
+            PurityLevel::UnscopedImpure
+        );
+        let l5_used = UsedCaps::new(
+            names(&["layout.self", "time.now", "http.fetch"]),
+            true,
+            names(&["main.init"]),
+            false,
+            BTreeSet::new(),
+        )
+        .unwrap();
+        let l5_part = l5_used.partition_by_purity();
+        assert_eq!(l5_part.derived_level, PurityLevel::L5FetchImpure);
+        assert!(!l5_part.certified_pure);
+        assert_eq!(
+            l5_part.certified_pure,
+            l5_part.certified && l5_part.derived_level == PurityLevel::L1Pure
         );
     }
 }

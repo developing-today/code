@@ -1,0 +1,2476 @@
+//! GEN-01: the typed, in-memory generation contract (#18642, parent
+//! #9162; design `generators.md` GEN-01 in draft PR #9245).
+//!
+//! This module is the API seam later generator slices consume
+//! (passwords, tokens, SSH, iroh, PKI). It settles four things and
+//! nothing more:
+//!
+//! - **Typed request and result.** [`GenerateRequest`] names a
+//!   contract version, an [`Algorithm`], a [`Format`] and a
+//!   [`Classification`]. [`GeneratedArtifact`] carries a stable opaque
+//!   [`ArtifactId`], the same identity fields, and the material.
+//! - **Pure generation.** [`generate`] takes the request, an explicit
+//!   [`EntropySource`] and an optional explicit [`Signer`]. It returns
+//!   bytes in memory and performs no file, provider, stdout or network
+//!   effect. There is no ambient signer lookup: a signer is used only
+//!   when the caller passes one.
+//! - **Fail before drawing.** Every check on the request and the signer
+//!   runs before the first byte of entropy is drawn, so a refused
+//!   request consumes none. An entropy failure is fatal: it returns
+//!   [`GenerateError::EntropyUnavailable`] and no artifact.
+//! - **Redaction.** Secret material lives in [`SecretBytes`], an owned
+//!   zeroizing buffer whose `Debug` prints only its length. Errors
+//!   carry static reasons only. [`GeneratedArtifact::receipt`] is the
+//!   ordinary serialization and never contains material. The only way
+//!   to bytes is an explicit call: [`SecretBytes::expose`], or
+//!   [`materialize`] under an [`OutputPolicy`] that allows a reveal.
+//!
+//! Production entropy is [`OsEntropy`], the operating system CSPRNG
+//! through `getrandom`. The [`EntropySource`] and [`Signer`] traits are
+//! narrow seams so tests can inject deterministic or failing fixtures;
+//! no production path constructs one of those fixtures.
+//!
+//! The versioned format registry starts with raw bytes and canonical
+//! RFC 4648 Base16-lower, Base64URL-no-pad and standard padded Base64
+//! output. Other encodings, ID display profiles, key pairs and formats,
+//! CLI or MCP registration, persistence and provider writes remain later
+//! slices. The existing `fleet secrets get/list` resolver is untouched.
+//! The module is linked only into builds with the `generate` feature
+//! (full).
+
+use std::fmt;
+
+use zeroize::Zeroizing;
+
+/// The contract version this module implements. A request naming any
+/// other version is refused before entropy is drawn.
+pub const CONTRACT_VERSION: u16 = 1;
+
+/// Version of the stable byte-encoding names returned by [`Format::as_str`].
+pub const ENCODING_REGISTRY_VERSION: u16 = 1;
+
+/// The largest [`Algorithm::RandomBytes`] length accepted, in bytes.
+/// Larger requests are a policy the contract will not satisfy.
+pub const MAX_RANDOM_BYTES: usize = 4096;
+
+/// Length of an [`ArtifactId`], in bytes.
+pub const ARTIFACT_ID_LEN: usize = 16;
+
+/// A stable opaque identity for one generated object.
+///
+/// The ID is drawn from the same entropy source as the material, is
+/// independent of any display name or path ([`GenerateRequest::locator`]),
+/// and is the identity later slices persist. Renaming the locator never
+/// changes it, and two artifacts with the same locator are still two
+/// objects.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ArtifactId([u8; ARTIFACT_ID_LEN]);
+
+impl ArtifactId {
+    /// The ID's raw bytes.
+    pub fn as_bytes(&self) -> &[u8; ARTIFACT_ID_LEN] {
+        &self.0
+    }
+}
+
+impl fmt::Display for ArtifactId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("gen-")?;
+        for b in self.0 {
+            write!(f, "{b:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for ArtifactId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ArtifactId({self})")
+    }
+}
+
+/// Whether generated material is secret or public.
+///
+/// Secret material is only ever held in [`SecretBytes`]. Public
+/// material is held as plain bytes and can never be read back as
+/// secret material: [`GeneratedArtifact::secret`] returns `None` for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Classification {
+    Secret,
+    Public,
+}
+
+impl Classification {
+    /// The stable wire name used in receipts.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Classification::Secret => "secret",
+            Classification::Public => "public",
+        }
+    }
+}
+
+/// What to generate. Later slices add variants; the wire name of an
+/// existing variant never changes meaning.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Algorithm {
+    /// `len` uniformly random bytes from the entropy source. The one
+    /// primitive this slice ships, so the contract can be exercised
+    /// end to end without choosing any password or key algorithm.
+    RandomBytes { len: usize },
+    /// A password of `len` characters sampled uniformly over the
+    /// strings satisfying a [`PasswordPolicy`] (GEN-02, #18658).
+    /// Produced by [`generate_password`], which owns the policy;
+    /// [`generate`] refuses this algorithm because the policy does
+    /// not travel in a [`GenerateRequest`].
+    AsciiPassword { len: usize },
+    /// An RFC 9562 UUIDv4 identifier (GEN-03, #18849). Produced by
+    /// [`generate_uuid4`], which owns the construction;
+    /// [`generate`] refuses this algorithm because the entry point
+    /// is parameter-free and needs no request. A UUID is an
+    /// identifier, never a bearer token: the artifact is always
+    /// classified [`Classification::Public`].
+    Uuid4,
+    /// A 32-byte bearer token in the `base64url-nopad` profile
+    /// (GEN-03 slice 2, #18919). Produced by
+    /// [`generate_token_urlsafe`], which owns the construction;
+    /// [`generate`] refuses this algorithm because the entry point
+    /// is parameter-free and needs no request. A token is a bearer
+    /// secret: the artifact is always classified
+    /// [`Classification::Secret`].
+    TokenUrlsafe,
+}
+
+impl Algorithm {
+    /// The stable wire name used in receipts.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Algorithm::RandomBytes { .. } => "random-bytes",
+            Algorithm::AsciiPassword { .. } => "ascii-password",
+            Algorithm::Uuid4 => "uuid4",
+            Algorithm::TokenUrlsafe => "token-urlsafe",
+        }
+    }
+
+    /// Whether this algorithm takes a signer. None does in this slice.
+    pub fn uses_signer(self) -> bool {
+        match self {
+            Algorithm::RandomBytes { .. } => false,
+            Algorithm::AsciiPassword { .. } => false,
+            Algorithm::Uuid4 => false,
+            Algorithm::TokenUrlsafe => false,
+        }
+    }
+
+    /// The formats this algorithm can produce.
+    fn supports(self, format: Format) -> bool {
+        match (self, format) {
+            (
+                Algorithm::RandomBytes { .. },
+                Format::Raw | Format::Base16Lower | Format::Base64UrlNoPad | Format::Base64StdPad,
+            ) => true,
+            (Algorithm::AsciiPassword { .. }, Format::Raw) => true,
+            (Algorithm::Uuid4, Format::Raw) => true,
+            (Algorithm::TokenUrlsafe, Format::Base64UrlNoPad) => true,
+            _ => false,
+        }
+    }
+}
+
+/// The byte format of the material.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Format {
+    /// The bytes as generated, with no encoding.
+    Raw,
+    /// RFC 4648 Base16 encoded as lowercase hexadecimal ASCII.
+    Base16Lower,
+    /// RFC 4648 §5 base64url (`A–Z`, `a–z`, `0–9`, `-`, `_`) with
+    /// no `=` padding: the explicit `base64url-nopad` profile
+    /// (GEN-03 slice 2, #18919).
+    Base64UrlNoPad,
+    /// RFC 4648 §4 Base64 (`A–Z`, `a–z`, `0–9`, `+`, `/`) with
+    /// required `=` padding: the explicit `base64-std-pad` profile
+    /// (GEN-006 slice 2, #20148).
+    Base64StdPad,
+}
+
+impl Format {
+    /// The stable wire name used in receipts.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Format::Raw => "raw",
+            Format::Base16Lower => "base16-lower",
+            Format::Base64UrlNoPad => "base64url-nopad",
+            Format::Base64StdPad => "base64-std-pad",
+        }
+    }
+
+    /// The registry version for an encoded format, or `None` for raw bytes.
+    pub const fn encoding_registry_version(self) -> Option<u16> {
+        match self {
+            Format::Raw => None,
+            Format::Base16Lower | Format::Base64UrlNoPad | Format::Base64StdPad => {
+                Some(ENCODING_REGISTRY_VERSION)
+            }
+        }
+    }
+}
+
+/// A versioned generation request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GenerateRequest {
+    /// Must equal [`CONTRACT_VERSION`].
+    pub version: u16,
+    pub algorithm: Algorithm,
+    pub format: Format,
+    pub classification: Classification,
+    /// An optional display name or path. It is a locator, never the
+    /// identity, and it appears in receipts, so it must not hold
+    /// secret material.
+    pub locator: Option<String>,
+}
+
+impl GenerateRequest {
+    /// A version-1 request for secret random bytes in raw format.
+    pub fn secret_random_bytes(len: usize) -> Self {
+        GenerateRequest {
+            version: CONTRACT_VERSION,
+            algorithm: Algorithm::RandomBytes { len },
+            format: Format::Raw,
+            classification: Classification::Secret,
+            locator: None,
+        }
+    }
+}
+
+/// Why generation or materialization refused. Every variant carries a
+/// static reason only, so no error can carry material.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GenerateError {
+    /// The request is malformed or names an unsupported version.
+    InvalidRequest(&'static str),
+    /// The request is well formed but asks for something the policy
+    /// will not produce (for example a zero or oversized length).
+    PolicyUnsatisfiable(&'static str),
+    /// The entropy source failed. Fatal: no artifact is returned.
+    EntropyUnavailable,
+    /// The algorithm and format, or the algorithm and a supplied
+    /// signer, are not a supported combination.
+    UnsupportedCapability(&'static str),
+    /// A supplied signer cannot sign (for example a public-only key or
+    /// a certificate without its private key).
+    SignerDenied(&'static str),
+    /// A sink or output policy refused the material.
+    SinkDenied(&'static str),
+    /// The generated material does not match what was requested.
+    IntegrityFailure(&'static str),
+}
+
+impl fmt::Display for GenerateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GenerateError::InvalidRequest(r) => write!(f, "invalid generation request: {r}"),
+            GenerateError::PolicyUnsatisfiable(r) => {
+                write!(f, "generation policy unsatisfiable: {r}")
+            }
+            GenerateError::EntropyUnavailable => {
+                f.write_str("entropy unavailable; nothing was generated")
+            }
+            GenerateError::UnsupportedCapability(r) => {
+                write!(f, "unsupported generation capability: {r}")
+            }
+            GenerateError::SignerDenied(r) => write!(f, "signer denied: {r}"),
+            GenerateError::SinkDenied(r) => write!(f, "sink denied: {r}"),
+            GenerateError::IntegrityFailure(r) => write!(f, "generation integrity failure: {r}"),
+        }
+    }
+}
+
+impl std::error::Error for GenerateError {}
+
+/// The entropy source failed to fill a buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntropyError;
+
+/// The narrow entropy seam. Production uses [`OsEntropy`]; tests inject
+/// deterministic or failing fixtures.
+pub trait EntropySource {
+    /// Fill `buf` entirely with random bytes, or fail.
+    fn fill(&mut self, buf: &mut [u8]) -> Result<(), EntropyError>;
+}
+
+/// The operating system CSPRNG, through `getrandom`. The only
+/// production entropy source.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OsEntropy;
+
+impl EntropySource for OsEntropy {
+    fn fill(&mut self, buf: &mut [u8]) -> Result<(), EntropyError> {
+        getrandom::fill(buf).map_err(|_| EntropyError)
+    }
+}
+
+/// The narrow signer seam. A signer is only ever passed explicitly to
+/// [`generate`]; nothing in this module looks one up.
+pub trait Signer {
+    /// Whether this signer holds private key material it can sign
+    /// with. A public-only key or a bare certificate returns `false`
+    /// and is refused with [`GenerateError::SignerDenied`].
+    fn holds_private_key(&self) -> bool;
+}
+
+/// Owned secret bytes, zeroized on drop. `Debug` shows only the length,
+/// and the type has no `Display`, `PartialEq` or serialization, so the
+/// bytes leave only through [`SecretBytes::expose`].
+pub struct SecretBytes(Zeroizing<Vec<u8>>);
+
+impl SecretBytes {
+    /// The secret bytes. Every call site is an explicit reveal.
+    pub fn expose(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// The number of secret bytes.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are no secret bytes.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl fmt::Debug for SecretBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "SecretBytes(<redacted, {} bytes>)", self.0.len())
+    }
+}
+
+/// Generated material, by classification.
+#[derive(Debug)]
+pub enum Material {
+    Secret(SecretBytes),
+    Public(Vec<u8>),
+}
+
+impl Material {
+    fn len(&self) -> usize {
+        match self {
+            Material::Secret(s) => s.len(),
+            Material::Public(p) => p.len(),
+        }
+    }
+
+    fn classification(&self) -> Classification {
+        match self {
+            Material::Secret(_) => Classification::Secret,
+            Material::Public(_) => Classification::Public,
+        }
+    }
+}
+
+/// One generated object, in memory.
+#[derive(Debug)]
+pub struct GeneratedArtifact {
+    id: ArtifactId,
+    version: u16,
+    algorithm: Algorithm,
+    format: Format,
+    locator: Option<String>,
+    material: Material,
+}
+
+impl GeneratedArtifact {
+    pub fn id(&self) -> ArtifactId {
+        self.id
+    }
+
+    pub fn version(&self) -> u16 {
+        self.version
+    }
+
+    pub fn algorithm(&self) -> Algorithm {
+        self.algorithm
+    }
+
+    pub fn format(&self) -> Format {
+        self.format
+    }
+
+    pub fn classification(&self) -> Classification {
+        self.material.classification()
+    }
+
+    pub fn locator(&self) -> Option<&str> {
+        self.locator.as_deref()
+    }
+
+    /// Change the display name or path. The [`ArtifactId`] is unchanged.
+    pub fn relocate(&mut self, locator: Option<String>) {
+        self.locator = locator;
+    }
+
+    /// The secret material, or `None` when the artifact is public. A
+    /// public value can never be used as secret material.
+    pub fn secret(&self) -> Option<&SecretBytes> {
+        match &self.material {
+            Material::Secret(s) => Some(s),
+            Material::Public(_) => None,
+        }
+    }
+
+    /// The public material, or `None` when the artifact is secret.
+    pub fn public(&self) -> Option<&[u8]> {
+        match &self.material {
+            Material::Public(p) => Some(p),
+            Material::Secret(_) => None,
+        }
+    }
+
+    /// The ordinary, provenance-safe serialization: identity, version,
+    /// algorithm, format, classification, locator and length. It never
+    /// contains material, secret or public.
+    pub fn receipt(&self) -> serde_json::Value {
+        serde_json::json!({
+            "contract_version": self.version,
+            "id": self.id.to_string(),
+            "algorithm": self.algorithm.as_str(),
+            "format": self.format.as_str(),
+            "encoding_registry_version": self.format.encoding_registry_version(),
+            "classification": self.classification().as_str(),
+            "locator": self.locator,
+            "length": self.material.len(),
+        })
+    }
+}
+
+/// Check the request and signer. Runs before any entropy is drawn.
+fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), GenerateError> {
+    if request.version != CONTRACT_VERSION {
+        return Err(GenerateError::InvalidRequest(
+            "unsupported contract version",
+        ));
+    }
+    if !request.algorithm.supports(request.format) {
+        return Err(GenerateError::UnsupportedCapability(
+            "algorithm does not produce this format",
+        ));
+    }
+    match request.algorithm {
+        Algorithm::RandomBytes { len } => {
+            if len == 0 {
+                return Err(GenerateError::PolicyUnsatisfiable(
+                    "length must be at least one byte",
+                ));
+            }
+            if len > MAX_RANDOM_BYTES {
+                return Err(GenerateError::PolicyUnsatisfiable(
+                    "length exceeds the random-bytes limit",
+                ));
+            }
+        }
+        Algorithm::AsciiPassword { .. } => {
+            return Err(GenerateError::UnsupportedCapability(
+                "ascii passwords carry a policy; use generate_password",
+            ));
+        }
+        Algorithm::Uuid4 => {
+            return Err(GenerateError::UnsupportedCapability(
+                "uuid4 generation is parameter-free; use generate_uuid4",
+            ));
+        }
+        Algorithm::TokenUrlsafe => {
+            return Err(GenerateError::UnsupportedCapability(
+                "token generation is parameter-free; use generate_token_urlsafe",
+            ));
+        }
+    }
+    if let Some(signer) = signer {
+        if !signer.holds_private_key() {
+            return Err(GenerateError::SignerDenied("signer holds no private key"));
+        }
+        if !request.algorithm.uses_signer() {
+            return Err(GenerateError::UnsupportedCapability(
+                "algorithm does not take a signer",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Generate one artifact in memory.
+///
+/// Pure apart from the entropy draw: no file, provider, stdout or
+/// network effect, and no signer other than the one passed. All checks
+/// run before entropy is drawn; on any error, including an entropy
+/// failure, no artifact is returned.
+pub fn generate(
+    request: &GenerateRequest,
+    entropy: &mut dyn EntropySource,
+    signer: Option<&dyn Signer>,
+) -> Result<GeneratedArtifact, GenerateError> {
+    check(request, signer)?;
+
+    let len = match request.algorithm {
+        Algorithm::RandomBytes { len } => len,
+        // check() refuses AsciiPassword, Uuid4 and TokenUrlsafe before this point.
+        Algorithm::AsciiPassword { .. } | Algorithm::Uuid4 | Algorithm::TokenUrlsafe => {
+            unreachable!("checked above")
+        }
+    };
+    let mut bytes = Zeroizing::new(vec![0u8; len]);
+    entropy
+        .fill(&mut bytes)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    let mut id = [0u8; ARTIFACT_ID_LEN];
+    entropy
+        .fill(&mut id)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+
+    if bytes.len() != len {
+        return Err(GenerateError::IntegrityFailure(
+            "material length differs from the request",
+        ));
+    }
+    let bytes = match request.format {
+        Format::Raw => bytes,
+        Format::Base16Lower => encode_base16_lower(&bytes),
+        Format::Base64UrlNoPad => Zeroizing::new(encode_base64url_nopad(&bytes).into_bytes()),
+        Format::Base64StdPad => encode_base64_standard_padded(&bytes),
+    };
+    let material = match request.classification {
+        Classification::Secret => Material::Secret(SecretBytes(bytes)),
+        Classification::Public => Material::Public(bytes.to_vec()),
+    };
+    Ok(GeneratedArtifact {
+        id: ArtifactId(id),
+        version: request.version,
+        algorithm: request.algorithm,
+        format: request.format,
+        locator: request.locator.clone(),
+        material,
+    })
+}
+
+/// Encode bytes as lowercase RFC 4648 Base16. The returned buffer is
+/// zeroizing because it may contain a textual representation of secret
+/// material.
+fn encode_base16_lower(bytes: &[u8]) -> Zeroizing<Vec<u8>> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = Zeroizing::new(Vec::with_capacity(bytes.len() * 2));
+    for byte in bytes {
+        out.push(HEX[usize::from(byte >> 4)]);
+        out.push(HEX[usize::from(byte & 0x0f)]);
+    }
+    out
+}
+
+/// Encode bytes as canonical RFC 4648 §4 Base64 with required padding.
+/// The output buffer is zeroizing because it may contain secret text.
+fn encode_base64_standard_padded(bytes: &[u8]) -> Zeroizing<Vec<u8>> {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = Zeroizing::new(Vec::with_capacity(bytes.len().div_ceil(3) * 4));
+    for chunk in bytes.chunks(3) {
+        let first = u32::from(chunk[0]);
+        let second = chunk.get(1).copied().map_or(0, u32::from);
+        let third = chunk.get(2).copied().map_or(0, u32::from);
+        let bits = (first << 16) | (second << 8) | third;
+
+        out.push(ALPHABET[((bits >> 18) & 0x3f) as usize]);
+        out.push(ALPHABET[((bits >> 12) & 0x3f) as usize]);
+        if chunk.len() > 1 {
+            out.push(ALPHABET[((bits >> 6) & 0x3f) as usize]);
+        } else {
+            out.push(b'=');
+        }
+        if chunk.len() > 2 {
+            out.push(ALPHABET[(bits & 0x3f) as usize]);
+        } else {
+            out.push(b'=');
+        }
+    }
+    out
+}
+
+/// What [`materialize`] may hand a sink.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutputPolicy {
+    /// Whether secret material may be handed to the sink. Off by
+    /// default: a secret artifact is refused unless the caller opts in.
+    pub reveal_secret: bool,
+}
+
+/// Where materialized bytes go. Implementations own the effect (a file,
+/// a provider, stdout); this module performs none itself.
+pub trait Sink {
+    /// Accept the artifact's receipt and its material bytes.
+    fn accept(&mut self, receipt: &serde_json::Value, material: &[u8])
+    -> Result<(), GenerateError>;
+}
+
+/// Hand an artifact to an explicit sink under an explicit policy. The
+/// only path that gives a sink material; [`generate`] never calls it.
+pub fn materialize(
+    artifact: &GeneratedArtifact,
+    sink: &mut dyn Sink,
+    policy: OutputPolicy,
+) -> Result<(), GenerateError> {
+    let material: &[u8] = match &artifact.material {
+        Material::Secret(s) => {
+            if !policy.reveal_secret {
+                return Err(GenerateError::SinkDenied(
+                    "output policy does not allow a secret reveal",
+                ));
+            }
+            s.expose()
+        }
+        Material::Public(p) => p,
+    };
+    sink.accept(&artifact.receipt(), material)
+}
+
+// ---------------------------------------------------------------------
+// GEN-02 slice 1 (#18658): uniform ASCII password policy sampler.
+//
+// A password is sampled *uniformly over the set of strings that
+// satisfy the policy* — never by planting required-class characters
+// at chosen positions, which would bias both positions and
+// characters. Sampling is sequential: at each position, every
+// candidate character is weighted by the exact number of completions
+// of the remaining positions that still satisfy the classes not yet
+// seen (inclusion–exclusion over the missing classes, in exact
+// big-integer arithmetic). The product of the per-position weights
+// over the running totals telescopes to 1 / (number of valid
+// strings) for every valid string, so all valid strings are equally
+// likely and no invalid string can be produced. Policy validation
+// runs entirely before the first entropy draw, so a refused policy
+// consumes no entropy; an entropy failure returns no artifact. The
+// material is secret and lives in [`SecretBytes`] under the GEN-01
+// redaction rules; entropy metadata derives from the exact count of
+// valid strings, never from `length * log2(alphabet)` when class
+// requirements shrink the space.
+
+/// The longest password [`generate_password`] will produce.
+pub const MAX_PASSWORD_LEN: usize = 256;
+
+/// The default password length: 32 characters.
+pub const DEFAULT_PASSWORD_LEN: usize = 32;
+
+/// One ASCII character class a [`PasswordPolicy`] can require.
+/// Membership is defined over visible non-space ASCII
+/// (U+0021–U+007E): `A`–`Z`, `a`–`z` and `0`–`9` are the first three
+/// classes; every other visible ASCII character is a symbol. The
+/// classes partition any alphabet this module accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AsciiClass {
+    Uppercase,
+    Lowercase,
+    Digits,
+    Symbols,
+}
+
+impl AsciiClass {
+    /// The class of one character, or `None` outside visible
+    /// non-space ASCII.
+    fn of(c: char) -> Option<AsciiClass> {
+        match c {
+            'A'..='Z' => Some(AsciiClass::Uppercase),
+            'a'..='z' => Some(AsciiClass::Lowercase),
+            '0'..='9' => Some(AsciiClass::Digits),
+            '\u{21}'..='\u{7e}' => Some(AsciiClass::Symbols),
+            _ => None,
+        }
+    }
+}
+
+/// A password policy for [`generate_password`]. The default policy
+/// produces exactly 32 characters from U+0021–U+007E with no class
+/// requirements and no exclusions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PasswordPolicy {
+    /// Number of characters. Must be at least 1 and at most
+    /// [`MAX_PASSWORD_LEN`].
+    pub length: usize,
+    /// An explicit alphabet, or `None` for all of U+0021–U+007E.
+    /// Every character must be visible non-space ASCII; duplicates
+    /// are ignored, keeping first occurrence order.
+    pub alphabet: Option<Vec<char>>,
+    /// Classes that must each appear at least once. A class with no
+    /// member in the effective alphabet makes the policy
+    /// unsatisfiable, as do more required classes than characters.
+    pub required: Vec<AsciiClass>,
+    /// Characters removed from the alphabet before sampling.
+    pub excluded: Vec<char>,
+    /// An optional display name or path, carried into the artifact
+    /// exactly as [`GenerateRequest::locator`] is. Never secret.
+    pub locator: Option<String>,
+}
+
+impl Default for PasswordPolicy {
+    fn default() -> Self {
+        PasswordPolicy {
+            length: DEFAULT_PASSWORD_LEN,
+            alphabet: None,
+            required: Vec::new(),
+            excluded: Vec::new(),
+            locator: None,
+        }
+    }
+}
+
+/// A policy after validation: the effective alphabet and the
+/// de-duplicated required classes, with each class's member count
+/// in the alphabet.
+struct ResolvedPolicy {
+    alphabet: Vec<char>,
+    required: Vec<AsciiClass>,
+    class_sizes: Vec<usize>,
+}
+
+impl PasswordPolicy {
+    /// Validate the policy and resolve its effective alphabet. Runs
+    /// no entropy; every refusal [`generate_password`] makes before
+    /// sampling comes from here.
+    fn resolve(&self) -> Result<ResolvedPolicy, GenerateError> {
+        if self.length == 0 {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "password length must be at least one character",
+            ));
+        }
+        if self.length > MAX_PASSWORD_LEN {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "password length exceeds the password limit",
+            ));
+        }
+        let mut alphabet: Vec<char> = Vec::new();
+        let raw: Vec<char> = match &self.alphabet {
+            Some(a) => a.clone(),
+            None => ('\u{21}'..='\u{7e}').collect(),
+        };
+        for c in raw {
+            if AsciiClass::of(c).is_none() {
+                return Err(GenerateError::InvalidRequest(
+                    "alphabet character outside visible non-space ASCII",
+                ));
+            }
+            if !alphabet.contains(&c) {
+                alphabet.push(c);
+            }
+        }
+        for c in &self.excluded {
+            if AsciiClass::of(*c).is_none() {
+                return Err(GenerateError::InvalidRequest(
+                    "excluded character outside visible non-space ASCII",
+                ));
+            }
+        }
+        alphabet.retain(|c| !self.excluded.contains(c));
+        if alphabet.is_empty() {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "alphabet is empty after exclusions",
+            ));
+        }
+        let mut required: Vec<AsciiClass> = Vec::new();
+        for class in &self.required {
+            if !required.contains(class) {
+                required.push(*class);
+            }
+        }
+        if required.len() > self.length {
+            return Err(GenerateError::PolicyUnsatisfiable(
+                "more required classes than characters",
+            ));
+        }
+        let mut class_sizes = Vec::with_capacity(required.len());
+        for class in &required {
+            let size = alphabet
+                .iter()
+                .filter(|c| AsciiClass::of(**c) == Some(*class))
+                .count();
+            if size == 0 {
+                return Err(GenerateError::PolicyUnsatisfiable(
+                    "required class has no member in the alphabet",
+                ));
+            }
+            class_sizes.push(size);
+        }
+        Ok(ResolvedPolicy {
+            alphabet,
+            required,
+            class_sizes,
+        })
+    }
+
+    /// The exact number of strings satisfying this policy, as a
+    /// decimal string. Derived from the same completion counts the
+    /// sampler uses, so it is the actual valid sample space.
+    pub fn sample_space_count(&self) -> Result<String, GenerateError> {
+        let resolved = self.resolve()?;
+        Ok(
+            count_completions(self.length, &resolved.class_sizes, resolved.alphabet.len())
+                .to_decimal(),
+        )
+    }
+
+    /// The entropy of one generated password, in bits: the base-2
+    /// logarithm of the exact number of valid strings.
+    pub fn entropy_bits(&self) -> Result<f64, GenerateError> {
+        let resolved = self.resolve()?;
+        Ok(
+            count_completions(self.length, &resolved.class_sizes, resolved.alphabet.len())
+                .log2_approx(),
+        )
+    }
+}
+
+/// Exact count of strings of `remaining` characters over an alphabet
+/// of `alphabet_len` characters in which every class in
+/// `missing_sizes` (given by its member count in the alphabet)
+/// appears at least once: inclusion–exclusion over the missing
+/// classes. `0^0` is 1, so `remaining == 0` counts 1 exactly when
+/// nothing is missing.
+fn count_completions(remaining: usize, missing_sizes: &[usize], alphabet_len: usize) -> BigUint {
+    let mut total = SignedBig::zero();
+    for subset in 0..(1usize << missing_sizes.len()) {
+        let mut removed = 0usize;
+        let mut bits = 0usize;
+        for (i, size) in missing_sizes.iter().enumerate() {
+            if subset & (1 << i) != 0 {
+                removed += size;
+                bits += 1;
+            }
+        }
+        let term = BigUint::pow_small((alphabet_len - removed) as u64, remaining);
+        if bits % 2 == 0 {
+            total.add(&term);
+        } else {
+            total.sub(&term);
+        }
+    }
+    total.into_big()
+}
+
+/// Generate one password artifact under `policy`.
+///
+/// Validation runs before any entropy is drawn; on any error,
+/// including an entropy failure part-way through sampling, no
+/// artifact is returned. The material is classified
+/// [`Classification::Secret`].
+pub fn generate_password(
+    policy: &PasswordPolicy,
+    entropy: &mut dyn EntropySource,
+) -> Result<GeneratedArtifact, GenerateError> {
+    let resolved = policy.resolve()?;
+
+    // Missing classes by index into resolved.required, with the
+    // member sizes count_completions needs.
+    let mut missing: Vec<usize> = (0..resolved.required.len()).collect();
+    let mut password = Zeroizing::new(String::with_capacity(policy.length));
+    for pos in 0..policy.length {
+        let remaining = policy.length - pos;
+        let missing_sizes: Vec<usize> = missing.iter().map(|&i| resolved.class_sizes[i]).collect();
+        let total = count_completions(remaining, &missing_sizes, resolved.alphabet.len());
+        let mut pick = total
+            .draw_below(entropy)
+            .map_err(|_| GenerateError::EntropyUnavailable)?;
+        let mut chosen = None;
+        for c in &resolved.alphabet {
+            let class = AsciiClass::of(*c).expect("alphabet validated");
+            let next_missing: Vec<usize> = missing
+                .iter()
+                .copied()
+                .filter(|&i| resolved.required[i] != class)
+                .collect();
+            let next_sizes: Vec<usize> = next_missing
+                .iter()
+                .map(|&i| resolved.class_sizes[i])
+                .collect();
+            let weight = count_completions(remaining - 1, &next_sizes, resolved.alphabet.len());
+            if pick < weight {
+                chosen = Some((*c, next_missing));
+                break;
+            }
+            pick = pick.sub(&weight);
+        }
+        let (c, next_missing) = chosen.expect("weights sum to the total count");
+        password.push(c);
+        missing = next_missing;
+    }
+    debug_assert!(missing.is_empty(), "all required classes satisfied");
+
+    let mut id = [0u8; ARTIFACT_ID_LEN];
+    entropy
+        .fill(&mut id)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    Ok(GeneratedArtifact {
+        id: ArtifactId(id),
+        version: CONTRACT_VERSION,
+        algorithm: Algorithm::AsciiPassword { len: policy.length },
+        format: Format::Raw,
+        locator: policy.locator.clone(),
+        material: Material::Secret(SecretBytes(Zeroizing::new(
+            std::mem::take(&mut *password).into_bytes(),
+        ))),
+    })
+}
+
+// ---------------------------------------------------------------------
+// GEN-03 slice 1 (#18849): RFC 9562 UUIDv4 identifiers.
+//
+// A UUIDv4 is formed from exactly 16 entropy bytes: the version
+// nibble and variant bits are overwritten per RFC 9562 §5.4 and the
+// remaining 122 bits are the drawn bytes, rendered in the canonical
+// 36-character lowercase hyphenated form. A UUID here is an
+// identifier, not a bearer token, so the artifact is always
+// classified [`Classification::Public`] and its material is the
+// public text. Generation is in memory only, on the GEN-01 entropy
+// seam; an entropy failure at either draw returns no artifact.
+
+/// The number of entropy bytes one UUIDv4 is formed from.
+pub const UUID4_BYTE_LEN: usize = 16;
+
+/// The length of the canonical UUID text form: 32 hex digits and
+/// four hyphens.
+pub const UUID4_TEXT_LEN: usize = 36;
+
+/// Generate one UUIDv4 identifier artifact.
+///
+/// Draws exactly [`UUID4_BYTE_LEN`] entropy bytes for the UUID,
+/// then the [`ArtifactId`] draw every generator in this module
+/// makes. On any entropy failure no artifact is returned.
+pub fn generate_uuid4(entropy: &mut dyn EntropySource) -> Result<GeneratedArtifact, GenerateError> {
+    let mut bytes = [0u8; UUID4_BYTE_LEN];
+    entropy
+        .fill(&mut bytes)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    // RFC 9562 §5.4: version 4 in the high nibble of byte 6, and
+    // the 10 variant bits in byte 8.
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+
+    let mut text = String::with_capacity(UUID4_TEXT_LEN);
+    for (i, b) in bytes.iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            text.push('-');
+        }
+        text.push_str(&format!("{b:02x}"));
+    }
+    debug_assert_eq!(text.len(), UUID4_TEXT_LEN);
+
+    let mut id = [0u8; ARTIFACT_ID_LEN];
+    entropy
+        .fill(&mut id)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    Ok(GeneratedArtifact {
+        id: ArtifactId(id),
+        version: CONTRACT_VERSION,
+        algorithm: Algorithm::Uuid4,
+        format: Format::Raw,
+        locator: None,
+        material: Material::Public(text.into_bytes()),
+    })
+}
+
+// ---------------------------------------------------------------------
+// GEN-03 slice 2 (#18919): URL-safe bearer tokens.
+//
+// A token is formed from exactly 32 entropy bytes — 256 bits from
+// the source bytes, never a number inferred from the encoded
+// length — and rendered in the `base64url-nopad` profile: RFC 4648
+// §5's URL-safe alphabet with no `=` padding, which makes the
+// canonical text 43 characters. The encoding is reversible and
+// carries no entropy of its own. A token is a bearer secret, so the
+// artifact is always classified [`Classification::Secret`] and its
+// material lives in [`SecretBytes`] under the GEN-01 redaction
+// rules. Generation is in memory only, on the GEN-01 entropy seam;
+// an entropy failure at either draw returns no artifact, never a
+// partial token.
+
+/// The number of entropy bytes one URL-safe token is formed from.
+pub const TOKEN_URLSAFE_BYTE_LEN: usize = 32;
+
+/// The length of the canonical token text: 43 unpadded base64url
+/// characters for [`TOKEN_URLSAFE_BYTE_LEN`] bytes.
+pub const TOKEN_URLSAFE_TEXT_LEN: usize = 43;
+
+/// The entropy of one URL-safe token, in bits: exactly the 256 bits
+/// of its [`TOKEN_URLSAFE_BYTE_LEN`] source bytes. The encoded text
+/// is 43 characters, but the encoding adds no entropy, so the count
+/// is never derived from the text length.
+pub const TOKEN_URLSAFE_ENTROPY_BITS: u32 = 256;
+
+/// The RFC 4648 §5 URL-safe alphabet, in index order.
+const BASE64URL_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// Encodes `bytes` in the `base64url-nopad` profile: RFC 4648 §5,
+/// no padding. The output length is `ceil(8 * bytes.len() / 6)`
+/// characters drawn only from [`BASE64URL_ALPHABET`].
+fn encode_base64url_nopad(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        text.push(BASE64URL_ALPHABET[(n >> 18) as usize & 0x3f] as char);
+        text.push(BASE64URL_ALPHABET[(n >> 12) as usize & 0x3f] as char);
+        if chunk.len() > 1 {
+            text.push(BASE64URL_ALPHABET[(n >> 6) as usize & 0x3f] as char);
+        }
+        if chunk.len() > 2 {
+            text.push(BASE64URL_ALPHABET[n as usize & 0x3f] as char);
+        }
+    }
+    text
+}
+
+/// Generate one URL-safe bearer token artifact.
+///
+/// Draws exactly [`TOKEN_URLSAFE_BYTE_LEN`] entropy bytes for the
+/// token, then the [`ArtifactId`] draw every generator in this
+/// module makes. On any entropy failure no artifact is returned.
+pub fn generate_token_urlsafe(
+    entropy: &mut dyn EntropySource,
+) -> Result<GeneratedArtifact, GenerateError> {
+    let mut bytes = Zeroizing::new([0u8; TOKEN_URLSAFE_BYTE_LEN]);
+    entropy
+        .fill(&mut *bytes)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    let text = Zeroizing::new(encode_base64url_nopad(&*bytes));
+    debug_assert_eq!(text.len(), TOKEN_URLSAFE_TEXT_LEN);
+
+    let mut id = [0u8; ARTIFACT_ID_LEN];
+    entropy
+        .fill(&mut id)
+        .map_err(|_| GenerateError::EntropyUnavailable)?;
+    Ok(GeneratedArtifact {
+        id: ArtifactId(id),
+        version: CONTRACT_VERSION,
+        algorithm: Algorithm::TokenUrlsafe,
+        format: Format::Base64UrlNoPad,
+        locator: None,
+        material: Material::Secret(SecretBytes(Zeroizing::new(text.as_bytes().to_vec()))),
+    })
+}
+
+/// A minimal exact unsigned big integer: just the operations the
+/// completion counter and the uniform draw need. Little-endian
+/// limbs, no trailing zero limbs; zero is the empty vector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BigUint {
+    limbs: Vec<u64>,
+}
+
+impl BigUint {
+    fn zero() -> Self {
+        BigUint { limbs: Vec::new() }
+    }
+
+    fn one() -> Self {
+        BigUint { limbs: vec![1] }
+    }
+
+    fn is_zero(&self) -> bool {
+        self.limbs.is_empty()
+    }
+
+    fn trimmed(mut limbs: Vec<u64>) -> Self {
+        while limbs.last() == Some(&0) {
+            limbs.pop();
+        }
+        BigUint { limbs }
+    }
+
+    fn bit_len(&self) -> usize {
+        match self.limbs.last() {
+            None => 0,
+            Some(&top) => 64 * (self.limbs.len() - 1) + (64 - top.leading_zeros() as usize),
+        }
+    }
+
+    fn cmp_mag(&self, other: &BigUint) -> std::cmp::Ordering {
+        if self.limbs.len() != other.limbs.len() {
+            return self.limbs.len().cmp(&other.limbs.len());
+        }
+        for i in (0..self.limbs.len()).rev() {
+            if self.limbs[i] != other.limbs[i] {
+                return self.limbs[i].cmp(&other.limbs[i]);
+            }
+        }
+        std::cmp::Ordering::Equal
+    }
+
+    fn add(&self, other: &BigUint) -> BigUint {
+        let mut limbs = Vec::with_capacity(self.limbs.len().max(other.limbs.len()) + 1);
+        let mut carry = 0u128;
+        for i in 0..self.limbs.len().max(other.limbs.len()) {
+            let sum = carry
+                + *self.limbs.get(i).unwrap_or(&0) as u128
+                + *other.limbs.get(i).unwrap_or(&0) as u128;
+            limbs.push(sum as u64);
+            carry = sum >> 64;
+        }
+        if carry > 0 {
+            limbs.push(carry as u64);
+        }
+        BigUint::trimmed(limbs)
+    }
+
+    /// `self - other`; the caller guarantees `self >= other`.
+    fn sub(&self, other: &BigUint) -> BigUint {
+        let mut limbs = Vec::with_capacity(self.limbs.len());
+        let mut borrow = 0u64;
+        for i in 0..self.limbs.len() {
+            let (d, b1) = self.limbs[i].overflowing_sub(*other.limbs.get(i).unwrap_or(&0));
+            let (d, b2) = d.overflowing_sub(borrow);
+            limbs.push(d);
+            borrow = (b1 || b2) as u64;
+        }
+        debug_assert_eq!(borrow, 0, "subtraction underflow");
+        BigUint::trimmed(limbs)
+    }
+
+    fn mul_small(&self, m: u64) -> BigUint {
+        if m == 0 || self.is_zero() {
+            return BigUint::zero();
+        }
+        let mut limbs = Vec::with_capacity(self.limbs.len() + 1);
+        let mut carry = 0u128;
+        for &limb in &self.limbs {
+            let prod = limb as u128 * m as u128 + carry;
+            limbs.push(prod as u64);
+            carry = prod >> 64;
+        }
+        if carry > 0 {
+            limbs.push(carry as u64);
+        }
+        BigUint::trimmed(limbs)
+    }
+
+    /// Full multiplication (schoolbook over a u128 accumulator).
+    fn mul_big(&self, other: &BigUint) -> BigUint {
+        if self.is_zero() || other.is_zero() {
+            return BigUint::zero();
+        }
+        let mut acc = vec![0u128; self.limbs.len() + other.limbs.len()];
+        for (i, &a) in self.limbs.iter().enumerate() {
+            for (j, &b) in other.limbs.iter().enumerate() {
+                acc[i + j] += a as u128 * b as u128;
+            }
+        }
+        let mut limbs = Vec::with_capacity(acc.len() + 1);
+        let mut carry = 0u128;
+        for v in acc {
+            let cur = v + carry;
+            limbs.push(cur as u64);
+            carry = cur >> 64;
+        }
+        if carry > 0 {
+            limbs.push(carry as u64);
+        }
+        BigUint::trimmed(limbs)
+    }
+
+    /// `base^exp`, with `0^0 == 1` (the counting convention).
+    fn pow_small(base: u64, exp: usize) -> BigUint {
+        let mut result = BigUint::one();
+        for _ in 0..exp {
+            result = result.mul_small(base);
+        }
+        result
+    }
+
+    /// Divide by a small divisor, returning (quotient, remainder).
+    fn div_small(&self, d: u64) -> (BigUint, u64) {
+        let mut limbs = vec![0u64; self.limbs.len()];
+        let mut rem = 0u128;
+        for i in (0..self.limbs.len()).rev() {
+            let cur = (rem << 64) | self.limbs[i] as u128;
+            limbs[i] = (cur / d as u128) as u64;
+            rem = cur % d as u128;
+        }
+        (BigUint::trimmed(limbs), rem as u64)
+    }
+
+    fn to_decimal(&self) -> String {
+        if self.is_zero() {
+            return "0".to_string();
+        }
+        let mut chunks = Vec::new();
+        let mut cur = self.clone();
+        while !cur.is_zero() {
+            let (q, r) = cur.div_small(10_000_000_000_000_000_000);
+            chunks.push(r);
+            cur = q;
+        }
+        let mut out = chunks.last().unwrap().to_string();
+        for chunk in chunks.iter().rev().skip(1) {
+            out.push_str(&format!("{chunk:019}"));
+        }
+        out
+    }
+
+    /// Approximate base-2 logarithm from the top 53 bits:
+    /// `log2(v) = shift + log2(v >> shift)` with the shifted value
+    /// kept to 53 bits, exact to float precision.
+    fn log2_approx(&self) -> f64 {
+        if self.is_zero() {
+            return f64::NEG_INFINITY;
+        }
+        let bits = self.bit_len();
+        let keep = bits.min(53);
+        let shift = bits - keep;
+        let limb_idx = shift / 64;
+        let bit_off = shift % 64;
+        let mut top = self.limbs.get(limb_idx).copied().unwrap_or(0) >> bit_off;
+        if bit_off > 0 {
+            top |= self.limbs.get(limb_idx + 1).copied().unwrap_or(0) << (64 - bit_off);
+        }
+        top &= (1u64 << keep) - 1;
+        shift as f64 + (top as f64).log2()
+    }
+
+    /// Draw a value uniform in `[0, self)` from `entropy`, by
+    /// rejection: draw `bit_len` bits, mask the excess, retry while
+    /// the value is out of range (acceptance probability > 1/2).
+    fn draw_below(&self, entropy: &mut dyn EntropySource) -> Result<BigUint, EntropyError> {
+        debug_assert!(!self.is_zero());
+        let bits = self.bit_len();
+        let nbytes = bits.div_ceil(8);
+        let excess = nbytes * 8 - bits;
+        let mut buf = vec![0u8; nbytes];
+        loop {
+            entropy.fill(&mut buf)?;
+            if excess > 0 {
+                buf[0] &= 0xff >> excess;
+            }
+            let mut limbs = vec![0u64; nbytes.div_ceil(8)];
+            for (i, &b) in buf.iter().enumerate() {
+                let bit = (nbytes - 1 - i) * 8;
+                limbs[bit / 64] |= (b as u64) << (bit % 64);
+            }
+            let value = BigUint::trimmed(limbs);
+            if value.cmp_mag(self) == std::cmp::Ordering::Less {
+                return Ok(value);
+            }
+        }
+    }
+}
+
+impl PartialOrd for BigUint {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp_mag(other))
+    }
+}
+
+impl PartialEq<u64> for BigUint {
+    fn eq(&self, other: &u64) -> bool {
+        match self.limbs.len() {
+            0 => *other == 0,
+            1 => self.limbs[0] == *other,
+            _ => false,
+        }
+    }
+}
+
+/// A signed accumulator over [`BigUint`] magnitudes, for
+/// inclusion–exclusion sums.
+struct SignedBig {
+    negative: bool,
+    mag: BigUint,
+}
+
+impl SignedBig {
+    fn zero() -> Self {
+        SignedBig {
+            negative: false,
+            mag: BigUint::zero(),
+        }
+    }
+
+    fn add(&mut self, term: &BigUint) {
+        self.add_signed(false, term);
+    }
+
+    fn sub(&mut self, term: &BigUint) {
+        self.add_signed(true, term);
+    }
+
+    fn add_signed(&mut self, negative: bool, term: &BigUint) {
+        if term.is_zero() {
+            return;
+        }
+        if self.mag.is_zero() {
+            self.negative = negative;
+            self.mag = term.clone();
+            return;
+        }
+        if self.negative == negative {
+            self.mag = self.mag.add(term);
+            return;
+        }
+        match self.mag.cmp_mag(term) {
+            std::cmp::Ordering::Greater => self.mag = self.mag.sub(term),
+            std::cmp::Ordering::Less => {
+                self.mag = term.sub(&self.mag);
+                self.negative = negative;
+            }
+            std::cmp::Ordering::Equal => {
+                self.mag = BigUint::zero();
+                self.negative = false;
+            }
+        }
+    }
+
+    fn into_big(self) -> BigUint {
+        debug_assert!(!self.negative || self.mag.is_zero(), "count went negative");
+        self.mag
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Oracle fixture: deterministic entropy that counts draws, so a
+    /// test can prove a refused request drew nothing.
+    struct CountingEntropy {
+        next: u8,
+        draws: usize,
+    }
+
+    struct InputEntropy {
+        material: Vec<u8>,
+        draws: usize,
+    }
+
+    impl CountingEntropy {
+        fn new(start: u8) -> Self {
+            CountingEntropy {
+                next: start,
+                draws: 0,
+            }
+        }
+    }
+
+    impl EntropySource for CountingEntropy {
+        fn fill(&mut self, buf: &mut [u8]) -> Result<(), EntropyError> {
+            self.draws += 1;
+            for b in buf.iter_mut() {
+                *b = self.next;
+                self.next = self.next.wrapping_add(1);
+            }
+            Ok(())
+        }
+    }
+
+    impl EntropySource for InputEntropy {
+        fn fill(&mut self, buf: &mut [u8]) -> Result<(), EntropyError> {
+            self.draws += 1;
+            if self.draws == 1 {
+                if buf.len() != self.material.len() {
+                    return Err(EntropyError);
+                }
+                buf.copy_from_slice(&self.material);
+            } else {
+                buf.fill(0xa5);
+            }
+            Ok(())
+        }
+    }
+
+    /// Oracle fixture: entropy that always fails.
+    struct FailingEntropy {
+        draws: usize,
+    }
+
+    impl EntropySource for FailingEntropy {
+        fn fill(&mut self, _buf: &mut [u8]) -> Result<(), EntropyError> {
+            self.draws += 1;
+            Err(EntropyError)
+        }
+    }
+
+    /// Oracle fixture: entropy that fills the material and then fails
+    /// on the ID draw, the partial-failure case.
+    struct FailSecondDraw {
+        draws: usize,
+    }
+
+    impl EntropySource for FailSecondDraw {
+        fn fill(&mut self, buf: &mut [u8]) -> Result<(), EntropyError> {
+            self.draws += 1;
+            if self.draws == 1 {
+                buf.fill(0xAB);
+                Ok(())
+            } else {
+                Err(EntropyError)
+            }
+        }
+    }
+
+    /// Oracle fixture: a signer stub with a chosen private-key answer.
+    struct StubSigner {
+        private: bool,
+    }
+
+    impl Signer for StubSigner {
+        fn holds_private_key(&self) -> bool {
+            self.private
+        }
+    }
+
+    /// Oracle fixture: a sink that records what it was given.
+    #[derive(Default)]
+    struct RecordingSink {
+        calls: usize,
+        material: Vec<u8>,
+    }
+
+    impl Sink for RecordingSink {
+        fn accept(
+            &mut self,
+            _receipt: &serde_json::Value,
+            material: &[u8],
+        ) -> Result<(), GenerateError> {
+            self.calls += 1;
+            self.material = material.to_vec();
+            Ok(())
+        }
+    }
+
+    /// The marker byte pattern the fixture writes, as lowercase hex,
+    /// so scans can look for the material in any rendering.
+    fn hex(bytes: &[u8]) -> String {
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn assert_no_material(text: &str, material: &[u8]) {
+        assert!(
+            !text.contains(&hex(material)),
+            "hex of material leaked: {text}"
+        );
+        let decimal = format!("{material:?}");
+        assert!(
+            !text.contains(&decimal),
+            "decimal list of material leaked: {text}"
+        );
+    }
+
+    #[test]
+    fn secret_random_bytes_round_trip() {
+        let mut e = CountingEntropy::new(0x10);
+        let a = generate(&GenerateRequest::secret_random_bytes(8), &mut e, None).unwrap();
+        assert_eq!(
+            a.secret().unwrap().expose(),
+            &[0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17]
+        );
+        assert_eq!(a.classification(), Classification::Secret);
+        assert_eq!(a.algorithm(), Algorithm::RandomBytes { len: 8 });
+        assert_eq!(a.format(), Format::Raw);
+        assert_eq!(a.version(), CONTRACT_VERSION);
+        assert!(a.public().is_none());
+        assert_eq!(e.draws, 2, "one draw for material, one for the id");
+    }
+
+    fn encoded_random_bytes_request(len: usize, format: Format) -> GenerateRequest {
+        GenerateRequest {
+            format,
+            ..GenerateRequest::secret_random_bytes(len)
+        }
+    }
+
+    fn base16_lower_oracle(bytes: &[u8]) -> Vec<u8> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = Vec::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            out.push(HEX[usize::from(byte >> 4)]);
+            out.push(HEX[usize::from(byte & 0x0f)]);
+        }
+        out
+    }
+
+    /// Oracle: the lowercase RFC 4648 alphabet maps each input nibble
+    /// independently; the fixture bytes make every output digit visible.
+    #[test]
+    fn random_bytes_base16_lower_matches_canonical_vector() {
+        let mut e = CountingEntropy::new(0);
+        let artifact = generate(
+            &encoded_random_bytes_request(4, Format::Base16Lower),
+            &mut e,
+            None,
+        )
+        .unwrap();
+        assert_eq!(artifact.secret().unwrap().expose(), b"00010203");
+        assert_eq!(artifact.format(), Format::Base16Lower);
+        assert_eq!(artifact.receipt()["format"], "base16-lower");
+        assert_eq!(
+            artifact.receipt()["encoding_registry_version"],
+            ENCODING_REGISTRY_VERSION
+        );
+        assert_eq!(artifact.receipt()["length"], 8);
+        assert_eq!(artifact.classification(), Classification::Secret);
+        assert_no_material(
+            &format!("{:?}", artifact),
+            artifact.secret().unwrap().expose(),
+        );
+    }
+
+    /// Oracle: RFC 4648 §5's independent decoder recovers the original
+    /// random bytes from the registry's canonical unpadded Base64URL text.
+    #[test]
+    fn random_bytes_base64url_nopad_round_trip() {
+        let mut e = CountingEntropy::new(0);
+        let artifact = generate(
+            &encoded_random_bytes_request(3, Format::Base64UrlNoPad),
+            &mut e,
+            None,
+        )
+        .unwrap();
+        let encoded = std::str::from_utf8(artifact.secret().unwrap().expose()).unwrap();
+        assert_eq!(encoded, "AAEC");
+        assert_eq!(decode_base64url_nopad(encoded), [0, 1, 2]);
+        assert_eq!(artifact.format(), Format::Base64UrlNoPad);
+    }
+
+    /// Acceptance oracle: the exact RFC 4648 §4 vector [0xfb, 0xff]
+    /// uses the standard alphabet and required padding; the decoder
+    /// below is independent of the production encoder.
+    #[test]
+    fn random_bytes_base64_std_pad_matches_rfc4648_fixture() {
+        let mut entropy = InputEntropy {
+            material: vec![0xfb, 0xff],
+            draws: 0,
+        };
+        let artifact = generate(
+            &encoded_random_bytes_request(2, Format::Base64StdPad),
+            &mut entropy,
+            None,
+        )
+        .expect("standard padded Base64 is supported for random bytes");
+        let encoded = artifact.secret().expect("secret output").expose();
+        assert_eq!(encoded, b"+/8=");
+        assert_eq!(
+            decode_base64_standard_padded(encoded).unwrap(),
+            [0xfb, 0xff]
+        );
+        assert_eq!(artifact.format(), Format::Base64StdPad);
+        assert_eq!(artifact.receipt()["format"], "base64-std-pad");
+        assert_eq!(artifact.format().encoding_registry_version(), Some(1));
+        assert_eq!(artifact.algorithm(), Algorithm::RandomBytes { len: 2 });
+        assert_eq!(artifact.classification(), Classification::Secret);
+        assert_eq!(artifact.receipt()["length"], 4);
+        assert!(decode_base64_standard_padded(b"-_8=").is_err());
+        assert!(decode_base64_standard_padded(b"+/8").is_err());
+        assert!(decode_base64_standard_padded(b"+/9=").is_err());
+        assert_eq!(
+            entropy.draws, 2,
+            "one draw for the two input bytes and one for the id"
+        );
+        assert_no_material(&format!("{:?}", artifact), encoded);
+        assert_no_material(&artifact.receipt().to_string(), encoded);
+    }
+
+    proptest! {
+        /// Invariant: standard Base64 output is canonical and decodes to
+        /// exactly the source bytes. The decoder below is independent of
+        /// the production encoder and rejects bad alphabet/padding bits.
+        #[test]
+        fn random_bytes_base64_std_pad_round_trip_is_canonical(source in proptest::collection::vec(any::<u8>(), 1..128)) {
+            let mut entropy = InputEntropy { material: source.clone(), draws: 0 };
+            let artifact = generate(
+                &encoded_random_bytes_request(source.len(), Format::Base64StdPad),
+                &mut entropy,
+                None,
+            ).expect("standard padded Base64 is supported for random bytes");
+            let encoded = artifact.secret().expect("secret output").expose();
+            let decoded = decode_base64_standard_padded(encoded);
+            prop_assert_eq!(decoded, Ok(source.clone()));
+            prop_assert_eq!(encoded.len(), source.len().div_ceil(3) * 4);
+            prop_assert_eq!(artifact.format().as_str(), "base64-std-pad");
+            prop_assert_eq!(artifact.format().encoding_registry_version(), Some(ENCODING_REGISTRY_VERSION));
+            prop_assert_eq!(artifact.algorithm(), Algorithm::RandomBytes { len: source.len() });
+        }
+    }
+
+    proptest! {
+        /// Invariant: canonical Base16 decodes exactly to the generated bytes.
+        /// Oracle: this test's independent nibble encoder and decoder.
+        #[test]
+        fn random_bytes_base16_round_trip_is_canonical(source in proptest::collection::vec(any::<u8>(), 1..128)) {
+            let mut entropy = InputEntropy { material: source.clone(), draws: 0 };
+            let artifact = generate(
+                &encoded_random_bytes_request(source.len(), Format::Base16Lower),
+                &mut entropy,
+                None,
+            ).expect("valid Base16 request");
+            let encoded = artifact.secret().expect("secret output").expose();
+            let decoded: Result<Vec<u8>, _> = encoded.chunks_exact(2).map(|pair| {
+                let nibble = |c: u8| match c {
+                    b'0'..=b'9' => Ok(c - b'0'),
+                    b'a'..=b'f' => Ok(c - b'a' + 10),
+                    _ => Err(()),
+                };
+                Ok::<u8, ()>((nibble(pair[0])? << 4) | nibble(pair[1])?)
+            }).collect();
+            prop_assert_eq!(decoded.unwrap(), source.clone());
+            prop_assert_eq!(encoded.len(), source.len() * 2);
+            prop_assert_eq!(encoded, base16_lower_oracle(&source));
+            prop_assert_eq!(artifact.format().encoding_registry_version(), Some(ENCODING_REGISTRY_VERSION));
+        }
+    }
+
+    #[test]
+    fn entropy_failure_returns_no_artifact() {
+        let mut e = FailingEntropy { draws: 0 };
+        let r = generate(&GenerateRequest::secret_random_bytes(32), &mut e, None);
+        assert!(matches!(r, Err(GenerateError::EntropyUnavailable)));
+        assert_eq!(e.draws, 1);
+    }
+
+    #[test]
+    fn entropy_failure_after_material_returns_no_artifact() {
+        let mut e = FailSecondDraw { draws: 0 };
+        let r = generate(&GenerateRequest::secret_random_bytes(32), &mut e, None);
+        assert!(matches!(r, Err(GenerateError::EntropyUnavailable)));
+        assert_eq!(e.draws, 2);
+    }
+
+    #[test]
+    fn refused_requests_draw_no_entropy() {
+        let cases: Vec<(GenerateRequest, Option<StubSigner>)> = vec![
+            (
+                GenerateRequest {
+                    version: CONTRACT_VERSION + 1,
+                    ..GenerateRequest::secret_random_bytes(16)
+                },
+                None,
+            ),
+            (GenerateRequest::secret_random_bytes(0), None),
+            (
+                GenerateRequest::secret_random_bytes(MAX_RANDOM_BYTES + 1),
+                None,
+            ),
+            (
+                GenerateRequest::secret_random_bytes(16),
+                Some(StubSigner { private: false }),
+            ),
+            (
+                GenerateRequest::secret_random_bytes(16),
+                Some(StubSigner { private: true }),
+            ),
+        ];
+        for (req, signer) in cases {
+            let mut e = CountingEntropy::new(0);
+            let r = generate(&req, &mut e, signer.as_ref().map(|s| s as &dyn Signer));
+            assert!(r.is_err(), "request should be refused: {req:?}");
+            assert_eq!(e.draws, 0, "refused request drew entropy: {req:?}");
+        }
+    }
+
+    #[test]
+    fn error_classes_are_distinct() {
+        let mut e = CountingEntropy::new(0);
+        let bad_version = GenerateRequest {
+            version: 0,
+            ..GenerateRequest::secret_random_bytes(16)
+        };
+        assert!(matches!(
+            generate(&bad_version, &mut e, None),
+            Err(GenerateError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            generate(&GenerateRequest::secret_random_bytes(0), &mut e, None),
+            Err(GenerateError::PolicyUnsatisfiable(_))
+        ));
+        let public_only = StubSigner { private: false };
+        assert!(matches!(
+            generate(
+                &GenerateRequest::secret_random_bytes(16),
+                &mut e,
+                Some(&public_only)
+            ),
+            Err(GenerateError::SignerDenied(_))
+        ));
+        let private = StubSigner { private: true };
+        assert!(matches!(
+            generate(
+                &GenerateRequest::secret_random_bytes(16),
+                &mut e,
+                Some(&private)
+            ),
+            Err(GenerateError::UnsupportedCapability(_))
+        ));
+    }
+
+    #[test]
+    fn public_value_is_not_secret_material() {
+        let mut e = CountingEntropy::new(0x40);
+        let req = GenerateRequest {
+            classification: Classification::Public,
+            ..GenerateRequest::secret_random_bytes(4)
+        };
+        let a = generate(&req, &mut e, None).unwrap();
+        assert!(
+            a.secret().is_none(),
+            "public material must not read as secret"
+        );
+        assert_eq!(a.public().unwrap(), &[0x40, 0x41, 0x42, 0x43]);
+        assert_eq!(a.classification(), Classification::Public);
+    }
+
+    #[test]
+    fn debug_errors_and_receipt_never_show_secret_bytes() {
+        let mut e = CountingEntropy::new(0xC0);
+        let mut req = GenerateRequest::secret_random_bytes(24);
+        req.locator = Some("hosts/example/session".to_string());
+        let a = generate(&req, &mut e, None).unwrap();
+        let material = a.secret().unwrap().expose().to_vec();
+
+        let debug = format!("{a:?}");
+        assert!(debug.contains("redacted"), "{debug}");
+        assert_no_material(&debug, &material);
+        assert_no_material(&format!("{:?}", a.secret().unwrap()), &material);
+
+        let receipt = a.receipt().to_string();
+        assert_no_material(&receipt, &material);
+        assert!(
+            receipt.contains("\"classification\":\"secret\""),
+            "{receipt}"
+        );
+        assert!(receipt.contains("\"length\":24"), "{receipt}");
+
+        let mut sink = RecordingSink::default();
+        let err = materialize(&a, &mut sink, OutputPolicy::default()).unwrap_err();
+        assert_no_material(&err.to_string(), &material);
+        assert_no_material(&format!("{err:?}"), &material);
+        assert_eq!(sink.calls, 0);
+    }
+
+    #[test]
+    fn materialize_refuses_secret_without_reveal_policy() {
+        let mut e = CountingEntropy::new(1);
+        let a = generate(&GenerateRequest::secret_random_bytes(4), &mut e, None).unwrap();
+        let mut sink = RecordingSink::default();
+        assert!(matches!(
+            materialize(&a, &mut sink, OutputPolicy::default()),
+            Err(GenerateError::SinkDenied(_))
+        ));
+        assert_eq!(
+            sink.calls, 0,
+            "a refused materialization must not reach the sink"
+        );
+        materialize(
+            &a,
+            &mut sink,
+            OutputPolicy {
+                reveal_secret: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(sink.calls, 1);
+        assert_eq!(sink.material, a.secret().unwrap().expose());
+    }
+
+    #[test]
+    fn relocate_keeps_identity_and_same_locator_does_not_alias() {
+        let mut e = CountingEntropy::new(0);
+        let mut req = GenerateRequest::secret_random_bytes(8);
+        req.locator = Some("a".to_string());
+        let mut first = generate(&req, &mut e, None).unwrap();
+        let second = generate(&req, &mut e, None).unwrap();
+        assert_ne!(
+            first.id(),
+            second.id(),
+            "same locator must not alias two objects"
+        );
+
+        let id = first.id();
+        first.relocate(Some("b".to_string()));
+        assert_eq!(first.id(), id, "a rename must preserve identity");
+        assert_eq!(first.locator(), Some("b"));
+    }
+
+    #[test]
+    fn artifact_id_renders_as_opaque_hex() {
+        let id = ArtifactId([0xab; ARTIFACT_ID_LEN]);
+        let s = id.to_string();
+        assert!(s.starts_with("gen-"));
+        assert_eq!(s.len(), 4 + 2 * ARTIFACT_ID_LEN);
+    }
+
+    #[test]
+    fn os_entropy_fills_a_buffer() {
+        let a = generate(
+            &GenerateRequest::secret_random_bytes(32),
+            &mut OsEntropy,
+            None,
+        )
+        .unwrap();
+        assert_eq!(a.secret().unwrap().len(), 32);
+    }
+
+    // ---- GEN-02 (#18658): ASCII password sampler ----
+
+    fn password_string(a: &GeneratedArtifact) -> String {
+        String::from_utf8(a.secret().unwrap().expose().to_vec()).unwrap()
+    }
+
+    #[test]
+    fn default_password_is_32_visible_ascii() {
+        // Oracle: the issue's default — exactly 32 characters from
+        // U+0021..=U+007E, classified secret.
+        let a = generate_password(&PasswordPolicy::default(), &mut OsEntropy).unwrap();
+        let s = password_string(&a);
+        assert_eq!(s.len(), 32);
+        assert!(s.chars().all(|c| ('\u{21}'..='\u{7e}').contains(&c)), "{s}");
+        assert_eq!(a.classification(), Classification::Secret);
+        assert_eq!(a.algorithm(), Algorithm::AsciiPassword { len: 32 });
+        assert_eq!(
+            PasswordPolicy::default().sample_space_count().unwrap(),
+            BigUint::pow_small(94, 32).to_decimal(),
+            "no requirements: the sample space is all 94^32 strings"
+        );
+        let bits = PasswordPolicy::default().entropy_bits().unwrap();
+        assert!((bits - 32.0 * 94f64.log2()).abs() < 0.01, "{bits}");
+    }
+
+    #[test]
+    fn password_invariants_hold_across_policies() {
+        // Oracle: the policy itself — length, alphabet membership,
+        // every required class present, no excluded character.
+        let policies = vec![
+            PasswordPolicy {
+                length: 24,
+                required: vec![
+                    AsciiClass::Uppercase,
+                    AsciiClass::Lowercase,
+                    AsciiClass::Digits,
+                    AsciiClass::Symbols,
+                ],
+                excluded: vec!['l', '1', 'O', '0'],
+                ..Default::default()
+            },
+            PasswordPolicy {
+                length: 4,
+                alphabet: Some(vec!['a', 'b', 'A', 'B']),
+                required: vec![AsciiClass::Uppercase, AsciiClass::Lowercase],
+                excluded: vec![],
+                locator: None,
+            },
+            PasswordPolicy {
+                length: 64,
+                alphabet: Some(vec!['x', '7']),
+                required: vec![AsciiClass::Digits],
+                excluded: vec![],
+                locator: None,
+            },
+        ];
+        for policy in &policies {
+            let resolved = policy.resolve().unwrap();
+            for _ in 0..100 {
+                let a = generate_password(policy, &mut OsEntropy).unwrap();
+                let s = password_string(&a);
+                assert_eq!(s.chars().count(), policy.length, "{s}");
+                assert!(
+                    s.chars().all(|c| resolved.alphabet.contains(&c)),
+                    "{s} uses a character outside the alphabet"
+                );
+                for class in &policy.required {
+                    assert!(
+                        s.chars().any(|c| AsciiClass::of(c) == Some(*class)),
+                        "{s} misses required class {class:?}"
+                    );
+                }
+                assert!(
+                    s.chars().all(|c| !policy.excluded.contains(&c)),
+                    "{s} contains an excluded character"
+                );
+            }
+        }
+    }
+
+    /// Brute-force oracle: enumerate every string over a tiny
+    /// alphabet and count those satisfying the required classes.
+    fn brute_force_count(alphabet: &[char], len: usize, required: &[AsciiClass]) -> u64 {
+        let mut count = 0u64;
+        let total = (alphabet.len() as u64).pow(len as u32);
+        for mut n in 0..total {
+            let mut s = Vec::with_capacity(len);
+            for _ in 0..len {
+                s.push(alphabet[(n % alphabet.len() as u64) as usize]);
+                n /= alphabet.len() as u64;
+            }
+            if required
+                .iter()
+                .all(|class| s.iter().any(|c| AsciiClass::of(*c) == Some(*class)))
+            {
+                count += 1;
+            }
+        }
+        count
+    }
+
+    #[test]
+    fn completion_counts_match_brute_force() {
+        // Oracle: exhaustive enumeration over reduced alphabets.
+        let cases: Vec<(Vec<char>, usize, Vec<AsciiClass>)> = vec![
+            (vec!['a', 'A', '1'], 3, vec![AsciiClass::Lowercase]),
+            (
+                vec!['a', 'A', '1'],
+                3,
+                vec![
+                    AsciiClass::Lowercase,
+                    AsciiClass::Uppercase,
+                    AsciiClass::Digits,
+                ],
+            ),
+            (vec!['a', 'b', 'A'], 4, vec![AsciiClass::Uppercase]),
+            (vec!['a', '!'], 2, vec![AsciiClass::Symbols]),
+            (vec!['a', 'A'], 1, vec![AsciiClass::Uppercase]),
+            (vec!['a', 'A'], 0, vec![]),
+            (vec!['a', 'A'], 0, vec![AsciiClass::Uppercase]),
+        ];
+        for (alphabet, len, required) in &cases {
+            let sizes: Vec<usize> = required
+                .iter()
+                .map(|class| {
+                    alphabet
+                        .iter()
+                        .filter(|c| AsciiClass::of(**c) == Some(*class))
+                        .count()
+                })
+                .collect();
+            let counted = count_completions(*len, &sizes, alphabet.len());
+            let brute = brute_force_count(alphabet, *len, required);
+            assert_eq!(
+                counted,
+                BigUint::pow_small(brute, 1),
+                "alphabet {alphabet:?} len {len} required {required:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_valid_string_has_equal_path_weight() {
+        // Oracle: uniformity by construction — for every valid
+        // string, the product of its per-position weights over the
+        // product of the running totals must equal 1 / (valid
+        // count). Checked by cross-multiplication in exact integer
+        // arithmetic over the full reduced sample space.
+        let alphabet = vec!['a', 'A', '1'];
+        let required = vec![AsciiClass::Lowercase, AsciiClass::Digits];
+        let len = 3usize;
+        let sizes: Vec<usize> = required
+            .iter()
+            .map(|class| {
+                alphabet
+                    .iter()
+                    .filter(|c| AsciiClass::of(**c) == Some(*class))
+                    .count()
+            })
+            .collect();
+        let valid_total = count_completions(len, &sizes, alphabet.len());
+        let mut valid_seen = 0u64;
+        let total_strings = (alphabet.len() as u64).pow(len as u32);
+        for mut n in 0..total_strings {
+            let mut s = Vec::with_capacity(len);
+            for _ in 0..len {
+                s.push(alphabet[(n % alphabet.len() as u64) as usize]);
+                n /= alphabet.len() as u64;
+            }
+            if !required
+                .iter()
+                .all(|class| s.iter().any(|c| AsciiClass::of(*c) == Some(*class)))
+            {
+                continue;
+            }
+            valid_seen += 1;
+            // Path weight of this exact string under the sampler.
+            let mut missing: Vec<usize> = (0..required.len()).collect();
+            let mut num = BigUint::one();
+            let mut den = BigUint::one();
+            for (pos, c) in s.iter().enumerate() {
+                let remaining = len - pos;
+                let msizes: Vec<usize> = missing.iter().map(|&i| sizes[i]).collect();
+                let total = count_completions(remaining, &msizes, alphabet.len());
+                let class = AsciiClass::of(*c).unwrap();
+                let next: Vec<usize> = missing
+                    .iter()
+                    .copied()
+                    .filter(|&i| required[i] != class)
+                    .collect();
+                let nsizes: Vec<usize> = next.iter().map(|&i| sizes[i]).collect();
+                let weight = count_completions(remaining - 1, &nsizes, alphabet.len());
+                num = num.mul_big(&weight);
+                den = den.mul_big(&total);
+                missing = next;
+            }
+            // num/den == 1/valid_total  <=>  num * valid_total == den
+            assert_eq!(
+                num.mul_big(&valid_total),
+                den,
+                "string {s:?} is not equiprobable"
+            );
+        }
+        assert_eq!(valid_seen, 12, "the reduced space has 12 valid strings");
+    }
+
+    #[test]
+    fn refused_password_policies_draw_no_entropy() {
+        // Oracle: the counting fixture — every refused policy must
+        // leave the draw count at zero.
+        let cases = vec![
+            PasswordPolicy {
+                length: 0,
+                ..Default::default()
+            },
+            PasswordPolicy {
+                length: MAX_PASSWORD_LEN + 1,
+                ..Default::default()
+            },
+            PasswordPolicy {
+                alphabet: Some(vec!['a', 'é']),
+                ..Default::default()
+            },
+            PasswordPolicy {
+                alphabet: Some(vec!['a']),
+                excluded: vec!['a'],
+                ..Default::default()
+            },
+            PasswordPolicy {
+                alphabet: Some(vec!['a', 'b']),
+                required: vec![AsciiClass::Digits],
+                ..Default::default()
+            },
+            PasswordPolicy {
+                length: 1,
+                required: vec![AsciiClass::Uppercase, AsciiClass::Digits],
+                ..Default::default()
+            },
+        ];
+        for policy in &cases {
+            let mut e = CountingEntropy::new(0);
+            let r = generate_password(policy, &mut e);
+            assert!(r.is_err(), "policy should be refused: {policy:?}");
+            assert_eq!(e.draws, 0, "refused policy drew entropy: {policy:?}");
+        }
+    }
+
+    #[test]
+    fn password_entropy_failure_returns_no_artifact() {
+        let mut e = FailingEntropy { draws: 0 };
+        let r = generate_password(&PasswordPolicy::default(), &mut e);
+        assert!(matches!(r, Err(GenerateError::EntropyUnavailable)));
+        assert!(e.draws >= 1);
+    }
+
+    #[test]
+    fn password_debug_and_receipt_never_show_material() {
+        let a = generate_password(&PasswordPolicy::default(), &mut OsEntropy).unwrap();
+        let s = password_string(&a);
+        let debug = format!("{a:?}");
+        assert!(debug.contains("redacted"), "{debug}");
+        assert!(!debug.contains(&s), "password leaked into Debug");
+        let receipt = a.receipt().to_string();
+        assert!(!receipt.contains(&s), "password leaked into receipt");
+        assert!(
+            receipt.contains("\"algorithm\":\"ascii-password\""),
+            "{receipt}"
+        );
+        assert!(receipt.contains("\"length\":32"), "{receipt}");
+    }
+
+    #[test]
+    fn generate_refuses_ascii_password_algorithm() {
+        // The policy does not travel in a GenerateRequest, so the
+        // generic entry point refuses the algorithm before entropy.
+        let mut e = CountingEntropy::new(0);
+        let req = GenerateRequest {
+            version: CONTRACT_VERSION,
+            algorithm: Algorithm::AsciiPassword { len: 32 },
+            format: Format::Raw,
+            classification: Classification::Secret,
+            locator: None,
+        };
+        assert!(matches!(
+            generate(&req, &mut e, None),
+            Err(GenerateError::UnsupportedCapability(_))
+        ));
+        assert_eq!(e.draws, 0);
+    }
+
+    #[test]
+    fn entropy_bits_derive_from_the_valid_sample_space() {
+        // Oracle: brute force over a reduced alphabet — 12 valid
+        // strings (27 - 8 with no lowercase - 8 with no digit + 1
+        // with neither), so the entropy is exactly log2(12), not
+        // 3 * log2(3) (the unconstrained figure).
+        let policy = PasswordPolicy {
+            length: 3,
+            alphabet: Some(vec!['a', 'A', '1']),
+            required: vec![AsciiClass::Lowercase, AsciiClass::Digits],
+            excluded: vec![],
+            locator: None,
+        };
+        assert_eq!(policy.sample_space_count().unwrap(), "12");
+        let bits = policy.entropy_bits().unwrap();
+        assert!((bits - 12f64.log2()).abs() < 1e-9, "{bits}");
+    }
+
+    // ---- GEN-03 (#18849): UUIDv4 identifiers ----
+
+    fn uuid4_text(a: &GeneratedArtifact) -> String {
+        String::from_utf8(a.public().unwrap().to_vec()).unwrap()
+    }
+
+    /// Parse the canonical text back to its 16 bytes, asserting the
+    /// canonical shape on the way: 36 chars, hyphens at 8/13/18/23,
+    /// lowercase hex elsewhere.
+    fn parse_uuid4(text: &str) -> [u8; UUID4_BYTE_LEN] {
+        let chars: Vec<char> = text.chars().collect();
+        assert_eq!(chars.len(), UUID4_TEXT_LEN, "{text}");
+        let mut bytes = [0u8; UUID4_BYTE_LEN];
+        let mut nibble = 0usize;
+        for (i, c) in chars.iter().enumerate() {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                assert_eq!(*c, '-', "{text}");
+                continue;
+            }
+            assert!(
+                c.is_ascii_hexdigit() && !c.is_ascii_uppercase(),
+                "non-lowercase-hex {c:?} in {text}"
+            );
+            let v = c.to_digit(16).unwrap() as u8;
+            if nibble % 2 == 0 {
+                bytes[nibble / 2] = v << 4;
+            } else {
+                bytes[nibble / 2] |= v;
+            }
+            nibble += 1;
+        }
+        assert_eq!(nibble, 32, "{text}");
+        bytes
+    }
+
+    fn assert_uuid4_shape(text: &str) {
+        let bytes = parse_uuid4(text);
+        assert_eq!(bytes[6] >> 4, 4, "version nibble: {text}");
+        assert_eq!(bytes[8] >> 6, 0b10, "variant bits: {text}");
+        assert_eq!(text.as_bytes()[14], b'4', "{text}");
+        assert!(
+            matches!(text.as_bytes()[19], b'8' | b'9' | b'a' | b'b'),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn uuid4_deterministic_fake_proves_byte_placement() {
+        // Oracle: RFC 9562 §5.4 applied by hand to the fixture bytes
+        // 0x00..=0x0f — byte 6 becomes 0x46, byte 8 becomes 0x88.
+        let mut e = CountingEntropy::new(0x00);
+        let a = generate_uuid4(&mut e).unwrap();
+        assert_eq!(uuid4_text(&a), "00010203-0405-4607-8809-0a0b0c0d0e0f");
+        assert_eq!(e.draws, 2, "one draw for the UUID, one for the ID");
+        assert_eq!(
+            a.id().as_bytes(),
+            &[
+                0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d,
+                0x1e, 0x1f
+            ],
+            "the artifact ID is the second draw"
+        );
+        assert_eq!(a.classification(), Classification::Public);
+        assert!(a.secret().is_none(), "a UUID is not secret material");
+        assert_eq!(a.algorithm(), Algorithm::Uuid4);
+        let receipt = a.receipt().to_string();
+        assert!(receipt.contains("\"algorithm\":\"uuid4\""), "{receipt}");
+        assert!(
+            receipt.contains("\"classification\":\"public\""),
+            "{receipt}"
+        );
+        assert!(receipt.contains("\"length\":36"), "{receipt}");
+    }
+
+    #[test]
+    fn uuid4_shape_holds_across_sources() {
+        // Property check over deterministic seeds and the OS source:
+        // every output parses, is canonical, and carries the version
+        // and variant bits.
+        for start in [0x00u8, 0x37, 0x80, 0xf0, 0xff] {
+            let mut e = CountingEntropy::new(start);
+            for _ in 0..64 {
+                let a = generate_uuid4(&mut e).unwrap();
+                assert_uuid4_shape(&uuid4_text(&a));
+            }
+        }
+        for _ in 0..64 {
+            let a = generate_uuid4(&mut OsEntropy).unwrap();
+            assert_uuid4_shape(&uuid4_text(&a));
+        }
+    }
+
+    #[test]
+    fn uuid4_entropy_failure_returns_no_artifact() {
+        let mut failing = FailingEntropy { draws: 0 };
+        assert!(matches!(
+            generate_uuid4(&mut failing),
+            Err(GenerateError::EntropyUnavailable)
+        ));
+        assert_eq!(failing.draws, 1);
+
+        // Failure on the artifact-ID draw is equally fatal: the UUID
+        // was formed but no artifact escapes.
+        let mut second = FailSecondDraw { draws: 0 };
+        assert!(matches!(
+            generate_uuid4(&mut second),
+            Err(GenerateError::EntropyUnavailable)
+        ));
+        assert_eq!(second.draws, 2);
+    }
+
+    #[test]
+    fn uuid4_generate_refuses_before_drawing() {
+        let mut e = CountingEntropy::new(0);
+        let req = GenerateRequest {
+            version: CONTRACT_VERSION,
+            algorithm: Algorithm::Uuid4,
+            format: Format::Raw,
+            classification: Classification::Public,
+            locator: None,
+        };
+        assert!(matches!(
+            generate(&req, &mut e, None),
+            Err(GenerateError::UnsupportedCapability(_))
+        ));
+        assert_eq!(e.draws, 0, "a refused request draws no entropy");
+    }
+
+    fn token_text(a: &GeneratedArtifact) -> String {
+        String::from_utf8(a.secret().expect("token is secret").expose().to_vec()).unwrap()
+    }
+
+    /// An independent `base64url-nopad` decoder for the round-trip
+    /// oracle: written from RFC 4648 §5 directly, sharing no code
+    /// with the encoder under test.
+    fn decode_base64url_nopad(text: &str) -> Vec<u8> {
+        let value = |c: u8| -> u32 {
+            match c {
+                b'A'..=b'Z' => u32::from(c - b'A'),
+                b'a'..=b'z' => u32::from(c - b'a') + 26,
+                b'0'..=b'9' => u32::from(c - b'0') + 52,
+                b'-' => 62,
+                b'_' => 63,
+                _ => panic!("byte outside the base64url alphabet: {c}"),
+            }
+        };
+        let mut out = Vec::new();
+        for chunk in text.as_bytes().chunks(4) {
+            let mut n = 0u32;
+            for (i, c) in chunk.iter().enumerate() {
+                n |= value(*c) << (18 - 6 * i);
+            }
+            out.push((n >> 16) as u8);
+            if chunk.len() > 2 {
+                out.push((n >> 8) as u8);
+            }
+            if chunk.len() > 3 {
+                out.push(n as u8);
+            }
+        }
+        out
+    }
+
+    /// Independent RFC 4648 §4 decoder used only as the acceptance
+    /// oracle. It enforces the standard alphabet, final `=` padding,
+    /// whole four-byte quanta, and zero unused bits in padded quanta.
+    fn decode_base64_standard_padded(text: &[u8]) -> Result<Vec<u8>, &'static str> {
+        fn value(c: u8) -> Result<u32, &'static str> {
+            match c {
+                b'A'..=b'Z' => Ok(u32::from(c - b'A')),
+                b'a'..=b'z' => Ok(u32::from(c - b'a') + 26),
+                b'0'..=b'9' => Ok(u32::from(c - b'0') + 52),
+                b'+' => Ok(62),
+                b'/' => Ok(63),
+                _ => Err("byte outside the standard Base64 alphabet"),
+            }
+        }
+
+        if text.len() % 4 != 0 {
+            return Err("encoded length is not a multiple of four");
+        }
+        let mut out = Vec::with_capacity(text.len() / 4 * 3);
+        for (chunk_index, chunk) in text.chunks_exact(4).enumerate() {
+            let final_chunk = chunk_index + 1 == text.len() / 4;
+            let padding = match chunk {
+                [_, _, b'=', b'='] if final_chunk => 2,
+                [_, _, _, b'='] if final_chunk => 1,
+                [_, _, b'=', _] | [_, _, _, b'='] if !final_chunk => {
+                    return Err("padding appears before the final quantum");
+                }
+                [_, _, b'=', _] => return Err("padding must occupy the final two positions"),
+                _ => 0,
+            };
+            let data_len = 4 - padding;
+            let a = value(chunk[0])?;
+            let b = value(chunk[1])?;
+            let c = if data_len > 2 { value(chunk[2])? } else { 0 };
+            let d = if data_len > 3 { value(chunk[3])? } else { 0 };
+            if padding == 2 && b & 0x0f != 0 {
+                return Err("nonzero unused bits before double padding");
+            }
+            if padding == 1 && c & 0x03 != 0 {
+                return Err("nonzero unused bits before padding");
+            }
+            let bits = (a << 18) | (b << 12) | (c << 6) | d;
+            out.push((bits >> 16) as u8);
+            if padding < 2 {
+                out.push((bits >> 8) as u8);
+            }
+            if padding == 0 {
+                out.push(bits as u8);
+            }
+        }
+        Ok(out)
+    }
+
+    #[test]
+    fn token_urlsafe_fixed_fixture_matches_the_rfc4648_oracle() {
+        // Oracle: RFC 4648 §5 applied by hand to the fixture bytes
+        // 0x00..=0x1f — the canonical unpadded base64url of that
+        // sequence, computed independently of this module.
+        let mut e = CountingEntropy::new(0x00);
+        let a = generate_token_urlsafe(&mut e).unwrap();
+        assert_eq!(
+            token_text(&a),
+            "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        );
+        assert_eq!(e.draws, 2, "one draw for the token, one for the ID");
+        assert_eq!(
+            a.id().as_bytes(),
+            &[
+                0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d,
+                0x2e, 0x2f
+            ],
+            "the artifact ID is the second draw"
+        );
+        // The fixture bytes that force the URL-safe-only characters:
+        // 0xfb 0xff 0xfe encodes to -__- under §5 (never +//).
+        assert_eq!(encode_base64url_nopad(&[0xfb, 0xff, 0xfe]), "-__-");
+    }
+
+    #[test]
+    fn token_urlsafe_round_trip_recovers_the_exact_source_bytes() {
+        // Oracle: the independent decoder above, applied to the
+        // generated text, returns the exact bytes the deterministic
+        // source drew.
+        for start in [0x00u8, 0x37, 0x80, 0xf0] {
+            let mut e = CountingEntropy::new(start);
+            let a = generate_token_urlsafe(&mut e).unwrap();
+            let expected: Vec<u8> = (0..TOKEN_URLSAFE_BYTE_LEN)
+                .map(|i| start.wrapping_add(i as u8))
+                .collect();
+            assert_eq!(decode_base64url_nopad(&token_text(&a)), expected);
+        }
+        let a = generate_token_urlsafe(&mut OsEntropy).unwrap();
+        assert_eq!(
+            decode_base64url_nopad(&token_text(&a)).len(),
+            TOKEN_URLSAFE_BYTE_LEN
+        );
+    }
+
+    #[test]
+    fn token_urlsafe_shape_and_secret_classification_hold() {
+        // Property check over deterministic seeds and the OS source:
+        // every output is 43 characters of the URL-safe alphabet,
+        // classified secret, with no public material, and neither
+        // the Debug form nor the receipt reveals the token.
+        for start in [0x00u8, 0x37, 0x80, 0xf0, 0xff] {
+            let mut e = CountingEntropy::new(start);
+            for _ in 0..64 {
+                let a = generate_token_urlsafe(&mut e).unwrap();
+                let text = token_text(&a);
+                assert_eq!(text.len(), TOKEN_URLSAFE_TEXT_LEN, "{text}");
+                assert!(
+                    text.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'),
+                    "{text}"
+                );
+                assert_eq!(a.classification(), Classification::Secret);
+                assert!(a.public().is_none(), "a token has no public material");
+                assert_eq!(a.algorithm(), Algorithm::TokenUrlsafe);
+                assert_eq!(a.format(), Format::Base64UrlNoPad);
+                let debug = format!("{a:?}");
+                assert!(!debug.contains(&text), "Debug must not reveal the token");
+                let receipt = a.receipt().to_string();
+                assert!(
+                    !receipt.contains(&text),
+                    "receipt must not reveal the token"
+                );
+                assert!(
+                    receipt.contains("\"algorithm\":\"token-urlsafe\""),
+                    "{receipt}"
+                );
+                assert!(
+                    receipt.contains("\"format\":\"base64url-nopad\""),
+                    "{receipt}"
+                );
+                assert!(
+                    receipt.contains("\"classification\":\"secret\""),
+                    "{receipt}"
+                );
+                assert!(receipt.contains("\"length\":43"), "{receipt}");
+            }
+        }
+        // The entropy count is the source bytes' 256 bits, reported
+        // as a constant of the construction — never 43 characters
+        // times anything.
+        assert_eq!(TOKEN_URLSAFE_ENTROPY_BITS, 256);
+        assert_eq!(TOKEN_URLSAFE_BYTE_LEN * 8, 256);
+    }
+
+    #[test]
+    fn token_urlsafe_entropy_failure_returns_no_artifact() {
+        let mut failing = FailingEntropy { draws: 0 };
+        assert!(matches!(
+            generate_token_urlsafe(&mut failing),
+            Err(GenerateError::EntropyUnavailable)
+        ));
+        assert_eq!(failing.draws, 1);
+
+        // Failure on the artifact-ID draw is equally fatal: the
+        // token was formed but no artifact — and no partial token —
+        // escapes.
+        let mut second = FailSecondDraw { draws: 0 };
+        assert!(matches!(
+            generate_token_urlsafe(&mut second),
+            Err(GenerateError::EntropyUnavailable)
+        ));
+        assert_eq!(second.draws, 2);
+    }
+
+    #[test]
+    fn token_urlsafe_generate_refuses_before_drawing() {
+        let mut e = CountingEntropy::new(0);
+        let req = GenerateRequest {
+            version: CONTRACT_VERSION,
+            algorithm: Algorithm::TokenUrlsafe,
+            format: Format::Base64UrlNoPad,
+            classification: Classification::Secret,
+            locator: None,
+        };
+        assert!(matches!(
+            generate(&req, &mut e, None),
+            Err(GenerateError::UnsupportedCapability(_))
+        ));
+        assert_eq!(e.draws, 0, "a refused request draws no entropy");
+    }
+}

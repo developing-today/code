@@ -191,6 +191,16 @@ impl KdlValue {
                     '\t' => write!(f, "\\t")?,
                     '\u{08}' => write!(f, "\\b")?,
                     '\u{0C}' => write!(f, "\\f")?,
+                    // Fork fix (#5753 Packet B): code points the v2
+                    // grammar forbids literally, and the newlines a
+                    // single-line string cannot hold, are written as
+                    // escapes. Upstream writes them literally, which
+                    // produces text its own parser rejects.
+                    c if crate::v2_parser::is_disallowed_unicode(c)
+                        || matches!(c, '\u{0B}' | '\u{85}' | '\u{2028}' | '\u{2029}') =>
+                    {
+                        write!(f, "\\u{{{:x}}}", c as u32)?
+                    }
                     _ => write!(f, "{char}")?,
                 }
             }

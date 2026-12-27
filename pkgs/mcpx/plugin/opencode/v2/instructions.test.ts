@@ -9,9 +9,8 @@
  * present, so it is paid help and stays off unless asked for.
  * resolveOptions reads it host option first, then the environment
  * (truthy spellings: 1 / true / yes / on), then the default false.
- * The v1 system transform is covered by
- * plugin/opencode/mcpx/instructions.test.ts; this suite covers the
- * v2 path the same setting now drives. The setting lives entirely
+ * The V1 system-transform test was retired with the V1 plugin; this
+ * suite covers the supported V2 path. The setting lives entirely
  * inside this plugin host, so this suite is where its effect can
  * be observed: setup is the real setupMcpxV2 with the stub context
  * shape tool-filter.test.ts uses (Map-backed storage, a captured

@@ -37,6 +37,12 @@ type CallContext struct {
 	// daemon's os.Getpid()). A pid: key resolved from it is a shared
 	// instance key, never caller-private, however ephemeral the run is.
 	PIDShared bool `json:"pidShared,omitempty"`
+	// Owner is the per-user daemon key that made the call, "" for the
+	// daemon owner (the legacy shared token, the owner's unix socket, or a
+	// daemon with auth off). The daemon sets it from the authenticated
+	// request and never reads it from a body, so a caller cannot claim
+	// another key's sessions (#21056).
+	Owner string `json:"-"`
 }
 
 // CallerOwned reports whether a resolved key belongs solely to this caller and
@@ -79,6 +85,10 @@ type ResolvedScope struct {
 	// §4). It rides along for the same reason Root does — an instance's
 	// spawn definition is fixed at creation and never re-resolved.
 	Cwd string
+	// Owner is the per-user key of the caller that resolved this scope
+	// (CallContext.Owner); an instance created from it records the key as
+	// its creator (#21056).
+	Owner string
 }
 
 // Resolve resolves the scope against ctx: the instance key, the
@@ -86,6 +96,7 @@ type ResolvedScope struct {
 // weaker than the scope asked for.
 func (s Scope) Resolve(ctx CallContext) ResolvedScope {
 	rs := s.resolve(ctx)
+	rs.Owner = ctx.Owner
 	if ctx.Cwd != "" {
 		rs.Cwd = canonical(ctx.Cwd)
 	}

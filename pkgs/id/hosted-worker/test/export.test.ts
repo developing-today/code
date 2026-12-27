@@ -18,6 +18,7 @@ import { bytesToHex, importIdKey, type IdKey } from "../src/ed25519.ts";
 import { signEvent, type SignedEvent } from "../src/event.ts";
 import { encodeBatch } from "../src/bridge-session.ts";
 import type { CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
+import { installEmptyB02Snapshot } from "./b02-fixture.ts";
 
 const BINDING = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const FIXTURE_PATH = new URL("./fixtures/hosted-export-sets.json", import.meta.url);
@@ -83,7 +84,9 @@ function makeDO(sql: Sql, bucket: Bucket, env: Record<string, unknown> = {}) {
     storage: { sql },
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
   };
-  return new UserDO(state as never, { BLOBS_US: bucket, ...env } as never);
+  const doA = new UserDO(state as never, { BLOBS_US: bucket, ...env } as never);
+  installEmptyB02Snapshot(sql, BINDING);
+  return doA;
 }
 
 function routed(path: string, irohHex: string | null, init: RequestInit = {}): Request {
@@ -217,7 +220,15 @@ test("export production: seeded DO yields the §6 sets, pinned to the fixture", 
   const { doA, key, events, blobHashes } = await seedStore();
   const res = await callExport(doA, key);
   assert.equal(res.status, 200);
-  const wire = (await res.json()) as WireSets;
+  const { watermarks, ...wire } = (await res.json()) as WireSets & {
+    watermarks: { events: { residency: string; watermark: number }; state: number };
+  };
+
+  // Two-source export (#15538): the event watermark (a DO-resident
+  // log's applied events) and the DO state watermark, stamped beside
+  // the sets. The sets alone are the cross-language fixture.
+  assert.deepEqual(watermarks.events, { residency: "do", watermark: 4 });
+  assert.ok(Number.isSafeInteger(watermarks.state) && watermarks.state >= 1, "the DO head the export read at");
 
   assert.equal(wire.object_count, 4);
   assert.equal(wire.blob_count, 2);

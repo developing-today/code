@@ -35,6 +35,35 @@ use atlas_core::{
 };
 use serde_json::Value as Json;
 
+/// The Python oracle records per-hit `sensitivity` labels in the legacy
+/// ladder spellings (`shareable`, `personal`, ...). Since #19274 the Rust
+/// envelope emits the canonical rung names (#13506), so the parity diff
+/// maps the recorded labels onto their canonical names. Unknown labels
+/// stay as recorded, as the Rust side keeps them.
+fn canonical_sensitivity(want: &Json) -> Json {
+    match want {
+        Json::Object(map) => Json::Object(
+            map.iter()
+                .map(|(key, value)| {
+                    let value = match (key.as_str(), value) {
+                        ("sensitivity", Json::String(label)) => {
+                            atlas_core::filters::Sensitivity::from_published_name(label)
+                                .map_or_else(
+                                    || value.clone(),
+                                    |rung| Json::String(rung.canonical_name().to_owned()),
+                                )
+                        }
+                        _ => canonical_sensitivity(value),
+                    };
+                    (key.clone(), value)
+                })
+                .collect(),
+        ),
+        Json::Array(items) => Json::Array(items.iter().map(canonical_sensitivity).collect()),
+        other => other.clone(),
+    }
+}
+
 fn fixtures_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures")
 }
@@ -248,14 +277,24 @@ fn local_search_envelopes_match_python() {
     for case in exp["search_cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
         let (opts, f) = case_request(name);
-        let got =
+        let mut got =
             run_search(&be, &embedder, &f, &opts).unwrap_or_else(|e| panic!("case {name}: {e}"));
+        // The Python oracle predates the query-as-data design
+        // (#18607, section 6.3): every Rust envelope now also
+        // carries the additive `versions` short form, which the
+        // recorded Python envelopes cannot contain. Additive keys
+        // are invisible to readers under the section C doctrine,
+        // so the parity diff ignores it.
+        got.as_object_mut()
+            .expect("envelope is an object")
+            .remove("versions");
+        let want = canonical_sensitivity(&case["envelope"]);
         assert_eq!(
             got,
-            case["envelope"],
+            want,
             "case {name} envelope mismatch\nrust: {}\npython: {}",
             serde_json::to_string_pretty(&got).unwrap(),
-            serde_json::to_string_pretty(&case["envelope"]).unwrap(),
+            serde_json::to_string_pretty(&want).unwrap(),
         );
     }
 }
@@ -307,7 +346,12 @@ fn local_get_chunk_matches_python() {
             other => panic!("unknown case {other}"),
         };
         let got = run_get_chunk(&be, cid, neighbors).expect("get chunk");
-        assert_eq!(got, case["envelope"], "case {}", case["name"]);
+        assert_eq!(
+            got,
+            canonical_sensitivity(&case["envelope"]),
+            "case {}",
+            case["name"]
+        );
     }
 }
 

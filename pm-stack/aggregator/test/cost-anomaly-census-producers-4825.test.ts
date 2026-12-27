@@ -24,9 +24,7 @@ const WEEK: CensusWindow = {
   windowStart: "2026-10-05T00:00:00.000Z",
   windowEnd: "2026-10-12T00:00:00.000Z",
 };
-const FULL_WEEK: SourceCoverageSpan[] = [
-  { from: "2026-10-05T00:00:00Z", to: "2026-10-12T00:00:00Z", status: "ok" },
-];
+const FULL_WEEK: SourceCoverageSpan[] = [{ from: "2026-10-05T00:00:00Z", to: "2026-10-12T00:00:00Z", status: "ok" }];
 const OK: CensusSource = { status: "ok", coverage: FULL_WEEK };
 
 const tokens = (input: number, over: Partial<SpendTokens> = {}): SpendTokens => ({
@@ -140,11 +138,7 @@ test("root census from a non-ok source certifies nothing", () => {
 });
 
 test("root census with a corrupt fact downgrades coverage", () => {
-  const census = rootSessionCensus(
-    [fact(), fact({ rootSessionId: "root-b", tokens: tokens(-5) })],
-    WEEK,
-    OK,
-  );
+  const census = rootSessionCensus([fact(), fact({ rootSessionId: "root-b", tokens: tokens(-5) })], WEEK, OK);
   expect(certifiedBusiestRoot(census)(spend())?.coverage).toBe("partial");
 });
 
@@ -222,10 +216,6 @@ test("closure census from a truncated read certifies nothing", () => {
 });
 
 test("closure census with an unparseable timestamp downgrades coverage", () => {
-  const census = closureCensus(
-    [{ scopeKind: "epic", scopeId: "epic-1", closedAt: ["not-a-date"] }],
-    WEEK,
-    true,
-  );
+  const census = closureCensus([{ scopeKind: "epic", scopeId: "epic-1", closedAt: ["not-a-date"] }], WEEK, true);
   expect(certifiedClosedChildren(census)(spend())?.coverage).toBe("partial");
 });

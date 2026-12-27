@@ -74,7 +74,7 @@ impl SearchBackend for StubBackend {
     fn branch_pools(&self, q: &BranchQuery, filters: &Filters) -> Result<BranchPools, CoreError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         // A secret-bearing chunk exists only above the personal ceiling.
-        let ids: Vec<i64> = if filters.max_sensitivity == atlas_core::Sensitivity::SecretBearing {
+        let ids: Vec<i64> = if filters.max_sensitivity == atlas_core::Sensitivity::Sensitive {
             vec![1, 3]
         } else {
             vec![1, 2]
@@ -168,6 +168,7 @@ fn start() -> Harness {
         shards: None,
         shard_refresh: std::time::Duration::from_secs(60),
         source_registry: None,
+        stage_registry: None,
     };
     let handle = start_server(settings, engine).expect("service starts on loopback");
     Harness {
@@ -373,8 +374,9 @@ fn the_server_clamps_the_requested_ceiling_to_the_clients_cap() {
         Some(&jt),
         None,
     );
+    // The canonical wire spelling for the personal rung is "internal" (#13506).
     assert_eq!(
-        status.body["effective_ceiling"], "personal",
+        status.body["effective_ceiling"], "internal",
         "{}",
         status.body
     );

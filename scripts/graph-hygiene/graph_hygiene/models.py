@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections import deque
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
 import json
+from collections import deque
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,13 +19,13 @@ def parse_iso_utc(raw: str) -> datetime:
         cleaned = cleaned[:-1] + "+00:00"
     dt = datetime.fromisoformat(cleaned)
     if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
 
 
 def _require_dict(value: Any, context: str) -> dict[str, Any]:
     if not isinstance(value, dict):
-        raise ValueError(f"{context} must be a JSON object, got {type(value).__name__}")
+        raise ValueError(f"{context} must be a JSON object, got {type(value).__name__}")  # noqa: TRY004
     return value
 
 
@@ -34,7 +34,9 @@ def _require_int_field(data: dict[str, Any], field_name: str, context: str) -> i
         raise ValueError(f"{context} missing required integer field {field_name!r}")
     raw = data[field_name]
     if isinstance(raw, bool) or not isinstance(raw, int):
-        raise ValueError(f"{context} field {field_name!r} must be an integer, got {raw!r}")
+        raise ValueError(  # noqa: TRY004
+            f"{context} field {field_name!r} must be an integer, got {raw!r}"
+        )
     return raw
 
 
@@ -42,14 +44,13 @@ def _require_list(value: Any, context: str) -> list[Any]:
     if value is None:
         return []
     if not isinstance(value, list):
-        raise ValueError(f"{context} must be a list, got {type(value).__name__}")
+        raise ValueError(f"{context} must be a list, got {type(value).__name__}")  # noqa: TRY004
     return value
-
 
 
 def utc_now_iso(now: datetime | None = None) -> str:
     """Return an ISO-8601 UTC string formatted with trailing Z."""
-    dt = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    dt = (now or datetime.now(UTC)).astimezone(UTC)
     return dt.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
@@ -75,7 +76,9 @@ class LabelRef:
         obj = _require_dict(data, "Label entry")
         name = obj.get("name")
         if not isinstance(name, str) or not name:
-            raise ValueError(f"Label entry missing non-empty string field 'name': {obj!r}")
+            raise ValueError(
+                f"Label entry missing non-empty string field 'name': {obj!r}"
+            )
         return cls(
             id=str(obj.get("id") or ""),
             name=name,
@@ -86,13 +89,20 @@ class LabelRef:
 
 @dataclass(frozen=True)
 class IssueRef:
-    """Lightweight reference to a related issue (blocker, dependent, parent, child)."""
+    """Lightweight reference to a related issue (blocker, dependent, parent, child).
+
+    Carries the endpoint's `labels` so planners and the executor can evaluate the
+    hard safety-stop / review guards on the SPECIFIC endpoint an action acts on —
+    including CLOSED endpoints (closed sub-issues, closed blockers) that never
+    appear as full `IssueNode`s in an open-issues snapshot.
+    """
 
     id: str
     number: int
     state: str
     title: str = ""
     closed_at: str | None = None
+    labels: list[str] = field(default_factory=list)
 
     @property
     def is_open(self) -> bool:
@@ -102,6 +112,10 @@ class IssueRef:
     def is_closed(self) -> bool:
         return self.state.upper() == "CLOSED"
 
+    @property
+    def label_set(self) -> frozenset[str]:
+        return frozenset(self.labels)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
@@ -109,6 +123,7 @@ class IssueRef:
             "state": self.state,
             "title": self.title,
             "closed_at": self.closed_at,
+            "labels": list(self.labels),
         }
 
     @classmethod
@@ -121,6 +136,9 @@ class IssueRef:
             state=str(obj.get("state") or "OPEN").upper(),
             title=str(obj.get("title") or ""),
             closed_at=obj.get("closed_at") or obj.get("closedAt"),
+            labels=[
+                str(x) for x in _require_list(obj.get("labels"), "IssueRef.labels")
+            ],
         )
 
 
@@ -261,13 +279,16 @@ class IssueNode:
         obj = _require_dict(data, "Issue entry")
         number = _require_int_field(obj, "number", "Issue entry")
         blocked_by = [
-            IssueRef.from_dict(x) for x in _require_list(obj.get("blocked_by"), "Issue.blocked_by")
+            IssueRef.from_dict(x)
+            for x in _require_list(obj.get("blocked_by"), "Issue.blocked_by")
         ]
         blocking = [
-            IssueRef.from_dict(x) for x in _require_list(obj.get("blocking"), "Issue.blocking")
+            IssueRef.from_dict(x)
+            for x in _require_list(obj.get("blocking"), "Issue.blocking")
         ]
         sub_issues = [
-            IssueRef.from_dict(x) for x in _require_list(obj.get("sub_issues"), "Issue.sub_issues")
+            IssueRef.from_dict(x)
+            for x in _require_list(obj.get("sub_issues"), "Issue.sub_issues")
         ]
         parent_raw = obj.get("parent")
         if parent_raw is None:
@@ -279,10 +300,13 @@ class IssueNode:
                 f"Issue.parent must be a JSON object or null, got {type(parent_raw).__name__}"
             )
         comments = [
-            CommentRef.from_dict(c) for c in _require_list(obj.get("comments"), "Issue.comments")
+            CommentRef.from_dict(c)
+            for c in _require_list(obj.get("comments"), "Issue.comments")
         ]
         labels = [str(x) for x in _require_list(obj.get("labels"), "Issue.labels")]
-        assignees = [str(x) for x in _require_list(obj.get("assignees"), "Issue.assignees")]
+        assignees = [
+            str(x) for x in _require_list(obj.get("assignees"), "Issue.assignees")
+        ]
 
         raw_updated_at = obj.get("updated_at")
         if raw_updated_at is None:
@@ -306,7 +330,9 @@ class IssueNode:
             sub_issues=sub_issues,
             sub_issues_total=int(obj.get("sub_issues_total", len(sub_issues))),
             sub_issues_completed=int(
-                obj.get("sub_issues_completed", sum(1 for s in sub_issues if s.is_closed))
+                obj.get(
+                    "sub_issues_completed", sum(1 for s in sub_issues if s.is_closed)
+                )
             ),
             deps_open_blocked_by=int(
                 obj.get("deps_open_blocked_by", sum(1 for b in blocked_by if b.is_open))
@@ -314,7 +340,9 @@ class IssueNode:
             deps_open_blocking=int(
                 obj.get("deps_open_blocking", sum(1 for b in blocking if b.is_open))
             ),
-            deps_total_blocked_by=int(obj.get("deps_total_blocked_by", len(blocked_by))),
+            deps_total_blocked_by=int(
+                obj.get("deps_total_blocked_by", len(blocked_by))
+            ),
             deps_total_blocking=int(obj.get("deps_total_blocking", len(blocking))),
             comments=comments,
         )
@@ -329,6 +357,46 @@ class GraphSnapshot:
     issues: dict[int, IssueNode] = field(default_factory=dict)
     labels_by_name: dict[str, LabelRef] = field(default_factory=dict)
     pull_requests: dict[int, dict[str, Any]] = field(default_factory=dict)
+
+    def referenced_numbers_not_in_snapshot(self) -> list[int]:
+        """Numbers appearing only as relation refs (blockedBy/blocking/parent/subIssues).
+
+        These endpoints — typically CLOSED issues — have no `IssueNode` of their own,
+        so their labels can only travel on their `IssueRef`s.
+        """
+        nums: set[int] = set()
+        for node in self.issues.values():
+            for ref in (*node.blocked_by, *node.blocking, *node.sub_issues):
+                if ref.number not in self.issues:
+                    nums.add(ref.number)
+            if node.parent is not None and node.parent.number not in self.issues:
+                nums.add(node.parent.number)
+        return sorted(nums)
+
+    def enrich_ref_labels(self, labels_by_number: dict[int, list[str]]) -> int:
+        """Fill relation-ref labels from a targeted fetch; returns refs enriched.
+
+        Only refs whose endpoint is absent as a full `IssueNode` are touched —
+        node-backed endpoints are evaluated from their node, never from a ref copy.
+        """
+        if not labels_by_number:
+            return 0
+        enriched = 0
+
+        def _fill(ref: IssueRef) -> IssueRef:
+            nonlocal enriched
+            if ref.number in self.issues or ref.number not in labels_by_number:
+                return ref
+            enriched += 1
+            return replace(ref, labels=list(labels_by_number[ref.number]))
+
+        for node in self.issues.values():
+            node.blocked_by = [_fill(r) for r in node.blocked_by]
+            node.blocking = [_fill(r) for r in node.blocking]
+            node.sub_issues = [_fill(r) for r in node.sub_issues]
+            if node.parent is not None:
+                node.parent = _fill(node.parent)
+        return enriched
 
     def open_issues(self) -> list[IssueNode]:
         return [self.issues[n] for n in sorted(self.issues) if self.issues[n].is_open]
@@ -377,8 +445,12 @@ class GraphSnapshot:
             "repo": self.repo,
             "captured_at_utc": self.captured_at_utc,
             "issues": [self.issues[n].to_dict() for n in sorted(self.issues)],
-            "labels": [self.labels_by_name[k].to_dict() for k in sorted(self.labels_by_name)],
-            "pull_requests": [self.pull_requests[n] for n in sorted(self.pull_requests)],
+            "labels": [
+                self.labels_by_name[k].to_dict() for k in sorted(self.labels_by_name)
+            ],
+            "pull_requests": [
+                self.pull_requests[n] for n in sorted(self.pull_requests)
+            ],
         }
 
     @classmethod
@@ -430,7 +502,9 @@ class GraphSnapshot:
                 try:
                     pr_num = int(k)
                 except (TypeError, ValueError) as exc:
-                    raise ValueError(f"Pull request map key must be an integer, got {k!r}") from exc
+                    raise ValueError(
+                        f"Pull request map key must be an integer, got {k!r}"
+                    ) from exc
                 pull_requests[pr_num] = dict(pr_obj)
         elif isinstance(raw_prs, list):
             for pr in raw_prs:

@@ -2,12 +2,15 @@ import { describe, expect, test } from "bun:test";
 import {
   applyInequalityFilters,
   bandIndex,
+  bandSettings,
   chartClickSuppressed,
   clampChartView,
   computeRecommendations,
   effectiveChartView,
   gapMetrics,
   logEdges,
+  mergeScoreBands,
+  normalizeBandFractions,
   panChartView,
   paretoSet,
   parseChartViewBox,
@@ -15,6 +18,8 @@ import {
   projectTask,
   resetChartView,
   scoreEdges,
+  splitScoreBand,
+  uniformBandFractions,
   zoomChartView,
   applyDominanceFilters,
   baselineRatios,
@@ -34,6 +39,14 @@ import {
   providerFacets,
   filterByProviders,
 } from "../src/assets/aa-explorer-computations.js";
+
+function referenceBandIndex(value: number, edges: number[]): number {
+  for (let index = 0; index < edges.length - 1; index++) {
+    const inLastBand = index === edges.length - 2;
+    if (value >= edges[index] && (inLastBand ? value <= edges[index + 1] : value < edges[index + 1])) return index;
+  }
+  return -1;
+}
 
 describe("Cost Explorer browser computations", () => {
   test("percentile ranks split ties and respect the better direction", () => {
@@ -96,6 +109,139 @@ describe("Cost Explorer browser computations", () => {
     expect(bandIndex(31, linear)).toBe(-1);
   });
 
+  test("normalized score boundaries match the reference partitioner", () => {
+    // Oracle: each visible score belongs to exactly one left-inclusive,
+    // right-exclusive interval; the final interval includes its upper edge.
+    const scores = [0, 10, 20, 40, 70, 100];
+    const rows = scores.map((score) => ({ score }));
+    const fractions = [0, 0.2, 0.65, 1];
+    const edges = scoreEdges(rows, 3, fractions);
+    const reference = edges
+      .slice(0, -1)
+      .map((_, index) => rows.filter((row) => referenceBandIndex(row.score, edges) === index).map((row) => row.score));
+
+    expect(edges).toEqual([0, 20, 65, 100]);
+    expect(reference).toEqual([
+      [0, 10],
+      [20, 40],
+      [70, 100],
+    ]);
+    expect(reference.flat().sort((a, b) => a - b)).toEqual(scores);
+  });
+
+  test("recommendations use custom normalized score boundaries", () => {
+    // Oracle: reference partition membership from the normalized intervals;
+    // recommendation tuning must consume the same bands.
+    const points = [0, 10, 20, 40, 70, 100].map((score) => ({
+      key: String(score),
+      score,
+      cost: score + 1,
+      time: score + 10,
+      creator: "Lab",
+    }));
+    const result = computeRecommendations(
+      points,
+      {
+        allow: 5,
+        speedPriority: 50,
+        priceAllow: 500,
+        slowAllow: 2,
+        altWindow: 2,
+        diversity: "none",
+        dominance: "none",
+        perBand: 5,
+        maxCost: "",
+        maxSec: "",
+      },
+      3,
+      "Score",
+      {},
+      [0, 0.2, 0.65, 1],
+    );
+
+    expect(result.bands.map((band) => band.members.map((point) => point.score))).toEqual([
+      [0, 10],
+      [20, 40],
+      [70, 100],
+    ]);
+  });
+
+  test("custom recommendation topology retains empty bands for merging", () => {
+    const points = [
+      { key: "low", score: 0, cost: 1, time: 10, creator: "Lab" },
+      { key: "high", score: 100, cost: 2, time: 20, creator: "Lab" },
+    ];
+    const result = computeRecommendations(
+      points,
+      {
+        allow: 5,
+        speedPriority: 50,
+        priceAllow: 500,
+        slowAllow: 2,
+        altWindow: 2,
+        diversity: "none",
+        dominance: "none",
+        perBand: 5,
+        maxCost: "",
+        maxSec: "",
+      },
+      3,
+      "Score",
+      {},
+      [0, 0.25, 0.75, 1],
+    );
+
+    expect(result.bands.map((band) => band.tier)).toEqual([0, 1, 2]);
+    expect(result.bands.map((band) => band.members.map((point) => point.key))).toEqual([["low"], [], ["high"]]);
+  });
+
+  test("score-band split and merge preserve the reference partition", () => {
+    const cases = [
+      { scores: [0, 10, 20, 40, 70, 100], fractions: [0, 0.5, 1], index: 0 },
+      { scores: [0, 20, 20, 50, 70, 90, 100], fractions: [0, 0.4, 1], index: 1 },
+    ];
+    const referencePartition = (rows: Array<{ key: string; score: number }>, edges: number[]) =>
+      edges
+        .slice(0, -1)
+        .map((_, index) => rows.filter((row) => referenceBandIndex(row.score, edges) === index).map((row) => row.key));
+
+    for (const example of cases) {
+      const rows = example.scores.map((score, index) => ({ key: `row-${index}`, score }));
+      const originalEdges = scoreEdges(rows, example.fractions.length - 1, example.fractions);
+      const original = referencePartition(rows, originalEdges);
+      const split = splitScoreBand(rows, example.fractions, example.index);
+      expect(split.ok).toBe(true);
+      if (!split.ok) continue;
+
+      const splitEdges = scoreEdges(rows, split.fractions.length - 1, split.fractions);
+      const partition = referencePartition(rows, splitEdges);
+      expect(partition.length).toBe(original.length + 1);
+      expect(partition.every((band) => band.length > 0)).toBe(true);
+      expect(partition.slice(0, example.index)).toEqual(original.slice(0, example.index));
+      expect(partition.slice(example.index + 2)).toEqual(original.slice(example.index + 1));
+      expect(partition.flat().sort()).toEqual(rows.map((row) => row.key).sort());
+      expect(mergeScoreBands(split.fractions, example.index + 1)).toEqual(example.fractions);
+      expect(
+        referencePartition(
+          rows,
+          scoreEdges(rows, example.fractions.length - 1, mergeScoreBands(split.fractions, example.index + 1)!),
+        ),
+      ).toEqual(original);
+    }
+  });
+
+  test("invalid split boundaries are refused and old setups keep uniform bands", () => {
+    const rows = [{ score: 10 }, { score: 10 }, { score: 90 }, { score: 100 }];
+    const fractions = uniformBandFractions(2);
+    expect(splitScoreBand(rows, fractions, 0)).toMatchObject({ ok: false });
+    expect(mergeScoreBands(fractions, 1)).toBeNull();
+    const saved = JSON.parse(JSON.stringify({ bandFractions: [0, 0.25, 0.65, 1] }));
+    expect(normalizeBandFractions(saved.bandFractions)).toEqual([0, 0.25, 0.65, 1]);
+    expect(normalizeBandFractions(undefined)).toBeNull();
+    expect(normalizeBandFractions([0, 0.6, 0.5, 1])).toBeNull();
+    expect(uniformBandFractions(3)).toEqual([0, 1 / 3, 2 / 3, 1]);
+  });
+
   test("recommendation ranking keeps the hand-checked Luna task example", () => {
     const points = [
       { key: "low", score: 70, cost: 0.5, time: 500, creator: "Other lab" },
@@ -149,6 +295,36 @@ describe("Cost Explorer browser computations", () => {
 
     const missingCacheRate = { name: "GPT-6 Luna", rate: { bands: [{ window: "peak", input: 0.75, output: 4.5 }] } };
     expect(projectTask(missingCacheRate, settings, [point], []).cost).toBeNull();
+  });
+
+  test("throughput and latency factors scale only their named measured-time terms", () => {
+    const settings = {
+      turns: 3,
+      inputTokens: 20_000,
+      answerTokens: 2_000,
+      thinkingTokens: 4_000,
+      cacheReadPct: 50,
+      writesPct: 0,
+      overheadSec: 10,
+      window: "peak",
+      throughputFactor: 1,
+      latencyFactor: 1,
+    };
+    const luna = {
+      name: "GPT-6 Luna",
+      rate: { bands: [{ window: "peak", input: 0.75, cacheRead: 0.075, output: 4.5 }] },
+    };
+    const point = { family: "GPT-6 Luna", tps: 145, ttft: 93.76 };
+    const baseline = projectTask(luna, settings, [point], []);
+    const fasterThroughput = projectTask(luna, { ...settings, throughputFactor: 2 }, [point], []);
+    const higherLatency = projectTask(luna, { ...settings, latencyFactor: 2 }, [point], []);
+
+    // Oracle: time = turns × (TTFT × latency factor + answer / (TPS × throughput factor) + overhead).
+    expect(baseline.time).toBeCloseTo(352.66, 1);
+    expect(fasterThroughput.time).toBeCloseTo(331.97, 1);
+    expect(higherLatency.time).toBeCloseTo(633.94, 1);
+    expect(fasterThroughput.cost).toBe(baseline.cost);
+    expect(higherLatency.cost).toBe(baseline.cost);
   });
 });
 
@@ -584,5 +760,86 @@ describe("provider-level selection/filtering (#9853 item 4)", () => {
     expect(filterByProviders(rows, new Set(["anthropic"])).map((p) => p.key)).toEqual(want);
     expect(filterByProviders(rows, { anthropic: true, openai: false }).map((p) => p.key)).toEqual(want);
     expect(filterByProviders(rows, ["anthropic", "openai"]).map((p) => p.key)).toEqual(["a1", "o1", "a2"]);
+  });
+});
+
+describe("per-band recommendation overrides (#1400 Tune this band)", () => {
+  const R = {
+    allow: 5,
+    speedPriority: 85,
+    priceAllow: 500,
+    slowAllow: 2,
+    altWindow: 2,
+    diversity: "none",
+    dominance: "none",
+    perBand: 3,
+    maxCost: "",
+    maxSec: "",
+  };
+  // Two tiers over 70..100: tier 0 is [70, 85), tier 1 is [85, 100].
+  const points = [
+    { key: "low-cheap", score: 70, cost: 0.1, time: 400, creator: "A" },
+    { key: "low-fast", score: 72, cost: 0.3, time: 100, creator: "B" },
+    { key: "top", score: 100, cost: 0.2, time: 280, creator: "C" },
+    { key: "near", score: 96, cost: 0.15, time: 300, creator: "D" },
+  ];
+
+  test("an empty or absent override inherits every global setting", () => {
+    const base = computeRecommendations(points, R, 2, "Intelligence");
+    const same = computeRecommendations(points, R, 2, "Intelligence", { "0": { allow: "", maxCost: null } });
+    expect(same.bands.map((b) => b.picks.map((r) => r.p.key))).toEqual(
+      base.bands.map((b) => b.picks.map((r) => r.p.key)),
+    );
+    expect(same.bands.every((b) => b.overridden.length === 0)).toBe(true);
+    expect(same.bands.map((b) => b.tier)).toEqual([0, 1]);
+  });
+
+  test("an override changes only its own tier", () => {
+    const tuned = computeRecommendations(points, R, 2, "Intelligence", { "1": { allow: 1 } });
+    const top = tuned.bands.find((b) => b.tier === 1);
+    const low = tuned.bands.find((b) => b.tier === 0);
+    // allow 1 drops "near" (96 < 100 - 1) from the top tier only.
+    expect(top?.decision.near).toBe("Below near-top score floor");
+    expect(top?.floor).toBe(99);
+    expect(top?.overridden).toEqual(["allow"]);
+    expect(low?.overridden).toEqual([]);
+    expect(low?.picks.map((r) => r.p.key)).toEqual(["low-fast"]);
+    expect(low?.decision["low-cheap"]).toBe("Slower than relative speed limit");
+  });
+
+  test("a band-local absolute limit applies, and none lifts the global one in that band only", () => {
+    const capped = computeRecommendations(points, R, 2, "Intelligence", { "0": { maxCost: "0.2" } });
+    expect(capped.bands.find((b) => b.tier === 0)?.decision["low-fast"]).toBe("Above the absolute price limit");
+    expect(capped.bands.find((b) => b.tier === 1)?.decision.top).toBe("Recommended");
+
+    const globalCap = { ...R, maxCost: 0.18 };
+    const lifted = computeRecommendations(points, globalCap, 2, "Intelligence", { "1": { maxCost: "none" } });
+    expect(lifted.bands.find((b) => b.tier === 1)?.decision.top).toBe("Recommended");
+    expect(lifted.bands.find((b) => b.tier === 0)?.decision["low-fast"]).toBe("Above the absolute price limit");
+  });
+
+  test("per-band cap and unreadable values", () => {
+    const one = computeRecommendations(points, R, 2, "Intelligence", { "1": { perBand: "1" } });
+    expect(one.bands.find((b) => b.tier === 1)?.picks.map((r) => r.p.key)).toEqual(["top"]);
+    expect(one.bands.find((b) => b.tier === 1)?.decision.near).toBe("Not selected — band cap reached");
+    const twoTop = computeRecommendations(points, R, 2, "Intelligence");
+    expect(twoTop.bands.find((b) => b.tier === 1)?.picks).toHaveLength(2);
+    const bad = bandSettings(
+      R,
+      { "0": { allow: "lots", priceAllow: -5, speedPriority: "none", diversity: "lab", bogus: 1 } },
+      0,
+    );
+    expect(bad.overridden).toEqual(["diversity"]);
+    expect(bad.settings.allow).toBe(5);
+    expect(bad.settings.priceAllow).toBe(500);
+    expect(bad.settings.speedPriority).toBe(85);
+    expect(bad.settings).not.toHaveProperty("bogus");
+    // The global settings object is never mutated.
+    expect(R.diversity).toBe("none");
+  });
+
+  test("inherited keys from the prototype are not overrides", () => {
+    const proto = Object.create({ "0": { allow: 0 } });
+    expect(bandSettings(R, proto, 0).overridden).toEqual([]);
   });
 });

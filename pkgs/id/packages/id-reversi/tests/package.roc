@@ -1,0 +1,1 @@
+package [Consumer] { reversi: "../package.roc" }

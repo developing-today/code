@@ -90,10 +90,11 @@ impl AccountKind {
     }
 }
 
-/// The creation-fixed account flags the factory sets, mirroring the
-/// `TigerBeetle` account flags the design names (section 3.2).
-/// (`linked` is a batching flag, not an account property the
-/// factory decides, so it is not represented here.)
+/// The creation-fixed account flags the factory sets.
+///
+/// They mirror the `TigerBeetle` account flags the design names
+/// (section 3.2). (`linked` is a batching flag, not an account
+/// property the factory decides, so it is not represented here.)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AccountFlags {
     /// Reject a transfer that would make debits exceed credits

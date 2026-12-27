@@ -1,8 +1,11 @@
-// Worker surface tests for fleet-conductor-hosted (#16851 scaffold).
-// Oracle: the scaffold's contract — /health reports store
-// reachability, /driver fails closed until callers are provisioned
-// and then returns the lease row with the handover rule's holder,
-// and the cron handler writes a heartbeat and nothing else.
+// Worker surface tests for fleet-conductor-hosted (#16851).
+// Oracle: the control plane's contract — /health reports store
+// reachability, the authenticated doors fail closed until callers
+// are provisioned, the lease moves only under the handover rule
+// (no pre-emption, holder-only release, cycles recorded only for
+// the lease holder), and the cron is the hosted driver: it claims,
+// records one cycle per held tick, and stands down untouched when
+// another driver holds a live lease.
 import { describe, expect, test } from "bun:test";
 import { handleFetch, handleScheduled, type Env } from "../src/index.ts";
 import { sha256Hex } from "../src/auth.ts";
@@ -82,15 +85,173 @@ describe("driver door", () => {
   });
 });
 
-describe("cron heartbeat", () => {
-  test("writes one heartbeat naming the observed holder, and no other meta", async () => {
+describe("cron hosted driver cycle", () => {
+  test("a held tick claims the lease, records one cycle, and heartbeats", async () => {
     const db = new FakeD1({ id: 1, driver: "hosted", lease_until: FUTURE });
     await handleScheduled({ cron: "*/15 * * * *" }, { DB: db });
+    expect(db.cycles.length).toBe(1);
+    expect(db.cycles[0].driver).toBe("hosted");
+    expect(db.cursors.get("last_hosted_cycle")).toBe(db.cycles[0].cycle_id);
     expect(db.meta.size).toBe(1);
     const hb = db.meta.get("last_cron");
     expect(hb).toBeDefined();
     const value = JSON.parse(hb!.value) as { cron: string; driver: string | null };
     expect(value.cron).toBe("*/15 * * * *");
     expect(value.driver).toBe("hosted");
+  });
+
+  test("an unclaimed store is claimed by the hosted tick", async () => {
+    const db = new FakeD1({ id: 1, driver: null, lease_until: null });
+    await handleScheduled({ cron: "*/15 * * * *" }, { DB: db });
+    expect(db.driverRow?.driver).toBe("hosted");
+    expect(db.cycles.length).toBe(1);
+  });
+
+  test("a tick under another driver's live lease stands down: no claim, no cycle", async () => {
+    const db = new FakeD1({ id: 1, driver: "laptop", lease_until: FUTURE });
+    await handleScheduled({ cron: "*/15 * * * *" }, { DB: db });
+    expect(db.driverRow?.driver).toBe("laptop");
+    expect(db.cycles.length).toBe(0);
+    const hb = db.meta.get("last_cron");
+    const value = JSON.parse(hb!.value) as { driver: string | null };
+    expect(value.driver).toBe("laptop");
+  });
+
+  test("a lapsed lease is taken over by the hosted tick", async () => {
+    const db = new FakeD1({ id: 1, driver: "laptop", lease_until: PAST });
+    await handleScheduled({ cron: "*/15 * * * *" }, { DB: db });
+    expect(db.driverRow?.driver).toBe("hosted");
+    expect(db.cycles.length).toBe(1);
+    expect(db.cycles[0].driver).toBe("hosted");
+  });
+});
+
+async function envWithAllRoutes(db: FakeD1 | undefined, token: string): Promise<Env> {
+  const sha = await sha256Hex(token);
+  return {
+    DB: db,
+    VERSION: "test-version",
+    CALLER_TOKEN_SHA256: {
+      [sha]: { label: "test", routes: ["driver:read", "driver:write", "cycles:read", "cycles:write"], active: true },
+    },
+  };
+}
+
+function authed(url: string, token: string, init: RequestInit = {}): Request {
+  return new Request(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.headers ?? {}) } });
+}
+
+function postJson(url: string, token: string, body: unknown): Request {
+  return authed(url, token, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+describe("driver claim and release door", () => {
+  test("claim takes an unclaimed lease and names the claimant holder", async () => {
+    const db = new FakeD1({ id: 1, driver: null, lease_until: null });
+    const env = await envWithAllRoutes(db, "tok");
+    const res = await handleFetch(postJson("https://x/driver/claim", "tok", { driver: "laptop" }), env);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { claimed: boolean; holder: string | null };
+    expect(body.claimed).toBe(true);
+    expect(body.holder).toBe("laptop");
+  });
+
+  test("claim never pre-empts another driver's live lease", async () => {
+    const db = new FakeD1({ id: 1, driver: "hosted", lease_until: FUTURE });
+    const env = await envWithAllRoutes(db, "tok");
+    const res = await handleFetch(postJson("https://x/driver/claim", "tok", { driver: "laptop" }), env);
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { claimed: boolean; holder: string | null };
+    expect(body.claimed).toBe(false);
+    expect(body.holder).toBe("hosted");
+    expect(db.driverRow?.driver).toBe("hosted");
+  });
+
+  test("claim succeeds on a lapsed lease (takeover only on expiry)", async () => {
+    const db = new FakeD1({ id: 1, driver: "hosted", lease_until: PAST });
+    const env = await envWithAllRoutes(db, "tok");
+    const res = await handleFetch(postJson("https://x/driver/claim", "tok", { driver: "laptop" }), env);
+    expect(res.status).toBe(200);
+    expect(db.driverRow?.driver).toBe("laptop");
+  });
+
+  test("release works only for the holder", async () => {
+    const db = new FakeD1({ id: 1, driver: "laptop", lease_until: FUTURE });
+    const env = await envWithAllRoutes(db, "tok");
+    const wrong = await handleFetch(postJson("https://x/driver/release", "tok", { driver: "hosted" }), env);
+    expect(wrong.status).toBe(409);
+    expect(db.driverRow?.driver).toBe("laptop");
+    const right = await handleFetch(postJson("https://x/driver/release", "tok", { driver: "laptop" }), env);
+    expect(right.status).toBe(200);
+    expect(db.driverRow?.driver).toBeNull();
+    expect(db.driverRow?.lease_until).toBeNull();
+  });
+
+  test("a read-scoped token cannot claim (route scope is enforced)", async () => {
+    const db = new FakeD1({ id: 1, driver: null, lease_until: null });
+    const env = await envWithCaller(db, "tok");
+    const res = await handleFetch(postJson("https://x/driver/claim", "tok", { driver: "laptop" }), env);
+    expect(res.status).toBe(401);
+    expect(db.driverRow?.driver).toBeNull();
+  });
+});
+
+describe("cycle record door", () => {
+  test("the lease holder records a cycle and reads it back", async () => {
+    const db = new FakeD1({ id: 1, driver: "laptop", lease_until: FUTURE });
+    const env = await envWithAllRoutes(db, "tok");
+    const rec = await handleFetch(
+      postJson("https://x/cycles", "tok", {
+        cycle_id: "laptop-1",
+        driver: "laptop",
+        started_at: "2026-12-01T10:00:00.000Z",
+        finished_at: "2026-12-01T10:01:00.000Z",
+        swept: 12,
+        dispatched: 2,
+        nudged: 1,
+        notes: "drill",
+      }),
+      env,
+    );
+    expect(rec.status).toBe(201);
+    const list = await handleFetch(authed("https://x/cycles", "tok"), env);
+    expect(list.status).toBe(200);
+    const body = (await list.json()) as { cycles: { cycle_id: string; swept: number }[] };
+    expect(body.cycles.length).toBe(1);
+    expect(body.cycles[0].cycle_id).toBe("laptop-1");
+    expect(body.cycles[0].swept).toBe(12);
+  });
+
+  test("a non-holder cannot record a cycle under its name", async () => {
+    const db = new FakeD1({ id: 1, driver: "hosted", lease_until: FUTURE });
+    const env = await envWithAllRoutes(db, "tok");
+    const rec = await handleFetch(
+      postJson("https://x/cycles", "tok", {
+        cycle_id: "laptop-1",
+        driver: "laptop",
+        started_at: "2026-12-01T10:00:00.000Z",
+      }),
+      env,
+    );
+    expect(rec.status).toBe(409);
+    expect(db.cycles.length).toBe(0);
+  });
+
+  test("a duplicate cycle_id is refused, never overwritten", async () => {
+    const db = new FakeD1({ id: 1, driver: "laptop", lease_until: FUTURE });
+    const env = await envWithAllRoutes(db, "tok");
+    const payload = { cycle_id: "laptop-1", driver: "laptop", started_at: "2026-12-01T10:00:00.000Z" };
+    expect((await handleFetch(postJson("https://x/cycles", "tok", payload), env)).status).toBe(201);
+    expect((await handleFetch(postJson("https://x/cycles", "tok", payload), env)).status).toBe(409);
+    expect(db.cycles.length).toBe(1);
+  });
+
+  test("the cycles door fails closed when unprovisioned", async () => {
+    const res = await handleFetch(new Request("https://x/cycles"), { DB: new FakeD1(null) });
+    expect(res.status).toBe(503);
   });
 });

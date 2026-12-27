@@ -122,6 +122,28 @@ Deploy needs (account-side, one time):
 3. Push a first queue snapshot:
    `curl -X POST <worker>/ingest-status -H "Authorization: Bearer $STATUS_INGEST_TOKEN" -d '{"queued":0,"claimed":0,"parked":0,"blocked":0}'`
 
+## Optional ledger transport (not activated)
+
+The default is still Turso HTTP (`LEDGER_BACKEND` absent or `turso`), with
+unchanged `TURSO_URL` / `TURSO_TOKEN` handling. A `D1GW` binding alone does
+not select D1. Explicit `LEDGER_BACKEND=d1-gateway` selects the same-account
+`d1-gateway` Worker's dedicated `VoiceLineGateway` entrypoint and calls
+`D1GW.pipeline("voice-line-ledger", body)` without a bearer token. That
+entrypoint accepts only the exact canonical `voice-line-ledger` name; the
+existing general-purpose `Gateway` remains broader and is not confined to this
+database. This boundary restricts the selected database, not caller identity.
+A missing RPC binding, unknown backend, RPC failure, SQL error, or incomplete
+execution list fails closed; there is no fallback write to Turso.
+
+This is transport support only: neither deployment config enables it. Before
+activation, verify the deployed gateway's named RPC entrypoint, refresh and
+verify the D1 copy, and arrange the binding/backend together through the
+versioned release flow. Verify a real ledger write in D1 before considering
+Turso retirement. Keep PR #16878's URL-only flip unmerged until its documented
+token prerequisite is met, or explicitly supersede that approach separately.
+Rollback after a D1 write must reconcile D1-only rows before returning to Turso;
+changing transport alone does not copy data.
+
 ## Protocol
 
 Client → server: binary PCM16LE frames; text control frames

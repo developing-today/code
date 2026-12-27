@@ -1,0 +1,29 @@
+[package]
+name = "id-firmware"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "ESP32 firmware skeleton for id (#5783 slice 2): closed-subset speaker against the #7976 FakeBroker, FakeDevice conformance as the acceptance gate"
+license = "MIT OR Apache-2.0"
+
+# Firmware skeleton (#5783 slice 2, design #8001 §6 slice 2): a workspace
+# member but deliberately NOT a default member, like id-hw-shell, so the
+# ordinary `id` build never acquires the firmware's dependency graph.
+#
+# The skeleton is host-buildable: the `host-test` feature enables the
+# FakeDevice conformance suite (tests/conformance.rs) that is this slice's
+# acceptance oracle. ESP-IDF target configuration lives in src/target.rs
+# as data, separated from the host-test support, so a host build never
+# picks up target settings and a target build never picks up the harness.
+# No board-specific behaviour and no memory or performance claims: the
+# journal capacity is a conformance-model setting, not a sizing claim.
+
+[features]
+# Host conformance harness: enables the FakeDevice conformance tests.
+host-test = []
+
+[dependencies]
+anyhow = "1"
+id = { path = "..", default-features = false, features = ["world"] }
+id-caps = { path = "../crates/id-caps", default-features = false }
+serde_json = "1"

@@ -1,0 +1,4 @@
+query: opencode muse-direct native provider effort parity 1825  mode: hybrid  backend: turso
+query_id: 01a24979-31b5-771d-8b1f-221246f1426c
+filters: {"max_sensitivity": "internal"}
+note: disclosure: context public-surface withheld 176 candidate(s) (context ceiling shareable, caller ceiling personal)

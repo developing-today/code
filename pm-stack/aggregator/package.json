@@ -12,6 +12,7 @@
     "backtest:quota-forecast": "bun run scripts/quota-forecast-backtest.ts",
     "measure:daytype-sufficiency": "bun run scripts/quota-daytype-sufficiency.ts",
     "shadow:daytype-adjustments": "bun run scripts/quota-daytype-shadow.ts",
+    "earnin:daytype-adjustments": "bun run scripts/quota-daytype-earnin.ts",
     "replay:quota-anomaly": "bun run scripts/quota-anomaly-replay.ts",
     "contract:check": "bun run scripts/check-contract-corpus.ts",
     "provenance:check": "bun run scripts/check-provenance-matrix.ts",
@@ -21,7 +22,7 @@
     "review:quota-weekly": "bun run scripts/quota-weekly-review.ts"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.65.2",
     "@tailwindcss/cli": "^4.3.5",
     "@types/bun": "latest",
     "daisyui": "^5.8.3",

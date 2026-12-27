@@ -10,7 +10,15 @@ Clients append `/v2/pipeline` as they do for Turso and send their existing
 `turso.<database>` token as the bearer; the Worker accepts a token when its
 SHA-256 is listed for that database in `TOKEN_SHA256` (wrangler.jsonc).
 Workers in the account can instead bind the `Gateway` entrypoint and call
-`env.D1GW.pipeline("<database>", body)`.
+`env.D1GW.pipeline("<database>", body)`. This existing entrypoint remains
+broad and is not restricted to voice-line callers. A separate
+`VoiceLineGateway` entrypoint is available to service bindings intended for the
+voice-line ledger; it accepts only the exact canonical name
+`voice-line-ledger` and delegates to that D1 binding. This is a database-name
+capability boundary, not caller identity or authorization. Using the class in a
+binding requires a separate deployment configuration change; this PR does not
+change bindings, database configuration, or backend selection. Changes to this
+Worker's source are included in its normal push-to-main auto-deployment flow.
 
 Semantics D1 imposes (see src/hrana.js): no batons, so nothing outlives one
 request (no TEMP tables across requests); `BEGIN ... COMMIT` inside one
@@ -18,11 +26,12 @@ pipeline, and Hrana batches shaped BEGIN / statements / conditional COMMIT /
 ROLLBACK, run as one atomic D1 batch; at most 100 bound parameters per
 statement and 100 KB per statement (D1 limits).
 
-Deploy: `.github/workflows/d1-gateway-deploy.yml` on every push to main that
-touches this directory (wrangler `versions upload`, then `versions deploy`);
-rollback by running the workflow with a version id. Locally:
-`nix run .#d1-gateway-deploy` with CLOUDFLARE_API_TOKEN and
-CLOUDFLARE_ACCOUNT_ID set.
+Deployments run through `.github/workflows/d1-gateway-deploy.yml` on pushes to
+main that touch this directory. The workflow builds and tests the Worker,
+stages a new version at 0%, checks that `/version` reports the merge commit,
+then promotes it to 100%. If that check fails, the previous version stays in
+service. To roll back, run the workflow manually with the existing version ID.
+Do not run `deploy.sh` directly; production deployments go through Actions.
 
 Copying a Turso database in: `infra/fleet-queue-backup/bin/export_to_d1.py
 --source-url https://<db>-dezren39.aws-us-east-1.turso.io --d1-name <db>`

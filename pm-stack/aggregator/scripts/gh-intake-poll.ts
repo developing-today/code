@@ -1,6 +1,15 @@
-// Phase-1 new-issue intake poll for #1480: list issues created since the
-// persisted watermark across the four repos, so the hourly orchestration
-// pass can assess, label, and comment on every new issue in the same pass.
+// New-issue and issue-comment intake poll for #1480: list issues created
+// (phase 1) and issue comments posted (phase 2) since the persisted
+// watermark across the four repos, so the hourly orchestration pass can
+// assess, label, and comment on every new issue, and read every new
+// comment on an open issue, in the same pass.
+//
+// Comments come back with a route: `directive` for the owner's own
+// comments (route to the owning lane, reflect any stated priority or
+// timeframe), `assess` for anyone else's (re-classify on state changes).
+// Machine-written comments (bots, agent notes, intake's own triage
+// comments, which carry INTAKE_COMMENT_MARKER) and comments on PRs or
+// closed issues are counted under `skipped`, not returned.
 //
 // Usage:
 //   bun run scripts/gh-intake-poll.ts poll [--state <file>] [--since <iso>] [--repos a/b,c/d]
@@ -19,11 +28,17 @@ import { readFile, writeFile } from "node:fs/promises";
 import {
   INTAKE_REPOS,
   advanceWatermark,
+  commentIssueNumber,
   isValidIsoTimestamp,
   loadState,
   saveState,
+  selectNewComments,
   selectNewIssues,
+  type CommentIntakeItem,
+  type CommentSkipCounts,
   type IntakeItem,
+  type IssueFacts,
+  type RawComment,
 } from "../src/intake.ts";
 
 function usageError(message: string): never {
@@ -34,7 +49,7 @@ function usageError(message: string): never {
 }
 
 function help(): void {
-  console.log("gh-intake-poll: phase-1 new-issue intake poll for #1480");
+  console.log("gh-intake-poll: new-issue and issue-comment intake poll for #1480");
   console.log("usage: gh-intake-poll.ts poll [--state <file>] [--since <iso>] [--repos a/b,c/d]");
   console.log("       gh-intake-poll.ts advance --to <iso> [--state <file>]");
   console.log("poll is read-only; advance moves the watermark forward only");
@@ -112,6 +127,39 @@ function pollRepo(repo: string, watermark: string): IntakeItem[] {
   return selectNewIssues(repo, raw, watermark);
 }
 
+/**
+ * Comments for one repo posted after the watermark, on open issues. The
+ * comments endpoint filters by update time, so rows are re-checked by
+ * creation time; each distinct issue is looked up once. A lookup failure
+ * fails the repo rather than returning a partial window.
+ */
+function pollComments(repo: string, watermark: string): { items: CommentIntakeItem[]; skipped: CommentSkipCounts } {
+  const mark = Date.parse(watermark);
+  const raw: RawComment[] = [];
+  const maxPages = 10;
+  for (let page = 1; page <= maxPages; page++) {
+    const batch = ghApi(
+      `repos/${repo}/issues/comments?since=${encodeURIComponent(watermark)}&sort=created&direction=asc&per_page=100&page=${page}`,
+    ) as RawComment[];
+    if (!Array.isArray(batch) || batch.length === 0) break;
+    if (page === maxPages && batch.length === 100) {
+      throw new Error(`poll exceeded ${maxPages * 100} comment results for ${repo}; refusing an incomplete window`);
+    }
+    raw.push(...batch);
+    if (batch.length < 100) break;
+  }
+  const facts = new Map<number, IssueFacts>();
+  for (const obj of raw) {
+    const created = typeof obj?.created_at === "string" ? Date.parse(obj.created_at) : Number.NaN;
+    const n = commentIssueNumber(obj);
+    if (n == null || !Number.isFinite(created) || created <= mark) continue;
+    if (facts.has(n)) continue;
+    const issue = ghApi(`repos/${repo}/issues/${n}`) as { state?: unknown; pull_request?: unknown };
+    facts.set(n, { open: issue?.state === "open", isPullRequest: issue?.pull_request != null });
+  }
+  return selectNewComments(repo, raw, watermark, facts);
+}
+
 async function cmdPoll(options: Map<string, string>): Promise<void> {
   const stateFile = resolveStateFile(options);
   const since = options.get("--since");
@@ -124,6 +172,8 @@ async function cmdPoll(options: Map<string, string>): Promise<void> {
   }
   const watermark = await readWatermark(stateFile, since);
   const items: IntakeItem[] = [];
+  const comments: CommentIntakeItem[] = [];
+  const skipped: CommentSkipCounts = { bot: 0, agent: 0, closedIssue: 0, pullRequest: 0, unknownIssue: 0 };
   const errors: { repo: string; error: string }[] = [];
   for (const repo of repos) {
     try {
@@ -131,9 +181,30 @@ async function cmdPoll(options: Map<string, string>): Promise<void> {
     } catch (err) {
       errors.push({ repo, error: (err as Error).message });
     }
+    try {
+      const selection = pollComments(repo, watermark);
+      comments.push(...selection.items);
+      for (const key of Object.keys(skipped) as (keyof CommentSkipCounts)[]) skipped[key] += selection.skipped[key];
+    } catch (err) {
+      errors.push({ repo, error: `comments: ${(err as Error).message}` });
+    }
   }
   items.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
-  console.log(JSON.stringify({ watermark, repos, count: items.length, items, errors }, null, 2));
+  comments.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0));
+  console.log(
+    JSON.stringify(
+      {
+        watermark,
+        repos,
+        count: items.length,
+        items,
+        comments: { count: comments.length, items: comments, skipped },
+        errors,
+      },
+      null,
+      2,
+    ),
+  );
   if (errors.length > 0) process.exit(1);
 }
 

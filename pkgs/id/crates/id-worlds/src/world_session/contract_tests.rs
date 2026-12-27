@@ -62,9 +62,12 @@ impl CheckedPeer {
     /// Every frame the host sends until it goes quiet.
     async fn drain(&mut self) -> Vec<Value> {
         let mut frames = Vec::new();
-        while let Ok(Some(text)) =
-            tokio::time::timeout(Duration::from_millis(300), self.from_server.recv()).await
-        {
+        // The first frame can take seconds on a loaded CI runner (the
+        // host verifies the bundle and compiles its program before it
+        // replies); only the quiet window between frames is short.
+        let mut wait = Duration::from_secs(10);
+        while let Ok(Some(text)) = tokio::time::timeout(wait, self.from_server.recv()).await {
+            wait = Duration::from_millis(300);
             let frame: Value = serde_json::from_str(&text).unwrap();
             self.check.server(&frame);
             self.seen
@@ -120,7 +123,7 @@ async fn a_full_joined_session_conforms_and_never_shows_the_seed() {
     let cap = guest.expose().to_owned();
 
     let mut peer = CheckedPeer::connect(svc.clone());
-    peer.say(json!({"type": "join", "capability": cap, "after": null}))
+    peer.say(json!({"type": "join", "capability": cap, "expected_module_hash": "ab".repeat(32), "after": null}))
         .await;
     peer.drain().await;
     assert_eq!(peer.check.phase(), Phase::Joined);
@@ -227,7 +230,8 @@ async fn the_journaled_vs_ephemeral_boundary_is_what_the_contract_says() {
     let (_, guest) = world.issue("ada", WorldScopes::GUEST).await.unwrap();
     let cap = guest.expose().to_owned();
     let mut peer = CheckedPeer::connect(svc.clone());
-    peer.say(json!({"type": "join", "capability": cap})).await;
+    peer.say(json!({"type": "join", "capability": cap, "expected_module_hash": "ab".repeat(32)}))
+        .await;
     peer.drain().await;
 
     let mut checked = 0;
@@ -293,8 +297,14 @@ async fn agent_profile_session_gets_scoped_diffs_and_stale_inputs_are_rejected()
     }
 
     let mut peer = CheckedPeer::connect(svc.clone());
-    peer.say(json!({"type": "join", "capability": cap, "after": null, "agent_profile": true}))
-        .await;
+    peer.say(json!({
+        "type": "join",
+        "capability": cap,
+        "expected_module_hash": "ab".repeat(32),
+        "after": null,
+        "agent_profile": true
+    }))
+    .await;
     let frames = peer.drain().await;
     let mut current_revision = newest_view_revision(&frames, u64::MAX);
     assert_ne!(
@@ -404,7 +414,7 @@ async fn a_human_session_gets_no_agent_profile_frames() {
     let cap = guest.expose().to_owned();
 
     let mut peer = CheckedPeer::connect(svc.clone());
-    peer.say(json!({"type": "join", "capability": cap, "after": null}))
+    peer.say(json!({"type": "join", "capability": cap, "expected_module_hash": "ab".repeat(32), "after": null}))
         .await;
     peer.drain().await;
     peer.say(json!({"type": "screen_subscribe", "event_classes": ["chat_posted"]}))
@@ -423,5 +433,108 @@ async fn a_human_session_gets_no_agent_profile_frames() {
             .any(|frame| frame["type"] == "semantic_diff" || frame["type"] == "screen_subscription"),
         "no agent-profile frames for a human session: {frames:?}"
     );
+    peer.assert_conforms();
+}
+
+#[cfg(feature = "sandbox-exec")]
+#[tokio::test]
+async fn apply_update_transcript_conforms_to_the_shell_contract() {
+    use ed25519_dalek::SigningKey;
+    use iroh_blobs::store::mem::MemStore;
+
+    let author = SigningKey::from_bytes(&[73; 32]);
+    let v1_wasm = include_bytes!("../../../../examples/roc-counter/counter.wasm").to_vec();
+    let mut v2_wasm = v1_wasm.clone();
+    v2_wasm.extend_from_slice(b"\x00\x05\x04test");
+
+    let v1 = crate::program_bundle::export(
+        v1_wasm,
+        crate::program_bundle::ProgramSpec {
+            name: "counter",
+            version: 1,
+            licence: Some("MIT"),
+            description: None,
+            categories: &[],
+            http_fetch_sources: &[],
+            level: None,
+        },
+        &author,
+    )
+    .unwrap();
+    let v2 = crate::program_bundle::export_with_changelog(
+        v2_wasm,
+        crate::program_bundle::ProgramSpec {
+            name: "counter",
+            version: 2,
+            licence: Some("MIT"),
+            description: None,
+            categories: &[],
+            http_fetch_sources: &[],
+            level: None,
+        },
+        Some("v2 changelog"),
+        &author,
+    )
+    .unwrap();
+
+    let world = WorldHandle::spawn(WorldCore::new("lobby", WorldLimits::default()).unwrap());
+    let svc = WorldService::new(world, Some("admin".to_owned()))
+        .with_blob_store(MemStore::new().into())
+        .with_module_trust_keys(vec![author.verifying_key().to_bytes()]);
+    svc.install_bundle_with_policy(
+        Some("admin"),
+        &v1.to_bytes(),
+        5,
+        crate::world::InstallPolicy::Pinned,
+    )
+    .await
+    .unwrap();
+
+    let v2_hex = crate::world_session::encode_hex(&v2.to_bytes());
+
+    // 1. Pinned install without approval -> update_approval_required.
+    let mut peer = CheckedPeer::connect(svc.clone());
+    peer.say(json!({
+        "type": "apply_update",
+        "admin_token": "admin",
+        "bundle_hex": v2_hex,
+        "seed": 5,
+        "approved": false
+    }))
+    .await;
+    let frames = peer.drain().await;
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["type"], "update_approval_required");
+    assert_eq!(frames[0]["summary"]["changelog"], "v2 changelog");
+    peer.assert_conforms();
+
+    // 2. With explicit approval -> update_applied.
+    let mut peer = CheckedPeer::connect(svc.clone());
+    peer.say(json!({
+        "type": "apply_update",
+        "admin_token": "admin",
+        "bundle_hex": v2_hex,
+        "seed": 5,
+        "approved": true
+    }))
+    .await;
+    let frames = peer.drain().await;
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["type"], "update_applied");
+    assert_eq!(frames[0]["summary"]["changelog"], "v2 changelog");
+    peer.assert_conforms();
+
+    // 3. Unauthorized caller -> error.
+    let mut peer = CheckedPeer::connect(svc);
+    peer.say(json!({
+        "type": "apply_update",
+        "admin_token": "wrong",
+        "bundle_hex": v2_hex
+    }))
+    .await;
+    let frames = peer.drain().await;
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0]["type"], "error");
+    assert_eq!(frames[0]["message"], "admin denied");
     peer.assert_conforms();
 }

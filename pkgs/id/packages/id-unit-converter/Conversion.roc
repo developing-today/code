@@ -1,0 +1,171 @@
+## Exact offline length and mass conversion. Input is a signed count of
+## thousandths of the source unit, within +/-1,000,000. The answer is a
+## reduced rational in whole destination units with positive denominator.
+Conversion := {}.{
+    Unit := [Millimeter, Centimeter, Meter, Kilometer, Inch, Foot, Mile, Milligram, Gram, Kilogram, Ounce, Pound].{}
+    TemperatureUnit := [Celsius, Fahrenheit, Kelvin].{}
+    TemperatureFailure := [TemperatureOutOfRange, BelowAbsoluteZero].{}
+    Rational := { numerator : I64, denominator : I64 }.{}
+    Failure := [OutOfRange, DifferentDimensions].{}
+
+    convert : I64, Unit, Unit -> Try(Rational, Failure)
+    convert = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000) or thousandths > 1000000 {
+            Err(Failure.OutOfRange)
+        } else {
+            from = unit_info(source)
+            into = unit_info(destination)
+            if from.is_length != into.is_length {
+                Err(Failure.DifferentDimensions)
+            } else if thousandths == 0 {
+                Ok({ numerator: 0, denominator: 1 })
+            } else {
+                # Range checked before negation or multiplication. The
+                # maximum numerator magnitude is 1,609,344,000,000,000,000
+                # and the maximum denominator is 1,609,344,000,000,000,
+                # both strictly below I64 max.
+                magnitude = if thousandths < 0 { 0 - thousandths } else { thousandths }
+                raw_numerator = magnitude * from.factor
+                raw_denominator = 1000 * into.factor
+                divisor = gcd(raw_numerator, raw_denominator)
+                reduced = raw_numerator / divisor
+                numerator = if thousandths < 0 { 0 - reduced } else { reduced }
+                Ok({ numerator, denominator: raw_denominator / divisor })
+            }
+        }
+    }
+
+    ## Convert signed thousandths of a source degree; output is the exact
+    ## number of whole destination degrees as a reduced signed fraction.
+    ## Both source signs are bounded to 1,000,000,000 thousandths; actual
+    ## physical validity is then checked at absolute zero.
+    convert_temperature : I64, TemperatureUnit, TemperatureUnit -> Try(Rational, TemperatureFailure)
+    convert_temperature = |thousandths, source, destination| {
+        if thousandths < (0 - 1000000000) or thousandths > 1000000000 {
+            Err(TemperatureFailure.TemperatureOutOfRange)
+        } else {
+            # Scale Kelvin millidegrees by 9 to hold exact F→K without division.
+            kelvin_ninths = match source {
+                TemperatureUnit.Kelvin => thousandths * 9
+                TemperatureUnit.Celsius => (thousandths + 273150) * 9
+                TemperatureUnit.Fahrenheit => (thousandths - 32000) * 5 + 2458350
+            }
+            if kelvin_ninths < 0 { Err(TemperatureFailure.BelowAbsoluteZero) }
+            else {
+                celsius_ninths = kelvin_ninths - 2458350
+                output = match destination {
+                    TemperatureUnit.Kelvin => temperature_ratio(kelvin_ninths, 9000)
+                    TemperatureUnit.Celsius => temperature_ratio(celsius_ninths, 9000)
+                    TemperatureUnit.Fahrenheit => temperature_ratio(celsius_ninths + 160000, 5000)
+                }
+                Ok(output)
+            }
+        }
+    }
+}
+
+UnitInfo : { is_length : Bool, factor : I64 }
+
+# Length factors in nanometers; mass factors in nanograms. International
+# inch = 25.4 mm, foot = 12 in, mile = 5,280 ft; avoirdupois pound =
+# 453.59237 g and ounce = one sixteenth of a pound. Not fluid ounces.
+unit_info : Conversion.Unit -> UnitInfo
+unit_info = |unit| match unit {
+    Conversion.Unit.Millimeter => { is_length: Bool.True, factor: 1000000 }
+    Conversion.Unit.Centimeter => { is_length: Bool.True, factor: 10000000 }
+    Conversion.Unit.Meter => { is_length: Bool.True, factor: 1000000000 }
+    Conversion.Unit.Kilometer => { is_length: Bool.True, factor: 1000000000000 }
+    Conversion.Unit.Inch => { is_length: Bool.True, factor: 25400000 }
+    Conversion.Unit.Foot => { is_length: Bool.True, factor: 304800000 }
+    Conversion.Unit.Mile => { is_length: Bool.True, factor: 1609344000000 }
+    Conversion.Unit.Milligram => { is_length: Bool.False, factor: 1000000 }
+    Conversion.Unit.Gram => { is_length: Bool.False, factor: 1000000000 }
+    Conversion.Unit.Kilogram => { is_length: Bool.False, factor: 1000000000000 }
+    Conversion.Unit.Ounce => { is_length: Bool.False, factor: 28349523125 }
+    Conversion.Unit.Pound => { is_length: Bool.False, factor: 453592370000 }
+}
+
+gcd : I64, I64 -> I64
+gcd = |a, b| if b == 0 { a } else { gcd(b, a % b) }
+
+is_rational : Try(Conversion.Rational, Conversion.Failure), I64, I64 -> Bool
+is_rational = |result, n, d| match result {
+    Ok(value) => value.numerator == n and value.denominator == d
+    Err(_) => Bool.False
+}
+
+expect is_rational(Conversion.convert(1000, Conversion.Unit.Mile, Conversion.Unit.Meter), 201168, 125)
+expect is_rational(Conversion.convert(1000, Conversion.Unit.Pound, Conversion.Unit.Gram), 45359237, 100000)
+expect is_rational(Conversion.convert(1000, Conversion.Unit.Ounce, Conversion.Unit.Gram), 45359237, 1600000)
+expect is_rational(Conversion.convert(1000, Conversion.Unit.Meter, Conversion.Unit.Mile), 125, 201168)
+expect is_rational(Conversion.convert(0 - 125, Conversion.Unit.Foot, Conversion.Unit.Inch), 0 - 3, 2)
+expect is_rational(Conversion.convert(250, Conversion.Unit.Meter, Conversion.Unit.Centimeter), 25, 1)
+expect is_rational(Conversion.convert(1000, Conversion.Unit.Pound, Conversion.Unit.Ounce), 16, 1)
+expect is_rational(Conversion.convert(1000000, Conversion.Unit.Mile, Conversion.Unit.Millimeter), 1609344000, 1)
+expect is_rational(Conversion.convert(1, Conversion.Unit.Millimeter, Conversion.Unit.Mile), 1, 1609344000)
+expect is_rational(Conversion.convert(1, Conversion.Unit.Milligram, Conversion.Unit.Kilogram), 1, 1000000000)
+expect is_rational(Conversion.convert(1, Conversion.Unit.Kilometer, Conversion.Unit.Meter), 1, 1)
+expect is_rational(Conversion.convert(0, Conversion.Unit.Gram, Conversion.Unit.Pound), 0, 1)
+
+expect match Conversion.convert(0, Conversion.Unit.Meter, Conversion.Unit.Gram) {
+    Err(Conversion.Failure.DifferentDimensions) => Bool.True
+    _ => Bool.False
+}
+
+expect match Conversion.convert(1000001, Conversion.Unit.Mile, Conversion.Unit.Meter) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
+
+expect match Conversion.convert(0 - 1000001, Conversion.Unit.Pound, Conversion.Unit.Gram) {
+    Err(Conversion.Failure.OutOfRange) => Bool.True
+    _ => Bool.False
+}
+
+
+# The public guard limits the largest intermediate to less than 10^10,
+# so absolute value and reduction cannot overflow the I64 accumulator.
+temperature_ratio : I64, I64 -> Conversion.Rational
+temperature_ratio = |numerator, denominator| {
+    magnitude = if numerator < 0 { 0 - numerator } else { numerator }
+    divisor = gcd(magnitude, denominator)
+    { numerator: numerator / divisor, denominator: denominator / divisor }
+}
+
+temperature_is : Try(Conversion.Rational, Conversion.TemperatureFailure), I64, I64 -> Bool
+temperature_is = |result, expected_numerator, expected_denominator| match result {
+    Ok(value) => value.numerator == expected_numerator and value.denominator == expected_denominator
+    Err(_) => Bool.False
+}
+
+below_zero : Try(Conversion.Rational, Conversion.TemperatureFailure) -> Bool
+below_zero = |result| match result {
+    Err(Conversion.TemperatureFailure.BelowAbsoluteZero) => Bool.True
+    _ => Bool.False
+}
+
+expect temperature_is(Conversion.convert_temperature(0, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Fahrenheit), 32, 1)
+expect temperature_is(Conversion.convert_temperature(100000, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Fahrenheit), 212, 1)
+expect temperature_is(Conversion.convert_temperature(212000, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Celsius), 100, 1)
+expect temperature_is(Conversion.convert_temperature(0 - 40000, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Celsius), 0 - 40, 1)
+expect temperature_is(Conversion.convert_temperature(0 - 40000, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Fahrenheit), 0 - 40, 1)
+expect temperature_is(Conversion.convert_temperature(0, Conversion.TemperatureUnit.Kelvin, Conversion.TemperatureUnit.Fahrenheit), 0 - 45967, 100)
+expect temperature_is(Conversion.convert_temperature(0 - 459670, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Kelvin), 0, 1)
+expect temperature_is(Conversion.convert_temperature(0 - 273150, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Kelvin), 0, 1)
+expect below_zero(Conversion.convert_temperature(0 - 273151, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Fahrenheit))
+expect below_zero(Conversion.convert_temperature(0 - 459671, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Celsius))
+expect below_zero(Conversion.convert_temperature(0 - 1, Conversion.TemperatureUnit.Kelvin, Conversion.TemperatureUnit.Fahrenheit))
+expect temperature_is(Conversion.convert_temperature(32001, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Celsius), 1, 1800)
+expect temperature_is(Conversion.convert_temperature(31999, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Celsius), 0 - 1, 1800)
+expect temperature_is(Conversion.convert_temperature(273151, Conversion.TemperatureUnit.Kelvin, Conversion.TemperatureUnit.Kelvin), 273151, 1000)
+expect temperature_is(Conversion.convert_temperature(1000000000, Conversion.TemperatureUnit.Kelvin, Conversion.TemperatureUnit.Kelvin), 1000000, 1)
+
+expect match Conversion.convert_temperature(1000000001, Conversion.TemperatureUnit.Celsius, Conversion.TemperatureUnit.Kelvin) {
+    Err(Conversion.TemperatureFailure.TemperatureOutOfRange) => Bool.True
+    _ => Bool.False
+}
+
+expect match Conversion.convert_temperature(0 - 1000000001, Conversion.TemperatureUnit.Fahrenheit, Conversion.TemperatureUnit.Kelvin) {
+    Err(Conversion.TemperatureFailure.TemperatureOutOfRange) => Bool.True
+    _ => Bool.False
+}

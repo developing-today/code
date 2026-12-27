@@ -43,6 +43,7 @@ fn definition(name: &str, core: CoreKind, handler: &str, schema: u64) -> Namespa
         write_policy: Token::new("write", "owner").unwrap(),
         shorthand_policy: Token::new("shorthand", "none").unwrap(),
         schema_version: schema,
+        store_profile: Token::new("store_profile", "redb").unwrap(),
     }
 }
 
@@ -137,6 +138,13 @@ impl Model {
                     ));
                 }
             }
+            // The generator below never issues lease mutations (they
+            // carry a clock and a term this model does not restate);
+            // lease behaviour is pinned by
+            // `namespace_registry_lease.rs` instead.
+            MutationKind::Lease | MutationKind::Renew => {
+                unreachable!("generated operations never lease or renew")
+            }
         }
         self.generation += 1;
         self.audit.push(AuditEntry {
@@ -211,6 +219,9 @@ fn generated_operations_match_the_model() {
                 MutationKind::Create => state.create(&auth, &context, expected, candidate.clone()),
                 MutationKind::Update => state.update(&auth, &context, expected, candidate.clone()),
                 MutationKind::Revoke => state.revoke(&auth, &context, expected, &namespace),
+                MutationKind::Lease | MutationKind::Renew => {
+                    unreachable!("generated operations never lease or renew")
+                }
             };
             assert_eq!(
                 actual_result, expected_result,
@@ -445,12 +456,12 @@ fn decode_rejects_unknown_fields_and_other_versions() {
     );
     for (key, value) in &mut entries {
         if *key == Value::Text("v".to_owned()) {
-            *value = Value::UInt(2);
+            *value = Value::UInt(3);
         }
     }
     assert_eq!(
         RegistryState::from_value(&Value::Map(entries)),
-        Err(RegistryStateError::UnsupportedVersion { version: 2 })
+        Err(RegistryStateError::UnsupportedVersion { version: 3 })
     );
 }
 

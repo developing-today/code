@@ -181,6 +181,16 @@ export function cameThroughEdge(req: Request): boolean {
   return !isLoopbackHost(req.headers.get("host")) || EDGE_HEADERS.some((h) => req.headers.has(h));
 }
 
+/** Tailscale Serve is the only remote path to this loopback listener that
+ * may supply a Tailscale identity. Serve strips incoming values of these
+ * identity headers and writes the authenticated user's login itself. */
+export function isTailscaleServeRequest(req: Request, peer: string | null | undefined): boolean {
+  const host = (req.headers.get("host") ?? "").toLowerCase().replace(/:\d+$/, "");
+  return (
+    isLoopbackAddress(peer) && host.endsWith(".ts.net") && Boolean(req.headers.get("Tailscale-User-Login")?.trim())
+  );
+}
+
 function cookie(req: Request, name: string): string | null {
   for (const part of (req.headers.get("cookie") ?? "").split(";")) {
     const i = part.indexOf("=");
@@ -246,6 +256,11 @@ export async function identify(
     return authorize(claims, issuer.name, cfg);
   }
   if (sawToken) throw new AuthError(401, "the presented token was not accepted");
+  if (isTailscaleServeRequest(req, opts.peer)) {
+    const email = req.headers.get("Tailscale-User-Login")!.trim().toLowerCase();
+    if (!cfg.owners.includes(email)) throw new AuthError(403, "this Tailscale identity is not the owner");
+    return { via: "tailscale-serve", email };
+  }
   // Local means the connection itself came from this machine. The Host
   // and forwarding headers are the caller's to write, so they can only
   // take the local identity away, never grant it.

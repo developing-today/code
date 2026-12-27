@@ -45,7 +45,7 @@ window (default trailing 200 h, `--window-hours`).
   — every row for the window, no truncation. The exporter certifies
   exactly what its source certified, never more.
 - A partial or unasserted dump still exports, with `coverage.ok:
-  false`; the aggregator's ingestion maps that to
+false`; the aggregator's ingestion maps that to
   `sourceStatus != "ok"` and appends no rollups — suppression, never
   fabrication (#4825's core rule).
 - Conflicting duplicates are a hard failure: one session bound to two
@@ -55,12 +55,12 @@ window (default trailing 200 h, `--window-hours`).
 Failure documents carry `status` + `attemptedAt` + `detail` and **no**
 bindings/items — a failed tick can never look like a reading:
 
-| Status           | Exit | Meaning                                       |
-| ---------------- | ---- | --------------------------------------------- |
-| `source-missing` | 3    | a source dump file does not exist             |
-| `read-failed`    | 6    | any other read error                          |
+| Status           | Exit | Meaning                                                           |
+| ---------------- | ---- | ----------------------------------------------------------------- |
+| `source-missing` | 3    | a source dump file does not exist                                 |
+| `read-failed`    | 6    | any other read error                                              |
 | `invalid-source` | 7    | dump is not JSON, rows/items malformed, or conflicting duplicates |
-| `invalid-args`   | 2    | bad command line                              |
+| `invalid-args`   | 2    | bad command line                                                  |
 
 ## Run
 

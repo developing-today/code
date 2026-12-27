@@ -40,7 +40,10 @@ function browser() {
     createElement: (tag: string) => new Input(tag),
     createTextNode: (text: string) => text,
   };
-  const ui = readFileSync(new URL("../public/ui.js", import.meta.url), "utf8").replaceAll("export ", "");
+  // The modules the app imports, in the one context it is run in.
+  const ui = ["../public/ui.js", "../public/ask-options.js"]
+    .map((path) => readFileSync(new URL(path, import.meta.url), "utf8").replaceAll("export ", ""))
+    .join("\n");
   const app = readFileSync(new URL("../public/app.js", import.meta.url), "utf8")
     .replace(/^import .*;$/gm, "")
     .replaceAll("export ", "");

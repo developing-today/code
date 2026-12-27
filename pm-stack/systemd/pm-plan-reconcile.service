@@ -1,0 +1,8 @@
+[Unit]
+Description=Daily plan reconciliation diff — plan store vs tracker vs measured (code#1270)
+After=network.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /home/user/pm-stack/provider-usage/daily_reconcile.py --store /home/user/.local/share/opencode/plans.json --tracker /home/user/workspace/goals/keep-the-four-repos-healthy/hidden_files/provider-quota-registry.md --measured /home/user/workspace/goals/keep-the-four-repos-healthy/hidden_files/provider-usage-snapshot.json --log /home/user/workspace/goals/keep-the-four-repos-healthy/hidden_files/reconciliation-log.md
+TimeoutStartSec=120

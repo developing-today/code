@@ -83,6 +83,16 @@ pub struct TokenSnapshot {
     pub burned: u128,
     /// Merkle root over non-zero holder balances.
     pub balance_root: Hash,
+    /// Anchored only: the ledger position (transfer high-water) the ledger
+    /// side was read at. Present exactly when `ledger_accounts_root` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger_pos: Option<u128>,
+    /// Anchored only: the root over the identity-normalized ledger account
+    /// balances at `ledger_pos` (spec §3; see
+    /// `crate::currency::anchored_root`). Present exactly when
+    /// `ledger_pos` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ledger_accounts_root: Option<Hash>,
 }
 
 impl TokenSnapshot {
@@ -104,7 +114,18 @@ impl TokenSnapshot {
                 "snapshot burns exceed issuance".to_owned(),
             ));
         }
+        if self.ledger_pos.is_some() != self.ledger_accounts_root.is_some() {
+            return Err(BodyError::Schema(
+                "snapshot ledger_pos and ledger_accounts_root must be present together".to_owned(),
+            ));
+        }
         Ok(())
+    }
+
+    /// Whether the body carries the anchored fields (spec §1.7).
+    #[must_use]
+    pub const fn is_anchored(&self) -> bool {
+        self.ledger_pos.is_some()
     }
 
     /// Canonical CBOR body.
@@ -204,6 +225,8 @@ pub fn snapshot(fold: &CurrencyFold, currency: &Hash) -> Result<TokenSnapshot, S
         issued: fold.issued(currency),
         burned: fold.burned(currency),
         balance_root: balance_root(currency, &fold.holders(currency)),
+        ledger_pos: None,
+        ledger_accounts_root: None,
     })
 }
 
@@ -264,6 +287,10 @@ pub enum SnapshotFinding {
     NotSnapshot,
     /// The body is missing, does not match the signed hash, or is malformed.
     BadBody,
+    /// The body carries the anchored fields, which a graph-native
+    /// snapshot never has: an anchored snapshot is checked against its
+    /// ledger, not recomputed from events.
+    AnchoredBody,
     /// The events within the frontier define no such graph-native currency.
     UnknownCurrency,
     /// The snapshot is signed by a key other than the issuer key active at
@@ -321,6 +348,9 @@ pub fn verify_snapshot(
         .filter(|body| snapshot_event.header.payload_hash == Some(Hash::digest(body)))
         .ok_or(SnapshotFinding::BadBody)?;
     let claimed = TokenSnapshot::from_body(body).map_err(|_body| SnapshotFinding::BadBody)?;
+    if claimed.is_anchored() {
+        return Err(SnapshotFinding::AnchoredBody);
+    }
 
     let bound: BTreeMap<IssuerId, (u64, Hash)> = claimed
         .frontier
@@ -525,6 +555,7 @@ mod tests {
             to: issuer_id(&bob),
             seq_ref: 0,
             memo: None,
+            agreement: None,
         };
         let send = sign_transfer(&alice, 0, None, &send_body, vec![issue.id]).unwrap();
         let burn_body = TokenBurn {
@@ -891,6 +922,8 @@ mod tests {
             issued: 0,
             burned: 0,
             balance_root: balance_root(&currency.compact_hash(), &[]),
+            ledger_pos: None,
+            ledger_accounts_root: None,
         };
         let body = claimed.body().unwrap();
         let forged = sign_body(&key(9), 0, None, &body, SNAPSHOT_KIND, vec![]).unwrap();
@@ -993,5 +1026,71 @@ mod tests {
                 Err(SnapshotFinding::NotIssuer)
             );
         }
+    }
+    #[test]
+    fn a_graph_snapshot_body_carries_no_anchored_keys() {
+        let w = world();
+        let honest = snapshot(
+            &fold_events(&w.events, &w.bodies),
+            &w.currency.compact_hash(),
+        )
+        .unwrap();
+        assert!(!honest.is_anchored());
+        let body = honest.body().unwrap();
+        for key in [&b"ledger_pos"[..], &b"ledger_accounts_root"[..]] {
+            assert!(!body.windows(key.len()).any(|window| window == key));
+        }
+        assert_eq!(TokenSnapshot::from_body(&body).unwrap(), honest);
+    }
+
+    #[test]
+    fn anchored_fields_travel_together() {
+        let w = world();
+        let honest = snapshot(
+            &fold_events(&w.events, &w.bodies),
+            &w.currency.compact_hash(),
+        )
+        .unwrap();
+        let anchored = TokenSnapshot {
+            ledger_pos: Some(42),
+            ledger_accounts_root: Some(Hash::digest(b"ledger root")),
+            ..honest.clone()
+        };
+        assert!(anchored.is_anchored());
+        let body = anchored.body().unwrap();
+        assert_eq!(TokenSnapshot::from_body(&body).unwrap(), anchored);
+
+        let half = TokenSnapshot {
+            ledger_pos: Some(42),
+            ..honest.clone()
+        };
+        assert!(half.body().is_err());
+        let other_half = TokenSnapshot {
+            ledger_accounts_root: Some(Hash::digest(b"ledger root")),
+            ..honest
+        };
+        assert!(other_half.body().is_err());
+    }
+
+    #[test]
+    fn an_anchored_body_is_not_recomputed_as_a_graph_snapshot() {
+        let w = world();
+        let honest = snapshot(
+            &fold_events(&w.events, &w.bodies),
+            &w.currency.compact_hash(),
+        )
+        .unwrap();
+        let anchored = TokenSnapshot {
+            ledger_pos: Some(1),
+            ledger_accounts_root: Some(honest.balance_root),
+            ..honest
+        };
+        let event =
+            sign_snapshot(&key(7), 2, Some(w.id(1)), &w.currency, &anchored, vec![]).unwrap();
+        let body = anchored.body().unwrap();
+        assert_eq!(
+            verify_snapshot(&event, Some(&body), &w.events, &w.bodies),
+            Err(SnapshotFinding::AnchoredBody)
+        );
     }
 }

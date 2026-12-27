@@ -69,8 +69,12 @@ buildNpmPackage {
 
   # npmDepsFetcherVersion 2 caches packuments: required because the
   # undici override below forces `npm ci` to re-resolve metadata offline.
+  # ws is overridden to 8.23.0 in ./package.json (security fix; miniflare
+  # pins 8.21.0, #20538). The override reaches the build because postPatch
+  # copies ./package.json over the tarball's; drop it once miniflare
+  # depends on ws >= 8.23.0.
   npmDepsFetcherVersion = 2;
-  npmDepsHash = "sha256-fkIajVBNd962sGtM9a4sixqz+sgfX1/vUuA/TKQmwDU=";
+  npmDepsHash = "sha256-H4LP57wUzKSneBWJJ6Y+YLWPuyEYsJzd9AoEOlJOjNc=";
 
   npmFlags = [
     "--ignore-scripts"

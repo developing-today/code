@@ -59,25 +59,34 @@ function seedFixture(): Database {
   );
   const msg = db.prepare(`INSERT INTO session_message VALUES (?, ?, ?, ?, ?)`);
   const parts = (list: unknown[]) => JSON.stringify({ content: list });
-  msg.run("m1", "s1", "assistant", now - 1 * H, parts([
-    tool("shell", { command: "fleet queue dispatch --repo x/y" }),
-    tool("skill", { id: "diagnosing-bugs" }),
-    tool("skill", { name: "legacy-skill" }),
-    tool("read"),
-  ]));
-  msg.run("m2", "s1", "assistant", now - 2 * H, parts([
-    tool("shell", { command: "cd /tmp && fleet agent next; ./fleet shell" }),
-    tool("shell", { command: "echo hello" }),
-    tool("skill", { id: "diagnosing-bugs" }),
-    tool("skill", { id: "other-skill" }),
-    tool("mcpx_exec"),
-    tool("execute"),
-  ]));
+  msg.run(
+    "m1",
+    "s1",
+    "assistant",
+    now - 1 * H,
+    parts([
+      tool("shell", { command: "fleet queue dispatch --repo x/y" }),
+      tool("skill", { id: "diagnosing-bugs" }),
+      tool("skill", { name: "legacy-skill" }),
+      tool("read"),
+    ]),
+  );
+  msg.run(
+    "m2",
+    "s1",
+    "assistant",
+    now - 2 * H,
+    parts([
+      tool("shell", { command: "cd /tmp && fleet agent next; ./fleet shell" }),
+      tool("shell", { command: "echo hello" }),
+      tool("skill", { id: "diagnosing-bugs" }),
+      tool("skill", { id: "other-skill" }),
+      tool("mcpx_exec"),
+      tool("execute"),
+    ]),
+  );
   // Outside the 7d window: excluded from every count.
-  msg.run("m3", "s9", "assistant", now - 8 * DAY_MS, parts([
-    tool("shell", { command: "fleet old" }),
-    tool("read"),
-  ]));
+  msg.run("m3", "s9", "assistant", now - 8 * DAY_MS, parts([tool("shell", { command: "fleet old" }), tool("read")]));
   msg.run("u1", "s1", "user", now - 1 * H, parts([]));
   msg.run("u2", "s1", "user", now - 2 * H, parts([]));
   msg.run("u3", "s2", "user", now - 3 * H, parts([]));

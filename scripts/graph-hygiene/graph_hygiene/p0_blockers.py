@@ -47,7 +47,9 @@ def plan_p0_2(
 
         if "status/in-progress" in labels:
             remove_lbls = ["status/in-progress"]
-            add_lbls = [] if (labels & BLOCKED_EQUIVALENT_LABELS) else ["status/blocked"]
+            add_lbls = (
+                [] if (labels & BLOCKED_EQUIVALENT_LABELS) else ["status/blocked"]
+            )
             action_type = "replace_labels" if add_lbls else "remove_labels"
             safety = evaluate_issue_safety(
                 issue,
@@ -79,7 +81,9 @@ def plan_p0_2(
                 )
             )
         elif not (labels & BLOCKED_EQUIVALENT_LABELS):
-            remove_lbls = ["status/needs-triage"] if "status/needs-triage" in labels else []
+            remove_lbls = (
+                ["status/needs-triage"] if "status/needs-triage" in labels else []
+            )
             add_lbls = ["status/blocked"]
             action_type = "replace_labels" if remove_lbls else "add_labels"
             safety = evaluate_issue_safety(
@@ -217,7 +221,9 @@ def plan_p0_5(
             hold = rollout_holds[issue.number]
             prose_blockers = [int(x) for x in (hold.get("prose_blockers") or [])]
             still_open_prose = [
-                n for n in prose_blockers if (snapshot.get_issue(n) is not None and snapshot.get_issue(n).is_open)  # type: ignore[union-attr]
+                n
+                for n in prose_blockers
+                if (snapshot.get_issue(n) is not None and snapshot.get_issue(n).is_open)  # type: ignore[union-attr]
             ]
             if still_open_prose:
                 actions.append(
@@ -234,7 +240,9 @@ def plan_p0_5(
                         params={
                             "hold_reason": hold.get("reason", ""),
                             "open_prose_blockers": still_open_prose,
-                            "closed_native_blockers": [b.number for b in issue.closed_blockers],
+                            "closed_native_blockers": [
+                                b.number for b in issue.closed_blockers
+                            ],
                         },
                         mutates=False,
                         phase=50,
@@ -257,7 +265,9 @@ def plan_p0_5(
                     ),
                     params={
                         "class_c_protected": True,
-                        "closed_native_blockers": [b.number for b in issue.closed_blockers],
+                        "closed_native_blockers": [
+                            b.number for b in issue.closed_blockers
+                        ],
                     },
                     mutates=False,
                     phase=50,
@@ -276,7 +286,11 @@ def plan_p0_5(
                 remove_labels=to_remove,
                 known_repo_labels=known_labels,
             )
-            source_tag = "D2 silently-unblocked" if is_d2_silently_unblocked else f"D5-(c) stale blocked ({d5_c_map.get(issue.number, '')})"
+            source_tag = (
+                "D2 silently-unblocked"
+                if is_d2_silently_unblocked
+                else f"D5-(c) stale blocked ({d5_c_map.get(issue.number, '')})"
+            )
             actions.append(
                 PlannedAction(
                     playbook_id="P0.5",
@@ -372,7 +386,9 @@ def plan_p0_6(
             continue
 
         remove_lbls = ["status/in-progress"]
-        add_lbls = [] if (issue.label_set & BLOCKED_EQUIVALENT_LABELS) else ["status/blocked"]
+        add_lbls = (
+            [] if (issue.label_set & BLOCKED_EQUIVALENT_LABELS) else ["status/blocked"]
+        )
         action_type = "replace_labels" if add_lbls else "remove_labels"
         safety = evaluate_issue_safety(
             issue,

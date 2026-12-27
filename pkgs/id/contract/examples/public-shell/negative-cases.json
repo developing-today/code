@@ -1,0 +1,10 @@
+{
+  "oracle": "The golden external manifest passes the strict contract checker. Each named mutation must be rejected for the stated reason.",
+  "cases": [
+    {"id":"overclaim","mutation":"add an uncontracted server frame to statement.presents","expected":"strict capability validation fails"},
+    {"id":"missing-recording","mutation":"set a shell session to null and request JSON report","expected":"report has passed=false and the command exits non-zero"},
+    {"id":"bad-frame","mutation":"replace one transcript line with malformed JSON","expected":"recorded session check fails"},
+    {"id":"incompatible-pin","mutation":"increment contract.revision","expected":"manifest parse fails before report generation"},
+    {"id":"broken-continuity","mutation":"put chat before the opening join","expected":"transcript phase validation fails"}
+  ]
+}

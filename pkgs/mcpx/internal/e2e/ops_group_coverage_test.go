@@ -55,6 +55,27 @@ func doJSON(t *testing.T, c *http.Client, method, path, body string) (int, map[s
 	return resp.StatusCode, doc
 }
 
+// Oracle: real HTTP and generated CLI surfaces rejoin the host session's
+// warm child, while an unknown scope is refused rather than started.
+func TestSessionResumeReattachesWarmScopeOverTheSocket(t *testing.T) {
+	e := newEnv(t, statefulServer)
+	e.envVars = append(e.envVars, "MCPX_SESSION_ID=resume-live")
+	e.run("call", "demo.echo", `{"message":"warm"}`)
+	client := e.socketClient(t)
+	status, doc := doJSON(t, client, http.MethodPost, "/v1/session/resume", `{"session":"resume-live"}`)
+	if status != http.StatusOK || doc["resumed"] != float64(1) || doc["key"] != "session:resume-live" {
+		t.Fatalf("warm scope: status %d: %v", status, doc)
+	}
+	out := e.run("session", "resume", "--session", "resume-live")
+	if !strings.Contains(out, "resume-live") {
+		t.Fatalf("generated CLI lost resumed identity: %s", out)
+	}
+	status, doc = doJSON(t, client, http.MethodPost, "/v1/session/resume", `{"session":"not-live"}`)
+	if status != http.StatusNotFound || doc["error"] == nil {
+		t.Fatalf("unknown scope: status %d: %v", status, doc)
+	}
+}
+
 // TestAdaptersRemoveDeletesTheDeclarationOverTheSocket exercises
 // adapters_remove through the coverage-recording client: the declaration is
 // removed from the file that defines it, the answer names that file, and the

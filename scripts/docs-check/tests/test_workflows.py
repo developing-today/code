@@ -49,6 +49,16 @@ def _find_yq() -> str:
     return yq
 
 
+# The fleet dispatch runner image has no yq binary (GitHub-hosted
+# ubuntu-latest ships one), so tests that load real workflow files
+# through yq skip there instead of erroring (#19083). The lookup
+# mirrors _find_yq exactly.
+_YQ_AVAILABLE = shutil.which("yq") is not None or Path("/usr/bin/yq").is_file()
+requires_yq = unittest.skipUnless(
+    _YQ_AVAILABLE, "yq binary not available in this environment"
+)
+
+
 def _load_workflow_via_yq(path: Path) -> dict[str, object]:
     yq = _find_yq()
     proc = subprocess.run(
@@ -85,6 +95,7 @@ def _load_workflow_via_yq(path: Path) -> dict[str, object]:
 
 
 class DocsWorkflowTests(unittest.TestCase):
+    @requires_yq
     def test_all_seven_docs_workflows_valid_yaml_and_wired(self) -> None:
         wf_dir = _REPO_ROOT / ".github" / "workflows"
         for filename, spec in WORKFLOW_SPECS.items():
@@ -97,11 +108,24 @@ class DocsWorkflowTests(unittest.TestCase):
                 doc = _load_workflow_via_yq(wf_path)
                 # YAML 1.1 parsers decode unquoted `on:` as `"true"`; YAML 1.2 keeps `"on"`.
                 triggers = doc.get("on") if "on" in doc else doc.get("true")
-                self.assertIsInstance(triggers, dict, msg=f"Missing `on:` in {filename}")
+                self.assertIsInstance(
+                    triggers, dict, msg=f"Missing `on:` in {filename}"
+                )
                 assert isinstance(triggers, dict)
 
+<<<<<<< HEAD
                 # Triggers per .github/ci-policy.md: push (main), schedule (cron),
                 # workflow_dispatch; pull_request / pull_request_target / merge_group MUST be absent.
+=======
+                # Triggers: push (main), schedule (cron), workflow_dispatch.
+                # House CI policy (.github/ci-policy.md, owner rulings
+                # 2026-11-13 / 2026-11-16): no pull_request CI — CI runs
+                # on main (nightly schedule + push for deploy workflows)
+                # and manual dispatch only. Asserting the absence of
+                # PR-derived triggers keeps this suite aligned with
+                # that policy (#18193); pull_request /
+                # pull_request_target / merge_group MUST be absent.
+>>>>>>> origin/main
                 self.assertIn("push", triggers)
                 self.assertEqual(triggers["push"]["branches"], ["main"])
 
@@ -131,7 +155,12 @@ class DocsWorkflowTests(unittest.TestCase):
                 assert isinstance(jobs, dict)
                 build_steps = jobs["build"]["steps"]
                 self.assertGreaterEqual(len(build_steps), 4)
-                self.assertEqual(build_steps[0].get("uses"), "actions/checkout@v7")
+                # #20540: actions are SHA-pinned repo-wide; the docs
+                # workflows' first step is the pinned checkout.
+                self.assertEqual(
+                    build_steps[0].get("uses"),
+                    "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                )
 
                 step_1_run = str(build_steps[1].get("run", ""))
                 step_2_run = str(build_steps[2].get("run", ""))
@@ -151,6 +180,10 @@ class DocsWorkflowTests(unittest.TestCase):
                         msg="mcpx-docs.yml must preserve upstream offline lychee link check",
                     )
 
+<<<<<<< HEAD
+=======
+    @requires_yq
+>>>>>>> origin/main
     def test_mcpx_deploy_and_publish_remain_main_only(self) -> None:
         wf_path = _REPO_ROOT / ".github" / "workflows" / "mcpx-docs.yml"
         doc = _load_workflow_via_yq(wf_path)
@@ -167,7 +200,13 @@ class DocsWorkflowTests(unittest.TestCase):
             )
 
     def test_ci_policy_agreement_script_passes(self) -> None:
+<<<<<<< HEAD
         policy_script = _REPO_ROOT / ".github" / "scripts" / "check-ci-policy-agreement.sh"
+=======
+        policy_script = (
+            _REPO_ROOT / ".github" / "scripts" / "check-ci-policy-agreement.sh"
+        )
+>>>>>>> origin/main
         if not policy_script.is_file():
             return
         proc = subprocess.run(
@@ -190,14 +229,20 @@ class DocsWorkflowTests(unittest.TestCase):
     def test_load_workflow_via_yq_mikefarah_v4_fallback(self) -> None:
         fake_path = Path("/tmp/fake-docs.yml")
         yaml_stdout = "name: Docs\non:\n  push:\n    branches: [main]\n"
-        json_stdout = json.dumps({"name": "Docs", "on": {"push": {"branches": ["main"]}}})
+        json_stdout = json.dumps(
+            {"name": "Docs", "on": {"push": {"branches": ["main"]}}}
+        )
 
         calls: list[list[str]] = []
 
-        def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        def fake_run(
+            cmd: list[str], **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
             calls.append(list(cmd))
             if "-o=json" in cmd:
-                return subprocess.CompletedProcess(cmd, 0, stdout=json_stdout, stderr="")
+                return subprocess.CompletedProcess(
+                    cmd, 0, stdout=json_stdout, stderr=""
+                )
             return subprocess.CompletedProcess(cmd, 0, stdout=yaml_stdout, stderr="")
 
         with (

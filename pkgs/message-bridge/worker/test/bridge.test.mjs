@@ -656,6 +656,39 @@ test("the deploy reads the uploaded version id from cf's output", async () => {
   assert.match(line, /c is not listed/);
 });
 
+test("the release gate keeps the previous version live and verifies the staged commit and token", async () => {
+  const {
+    stagedDeploymentVersions,
+    isStagedDeployment,
+    verifyStagedCandidate,
+  } = await import("../deploy-probe.mjs");
+  const old = "11111111-1111-4111-8111-111111111111";
+  const candidate = "22222222-2222-4222-8222-222222222222";
+  const commit = "a".repeat(40);
+  const fingerprint = "0123456789abcdef";
+  const versions = stagedDeploymentVersions(old, candidate);
+  assert.deepEqual(versions, [
+    { version_id: old, percentage: 100 },
+    { version_id: candidate, percentage: 0 },
+  ]);
+  assert.equal(isStagedDeployment({ id: "stage-1", versions }, candidate, old, "stage-1"), true);
+  assert.equal(isStagedDeployment({ id: "stage-1", versions }, candidate, old, "other"), false);
+  assert.equal(isStagedDeployment({ versions: [{ version_id: candidate, percentage: 100 }] }, candidate, old), false);
+  assert.throws(() => stagedDeploymentVersions(old, old), /distinct/);
+
+  const good = {
+    commit,
+    versionId: candidate,
+    fingerprint,
+    version: { ok: true, service: "message-bridge", version: commit },
+    health: { ok: true, configured: true, version: candidate, token_fingerprint: fingerprint },
+  };
+  assert.equal(verifyStagedCandidate(good), null);
+  assert.match(verifyStagedCandidate({ ...good, version: { ...good.version, version: "b".repeat(40) } }), /merge commit/);
+  assert.match(verifyStagedCandidate({ ...good, health: { ...good.health, version: old } }), /candidate version/);
+  assert.match(verifyStagedCandidate({ ...good, health: { ...good.health, token_fingerprint: "f".repeat(16) } }), /token fingerprint/);
+});
+
 test("the connector address works with no sign-in", async () => {
   const { call } = harness();
   // The address the retired page used to show (#14378); --print-urls

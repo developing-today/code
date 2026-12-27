@@ -30,7 +30,10 @@ Design record (issue #12229, "What to build" step 2):
   batch), and ``consecutive_green`` counts consecutive green landed
   batches including this record — ``0`` on a red landed batch,
   ``null`` on a probe. ``gate.py status`` reads the count back
-  against the target of 10.
+  against the target of 10. A green root is recorded only after every
+  merge succeeds with its tested head. Merge failures append a red record
+  with ``tested_heads``, ``merged_prs`` (the successfully merged prefix),
+  and ``failed_pr``; a partial landing never advances the green count.
 
 Usage:
   python3 scripts/id/gate.py plan --prs 101,102,103 [--batch-size 5] [--off]
@@ -182,6 +185,9 @@ def append_batch_record(
     result: str,
     *,
     probe: bool = False,
+    tested_heads: Mapping[int, str] | None = None,
+    merged_prs: Sequence[int] | None = None,
+    failed_pr: int | None = None,
 ) -> dict[str, object]:
     """Build one log record against the log so far and append it.
 
@@ -193,6 +199,12 @@ def append_batch_record(
     record = log_record(
         batch, prs, command, result, probe=probe, consecutive_green=count
     )
+    if tested_heads is not None:
+        record["tested_heads"] = {str(pr): oid for pr, oid in tested_heads.items()}
+    if merged_prs is not None:
+        record["merged_prs"] = list(merged_prs)
+    if failed_pr is not None:
+        record["failed_pr"] = failed_pr
     append_log(path, record)
     return record
 
@@ -282,6 +294,13 @@ def run_batch(
         raise ValueError("a batch must contain at least one PR")
     git(["fetch", "origin", "main"], cwd=repo)
     affected_by_pr: dict[int, Iterable[str]] = dict(affected or {})
+    # Snapshot once: bisect probes and landing must use the same tested heads.
+    heads = {
+        pr: json.loads(gh(["pr", "view", str(pr), "--json", "headRefOid"], cwd=repo))[
+            "headRefOid"
+        ]
+        for pr in prs
+    }
 
     def evaluate(subset: list[int], number: int) -> bool:
         # Each verdict is assembled from current main, never from a prior probe.
@@ -292,12 +311,9 @@ def run_batch(
             )
             try:
                 for pr in subset:
-                    data = json.loads(
-                        gh(["pr", "view", str(pr), "--json", "headRefOid"], cwd=repo)
-                    )
-                    oid = data["headRefOid"]
-                    git(["fetch", "origin", f"refs/pull/{pr}/head"], cwd=candidate)
-                    git(["merge", "--no-ff", "--no-edit", "FETCH_HEAD"], cwd=candidate)
+                    oid = heads[pr]
+                    git(["fetch", "origin", oid], cwd=candidate)
+                    git(["merge", "--no-ff", "--no-edit", oid], cwd=candidate)
                     if pr not in affected_by_pr:
                         paths = git(
                             ["diff", "--name-only", f"origin/main...{oid}"], cwd=repo
@@ -316,14 +332,18 @@ def run_batch(
                 command = batch_command(subset, affected_by_pr)
                 result = shell(command, cwd=candidate, prs=subset)
                 verdict = result == 0
-                append_batch_record(
-                    log_path,
-                    number,
-                    subset,
-                    command,
-                    "green" if verdict else "red",
-                    probe=subset != list(prs),
-                )
+                # A green root is not a landed batch until every merge succeeds.
+                # Red roots reset the streak; bisect probes never change it.
+                if not verdict or subset != list(prs):
+                    append_batch_record(
+                        log_path,
+                        number,
+                        subset,
+                        command,
+                        "green" if verdict else "red",
+                        probe=subset != list(prs),
+                        tested_heads={pr: heads[pr] for pr in subset},
+                    )
                 return verdict
             finally:
                 git(["worktree", "remove", "--force", str(candidate)], cwd=repo)
@@ -346,8 +366,38 @@ def run_batch(
 
     # `gh pr merge --merge` creates the durable merge commit and marks each
     # source PR merged; each accepted PR is applied in the same order tested.
+    merged: list[int] = []
     for pr in green:
-        gh(["pr", "merge", str(pr), "--merge"], cwd=repo)
+        try:
+            gh(
+                ["pr", "merge", str(pr), "--merge", "--match-head-commit", heads[pr]],
+                cwd=repo,
+            )
+        except subprocess.CalledProcessError:
+            # GitHub may have accepted an earlier PR: record that prefix, but
+            # never call a partially landed or head-changed batch green.
+            append_batch_record(
+                log_path,
+                batch,
+                prs,
+                batch_command(prs, affected_by_pr),
+                "red",
+                tested_heads=heads,
+                merged_prs=merged,
+                failed_pr=pr,
+            )
+            raise
+        merged.append(pr)
+    if not red:
+        append_batch_record(
+            log_path,
+            batch,
+            prs,
+            batch_command(prs, affected_by_pr),
+            "green",
+            tested_heads=heads,
+            merged_prs=merged,
+        )
     return "red" if red else "green"
 
 

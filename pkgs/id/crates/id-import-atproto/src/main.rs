@@ -27,9 +27,9 @@
 //! a Jetstream frames file is newline-delimited JSON events, a
 //! firehose frames file is concatenated `subscribeRepos` frames
 //! (header + body DAG-CBOR pairs, the websocket message framing
-//! removed). It prints the follow report — events applied and
-//! filtered, records put and deleted, and the final `rev` / resume
-//! cursor — as JSON.
+//! removed). It prints the follow report — events applied, filtered
+//! and skipped as repeat Jetstream deliveries, records put and deleted,
+//! and the final `rev` / resume cursor — as JSON.
 //!
 //! `apply` verifies the CAR against the identity's repo key, applies it
 //! into the store (see [`id_import_atproto::apply`]), persists the new
@@ -275,6 +275,7 @@ fn run_follow(tokens: &[String]) -> Result<(), Failure> {
     let mut follow = LiveFollow::new(did, last_rev, None);
     let mut events = 0usize;
     let mut filtered = 0usize;
+    let mut duplicates = 0usize;
     let mut put = 0usize;
     let mut deleted = 0usize;
     let mut apply = |store: &mut FileRecordStore,
@@ -284,6 +285,9 @@ fn run_follow(tokens: &[String]) -> Result<(), Failure> {
         events += 1;
         if report.filtered {
             filtered += 1;
+        }
+        if report.duplicate {
+            duplicates += 1;
         }
         put += report.put;
         deleted += report.deleted;
@@ -325,6 +329,7 @@ fn run_follow(tokens: &[String]) -> Result<(), Failure> {
         "format": format,
         "events": events,
         "filtered": filtered,
+        "duplicates": duplicates,
         "put": put,
         "deleted": deleted,
         "lastRev": follow.last_rev,

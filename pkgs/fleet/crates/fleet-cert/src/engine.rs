@@ -2153,13 +2153,43 @@ pub fn validate_root_bundle(dir: &Path) -> Result<Vec<crate::chain::Check>> {
         .map(CrossSigningMode::parse)
         .transpose()?
         .unwrap_or(CrossSigningMode::Both);
-    let expected = GraphPolicy::spec_default().expected_root_certificates(&algos, mode);
+    let graph = GraphPolicy::spec_default();
+    // Compare the complete directed matrix, retaining multiplicity. A count
+    // alone accepts a missing edge replaced by a duplicate valid certificate.
+    let mut expected_pairs: Vec<_> = algos.iter().map(|a| (*a, *a)).collect();
+    if mode.root_level_active() {
+        expected_pairs.extend(
+            graph
+                .root_edges
+                .iter()
+                .copied()
+                .filter(|(signer, subject)| algos.contains(signer) && algos.contains(subject)),
+        );
+    }
+    let mut actual_pairs = Vec::new();
+    let mut roles_valid = true;
+    for record in &bundle.manifest.certificates {
+        match record.role.as_str() {
+            "root" => actual_pairs.push((record.algorithm, record.algorithm)),
+            "root-cross" => match record.signer_algorithm {
+                Some(signer) if signer != record.algorithm => {
+                    actual_pairs.push((signer, record.algorithm));
+                }
+                _ => roles_valid = false,
+            },
+            _ => roles_valid = false,
+        }
+    }
+    expected_pairs.sort();
+    actual_pairs.sort();
+    let matrix_matches = roles_valid && expected_pairs == actual_pairs;
+    let expected = expected_pairs.len();
     let actual = bundle.manifest.certificates.len();
     checks.push(crate::chain::Check {
         name: "graph-inventory".into(),
-        ok: expected == actual,
+        ok: matrix_matches,
         detail: format!(
-            "policy expects {expected} root-level certificates for {} under {}, bundle carries {actual}",
+            "policy expects {expected} root-level certificates for {} under {}, bundle carries {actual}; exact directed matrix matches: {matrix_matches}",
             algos
                 .iter()
                 .map(|a| a.name())

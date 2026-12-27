@@ -110,6 +110,8 @@ deploy)
       # Close-authority guard (code#10137): the GitHub sync transitions
       # live only in Kaneo's DB, and a fresh import can silently restore
       # the dangerous upstream default. Assert them on every deploy.
+      # Each psql call is bounded (#21326), so a wedged database fails
+      # the deploy here instead of hanging it.
       if ! python3 "$STACK_DIR/kaneo-sync-guard.py"; then
         echo "kaneo sync guard failed or healed drift - deploy marked failed; see output above" >&2
         exit 1

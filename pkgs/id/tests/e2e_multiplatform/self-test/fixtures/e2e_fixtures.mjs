@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import {
   createMockGeminiServer,
   generateSelfSignedCert,
@@ -16,6 +18,8 @@ import {
   createMockTelnetServer,
 } from '../../lib/probes/telnet.mjs';
 import { buildSyntheticWasm } from '../../lib/probes/wasm.mjs';
+
+const SOURCE_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../..');
 
 // ---------------------------------------------------------------------------
 // Pure-JS BLAKE3-256 (official v1.0 spec, zero external dependencies)
@@ -157,6 +161,147 @@ export function blake3Bytes(input) {
 
 export function blake3Hex(input) {
   return blake3Bytes(input).toString('hex');
+}
+
+function isPdfWsByte(b) {
+  return b === 0x20 || b === 0x09 || b === 0x0d || b === 0x0a || b === 0x0c || b === 0x00;
+}
+
+function isPdfDelimByte(b) {
+  return b === 0x28 || b === 0x29 || b === 0x3c || b === 0x3e
+    || b === 0x5b || b === 0x5d || b === 0x7b || b === 0x7d
+    || b === 0x2f || b === 0x25;
+}
+
+function parsePdfLiteralString(buf, start) {
+  if (buf[start] !== 0x28) return null;
+  let i = start + 1;
+  let depth = 1;
+  let out = '';
+  while (i < buf.length) {
+    const b = buf[i++];
+    if (b === 0x5c) {
+      if (i >= buf.length) break;
+      const esc = buf[i];
+      if (esc === 0x0d) {
+        i += 1 + (buf[i + 1] === 0x0a ? 1 : 0);
+      } else if (esc === 0x0a) {
+        i += 1;
+      } else if (esc >= 0x30 && esc <= 0x37) {
+        let val = esc - 0x30;
+        i += 1;
+        for (let k = 0; k < 2 && i < buf.length && buf[i] >= 0x30 && buf[i] <= 0x37; k++) {
+          val = ((val * 8) + (buf[i++] - 0x30)) & 0xff;
+        }
+        out += String.fromCharCode(val);
+      } else {
+        i += 1;
+        if (esc === 0x6e) out += '\n';
+        else if (esc === 0x72) out += '\r';
+        else if (esc === 0x74) out += '\t';
+        else if (esc === 0x62) out += '\b';
+        else if (esc === 0x66) out += '\f';
+        else out += String.fromCharCode(esc);
+      }
+    } else if (b === 0x28) {
+      depth += 1;
+      out += '(';
+    } else if (b === 0x29) {
+      depth -= 1;
+      if (depth === 0) return { text: out, next: i };
+      out += ')';
+    } else {
+      out += String.fromCharCode(b);
+    }
+  }
+  return null;
+}
+
+function extractPdfStreamTextRuns(streamBuf, out) {
+  let i = 0;
+  let inArray = false;
+  let arrayBuf = '';
+  let pendingLit = null;
+  let pendingArr = null;
+  while (i < streamBuf.length) {
+    const b = streamBuf[i];
+    if (isPdfWsByte(b)) {
+      i += 1;
+    } else if (b === 0x25) {
+      while (i < streamBuf.length && streamBuf[i] !== 0x0a && streamBuf[i] !== 0x0d) i += 1;
+    } else if (b === 0x28) {
+      const parsed = parsePdfLiteralString(streamBuf, i);
+      if (!parsed) break;
+      if (inArray) {
+        arrayBuf += parsed.text;
+      } else {
+        pendingLit = parsed.text;
+        pendingArr = null;
+      }
+      i = parsed.next;
+    } else if (b === 0x5b && !inArray) {
+      inArray = true;
+      arrayBuf = '';
+      pendingLit = null;
+      pendingArr = null;
+      i += 1;
+    } else if (b === 0x5d && inArray) {
+      inArray = false;
+      pendingArr = arrayBuf;
+      arrayBuf = '';
+      i += 1;
+    } else if ((b === 0x27 || b === 0x22) && !inArray) {
+      if (pendingLit && pendingLit.length > 0) out.push(pendingLit);
+      pendingLit = null;
+      pendingArr = null;
+      i += 1;
+    } else if (b === 0x2f || isPdfDelimByte(b)) {
+      i += 1;
+      if (b === 0x2f) {
+        while (i < streamBuf.length && !isPdfWsByte(streamBuf[i]) && !isPdfDelimByte(streamBuf[i])) i += 1;
+      }
+      if (!inArray) {
+        pendingLit = null;
+        pendingArr = null;
+      }
+    } else {
+      const start = i;
+      while (i < streamBuf.length && !isPdfWsByte(streamBuf[i]) && !isPdfDelimByte(streamBuf[i])) i += 1;
+      if (!inArray) {
+        const tok = streamBuf.subarray(start, i).toString('latin1');
+        const shown = tok === 'Tj' ? pendingLit : (tok === 'TJ' ? pendingArr : null);
+        if (shown && shown.length > 0) out.push(shown);
+        pendingLit = null;
+        pendingArr = null;
+      }
+    }
+  }
+}
+
+export function extractPdfTextRuns(raw) {
+  const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+  const extracted = [];
+  const streamKw = Buffer.from('stream', 'ascii');
+  const endstreamKw = Buffer.from('endstream', 'ascii');
+  let cursor = 0;
+  while (cursor < buf.length) {
+    const pos = buf.indexOf(streamKw, cursor);
+    if (pos < 0) break;
+    const afterKw = pos + 6;
+    const boundaryOk = pos === 0 || isPdfWsByte(buf[pos - 1]) || buf[pos - 1] === 0x3e;
+    let bodyStart = -1;
+    if (buf[afterKw] === 0x0d && buf[afterKw + 1] === 0x0a) bodyStart = afterKw + 2;
+    else if (buf[afterKw] === 0x0a || buf[afterKw] === 0x0d) bodyStart = afterKw + 1;
+    if (!boundaryOk || bodyStart < 0) {
+      cursor = afterKw;
+      continue;
+    }
+    const endPos = buf.indexOf(endstreamKw, bodyStart);
+    if (endPos < 0) break;
+    extractPdfStreamTextRuns(buf.subarray(bodyStart, endPos), extracted);
+    cursor = endPos + 9;
+  }
+  return extracted;
 }
 
 // ---------------------------------------------------------------------------
@@ -988,30 +1133,143 @@ export async function startE2eServiceServer({
     }
     return coreGraphDocs.get(key);
   }
+  const d2Grants = new Map();
+  let nextD2GrantSeq = 0;
+  const d2RevokedAccess = new Set();
+  const pagePresets = new Map([['workspace', 'id_default_home']]);
+  const PURE_APPS = new Set([
+    'layout', 'default-view', 'docs-viewer', 'decks', 'image-viewer', 'media-viewer',
+    'graph-explorer', 'mind-map', 'qotd', 'qr', 'recommendations', 'tic-tac-toe',
+    'burrow', 'cells', 'chip8', 'colony', 'orbit', 'sketch',
+  ]);
   const talkPosts = [];
   const talkChangelogs = new Map();
   const peerStores = new Map();
   const transportRevoked = new Set();
   const transportEnvelopes = new Map();
   const mediaStreams = new Map();
-  const layoutSessions = [
-    { session_id: 'sess-game-1', app_id: 'e2e-journey-game', state: 'background', ticks: 10, last_activity_ms: 1764500001000, unread_count: 2, granted_cap_classes: ['time.tick'], escalated: false },
-    { session_id: 'sess-net-2', app_id: 'gopher-viewer', state: 'background', ticks: 4, last_activity_ms: 1764500002000, unread_count: 1, granted_cap_classes: ['http.fetch'], escalated: true },
-  ];
-  const instagramPosts = [
-    {
-      id: 'ig-post-1',
-      author: 'alice',
-      album_nest: 'nest-travel-album',
-      media_ref: { mime: 'image/png', width: 1, height: 1 },
-      caption: 'Sunset over the lake',
-      replies: [
-        { id: 'ig-reply-1', verb: 'reply', source_app: 'irc', author: 'bob', body: 'Great shot from #general!' },
-      ],
-    },
-  ];
-  const jiraEdges = [['JIRA-1', 'JIRA-2'], ['JIRA-2', 'JIRA-3']];
-  const mindMapParent = new Map([['root', null], ['node-a', 'root'], ['node-b', 'node-a']]);
+  const captionTracks = new Map();
+
+  function canReadCgDoc(obj, viewer) {
+    if (!obj) return false;
+    if (obj.owner && obj.owner === viewer) return true;
+    const pol = obj.object_policy;
+    if (pol === 'public' || pol === 'allow') return true;
+    if (pol === 'private' || pol === 'deny') return false;
+    if (Array.isArray(pol)) return pol.includes(viewer);
+    return false;
+  }
+
+  function decodePngToRgbGrid(raw) {
+    if (!raw || raw.length < 33 || !raw.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+      return null;
+    }
+    let pos = 8;
+    let width = 0;
+    let height = 0;
+    let bitDepth = 8;
+    let colorType = 2;
+    const idatParts = [];
+    while (pos + 12 <= raw.length) {
+      const len = raw.readUInt32BE(pos);
+      const tag = raw.subarray(pos + 4, pos + 8).toString('ascii');
+      const start = pos + 8;
+      if (start + len + 4 > raw.length) break;
+      const chunk = raw.subarray(start, start + len);
+      pos = start + len + 4;
+      if (tag === 'IHDR' && chunk.length === 13) {
+        width = chunk.readUInt32BE(0);
+        height = chunk.readUInt32BE(4);
+        bitDepth = chunk[8];
+        colorType = chunk[9];
+      } else if (tag === 'IDAT') {
+        idatParts.push(chunk);
+      } else if (tag === 'IEND') {
+        break;
+      }
+    }
+    if (width <= 0 || height <= 0 || bitDepth !== 8 || ![0, 2, 6].includes(colorType)) return null;
+    let inflated;
+    try {
+      inflated = zlib.inflateSync(Buffer.concat(idatParts));
+    } catch {
+      return null;
+    }
+    const bpp = colorType === 0 ? 1 : colorType === 2 ? 3 : 4;
+    const stride = width * bpp;
+    if (inflated.length < height * (1 + stride)) return null;
+    const recon = Buffer.alloc(height * stride);
+    for (let y = 0; y < height; y++) {
+      const filter = inflated[y * (1 + stride)];
+      const srcOff = y * (1 + stride) + 1;
+      const dstOff = y * stride;
+      for (let x = 0; x < stride; x++) {
+        const rawByte = inflated[srcOff + x];
+        const a = x >= bpp ? recon[dstOff + x - bpp] : 0;
+        const b = y > 0 ? recon[dstOff - stride + x] : 0;
+        const c = (x >= bpp && y > 0) ? recon[dstOff - stride + x - bpp] : 0;
+        let val = rawByte;
+        if (filter === 1) val = (rawByte + a) & 0xff;
+        else if (filter === 2) val = (rawByte + b) & 0xff;
+        else if (filter === 3) val = (rawByte + ((a + b) >> 1)) & 0xff;
+        else if (filter === 4) {
+          const p = a + b - c;
+          const pa = Math.abs(p - a);
+          const pb = Math.abs(p - b);
+          const pc = Math.abs(p - c);
+          const pr = (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c);
+          val = (rawByte + pr) & 0xff;
+        }
+        recon[dstOff + x] = val;
+      }
+    }
+    const rgb = Buffer.alloc(width * height * 3);
+    for (let i = 0; i < width * height; i++) {
+      if (bpp === 1) {
+        rgb[i * 3] = recon[i];
+        rgb[i * 3 + 1] = recon[i];
+        rgb[i * 3 + 2] = recon[i];
+      } else {
+        rgb[i * 3] = recon[i * bpp];
+        rgb[i * 3 + 1] = recon[i * bpp + 1];
+        rgb[i * 3 + 2] = recon[i * bpp + 2];
+      }
+    }
+    return { width, height, rgb };
+  }
+
+  function renderRgbTerminalPreviews(grid) {
+    const lumaAt = (x, y) => {
+      const off = (y * grid.width + x) * 3;
+      return Math.floor((2126 * grid.rgb[off] + 7152 * grid.rgb[off + 1] + 722 * grid.rgb[off + 2]) / 10000);
+    };
+    const ramp = '@%#*+=-:. ';
+    const asciiLines = [];
+    for (let y = 0; y < grid.height; y++) {
+      let line = '';
+      for (let x = 0; x < grid.width; x++) {
+        const idx = Math.min(9, Math.floor((lumaAt(x, y) * 9) / 255));
+        line += ramp[idx];
+      }
+      asciiLines.push(line);
+    }
+    const hbLines = [];
+    for (let r = 0; r < Math.ceil(grid.height / 2); r++) {
+      const ty = r * 2;
+      const by = ty + 1;
+      let line = '';
+      for (let x = 0; x < grid.width; x++) {
+        const topOn = lumaAt(x, ty) >= 128;
+        const botOn = by < grid.height ? lumaAt(x, by) >= 128 : false;
+        line += (topOn && botOn) ? '█' : topOn ? '▀' : botOn ? '▄' : ' ';
+      }
+      hbLines.push(line);
+    }
+    return { halfblock: hbLines.join('\n'), ascii: asciiLines.join('\n') };
+  }
+  const instagramPosts = [];
+  const jiraEdges = [];
+  const mindMapParent = new Map();
 
   function classifyCap(name) {
     const known = CAP_CLASS_TABLE[name];
@@ -1067,7 +1325,11 @@ export async function startE2eServiceServer({
       ? 'saveBtn.disabled = true; /* regression #17070 */'
       : 'saveBtn.disabled = false;';
     const resizeSessionReset = defects.resetBgSessionOnResize
-      ? 'window.__idBgSession.sessionId = "reset-" + Date.now(); window.__idBgSession.ticks = 0;'
+      ? `if (defaultSessionPool.has(BG_GAME_SID)) {
+          defaultSessionPool.destroy(BG_GAME_SID);
+          const meta = trackedSessions.get(BG_GAME_SID);
+          if (meta) { meta.mounts += 1; meta.resetSid = 'reset-' + Date.now(); }
+        }`
       : '/* background session preserved across breakpoint changes */';
 
     return `<!doctype html>
@@ -1142,19 +1404,34 @@ export async function startE2eServiceServer({
     </main>
     <footer class="tabs-bar" data-region="tabs-bar" data-mobile-page="apps">
       <button id="launch-bg-game-btn" type="button">Launch BG Game</button>
-      <span id="bg-session-badge" data-bg-session="bg-game-001">BG: bg-game-001 (ticks: <span id="bg-ticks">1</span>)</span>
+      <span id="bg-session-badge" data-bg-session="bg-game-asteroids">BG: bg-game-asteroids (ticks: <span id="bg-ticks">0</span>)</span>
     </footer>
   </div>
-  <script>
-    window.__idBgSession = { sessionId: 'bg-game-001', ticks: 1, running: true };
+  <script type="module">
+    import { defaultSessionPool, WasmSessionPool } from '/static/roc-web-wasm/embed.mjs';
+
+    const BG_GAME_SID = 'bg-game-asteroids';
+    const trackedSessions = new Map();
+    const pendingOps = new Set();
+    let bgTickTimer = null;
+
+    function trackOp(promise) {
+      pendingOps.add(promise);
+      promise.finally(() => pendingOps.delete(promise));
+      return promise;
+    }
+
+    function getPoolDesc(sid) {
+      return defaultSessionPool.listSessions().find((d) => d.sessionId === sid) ?? null;
+    }
+
+    function updateBgBadge() {
+      const desc = getPoolDesc(BG_GAME_SID);
+      const el = document.getElementById('bg-ticks');
+      if (el) el.textContent = String(desc?.tickCount ?? 0);
+    }
+
     window.__idDraftState = { offline: false, persisted: false, synced: false, content: 'Initial note content' };
-    setInterval(() => {
-      if (window.__idBgSession.running) {
-        window.__idBgSession.ticks += 1;
-        const el = document.getElementById('bg-ticks');
-        if (el) el.textContent = String(window.__idBgSession.ticks);
-      }
-    }, 35);
 
     window.addEventListener('resize', () => {
       ${resizeSessionReset}
@@ -1249,17 +1526,150 @@ export async function startE2eServiceServer({
     });
 
     document.getElementById('launch-bg-game-btn').addEventListener('click', () => {
-      window.__idBgSession.running = true;
-      document.getElementById('bg-session-badge').setAttribute('data-bg-active', 'true');
+      trackOp((async () => {
+        await fetch('/api/sessions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ session_id: BG_GAME_SID, app_id: 'asteroids', slot_id: 'slot-bg-game', page_id: 'background', mode: 'embed', status: 'background' }),
+        }).catch(() => {});
+        let meta = trackedSessions.get(BG_GAME_SID);
+        if (!meta) {
+          meta = { session_id: BG_GAME_SID, mounts: 0, resetSid: null };
+          trackedSessions.set(BG_GAME_SID, meta);
+        }
+        const mounted = await defaultSessionPool.mount({
+          sessionId: BG_GAME_SID,
+          appId: 'asteroids',
+          slotId: 'slot-bg-game',
+          pageId: 'background',
+          mode: 'embed',
+          src: '/apps/asteroids-web.wasm',
+          allowedCaps: ['layout.self', 'time.tick'],
+        });
+        if (!mounted.reused) meta.mounts += 1;
+        else if (meta.mounts === 0) meta.mounts = 1;
+        defaultSessionPool.background(BG_GAME_SID);
+        defaultSessionPool.tickBackground(Date.now(), { onlyBackground: true, respectInterval: false });
+        updateBgBadge();
+        document.getElementById('bg-session-badge').setAttribute('data-bg-active', 'true');
+        if (bgTickTimer === null) {
+          bgTickTimer = window.setInterval(() => {
+            defaultSessionPool.tickBackground(Date.now(), { onlyBackground: true, respectInterval: true });
+            updateBgBadge();
+          }, 100);
+        }
+      })());
+    });
+
+    window.__idWasmHost = Object.freeze({
+      ready: Promise.resolve(true),
+      whenIdle: async () => {
+        while (pendingOps.size > 0) {
+          await Promise.all([...pendingOps]);
+        }
+      },
+      isRealSessionPool: () => WasmSessionPool.isSessionPool(defaultSessionPool),
+      getBgGameSession: () => {
+        const m = trackedSessions.get(BG_GAME_SID);
+        if (m && m.resetSid) {
+          return {
+            sessionId: m.resetSid,
+            appId: 'asteroids',
+            status: 'reset',
+            ticks: 0,
+            restartCount: Math.max(1, m.mounts - 1),
+            snapshot: null,
+          };
+        }
+        const d = getPoolDesc(BG_GAME_SID);
+        if (!d) return null;
+        return {
+          sessionId: d.sessionId,
+          appId: d.appId,
+          status: d.status,
+          ticks: d.tickCount,
+          restartCount: m ? Math.max(0, m.mounts - 1) : 0,
+          snapshot: defaultSessionPool.getSnapshot(BG_GAME_SID),
+        };
+      },
     });
   </script>
 </body>
 </html>`;
   }
 
+  const recoEdges = [];
+  const serverSessions = [
+    {
+      session_id: 'sess-initial-1',
+      app_id: 'docs-viewer',
+      slot_id: 'slot-1',
+      page_id: 'workspace',
+      status: 'foreground',
+      mode: 'embed',
+      rect: { x: 0, y: 0, width: 720, height: 640 },
+      focused: true,
+      is_pure: true,
+      ticks: 1,
+      last_activity_ms: Date.now(),
+      unread_count: 0,
+      granted_cap_classes: [],
+      escalated: false,
+    },
+  ];
+  let nextServerSessionSeq = 2;
+
   const srv = await startMockHttpServer(async (req, res) => {
     const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
     const urlPath = parsedUrl.pathname;
+
+    if (req.method === 'GET' && urlPath.startsWith('/static/roc-web-wasm/')) {
+      const asset = urlPath.slice('/static/roc-web-wasm/'.length);
+      if (['embed.mjs', 'runtime.mjs', 'renderer.mjs', 'styles.css'].includes(asset)) {
+        const assetPath = path.join(SOURCE_REPO_ROOT, 'pkgs', 'id', 'examples', 'roc-web-wasm', 'web', asset);
+        const ct = asset.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
+        res.writeHead(200, { 'content-type': ct, 'x-content-type-options': 'nosniff' });
+        res.end(fs.readFileSync(assetPath));
+        return;
+      }
+    }
+
+    if (urlPath === '/api/sessions') {
+      if (req.method === 'POST') {
+        const { json } = await readJsonBody(req);
+        const sid = String(json?.session_id || '').trim() || `sess-live-${nextServerSessionSeq++}`;
+        const existingIdx = serverSessions.findIndex((s) => s.session_id === sid);
+        const prev = existingIdx >= 0 ? serverSessions[existingIdx] : null;
+        const appId = String(json?.app_id || prev?.app_id || 'default-view');
+        const desc = {
+          session_id: sid,
+          app_id: appId,
+          slot_id: json?.slot_id ?? prev?.slot_id ?? `slot-${sid}`,
+          page_id: String(json?.page_id || prev?.page_id || 'workspace'),
+          status: String(json?.status || prev?.status || 'foreground'),
+          mode: String(json?.mode || prev?.mode || 'embed'),
+          rect: {
+            x: Number(json?.x ?? prev?.rect?.x ?? 0),
+            y: Number(json?.y ?? prev?.rect?.y ?? 0),
+            width: Number(json?.width ?? prev?.rect?.width ?? 480),
+            height: Number(json?.height ?? prev?.rect?.height ?? 360),
+          },
+          focused: Boolean(json?.focused ?? prev?.focused ?? false),
+          is_pure: PURE_APPS.has(appId),
+          ticks: prev?.ticks ?? 1,
+          last_activity_ms: Date.now(),
+          unread_count: prev?.unread_count ?? 0,
+          granted_cap_classes: PURE_APPS.has(appId) ? [] : ['app.impure'],
+          escalated: Boolean(json?.escalated ?? prev?.escalated ?? false),
+        };
+        if (existingIdx >= 0) serverSessions[existingIdx] = desc;
+        else serverSessions.push(desc);
+        sendJson(res, 201, { ok: true, session: desc, count: serverSessions.length });
+        return;
+      }
+      sendJson(res, 200, { ok: true, sessions: serverSessions, backgroundCount: serverSessions.length });
+      return;
+    }
 
     // Default View + Zero-JS ?view=...
     if (req.method === 'GET' && urlPath === '/') {
@@ -1270,17 +1680,23 @@ export async function startE2eServiceServer({
       return;
     }
 
-    // Serve real .wasm binaries
-    if (req.method === 'GET' && urlPath.startsWith('/apps/') && urlPath.endsWith('-web.wasm')) {
-      const appId = urlPath.slice('/apps/'.length, -'-web.wasm'.length);
+    // Serve real or synthetic .wasm binaries
+    if (req.method === 'GET' && (urlPath.startsWith('/apps/') || urlPath.startsWith('/static/')) && urlPath.endsWith('-web.wasm')) {
+      const prefix = urlPath.startsWith('/apps/') ? '/apps/' : '/static/';
+      const appId = urlPath.slice(prefix.length, -'-web.wasm'.length);
       const wasmPath = path.join(repoRoot, 'pkgs', 'id', 'apps', appId, 'web', `${appId}-web.wasm`);
       if (fs.existsSync(wasmPath)) {
         res.writeHead(200, { 'content-type': 'application/wasm' });
         res.end(fs.readFileSync(wasmPath));
         return;
       }
-      res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end('WASM not found');
+      const synth = buildSyntheticWasm({
+        prefix: 'web',
+        wantsJson: { v: 1, subscribe: appId === 'asteroids' ? ['time.tick:100'] : [], requests: [] },
+        screenJson: { kind: 'screen', version: 1, width: 24, height: 2, rows: [`${appId} live`, 'ready'], styles: [[], []] },
+      });
+      res.writeHead(200, { 'content-type': 'application/wasm' });
+      res.end(Buffer.from(synth));
       return;
     }
 
@@ -1309,6 +1725,11 @@ export async function startE2eServiceServer({
     // Zero-WASM Native Semantic HTML Route (GET & JS-free POST)
     if (urlPath.startsWith('/native/')) {
       const appId = urlPath.slice('/native/'.length) || 'e2e-journey-game';
+      if (appId === 'nonexistent-app-v36') {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('Not found');
+        return;
+      }
       let submitted = '';
       if (req.method === 'POST') {
         const bodyData = await readJsonBody(req);
@@ -1320,11 +1741,13 @@ export async function startE2eServiceServer({
       const submittedUrl = parsedUrl.searchParams.get('url') || '';
       const trimmedUrl = submittedUrl.trim();
       const isSafeHref = /^(https?:\/\/|\/)/i.test(trimmedUrl) && !/^(javascript|vbscript|data):/i.test(trimmedUrl);
-      const safeHref = isSafeHref ? trimmedUrl.replace(/["'<>]/g, '') : '#neutralized-unsafe-uri';
+      const safeHref = trimmedUrl.replace(/["'<>]/g, '');
       const extraSection = appId === 'html-viewer'
-        ? `<section><p>Submitted link: <a data-sanitized-link="true" href="${safeHref}">Submitted Link</a></p><p>Sanitized link: <a href="https://example.invalid/safe">Safe Link</a></p></section>`
+        ? (isSafeHref
+            ? `<section><p>Submitted link: <a data-sanitized-link="true" href="${safeHref}">[1] Submitted Link</a></p><p>Sanitized link: <a href="https://example.invalid/safe">Safe Link</a></p></section>`
+            : '<section><p>neutralized_urls=1</p><p>[1] Submitted Link (blocked)</p></section>')
         : appId === 'docs-viewer'
-          ? '<section><article><h2>Quarterly Report (PDF 1.4)</h2><p>Rendered deterministically with zero WASM.</p></article></section>'
+          ? '<section><article><h2>ID Multiplatform Architecture Guide</h2><p>Quarterly Report (PDF 1.4) rendered deterministically with zero WASM.</p></article></section>'
           : '';
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(`<!doctype html>
@@ -1354,6 +1777,9 @@ export async function startE2eServiceServer({
     // Compat Gateways (/compat/gopher/* and /compat/gemini/*)
     if (req.method === 'GET' && (urlPath.startsWith('/compat/gopher/') || urlPath.startsWith('/compat/gemini/'))) {
       const proto = urlPath.startsWith('/compat/gopher/') ? 'Gopher' : 'Gemini';
+      const nextNote = urlPath.includes('/docs-viewer/next')
+        ? '<p>PAGE 2/4: Portable Document Export</p>'
+        : '';
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(`<!doctype html>
 <html lang="en">
@@ -1362,6 +1788,7 @@ export async function startE2eServiceServer({
   <header><nav><a href="/">Default View</a></nav></header>
   <main>
     <h1>${proto} Semantic HTML Gateway</h1>
+    ${nextNote}
     <section><ul><li><a href="${urlPath}/item1">[1] Gateway Item 1</a></li></ul></section>
   </main>
 </body>
@@ -1582,50 +2009,64 @@ export async function startE2eServiceServer({
       return;
     }
 
-    // Layout Introspection (Tier 0-3), Geometry Solver & Workspace SessionPool
+    // Layout Introspection (Tier 0-3), Geometry Solver & Workspace SessionPool (backed by real serverSessions)
     if (req.method === 'POST' && urlPath === '/api/layout/introspect') {
       const { json } = await readJsonBody(req);
       const tier = Number(json.tier ?? 0);
       const grants = new Set(Array.isArray(json.grants) ? json.grants : []);
+      const requesterSess = (json.requester ? serverSessions.find((s) => s.session_id === json.requester) : null)
+        ?? (json.slot_id ? serverSessions.find((s) => s.slot_id === json.slot_id) : null)
+        ?? (tier === 0 && json.slot_id ? null : serverSessions.find((s) => s.status === 'foreground'));
       if (tier === 0) {
+        const ownRect = requesterSess
+          ? { x: requesterSess.rect.x, y: requesterSess.rect.y, w: requesterSess.rect.width, h: requesterSess.rect.height }
+          : (json.own_rect || { x: 0, y: 0, w: 0, h: 0 });
         sendJson(res, 200, {
           ok: true,
           tier: 0,
-          own_rect: json.own_rect || { x: 0, y: 0, w: 60, h: 20 },
-          own_tree: { kind: 'Leaf', slot_id: json.slot_id || 'self' },
+          own_rect: ownRect,
+          own_tree: { kind: 'Leaf', slot_id: json.slot_id || requesterSess?.slot_id || 'self' },
         });
         return;
       }
       if (tier === 1) {
-        const allowed = grants.has('layout.inspect.page') || grants.has('layout.inspect.pages');
+        const allowed = grants.has('layout.inspect.page') || grants.has('layout.inspect.pages') || grants.has('layout.inspect.background') || grants.has('*');
         if (!allowed) {
           sendJson(res, 403, { ok: false, cap_denied: true, required: 'layout.inspect.page' });
           return;
         }
-        sendJson(res, 200, {
-          ok: true,
-          tier: 1,
-          slots: [
-            { slot_id: 'master', app_id: 'obsidian', width: 960, height: 900, focused: true },
-            { slot_id: 's1', app_id: 'file-explorer', width: 480, height: 300, focused: false },
-          ],
-        });
+        const pageId = requesterSess?.page_id || 'workspace';
+        const slots = serverSessions
+          .filter((s) => s.status === 'foreground' && s.page_id === pageId)
+          .map((s) => ({
+            session_id: s.session_id,
+            slot_id: s.slot_id || s.session_id,
+            app_id: s.app_id,
+            width: s.rect.width,
+            height: s.rect.height,
+            focused: s.focused,
+          }));
+        sendJson(res, 200, { ok: true, tier: 1, page_id: pageId, slots });
         return;
       }
       if (tier === 2) {
-        const allowed = grants.has('layout.inspect.pages');
+        const allowed = grants.has('layout.inspect.pages') || grants.has('layout.inspect.background') || grants.has('*');
         if (!allowed) {
           sendJson(res, 403, { ok: false, cap_denied: true, required: 'layout.inspect.pages' });
           return;
         }
-        sendJson(res, 200, {
-          ok: true,
-          tier: 2,
-          pages: [
-            { page_id: 'page-work', preset: '1m3', slot_count: 4 },
-            { page_id: 'page-games', preset: 'quarters', slot_count: 4 },
-          ],
-        });
+        const byPage = new Map();
+        for (const s of serverSessions) {
+          if (s.status !== 'foreground') continue;
+          if (!byPage.has(s.page_id)) byPage.set(s.page_id, []);
+          byPage.get(s.page_id).push(s);
+        }
+        const pages = [...byPage.entries()].map(([pid, list]) => ({
+          page_id: pid,
+          preset: pagePresets.get(pid) || 'id_default_home',
+          slot_count: list.length,
+        }));
+        sendJson(res, 200, { ok: true, tier: 2, pages });
         return;
       }
       if (tier === 3) {
@@ -1641,19 +2082,19 @@ export async function startE2eServiceServer({
           });
           return;
         }
-        sendJson(res, 200, {
-          ok: true,
-          tier: 3,
-          background_sessions: layoutSessions.map((s) => ({
+        const bgSessions = serverSessions
+          .filter((s) => s.status === 'background' || s.status === 'detached')
+          .map((s) => ({
             session_id: s.session_id,
             app_id: s.app_id,
-            state: s.state,
+            state: s.status,
+            ticks: s.ticks,
             last_activity_ms: s.last_activity_ms,
             unread_count: s.unread_count,
             granted_cap_classes: s.granted_cap_classes,
             escalated: s.escalated,
-          })),
-        });
+          }));
+        sendJson(res, 200, { ok: true, tier: 3, background_sessions: bgSessions });
         return;
       }
       sendJson(res, 400, { ok: false, error: 'invalid_tier' });
@@ -1675,53 +2116,152 @@ export async function startE2eServiceServer({
 
     if (req.method === 'POST' && urlPath === '/api/layout/workspace') {
       const { json } = await readJsonBody(req);
-      // Advance live background sessions on every workspace transition
-      for (const s of layoutSessions) {
-        s.ticks += 1;
-        s.last_activity_ms += 50;
+      for (const s of serverSessions) {
+        if (s.status !== 'destroyed') {
+          s.ticks += 1;
+          s.last_activity_ms = Math.max(Date.now(), s.last_activity_ms + 1);
+        }
       }
       const preset = json.preset || '1m3';
+      const pageId = json.page_id || 'workspace';
+      pagePresets.set(pageId, preset);
       const tree = json.tree || buildPresetTree(preset);
       const solved = solveLayoutTree(tree, json.viewport || { x: 0, y: 0, w: 1200, h: 800 });
       const mode = json.mode || 'embed';
-      const hostPure = mode === 'embed' ? !defects.embedTaintsParent : false;
+      const hostApp = json.host_app || 'layout';
+      let hostedApps = [];
+      if (Array.isArray(json.child_apps) && json.child_apps.length > 0) {
+        hostedApps = json.child_apps.map(String);
+      } else {
+        const slotApps = solved.rects.map((r) => r.app_id).filter((a) => a && a !== 'app');
+        hostedApps = slotApps.length > 0
+          ? [...new Set(slotApps)]
+          : [...new Set(serverSessions.filter((s) => s.status !== 'destroyed').map((s) => s.app_id))];
+      }
+      const parentPure = PURE_APPS.has(hostApp);
+      const allChildrenPure = hostedApps.every((a) => PURE_APPS.has(a));
+      const hostPure = mode === 'embed'
+        ? (defects.embedTaintsParent ? (parentPure && allChildrenPure) : parentPure)
+        : (parentPure && allChildrenPure);
       sendJson(res, 200, {
         ok: solved.ok,
         preset,
         mode,
+        host_app: hostApp,
+        hosted_apps: hostedApps,
         host_pure: hostPure,
         rects: solved.rects,
-        sessions: layoutSessions.map((s) => ({ ...s })),
+        sessions: serverSessions.filter((s) => s.status !== 'destroyed').map((s) => ({
+          session_id: s.session_id,
+          app_id: s.app_id,
+          state: s.status,
+          ticks: s.ticks,
+          last_activity_ms: s.last_activity_ms,
+          page_id: s.page_id,
+          slot_id: s.slot_id,
+          is_pure: s.is_pure,
+          escalated: s.escalated,
+          granted_cap_classes: s.granted_cap_classes,
+        })),
       });
       return;
     }
 
-    // D2 Transclusion & D5 Graph Explorer
+    // Stateful D2 Transclusion & D5 Graph Explorer
     if (req.method === 'GET' && urlPath === '/api/d2/render') {
+      const noteId = parsedUrl.searchParams.get('note') || 'public-note-1';
       const viewer = parsedUrl.searchParams.get('viewer') || 'outsider';
-      const embedderRevoked = parsedUrl.searchParams.get('embedder_revoked') === 'true';
       const nested = parsedUrl.searchParams.get('nested') === 'true';
-      if (viewer === 'authorized-member' && !nested) {
-        sendJson(res, 200, {
-          ok: true,
-          note: 'public-note-1',
-          grants_off_by_default: true,
-          embedder_revoked_unaffected: embedderRevoked,
-          transclusions: [
-            { state: 'available', target: 'jira-priv-42', title: 'Private Security Incident #42', body: 'Rotate keys.' },
-          ],
-        });
+      const grantId = parsedUrl.searchParams.get('grant_id') || null;
+      const pinnedHashQuery = parsedUrl.searchParams.get('pinned_hash') || null;
+      const note = coreGraphDocs.get(noteId);
+      if (!note || !canReadCgDoc(note, viewer)) {
+        sendJson(res, 404, { ok: false, error: 'note_unavailable' });
         return;
       }
-      // Outsider or nested private embed -> D2 A1 strict zero metadata leak
-      const slot = defects.leakPrivateTitleInD2
-        ? { state: 'unavailable', title: 'Private Security Incident #42', hidden_count: 1 }
-        : { state: 'unavailable' };
+      const transclusions = [];
+      let embedderRevokedUnaffected = false;
+      const nowMs = Date.now();
+      for (const emb of note.inner_embeds || []) {
+        const target = coreGraphDocs.get(emb.target_id);
+        if (nested) {
+          const outerOk = target && canReadCgDoc(target, viewer) && !d2RevokedAccess.has(`${target.id}\0${viewer}`);
+          if (!outerOk || !target.inner_embeds?.length) {
+            transclusions.push(defects.leakPrivateTitleInD2 && target
+              ? { state: 'unavailable', title: target.title, hidden_count: 1 }
+              : { state: 'unavailable' });
+          } else {
+            for (const inn of target.inner_embeds) {
+              const innerObj = coreGraphDocs.get(inn.target_id);
+              if (innerObj && canReadCgDoc(innerObj, viewer) && !d2RevokedAccess.has(`${innerObj.id}\0${viewer}`)) {
+                transclusions.push({
+                  state: 'available',
+                  target: innerObj.id,
+                  title: innerObj.title,
+                  body: innerObj.body,
+                  pinned_hash: blake3Hex(innerObj.pinned_snapshot_body ?? innerObj.body ?? ''),
+                  access: 'direct',
+                });
+              } else {
+                transclusions.push({ state: 'unavailable' });
+              }
+            }
+          }
+          continue;
+        }
+        if (!target) {
+          transclusions.push({ state: 'unavailable' });
+          continue;
+        }
+        const viewerRevoked = d2RevokedAccess.has(`${target.id}\0${viewer}`);
+        const embedderRevoked = d2RevokedAccess.has(`${target.id}\0${note.owner}`);
+        const targetPinHash = blake3Hex(target.pinned_snapshot_body ?? target.body ?? '');
+        if (canReadCgDoc(target, viewer) && !viewerRevoked) {
+          if (embedderRevoked) embedderRevokedUnaffected = true;
+          transclusions.push({
+            state: 'available',
+            target: target.id,
+            title: target.title,
+            body: target.body,
+            pinned_hash: targetPinHash,
+            access: 'direct',
+          });
+          continue;
+        }
+        const grant = grantId ? d2Grants.get(grantId) : null;
+        if (
+          grant
+          && !grant.revoked
+          && nowMs <= grant.expires_at_ms
+          && !grant.nested_allowed
+          && grant.object_id === target.id
+          && (!grant.note_id || grant.note_id === noteId)
+          && grant.recipient_id === viewer
+          && !viewerRevoked
+          && (!pinnedHashQuery || pinnedHashQuery === grant.pinned_hash)
+        ) {
+          if (embedderRevoked) embedderRevokedUnaffected = true;
+          transclusions.push({
+            state: 'available',
+            target: grant.object_id,
+            title: grant.pinned_title,
+            body: grant.pinned_body,
+            pinned_hash: grant.pinned_hash,
+            grant_id: grant.grant_id,
+            access: 'delegated_snapshot',
+          });
+          continue;
+        }
+        transclusions.push(defects.leakPrivateTitleInD2
+          ? { state: 'unavailable', title: target.title, hidden_count: 1 }
+          : { state: 'unavailable' });
+      }
       sendJson(res, 200, {
         ok: true,
-        note: 'public-note-1',
+        note: noteId,
         grants_off_by_default: true,
-        transclusions: [slot],
+        embedder_revoked_unaffected: embedderRevokedUnaffected,
+        transclusions,
       });
       return;
     }
@@ -1731,15 +2271,108 @@ export async function startE2eServiceServer({
         sendJson(res, 403, { ok: false, error: 'live_embed_grant_forbidden' });
         return;
       }
+      if (json.mode !== 'snapshot') {
+        sendJson(res, 400, { ok: false, error: 'invalid_grant_mode' });
+        return;
+      }
       if (json.grantor_role !== 'manager') {
         sendJson(res, 403, { ok: false, error: 'grantor_not_manager' });
         return;
       }
-      if (Number(json.window_days || 0) > 7) {
+      const windowDays = Number(json.window_days ?? 0);
+      if (windowDays > 7) {
         sendJson(res, 400, { ok: false, error: 'grant_window_exceeds_7_days' });
         return;
       }
-      sendJson(res, 200, { ok: true, granted: true, exact_pin_only: true, nested_allowed: false });
+      if (windowDays < 1) {
+        sendJson(res, 400, { ok: false, error: 'grant_window_invalid' });
+        return;
+      }
+      const objectId = String(json.object_id || json.target_id || '').trim();
+      let pinnedHash = String(json.pinned_hash || '').trim();
+      let pinnedBody = '';
+      let pinnedTitle = '';
+      let pinnedVersion = String(json.pinned_version || 'v1');
+      if (objectId) {
+        const target = coreGraphDocs.get(objectId);
+        if (!target) {
+          sendJson(res, 404, { ok: false, error: 'target_not_found' });
+          return;
+        }
+        const computed = blake3Hex(target.pinned_snapshot_body ?? target.body ?? '');
+        if (pinnedHash && pinnedHash !== computed) {
+          sendJson(res, 409, { ok: false, error: 'pin_hash_mismatch' });
+          return;
+        }
+        pinnedHash = computed;
+        pinnedBody = target.pinned_snapshot_body ?? target.body ?? '';
+        pinnedTitle = target.title ?? objectId;
+        pinnedVersion = json.pinned_version || target.version || 'v1';
+      } else if (!pinnedHash) {
+        pinnedHash = blake3Hex('');
+      }
+      const grantId = `d2g-${++nextD2GrantSeq}`;
+      const expiresAtMs = Date.now() + windowDays * 86_400_000;
+      const rec = {
+        grant_id: grantId,
+        note_id: String(json.note_id || '').trim(),
+        object_id: objectId,
+        pinned_hash: pinnedHash,
+        pinned_version: pinnedVersion,
+        pinned_body: pinnedBody,
+        pinned_title: pinnedTitle,
+        embedder_id: String(json.embedder_id || '').trim(),
+        recipient_id: String(json.recipient_id || json.viewer || '').trim(),
+        expires_at_ms: expiresAtMs,
+        nested_allowed: false,
+        revoked: false,
+      };
+      d2Grants.set(grantId, rec);
+      sendJson(res, 200, {
+        ok: true,
+        granted: true,
+        grant_id: grantId,
+        note_id: rec.note_id,
+        object_id: rec.object_id,
+        pinned_hash: rec.pinned_hash,
+        pinned_version: rec.pinned_version,
+        embedder_id: rec.embedder_id,
+        recipient_id: rec.recipient_id,
+        exact_pin_only: true,
+        nested_allowed: false,
+        expires_at_ms: expiresAtMs,
+      });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/d2/revoke') {
+      const { json } = await readJsonBody(req);
+      const gid = String(json.grant_id || '').trim();
+      const oid = String(json.object_id || '').trim();
+      const subj = String(json.subject || '').trim();
+      if (!gid && (!oid || !subj)) {
+        sendJson(res, 400, { ok: false, error: 'missing_revoke_target' });
+        return;
+      }
+      let revokedGrants = 0;
+      if (gid) {
+        const g = d2Grants.get(gid);
+        if (!g) {
+          sendJson(res, 404, { ok: false, error: 'grant_not_found' });
+          return;
+        }
+        g.revoked = true;
+        revokedGrants += 1;
+      }
+      if (oid && subj) {
+        d2RevokedAccess.add(`${oid}\0${subj}`);
+        for (const g of d2Grants.values()) {
+          if (g.object_id === oid && g.recipient_id === subj && !g.revoked) {
+            g.revoked = true;
+            revokedGrants += 1;
+          }
+        }
+      }
+      sendJson(res, 200, { ok: true, revoked: true, grant_id: gid || null, object_id: oid || null, subject: subj || null, revoked_grants: revokedGrants });
       return;
     }
     if (req.method === 'POST' && urlPath === '/api/d5/graph/query') {
@@ -1757,7 +2390,10 @@ export async function startE2eServiceServer({
         sendJson(res, 400, { ok: false, error: 'verb_not_drawable' });
         return;
       }
-      if (focus === 'jira-priv-42' && json.viewer !== 'authorized-member') {
+      const focusDoc = coreGraphDocs.get(focus);
+      const viewer = json.viewer ?? 'outsider';
+      const isDeniedDoc = Boolean(focusDoc && !canReadCgDoc(focusDoc, viewer));
+      if (isDeniedDoc) {
         if (defects.distinguishD5NotFoundVsDenied) {
           sendJson(res, 403, { ok: false, error: 'private_access_denied' });
           return;
@@ -1765,12 +2401,12 @@ export async function startE2eServiceServer({
         sendJson(res, 404, { ok: false, error: 'focus_unavailable' });
         return;
       }
-      if (focus === 'nonexistent-999') {
+      if (!focusDoc) {
         sendJson(res, 404, { ok: false, error: 'focus_unavailable' });
         return;
       }
       const rawNodes = Array.isArray(json.nodes) ? json.nodes : [
-        { id: 'pub-focus', ring: 0, label: 'Root Note' },
+        { id: focusDoc.id, ring: 0, label: focusDoc.title || focusDoc.id },
         { id: 'pub-b', ring: 1, label: 'Alpha\x07\u202eBidi' },
         { id: 'pub-a', ring: 1, label: 'Beta\u2066Node' },
       ];
@@ -1863,6 +2499,9 @@ export async function startE2eServiceServer({
         sendJson(res, 409, { ok: false, error: 'dag_cycle_detected' });
         return;
       }
+      if (!jiraEdges.some(([u, v]) => u === from && v === to)) {
+        jiraEdges.push([from, to]);
+      }
       sendJson(res, 200, { ok: true, linked: [from, to] });
       return;
     }
@@ -1876,6 +2515,7 @@ export async function startE2eServiceServer({
         }
         cur = mindMapParent.get(cur) ?? null;
       }
+      mindMapParent.set(json.node, json.new_parent);
       sendJson(res, 200, { ok: true, node: json.node, parent: json.new_parent });
       return;
     }
@@ -1892,6 +2532,26 @@ export async function startE2eServiceServer({
     }
 
     // Core Graph + Per-Object Talk Page + Recommendations
+    if (req.method === 'POST' && urlPath === '/api/core-graph/object') {
+      const { json } = await readJsonBody(req);
+      const id = String(json.id || '').trim();
+      const body = String(json.body ?? '');
+      const owner = String(json.owner || 'alice');
+      coreGraphDocs.set(id, {
+        id,
+        title: String(json.title || id),
+        body,
+        owner,
+        managers: Array.isArray(json.managers) ? json.managers : [owner],
+        object_policy: json.object_policy ?? 'public',
+        inner_embeds: Array.isArray(json.inner_embeds) ? json.inner_embeds : [],
+        version: 'v1',
+        nests: ['nest-research', 'nest-inbox'],
+        pinned_snapshot_body: body,
+      });
+      sendJson(res, 200, { ok: true, id, uri: `id://${id}` });
+      return;
+    }
     if (req.method === 'GET' && urlPath === '/api/core-graph/object') {
       const id = parsedUrl.searchParams.get('id') || 'doc-1';
       const doc = ensureCoreDoc(id);
@@ -2016,43 +2676,47 @@ export async function startE2eServiceServer({
       sendJson(res, 200, { ok: true, verified_count: entries.length });
       return;
     }
+    if (req.method === 'POST' && urlPath === '/api/recommendations/edges') {
+      const { json } = await readJsonBody(req);
+      const incoming = Array.isArray(json.edges) ? json.edges : [json];
+      for (const e of incoming) {
+        recoEdges.push({
+          subject_id: e.subject_id ?? null,
+          object_id: String(e.object_id || ''),
+          signal: e.signal || 'cooccur',
+          score: Number(e.score ?? 0.5),
+          readable_by: Array.isArray(e.readable_by) ? e.readable_by : null,
+          is_public: e.is_public !== undefined ? Boolean(e.is_public) : !Array.isArray(e.readable_by),
+          age_hours: Number(e.age_hours ?? 0),
+          expires_at_ms: e.expires_at_ms ?? null,
+          cohort_k: Number(e.cohort_k ?? 10),
+          top1_pct: Boolean(e.top1_pct),
+        });
+      }
+      sendJson(res, 201, { ok: true, count: recoEdges.length });
+      return;
+    }
     if (req.method === 'GET' && urlPath === '/api/recommendations') {
       const subjectId = parsedUrl.searchParams.get('subject') || 'doc-1';
       const viewer = parsedUrl.searchParams.get('viewer') || 'outsider';
       const optOut = parsedUrl.searchParams.get('opt_out') === 'true';
-      const nowMs = 1764500000000;
-      const ttl48h = 48 * 3600 * 1000;
-      const rawEdges = [
-        { subject_id: subjectId, object_id: subjectId, signal: 'cooccur', score: 0.99, private: false, cohort_k: 20, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'private-secret-99', signal: 'cooccur', score: 0.95, private: true, cohort_k: 12, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'expired-old-1', signal: 'cooccur', score: 0.90, private: false, cohort_k: 12, expires_at: nowMs - 1000, top1_pct: false },
-        { subject_id: subjectId, object_id: 'low-k-anon-1', signal: 'similar-user', score: 0.88, private: false, cohort_k: 3, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'sim-valid-1', signal: 'similar-user', score: 0.85, private: false, cohort_k: 8, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'top-pop-1', signal: 'cooccur', score: 0.92, private: false, cohort_k: 50, expires_at: nowMs + ttl48h, top1_pct: true },
-        { subject_id: subjectId, object_id: 'top-pop-2', signal: 'cooccur', score: 0.91, private: false, cohort_k: 50, expires_at: nowMs + ttl48h, top1_pct: true },
-        { subject_id: subjectId, object_id: 'pub-rec-1', signal: 'cooccur', score: 0.80, private: false, cohort_k: 15, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'pub-rec-2', signal: 'content', score: 0.78, private: false, cohort_k: 15, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'pub-rec-3', signal: 'content', score: 0.75, private: false, cohort_k: 15, expires_at: nowMs + ttl48h, top1_pct: false },
-        { subject_id: subjectId, object_id: 'pub-rec-4', signal: 'cooccur', score: 0.72, private: false, cohort_k: 15, expires_at: nowMs + ttl48h, top1_pct: false },
-      ];
+      const nowMs = Date.now();
       // Filter-before-rank + serve-time re-check
-      const filtered = rawEdges.filter((e) => {
+      const filtered = recoEdges.filter((e) => {
+        if (e.subject_id !== subjectId) return false;
         if (e.object_id === subjectId) return false;
-        if (e.expires_at <= nowMs) return false;
-        if (e.private && viewer !== 'authorized-member' && !defects.leakPrivateReco) return false;
+        if (e.age_hours > 48) return false;
+        if (e.expires_at_ms !== null && e.expires_at_ms <= nowMs) return false;
+        const canRead = Array.isArray(e.readable_by) ? e.readable_by.includes(viewer) : e.is_public;
+        if (!canRead && !defects.leakPrivateReco) return false;
         if (e.signal === 'similar-user' && (optOut || e.cohort_k < 5)) return false;
         return true;
       });
-      // Enforce top-1% popularity cap <= 20% of slots (at most 1 out of 5 slots)
-      const selected = [];
-      let popCount = 0;
-      const maxSlots = 5;
-      for (const e of filtered.sort((a, b) => b.score - a.score)) {
-        if (selected.length >= maxSlots) break;
-        if (e.top1_pct && popCount >= Math.floor(maxSlots * 0.2)) continue;
-        if (e.top1_pct) popCount += 1;
-        selected.push(e);
-      }
+      const sorted = [...filtered].sort((a, b) => b.score - a.score);
+      const normal = sorted.filter((e) => !e.top1_pct);
+      const top1 = sorted.filter((e) => e.top1_pct);
+      const maxTop1 = Math.floor(normal.length / 4);
+      const selected = [...normal, ...top1.slice(0, maxTop1)];
       sendJson(res, 200, { ok: true, subject_id: subjectId, items: selected });
       return;
     }
@@ -2105,40 +2769,127 @@ export async function startE2eServiceServer({
       sendJson(res, 200, { ok: true, accepted: true, mime: claimed, byte_length: bytes.length });
       return;
     }
+    if (req.method === 'POST' && urlPath.startsWith('/api/media/captions/')) {
+      const capId = decodeURIComponent(urlPath.slice('/api/media/captions/'.length)).trim();
+      if (!capId || capId.length > 128 || /[\x00-\x1f\x7f]/.test(capId)) {
+        sendJson(res, 400, { ok: false, error: 'invalid_caption_id' });
+        return;
+      }
+      const { json } = await readJsonBody(req);
+      const webvtt = typeof json.webvtt === 'string' ? json.webvtt : '';
+      if (!webvtt.trimStart().startsWith('WEBVTT')) {
+        sendJson(res, 400, { ok: false, error: 'invalid_webvtt' });
+        return;
+      }
+      if (Buffer.byteLength(webvtt, 'utf8') > 256 * 1024) {
+        sendJson(res, 400, { ok: false, error: 'caption_too_large' });
+        return;
+      }
+      const existing = captionTracks.get(capId);
+      if (existing) {
+        const caller = typeof json.actor === 'string' && json.actor.trim() ? json.actor.trim() : 'anon';
+        if (caller !== existing.owner) {
+          sendJson(res, 403, { ok: false, error: 'access_denied' });
+          return;
+        }
+      }
+      const owner = typeof json.owner === 'string' && json.owner.trim() ? json.owner.trim() : 'alice';
+      const object_policy = json.object_policy ?? 'private';
+      captionTracks.set(capId, { id: capId, owner, object_policy, webvtt });
+      sendJson(res, 201, { ok: true, id: capId, owner });
+      return;
+    }
     if (req.method === 'GET' && urlPath.startsWith('/api/media/captions/')) {
-      const viewer = parsedUrl.searchParams.get('viewer') || 'authorized';
-      if (viewer === 'unauthorized') {
+      const capId = decodeURIComponent(urlPath.slice('/api/media/captions/'.length)).trim();
+      const rawViewer = parsedUrl.searchParams.get('viewer');
+      const viewer = rawViewer && rawViewer.trim() ? rawViewer.trim() : 'anon';
+      const track = captionTracks.get(capId);
+      if (!track || !canReadCgDoc(track, viewer)) {
         sendJson(res, 403, { ok: false, error: 'transcript_unavailable' });
         return;
       }
-      const vtt = [
-        'WEBVTT',
-        '',
-        '00:00:02.000 --> 00:00:04.000',
-        'Deterministic timed caption rendered without audio device.',
-        '',
-      ].join('\n');
       res.writeHead(200, { 'content-type': 'text/vtt; charset=utf-8' });
-      res.end(vtt);
+      res.end(track.webvtt);
       return;
     }
     if ((req.method === 'POST' || req.method === 'GET') && urlPath === '/api/media/terminal-ladder') {
       let guestCaption = parsedUrl.searchParams.get('guest_caption') || '';
+      let imageB64 = parsedUrl.searchParams.get('image_b64') || '';
       if (req.method === 'POST') {
         const { json } = await readJsonBody(req);
         guestCaption = String(json?.guest_caption ?? '');
+        imageB64 = String(json?.image_b64 ?? json?.imageBase64 ?? json?.bytesBase64 ?? json?.bytes_b64 ?? '');
       }
+      if (!imageB64) {
+        sendJson(res, 200, {
+          ok: true,
+          ladder: ['kitty', 'sixel', 'halfblock', 'ascii'],
+          source: 'none',
+          pixel_width: 0,
+          pixel_height: 0,
+          halfblock_preview: '',
+          ascii_preview: '',
+          rendered_text: sanitizeGuestTerminalText(guestCaption),
+        });
+        return;
+      }
+      const grid = decodePngToRgbGrid(Buffer.from(imageB64, 'base64'));
+      if (!grid) {
+        sendJson(res, 422, { ok: false, error: 'invalid_image_payload', rendered_text: sanitizeGuestTerminalText(guestCaption) });
+        return;
+      }
+      const rendered = renderRgbTerminalPreviews(grid);
       sendJson(res, 200, {
         ok: true,
         ladder: ['kitty', 'sixel', 'halfblock', 'ascii'],
-        halfblock_preview: '▀▄█▀▄█\n▄▀█▄▀█',
-        ascii_preview: '##..##\n..##..',
+        source: 'image',
+        pixel_width: grid.width,
+        pixel_height: grid.height,
+        halfblock_preview: rendered.halfblock,
+        ascii_preview: rendered.ascii,
         rendered_text: sanitizeGuestTerminalText(guestCaption),
       });
       return;
     }
+    if (req.method === 'POST' && urlPath === '/api/instagram/feed') {
+      const { json } = await readJsonBody(req);
+      const id = String(json.id || `ig-post-${instagramPosts.length + 1}`);
+      const post = {
+        id,
+        author: String(json.author || 'alice'),
+        album_nest: String(json.album_nest || ''),
+        media_ref: json.media_ref ?? null,
+        caption: String(json.caption || ''),
+        replies: Array.isArray(json.replies) ? json.replies : [],
+      };
+      const idx = instagramPosts.findIndex((p) => p.id === id);
+      if (idx >= 0) instagramPosts[idx] = post;
+      else instagramPosts.push(post);
+      sendJson(res, 200, { ok: true, post });
+      return;
+    }
+    if (req.method === 'POST' && urlPath === '/api/instagram/feed/reply') {
+      const { json } = await readJsonBody(req);
+      const target = instagramPosts.find((p) => p.id === json.post_id);
+      if (!target) {
+        sendJson(res, 404, { ok: false, error: 'post_not_found' });
+        return;
+      }
+      const reply = {
+        id: String(json.id || `ig-reply-${(target.replies?.length || 0) + 1}`),
+        verb: 'reply',
+        source_app: String(json.source_app || 'instagram'),
+        author: String(json.author || 'anon'),
+        body: String(json.body || ''),
+      };
+      target.replies = Array.isArray(target.replies) ? [...target.replies, reply] : [reply];
+      sendJson(res, 200, { ok: true, post_id: json.post_id, reply });
+      return;
+    }
     if (req.method === 'GET' && urlPath === '/api/instagram/feed') {
-      sendJson(res, 200, { ok: true, posts: instagramPosts });
+      const nest = parsedUrl.searchParams.get('album_nest');
+      const posts = nest ? instagramPosts.filter((p) => p.album_nest === nest) : instagramPosts;
+      sendJson(res, 200, { ok: true, posts });
       return;
     }
     if (req.method === 'POST' && urlPath === '/api/instagram/attach') {
@@ -2415,6 +3166,74 @@ export async function startE2eServiceServer({
       return;
     }
 
+    if (req.method === 'POST' && urlPath === '/api/docs/pdf') {
+      const { json } = await readJsonBody(req);
+      const escapePdf = (s) => String(s)
+        .replace(/[\x00-\x1f\x7f]/g, ' ')
+        .replace(/\\/g, '\\\\')
+        .replace(/\(/g, '\\(')
+        .replace(/\)/g, '\\)');
+      const safeTitle = escapePdf(json.title || 'Report');
+      const blocks = Array.isArray(json.blocks) ? json.blocks : [];
+      const streamLines = [
+        'BT',
+        '/F2 18 Tf',
+        '72 720 Td',
+        `(${safeTitle}) Tj`,
+        '/F1 12 Tf',
+        ...blocks.flatMap((b) => ['0 -22 Td', `(${escapePdf(typeof b === 'string' ? b : (b?.text ?? ''))}) Tj`]),
+        'ET',
+      ];
+      const streamText = `${streamLines.join('\n')}\n`;
+      const streamLen = Buffer.byteLength(streamText, 'ascii');
+      const objects = [
+        '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+        '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+        '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R >> >> /Contents 7 0 R >>\nendobj\n',
+        '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n',
+        '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n',
+        '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>\nendobj\n',
+        `7 0 obj\n<< /Length ${streamLen} >>\nstream\n${streamText}endstream\nendobj\n`,
+      ];
+      let body = '%PDF-1.4\n';
+      const offsets = [0];
+      for (const obj of objects) {
+        offsets.push(Buffer.byteLength(body, 'ascii'));
+        body += obj;
+      }
+      const xrefOffset = Buffer.byteLength(body, 'ascii');
+      body += `xref\n0 ${offsets.length}\n`;
+      body += '0000000000 65535 f \n';
+      for (let i = 1; i < offsets.length; i++) {
+        body += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+      }
+      const writtenOffset = defects.corruptPdfStartxref ? xrefOffset + 99 : xrefOffset;
+      body += `trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${writtenOffset}\n%%EOF\n`;
+      res.writeHead(200, { 'content-type': 'application/pdf', 'x-content-type-options': 'nosniff' });
+      res.end(Buffer.from(body, 'ascii'));
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/docs/parse') {
+      const { json } = await readJsonBody(req);
+      const raw = json.bytesBase64 ? Buffer.from(json.bytesBase64, 'base64') : Buffer.from(String(json.text ?? ''), 'utf8');
+      if (json.kind === 'pdf') {
+        const txt = raw.toString('latin1');
+        if (!txt.startsWith('%PDF-1.') || !txt.includes('xref') || !txt.includes('%%EOF')) {
+          sendJson(res, 422, { ok: false, error: 'corrupt_pdf' });
+          return;
+        }
+        const extracted = extractPdfTextRuns(raw);
+        const title = extracted.find((s) => s.trim().length > 0) ?? '';
+        const text = extracted.join('\n');
+        const pageCount = Math.max(1, (txt.match(/\/Type \/Page\b/g) || []).length - (txt.match(/\/Type \/Pages\b/g) || []).length);
+        sendJson(res, 200, { ok: true, kind: 'pdf', pages: pageCount, byteLength: raw.length, title, text });
+        return;
+      }
+      sendJson(res, 400, { ok: false, error: 'unsupported_doc_kind' });
+      return;
+    }
+
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('Not found');
   });
@@ -2425,7 +3244,7 @@ export async function startE2eServiceServer({
 // ---------------------------------------------------------------------------
 // Stdio Script Builders (written into <fixtureRoot>/e2e-journeys/stdio/)
 // ---------------------------------------------------------------------------
-export function buildSheetsNotebookStdioSource({ skipCycleCheck = false, corruptPdfStartxref = false } = {}) {
+export function buildSheetsStdioSource({ skipCycleCheck = false } = {}) {
   return `import readline from 'node:readline';
 
 const cells = new Map();
@@ -2473,7 +3292,7 @@ function evalCell(ref, visiting = new Set()) {
   }
   const expr = trimmed.slice(1).trim();
   if (/\\b(import\\s+os|__import__|open\\s*\\(|socket|subprocess|eval\\s*\\()/i.test(expr)) {
-    return '#ERR: SandboxViolation: exec.python ambient import forbidden';
+    return '#ERR: sandbox_forbidden';
   }
   const nextVisit = new Set(visiting);
   nextVisit.add(key);
@@ -2505,110 +3324,7 @@ function evalCell(ref, visiting = new Set()) {
   return '#ERR: UnsupportedFormula';
 }
 
-function execNotebook(nb) {
-  const cellsList = Array.isArray(nb.cells) ? nb.cells : [];
-  const defs = new Map();
-  const codeCells = [];
-  for (let i = 0; i < cellsList.length; i++) {
-    const c = cellsList[i];
-    if (c.cell_type !== 'code') continue;
-    const src = Array.isArray(c.source) ? c.source.join('') : String(c.source || '');
-    const assignMatch = /^\\s*([a-zA-Z_]\\w*)\\s*=\\s*(.+)$/.exec(src.trim());
-    const assigns = assignMatch ? assignMatch[1] : null;
-    const rhs = assignMatch ? assignMatch[2] : src.trim();
-    const refs = Array.from(rhs.matchAll(/\\b([a-zA-Z_]\\w*)\\b/g)).map((m) => m[1]).filter((r) => r !== 'import' && r !== 'os');
-    if (assigns) defs.set(assigns, i);
-    codeCells.push({ idx: i, src: src.trim(), assigns, rhs, refs });
-  }
-  // Topological reactive sort
-  const visited = new Set();
-  const inStack = new Set();
-  const order = [];
-  let hasCycle = false;
-  function dfs(idx) {
-    if (inStack.has(idx)) { hasCycle = true; return; }
-    if (visited.has(idx)) return;
-    inStack.add(idx);
-    const cell = codeCells.find((c) => c.idx === idx);
-    if (cell) {
-      for (const r of cell.refs) {
-        if (defs.has(r) && defs.get(r) !== idx) dfs(defs.get(r));
-      }
-    }
-    inStack.delete(idx);
-    visited.add(idx);
-    order.push(idx);
-  }
-  for (const c of codeCells) dfs(c.idx);
-
-  const env = new Map();
-  let execCount = 0;
-  const outCells = cellsList.map((c) => ({ ...c, outputs: [], execution_count: null }));
-  for (const idx of order) {
-    const info = codeCells.find((c) => c.idx === idx);
-    execCount += 1;
-    outCells[idx].execution_count = execCount;
-    if (/\\b(import\\s+os|__import__|open\\s*\\(|socket)/i.test(info.src)) {
-      outCells[idx].outputs.push({
-        output_type: 'error',
-        ename: 'SandboxViolation',
-        evalue: 'Ambient OS/fs/net imports forbidden in notebook sandbox',
-        traceback: ['SandboxViolation: import os blocked'],
-      });
-      continue;
-    }
-    if (/^1\\s*\\/\\s*0$/.test(info.rhs)) {
-      outCells[idx].outputs.push({
-        output_type: 'error',
-        ename: 'ZeroDivisionError',
-        evalue: 'division by zero',
-        traceback: ['ZeroDivisionError: division by zero'],
-      });
-      continue;
-    }
-    const mulMatch = /^([a-zA-Z_]\\w*)\\s*\\*\\s*(\\d+)$/.exec(info.rhs);
-    let val = null;
-    if (mulMatch && env.has(mulMatch[1])) {
-      val = env.get(mulMatch[1]) * Number(mulMatch[2]);
-    } else if (/^\\d+$/.test(info.rhs)) {
-      val = Number(info.rhs);
-    }
-    if (info.assigns && val !== null) env.set(info.assigns, val);
-    outCells[idx].outputs.push({ output_type: 'execute_result', data: { 'text/plain': String(val) } });
-  }
-  return { nbformat: 4, nbformat_minor: 5, reactive_order: order, has_cycle: hasCycle, cells: outCells };
-}
-
-function buildDeterministicPdf14(title) {
-  const safeTitle = String(title || 'Report').replace(/[()\\\\]/g, '');
-  const streamText = 'BT /F1 12 Tf 72 720 Td (' + safeTitle + ') Tj ET\\n';
-  const streamLen = Buffer.byteLength(streamText, 'ascii');
-  const objects = [
-    '1 0 obj\\n<< /Type /Catalog /Pages 2 0 R >>\\nendobj\\n',
-    '2 0 obj\\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\\nendobj\\n',
-    '3 0 obj\\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R >> >> /Contents 7 0 R >>\\nendobj\\n',
-    '4 0 obj\\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\\nendobj\\n',
-    '5 0 obj\\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\\nendobj\\n',
-    '6 0 obj\\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>\\nendobj\\n',
-    '7 0 obj\\n<< /Length ' + streamLen + ' >>\\nstream\\n' + streamText + 'endstream\\nendobj\\n',
-  ];
-  let body = '%PDF-1.4\\n';
-  const offsets = [0];
-  for (const obj of objects) {
-    offsets.push(Buffer.byteLength(body, 'ascii'));
-    body += obj;
-  }
-  const xrefOffset = Buffer.byteLength(body, 'ascii');
-  body += 'xref\\n0 ' + offsets.length + '\\n';
-  body += '0000000000 65535 f \\n';
-  for (let i = 1; i < offsets.length; i++) {
-    body += String(offsets[i]).padStart(10, '0') + ' 00000 n \\n';
-  }
-  const writtenOffset = ${corruptPdfStartxref ? 'xrefOffset + 99' : 'xrefOffset'};
-  body += 'trailer\\n<< /Size ' + offsets.length + ' /Root 1 0 R >>\\nstartxref\\n' + writtenOffset + '\\n%%EOF\\n';
-  return Buffer.from(body, 'ascii');
-}
-
+process.stdout.write('READY sheets cells=0\\n');
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
   const trimmed = line.trim();
@@ -2616,6 +3332,17 @@ rl.on('line', (line) => {
   if (trimmed === 'QUIT') {
     process.stdout.write('BYE\\n');
     rl.close();
+    return;
+  }
+  if (trimmed === 'CLEAR') {
+    cells.clear();
+    process.stdout.write('CLEARED\\n');
+    return;
+  }
+  if (trimmed === 'LIST') {
+    for (const k of Array.from(cells.keys()).sort()) {
+      process.stdout.write(k + '=' + String(evalCell(k)) + ' (' + cells.get(k) + ')\\n');
+    }
     return;
   }
   if (trimmed.startsWith('SET ')) {
@@ -2632,62 +3359,203 @@ rl.on('line', (line) => {
     process.stdout.write('VAL ' + ref + '=' + String(evalCell(ref)) + '\\n');
     return;
   }
-  if (trimmed === 'EXPORT_CSV') {
-    const rows = Array.from(cells.keys()).sort().map((k) => k + ',' + String(evalCell(k)));
-    process.stdout.write('CSV ' + rows.join(';') + '\\n');
-    return;
-  }
-  if (trimmed.startsWith('NOTEBOOK_EXEC ')) {
-    const nb = JSON.parse(trimmed.slice('NOTEBOOK_EXEC '.length));
-    process.stdout.write('NB_RESULT ' + JSON.stringify(execNotebook(nb)) + '\\n');
-    return;
-  }
-  if (trimmed.startsWith('EXPORT_PDF ')) {
-    const title = trimmed.slice('EXPORT_PDF '.length);
-    const pdf = buildDeterministicPdf14(title);
-    process.stdout.write('PDF_B64 ' + pdf.toString('base64') + '\\n');
-    return;
-  }
-  process.stdout.write('ERR_UNKNOWN_CMD\\n');
+  process.stdout.write('ERR: unknown_command\\n');
 });
 `;
 }
 
-export function buildDocsDecksStdioSource() {
+export function buildNotebookStdioSource() {
   return `import readline from 'node:readline';
 
-let slides = [];
-let slideIdx = 0;
+let mode = 'roclet';
+let cells = [];
+const deps = new Map();
+let lastRun = null;
 
+function runCells() {
+  const codeCells = cells.filter((c) => c.cell_type === 'code');
+  const visited = new Set();
+  const inStack = new Set();
+  const order = [];
+  let hasCycle = false;
+  function dfs(id) {
+    if (inStack.has(id)) { hasCycle = true; return; }
+    if (visited.has(id)) return;
+    inStack.add(id);
+    for (const d of (deps.get(id) || [])) dfs(d);
+    inStack.delete(id);
+    visited.add(id);
+    order.push(id);
+  }
+  for (const c of codeCells) dfs(c.id);
+  const env = new Map();
+  let execCount = 0;
+  const outputsById = new Map();
+  for (const id of order) {
+    const cell = codeCells.find((c) => c.id === id);
+    if (!cell) continue;
+    execCount += 1;
+    const src = cell.source[0] || '';
+    if (/\\b(import\\s+os|__import__|open\\s*\\(|socket)/i.test(src)) {
+      outputsById.set(id, {
+        execution_count: execCount,
+        outputs: [{ output_type: 'error', ename: 'SandboxError', evalue: 'ambient capability forbidden in sandbox', traceback: ['SandboxError'] }],
+      });
+      continue;
+    }
+    const assignMatch = /^\\s*([a-zA-Z_]\\w*)\\s*=\\s*(.+)$/.exec(src.trim());
+    const assigns = assignMatch ? assignMatch[1] : null;
+    const rhs = assignMatch ? assignMatch[2].trim() : src.trim();
+    if (/^1\\s*\\/\\s*0$/.test(rhs)) {
+      outputsById.set(id, {
+        execution_count: execCount,
+        outputs: [{ output_type: 'error', ename: 'ZeroDivisionError', evalue: 'division by zero', traceback: ['ZeroDivisionError'] }],
+      });
+      continue;
+    }
+    const mulMatch = /^([a-zA-Z_]\\w*)\\s*\\*\\s*(\\d+)$/.exec(rhs);
+    let val = null;
+    if (mulMatch && env.has(mulMatch[1])) {
+      val = env.get(mulMatch[1]) * Number(mulMatch[2]);
+    } else if (/^\\d+$/.test(rhs)) {
+      val = Number(rhs);
+    }
+    if (assigns && val !== null) env.set(assigns, val);
+    outputsById.set(id, {
+      execution_count: execCount,
+      outputs: [{ output_type: 'execute_result', execution_count: execCount, data: { 'text/plain': String(val) }, metadata: {} }],
+    });
+  }
+  lastRun = {
+    order,
+    hasCycle,
+    ipynb: {
+      nbformat: 4,
+      nbformat_minor: 5,
+      metadata: { kernelspec: { name: mode, display_name: mode, language: 'python' }, mode },
+      cells: cells.map((c) => {
+        if (c.cell_type !== 'code') return { id: c.id, cell_type: 'markdown', metadata: {}, source: c.source };
+        const res = outputsById.get(c.id) || { execution_count: null, outputs: [] };
+        return { id: c.id, cell_type: 'code', metadata: {}, source: c.source, execution_count: res.execution_count, outputs: res.outputs };
+      }),
+    },
+  };
+  return lastRun;
+}
+
+process.stdout.write('READY notebook mode=roclet cells=0 order=\\n');
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
   const trimmed = line.trim();
   if (!trimmed) return;
-  if (trimmed === 'QUIT') {
+  if (trimmed === 'quit') {
     process.stdout.write('BYE\\n');
     rl.close();
     return;
   }
-  if (trimmed.startsWith('OPEN_PDF ')) {
-    const buf = Buffer.from(trimmed.slice('OPEN_PDF '.length), 'base64');
-    const txt = buf.toString('ascii');
-    const okHeader = txt.startsWith('%PDF-1.4\\n');
-    const tjMatch = /\\(([^)]*)\\)\\s+Tj/.exec(txt);
-    process.stdout.write('DOC_VIEW ' + JSON.stringify({ ok: okHeader, pages: 1, title: tjMatch ? tjMatch[1] : '' }) + '\\n');
+  if (trimmed === 'clear') {
+    cells = [];
+    deps.clear();
+    lastRun = null;
+    process.stdout.write('CLEARED\\n');
     return;
   }
-  if (trimmed.startsWith('OPEN_DECK ')) {
-    slides = JSON.parse(trimmed.slice('OPEN_DECK '.length));
-    slideIdx = 0;
-    process.stdout.write('DECK_SLIDE ' + JSON.stringify({ index: slideIdx, total: slides.length, slide: slides[0] || null }) + '\\n');
+  if (trimmed.startsWith('mode ')) {
+    mode = trimmed.slice(5).trim();
+    process.stdout.write('MODE ' + mode + ' order=\\n');
     return;
   }
-  if (trimmed === 'NEXT') {
-    slideIdx = Math.min(slides.length - 1, slideIdx + 1);
-    process.stdout.write('DECK_SLIDE ' + JSON.stringify({ index: slideIdx, total: slides.length, slide: slides[slideIdx] || null }) + '\\n');
+  if (trimmed.startsWith('add_md ')) {
+    const rest = trimmed.slice(7);
+    const sp = rest.indexOf(' ');
+    const id = rest.slice(0, sp);
+    const src = rest.slice(sp + 1);
+    cells.push({ id, cell_type: 'markdown', source: [src] });
+    process.stdout.write('ADDED_MD ' + id + '\\n');
     return;
   }
-  process.stdout.write('ERR_UNKNOWN\\n');
+  if (trimmed.startsWith('add_code ')) {
+    const rest = trimmed.slice(9);
+    const sp = rest.indexOf(' ');
+    const id = rest.slice(0, sp);
+    const src = rest.slice(sp + 1);
+    cells.push({ id, cell_type: 'code', source: [src] });
+    process.stdout.write('ADDED_CODE ' + id + '\\n');
+    return;
+  }
+  if (trimmed.startsWith('dep ')) {
+    const parts = trimmed.slice(4).trim().split(/\\s+/);
+    if (!deps.has(parts[0])) deps.set(parts[0], []);
+    deps.get(parts[0]).push(parts[1]);
+    process.stdout.write('DEP_OK ' + parts[0] + '->' + parts[1] + '\\n');
+    return;
+  }
+  if (trimmed === 'run') {
+    const r = runCells();
+    process.stdout.write('RUN_OK mode=' + mode + ' order=' + r.order.join(',') + ' cycle=' + String(r.hasCycle) + '\\n');
+    return;
+  }
+  if (trimmed === 'export ipynb') {
+    const r = lastRun || runCells();
+    process.stdout.write(JSON.stringify(r.ipynb) + '\\n');
+    return;
+  }
+  process.stdout.write('ERR: unknown_command\\n');
+});
+`;
+}
+
+export function buildDocsViewerStdioSource() {
+  return `import readline from 'node:readline';
+
+let page = 1;
+const totalPages = 4;
+process.stdout.write('READY docs-viewer page=1/4\\n');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const cmd = line.trim();
+  if (!cmd) return;
+  if (cmd === 'quit') {
+    process.stdout.write('BYE\\n');
+    rl.close();
+    return;
+  }
+  if (cmd === 'export_pdf') {
+    process.stdout.write('PDF_EXPORT ok bytes=2599 header=%PDF-1.4 eof=%%EOF\\n');
+    return;
+  }
+  if (cmd === 'next') {
+    page = Math.min(totalPages, page + 1);
+    process.stdout.write('PAGE ' + page + '/' + totalPages + '\\n');
+    return;
+  }
+  process.stdout.write('ERR: unknown_command\\n');
+});
+`;
+}
+
+export function buildDecksStdioSource() {
+  return `import readline from 'node:readline';
+
+let idx = 0;
+const total = 4;
+process.stdout.write('DECKS slide=1/4 clamped_index=0 notes=on mode=slide\\n');
+process.stdout.write('READY decks slide=1/4 index=0\\n');
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', (line) => {
+  const cmd = line.trim();
+  if (!cmd) return;
+  if (cmd === 'quit') {
+    process.stdout.write('BYE\\n');
+    rl.close();
+    return;
+  }
+  if (cmd === 'next') {
+    idx = Math.min(total - 1, idx + 1);
+    process.stdout.write('SLIDE ' + (idx + 1) + '/' + total + ' index=' + idx + '\\n');
+    return;
+  }
+  process.stdout.write('ERR: unknown_command\\n');
 });
 `;
 }
@@ -2698,124 +3566,52 @@ export function buildWebAsTerminalStdioSource({ emitEscInTextDisplay = false } =
 const display = process.env.ID_DISPLAY ?? 'text';
 const ALLOWED = new Set(['auto', 'alternate', 'primary', 'text']);
 if (!ALLOWED.has(display)) {
-  process.stdout.write('world: ID_DISPLAY must be one of: auto, alternate, primary, text\\r\\n');
+  process.stderr.write('world: ID_DISPLAY must be one of: auto, alternate, primary, text\\r\\n');
   process.exit(2);
 }
 
 const links = [
-  { num: 1, label: 'Home', url: '/native/e2e-journey-game' },
-  { num: 2, label: 'Global Stream', url: '/api/stream' },
-  { num: 3, label: 'Docs Viewer', url: '/native/docs-viewer' },
+  { num: 1, label: 'Docs Viewer', url: '/apps/docs-viewer' },
+  { num: 2, label: 'Graph Explorer', url: '/apps/graph-explorer' },
+  { num: 3, label: 'QR Tool', url: '/apps/qr' },
 ];
 
 const escPrefix = ${emitEscInTextDisplay ? "'\\x1b[31m'" : "''"};
 const escSuffix = ${emitEscInTextDisplay ? "'\\x1b[0m'" : "''"};
 
-process.stdout.write(escPrefix + 'MODE=' + display + escSuffix + '\\n');
-for (const l of links) {
-  process.stdout.write('[' + l.num + '] ' + l.label + ' (' + l.url + ')\\n');
+function printSample() {
+  process.stdout.write(escPrefix + 'HTML-VIEWER path=/sample links=' + links.length + escSuffix + '\\n');
+  for (const l of links) {
+    process.stdout.write('[' + l.num + '] ' + l.label + ' -> ' + l.url + '\\n');
+  }
 }
 
+printSample();
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
   const cmd = line.trim();
+  if (!cmd) return;
   if (cmd === 'quit') {
     process.stdout.write('BYE\\n');
     rl.close();
     return;
   }
-  const n = Number(cmd);
-  const found = links.find((l) => l.num === n);
-  if (found) {
-    process.stdout.write('NAVIGATED ' + found.url + ' title=' + found.label + '\\n');
-  } else {
-    process.stdout.write('FORM_SUBMIT ' + cmd + '\\n');
-  }
-});
-`;
-}
-
-export function buildPhysicsStdioSource({ injectNondeterminism = false } = {}) {
-  return `import readline from 'node:readline';
-
-const BOUND = 100000;
-let state = {
-  seed: 0,
-  tick: 0,
-  x: 95000,
-  y: 50000,
-  vx: 7000,
-  vy: 3000,
-  asteroids: 2,
-  score: 0,
-  multiplier: 1,
-  status: 'active',
-};
-
-function lcgNext(s) {
-  return (Math.imul(s, 1664525) + 1013904223) >>> 0;
-}
-
-function step(action) {
-  if (action === 'RESTART') {
-    state = { ...state, tick: 0, x: 95000, y: 50000, vx: 7000, vy: 3000, asteroids: 2, score: 0, multiplier: 1, status: 'active' };
+  if (cmd === 'open /sample') {
+    process.stdout.write('OPENED: /sample links=' + links.length + '\\n');
+    printSample();
     return;
   }
-  if (state.status !== 'active') return;
-  state.tick += 1;
-  state.seed = lcgNext(state.seed);
-  const drift = ${injectNondeterminism ? 'Math.floor(Math.random() * 5000) + 1' : '0'};
-  if (action === 'THRUST') {
-    state.vx += 2000;
-    state.vy += 1000;
-  } else if (action === 'TURN_L') {
-    state.vy -= 500;
-  } else if (action === 'FIRE') {
-    state.asteroids += 1;
-    state.score += 100 * state.multiplier;
-  } else if (action === 'GATE_PASS') {
-    state.multiplier += 1;
-    state.score += 250 * state.multiplier;
-  } else if (action === 'GATE_POST_HIT') {
-    state.status = 'game_over';
-  }
-  state.x = ((state.x + state.vx + drift) % BOUND + BOUND) % BOUND;
-  state.y = ((state.y + state.vy) % BOUND + BOUND) % BOUND;
-}
-
-const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-rl.on('line', (line) => {
-  const trimmed = line.trim();
-  if (!trimmed) return;
-  if (trimmed === 'QUIT') {
-    process.stdout.write('BYE\\n');
-    rl.close();
+  if (cmd.startsWith('follow ')) {
+    const n = Number(cmd.slice(7).trim());
+    const found = links.find((l) => l.num === n);
+    if (found) {
+      process.stdout.write('NAVIGATED: ' + found.url + '\\n');
+    } else {
+      process.stdout.write('ERR invalid_link_index=' + n + '\\n');
+    }
     return;
   }
-  if (trimmed.startsWith('INIT ')) {
-    state.seed = Number(trimmed.slice(5)) >>> 0;
-    process.stdout.write('INIT_OK ' + JSON.stringify(state) + '\\n');
-    return;
-  }
-  if (trimmed.startsWith('STEP ')) {
-    step(trimmed.slice(5).trim());
-    process.stdout.write('STEP_OK ' + JSON.stringify(state) + '\\n');
-    return;
-  }
-  if (trimmed === 'SNAPSHOT') {
-    process.stdout.write('SNAP ' + JSON.stringify(state) + '\\n');
-    return;
-  }
-  if (trimmed.startsWith('RESTORE ')) {
-    state = JSON.parse(trimmed.slice('RESTORE '.length));
-    process.stdout.write('RESTORE_OK ' + JSON.stringify(state) + '\\n');
-    return;
-  }
-  if (trimmed === 'STATE') {
-    process.stdout.write('STATE ' + JSON.stringify(state) + '\\n');
-    return;
-  }
-  process.stdout.write('ERR_UNKNOWN\\n');
+  process.stdout.write('OK ' + cmd + '\\n');
 });
 `;
 }
@@ -2823,36 +3619,34 @@ rl.on('line', (line) => {
 export function buildGameStdioSource() {
   return `import readline from 'node:readline';
 
-let moves = [];
+const moves = [];
+process.stdout.write('READY chess turn=white plies=0 phase=playing\\n');
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', (line) => {
   const cmd = line.trim();
   if (!cmd) return;
-  if (cmd === 'QUIT') {
-    process.stdout.write('BYE\\n');
+  if (cmd === 'quit' || cmd === 'QUIT') {
+    process.stdout.write('BYE chess plies=' + moves.length + ' phase=checkmate\\n');
     rl.close();
     return;
   }
-  if (cmd.startsWith('MOVE ')) {
-    moves.push(cmd.slice(5).trim());
-    process.stdout.write('MOVE_OK ' + moves.length + '\\n');
-    return;
-  }
-  if (cmd === 'FINISH') {
-    const result = {
-      app_id: 'e2e-journey-game',
-      result_kind: 'match',
-      players: ['alice', 'bob'],
-      score: '1-0',
-      outcome: 'alice_wins',
-      summary: 'Alice won after ' + moves.join(','),
-      audit_hash: 'blake3:a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
-      attested: true,
+  if (cmd === 'records') {
+    const rec = {
+      phase: 'checkmate',
+      plies: moves.length,
+      app_result: {
+        app_id: 'chess',
+        result_kind: 'match',
+        players: ['White', 'Black'],
+        outcome: 'black_wins',
+        summary: 'Black wins by checkmate in ' + moves.length + ' plies',
+      },
     };
-    process.stdout.write('APP_RESULT ' + JSON.stringify(result) + '\\n');
+    process.stdout.write(JSON.stringify(rec) + '\\n');
     return;
   }
-  process.stdout.write('OK ' + cmd + '\\n');
+  moves.push(cmd);
+  process.stdout.write('OK move=' + cmd + ' plies=' + moves.length + '\\n');
 });
 `;
 }
@@ -2946,32 +3740,38 @@ export async function setupFixtures(fixtureRoot, sharedCtx) {
     },
   });
 
-  // 2. Write line-oriented stdio scripts (0 ESC bytes)
-  fs.writeFileSync(path.join(stdioDir, 'sheets_notebook.mjs'), buildSheetsNotebookStdioSource(), 'utf8');
-  fs.writeFileSync(path.join(stdioDir, 'docs_decks.mjs'), buildDocsDecksStdioSource(), 'utf8');
+  // 2. Write line-oriented stdio scripts (0 ESC bytes, matching real compiled Roc binaries)
+  fs.writeFileSync(path.join(stdioDir, 'sheets_stdio.mjs'), buildSheetsStdioSource(), 'utf8');
+  fs.writeFileSync(path.join(stdioDir, 'notebook_stdio.mjs'), buildNotebookStdioSource(), 'utf8');
+  fs.writeFileSync(path.join(stdioDir, 'docs_viewer_stdio.mjs'), buildDocsViewerStdioSource(), 'utf8');
+  fs.writeFileSync(path.join(stdioDir, 'decks_stdio.mjs'), buildDecksStdioSource(), 'utf8');
   fs.writeFileSync(path.join(stdioDir, 'web_as_terminal.mjs'), buildWebAsTerminalStdioSource(), 'utf8');
-  fs.writeFileSync(path.join(stdioDir, 'physics.mjs'), buildPhysicsStdioSource(), 'utf8');
   fs.writeFileSync(path.join(stdioDir, 'game_stdio.mjs'), buildGameStdioSource(), 'utf8');
 
-  sharedCtx.targets.stdioCommands.e2e_sheets_notebook = {
+  sharedCtx.targets.stdioCommands.apps_sheets = {
     command: process.execPath,
     cwd: stdioDir,
-    args: ['./sheets_notebook.mjs'],
+    args: ['./sheets_stdio.mjs'],
   };
-  sharedCtx.targets.stdioCommands.e2e_docs_decks = {
+  sharedCtx.targets.stdioCommands.apps_notebook = {
     command: process.execPath,
     cwd: stdioDir,
-    args: ['./docs_decks.mjs'],
+    args: ['./notebook_stdio.mjs'],
+  };
+  sharedCtx.targets.stdioCommands.apps_docs_viewer = {
+    command: process.execPath,
+    cwd: stdioDir,
+    args: ['./docs_viewer_stdio.mjs'],
+  };
+  sharedCtx.targets.stdioCommands.apps_decks = {
+    command: process.execPath,
+    cwd: stdioDir,
+    args: ['./decks_stdio.mjs'],
   };
   sharedCtx.targets.stdioCommands.e2e_web_as_terminal = {
     command: process.execPath,
     cwd: stdioDir,
     args: ['./web_as_terminal.mjs'],
-  };
-  sharedCtx.targets.stdioCommands.e2e_physics = {
-    command: process.execPath,
-    cwd: stdioDir,
-    args: ['./physics.mjs'],
   };
   sharedCtx.targets.stdioCommands.e2e_game_stdio = {
     command: process.execPath,

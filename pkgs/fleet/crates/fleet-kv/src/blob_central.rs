@@ -83,9 +83,15 @@ pub(crate) const BLOB_REF_INSERT: &str = "INSERT OR IGNORE INTO kv_blob_refs (
     WHERE receipt.writer = ?8 AND receipt.host_incarnation = ?9
         AND receipt.outbox_id = ?10 AND receipt.attempt = ?12";
 
-/// Every content id a root names in one partition.
-pub(crate) const BLOB_ROOTS_READ: &str = "SELECT DISTINCT content_id FROM kv_blob_refs
-    WHERE jurisdiction = ?1 AND tier = ?2 ORDER BY content_id";
+/// Every content id a root names in one partition: a registered key-value
+/// reference, or a survival-archive reference held by a partition's latest
+/// checkpoint (design §10: archive refs are roots until replaced).
+pub(crate) const BLOB_ROOTS_READ: &str = "SELECT content_id FROM kv_blob_refs
+    WHERE jurisdiction = ?1 AND tier = ?2
+    UNION
+    SELECT blob_content_id AS content_id FROM kv_archive
+    WHERE state = 'blob' AND blob_jurisdiction = ?1 AND blob_tier = ?2
+    ORDER BY content_id";
 
 /// Every published object in one partition.
 pub(crate) const BLOBS_READ: &str =
@@ -104,7 +110,10 @@ pub(crate) const BLOB_DELETION_INSERT: &str = "INSERT INTO kv_blob_deletions (
     FROM kv_blobs AS blob
     WHERE blob.jurisdiction = ?1 AND blob.tier = ?2 AND blob.content_id = ?3
         AND NOT EXISTS (SELECT 1 FROM kv_blob_refs AS root
-            WHERE root.jurisdiction = ?1 AND root.tier = ?2 AND root.content_id = ?3)";
+            WHERE root.jurisdiction = ?1 AND root.tier = ?2 AND root.content_id = ?3)
+        AND NOT EXISTS (SELECT 1 FROM kv_archive AS archived
+            WHERE archived.state = 'blob' AND archived.blob_jurisdiction = ?1
+                AND archived.blob_tier = ?2 AND archived.blob_content_id = ?3)";
 
 /// The delete itself, only under this attempt's fence row.
 pub(crate) const BLOB_DELETE: &str = "DELETE FROM kv_blobs
@@ -123,6 +132,10 @@ pub(crate) const BLOB_CANDIDATES_CLEAR: &str = "DELETE FROM kv_blob_candidates
         AND (EXISTS (SELECT 1 FROM kv_blob_refs AS root
                 WHERE root.jurisdiction = ?1 AND root.tier = ?2
                     AND root.content_id = kv_blob_candidates.content_id)
+            OR EXISTS (SELECT 1 FROM kv_archive AS archived
+                WHERE archived.state = 'blob' AND archived.blob_jurisdiction = ?1
+                    AND archived.blob_tier = ?2
+                    AND archived.blob_content_id = kv_blob_candidates.content_id)
             OR NOT EXISTS (SELECT 1 FROM kv_blobs AS blob
                 WHERE blob.jurisdiction = ?1 AND blob.tier = ?2
                     AND blob.content_id = kv_blob_candidates.content_id))
@@ -137,6 +150,9 @@ pub(crate) const BLOB_CANDIDATES_MARK: &str = "INSERT OR IGNORE INTO kv_blob_can
         AND NOT EXISTS (SELECT 1 FROM kv_blob_refs AS root
             WHERE root.jurisdiction = ?1 AND root.tier = ?2
                 AND root.content_id = blob.content_id)
+        AND NOT EXISTS (SELECT 1 FROM kv_archive AS archived
+            WHERE archived.state = 'blob' AND archived.blob_jurisdiction = ?1
+                AND archived.blob_tier = ?2 AND archived.blob_content_id = blob.content_id)
     RETURNING content_id";
 
 /// Candidates whose grace ran out by ?3 (candidacy began at or before it).

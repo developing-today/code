@@ -25,7 +25,10 @@
 //! enforcement at authentication time. The account-session HTTP
 //! surface (slice 2 of #13973, #17188) lives in `account.rs` and
 //! calls the store operations here; session establishment from a
-//! passkey assertion is slice 3 and deliberately not here.
+//! verified passkey assertion (slice 3 of #13973, #18178) is
+//! [`session_identity_for`] plus
+//! [`PasskeyService::finish_authentication_for_session`] here,
+//! with the HTTP login surface in `account.rs`.
 
 use rusqlite::{Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
@@ -602,12 +605,7 @@ impl PasskeyStore {
     /// Rename a credential (the user-given name shown in the
     /// account surface's listing). Audited as `passkey_rename`.
     /// Returns false when the credential does not exist.
-    pub fn rename(
-        &self,
-        credential_id: &str,
-        name: &str,
-        actor: &str,
-    ) -> Result<bool, String> {
+    pub fn rename(&self, credential_id: &str, name: &str, actor: &str) -> Result<bool, String> {
         if name.trim().is_empty() {
             return Err("a passkey name must not be empty".to_string());
         }
@@ -662,6 +660,51 @@ impl PasskeyStore {
             out.push(r.map_err(|e| format!("passkey event read failed: {e}"))?);
         }
         Ok(out)
+    }
+}
+
+/// The account-session identity a verified assertion by this
+/// credential establishes (slice 3 of #13973, #18178) — the scope
+/// rule of #13973 §4/§5.3, as a pure function of the stored row:
+///
+/// - a `standalone` passkey binds to the account only, so it
+///   establishes the session on its own: identity
+///   `passkey:<credential_id>`, whatever sign-in path (if any)
+///   the assertion was presented under;
+/// - a `path` passkey reaches sessions for exactly its attached
+///   providers: the assertion must name one of them (`provider`),
+///   and the session identity is
+///   `<provider>:passkey:<credential_id>`; any other provider —
+///   or none — is refused;
+/// - a revoked credential establishes nothing (defence in depth:
+///   `finish_authentication` already refuses revoked rows before
+///   this is consulted).
+pub fn session_identity_for(row: &PasskeyRow, provider: Option<&str>) -> Result<String, String> {
+    if row.status != STATUS_ACTIVE {
+        return Err(format!(
+            "credential {} is {}; it establishes no session",
+            row.credential_id, row.status
+        ));
+    }
+    match row.binding.as_str() {
+        BINDING_STANDALONE => Ok(format!("passkey:{}", row.credential_id)),
+        BINDING_PATH => {
+            let Some(provider) = provider.filter(|p| !p.is_empty()) else {
+                return Err(format!(
+                    "credential {} is path-bound; a session requires the sign-in path it is asserted under",
+                    row.credential_id
+                ));
+            };
+            if row.providers.iter().any(|p| p == provider) {
+                Ok(format!("{provider}:passkey:{}", row.credential_id))
+            } else {
+                Err(format!(
+                    "credential {} is not attached to provider {provider}; it establishes no session for that path",
+                    row.credential_id
+                ))
+            }
+        }
+        other => Err(format!("unknown passkey binding {other}")),
     }
 }
 
@@ -880,5 +923,36 @@ impl PasskeyService {
         self.store
             .credential(&credential_id)
             .map(|c| c.expect("just authenticated").0)
+    }
+
+    /// Finish an authentication for session establishment
+    /// (slice 3 of #13973, #18178): verify the assertion exactly
+    /// as [`Self::finish_authentication`] does, then apply the
+    /// binding scope rule ([`session_identity_for`]) to decide
+    /// whether the assertion establishes an account session and
+    /// under which identity. A cryptographically valid assertion
+    /// presented under a sign-in path the credential does not
+    /// reach is a denial: it is audited as `passkey_auth_denied`
+    /// (the `passkey_auth` event from the verified assertion
+    /// stands — the authenticator did authenticate; the scope
+    /// refused the session) and no identity is returned. The
+    /// caller mints the session itself (see
+    /// `FlowState::establish_session_cookie`), so establishment
+    /// keeps the door login's rate limit and store.
+    pub fn finish_authentication_for_session(
+        &self,
+        state: &PasskeyAuthentication,
+        response: &PublicKeyCredential,
+        provider: Option<&str>,
+        actor: &str,
+    ) -> Result<(PasskeyRow, String), String> {
+        let row = self.finish_authentication(state, response, actor)?;
+        match session_identity_for(&row, provider) {
+            Ok(identity_key) => Ok((row, identity_key)),
+            Err(reason) => {
+                let _ = self.store.record_auth_denied(&row.credential_id, actor);
+                Err(reason)
+            }
+        }
     }
 }

@@ -462,4 +462,27 @@ impl<S: Store> Registry<S> {
     pub fn resolve(&self, currency_id: &str) -> Option<&CurrencyRecord> {
         self.store.currency_by_id(currency_id)
     }
+
+    /// Every grant recorded for `currency_id` — its issuer row first,
+    /// then minters in the order they were granted. Empty for an
+    /// unknown currency. Read from the store, so a grant recorded by
+    /// any writer to that store is visible here (#10070 item 1).
+    pub fn grants(&self, currency_id: &str) -> Vec<IssuerGrant> {
+        self.store
+            .currency_by_id(currency_id)
+            .map(|currency| self.store.grants_for_ledger(currency.ledger_id))
+            .unwrap_or_default()
+    }
+
+    /// The accounts holding the minter role for `currency_id`, in
+    /// grant order. Empty for an unknown currency or one with no
+    /// minters; the issuer is not listed unless it was also granted
+    /// the minter role.
+    pub fn minters(&self, currency_id: &str) -> Vec<String> {
+        self.grants(currency_id)
+            .into_iter()
+            .filter(|grant| grant.role == IssuerRole::Minter)
+            .map(|grant| grant.account_id)
+            .collect()
+    }
 }

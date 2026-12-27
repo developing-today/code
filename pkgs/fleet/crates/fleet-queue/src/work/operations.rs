@@ -14,12 +14,19 @@
 //!   run them on. Any mismatch refuses with a distinct reason and
 //!   records nothing — a refusal is never a partial acceptance.
 //! * **Durable idempotency, keyed semantically.** Acceptance is
-//!   keyed by the command's idempotency key (repo + issue + comment
-//!   + verb, minted by the forwarding projector). The GitHub
+//!   keyed by the command's idempotency key (repo, issue, comment
+//!   and verb, minted by the forwarding projector). The GitHub
 //!   delivery GUID rides along as provenance only: two deliveries
 //!   of the same command — including a redelivery after the
 //!   projector already applied the projection — produce exactly one
 //!   effect and the second returns the stored receipt.
+//! * **No undigested arguments (REL-03 §3.2 staged step).** Until
+//!   DSP-04 supplies the work pair this path needs for a
+//!   `fleet.command/v1` request digest, a command whose parsed verb
+//!   arguments are non-empty is refused before authorization, with
+//!   wire code `invalid_schema`, and nothing is recorded. Accepting
+//!   it key-only would drop the argument and would treat an edited
+//!   `/fleet priority` value as a duplicate of the old one.
 //!
 //! This is a pure model, like its `work` siblings: it holds the
 //! acceptance ledger in memory and does no I/O. The broker adapter
@@ -29,6 +36,16 @@
 /// REL-03 scoped ledger for the shared `fleet.command/v1` envelope
 /// (developing-today/code#9513).
 pub mod idempotency;
+
+/// Pure canonical item resolution and safe routing decisions (DSP-04).
+pub mod resolution;
+
+/// Directives, owner authority and reauthorization rules (DSP-08).
+pub mod directives;
+
+/// Webhook commands on the scoped ledger: the REL-03 §7 move
+/// (developing-today/code#9513).
+pub mod webhook;
 
 use std::collections::BTreeMap;
 
@@ -163,6 +180,24 @@ pub enum AuthorizationError {
     VerbDenied,
     /// The principal may run this verb, but not on this repository.
     ResourceDenied,
+    /// The command carries verb arguments, which this key-only
+    /// ledger cannot fingerprint yet (REL-03 §3.2 staged step).
+    /// Refused fail-closed before authorization; wire code
+    /// `invalid_schema`.
+    UndigestedArguments,
+}
+
+impl AuthorizationError {
+    /// The wire code for this refusal.
+    pub fn code(self) -> &'static str {
+        match self {
+            AuthorizationError::Unauthenticated => "unauthenticated",
+            AuthorizationError::NoGrant => "no_grant",
+            AuthorizationError::VerbDenied => "verb_denied",
+            AuthorizationError::ResourceDenied => "resource_denied",
+            AuthorizationError::UndigestedArguments => "invalid_schema",
+        }
+    }
 }
 
 /// The set of grants the authority decides against.
@@ -219,11 +254,21 @@ pub struct Command {
     pub verb: Verb,
     /// The resource the verb acts on.
     pub resource: ResourceRef,
+    /// The parsed verb arguments exactly as forwarded (already
+    /// trimmed; empty when the command has none, for example the
+    /// `high` of `/fleet priority high`). Only an empty value is
+    /// accepted on this path until REL-03 §3.2's digest lands.
+    pub arguments: String,
     /// Provenance only: the GitHub delivery that carried this
     /// attempt. Recorded on the effect for audit; never part of
     /// acceptance identity, so projector delivery dedupe state can
     /// neither create nor suppress an acceptance.
     pub delivery_id: String,
+    /// Typed arguments the comment carried (`/fleet priority high`
+    /// carries `value = "high"`). Empty for argument-free verbs; the
+    /// key-only ledger ignores them, and [`webhook`] refuses them on
+    /// any verb other than `priority`.
+    pub arguments: BTreeMap<String, String>,
 }
 
 /// The stored proof that a command was accepted exactly once.
@@ -296,12 +341,17 @@ impl AcceptanceLedger {
     /// Authorize and accept `command`. A repeat of an already
     /// accepted key returns the stored receipt with
     /// `duplicate: true` and appends no effect — regardless of which
-    /// delivery carried the repeat.
+    /// delivery carried the repeat. A command with non-empty
+    /// arguments is refused first, as REL-03 §4 orders the schema
+    /// check before authorization.
     pub fn accept(
         &mut self,
         policy: &AuthorizationPolicy,
         command: &Command,
     ) -> Result<AcceptOutcome, AuthorizationError> {
+        if !command.arguments.is_empty() {
+            return Err(AuthorizationError::UndigestedArguments);
+        }
         policy.authorize(&command.principal, command.verb, &command.resource)?;
         if let Some(receipt) = self.receipts.get(&command.idempotency_key) {
             return Ok(AcceptOutcome {
@@ -359,7 +409,9 @@ mod tests {
             principal: Principal::authenticated(login),
             verb,
             resource: ResourceRef::parse(&format!("{repo}#754")).unwrap(),
+            arguments: String::new(),
             delivery_id: delivery.to_string(),
+            arguments: BTreeMap::new(),
         }
     }
 
@@ -444,6 +496,73 @@ mod tests {
         assert!(!second.duplicate);
         assert_eq!(second.receipt.sequence, 2);
         assert_eq!(ledger.effects().len(), 2);
+    }
+
+    /// REL-03 §3.2 staged step: until DSP-04 supplies the work pair,
+    /// a webhook command with arguments is refused before
+    /// authorization and records nothing, so an argument is never
+    /// dropped and an edited `/fleet priority` value is never taken
+    /// as a duplicate of the value accepted before it.
+    #[test]
+    fn pmo_rel_webhook_arguments_refused_until_digest() {
+        let policy = policy();
+        let mut ledger = AcceptanceLedger::new();
+        let key = "ghcmd:v1:developing-today/code#754:comment:92010:park";
+
+        // An argument-free command is accepted as before.
+        let plain = command(key, "dezren39", Verb::Park, "developing-today/code", "d-1");
+        let accepted = ledger.accept(&policy, &plain).unwrap();
+        assert!(!accepted.duplicate);
+        let before = ledger.clone();
+
+        // The same key edited to carry an argument is refused, not a
+        // duplicate of the stored acceptance, and changes nothing.
+        let mut edited = command(key, "dezren39", Verb::Park, "developing-today/code", "d-2");
+        edited.arguments = "until friday".to_string();
+        assert_eq!(
+            ledger.accept(&policy, &edited),
+            Err(AuthorizationError::UndigestedArguments)
+        );
+        assert_eq!(ledger, before);
+
+        // A first presentation with arguments is refused before any
+        // grant is read: even an unauthenticated actor gets the
+        // schema refusal, and nothing is recorded.
+        let fresh_key = "ghcmd:v1:developing-today/code#754:comment:92011:do-now";
+        let mut with_args = command(
+            fresh_key,
+            "dezren39",
+            Verb::DoNow,
+            "developing-today/code",
+            "d-3",
+        );
+        with_args.arguments = "now".to_string();
+        assert_eq!(
+            ledger.accept(&policy, &with_args),
+            Err(AuthorizationError::UndigestedArguments)
+        );
+        with_args.principal = Principal::unauthenticated("dezren39");
+        assert_eq!(
+            ledger.accept(&policy, &with_args),
+            Err(AuthorizationError::UndigestedArguments)
+        );
+        assert_eq!(ledger, before);
+        assert!(ledger.receipt(fresh_key).is_none());
+        assert_eq!(
+            AuthorizationError::UndigestedArguments.code(),
+            "invalid_schema"
+        );
+
+        // The argument-free redelivery still replays the receipt.
+        let again = ledger
+            .accept(
+                &policy,
+                &command(key, "dezren39", Verb::Park, "developing-today/code", "d-4"),
+            )
+            .unwrap();
+        assert!(again.duplicate);
+        assert_eq!(again.receipt, accepted.receipt);
+        assert_eq!(ledger.effects().len(), 1);
     }
 
     #[test]

@@ -20,7 +20,7 @@ Yes — but not from the top-level command line. The clap CLI has no delete, ren
 
 ## Why is there no MCP server yet?
 
-Because the code contains a translator and a policy point, not a server. What exists is a library in `id-caps`: `mcp_bridge` translates one MCP tool call into a world-session frame (or a locally rendered answer, or a session close), and `mcp_policy` checks the capability ceiling, charges quota before execution, and writes exactly one signed audit event per action. There is no standalone MCP server binary, no stdio or HTTP MCP transport, and no JSON-RPC `tools/list` implementation in `pkgs/id`, and no ID entry is wired into the mcpx configuration. The 8 v1 tools exist as definitions for an agent already inside a world session. The full account is in [The MCP bridge](../reference/mcp.md) and [Agents in worlds: the MCP bridge and policy](../concepts/mcp-and-agents.md).
+The agents-in-worlds code contains a translator and policy point: `mcp_bridge` maps a tool call to a world-session frame (or local answer or session close), and `mcp_policy` checks the capability ceiling, charges quota before execution and writes a signed audit event. Separately, `id mcp serve` hosts the general gateway over stdio and lists its built-in management tools. It forwards to local MCP servers named with `--stdio NAME=COMMAND`. Graph publication resolution is not wired yet, and the agents-in-worlds bridge is not connected to this server. There is no HTTP transport or ID entry in the mcpx configuration. The full account is in [The MCP bridge](../reference/mcp.md) and [Agents in worlds: the MCP bridge and policy](../concepts/mcp-and-agents.md).
 
 ## What does the hosted edition run today?
 
@@ -42,9 +42,9 @@ No whole-node backup or restore verb exists. The narrow exceptions are `id world
 
 Only writers the node admits: this machine's own keys, node IDs passed with `--allow-node <IDS>`, and node IDs listed one per line in the `.iroh-allowed` file in the data directory. The exception is `--open-writes`, which lets any peer write and is documented in its own help text as insecure. See [Running a node: serve, worlds and the hosted edition](services.md).
 
-## Why did `id world --help` work on a build where every world command fails?
+## Why does `id world --help` work on a build where world commands fail?
 
-Because the world command tree is not gated in the parser, while its dispatch is gated on the `world` feature: help prints the full tree in every build, and a build without the feature fails each invocation at runtime with `this build has no world support`. Neighbouring commands gate the other way — `match-audit` and four world subcommands disappear from the parser entirely without the `sandbox` feature. Both shapes, and the build that shows each, are in [Troubleshooting](troubleshooting.md).
+The world command tree stays visible in every build. Dispatch requires `world-state`, which owns journal, replay/rendering and receipt surfaces; without it, commands report `this build has no world-state support`. A state-only build can enable `world-state` without `sandbox-exec`: state commands continue to work, while program compilation/execution commands and `match-audit` remain visible and report the missing execution capability. `world` and `sandbox` are compatibility aliases for the new feature names. See [Troubleshooting](troubleshooting.md).
 
 ## What is a guest?
 

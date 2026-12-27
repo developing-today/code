@@ -10,13 +10,20 @@ Contract settled by lane oc-code-07 for #14183. Implemented for
 TypeScript/JavaScript script calls (lane 1222-F, #1925): the `generate`
 global in the generated client, the daemon's `POST /v1/generate` route
 (`internal/daemon/routes_generate.go`), resolved through the existing
-model layer with no sampling or plugin answerer installed, per
-section 3. The Python client binding followed (lane 1222-F slice 2):
+model layer. Sampling and plugin answerers are installed only for an
+explicit `model.provider` selection, per section 3. The Python client
+binding followed (lane 1222-F slice 2):
 `generate()` in the generated Python client and the `mcpx_globals.pyi`
-stub, synchronous like the rest of that client. The Roc client does
-not advertise `generate` yet (section 2). The existing `model.*` settings are reused; no new setting
-is proposed. This replaces the competing drafts in #14459 and #14472,
-not the existing model layer.
+stub, synchronous like the rest of that client. The Roc binding
+followed (lane 8, #1925): `generate!` in the generated Roc client
+(section 2). The sampling provider for script calls followed
+(#1925 slice 2): explicit `model.provider=sampling` now answers
+through the caller's sampling handler under the contract in
+section 3. Slice 3 adds the explicit plugin answerer for
+`model.provider=plugin`, using the same caller-scoped broker contract.
+The existing `model.*` settings are reused; no new setting is proposed.
+This replaces the competing drafts in #14459 and #14472, not the
+existing model layer.
 
 ## What it is not
 
@@ -93,7 +100,17 @@ supported generation binding.
 Status of this section: the Python binding has since landed (lane
 1222-F slice 2) -- synchronous, like the rest of the Python client,
 which is the language-appropriate shape of the same contract there.
-The Roc binding remains deferred on the same terms.
+The Roc binding has landed too (lane 8): `generate!` in the generated
+`Mcpx.roc`, effectful like `call!`, posting to `/v1/generate` with the
+same headers `call!` sends. Its argument is the options record in Roc
+spelling, `{ prompt : Str, system ?: Str, model ?: Str, max_tokens ?: I64,
+stop ?: List(Str), timeout ?: Str }`; `max_tokens` keeps its wire name
+`maxTokens`. `schema` has no Roc field, because the client has no JSON
+value type to carry an arbitrary schema object. It returns the daemon's
+result as JSON text (`Str`), unparsed, the way the Python binding passes
+the dict through; a transport, status or encoding failure becomes the
+section 6 `{"ok":false,...,"errorKind":"provider"}` text, never a `Try`
+error.
 
 ## 3. Provider and model selection, and how a model profile is chosen
 
@@ -112,7 +129,10 @@ single-provider resolver already enforces it.
   `provider/model` namespace (`openai/gpt-5`, `ollama/qwen3:8b`). The
   prefix chooses the provider and is stripped before it reaches that
   provider's API. Empty means no default: a call that names no model is
-  `unavailable` (section 6), never sent under an invented id.
+  `unavailable` (section 6), never sent under an invented id. Step 4's
+  "never installs a sampling fallback" binds `auto` and the profile
+  router; an outright `model.provider=sampling` is the explicit
+  selection slice 2 enables (section 3).
 - `model.profiles`: named ordered fallback chains —
   `{"summaries": {"models": ["openai/gpt-5", "anthropic/claude-sonnet"],
 "budget": 2048, "timeout": "30s"}}`. A call's `model` field may name a
@@ -135,18 +155,49 @@ Resolution order for one call:
    `unavailable`. It never scans for known key names or installs a
    sampling fallback in this slice.
 
+For script repair after validation fails, `repair.model` is a second
+per-operation selection: when the model layer is active, it may name a
+profile or `provider/model` id and takes precedence over the model used to
+write the script. When empty, repair reuses that generation model, then
+`prompt.model` / `model.default`. It neither selects a provider nor enables
+generation on its own. The legacy provider path continues to treat
+`repair.model` as its provider-native model id.
+
 The scope guard from #1925 binds the surface, not each call:
 no mcpx operation may call a model on a path where a deterministic answer
 exists — a script calling `generate` is the caller's explicit choice, so
 the guard is satisfied once, at the surface, and each call is honoured.
 
-For this first slice the sampling and plugin paths are disabled for
+For the first slice the sampling and plugin paths were disabled for
 script calls: resolve without either answerer installed. Explicit
-selection of either returns `unavailable`; profile/auto selection must
-not install them as fallbacks. This avoids interactive sampling per row
-and recursive self-sampling. Enabling either later needs its own tested
-capability, cancellation and loop contract. Direct configured provider
-calls and existing direct-provider profile chains remain in scope.
+selection of either returned `unavailable`; profile/auto selection did
+not install them as fallbacks. Direct configured provider calls and
+existing direct-provider profile chains remained in scope.
+
+Slice 2 (#1925) enables the sampling path under exactly that contract,
+for explicit selection only. When `model.provider` is `sampling`
+outright, resolution installs a caller-scoped answerer
+(`internal/daemon/generate_sampling.go`): the question carries the
+calling script's own session, one generate opens exactly one question
+awaited exactly once, at most one question per caller (session + run)
+may be in flight, and a context already inside a sampling answer
+refuses to open another, so the answer path cannot recursively invoke
+script-side generate or repeat sampling after a completed answer.
+Caller cancellation (or the call deadline) settles the open question
+as a cancel on the caller's behalf, leaving no live request in the
+broker. `auto`, `none`, direct-provider and profile selection never
+route to the sampling answerer as a fallback.
+
+Slice 3 (#1925, task 27368) enables the plugin answerer under the same
+explicit-selection rule. When `model.provider` is `plugin` outright,
+resolution installs a caller-scoped answerer: the broker question is
+labelled `model.provider=plugin` and carries the calling script's
+session. Caller cancellation and the configured/call deadline settle
+the question so it does not remain pending. The per-caller
+single-flight and nested-answer guards prevent stacked or recursive
+script-side `generate` calls. `none`, `auto`, direct providers, and
+profiles routed to another provider do not fall back to the plugin
+answerer.
 
 ## 4. Request and response shape
 
@@ -239,9 +290,12 @@ schema, return `ok:false, errorKind:"rejected"` before contacting a provider.
 
 - `unavailable` — `model.ErrUnavailable`: none configured
   (`model.provider=none`, the default), the named backend has no path
-  installed (sampling/plugin with no answerer), a named provider is not
+  installed (sampling with no broker, or plugin with no broker
+  answerer), a named provider is not
   configured, a profile is empty, or no default exists and the call named
-  no model. Also the disabled sampling/plugin paths in section 3. The `error`
+  no model. Also a script-side sampling or plugin answer refused by its
+  loop guards (an answer question already in flight for the caller, or
+  a nested call from inside a sampling or plugin answer). The `error`
   text names the reason, so a misconfigured provider is
   distinguishable from none configured.
 - `timeout` — the call, profile, or layer deadline expired; the provider

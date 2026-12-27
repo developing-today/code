@@ -1,10 +1,13 @@
 # pm-dispatch-hosted
 
-The hosted pm-dispatch control plane on Cloudflare — slice 1 of
-#16850, filed as #16886, under the #14866 programme. It proves the
-hosted shape **without moving any scheduling decisions**: the laptop
-programme (`pm-stack/dispatch`) remains the only scheduler, and
-OpenCode-server sessions stay laptop-launched (exempt unit).
+The hosted pm-dispatch control plane on Cloudflare — #16850, under
+the #14866 programme. Slice 1 (#16886) proved the hosted shape; the
+wake-decision slice (lane 2137-C, 2026-12-01; design recorded on
+#16850) makes the hosted plane the scheduling authority over the
+shared store, under the single-driver handover rule the fleet
+ratified for the conductor (#16851). OpenCode-server sessions stay
+laptop-launched (exempt unit); Actions exec stays as it is. The
+hosted plane records and tracks — it never launches.
 
 ## What it does
 
@@ -21,22 +24,46 @@ OpenCode-server sessions stay laptop-launched (exempt unit).
   wired the store: through the **d1-gateway** Worker's `Gateway`
   service-binding entrypoint (`env.D1GW.pipeline("fleet-dispatch-jobs", …)`,
   Hrana v2 pipelines). Schema of record:
-  `pkgs/fleet/book/concepts/dispatch-jobs-store.md`.
-- Cron Trigger on the dispatch wake cadence (`*/15 * * * *`) — writes
-  **one heartbeat row** into this Worker's own `dispatch_hosted_meta`
-  table. No scheduling, no launches, and no writes to `jobs`, ever.
-  Registered in `doc/fleet-schedule-registry.md` (Surface 7).
+  `pkgs/fleet/book/concepts/dispatch-jobs-store.md`. This Worker
+  never writes to `jobs` — the table's writers stay the
+  dispatch-test client and the generic workflow.
+- **The driver door** (authenticated): `GET /driver`
+  (`driver:read`) — the `dispatch_driver` lease row plus the holder
+  computed by the handover rule; `POST /driver/claim` and
+  `POST /driver/release` (`driver:write`) — one conditional claim
+  (take/renew only when the lease is absent/lapsed or already the
+  claimant's; a live lease held by another driver is never
+  pre-empted) and the holder's own release; `POST /cycles`
+  (`driver:write`) — record one wake cycle, accepted only for the
+  driver the lease currently names; `GET /wake-cycles`
+  (`driver:read`) — recent `dispatch_wake_cycles` rows.
+- Cron Trigger on the dispatch wake cadence (`*/15 * * * *`) — the
+  **wake cycle**: claim the lease as `hosted` (lease = now + 2×
+  cadence); on a held tick, evaluate the store's non-terminal jobs
+  (`src/wake.ts`: `queued` → dispatch-due; `dispatched`/`running`
+  un-updated >2h → stale; terminal rows never decided) and record
+  one `dispatch_wake_cycles` row. On a tick where another driver
+  holds a live lease, stand down — no cycle row — and write only
+  the observed-holder wake state. Every tick also writes the
+  heartbeat row into `dispatch_hosted_meta`. Registered in
+  `doc/fleet-schedule-registry.md` (Surface 7).
+
+The laptop programme is one fallback claimant among others: it
+claims the same lease through the driver door and resumes from the
+same D1 state — that is what makes the fallback real rather than a
+second system (#16850 scope item 3).
 
 ## Caller auth — fail closed
 
 Fleet-hosted tenancy style (`pkgs/fleet/hosted-worker/src/tenancy.ts`):
 callers present `Authorization: Bearer <token>`; a token is accepted
 when its SHA-256 is an active record in the `CALLER_TOKEN_SHA256`
-table scoped to the `jobs:read` route. The table is a deploy-time
-Worker var installed by the #16850 coordinator — it is **absent from
-`wrangler.toml` on purpose**: an unconfigured deployment answers 503
-on every authenticated route and nobody reads a row. Token values
-live in the vault by name only; only hashes are ever configured.
+table scoped to the route (`jobs:read`, `driver:read`,
+`driver:write`). The table is a deploy-time Worker var installed by
+the #16850 coordinator — it is **absent from `wrangler.toml` on
+purpose**: an unconfigured deployment answers 503 on every
+authenticated route and nobody reads a row. Token values live in
+the vault by name only; only hashes are ever configured.
 
 ## Release
 
@@ -45,17 +72,6 @@ Through the CF-1 versions standard:
 `worker=pm-dispatch-hosted` (versions upload → versions deploy →
 health gate on `/health`, marker `"service":"pm-dispatch-hosted"`).
 `npm run deploy` refuses on purpose.
-
-## What this slice does NOT do (acceptance remainder, #16886)
-
-The code half landed with the package; these acceptance steps are
-live-production operations and stay with the programme coordinator /
-the Felix review gate under #14866:
-
-- deploying the Worker and recording the deployed version id on #16850;
-- provisioning the first caller record and reading a real `jobs` row
-  back through the hosted API as evidence on #16850;
-- observing the cron heartbeat at least twice on cadence.
 
 ## Develop
 

@@ -429,3 +429,69 @@ describe("live mode CLI validation (#3333)", () => {
     expect(readFileSync(h.gmailCalls, "utf8")).toContain("gmail +triage");
   });
 });
+
+// #20531 (from #4645): the staged gmail-body round trip. A message
+// whose subject carries neither amount nor merchant needs its body;
+// in staged mode an unstaged body is not dropped — the producer
+// writes the id to gmail-body-requests.json for the fetcher, and a
+// later run with gmail-bodies.json staged resolves the candidate
+// from that body.
+describe("staged mode gmail body requests (#20531)", () => {
+  const script = join(import.meta.dir, "../scripts/produce-charge-candidates.ts");
+
+  function stage() {
+    const dir = mkdtempSync(join(tmpdir(), "charge-inputs-body-"));
+    writeFileSync(join(dir, "charge-inputs-manifest.json"), JSON.stringify({ start: "2026-10-01", end: "2026-10-31" }));
+    writeFileSync(
+      join(dir, "plaid-transactions.json"),
+      JSON.stringify({ ok: true, body: { accounts: [], transactions: [] } }),
+    );
+    const needsBody = JSON.stringify({
+      messages: [{ id: "m-body", subject: "Your receipt", date: "2026-10-12" }],
+    });
+    writeFileSync(join(dir, "gmail-triage.json"), JSON.stringify([needsBody, JSON.stringify({ messages: [] })]));
+    return { dir, out: join(dir, "candidates.json"), requests: join(dir, "gmail-body-requests.json") };
+  }
+
+  function runProducer(dir: string, out: string) {
+    return spawnSync(process.execPath, ["run", script, "--out", out], {
+      env: { ...process.env, CHARGE_INPUTS_DIR: dir },
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+  }
+
+  test("an unstaged body is requested by id and the candidate waits", () => {
+    const { dir, out, requests } = stage();
+    const res = runProducer(dir, out);
+    expect(res.status).toBe(0);
+    expect(res.stderr).toContain("1 gmail bodies not yet staged");
+    const written = JSON.parse(readFileSync(out, "utf8")) as { candidates: { source: string }[] };
+    expect(written.candidates.filter((c) => c.source === "gmail")).toEqual([]);
+    const asked = JSON.parse(readFileSync(requests, "utf8")) as { ids: string[] };
+    expect(asked.ids).toEqual(["m-body"]);
+  });
+
+  test("a later run with the body staged lands the candidate from the body", () => {
+    const { dir, out, requests } = stage();
+    expect(runProducer(dir, out).status).toBe(0);
+    expect((JSON.parse(readFileSync(requests, "utf8")) as { ids: string[] }).ids).toEqual(["m-body"]);
+
+    // The fetcher stages the requested body (raw +read stdout, keyed
+    // by message id); the next run picks it up.
+    writeFileSync(
+      join(dir, "gmail-bodies.json"),
+      JSON.stringify({
+        "m-body": JSON.stringify({ body_text: "Amount charged: $42.50\nMerchant: Streambox\nThank you." }),
+      }),
+    );
+    const res = runProducer(dir, out);
+    expect(res.status).toBe(0);
+    const written = JSON.parse(readFileSync(out, "utf8")) as {
+      candidates: { source: string; at: string; merchant: string; amountUsd: number }[];
+    };
+    expect(written.candidates).toContainEqual(
+      expect.objectContaining({ source: "gmail", at: "2026-10-12", merchant: "Streambox", amountUsd: 42.5 }),
+    );
+  });
+});

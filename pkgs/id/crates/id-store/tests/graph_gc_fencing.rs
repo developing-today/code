@@ -38,7 +38,12 @@ fn reff(n: u8) -> [u8; 32] {
     [n.wrapping_add(100); 32]
 }
 
-fn action_of(index: &ReferenceIndex, policy: &RetentionPolicy, tick: u64, object: [u8; 32]) -> PlanAction {
+fn action_of(
+    index: &ReferenceIndex,
+    policy: &RetentionPolicy,
+    tick: u64,
+    object: [u8; 32],
+) -> PlanAction {
     index
         .plan(policy, tick)
         .entries
@@ -253,8 +258,7 @@ impl Model {
         if !self.tombstone.contains_key(&object) {
             self.deletion_generation += 1;
             self.index_generation += 1;
-            self.tombstone
-                .insert(object, (self.index_generation, tick));
+            self.tombstone.insert(object, (self.index_generation, tick));
         }
     }
 
@@ -264,7 +268,11 @@ impl Model {
             if !refs.is_empty() {
                 continue;
             }
-            if self.retained_until.get(object).is_some_and(|until| *until > tick) {
+            if self
+                .retained_until
+                .get(object)
+                .is_some_and(|until| *until > tick)
+            {
                 continue;
             }
             if let Some((generation, marked_at)) = self.tombstone.get(object) {
@@ -332,11 +340,13 @@ fn model_interleaving_matches_oracle() {
             "step {step}: plan disagrees with the model"
         );
         assert_eq!(
-            index.fence().index_generation, model.index_generation,
+            index.fence().index_generation,
+            model.index_generation,
             "step {step}: generation counters diverged"
         );
         assert_eq!(
-            index.fence().deletion_generation, model.deletion_generation,
+            index.fence().deletion_generation,
+            model.deletion_generation,
             "step {step}: deletion generations diverged"
         );
     }

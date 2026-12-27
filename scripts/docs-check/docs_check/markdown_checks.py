@@ -82,7 +82,9 @@ _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 _HEADING_RE = re.compile(r"^ {0,3}(#{1,6})\s+(.+?)\s*$")
 _H1_RE = re.compile(r"^ {0,3}#\s+(.+?)\s*$")
 _CUSTOM_ID_RE = re.compile(r"\s*\{#([A-Za-z0-9_.:-]+)\}\s*$")
-_HTML_ID_RE = re.compile(r"""\b(?:id|name)\s*=\s*(?:"([^"]+)"|'([^']+)')""", re.IGNORECASE)
+_HTML_ID_RE = re.compile(
+    r"""\b(?:id|name)\s*=\s*(?:"([^"]+)"|'([^']+)')""", re.IGNORECASE
+)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _MD_LINK_INLINE_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
 _REF_DEF_RE = re.compile(r"^ {0,3}\[[^\]]+\]:\s*(\S+)")
@@ -628,7 +630,10 @@ def _looks_like_malformed_separator_row(line: str, cells: list[str]) -> bool:
     if not has_valid_sep:
         return False
     return all(
-        c == "" or _SEP_CELL_RE.match(c) or _SEP_ATTEMPT_CELL_RE.match(c) or set(c) <= set("-:= ")
+        c == ""
+        or _SEP_CELL_RE.match(c)
+        or _SEP_ATTEMPT_CELL_RE.match(c)
+        or set(c) <= set("-:= ")
         for c in cells
     )
 
@@ -719,9 +724,9 @@ def check_tables(
             if len(row_cells) != expected_cols:
                 key = (rel_path, lineno_r)
                 allowed_pair = UPSTREAM_TABLE_ALLOWLIST.get(key)
-                if (
-                    not strict_no_baseline
-                    and allowed_pair == (expected_cols, len(row_cells))
+                if not strict_no_baseline and allowed_pair == (
+                    expected_cols,
+                    len(row_cells),
                 ):
                     if baseline_notes is not None:
                         baseline_notes.append(

@@ -45,6 +45,10 @@ impl ToolDefinition {
     }
 }
 
+/// Optional `world.join` arguments that bind the join to the program the
+/// agent verified before connecting; forwarded into the host's `join` frame.
+const JOIN_PREFLIGHT_KEYS: [&str; 2] = ["expected_module_hash", "expected_release_identity"];
+
 /// The eight approved v1 MCP tools, in their pinned wire order.
 ///
 /// One entry is pinned but can never succeed: `presence.set` is refused
@@ -357,13 +361,33 @@ impl BridgeSession {
                 problem: "capability must be a string",
             })?;
         let after = arguments.get("after").and_then(serde_json::Value::as_u64);
-        self.joined = true;
-        Ok(ToolAction::SendFrame(serde_json::json!({
+        let mut frame = serde_json::json!({
             "type": "join",
             "capability": capability,
             "after": after,
             "agent_profile": true,
-        })))
+        });
+        // A world with an active program admits a join only when it names
+        // the module (and signed release, for bundle installs) the agent
+        // verified before connecting (#19253). Carry them through verbatim
+        // when given; omit them otherwise, as the host expects for worlds
+        // with no program.
+        for key in JOIN_PREFLIGHT_KEYS {
+            match arguments.get(key) {
+                None | Some(serde_json::Value::Null) => {}
+                Some(serde_json::Value::String(value)) => {
+                    frame[key] = serde_json::Value::String(value.clone());
+                }
+                Some(_) => {
+                    return Err(BridgeError::InvalidArguments {
+                        tool: "world.join",
+                        problem: "expected_module_hash and expected_release_identity must be strings",
+                    });
+                }
+            }
+        }
+        self.joined = true;
+        Ok(ToolAction::SendFrame(frame))
     }
 
     fn object_inspect(&self, arguments: &serde_json::Value) -> Result<String, BridgeError> {
@@ -566,6 +590,48 @@ mod tests {
             })
         ));
         assert!(!fresh.is_joined());
+    }
+
+    // Oracle: the host's join frame contract (#19253) — a world with an
+    // active program admits only a join naming the verified module, so the
+    // bridge must forward the preflight fields exactly as given.
+    #[test]
+    fn join_forwards_the_verified_program_identity() {
+        let mut session = started();
+        let action = session
+            .tool_action(
+                "world.join",
+                &json!({
+                    "capability": "cap-1",
+                    "expected_module_hash": "abc123",
+                    "expected_release_identity": "rel-9",
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            action,
+            ToolAction::SendFrame(json!({
+                "type": "join",
+                "capability": "cap-1",
+                "after": null,
+                "agent_profile": true,
+                "expected_module_hash": "abc123",
+                "expected_release_identity": "rel-9",
+            }))
+        );
+
+        let mut bad = started();
+        assert!(matches!(
+            bad.tool_action(
+                "world.join",
+                &json!({ "capability": "cap-1", "expected_module_hash": 7 })
+            ),
+            Err(BridgeError::InvalidArguments {
+                tool: "world.join",
+                ..
+            })
+        ));
+        assert!(!bad.is_joined());
     }
 
     #[test]

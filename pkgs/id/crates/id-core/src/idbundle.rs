@@ -85,8 +85,9 @@ fn is_safe_entry_name(name: &str) -> bool {
     if name.is_empty() || name.starts_with('/') || name.contains('\\') {
         return false;
     }
-    name.split('/')
-        .all(|seg| !seg.is_empty() && seg != "." && seg != ".." && !seg.chars().any(char::is_control))
+    name.split('/').all(|seg| {
+        !seg.is_empty() && seg != "." && seg != ".." && !seg.chars().any(char::is_control)
+    })
 }
 
 fn blake3_hex(bytes: &[u8]) -> String {
@@ -257,8 +258,16 @@ mod tests {
             "sneakernet-1",
             "alice",
             vec![
-                ("notes/hello.md".into(), "text/markdown".into(), b"# Hello".to_vec()),
-                ("data/blob.bin".into(), "application/octet-stream".into(), vec![1, 2, 3, 4]),
+                (
+                    "notes/hello.md".into(),
+                    "text/markdown".into(),
+                    b"# Hello".to_vec(),
+                ),
+                (
+                    "data/blob.bin".into(),
+                    "application/octet-stream".into(),
+                    vec![1, 2, 3, 4],
+                ),
             ],
         )
         .unwrap();

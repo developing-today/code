@@ -159,7 +159,9 @@ type Options struct {
 	AllowRepeat []string
 	// PlaceholderFiles declare additional @names a launcher may use.
 	PlaceholderFiles []string
-	// TypeCheck resolves and checks the generated program before running it.
+	// TypeCheck checks the program before running it: "syntax" asks the
+	// selected runtime's parser only, "types" and "strict" resolve
+	// imports and check types under Deno.
 	TypeCheck string
 	// TypeCheckOnError selects how a failed checker affects execution.
 	TypeCheckOnError string
@@ -175,6 +177,9 @@ type Options struct {
 	// false (#1911 slice 2). True (the default) checks // @ts-check
 	// regions and their .d.ts declarations in types/strict mode.
 	CheckJs bool
+	// Compile is off, auto or always. Compiled output is stored in the
+	// existing WorkRoot directory for this client/dependency catalogue.
+	Compile string
 	// TypeCheckTimeout bounds that check.
 	TypeCheckTimeout time.Duration
 	// Imports selects the preflight import-graph stage: "off" or "report"
@@ -512,7 +517,13 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		harnessClient(opts, d)
 		return runDispatched(ctx, opts, d)
 	}
-	rt, err := Resolve(opts.Runtime, opts.Permissions, opts.Setup)
+	var rt *Runtime
+	var err error
+	if opts.Compile == "auto" || opts.Compile == "always" {
+		rt, err = ResolveForCompile(opts.Runtime, opts.Permissions, opts.Setup)
+	} else {
+		rt, err = Resolve(opts.Runtime, opts.Permissions, opts.Setup)
+	}
 	if err != nil {
 		// A JavaScript shebang's runtime is looked up against the PATH
 		// the shebang establishes, below, once the run's directory is
@@ -756,10 +767,16 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 	}
 
+	// programPath is the program itself, before a launcher takes its
+	// place as what the runtime is handed: the syntax check parses the
+	// program, not the generated launcher around it (#1911 slice 3).
+	var programPath string
+
 	// A module with a default export is a program with an entry point; one
 	// without is a program that ran on import. Supporting both is what lets a
 	// single file be imported as a library and still invoked directly.
 	{
+		programPath = scriptPath
 		launcher, lerr := writeLauncher(workDir, scriptPath, opts.Export,
 			opts.Phases, opts.CaptureConsole, opts)
 		if lerr != nil {
@@ -804,7 +821,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			rt.Bin = abs
 		}
 	}
-	if rt.Kind == KindNode && (!devshellIsFlake(opts.Devshell) || rt.Bin != rt.Invoke) {
+	if opts.Compile == "off" && rt.Kind == KindNode && (!devshellIsFlake(opts.Devshell) || rt.Bin != rt.Invoke) {
 		// A devshell-deferred runtime has no host binary to probe: Bin
 		// is still the bare name the shell will resolve. Probing it
 		// here would fail the run before the shell gets its chance.
@@ -823,7 +840,28 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if checkEntry == "" {
 		checkEntry = scriptPath
 	}
-	if mode := opts.TypeCheck; mode != "" && mode != string(preflight.TypeCheckOff) &&
+	if opts.TypeCheck == string(preflight.TypeCheckSyntax) {
+		// Syntax only (#1911 slice 3): the selected runtime's own
+		// parser reads the program, with no import resolved and no
+		// type checked. script.checkJs is about type checking
+		// JavaScript, so it does not gate a parse.
+		timeout := opts.TypeCheckTimeout
+		if timeout == 0 {
+			timeout = defaults.TypecheckTimeout
+		}
+		entry := programPath
+		if entry == "" {
+			entry = scriptPath
+		}
+		rep := preflight.SyntaxCheck(ctx, preflight.SyntaxRuntime{Kind: rt.Kind, Bin: rt.Bin}, entry, timeout, opts.Dir,
+			opts.TypeCheckOnError, opts.TypeCheckOnUnsupported, !opts.TypeCheckDefaulted)
+		if err := rep.Err(); err != nil {
+			return nil, err
+		}
+		for _, w := range rep.Warnings() {
+			reportWarning(opts, w)
+		}
+	} else if mode := opts.TypeCheck; mode != "" && mode != string(preflight.TypeCheckOff) &&
 		!preflight.ShouldSkipJSCheck(checkEntry, opts.CheckJs) {
 		timeout := opts.TypeCheckTimeout
 		if timeout == 0 {
@@ -936,9 +974,44 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		}
 	}
 
+	// Compile only after checks have run against the source launcher. The
+	// bundle is a content-addressed file inside this run's existing WorkRoot,
+	// so it follows the catalogue/dependency lifecycle rather than creating a
+	// second cache. Keep the normal path byte-for-byte direct when compilation
+	// is off, and let auto use Node's own parser capability before bundling.
+	compiled := false
+	if compile, cerr := preflight.ShouldCompile(runCtx, opts.Compile,
+		preflight.SyntaxRuntime{Kind: string(rt.Kind), Bin: rt.Bin}, scriptPath); cerr != nil {
+		return nil, cerr
+	} else if compile {
+		source, rerr := os.ReadFile(scriptPath)
+		if rerr != nil {
+			return nil, fmt.Errorf("read script before compilation: %w", rerr)
+		}
+		sum := sha256.Sum256(source)
+		compiledPath := filepath.Join(workDir, "compiled-"+hex.EncodeToString(sum[:])[:16]+".mjs")
+		if err := preflight.Compile(runCtx, "", scriptPath, compiledPath); err != nil {
+			return nil, err
+		}
+		scriptPath = compiledPath
+		compiled = true
+	}
+
 	// Every supported runtime passes anything after the script path straight
 	// through to the script, so no "--" separator is needed.
-	args := append(rt.Args(scriptPath), opts.Args...)
+	runtimeArgs := rt.Args(scriptPath)
+	ext := strings.ToLower(filepath.Ext(scriptPath))
+	typescript := ext == ".ts" || ext == ".mts" || ext == ".cts" || ext == ".tsx"
+	if rt.Kind == KindNode && (compiled || (opts.Compile != "" && opts.Compile != "off" && !typescript)) {
+		filtered := runtimeArgs[:0]
+		for _, arg := range runtimeArgs {
+			if arg != "--experimental-transform-types" {
+				filtered = append(filtered, arg)
+			}
+		}
+		runtimeArgs = filtered
+	}
+	args := append(runtimeArgs, opts.Args...)
 
 	bin, cmdArgs, werr := wrapDevshell(opts.Devshell, devshellSpawnName(opts.Devshell, rt.Bin, rt.Invoke), args, exec.LookPath)
 	if werr != nil {

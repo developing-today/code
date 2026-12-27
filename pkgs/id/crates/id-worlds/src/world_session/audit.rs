@@ -24,6 +24,8 @@ pub(super) fn admin_frame_name(frame: &ClientFrame) -> &'static str {
         ClientFrame::ListWorlds { .. } => "ListWorlds",
         ClientFrame::InstallBegin { .. } => "InstallBegin",
         ClientFrame::EventHistoryAdmin { .. } => "EventHistoryAdmin",
+        ClientFrame::DiscoverUpdates { .. } => "DiscoverUpdates",
+        ClientFrame::ApplyUpdate { .. } => "ApplyUpdate",
         ClientFrame::SetExecutionProfile { .. } => "SetExecutionProfile",
         ClientFrame::SetPresentationPolicy { .. } => "SetPresentationPolicy",
         _ => "Unknown",

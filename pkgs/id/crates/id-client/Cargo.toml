@@ -31,9 +31,20 @@ id-groups = { path = "../id-groups", default-features = false }
 id-store = { path = "../id-store", default-features = false }
 id-sync = { path = "../id-sync", default-features = false }
 ed25519-dalek = { version = "3", features = ["rand_core"] }
+# Slice 3 (local journal + reconnect sync): the range-sync seam dials
+# over iroh, the journal store is keyed by p2panda's signing key, and
+# the shared store sits behind tokio's async mutex. All three are
+# already in id-events' graph; none adds a server surface.
+iroh = "1"
+p2panda-core = { git = "https://github.com/dezren39/p2panda", rev = "4a8a7ea4b6e0da187108fba9a0085e0f9679aded" }
 rand = "0.10"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2"
+tokio = { version = "1", features = ["sync", "time"] }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
 
 [lints.rust]
 unsafe_code = "warn"

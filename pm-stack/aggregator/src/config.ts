@@ -78,6 +78,10 @@ export interface Config {
    *  sync-ws channel closes with a typed timeout outcome after it.
    *  120s default, configured by PM_AGG_PROMPT_SYNC_TIMEOUT_MS. */
   promptSyncTimeoutMs: number;
+  /** #10032 S1: fleet queue that prompt submissions are enqueued to
+   *  (PM_AGG_PROMPT_QUEUE). Unset or blank means submissions are only
+   *  stored and nothing is enqueued. */
+  promptQueue: string | null;
   /** Append-only roadmap annotation store (#1284), separate from comments. */
   roadmapAnnotationsFile: string;
   /** Checkout of developing-today/code on the aggregator host; the
@@ -124,6 +128,8 @@ export interface Config {
    *  joins hot-list events through; an absent file means no bindings
    *  exist yet, so facts land explicitly unattributed. */
   outcomeBindingsFile: string;
+  /** Curated quality relationships for the outcome view (#2072 req 6). */
+  outcomeQualityLinksFile: string;
   /** Durable identity-registry store (#906 §3), merged on every read. */
   registryFile: string;
   /** Usage snapshot store (hub §4): a directory of monthly JSONL files. */
@@ -164,6 +170,9 @@ export interface Config {
   /** The stewardship quota view; the hub's live fallback source when the
    * fleet feed carries no saas/payg sections yet (hub §2.3). */
   quotaViewFile: string;
+  /** Fixed research records linked from /quota; siblings of the free-services tracker by default. */
+  quotaBaselineFile: string;
+  quotaMasterTrackerFile: string;
   /** Tracker of evaluated free services without automated quota cards (#1172). */
   freeServicesTrackerFile: string;
   cloudflareExportFile: string;
@@ -263,6 +272,10 @@ function parseAggregatorSource(env: Record<string, string | undefined>): "fixtur
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
   const promptsFile = s(env.PM_AGG_PROMPTS_FILE, join(process.cwd(), "prompts.json"));
+  const freeServicesTrackerFile = s(
+    env.PM_AGG_FREE_SERVICES_TRACKER,
+    fromHome("PM_AGG_FREE_SERVICES_TRACKER", "hatch-personal/workspace/ai-subscriptions/free-services-to-check.md"),
+  );
   return {
     storeBackend: parseStoreBackend(env),
     source: parseAggregatorSource(env),
@@ -277,6 +290,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       "PM_AGG_PROMPT_SYNC_TIMEOUT_MS",
       "120000",
     ),
+    promptQueue: env.PM_AGG_PROMPT_QUEUE?.trim() || null,
     roadmapAnnotationsFile: s(env.PM_AGG_ROADMAP_ANNOTATIONS_FILE, join(process.cwd(), "roadmap-annotations.json")),
     codeCheckout: s(env.PM_AGG_CODE_CHECKOUT, fromHome("PM_AGG_CODE_CHECKOUT", "git", "code")),
     nixCheckout: s(env.PM_AGG_NIX_CHECKOUT, fromHome("PM_AGG_NIX_CHECKOUT", "code", "dezren39-nix")),
@@ -319,6 +333,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       env.PM_AGG_OUTCOME_BINDINGS_FILE,
       fromHome("PM_AGG_OUTCOME_BINDINGS_FILE", ...AGG_STATE, "outcome-bindings.jsonl"),
     ),
+    outcomeQualityLinksFile: s(
+      env.PM_AGG_OUTCOME_QUALITY_LINKS_FILE,
+      fromHome("PM_AGG_OUTCOME_QUALITY_LINKS_FILE", ...AGG_STATE, "outcome-quality-links.jsonl"),
+    ),
     registryFile: s(env.PM_AGG_REGISTRY_FILE, join(process.cwd(), "registry.json")),
     snapshotsDir: s(env.PM_AGG_SNAPSHOTS_DIR, join(process.cwd(), "snapshots")),
     digestsDir: s(env.PM_AGG_DIGESTS_DIR, join(process.cwd(), "digests")),
@@ -356,9 +374,14 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
         "workspace/goals/stewardship-commission-recurring-review-and-dispatch/hidden_files/visibility/quota-view.md",
       ),
     ),
-    freeServicesTrackerFile: s(
-      env.PM_AGG_FREE_SERVICES_TRACKER,
-      fromHome("PM_AGG_FREE_SERVICES_TRACKER", "hatch-personal/workspace/ai-subscriptions/free-services-to-check.md"),
+    freeServicesTrackerFile,
+    quotaBaselineFile: s(
+      env.PM_AGG_QUOTA_BASELINE,
+      join(dirname(freeServicesTrackerFile), "evidence-and-interpretation-baseline-2026-10-20.md"),
+    ),
+    quotaMasterTrackerFile: s(
+      env.PM_AGG_QUOTA_MASTER_TRACKER,
+      join(dirname(freeServicesTrackerFile), "master-tracker.md"),
     ),
     cloudflareExportFile: s(
       env.PM_AGG_CLOUDFLARE_EXPORT,

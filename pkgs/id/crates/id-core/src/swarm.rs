@@ -36,7 +36,7 @@
 //! remaining steps recorded on the issue; nothing here is the permanent
 //! retrieval path until that review round decides.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::holders::HeldRanges;
 
@@ -112,6 +112,9 @@ enum GroupState {
 struct HolderState {
     name: String,
     held: HeldRanges,
+    /// Negative knowledge for optimistic holders. The remaining groups
+    /// stay unknown, not promoted to known claims by a missing report.
+    missing_groups: BTreeSet<u64>,
     /// Deprioritisation score: bad groups subtract, verified groups add.
     /// Holders at or below `DEPRIORITISE_AT` are skipped while any
     /// better-scored holder can serve a group.
@@ -153,6 +156,7 @@ impl Scheduler {
                 .map(|(name, held)| HolderState {
                     name,
                     held,
+                    missing_groups: BTreeSet::new(),
                     score: 0,
                     in_flight: 0,
                 })
@@ -172,7 +176,7 @@ impl Scheduler {
         let r = self.group_range(g);
         match &self.holders[h].held {
             HeldRanges::Complete => true,
-            HeldRanges::Unknown => true,
+            HeldRanges::Unknown => !self.holders[h].missing_groups.contains(&g),
             HeldRanges::Ranges(rs) => rs.iter().any(|&(s, e)| s <= r.start && r.end <= e),
         }
     }
@@ -333,24 +337,48 @@ impl Scheduler {
             }
             SchedEvent::Missing { holder, range } => {
                 // Shrink the holder's known ranges by the reported range,
-                // and requeue anything it had in flight there.
-                if let HeldRanges::Ranges(rs) = &mut self.holders[holder].held {
-                    let mut out = Vec::new();
-                    for &(s, e) in rs.iter() {
-                        if e <= range.start || s >= range.end {
-                            out.push((s, e));
-                        } else {
-                            if s < range.start {
-                                out.push((s, range.start));
-                            }
-                            if e > range.end {
-                                out.push((range.end, e));
+                // and requeue anything it had in flight there. A holder
+                // that claimed `Complete` but reports a gap is downgraded
+                // to explicit ranges (full blob minus the gap); without
+                // this a dead `Complete` holder would be retried forever.
+                // An optimistic (`Unknown`) holder learns only exclusions:
+                // the unreported remainder must not become a known claim.
+                let missing_groups = self.groups_in(range);
+                match &mut self.holders[holder].held {
+                    HeldRanges::Ranges(rs) => {
+                        let mut out = Vec::new();
+                        for &(s, e) in rs.iter() {
+                            if e <= range.start || s >= range.end {
+                                out.push((s, e));
+                            } else {
+                                if s < range.start {
+                                    out.push((s, range.start));
+                                }
+                                if e > range.end {
+                                    out.push((range.end, e));
+                                }
                             }
                         }
+                        *rs = out;
                     }
-                    *rs = out;
+                    HeldRanges::Complete => {
+                        let mut out = Vec::new();
+                        if 0 < range.start {
+                            out.push((0, range.start));
+                        }
+                        if range.end < self.blob_size {
+                            out.push((range.end, self.blob_size));
+                        }
+                        self.holders[holder].held = HeldRanges::Ranges(out);
+                    }
+                    HeldRanges::Unknown => {
+                        self.holders[holder]
+                            .missing_groups
+                            .extend(missing_groups.iter().copied());
+                        self.holders[holder].score -= 1;
+                    }
                 }
-                for g in self.groups_in(range) {
+                for g in missing_groups {
                     if let GroupState::InFlight(h) = self.state[g as usize] {
                         if h == holder {
                             self.state[g as usize] = GroupState::Wanted;
@@ -534,6 +562,174 @@ mod tests {
         }
         assert!(s.is_complete());
         assert_eq!(s.provenance.len(), 2);
+    }
+
+    #[test]
+    fn optimistic_missing_is_not_retried_and_exhaustion_is_uncovered() {
+        // Oracle: one negative report removes only its group; once the
+        // other group verifies, the gap is uncovered, not another request.
+        let mut s = Scheduler::new(blob(2), vec![("u".into(), HeldRanges::Unknown)]);
+        assert_eq!(s.assignments()[0].ranges, vec![ByteRange::new(0, blob(2))]);
+        s.apply(SchedEvent::Missing {
+            holder: 0,
+            range: ByteRange::new(0, blob(1)),
+        });
+        s.apply(SchedEvent::Verified {
+            holder: 0,
+            range: ByteRange::new(blob(1), blob(2)),
+        });
+        assert!(s.assignments().is_empty());
+        assert_eq!(s.uncovered(), Some(ByteRange::new(0, blob(1))));
+        assert!(!s.is_complete());
+    }
+
+    #[test]
+    fn optimistic_missing_mixed_holders_fail_over_to_completion() {
+        // Oracle: a missing optimistic holder cannot receive that range
+        // again, including endgame; the alternate verifies every group.
+        let mut s = Scheduler::new(
+            blob(3),
+            vec![
+                ("missing".into(), HeldRanges::Unknown),
+                ("serving".into(), HeldRanges::Unknown),
+                ranges("known", vec![(blob(2), blob(3))]),
+            ],
+        );
+        let first = s.assignments();
+        assert!(first.iter().any(|a| a.holder == 0));
+        assert!(first.iter().any(|a| a.holder == 2));
+        for a in first {
+            for range in a.ranges {
+                s.apply(if a.holder == 0 {
+                    SchedEvent::Missing { holder: 0, range }
+                } else {
+                    SchedEvent::Verified {
+                        holder: a.holder,
+                        range,
+                    }
+                });
+            }
+        }
+        let retry = s.assignments();
+        assert!(!retry.is_empty());
+        assert!(retry.iter().all(|a| a.holder == 1));
+        assert!(
+            s.assignments().is_empty(),
+            "missing holder must not get endgame copies"
+        );
+        for a in retry {
+            for range in a.ranges {
+                s.apply(SchedEvent::Verified {
+                    holder: a.holder,
+                    range,
+                });
+            }
+        }
+        assert!(s.is_complete());
+        assert!(s.uncovered().is_none());
+    }
+
+    #[test]
+    fn optimistic_remainder_does_not_outrank_known_claims() {
+        // Oracle: negative knowledge is not a positive claim. Even with a
+        // better score, the unknown remainder loses to an explicit holder.
+        let mut s = Scheduler::new(
+            blob(5),
+            vec![
+                ("optimistic".into(), HeldRanges::Unknown),
+                ranges("known", vec![(blob(3), blob(5))]),
+            ],
+        );
+        s.apply(SchedEvent::Verified {
+            holder: 0,
+            range: ByteRange::new(0, blob(2)),
+        });
+        s.apply(SchedEvent::Missing {
+            holder: 0,
+            range: ByteRange::new(blob(2), blob(3)),
+        });
+        let assigned = s.assignments();
+        assert_eq!(
+            assigned,
+            vec![Assignment {
+                holder: 1,
+                ranges: vec![ByteRange::new(blob(3), blob(5))],
+            }]
+        );
+    }
+
+    #[test]
+    fn all_optimistic_holders_missing_exhausts_coverage() {
+        // Oracle: each holder is tried once, then nobody-home is explicit.
+        let range = ByteRange::new(0, blob(1));
+        let mut s = Scheduler::new(
+            blob(1),
+            vec![
+                ("a".into(), HeldRanges::Unknown),
+                ("b".into(), HeldRanges::Unknown),
+            ],
+        );
+        for holder in 0..2 {
+            assert_eq!(
+                s.assignments(),
+                vec![Assignment {
+                    holder,
+                    ranges: vec![range]
+                }]
+            );
+            s.apply(SchedEvent::Missing { holder, range });
+        }
+        assert!(s.assignments().is_empty());
+        assert_eq!(s.uncovered(), Some(range));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn optimistic_missing_exclusions_are_monotonic(
+            groups in 1usize..17,
+            tail in 1u64..=CHUNK_GROUP_BYTES,
+            reports in proptest::collection::vec((0u64..300_000, 1u64..80_000), 1..40),
+        ) {
+            // Oracle: an independent bitmap unions every group intersected
+            // by a negative report. Its complement is exactly the optimistic
+            // assignment set; repeats and overlaps can never restore a bit.
+            let size = blob(groups as u64 - 1) + tail;
+            let mut s = Scheduler::new(size, vec![("u".into(), HeldRanges::Unknown)]);
+            let mut absent = vec![false; groups];
+            for (offset, len) in reports {
+                let start = offset % size;
+                let end = (start + len).min(size);
+                s.apply(SchedEvent::Missing { holder: 0, range: ByteRange::new(start, end) });
+                for (g, missing) in absent.iter_mut().enumerate() {
+                    if (g as u64) <= (end - 1) / CHUNK_GROUP_BYTES
+                        && (g as u64) >= start / CHUNK_GROUP_BYTES {
+                        *missing = true;
+                    }
+                }
+                let assignments = s.assignments();
+                let mut assigned = vec![false; groups];
+                for a in &assignments {
+                    for r in &a.ranges {
+                        for (g, present) in assigned.iter_mut().enumerate() {
+                            if r.start <= blob(g as u64) && blob(g as u64) < r.end {
+                                *present = true;
+                            }
+                        }
+                    }
+                }
+                for g in 0..groups {
+                    proptest::prop_assert_eq!(assigned[g], !absent[g]);
+                }
+                proptest::prop_assert!(s.uncovered().is_some());
+                // Return the optimistic remainder to Wanted without adding
+                // negative knowledge, so the next report checks the union.
+                for a in assignments {
+                    for range in a.ranges {
+                        s.apply(SchedEvent::BadGroup { holder: a.holder, range });
+                    }
+                }
+            }
+        }
     }
 
     #[test]

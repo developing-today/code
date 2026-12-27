@@ -194,7 +194,7 @@ pub fn classify(args: &[String]) -> Option<Classified> {
 /// (the first non-flag token that is not a data/header flag's
 /// value). Anything else — GET reads, in-place methods, a POST
 /// with no endpoint — is not a create and yields None.
-fn api_post_endpoint(args: &[String]) -> Option<String> {
+pub(crate) fn api_post_endpoint(args: &[String]) -> Option<String> {
     // Flags whose next token is a value, never the endpoint.
     fn takes_value(a: &str) -> bool {
         matches!(
@@ -248,7 +248,7 @@ fn api_post_endpoint(args: &[String]) -> Option<String> {
 /// endpoint, if that is the endpoint's shape. Other endpoints
 /// (e.g. `user/repos`, `gists`) record no repo in the path and
 /// fall back to the call's `-R`/`--repo` flags.
-fn api_repo(endpoint: &str) -> Option<String> {
+pub(crate) fn api_repo(endpoint: &str) -> Option<String> {
     let mut segs = endpoint.trim_start_matches('/').split('/');
     if segs.next()? != "repos" {
         return None;
@@ -289,7 +289,7 @@ fn repo_of(args: &[String]) -> String {
 
 /// The ledger file: `$CONTENT_LEDGER_PATH`, else the reference
 /// default under `$HOME`.
-fn ledger_path() -> PathBuf {
+pub(crate) fn ledger_path() -> PathBuf {
     if let Ok(p) = std::env::var(LEDGER_PATH_ENV) {
         if !p.trim().is_empty() {
             return PathBuf::from(p);
@@ -325,7 +325,7 @@ fn new_nonce() -> String {
     )
 }
 
-fn open_ledger(path: &Path) -> Result<rusqlite::Connection, String> {
+pub(crate) fn open_ledger(path: &Path) -> Result<rusqlite::Connection, String> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)

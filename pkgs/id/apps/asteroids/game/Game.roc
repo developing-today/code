@@ -678,3 +678,20 @@ expect a_split.ticks == 25
 expect restore(snapshot(a_split)) == a_split
 expect restore("<<<malformed>>>").phase == "playing"
 expect Str.contains(records(a_split), "\"app_id\":\"asteroids\"")
+
+# A host timer and the no-timer manual fallback advance the same logical
+# simulation. Arbitrary host timestamps must not become model inputs.
+clock_parity_path : Str, Str -> Model
+clock_parity_path = |first_tick, second_tick| {
+    thrusting = update(init(777), 1, "w")
+    first_frame = update(thrusting, 0, first_tick)
+    turned = update(first_frame, 1, "a")
+    update(turned, 0, second_tick)
+}
+
+expect {
+    manual = clock_parity_path("tick", "tick")
+    timed = clock_parity_path(tick_ev, "{\"cap\":\"time.tick\",\"now\":99000,\"interval\":5000}")
+    manual.ticks == 2 and manual.ship_x > 2000 and manual.angle == 15 and manual.invuln == 28 and
+    snapshot(manual) == snapshot(timed) and records(manual) == records(timed)
+}

@@ -238,7 +238,9 @@ git diff origin/main...HEAD -- docs/ > /tmp/docs.diff
 go run ./tools/docs-history check --diff /tmp/docs.diff docs/story.md
 ```
 
-`README.md` must stay a symlink to `docs/story.md`:
+`README.md` is currently a symlink to `docs/story.md`; the docs-check
+invariant also accepts the non-empty regular-file front door of #17441,
+provided `docs/story.md` contains the DOC-01 contract. In the symlink form:
 
 ```bash
 test -L README.md && readlink README.md   # -> docs/story.md

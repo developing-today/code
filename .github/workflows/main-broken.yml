@@ -138,7 +138,7 @@ jobs:
       # #4867 note there). A local path needs no action-repository
       # download.
       - name: Check out the watcher scripts
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -255,7 +255,7 @@ jobs:
       # 41665798024). A local action path is resolved from the workspace
       # and needs no action-repository download.
       - name: Check out the watcher action
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -604,7 +604,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
     steps:
       - name: Check out the budget script
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Reconcile the remediation budget
@@ -632,7 +632,7 @@ jobs:
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
     steps:
       - name: Check out the budget script
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Release remediation holds older than 24h with no linked remediation PR

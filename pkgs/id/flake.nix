@@ -25,7 +25,6 @@
       url = "github:nix-community/bun2nix";
       inputs = {
         flake-parts.follows = "flake-parts";
-        import-tree.follows = "import-tree";
         nixpkgs.follows = "nixpkgs";
         systems.follows = "systems";
       };
@@ -76,7 +75,6 @@
           buildWasmHost
           testSslCertFile
           ;
-        inherit (nixCommon) nativeBuildInputs;
 
         # Check derivations use focused tool closures instead of the full
         # development shell (which includes Playwright browsers, deployment
@@ -249,6 +247,48 @@
             cp "$TEST_BIN" $out/bin/cli_integration_test
             cp -r examples $out/share/id-test/examples
             cp -r apps $out/share/id-test/apps
+          '';
+        };
+
+        # Test-only signed example, built but never started in the Nix sandbox.
+        # Explicit installation is required: Cargo examples are not normal bins.
+        signedWorldFixture = pkgs.stdenv.mkDerivation {
+          name = "id-signed-world-e2e-fixture";
+          src = ./.;
+          inherit buildInputs cargoDeps bunDeps;
+          nativeBuildInputs = [
+            rustToolchain
+            pkgs.pkg-config
+            pkgs.cmake
+            pkgs.bun
+            bun2nixPkg.hook
+            pkgs.rustPlatform.cargoSetupHook
+          ];
+          inherit (opensslEnv)
+            OPENSSL_DIR
+            OPENSSL_LIB_DIR
+            OPENSSL_INCLUDE_DIR
+            PKG_CONFIG_PATH
+            ;
+          bunRoot = "web";
+          bunInstallFlags = [ "--linker=hoisted" ];
+          dontUseBunBuild = true;
+          dontUseBunCheck = true;
+          dontUseBunInstall = true;
+          dontUseCmakeConfigure = true;
+          buildPhase = ''
+            runHook preBuild
+            export HOME=$(mktemp -d)
+            export CARGO_HOME=$HOME/.cargo
+            export LD_LIBRARY_PATH="${pkgs.stdenv.cc.cc.lib}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+            (cd web && bun run build)
+            cargo build --locked -p id-web --example signed_world_e2e --profile ci-check
+            runHook postBuild
+          '';
+          installPhase = ''
+            runHook preInstall
+            install -Dm755 target/ci-check/examples/signed_world_e2e $out/bin/signed_world_e2e
+            runHook postInstall
           '';
         };
 
@@ -520,6 +560,45 @@
             meta = commonMeta // {
               description = "Native reference shell for id: a Bevy client speaking the F13.1 shell contract";
               mainProgram = "id-native-shell";
+              platforms = pkgs.lib.platforms.linux;
+            };
+          };
+
+          # TUI shell (phase-14, #12819 slice 4): a separate terminal
+          # client package. Keep it outside the default id package, just
+          # like the native Bevy shell; its own gate runs test-tui-shell.
+          id-tui-shell = pkgs.rustPlatform.buildRustPackage {
+            pname = "id-tui-shell";
+            version = "0.1.0";
+            src = ./.;
+
+            cargoLock = {
+              lockFile = ./Cargo.lock;
+              outputHashes = {
+                "p2panda-core-0.7.1" = "sha256-9QbbXbjFMwsGKCYV6BIPOnOqLegGFexDvoph79yNpOQ=";
+              };
+            };
+
+            cargoBuildFlags = [
+              "-p"
+              "id-tui-shell"
+            ];
+            doCheck = false;
+            dontUseCmakeConfigure = true;
+            inherit buildInputs;
+            nativeBuildInputs = [
+              pkgs.pkg-config
+              pkgs.cmake
+              rustToolchain
+            ];
+
+            inherit (opensslEnv) OPENSSL_DIR;
+            inherit (opensslEnv) OPENSSL_LIB_DIR;
+            inherit (opensslEnv) OPENSSL_INCLUDE_DIR;
+
+            meta = commonMeta // {
+              description = "Terminal UI reference shell for id, packaged separately from the server";
+              mainProgram = "id-tui-shell";
               platforms = pkgs.lib.platforms.linux;
             };
           };
@@ -982,6 +1061,12 @@
 
                   # Build the binary with web feature
                   cargo build --features web
+                  # Pure test-only fixture CLI contract, independent of browser availability.
+                  rustc --edition 2024 --test crates/id-web/examples/support/signed_world_args.rs -o "$TMPDIR/signed-world-args-tests"
+                  "$TMPDIR/signed-world-args-tests"
+                  cargo build --locked -p id-web --example signed_world_e2e
+                  export ID_SIGNED_WORLD_E2E_BIN="$(realpath "''${CARGO_TARGET_DIR:-$PWD/target}/debug/examples/signed_world_e2e")"
+                  test -x "$ID_SIGNED_WORLD_E2E_BIN"
 
                   # Install e2e deps from pre-fetched cache (separate from web deps)
                   E2E_CACHE_DIR=$(mktemp -d)
@@ -1019,6 +1104,19 @@
                       echo "=== test-e2e isolated per-spec run: $spec ==="
                       node node_modules/@playwright/test/cli.js test "$spec" || e2e_status=1
                     done
+                    # Use the existing scheduled build and Firefox, just as
+                    # the default Nix suite does. Each signed spec has its
+                    # own loopback fixture (Chromium and VM gaps: #19744).
+                    for spec in signed-world/*.spec.ts; do
+                      echo "=== test-e2e signed screen firefox: $spec ==="
+                      ID_SIGNED_WORLD_E2E_PROGRAM=screen node node_modules/@playwright/test/cli.js test \
+                        --config=signed-world.config.ts --project=firefox "$spec" || e2e_status=1
+                    done
+                    # Use the same compiled example and runner, with a fresh
+                    # signed server for the shipped plain-text guest.
+                    echo "=== test-e2e signed plain counter firefox ==="
+                    ID_SIGNED_WORLD_E2E_PROGRAM=text-counter node node_modules/@playwright/test/cli.js test \
+                      --config=signed-world.config.ts --project=firefox signed-world-text/plain-counter.spec.ts || e2e_status=1
                     exit $e2e_status
                   )
                 '';
@@ -1039,7 +1137,7 @@
                     $(find . \( -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \
                       -o -name '*.css' -o -name '*.json' -o -name '*.graphql' \) \
                       -not -path '*/node_modules/*' -not -path '*/target/*' \
-                      -not -path '*/dist/*')
+                      -not -path '*/dist/*' -not -path './vendor/*')
                 '';
                 installPhase = ''
                   mkdir -p $out
@@ -1164,15 +1262,26 @@
                   import ./nix/tests/serve-test.nix { idPackage = self.packages.${system}.id-web; }
                 );
                 nixos-world-host = pkgs.testers.runNixOSTest (
-                  import ./nix/tests/world-host-test.nix { idPackage = self.packages.${system}.id-web; }
+                  # The VM oracle is the test itself; don't rerun the package's
+                  # full Cargo suite as a prerequisite. Named Cargo checks cover
+                  # that suite independently, and a failing unrelated test must
+                  # not prevent this deployment scenario from executing.
+                  import ./nix/tests/world-host-test.nix {
+                    idPackage = self.packages.${system}.id-web.overrideAttrs (_: {
+                      doCheck = false;
+                    });
+                  }
                 );
                 nixos-e2e = pkgs.testers.runNixOSTest (
                   import ./nix/tests/e2e-test.nix { idPackage = self.packages.${system}.id-web; }
                 );
+                signed-world-services-contract =
+                  assert (import ./nix/tests/signed-world-services-contract.nix).success;
+                  pkgs.runCommand "id-signed-world-services-contract" { } "touch $out";
                 nixos-playwright-e2e = pkgs.testers.runNixOSTest (
                   import ./nix/tests/playwright-e2e-test.nix {
                     idPackage = self.packages.${system}.id-web;
-                    inherit e2eTestRunner;
+                    inherit e2eTestRunner signedWorldFixture;
                     playwrightBrowsers = pkgs.playwright-driver.browsers;
                   }
                 );
@@ -1223,6 +1332,9 @@
         # Packages: nix build
         # =======================================================================
         packages = nativeShellPackages // {
+          # Disposable test fixture only; not part of the production CLI.
+          signed-world-e2e-fixture = signedWorldFixture;
+
           # Web-enabled package (primary product)
           id-web =
             if craneLib != null && !checkRuntimePackages then
@@ -1327,6 +1439,18 @@
                   # certificates and panics; rustls-native-certs honours
                   # SSL_CERT_FILE.
                   export SSL_CERT_FILE="${testSslCertFile}"
+
+                  # The D5 graph tests read golden JSON files through
+                  # pkgs/id/doc, which dangles in this package-only source.
+                  # Materialize the canonical fixtures before cargo test.
+                  if [ -L doc ]; then rm doc; fi
+                  mkdir -p doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures
+                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json} \
+                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/graph.json
+                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json} \
+                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/expected.json
+                  cp ${../../doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json} \
+                    doc/2026-11-25T02-40-00Z_design_id-apps_d5_link-display/fixtures/floor_expected.json
                 '';
 
                 meta = commonMeta // {

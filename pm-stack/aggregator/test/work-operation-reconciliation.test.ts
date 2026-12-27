@@ -235,6 +235,95 @@ describe("MOB-09 readback is the only proof (oracle: source readback fixture)", 
   });
 });
 
+describe("MOB-09 JSON values (oracle: design §3.1–3.2 value equality)", () => {
+  function permutations<T>(items: readonly T[]): T[][] {
+    if (items.length === 0) return [[]];
+    return items.flatMap((item, i) =>
+      permutations([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [item, ...rest]),
+    );
+  }
+
+  // Exhaust all insertion orders at both levels, including objects inside arrays.
+  const variants = permutations(["status", "details", "items"]).flatMap((outer) =>
+    permutations(["priority", "owner", "ready"] as const).map((inner) => {
+      const details = Object.fromEntries(inner.map((key) => [key, { priority: 30, owner: null, ready: true }[key]]));
+      const fields = { status: "ready", details, items: [details, "last"] };
+      return Object.fromEntries(outer.map((key) => [key, fields[key as keyof typeof fields]]));
+    }),
+  );
+
+  test("nested object key permutations verify the same desired value", () => {
+    expect(variants).toHaveLength(36);
+    for (const desired of variants) {
+      for (const value of variants) {
+        const result = reconcileWorkAction(pendingEnvelope(), [effect({ desired })], [read({ value })], opts());
+        expect(result.effects[0]?.result).toBe("verified");
+        expect(result.envelope.state).toBe("verified_complete");
+        expectDeclaredEdges(result.envelope);
+      }
+    }
+  });
+
+  test("reordered prior value remains not_yet rather than drift", () => {
+    for (const value of variants) {
+      const result = reconcileWorkAction(
+        pendingEnvelope(),
+        [effect({ desired: { status: "done" }, priorValue: variants[0] })],
+        [read({ value })],
+        opts(),
+      );
+      expect(result.effects[0]?.result).toBe("not_yet");
+      expect(result.envelope.state).toBe("pending_sync");
+    }
+  });
+
+  test("array order, keys, values and JSON types remain significant", () => {
+    const unequal = [
+      [{ items: [1, 2] }, { items: [2, 1] }],
+      [{ a: 1 }, { b: 1 }],
+      [{ a: 1 }, { a: 1, b: null }],
+      [{ a: { b: 1 } }, { a: { b: 2 } }],
+      [{ a: 1 }, { a: "1" }],
+      [{ a: 1 }, [1]],
+      [{}, []],
+      [[1], [1, null]],
+      [undefined, null],
+      [null, {}],
+      [JSON.parse('{"__proto__":1}'), JSON.parse('{"__proto__":2}')],
+      [{ constructor: 1 }, { constructor: 2 }],
+    ];
+    for (const [desired, value] of unequal) {
+      const result = reconcileWorkAction(
+        pendingEnvelope(),
+        [effect({ desired, priorValue: "old" })],
+        [read({ value })],
+        opts(),
+      );
+      expect(result.effects[0]?.result).toBe("drift");
+      expect(result.envelope.state).toBe("uncertain");
+    }
+  });
+
+  test("existing JSON normalization is preserved", () => {
+    const equal = [
+      [{ a: 1, omitted: undefined }, { a: 1 }],
+      [
+        [undefined, Number.NaN, Infinity],
+        [null, null, null],
+      ],
+      [new Array(2), [null, null]],
+      [new Date(ISSUED), "2026-11-25T12:00:00.000Z"],
+      [{ toJSON: () => ({ b: 2, a: 1 }) }, { a: 1, b: 2 }],
+      [undefined, undefined],
+      [-0, 0],
+    ];
+    for (const [desired, value] of equal) {
+      const result = reconcileWorkAction(pendingEnvelope(), [effect({ desired })], [read({ value })], opts());
+      expect(result.effects[0]?.result).toBe("verified");
+    }
+  });
+});
+
 describe("MOB-09 outcomes (oracle: MOB-05 declared edges)", () => {
   test("drift from pending_sync is uncertain", () => {
     const result = reconcileWorkAction(pendingEnvelope(), [effect()], [read({ value: 99 })], opts());

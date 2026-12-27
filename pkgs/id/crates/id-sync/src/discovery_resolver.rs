@@ -18,11 +18,12 @@
 //! [`arbitrate`] is the pure rule over what the layers returned;
 //! [`Resolver`] asks the layers and then arbitrates.
 
+use std::collections::HashMap;
 use std::fmt;
 
 use anyhow::{Result, bail};
 
-use crate::announcement::{Occupancy, SignedAnnouncement, Visibility};
+use crate::announcement::{Announcement, Occupancy, SignedAnnouncement, Visibility};
 use crate::announcement_relay::RelaySinks;
 use crate::bridge_http::BridgeHttp;
 use crate::registry::{RegistryEntry, SignedRegistryList};
@@ -249,6 +250,10 @@ pub fn search_filtered<'a>(
 ) -> Vec<&'a RegistryEntry> {
     let query = query.trim().to_lowercase();
     let mut found: Vec<&RegistryEntry> = Vec::new();
+    // Where each world's row sits in `found`, so a world held by many
+    // lists is merged in constant time rather than by a scan of every
+    // row so far (a browse is otherwise quadratic in the namespace).
+    let mut at: HashMap<[u8; 32], usize> = HashMap::new();
     for list in registries {
         for entry in list.list.live_entries(now) {
             let announcement = &entry.announcement.announcement;
@@ -258,26 +263,16 @@ pub fn search_filtered<'a>(
             if occupancy.is_some_and(|wanted| announcement.occupancy != wanted) {
                 continue;
             }
-            let matches = query.is_empty()
-                || announcement.name.to_lowercase().contains(&query)
-                || announcement.description.to_lowercase().contains(&query)
-                || announcement
-                    .tags
-                    .iter()
-                    .any(|tag| tag.to_lowercase() == query);
-            if !matches {
+            if !text_matches(announcement, &query) {
                 continue;
             }
-            match found
-                .iter_mut()
-                .find(|held| held.announcement.announcement.world_id == announcement.world_id)
-            {
-                Some(held) => {
-                    if announcement.seq > held.announcement.announcement.seq {
-                        *held = entry;
-                    }
+            if let Some(&row) = at.get(&announcement.world_id) {
+                if announcement.seq > found[row].announcement.announcement.seq {
+                    found[row] = entry;
                 }
-                None => found.push(entry),
+            } else {
+                at.insert(announcement.world_id, found.len());
+                found.push(entry);
             }
         }
     }
@@ -294,6 +289,46 @@ pub fn search_filtered<'a>(
             )
     });
     found
+}
+
+/// Whether `announcement` matches a search query that is already
+/// trimmed and lowercased: an empty query matches everything, else the
+/// name or description contains it or a tag equals it, ignoring case.
+///
+/// The same rule as lowercasing each field with [`str::to_lowercase`]
+/// and comparing, without allocating a lowercased copy of every field
+/// when the field and the query are ASCII (Unicode case mapping can
+/// turn a non-ASCII character into an ASCII one, so anything else
+/// takes the allocating path).
+pub(crate) fn text_matches(announcement: &Announcement, query: &str) -> bool {
+    query.is_empty()
+        || contains_ignoring_case(&announcement.name, query)
+        || contains_ignoring_case(&announcement.description, query)
+        || announcement
+            .tags
+            .iter()
+            .any(|tag| equals_ignoring_case(tag, query))
+}
+
+/// `field.to_lowercase().contains(query)` for a lowercased `query`.
+pub(crate) fn contains_ignoring_case(field: &str, query: &str) -> bool {
+    if field.is_ascii() && query.is_ascii() {
+        let (field, query) = (field.as_bytes(), query.as_bytes());
+        return query.is_empty()
+            || (query.len() <= field.len()
+                && field
+                    .windows(query.len())
+                    .any(|window| window.eq_ignore_ascii_case(query)));
+    }
+    field.to_lowercase().contains(query)
+}
+
+/// `field.to_lowercase() == query` for a lowercased `query`.
+pub(crate) fn equals_ignoring_case(field: &str, query: &str) -> bool {
+    if field.is_ascii() && query.is_ascii() {
+        return field.eq_ignore_ascii_case(query);
+    }
+    field.to_lowercase() == query
 }
 
 /// The layers a reader resolves against: pkarr relays, if any, and
@@ -397,6 +432,7 @@ mod tests {
             issued_at: NOW - 60,
             expires_at: NOW + 3_600,
             seq,
+            facts_hash: None,
         }
     }
 
@@ -441,6 +477,7 @@ mod tests {
                 issued_at: NOW - 60,
                 expires_at: NOW + 3_600,
                 seq,
+                facts_hash: None,
             },
         )
         .unwrap()
@@ -713,5 +750,106 @@ mod tests {
         // occupancy, and the wrapper still sees descriptions.
         assert_eq!(search(&registries, "", NOW).len(), 3);
         assert_eq!(search(&registries, "quiet", NOW).len(), 1);
+    }
+
+    #[test]
+    fn text_matches_agrees_with_lowercasing_every_field() {
+        // The rule `text_matches` must keep: lowercase each field and
+        // compare, as search did before the allocation-free path.
+        fn reference(announcement: &Announcement, query: &str) -> bool {
+            query.is_empty()
+                || announcement.name.to_lowercase().contains(query)
+                || announcement.description.to_lowercase().contains(query)
+                || announcement
+                    .tags
+                    .iter()
+                    .any(|tag| tag.to_lowercase() == query)
+        }
+        let key = world_key();
+        let texts = [
+            "",
+            "Harbor",
+            "HARBOR town",
+            "a quiet world",
+            "Stra\u{df}e",
+            "\u{212a}elvin",
+            "\u{130}stanbul",
+            "caf\u{e9}",
+            "CAF\u{c9}",
+            "x",
+        ];
+        let queries = [
+            "",
+            "harbor",
+            "rbor t",
+            "quiet",
+            "kelvin",
+            "k",
+            "stra\u{df}e",
+            "caf\u{e9}",
+            "caf",
+            "i\u{307}",
+            "harbor town!",
+            "x",
+            "xx",
+        ];
+        for name in texts {
+            for description in texts {
+                for tag in texts {
+                    let mut announcement = fields(&key, 1, Visibility::Listed);
+                    announcement.name = name.to_owned();
+                    announcement.description = description.to_owned();
+                    announcement.tags = vec![tag.to_owned()];
+                    for query in queries {
+                        let query = query.trim().to_lowercase();
+                        assert_eq!(
+                            text_matches(&announcement, &query),
+                            reference(&announcement, &query),
+                            "name {name:?} description {description:?} tag {tag:?} query {query:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_browse_keeps_one_row_per_world_at_its_highest_seq() {
+        // Three lists over the same 40 worlds, each holding a different
+        // seq: the browse merges them to one row each, at seq 3.
+        let keys: Vec<SigningKey> = (0..40u8)
+            .map(|byte| SigningKey::from_bytes(&[byte.wrapping_add(100); 32]))
+            .collect();
+        let registries: Vec<SignedRegistryList> = (0..3u8)
+            .map(|layer| {
+                let mut registry = Registry::new(registry_key(10 + layer), "every world").unwrap();
+                for (index, key) in keys.iter().enumerate() {
+                    let seq = (index as u64 + u64::from(layer)) % 3 + 1;
+                    let mut announcement = fields(key, seq, Visibility::Listed);
+                    announcement.name = format!("world-{index:02}");
+                    registry
+                        .include(
+                            SignedAnnouncement::sign(key, announcement).unwrap(),
+                            NOW - 30,
+                        )
+                        .unwrap();
+                }
+                registry.publish(NOW - 10).unwrap()
+            })
+            .collect();
+        let browse = search(&registries, "", NOW);
+        assert_eq!(browse.len(), keys.len());
+        for (index, entry) in browse.iter().enumerate() {
+            assert_eq!(
+                entry.announcement.announcement.name,
+                format!("world-{index:02}")
+            );
+            assert_eq!(entry.announcement.announcement.seq, 3);
+        }
+        for (list, key) in registries.iter().zip(&keys) {
+            let world = key.verifying_key().to_bytes();
+            assert!(list.list.entry(&world).is_some());
+            assert!(list.list.tombstone(&world).is_none());
+        }
     }
 }

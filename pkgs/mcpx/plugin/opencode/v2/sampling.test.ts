@@ -135,7 +135,8 @@ describe("the sampling round-trip", () => {
       generate: async () => ({ data: { text: "Wrapped." } }),
     });
     expect(await answerer.pollOnce()).toBe(1);
-    expect((answers[0]?.content as { content: { text: string } }).content.text).toBe("Wrapped.");
+    expect(answers).toHaveLength(1);
+    expect((answers[0].content as { content: { text: string } }).content.text).toBe("Wrapped.");
   });
 
   test("form rows, human rows and tool-carrying samples are left open", async () => {

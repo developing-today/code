@@ -172,19 +172,20 @@ update = |model, _pid, raw_ev| {
             last_msg: "PAGE ${U64.to_str(clamped)}/${U64.to_str(total)}",
         }
     } else if cmd == "toc" {
+        show = bytes_to_str(lowercase_bytes(trim_ascii_ws(rest_bytes))) != "off"
         doc = parse_markdown(model.markdown)
         titles = List.map(doc.sections, |s| "${U64.to_str(s.page)}. ${s.title}")
         {
             markdown: model.markdown,
             page: model.page,
             search_query: model.search_query,
-            show_toc: Bool.True,
+            show_toc: show,
             exported_pdf: model.exported_pdf,
             parse_status: model.parse_status,
             parse_kind: model.parse_kind,
             parse_error: model.parse_error,
             steps: model.steps + 1,
-            last_msg: "TOC (${U64.to_str(List.len(doc.sections))}): ${Str.join_with(titles, " | ")}",
+            last_msg: if show { "TOC (${U64.to_str(List.len(doc.sections))}): ${Str.join_with(titles, " | ")}" } else { "TOC hidden" },
         }
     } else if cmd == "search" {
         query = Line.format_line(bytes_to_str(trim_ascii_ws(rest_bytes)))
@@ -632,7 +633,9 @@ render_semantic = |model, _w, _h| {
         []
     } else {
         hit_items = List.map(hits, |h| {
-            Ui.item_text("Page ${U64.to_str(h.page)} [${h.section_title}]: ${h.snippet}")
+            page_number = U64.to_str(h.page)
+            label = "Page ${page_number} [${h.section_title}]: ${h.snippet}"
+            Ui.item([Ui.link_action("#page-${page_number}", label, "page ${page_number}")])
         })
         [
             Ui.section(
@@ -662,13 +665,13 @@ render_semantic = |model, _w, _h| {
         [
             Ui.button("prev", "Prev Page"),
             Ui.button("next", "Next Page"),
-            Ui.button("toc", "Table of Contents"),
+            Ui.button(if model.show_toc { "toc off" } else { "toc on" }, if model.show_toc { "Hide Contents" } else { "Show Contents" }),
             Ui.button("export_pdf", "Export PDF 1.4"),
         ],
     )
 
     main_col = Ui.panel("Document", List.concat([page_card], List.concat(search_nodes, List.concat(parse_nodes, pdf_nodes))))
-    body = Ui.split("h", [30.U16, 70.U16], [toc_nav, main_col])
+    body = if model.show_toc { Ui.split("h", [30.U16, 70.U16], [toc_nav, main_col]) } else { main_col }
 
     status = Ui.status_bar_text(
         "Status",
@@ -682,7 +685,7 @@ render_semantic = |model, _w, _h| {
     actions = [
         Ui.action("prev", "prev", "Previous Page"),
         Ui.action("next", "next", "Next Page"),
-        Ui.action("toc", "toc", "Show Table of Contents"),
+        Ui.action("toc", if model.show_toc { "toc off" } else { "toc on" }, if model.show_toc { "Hide Contents" } else { "Show Contents" }),
         Ui.action("export_pdf", "export_pdf", "Export Deterministic PDF 1.4"),
     ]
 
@@ -696,11 +699,9 @@ stdio_view = |model| {
     cur_p = clamp_page(model.page, total)
     sec = current_section(doc, cur_p)
     toc_entries = List.map(doc.sections, |s| "${U64.to_str(s.page)}.${s.title}")
-    header = [
-        "DOCS_VIEWER title=${doc.doc_title} page=${U64.to_str(cur_p)}/${U64.to_str(total)}",
-        "TOC: ${Str.join_with(toc_entries, " | ")}",
-        "SECTION [${U64.to_str(sec.page)}]: ${sec.title}",
-    ]
+    page_header = ["DOCS_VIEWER title=${doc.doc_title} page=${U64.to_str(cur_p)}/${U64.to_str(total)}"]
+    toc_lines = if model.show_toc { ["TOC: ${Str.join_with(toc_entries, " | ")}"] } else { [] }
+    header = List.concat(List.concat(page_header, toc_lines), ["SECTION [${U64.to_str(sec.page)}]: ${sec.title}"])
     body = List.map(sec.lines, |ln| "  ${ln}")
     footer = [model.last_msg]
     Line.format_lines(List.concat(header, List.concat(body, footer)))
@@ -1158,4 +1159,42 @@ expect {
     and records(rt) == records(m1)
     and bad.page == 1
     and bad.search_query == ""
+}
+
+expect {
+    visible = update(init(0), 1, "load # Opening\\nFirst body is retained.\\n# Next\\nSecond body is retained.")
+    hidden = update(visible, 1, "toc off")
+    paged = update(hidden, 1, "next")
+    resumed = restore(snapshot(paged))
+    shown = update(resumed, 1, "toc on")
+    bare = update(resumed, 1, "toc")
+    Str.contains(view(visible), "Table of Contents")
+    and !Str.contains(view(hidden), "Table of Contents")
+    and Str.contains(view(hidden), "First body is retained.")
+    and !Str.contains(stdio_view(hidden), "TOC:")
+    and Str.contains(records(hidden), "\"toc\":")
+    and !resumed.show_toc
+    and resumed.page == paged.page
+    and Str.contains(view(resumed), "Second body is retained.")
+    and !Str.contains(stdio_view(resumed), "TOC:")
+    and Str.contains(view(shown), "Table of Contents")
+    and Str.contains(stdio_view(shown), "TOC:")
+    and shown.page == resumed.page
+    and bare.show_toc
+}
+
+expect {
+    loaded = update(init(0), 1, "load # Opening\\nIntroduction only.\\n# Recipes\\nNeedle in the recipe.\\n# Notes\\nThe other needle.")
+    hidden = update(loaded, 1, "toc off")
+    searched = update(hidden, 1, "search needle")
+    hits = view(searched)
+    opened = update(searched, 1, "page 3")
+    opened_doc = parse_markdown(opened.markdown)
+    opened_section = current_section(opened_doc, opened.page)
+    !Str.contains(hits, "Table of Contents")
+    and Str.contains(hits, "\"kind\":\"link\",\"attrs\":{\"to\":\"#page-2\",\"label\":\"Page 2 [Recipes]: Needle in the recipe.\",\"action\":\"page 2\"}")
+    and Str.contains(hits, "\"kind\":\"link\",\"attrs\":{\"to\":\"#page-3\",\"label\":\"Page 3 [Notes]: The other needle.\",\"action\":\"page 3\"}")
+    and opened.page == 3 and opened_section.title == "Notes"
+    and opened.search_query == "needle" and !opened.show_toc
+    and Str.contains(view(opened), "\"action\":\"page 2\"")
 }

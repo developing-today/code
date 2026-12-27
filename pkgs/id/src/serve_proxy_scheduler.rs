@@ -7,7 +7,13 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::serve_proxy::{ErrorReason, Frame, FrameType, SchedulingClass};
+use crate::serve_proxy::{ErrorReason, Frame, FrameType, HEADER_BYTES, SchedulingClass};
+
+/// Maximum queued non-DATA frames per leg, independent of DATA credit.
+pub const MAX_CONTROL_QUEUE_FRAMES: usize = 256;
+/// Maximum aggregate control header + payload bytes per leg (1 MiB).
+/// Count is also bounded so empty frames cannot accumulate metadata indefinitely.
+pub const MAX_CONTROL_QUEUE_BYTES: usize = 1024 * 1024;
 
 #[derive(Debug, Default)]
 struct ClassQueue {
@@ -56,10 +62,13 @@ pub enum StreamPriority {
 }
 
 /// A leg-local scheduler. Control frames are FIFO and preempt DATA; DATA
-/// streams are round-robin within their priority class.
+/// streams are round-robin within their priority class. Controls are bounded by
+/// [`MAX_CONTROL_QUEUE_FRAMES`] and [`MAX_CONTROL_QUEUE_BYTES`].
+/// Design: [control queue bound](../../../doc/2026-12-06T03-15-00Z_design_control_queue_bound/2026-12-06T03-15-00Z_design_control_queue_bound.md).
 #[derive(Debug, Default)]
 pub struct Scheduler {
     control: VecDeque<Frame>,
+    control_bytes: usize,
     priorities: HashMap<u32, StreamPriority>,
     interactive: ClassQueue,
     bulk: ClassQueue,
@@ -88,7 +97,9 @@ impl Scheduler {
     }
 
     /// Enqueue one frame. DATA requires a registered stream; all other frame
-    /// types enter the FIFO control queue. Errors are protocol ERROR frames.
+    /// types enter the bounded FIFO control queue. Overflow returns a
+    /// `BrokerRefused` ERROR directly (never queued), without modifying the queue.
+    /// The caller can refuse/close the offending leg. DATA credit is unchanged.
     pub fn enqueue(&mut self, frame: Frame) -> Result<(), Frame> {
         if frame.ty != FrameType::Data {
             debug_assert_eq!(
@@ -96,6 +107,19 @@ impl Scheduler {
                 SchedulingClass::Control,
                 "every non-DATA frame is a control frame"
             );
+            // Subtract before comparing, avoiding overflow even for a directly
+            // constructed Frame that has not passed through the wire codec.
+            let available = MAX_CONTROL_QUEUE_BYTES - self.control_bytes;
+            if self.control.len() >= MAX_CONTROL_QUEUE_FRAMES
+                || frame.payload.len() > available.saturating_sub(HEADER_BYTES)
+                || available < HEADER_BYTES
+            {
+                return Err(Frame::error(
+                    ErrorReason::BrokerRefused,
+                    "per-leg control queue capacity exceeded",
+                ));
+            }
+            self.control_bytes += HEADER_BYTES + frame.payload.len();
             self.control.push_back(frame);
             return Ok(());
         }
@@ -114,12 +138,14 @@ impl Scheduler {
     }
 
     /// Take the next frame: FIFO control first, then interactive DATA, then
-    /// bulk DATA. Each DATA stream gets at most one frame per turn.
+    /// bulk DATA. Each DATA stream gets at most one frame per turn. Dequeuing
+    /// releases control capacity immediately, before any transport write.
     pub fn pop_next(&mut self) -> Option<Frame> {
-        self.control
-            .pop_front()
-            .or_else(|| self.interactive.pop())
-            .or_else(|| self.bulk.pop())
+        if let Some(frame) = self.control.pop_front() {
+            self.control_bytes -= HEADER_BYTES + frame.payload.len();
+            return Some(frame);
+        }
+        self.interactive.pop().or_else(|| self.bulk.pop())
     }
 
     /// Number of frames currently waiting across all classes.

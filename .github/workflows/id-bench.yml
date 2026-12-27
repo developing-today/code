@@ -15,6 +15,13 @@
 # taken on the fleet laptop (see pkgs/id/benches/BASELINES.md); shared
 # CI runners are a different machine class, so flags are a prompt to
 # investigate, not a verdict.
+# A manual transport_session_roundtrip run builds the web assets and
+# measures the iroh, WebSocket and SSH-exec carriers at S1 without
+# changing the scheduled default benchmark workload.
+# A manual transport_session_roundtrip_wan run measures the same session
+# between two machines over a real network (#18619): a host job and a
+# client job on separate runners, joined through iroh's default relays
+# and discovery. It replaces the default benchmark job for that run.
 
 name: id bench
 
@@ -26,6 +33,17 @@ on:
     # .github/ci-policy.md "Nightly main CI").
     - cron: "17 7 * * *"
   workflow_dispatch:
+    inputs:
+      transport_session_roundtrip:
+        description: "Measure session_roundtrip over iroh, WebSocket and SSH exec at S1"
+        required: false
+        type: boolean
+        default: false
+      transport_session_roundtrip_wan:
+        description: "Measure session_roundtrip over iroh between two runners on a real network"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,10 +58,11 @@ concurrency:
 jobs:
   bench:
     name: "full (main tier): benchmark regression report"
+    if: ${{ !inputs.transport_session_roundtrip_wan }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
@@ -96,9 +115,20 @@ jobs:
       - name: Test benchmark adapters and workload oracle
         run: nix develop ./pkgs/id --command cargo test --manifest-path ./pkgs/id/benchmarks/Cargo.toml --tests
 
-      # Full-size workloads, exactly as the baselines were taken
-      # (BASELINES.md): --quick numbers are smoke sizes and are never
-      # comparable to the committed baselines.
+      - name: Test world-bench chat pacing
+        if: ${{ inputs.transport_session_roundtrip }}
+        working-directory: pkgs/id
+        run: nix develop --command cargo test --test world_bench_chat_pacing
+
+      - name: Build web assets for transport measurements
+        if: ${{ inputs.transport_session_roundtrip }}
+        working-directory: pkgs/id
+        run: nix develop --command just web
+
+      # The scheduled/default path runs full-size workloads, exactly as
+      # the baselines were taken (BASELINES.md). The opt-in transport
+      # path runs the S1 `session_roundtrip` matrix only; it never uses
+      # `--quick` smoke sizes.
       # The matrix bundle (#5896) is stamped with the ci-runner machine
       # class (#5894: a relative-only series, never compared against
       # the fleet-laptop baselines) and this run's commit.
@@ -110,8 +140,13 @@ jobs:
           ID_BENCH_MACHINE_CLASS: ci-runner
           ID_BENCH_GIT_SHA: ${{ github.sha }}
           ID_BENCH_RESULTS: ${{ github.workspace }}/results.jsonl
+          TRANSPORT_SESSION_ROUNDTRIP: ${{ inputs.transport_session_roundtrip }}
         run: |
-          nix develop --command just bench 2>&1 | tee "$GITHUB_WORKSPACE/bench-output.txt"
+          if [ "$TRANSPORT_SESSION_ROUNDTRIP" = "true" ]; then
+            nix develop --command cargo bench --bench world_bench --features web,ssh -- --only session_roundtrip 2>&1 | tee "$GITHUB_WORKSPACE/bench-output.txt"
+          else
+            nix develop --command just bench 2>&1 | tee "$GITHUB_WORKSPACE/bench-output.txt"
+          fi
 
       - name: Compare against committed baselines
         if: always()
@@ -144,11 +179,173 @@ jobs:
 
       - name: Upload benchmark output
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bench-output
           path: |
             bench-output.txt
             bench-report.md
             results.jsonl
+          if-no-files-found: ignore
+
+  # The two-machine session_roundtrip run (#18619). The host serves the
+  # bench hub and publishes a rendezvous file (its iroh address and one
+  # short-lived guest capability per repetition, for an ephemeral bench
+  # world that ends with this run) as an artifact; the client polls for
+  # that artifact, dials the host, measures, and publishes a done
+  # artifact that releases the host. Each job runs on its own runner.
+  wan-host:
+    name: "manual: session_roundtrip WAN host"
+    if: ${{ inputs.transport_session_roundtrip_wan }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    env:
+      ID_BENCH_WAN_RENDEZVOUS: ${{ github.workspace }}/wan/rendezvous.json
+      ID_BENCH_WAN_DONE: ${{ github.workspace }}/wan/done
+      ID_BENCH_WAN_WAIT_SECS: "3600"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            accept-flake-config = true
+            fallback = true
+
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        continue-on-error: true
+        with:
+          use-flakehub: false
+          use-gha-cache: true
+
+      - name: Build the benchmark binary
+        working-directory: pkgs/id
+        run: nix develop --command cargo bench --bench world_bench --no-run
+
+      - name: Start the host and wait for its rendezvous file
+        working-directory: pkgs/id
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/wan"
+          nohup nix develop --command cargo bench --bench world_bench -- --only session_roundtrip_wan_host > "$GITHUB_WORKSPACE/wan/host.log" 2>&1 &
+          echo $! > "$GITHUB_WORKSPACE/wan/host.pid"
+          for _ in $(seq 1 300); do
+            [ -f "$ID_BENCH_WAN_RENDEZVOUS" ] && exit 0
+            if ! kill -0 "$(cat "$GITHUB_WORKSPACE/wan/host.pid")" 2>/dev/null; then
+              cat "$GITHUB_WORKSPACE/wan/host.log"
+              echo "::error::The WAN host exited before publishing its rendezvous file."
+              exit 1
+            fi
+            sleep 2
+          done
+          cat "$GITHUB_WORKSPACE/wan/host.log"
+          echo "::error::No rendezvous file within 10 minutes."
+          exit 1
+
+      - name: Publish the rendezvous file
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wan-rendezvous
+          path: wan/rendezvous.json
+          retention-days: 1
+
+      - name: Serve until the client is done
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          pid="$(cat "$GITHUB_WORKSPACE/wan/host.pid")"
+          for _ in $(seq 1 1600); do
+            done_count="$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --jq '[.artifacts[] | select(.name == "wan-done")] | length' || echo 0)"
+            if [ "$done_count" -gt 0 ]; then
+              touch "$ID_BENCH_WAN_DONE"
+              break
+            fi
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 2
+          done
+          # The host was started by an earlier step, so it is not this
+          # shell's child: poll for its exit instead of waiting on it.
+          while kill -0 "$pid" 2>/dev/null; do sleep 1; done
+          cat "$GITHUB_WORKSPACE/wan/host.log"
+          grep -q '^wan host done' "$GITHUB_WORKSPACE/wan/host.log"
+
+  wan-client:
+    name: "manual: session_roundtrip WAN client"
+    if: ${{ inputs.transport_session_roundtrip_wan }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    env:
+      ID_BENCH_WAN_RENDEZVOUS: ${{ github.workspace }}/wan/rendezvous.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            accept-flake-config = true
+            fallback = true
+
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        continue-on-error: true
+        with:
+          use-flakehub: false
+          use-gha-cache: true
+
+      - name: Build the benchmark binary
+        working-directory: pkgs/id
+        run: nix develop --command cargo bench --bench world_bench --no-run
+
+      - name: Fetch the host's rendezvous file
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/wan"
+          for _ in $(seq 1 1200); do
+            id="$(gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" --jq '[.artifacts[] | select(.name == "wan-rendezvous")][0].id // empty' || true)"
+            if [ -n "$id" ]; then
+              gh api "repos/$REPO/actions/artifacts/$id/zip" > "$RUNNER_TEMP/rendezvous.zip"
+              unzip -o "$RUNNER_TEMP/rendezvous.zip" -d "$GITHUB_WORKSPACE/wan"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::The host published no rendezvous file within an hour."
+          exit 1
+
+      - name: Measure from the client
+        working-directory: pkgs/id
+        run: |
+          {
+            echo "client runner: $(uname -srm), $(nproc) CPUs"
+            nix develop --command cargo bench --bench world_bench -- --only session_roundtrip_wan_client
+          } 2>&1 | tee "$GITHUB_WORKSPACE/wan/client-output.txt"
+          grep '^bench ' "$GITHUB_WORKSPACE/wan/client-output.txt" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Release the host
+        if: always()
+        run: date -u +%Y-%m-%dT%H:%M:%SZ > "$GITHUB_WORKSPACE/wan/done"
+
+      - name: Publish the done marker
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wan-done
+          path: wan/done
+          retention-days: 1
+
+      - name: Upload the client measurements
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wan-client-output
+          path: wan/client-output.txt
           if-no-files-found: ignore

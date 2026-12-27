@@ -56,6 +56,24 @@ Immutable `RecommendationSnapshot` has `SnapshotId` (hash of complete canonical 
 
 Only after V2 harness has equivalent workload evidence may placement options be compared against latency SLO, bounded freshness, durability/RPO, quota/cost ceiling and operations burden. Until local/cloud evidence exists, conservative default is no placement recommendation and retention of current per-surface authority. Cloud tests require credentials, approved account/location and cost cap; no cloud comparison is claimed here. Atlas search shard decisions stay with #9092. If single SQLite/DO/storage-shard ceilings become limiting, evaluate alternatives behind capability contracts. No migration deadline/provider winner absent measurements.
 
+### Atlas workstream F incorporation (2026-12-04, #9098 / #9091)
+
+Atlas proto §F is explicitly folded into this versioned evidence/placement
+track, not a second storage design. Its V1 measurement inputs are the
+[composition census](../../2026-11-25T11-33-10Z_report_atlas_embed_storage_composition_9098/2026-11-25T11-33-10Z_report_atlas_embed_storage_composition_9098.md)
+and [storage-cost bound](../../2026-11-26T23-53-00Z_report_atlas_storage_cost_bound_9098/2026-11-26T23-53-00Z_report_atlas_storage_cost_bound_9098.md).
+Its next evidence stage uses the
+[hydration benchmark contract](../../2026-11-27T04-30-00Z_bench_atlas_hydration_9098/2026-11-27T04-30-00Z_bench_atlas_hydration_9098.md):
+equivalent content hashes on both paths, cold/hot `get-chunk`, `expand` and
+`with-message`, p50/p95 and provider operation/storage costs. The checked-in
+synthetic run proves the report/oracle shape only, not live Turso/R2 latency
+or a provider winner. #13107 owns the existing tenant-hot-cache measurement;
+#9098 owns the Atlas-specific measurement follow-through. V3 consumes those
+cache measurements; V4 may use comparable live evidence for a later placement
+proposal. #9084 retains the general reference-versus-copy and GC decisions.
+The [Atlas ledger](../../living/atlas-v1-design-set-ledger.md) maps the already
+filed work; no implementation or production experiment is authorized here.
+
 ## API invariants, errors and budgets
 
 - Security: every request includes tenant and principal; authorize before cache/search/bucket lookup. Signed/validated acceptance remains mandatory for content; auth is not inferred from signature. A local producer signs before admission; local origin does not bypass the signature gate. Missing tenant, policy or signature returns typed rejection, never permissive default.

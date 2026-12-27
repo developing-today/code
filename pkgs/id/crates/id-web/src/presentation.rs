@@ -733,6 +733,7 @@ mod tests {
             .to_vec(),
             capabilities: ManifestCapabilities::default(),
             pages: Pages::Single,
+            transport: None,
             root: Some(dir.to_path_buf()),
         }
     }

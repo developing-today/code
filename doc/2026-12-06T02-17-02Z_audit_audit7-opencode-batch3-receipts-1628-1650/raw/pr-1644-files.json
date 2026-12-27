@@ -1,0 +1,14 @@
+[
+  {
+    "sha": "250946745139a6d2978a31c274cbac57cf400e76",
+    "filename": ".github/workflows/check.yml",
+    "status": "modified",
+    "additions": 0,
+    "deletions": 1,
+    "changes": 1,
+    "blob_url": "https://github.com/developing-today-forks/opencode/blob/2369a0a17795f1474211516e04471cfebf90afd6/.github%2Fworkflows%2Fcheck.yml",
+    "raw_url": "https://github.com/developing-today-forks/opencode/raw/2369a0a17795f1474211516e04471cfebf90afd6/.github%2Fworkflows%2Fcheck.yml",
+    "contents_url": "https://api.github.com/repos/developing-today-forks/opencode/contents/.github%2Fworkflows%2Fcheck.yml?ref=2369a0a17795f1474211516e04471cfebf90afd6",
+    "patch": "@@ -37,7 +37,6 @@ jobs:\n       # Every GUI package file (app, desktop, gui-extensions, ui, session-ui) a pull request adds or edits must be free of\n       # oxlint problems, warn-level rules (anti-slop) included. Other packages are not affected.\n       - name: Lint changed files\n-        if: github.event_name == 'pull_request'\n         # Against the merge's first parent, so base-branch commits the pull request has not merged are not counted as its\n         # changes (the event's base SHA can predate them).\n         run: bun run lint:changed HEAD^1"
+  }
+]

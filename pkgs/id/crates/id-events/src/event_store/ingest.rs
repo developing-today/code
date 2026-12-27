@@ -629,6 +629,13 @@ fn ingest_in(
         false,
         labels,
     )?;
+    // First durable receipt (#7612 slice 2): every outcome except a
+    // refusal means this call durably received the event, so its clock is
+    // the event's receipt unless an earlier ingest already recorded one.
+    // A refusal stores nothing and records nothing.
+    if !matches!(settled, Settled::Refused(_)) {
+        super::first_receipts::record_first_receipt(&mut *m.txn, &id, now)?;
+    }
     let attached = matches!(settled, Settled::Duplicate { attached: true });
     let changed = expired > 0
         || attached

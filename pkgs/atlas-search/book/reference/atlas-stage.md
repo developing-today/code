@@ -60,9 +60,9 @@ atlas-stage provision-corpora --registry <REGISTRY> --dir <DIR>
 
 Registers the five memory-integration corpora (#8622 slice 1a) as staging units in the registry, each unit's staging DB provisioned in `--dir`. This is the bulk form of `provision` for the memory corpora that `ingest-memory`, `ingest-memory-files`, `ingest-reports` and `ingest-notes` stage into.
 
-| Flag         | Argument | Default      | Meaning                                             |
-| ------------ | -------- | ------------ | --------------------------------------------------- |
-| `--registry` | path     | — (required) | The registry store file (created if missing).       |
+| Flag         | Argument | Default      | Meaning                                                    |
+| ------------ | -------- | ------------ | ---------------------------------------------------------- |
+| `--registry` | path     | — (required) | The registry store file (created if missing).              |
 | `--dir`      | path     | — (required) | Directory each corpus unit's staging DB is provisioned in. |
 
 ## `lookup`
@@ -109,12 +109,12 @@ atlas-stage ingest-repo-docs --db <DB> --roots <ROOTS> [--agent <AGENT>] [--sens
 
 Stages changed Markdown documents from explicit fleet checkouts (#8626) into an already-provisioned repo-docs staging database.
 
-| Flag            | Argument                   | Default      | Meaning                                                                 |
-| --------------- | -------------------------- | ------------ | ----------------------------------------------------------------------- |
-| `--db`          | path                       | — (required) | Already-provisioned repo-docs staging database.                         |
+| Flag            | Argument                   | Default      | Meaning                                                                        |
+| --------------- | -------------------------- | ------------ | ------------------------------------------------------------------------------ |
+| `--db`          | path                       | — (required) | Already-provisioned repo-docs staging database.                                |
 | `--roots`       | path                       | — (required) | JSON array of `{"repo": <fleet repo ID>, "root": <absolute local directory>}`. |
-| `--agent`       | string                     | — (none)     | Agent attribution, if known.                                            |
-| `--sensitivity` | `public\|internal\|secret` | `internal`   | Physical sensitivity level — the staging tier vocabulary, as in `provision`. |
+| `--agent`       | string                     | — (none)     | Agent attribution, if known.                                                   |
+| `--sensitivity` | `public\|internal\|secret` | `internal`   | Physical sensitivity level — the staging tier vocabulary, as in `provision`.   |
 
 ## `ingest-memory`
 
@@ -124,11 +124,11 @@ atlas-stage ingest-memory --db <DB> --unit <UNIT> --export <EXPORT>
 
 Stages a memory-lancedb JSON export into the agent-memory unit (#8622 slice 1a). This is the export-reading counterpart of `ingest-memory-lancedb` for builds without the `lancedb` feature.
 
-| Flag       | Argument | Default      | Meaning                                                  |
-| ---------- | -------- | ------------ | -------------------------------------------------------- |
-| `--db`     | path     | — (required) | The unit's staging database file (already provisioned).  |
-| `--unit`   | string   | — (required) | The staging-unit id the entries belong to.               |
-| `--export` | path     | — (required) | The read-only JSON export of the memory-lancedb store.   |
+| Flag       | Argument | Default      | Meaning                                                 |
+| ---------- | -------- | ------------ | ------------------------------------------------------- |
+| `--db`     | path     | — (required) | The unit's staging database file (already provisioned). |
+| `--unit`   | string   | — (required) | The staging-unit id the entries belong to.              |
+| `--export` | path     | — (required) | The read-only JSON export of the memory-lancedb store.  |
 
 ## `ingest-memory-files`
 
@@ -138,10 +138,10 @@ atlas-stage ingest-memory-files --db <DB> --unit <UNIT> --dir <DIR>
 
 Scans a Muse memory tree and stages its markdown files into the fleet-memory unit (#8626 slice 4).
 
-| Flag     | Argument | Default      | Meaning                                                                                          |
-| -------- | -------- | ------------ | ------------------------------------------------------------------------------------------------ |
-| `--db`   | path     | — (required) | The unit's staging database file (already provisioned).                                          |
-| `--unit` | string   | — (required) | The staging-unit id the files belong to.                                                         |
+| Flag     | Argument | Default      | Meaning                                                                                                       |
+| -------- | -------- | ------------ | ------------------------------------------------------------------------------------------------------------- |
+| `--db`   | path     | — (required) | The unit's staging database file (already provisioned).                                                       |
+| `--unit` | string   | — (required) | The staging-unit id the files belong to.                                                                      |
 | `--dir`  | path     | — (required) | The memory tree root to scan (`MEMORY.md`, topic files, daily logs — every `*.md` file under this directory). |
 
 ## `ingest-reports`
@@ -152,10 +152,10 @@ atlas-stage ingest-reports --db <DB> --unit <UNIT> --root <ROOT>
 
 Stages a tree of research reports (goal files, briefs) into the research-reports unit (#8626 slice 4). Re-running over an unchanged tree stages nothing; an edited report re-stages exactly its own chunks.
 
-| Flag     | Argument | Default      | Meaning                                                                 |
-| -------- | -------- | ------------ | ----------------------------------------------------------------------- |
-| `--db`   | path     | — (required) | The unit's staging database file (already provisioned).                 |
-| `--unit` | string   | — (required) | The staging-unit id the reports belong to.                              |
+| Flag     | Argument | Default      | Meaning                                                                          |
+| -------- | -------- | ------------ | -------------------------------------------------------------------------------- |
+| `--db`   | path     | — (required) | The unit's staging database file (already provisioned).                          |
+| `--unit` | string   | — (required) | The staging-unit id the reports belong to.                                       |
 | `--root` | path     | — (required) | The root of the research-output tree to collect `.md` reports from, recursively. |
 
 ## `ingest-notes`
@@ -166,11 +166,11 @@ atlas-stage ingest-notes --db <DB> --unit <UNIT> --dir <DIR>
 
 Scans a Zettelkasten/Emanote notes vault and stages its markdown notes into the zettelkasten unit (#8626 slice 4).
 
-| Flag     | Argument | Default      | Meaning                                                                 |
-| -------- | -------- | ------------ | ----------------------------------------------------------------------- |
-| `--db`   | path     | — (required) | The unit's staging database file (already provisioned).                 |
-| `--unit` | string   | — (required) | The staging-unit id the notes belong to.                                |
-| `--dir`  | path     | — (required) | The notes vault root to scan (every `*.md` file under this directory).  |
+| Flag     | Argument | Default      | Meaning                                                                |
+| -------- | -------- | ------------ | ---------------------------------------------------------------------- |
+| `--db`   | path     | — (required) | The unit's staging database file (already provisioned).                |
+| `--unit` | string   | — (required) | The staging-unit id the notes belong to.                               |
+| `--dir`  | path     | — (required) | The notes vault root to scan (every `*.md` file under this directory). |
 
 ## `ingest-memory-lancedb`
 
@@ -216,11 +216,11 @@ atlas-stage rebuild-memory --export <EXPORT> --registry <REGISTRY> --dir <DIR> -
 
 Rebuilds the agent-memory Atlas index from its sources (#14039): `provision-corpora` + `ingest-memory` + `promote` in one command, into a fresh registry/dir. Needs the embedding model and ONNX runtime, like `promote`.
 
-| Flag          | Argument | Default      | Meaning                                                  |
-| ------------- | -------- | ------------ | -------------------------------------------------------- |
-| `--export`    | path     | — (required) | The read-only JSON export of the memory-lancedb store.   |
-| `--registry`  | path     | — (required) | The registry store file (created if missing).            |
-| `--dir`       | path     | — (required) | Directory each corpus unit's staging DB is provisioned in. |
+| Flag          | Argument | Default      | Meaning                                                                 |
+| ------------- | -------- | ------------ | ----------------------------------------------------------------------- |
+| `--export`    | path     | — (required) | The read-only JSON export of the memory-lancedb store.                  |
+| `--registry`  | path     | — (required) | The registry store file (created if missing).                           |
+| `--dir`       | path     | — (required) | Directory each corpus unit's staging DB is provisioned in.              |
 | `--shard-dir` | path     | — (required) | Directory the new core scan shard is written into (created if missing). |
 
 ## `reembed`
@@ -231,12 +231,12 @@ atlas-stage reembed --registry <REGISTRY> --unit <UNIT> --shard-dir <SHARD_DIR> 
 
 Rebuilds an already-promoted corpus end-to-end under the mandated embedding model (#8623 slice 2: the re-embed job). Reads the unit's promotion archive, embeds with the mandated model, writes one new core scan shard part, and closes out the registry's per-corpus identity record. The unit stays merged.
 
-| Flag          | Argument | Default      | Meaning                                                  |
-| ------------- | -------- | ------------ | -------------------------------------------------------- |
-| `--registry`  | path     | — (required) | The registry store file.                                 |
-| `--unit`      | string   | — (required) | The staging-unit id to rebuild (must be merged).         |
+| Flag          | Argument | Default      | Meaning                                                                 |
+| ------------- | -------- | ------------ | ----------------------------------------------------------------------- |
+| `--registry`  | path     | — (required) | The registry store file.                                                |
+| `--unit`      | string   | — (required) | The staging-unit id to rebuild (must be merged).                        |
 | `--shard-dir` | path     | — (required) | Directory the new core scan shard is written into (created if missing). |
-| `--topic`     | string   | `codeconfig` | Shard topic for the rebuilt entries.                     |
+| `--topic`     | string   | `codeconfig` | Shard topic for the rebuilt entries.                                    |
 
 ## `migrate-labels`
 

@@ -32,15 +32,17 @@ If the new syntax interacts with argument rewriting, check `cli::normalize_args`
 
 ### Decide the feature gate before writing the handler
 
-Three gating shapes exist in the current parser, and a new command takes one of them deliberately:
+Choose whether a capability should disappear from the parser or remain discoverable with an explicit unavailable response:
 
-| Shape                                               | Precedent                                                                                                                             | Behaviour in a build without the feature                                                                    |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Parser variant gated with `#[cfg(feature = "...")]` | The `sandbox` variants `world dev`, `world measure`, `world replay`, `world verify`, and the whole `match-audit` command.             | The command does not exist: clap reports an unrecognized subcommand, and the help tree does not show it.    |
-| Parser unconditional, dispatch gated                | The whole `world` family: the `Command` variant is unconditional, and `src/main.rs` carries a gated dispatch arm plus a fallback arm. | The help tree prints in full, and every invocation fails at runtime with `this build has no world support`. |
-| Parser unconditional, handler guard                 | `serve --web` and `serve --server-config`.                                                                                            | The flag parses, and startup fails with an error that names the missing feature and the rebuild flag.       |
+| Shape                                               | Precedent                                                                                                                                                                       | Behaviour in a build without the feature                                                                                                      |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Shape                                               | Precedent                                                                                                                                                                       | Behaviour in a build without the feature                                                                                                      |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Parser variant gated with `#[cfg(feature = "...")]` | `login serve` is only present with `web`; use this when the command itself should be absent from a profile.                                                                     | Clap reports an unrecognized subcommand, and the help tree does not show it.                                                                  |
+| Parser unconditional, dispatch gated                | The `world` family: `Command::World` remains unconditional, and `src/main.rs` carries the `world-state` dispatch plus a fallback arm.                                           | The help tree prints in full, and invocation reports that world-state is unavailable.                                                         |
+| Parser unconditional, handler guard                 | `world template-create`, `template-resume`, `program`, `dev`, `measure`, `replay` and `verify` without `sandbox-exec`; also `serve --web` and `serve --server-config`.          | The command parses; the handler refuses execution and names `sandbox-exec` (or `web`) as the rebuild capability.                              |
 
-The feature names are defined in the root `Cargo.toml` and mirrored in `crates/id-cli/Cargo.toml`; the definitions and defaults are in [Building and testing](building.md). A command that needs wasmtime takes the first shape. A command in a family that must stay discoverable in help takes the second or third, and its help text states the requirement.
+The feature names are defined in the root `Cargo.toml` and mirrored in `crates/id-cli/Cargo.toml`; the definitions and defaults are in [Building and testing](building.md). Use `sandbox-exec` for program execution and keep world operations that must remain discoverable in the help tree unconditional with a dispatch fallback.
 
 ## 2. The handler: `crates/id-cli/src/commands/`
 
@@ -55,7 +57,7 @@ Handler rules, from the existing code:
 
 ## 3. The dispatch: `pkgs/id/src/main.rs`
 
-The binary entry point stays in the root package. It imports the parser and the handlers through the facade — `id::{Cli, Command, ...}` — and matches on the parsed `Command`. A new top-level command needs a match arm there. A new subcommand inside an existing family dispatches through that family's handler entry point and needs no change in `main.rs`, unless the family itself is feature-gated at dispatch: the `world` arm is the precedent, with one arm compiled under the `world` feature and one fallback arm compiled without it.
+The binary entry point stays in the root package. It imports the parser and the handlers through the facade — `id::{Cli, Command, ...}` — and matches on the parsed `Command`. A new top-level command needs a match arm there. A new subcommand inside an existing family dispatches through that family's handler entry point and needs no change in `main.rs`, unless the family itself is feature-gated at dispatch: the `world` arm uses `world-state` (with legacy alias `world`), with one arm compiled when state support is enabled and one fallback arm compiled without it.
 
 Running `id` with no subcommand starts the REPL. A new command does not change that; a new global flag does interact with it, because the REPL entry is the `None` arm of the same match.
 

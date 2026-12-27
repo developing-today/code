@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developing.today/id/contract/shell-verification.v1.schema.json",
+  "title": "ID shell verification",
+  "description": "A verifier's independent verification of one conformance report a shell listing cites: the payload of a signed program bundle with the id-shell-verification-v1 category. The bundle's author key is the verifier. It states that the verifier's own run of the suite produced the report with this digest. A reader counts it only from a verifier it trusts, never from the listing's own publisher. It is neither a safety certification nor a grant.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "profile",
+    "profile_version",
+    "artifact",
+    "contract",
+    "report",
+    "outcome"
+  ],
+  "properties": {
+    "profile": { "const": "id-shell-verification" },
+    "profile_version": { "const": 1 },
+    "artifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version", "digest"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "contract": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "revision", "digest"],
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "revision": { "type": "integer", "minimum": 1 },
+        "digest": { "$ref": "#/$defs/digest" }
+      }
+    },
+    "report": {
+      "description": "The BLAKE3 digest of the report the verifier's own run produced.",
+      "$ref": "#/$defs/digest"
+    },
+    "outcome": { "const": "reproduced" }
+  },
+  "$defs": {
+    "digest": { "type": "string", "pattern": "^blake3:[0-9a-f]{64}$" }
+  }
+}

@@ -1,0 +1,93 @@
+# CHIP-8 platform declaration — the second fantasy-console platform
+# declaration (IDEA-0491, issue #18846), and the contract the existing
+# chip8 app (pkgs/id/apps/chip8) runs under.
+#
+# Same format family and provenance as wasm4.toml beside this file:
+# format version 1, host-attested catalogue filing, forward-only
+# version/epoch. Every cap below is read from the app it governs —
+# apps/chip8/game/Game.roc and apps/chip8/app.toml — and
+# check_declarations.py re-derives them, so this declaration and the
+# app cannot drift apart silently.
+
+format_version = 1
+kind = "platform"
+name = "chip-8"
+display_name = "CHIP-8"
+version = 1
+epoch = 1
+provenance = "host-attested-catalogue"
+
+# Companion processes: none. The interpreter is a pure Roc world;
+# its surfaces (roc-world, roc-web-wasm, roc-stdio) are adapters
+# over the same program, not companions.
+companions = []
+
+[components.display]
+kind = "framebuffer"
+width = 64
+height = 32
+bits_per_pixel = 1
+palette_colors = 2
+frame_rate_hz = 60
+
+[components.memory]
+kind = "ram"
+bytes = 4096
+rom_base = 512
+font_base = 80
+font_bytes = 80
+stack_entries = 16
+registers = 16
+
+[components.input]
+kind = "keypad"
+keys = 16
+key_names = [
+  "0", "1", "2", "3", "4", "5", "6", "7",
+  "8", "9", "a", "b", "c", "d", "e", "f",
+]
+
+# Two timers decrementing at 60 Hz: the delay timer and the sound
+# timer. The beeper sounds while the sound timer is non-zero; the
+# app itself only owns the registers — sounding them is the
+# platform's rendering of the declared audio component.
+[components.timers]
+kind = "timer-pair"
+rate_hz = 60
+names = ["delay", "sound"]
+
+[components.audio]
+kind = "beeper"
+channels = 1
+
+[components.program]
+kind = "bytecode-rom"
+load_address = 512
+
+# The capability expressions the platform satisfies. The chip8 app's
+# scanned footprint (see README.md) is exactly the required set:
+# framebuffer rendering, keypad input, the two timers, and the
+# beeper — plus nothing. The app is structurally pure
+# (app.toml: purity = "pure", permissions = []), its randomness is
+# an internal LCG seeded at init, and it reaches no filesystem, no
+# network, and no host clock.
+[capabilities]
+required = [
+  "display.framebuffer",
+  "input.keypad",
+  "timer.delay",
+  "timer.sound",
+  "audio.beep",
+]
+optional = []
+
+[specializations]
+optional = []
+
+# Performance class: a single-threaded interpreter loop over a
+# 4 KiB machine — the smallest ECS-shaped workload there is; the
+# promise is a bounded step cost per instruction cycle.
+[performance]
+class = "ecs-frame-locked"
+frame_rate_hz = 60
+iteration = "bounded-step-per-cycle"

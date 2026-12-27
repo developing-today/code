@@ -220,14 +220,16 @@ mod tests {
         assert_eq!(items[0].text, "hi");
         assert_eq!(items[1].text, "hello");
         let meta: Value = serde_json::from_str(items[0].meta.as_deref().unwrap()).unwrap();
-        assert_eq!(meta["client"], "claude");
-        assert_eq!(meta["session_id"], "c-1");
+        assert_eq!(meta["schema_version"], 1);
+        assert_eq!(meta["fields"]["kind"], "prose");
+        assert_eq!(meta["extras"]["client"], "claude");
+        assert_eq!(meta["extras"]["session_id"], "c-1");
         let expected_source = dir
             .join("conversations.json")
             .to_string_lossy()
             .into_owned();
         assert_eq!(
-            meta["session_source"].as_str(),
+            meta["extras"]["session_source"].as_str(),
             Some(expected_source.as_str())
         );
 

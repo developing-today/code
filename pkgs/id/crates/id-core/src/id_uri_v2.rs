@@ -82,11 +82,7 @@ impl IdUriV2 {
     /// Returns an [`IdUriV2Error`] if the URI violates scheme, authority,
     /// capability-free query, dot-segment, or canonical byte-range rules.
     pub fn parse(input: &str) -> Result<Self, IdUriV2Error> {
-        if input.is_empty()
-            || !input
-                .bytes()
-                .all(|b| (0x21..=0x7E).contains(&b))
-        {
+        if input.is_empty() || !input.bytes().all(|b| (0x21..=0x7E).contains(&b)) {
             return Err(IdUriV2Error::InvalidCharacter);
         }
         let Some(rest) = input.strip_prefix("id://") else {

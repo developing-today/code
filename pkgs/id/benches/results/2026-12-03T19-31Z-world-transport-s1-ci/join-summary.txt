@@ -1,0 +1,8 @@
+bench session_roundtrip_join_iroh unit=us_per_join median=1654.000 min=1195.000 reps=5
+bench session_roundtrip_iroh unit=us_per_roundtrip median=1137.000 min=639.000 reps=500
+bench session_roundtrip_join_iroh_relay unit=us_per_join median=1839.000 min=1012.000 reps=5
+bench session_roundtrip_iroh_relay unit=us_per_roundtrip median=1312.000 min=785.000 reps=500
+bench session_roundtrip_join unit=us_per_join median=362.000 min=168.000 reps=5
+bench session_roundtrip unit=us_per_roundtrip median=1008.000 min=521.000 reps=500
+bench session_roundtrip_join_ssh unit=us_per_join median=723.000 min=194.000 reps=5
+bench session_roundtrip_ssh unit=us_per_roundtrip median=1056.000 min=642.000 reps=500

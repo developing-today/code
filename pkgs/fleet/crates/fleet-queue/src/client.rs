@@ -191,6 +191,17 @@ mod tests {
     use proptest::prelude::*;
 
     #[test]
+    fn meta_without_subcommand_is_usage_error_not_panic_18249() {
+        // Oracle (#18249): bare `fleet queue meta` used to panic at
+        // commands_query.rs (`&rest[1..]` on an empty rest, exit 101).
+        // It must print usage and return the usage-error code 2;
+        // `meta --help` prints usage and returns 0. Neither may reach
+        // a broker call.
+        assert_eq!(cmd_meta(&[]), 2);
+        assert_eq!(cmd_meta(&["--help".to_string()]), 0);
+    }
+
+    #[test]
     fn list_marks_manual_only_rows_9178() {
         let cells = list_row_cells(&json!({
             "id": 7,
@@ -504,6 +515,15 @@ mod tests {
             .is_none()
         );
         assert!(bare_claim_refusal(&mk(&["--handoff"]), &None).is_none());
+        // #19313: a directed claim that carries a manual override is
+        // still claim intent, not a bare claim.
+        assert!(
+            bare_claim_refusal(
+                &mk(&["--task", "123", "--manual-override", "verified"]),
+                &None
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -1659,6 +1679,29 @@ mod tests {
         assert_eq!(out["at_cap_queued"], 7);
         assert_eq!(out["queued_not_yet_due"], 0);
         assert_eq!(out["parked_due"], 2);
+    }
+
+    #[test]
+    fn claim_session_identity_precedence() {
+        // Oracle: explicit flag (unchanged) > nonblank Fleet >
+        // nonblank OpenCode > absent, for every combination below.
+        for explicit in [None, Some(""), Some("ses_explicit")] {
+            for fleet in [None, Some(" \t"), Some(" ses_fleet ")] {
+                for opencode in [None, Some("\n"), Some(" ses_opencode ")] {
+                    let expected = match (explicit, fleet, opencode) {
+                        (Some(id), _, _) => Some(id),
+                        (_, Some(" ses_fleet "), _) => Some("ses_fleet"),
+                        (_, _, Some(" ses_opencode ")) => Some("ses_opencode"),
+                        _ => None,
+                    };
+                    assert_eq!(
+                        resolve_claim_session_id(explicit, fleet, opencode),
+                        expected,
+                        "explicit={explicit:?}, fleet={fleet:?}, opencode={opencode:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

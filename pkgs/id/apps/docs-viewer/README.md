@@ -23,7 +23,8 @@ bytes on stdio.
 ## Commands
 
 - `next` / `prev` / `page <1..N>` — navigate document pages
-- `toc` — focus/toggle Table of Contents
+- `toc` / `toc on` — show the Table of Contents
+- `toc off` — hide the Table of Contents without changing the current page
 - `search <query>` / `clear_search` — search across all document sections
 - `load <markdown>` — load Markdown content (supports real newlines or `\n`)
 - `export_pdf` / `pdf` — generate deterministic PDF 1.4 via `id-pdf`

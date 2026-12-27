@@ -24,7 +24,7 @@
 //!
 //! [`id_core`]: ../../id_core/index.html
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use anyhow::{Context, Result, bail, ensure};
 
@@ -40,6 +40,18 @@ pub const MIN_TIME_TICK_MS: u64 = 1_000;
 pub const RECONNECT_BASE_MS: u64 = 500;
 /// Reconnect delay ceiling, in milliseconds.
 pub const RECONNECT_CAP_MS: u64 = 30_000;
+/// Default capacity for the fake-device conformance journal. This is a
+/// test-model setting, not an ESP32 firmware memory budget.
+pub const FAKE_DEVICE_JOURNAL_CAPACITY: usize = 64;
+
+/// Sequence interval the transport must surface after local journal loss.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JournalGapSignal {
+    /// First sequence that was dropped from the device journal.
+    pub first_missing_sequence: u64,
+    /// Last consecutive sequence that was dropped.
+    pub last_missing_sequence: u64,
+}
 
 /// Reconnect delay for a 0-based attempt: exponential backoff from
 /// [`RECONNECT_BASE_MS`] capped at [`RECONNECT_CAP_MS`].
@@ -207,6 +219,8 @@ pub enum BrokerError {
     TooLarge(&'static str),
     /// A publish arrived from an unconnected device.
     NotConnected,
+    /// The fake device exhausted its monotonic journal sequence space.
+    JournalSequenceExhausted,
 }
 
 impl std::fmt::Display for BrokerError {
@@ -216,6 +230,7 @@ impl std::fmt::Display for BrokerError {
             Self::RetainedWants => write!(f, "wants must never be retained"),
             Self::TooLarge(which) => write!(f, "{which} exceeds its wire bound"),
             Self::NotConnected => write!(f, "device is not connected"),
+            Self::JournalSequenceExhausted => write!(f, "device journal sequence exhausted"),
         }
     }
 }
@@ -346,10 +361,17 @@ pub struct FakeDevice {
     /// World prefix this device publishes under.
     pub prefix: String,
     manifest: DeviceManifest,
-    /// Device-side journal: every locally recorded event, newest last.
-    /// Survives reconnect; this is the journaling recommendation in
-    /// miniature (#2343).
-    pub journal: Vec<String>,
+    /// Bounded device-side journal: every locally recorded event, oldest
+    /// first. This models the store-and-forward and gap-signalling
+    /// invariant for the future firmware; it is not production storage.
+    pub journal: VecDeque<String>,
+    journal_sequences: VecDeque<u64>,
+    journal_capacity: usize,
+    next_journal_sequence: u64,
+    pending_gap_signal: Option<JournalGapSignal>,
+    /// Gap surfaced by the most recent successful reconnect, if overflow
+    /// dropped events while the fake device was offline.
+    pub last_reconnect_gap: Option<JournalGapSignal>,
     /// Last tick timestamp, in milliseconds.
     last_tick_ms: Option<u64>,
     /// Consecutive failed connect attempts (drives backoff).
@@ -365,11 +387,82 @@ impl FakeDevice {
             device_id: device_id.to_owned(),
             prefix: prefix.to_owned(),
             manifest,
-            journal: Vec::new(),
+            journal: VecDeque::with_capacity(FAKE_DEVICE_JOURNAL_CAPACITY),
+            journal_sequences: VecDeque::with_capacity(FAKE_DEVICE_JOURNAL_CAPACITY),
+            journal_capacity: FAKE_DEVICE_JOURNAL_CAPACITY,
+            next_journal_sequence: 1,
+            pending_gap_signal: None,
+            last_reconnect_gap: None,
             last_tick_ms: None,
             failed_attempts: 0,
             connected: false,
         }
+    }
+
+    /// Build a fake device with a smaller journal capacity for conformance
+    /// tests. The capacity is deliberately configurable so tests can force
+    /// overflow without asserting an ESP32 flash/RAM sizing claim.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `capacity` is zero.
+    pub fn with_journal_capacity(
+        device_id: &str,
+        prefix: &str,
+        manifest: DeviceManifest,
+        capacity: usize,
+    ) -> Result<Self> {
+        ensure!(capacity > 0, "device journal capacity must be non-zero");
+        Ok(Self {
+            device_id: device_id.to_owned(),
+            prefix: prefix.to_owned(),
+            manifest,
+            journal: VecDeque::with_capacity(capacity),
+            journal_sequences: VecDeque::with_capacity(capacity),
+            journal_capacity: capacity,
+            next_journal_sequence: 1,
+            pending_gap_signal: None,
+            last_reconnect_gap: None,
+            last_tick_ms: None,
+            failed_attempts: 0,
+            connected: false,
+        })
+    }
+
+    /// Append one local event, dropping the oldest when the journal is
+    /// full and extending the pending contiguous gap range.
+    fn record_journal(&mut self, event: String) -> Result<()> {
+        let sequence = self.next_journal_sequence;
+        let next_sequence = sequence
+            .checked_add(1)
+            .context("device journal sequence exhausted")?;
+
+        if self.journal.len() == self.journal_capacity {
+            let _dropped_event = self
+                .journal
+                .pop_front()
+                .context("device journal sequence queue diverged")?;
+            let dropped_sequence = self
+                .journal_sequences
+                .pop_front()
+                .context("device journal sequence queue diverged")?;
+            match self.pending_gap_signal.as_mut() {
+                Some(gap) if gap.last_missing_sequence.checked_add(1) == Some(dropped_sequence) => {
+                    gap.last_missing_sequence = dropped_sequence;
+                }
+                _ => {
+                    self.pending_gap_signal = Some(JournalGapSignal {
+                        first_missing_sequence: dropped_sequence,
+                        last_missing_sequence: dropped_sequence,
+                    });
+                }
+            }
+        }
+
+        self.journal.push_back(event);
+        self.journal_sequences.push_back(sequence);
+        self.next_journal_sequence = next_sequence;
+        Ok(())
     }
 
     /// Connect and publish the retained manifest.
@@ -383,12 +476,15 @@ impl FakeDevice {
         broker: &mut FakeBroker,
         credential: &Credential,
     ) -> std::result::Result<(), BrokerError> {
+        self.last_reconnect_gap = None;
         match broker.connect(credential) {
             Ok(()) => {
                 self.connected = true;
                 self.failed_attempts = 0;
                 broker.publish_manifest(&self.device_id, &self.prefix, &self.manifest)?;
-                self.journal.push("connected".to_owned());
+                self.record_journal("connected".to_owned())
+                    .map_err(|_| BrokerError::JournalSequenceExhausted)?;
+                self.last_reconnect_gap = self.pending_gap_signal.take();
                 Ok(())
             }
             Err(error) => {
@@ -417,8 +513,9 @@ impl FakeDevice {
                 "tick sooner than minimum {MIN_TIME_TICK_MS}ms interval"
             );
         }
+        self.record_journal(format!("tick:{now_ms}"))
+            .context("device journal tick")?;
         self.last_tick_ms = Some(now_ms);
-        self.journal.push(format!("tick:{now_ms}"));
         Ok(())
     }
 
@@ -451,6 +548,7 @@ pub fn example_manifest() -> DeviceManifest {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     fn provisioned() -> (Authenticator, Credential) {
         let mut auth = Authenticator::new();
@@ -611,6 +709,61 @@ mod tests {
         assert!(device.tick(1_000 + MIN_TIME_TICK_MS - 1).is_err());
         device.tick(1_000 + MIN_TIME_TICK_MS).unwrap();
         assert_eq!(device.journal.len(), 2);
+    }
+
+    proptest! {
+        // Oracle: I-5 in #5783 requires a bounded store-and-forward journal.
+        // The configured capacity is the FakeDevice model bound for this slice,
+        // not an ESP32 firmware byte budget or battery-life claim.
+        #[test]
+        fn fake_device_journal_never_exceeds_default_capacity(tick_count in 0usize..=128) {
+            let mut device = FakeDevice::new("device-1", "worlds/abc", example_manifest());
+            for tick in 0..tick_count {
+                device.tick((tick as u64 + 1) * MIN_TIME_TICK_MS).unwrap();
+            }
+            prop_assert!(
+                device.journal.len() <= FAKE_DEVICE_JOURNAL_CAPACITY,
+                "{} ticks retained {} entries over capacity {}",
+                tick_count,
+                device.journal.len(),
+                FAKE_DEVICE_JOURNAL_CAPACITY,
+            );
+        }
+
+        // Oracle: a drop-oldest reference model. After reconnect, retained
+        // sequences are the newest capacity-sized suffix and missing ones
+        // are represented by one contiguous gap range.
+        #[test]
+        fn fake_device_reports_exact_gap_after_reconnect(capacity in 1usize..=32, tick_count in 0usize..=128) {
+            let mut device = FakeDevice::with_journal_capacity(
+                "device-1", "worlds/abc", example_manifest(), capacity,
+            ).unwrap();
+            for tick in 0..tick_count {
+                device.tick((tick as u64 + 1) * MIN_TIME_TICK_MS).unwrap();
+            }
+            let (auth, cred) = provisioned();
+            let mut broker = FakeBroker::new(auth);
+            device.connect(&mut broker, &cred).unwrap();
+
+            let total = tick_count + 1; // connection itself is journaled
+            let dropped = total.saturating_sub(capacity);
+            let first_retained = dropped as u64 + 1;
+            let expected_sequences: Vec<u64> = (first_retained..=total as u64).collect();
+            let retained_sequences: Vec<u64> = device.journal_sequences.iter().copied().collect();
+            prop_assert_eq!(retained_sequences, expected_sequences);
+            prop_assert_eq!(device.journal.len(), total.min(capacity));
+            if dropped == 0 {
+                prop_assert_eq!(device.last_reconnect_gap, None);
+            } else {
+                prop_assert_eq!(
+                    device.last_reconnect_gap,
+                    Some(JournalGapSignal {
+                        first_missing_sequence: 1,
+                        last_missing_sequence: dropped as u64,
+                    }),
+                );
+            }
+        }
     }
 
     #[test]

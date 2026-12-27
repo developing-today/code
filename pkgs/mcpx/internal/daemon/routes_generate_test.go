@@ -31,9 +31,11 @@ func TestScriptGenerateNoProviderIsUnavailable(t *testing.T) {
 }
 
 func TestScriptGenerateSamplingIsUnavailableForScriptCalls(t *testing.T) {
-	// Contract section 3: sampling is disabled for script calls even
-	// though the daemon has a broker -- the script resolution installs
-	// no answerer, so explicit selection is unavailable.
+	// Contract section 3: explicit sampling needs the caller-scoped
+	// answerer of generate_sampling.go, which needs a broker. This
+	// server's registry has none, so no sampling path is installed
+	// and explicit selection is unavailable. (With a broker, explicit
+	// selection answers: routes_generate_sampling_test.go.)
 	s := intentTestServer()
 	pol := generatePolicy()
 	pol.ModelProvider = "sampling"

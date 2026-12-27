@@ -1,0 +1,23 @@
+name: cold-store-rehydrator automatic deploy
+
+# U6 automatic release for cold-store-rehydrator. The worker's bundle
+# build and the shared 0%-candidate, exact-commit gate run in the reusable
+# CF versions workflow. workflow_dispatch there remains the rollback path.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/cold-store-reaper/worker/**"
+      - ".github/workflows/cold-store-rehydrator-deploy.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/cf-worker-versions-release.yml
+    with:
+      worker: cold-store-rehydrator
+      operation: deploy
+      record_workflow: cold-store-rehydrator-deploy.yml
+    secrets: inherit

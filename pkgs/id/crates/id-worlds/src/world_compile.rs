@@ -35,6 +35,17 @@ const MAX_CAPTURE_BYTES: usize = 64 * 1024;
 /// Roc's default (1024 pages) would trap when the module instantiates.
 const WASM_MEMORY_BYTES: usize = 129 * 65536;
 
+fn require_execution() -> Result<()> {
+    #[cfg(feature = "sandbox-exec")]
+    {
+        Ok(())
+    }
+    #[cfg(not(feature = "sandbox-exec"))]
+    {
+        bail!("world execution is unavailable in this build; enable `sandbox-exec`")
+    }
+}
+
 /// The files to compile, in order; the first must be `main.roc`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompileSpec {
@@ -81,6 +92,7 @@ impl Compiler {
     ///
     /// Fails when the platform directory does not look like one.
     pub fn new(platform_dir: PathBuf, roc_bin: String) -> Result<Self> {
+        require_execution()?;
         ensure!(
             is_platform_dir(&platform_dir),
             "{} is not a world platform directory (need platform.roc and targets/wasm32/host.wasm)",
@@ -523,7 +535,7 @@ pub struct FunctionArtifact {
 /// that wants a new interface publishes a new expectation first (a
 /// versioned mapping change, #5967); only then can a candidate carrying the
 /// new hash activate.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FunctionBinding {
     /// Binding name in the per-user function mapping (#5967).
     pub function: String,
@@ -547,7 +559,7 @@ impl FunctionBinding {
 /// discarded and the previously published version keeps running, with
 /// nothing about the live world changed. Each variant carries what the
 /// publisher needs to see exactly what diverged.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize)]
 pub enum ActivationRefusal {
     /// The candidate was compiled for another binding name.
     #[error(
@@ -659,6 +671,7 @@ pub async fn compile_function(
     roc_bin: &str,
     timeout: Duration,
 ) -> Result<FunctionArtifact> {
+    require_execution()?;
     validate_function_name(&spec.function)?;
     validate_function_shape(&spec.function, &spec.shape)?;
     let inner = CompileSpec {
@@ -756,6 +769,7 @@ pub async fn compile_function_cached(
     author: &str,
     scope: crate::world_cache::CacheScope,
 ) -> Result<FunctionArtifact> {
+    require_execution()?;
     validate_function_name(&spec.function)?;
     validate_function_shape(&spec.function, &spec.shape)?;
     let named = || format!("compile function {:?}", spec.function);
@@ -891,6 +905,7 @@ pub async fn compile(
     granted: &[String],
     timeout: Duration,
 ) -> Result<(Vec<u8>, String, crate::world::ModuleProvenance)> {
+    require_execution()?;
     compile_uncached(spec, compiler, granted, timeout).await
 }
 
@@ -915,6 +930,7 @@ pub async fn compile_with_cache(
     author: &str,
     scope: crate::world_cache::CacheScope,
 ) -> Result<(Vec<u8>, String, crate::world::ModuleProvenance)> {
+    require_execution()?;
     use crate::world_cache::{CacheKeyInput, Lookup};
     let Some(cache) = compiler.cache() else {
         return compile_uncached(spec, compiler, granted, timeout).await;
@@ -1026,6 +1042,7 @@ pub async fn verify_determinism(
     granted: &[String],
     timeout: Duration,
 ) -> Result<bool> {
+    require_execution()?;
     let Some(cache) = compiler.cache() else {
         return Ok(false);
     };
@@ -1058,7 +1075,7 @@ fn validate_artifact(wasm: &[u8], native: bool) -> Result<()> {
         );
         return Ok(());
     }
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     crate::sandbox::Sandbox::compile(
         wasm,
         crate::sandbox::SandboxLimits {
@@ -1220,7 +1237,7 @@ async fn compile_uncached(
         return Ok((wasm, tail(&captured_err, MAX_CAPTURE_BYTES), provenance));
     }
     // Same policy as an upload: import-free and allowlisted.
-    #[cfg(feature = "sandbox")]
+    #[cfg(feature = "sandbox-exec")]
     crate::sandbox::Sandbox::compile(
         &wasm,
         crate::sandbox::SandboxLimits {
@@ -1654,6 +1671,7 @@ fn roc_home_candidates(home: Option<String>) -> Vec<String> {
 }
 
 pub fn locate_roc() -> Result<String> {
+    require_execution()?;
     if let Ok(path) = std::env::var("ID_ROC_BIN") {
         return Ok(path);
     }
@@ -1680,7 +1698,7 @@ pub fn locate_roc() -> Result<String> {
     }
 }
 
-#[cfg(all(test, feature = "sandbox"))]
+#[cfg(all(test, feature = "sandbox-exec"))]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
@@ -3559,5 +3577,21 @@ restore = |text| text
             check_activation(&FunctionBinding::expecting(&spec.interface()), &artifact),
             Ok(())
         );
+    }
+}
+
+#[cfg(all(test, feature = "world-state", not(feature = "sandbox-exec")))]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod state_only_tests {
+    use super::*;
+
+    #[test]
+    fn compiler_entry_points_report_execution_unavailable() {
+        let error =
+            Compiler::new(PathBuf::from("missing-world-platform"), "roc".to_owned()).unwrap_err();
+        assert!(error.to_string().contains("world execution is unavailable"));
+
+        let error = locate_roc().unwrap_err();
+        assert!(error.to_string().contains("world execution is unavailable"));
     }
 }

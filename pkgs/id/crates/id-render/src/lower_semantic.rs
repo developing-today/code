@@ -217,8 +217,7 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
             let _ = write!(
                 body,
                 "<form method=\"post\" action=\"{}\" class=\"id-action-form\">\
-                 <input type=\"hidden\" name=\"action\" value=\"{}\">\
-                 <button type=\"submit\">{}</button></form>",
+                 <button type=\"submit\" name=\"action\" value=\"{}\">{}</button></form>",
                 escape_html(&opts.action_route),
                 escape_html(&act.action),
                 escape_html(&act.label),
@@ -236,7 +235,12 @@ pub fn lower_semantic_html(doc: &SemanticDoc, opts: &HtmlLowerOptions) -> String
         opts.wasm_embed_script
             .as_deref()
             .and_then(sanitize_url)
-            .map(|src| format!("<script type=\"module\" src=\"{}\"></script>", escape_html(&src)))
+            .map(|src| {
+                format!(
+                    "<script type=\"module\" src=\"{}\"></script>",
+                    escape_html(&src)
+                )
+            })
             .unwrap_or_default()
     } else {
         String::new()
@@ -298,15 +302,37 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 out.push_str("</a>");
             }
             "form" => {
-                let action = attrs
-                    .get("action")
-                    .and_then(|u| sanitize_url(u))
-                    .unwrap_or_else(|| opts.action_route.clone());
-                let _ = write!(
-                    out,
-                    "<form method=\"post\" action=\"{}\">",
-                    escape_html(&action)
-                );
+                let raw_action = attrs.get("action").map(String::as_str);
+                let (action, logical_action) = match raw_action {
+                    Some(u)
+                        if u.starts_with('/')
+                            || u.starts_with("http://")
+                            || u.starts_with("https://") =>
+                    {
+                        (
+                            sanitize_url(u).unwrap_or_else(|| opts.action_route.clone()),
+                            None,
+                        )
+                    }
+                    Some(logical) if !logical.is_empty() => {
+                        (opts.action_route.clone(), Some(logical))
+                    }
+                    _ => (opts.action_route.clone(), None),
+                };
+                if let Some(logical) = logical_action {
+                    let _ = write!(
+                        out,
+                        "<form method=\"post\" action=\"{}\" data-action=\"{}\">",
+                        escape_html(&action),
+                        escape_html(logical),
+                    );
+                } else {
+                    let _ = write!(
+                        out,
+                        "<form method=\"post\" action=\"{}\">",
+                        escape_html(&action),
+                    );
+                }
                 for child in children {
                     lower_html_node(child, opts, out);
                 }
@@ -326,13 +352,31 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                     _ => "text",
                 };
                 let value = attrs.get("value").map(String::as_str).unwrap_or("");
+                let slug: String = name
+                    .chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                            c
+                        } else {
+                            '-'
+                        }
+                    })
+                    .collect();
+                let field_id = if slug.is_empty() {
+                    "id-field-input".to_owned()
+                } else {
+                    format!("id-field-{slug}")
+                };
                 let _ = write!(
                     out,
-                    "<label>{}: <input type=\"{}\" name=\"{}\" value=\"{}\"></label>",
+                    "<label for=\"{}\">{}: </label><input id=\"{}\" type=\"{}\" name=\"{}\" value=\"{}\" aria-label=\"{}\">",
+                    escape_html(&field_id),
                     escape_html(label),
+                    escape_html(&field_id),
                     input_type,
                     escape_html(name),
                     escape_html(value),
+                    escape_html(label),
                 );
             }
             "button" => {
@@ -342,7 +386,11 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                     .unwrap_or("Submit");
                 let action = attrs.get("action").map(String::as_str).unwrap_or("");
                 if action.is_empty() {
-                    let _ = write!(out, "<button type=\"submit\">{}</button>", escape_html(label));
+                    let _ = write!(
+                        out,
+                        "<button type=\"submit\">{}</button>",
+                        escape_html(label)
+                    );
                 } else {
                     let _ = write!(
                         out,
@@ -365,7 +413,7 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                     .get("fallback")
                     .map(String::as_str)
                     .unwrap_or("Interactive app");
-                if embed_kind.eq_ignore_ascii_case("wasm") {
+                if embed_kind.eq_ignore_ascii_case("wasm") && opts.wasm_embed_script.is_some() {
                     let _ = write!(
                         out,
                         "<roc-wasm-app data-app=\"{}\" data-slot=\"{}\" data-mode=\"{}\" src=\"{}\">\
@@ -399,7 +447,12 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                         escape_html(alt)
                     );
                 } else {
-                    let _ = write!(out, "<figure aria-label=\"{}\">{}</figure>", escape_html(alt), escape_html(alt));
+                    let _ = write!(
+                        out,
+                        "<figure aria-label=\"{}\">{}</figure>",
+                        escape_html(alt),
+                        escape_html(alt)
+                    );
                 }
             }
             "list" => {
@@ -469,7 +522,11 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 out.push_str("</div>");
             }
             "panel" | "card" => {
-                let cls = if kind == "card" { "id-card" } else { "id-panel" };
+                let cls = if kind == "card" {
+                    "id-card"
+                } else {
+                    "id-panel"
+                };
                 let _ = write!(out, "<section class=\"{cls}\">");
                 if let Some(title) = attrs.get("title") {
                     let _ = write!(out, "<h3>{}</h3>", escape_html(title));
@@ -493,7 +550,10 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
                 out.push_str("</footer>");
             }
             "nav" => {
-                let label = attrs.get("title").map(String::as_str).unwrap_or("Navigation");
+                let label = attrs
+                    .get("title")
+                    .map(String::as_str)
+                    .unwrap_or("Navigation");
                 let _ = write!(out, "<nav aria-label=\"{}\">", escape_html(label));
                 for child in children {
                     lower_html_node(child, opts, out);
@@ -569,9 +629,7 @@ fn lower_html_node(node: &SemanticDocNode, opts: &HtmlLowerOptions, out: &mut St
 }
 
 fn strip_ctrl(s: &str) -> String {
-    s.chars()
-        .filter(|&c| !c.is_control() || c == ' ')
-        .collect()
+    s.chars().filter(|&c| !c.is_control() || c == ' ').collect()
 }
 
 fn flatten_text(node: &SemanticDocNode, out: &mut String) {
@@ -592,7 +650,10 @@ fn flatten_text(node: &SemanticDocNode, out: &mut String) {
 /// strictly escape-free plain text (`opts.ansi == false`, zero `0x1B` bytes),
 /// numbering links `[1]`, `[2]`, ... for keyboard navigation.
 #[must_use]
-pub fn lower_semantic_terminal(doc: &SemanticDoc, opts: TerminalLowerOptions) -> TerminalLowerOutput {
+pub fn lower_semantic_terminal(
+    doc: &SemanticDoc,
+    opts: TerminalLowerOptions,
+) -> TerminalLowerOutput {
     let mut lines = Vec::new();
     let mut links = Vec::new();
     let rule = "─".repeat(opts.width.clamp(16, 120));
@@ -680,11 +741,7 @@ fn lower_term_node(
                     .unwrap_or("field");
                 let label = attrs.get("label").map(String::as_str).unwrap_or(name);
                 let val = attrs.get("value").map(String::as_str).unwrap_or("");
-                lines.push(format!(
-                    "{pad}{}: [{}]",
-                    strip_ctrl(label),
-                    strip_ctrl(val)
-                ));
+                lines.push(format!("{pad}{}: [{}]", strip_ctrl(label), strip_ctrl(val)));
             }
             "button" => {
                 let label = text
@@ -696,7 +753,11 @@ fn lower_term_node(
             "embed-slot" => {
                 let app = attrs.get("app").map(String::as_str).unwrap_or("app");
                 let fb = attrs.get("fallback").map(String::as_str).unwrap_or("");
-                lines.push(format!("{pad}[Embed: {}] {}", strip_ctrl(app), strip_ctrl(fb)));
+                lines.push(format!(
+                    "{pad}[Embed: {}] {}",
+                    strip_ctrl(app),
+                    strip_ctrl(fb)
+                ));
             }
             "item" => {
                 let mut t = String::new();
@@ -862,7 +923,9 @@ fn lower_gopher_node(
                 let action = attrs
                     .get("action")
                     .and_then(|u| sanitize_url(u))
-                    .unwrap_or_else(|| format!("{}/input", opts.base_selector.trim_end_matches('/')));
+                    .unwrap_or_else(|| {
+                        format!("{}/input", opts.base_selector.trim_end_matches('/'))
+                    });
                 let _ = write!(
                     out,
                     "7{}\t{}\t{host}\t{port}\r\n",
@@ -1125,7 +1188,74 @@ mod tests {
         assert!(gemini.body.contains("=> /thread/1 Read Thread"));
         assert_eq!(
             gemini.input_prompts,
-            vec![("/forum/input/pass".to_owned(), "Passphrase".to_owned(), true)]
+            vec![(
+                "/forum/input/pass".to_owned(),
+                "Passphrase".to_owned(),
+                true
+            )]
         );
+    }
+
+    #[test]
+    fn native_zero_wasm_lowering_labels_inputs_and_suppresses_wasm_embed() {
+        let doc = SemanticDoc {
+            title: "Sheets".into(),
+            root: SemanticDocNode::Element {
+                kind: "page".into(),
+                attrs: BTreeMap::new(),
+                text: None,
+                children: vec![
+                    SemanticDocNode::Element {
+                        kind: "form".into(),
+                        attrs: BTreeMap::from([("action".into(), "set_cell".into())]),
+                        text: None,
+                        children: vec![SemanticDocNode::Element {
+                            kind: "field".into(),
+                            attrs: BTreeMap::from([
+                                ("name".into(), "cell".into()),
+                                ("label".into(), "Cell".into()),
+                            ]),
+                            text: None,
+                            children: vec![],
+                        }],
+                    },
+                    SemanticDocNode::Element {
+                        kind: "embed-slot".into(),
+                        attrs: BTreeMap::from([
+                            ("kind".into(), "wasm".into()),
+                            ("app".into(), "chess".into()),
+                            ("fallback".into(), "Chess Semantic Fallback".into()),
+                        ]),
+                        text: None,
+                        children: vec![],
+                    },
+                ],
+            },
+            actions: vec![SemanticDocAction {
+                id: "next".into(),
+                action: "next".into(),
+                label: "Next".into(),
+            }],
+        };
+
+        let opts = HtmlLowerOptions {
+            action_route: "/native/sheets".to_owned(),
+            full_document: false,
+            wasm_embed_script: None,
+        };
+        let html = lower_semantic_html(&doc, &opts);
+        assert!(
+            html.contains(
+                "<form method=\"post\" action=\"/native/sheets\" data-action=\"set_cell\">"
+            )
+        );
+        assert!(html.contains("<label for=\"id-field-cell\">Cell: </label><input id=\"id-field-cell\" type=\"text\" name=\"cell\" value=\"\" aria-label=\"Cell\">"));
+        assert!(
+            html.contains("<button type=\"submit\" name=\"action\" value=\"next\">Next</button>")
+        );
+        assert!(!html.contains("<input type=\"hidden\""));
+        assert!(!html.contains("<roc-wasm-app"));
+        assert!(!html.contains(".wasm"));
+        assert!(html.contains("Chess Semantic Fallback"));
     }
 }

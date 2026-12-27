@@ -17,9 +17,12 @@
 //  - tasks.metadata — ABSENT here, same consequence.
 //  - tasks.max_attempts — DEFAULT 4 here, DEFAULT 1000 in the
 //    shared schema.
-//  - The native-only tasks columns (labels, labels_synced_at,
-//    resolution*, resolved_*) are absent here too; the TS stores
-//    never reference them (determination below).
+//  - The native-only tasks columns (labels, labels_synced_at)
+//    are absent here too; the TS stores never reference them
+//    (determination below). resume_session_id and the
+//    resolution*/resolved_* columns are likewise absent here —
+//    until #18274 they were native-only too; that slice's store
+//    extension superseded the determination for them (below).
 // Every other queue table and index matches the shared schema's
 // column set (the ledger's column order differs; order is not
 // load-bearing — the stores name columns explicitly everywhere).
@@ -28,8 +31,9 @@
 // owning schema paths migrate additively at open, idempotently —
 // each TS store's schema init (LibSQLQueueStore's constructor,
 // D1QueueStore.ready(), HranaQueueStore.ready()) runs the shared
-// IF NOT EXISTS DDL, then ALTERs in manual_only and metadata when
-// pragma_table_info shows them missing; the native broker's
+// IF NOT EXISTS DDL, then ALTERs in manual_only, metadata and
+// the #18274 extension columns when pragma_table_info shows them
+// missing; the native broker's
 // ensure_schema (pkgs/fleet/crates/fleet-queue/src/turso_queue/
 // core.rs) does the same for its full column set. No export/import
 // column-mapping step exists or is needed: an exported database
@@ -55,10 +59,19 @@
 //    additively at open, by the same mechanism as manual_only —
 //    so whichever door opens the cut-over database first, the
 //    columns its owner needs land then. The TS stores deliberately
-//    do not add them: they are not the TS stores' columns, and the
-//    hosted door adding native-owned columns would fork schema
-//    ownership. The parity suite asserts they stay absent after a
-//    TS store has opened and worked an export-shaped database.
+//    do not add labels / labels_synced_at: they are not the TS
+//    stores' columns, and the hosted door adding native-owned
+//    columns it does not model would fork schema ownership. The
+//    parity suite asserts labels stays absent after a TS store
+//    has opened and worked an export-shaped database.
+//  - #18274 supersession: resume_session_id and the
+//    resolution*/resolved_* columns are no longer native-only.
+//    The door serves resume-update and resolution-backfill, so
+//    its stores model both column sets (same names, same shapes
+//    as the native SCHEMA — no fork: one column set, two doors)
+//    and ALTER them in at open by the same additive mechanism.
+//    The parity suite asserts they land at open alongside
+//    manual_only / metadata.
 
 /** The queue tables as the live plane carries them (see header):
  *  same statement order as LIBSQL_QUEUE_SCHEMA, live shapes. */

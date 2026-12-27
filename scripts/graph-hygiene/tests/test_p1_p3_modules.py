@@ -5,17 +5,17 @@ Test oracle: sample_graph.json fixture, P0-P3 manifest schema, and Class [C] led
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from pathlib import Path
 import sys
 import unittest
+from datetime import UTC, datetime
+from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from graph_hygiene.manifests import load_class_c_ledger, load_p0_p3_manifests
-from graph_hygiene.models import GraphSnapshot, IssueNode
+from graph_hygiene.models import GraphSnapshot, IssueNode, IssueRef
 from graph_hygiene.p1_edges import plan_p1_1, plan_p1_2, plan_p1_3, plan_p1_4
 from graph_hygiene.p3_hierarchy import (
     plan_p3_1_1184_cap,
@@ -35,11 +35,13 @@ class TestP1AndP3Modules(unittest.TestCase):
     def setUp(self) -> None:
         self.snapshot = GraphSnapshot.load_fixture(FIXTURE_PATH)
         self.manifest = load_p0_p3_manifests()
-        self.now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=timezone.utc)
+        self.now = datetime(2026, 11, 30, 8, 0, 0, tzinfo=UTC)
 
     def test_p1_1_requires_confirm_and_orders_removes_before_adds(self) -> None:
         # Without --confirm-inversion-flip -> audit_only
-        acts_unconfirmed, rems, adds = plan_p1_1(self.snapshot, self.manifest, now_utc=self.now)
+        acts_unconfirmed, rems, adds = plan_p1_1(
+            self.snapshot, self.manifest, now_utc=self.now
+        )
         self.assertEqual(len(acts_unconfirmed), 1)
         self.assertFalse(acts_unconfirmed[0].mutates)
         self.assertEqual(rems, set())
@@ -67,7 +69,9 @@ class TestP1AndP3Modules(unittest.TestCase):
         a6284 = next(a for a in acts if a.issue_number == 6284)
         self.assertTrue(a6284.safety.allowed)  # type: ignore[union-attr]
 
-    def test_p1_3_wires_book_gates_holds_inversions_and_aborts_on_forced_inversion(self) -> None:
+    def test_p1_3_wires_book_gates_holds_inversions_and_aborts_on_forced_inversion(
+        self,
+    ) -> None:
         acts = plan_p1_3(self.snapshot, self.manifest, now_utc=self.now)
         added_pairs = {
             (a.params["blocked_issue"], a.params["blocking_issue"])
@@ -89,7 +93,9 @@ class TestP1AndP3Modules(unittest.TestCase):
 
         # Forcing include_inversions=True while inverted edges remain MUST hard-abort!
         with self.assertRaises(InversionGuardError):
-            plan_p1_3(self.snapshot, self.manifest, now_utc=self.now, include_inversions=True)
+            plan_p1_3(
+                self.snapshot, self.manifest, now_utc=self.now, include_inversions=True
+            )
 
     def test_p1_4_labels_9366_and_skips_1400_and_in_progress(self) -> None:
         acts = plan_p1_4(self.snapshot, self.manifest, now_utc=self.now)
@@ -100,21 +106,27 @@ class TestP1AndP3Modules(unittest.TestCase):
 
     def test_p3_1_1184_detaches_only_closed_sub_issues(self) -> None:
         acts = plan_p3_1_1184_cap(self.snapshot, self.manifest, now_utc=self.now)
-        detached = {a.params["sub_issue"] for a in acts if a.action_type == "remove_sub_issue"}
+        detached = {
+            a.params["sub_issue"] for a in acts if a.action_type == "remove_sub_issue"
+        }
         self.assertEqual(detached, {2001, 2002})
         # NEVER detaches OPEN sub-issues!
         self.assertNotIn(1182, detached)
         self.assertNotIn(1224, detached)
 
     def test_p3_1_closed_parents_and_design_mill_replace_parent(self) -> None:
-        cp_acts = plan_p3_1_closed_parents(self.snapshot, self.manifest, now_utc=self.now)
+        cp_acts = plan_p3_1_closed_parents(
+            self.snapshot, self.manifest, now_utc=self.now
+        )
         a10155 = next(a for a in cp_acts if a.issue_number == 10155)
         self.assertFalse(a10155.mutates)
         self.assertEqual(a10155.params["closed_parent"], 9136)
 
         # When reparent_targets is configured, plans atomic replaceParent=True
         custom_manifest = {"p3_1": {"reparent_targets": {"9136": 10389}}}
-        reparent_acts = plan_p3_1_closed_parents(self.snapshot, custom_manifest, now_utc=self.now)
+        reparent_acts = plan_p3_1_closed_parents(
+            self.snapshot, custom_manifest, now_utc=self.now
+        )
         r10155 = next(a for a in reparent_acts if a.issue_number == 10155)
         self.assertEqual(r10155.action_type, "add_sub_issue")
         self.assertTrue(r10155.params["replace_parent"])
@@ -127,7 +139,9 @@ class TestP1AndP3Modules(unittest.TestCase):
         self.assertEqual(dm_acts[0].params["sub_issue"], 10390)
         self.assertTrue(dm_acts[0].params["replace_parent"])
 
-    def test_p3_2_legacy_labels_collisions_queue_contradictions_and_draft_prs(self) -> None:
+    def test_p3_2_legacy_labels_collisions_queue_contradictions_and_draft_prs(
+        self,
+    ) -> None:
         leg_acts = plan_p3_2_legacy_labels(self.snapshot, now_utc=self.now)
         by_num = {a.issue_number: a for a in leg_acts}
 
@@ -151,9 +165,14 @@ class TestP1AndP3Modules(unittest.TestCase):
         # Queue vs status contradiction on #20002 -> NEVER mutates queue/blocked
         q_acts = plan_p3_2_queue_contradictions(self.snapshot, now_utc=self.now)
         q20002 = [a for a in q_acts if a.issue_number == 20002]
-        self.assertTrue(any(a.action_type == "monitor_reconcile_needed" for a in q20002))
+        self.assertTrue(
+            any(a.action_type == "monitor_reconcile_needed" for a in q20002)
+        )
         for a in q_acts:
-            for lbl in (*(a.params.get("add_labels") or ()), *(a.params.get("remove_labels") or ())):
+            for lbl in (
+                *(a.params.get("add_labels") or ()),
+                *(a.params.get("remove_labels") or ()),
+            ):
                 self.assertFalse(lbl.startswith("queue/"))
 
         # Stale draft PRs #14826 & #13371
@@ -204,7 +223,9 @@ class TestP1AndP3Modules(unittest.TestCase):
         snap1 = GraphSnapshot.load_fixture(FIXTURE_PATH)
         snap1.issues[6073].labels.append("held")
         with self.assertRaises(InversionGuardError):
-            plan_p1_1(snap1, self.manifest, now_utc=self.now, confirm_inversion_flip=True)
+            plan_p1_1(
+                snap1, self.manifest, now_utc=self.now, confirm_inversion_flip=True
+            )
 
         # 2. Putting `held` on #6068 blocks STEP 2 add(6073, 6068) via r_issue safety check
         snap2 = GraphSnapshot.load_fixture(FIXTURE_PATH)
@@ -280,6 +301,177 @@ class TestP1AndP3Modules(unittest.TestCase):
             r10155 = next(a for a in cp_acts if a.issue_number == 10155)
             self.assertFalse(r10155.safety.allowed)  # type: ignore[union-attr]
             self.assertIn(stop_label, r10155.safety.stop_labels)  # type: ignore[union-attr]
+
+    def test_p3_1_1184_excludes_protected_closed_children(self) -> None:
+        # Oracle: README guarantees 3+4 / safety.HARD_SAFETY_STOPS + REVIEW_GUARD_LABELS —
+        # PROPERTY: no plan ever contains an executable action whose target carries a
+        # protected label. Regression test for the #1184 defect: the planner used to
+        # evaluate safety ONLY on the parent and plan detachment of every CLOSED child,
+        # including protected ones (#1144/#1156/#1181 user/escalated, #1257/#3316 user/review).
+        from graph_hygiene.safety import HARD_SAFETY_STOPS, REVIEW_GUARD_LABELS
+
+        protected_labels = sorted(HARD_SAFETY_STOPS | REVIEW_GUARD_LABELS)
+        for label in protected_labels:
+            snap = GraphSnapshot.load_fixture(FIXTURE_PATH)
+            parent = snap.issues[1184]
+            parent.sub_issues = [
+                IssueRef(
+                    id=r.id,
+                    number=r.number,
+                    state=r.state,
+                    title=r.title,
+                    labels=[label],
+                )
+                if r.number == 2001
+                else r
+                for r in parent.sub_issues
+            ]
+            acts = plan_p3_1_1184_cap(snap, self.manifest, now_utc=self.now)
+            detached = {
+                a.params["sub_issue"]
+                for a in acts
+                if a.action_type == "remove_sub_issue"
+            }
+            self.assertNotIn(
+                2001,
+                detached,
+                f"protected child #2001 ({label}) must never be planned for detachment",
+            )
+            self.assertIn(2002, detached)
+            exclusions = [
+                a
+                for a in acts
+                if a.action_type == "audit_only"
+                and a.params.get("excluded_from_plan")
+                and a.params.get("sub_issue") == 2001
+            ]
+            self.assertEqual(len(exclusions), 1)
+            self.assertFalse(exclusions[0].mutates)
+            self.assertIn(label, exclusions[0].params["exclusion_stop_labels"])
+
+        # Both children protected -> zero detachments, two recorded exclusions.
+        snap = GraphSnapshot.load_fixture(FIXTURE_PATH)
+        parent = snap.issues[1184]
+        parent.sub_issues = [
+            IssueRef(
+                id=r.id,
+                number=r.number,
+                state=r.state,
+                title=r.title,
+                labels=["user/escalated"],
+            )
+            if r.is_closed
+            else r
+            for r in parent.sub_issues
+        ]
+        acts = plan_p3_1_1184_cap(snap, self.manifest, now_utc=self.now)
+        self.assertEqual([a for a in acts if a.action_type == "remove_sub_issue"], [])
+        self.assertEqual(
+            len([a for a in acts if a.params.get("excluded_from_plan")]), 2
+        )
+
+    def test_p1_2_excludes_protected_closed_blockers(self) -> None:
+        # Oracle: same property as the #1184 test, applied to P1.2 edge pruning —
+        # the CLOSED blocker's own labels decide, not only the blocked issue's.
+        from graph_hygiene.safety import HARD_SAFETY_STOPS, REVIEW_GUARD_LABELS
+
+        protected_labels = sorted(HARD_SAFETY_STOPS | REVIEW_GUARD_LABELS)
+        for label in protected_labels:
+            snap = GraphSnapshot.load_fixture(FIXTURE_PATH)
+            issue = snap.issues[6284]
+            issue.blocked_by = [
+                IssueRef(
+                    id=r.id,
+                    number=r.number,
+                    state=r.state,
+                    closed_at=r.closed_at,
+                    labels=[label],
+                )
+                if r.number == 10695
+                else r
+                for r in issue.blocked_by
+            ]
+            acts = plan_p1_2(snap, now_utc=self.now)
+            pruned = {
+                (a.params["blocked_issue"], a.params["blocking_issue"])
+                for a in acts
+                if a.action_type == "remove_blocked_by"
+            }
+            self.assertNotIn(
+                (6284, 10695),
+                pruned,
+                f"protected blocker #10695 ({label}) must never be planned for pruning",
+            )
+            # An unprotected pair is unaffected.
+            self.assertIn((10155, 9084), pruned)
+            exclusions = [
+                a
+                for a in acts
+                if a.action_type == "audit_only"
+                and a.params.get("excluded_from_plan")
+                and a.params.get("blocking_issue") == 10695
+            ]
+            self.assertEqual(len(exclusions), 1)
+            self.assertIn(label, exclusions[0].params["exclusion_stop_labels"])
+
+    def test_p3_1_reparent_evaluates_closed_parent_ref_labels(self) -> None:
+        # Oracle: same property — replaceParent=True detaches the child from its old
+        # parent, so the old parent's labels (on its IssueRef) are part of the safety
+        # decision for BOTH the closed-parents reparent and the Design Mill reparent.
+        from graph_hygiene.safety import HARD_SAFETY_STOPS
+
+        custom_manifest = {"p3_1": {"reparent_targets": {"9136": 10389}}}
+        for stop_label in sorted(HARD_SAFETY_STOPS):
+            snap = GraphSnapshot.load_fixture(FIXTURE_PATH)
+            child = snap.issues[10155]
+            assert child.parent is not None
+            child.parent = IssueRef(
+                id=child.parent.id,
+                number=child.parent.number,
+                state=child.parent.state,
+                title=child.parent.title,
+                labels=[stop_label],
+            )
+            cp_acts = plan_p3_1_closed_parents(snap, custom_manifest, now_utc=self.now)
+            r10155 = next(a for a in cp_acts if a.issue_number == 10155)
+            self.assertEqual(r10155.action_type, "add_sub_issue")
+            self.assertFalse(r10155.safety.allowed)  # type: ignore[union-attr]
+            self.assertIn(stop_label, r10155.safety.stop_labels)  # type: ignore[union-attr]
+
+        for stop_label in sorted(HARD_SAFETY_STOPS):
+            snap = GraphSnapshot.load_fixture(FIXTURE_PATH)
+            child = snap.issues[10390]
+            assert child.parent is not None
+            child.parent = IssueRef(
+                id=child.parent.id,
+                number=child.parent.number,
+                state=child.parent.state,
+                title=child.parent.title,
+                labels=[stop_label],
+            )
+            dm_acts = plan_p3_1_design_mill(snap, self.manifest, now_utc=self.now)
+            self.assertEqual(len(dm_acts), 1)
+            self.assertFalse(dm_acts[0].safety.allowed)  # type: ignore[union-attr]
+            self.assertIn(stop_label, dm_acts[0].safety.stop_labels)  # type: ignore[union-attr]
+
+    def test_live_census_baseline_manifest_consistency(self) -> None:
+        baseline = self.manifest["live_census_baseline"]
+        self.assertEqual(baseline["post_pr"], 18154)
+        self.assertEqual(baseline["open_issues"], 713)
+        self.assertEqual(baseline["tarjan_scc_cycles"], 0)
+        self.assertEqual(baseline["open_closed_parents"], 0)
+        self.assertEqual(baseline["issue_1184_sub_issues_total"], 100)
+        self.assertEqual(baseline["issue_1184_sub_issues_closed"], 95)
+        self.assertEqual(baseline["issue_1184_blocks_issue"], 9060)
+        self.assertEqual(
+            baseline["remaining_class_b_mutations"],
+            sum(baseline["remaining_class_b_breakdown"].values()),
+        )
+        self.assertEqual(
+            baseline["safety_stop_issues_total"],
+            sum(baseline["safety_stop_breakdown"].values()),
+        )
+        self.assertEqual(baseline["class_c_audit_only_entries"], 91)
 
 
 if __name__ == "__main__":

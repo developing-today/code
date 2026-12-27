@@ -1,0 +1,143 @@
+name: id-explorer deploy
+
+# CI tier policy: see .github/ci-policy.md
+#
+# Builds the id-explorer container image (pkgs/id-explorer/Dockerfile:
+# the `id` binary with the web UI, from pkgs/id) in Actions — per house
+# rule there are no sandbox/laptop builds — pushes it to the fleet
+# account's Cloudflare registry, and releases the id-explorer Worker
+# (pkgs/id-explorer/deploy.mjs). The image tag (v1) lives in two
+# places that must move together: IMAGE_TAG below and the `image` in
+# pkgs/id-explorer/wrangler.jsonc.
+#
+# Changes under pkgs/id do NOT rebuild the image by themselves: the
+# explorer ships the `id` binary as of the last run of this workflow.
+# Dispatch it manually to refresh the binary, and bump the tag when
+# the old image should stay addressable.
+#
+# Until both Cloudflare repository secrets exist the jobs say so in
+# their summaries and skip instead of failing (the cf-worker-versions
+# pattern). Secrets are referenced by name only.
+#
+# Token choice: the shared CLOUDFLARE_API_TOKEN secret cannot mint
+# registry push credentials (run 47984838838 got Forbidden from
+# `wrangler containers registries credentials`), so the jobs prefer
+# the dedicated CLOUDFLARE_CONTAINERS_TOKEN secret (the fleet
+# account-wide token) and fall back to the shared one. The selected
+# token is masked and handed to later steps through GITHUB_ENV.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "pkgs/id-explorer/**"
+      - ".github/workflows/id-explorer-deploy.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_TAG: v1
+
+jobs:
+  image:
+    name: "image: build and push the id-explorer container image"
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      cloudflare-ready: ${{ steps.gate.outputs.ready }}
+    steps:
+      - name: Gate on the Cloudflare repository secrets
+        id: gate
+        env:
+          CONTAINERS_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINERS_TOKEN }}
+          SHARED_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          token="${CONTAINERS_TOKEN:-$SHARED_TOKEN}"
+          if [ -n "$token" ] && [ -n "$ACCOUNT_ID" ]; then
+            echo "::add-mask::$token"
+            echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
+            echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Skipped the image build: set the CLOUDFLARE_CONTAINERS_TOKEN (preferred) or CLOUDFLARE_API_TOKEN secret, and the CLOUDFLARE_ACCOUNT_ID secret, to build and push the id-explorer image." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout
+        if: steps.gate.outputs.ready == 'true'
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        if: steps.gate.outputs.ready == 'true'
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build the image
+        if: steps.gate.outputs.ready == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: pkgs/id-explorer/Dockerfile
+          tags: id-explorer:${{ env.IMAGE_TAG }}
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Push the image to the Cloudflare registry
+        if: steps.gate.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          npm install -g wrangler@4
+          creds="$(wrangler containers registries credentials registry.cloudflare.com --push --json)"
+          password="$(printf '%s' "$creds" | jq -r '.password // .token // .jwt // empty')"
+          if [ -z "$password" ]; then
+            echo "::error::registry credentials response carried no password field"
+            exit 1
+          fi
+          printf '%s' "$password" | docker login registry.cloudflare.com \
+            --username "$CLOUDFLARE_ACCOUNT_ID" --password-stdin
+          image="registry.cloudflare.com/$CLOUDFLARE_ACCOUNT_ID/id-explorer:$IMAGE_TAG"
+          docker tag "id-explorer:$IMAGE_TAG" "$image"
+          docker push "$image"
+
+  deploy:
+    name: "deploy: release the id-explorer Worker"
+    needs: image
+    if: needs.image.outputs.cloudflare-ready == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Select the Cloudflare token
+        env:
+          CONTAINERS_TOKEN: ${{ secrets.CLOUDFLARE_CONTAINERS_TOKEN }}
+          SHARED_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          token="${CONTAINERS_TOKEN:-$SHARED_TOKEN}"
+          echo "::add-mask::$token"
+          echo "CLOUDFLARE_API_TOKEN=$token" >> "$GITHUB_ENV"
+          echo "CLOUDFLARE_ACCOUNT_ID=$ACCOUNT_ID" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install the Worker dependencies
+        working-directory: pkgs/id-explorer
+        run: npm install --no-audit --no-fund
+
+      - name: Release the Worker
+        working-directory: pkgs/id-explorer
+        run: node deploy.mjs --json

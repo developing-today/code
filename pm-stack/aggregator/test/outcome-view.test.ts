@@ -7,6 +7,7 @@ import {
   type OutcomeFact,
 } from "../src/outcome-attribution.ts";
 import { buildOutcomeView, drillOutcomeFacts } from "../src/outcome-view.ts";
+import type { OutcomeQualityLink } from "../src/outcome-quality-links.ts";
 
 /** Fixture hot-list rows in the projector's normalized shape (#5204),
  *  mirroring test/outcome-attribution.test.ts. The oracle is exact:
@@ -128,6 +129,20 @@ function fixtureFacts(): OutcomeFact[] {
 const fid = (eventId: string) => `outcome:${OUTCOME_ATTRIBUTION_VERSION}:${eventId}`;
 
 describe("outcome view (#10910 rollup view)", () => {
+  test("includes explicit quality links alongside the work-product rollup", () => {
+    const qualityLinks: OutcomeQualityLink[] = [
+      {
+        id: "issue-101-contributors",
+        kind: "issue-contributors",
+        subjectRef: "developing-today/code#101",
+        relatedPullRequests: ["developing-today/code#202", "developing-today/code#303"],
+        evidenceUrl: "https://github.com/developing-today/code/issues/101#issuecomment-123",
+      },
+    ];
+
+    expect(buildOutcomeView(fixtureFacts(), qualityLinks).qualityLinks).toEqual(qualityLinks);
+  });
+
   test("totals and groups match the hand-derived oracle", () => {
     const view = buildOutcomeView(fixtureFacts());
     expect(view.state).toBe("ok");

@@ -606,6 +606,9 @@ fn validate_payload_journal_header(envelope: &ReplicationEnvelope) -> Result<(),
                     &envelope.source,
                     envelope.header_version,
                 );
+            if starts_at_base && !entries.first().is_some_and(|entry| header_matches(entry)) {
+                return Err(ReplicationError::InvalidJournalHeader);
+            }
             for (idx, entry) in entries.iter().enumerate() {
                 if !is_created(entry) {
                     continue;
@@ -2279,6 +2282,48 @@ mod tests {
             Err(ReplicationError::InvalidJournalHeader)
         );
         assert_eq!(receiver.cursor(), reached);
+    }
+
+    #[test]
+    fn base_starting_tail_requires_matching_journal_header() {
+        let key = signing_key(1);
+        let source = source_of(&key);
+        let base = chain_base_cursor(WORLD, &source, 1);
+        let good = entry_payload();
+        let first_line_end = good.iter().position(|byte| *byte == b'\n').unwrap() + 1;
+
+        let headerless = good[first_line_end..].to_vec();
+        let foreign = journal_entry_line(&JournalEntry::Created {
+            world_id: "other-world".to_string(),
+            version: 1,
+        });
+        let wrong_version = journal_entry_line(&JournalEntry::Created {
+            world_id: WORLD.to_string(),
+            version: 2,
+        });
+
+        for payload in [headerless, foreign, wrong_version] {
+            let mut receiver = tracker(&key);
+            let frame = signed_tail_bypass(&key, base, [0; 32], payload);
+            assert_eq!(
+                receiver.accept(&frame),
+                Err(ReplicationError::InvalidJournalHeader)
+            );
+            assert_eq!(receiver.cursor(), base);
+        }
+
+        // Only a tail at the chain base carries entry zero. Once a valid
+        // snapshot has advanced the cursor, later tails may omit Created.
+        let mut receiver = tracker(&key);
+        let snapshot = signed_snapshot(&key, 1, [0; 32], good);
+        receiver.accept(&snapshot).unwrap();
+        let reached = receiver.cursor();
+        let mid_journal = journal_entry_line(&JournalEntry::CapsGranted {
+            granted: vec!["chat".to_string()],
+        });
+        let tail = signed_tail(&key, reached, frame_digest(&snapshot), mid_journal);
+        assert_eq!(receiver.accept(&tail).unwrap().kind, ReplicationKind::Tail);
+        assert!(receiver.cursor().ordinal > reached.ordinal);
     }
 
     /// A payload mixing the version-1 entries with one entry that

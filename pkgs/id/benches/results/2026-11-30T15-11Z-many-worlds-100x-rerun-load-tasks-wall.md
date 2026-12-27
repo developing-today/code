@@ -29,6 +29,6 @@ The host sustained a **10,000-concurrent-session set** during active assembly wi
 
 ## Limits-table entry (for #13088)
 
-| Tier | Ceilings applied | Result on GitHub-hosted class |
-| --- | --- | --- |
+| Tier                                | Ceilings applied                    | Result on GitHub-hosted class                                                                                                                                                                                                                                                        |
+| ----------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 100x (100,000 idle / 10,000 active) | open-worlds 11,000; sessions 11,000 | Assembly completes: idle 100,000 in 173.5s, active 10,000 in 44.6s (session ceiling cleared, no Busy refusal). Load phase: 0/10,000 tasks completed in 39m 02s; run cancelled at the venue's 60-min job budget. Wall: load-task completion at 100x, per-input progress unobservable. |

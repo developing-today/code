@@ -35,6 +35,8 @@
 //! | `interfaces.web.pages` | Gated (parse): exactly `multi` or `single` when present; absent means `multi`. |
 //! | `capabilities.request` | Gated (parse): the one entry rule. Vocabulary deliberately ungated: capability names are an open vocabulary; the gate guarantees only the exact-match shape (non-blank, unpadded, distinct). |
 //! | `resources.files` | Gated (parse): the one entry rule plus folder confinement: non-empty, relative, every component a plain name, no empty/`.`/`..` segment (`is_confined_relative_path`); glob segments are ordinary names. Empty `files = []` is deliberately legal (required disposition 2): the section is optional and packages nothing, and no consumer in this crate reads the list as a defect. |
+//! | `curator` | Carried only (#18845): an optional table of `namespace`, `kinds` and `quota`, unknown fields rejected. Its values are checked against the curator's kinds by `id_platform_gemini::curator::CuratorDeclaration`, not here. |
+//! | `bridge` | Carried only (#18845): an optional table of `namespace`, `kinds`, `quota`, `channels` and `capture_ttl_seconds`, unknown fields rejected. Its values are checked against the bridge's kinds and the IRC channel-name rules by `id_bridge_irc::bridge::BridgeDeclaration`, not here. |
 //! | Unknown fields, any level | Gated (parse): `deny_unknown_fields` on every struct; missing required fields fail the TOML parse. |
 //! | Root read (discovery) | Gated: a root that cannot be canonicalized or read, missing included, is one named error entry naming the root, and zero apps; a readable empty root is zero apps and zero errors, so the three states stay distinguishable. |
 //! | Entry filtering (discovery) | Immediate children only, no recursion. Non-directories and folders without `app.toml` are skipped silently, deliberately: not every folder is an app. An entry that errors while iterating is a named error, not a silent skip. |
@@ -115,8 +117,76 @@ pub struct AppManifest {
     pub capabilities: Option<Capabilities>,
     #[serde(default)]
     pub resources: Option<Resources>,
+    /// Optional multi-platform support and purity declarations (`[platforms]`).
     #[serde(default)]
     pub platforms: Option<Platforms>,
+    /// Optional accessibility declaration (`[accessibility]`, IDEA-0511):
+    /// what the app requires of its participant, disclosed before they
+    /// join. Audited against the app's sources by
+    /// `pkgs/id/accessibility/gate.py`; the parser only carries it.
+    #[serde(default)]
+    pub accessibility: Option<Accessibility>,
+    /// Optional curator declaration (`[curator]`, IDEA-0487, #18845):
+    /// the creation grant a curator app asks for. Validated against the
+    /// curator's kinds by `id_platform_gemini::curator`; the parser only
+    /// carries it.
+    #[serde(default)]
+    pub curator: Option<Curator>,
+    /// Optional bridge declaration (`[bridge]`, #18845): the channel
+    /// source set and creation grant a bridge app asks for. Validated by
+    /// `id_bridge_irc::bridge::BridgeDeclaration`; the parser only
+    /// carries it.
+    #[serde(default)]
+    pub bridge: Option<Bridge>,
+}
+
+/// Bridge declaration (`[bridge]` in `app.toml`, #18845): the namespace
+/// bridged messages land in, the kinds the bridge files, its quota, the
+/// channels it reads from and posts to, and how long captures are kept.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bridge {
+    /// The namespace bridged objects land in.
+    pub namespace: String,
+    /// The object and link kinds the bridge files.
+    pub kinds: Vec<String>,
+    /// Most creations the bridge asks for under one grant.
+    pub quota: u64,
+    /// The channels the bridge reads from and posts to.
+    pub channels: Vec<String>,
+    /// How long a capture is kept, in seconds.
+    pub capture_ttl_seconds: u64,
+}
+
+/// Curator declaration (`[curator]` in `app.toml`, #18845): the one
+/// namespace a curator files into, the kinds it files, and its quota.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Curator {
+    /// The namespace filed objects land in.
+    pub namespace: String,
+    /// The object and link kinds the app files.
+    pub kinds: Vec<String>,
+    /// Most creations the app asks for under one grant.
+    pub quota: u64,
+}
+
+/// Accessibility declaration (`[accessibility]` in `app.toml`, #18854).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Accessibility {
+    /// Input modalities the app requires (e.g. `keypad`, `pointer`).
+    #[serde(default)]
+    pub input_modalities: Vec<String>,
+    /// How time pressure works in the app (e.g. `blocking-wait`, `none`).
+    #[serde(default)]
+    pub timing_pressure: Option<String>,
+    /// Whether information is carried by colour (`none`, …).
+    #[serde(default)]
+    pub colour_dependence: Option<String>,
+    /// Availability of text alternatives for non-text content (`full`, …).
+    #[serde(default)]
+    pub text_alternatives: Option<String>,
 }
 
 /// Multi-platform support declaration (`[platforms]` in `app.toml`).
@@ -141,6 +211,10 @@ pub struct Platforms {
     /// Explicit permission / capability names declared for this app.
     #[serde(default)]
     pub permissions: Vec<String>,
+    /// Optional transport suitability (`[platforms.transport]`, #21549):
+    /// how quickly the app needs updates and which carriers suit it.
+    #[serde(default)]
+    pub transport: Option<id_caps::transport_suitability::TransportSuitability>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -431,6 +505,9 @@ pub fn parse_app_manifest(source: &str, folder_name: &str) -> Result<AppManifest
             );
         }
         ensure_distinct_entries(&platforms.permissions, "platforms.permissions")?;
+        if let Some(transport) = &platforms.transport {
+            transport.validate()?;
+        }
     }
     if let Some(purity) = &manifest.app.purity {
         ensure!(
@@ -625,6 +702,10 @@ pub fn run_apps(apps: &[DiscoveredApp]) -> id_web::RunApps {
                         Some("single") => id_web::presentation::Pages::Single,
                         _ => id_web::presentation::Pages::Multi,
                     },
+                    transport: manifest
+                        .platforms
+                        .as_ref()
+                        .and_then(|platforms| platforms.transport.clone()),
                     root: Some(app.path.clone()),
                 };
                 (manifest.app.id.clone(), run)
@@ -878,6 +959,89 @@ route = "/tic-tac-toe"
             manifest.program.unwrap().source,
             Some(PathBuf::from("program/"))
         );
+        // No [accessibility] section: the declaration stays absent.
+        assert_eq!(manifest.accessibility, None);
+    }
+
+    #[test]
+    fn parses_accessibility_section() {
+        // The chip8 declaration (#18854), verbatim field values.
+        let source = format!(
+            "{MANIFEST}\n[accessibility]\ninput_modalities = [\"keypad\"]\ntiming_pressure = \"blocking-wait\"\ncolour_dependence = \"none\"\ntext_alternatives = \"full\"\n"
+        );
+        let manifest = parse_app_manifest(&source, "tic-tac-toe").unwrap();
+        let accessibility = manifest.accessibility.unwrap();
+        assert_eq!(accessibility.input_modalities, ["keypad"]);
+        assert_eq!(
+            accessibility.timing_pressure,
+            Some("blocking-wait".to_string())
+        );
+        assert_eq!(accessibility.colour_dependence, Some("none".to_string()));
+        assert_eq!(accessibility.text_alternatives, Some("full".to_string()));
+    }
+
+    #[test]
+    fn parses_and_carries_curator_section() {
+        let source = format!(
+            "{MANIFEST}\n[curator]\nnamespace = \"gemini/captures\"\nkinds = [\"gemini-page\", \"gemini-link\"]\nquota = 500\n"
+        );
+        let curator = parse_app_manifest(&source, "tic-tac-toe")
+            .unwrap()
+            .curator
+            .unwrap();
+        assert_eq!(curator.namespace, "gemini/captures");
+        assert_eq!(curator.kinds, ["gemini-page", "gemini-link"]);
+        assert_eq!(curator.quota, 500);
+        assert_eq!(
+            parse_app_manifest(MANIFEST, "tic-tac-toe").unwrap().curator,
+            None
+        );
+        let unknown = format!("{source}mandate = \"all\"\n");
+        assert!(parse_app_manifest(&unknown, "tic-tac-toe").is_err());
+    }
+
+    #[test]
+    fn checked_in_gemini_viewer_manifest_declares_its_curator_grant() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/gemini-viewer/app.toml");
+        let source = fs::read_to_string(path).unwrap();
+        let manifest = parse_app_manifest(&source, "gemini-viewer").unwrap();
+        assert!(manifest.curator.is_some());
+    }
+
+    #[test]
+    fn parses_and_carries_bridge_section() {
+        let source = format!(
+            "{MANIFEST}\n[bridge]\nnamespace = \"irc/messages\"\nkinds = [\"irc-message\", \"irc-reply\"]\nquota = 64\nchannels = [\"#id\"]\ncapture_ttl_seconds = 600\n"
+        );
+        let bridge = parse_app_manifest(&source, "tic-tac-toe")
+            .unwrap()
+            .bridge
+            .unwrap();
+        assert_eq!(bridge.namespace, "irc/messages");
+        assert_eq!(bridge.kinds, ["irc-message", "irc-reply"]);
+        assert_eq!(bridge.quota, 64);
+        assert_eq!(bridge.channels, ["#id"]);
+        assert_eq!(bridge.capture_ttl_seconds, 600);
+        assert_eq!(
+            parse_app_manifest(MANIFEST, "tic-tac-toe").unwrap().bridge,
+            None
+        );
+        let unknown = format!("{source}network = \"example-net\"\n");
+        assert!(parse_app_manifest(&unknown, "tic-tac-toe").is_err());
+    }
+
+    #[test]
+    fn checked_in_irc_manifest_declares_its_bridge() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/irc/app.toml");
+        let source = fs::read_to_string(path).unwrap();
+        let manifest = parse_app_manifest(&source, "irc").unwrap();
+        assert!(manifest.bridge.is_some());
+    }
+
+    #[test]
+    fn accessibility_section_rejects_unknown_fields() {
+        let source = format!("{MANIFEST}\n[accessibility]\nhearing_loop = true\n");
+        assert!(parse_app_manifest(&source, "tic-tac-toe").is_err());
     }
 
     #[test]
@@ -969,6 +1133,72 @@ route = "/tic-tac-toe"
         assert_eq!(run.client_side, ["index.html"]);
         assert_eq!(run.pages, id_web::presentation::Pages::Single);
         assert_eq!(run.root.as_deref(), Some(Path::new("/apps/tic-tac-toe")));
+    }
+
+    const TRANSPORT: &str = "\n[platforms.transport]\nlatency_class = \"realtime\"\ntarget_tick_hz = 20\nmax_comfortable_rtt_ms = 150\npreferred_carriers = [\"quic\", \"ws\"]\ndegraded_carriers = [\"poll\"]\n";
+
+    #[test]
+    fn parses_platforms_transport_section() {
+        use id_caps::transport_suitability::{DeliveryCarrier, LatencyClass};
+        let manifest =
+            parse_app_manifest(&format!("{MANIFEST}{TRANSPORT}"), "tic-tac-toe").unwrap();
+        let transport = manifest.platforms.unwrap().transport.unwrap();
+        assert_eq!(transport.latency_class, LatencyClass::Realtime);
+        assert_eq!(transport.target_tick_hz, Some(20));
+        assert_eq!(transport.degraded_carriers, [DeliveryCarrier::Poll]);
+        // No [platforms.transport]: the declaration stays absent.
+        let plain = parse_app_manifest(MANIFEST, "tic-tac-toe").unwrap();
+        assert!(plain.platforms.is_none());
+    }
+
+    #[test]
+    fn invalid_platforms_transport_is_refused() {
+        for (bad, replacement, expected) in [
+            (
+                "target_tick_hz = 20",
+                "target_tick_hz = 0",
+                "target_tick_hz",
+            ),
+            (
+                "degraded_carriers = [\"poll\"]",
+                "degraded_carriers = [\"ws\"]",
+                "both preferred and degraded",
+            ),
+            (
+                "latency_class = \"realtime\"",
+                "latency_class = \"warp\"",
+                "warp",
+            ),
+        ] {
+            let source = format!("{MANIFEST}{}", TRANSPORT.replace(bad, replacement));
+            let error = format!(
+                "{:#}",
+                parse_app_manifest(&source, "tic-tac-toe").unwrap_err()
+            );
+            assert!(error.contains(expected), "{replacement}: {error}");
+        }
+    }
+
+    #[cfg(feature = "web")]
+    #[test]
+    fn run_apps_carry_the_transport_declaration() {
+        let app = DiscoveredApp {
+            path: PathBuf::from("/apps/tic-tac-toe"),
+            manifest: parse_app_manifest(&format!("{MANIFEST}{TRANSPORT}"), "tic-tac-toe").unwrap(),
+        };
+        let apps = run_apps(&[app]);
+        let document = serde_json::to_value(&apps["tic-tac-toe"]).unwrap();
+        assert_eq!(document["transport"]["latency_class"], "realtime");
+        assert_eq!(
+            document["transport"]["preferred_carriers"],
+            serde_json::json!(["quic", "ws"])
+        );
+        let plain = DiscoveredApp {
+            path: PathBuf::from("/apps/tic-tac-toe"),
+            manifest: parse_app_manifest(MANIFEST, "tic-tac-toe").unwrap(),
+        };
+        let document = serde_json::to_value(&run_apps(&[plain])["tic-tac-toe"]).unwrap();
+        assert!(document.get("transport").is_none());
     }
 
     #[test]

@@ -247,6 +247,34 @@ class ResearchWorkflowTests(unittest.TestCase):
             [str(renamed)],
         )
 
+    def test_unscoped_check_rejects_named_package_missing_workflow_state(self):
+        """Oracle: a timestamped research package with main.md must have one state block."""
+        package = self.init()
+        main = package / "main.md"
+        main.write_text("# Research package without workflow state\n", encoding="utf-8")
+        result = self.cli("check", "--repo-root", self.root, ok=False)
+        self.assertIn("expected exactly one workflow state block", result.stderr)
+
+    def test_unscoped_check_rejects_duplicate_workflow_state_blocks(self):
+        """Oracle: a timestamped research package cannot have duplicate state blocks."""
+        package = self.init()
+        main = package / "main.md"
+        main.write_text(
+            main.read_text(encoding="utf-8") + f"\n{STATE_START}\n{{}}\n{STATE_END}\n",
+            encoding="utf-8",
+        )
+        result = self.cli("check", "--repo-root", self.root, ok=False)
+        self.assertIn("expected exactly one workflow state block", result.stderr)
+
+    def test_unscoped_check_excludes_standalone_research_record(self):
+        """Oracle: a dirname.md record without managed artifacts is not a workflow package."""
+        package = self.root / "docs/requests/2026-10-19T06-09-02Z_research_standalone"
+        package.mkdir()
+        record = package / f"{package.name}.md"
+        record.write_text("# Standalone research record\n", encoding="utf-8")
+        result = self.cli("check", "--repo-root", self.root)
+        self.assertEqual(json.loads(result.stdout)["packages"], [])
+
     def test_explicit_standalone_selection_still_rejects_missing_workflow(self):
         """Oracle: explicit package validation still requires main.md and workflow state."""
         result = self.check(self.standalone(), ok=False)

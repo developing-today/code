@@ -20,8 +20,37 @@
 // underlying GitHub, queue, claim/lease, session, Project and dispatch
 // facets stay separate in `facts`, so a lossy column mapping is always
 // explainable from the view itself.
+//
+// MOB-02 wiring (#9469 remainder): the column, its reason codes and
+// conflicts, and the claim fact come from the merged lifecycle policy
+// (`work-lifecycle-policy.ts`, #15697) — `buildLifecycleEvidence` maps
+// this projection's existing input facets onto `LifecycleEvidence`,
+// and `projectWorkView` reports `projectLifecycleColumn`'s verdict.
+// The projection keeps no second precedence implementation.
+
+import {
+  projectLifecycleColumn,
+  toClaimInput,
+  type BrokerTaskRead,
+  type LifecycleEvidence,
+  type LifecyclePolicyOptions,
+  type Read,
+  type RemoteRead,
+  type SessionReadback,
+} from "./work-lifecycle-policy.ts";
 
 export const WORK_VIEW_SCHEMA_VERSION = "pm_work_view/v1";
+
+/** Staleness bounds handed to the MOB-02 policy. Broker/session bounds
+ *  follow the five-minute source-read default in design §11 Q1 (#9469).
+ *  The policy itself reads no clock and no config. */
+export const LIFECYCLE_STALE_AFTER_MS: LifecyclePolicyOptions["stale_after_ms"] = {
+  fleet_broker: 5 * 60_000,
+  session_adapter: 5 * 60_000,
+  github: 15 * 60_000,
+  project: 15 * 60_000,
+  policy: 15 * 60_000,
+};
 
 export type FactFreshness = "live" | "stale" | "error" | "absent";
 
@@ -75,6 +104,10 @@ export interface ClaimInput {
 export interface WorkProjectionInput {
   work: { authority_id: string; work_id: string };
   generated_at: string;
+  /** Observation time of the source broker read supplying queue/claim.
+   *  Preserve across cached/delayed projections; never use generated_at.
+   *  Missing/invalid timestamps retain evidence but cannot promote work. */
+  broker_observed_at?: string;
   source_refs?: SourceRef[];
   revisions?: {
     fleet_work_version?: string;
@@ -168,6 +201,177 @@ export interface WorkView {
   freshness: { state: FactFreshness; facets: Record<string, FactFreshness> };
 }
 
+/** The projection input carries no session id; the binding and the
+ *  readback are represented with one projection-local id derived from
+ *  the session's provider. Whether the binding is *verified* is carried
+ *  by `ClaimInput.session_binding` (the caller's readback attestation),
+ *  never by the id. */
+function projectionSessionId(input: WorkProjectionInput): string | null {
+  const s = input.session;
+  if (!s || ("state" in s && s.state === "none" && !("value" in s))) return null;
+  return `projection-session:${(s as Sourced<{ provider: string }>).value.provider}`;
+}
+
+function sourcedRead<T, U>(input: Sourced<T> | undefined, now: string, convert: (value: T) => U): Read<U> {
+  if (!input) return { state: "absent", reason: "not_sourced" };
+  if (input.freshness === "error") {
+    return { state: "error", source: input.source, observed_at: input.observed_at ?? null, error_code: "source_error" };
+  }
+  const out: Extract<Read<U>, { state: "present" }> = {
+    state: "present",
+    value: convert(input.value),
+    source: input.source,
+    observed_at: input.observed_at ?? now,
+  };
+  if (input.freshness === "stale") out.freshness_hint = "stale";
+  return out;
+}
+
+function boolRead(value: boolean | undefined, source: string, now: string): Read<boolean> {
+  return value === undefined
+    ? { state: "absent", reason: "not_sourced" }
+    : { state: "present", value, source, observed_at: now };
+}
+
+/** Build the MOB-02 `LifecycleEvidence` from the existing projection
+ *  input (#9469 wiring remainder). Every mapping is a restatement of a
+ *  facet the caller already supplied — nothing is fetched, guessed or
+ *  synthesized beyond the two documented encodings:
+ *  - queue/claim facets restated as the broker task read: parked and
+ *    blocked win the stored status, a claim is `claimed`, a bare queue
+ *    facet is `queued`. `ClaimInput.fresh` is the caller's attestation
+ *    that the authoritative claim read is fresh, encoded the way the
+ *    policy judges liveness (record §3.1 step 3): a lease expiring one
+ *    broker bound after the read when fresh, at the read when not.
+ *  - the single session facet restated as a one-entry adapter readback
+ *    whose `bound_work` names this work exactly when the caller attests
+ *    `session_binding: "verified"`. */
+export function buildLifecycleEvidence(input: WorkProjectionInput): LifecycleEvidence {
+  const now = input.generated_at;
+  // Read<T> requires a string. Empty means unknown, which the policy
+  // treats as stale; substituting projection time would renew old evidence.
+  const brokerObservedAt = input.broker_observed_at ?? "";
+  const brokerObservedMs = Date.parse(brokerObservedAt);
+  const q = input.queue;
+  const c = input.claim;
+  const hardBlockers = [...(q?.hard_blocker_refs ?? [])].sort();
+
+  let broker: Read<BrokerTaskRead | null>;
+  if (!q && !c) {
+    broker = { state: "absent", reason: "not_sourced" };
+  } else {
+    const status = q?.parked
+      ? "parked"
+      : q?.blocked === true || hardBlockers.length > 0
+        ? "blocked"
+        : c?.state === "claimed"
+          ? "claimed"
+          : "queued";
+    // Even a parseable observation can overflow Date when the bound is
+    // added. An unrepresentable compatibility lease cannot prove liveness.
+    const leaseDate = new Date(brokerObservedMs + LIFECYCLE_STALE_AFTER_MS.fleet_broker);
+    const compatibilityLeaseUntil =
+      c?.fresh === true && Number.isFinite(leaseDate.getTime()) ? leaseDate.toISOString() : brokerObservedAt;
+    const task: BrokerTaskRead = {
+      task_id: input.work.work_id,
+      status,
+      worker_id: c?.worker ?? null,
+      lane_id: c?.lane ?? null,
+      lease_until: c?.state === "claimed" ? compatibilityLeaseUntil : null,
+      attempts: 0,
+      max_attempts: 1,
+      manual_only: q?.manual_only === true,
+      park: q?.parked
+        ? {
+            park_kind: null,
+            wait_kind: null,
+            reason: q.parked.reason,
+            checkpoint_ref: q.parked.checkpoint_ref ?? null,
+            not_before: null,
+          }
+        : null,
+      block:
+        q?.blocked === true || hardBlockers.length > 0
+          ? { reason_class: null, blocked_deps: hardBlockers, dep_blocked_until: null }
+          : null,
+      binding: {
+        progress_session_id: c?.state === "claimed" ? projectionSessionId(input) : null,
+        ledger_session_id: "not_read",
+      },
+      eligibility: {
+        state:
+          q?.manual_only === true
+            ? "manual_only"
+            : q?.eligible === true && hardBlockers.length === 0
+              ? "eligible"
+              : "ineligible",
+        reason_codes: [],
+        hard_blocker_refs: hardBlockers,
+      },
+    };
+    broker = { state: "present", value: task, source: "fleet-queue", observed_at: brokerObservedAt };
+  }
+
+  const sessionSourced =
+    input.session && "value" in input.session
+      ? (input.session as Sourced<{ provider: string; state: string }>)
+      : undefined;
+  const sessions: Read<SessionReadback[]> = sourcedRead(sessionSourced, now, (v) => {
+    const state: SessionReadback["state"] =
+      v.state === "terminal"
+        ? "terminal"
+        : v.state === "active"
+          ? "active"
+          : v.state === "idle"
+            ? "idle"
+            : v.state === "awaiting_input"
+              ? "awaiting_input"
+              : "unknown";
+    return [
+      {
+        session_id: projectionSessionId(input) ?? `projection-session:${v.provider}`,
+        provider: v.provider,
+        bound_work: input.claim?.session_binding === "verified" ? { ...input.work } : null,
+        state,
+        last_activity_at: now,
+      },
+    ];
+  });
+
+  const remote: Read<RemoteRead> = sourcedRead(
+    input.github_state,
+    now,
+    (v): RemoteRead =>
+      v === "merged"
+        ? { issue_state: null, prs: [{ locator: input.work.work_id, state: "merged", draft: false }], follow_ups: [] }
+        : { issue_state: v, prs: [], follow_ups: [] },
+  );
+
+  return {
+    work: input.work,
+    broker,
+    sessions,
+    remote,
+    project_status: sourcedRead(input.project_status, now, (v) => v),
+    completion:
+      input.completion === undefined
+        ? { state: "absent", reason: "not_sourced" }
+        : {
+            state: "present",
+            value: { verified_terminal_receipt: input.completion.verified_terminal_receipt, receipt_ref: null },
+            source: "completion-policy",
+            observed_at: now,
+          },
+    policy: {
+      high_or_above: boolRead(q?.high_or_above, "fleet-queue", brokerObservedAt),
+      explicitly_prepared: boolRead(q?.explicitly_prepared, "fleet-queue", brokerObservedAt),
+      owner_assigned: boolRead(q?.owner_assigned, "fleet-queue", brokerObservedAt),
+      triage_required: boolRead(input.triage_required, "projection-input", now),
+    },
+    dispatch_directive: sourcedRead(input.dispatch_directive, now, (v) => v),
+  };
+}
+
 function toFact<T>(input: Sourced<T> | undefined): Fact<T> {
   if (!input) return { state: "absent", freshness: "absent" };
   const freshness = input.freshness ?? "live";
@@ -226,15 +430,27 @@ export function projectWorkView(
     hard_blocker_refs: hardBlockers,
   };
 
-  const claimFresh = input.claim?.state === "claimed" && input.claim.fresh === true;
+  // MOB-02 wiring (#9469): the lifecycle policy decides the column,
+  // the reason codes, the conflicts and the claim binding from the
+  // evidence built out of this input. `facts.claim` is the policy's
+  // verdict restated through `toClaimInput`; the session fact is shown
+  // as a bound session only when the policy's binding verdict is
+  // verified. `do_now` remains a preserved fact, never a bypass: the
+  // policy's precedence (held work is never promoted) handles it.
+  const lifecycle = projectLifecycleColumn(buildLifecycleEvidence(input), {
+    now: input.generated_at,
+    stale_after_ms: LIFECYCLE_STALE_AFTER_MS,
+  });
+  const claimInput = toClaimInput(lifecycle.claim_binding, input.claim?.worker, input.claim?.lane);
   const claim: WorkView["facts"]["claim"] =
-    input.claim?.state === "claimed"
+    claimInput.state === "claimed"
       ? {
-          value: claimFresh ? "claimed" : "claimed_unverified",
+          value: claimInput.fresh ? "claimed" : "claimed_unverified",
           source: "fleet-queue",
-          freshness: "live",
-          worker: input.claim.worker,
-          lane: input.claim.lane,
+          observed_at: input.broker_observed_at,
+          freshness: lifecycle.stale_facets.includes("broker") ? "stale" : "live",
+          worker: claimInput.worker,
+          lane: claimInput.lane,
         }
       : { state: "unclaimed", freshness: "live" };
 
@@ -244,10 +460,10 @@ export function projectWorkView(
   } else {
     const s = input.session as Sourced<{ provider: string; state: string }>;
     session =
-      input.claim?.session_binding === "verified"
+      lifecycle.claim_binding.session_binding === "verified"
         ? toFact({ ...s, value: `${s.value.provider}:${s.value.state}` })
         : { state: "binding_unknown", freshness: "live" };
-    if (input.claim?.session_binding !== "verified") {
+    if (lifecycle.claim_binding.session_binding !== "verified") {
       conflicts.push({
         code: "claimed_binding_unknown",
         detail: "session present but the task/session binding is not verified by readback",
@@ -255,70 +471,15 @@ export function projectWorkView(
     }
   }
 
-  // Column projection, in precedence order. Parked/blocked keep their
-  // state and reason; urgency or owner assignment never promotes them.
-  const parked = input.queue?.parked ?? null;
-  const blocked = input.queue?.blocked === true || hardBlockers.length > 0;
-  const verifiedDone = input.completion?.verified_terminal_receipt === true;
-  const terminalSignal = ("value" in github && (github.value === "closed" || github.value === "merged")) || false;
-
-  let column: BoardColumn;
-  if (parked) {
-    column = "Parked";
-    reasons.add("parked_with_reason");
-  } else if (blocked) {
-    column = "Blocked";
-    reasons.add(hardBlockers.length > 0 ? "hard_blockers_present" : "queue_blocked");
-  } else if (verifiedDone) {
-    // A verified receipt projects Done only when no held facet
-    // contradicts it (MOB-02 R1..R3): parked/blocked keep their column.
-    column = "Done";
-    reasons.add("verified_terminal_receipt");
-  } else if (
-    claimFresh &&
-    input.claim?.session_binding === "verified" &&
-    "value" in session &&
-    session.freshness === "live" &&
-    !session.value.endsWith(":terminal")
-  ) {
-    column = "In Progress";
-    reasons.add("fresh_authoritative_claim");
-    reasons.add("verified_session_binding");
-  } else if (terminalSignal) {
-    // Terminal signal without a verified receipt: Review pending the
-    // completion policy's verified receipt (MOB-02 R5), never Done and
-    // never Backlog.
-    column = "Review";
-    reasons.add("completion_unverified");
-    conflicts.push({
-      code: "completion_unverified",
-      detail: "closed/merged signal present but no verified terminal receipt from the completion policy",
-    });
-  } else if (
-    eligible &&
-    !manualOnly &&
-    (input.queue?.high_or_above === true ||
-      input.queue?.explicitly_prepared === true ||
-      input.queue?.owner_assigned === true)
-  ) {
-    column = "Ready";
-    reasons.add(
-      input.queue?.high_or_above
-        ? "eligible_high_or_above"
-        : input.queue?.explicitly_prepared
-          ? "explicitly_prepared"
-          : "owner_assigned",
-    );
-  } else if (input.triage_required === true) {
-    column = "Inbox/Triage";
-    reasons.add("triage_required");
-  } else {
-    column = "Backlog";
-    reasons.add(manualOnly ? "manual_only_excluded_from_automatic_claim" : "not_ready");
+  // The v1 view's column is non-nullable; the policy's R0 null (a
+  // failed broker read, or nothing sourced at all) surfaces here as
+  // Backlog with the policy's own reason codes preserved, so the
+  // collapse is visible in the view rather than silent.
+  const column: BoardColumn = lifecycle.column ?? "Backlog";
+  for (const r of lifecycle.reason_codes) reasons.add(r);
+  for (const c of lifecycle.conflicts) {
+    if (!conflicts.some((x) => x.code === c.code)) conflicts.push({ code: c.code, detail: c.detail });
   }
-  // do_now is a one-shot directive, never a bypass: it is preserved as
-  // a fact above and deliberately does not change the column when the
-  // item is manual_only, parked or blocked (handled by precedence).
 
   // Source refs: dedupe on the stable triple only; equal resource
   // numbers under different repository ids stay distinct.

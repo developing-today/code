@@ -6,3 +6,5 @@ A platform-agnostic Roc CHIP-8 virtual machine and debugger with 4 KB memory, bu
 - `roc-world` target: `program/main.roc`
 - `roc-web-wasm` target: `web/main.roc`
 - `roc-stdio` line target: `stdio/main.roc`
+
+A debugger can advance the delay and sound timers independently of instructions with `{"kind":"Tick","count":N}` (elapsed 60 Hz ticks; omitted count means one) or the `tick` line command (one tick). Timer values stop at zero. The VM has no implicit wall clock; adapters can supply elapsed ticks without changing instruction-step timing.

@@ -1987,3 +1987,55 @@ length as far as the history goes. Copy and Share give it as text.
 hand from a small history written out in the test. Fourteen faults
 planted, the one survivor closed (every feature listed instead of the
 latest three).
+
+## 2026-12-03T13:30:39Z Feature: the owner's choices on a prompt, filed through the edge queue door
+
+Asked for (2026-11-24): filing a queue task from the app with no
+machine, at the top by default, with urgency, importance and a due day
+in sight and the blockers, a note and a metadata map folded away.
+
+Between the asking and this entry main gained the edge queue door
+(#13490): Cloudflare files a prompt's task through the shared enqueue
+verb, and cancels and unblocks tasks. A first version of this work
+carried its own port of the broker's enqueue; it was dropped for the
+door, and what is added here sits on it.
+
+What was built:
+
+- `src/filing.ts`: the choices, checked and said. Urgency
+  (now/today/week/later) and importance (critical/high/normal/low) are
+  each a step down the queue's scale, so the two are its one claim
+  number: 10 for now and critical, 90 for whenever and low.
+- A plain send makes the packet and the issue it always made. Any other
+  place is labelled `priority/<category>` and not `expedite`: the queue
+  moves a task whose issue carries `expedite` to the expedite band (15)
+  whatever its packet says.
+- What it waits for: the queue has no verb that blocks a task nobody
+  holds, so the task is filed as `block` leaves one. At the edge that is
+  the enqueue verb's row with the block's columns laid over it, in the
+  door's one transaction, with the `blocked` event after the verb's own.
+  On a machine the fleet binary files it queued and one guarded change
+  (`Ops.holdFiled`) leaves it waiting, only while it is still queued and
+  nobody has it; the answer says when that was too late.
+- Held for a machine (the store did not answer), a prompt carries his
+  choices, and `prompt.enqueue` checks them again and files as he chose.
+- Intake's triage tasks are filed through the door too; before, they
+  always waited for a machine.
+- The door handed every filing over completed work to a machine, because
+  the shared verb has no #13091 rule. The native broker has since made
+  triage its exception (#16349): a triage re-filing over completed
+  triage files a fresh task linked to the one before, which is what the
+  shared verb does. So the door now re-files triage itself, and a reply
+  on a finished prompt needs no machine. Other kinds are still handed
+  over.
+- The app: the two choices and the day in sight, the rest in a fold,
+  only what changed sent, and an answer that says where the task went
+  in, whether it waits, or that a machine will file it.
+
+Held true by: the shared verbs as oracles (`test/queue-door.test.ts`,
+`test/edge-queue-door.test.ts`: the block's row and event, the recheck
+freeing the row this side wrote, the re-filing over completed triage),
+the queue's own validation for every pair of choices
+(`test/filing.test.ts`), the app's checks against the server's
+(`test/ask-options.test.ts`), and two checks in the real Worker runtime
+(`scripts/edge-smoke.ts`).

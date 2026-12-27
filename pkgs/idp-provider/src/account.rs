@@ -1,7 +1,8 @@
-//! The pending-claim approval surface (#13972 §4, #16655):
-//! `GET /account/pending`, `POST /account/pending/approve`,
-//! `POST /account/pending/reject` — and, below, the passkey
-//! binding + attachment surface (#17188, slice 2 of #13973)
+//! The account session surface: linked-door status and retained
+//! identity history (`GET /account/links`, #13415), pending-claim
+//! approval (`GET /account/pending`, `POST /account/pending/approve`,
+//! `POST /account/pending/reject`, #13972 §4/#16655), and, below, the
+//! passkey binding + attachment surface (#17188, slice 2 of #13973)
 //! under `/account/passkeys`, on the same session discipline.
 //!
 //! Every act here requires an account session (see `session.rs`):
@@ -22,10 +23,12 @@
 //! account's session); every attempt on the surface is rate-limited
 //! per account before any store work happens.
 
-use crate::flow::{FlowState, denied, err_json};
+use crate::flow::{FlowState, denied, err_json, with_session_cookie};
 use crate::passkeys::{BINDING_PATH, BINDING_STANDALONE, PasskeyRow};
 use crate::registry::random_b64url;
-use crate::session::{Session, session_token_from_cookie};
+use crate::session::{
+    SESSION_ESTABLISH_LIMIT, SESSION_ESTABLISH_WINDOW_SECS, Session, session_token_from_cookie,
+};
 use axum::{
     Json,
     extract::{Form, State},
@@ -38,7 +41,7 @@ use serde::Deserialize;
 pub const ACCOUNT_ACT_LIMIT: u32 = 30;
 pub const ACCOUNT_ACT_WINDOW_SECS: i64 = 60;
 
-fn flow_or_503(st: &crate::AppState) -> Result<&FlowState, Response> {
+pub(crate) fn flow_or_503(st: &crate::AppState) -> Result<&FlowState, Response> {
     st.flow.as_deref().ok_or_else(|| {
         err_json(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -51,7 +54,7 @@ fn flow_or_503(st: &crate::AppState) -> Result<&FlowState, Response> {
 /// Resolve the caller's account session from the cookie header.
 /// A missing, unknown, or expired session is a denial, audited
 /// like every other denied attempt on the provider.
-fn require_session(flow: &FlowState, headers: &HeaderMap) -> Result<Session, Response> {
+pub(crate) fn require_session(flow: &FlowState, headers: &HeaderMap) -> Result<Session, Response> {
     let token = headers
         .get(header::COOKIE)
         .and_then(|v| v.to_str().ok())
@@ -74,7 +77,7 @@ fn require_session(flow: &FlowState, headers: &HeaderMap) -> Result<Session, Res
 /// The surface-wide rate limit: checked after the session (the
 /// budget is per account) and before any store work, so denied and
 /// malformed attempts consume budget exactly like successful ones.
-fn rate_limit(flow: &FlowState, session: &Session) -> Result<(), Response> {
+pub(crate) fn rate_limit(flow: &FlowState, session: &Session) -> Result<(), Response> {
     if flow.rate_limiter.allow(
         "account",
         &session.account_id,
@@ -142,6 +145,64 @@ pub async fn pending_list(State(st): State<crate::AppState>, headers: HeaderMap)
             "subject": r.subject,
             "claimed_via": r.claimed_via,
             "claimed_at": r.claimed_at,
+        })).collect::<Vec<_>>(),
+    }))
+    .into_response()
+}
+
+/// `GET /account/links` (#13415): the session's account lists every
+/// identity row it has ever had — active doors, pending claims, and
+/// the retained unlinked history — with each row's status and link
+/// timestamps. Same discipline as `/account/pending`: a missing
+/// session is a 401 denial (audited), and the read is rate-limited
+/// per account before any store work.
+pub async fn links_list(State(st): State<crate::AppState>, headers: HeaderMap) -> Response {
+    let flow = match flow_or_503(&st) {
+        Ok(f) => f,
+        Err(resp) => return resp,
+    };
+    let session = match require_session(flow, &headers) {
+        Ok(s) => s,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = rate_limit(flow, &session) {
+        return resp;
+    }
+    let links = match flow.identities.links_for_account(&session.account_id) {
+        Ok(rows) => rows,
+        Err(_) => {
+            return err_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "identity store unavailable",
+            );
+        }
+    };
+    if flow
+        .audit
+        .record(
+            "account",
+            "allowed",
+            "links_listed",
+            "",
+            &session.identity_key,
+        )
+        .is_err()
+    {
+        return err_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "audit write failed",
+        );
+    }
+    Json(serde_json::json!({
+        "account_id": session.account_id,
+        "links": links.iter().map(|r| serde_json::json!({
+            "provider": r.provider,
+            "subject": r.subject,
+            "status": r.status,
+            "linked_at": r.linked_at,
+            "unlinked_at": r.unlinked_at,
         })).collect::<Vec<_>>(),
     }))
     .into_response()
@@ -328,7 +389,13 @@ fn passkey_json(row: &PasskeyRow) -> serde_json::Value {
 
 fn audit_passkey(flow: &FlowState, session: &Session, event: &str) -> Result<(), Response> {
     flow.audit
-        .record("account/passkeys", "allowed", event, "", &session.identity_key)
+        .record(
+            "account/passkeys",
+            "allowed",
+            event,
+            "",
+            &session.identity_key,
+        )
         .map_err(|_| {
             err_json(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -588,6 +655,288 @@ pub async fn passkeys_register_finish(
         return resp;
     }
     Json(passkey_json(&row)).into_response()
+}
+
+// ----------------------------------------------------------------
+// Passkey session establishment (#18178, slice 3 of #13973):
+// `POST /account/passkeys/login/begin`,
+// `POST /account/passkeys/login/finish`.
+//
+// The one surface in this module that does NOT require an
+// account session — it establishes one. A verified passkey
+// assertion mints the same session a door login mints (same
+// store, same cookie, same per-identity establishment rate
+// limit, via `FlowState::establish_session_cookie`), scoped by
+// the credential's binding (#13973 §5.3): a standalone passkey
+// alone reaches the account session; a path-bound passkey
+// reaches sessions for exactly its attached providers — the
+// finish step names the sign-in path the assertion is presented
+// under, and any other path is a denial. Begin is rate-limited
+// per account under the establishment budget, so challenge
+// minting cannot be farmed either. Every outcome is audited:
+// denials through `denied`, establishments in the provider
+// audit record and in the passkey store's own history
+// (`passkey_auth` / `passkey_auth_denied`, actor
+// `passkey-login`).
+// ----------------------------------------------------------------
+
+/// The actor stamped into the passkey history for assertions
+/// presented to the login surface.
+const PASSKEY_LOGIN_ACTOR: &str = "passkey-login";
+
+#[derive(Debug, Default, Deserialize)]
+pub struct LoginBeginParams {
+    pub account_id: Option<String>,
+}
+
+pub async fn passkeys_login_begin(
+    State(st): State<crate::AppState>,
+    Form(p): Form<LoginBeginParams>,
+) -> Response {
+    let flow = match flow_or_503(&st) {
+        Ok(f) => f,
+        Err(resp) => return resp,
+    };
+    let account_id = p.account_id.clone().unwrap_or_default();
+    if account_id.is_empty() {
+        return denied(
+            flow,
+            "account/passkeys/login/begin",
+            "missing_account_id",
+            "",
+            "",
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "account_id is required",
+        );
+    }
+    if !flow.rate_limiter.allow(
+        "passkey-login",
+        &account_id,
+        SESSION_ESTABLISH_LIMIT,
+        SESSION_ESTABLISH_WINDOW_SECS,
+    ) {
+        return denied(
+            flow,
+            "account/passkeys/login/begin",
+            "rate_limited",
+            "",
+            &account_id,
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "too many passkey login attempts; try again shortly",
+        );
+    }
+    let (rcr, state) = match flow.passkeys.begin_authentication(&account_id) {
+        Ok(pair) => pair,
+        Err(_) => {
+            // An account with no active passkey (or no such
+            // account) cannot start; the answer does not say
+            // which, so the surface is not an account oracle.
+            return denied(
+                flow,
+                "account/passkeys/login/begin",
+                "no_active_passkey",
+                "",
+                &account_id,
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "passkey login cannot be started for this account",
+            );
+        }
+    };
+    let handle = random_b64url(32);
+    match flow.pending_passkey_authentications.lock() {
+        Ok(mut map) => {
+            map.insert(handle.clone(), state);
+        }
+        Err(_) => {
+            return err_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "passkey authentication state unavailable",
+            );
+        }
+    }
+    if flow
+        .audit
+        .record(
+            "account/passkeys/login",
+            "allowed",
+            "passkey_login_begun",
+            "",
+            &account_id,
+        )
+        .is_err()
+    {
+        return err_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "audit write failed",
+        );
+    }
+    Json(serde_json::json!({
+        "handle": handle,
+        "request_challenge": rcr,
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct LoginFinishParams {
+    pub handle: Option<String>,
+    /// The sign-in path the assertion is presented under (a
+    /// provider name). Required for path-bound passkeys —
+    /// the session is established for exactly that provider
+    /// when the credential is attached to it; ignored for
+    /// standalone passkeys, which bind to the account only.
+    pub provider: Option<String>,
+    /// The authenticator's `PublicKeyCredential`, as a JSON
+    /// string (mirrors the registration finish surface).
+    pub credential: Option<String>,
+}
+
+pub async fn passkeys_login_finish(
+    State(st): State<crate::AppState>,
+    Form(p): Form<LoginFinishParams>,
+) -> Response {
+    let flow = match flow_or_503(&st) {
+        Ok(f) => f,
+        Err(resp) => return resp,
+    };
+    let handle = p.handle.clone().unwrap_or_default();
+    let state = match flow.pending_passkey_authentications.lock() {
+        Ok(mut map) => map.remove(&handle),
+        Err(_) => None,
+    };
+    let Some(state) = state else {
+        return denied(
+            flow,
+            "account/passkeys/login/finish",
+            "unknown_authentication_handle",
+            "",
+            "",
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "unknown or already-used authentication handle",
+        );
+    };
+    let credential_json = p.credential.clone().unwrap_or_default();
+    let response: webauthn_rs::prelude::PublicKeyCredential =
+        match serde_json::from_str(&credential_json) {
+            Ok(r) => r,
+            Err(_) => {
+                return denied(
+                    flow,
+                    "account/passkeys/login/finish",
+                    "malformed_credential",
+                    "",
+                    "",
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "credential is not an authentication response",
+                );
+            }
+        };
+    let provider = p.provider.clone().filter(|v| !v.trim().is_empty());
+    let (row, identity_key) = match flow.passkeys.finish_authentication_for_session(
+        &state,
+        &response,
+        provider.as_deref(),
+        PASSKEY_LOGIN_ACTOR,
+    ) {
+        Ok(pair) => pair,
+        Err(_) => {
+            return denied(
+                flow,
+                "account/passkeys/login/finish",
+                "passkey_login_failed",
+                "",
+                "",
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "passkey assertion did not establish a session",
+            );
+        }
+    };
+    // One passkey never satisfies a two-factor policy (#13974): an
+    // account with an active policy gets its account session only
+    // from a sign-in that satisfied both factors. A policy that
+    // cannot be read denies, as the sign-in gate does.
+    let policy_account = flow
+        .identities
+        .resolve_account_id(&row.account_id)
+        .unwrap_or_else(|_| row.account_id.clone());
+    let policy = match flow.factor_policies.as_deref() {
+        Some(store) => store.policy(&policy_account),
+        None => Err("factor policy store unavailable".to_string()),
+    };
+    match policy {
+        Ok(None) => {}
+        Ok(Some(_)) => {
+            return denied(
+                flow,
+                "account/passkeys/login/finish",
+                "factor_policy_requires_second_factor",
+                "",
+                &identity_key,
+                StatusCode::FORBIDDEN,
+                "access_denied",
+                "this account signs in with two factors; a passkey alone does not open an account session",
+            );
+        }
+        Err(_) => {
+            return denied(
+                flow,
+                "account/passkeys/login/finish",
+                "factor_policy_unavailable",
+                "",
+                &identity_key,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "factor policy could not be read",
+            );
+        }
+    }
+    // The same establishment path as a door login: per-identity
+    // rate limit, the shared session store, the same cookie.
+    let Some(cookie) = flow.establish_session_cookie(
+        &identity_key,
+        &row.account_id,
+        vec![crate::factors::Factor::passkey(&row.credential_id)],
+    ) else {
+        return denied(
+            flow,
+            "account/passkeys/login/finish",
+            "session_establish_failed",
+            "",
+            &identity_key,
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "session establishment is rate-limited or unavailable; try again shortly",
+        );
+    };
+    if flow
+        .audit
+        .record(
+            "account/passkeys/login",
+            "allowed",
+            "passkey_session_established",
+            "",
+            &identity_key,
+        )
+        .is_err()
+    {
+        return err_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "audit write failed",
+        );
+    }
+    let mut body = passkey_json(&row);
+    body["account_id"] = serde_json::Value::String(row.account_id.clone());
+    body["identity_key"] = serde_json::Value::String(identity_key);
+    with_session_cookie(Json(body).into_response(), Some(cookie))
 }
 
 #[derive(Debug, Default, Deserialize)]

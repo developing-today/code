@@ -16,10 +16,55 @@ launch, and you launch nothing.
 ## EXECUTION
 
 The deterministic implementation of these steps is
-`pm-stack/opencode-claimant/claimant.py`. A fire EXECUTES it
-(`python3 pm-stack/opencode-claimant/claimant.py`, run from the
-primary clone) and reports from its fire-log line; it does not
-improvise the steps by hand. Inside a fire, claimant.py launches
+`pm-stack/opencode-claimant/claimant.py`. Every ordinary fire MUST execute
+this bootstrap exactly (via `python3 -` and a quoted heredoc containing the
+Python below), then report its exit status and fire-log line. Do not run
+claimant.py from the primary clone: #8170 deliberately refuses it. The
+primary `~/git/code` supplies only the existing scratch helper, which fetches
+`origin/main` and creates a unique, token-owned clean task worktree. Execute
+the claimant from that tree, never from shared primary dirt. Do not edit the
+mode file, bypass the claimant lock, or perform claims/binds by hand.
+
+```python
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+home = os.environ.get("HOME", "")
+if not home.strip():
+    raise SystemExit("HOME is required for the scheduled claimant bootstrap")
+repo = Path(home) / "git/code"
+helper = repo / "bin/scratch-worktree.mjs"
+owned = json.loads(subprocess.check_output([
+    "node", str(helper), "add", "--repo", str(repo),
+    "--prefix", "opencode-claimant", "--base", "origin/main",
+], text=True))
+try:
+    # -B keeps imports from dirtying the scratch tree with __pycache__.
+    try:
+        result = subprocess.run([
+            "python3", "-B", "pm-stack/opencode-claimant/claimant.py",
+        ], cwd=owned["path"])
+        exit_code = result.returncode
+    except OSError as exc:
+        print(f"Could not start claimant in owned scratch worktree: {exc}", file=sys.stderr)
+        exit_code = 1
+finally:
+    # Token + clean-tree checks are authoritative; never force cleanup.
+    cleanup = subprocess.run([
+        "node", str(helper), "remove", "--path", owned["path"],
+        "--token", owned["token"],
+    ])
+    if cleanup.returncode:
+        print("Claimant scratch cleanup refused; preserve tree for inspection", file=sys.stderr)
+raise SystemExit(exit_code)
+```
+
+The bootstrap preserves the child's exit status, mode-file semantics and
+single-instance locking. If another fire holds the lock, accept its ordinary
+`already_running` result; do not retry or bypass it. Inside a fire, claimant.py launches
 distinct candidates one at a time, under a single-instance lock
 (an exclusive flock on ~/.local/state/opencode-claimant/claimant.lock;
 a second fire exits with fire-log reason `already_running`);
@@ -81,7 +126,8 @@ outage is recoverable, a double-launch's damage is not.
   predate the worker session and carry no stamp; the session's
   own claims are the stamped ones.
 - Candidate discovery: `python3 pm-stack/opencode-claimant/poll.py`
-  (run from the primary clone `~/git/code`). It prints JSON: tasks that
+  (the claimant owns this step; do not run a separate discovery from the
+  primary clone). It prints JSON: tasks that
   are claimed, lane-assigned `opencode` in their progress, and carry no
   bound `session_id` yet — the unbound launches this task exists to
   close — plus the live root-session count for the cap, plus a

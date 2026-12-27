@@ -1,0 +1,7 @@
+# Keep the standalone stage-1 tool on the Atlas workspace's stable toolchain.
+# The repository-wide target toolchain is a newer nightly; Turso 0.8.4's
+# branches dependency is not compatible with that nightly's intrinsic API.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt"]
+profile = "minimal"

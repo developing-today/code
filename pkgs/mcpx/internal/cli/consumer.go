@@ -454,8 +454,8 @@ func (a *App) CmdPrompt(ctx context.Context, args []string) error {
 	run := fs.Bool("run", false, "run the script instead of returning it, the same as --autonomy run")
 	autonomy := fs.String("autonomy", "", "propose returns the script; run executes it (default: prompt.autonomy)")
 	session := fs.String("session", "", "session key")
-	provider := fs.String("provider", "", "model provider to generate with, overriding the daemon's repair.provider for this request")
-	model := fs.String("model", "", "model to generate with, overriding the daemon's repair.model for this request")
+	provider := fs.String("provider", "", "model provider to generate with, overriding legacy repair.provider for this request")
+	model := fs.String("model", "", "model or profile for this prompt, overriding prompt.model/model.default; repair.model may override script repair")
 	set := newRepeatable()
 	fs.Var(set, "set", "placeholder value for a matched recipe, key=value; repeatable")
 	if err := parseFlags(a, fs, args); err != nil {

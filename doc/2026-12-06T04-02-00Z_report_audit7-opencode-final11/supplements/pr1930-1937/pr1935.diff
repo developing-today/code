@@ -1,0 +1,71 @@
+diff --git a/packages/ai/src/protocols/antigravity.ts b/packages/ai/src/protocols/antigravity.ts
+index c37126e71f02c..47b2fcd194c94 100644
+--- a/packages/ai/src/protocols/antigravity.ts
++++ b/packages/ai/src/protocols/antigravity.ts
+@@ -295,13 +295,22 @@ export const convertSchema = (schema: unknown, anthropic = false) => {
+   // allOf/not-only root (#1667): allOf composes its branches (a string
+   // branch plus a forced OBJECT is unsatisfiable), and `not` negates its
+   // subschema against every type, so OBJECT would narrow "not a string"
+-  // to objects only.
++  // to objects only. The same holds for an enum-only root (#1901): the
++  // enum enumerates the allowed values verbatim, so a forced OBJECT makes
++  // a non-object enum unsatisfiable (an object enum is already fully
++  // enumerated, so it needs no OBJECT either). An items/prefixItems-only
++  // root (#1901) describes an array: its element keywords constrain
++  // arrays only, so a forced OBJECT strands them on a root they can
++  // never reach.
+   if (
+     converted.type === undefined &&
+     converted.anyOf === undefined &&
+     converted.oneOf === undefined &&
+     converted.allOf === undefined &&
+-    converted.not === undefined
++    converted.not === undefined &&
++    converted.enum === undefined &&
++    converted.items === undefined &&
++    converted.prefixItems === undefined
+   )
+     converted.type = "OBJECT"
+   return converted
+diff --git a/packages/ai/test/provider/antigravity.test.ts b/packages/ai/test/provider/antigravity.test.ts
+index e3d3082954d05..2e51b04ffcc85 100644
+--- a/packages/ai/test/provider/antigravity.test.ts
++++ b/packages/ai/test/provider/antigravity.test.ts
+@@ -478,6 +478,37 @@ it.effect("convertSchema leaves allOf/not-only roots self-describing (#1667)", (
+   }),
+ )
+ 
++it.effect("convertSchema leaves enum/items/prefixItems-only roots self-describing (#1901)", () =>
++  Effect.sync(() => {
++    // An enum root enumerates its values verbatim: forcing type OBJECT
++    // onto a non-object enum makes it unsatisfiable (no value is both an
++    // object and "a"), for Gemini and Anthropic targets alike.
++    expect(convertSchema({ enum: ["a", "b"] } as never)).toEqual({ enum: ["a", "b"] })
++    expect(convertSchema({ enum: ["a", "b"] } as never, true)).toEqual({ enum: ["a", "b"] })
++    // An object enum is already fully enumerated by the enum itself, so
++    // it likewise takes no OBJECT default — the enum is the whole schema.
++    expect(convertSchema({ enum: [{ a: 1 }] } as never)).toEqual({ enum: [{ a: 1 }] })
++    // An items-only root describes an array: items constrains arrays
++    // only, so a forced OBJECT would strand the element constraint.
++    expect(convertSchema({ items: { type: "string" } } as never)).toEqual({
++      items: { type: "STRING" },
++    })
++    expect(convertSchema({ items: { type: "string" } } as never, true)).toEqual({
++      items: { type: "STRING" },
++    })
++    // A prefixItems-only root is the same shape (the node synthesises
++    // items: {} for the prefixItems carrier, #1820); no OBJECT either.
++    expect(convertSchema({ prefixItems: [{ type: "string" }] } as never)).toEqual({
++      items: {},
++      prefixItems: [{ type: "STRING" }],
++    })
++    expect(convertSchema({ prefixItems: [{ type: "string" }] } as never, true)).toEqual({
++      items: {},
++      prefixItems: [{ type: "STRING" }],
++    })
++  }),
++)
++
+ it.effect("Antigravity lowers tool results as proto Structs, exactly like the door", () =>
+   Effect.gen(function* () {
+     const compiled = yield* compileRequest(

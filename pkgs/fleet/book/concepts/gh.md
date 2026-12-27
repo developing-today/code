@@ -163,5 +163,7 @@ forwards to gh, which accepts it there. Every successful close or reopen
 appends one `fleet-closure/v1`
 JSON-line record to `closure-records.jsonl` in the fleet state directory
 (backed up with it); `closures` prints the log, optionally filtered to one
-item. Source behaviour: the verb produces **no help output at all** — its
+item. Every record's `binding.run_id` is non-null (#19493): the inherited
+`FLEET_RUN_ID` when a Fleet execution supplies one, otherwise an ID minted
+for that closure operation. Source behaviour: the verb produces **no help output at all** — its
 behaviour is documented only in source, and here.

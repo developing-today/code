@@ -1,0 +1,31 @@
+{
+  "at": "2026-12-03T14:04:40.104Z",
+  "mode": "live",
+  "requestedLeaf": "kilo/kilo-auto/free",
+  "plan": "kilo-free-plan",
+  "payloadBlocks": 512,
+  "inputChars": 35355,
+  "approxInputTokens": 8858,
+  "inputTokenEstimate": "rough chars/4; not a provider tokenizer; payload is 512 fixed blocks plus the end sentinel",
+  "timeoutMs": 30000,
+  "maxInputTokens": 9000,
+  "maxOutputTokens": 64,
+  "attempts": 1,
+  "latencyMs": 1158,
+  "outcome": "pass",
+  "reason": "http-200",
+  "httpStatus": 200,
+  "responseModel": "reflection/beam-contributor",
+  "reportedUpstream": null,
+  "servingProvider": "kilo",
+  "servingLeaf": "kilo/reflection/beam-contributor",
+  "adapter": "kilo-keyless",
+  "credentialSource": "none-keyless",
+  "sentinelReturned": false,
+  "usage": {
+    "input": 12871,
+    "output": 64
+  },
+  "contextSource": "provider-published",
+  "note": "Single bounded context-boundary probe at 512 blocks; request has a 64-token output cap. One pass or fail is one point, not a ceiling: repeat at the bracketing sizes before tagging empirically-tested. Timeout is not proof of zero provider cost."
+}

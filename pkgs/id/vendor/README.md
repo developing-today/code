@@ -30,7 +30,9 @@ diff -u "$SRC/Cargo.toml" pkgs/id/vendor/p2panda-sync/Cargo.toml
 git -C "$SRC/.." rev-parse HEAD                # da80c05b95269926bf58121cf6a2d3dd5ca41dfc
 ```
 
-`sqlx` is absent from the build. `cargo tree -i sqlx` reports no match, and `store_traits`'s `test_the_lock_has_no_sqlite_with_logsync_wired` fails if `Cargo.lock` names `sqlx`, `sqlite`, `rusqlite` or `libsqlite3-sys`, or if the `p2panda-store` line above loses `default-features = false`.
+`sqlx` is absent from the build. `cargo tree -i sqlx` reports no match, and `store_traits`'s `test_the_lock_has_no_sqlite_with_logsync_wired` fails if an unexpected SQLite-family edge appears in `Cargo.lock`, if a shipped manifest declares a banned SQLite name, or if the `p2panda-store` line above loses `default-features = false`.
+
+**Deliberate exception (decision record #20562, adjudicating #19709).** The facade package itself ships `rusqlite` (bundled) for the durable board receipt adapter in `src/boards/receipts.rs` (PR #19737): one SQLite file where each accepted board record and its first local receipt commit in a single transaction. That is a deliberate, direct dependency of this package — not the p2panda `sqlx` path this vendoring exists to keep out. The guard therefore allows `rusqlite`/`libsqlite3-sys` in the root manifest and in the facade's active graph, and continues to ban `sqlx` and `sqlite` everywhere and any SQLite name in `id-store`'s or `id-events`' shipped dependencies.
 
 **Workspace exclusion.** Both vendored crates are listed in the root manifest's `[workspace] exclude`. Without that, Cargo treats path dependencies inside the workspace directory as members, and a member's feature graph joins the lock resolve: this crate's `test_utils` feature forwards to `p2panda-store/test_utils`, whose `sqlite` feature pulls the whole `sqlx` family into `Cargo.lock` even though no build here enables it. That is how `sqlx-sqlite` entered the lock at the #3447 workspace conversion (#4015); the exclusion plus a `cargo update -w` re-resolve removed it, with no version changes.
 

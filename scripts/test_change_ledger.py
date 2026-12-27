@@ -8,6 +8,7 @@ declared, anything unaccounted for is a usage error (exit 2).
 Run: python3 scripts/test_change_ledger.py
 """
 
+import itertools
 import json
 import os
 import subprocess
@@ -54,6 +55,86 @@ def event(change, **overrides):
     }
     base.update(overrides)
     return base
+
+
+class CorrelateTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        self.changes = os.path.join(self.tmp.name, "changes.json")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_correlate(self, changes):
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "## 2026-11-20T09:00Z — no-change — first read",
+                    '- Pools before: {"workhorse": {"remaining_pct": 62}}',
+                    "## 2026-11-20T11:00Z — no-change — second read",
+                    '- Pools before: {"workhorse": {"remaining_pct": 57}}',
+                ]
+            ),
+        )
+        write(self.changes, json.dumps(changes_doc(changes)))
+        return cl.correlate(self.ledger, self.changes)
+
+    def test_single_change_between_observations_is_review_candidate(self):
+        # Oracle: exactly one dated config change falls between the two
+        # fixture snapshots, so the prior snapshot can be surfaced for review.
+        report = self.run_correlate([change(pr=13838, date="2026-11-20T10:00:00Z")])
+        self.assertEqual(report["unique_interval_count"], 1)
+        candidate = report["unique_interval_candidates"][0]
+        self.assertEqual(candidate["change"]["pr"], 13838)
+        self.assertEqual(candidate["before_line"], 2)
+        self.assertEqual(candidate["after_line"], 4)
+        self.assertEqual(
+            candidate["before_snapshot"]["markdown"],
+            '{"workhorse": {"remaining_pct": 62}}',
+        )
+        self.assertTrue(candidate["review_required"])
+
+    def test_malformed_jsonl_event_is_reported(self):
+        # Oracle: a malformed input event is surfaced with its source line,
+        # never silently treated as a valid observation.
+        self.ledger = os.path.join(self.tmp.name, "ledger.jsonl")
+        write(self.ledger, "not-json\n{}\n")
+        write(self.changes, json.dumps(changes_doc([])))
+        report = cl.correlate(self.ledger, self.changes)
+        self.assertEqual(report["ledger"]["format"], "jsonl")
+        self.assertEqual(report["invalid_events"][0]["line"], 1)
+        self.assertIn("Expecting value", report["invalid_events"][0]["error"])
+
+    def test_change_without_date_is_reported_as_undated(self):
+        # Oracle: a change without a timestamp cannot be bracketed and is
+        # returned explicitly instead of silently dropping from the count.
+        report = self.run_correlate([{"pr": 13838}])
+        self.assertEqual(report["dated_changes"], 0)
+        self.assertEqual(report["undated_changes"], [{"pr": 13838}])
+
+    def test_date_only_change_is_unbracketed_without_timezone_error(self):
+        # Oracle: a date-only ISO value normalizes to UTC midnight and is
+        # reported as unbracketed when the first snapshot is later that day.
+        report = self.run_correlate([change(pr=13838, date="2026-11-20")])
+        self.assertEqual(report["dated_changes"], 1)
+        self.assertEqual(report["unique_interval_count"], 0)
+        self.assertEqual(len(report["unbracketed_changes"]), 1)
+
+    def test_multiple_changes_between_observations_are_not_candidates(self):
+        # Oracle: two changes in one snapshot interval cannot be assigned a
+        # single before snapshot without guessing which change it describes.
+        report = self.run_correlate(
+            [
+                change(pr=13838, date="2026-11-20T09:30:00Z"),
+                change(pr=13839, date="2026-11-20T10:30:00Z"),
+            ]
+        )
+        self.assertEqual(report["unique_interval_count"], 0)
+        self.assertEqual(len(report["ambiguous_intervals"]), 2)
+        self.assertEqual(report["ambiguous_intervals"][0]["changes_in_interval"], 2)
 
 
 class CheckTests(unittest.TestCase):
@@ -198,6 +279,184 @@ class CheckTests(unittest.TestCase):
         report = self.run_check()
         self.assertEqual(report["exit_code"], 0)
         self.assertEqual(len(report["outside_window_events"]), 1)
+
+    def test_markdown_ledger_change_matches_prs_with_before_snapshots(self):
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        write(
+            self.changes, json.dumps(changes_doc([change(pr=13838), change(pr=13784)]))
+        )
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "",
+                    "## 2026-11-20T01:00Z — change — rebalance pool",
+                    "- Pools before (fresh quota read 01:00Z): workhorse weekly 62%",
+                    "- Change: PR #13838",
+                    "- Rationale: move work to the pool with headroom",
+                    "- Expected effect: increase workhorse burn before reset",
+                    "- Review-by: 2026-11-21",
+                    "- Outcome (appended later): measured as expected",
+                    "",
+                    "## 2026-11-20T02:00Z — change — rebalance second pool",
+                    "- Hub snapshot (quota-current.json generatedAt 02:00Z): codex 48%",
+                    "- Change: https://github.com/developing-today/code/pull/13784",
+                    "- Rationale: keep the reserve drawable",
+                    "- Expected effect: avoid crossing the weekly cap",
+                    "- Review-by: 2026-11-21",
+                ]
+            )
+            + "\n",
+        )
+
+        report = self.run_check()
+
+        self.assertEqual(report["matched"], 2)
+        self.assertEqual(report["unmatched"], [])
+        self.assertEqual(report["defects"], [])
+        self.assertEqual(report["exit_code"], 0)
+
+    def test_markdown_match_report_includes_ledger_line_and_before_snapshot(self):
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        config_change = change(pr=13838)
+        write(self.changes, json.dumps(changes_doc([config_change])))
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "",
+                    "## 2026-11-20T01:00Z — change — rebalance pool",
+                    "- Pools before (fresh quota read 01:00Z): workhorse weekly 62%",
+                    "- Change: PR #13838",
+                    "- Rationale: move work to the pool with headroom",
+                    "- Expected effect: increase workhorse burn before reset",
+                    "- Review-by: 2026-11-21",
+                ]
+            )
+            + "\n",
+        )
+
+        report = self.run_check()
+
+        self.assertEqual(
+            report["matches"],
+            [
+                {
+                    "change": config_change,
+                    "ledger_events": [
+                        {
+                            "line": 3,
+                            "change": "PR #13838",
+                            "before_snapshot": {"markdown": "workhorse weekly 62%"},
+                        }
+                    ],
+                }
+            ],
+        )
+
+    def check_markdown_references(self, reference_text, changes):
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        write(self.changes, json.dumps(changes_doc(changes)))
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "## 2026-11-20T01:00Z — change — prior PR #99998",
+                    "- Pools before: workhorse weekly 62%",
+                    "- Change: " + reference_text,
+                    "- Rationale: prior PR #99999 informed the decision",
+                    "- Expected effect: shift burn before reset",
+                    "- Review-by: 2026-11-21",
+                ]
+            ),
+        )
+        return self.run_check()
+
+    def test_markdown_change_retains_every_explicit_pr_reference(self):
+        # Oracle: each explicitly named config PR has a matching ledger event;
+        # a reference in the rationale must not cover another config change.
+        report = self.check_markdown_references(
+            "PR #13838 and https://github.com/developing-today/code/pull/13784",
+            [change(pr=13838), change(pr=13784), change(pr=99999)],
+        )
+        self.assertEqual(report["matched"], 2)
+        self.assertEqual(report["unmatched"], [change(pr=99999)])
+        self.assertEqual(report["outside_window_events"], [])
+        self.assertEqual(report["defects"], [])
+
+    def test_markdown_mixed_references_are_preserved_under_permutation(self):
+        # Oracle: reordering or repeating the same explicit PR/SHA references
+        # cannot change coverage, and rationale references never add coverage.
+        sha = "cc2708031280a69437749b640f36c8bf14383c16"
+        references = ["PR #13838", "pull/13784", "commit " + sha]
+        expected_changes = [change(pr=13838), change(pr=13784), change(sha=sha)]
+        for ordered in itertools.permutations(references):
+            for repeat_first in (False, True):
+                refs = list(ordered) + ([ordered[0]] if repeat_first else [])
+                with self.subTest(refs=refs):
+                    report = self.check_markdown_references(
+                        "; ".join(refs), expected_changes
+                    )
+                    self.assertEqual(report["matched"], 3)
+                    self.assertEqual(report["unmatched"], [])
+                    self.assertEqual(report["outside_window_events"], [])
+                    self.assertEqual(report["defects"], [])
+                    self.assertEqual(report["exit_code"], 0)
+
+    def test_markdown_ledger_missing_snapshot_is_a_defect(self):
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        write(self.changes, json.dumps(changes_doc([change(pr=13838)])))
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "",
+                    "## 2026-11-20T01:00Z — change — rebalance pool",
+                    "- Change: PR #13838",
+                    "- Rationale: move work to the pool with headroom",
+                    "- Expected effect: increase workhorse burn before reset",
+                    "- Review-by: 2026-11-21",
+                ]
+            )
+            + "\n",
+        )
+
+        report = self.run_check()
+
+        self.assertEqual(report["exit_code"], 1)
+        self.assertTrue(
+            any(d["kind"] == "missing_before_snapshot" for d in report["defects"])
+        )
+
+    def test_markdown_no_change_does_not_match_a_mentioned_prior_pr(self):
+        self.ledger = os.path.join(self.tmp.name, "ledger.md")
+        write(self.changes, json.dumps(changes_doc([change(pr=13838)])))
+        write(
+            self.ledger,
+            "\n".join(
+                [
+                    "# Pool change-event ledger",
+                    "",
+                    "## 2026-11-20T01:00Z — no-change — thresholds checked",
+                    "- Pools before: workhorse weekly 62% (reset 2026-11-25)",
+                    "- Change: none; prior run discussed PR #13838 and PR #13784",
+                    "- Rationale: no config change was warranted",
+                    "- Expected effect: keep current route balance",
+                    "- Review-by: 2026-11-21",
+                ]
+            )
+            + "\n",
+        )
+
+        report = self.run_check()
+
+        self.assertEqual(report["matched"], 0)
+        self.assertEqual(len(report["unmatched"]), 1)
+        self.assertEqual(report["defects"], [])
 
     def test_sha_change_matches_full_sha_reference(self):
         sha = "cc2708031280a69437749b640f36c8bf14383c16"

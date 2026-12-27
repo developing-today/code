@@ -1,0 +1,16 @@
+[Unit]
+Description=turso-mesh: restore-verify class-A snapshots in R2 (weekly, code#13463)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+UMask=0077
+TimeoutStartSec=6h
+# The local-only environment file contains the repository URL and the name
+# of the Restic password variable, materialized through fleet secrets.
+# No credential value is stored in this unit or in the repository.
+EnvironmentFile=%h/.config/turso-mesh-backup/environment
+# __REPO_DIR__ is substituted at installation. Restore data goes to volatile
+# scratch; only the verified watchdog receipt is kept under ~/backups.
+ExecStart=/usr/bin/env python3 __REPO_DIR__/pkgs/cold-store-reaper/scripts/turso-mesh-restore-verify.py run --store r2 --repo ${TURSO_MESH_RESTIC_REPOSITORY} --record-dir %h/backups/mesh/restore-verification --scratch-parent %t/turso-mesh-restore-verify --password-env ${TURSO_MESH_RESTIC_PASSWORD_ENV}

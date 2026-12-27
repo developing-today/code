@@ -1,0 +1,305 @@
+// #15538: the ingest decision over the per-tenant D1 event store.
+//
+// Oracle: the Durable Object store (src/bridge-store.ts), itself
+// mirrored on crates/id-events' ingest decision procedure. Every
+// scenario below drives a `BridgeStore` and a `D1BridgeStore` with
+// the same signed events, at the same times and under the same
+// waiting limits, and asserts identical outcomes (accepted with the
+// same released ids, duplicate, fork, waiting, refused with the same
+// reason and message) and an identical canonical shape after every
+// batch. The scenarios are the bridge-store suite's own, so a change
+// to either store that breaks parity fails here.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { BRIDGE_SCHEMA, BridgeStore, type IngestOutcome, type WaitingLimits } from "../src/bridge-store.ts";
+import { D1BridgeStore, type D1Binding, type D1BoundStatement } from "../src/d1-bridge-store.ts";
+import { importIdKey, type IdKey } from "../src/ed25519.ts";
+import { signEvent, type SignedEvent } from "../src/event.ts";
+import type { CborValue } from "../../../hosted-primitives/src/canonical-cbor.ts";
+
+function fakeSql() {
+  const db = new DatabaseSync(":memory:");
+  return {
+    exec(query: string, ...params: unknown[]) {
+      const stmt = db.prepare(query);
+      if (/^\s*select/i.test(query)) {
+        const rows = stmt.all(...(params as never[])) as Record<string, unknown>[];
+        return { toArray: () => rows };
+      }
+      stmt.run(...(params as never[]));
+      return { toArray: () => [] as Record<string, unknown>[] };
+    },
+  };
+}
+
+function fakeD1Binding(): D1Binding {
+  const db = new DatabaseSync(":memory:");
+  const prepare = (query: string): D1BoundStatement => {
+    let values: unknown[] = [];
+    const statement: D1BoundStatement = {
+      bind(...bound: Array<string | number | null | Uint8Array | ArrayBuffer>) {
+        values = bound;
+        return statement;
+      },
+      async run() {
+        db.prepare(query).run(...(values as never[]));
+      },
+      async all<T extends Record<string, unknown>>() {
+        return { results: db.prepare(query).all(...(values as never[])) as T[] };
+      },
+      async first<T extends Record<string, unknown>>() {
+        return (db.prepare(query).get(...(values as never[])) as T | undefined) ?? null;
+      },
+    };
+    return statement;
+  };
+  return {
+    prepare,
+    async batch<T>(statements: D1BoundStatement[]) {
+      db.exec("BEGIN");
+      try {
+        for (const statement of statements) await statement.run();
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+      return [] as T[];
+    },
+  };
+}
+
+/** Both stores, fed together; every batch must agree. */
+async function pair(limits?: WaitingLimits) {
+  const sql = fakeSql();
+  for (const statement of BRIDGE_SCHEMA) sql.exec(statement);
+  sql.exec("CREATE TABLE IF NOT EXISTS bridge_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+  const durable = new BridgeStore(sql as never, limits);
+  const d1 = new D1BridgeStore(fakeD1Binding(), limits);
+  await d1.ensureSchema();
+  return {
+    durable,
+    d1,
+    async ingest(entries: (SignedEvent | { malformed: string })[], nowMs: number): Promise<IngestOutcome[]> {
+      const expected = durable.ingestBatch(entries, nowMs);
+      const actual = await d1.ingestBatch(entries, nowMs);
+      assert.deepEqual(actual, expected, "the D1 store decides exactly as the Durable Object store");
+      assert.deepEqual(await d1.canonical(), durable.canonical(), "and lands on the same canonical shape");
+      return actual;
+    },
+  };
+}
+
+const NOW = 1_000_000;
+const text = (s: string) => new TextEncoder().encode(s);
+
+async function chainOf(key: IdKey, count: number): Promise<SignedEvent[]> {
+  const events: SignedEvent[] = [];
+  for (let seq = 0; seq < count; seq++) {
+    events.push(
+      await signEvent(key, {
+        seq,
+        backlink: seq === 0 ? null : events[seq - 1].idBytes,
+        kind: "message",
+        body: text(`body ${seq}`),
+      }),
+    );
+  }
+  return events;
+}
+
+async function rivalsAt1(key: IdKey, base: SignedEvent, bodies: string[]): Promise<SignedEvent[]> {
+  return Promise.all(
+    bodies.map((b) => signEvent(key, { seq: 1, backlink: base.idBytes, kind: "message", body: text(b) })),
+  );
+}
+
+test("parity: in-order chain, re-delivery and a decode refusal", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(41));
+  const stores = await pair();
+  const events = await chainOf(key, 3);
+  const first = await stores.ingest(events, NOW);
+  assert.deepEqual(
+    first.map((o) => o.kind),
+    ["accepted", "accepted", "accepted"],
+  );
+  const again = await stores.ingest([events[1], { malformed: "bad signature" }], NOW + 1);
+  assert.deepEqual(
+    again.map((o) => o.kind),
+    ["duplicate", "refused"],
+  );
+});
+
+test("parity: out-of-order delivery waits, then releases in chain order", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(42));
+  const stores = await pair();
+  const [e0, e1, e2, e3] = await chainOf(key, 4);
+  await stores.ingest([e3, e2], NOW);
+  await stores.ingest([e1], NOW + 1);
+  const outcome = await stores.ingest([e0], NOW + 2);
+  assert.equal(outcome[0].kind, "accepted");
+  if (outcome[0].kind === "accepted") assert.deepEqual(outcome[0].released, [e1.id, e2.id, e3.id]);
+});
+
+test("parity: an after-dependency holds the dependent until the dep lands", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(43));
+  const other = await importIdKey(new Uint8Array(32).fill(44));
+  const stores = await pair();
+  const [dep] = await chainOf(other, 1);
+  const dependent = await signEvent(key, { seq: 0, kind: "message", after: [dep.idBytes] });
+  assert.equal((await stores.ingest([dependent], NOW))[0].kind, "waiting");
+  assert.equal((await stores.ingest([dep], NOW + 1))[0].kind, "accepted");
+});
+
+test("parity: an equal-height fork freezes; a successor and third rivals follow the two-lowest rule", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(45));
+  const stores = await pair();
+  const [e0] = await chainOf(key, 1);
+  const [a1, b1, c1, d1] = await rivalsAt1(key, e0, ["a", "b", "c", "d"]);
+  await stores.ingest([e0, a1], NOW);
+  assert.equal((await stores.ingest([b1], NOW + 1))[0].kind, "fork");
+  const a2 = await signEvent(key, { seq: 2, backlink: a1.idBytes, kind: "message" });
+  const refused = await stores.ingest([a2], NOW + 2);
+  assert.equal(refused[0].kind, "refused");
+  // Whichever way each later rival falls (fork or frozen), both
+  // stores must agree on it and on the proof pair.
+  await stores.ingest([c1], NOW + 3);
+  await stores.ingest([d1, a1, b1], NOW + 4);
+});
+
+test("parity: a held rival forks with the newcomer, and a fork releases nothing frozen", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(46));
+  const stores = await pair();
+  const [e0] = await chainOf(key, 1);
+  const missing = new Uint8Array(32).fill(98);
+  const a1 = await signEvent(key, { seq: 1, backlink: e0.idBytes, kind: "message", after: [missing] });
+  const b1 = await signEvent(key, { seq: 1, backlink: e0.idBytes, kind: "message", body: text("b") });
+  const b2 = await signEvent(key, { seq: 2, backlink: b1.idBytes, kind: "message" });
+  await stores.ingest([b2], NOW);
+  await stores.ingest([e0, a1], NOW + 1);
+  assert.equal((await stores.ingest([b1], NOW + 2))[0].kind, "fork");
+});
+
+test("parity: a fork proof header is present for dependencies and duplicates", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(47));
+  const other = await importIdKey(new Uint8Array(32).fill(48));
+  const stores = await pair();
+  const [e0] = await chainOf(key, 1);
+  const [a1, b1] = await rivalsAt1(key, e0, ["a", "b"]);
+  await stores.ingest([e0, a1, b1], NOW);
+  assert.equal((await stores.ingest([a1], NOW + 1))[0].kind, "duplicate");
+  const dependent = await signEvent(other, { seq: 0, kind: "message", after: [b1.idBytes] });
+  assert.equal((await stores.ingest([dependent], NOW + 2))[0].kind, "accepted");
+  // A successor whose backlink is a proof header parks, then stays
+  // put when the drain runs again.
+  const onProof = await signEvent(other, { seq: 1, backlink: b1.idBytes, kind: "message" });
+  await stores.ingest([onProof], NOW + 3);
+  await stores.ingest([(await chainOf(await importIdKey(new Uint8Array(32).fill(49)), 1))[0]], NOW + 4);
+});
+
+test("parity: waiting caps refuse with waiting_full", async () => {
+  const stores = await pair({ perAuthor: 1, total: 2, maxAgeMs: 60_000 });
+  const missing = new Uint8Array(32).fill(77);
+  const keys = await Promise.all([51, 52, 53].map((n) => importIdKey(new Uint8Array(32).fill(n))));
+  const k = keys[0];
+  const w1 = await signEvent(k, { seq: 0, kind: "message", after: [missing] });
+  const w2 = await signEvent(k, { seq: 1, backlink: w1.idBytes, kind: "message", after: [missing] });
+  const capped = await stores.ingest([w1, w2], NOW);
+  assert.deepEqual(
+    capped.map((o) => o.kind),
+    ["waiting", "refused"],
+  );
+  const total = await stores.ingest(
+    [
+      await signEvent(keys[1], { seq: 0, kind: "message", after: [missing] }),
+      await signEvent(keys[2], { seq: 0, kind: "message", after: [missing] }),
+    ],
+    NOW,
+  );
+  assert.deepEqual(
+    total.map((o) => o.kind),
+    ["waiting", "refused"],
+  );
+});
+
+test("parity: waiting entries expire at the age cap, before the batch decides", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(54));
+  const stores = await pair({ perAuthor: 10, total: 100, maxAgeMs: 1_000 });
+  const [e0, e1, e2] = await chainOf(key, 3);
+  await stores.ingest([e2], NOW);
+  await stores.ingest([e1], NOW + 500);
+  // e2 expired at NOW + 1000; e1 survives and is released by e0.
+  const outcome = await stores.ingest([e0], NOW + 1_000);
+  if (outcome[0].kind === "accepted") assert.deepEqual(outcome[0].released, [e1.id]);
+});
+
+const T = (v: string): CborValue => ({ kind: "text", value: v });
+const B = (v: Uint8Array): CborValue => ({ kind: "bytes", value: v });
+const U = (v: bigint): CborValue => ({ kind: "uint", value: v });
+
+function checkpointDraft(segmentSeq: bigint, prev: Uint8Array | null, headerFill = 1) {
+  const header: CborValue = {
+    kind: "map",
+    value: [
+      [T("session_id"), B(new Uint8Array(32).fill(headerFill))],
+      [T("purpose"), T("collab")],
+    ],
+  };
+  const segment: CborValue = {
+    kind: "map",
+    value: [
+      [T("segment_seq"), U(segmentSeq)],
+      [T("prev_checkpoint"), prev ? B(prev) : { kind: "null" }],
+      [T("root"), B(new Uint8Array(32).fill(2))],
+    ],
+  };
+  return [
+    [
+      "checkpoint",
+      {
+        kind: "map",
+        value: [
+          [T("header"), header],
+          [T("segment"), segment],
+        ],
+      },
+    ],
+  ] as [string, CborValue][];
+}
+
+test("parity: checkpoint predecessors accept, refuse a skip or a foreign session, and wait on a gap", async () => {
+  const key = await importIdKey(new Uint8Array(32).fill(55));
+  const stores = await pair();
+  const cp0 = await signEvent(key, { seq: 0, kind: "session.checkpoint", extra: checkpointDraft(0n, null) });
+  const cp1 = await signEvent(key, {
+    seq: 1,
+    backlink: cp0.idBytes,
+    kind: "session.checkpoint",
+    extra: checkpointDraft(1n, cp0.idBytes),
+  });
+  const cpSkip = await signEvent(key, {
+    seq: 2,
+    backlink: cp1.idBytes,
+    kind: "session.checkpoint",
+    extra: checkpointDraft(5n, cp1.idBytes),
+  });
+  // cp1 arrives first and waits on its predecessor, then releases.
+  assert.equal((await stores.ingest([cp1], NOW))[0].kind, "waiting");
+  assert.equal((await stores.ingest([cp0], NOW + 1))[0].kind, "accepted");
+  assert.equal((await stores.ingest([cpSkip], NOW + 2))[0].kind, "refused");
+  const other = await importIdKey(new Uint8Array(32).fill(56));
+  const orphan = await signEvent(other, {
+    seq: 0,
+    kind: "session.checkpoint",
+    extra: checkpointDraft(1n, new Uint8Array(32).fill(57)),
+  });
+  assert.equal((await stores.ingest([orphan], NOW + 3))[0].kind, "waiting");
+  const third = await importIdKey(new Uint8Array(32).fill(58));
+  const foreign = await signEvent(third, {
+    seq: 0,
+    kind: "session.checkpoint",
+    extra: checkpointDraft(1n, cp0.idBytes),
+  });
+  assert.equal((await stores.ingest([foreign], NOW + 4))[0].kind, "refused");
+});

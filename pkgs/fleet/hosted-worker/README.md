@@ -161,8 +161,9 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   result shapes unchanged. Not ported: the claim-flow composite
   (a client-side composite of claim+lane+bind), the sweep /
   quarantine-recheck background verbs (dep-recheck is ported),
-  and the merge-intent stack, creation-outbox, signal-count and
-  coverage verbs of other stacks.
+  and the creation-outbox write, signal-count and coverage verbs
+  of other stacks. The merge-intent stack family is ported
+  (#18276).
 - **Ingestion door** (`src/routes/ingestion.ts`, `src/ingestion.ts`,
   #12590; design §7.3, #9060 §16): the hosted half of dual ingestion
   — the native ingestion of #9076 remains a peer, and both editions
@@ -247,6 +248,17 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   `KV_GROUP_LIBSQL_URLS` + `KV_GROUP_LIBSQL_AUTH_TOKENS`; a database
   not wired there → 503 `group_db_unprovisioned`. Runbook:
   `pkgs/fleet/book/operations/kv-central.md`.
+  Group grant admission also requires the namespace owner to be the
+  authenticated caller. Group grant admission and group-door requests
+  require the separate authoritative `TENANCY_D1` binding. `POST
+/v1/kv/memberships` appends kv-admin membership add/remove events;
+  `POST /v1/kv/namespace-owners` appends namespace-owner assignments
+  and revocations. Both require `mutation_id` and `expected_revision`;
+  records retain the actor binding, target, operation, revision, and
+  UTC time. Without `TENANCY_D1`, mutations, grant admission, and
+  membership-dependent group access fail closed with 503. Fixture
+  membership never enables production access. The binding is kept
+  separate from `QUEUE_D1`, `FLEET_CONFIG_D1`, and the KV primary.
 - **Bridge door** (#14373, `src/routes/bridge.ts`, `src/bridge.ts`):
   the PM stack's hosted path to the message bridge, over the same
   service binding and PM credential the console's edge Worker uses.
@@ -265,9 +277,9 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   the pusher authenticates with an RP/agent JWT or a service token
   scoped to the `kv-upload` door. `POST /v1/kv/blobs/capability`
   mints a five-minute, one-object read capability; `GET
-  /v1/kv/blobs/read` is authorized by that capability alone (public
+/v1/kv/blobs/read` is authorized by that capability alone (public
   route, 401 on an unverified or expired capability); `POST
-  /v1/kv/blobs/purge` removes the bytes of centrally deleted blobs,
+/v1/kv/blobs/purge` removes the bytes of centrally deleted blobs,
   kv-admin only. No KV_BLOBS bucket or no kv primary → 503.
 - **Secrets door** (#17180, `src/secrets-door.ts`,
   `src/routes/secrets.ts`): the `secrets` domain's hosted front
@@ -284,6 +296,29 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   assigned by the deployment slice), else the fixture store
   (local/dev semantics); no store wired → 503. Wiring the native
   fleet-secrets chain through this door is #17181.
+- **Decisions door** (#18224, `src/decisions-door.ts`,
+  `src/d1-decisions-store.ts`, `src/routes/decisions.ts`): the
+  hosted producer path for Decision Sets v2 (#9335) — `POST
+/v1/decisions/sets` takes the PM aggregator's submit envelope
+  (create idempotent on setId, one `set.created` event per fresh
+  set; `--refresh` replaces contents, preserves token/pageUrl,
+  carries resolutions by qid), `GET /v1/decisions/sets/<setId>`
+  reads a set back, `GET /v1/decisions/feed` answers resolutions
+  in the fleet feed's `decisionResolutions[]` shape, and `POST
+/v1/decisions/sets/<setId>/retire` closes a set without deleting
+  it. The set page is served by the door itself: `GET
+/decisions/<setId>?t=<token>` and `POST
+/decisions/<setId>/answers` are public routes whose authority is
+  the set's per-set token; answers land as resolutions, first
+  resolution wins. Its own door id: a service token scoped to
+  `decisions` only, recorded in the third additive tenancy source
+  (`TENANCY_EXTRA_3_JSON`); a token scoped to any other door is
+  refused here, and a decisions-scoped token is refused at every
+  other door. Store: namespaced `decisions_*` tables in the
+  `QUEUE_D1` binding's database when declared, else the fixture
+  store (local/dev semantics); no store wired → 503. The
+  seat-side client is `decisions-cli.ts` (resolution order:
+  local aggregator → this door → laptop).
 
 ## What is a stub
 
@@ -374,7 +409,12 @@ npm run typecheck
 npm run dev     # wrangler dev (set RP_ISSUER / TENANCY_FIXTURE_JSON first)
 ```
 
-Deployment uses `wrangler.toml` and the Cloudflare versions release workflow.
+Deployment uses `wrangler.toml` and `.github/workflows/cf-worker-versions-release.yml`.
+Changes under `pkgs/fleet/hosted-worker/` on `main` run its typecheck and test
+suite, then stage the candidate at 0% while the live version stays at 100%.
+The release checks that `/version` reports the exact merge SHA before it
+promotes the candidate and records the commit in `pm-stack/platform/workers.json`.
+The same workflow remains available for manual rollbacks by version id.
 Production D1 wiring is separate from enabling authenticated doors; see the
 [#16096 live verification gate](doc/metadata-durability-16096.md) before
 enabling authenticated create traffic.

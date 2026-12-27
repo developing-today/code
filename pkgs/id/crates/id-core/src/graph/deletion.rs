@@ -545,6 +545,28 @@ impl DeletionStateMachine {
         Ok(TransitionOutcome::Applied)
     }
 
+    /// Record a delete honored from another server (#2091 piece 3).
+    ///
+    /// Crate-private so callers go through
+    /// [`super::federated_delete::apply_foreign_delete`], which checks the
+    /// owner's federation mode and validates the foreign evidence chain.
+    pub(crate) fn apply_federated_delete(
+        &mut self,
+        actor: &str,
+        rationale: &str,
+        key: &SigningKey,
+    ) -> Result<TransitionOutcome, DeletionError> {
+        self.validate_actor(actor)?;
+        if matches!(self.state, DeletionState::TrueDeletedOnThisServer { .. }) {
+            return Ok(TransitionOutcome::Idempotent);
+        }
+        self.state = DeletionState::TrueDeletedOnThisServer {
+            receipt_id: self.next_sequence + 1,
+        };
+        self.append("federated_delete", actor, 0, rationale, key)?;
+        Ok(TransitionOutcome::Applied)
+    }
+
     fn validate_actor(&self, actor: &str) -> Result<(), DeletionError> {
         checked_label(actor)
     }

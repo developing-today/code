@@ -150,11 +150,11 @@ function makeEditorMocks(initialHash: string): {
     hasAttribute(name: string): boolean {
       return attrs.has(name);
     },
-    removeAttribute(name: string): void {
+    removeAttribute(this: { disabled: boolean }, name: string): void {
       attrs.delete(name);
       if (name === "disabled") this.disabled = false;
     },
-    setAttribute(name: string, _val: string): void {
+    setAttribute(this: { disabled: boolean }, name: string, _val: string): void {
       attrs.add(name);
       if (name === "disabled") this.disabled = true;
     },

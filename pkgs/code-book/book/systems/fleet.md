@@ -49,7 +49,7 @@ and agent coordination — a mailbox, enrolment, a health check, and one rule
 ## Where its detail lives
 
 - Book: the [Fleet book](https://developing-today.github.io/code/fleet/) —
-  86 chapters, sources at `pkgs/fleet/book/`.
+  89 chapters, sources at `pkgs/fleet/book/`.
 - Canonical issue map: the Fleet book's [programme issue
   map](https://developing-today.github.io/code/fleet/operations/program-issue-map.html)
   (consolidated single source separating Fleet Platform from

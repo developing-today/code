@@ -24,7 +24,7 @@ use wasmtime::{
 pub use crate::world_limits::SandboxLimits;
 
 /// One kind of guest invocation, as counted by [`CallMetrics`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GuestCall {
     /// Module start function plus `plaza_init`, run once at instantiation.
     Init,
@@ -157,6 +157,19 @@ fn sandbox_engine() -> Result<Engine> {
     // [`GUEST_QUANTUM`]. Epoch checks spend no fuel, so a guest's
     // results and fuel accounting are the same with them as without.
     config.epoch_interruption(true);
+    // Replay contract (#18745): a world is a deterministic fold over
+    // its module hash, seed and journal, so guest execution must be
+    // bit-identical on any hardware. Canonicalize every NaN to the
+    // single canonical value and force the deterministic behaviour
+    // of the relaxed-SIMD instructions, per Wasmtime's deterministic
+    // execution guide — otherwise float-using guests can observe
+    // platform-specific NaN payloads / relaxed-SIMD results and a
+    // replayed journal can diverge from the live run. The NaN pass
+    // only inserts checks around float operations, so the fuel
+    // accounting of integer guests (every existing fixture) is
+    // unchanged.
+    config.cranelift_nan_canonicalization(true);
+    config.relaxed_simd_deterministic(true);
     config.max_wasm_stack(512 * 1024);
     config.wasm_multi_memory(false);
     config.wasm_memory64(false);
@@ -166,14 +179,10 @@ fn sandbox_engine() -> Result<Engine> {
     Ok(engine)
 }
 
-/// The burn scheduler's quantum (#15577). Every guest store's epoch
-/// deadline is one tick away, and the tick comes this often, so a
-/// guest call reaches a quantum boundary at least this often while
-/// it runs. At each boundary the call offers its burn permit back to
-/// the queue ([`crate::guest_burn::GuestBurnPermit::yield_turn`]): a
-/// light world queued behind a spinner waits about one quantum, not
-/// the spinner's whole fuel budget.
-const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_millis(2);
+/// The burn scheduler's epoch-check interval (#15577). Long guest
+/// calls reach the fuel-slice check at least this often; short calls
+/// below `SHORT_GUEST_CALL_FUEL` finish without a permit queue round trip.
+const GUEST_QUANTUM: std::time::Duration = std::time::Duration::from_micros(125);
 
 /// Advance the epoch of `engine`, and of every other live sandbox
 /// engine, once per [`GUEST_QUANTUM`], from one background thread
@@ -220,16 +229,15 @@ fn lock_turn(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Arm `store`'s quantum boundaries: at each epoch tick, the call
-/// holding a permit in `turn` charges the fuel it spent so far and
-/// gives way to a waiter the grant rule puts first. The guest's
-/// state and fuel are untouched; it resumes where it stopped.
+/// Arm `store`'s quantum boundaries. A call that runs through an epoch
+/// offers its permit at that time slice; calls that finish sooner have
+/// no scheduler round trip. The guest's state and fuel are untouched.
 fn arm_quanta<T: Send + 'static>(store: &mut Store<T>, turn: GuestTurn, fuel_limit: u64) {
     store.set_epoch_deadline(1);
     store.epoch_deadline_callback(move |context| {
         if let Some(permit) = lock_turn(&turn).as_mut() {
             let spent = fuel_limit.saturating_sub(context.get_fuel().unwrap_or(fuel_limit));
-            permit.yield_turn(spent);
+            permit.yield_turn_at_epoch(spent);
         }
         Ok(wasmtime::UpdateDeadline::Continue(1))
     });
@@ -290,17 +298,19 @@ pub struct Sandbox {
 const MODULE_CACHE_ENV: &str = "ID_WORLDS_MODULE_CACHE_DIR";
 
 /// Salt in every cache file name. It stands for the `Config` built in
-/// [`Sandbox::compile_with_cache`] (fuel on, 512 KiB max stack, no
-/// multi-memory, no memory64): any change to that config must bump
-/// this value. The wasmtime version needs no representation here —
-/// [`Module::deserialize`] refuses bytes precompiled for an
-/// incompatible engine or wasmtime version, and such an entry is
-/// simply recompiled.
+/// [`sandbox_engine`] (fuel on, 512 KiB max stack, no multi-memory,
+/// no memory64, NaN canonicalization and deterministic relaxed SIMD
+/// on): any change to that config must bump this value. The wasmtime
+/// version needs no representation here — [`Module::deserialize`]
+/// refuses bytes precompiled for an incompatible engine or wasmtime
+/// version, and such an entry is simply recompiled.
 ///
-/// `cfg2`: entries are bound to the module bytes they were built
-/// from (#15334 follow-up). `cfg1` entries could hold another
+/// `cfg3`: the determinism options of #18745 join the config, so no
+/// module compiled under the pre-determinism configuration is
+/// reused. `cfg2`: entries are bound to the module bytes they were
+/// built from (#15334 follow-up). `cfg1` entries could hold another
 /// module's code (see [`store_cached_module`]), so none is read.
-const MODULE_CACHE_SALT: &str = "cfg2";
+const MODULE_CACHE_SALT: &str = "cfg3";
 
 /// Total size bound for the cache directory. When a new entry would
 /// push the directory past the bound, oldest entries are evicted
@@ -907,6 +917,18 @@ impl WorldInstance {
         self.burn_budget = budget;
     }
 
+    /// The burn budget this guest's calls are admitted against.
+    #[cfg(test)]
+    pub(crate) fn burn_budget(&self) -> &std::sync::Arc<crate::guest_burn::GuestBurnBudget> {
+        &self.burn_budget
+    }
+
+    /// Whether an account registry is installed for charge resolution.
+    #[cfg(test)]
+    pub(crate) fn has_account_registry(&self) -> bool {
+        self.account_registry.is_some()
+    }
+
     /// Install the world's local charge configuration (#1067
     /// quotas): its charging mode and explicit account. A registry
     /// entry for this world replaces it; see
@@ -966,13 +988,22 @@ impl WorldInstance {
     /// configured for creator-principal charging and carries no
     /// recorded creator. The call does not run and nothing is
     /// charged; see [`crate::account_charge`].
-    fn run_guest_call<T>(&mut self, call: impl FnOnce(&mut Self) -> T) -> Result<T> {
+    fn run_guest_call<T>(
+        &mut self,
+        call_kind: GuestCall,
+        call: impl FnOnce(&mut Self) -> T,
+    ) -> Result<T> {
         let account = self.resolve_guest_charge()?;
         let budget = std::sync::Arc::clone(&self.burn_budget);
         let key = self.charge_key.clone();
         let allowance = self.limits.fuel;
         let admitted = |instance: &mut Self| {
-            let permit = budget.acquire_charged(&key, &account, allowance);
+            let permit = budget.acquire_charged_with_classification(
+                &key,
+                &account,
+                allowance,
+                call_kind == GuestCall::Update,
+            );
             // Held where the call's quantum boundaries can yield it.
             *lock_turn(&instance.active_permit) = Some(permit);
             call(instance)
@@ -1062,7 +1093,9 @@ impl WorldInstance {
         // The world's participant limit keeps IDs far below i32::MAX; clamp
         // defensively so a hostile caller can never wrap the guest argument.
         let participant = i32::try_from(participant).unwrap_or(i32::MAX);
-        let result = self.run_guest_call(|instance| instance.update_inner(participant, event))?;
+        let result = self.run_guest_call(GuestCall::Update, |instance| {
+            instance.update_inner(participant, event)
+        })?;
         self.settle(GuestCall::Update);
         if result.is_err() {
             self.poisoned = true;
@@ -1103,7 +1136,7 @@ impl WorldInstance {
             !self.poisoned,
             "world guest is poisoned after a previous failure"
         );
-        let result = self.run_guest_call(|instance| instance.view_inner())?;
+        let result = self.run_guest_call(GuestCall::View, |instance| instance.view_inner())?;
         self.settle(GuestCall::View);
         // A trapped view does not poison the instance: rendering never changes
         // the model, so the next event retries against intact state (F11.17).
@@ -1138,8 +1171,9 @@ impl WorldInstance {
         let Some(layout) = self.layout.clone() else {
             return self.view();
         };
-        let result =
-            self.run_guest_call(|instance| instance.layout_inner(&layout, width, height))?;
+        let result = self.run_guest_call(GuestCall::Layout, |instance| {
+            instance.layout_inner(&layout, width, height)
+        })?;
         self.settle(GuestCall::Layout);
         // As with `view`, a trapped layout does not poison the instance.
         result
@@ -1180,7 +1214,9 @@ impl WorldInstance {
         let Some(records) = self.records.clone() else {
             return Ok(None);
         };
-        let result = self.run_guest_call(|instance| instance.records_inner(&records))?;
+        let result = self.run_guest_call(GuestCall::Records, |instance| {
+            instance.records_inner(&records)
+        })?;
         self.settle(GuestCall::Records);
         if result.is_err() {
             self.poisoned = true;
@@ -1210,7 +1246,8 @@ impl WorldInstance {
         let Some(wants) = self.wants.clone() else {
             return Ok(None);
         };
-        let result = self.run_guest_call(|instance| instance.wants_inner(&wants))?;
+        let result =
+            self.run_guest_call(GuestCall::Wants, |instance| instance.wants_inner(&wants))?;
         self.settle(GuestCall::Wants);
         if result.is_err() {
             self.poisoned = true;
@@ -1241,7 +1278,9 @@ impl WorldInstance {
         let Some(snapshot) = self.snapshot.clone() else {
             return Ok(None);
         };
-        let result = self.run_guest_call(|instance| instance.snapshot_inner(&snapshot))?;
+        let result = self.run_guest_call(GuestCall::Snapshot, |instance| {
+            instance.snapshot_inner(&snapshot)
+        })?;
         self.settle(GuestCall::Snapshot);
         if result.is_err() {
             self.poisoned = true;
@@ -1275,7 +1314,9 @@ impl WorldInstance {
             anyhow::bail!("guest exports no `plaza_restore`");
         };
         self.check_message_size(snapshot)?;
-        let result = self.run_guest_call(|instance| instance.restore_inner(&restore, snapshot))?;
+        let result = self.run_guest_call(GuestCall::Restore, |instance| {
+            instance.restore_inner(&restore, snapshot)
+        })?;
         self.settle(GuestCall::Restore);
         if result.is_err() {
             self.poisoned = true;
@@ -1522,6 +1563,13 @@ impl crate::world::WorldProgram for WorldInstance {
             .map(Some)
             .context("Roc world snapshot must be valid UTF-8")
     }
+
+    /// Start this freshly instantiated guest from a carried state (#8546).
+    /// A guest without a `plaza_restore` export, or one that rejects the
+    /// state, refuses; the caller discards it.
+    fn restore_state(&mut self, snapshot: &str) -> Result<()> {
+        Self::restore(self, snapshot.as_bytes())
+    }
 }
 
 struct GuestBuffer {
@@ -1565,9 +1613,96 @@ mod tests {
           (func (export "plaza_out_len") (result i32) (i32.const 0)))
     "#;
 
+    /// A guest whose view is the bit pattern of an arithmetic NaN
+    /// with a non-canonical payload (#18745): the f32 at view time is
+    /// `0x7fa00001 + 0.0`, reinterpreted back to bits.
+    const NAN_GUEST: &str = r#"
+        (module
+          (memory (export "memory") 1 1)
+          (func (export "plaza_alloc") (param i32) (result i32) (i32.const 512))
+          (func (export "plaza_free") (param i32 i32))
+          (func (export "plaza_init") (param i64) (result i32) (i32.const 0))
+          (func (export "plaza_update") (param i32 i32 i32 i32) (result i32)
+            local.get 0)
+          (func (export "plaza_view") (param i32) (result i32)
+            (i32.store (i32.const 32)
+              (i32.reinterpret_f32
+                (f32.add
+                  (f32.reinterpret_i32 (i32.const 2147221505))
+                  (f32.const 0))))
+            (i32.const 32))
+          (func (export "plaza_out_len") (result i32) (i32.const 4)))
+    "#;
+
+    /// A guest whose model is one i32 counter at address 0: each
+    /// update adds the event's first byte, and snapshot/restore move
+    /// the counter's four bytes verbatim (#18745 replay oracle).
+    const JOURNAL_GUEST: &str = r#"
+        (module
+          (memory (export "memory") 1 1)
+          (global $out (mut i32) (i32.const 0))
+          (func (export "plaza_alloc") (param i32) (result i32) (i32.const 512))
+          (func (export "plaza_free") (param i32 i32))
+          (func (export "plaza_init") (param i64) (result i32)
+            (i32.store (i32.const 0) (i32.const 0))
+            (i32.const 0))
+          (func (export "plaza_update") (param i32 i32 i32 i32) (result i32)
+            (i32.store (i32.const 0)
+              (i32.add (i32.load (i32.const 0)) (i32.load8_u (local.get 2))))
+            (local.get 0))
+          (func (export "plaza_view") (param i32) (result i32)
+            (global.set $out (i32.const 4))
+            (i32.const 0))
+          (func (export "plaza_snapshot") (param i32) (result i32)
+            (global.set $out (i32.const 4))
+            (i32.const 0))
+          (func (export "plaza_restore") (param i32 i32) (result i32)
+            (i32.store (i32.const 0) (i32.load (local.get 0)))
+            (i32.const 0))
+          (func (export "plaza_out_len") (result i32) (global.get $out)))
+    "#;
+
     fn compile(wat: &str, limits: SandboxLimits) -> Result<Sandbox> {
         let wasm = wat::parse_str(wat)?;
         Sandbox::compile(&wasm, limits)
+    }
+
+    #[test]
+    fn nan_guest_output_is_the_canonical_nan() {
+        // Oracle (#18745): without NaN canonicalization the guest's
+        // arithmetic NaN keeps its platform payload (0x7fa00001 on
+        // x86); under the replay contract the only observable NaN
+        // bit pattern is the canonical one, 0x7fc00000.
+        let mut world = compile(NAN_GUEST, SandboxLimits::default())
+            .unwrap()
+            .instantiate(1)
+            .unwrap();
+        assert_eq!(world.view().unwrap(), 0x7fc0_0000_u32.to_le_bytes());
+    }
+
+    #[test]
+    fn journal_replay_reproduces_the_live_snapshot_bytes() {
+        // Oracle (#18745): a recorded journal replayed into a fresh
+        // instance produces exactly the live run's snapshot bytes,
+        // and restoring that snapshot reproduces them again.
+        let runner = compile(JOURNAL_GUEST, SandboxLimits::default()).unwrap();
+        let journal: [&[u8]; 3] = [b"\x03", b"\x04", b"\x0a"];
+        let mut live = runner.instantiate(7).unwrap();
+        for event in journal {
+            live.update(1, event).unwrap();
+        }
+        let live_snapshot = live.snapshot().unwrap().unwrap();
+        assert_eq!(live_snapshot, 17_u32.to_le_bytes());
+
+        let mut replayed = runner.instantiate(7).unwrap();
+        for event in journal {
+            replayed.update(1, event).unwrap();
+        }
+        assert_eq!(replayed.snapshot().unwrap().unwrap(), live_snapshot);
+
+        let mut restored = runner.instantiate(7).unwrap();
+        restored.restore(&live_snapshot).unwrap();
+        assert_eq!(restored.snapshot().unwrap().unwrap(), live_snapshot);
     }
 
     #[test]
@@ -1786,6 +1921,123 @@ mod tests {
         assert_eq!(snapshot.keys["spinner"].settled_fuel, SPIN_FUEL);
         assert_eq!(snapshot.keys["spinner"].admitted, 1);
         assert_eq!(snapshot.keys["victim"].admitted, 1);
+    }
+
+    #[test]
+    fn a_multithread_runtime_yields_to_a_queued_victim_before_spinner_fuel_exhausts() {
+        // Oracle (#15577): the runtime path must give the queued light
+        // account a permit at an epoch boundary while two long updates
+        // occupy the shared burn budget. The direct permit tests do not
+        // exercise Tokio's block_in_place/Wasmtime callback integration.
+        const SPIN_FUEL: u64 = 4_000_000_000;
+        let spinner_runner = compile(
+            SPIN,
+            SandboxLimits {
+                fuel: SPIN_FUEL,
+                ..SandboxLimits::default()
+            },
+        )
+        .unwrap();
+        let victim_runner = compile(ECHO, SandboxLimits::default()).unwrap();
+        let budget = std::sync::Arc::new(crate::guest_burn::GuestBurnBudget::new(2));
+        let mut spinners = Vec::new();
+        for key in ["spinner-a", "spinner-b"] {
+            let mut spinner = spinner_runner.clone().instantiate(1).unwrap();
+            spinner.set_charge_key(key.to_owned());
+            spinner.set_caller_account(Some("spinner-account".to_owned()));
+            spinner.set_burn_budget(std::sync::Arc::clone(&budget));
+            spinners.push(spinner);
+        }
+        let mut victim = victim_runner.instantiate(2).unwrap();
+        victim.set_charge_key("victim".to_owned());
+        victim.set_caller_account(Some("victim-account".to_owned()));
+        victim.set_burn_budget(std::sync::Arc::clone(&budget));
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let mut spinner_tasks = Vec::new();
+            for mut spinner in spinners {
+                spinner_tasks.push(tokio::spawn(async move {
+                    let message = format!("{:#}", spinner.update(1, b"spin").unwrap_err());
+                    assert!(message.contains("fuel exhausted"), "{message}");
+                }));
+            }
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while budget.snapshot().in_flight < 2 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("both spinners entered the budget");
+
+            let mut victim_task = tokio::spawn(async move {
+                victim.update(7, b"light").unwrap();
+                assert_eq!(victim.view().unwrap(), b"hello");
+            });
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                while budget.waiting() == 0 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the victim queued behind the two active spinners");
+
+            let started = std::time::Instant::now();
+            let completed_before_timeout = match tokio::time::timeout(
+                std::time::Duration::from_millis(250),
+                &mut victim_task,
+            )
+            .await
+            {
+                Ok(result) => {
+                    result.expect("the victim completed without panicking");
+                    true
+                }
+                Err(_) => false,
+            };
+            let victim_wait = started.elapsed();
+            let spinner_still_burning = spinner_tasks.iter().any(|task| !task.is_finished());
+
+            for task in spinner_tasks {
+                task.await.unwrap();
+            }
+            if !completed_before_timeout {
+                victim_task.await.expect("the timed-out victim eventually completed without panicking");
+            }
+            let turn_state = budget.snapshot();
+            let yielded = turn_state.keys["spinner-a"].yields
+                + turn_state.keys["spinner-b"].yields;
+
+            assert!(
+                completed_before_timeout,
+                "queued victim waited {:?} instead of receiving an epoch turn; spinner_yields={}, snapshot={:?}",
+                victim_wait,
+                yielded,
+                turn_state
+            );
+            assert!(
+                spinner_still_burning,
+                "victim completed only after both spinners exhausted their fuel"
+            );
+            assert!(yielded > 0, "no spinner yielded its permit to the queued victim");
+            assert_eq!(turn_state.in_flight, 0, "all permits settled: {turn_state:?}");
+            for key in ["spinner-a", "spinner-b"] {
+                assert_eq!(
+                    turn_state.keys[key].settled_fuel,
+                    SPIN_FUEL,
+                    "{key} remains charged its actual full fuel: {turn_state:?}"
+                );
+            }
+            assert_eq!(
+                turn_state.accounts["spinner-account"].settled_fuel,
+                SPIN_FUEL * 2,
+                "account billing remains exact across yielded turns: {turn_state:?}"
+            );
+        });
     }
 
     #[test]
@@ -2715,7 +2967,7 @@ mod tests {
         };
         assert_eq!(
             records(&mut world),
-            r#"{"board":"---------","plays":0,"winner":""}"#
+            r#"{"board":"---------","plays":0,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (0 plays)"}}"#
         );
 
         // X plays 0, O plays 3, X 1, O 4, X 2 — top row for X.
@@ -2724,7 +2976,7 @@ mod tests {
         }
         assert_eq!(
             records(&mut world),
-            r#"{"board":"XXXOO----","plays":5,"winner":"X"}"#
+            r#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#
         );
         assert!(
             String::from_utf8(world.view().unwrap())
@@ -2736,7 +2988,7 @@ mod tests {
         world.update(2, b"5").unwrap();
         assert_eq!(
             records(&mut world),
-            r#"{"board":"XXXOO----","plays":5,"winner":"X"}"#
+            r#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#
         );
 
         // Occupied cells, off-board cells, and non-digits are all ignored.
@@ -2747,7 +2999,7 @@ mod tests {
         world.update(2, b"banana").unwrap();
         assert_eq!(
             records(&mut world),
-            r#"{"board":"X--------","plays":1,"winner":""}"#
+            r#"{"board":"X--------","plays":1,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (1 plays)"}}"#
         );
     }
 
@@ -2799,7 +3051,7 @@ mod tests {
         restored.update(2, b"5").unwrap();
         assert_eq!(
             restored.records().unwrap().unwrap(),
-            br#"{"board":"XXXOO----","plays":5,"winner":"X"}"#,
+            br#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#,
             "the restored game is still won"
         );
         assert_eq!(live.snapshot_via_trait(), Some("XXXOO----".to_owned()));
@@ -2807,7 +3059,7 @@ mod tests {
         bad.restore(b"short").unwrap();
         assert_eq!(
             bad.records().unwrap().unwrap(),
-            br#"{"board":"---------","plays":0,"winner":""}"#
+            br#"{"board":"---------","plays":0,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (0 plays)"}}"#
         );
     }
 
@@ -3966,20 +4218,18 @@ mod tests {
     fn compile_cache_corrupt_entry_falls_back_to_fresh_compile() {
         // Oracle (#15334): a cache entry that fails its integrity
         // check is a miss, never an error — the compile succeeds
-        // fresh and repairs the entry.
-        let example = examples()
-            .into_iter()
-            .find(|example| example.name == "tic-tac-toe")
-            .unwrap();
+        // fresh, returns the expected view, and repairs the entry.
+        let wasm = echo_showing("first");
         let dir = tempfile::tempdir().unwrap();
-        Sandbox::compile_with_cache(example.wasm, SandboxLimits::default(), Some(dir.path()))
-            .unwrap();
+        Sandbox::compile_with_cache(&wasm, SandboxLimits::default(), Some(dir.path())).unwrap();
         let entry = only_cache_entry(dir.path());
         std::fs::write(&entry, b"not a precompiled module").unwrap();
-        Sandbox::compile_with_cache(example.wasm, SandboxLimits::default(), Some(dir.path()))
-            .unwrap()
-            .instantiate(3)
-            .unwrap();
+        let mut world =
+            Sandbox::compile_with_cache(&wasm, SandboxLimits::default(), Some(dir.path()))
+                .unwrap()
+                .instantiate(3)
+                .unwrap();
+        assert_eq!(world.view().unwrap(), b"first");
         assert_ne!(
             std::fs::read(&entry).unwrap(),
             b"not a precompiled module".as_slice()
@@ -4544,50 +4794,50 @@ mod tests {
         ("tic-tac-toe", GuestCall::Update, 100_000), // baseline 7839
         ("tic-tac-toe", GuestCall::View, 100_000), // baseline 5329
         ("tic-tac-toe", GuestCall::Layout, 100_000), // baseline 6265
-        ("tic-tac-toe", GuestCall::Records, 100_000), // baseline 7347
-        ("tic-tac-toe", GuestCall::Wants, 100_000), // baseline 1664
+        ("tic-tac-toe", GuestCall::Records, 500_000), // baseline 335783 — #18751 app_result output (verdict 7371951482)
+        ("tic-tac-toe", GuestCall::Wants, 100_000),   // baseline 1664
         ("tic-tac-toe", GuestCall::Snapshot, 100_000), // baseline 769
         ("tic-tac-toe", GuestCall::Restore, 100_000), // baseline 14204
-        ("roc-screen", GuestCall::Init, 100_000),  // baseline 1573
-        ("roc-screen", GuestCall::Update, 100_000), // baseline 13141
-        ("roc-screen", GuestCall::View, 200_000),  // baseline 123675
-        ("roc-screen", GuestCall::Layout, 500_000), // baseline 378384
-        ("roc-screen", GuestCall::Records, 100_000), // baseline 3217
-        ("roc-screen", GuestCall::Wants, 100_000), // baseline 904
+        ("roc-screen", GuestCall::Init, 100_000),     // baseline 1573
+        ("roc-screen", GuestCall::Update, 100_000),   // baseline 13141
+        ("roc-screen", GuestCall::View, 200_000),     // baseline 123675
+        ("roc-screen", GuestCall::Layout, 500_000),   // baseline 378384
+        ("roc-screen", GuestCall::Records, 100_000),  // baseline 3217
+        ("roc-screen", GuestCall::Wants, 100_000),    // baseline 904
         ("roc-screen", GuestCall::Snapshot, 100_000), // baseline 1061
-        ("roc-screen", GuestCall::Restore, 100_000), // baseline 4129
-        ("roc-grid", GuestCall::Init, 100_000),    // baseline 1585
-        ("roc-grid", GuestCall::Update, 100_000),  // baseline 6150
-        ("roc-grid", GuestCall::View, 500_000),    // baseline 391196
-        ("roc-grid", GuestCall::Layout, 500_000),  // baseline 389763
-        ("roc-grid", GuestCall::Records, 100_000), // baseline 2232
-        ("roc-grid", GuestCall::Wants, 100_000),   // baseline 1082
-        ("roc-grid", GuestCall::Snapshot, 100_000), // baseline 1341
-        ("roc-grid", GuestCall::Restore, 100_000), // baseline 4953
-        ("roc-chat", GuestCall::Init, 100_000),    // baseline 1271
-        ("roc-chat", GuestCall::Update, 200_000),  // baseline 89763
-        ("roc-chat", GuestCall::View, 100_000),    // baseline 5997
-        ("roc-chat", GuestCall::Layout, 100_000),  // baseline 6949
-        ("roc-chat", GuestCall::Records, 100_000), // baseline 23438
-        ("roc-chat", GuestCall::Wants, 100_000),   // baseline 42766
-        ("roc-chat", GuestCall::Snapshot, 100_000), // baseline 4767
-        ("roc-chat", GuestCall::Restore, 100_000), // baseline 7884
-        ("lounge", GuestCall::Init, 100_000),      // baseline 1271
-        ("lounge", GuestCall::Update, 100_000),    // baseline 69255
-        ("lounge", GuestCall::View, 100_000),      // baseline 5550
-        ("lounge", GuestCall::Layout, 100_000),    // baseline 6502
-        ("lounge", GuestCall::Records, 100_000),   // baseline 71278
-        ("lounge", GuestCall::Wants, 300_000),     // baseline 194873
-        ("lounge", GuestCall::Snapshot, 100_000),  // baseline 70261
-        ("lounge", GuestCall::Restore, 100_000),   // baseline 33299
-        ("territory", GuestCall::Init, 100_000),   // baseline 1593
-        ("territory", GuestCall::Update, 100_000), // baseline 68643
-        ("territory", GuestCall::View, 1_500_000), // baseline 1134256
-        ("territory", GuestCall::Layout, 1_500_000), // baseline 1133740
-        ("territory", GuestCall::Records, 100_000), // baseline 58449
-        ("territory", GuestCall::Wants, 100_000),  // baseline 3375
-        ("territory", GuestCall::Snapshot, 100_000), // baseline 10713
-        ("territory", GuestCall::Restore, 100_000), // baseline 23335
+        ("roc-screen", GuestCall::Restore, 100_000),  // baseline 4129
+        ("roc-grid", GuestCall::Init, 100_000),       // baseline 1585
+        ("roc-grid", GuestCall::Update, 100_000),     // baseline 6150
+        ("roc-grid", GuestCall::View, 500_000),       // baseline 391196
+        ("roc-grid", GuestCall::Layout, 500_000),     // baseline 389763
+        ("roc-grid", GuestCall::Records, 100_000),    // baseline 2232
+        ("roc-grid", GuestCall::Wants, 100_000),      // baseline 1082
+        ("roc-grid", GuestCall::Snapshot, 100_000),   // baseline 1341
+        ("roc-grid", GuestCall::Restore, 100_000),    // baseline 4953
+        ("roc-chat", GuestCall::Init, 100_000),       // baseline 1271
+        ("roc-chat", GuestCall::Update, 200_000),     // baseline 89763
+        ("roc-chat", GuestCall::View, 100_000),       // baseline 5997
+        ("roc-chat", GuestCall::Layout, 100_000),     // baseline 6949
+        ("roc-chat", GuestCall::Records, 100_000),    // baseline 23438
+        ("roc-chat", GuestCall::Wants, 100_000),      // baseline 42766
+        ("roc-chat", GuestCall::Snapshot, 100_000),   // baseline 4767
+        ("roc-chat", GuestCall::Restore, 100_000),    // baseline 7884
+        ("lounge", GuestCall::Init, 100_000),         // baseline 1271
+        ("lounge", GuestCall::Update, 100_000),       // baseline 69255
+        ("lounge", GuestCall::View, 100_000),         // baseline 5550
+        ("lounge", GuestCall::Layout, 100_000),       // baseline 6502
+        ("lounge", GuestCall::Records, 100_000),      // baseline 71278
+        ("lounge", GuestCall::Wants, 300_000),        // baseline 194873
+        ("lounge", GuestCall::Snapshot, 100_000),     // baseline 70261
+        ("lounge", GuestCall::Restore, 100_000),      // baseline 33299
+        ("territory", GuestCall::Init, 100_000),      // baseline 1593
+        ("territory", GuestCall::Update, 100_000),    // baseline 68643
+        ("territory", GuestCall::View, 1_500_000),    // baseline 1134256
+        ("territory", GuestCall::Layout, 1_500_000),  // baseline 1133740
+        ("territory", GuestCall::Records, 100_000),   // baseline 58449
+        ("territory", GuestCall::Wants, 100_000),     // baseline 3375
+        ("territory", GuestCall::Snapshot, 100_000),  // baseline 10713
+        ("territory", GuestCall::Restore, 100_000),   // baseline 23335
         ("territory-full", GuestCall::Init, 100_000), // baseline 1593
         ("territory-full", GuestCall::Update, 1_100_000), // baseline 831551
         ("territory-full", GuestCall::View, 2_100_000), // baseline 1611425

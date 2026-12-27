@@ -283,6 +283,8 @@ fn repair_req(id: i64, dry_run: bool) -> Value {
 fn lane_share_rows_include_terminal_tasks_without_ledger_records() {
     // Oracle: the task table is authoritative for terminal membership;
     // the ledger is optional enrichment and cannot hide unrecorded rows.
+    // Assignment rows are a separate ledger view and include tasks that
+    // have not reached a terminal state yet.
     let d = start("lane-share-rows", Fault::None);
     schema(&d);
     let conn = direct(&d);
@@ -291,10 +293,13 @@ fn lane_share_rows_include_terminal_tasks_without_ledger_records() {
              (1, 'code', 'done', '2026-11-27T00:00:00Z', '2026-11-28T12:00:00Z', '2026-11-28T12:00:00Z'),
              (2, 'code', 'done', '2026-11-27T00:00:00Z', '2026-11-28T13:00:00Z', '2026-11-28T13:00:00Z'),
              (3, 'code', 'failed', '2026-11-27T00:00:00Z', '2026-11-28T14:00:00Z', NULL),
-             (4, 'code', 'queued', '2026-11-27T00:00:00Z', '2026-11-28T14:00:00Z', NULL);
-         INSERT INTO repo_task_lane_ledger (queue, task_id, executed_lane, updated_at)
-             VALUES ('code', 1, 'opencode', '2026-11-28T12:00:00Z'),
-                    ('code', 3, 'opencode', '2026-11-28T14:00:00Z');",
+             (4, 'code', 'queued', '2026-11-27T00:00:00Z', '2026-11-28T14:00:00Z', NULL),
+             (5, 'code', 'queued', '2026-11-28T00:00:00Z', '2026-11-28T15:00:00Z', NULL);
+         INSERT INTO repo_task_lane_ledger
+             (queue, task_id, assigned_lane, executed_lane, assigned_at, executed_at, updated_at)
+             VALUES ('code', 1, 'opencode', 'opencode', '2026-11-28T11:00:00Z', '2026-11-28T12:00:00Z', '2026-11-28T12:00:00Z'),
+                    ('code', 3, 'direct', 'opencode', '2026-11-28T13:00:00Z', '2026-11-28T14:00:00Z', '2026-11-28T14:00:00Z'),
+                    ('code', 5, 'direct', NULL, '2026-11-28T15:00:00Z', NULL, '2026-11-28T15:00:00Z');",
     )
     .expect("seed terminal tasks and partial lane ledger");
 
@@ -306,10 +311,26 @@ fn lane_share_rows_include_terminal_tasks_without_ledger_records() {
     assert_eq!(response["ok"], true);
     let rows = response["rows"].as_array().expect("rows array");
     assert_eq!(rows.len(), 3, "all and only terminal tasks in range");
+    assert_eq!(rows[0]["completed_at"], "2026-11-28T12:00:00Z");
     assert_eq!(rows[0]["executed_lane"], "opencode");
     assert_eq!(rows[1]["exclusion_reason"], "unrecorded");
     assert_eq!(rows[2]["executed_lane"], Value::Null);
     assert_eq!(rows[2]["exclusion_reason"], "terminal-failed");
+
+    let assignments = response["assignments"]
+        .as_array()
+        .expect("assignments array");
+    assert_eq!(
+        assignments.len(),
+        3,
+        "all ledger assignments in range, including queued work"
+    );
+    assert_eq!(assignments[0]["task_id"], 1);
+    assert_eq!(assignments[0]["assigned_lane"], "opencode");
+    assert_eq!(assignments[1]["task_id"], 3);
+    assert_eq!(assignments[1]["assigned_lane"], "direct");
+    assert_eq!(assignments[2]["task_id"], 5);
+    assert_eq!(assignments[2]["assigned_lane"], "direct");
 }
 
 #[test]
