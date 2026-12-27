@@ -15,6 +15,9 @@ use axum::{
 };
 use id_web::graph::carrier::{ALPN, session::{SessionCarrier, control_upgrade}, websocket_upgrade};
 use id_web::graph::directory::Target;
+use id_web::graph::presence::{GossipGrant, GossipPeer};
+use iroh::{address_lookup::MemoryLookup, protocol::Router as PeerRouter};
+use iroh_gossip::net::{GOSSIP_ALPN, Gossip};
 use iroh::endpoint::{Endpoint, RelayMode, presets};
 use iroh::{EndpointAddr, TransportAddr};
 use tokio::net::TcpListener;
@@ -112,7 +115,7 @@ impl Ticket {
 
 enum Channel {
     Local(Arc<GraphDocument>),
-    Pair(Arc<GraphDocument>, SessionCarrier, SessionCarrier),
+    Pair(Arc<GraphDocument>, SessionCarrier, SessionCarrier, Arc<GossipPeer>),
     Guest(SessionCarrier),
 }
 
@@ -140,6 +143,7 @@ async fn connect(
     }
     reply(&json!({
         "data":endpoints[0], "control":endpoints[1],
+        "presence":!matches!(&channel, Channel::Guest(_)),
         "target":{"doc":target.doc, "host":hex_encode(&target.host),
             "session":target.session, "head":target.head},
     }))?;
@@ -157,9 +161,9 @@ async fn connect(
         };
         match channel {
             Channel::Guest(client) => client.bridge(data, control, viewer).await,
-            Channel::Pair(document, host, client) => tokio::select! {
+            Channel::Pair(document, host, client, presence) => tokio::select! {
                 result = host.serve(&document) => result,
-                result = client.bridge(data, control, viewer) => result,
+                result = client.bridge_with_presence(data, control, viewer, Some(presence)) => result,
             },
             Channel::Local(document) => {
                 let session = SessionCarrier::websocket(
@@ -191,6 +195,39 @@ fn resolve(
     Ok(target)
 }
 
+// Dedicated endpoints keep the gossip-only network separate from the
+// point-to-point edit carrier. Both networks pin the same editor keys.
+async fn presence_pair(
+    document: &Arc<GraphDocument>, members: &[[u8; 32]; 2],
+) -> Result<([Arc<GossipPeer>; 2], [PeerRouter; 2])> {
+    let grant = GossipGrant::rotate(document, members, rand::random())?;
+    let lookup = MemoryLookup::new();
+    let endpoint = |seed: u8| {
+        Ok::<_, anyhow::Error>(Endpoint::builder(presets::Minimal)
+            .secret_key(iroh::SecretKey::from_bytes(&[seed; 32]))
+            .clear_ip_transports()
+            .bind_addr((Ipv4Addr::LOCALHOST, 0))?
+            .address_lookup(lookup.clone())
+            .relay_mode(RelayMode::Disabled))
+    };
+    let left = endpoint(92)?.bind().await?;
+    let right = endpoint(93)?.bind().await?;
+    lookup.add_endpoint_info(left.addr());
+    lookup.add_endpoint_info(right.addr());
+    let route = |node: &Endpoint| {
+        let gossip = Gossip::builder().spawn(node.clone());
+        let router = PeerRouter::builder(node.clone()).accept(GOSSIP_ALPN, gossip.clone()).spawn();
+        (gossip, router)
+    };
+    let (a, ra) = route(&left);
+    let (b, rb) = route(&right);
+    let (first, second) = tokio::try_join!(
+        GossipPeer::join(Arc::clone(&grant), &a, &left),
+        GossipPeer::join(grant, &b, &right),
+    )?;
+    Ok(([Arc::new(first), Arc::new(second)], [ra, rb]))
+}
+
 pub(super) async fn run(
     mut input: impl io::BufRead, root: &Path, policy: Arc<Policy>,
     document: GraphDocument, log: Arc<DocumentLog>, origin: String, peer: bool,
@@ -204,6 +241,7 @@ pub(super) async fn run(
         Node::create(root, &policy, 92, peer).await?,
         Node::create(root, &policy, 93, peer).await?,
     ];
+    let presence = if peer { Some(presence_pair(&document, &policy.members).await?) } else { None };
     let authority = if peer { Some(endpoint(91).await?) } else { None };
     let carrier = if peer { Carrier::Iroh } else { Carrier::WebSocket };
     let mut serial = 0;
@@ -223,7 +261,8 @@ pub(super) async fn run(
                 let channel = if let Some(host) = &authority {
                     let node = nodes[sender].endpoint.as_ref().context("missing peer")?;
                     let (local, client) = timeout(WAIT, link(host, node, &target, viewer)).await??;
-                    Channel::Pair(Arc::clone(&document), local, client)
+                    let peers = &presence.as_ref().context("missing presence")?.0;
+                    Channel::Pair(Arc::clone(&document), local, client, Arc::clone(&peers[sender]))
                 } else {
                     Channel::Local(Arc::clone(&document))
                 };
@@ -250,6 +289,10 @@ pub(super) async fn run(
                     let replica = node.replica.subscribe(member)?.0;
                     ensure!(replica.pm == before.pm && replica.through == before.through
                         && replica.version == before.version, "editor log diverged from host");
+                }
+                if let Some((peers, routers)) = presence {
+                    drop(peers);
+                    for router in routers { router.shutdown().await?; }
                 }
                 drop(document);
                 drop(log);
