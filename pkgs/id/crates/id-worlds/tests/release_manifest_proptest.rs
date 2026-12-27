@@ -98,7 +98,8 @@ proptest! {
             prop_assert!(err.source().is_none());
             let display = err.to_string();
             prop_assert!(display.contains(&version.to_string()));
-            prop_assert!(display.contains(&format!("{min_read}..={max_read}")));
+            let window_range = format!("{min_read}..={max_read}");
+            prop_assert!(display.contains(&window_range), "display missing window range");
         }
     }
 
