@@ -43,7 +43,15 @@ export interface LiveHost extends Omit<GraphHost, "prepare" | "verify"> {
 
 const MiB = 1 << 20;
 const sequence = (through: Through) => through ? through.sequence + 1 : 0;
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+// Native JSON object order can differ from the browser's. Arrays (including
+// parent lists) remain ordered and any missing or extra field still fails.
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object" ||
+      Array.isArray(a) !== Array.isArray(b)) return false;
+  return Object.keys(a).length === Object.keys(b).length &&
+    Object.keys(a).every(k => Object.hasOwn(b, k) && same(Reflect.get(a, k), Reflect.get(b, k)));
+}
 type Lease = {
   controller: AbortController;
   link?: GraphLink;
@@ -78,7 +86,8 @@ function during<T>(lease: Lease, pending: Promise<T>): Promise<T> {
 // One PM instance survives transport loss, including its unconfirmed edits.
 // connect() is explicit. No automatic redial of a stale hint or host failover.
 export async function openGraphLive(editor: EditorInstance, saved: SavedDocument,
-  opening: Opening, host: LiveHost, transport: GraphTransport, container: HTMLElement) {
+  opening: Opening, host: LiveHost, transport: GraphTransport, container: HTMLElement,
+  onChange: () => void = () => {}) {
   const initial = structuredClone(opening);
   const author = host.author, build = host.build;
   let snapshot = structuredClone(saved.snapshot);
@@ -95,6 +104,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
     lease = undefined;
     l.controller.abort();
     l.link?.close();
+    onChange();
   }
   function live(l = lease) {
     requireGraph(l && lease === l && !closed && host.enabled && host.author === author &&
@@ -167,6 +177,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
     try {
       await graph.observe(batch, signed.frame);
       l.sent = undefined;
+      onChange();
     } finally {
       proof = undefined;
     }
@@ -199,6 +210,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
     const l: Lease = { controller: new AbortController(), ready: false };
     lease = l;
     try {
+      onChange();
       await serialize(async () => {
         requireGraph(lease === l, "disconnected");
         const resume = { snapshot, through: graph.read().through };
@@ -241,6 +253,7 @@ export async function openGraphLive(editor: EditorInstance, saved: SavedDocument
         }
         requireGraph(next >= start.end, "missing catch-up batches");
         l.ready = true;
+        onChange();
         await flush(l);
         void pump(l, next);
       });

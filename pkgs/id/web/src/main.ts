@@ -4,6 +4,7 @@
  */
 
 import "@starfederation/datastar";
+import { installGraphEditor } from "./collab-graph-mount";
 import { bindFileBatch } from "./file-batch";
 import { bindFileRows, bindFileSearch, fileListUrl, hydratePager } from "./file-browser";
 import { initHome } from "./home";
@@ -590,6 +591,15 @@ function initSettingsIdentity(): void {
  * Initialize the application.
  */
 async function init(): Promise<void> {
+  // Dedicated shell. Markup only selects an empty surface. Admission is
+  // explicit and private. Skip file identity, autosave, tags and SW setup.
+  const graph = document.querySelector<HTMLElement>("body > main[data-id-graph-editor]");
+  if (graph) {
+    initTheme();
+    installGraphEditor(graph);
+    return;
+  }
+
   // Expose cycleTheme globally for onclick handlers
   window.cycleTheme = cycleTheme;
 
