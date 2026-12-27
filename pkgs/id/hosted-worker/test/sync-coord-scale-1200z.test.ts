@@ -117,6 +117,6 @@ test("watermarkProgress and mergeWatermarks reject malformed entries and duplica
         ],
         [],
       ),
-    /duplicate sync watermark author|invalid sync watermark/,
+    /duplicate author in sync watermark/,
   );
 });
