@@ -22,7 +22,7 @@ pub struct AccessHistory {
     pub projection: Projection,
 }
 
-fn rebuild(
+pub(super) fn rebuild(
     d: &Descriptor, group: Hash, verified: &[Event], changes: &[AccessEvent], ceiling: &str,
 ) -> Result<AccessHistory> {
     ensure!((1..=MAX_MEMBERSHIP_EVENTS).contains(&verified.len()), "membership history limit");
