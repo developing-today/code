@@ -38,7 +38,7 @@ proptest! {
         prop_assert!(matches!(
             AuthenticatedReplayCursor::authenticate(&empty_auth, &holder, epoch, position, &proof),
             Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })
-        ));
+        ), "expected UnauthenticatedCursor");
 
         let mut auth = SignedCursorAuthenticator::new()
             .with_pinned(&holder, signing_key.verifying_key());

@@ -59,7 +59,7 @@ proptest! {
             prop_assert!(matches!(
                 MetricSlug::new(compound),
                 Err(ObservabilityError::ForbiddenSlugToken { .. })
-            ));
+            ), "expected ForbiddenSlugToken");
         }
     }
 

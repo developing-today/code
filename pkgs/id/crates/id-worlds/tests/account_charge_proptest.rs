@@ -172,7 +172,7 @@ proptest! {
                 None => prop_assert!(matches!(
                     resolved,
                     Err(ChargeResolutionError::CreatorNotRecorded { world: ref w }) if w == &world
-                )),
+                ), "expected CreatorNotRecorded for the world"),
             }
         } else if let Some(c) = &caller {
             prop_assert_eq!(resolved.ok().as_deref(), Some(c.as_str()));

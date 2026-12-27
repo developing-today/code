@@ -251,7 +251,7 @@ proptest! {
 
         let res = check_line(&inst_prov, cand_bundle.manifest());
         if author_a != author_b || name_a != name_b {
-            prop_assert!(matches!(res, Err(UpdateRefusal::WrongLine { .. })));
+            prop_assert!(matches!(res, Err(UpdateRefusal::WrongLine { .. })), "expected WrongLine");
         } else if v_cand <= v_inst {
             prop_assert_eq!(
                 res,
