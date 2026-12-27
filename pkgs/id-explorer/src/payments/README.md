@@ -49,8 +49,19 @@ zero when omitted, and receives an itemized signed fee posting.
   under the operator namespace. The first submission after a checkpoint
   schedules an alarm for the next hour. Publication retries reuse the
   durable pending bytes and binding. A graph outage leaves local accounting
-  intact. Every new checkpoint consumes one graph-name history row under the
-  existing operator quota. Monitor this shared quota before rollout.
+  intact. A verified checkpoint uses a reserved binding rank under the
+  operator's primary namespace and retains its exact signed bytes. Ordinary
+  names, including lookalike paths, keep their 10,000-row allowance. Existing
+  bindings retain their original rank and history.
+
+  Each registered currency can publish four new checkpoints over a rolling
+  hour under that operator (#32710). This covers the hourly tip, a pending
+  retry and catch-up, with room for a manual publication. The budget uses
+  publication time. The signed checkpoint retains its own timestamp. An
+  identical retry returns the original binding without spending a slot.
+  An exhausted budget leaves the exact pending record for the next alarm.
+  Other currencies can still publish. A conflicting signed tip at an already
+  bound count fails and requires investigation.
 
 Each batch commits atomically within one currency. Multi-currency
 coordination belongs to #32579. Delegation verifies signed payment scopes
@@ -62,7 +73,7 @@ and a sink account. Operator instruments and appeals belong to #32537.
 
 ## Verification
 
-Run `node --test test/payments-ledger.test.mjs test/r2-cdn.test.mjs` in
+Run `node --test test/payments-ledger.test.mjs test/payments-checkpoint-quota.test.mjs test/r2-cdn.test.mjs` in
 `pkgs/id-explorer` with the Worker dependencies installed on Fleet or CI.
 The conformance function in `test/payments/conformance.mjs` takes a backend
 factory. It exercises the public contract of the internal handle. The

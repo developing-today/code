@@ -4,13 +4,17 @@
 //
 // `<namespace>/<path>` is owned by the account whose public ID is the
 // namespace. The version is optional: up to three numbers, no pre-releases.
-import { NAMESPACE_TABLES, operatorAuthority, publishPrimary, stableId } from "./namespace-registry.mjs";
+import { NAMESPACE_TABLES, publishPrimary, stableId } from "./namespace-registry.mjs";
 
 const PATH = /^[a-z0-9][a-z0-9_.-]{0,63}(?:\/[a-z0-9][a-z0-9_.-]{0,63}){0,7}$/;
 const OWNER = /^u-[0-9a-f]{64}$/;
 const VERSION = /^(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){0,2}$/;
 // Bounds one account's rows until per-user limits are configurable (#32441).
 export const MAX_BINDINGS = 10_000;
+// Only the verified checkpoint publisher writes this rank. It sorts above
+// every numeric version and cannot be produced by versionRank. Old rows,
+// including user-created names resembling ledger paths, stay ordinary.
+export const CHECKPOINT_RANK = "ledger-checkpoint";
 
 export const NAME_TABLES = [
   ...NAMESPACE_TABLES,
@@ -19,6 +23,10 @@ export const NAME_TABLES = [
     version TEXT NOT NULL, rank TEXT NOT NULL, target TEXT NOT NULL, created INTEGER NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS graph_names_resolve ON graph_names(namespace,path,rank,seq)",
   "CREATE INDEX IF NOT EXISTS graph_names_target ON graph_names(target,seq)",
+  `CREATE INDEX IF NOT EXISTS ordinary_names ON graph_names(namespace) WHERE rank!='${CHECKPOINT_RANK}'`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS ledger_name ON graph_names(namespace,path) WHERE rank='${CHECKPOINT_RANK}'`,
+  `CREATE INDEX IF NOT EXISTS ledger_name_rate ON graph_names(namespace,substr(path,8,64),created)
+    WHERE rank='${CHECKPOINT_RANK}'`,
 ];
 
 // Fixed-width digits sort as text in version order. An unversioned binding
@@ -91,13 +99,12 @@ export async function namesOf(db, target, limit, before) {
 }
 
 export async function bindName(db, message, actor, created, options) {
-  const { check, exists } = options;
+  const { check, exists, authority } = options;
   check(message && typeof message === "object" && !Array.isArray(message) &&
     Object.keys(message).every(key => ["name", "target", "version"].includes(key)),
   "Expected a name, a target and an optional version");
   const at = splitName(message.name);
   check(at, "Expected a name such as u-<id>/art/hero");
-  const authority = options.authority ?? operatorAuthority(options, at.path);
   check(authority, "Account authority unavailable", 503);
   check(at.namespace === actor || stableId.test(at.namespace), "You can only move names under your own ID", 403);
   const version = message.version ?? "";
@@ -108,12 +115,17 @@ export async function bindName(db, message, actor, created, options) {
   const primary = await publishPrimary(db, authority, actor, at.namespace, check);
   const decorate = result => row({ ...result, raw: actor, claim_id: primary.claimId });
   const current = await db.prepare(
-    "SELECT * FROM graph_names WHERE namespace=? AND path=? AND rank=? ORDER BY seq DESC LIMIT 1",
+    `SELECT * FROM graph_names WHERE namespace=? AND path=? AND rank IN (?,'${CHECKPOINT_RANK}')
+      ORDER BY rank DESC,seq DESC LIMIT 1`,
   ).bind(primary.id, at.path, rank).first();
+  check(current?.rank !== CHECKPOINT_RANK, "This ledger checkpoint is immutable", 409);
   if (current?.target === message.target) return decorate(current);
   const saved = await db.prepare(
     `INSERT INTO graph_names(namespace,path,version,rank,target,created)
-     SELECT ?1,?2,?3,?4,?5,?6 WHERE (SELECT count(*) FROM graph_names WHERE namespace=?1)<?7 RETURNING *`,
+     SELECT ?1,?2,?3,?4,?5,?6 WHERE
+       (SELECT count(*) FROM graph_names WHERE namespace=?1 AND rank!='${CHECKPOINT_RANK}')<?7
+       AND NOT EXISTS(SELECT 1 FROM graph_names WHERE namespace=?1 AND path=?2 AND rank='${CHECKPOINT_RANK}')
+     RETURNING *`,
   ).bind(primary.id, at.path, version, rank, message.target, created, MAX_BINDINGS).first();
   check(saved, "This ID has reached its name limit", 409);
   return decorate(saved);
