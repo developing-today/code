@@ -56,17 +56,6 @@ class WasmSizeBudget(unittest.TestCase):
         env["ROC_WASM_BUDGET_BYTES"] = "lots"
         self.assertEqual(run("tiny-app", self.bundle(10), env=env).returncode, 2)
 
-    def test_release_mode_warns_up_to_twice_the_ceiling(self):
-        env = {"ID_WASM_BUDGET_WARN": "1"}
-        for size in (409601, 819200):
-            over = run("tiny-app", self.bundle(size), env=env)
-            self.assertEqual(over.returncode, 0, over.stderr)
-            self.assertIn(f"warning: tiny-app is {size} bytes, over its 409600-byte ceiling", over.stderr)
-        self.assertEqual(run("tiny-app", self.bundle(819201), env=env).returncode, 1)
-        quiet = run("tiny-app", self.bundle(409600), env=env)
-        self.assertNotIn("warning", quiet.stderr)
-        self.assertEqual(run("tiny-app", self.bundle(409601), env={"ID_WASM_BUDGET_WARN": "0"}).returncode, 1)
-
     def test_reviewed_override_rows_apply_per_app(self):
         rows = [line.split() for line in OVERRIDES.read_text().splitlines() if line and not line.startswith("#")]
         self.assertTrue(rows, "the override file lists the apps measured over the default")
@@ -80,9 +69,7 @@ class WasmSizeBudget(unittest.TestCase):
         self.assertGreater(ceiling, 0)
 
     def test_reviewed_ceilings_use_measured_size_and_bounded_headroom(self):
-        # Between 10% and 20% above the measured bundle, rounded up to a
-        # 64 KiB page: the reviewed rule (10%) and the fleet's budget bumper
-        # (15%) both pass, and a ceiling far above its measurement fails.
+        # 10% above the measured bundle rounded up once to a 64 KiB page.
         page = 64 * 1024
         for line in OVERRIDES.read_text().splitlines():
             if not line or line.startswith("#"):
@@ -90,11 +77,8 @@ class WasmSizeBudget(unittest.TestCase):
             app, ceiling, _, label, size, *_ = line.split()
             with self.subTest(app=app):
                 self.assertEqual(label, "measured")
-                low = (int(size) * 11 + 10 * page - 1) // (10 * page) * page
-                high = (int(size) * 12 + 10 * page - 1) // (10 * page) * page
-                self.assertEqual(int(ceiling) % page, 0)
-                self.assertGreaterEqual(int(ceiling), low)
-                self.assertLessEqual(int(ceiling), high)
+                pages = (int(size) * 11 + 10 * page - 1) // (10 * page)
+                self.assertEqual(int(ceiling), pages * page)
 
     def test_missing_bundle_and_bad_calls(self):
         self.assertEqual(run("tiny-app", str(self.dir / "none.wasm")).returncode, 1)

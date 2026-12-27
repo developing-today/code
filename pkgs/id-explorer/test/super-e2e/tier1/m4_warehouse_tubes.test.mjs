@@ -857,8 +857,8 @@ defineSuperCase(
       await page.locator('.freight input[aria-label="Y"]').fill("0");
       await page.locator('.freight form button:has-text("Go")').click();
       await page.locator("#panel").waitFor({ state: "hidden" });
-      // The next drawn frame publishes the motion.
-      await page.locator('#world[data-motion="riding"]').waitFor();
+      const motion = await page.locator("#world").getAttribute("data-motion");
+      ctx.assert.equal(motion, "riding");
       ctx.assertOracle("ORA-WAREHOUSE-TUBE", { irisLabel: originIris });
     });
   },

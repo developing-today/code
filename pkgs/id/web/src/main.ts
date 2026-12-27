@@ -4,14 +4,13 @@
  */
 
 import "@starfederation/datastar";
-import { installGraphEditor } from "./collab-graph-mount";
 import { bindFileBatch } from "./file-batch";
-import { bindFileRows, bindFileSearch, fileListUrl, hydratePager } from "./file-browser";
+import { bindFileListKeyboard, bindFileSearch, fileListUrl, hydratePager } from "./file-browser";
 import { initHome } from "./home";
 import "./world";
 import { AutoSaveManager, isStaleSaveConflict, type SaveResult } from "./auto-save";
 import { bindServerOpener } from "./server-opener";
-import { DraftStore, restoreOfflineDraftState, showDraftQuotaNotice } from "./draft-store";
+import { DraftStore, restoreOfflineDraftState } from "./draft-store";
 import { buildCollabWsUrl, type CollabConnection, initCollab } from "./collab";
 import { type EditorInstance, getEditorState } from "./editor";
 import { updateHeaderSubtitle } from "./header-subtitle";
@@ -57,9 +56,7 @@ let draftStorePromise: Promise<DraftStore | null> | null = null;
 
 function getDraftStore(): Promise<DraftStore | null> {
   if (draftStorePromise === null) {
-    draftStorePromise = DraftStore.open({
-      onQuotaEviction: (names, latestSaved) => showDraftQuotaNotice(document, names.length, latestSaved),
-    }).catch((err: unknown) => {
+    draftStorePromise = DraftStore.open().catch((err: unknown) => {
       console.warn("[id] Draft store unavailable:", err);
       return null;
     });
@@ -290,6 +287,43 @@ function enableReadyFileCreate(): void {
   if (submit && typeof window.idApp?.createFile === "function") submit.disabled = false;
 }
 
+/**
+ * Initialize file filter: search input and show-auto checkbox.
+ * Filters .file-item elements based on data-name and data-kind attributes.
+ */
+function initFileFilter(): void {
+  const showAutoCheckbox = document.getElementById("show-auto") as HTMLInputElement | null;
+
+  if (!showAutoCheckbox) return;
+
+  const applyFilter = (): void => {
+    const showAuto = showAutoCheckbox?.checked || false;
+    const items = document.querySelectorAll(".file-item[data-kind]");
+
+    items.forEach((el) => {
+      const item = el as HTMLElement;
+      const kind = item.getAttribute("data-kind") || "";
+
+      // Hide auto/archive unless checkbox is checked
+      if ((kind === "auto" || kind === "archive") && !showAuto) {
+        item.style.display = "none";
+        return;
+      }
+
+      item.style.display = "";
+    });
+  };
+
+  // Guard against duplicate listeners (element persists across SPA navigation)
+  if (!showAutoCheckbox.dataset.filterInit) {
+    showAutoCheckbox.addEventListener("change", applyFilter);
+    showAutoCheckbox.dataset.filterInit = "1";
+  }
+
+  // Apply filter immediately (auto files hidden by default)
+  applyFilter();
+}
+
 // Track cleanup function for scroll handler
 let scrollCleanup: (() => void) | null = null;
 
@@ -302,7 +336,6 @@ let peersRefreshInterval: ReturnType<typeof setInterval> | null = null;
 let tagsWsHasConnected = false;
 
 let fileBatch: ReturnType<typeof bindFileBatch>;
-let fileRows: ReturnType<typeof bindFileRows>;
 let clearFileSearch: (() => void) | undefined;
 
 // Navigation + partial swaps live in navigation.ts, with supersession
@@ -403,8 +436,6 @@ function onMainSwapped(): void {
 
   // Dispose work even when navigating directly to the editor.
   fileBatch = undefined;
-  fileRows?.dispose();
-  fileRows = undefined;
   clearFileSearch?.();
   initPeersAutoRefresh();
 
@@ -423,15 +454,16 @@ function onMainSwapped(): void {
     updateBackLink(app.navHistory, app.currentPath);
     // Update header subtitle (show last filename if we have history)
     updateHeaderSubtitle(app.lastFilename, app.lastFilePath, app.navHistory.length > 0);
-    // Bind visibility and keyboard navigation before reading bulk selections.
-    fileRows = bindFileRows();
+    // Re-initialize file filter after swap to file list
+    initFileFilter();
     // Re-initialize bulk select checkboxes
     app.initBulkSelect();
     // Re-initialize search debounce (new DOM elements)
     clearFileSearch = bindFileSearch((url) => void fetchPartial(url, "#file-list-content"));
+    // Keyboard/ARIA model for the file list (#26257)
+    bindFileListKeyboard();
     // Populate display name input on settings page
     initSettingsIdentity();
-    initShellRepl();
   }
   initHome();
 }
@@ -444,8 +476,10 @@ function onPartialSwapped(targetSelector: string): void {
   if (targetSelector !== "#file-list-content") return;
   hydratePager();
   // Re-apply show-auto before reconciling visible selections.
-  fileRows?.refresh();
+  initFileFilter();
   fileBatch?.refresh();
+  // Keyboard/ARIA model for the swapped-in list (#26257).
+  bindFileListKeyboard();
 }
 
 /**
@@ -491,26 +525,6 @@ function refreshSettingsClientId(): void {
       clientIdEl.append(" (temporary, browser storage unavailable)");
     }
   }
-}
-
-/**
- * Mount the shell-contract REPL panel (#26246) when the page carries a
- * #shell-repl host. The panel module and the contract document load
- * lazily so pages without the host pay nothing for them. No-op elsewhere.
- */
-function initShellRepl(): void {
-  const host = document.getElementById("shell-repl");
-  if (!host) return;
-  void (async () => {
-    const [{ bindReplPanel }, { parseShellContract }, contractJson] = await Promise.all([
-      import("./repl-panel"),
-      import("./shell-contract"),
-      import("../../contract/shell-contract.v1.json"),
-    ]);
-    bindReplPanel(host, parseShellContract(contractJson.default));
-  })().catch((err: unknown) => {
-    console.warn("[id] Shell REPL unavailable:", err);
-  });
 }
 
 /**
@@ -591,15 +605,6 @@ function initSettingsIdentity(): void {
  * Initialize the application.
  */
 async function init(): Promise<void> {
-  // Dedicated shell. Markup only selects an empty surface. Admission is
-  // explicit and private. Skip file identity, autosave, tags and SW setup.
-  const graph = document.querySelector<HTMLElement>("body > main[data-id-graph-editor]");
-  if (graph) {
-    initTheme();
-    installGraphEditor(graph);
-    return;
-  }
-
   // Expose cycleTheme globally for onclick handlers
   window.cycleTheme = cycleTheme;
 
@@ -1794,8 +1799,8 @@ async function init(): Promise<void> {
     scrollCleanup = initScrollShowHeader(".inline-header", ".inline-footer");
   }
 
-  // Direct entry needs the same keyboard model as SPA navigation.
-  fileRows = bindFileRows();
+  // Initialize file filter on main page (if file list is present)
+  initFileFilter();
   // Initialize bulk select checkboxes on main page
   app.initBulkSelect();
   // Initialize search debounce for file search input
@@ -1804,7 +1809,6 @@ async function init(): Promise<void> {
   initPeersAutoRefresh();
   // Populate display name on settings page (if direct navigation)
   initSettingsIdentity();
-  initShellRepl();
   initHome();
 
   // Check if we're on an editor page (direct navigation)

@@ -24,8 +24,8 @@ const pageTemplate = `
   <button type="button">Remove page</button>
 `;
 
-// Single canonical source of truth for GENRE_CATALOG (shared with ../src/store.mjs
-// and ./store.mjs without duplicating the list). Keep sorted and excluding "default".
+// Browser-safe mirror of GENRE_CATALOG in ../src/store.mjs (build-starter.sh
+// copies store/ standalone without src/). Keep sorted and excluding "default".
 export const GENRE_CATALOG = Object.freeze([
   "action", "action-roguelike", "adventure", "arcade", "automation",
   "bbs-door", "beat-em-up", "board", "bot-wars", "bullet-heaven",
@@ -38,7 +38,7 @@ export const GENRE_CATALOG = Object.freeze([
   "survivors-like", "tabletop", "tactics", "utility",
 ]);
 const GENRE_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const RESERVED_PROTO = new Set(["__proto__", "constructor", "prototype", "tostring", "valueof", "hasownproperty"]);
+const RESERVED_PROTO = new Set(["__proto__", "constructor", "prototype", "toString", "valueOf", "hasOwnProperty"]);
 
 function isValidGenreSlug(value) {
   return typeof value === "string" && value.length >= 1 && value.length <= 32 &&
@@ -165,38 +165,8 @@ export async function putRelease(command, api) {
     method: "PUT", credentials: "same-origin", referrerPolicy: "same-origin",
     headers: { "content-type": "application/octet-stream" }, body: file,
   });
-  if (!response.ok) {
-    const detail = await response.json().catch(() => null);
-    const msg = typeof detail?.error === "string" && detail.error.trim()
-      ? detail.error.trim()
-      : (response.status ? `Package upload failed (HTTP ${response.status}).` : "Package upload failed.");
-    throw new Error(msg);
-  }
-  try {
-    return await response.json();
-  } catch {
-    throw new Error("Package upload returned an invalid response.");
-  }
-}
-
-export function bindReleasePreview(input, preview, inspect = inspectPackageFile) {
-  let inspectSeq = 0;
-  const onChange = async () => {
-    const seq = ++inspectSeq;
-    const file = input.files?.[0];
-    if (!file) { preview.textContent = ""; return; }
-    preview.textContent = "Inspecting package…";
-    try {
-      const info = await inspect(file);
-      if (seq !== inspectSeq) return;
-      preview.textContent = info.summary + " · sha256 " + info.sha256.slice(0, 12) + "…";
-    } catch {
-      if (seq !== inspectSeq) return;
-      preview.textContent = "Could not inspect package locally.";
-    }
-  };
-  input.addEventListener("change", onChange);
-  return onChange;
+  if (!response.ok) throw new Error((await response.json()).error || "Package upload failed.");
+  return response.json();
 }
 
 // The server rechecks publisher rights and every field when saving. Namespace
@@ -217,7 +187,17 @@ export function publishForm(container, data, submit, existing, apiCall) {
   const pages = form.querySelector(".pub-pages");
   const add = form.querySelector(".pub-add");
 
-  bindReleasePreview(field("release"), preview);
+  field("release").addEventListener("change", async () => {
+    const file = field("release").files?.[0];
+    if (!file) { preview.textContent = ""; return; }
+    preview.textContent = "Inspecting package…";
+    try {
+      const info = await inspectPackageFile(file);
+      preview.textContent = info.summary + " · sha256 " + info.sha256.slice(0, 12) + "…";
+    } catch {
+      preview.textContent = "Could not inspect package locally.";
+    }
+  });
 
   function appendPage(page) {
     if (pages.children.length >= 5) return;
@@ -238,7 +218,7 @@ export function publishForm(container, data, submit, existing, apiCall) {
   add.onclick = () => appendPage();
 
   for (const id of data.namespaces) {
-    field("namespace").add(new Option(id === data.actor.id ? "My ID" : id, id));
+    field("namespace").add(new Option(id === data.actor.id ? "My ID · " + id : id, id));
   }
   const genreSelect = field("primaryGenre");
   for (const slug of GENRE_CATALOG) {
@@ -334,12 +314,8 @@ export function publishForm(container, data, submit, existing, apiCall) {
       listing.primaryGenre = primaryGenre;
       listing.genres = [primaryGenre, ...extraGenres];
       for (const key of ["image", "video", "launch"]) {
-        if (listing[key]) {
-          let parsed = null;
-          try { parsed = new URL(listing[key]); } catch {}
-          if (!parsed || parsed.protocol !== "https:" || parsed.username || parsed.password) {
-            invalid(field(key), "Use an HTTPS address for hosted apps and media.");
-          }
+        if (listing[key] && new URL(listing[key]).protocol !== "https:") {
+          invalid(field(key), "Use an HTTPS address for hosted apps and media.");
         }
       }
       for (const key of ["platforms", "required", "optional"]) listing[key] = listOf(field(key));
@@ -389,14 +365,11 @@ export function publishForm(container, data, submit, existing, apiCall) {
       summary.textContent = "Version history & rollback";
       const body = document.createElement("div");
       historyBox.append(summary, body);
-      let historySeq = 0;
       historyBox.ontoggle = async () => {
         if (!historyBox.open || body.dataset.loaded) return;
-        const seq = ++historySeq;
         body.textContent = "Loading history…";
         try {
           const { versions } = await apiCall({ op: "releases", id: existing.id });
-          if (seq !== historySeq) return;
           body.dataset.loaded = "1";
           body.replaceChildren();
           if (!versions?.length) {
@@ -430,7 +403,6 @@ export function publishForm(container, data, submit, existing, apiCall) {
             body.append(row);
           }
         } catch (e) {
-          if (seq !== historySeq) return;
           body.textContent = e.message || "Could not load history.";
         }
       };
@@ -443,13 +415,10 @@ export function publishForm(container, data, submit, existing, apiCall) {
     tSummary.textContent = "API tokens (CLI publishing)";
     const tBody = document.createElement("div");
     tokenBox.append(tSummary, tBody);
-    let tokenSeq = 0;
     const loadTokens = async () => {
-      const seq = ++tokenSeq;
       tBody.textContent = "Loading tokens…";
       try {
         const { tokens } = await apiCall({ op: "token_list" });
-        if (seq !== tokenSeq) return;
         tBody.replaceChildren();
         const labelInput = document.createElement("input");
         labelInput.placeholder = "Token label (e.g. GitHub CI)";
@@ -491,8 +460,6 @@ export function publishForm(container, data, submit, existing, apiCall) {
               try {
                 await apiCall({ op: "token_revoke", prefix: t.prefix });
                 await loadTokens();
-              } catch (e) {
-                out.textContent = e.message || "Could not revoke token.";
               } finally { rev.disabled = false; }
             };
             row.append(rev);
@@ -500,8 +467,6 @@ export function publishForm(container, data, submit, existing, apiCall) {
           tBody.append(row);
         }
       } catch (e) {
-        if (seq !== tokenSeq) return;
-        delete tokenBox.dataset.loaded;
         tBody.textContent = e.message || "Tokens unavailable.";
       }
     };

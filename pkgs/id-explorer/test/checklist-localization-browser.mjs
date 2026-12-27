@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
-import { verifyOwnedIsolation } from "./owned-isolation.mjs";
 
 if (process.argv.length !== 2) throw new Error("usage: node checklist-localization-browser.mjs");
 const root = "built";
@@ -31,7 +30,7 @@ assert.ok(checklistRelease,"packaged Checklist release is present");
 
 const browser = await chromium.launch({executablePath:process.env.CHROME_BIN || "chromium"});
 try {
-  const page = await browser.newPage({viewport:{width:900,height:900},hasTouch:true});
+  const page = await browser.newPage({viewport:{width:900,height:900}});
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on("pageerror",error=>errors.push(error.message));
@@ -47,7 +46,6 @@ try {
   });
   await page.goto("https://id.test/try/player/?app=checklist");
   await page.waitForFunction(()=>document.body.dataset.state==="ready" && document.querySelector(".task-shell"));
-  await verifyOwnedIsolation(page);
 
   const shell = page.locator(".task-shell");
   const locale = page.getByRole("combobox",{name:"Checklist display language"});

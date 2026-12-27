@@ -7,13 +7,6 @@
 - **Dedupe evidence**: Checked GitHub issues (`PurityLevel OR composition_purity OR FetchImpure`, `id-caps OR certification OR attenuation`, `capability id`), closed `#18744`, open `#21498`, and `pkgs/id/crates/id-caps/src/composition_purity.rs` (1,795 lines).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27, `main` at `09672f844e`):** Several Packet C4-A and C4-B pieces triaged at `fda11789d8be` have landed in `pkgs/id/`:
->
-> - **`IDEA-0619` (Packet C4-A, `#22909`):** `pkgs/id/crates/id-caps/src/fetch_policy.rs` (`FetchPolicy`, `FetchAllowRule`, `FetchRefusal`, `from_manifest_toml`, `admit`, `resolved_address_is_host_network`) implements Level 5 declarative fetch policy and response recording.
-> - **`IDEA-0622` (Packet C4-A, `#22958`):** `pkgs/id/crates/id-caps/src/embed_coupling.rs` (`EmbedChannel`, `EmbedKind`, `EmbedDisclosure`, `ExfiltrationWarning`, `EmbedRefusal`, `EmbedEvaluation`) implements data-coupled vs. viewport-only `Embed` analysis and fail-closed admission of unannotated providers. (`pkgs/id/crates/id-caps/src/composition_purity.rs` is now 1,926 lines, up from 1,795 at `fda11789d8be`.)
-> - **`IDEA-0084` & `IDEA-0086` (Packet C4-B):** Operator CLI controls for world capability ceilings, isolation postures, file scope, and cross-world writes are wired in `pkgs/id/crates/id-cli/src/cli/world.rs` (`id world caps --ceiling`, `id world isolation`, `id world file-scope`, `id world cross-world-write`, `id world force-cross-world-write`).
-> - **Still open:** remaining Packet C4-A pieces (`IDEA-0615` / `IDEA-0621` / `IDEA-0653`), `#21498` (`IDEA-0556` / `IDEA-0582`), and Packets C4-C, C4-D, C4-E, and C4-F.
-
 ## 1. Entry Accounting Table (14 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Landed Code                                                                                                                           |

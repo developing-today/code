@@ -1,5 +1,4 @@
 //! Conservative first-slice display policy for a wearable checklist shortcut.
-//!
 //! The adapter owns per-seat pin storage, lock/pairing signals, and invoking the
 //! phone's real reader authorization check. Nothing here resolves an ID URI.
 
@@ -7,36 +6,23 @@
 /// The pin store must discard the mapping on removal, re-pairing or sign-out.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WearablePin {
-    /// The device-local lookup key identifying the pinned target.
     pub lookup_key: [u8; 16],
-    /// Unix time in seconds at which the pin stops being honored.
     pub expires_at_unix_s: u64,
 }
 
-/// The phone and watch state a checklist decision is made from.
-///
-/// Supplied by the adapter: lock state, pairing and reader state,
-/// phone reachability, and the current time.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct WearableContext {
-    /// Whether the watch face is in ambient mode or the device is locked.
     pub ambient_or_locked: bool,
-    /// Whether the current pairing holds and the phone-side reader is available.
     pub current_pairing_and_reader: bool,
-    /// Whether the watch can currently reach the paired phone.
     pub can_contact_phone: bool,
-    /// Current time as Unix seconds, compared against pin expiry.
     pub now_unix_s: u64,
 }
 
 /// Rendered faces never contain checklist text, status, or target identifiers.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WearableFace {
-    /// The indistinguishable face used when locked, ambient, or not eligible.
     Generic,
-    /// The face offering the checklist shortcut while the pin is live.
     AvailableShortcut,
-    /// The face shown when no live pin makes the shortcut available.
     Unavailable,
 }
 
@@ -44,9 +30,7 @@ pub enum WearableFace {
 /// must not be accepted in place of the phone's current session and authority.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WearableTap {
-    /// No action; the tap carries no key and starts no check.
     None,
-    /// Ask the phone to run a fresh check for the target named by this lookup key.
     CheckOnPhone([u8; 16]),
 }
 
@@ -75,15 +59,8 @@ pub fn decode_wearable_tap_v1(payload: &[u8]) -> Option<WearableTap> {
     Some(WearableTap::CheckOnPhone(key.try_into().ok()?))
 }
 
-/// Decide the face and tap for the current pin and context.
-///
-/// The generic face is returned while ambient or locked. The
-/// available shortcut, with a tap carrying the pin's lookup key, is
-/// returned only while the pin is unexpired, the pairing and reader
-/// are current, and the phone can be contacted; otherwise the
-/// unavailable face is returned with no tap.
 #[must_use]
-pub const fn wearable_checklist(
+pub fn wearable_checklist(
     pin: Option<WearablePin>,
     context: WearableContext,
 ) -> (WearableFace, WearableTap) {
@@ -104,9 +81,7 @@ pub const fn wearable_checklist(
 }
 
 /// Match a watch tap against the phone's current local pin, then query current
-/// reader authority for the selected target.
-///
-/// The returned target is suitable
+/// reader authority for the selected target. The returned target is suitable
 /// only for the immediate open; the lookup key is never its authorization.
 ///
 /// The adapter supplies the current pairing and reader state, current time,

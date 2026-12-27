@@ -5,15 +5,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-/// Resolves the `fleet` binary under test (#24851): a runtime
-/// `CARGO_BIN_EXE_fleet` (set when the test package has been
-/// relocated) wins over the compile-time path Cargo baked in.
-fn fleet_bin() -> std::path::PathBuf {
-    std::env::var_os("CARGO_BIN_EXE_fleet")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_BIN_EXE_fleet")))
-}
-
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("fleet-deploy-cli-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
@@ -22,7 +13,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn fleet(dir: &Path, args: &[&str]) -> Output {
-    Command::new(fleet_bin())
+    Command::new(env!("CARGO_BIN_EXE_fleet"))
         .args(args)
         .current_dir(dir)
         .env("HOME", dir)

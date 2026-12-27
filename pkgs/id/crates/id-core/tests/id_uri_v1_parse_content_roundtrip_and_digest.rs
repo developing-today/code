@@ -7,7 +7,7 @@ use id_core::id_uri_parse::{UriTarget, parse};
 fn v1_content_uri_parses_digest_and_normalizes_scheme_case() {
     let mut digest = [0u8; 32];
     for (i, b) in digest.iter_mut().enumerate() {
-        *b = u8::try_from(i).unwrap();
+        *b = i as u8;
     }
     let hex_digest: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     let canonical = format!("id://local/blobs/v1/content/raw-blake3-256.{hex_digest}");

@@ -31,10 +31,9 @@ pkgs/id/apps/<game>/
 ```
 
 `build-apps.sh` automatically discovers every packaged app under
-`pkgs/id/apps/*/web/build.sh` (currently **377** apps with `web/main.roc` out of
-379 packaged apps under `pkgs/id/apps/*/app.toml`; override the per-app build
-timeout via `ID_WEB_BUILD_SECONDS`, default `3600` seconds; builds run
-`ID_WEB_BUILD_JOBS` at a time, default the number of CPUs).
+`pkgs/id/apps/*/web/build.sh` (currently **367** apps with `web/main.roc` out of
+371 packaged apps under `pkgs/id/apps/*/app.toml`; override the per-app build
+timeout via `ID_WEB_BUILD_SECONDS`, default `3600` seconds).
 Representative starter apps wired to both platforms include:
 
 - `pkgs/id/apps/chess`
@@ -67,7 +66,7 @@ python3 -m http.server 8080 --directory pkgs/id/examples/roc-web-wasm/web
 
 The unified browser launcher (`web/index.html`, `web/app.mjs`, `web/runtime.mjs`,
 `web/renderer.mjs`, `web/embed.mjs`, `web/midway.mjs`, and
-`web/hosting-persistence-client.mjs`) registers **126** apps in `APP_CATALOG`
+`web/hosting-persistence-client.mjs`) registers **123** apps in `APP_CATALOG`
 across **7** category tabs (`All Apps`, `Games`, `Social`, `Knowledge`,
 `Viewers & Tools`, `Protocol Viewers`, and `Meta / Layout & Default View`) and
 supports **5** workspace layout presets (`single`, `split_h`, `split_v`,
@@ -75,11 +74,7 @@ supports **5** workspace layout presets (`single`, `split_h`, `split_v`,
 (with xterm-256 colours) and plain-text views, drives `time.tick:<ms>`
 subscriptions, supports 1-player vs AI and 2-player hot-seat modes via `players`
 events, manages background sessions via `WasmSessionPool`, and persists
-snapshots to `localStorage`. Four companion ESM modules under `web/` support
-hosted and live-session workflows: `web/hosting-console.mjs` (`/hosting-console`
-browser controller), `web/live-controls.mjs` (5-bit input mask sampler),
-`web/live-session.mjs` (DOM-free `WebWasmApp` session driver), and
-`web/run-replay.mjs` (`id.run/v1` replay recorder and verifier).
+snapshots to `localStorage`.
 
 ## ABI
 

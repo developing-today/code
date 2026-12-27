@@ -98,12 +98,7 @@ def parse_args(argv=None):
                            help="only show packages with no discovered consumer manifest (not a test verdict)")
     consumers.add_argument("--consumer-manifest", type=consumer_manifest_name,
                            help="only show packages referenced by this ID-relative consumer manifest")
-    consumers.add_argument("--require-consumers", action="store_true",
-                           help="exit 1 if a selected package has no discovered consumer manifest; does not compile fixtures")
     inventory.add_argument("--json", action="store_true")
-    inventory.add_argument("--conformance", action="store_true",
-                           help="emit the generated conformance record (markdown) "
-                                "instead of the package list; not with --json")
 
     matrix = commands.add_parser("matrix", help="derive and verify 5-host compatibility matrix", allow_abbrev=False)
     matrix.add_argument("--app", action="append", default=[], type=nonempty_slug,
@@ -121,10 +116,9 @@ def parse_args(argv=None):
     scaffold_cmd = commands.add_parser("new", help="create a working app core and adapters", allow_abbrev=False)
     scaffold_cmd.add_argument("destination", type=new_destination, help="new directory with a lower-kebab-case name")
     scaffold_cmd.add_argument("--target", choices=(*HOSTS, "all", "core"), default="all")
-    scaffold_cmd.add_argument("--template", choices=("editor", "live", "game", "tool", "board", "table"), default="editor",
+    scaffold_cmd.add_argument("--template", choices=("editor", "live", "game", "tool"), default="editor",
                               help="one-line editor, a live two-pilot river game, a seeded game on the save and record kits, "
-                                   "a calculator on the workspace kit, a seeded board puzzle played by click or typed moves, "
-                                   "or a seated card game with hidden hands")
+                                   "or a calculator on the workspace kit")
     scaffold_cmd.add_argument("--dry-run", action="store_true",
                               help="validate arguments and print planned files without writing")
 
@@ -167,7 +161,7 @@ def _toml_string(value):
     return f'"{escaped}"'
 
 
-def render_app_toml(slug, title, target, live, game=False, tool=False, board=False, table=False):
+def render_app_toml(slug, title, target, live, game=False, tool=False):
     if target == "all":
         supported = ["roc-world", "roc-web-wasm", "roc-stdio"]
         prog_kind, prog_source = "roc-world", "program/"
@@ -188,9 +182,7 @@ def render_app_toml(slug, title, target, live, game=False, tool=False, board=Fal
         f"{title}: real-time deterministic simulation across web, world, and terminal."
         if live else f"{title}: seeded game with replayable saves across web, world, and terminal."
         if game else f"{title}: calculator with presets, history, comparison and export across web, world, and terminal."
-        if tool else f"{title}: seeded board puzzle played by click, touch or typed moves across web, world, and terminal."
-        if board else f"{title}: seated card game with hidden hands, a committed shuffle and replayable saves across web, world, and terminal."
-        if table else f"{title}: portable line-and-panel app across web, world, and terminal."
+        if tool else f"{title}: portable line-and-panel app across web, world, and terminal."
     )
     lines = [
         "[app]",
@@ -209,9 +201,7 @@ def render_app_toml(slug, title, target, live, game=False, tool=False, board=Fal
             '["frame", "pause", "resume", "next_tick", "restart", "settings"]'
             if live else '["+", "-", "x", "level", "reset", "help"]'
             if game else '["brew", "preset", "presets", "history", "pin", "compare", "undo", "redo", "export", "example", "reset", "help"]'
-            if tool else '["press", "par", "new", "reset"]'
-            if board else '["play", "cpu", "as", "new", "reset", "help"]'
-            if table else '["set", "undo", "redo", "example", "reset", "help"]'
+            if tool else '["set", "undo", "redo", "example", "reset", "help"]'
         )
         lines.extend([
             "",
@@ -265,45 +255,31 @@ def scaffold(root, dest, target, template):
     live = template == "live"
     game = template == "game"
     tool = template == "tool"
-    board = template == "board"
-    table = template == "table"
     # The calculator template is the packaged Coffee Brew Ratio app, so its
     # workspace commands stay the ones that app's own tests prove.
     source = root / (
         "examples/roc-kit-live/core" if live
         else "examples/roc-kit-game/core" if game
         else "apps/coffee-brew-ratio/core" if tool
-        else "apps/lights-out/game" if board
-        else "examples/roc-kit-table/core" if table
         else "examples/roc-kit-starter/core"
     )
     title = dest.name.replace("-", " ").title()
-    # The board template is the packaged Lights Out game, renamed from its
-    # game/Game module to core/App so it builds like every other starter.
-    app = (source / ("Game.roc" if board else "App.roc")).read_text(encoding="utf-8")
+    app = (source / "App.roc").read_text(encoding="utf-8")
     slug, original = (
         ("driftline", "Driftline") if live
         else ("number-hunt", "Number Hunt") if game
         else ("coffee-brew-ratio", "Coffee Brew Ratio") if tool
-        else ("lights-out", "Lights Out") if board
-        else ("high-trick", "High Trick") if table
         else ("draft-pad", "Draft Pad")
     )
-    if tool or board:
+    if tool:
         # Its graph keys and expects spell the app ID inside longer strings.
         app = app.replace(slug, dest.name)
-    if board:
-        app = app.replace("Game := {}.{", "App := {}.{", 1)
-    if board or table:
-        app = app.replace(original, title)
     app = app.replace(f'"{slug}"', f'"{dest.name}"').replace(f'"{original}"', f'"{title}"')
     deps = (source / "main.roc").read_text(encoding="utf-8")
-    if board:
-        deps = deps.replace("package [Game]", "package [App]", 1).replace(slug, dest.name)
-    if live or tool or board or table:
+    if live or tool:
         deps = deps.replace("../../../examples/roc-world", relative(root / "examples/roc-world", dest / "core"))
     files = {
-        "app.toml": render_app_toml(dest.name, title, target, live, game, tool, board, table),
+        "app.toml": render_app_toml(dest.name, title, target, live, game, tool),
         "core/App.roc": app,
         "core/main.roc": deps.replace("../../../packages", relative(root / "packages", dest / "core")),
     }

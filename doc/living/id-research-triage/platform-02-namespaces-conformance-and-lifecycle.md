@@ -7,14 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21473`, `#21467`, `#21508`, `#18744`, `#18746`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`2026-12-27`, verified at `d041323358`)**: Core capability-purity, specialization, translatability, conformance, and localization items triaged above have landed in `pkgs/id/`:
->
-> - **`IDEA-0451` & `IDEA-0533` (Packet P2-A)**: Structural purity taxonomy and specialization declarations landed across `pkgs/id/crates/id-caps/src/world_caps/purity.rs` (480 lines; `PurityClass`, `ImpurityKind`, `PurityLevel`), `pkgs/id/crates/id-caps/src/composition_purity.rs` (1,926 lines), `pkgs/id/crates/id-caps/src/specialization.rs` (2,047 lines; `SpecializationManifest`, `EquivalenceMode`, `DivergenceSeverity`), and `pkgs/id/crates/id-cli/src/app_manifest.rs` (`AppManifest`, `PurityDeclaration`). `IDEA-0475` (gatherer pipeline phase records) remains open.
-> - **`IDEA-0532` (Packet P2-B)**: Data-driven component translatability catalogue covering all 39 portable `semantic/1` element kinds across 7 platform families landed in `pkgs/id/crates/id-render/src/translatability.rs` (1,537 lines; `PlatformFamily`, `FidelityGrade`, `PlatformFidelity`, `ComponentTranslatability`). `IDEA-0482` remains open.
-> - **`IDEA-0539` (`#21467`)**: Platform conformance kit runner, built-in surface declarations, and Gemini pre-flight wiring landed in `pkgs/id/crates/id-caps/src/conformance_kit.rs` (1,252 lines; `ConformanceSuite`, `ConformanceReport`, `run_core_conformance_kit`), `pkgs/id/crates/id-caps/src/session_synth/platforms.rs` (462 lines; `BuiltinSurface`), and `pkgs/id/crates/id-platform-gemini/src/preflight/mod.rs` (330 lines).
-> - **`IDEA-0641` (Packet P2-D)**: Signed decentralized localization bundles (`id.l10n.bundle/1`) and locale fallback chains landed in `pkgs/id/crates/id-core/src/localization_bundle.rs` (682 lines; `SignedL10nBundle`, `VerifiedBundle`, `AdmittedBundle`, `#22934`).
-> - **Still open**: Packet P2-C (`IDEA-0633`, `IDEA-0650`), Packet P2-E (`IDEA-0303`, `IDEA-0332`), and Packet P2-F (`IDEA-0313` OCapN/Glowcap spike).
-
 ## 1. Entry Accounting Table (15 Entries)
 
 | Entry ID    | Tier | Disposition                             | Target Packet / Existing Issue / Reason                                                                                                                                         |

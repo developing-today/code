@@ -499,7 +499,6 @@ pub struct Receipt {
 }
 
 /// The receipt insert as a literal, so the publish-CAS can extend it.
-#[collapse_debuginfo(yes)]
 macro_rules! receipt_insert {
     () => {
         "INSERT OR IGNORE INTO idem_receipts (
@@ -533,7 +532,6 @@ pub(crate) const BLOB_RECEIPT_INSERT: &str = concat!(
     "\n    WHERE EXISTS (SELECT 1 FROM kv_blobs AS blob\n        WHERE blob.jurisdiction = ?14 AND blob.tier = ?15 AND blob.content_id = ?16)"
 );
 
-#[collapse_debuginfo(yes)]
 macro_rules! this_attempt {
     () => {
         "receipt.writer = ?8 AND receipt.host_incarnation = ?9 AND receipt.outbox_id = ?10 AND receipt.attempt = ?12"
@@ -829,7 +827,6 @@ pub struct Conflict {
     pub idempotency: IdempotencyKey,
 }
 
-#[collapse_debuginfo(yes)]
 macro_rules! address_filter {
     () => {
         "scope_id = ?1 AND registry_id = ?2 AND namespace = ?3 AND key = ?4"
@@ -858,7 +855,6 @@ pub(crate) const CONFLICTS_READ: &str = concat!(
 
 /// The envelope of a head: its version row's, inline bytes when that row
 /// is absent (a head written before history was kept).
-#[collapse_debuginfo(yes)]
 macro_rules! head_envelope {
     () => {
         "COALESCE((SELECT version_row.envelope FROM kv_versions AS version_row

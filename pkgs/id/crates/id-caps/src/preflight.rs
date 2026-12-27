@@ -37,7 +37,6 @@ use crate::cap_expr::{
     CapRequirementsDoc, EvalContext, EvalOutcome, NarrowedCapGrant, ParamVal,
     collect_referenced_caps, evaluate_requirements,
 };
-use crate::cap_profile::{CapName, CapProfileError, TypedCapProfile};
 use crate::platform_declaration::{PlatformDeclaration, SignedPlatformDeclaration};
 use crate::platform_performance::{
     PerformanceBudgetStatus, SignedPlatformPerformanceEvidence, assess_update_budget,
@@ -56,25 +55,6 @@ pub struct DeclaredSide {
     pub capabilities: BTreeSet<String>,
     /// Platform components the app declares it needs.
     pub components: BTreeSet<String>,
-}
-
-impl DeclaredSide {
-    /// Build the declared side from a typed capability profile (#26114):
-    /// every name was checked against the provider registry at parse
-    /// time, so a misspelled capability can never reach pre-flight as a
-    /// silent disagreement. Components stay plain names; they are not
-    /// capabilities and have no registry.
-    #[must_use]
-    pub fn from_typed_profile(profile: &TypedCapProfile, components: BTreeSet<String>) -> Self {
-        Self {
-            capabilities: profile
-                .names()
-                .iter()
-                .map(|name| name.as_str().to_owned())
-                .collect(),
-            components,
-        }
-    }
 }
 
 /// The scanned side: what the app's code actually reaches.
@@ -101,16 +81,6 @@ impl ScannedSide {
             certified: scan.certified(),
         }
     }
-
-    /// The scanned names as checked [`CapName`]s (#26114). A scanned
-    /// name outside the provider registry is an error naming it as
-    /// written, not a pre-flight disagreement against every side.
-    pub fn typed_capabilities(&self) -> Result<BTreeSet<CapName>, CapProfileError> {
-        self.capabilities
-            .iter()
-            .map(|name| CapName::parse(name))
-            .collect()
-    }
 }
 
 /// The offered side: what the platform declares it provides.
@@ -124,24 +94,6 @@ pub struct OfferedSide {
     pub capabilities: BTreeSet<String>,
     /// Components the platform provides.
     pub components: BTreeSet<String>,
-}
-
-impl OfferedSide {
-    /// Build the offered side from checked capability names (#26114),
-    /// for platforms that state their offer in typed form.
-    #[must_use]
-    pub fn from_cap_names(
-        capabilities: impl IntoIterator<Item = CapName>,
-        components: BTreeSet<String>,
-    ) -> Self {
-        Self {
-            capabilities: capabilities
-                .into_iter()
-                .map(|name| name.as_str().to_owned())
-                .collect(),
-            components,
-        }
-    }
 }
 
 impl From<&PlatformDeclaration> for OfferedSide {
@@ -1596,22 +1548,6 @@ Gallery := {}.{
         }
     }
 
-    // Oracle: paddle-ball's certified scan must equal its app.toml permission set.
-    #[test]
-    fn paddle_ball_interpolated_subscription_matches_manifest() {
-        use crate::used_caps::derive_used_caps;
-
-        let app_dir =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/paddle-ball");
-        let entry = app_dir.join("program/main.roc");
-        let scan = derive_used_caps(&StarterSources, &entry, None)
-            .unwrap_or_else(|error| panic!("paddle-ball: scan failed: {error:?}"));
-        assert!(scan.certified(), "paddle-ball: scan not certified");
-        let declared = starter_declared(&app_dir);
-        let scanned = ScannedSide::from_used_caps(&scan);
-        assert_eq!(declared.capabilities, scanned.capabilities);
-    }
-
     /// The tiny platform of the Platform Development chapter's
     /// worked example (#18437 Phase 3 slice 3): three presentation
     /// components, two catalogue capabilities, signed by a test/operator-held key.
@@ -1722,46 +1658,6 @@ Gallery := {}.{
                 .disagreements
                 .iter()
                 .any(|d| d.kind == DisagreementKind::ScanUncertified)
-        );
-    }
-
-    #[test]
-    fn typed_profile_builds_declared_side_without_raw_strings() {
-        let profile = TypedCapProfile::parse_toml(
-            "schema_version = 1\nrequired = { op = \"all_of\", items = [{ cap = \"time.now\" }, { cap = \"http.fetch\" }] }\n",
-        )
-        .unwrap();
-        let side =
-            DeclaredSide::from_typed_profile(&profile, BTreeSet::from(["screen".to_owned()]));
-        assert_eq!(
-            side.capabilities,
-            BTreeSet::from(["http.fetch".to_owned(), "time.now".to_owned()])
-        );
-        assert_eq!(side.components, BTreeSet::from(["screen".to_owned()]));
-        let offered = OfferedSide::from_cap_names(
-            [
-                CapName::parse("time.now").unwrap(),
-                CapName::parse("http.fetch").unwrap(),
-            ],
-            BTreeSet::from(["screen".to_owned()]),
-        );
-        let report = preflight(&side, &scanned(&["time.now", "http.fetch"], true), &offered);
-        assert!(report.passes(), "{:?}", report.disagreements);
-    }
-
-    #[test]
-    fn scanned_typo_is_a_typed_error_not_a_disagreement() {
-        let scan = scanned(&["time.now", "time.nwo"], true);
-        assert_eq!(
-            scan.typed_capabilities(),
-            Err(CapProfileError::UnknownCapability {
-                name: "time.nwo".to_owned()
-            })
-        );
-        let clean = scanned(&["time.now"], true);
-        assert_eq!(
-            clean.typed_capabilities().unwrap(),
-            BTreeSet::from([CapName::parse("time.now").unwrap()])
         );
     }
 }

@@ -4,35 +4,25 @@ Enter `cap 104K` to decode a three-digit capacitor code: the first two digits ar
 
 Codes are exactly three digits plus one optional uppercase tolerance letter (lowercase tolerance letters are rejected). Capacitors format exact multiples of 1,000,000 pF as `uF` and exact multiples of 1,000 pF as `nF` (otherwise `pF`); inductors format exact multiples of 1,000 uH as `mH` (otherwise `uH`). Inputs are single-line and limited to 160 UTF-8 bytes (multiline input is rejected). Invalid entries leave the previous decoding intact.
 
-## Arcade challenge
-
-Type `challenge` (or `challenge 7` to pick a seed, 0–99999) to play eight deterministic escalating rounds: plain capacitors, then codes whose tolerance letter must be named, then inductors, then big values. The view shows the live seed, round, score, strikes, goal, question code, and the expected unit (`DANGER` at two strikes). Answer with `answer <value>`: a plain number is in the shown base unit (pF for capacitors, uH for inductors), or attach/space a unit — `answer 100000`, `answer 100nF`, `answer 100 nF`, and `answer 0.1uF` are all the same capacitor answer (`pF`/`nF`/`uF` for capacitors, `uH`/`mH` for inductors; lowercase `pf`/`nf`/`uf`/`uh`/`mh` also accepted, decimals exact). When the code shows a tolerance letter, append it as its own word (`answer 100nF K`); a right value with a wrong/missing/unneeded letter is a strike. Correct answers score 100 + 50 per round past the first, plus a 50 tolerance bonus; clearing round 8 wins with a 250 bonus. A wrong answer is a strike and the same code is asked again — three strikes lose; malformed answers cost nothing. `hint` reveals the multiplier for 30 points (once per round, score floors at 0). After a win or loss, `next` starts a new run at seed + 1. Decoding (`cap`/`ind`/`example`) is refused mid-run; `reset` abandons the run. The view ends with the button row `[Challenge] [Hint] [Next] [Help] [Reset]`.
-
 ## Commands and snapshots
 
 - `cap <code>` — decode a 3-digit capacitor code (with optional uppercase EIA tolerance letter).
 - `ind <code>` — decode a 3-digit inductor code (with optional uppercase EIA tolerance letter).
-- `challenge [seed]` — start an arcade run (current seed, or the given seed 0–99999).
-- `answer <value> [unit] [letter]` — answer the live challenge question (see above for accepted forms).
-- `hint` — reveal the live multiplier for 30 points (once per round).
-- `next` — after a win or loss, start a new run at seed + 1.
 - `example` — load `cap 104K`.
 - `reset` — clear the current decoding back to the initial prompt.
 - `help` — display usage help and the sample command.
 
-`snapshot` saves `cap <code>` or `ind <code>` in plain text (or an empty string when unset), exactly as before; during/after a challenge run it instead saves the whole run (seed, phase, progress, score, strikes, hint, question, and message) as a `challenge …` string. `restore` replays legacy `cap `/`ind ` snapshots, restores `challenge …` snapshots to the exact run state, and falls back to the initial empty state otherwise.
+`snapshot` saves `cap <code>` or `ind <code>` in plain text (or an empty string when unset). `restore` replays snapshot strings starting with `cap ` or `ind ` and falls back to the initial empty state otherwise.
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "capacitor-code"`, `name = "Capacitor and Inductor Code Decoder"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/capacitor-code`):
+Declared in `app.toml` (`id = "capacitor-code"`, `version = "0.1.0"`, web adapter route `/capacitor-code`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/capacitor-code-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
 
 ## Checks
-
-27 `expect`s in `core/App.roc` cover the decoder examples, typed errors, legacy snapshot restore, and the challenge (start, scoring, strikes, hint cost, tolerance letter, win/lose playthroughs, `next`, snapshot round-trip, button row).
 
 Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
 
@@ -42,15 +32,3 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
-
-## Host ABI & Platform Contracts
-
-- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = App.program`. `wants = |_model| "{}"` at `core/App.roc:32` matches `app.toml` `purity = "pure"` and `permissions = []`. Built by standalone `program/build.sh` to `program/capacitor-code.wasm`.
-- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = App.program`. Built by standalone `web/build.sh` to `web/capacitor-code-web.wasm`, matching `app.toml` `wasm_bundle`.
-- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = App.stdio_program` (`core/App.roc:24`). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/capacitor-code-stdio`.
-- **Semantic-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "semantic"` and `line_mode = true`.
-- **Repo-root verification commands (`27` inline `expect` checks in `core/App.roc`):**
-  - `nix develop ./pkgs/id --command roc test pkgs/id/apps/capacitor-code/core/main.roc`
-  - `nix develop ./pkgs/id --command bash pkgs/id/apps/capacitor-code/program/build.sh`
-  - `nix develop ./pkgs/id --command bash pkgs/id/apps/capacitor-code/web/build.sh`
-  - `nix develop ./pkgs/id --command bash pkgs/id/apps/capacitor-code/stdio/build.sh`

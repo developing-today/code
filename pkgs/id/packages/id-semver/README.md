@@ -76,15 +76,6 @@ synthesize versions that are absent from the list.
 cd pkgs/id && roc test packages/id-semver/tests/package.roc
 ```
 
-`tests/package.roc` currently exports `[Consumer, RangeConsumer]`
-(`tests/Consumer.roc` with 22 `expect` assertions and
-`tests/RangeConsumer.roc` with 92 `expect` assertions). Three additional
-on-disk test modules — `tests/SemverBoundary1533z.roc` (5 `expect`
-assertions), `tests/SemverRange0629z.roc` (6 `expect` assertions), and
-`tests/VersionRange1820z.roc` (26 `expect` assertions) — are not yet
-exported by `tests/package.roc` and are not executed by `roc test` until
-wired into the test package manifest.
-
 `VersionRange.explain_any(range, candidate)` reports `Matched`,
 `OutsideRange`, or `PrereleaseExcluded` for existing range expressions.
 It distinguishes a prerelease that meets some branch's bounds but is
@@ -128,14 +119,8 @@ outside the candidate set.
   values without string reparsing and returns `Precedence` (`Older`, `Same`,
   `Newer`).
 - `Semver` nominal types: `CorePart` (`Major`, `Minor`, `Patch`),
-  `BumpFailure` (`InvalidVersion`, `ResultTooLong`), `ChangeKind`
-  (`Major`, `Minor`, `Patch`, `Prerelease`, `Equivalent`), and
-  `ListFailure` (`EmptyList`, `TooManyVersions`, `InvalidVersionAt(U64)`).
-- `Semver.highest(versions)` and `Semver.lowest(versions)`
-  (`Try(Str, ListFailure)`): select the highest- or lowest-precedence
-  version among 1 to 256 candidates, keeping the earliest candidate on
-  ties and returning `Err(ListFailure.InvalidVersionAt(index))` on the
-  first malformed entry.
+  `BumpFailure` (`InvalidVersion`, `ResultTooLong`), and `ChangeKind`
+  (`Major`, `Minor`, `Patch`, `Prerelease`, `Equivalent`).
 - `VersionRange.highest_bounded(range, candidates, maximum)` and
   `VersionRange.lowest_bounded(range, candidates, maximum)`: validate every
   range alternative first, then enforce the caller's candidate budget before
@@ -145,10 +130,6 @@ outside the candidate set.
   `matching_bounded(range, candidates, maximum)` (`Try(List(Str), CandidateBudgetFailure)`),
   `excluding_bounded(range, candidates, maximum)` (`Try(List(Str), CandidateBudgetFailure)`),
   `count_matching_bounded(range, candidates, maximum)` (`Try(U64, CandidateBudgetFailure)`),
-  `count_excluding_bounded(range, candidates, maximum)` (`Try(U64, CandidateBudgetFailure)`),
-  `has_match_bounded(range, candidates, maximum)` (`Try(Bool, CandidateBudgetFailure)`),
-  `all_match_bounded(range, candidates, maximum)` (`Try(Bool, CandidateBudgetFailure)`),
-  `explain_counts_bounded(range, candidates, maximum)` (`Try(ExplanationCounts, CandidateBudgetFailure)`),
   `ranges_agree_bounded(before, after, candidates, maximum)` (`Try(Bool, CompareFailure)`,
   true when `added == 0` and `removed == 0`), `is_narrowing_bounded(before, after, candidates, maximum)`
   (`Try(Bool, CompareFailure)`, true when `added == 0`), and
@@ -160,8 +141,6 @@ outside the candidate set.
   `CompareFailure` (`InvalidBefore`, `InvalidAfter`, `InvalidCandidate`,
   `CandidateLimit`), and `ComparisonCounts` (`{ added, removed, retained,
 excluded }`).
-- Additional `VersionRange` summary type: `ExplanationCounts`
-  (`{ matched, outside_range, prerelease_excluded }`).
 - Additional `Semver` comparison, classification, and transformation helpers:
   `is_valid(text)`, `is_equal(left, right)`, `is_newer(left, right)`,
   `is_older(left, right)`, `max(left, right)`, `min(left, right)`,
@@ -170,27 +149,7 @@ excluded }`).
   `0.x.y`), `build_metadata(text)` (returns validated dot-separated build
   metadata identifiers or `[]` when absent), `strip_prerelease(version)`, and
   `prerelease_tag(text)` (returns the leading prerelease identifier or
-  `Err(NoPrerelease)`), `in_range(version, min_ver, max_ver)`
-  (`Try(Bool, [InvalidVersion, InvalidMin, InvalidMax])`, returns
-  `Ok(Bool.False)` when `min_ver > max_ver`), `clamp(version, min_ver, max_ver)`
-  (`Try(Str, [InvalidVersion, InvalidMin, InvalidMax, InvertedBounds])`,
-  preserving the winning operand's spelling), `has_build_metadata(text)`
-  (`Try(Bool, [InvalidVersion])`), `strip_build_metadata(text)`
-  (`Try(Str, [InvalidVersion])`), `is_development(version)` (`Bool`, true
-  for `0.y.z` releases where `major == "0"`), `compare_core(left, right)`
-  (`Try(Precedence, [InvalidLeft, InvalidRight])`, comparing only
-  `MAJOR.MINOR.PATCH` cores), `same_core(left, right)`
-  (`Try(Bool, [InvalidLeft, InvalidRight])`), and
-  `prerelease_identifiers(text)` (`Try(List(Str), [InvalidVersion])`,
-  returning validated dot-separated prerelease identifiers or `[]` for
-  stable versions).
-- Additional `Semver` core and prerelease helpers: `is_zero(version)`
-  (`Bool`, true when `major`, `minor`, and `patch` are all `"0"`),
-  `has_prerelease(text)` (`Try(Bool, [InvalidVersion])`), `next_stable(text)`
-  (`Try(Str, BumpFailure)`, promoting a prerelease to its `X.Y.Z` core
-  or bumping patch if already stable), and `compare_prerelease_only(left, right)`
-  (`Try(Precedence, [InvalidLeft, InvalidRight])`, comparing only
-  prerelease precedence with stable greater than prerelease).
+  `Err(NoPrerelease)`).
 - Additional `VersionRange` single-range and query helpers:
   `satisfies(range, candidate)`, `lowest(range, candidates)`,
   `is_valid_range(range)` (validates single expressions and `" || "`

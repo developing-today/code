@@ -20,18 +20,6 @@ A replica takes another's operations with `ingest <clock> <author> <operation>`,
 
 Records carry the whole log, so a peer can ingest it. A restore replays the log from the snapshot, drops malformed and repeated entries, and keeps at most 500 operations.
 
-## Challenge mode
-
-`play` starts a six-round copy-the-target challenge over the board's own commands. Each round's `GOAL:` line names a target arrangement (the exact pieces rotate through three variants picked by the seed and run count, so they cannot be memorised between runs); build it with the usual `note`/`frame`/`link`/`move`/`lock`/`vote` commands, then `check` (aliases `answer`, `guess`) to have it judged. Only elements placed since the round began count, so an answer already sitting on the board does not clear the round. The rounds escalate from a single note through linking, framing, locking/voting and moving to a finale combining all of them.
-
-You have 3 tries per round and 3 lives at level 1: a failed `check` lists what is missing and spends a try, and running out of tries costs a life (the view's `DANGER:` line warns on your last try and last life). Clearing a round scores 100-350 base points by round, +20 per unused try (capped) and +25 per streak step; `hint` costs 15 points at level 1 (more at higher levels), at most two per round, and gets more specific the second time you ask. `next` advances a cleared round -- after round 6 it shows the win banner and an S-F grade -- and `quit` abandons the run, also graded. Losing your last life ends the challenge with a lose banner and grade.
-
-There is no free reset: `play` during a run is refused, and quitting or losing banks restart debt (50/75 points) that is charged to the next run's starting score whoever starts it. Winning clears the debt and raises the level (fewer tries, then fewer lives, pricier hints); losing eases the retry (+1 life, +1 try) while the debt still applies.
-
-The view's `Buttons:` row is state-aware and every label is a verbatim command: while playing it offers the exact next build step (with real element ids), `check`, `hint` while hints remain, `quit` and `help`; once a round is clear it offers `next`; otherwise `play`/`help`. Pressing the first button repeatedly wins a clean run, and pressing `check` repeatedly loses one. Fixed-arity commands reject extra words with an `ERROR:` and change nothing.
-
-The challenge belongs to the participant who started it: only they can `check`, `hint`, `next` or `quit` it, but anyone may build on the board. It is local to this replica -- never an operation, so `ingest` and records sync the board, not the game -- and its state rides in the snapshot only once a challenge exists. With no challenge running, the board, records and snapshot are exactly as before, and a legacy snapshot restores with the challenge off. Snapshot challenge fields are additive (older strings still restore) and bounded to reachable state on restore, so a forged score/streak or a cleared flag with nothing built does not survive.
-
 ## Commands
 
 | Command                                  | Effect                                      |
@@ -46,12 +34,8 @@ The challenge belongs to the participant who started it: only they can `check`, 
 | `vote <id>`                              | Put a dot on an element, or take it back    |
 | `cursor <x> <y>`                         | Share where you are pointing                |
 | `ingest <clock> <author> <operation>`    | Take an operation from another replica      |
-| `play` / `challenge start`               | Start the six-round challenge               |
-| `check` / `answer` / `guess`             | Judge the current challenge round           |
-| `hint`                                   | Challenge hint, costs points (max 2/round)  |
-| `next`                                   | Advance a cleared challenge round           |
 | `as <1-99>`                              | Choose the participant (stdio only)         |
-| `help`, `quit`                           | Show the commands; quit ends a running challenge, else the session       |
+| `help`, `quit`                           | Show the commands, or end the session       |
 
 Coordinates run from -10000 to 10000. Colours are yellow, blue, green, pink, orange, purple and gray. Text is 1 to 120 bytes and keeps every word as typed.
 
@@ -60,7 +44,7 @@ Coordinates run from -10000 to 10000. Colours are yellow, blue, green, pink, ora
 From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/whiteboard/core/main.roc
+roc test apps/whiteboard/program/main.roc
 bash apps/whiteboard/program/build.sh
 bash apps/whiteboard/web/build.sh
 bash apps/whiteboard/stdio/build.sh
@@ -68,16 +52,7 @@ bash apps/whiteboard/stdio/build.sh
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/whiteboard/app.toml` (`id = "whiteboard"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/whiteboard"`)
+- **Manifest:** `pkgs/id/apps/whiteboard/app.toml` (`id = "whiteboard"`, `version = "0.1.0"`, `route = "/whiteboard"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/whiteboard-web.wasm"`)
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (25 `expect` checks via `roc test pkgs/id/apps/whiteboard/core/main.roc`)
-
-## Host ABI & Platform Contracts
-
-This app targets the three canonical Roc platform bindings documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
-
-- **World platform (`program/main.roc`)**: exports `App.program` for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "semantic"`, `line_mode = true`).
-- **Web WASM adapter (`web/main.roc`)**: exports `App.program` for `roc-web-wasm` (`route = "/whiteboard"`, `mode = "adapter"`, `wasm_bundle = "web/whiteboard-web.wasm"`).
-- **Stdio host (`stdio/main.roc`)**: exports `App.stdio_program` for `roc-stdio` line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same semantic surface).
-- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc` (`wants = |_model| "{}"`; no host capability requests).
+- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (13 `expect` checks via `roc test pkgs/id/apps/whiteboard/core/main.roc`)

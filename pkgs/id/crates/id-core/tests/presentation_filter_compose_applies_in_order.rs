@@ -44,7 +44,7 @@ fn compose_returns_applied_defs_in_exact_chain_order() {
 
     let client = ClientCaps {
         tier: Tier::Tier1,
-        has: std::iter::once(Capability::Raster).collect(),
+        has: [Capability::Raster].into_iter().collect(),
     };
     let chain = [fref("b@1"), fref("a@1")];
     match reg.compose(&chain, Target::Whole, &client) {

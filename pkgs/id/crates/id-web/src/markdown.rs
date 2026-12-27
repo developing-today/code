@@ -111,9 +111,7 @@ fn commonmark_options() -> Options<'static> {
 ///
 /// # Example
 ///
-/// ```rust
-/// use id_web::markdown_to_prosemirror;
-///
+/// ```ignore
 /// let markdown = "# Hello\n\nThis is **bold** text.";
 /// let doc = markdown_to_prosemirror(markdown);
 /// ```

@@ -54,9 +54,8 @@ fn signed_replication_envelope_round_trips_and_verifies_signature() {
     });
     let after = advance_cursor(base, &payload);
 
-    let env =
-        ReplicationEnvelope::snapshot("world-rep", source, 1, nonce, [0; 32], payload.clone())
-            .unwrap();
+    let env = ReplicationEnvelope::snapshot("world-rep", source, 1, nonce, [0; 32], payload.clone())
+        .unwrap();
     assert_eq!(env.kind, ReplicationKind::Snapshot);
     assert_eq!(env.cursor_before, base);
     assert_eq!(env.cursor_after, after);
@@ -71,10 +70,5 @@ fn signed_replication_envelope_round_trips_and_verifies_signature() {
 
     let decoded = SignedReplicationEnvelope::decode_frame(&frame).unwrap();
     assert!(decoded.verify_signature().is_ok());
-    assert_eq!(
-        split_entry_payload(&decoded.envelope.payload)
-            .unwrap()
-            .len(),
-        1
-    );
+    assert_eq!(split_entry_payload(&decoded.envelope.payload).unwrap().len(), 1);
 }

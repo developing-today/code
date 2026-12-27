@@ -92,9 +92,8 @@ Counts above use Go test declarations and simple regex scans of test-file conten
 ## Seed and fuzz implementation references
 
 - Seeded generators live in `internal/testsupport/gen`; stream derivation v1 is keyed by run seed, test name, and generator `name@version`. Generators draw only from `gen.Source`; native fuzz adapters use `gen.NewBytesSource(data)`.
-- CI run-seed records are stored under `testdata/seeds/v1`; `.github/workflows/mcpx-seed-collector.yml` (`23 6 * * 1` UTC weekly Mondays and `workflow_dispatch`, `timeout-minutes: 30`) is the writer. The seed-store README defines which run records are retained.
-- The fuzz corpus for `FuzzStripJSONC` is under `internal/config/testdata/fuzz/FuzzStripJSONC/`. Ordinary unit tests replay it; `.github/workflows/mcpx-test.yml` (`17 7 * * *` UTC daily and `workflow_dispatch`) runs the bounded mutation smoke. Long fuzz/soak work remains separate.
-- Both scheduled workflows are inventoried in `doc/fleet-schedule-registry.md`.
+- CI run-seed records are stored under `testdata/seeds/v1`; the collector workflow is the writer. The seed-store README defines which run records are retained.
+- The fuzz corpus for `FuzzStripJSONC` is under `internal/config/testdata/fuzz/FuzzStripJSONC/`. Ordinary unit tests replay it; `.github/workflows/mcpx-test.yml` runs the bounded mutation smoke. Long fuzz/soak work remains separate.
 
 ## History
 

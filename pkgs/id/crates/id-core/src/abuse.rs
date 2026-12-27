@@ -135,7 +135,7 @@ impl Refusal {
 
     /// A permanent operator block: no retry is offered.
     #[must_use]
-    pub const fn blocked_by_operator() -> Self {
+    pub fn blocked_by_operator() -> Self {
         Self {
             reason: RefusalReason::BlockedByOperator,
             retry_after_ms: None,
@@ -146,7 +146,7 @@ impl Refusal {
     /// exceeds the bucket's burst capacity and can never be
     /// admitted, so no retry is offered.
     #[must_use]
-    pub const fn request_too_large() -> Self {
+    pub fn request_too_large() -> Self {
         Self {
             reason: RefusalReason::RequestTooLarge,
             retry_after_ms: None,
@@ -190,7 +190,7 @@ struct TokenBucket {
 }
 
 impl TokenBucket {
-    const fn new(capacity: u64, rate_per_sec: u64, now_ms: u64) -> Self {
+    fn new(capacity: u64, rate_per_sec: u64, now_ms: u64) -> Self {
         Self {
             capacity_milli: capacity.saturating_mul(1_000),
             rate_per_sec,
@@ -240,7 +240,7 @@ impl TokenBucket {
     /// Whether `cost` exceeds the bucket's capacity. Refill caps
     /// `tokens_milli` at `capacity_milli`, so such a cost is
     /// unreachable at any future time (#3927).
-    const fn exceeds_capacity(&self, cost: u64) -> bool {
+    fn exceeds_capacity(&self, cost: u64) -> bool {
         cost.saturating_mul(1_000) > self.capacity_milli
     }
 
@@ -316,9 +316,7 @@ pub enum Direction {
 /// One rolling-window budget limit (#2247): at most
 /// `bytes_per_window` bytes and — when `messages_per_window` is
 /// non-zero — at most that many messages inside any rolling
-/// `window_ms` span.
-///
-/// A zero byte cap means bytes are not capped by
+/// `window_ms` span. A zero byte cap means bytes are not capped by
 /// this limit; a zero message cap means messages are not capped.
 /// Windows are evaluated with the standard sliding-window
 /// approximation (previous fixed window weighted by the fraction
@@ -346,8 +344,6 @@ impl BudgetLimit {
     }
 }
 
-/// Rolling-window byte-budget policy (#2247/#2262).
-///
 /// The #2247/#2262 budget policy: rolling-window byte budgets at
 /// app-wide (per direction), per-endpoint, per-world range-serving,
 /// and per-direct-IP scope, plus per-counterparty override rows that
@@ -470,7 +466,7 @@ impl WindowCounter {
         }
     }
 
-    const fn roll(&mut self, now_ms: u64) {
+    fn roll(&mut self, now_ms: u64) {
         let elapsed = now_ms.saturating_sub(self.cur_start_ms);
         if elapsed >= self.window_ms {
             if elapsed >= self.window_ms.saturating_mul(2) {
@@ -503,7 +499,7 @@ impl WindowCounter {
     /// Rolling a copy keeps the read path `&self`; a second roll at
     /// the same `now_ms` is a no-op, so `can_admit` results on an
     /// already-rolled counter are unchanged.
-    const fn rolled(&self, now_ms: u64) -> Self {
+    fn rolled(&self, now_ms: u64) -> Self {
         let mut rolled = *self;
         rolled.roll(now_ms);
         rolled
@@ -540,14 +536,14 @@ impl WindowCounter {
         self.window_ms.saturating_sub(elapsed).max(1)
     }
 
-    const fn record(&mut self, bytes: u64) {
+    fn record(&mut self, bytes: u64) {
         self.cur_bytes = self.cur_bytes.saturating_add(bytes);
         self.cur_messages = self.cur_messages.saturating_add(1);
     }
 
     /// True when both fixed windows are empty, so the state carries
     /// no information and may be dropped.
-    const fn is_empty(&self) -> bool {
+    fn is_empty(&self) -> bool {
         self.cur_bytes == 0
             && self.cur_messages == 0
             && self.prev_bytes == 0
@@ -557,7 +553,7 @@ impl WindowCounter {
     /// True when, rolled to `now_ms`, this counter would be empty:
     /// both windows have aged out, or the one window that would
     /// survive a roll is the empty current one. Non-mutating.
-    const fn aged_out(&self, now_ms: u64) -> bool {
+    fn aged_out(&self, now_ms: u64) -> bool {
         let elapsed = now_ms.saturating_sub(self.cur_start_ms);
         if elapsed >= self.window_ms.saturating_mul(2) {
             return true;
@@ -608,7 +604,7 @@ pub struct DirectionalCounters {
 impl DirectionalCounters {
     /// The aggregate counters across every direction.
     #[must_use]
-    pub const fn total(&self) -> Counters {
+    pub fn total(&self) -> Counters {
         Counters {
             frames: self
                 .inbound
@@ -623,7 +619,7 @@ impl DirectionalCounters {
         }
     }
 
-    const fn for_direction(&mut self, direction: Option<Direction>) -> &mut Counters {
+    fn for_direction(&mut self, direction: Option<Direction>) -> &mut Counters {
         match direction {
             Some(Direction::Inbound) => &mut self.inbound,
             Some(Direction::Outbound) => &mut self.outbound,
@@ -649,9 +645,6 @@ pub struct CounterRegistry {
 }
 
 impl CounterRegistry {
-    /// Creates an empty registry.
-    ///
-    /// No pair has counters until traffic is recorded for it.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -696,7 +689,7 @@ impl CounterRegistry {
             .iter()
             .map(|(k, e)| (*k, e.counters.total()))
             .collect();
-        rows.sort_by_key(|a| a.0);
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
         rows
     }
 
@@ -718,7 +711,7 @@ impl CounterRegistry {
     #[must_use]
     pub fn snapshot_directional(&self) -> Vec<((NodeId, EndpointId), DirectionalCounters)> {
         let mut rows = self.copied_directional();
-        rows.sort_by_key(|a| a.0);
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
         rows
     }
 
@@ -812,7 +805,6 @@ pub struct AbuseEvaluator {
 }
 
 impl AbuseEvaluator {
-    /// Creates an evaluator enforcing `policy` for the local node `local_node`.
     #[must_use]
     pub fn new(policy: AbusePolicy, local_node: NodeId) -> Self {
         Self {
@@ -858,7 +850,7 @@ impl AbuseEvaluator {
 
     /// The configured #2247 budget policy, if any.
     #[must_use]
-    pub const fn budgets(&self) -> Option<&BudgetPolicy> {
+    pub fn budgets(&self) -> Option<&BudgetPolicy> {
         self.budgets.as_ref()
     }
 
@@ -1276,9 +1268,6 @@ impl AbuseEvaluator {
         }
     }
 
-    /// The number of connections currently open for `endpoint`.
-    ///
-    /// Test and test-utils accessor over the evaluator's live connection set.
     #[cfg(any(test, feature = "test-utils"))]
     pub fn active_connection_count(&self, endpoint: &EndpointId) -> usize {
         self.endpoints
@@ -1427,13 +1416,13 @@ impl AbuseEvaluator {
     /// buckets enforce, shown alongside the counters on the operator
     /// surface.
     #[must_use]
-    pub const fn policy(&self) -> &AbusePolicy {
+    pub fn policy(&self) -> &AbusePolicy {
         &self.policy
     }
 
     /// The counter registry this evaluator records into.
     #[must_use]
-    pub const fn counters(&self) -> &CounterRegistry {
+    pub fn counters(&self) -> &CounterRegistry {
         &self.registry
     }
 
@@ -1509,7 +1498,7 @@ mod tests {
     ) -> Arc<StubBlocks> {
         Arc::new(StubBlocks {
             peers: peers.iter().copied().collect(),
-            ips: ips.iter().map(std::string::ToString::to_string).collect(),
+            ips: ips.iter().map(|ip| ip.to_string()).collect(),
         })
     }
 
@@ -2089,8 +2078,8 @@ mod budget_tests {
         let mut eval = budgeted(policy);
         let first_peer = endpoint(30);
         let second_peer = endpoint(31);
-        let world_a = "world-a".to_owned();
-        let world_b = "world-b".to_owned();
+        let world_a = "world-a".to_string();
+        let world_b = "world-b".to_string();
 
         eval.check_range_budget(first_peer, &[world_a.clone()], 700, 0)
             .expect("first peer is within both scopes");
@@ -2104,7 +2093,7 @@ mod budget_tests {
         // World B's own 800-byte cap is untouched by world A's usage;
         // 800 more bytes also keeps the second peer within its
         // 1_000-byte peer cap (100 + 800).
-        eval.check_range_budget(second_peer, &[world_b], 800, 0)
+        eval.check_range_budget(second_peer, &[world_b.clone()], 800, 0)
             .expect("another world has an independent cap");
         let usage = eval.budget_usage(0);
         let world_a_usage = usage

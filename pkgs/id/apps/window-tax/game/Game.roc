@@ -24,8 +24,6 @@ Model : {
     seed : U64, difficulty : U64, side : U64, truth : List(U64), tenants : List(U64),
     row_clues : List(U64), col_clues : List(U64), board : List(U64),
     cx : U64, cy : U64, marks : U64, phase : Str, path : Str,
-    banked : U64, banked_level : U64, hints : U64, resets : U64,
-    home_seed : U64, home_difficulty : U64, msg : Str,
 }
 
 Game := {}.{
@@ -53,6 +51,11 @@ seed_count = 90
 total : List(U64) -> U64
 total = |xs| List.fold(xs, 0, |a, v| a + v)
 
+Draw : { rng : U64, index : U64 }
+
+## Park-Miller draws from id-rng, rejecting the top sliver so every index is equally likely.
+sample : U64, U64 -> Draw
+sample = |rng, span| Rng.park_miller_sample(rng, span)
 
 ## ---- light ------------------------------------------------------------------
 
@@ -183,7 +186,7 @@ place = |n, acc, left, tries|
     if left == 0 or tries == 0 {
         acc
     } else {
-        d = Rng.park_miller_sample(acc.rng, n * n)
+        d = sample(acc.rng, n * n)
         crowded = (List.get(acc.grid, d.index) ?? 0) == 1 or shut_beside(n, acc.grid, d.index) > 0
         if crowded {
             place(n, { rng: d.rng, grid: acc.grid }, left, tries - 1)
@@ -199,7 +202,7 @@ move_in = |pz, truth, rng, tries|
         pz
     } else {
         n = pz.side
-        d = Rng.park_miller_sample(rng, n * n)
+        d = sample(rng, n * n)
         light = daylight(n, truth, d.index)
         taken = (List.get(truth, d.index) ?? 0) == 1 or (List.get(pz.tenants, d.index) ?? 0) != 0 or light == 0
         if taken {
@@ -232,25 +235,17 @@ deal = |seed, difficulty| {
     }
 }
 
-## A fresh facade inside a session: `path` is the whole session tape so
-## far (transitions included) and home_* is the facade the tape started
-## on, so a snapshot replays the session and re-derives banked points,
-## hints and resets from play that actually happened.
-fresh : U64, U64, U64, Str, U64, U64 -> Model
-fresh = |seed, difficulty, banked, path, home_seed, home_difficulty| {
+start : U64, U64 -> Model
+start = |seed, difficulty| {
     s = seed % seed_count
     dealt = deal(s, difficulty)
     pz = dealt.puzzle
     {
         seed: s, difficulty, side: pz.side, truth: dealt.truth, tenants: pz.tenants,
         row_clues: pz.row_clues, col_clues: pz.col_clues, board: List.repeat(0, pz.side * pz.side),
-        cx: 0, cy: 0, marks: 0, phase: "in_progress", path,
-        banked, banked_level: 1, hints: 0, resets: 0, home_seed, home_difficulty, msg: "",
+        cx: 0, cy: 0, marks: 0, phase: "in_progress", path: "",
     }
 }
-
-start : U64, U64 -> Model
-start = |seed, difficulty| fresh(seed, difficulty, 0, "", seed % seed_count, difficulty)
 
 init : U64 -> Model
 init = |seed| start(seed, 2)
@@ -300,17 +295,6 @@ shutters = |m| total(m.truth)
 tenant_count : Model -> U64
 tenant_count = |m| List.count_if(m.tenants, |t| t != 0)
 
-## Shutter presses (a hint counts three) the assessor allows before the
-## facade is closed: three times the shutter count, so par (twice the
-## shutter count, where the speed bonus runs out) leaves a third in hand.
-press_budget : Model -> U64
-press_budget = |m| 3 * shutters(m)
-
-## At most three hints a facade, however often it is reset: a hint can
-## point the way, never shutter the whole facade for you.
-hint_cap : U64
-hint_cap = 3
-
 ## ---- play ----------------------------------------------------------------------
 
 step : Model, Str -> Model
@@ -318,11 +302,11 @@ step = |m, key| {
     n = m.side
     room = if key == "w" { m.cy > 0 } else if key == "s" { m.cy < n - 1 } else if key == "a" { m.cx > 0 } else { m.cx < n - 1 }
     if !room {
-        { ..m, msg: "NOTICE: the facade ends there; the cursor stays put." }
+        m
     } else {
         cx = if key == "a" { m.cx - 1 } else if key == "d" { m.cx + 1 } else { m.cx }
         cy = if key == "w" { m.cy - 1 } else if key == "s" { m.cy + 1 } else { m.cy }
-        { ..m, cx, cy, msg: "", path: "${m.path}${key}" }
+        { ..m, cx, cy, path: "${m.path}${key}" }
     }
 }
 
@@ -331,13 +315,13 @@ mark : Model, Str -> Model
 mark = |m, key| {
     i = m.cy * m.side + m.cx
     if (List.get(m.tenants, i) ?? 0) != 0 {
-        { ..m, msg: "NOTICE: a tenant lives there; that room stays open." }
+        m
     } else {
         now = List.get(m.board, i) ?? 0
         next_value = if key == "x" { if now == 1 { 0 } else { 1 } } else if now == 2 { 0 } else { 2 }
         board = List.set(m.board, i, next_value) ?? m.board
         counted = if key == "x" { m.marks + 1 } else { m.marks }
-        marked = { ..m, board, marks: counted, msg: "", path: "${m.path}${key}" }
+        marked = { ..m, board, marks: counted, path: "${m.path}${key}" }
         if shut(marked) == m.truth { { ..marked, phase: "won" } } else { marked }
     }
 }
@@ -346,152 +330,24 @@ mark = |m, key| {
 capped : Model -> Model
 capped = |m| Tape.capped(m, max_path)
 
-## H helps at a cost of three presses: it first opens a wrongly shuttered
-## room, otherwise it shutters one true room for you. Either way the board
-## moves one room closer, so a hint is never a dead press in progress.
-hint_at : Model, U64, U64 -> Model
-hint_at = |m, i, value| {
-    board = List.set(m.board, i, value) ?? m.board
-    marked = { ..m, board, marks: m.marks + 3, hints: m.hints + 1, cx: i % m.side, cy: i / m.side, msg: "", path: "${m.path}h" }
-    if shut(marked) == m.truth { { ..marked, phase: "won" } } else { marked }
-}
-
-hint_mark : Model, Bool -> Model
-hint_mark = |m, enforce| if enforce and m.hints >= hint_cap {
-    { ..m, msg: "NOTICE: no hints left on this facade; the assessor has helped enough." }
-} else match List.find_first(RocList.indices(m.side * m.side), |i| (List.get(m.truth, i) ?? 0) == 0 and (List.get(m.board, i) ?? 0) == 1) {
-    Ok(i) => hint_at(m, i, 0)
-    Err(_) => match List.find_first(RocList.indices(m.side * m.side), |i| (List.get(m.truth, i) ?? 0) == 1 and (List.get(m.board, i) ?? 0) != 1) {
-        Ok(i) => hint_at(m, i, 1)
-        Err(_) => m
-    }
-}
-
-## Spending past the press budget without solving closes the facade.
-## A winning press counts even when it spends the last of the budget.
-## The closure is for crossing the budget in live play: a model a
-## legacy tape restored already past the budget is not closed by its
-## next press — it can be finished, banking nothing per clean_win.
-after_press : U64, Model, Bool -> Model
-after_press = |before_marks, m, enforce| if enforce and m.phase == "in_progress" and m.marks > press_budget(m) and before_marks <= press_budget(m) { { ..m, phase: "lost" } } else { m }
-
-## Every surface speaks the same commands: the declared button labels, the
-## words a text or terminal player types, capitals, arrows and WASD all land
-## on the one canonical key the tape records.
-canonical : Str -> Str
-canonical = |key|
-    if key == "w" or key == "W" or key == "up" or key == "Up" or key == "UP" or key == "^" { "w" }
-    else if key == "s" or key == "S" or key == "down" or key == "Down" or key == "DOWN" { "s" }
-    else if key == "a" or key == "A" or key == "left" or key == "Left" or key == "LEFT" or key == "<" { "a" }
-    else if key == "d" or key == "D" or key == "right" or key == "Right" or key == "RIGHT" or key == ">" { "d" }
-    else if key == "x" or key == "X" or key == "shutter" or key == "Shutter" or key == "X shutter" or key == "toggle" { "x" }
-    else if key == "z" or key == "Z" or key == "dot" or key == "Dot" or key == "Z dot" { "z" }
-    else if key == "h" or key == "H" or key == "hint" or key == "Hint" or key == "H hint" { "h" }
-    else if key == "v" or key == "V" or key == "level" or key == "Level" { "v" }
-    else if key == "reset" or key == "Reset" or key == "RESET" or key == "restart" or key == "Restart" or key == "r" or key == "R" { "reset" }
-    else if key == "next" or key == "Next" or key == "NEXT" or key == "n" or key == "N" { "next" }
-    else { key }
-
-## A win inside the press budget is the only win that banks or escalates:
-## a legacy tape restored past the budget can be finished, but for no
-## points and no promotion.
-clean_win : Model -> Bool
-clean_win = |m| m.phase == "won" and m.marks <= press_budget(m)
-
-reset_live : Model -> Bool
-reset_live = |m| m.phase != "in_progress" or m.cx != 0 or m.cy != 0 or List.any(m.board, |v| v != 0)
-
-## Reset clears the board but never refunds presses or hints, so a
-## revealed answer cannot be replayed for a clean score. Retrying after
-## a loss eases the press count back to par (hints stay spent); replaying
-## a won facade forfeits the unbanked win and starts at par at best.
-reset_model : Model -> Model
-reset_model = |m| if !reset_live(m) {
-    { ..m, msg: "NOTICE: nothing to reset on this facade yet." }
-} else {
-    par = 2 * shutters(m)
-    marks = if m.phase == "lost" { par } else if m.phase == "won" and m.marks < par { par } else { m.marks }
-    { ..m, board: List.repeat(0, m.side * m.side), cx: 0, cy: 0, marks, phase: "in_progress", resets: m.resets + 1, msg: "", path: "${m.path}r" }
-}
-
-## Next banks a clean win and escalates a level, but each rung banks
-## only once (banked_level rises past it; Hard, the top rung, repeats),
-## so cycling back down to an easy facade cannot farm the bank. After
-## a loss it eases a
-## level and keeps the banked points; a mid-facade skip keeps the level
-## and banks nothing. The seed always advances.
-next_model : Model -> Model
-next_model = |m| {
-    banks = clean_win(m) and m.difficulty >= m.banked_level
-    banked = if banks { m.banked + points(m) } else { m.banked }
-    banked_level = if banks and m.difficulty < 3 { m.difficulty + 1 } else if banks { 3 } else { m.banked_level }
-    difficulty = if clean_win(m) and m.difficulty < 3 { m.difficulty + 1 } else if m.phase == "lost" and m.difficulty > 1 { m.difficulty - 1 } else { m.difficulty }
-    dealt = fresh(m.seed + 1, difficulty, banked, "${m.path}n", m.home_seed, m.home_difficulty)
-    { ..dealt, banked_level }
-}
-
-## Level cycles the difficulty on this seed, but presses and hints spent
-## stay spent, so cycling away and back refunds nothing.
-level_model : Model -> Model
-level_model = |m| {
-    dealt = fresh(m.seed, 1 + m.difficulty % 3, m.banked, "${m.path}v", m.home_seed, m.home_difficulty)
-    { ..dealt, banked_level: m.banked_level, marks: m.marks, hints: m.hints, resets: m.resets }
-}
-
-known : Str -> Bool
-known = |key| key == "w" or key == "a" or key == "s" or key == "d" or key == "x" or key == "z" or key == "h" or key == "v" or key == "reset" or key == "next"
-
-## `enforce` is off only when replaying a legacy tape (see restore):
-## legacy hints were uncapped and there was no press budget. Junk input
-## changes no game state and answers ERROR; a known command that cannot
-## act here answers NOTICE and likewise changes nothing but the message.
-update_mode : Model, Str, Bool -> Model
-update_mode = |m, raw, enforce| {
-    key = canonical(raw)
-    if !known(key) { { ..m, msg: "ERROR: unknown command. Use a label from the Buttons row." } }
-    else if key == "reset" { capped(reset_model(m)) }
-    else if key == "next" { capped(next_model(m)) }
-    else if m.phase != "in_progress" { { ..m, msg: "NOTICE: this facade is closed. Reset retries it, Next deals another." } }
-    else if key == "v" { capped(level_model(m)) }
-    else if key == "w" or key == "a" or key == "s" or key == "d" { capped(step(m, key)) }
-    else if key == "x" { capped(after_press(m.marks, mark(m, key), enforce)) }
-    else if key == "z" { capped(mark(m, key)) }
-    else if key == "h" { capped(after_press(m.marks, hint_mark(m, enforce), enforce)) }
-    else { m }
-}
-
 update : Model, U64, Str -> Model
-update = |m, _pid, raw| update_mode(m, raw, Bool.True)
+update = |m, _pid, key|
+    if key == "reset" { start(m.seed, m.difficulty) }
+    else if m.phase != "in_progress" { m }
+    else if key == "v" and m.path == "" { start(m.seed, 1 + m.difficulty % 3) }
+    else if key == "w" or key == "a" or key == "s" or key == "d" { capped(step(m, key)) }
+    else if key == "x" or key == "z" { capped(mark(m, key)) }
+    else { m }
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
-## Rows and columns whose shutter count already matches the clue.
-satisfied : Model -> U64
-satisfied = |m| {
-    clues = clues_of(m.side, shut(m))
-    List.count_if(RocList.indices(m.side), |r| (List.get(clues.rows, r) ?? 0) == (List.get(m.row_clues, r) ?? 0))
-    + List.count_if(RocList.indices(m.side), |c| (List.get(clues.cols, c) ?? 0) == (List.get(m.col_clues, c) ?? 0))
-}
-
-## Live: 25 a satisfied row or column. A solve inside the budget pays
-## 500, plus 25 for every shutter press under twice the shutter count
-## (hints cost three presses). A solve past the budget (only a restored
-## legacy tape can reach one) pays nothing.
+## 500 for a solve, plus 25 for every shutter press under twice the shutter count.
 points : Model -> U64
 points = |m| {
     par = 2 * shutters(m)
-    if m.phase != "won" { 25 * satisfied(m) } else if m.marks > press_budget(m) { 0 } else if m.marks >= par { 500 } else { 500 + 25 * (par - m.marks) }
+    if m.phase != "won" { 0 } else if m.marks >= par { 500 } else { 500 + 25 * (par - m.marks) }
 }
-
-grade : Model -> Str
-grade = |m| if m.phase == "lost" or (m.phase == "won" and m.marks > press_budget(m)) { "F" }
-    else if m.phase != "won" { "pending" }
-    else if m.hints == 0 and m.resets == 0 and m.marks <= shutters(m) { "S" }
-    else if m.marks <= 2 * shutters(m) and m.hints <= 1 { "A" }
-    else if m.marks <= 2 * shutters(m) { "B" }
-    else if m.marks <= press_budget(m) - shutters(m) { "C" }
-    else { "D" }
 
 ## ---- view ----------------------------------------------------------------------
 
@@ -522,54 +378,24 @@ grid_text = |m| {
     Str.join_with(List.concat(lines, [clue_line, flags]), "\n")
 }
 
-## The message line is worked out from the state, so a replay shows the
-## same; a transient ERROR/NOTICE from the last input takes its place.
+## The message line is worked out from the state, so a replay shows the same.
 notice : Model -> Str
 notice = |m| {
     i = m.cy * m.side + m.cx
-    if m.msg != "" { m.msg }
-    else if m.phase == "won" and m.marks > press_budget(m) { "Assessed past the press budget: no points banked and no promotion. Reset retries it, Next deals another." }
-    else if m.phase == "won" and m.difficulty < m.banked_level { "Assessed! This rung has already banked, so Next escalates without banking again; Reset replays this one from par." }
-    else if m.phase == "won" { "Assessed! Every tenant keeps the sky. Next banks the points and deals a harder facade; Reset replays this one from par." }
-    else if m.phase == "lost" { "Out of presses: the assessor closed this facade. Reset retries it from par, Next eases a level and keeps the banked points." }
+    if m.phase == "won" { "Assessed! Every tenant keeps the sky." }
+    else if m.phase == "lost" { "Out of moves. Reset to retry." }
     else if sharing(m) { "Two shutters share a wall. They never do." }
     else if any_over(m) { "Too many shutters, or a tenant in the dark, where ! shows." }
-    else if m.marks == 0 and !List.any(m.board, |v| v != 0) { "Shutter rooms to match the row and column counts. Keep the tenants' diagonals clear." }
+    else if m.path == "" { "Shutter rooms to match the row and column counts. Keep the tenants' diagonals clear." }
     else if (List.get(m.tenants, i) ?? 0) != 0 { "A tenant: open room, and its number counts the diagonals that reach the sky." }
     else { "A shutter blocks every diagonal that runs through it." }
-}
-
-## State-aware buttons: every bracketed label is a lowercase command the
-## parser accepts verbatim, and only commands that act in this state are
-## listed -- no wall-ward moves, no shuttering a tenant, no spent hints,
-## no reset of an untouched facade, nothing but reset/next once closed.
-buttons : Model -> Str
-buttons = |m| if m.phase != "in_progress" {
-    "Buttons: [reset] [next]"
-} else {
-    tenant_here = (List.get(m.tenants, m.cy * m.side + m.cx) ?? 0) != 0
-    parts = [
-        if m.cy > 0 { "[up]" } else { "" },
-        if m.cx > 0 { "[left]" } else { "" },
-        if m.cy + 1 < m.side { "[down]" } else { "" },
-        if m.cx + 1 < m.side { "[right]" } else { "" },
-        if tenant_here { "" } else { "[shutter]" },
-        if tenant_here { "" } else { "[dot]" },
-        if m.hints < hint_cap { "[hint]" } else { "" },
-        "[level]",
-        if reset_live(m) { "[reset]" } else { "" },
-        "[next]",
-    ]
-    "Buttons: ${Str.join_with(List.keep_if(parts, |part| part != ""), " ")}"
 }
 
 view : Model -> Str
 view = |m| {
     closed = total(shut(m))
-    remaining = if m.marks >= press_budget(m) { 0 } else { press_budget(m) - m.marks }
-    danger = if m.phase == "in_progress" and m.marks >= 2 * shutters(m) { "\nDANGER: the speed bonus is gone and ${remaining.to_str()} presses are left before the assessor closes this facade!" } else { "" }
-    hint = "type w/a/s/d or up/left/down/right to move; x shutter, z dot, h hint (3 presses, ${hint_cap.to_str()} a facade), v level, r reset, n next"
-    "WINDOW TAX  ${level_name(m)}  ${(m.banked + points(m)).to_str()} pts (banked ${m.banked.to_str()})  Grade ${grade(m)}\n${grid_text(m)}\nShutters ${closed.to_str()} of ${shutters(m).to_str()}  Presses ${m.marks.to_str()}/${press_budget(m).to_str()} (par ${(2 * shutters(m)).to_str()})  Hints ${m.hints.to_str()}/${hint_cap.to_str()}  Resets ${m.resets.to_str()}  Lines right ${satisfied(m).to_str()}/${(2 * m.side).to_str()}\nGOAL: shutter exactly ${shutters(m).to_str()} rooms matching every row and column clue, no two sharing a wall, tenants keeping their clear diagonals, before the presses run out; Next after a win banks the points and escalates.\n${notice(m)}${danger}\n${buttons(m)}\n${hint}"
+    hint = if m.path == "" { "WASD move  X shutter  Z dot  V level before play" } else { "WASD move  X shutter  Z dot" }
+    "WINDOW TAX  ${level_name(m)}  ${points(m).to_str()} pts\n${grid_text(m)}\nShutters ${closed.to_str()} of ${shutters(m).to_str()}  Presses ${m.marks.to_str()}\n${notice(m)}\n${hint}"
 }
 
 layout : Model, U64, U64 -> Str
@@ -577,8 +403,8 @@ layout = |m, _width, _height| view(m)
 
 records : Model -> Str
 records = |m| Record.completion({
-    app_id: "window-tax", title: "Window Tax", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: m.banked + points(m),
-    fields: [{ name: "marks", value: m.marks }, { name: "shutters", value: shutters(m) }, { name: "tenants", value: tenant_count(m) }, { name: "banked", value: m.banked }, { name: "hints", value: m.hints }, { name: "resets", value: m.resets }],
+    app_id: "window-tax", title: "Window Tax", phase: m.phase, level: level_name(m), difficulty: m.difficulty, score: points(m),
+    fields: [{ name: "marks", value: m.marks }, { name: "shutters", value: shutters(m) }, { name: "tenants", value: tenant_count(m) }],
 })
 
 ## ---- snapshot ------------------------------------------------------------------
@@ -586,26 +412,13 @@ records = |m| Record.completion({
 play : Model, Str -> Model
 play = |m, keys| Tape.play(m, keys, |state, key| update(state, 1, key))
 
-# The header holds the seed and level the session started on; the tape
-# holds every accepted input, transitions included, so restore replays
-# the whole session and banked points, hints and resets are re-derived
-# from play that actually happened. A forged tape can only reach states
-# real play reaches, and junk on the tape fails the replay outright.
-# Legacy snapshots are the same format with a single-facade tape, so
-# they restore exactly as before.
+# The header holds the seed and the level; the tape holds every accepted
+# input, so restore deals the same facade and replays every mark.
 snapshot : Model -> Str
-snapshot = |m| Tape.write("WT1", m.home_seed, m.home_difficulty, m.path)
+snapshot = |m| Tape.write("WT1", m.seed, m.difficulty, m.path)
 
-## A tape dealt before the press budget and hint cap existed could
-## toggle or hint past them and still be in progress; replay such a
-## tape under the old rules so legacy snapshots restore exactly, then
-## live play enforces the budget and cap again (and a finish past the
-## budget banks nothing, per clean_win).
 restore : Str -> Model
-restore = |text| match Tape.replay(text, "WT1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) {
-    Ok(m) => m
-    Err(_) => Tape.replay(text, "WT1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update_mode(m, key, Bool.False), snapshot) ?? init(0)
-}
+restore = |text| Tape.replay(text, "WT1", { seeds: seed_count, levels: 3, budget: max_path }, start, |m, key| update(m, 1, key), snapshot) ?? init(0)
 
 ## ---- tests -------------------------------------------------------------------
 
@@ -674,109 +487,12 @@ expect play(init(0), "xx").board == init(0).board and play(init(0), "xx").marks 
 expect play(init(0), "dddddddd").cx == 5 and play(init(0), "wa").path == "" and play(init(0), "dddx").path == "ddd"
 expect {
     harder = play(init(0), "v")
-    harder.difficulty == 3 and harder.side == 7 and List.len(harder.board) == 49 and play(harder, "dv").difficulty == 1 and play(init(0), "vvv").difficulty == 2 and play(init(0), "vvv").marks == 0 and restore(snapshot(play(init(0), "vvv"))) == play(init(0), "vvv")
+    harder.difficulty == 3 and harder.side == 7 and List.len(harder.board) == 49 and play(harder, "dv").difficulty == 3 and play(init(0), "vvv") == init(0)
 }
 expect Str.contains(view(init(0)), "[.] .  . (3) .  .   2\n .  .  .  .  . (4)  2\n")
-expect update(play(init(0), route_zero), 1, "reset").marks == 16 and update(play(init(0), route_zero), 1, "reset").board == init(0).board and update(play(init(0), route_zero), 1, "x").phase == "won" and Str.contains(view(update(play(init(0), route_zero), 1, "x")), "NOTICE: this facade is closed")
-expect update(play(init(0), "vvx"), 1, "reset").difficulty == 1 and update(play(init(0), "vvx"), 1, "reset").marks == 1 and update(play(init(0), "vvx"), 1, "reset").board == start(0, 1).board
+expect update(play(init(0), route_zero), 1, "reset") == init(0) and update(play(init(0), route_zero), 1, "x") == play(init(0), route_zero)
+expect update(play(init(0), "vvx"), 1, "reset") == start(0, 1)
 expect init(95) == init(5) and restore(snapshot(play(init(5), "vxdz"))) == play(init(5), "vxdz")
 expect restore("${snapshot(play(init(0), "x"))}q") == init(0)
 expect restore("WT1104") == init(0) and restore("WT1002") == init(0) and restore("WT1") == init(0) and restore("bad") == init(0)
 expect Str.contains(records(play(init(0), route_zero)), "\"p1\":700") and Str.contains(view(play(init(0), route_zero)), "Assessed!")
-# Buttons/arrows, hint cost, next facade, live line score.
-expect update(init(0), 1, "right").path == "d" and update(init(0), 1, "down").path == "s"
-expect {
-    hinted = play(init(0), "h")
-    total(shut(hinted)) == 1 and hinted.marks == 3 and restore(snapshot(hinted)) == hinted
-}
-expect {
-    won = play(init(0), route_zero)
-    nxt = update(won, 1, "next")
-    nxt.seed == 1 and nxt.difficulty == 3 and nxt.side == 7 and nxt.phase == "in_progress" and nxt.banked == 700 and restore(snapshot(nxt)) == nxt and update(init(0), 1, "next").seed == 1 and update(init(0), 1, "next").difficulty == 2 and update(init(0), 1, "next").banked == 0
-}
-expect points(init(0)) > 0 and satisfied(play(init(0), route_zero)) == 12
-
-# Declared buttons, typed words and capitals are the same commands on every
-# surface, and the view declares the goal, the budget and the button row.
-expect update(init(0), 1, "Down").path == "s" and update(init(0), 1, "Right").path == "d" and update(init(0), 1, "Up").path == "" and Str.contains(view(update(init(0), 1, "Up")), "NOTICE: the facade ends there") and update(init(0), 1, "X").marks == 1 and update(init(0), 1, "Shutter").marks == 1 and List.get(update(init(0), 1, "Dot").board, 0) == Ok(2) and update(init(0), 1, "Hint") == play(init(0), "h") and update(init(0), 1, "Level").difficulty == 3 and update(init(0), 1, "Next").seed == 1 and update(play(init(0), "x"), 1, "Reset").board == init(0).board and update(play(init(0), "x"), 1, "Reset").marks == 1
-expect Str.contains(view(init(0)), "Buttons: [down] [right] [shutter] [dot] [hint] [level] [next]") and Str.contains(view(init(0)), "GOAL: shutter exactly 8 rooms") and Str.contains(view(init(0)), "Presses 0/24 (par 16)") and Str.contains(view(init(0)), "Grade pending")
-# A hint opens a wrongly shuttered room before placing a true one.
-expect {
-    helped = play(init(0), "xh")
-    helped.board == init(0).board and helped.marks == 4 and helped.cx == 0 and restore(snapshot(helped)) == helped
-}
-# Past par the view warns DANGER with the presses left, still in progress.
-expect {
-    warned = play(init(0), "xxxxxxxxxxxxxxxx")
-    warned.phase == "in_progress" and warned.marks == 16 and Str.contains(view(warned), "DANGER:") and Str.contains(view(warned), "8 presses are left")
-}
-# Playing to a loss: the 25th press spends past the budget of 24, play
-# stops there, and Reset and Next both work from the loss.
-expect {
-    lost = play(init(0), "xxxxxxxxxxxxxxxxxxxxxxxxx")
-    lost.phase == "lost" and lost.marks == 25 and play(lost, "x").marks == 25 and Str.contains(view(play(lost, "x")), "NOTICE: this facade is closed") and Str.contains(view(lost), "Out of presses") and Str.contains(view(lost), "Grade F") and Str.contains(view(lost), "Buttons: [reset] [next]") and update(lost, 1, "reset").phase == "in_progress" and update(lost, 1, "reset").marks == 16 and update(lost, 1, "reset").board == init(0).board and update(lost, 1, "next").seed == 1 and update(lost, 1, "next").difficulty == 1 and restore(snapshot(lost)) == lost
-}
-# Hints are capped at three, so a win still needs the player's own
-# presses: three hints plus five shutters, grade B, banked on Next.
-expect {
-    won = play(init(0), "hhhdddxsaaaaxsddddxssaaaaxddx")
-    won.phase == "won" and won.hints == 3 and won.marks == 14 and points(won) == 550 and grade(won) == "B" and update(won, 1, "next").banked == 550 and update(won, 1, "next").difficulty == 3 and restore(snapshot(won)) == won
-}
-# A legacy tape that toggled past the budget before it existed restores
-# exactly as it was dealt, in progress with every press on the tape.
-expect {
-    legacy = restore("WT1102xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
-    legacy.phase == "in_progress" and legacy.marks == 30 and snapshot(legacy) == "WT1102xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-}
-
-# Junk input: ERROR, and no game state moves, in progress or closed.
-expect {
-    junk = update(init(0), 1, "frobnicate")
-    junk.board == init(0).board and junk.marks == 0 and junk.path == "" and junk.cx == 0 and junk.phase == "in_progress" and Str.contains(view(junk), "ERROR: unknown command") and update(play(init(0), route_zero), 1, "xyzzy").phase == "won" and Str.contains(view(update(init(0), 1, "")), "ERROR:")
-}
-# Buttons are state-aware and verbatim: no wall-ward or tenant buttons,
-# no reset on an untouched facade, only reset/next once closed, and
-# every listed label is accepted by the parser as written.
-expect {
-    tenant = play(init(0), "ddd")
-    !Str.contains(view(init(0)), "[up]") and !Str.contains(view(init(0)), "[reset]") and Str.contains(view(tenant), "Buttons: [left] [down] [right] [hint] [level] [reset] [next]") and Str.contains(view(play(init(0), route_zero)), "Buttons: [reset] [next]") and update(init(0), 1, "down").path == "s" and update(init(0), 1, "shutter").marks == 1 and update(init(0), 1, "dot").path == "z" and update(init(0), 1, "hint").hints == 1 and update(init(0), 1, "level").difficulty == 3 and update(init(0), 1, "next").seed == 1 and update(play(init(0), "x"), 1, "reset").resets == 1
-}
-# The fourth hint is refused with a NOTICE, and reset refunds neither
-# presses nor hints: a revealed shutter replayed after reset is paid for.
-expect {
-    capped_hint = play(init(0), "hhhh")
-    reset_hint = update(play(init(0), "h"), 1, "reset")
-    capped_hint.hints == 3 and capped_hint.marks == 9 and capped_hint.board == play(init(0), "hhh").board and Str.contains(view(capped_hint), "NOTICE: no hints left") and reset_hint.board == init(0).board and reset_hint.marks == 3 and reset_hint.hints == 1 and play(reset_hint, "h").hints == 2 and play(reset_hint, "h").marks == 6 and restore(snapshot(reset_hint)) == reset_hint
-}
-# Replaying a won facade after reset cannot farm the clean score, and
-# cycling the level away and back refunds no presses or hints.
-expect {
-    replayed = play(update(play(init(0), route_zero), 1, "reset"), route_zero)
-    cycled = play(init(0), "hxvvv")
-    replayed.phase == "won" and replayed.marks == 24 and points(replayed) == 500 and grade(play(init(0), route_zero)) == "S" and cycled.difficulty == 2 and cycled.marks == 4 and cycled.hints == 1 and restore(snapshot(replayed)) == replayed
-}
-# Banked points survive a loss, Next after the loss eases a level, and
-# the whole session tape restores the banked state exactly.
-expect {
-    banked = update(play(init(0), route_zero), 1, "next")
-    lost_hard = play(banked, "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")
-    eased = update(lost_hard, 1, "next")
-    banked.banked == 700 and lost_hard.phase == "lost" and eased.difficulty == 2 and eased.seed == 2 and eased.banked == 700 and restore(snapshot(eased)) == eased
-}
-# Each rung banks once: winning the Tutorial, escalating, cycling back
-# down and winning it again banks nothing the second time.
-expect {
-    first = update(play(init(0), route_tutorial), 1, "next")
-    again = update(play(first, "vvxsddxsddxsaxsdx"), 1, "next")
-    first.banked == 625 and first.difficulty == 2 and again.banked == 625 and again.difficulty == 2 and restore(snapshot(again)) == again
-}
-# The seed deals different facades, seed 0 keeps its legacy deal, and a
-# forged tape claiming banked points outright restores to a fresh game.
-expect init(0).truth != init(1).truth and init(0).tenants != init(1).tenants and restore("WT1102bbbb") == init(0) and restore("WT1102nnnn") == play(init(0), "nnnn")
-# Legacy tapes past the hint cap restore exactly, but a legacy finish
-# past the press budget scores nothing, banks nothing, escalates nothing.
-expect {
-    legacy_hints = restore("WT1102hhhhhhhh")
-    legacy_finish = play(restore("WT1102xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"), route_zero)
-    legacy_hints.phase == "won" and legacy_hints.marks == 24 and legacy_hints.hints == 8 and snapshot(legacy_hints) == "WT1102hhhhhhhh" and legacy_finish.phase == "won" and legacy_finish.marks == 38 and points(legacy_finish) == 0 and grade(legacy_finish) == "F" and update(legacy_finish, 1, "next").banked == 0 and update(legacy_finish, 1, "next").difficulty == 2
-}

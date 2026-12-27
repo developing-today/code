@@ -48,9 +48,7 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/tables",
       "/try/realms",
       "/try/platforms",
-      "/try/system",
-    ].includes(url.pathname) ||
-    /^\/try\/system\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?$/.test(url.pathname)
+    ].includes(url.pathname)
   ) {
     url.pathname += "/";
     return Response.redirect(url, 308);
@@ -65,8 +63,6 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/",
       "/try/super/",
       "/try/live/",
-      "/try/live/races/",
-      "/try/live/races/index.html",
       "/try/sprites/",
       "/try/reach/",
       "/try/haven/",
@@ -90,13 +86,8 @@ export async function starterResponse(request: Request, assets: Fetcher): Promis
       "/try/realms/hollow.html",
     ].includes(url.pathname) ||
     url.pathname.startsWith("/try/services/") ||
-    url.pathname.startsWith("/try/platforms/") ||
-    url.pathname.startsWith("/try/system/");
-  const assetUrl = new URL(url);
-  if (/^\/try\/system\/[a-z0-9-]+(?:\/cart\/[a-z0-9-]+)?\/$/.test(assetUrl.pathname)) {
-    assetUrl.pathname = "/try/system/index.html";
-  }
-  const result = await assets.fetch(new Request(assetUrl, { method: request.method }));
+    url.pathname.startsWith("/try/platforms/");
+  const result = await assets.fetch(new Request(url, { method: request.method }));
   const headers = new Headers(result.headers);
   headers.set("Cache-Control", "private, no-store");
   headers.set("Referrer-Policy", "no-referrer");

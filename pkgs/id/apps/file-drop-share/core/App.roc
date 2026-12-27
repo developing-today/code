@@ -62,7 +62,6 @@ BackupEntry : {
 Model : {
     drops : List(Drop),
     clock : U64,
-    seed : U64,
     lines : List(Str),
     message : Str,
     ok : Bool,
@@ -71,24 +70,11 @@ Model : {
     pinned : Bool,
     ws_rev : U64,
     ws_history : List(Str),
-    challenge_active : Bool,
-    challenge_set : U64,
-    challenge_round : U64,
-    challenge_score : I64,
-    challenge_banked : I64,
-    challenge_tries : U64,
-    challenge_streak : U64,
-    challenge_hint_used : Bool,
 }
 
 title = "File Drop"
 app_id = "file-drop-share"
-help = "Enter drop and a file name, its size and optionally a lifetime and a download limit, like drop report.bin 1MB 1h 3, or text and a name and the words to share. Then use get with the ticket, wait, revoke, list, qr, bundle-add, bundle-list, bundle-clear, save, load, presets, unsave, history, pin or unpin. Type challenge for arcade Ticket Rush."
-challenge_help = "Arcade Ticket Rush: challenge starts 5 escalating rounds about drop sizes, lifetimes and download limits, answer <n> (or just <n>) guesses, 3 tries per round, hint costs 25 points once per round, next banks a finished set and starts a harder one, again does whichever fits, quit forfeits the current set and keeps banked points. Tool commands are paused mid-round so they cannot reveal an answer. Reach 300 points to win."
-help_message = "Each drop gets a ticket, a BLAKE3 digest of its bytes, a lifetime from 1 minute to 7 days (1h by default) and a download limit from 1 to 100 (3 by default). Every download hashes the bytes again and must match the ticket. Transfers are modelled on this device; nothing is sent. ${help} ${challenge_help}"
-button_row = "[Challenge] [Hint] [Next] [Example] [Help] [Reset]"
-challenge_goal : I64
-challenge_goal = 300
+help = "Enter drop and a file name, its size and optionally a lifetime and a download limit, like drop report.bin 1MB 1h 3, or text and a name and the words to share. Then use get with the ticket, wait, revoke, list, qr, bundle-add, bundle-list, bundle-clear, save, load, presets, unsave, history, pin or unpin."
 
 max_size : U64
 max_size = 1048576
@@ -118,7 +104,7 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 panel : Model -> Panel.Data
-panel = |model| { app_id, title, lines: List.concat([button_row, hud_line(model)], model.lines), message: model.message, ok: model.ok }
+panel = |model| { app_id, title, lines: model.lines, message: model.message, ok: model.ok }
 
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| Panel.with_help(panel(model), "Try an example")
@@ -129,11 +115,13 @@ stdio_view = |model| Panel.text(panel(model))
 lines : Model -> List(Str)
 lines = |model| model.lines
 
+arg : List(Str), U64 -> Str
+arg = |args, index| Commands.arg(args, index)
+
 init : U64 -> Model
-init = |seed| {
+init = |_seed| {
     drops: [],
     clock: 0,
-    seed: seed % 1000000,
     lines: [],
     message: help,
     ok: Bool.True,
@@ -142,14 +130,6 @@ init = |seed| {
     pinned: Bool.False,
     ws_rev: 0,
     ws_history: [],
-    challenge_active: Bool.False,
-    challenge_set: 0,
-    challenge_round: 0,
-    challenge_score: 0,
-    challenge_banked: 0,
-    challenge_tries: 3,
-    challenge_streak: 0,
-    challenge_hint_used: Bool.False,
 }
 
 has_workspace_state : Model -> Bool
@@ -178,95 +158,61 @@ update = |model, _pid, raw| run_raw(model, raw, 0)
 
 run_raw : Model, Str, U64 -> Model
 run_raw = |model, raw, depth| match Commands.read(raw, max_command_bytes) {
-    TooLong => Commands.fail(model, "Use at most 4096 UTF-8 bytes. Enter help for an example.")
-    Multiline => Commands.fail(model, Commands.multiline_message)
-    Help => { ..model, ok: Bool.True, message: help_message }
-    Reset => init(model.seed)
-    Example => if model.challenge_active { challenge_blocked(model) } else { example(model) }
+    TooLong => fail(model, "Use at most 4096 UTF-8 bytes. Enter help for an example.")
+    Multiline => fail(model, Commands.multiline_message)
+    Help => { ..model, ok: Bool.True, message: "Each drop gets a ticket, a BLAKE3 digest of its bytes, a lifetime from 1 minute to 7 days (1h by default) and a download limit from 1 to 100 (3 by default). Every download hashes the bytes again and must match the ticket. Transfers are modelled on this device; nothing is sent. ${help}" }
+    Reset => init(0)
+    Example => example(model)
     Submit(words) => apply_cmd(model, words, depth)
 }
 
 example : Model -> Model
 example = |model| apply_cmd(model, ["drop", "report.bin", "1MB", "1h", "3"], 0)
 
+fail : Model, Str -> Model
+fail = |model, message| { ..model, ok: Bool.False, message }
+
 show : Model, List(Str), Str -> Model
 show = |model, result, message| { ..model, lines: result, ok: Bool.True, message }
 
-## Only the command word is case-folded, so the declared capitalised
-## buttons ([Challenge] [Hint] [Next] [Example] [Help] [Reset]) work
-## exactly like their lowercase forms while file names, text and preset
-## names keep their case. While a Ticket Rush round is active, ordinary
-## tool commands are paused: drop/wait/get/list would otherwise print
-## the very byte counts, remaining lifetimes and download counts the
-## round asks about. Help, reset and quit stay available.
 apply_cmd : Model, List(Str), U64 -> Model
-apply_cmd = |model, words, depth| {
-    cmd = lower_ascii(Commands.arg(words, 0))
-    if model.challenge_active and !is_challenge_cmd(cmd) and cmd != "pin" and cmd != "unpin" and !(List.len(words) == 1 and parse_u64(cmd).ok) {
-        challenge_blocked(model)
-    } else {
-        match cmd {
-            "drop" => drop_fixture(model, words)
-            "text" => drop_text(model, words)
-            "get" => get(model, words)
-            "wait" => wait(model, words)
-            "revoke" => revoke(model, words)
-            "list" => if List.len(words) == 1 { show(model, list_lines(model), list_message(model)) } else { Commands.fail(model, "Enter list on its own.") }
-            "qr" => show_qr(model, words)
-            "bundle-add" => bundle_add(model, words)
-            "bundle-list" => bundle_list(model, words)
-            "bundle-clear" => bundle_clear(model, words)
-            "save" => save_preset(model, words)
-            "load" => load_preset(model, words, depth)
-            "presets" => list_presets(model, words)
-            "unsave" => unsave_preset(model, words)
-            "history" => show_history(model, words)
-            "pin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { Commands.fail(model, "Enter pin on its own.") }
-            "unpin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { Commands.fail(model, "Enter unpin on its own.") }
-            "challenge" => start_challenge(model, words)
-            "answer" => handle_answer(model, words)
-            "hint" => handle_hint(model, words)
-            "next" => handle_next(model, words)
-            "again" => handle_again(model, words)
-            "quit" => handle_quit(model, words)
-            "example" => if List.len(words) == 1 { example(model) } else { Commands.fail(model, "Enter example on its own.") }
-            "help" => if List.len(words) == 1 { { ..model, ok: Bool.True, message: help_message } } else { Commands.fail(model, "Enter help on its own.") }
-            "reset" => if List.len(words) == 1 { init(model.seed) } else { Commands.fail(model, "Enter reset on its own.") }
-            _ => apply_unknown(model, words)
-        }
-    }
+apply_cmd = |model, words, depth| match arg(words, 0) {
+    "drop" => drop_fixture(model, words)
+    "text" => drop_text(model, words)
+    "get" => get(model, words)
+    "wait" => wait(model, words)
+    "revoke" => revoke(model, words)
+    "list" => if List.len(words) == 1 { show(model, list_lines(model), list_message(model)) } else { fail(model, "Enter list on its own.") }
+    "qr" => show_qr(model, words)
+    "bundle-add" => bundle_add(model, words)
+    "bundle-list" => bundle_list(model, words)
+    "bundle-clear" => bundle_clear(model, words)
+    "save" => save_preset(model, words)
+    "load" => load_preset(model, words, depth)
+    "presets" => list_presets(model, words)
+    "unsave" => unsave_preset(model, words)
+    "history" => show_history(model, words)
+    "pin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.True, ok: Bool.True, message: "Workspace pinned for permanent backup." }, "pin") } else { fail(model, "Enter pin on its own.") }
+    "unpin" => if List.len(words) == 1 { bump_ws({ ..model, pinned: Bool.False, ok: Bool.True, message: "Workspace unpinned (auto_saved)." }, "unpin") } else { fail(model, "Enter unpin on its own.") }
+    _ => fail(model, help)
 }
-
-is_challenge_cmd : Str -> Bool
-is_challenge_cmd = |cmd| cmd == "challenge" or cmd == "answer" or cmd == "hint" or cmd == "next" or cmd == "again" or cmd == "quit" or cmd == "help" or cmd == "reset"
-
-challenge_blocked : Model -> Model
-challenge_blocked = |model| {
-    ..model,
-    lines: challenge_lines(model),
-    ok: Bool.False,
-    message: "Tool commands are paused during Ticket Rush so drop, wait and get cannot reveal the answer. Answer or hint, quit to forfeit this set and use the tool again, or reset to clear the session.",
-}
-
-lower_ascii : Str -> Str
-lower_ascii = |text| Str.from_utf8_lossy(List.map(Str.to_utf8(text), |b| if b >= 65 and b <= 90 { b + 32 } else { b }))
 
 drop_fixture : Model, List(Str) -> Model
 drop_fixture = |model, words| {
     count = List.len(words)
-    size = parse_size(Commands.arg(words, 2))
-    ttl = if count >= 4 { parse_duration(Commands.arg(words, 3)) } else { Ok(3600) }
-    limit = if count == 5 { parse_count(Commands.arg(words, 4)) } else { Ok(3) }
+    size = parse_size(arg(words, 2))
+    ttl = if count >= 4 { parse_duration(arg(words, 3)) } else { Ok(3600) }
+    limit = if count == 5 { parse_count(arg(words, 4)) } else { Ok(3) }
     if count < 3 or count > 5 {
-        Commands.fail(model, "Enter drop, a file name and its size, then optionally a lifetime and a download limit, like drop report.bin 1MB 1h 3.")
+        fail(model, "Enter drop, a file name and its size, then optionally a lifetime and a download limit, like drop report.bin 1MB 1h 3.")
     } else {
         match size {
-            Err(_) => Commands.fail(model, "Give the size in bytes from 0 to 1 MiB, like 2048, 64KB, 1MB or 1MiB.")
+            Err(_) => fail(model, "Give the size in bytes from 0 to 1 MiB, like 2048, 64KB, 1MB or 1MiB.")
             Ok(bytes) => match ttl {
-                Err(_) => Commands.fail(model, "Give a lifetime from 1m to 7d, like 30m, 1h or 2d.")
+                Err(_) => fail(model, "Give a lifetime from 1m to 7d, like 30m, 1h or 2d.")
                 Ok(seconds) => match limit {
-                    Err(_) => Commands.fail(model, "Give a download limit from 1 to 100.")
-                    Ok(most) => add_drop(model, Commands.arg(words, 1), bytes, "", seconds, most)
+                    Err(_) => fail(model, "Give a download limit from 1 to 100.")
+                    Ok(most) => add_drop(model, arg(words, 1), bytes, "", seconds, most)
                 }
             }
         }
@@ -276,9 +222,9 @@ drop_fixture = |model, words| {
 drop_text : Model, List(Str) -> Model
 drop_text = |model, words| {
     if List.len(words) < 3 {
-        Commands.fail(model, "Enter text, a file name and the words to share, like text note.txt meet at noon.")
+        fail(model, "Enter text, a file name and the words to share, like text note.txt meet at noon.")
     } else {
-        add_drop(model, Commands.arg(words, 1), 0, Str.join_with(List.drop_first(words, 2), " "), 3600, 3)
+        add_drop(model, arg(words, 1), 0, Str.join_with(List.drop_first(words, 2), " "), 3600, 3)
     }
 }
 
@@ -303,11 +249,11 @@ add_drop : Model, Str, U64, Str, U64, U64 -> Model
 add_drop = |model, name, size, text, ttl, limit| {
     name_bytes = Str.count_utf8_bytes(name)
     if name_bytes == 0 or name_bytes > 64 {
-        Commands.fail(model, "Use a file name of 1 to 64 bytes.")
+        fail(model, "Use a file name of 1 to 64 bytes.")
     } else if !is_safe_drop_name(name) {
-        Commands.fail(model, "File name must not be '.', '..' or contain '..', '/' or '\\'.")
+        fail(model, "File name must not be '.', '..' or contain '..', '/' or '\\'.")
     } else if List.len(model.drops) >= max_drops {
-        Commands.fail(model, "This session holds at most 50 drops. Enter reset to start again.")
+        fail(model, "This session holds at most 50 drops. Enter reset to start again.")
     } else {
         fixture = text == ""
         bytes = if fixture { size } else { Str.count_utf8_bytes(text) }
@@ -365,17 +311,17 @@ duration_compact = |s| {
 
 bundle_add : Model, List(Str) -> Model
 bundle_add = |model, words| {
-    ticket = Commands.arg(words, 1)
+    ticket = arg(words, 1)
     if List.len(words) != 2 {
-        Commands.fail(model, "Use bundle-add <ticket> to add a drop to the backup bundle.")
+        fail(model, "Use bundle-add <ticket> to add a drop to the backup bundle.")
     } else {
         match find(model, ticket) {
-            Err(NoTicket) => Commands.fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
+            Err(NoTicket) => fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
             Ok(_) => {
                 if List.any(model.bundle, |t| t == ticket) {
                     bump_ws(show(model, bundle_lines(model), "Ticket ${ticket} is already in the bundle."), "bundle-add ${ticket}")
                 } else if List.len(model.bundle) >= max_bundle {
-                    Commands.fail(model, "Bundle holds at most 32 drops. Use bundle-clear first.")
+                    fail(model, "Bundle holds at most 32 drops. Use bundle-clear first.")
                 } else {
                     next = { ..model, bundle: List.append(model.bundle, ticket) }
                     bump_ws(show(next, bundle_lines(next), "Added ${ticket} to bundle (${List.len(next.bundle).to_str()} drop(s))."), "bundle-add ${ticket}")
@@ -388,7 +334,7 @@ bundle_add = |model, words| {
 bundle_list : Model, List(Str) -> Model
 bundle_list = |model, words| {
     if List.len(words) != 1 {
-        Commands.fail(model, "Enter bundle-list on its own.")
+        fail(model, "Enter bundle-list on its own.")
     } else if List.is_empty(model.bundle) {
         show(model, ["Bundle is empty."], "Use bundle-add <ticket> to collect drops into an IDBUNDLE/2 manifest.")
     } else {
@@ -399,7 +345,7 @@ bundle_list = |model, words| {
 bundle_clear : Model, List(Str) -> Model
 bundle_clear = |model, words| {
     if List.len(words) != 1 {
-        Commands.fail(model, "Enter bundle-clear on its own.")
+        fail(model, "Enter bundle-clear on its own.")
     } else {
         next = { ..model, bundle: [] }
         bump_ws(show(next, ["Bundle cleared."], "Cleared bundle collection; drops remain in session."), "bundle-clear")
@@ -428,16 +374,16 @@ is_valid_name = |name| {
 
 save_preset : Model, List(Str) -> Model
 save_preset = |model, words| {
-    pname = Commands.arg(words, 1)
+    pname = arg(words, 1)
     if List.len(words) != 2 or !is_valid_name(pname) {
-        Commands.fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or ..")
+        fail(model, "Use save <name> with 1 to 40 letters, digits, -, _ or ..")
     } else {
         match List.last(model.drops) {
-            Err(_) => Commands.fail(model, "Create a drop before saving a preset.")
+            Err(_) => fail(model, "Create a drop before saving a preset.")
             Ok(last_drop) => {
                 cmd = drop_command(last_drop)
                 if !List.any(model.presets, |p| p.name == pname) and List.len(model.presets) >= max_presets {
-                    Commands.fail(model, "At most 16 presets can be saved. Use unsave <name> first.")
+                    fail(model, "At most 16 presets can be saved. Use unsave <name> first.")
                 } else {
                     presets = if List.any(model.presets, |p| p.name == pname) {
                         List.map(model.presets, |p| if p.name == pname { { name: pname, command: cmd } } else { p })
@@ -453,15 +399,14 @@ save_preset = |model, words| {
 
 load_preset : Model, List(Str), U64 -> Model
 load_preset = |model, words, depth| {
-    pname = Commands.arg(words, 1)
+    pname = arg(words, 1)
     if List.len(words) != 2 {
-        Commands.fail(model, "Use load <name> to replay a saved drop preset.")
+        fail(model, "Use load <name> to replay a saved drop preset.")
     } else if depth > 0 {
-        Commands.fail(model, "Nested load is not allowed.")
+        fail(model, "Nested load is not allowed.")
     } else {
         match List.find_first(model.presets, |p| p.name == pname) {
-            Err(_) => Commands.fail(model, "No saved preset named '${pname}'.")
-            Ok(found) if !is_preset_command(found.command) => Commands.fail(model, "Preset '${pname}' is not a saved drop preset.")
+            Err(_) => fail(model, "No saved preset named '${pname}'.")
             Ok(found) => {
                 replayed = run_raw(model, found.command, depth + 1)
                 if replayed.ok { { ..replayed, message: "Loaded preset '${pname}': ${replayed.message}" } } else { replayed }
@@ -470,15 +415,10 @@ load_preset = |model, words, depth| {
     }
 }
 
-## A preset is only ever a saved drop/text command; anything else in a
-## restored workspace (answer, challenge, reset, ...) is not replayed.
-is_preset_command : Str -> Bool
-is_preset_command = |command| Str.starts_with(command, "drop ") or Str.starts_with(command, "text ")
-
 list_presets : Model, List(Str) -> Model
 list_presets = |model, words| {
     if List.len(words) != 1 {
-        Commands.fail(model, "Enter presets on its own.")
+        fail(model, "Enter presets on its own.")
     } else if List.is_empty(model.presets) {
         show(model, ["No saved presets."], "No saved presets yet. Use save <name>.")
     } else {
@@ -489,11 +429,11 @@ list_presets = |model, words| {
 
 unsave_preset : Model, List(Str) -> Model
 unsave_preset = |model, words| {
-    pname = Commands.arg(words, 1)
+    pname = arg(words, 1)
     if List.len(words) != 2 {
-        Commands.fail(model, "Use unsave <name> to remove a preset.")
+        fail(model, "Use unsave <name> to remove a preset.")
     } else if !List.any(model.presets, |p| p.name == pname) {
-        Commands.fail(model, "No saved preset named '${pname}'.")
+        fail(model, "No saved preset named '${pname}'.")
     } else {
         next_presets = List.keep_if(model.presets, |p| p.name != pname)
         bump_ws({ ..model, presets: next_presets, ok: Bool.True, message: "Removed preset '${pname}'." }, "unsave ${pname}")
@@ -503,7 +443,7 @@ unsave_preset = |model, words| {
 show_history : Model, List(Str) -> Model
 show_history = |model, words| {
     if List.len(words) != 1 {
-        Commands.fail(model, "Enter history on its own.")
+        fail(model, "Enter history on its own.")
     } else {
         hist = effective_history(model)
         if List.is_empty(hist) {
@@ -568,22 +508,22 @@ refusal = |model, ticket, item| {
 
 get : Model, List(Str) -> Model
 get = |model, words| {
-    ticket = Commands.arg(words, 1)
-    expected = Commands.arg(words, 2)
+    ticket = arg(words, 1)
+    expected = arg(words, 2)
     if List.len(words) < 2 or List.len(words) > 3 {
-        Commands.fail(model, "Enter get and a ticket, optionally followed by the BLAKE3 digest you expect, like get d1-5e82c663.")
+        fail(model, "Enter get and a ticket, optionally followed by the BLAKE3 digest you expect, like get d1-5e82c663.")
     } else {
         match find(model, ticket) {
-            Err(NoTicket) => Commands.fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
+            Err(NoTicket) => fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
             Ok(found) => match refusal(model, ticket, found.item) {
-                Ok(reason) => Commands.fail(model, reason)
+                Ok(reason) => fail(model, reason)
                 Err(Open) => {
                     item = found.item
                     received = content_digest(item.fixture, item.size, item.text)
                     if received != item.digest {
-                        Commands.fail(model, "The received bytes do not match the ticket's BLAKE3 digest, so the download is refused.")
+                        fail(model, "The received bytes do not match the ticket's BLAKE3 digest, so the download is refused.")
                     } else if expected != "" and expected != received {
-                        Commands.fail(model, "The bytes hash to ${received}, not the digest you gave, so the download is refused.")
+                        fail(model, "The bytes hash to ${received}, not the digest you gave, so the download is refused.")
                     } else {
                         used = item.downloads + 1
                         drops = List.set(model.drops, found.index, { ..item, downloads: used }) ?? model.drops
@@ -608,31 +548,31 @@ get = |model, words| {
 wait : Model, List(Str) -> Model
 wait = |model, words| {
     if List.len(words) != 2 {
-        Commands.fail(model, "Enter wait and a time, like wait 30m.")
+        fail(model, "Enter wait and a time, like wait 30m.")
     } else {
-        match parse_span(Commands.arg(words, 1)) {
+        match parse_span(arg(words, 1)) {
             Ok(seconds) if model.clock + seconds <= max_clock => {
                 moved = { ..model, clock: model.clock + seconds }
                 show(moved, list_lines(moved), "Session time is now ${duration_or_zero(moved.clock)}.")
             }
-            Ok(_) => Commands.fail(model, "A session can run for at most 365 days.")
-            Err(_) => Commands.fail(model, "Give a time from 1s to 365d, like 45s, 30m, 1h or 2d.")
+            Ok(_) => fail(model, "A session can run for at most 365 days.")
+            Err(_) => fail(model, "Give a time from 1s to 365d, like 45s, 30m, 1h or 2d.")
         }
     }
 }
 
 revoke : Model, List(Str) -> Model
 revoke = |model, words| {
-    ticket = Commands.arg(words, 1)
+    ticket = arg(words, 1)
     if List.len(words) != 2 {
-        Commands.fail(model, "Enter revoke and a ticket, like revoke d1-5e82c663.")
+        fail(model, "Enter revoke and a ticket, like revoke d1-5e82c663.")
     } else {
         match find(model, ticket) {
-            Err(NoTicket) => Commands.fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
+            Err(NoTicket) => fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
             Ok(found) => {
                 item = found.item
                 if item.revoked {
-                    Commands.fail(model, "Ticket ${ticket} is already revoked.")
+                    fail(model, "Ticket ${ticket} is already revoked.")
                 } else {
                     revoked = { ..model, drops: List.set(model.drops, found.index, { ..item, revoked: Bool.True }) ?? model.drops }
                     show(revoked, list_lines(revoked), "Ticket ${ticket} is revoked; later downloads are refused.")
@@ -644,18 +584,18 @@ revoke = |model, words| {
 
 show_qr : Model, List(Str) -> Model
 show_qr = |model, words| {
-    ticket = Commands.arg(words, 1)
+    ticket = arg(words, 1)
     if List.len(words) != 2 {
-        Commands.fail(model, "Enter qr and a ticket, like qr d1-5e82c663.")
+        fail(model, "Enter qr and a ticket, like qr d1-5e82c663.")
     } else {
         match find(model, ticket) {
-            Err(NoTicket) => Commands.fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
+            Err(NoTicket) => fail(model, "No drop in this session has the ticket ${ticket}. Enter list to see the tickets.")
             Ok(found) => {
                 item = found.item
                 uri = "id://drop/${ticket}?blake3=${item.digest}"
                 match Qr.encode(uri, M) {
                     Ok(matrix) => show(model, List.append(Str.split_on(Qr.to_halfblock(matrix), "\n"), uri), "Scan the code to receive ${item.name}.")
-                    Err(_) => Commands.fail(model, "The ticket could not be drawn as a QR code.")
+                    Err(_) => fail(model, "The ticket could not be drawn as a QR code.")
                 }
             }
         }
@@ -794,384 +734,6 @@ join_units : U64, Str, U64, Str -> Str
 join_units = |big, big_unit, minor, small_unit| {
     if minor == 0 { "${big.to_str()}${big_unit}" } else { "${big.to_str()}${big_unit} ${minor.to_str()}${small_unit}" }
 }
-
-## ---- Arcade Challenge: Ticket Rush ------------------------------------------
-## 5 escalating rounds per set about the tool's own mechanics: size units
-## (KB vs KiB, MB vs MiB), lifetimes and download limits. Answers are
-## computed with parse_size/parse_span, the same parsers drop/wait use, so
-## the game can never disagree with the tool. Scoring is 100/60/30 by try
-## plus a streak bonus; hint costs 25 once per round; reaching the
-## 300-point goal by the end of round 5 wins. Tool commands keep working
-## during a challenge and leave the challenge state untouched.
-
-hud_line : Model -> Str
-hud_line = |model| "Goal: ${challenge_goal.to_str()} | Score: ${model.challenge_score.to_str()} | Banked: ${model.challenge_banked.to_str()} | Round: ${model.challenge_round.to_str()}/5 | Tries: ${model.challenge_tries.to_str()} | Streak: ${model.challenge_streak.to_str()}"
-
-size_of : Str -> U64
-size_of = |text| parse_size(text) ?? 0
-
-span_of : Str -> U64
-span_of = |text| parse_span(text) ?? 0
-
-## Seed 0 sets 1-3 are the original fixed tables. Any other seed, and
-## every set from 4 on, generates its numbers from the seed and set, so
-## a memorised answer sheet (or replaying set 3 forever) stops working;
-## answers still come from parse_size/parse_span.
-challenge_question : U64, U64, U64 -> { prompt : Str, answer : U64, step : Str }
-challenge_question = |seed, set, round| {
-    if seed != 0 or set > 3 {
-        generated_question(seed, set, round)
-    } else {
-    if set == 1 and round == 1 {
-        { prompt: "You run: drop vault.bin 64KB 1h 3. How many bytes does the drop hold?", answer: size_of("64KB"), step: "KB counts 1,000 bytes each here, unlike KiB" }
-    } else if set == 1 and round == 2 {
-        { prompt: "You run: drop vault.bin 4KiB 1h 3. How many bytes does the drop hold?", answer: size_of("4KiB"), step: "KiB counts 1,024 bytes each" }
-    } else if set == 1 and round == 3 {
-        { prompt: "A drop lives for 2h and you wait 90m. How many minutes of life are left?", answer: (span_of("2h") - span_of("90m")) / 60, step: "turn 2h into minutes first, then take away the wait" }
-    } else if set == 1 and round == 4 {
-        { prompt: "A drop allows 9 downloads and 4 get commands succeed. How many downloads are left?", answer: 9 - 4, step: "take the successful downloads away from the limit" }
-    } else if set == 1 {
-        { prompt: "How many more bytes are in 1MiB than in 1MB?", answer: size_of("1MiB") - size_of("1MB"), step: "1MiB is 1,048,576 bytes and 1MB is 1,000,000 bytes; subtract" }
-    } else if set == 2 and round == 1 {
-        { prompt: "You run: drop vault.bin 64KiB 1h 3. How many bytes does the drop hold?", answer: size_of("64KiB"), step: "multiply 64 by the 1,024 bytes in each KiB" }
-    } else if set == 2 and round == 2 {
-        { prompt: "A drop lives for 2d and you wait 37h. How many hours of life are left?", answer: (span_of("2d") - span_of("37h")) / 3600, step: "turn 2d into hours first, then take away the wait" }
-    } else if set == 2 and round == 3 {
-        { prompt: "A drop allows 100 downloads and 37 get commands succeed. How many downloads are left?", answer: 100 - 37, step: "take the successful downloads away from the limit" }
-    } else if set == 2 and round == 4 {
-        { prompt: "You run: drop vault.bin 512KiB 1h 3. How many bytes does the drop hold?", answer: size_of("512KiB"), step: "512 KiB is half of 1MiB, which is 1,048,576 bytes" }
-    } else if set == 2 {
-        { prompt: "How many more bytes are in 1MiB than in 512KB?", answer: size_of("1MiB") - size_of("512KB"), step: "512KB is 512,000 bytes; take it away from 1,048,576" }
-    } else if round == 1 {
-        { prompt: "You run: drop vault.bin 384KiB 1h 3. How many bytes does the drop hold?", answer: size_of("384KiB"), step: "multiply 384 by the 1,024 bytes in each KiB" }
-    } else if round == 2 {
-        { prompt: "A drop lives for 7d; you wait 5d and then 9h more. How many hours of life are left?", answer: (span_of("7d") - span_of("5d") - span_of("9h")) / 3600, step: "7d is 168 hours; take away both waits in hours" }
-    } else if round == 3 {
-        { prompt: "A drop is made at session time 30m with a lifetime of 2h. At what session minute does it expire?", answer: (span_of("30m") + span_of("2h")) / 60, step: "add the lifetime in minutes to the minute it was made" }
-    } else if round == 4 {
-        { prompt: "You run: drop vault.bin 768KiB 1h 3. How many bytes does the drop hold?", answer: size_of("768KiB"), step: "768 KiB is three quarters of 1MiB, which is 1,048,576 bytes" }
-    } else {
-        { prompt: "How many more bytes are in 1MiB than in 768KB?", answer: size_of("1MiB") - size_of("768KB"), step: "768KB is 768,000 bytes; take it away from 1,048,576" }
-    }
-    }
-}
-
-generated_question : U64, U64, U64 -> { prompt : Str, answer : U64, step : Str }
-generated_question = |seed, set, round| {
-    vary = seed + set * 97
-    if round == 1 {
-        kib = 16 * (3 + (vary + 11) % 40)
-        { prompt: "You run: drop vault.bin ${kib.to_str()}KiB 1h 3. How many bytes does the drop hold?", answer: size_of("${kib.to_str()}KiB"), step: "multiply the KiB count by the 1,024 bytes in each KiB" }
-    } else if round == 2 {
-        wait_h = 13 + (vary + 7) % 50
-        { prompt: "A drop lives for 3d and you wait ${wait_h.to_str()}h. How many hours of life are left?", answer: (span_of("3d") - span_of("${wait_h.to_str()}h")) / 3600, step: "turn 3d into hours first, then take away the wait" }
-    } else if round == 3 {
-        limit = 40 + (vary + 13) % 60
-        used = 11 + (vary + 29) % 29
-        { prompt: "A drop allows ${limit.to_str()} downloads and ${used.to_str()} get commands succeed. How many downloads are left?", answer: limit - used, step: "take the successful downloads away from the limit" }
-    } else if round == 4 {
-        kib = 16 * (8 + (vary + 31) % 48)
-        { prompt: "You run: drop vault.bin ${kib.to_str()}KiB 1h 3. How many bytes does the drop hold?", answer: size_of("${kib.to_str()}KiB"), step: "multiply the KiB count by the 1,024 bytes in each KiB" }
-    } else {
-        kb = 16 * (8 + (vary + 43) % 48)
-        { prompt: "How many more bytes are in 1MiB than in ${kb.to_str()}KB?", answer: size_of("1MiB") - size_of("${kb.to_str()}KB"), step: "turn both sizes into bytes (1MiB is 1,048,576; KB counts 1,000 each), then subtract" }
-    }
-}
-
-challenge_hint_text : Model -> Str
-challenge_hint_text = |model| {
-    question = challenge_question(model.seed, model.challenge_set, model.challenge_round)
-    margin = question.answer / 3 + 2
-    low = if question.answer > margin { question.answer - margin } else { 0 }
-    high = question.answer + margin
-    "the answer is between ${low.to_str()} and ${high.to_str()}; first step: ${question.step}."
-}
-
-try_points : U64 -> I64
-try_points = |tries| match tries {
-    3 => 100
-    2 => 60
-    _ => 30
-}
-
-streak_bonus : U64 -> I64
-streak_bonus = |streak| match streak {
-    0 => 0
-    1 => 10
-    2 => 20
-    3 => 30
-    _ => 40
-}
-
-challenge_grade : I64 -> Str
-challenge_grade = |score| if score >= 500 { "S" } else if score >= 400 { "A" } else if score >= 300 { "B" } else if score >= 200 { "C" } else { "D" }
-
-finish_banner : I64 -> Str
-finish_banner = |score| if score >= challenge_goal { "WIN! You reached the ${challenge_goal.to_str()}-point goal!" } else { "LOSE - round 5 finished below the ${challenge_goal.to_str()}-point goal." }
-
-challenge_lines : Model -> List(Str)
-challenge_lines = |model| {
-    if model.challenge_set == 0 {
-        []
-    } else if model.challenge_round == 0 {
-        [
-            "Ticket Rush set ${model.challenge_set.to_str()} forfeited - banked ${model.challenge_banked.to_str()} points kept.",
-            "Type next to start a harder set, challenge to restart fresh, or use the drop and get tool commands.",
-        ]
-    } else if model.challenge_active {
-        question = challenge_question(model.seed, model.challenge_set, model.challenge_round)
-        base = [
-            "Ticket Rush set ${model.challenge_set.to_str()} - round ${model.challenge_round.to_str()}/5 - goal ${challenge_goal.to_str()}",
-            question.prompt,
-            "Answer with answer <n> (or just <n>). Score: ${model.challenge_score.to_str()} | Banked: ${model.challenge_banked.to_str()} | Tries left: ${model.challenge_tries.to_str()} | Streak: ${model.challenge_streak.to_str()}",
-        ]
-        with_danger = if model.challenge_tries == 1 { List.append(base, "DANGER: last try!") } else { base }
-        with_final = if model.challenge_round == 5 and model.challenge_score < challenge_goal { List.append(with_danger, "DANGER: final round - you need ${(challenge_goal - model.challenge_score).to_str()} more points to win!") } else { with_danger }
-        if model.challenge_hint_used { List.append(with_final, "Hint: ${challenge_hint_text(model)}") } else { with_final }
-    } else {
-        [
-            finish_banner(model.challenge_score),
-            "Final score: ${model.challenge_score.to_str()} | Banked: ${model.challenge_banked.to_str()} | Grade: ${challenge_grade(model.challenge_score)}",
-            "Type next to bank ${model.challenge_score.to_str()} points and start a harder set, or challenge to restart.",
-        ]
-    }
-}
-
-start_challenge : Model, List(Str) -> Model
-start_challenge = |model, words| {
-    if List.len(words) != 1 {
-        Commands.fail(model, "Enter challenge on its own.")
-    } else if model.challenge_active {
-        show(model, challenge_lines(model), "Ticket Rush is already in round ${model.challenge_round.to_str()}/5 with score ${model.challenge_score.to_str()} - progress kept, not restarted. Answer, hint, or quit to forfeit this set.")
-    } else {
-        next = { ..model, challenge_active: Bool.True, challenge_set: 1, challenge_round: 1, challenge_score: 0, challenge_banked: 0, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False }
-        show(next, challenge_lines(next), "Challenge started! Reach ${challenge_goal.to_str()} points in 5 rounds. Round 1/5 is below; answer with answer <n>.")
-    }
-}
-
-correct_answer : Model -> Model
-correct_answer = |model| {
-    points = try_points(model.challenge_tries) + streak_bonus(model.challenge_streak)
-    score = model.challenge_score + points
-    streak = model.challenge_streak + 1
-    streak_text = if streak >= 3 { " Streak x${streak.to_str()}!" } else { "" }
-    if model.challenge_round < 5 {
-        next = { ..model, challenge_score: score, challenge_streak: streak, challenge_round: model.challenge_round + 1, challenge_tries: 3, challenge_hint_used: Bool.False }
-        show(next, challenge_lines(next), "Correct! +${points.to_str()} points (score ${score.to_str()}).${streak_text} Round ${(model.challenge_round + 1).to_str()}/5 is below.")
-    } else {
-        next = { ..model, challenge_active: Bool.False, challenge_score: score, challenge_streak: streak }
-        show(next, challenge_lines(next), "Correct! +${points.to_str()} points.${streak_text} ${finish_banner(score)} Final score ${score.to_str()}, grade ${challenge_grade(score)}. Type next to bank it and start a harder set, or again.")
-    }
-}
-
-wrong_answer : Model, U64 -> Model
-wrong_answer = |model, guess| {
-    tries = model.challenge_tries - 1
-    answer = challenge_question(model.seed, model.challenge_set, model.challenge_round).answer
-    direction = if guess < answer { "too low" } else { "too high" }
-    if tries > 0 {
-        next = { ..model, challenge_tries: tries }
-        message = if tries == 1 { "Wrong - ${direction}. DANGER: last try! One try left in round ${model.challenge_round.to_str()}/5." } else { "Wrong - ${direction}. ${tries.to_str()} tries left in round ${model.challenge_round.to_str()}/5." }
-        show(next, challenge_lines(next), message)
-    } else if model.challenge_round < 5 {
-        next = { ..model, challenge_round: model.challenge_round + 1, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False }
-        show(next, challenge_lines(next), "Wrong - ${direction}. Out of tries - the answer was ${answer.to_str()}. Round ${(model.challenge_round + 1).to_str()}/5 is below.")
-    } else {
-        next = { ..model, challenge_active: Bool.False, challenge_tries: 0, challenge_streak: 0 }
-        show(next, challenge_lines(next), "Wrong - ${direction}. Out of tries - the answer was ${answer.to_str()}. ${finish_banner(model.challenge_score)} Final score ${model.challenge_score.to_str()}, grade ${challenge_grade(model.challenge_score)}. Type next to bank it and start a harder set, or again.")
-    }
-}
-
-handle_answer : Model, List(Str) -> Model
-handle_answer = |model, words| {
-    parsed = parse_u64(Commands.arg(words, 1))
-    if !model.challenge_active {
-        Commands.fail(model, "No challenge round is active. Type challenge to start.")
-    } else if List.len(words) != 2 or !parsed.ok {
-        { ..model, lines: challenge_lines(model), ok: Bool.False, message: "Answer with a whole number, like answer 64000. No try used." }
-    } else if parsed.value == challenge_question(model.seed, model.challenge_set, model.challenge_round).answer {
-        correct_answer(model)
-    } else {
-        wrong_answer(model, parsed.value)
-    }
-}
-
-handle_hint : Model, List(Str) -> Model
-handle_hint = |model, words| {
-    if List.len(words) != 1 {
-        Commands.fail(model, "Enter hint on its own.")
-    } else if !model.challenge_active {
-        Commands.fail(model, "No hint available - no challenge round is active. Type challenge to start.")
-    } else if model.challenge_hint_used {
-        show(model, challenge_lines(model), "Hint already used this round: ${challenge_hint_text(model)}")
-    } else {
-        score = model.challenge_score - 25
-        next = { ..model, challenge_score: score, challenge_hint_used: Bool.True }
-        show(next, challenge_lines(next), "Hint (-25 points, score ${score.to_str()}): ${challenge_hint_text(model)}")
-    }
-}
-
-handle_next : Model, List(Str) -> Model
-handle_next = |model, words| {
-    if List.len(words) != 1 {
-        Commands.fail(model, "Enter next on its own.")
-    } else if model.challenge_active {
-        { ..model, lines: challenge_lines(model), ok: Bool.False, message: "Finish this set first - round ${model.challenge_round.to_str()}/5 is still in play, or quit to forfeit it." }
-    } else if model.challenge_set == 0 {
-        Commands.fail(model, "No finished challenge to bank. Type challenge to start.")
-    } else if model.challenge_set >= 1000 {
-        { ..model, lines: challenge_lines(model), ok: Bool.False, message: "Set 1000 is the last Ticket Rush set. Type challenge to restart fresh." }
-    } else {
-        banked = model.challenge_banked + model.challenge_score
-        set = model.challenge_set + 1
-        next = { ..model, challenge_active: Bool.True, challenge_set: set, challenge_round: 1, challenge_score: 0, challenge_banked: banked, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False }
-        show(next, challenge_lines(next), "Banked ${model.challenge_score.to_str()} points (banked total ${banked.to_str()}). Harder set ${set.to_str()}: round 1/5, goal ${challenge_goal.to_str()}.")
-    }
-}
-
-handle_again : Model, List(Str) -> Model
-handle_again = |model, words| {
-    if List.len(words) != 1 {
-        Commands.fail(model, "Enter again on its own.")
-    } else if model.challenge_active {
-        show(model, challenge_lines(model), "Ticket Rush is already in round ${model.challenge_round.to_str()}/5 with score ${model.challenge_score.to_str()} - progress kept. Answer, hint, or quit to forfeit this set.")
-    } else if model.challenge_set > 0 {
-        handle_next(model, words)
-    } else {
-        start_challenge(model, ["challenge"])
-    }
-}
-
-## Forfeiting ends the current set without touching drops or banked
-## points, so pausing the tool mid-round is never a dead end. The
-## forfeited state is round 0 in the snapshot row; next then starts
-## the following set banking the forfeited 0.
-handle_quit : Model, List(Str) -> Model
-handle_quit = |model, words| {
-    if List.len(words) != 1 {
-        Commands.fail(model, "Enter quit on its own.")
-    } else if !model.challenge_active {
-        Commands.fail(model, "No challenge round is active to quit. Type challenge to start.")
-    } else {
-        next = { ..model, challenge_active: Bool.False, challenge_round: 0, challenge_score: 0, challenge_tries: 3, challenge_streak: 0, challenge_hint_used: Bool.False }
-        show(next, challenge_lines(next), "Ticket Rush set ${model.challenge_set.to_str()} forfeited; banked ${model.challenge_banked.to_str()} points kept and tool commands work again. Type next for a harder set or challenge to restart fresh.")
-    }
-}
-
-## A bare number during a challenge is an answer; anything else unknown
-## keeps the old help failure, with the drops and lines untouched.
-apply_unknown : Model, List(Str) -> Model
-apply_unknown = |model, words| {
-    parsed = parse_u64(Commands.arg(words, 0))
-    if model.challenge_active and List.len(words) == 1 and parsed.ok {
-        handle_answer(model, ["answer", Commands.arg(words, 0)])
-    } else {
-        Commands.fail(model, help)
-    }
-}
-
-digit_u64 : U8 -> U64
-digit_u64 = |b| match b {
-    48 => 0
-    49 => 1
-    50 => 2
-    51 => 3
-    52 => 4
-    53 => 5
-    54 => 6
-    55 => 7
-    56 => 8
-    _ => 9
-}
-
-digit_i64 : U8 -> I64
-digit_i64 = |b| match b {
-    48 => 0
-    49 => 1
-    50 => 2
-    51 => 3
-    52 => 4
-    53 => 5
-    54 => 6
-    55 => 7
-    56 => 8
-    _ => 9
-}
-
-parse_u64 : Str -> { value : U64, ok : Bool }
-parse_u64 = |text| {
-    bytes = Str.to_utf8(text)
-    parsed = List.fold(bytes, { value: 0, ok: Bool.True }, |acc, b| if b >= 48 and b <= 57 { if acc.value > 999999999 { acc } else { { value: acc.value * 10 + digit_u64(b), ok: acc.ok } } } else { { value: acc.value, ok: Bool.False } })
-    { value: parsed.value, ok: parsed.ok and !List.is_empty(bytes) }
-}
-
-parse_i64_digits : List(U8) -> { value : I64, ok : Bool }
-parse_i64_digits = |bytes| {
-    parsed = List.fold(bytes, { value: 0, ok: Bool.True }, |acc, b| if b >= 48 and b <= 57 { if acc.value > 999999999 { acc } else { { value: acc.value * 10 + digit_i64(b), ok: acc.ok } } } else { { value: acc.value, ok: Bool.False } })
-    { value: parsed.value, ok: parsed.ok and !List.is_empty(bytes) }
-}
-
-parse_i64 : Str -> { value : I64, ok : Bool }
-parse_i64 = |text| {
-    if Str.starts_with(text, "-") {
-        parsed = parse_i64_digits(List.drop_first(Str.to_utf8(text), 1))
-        { value: 0 - parsed.value, ok: parsed.ok }
-    } else {
-        parse_i64_digits(Str.to_utf8(text))
-    }
-}
-
-## The additive snapshot row written by legacy_snapshot once a challenge
-## has started. Legacy snapshots have no such row and restore idle; the
-## exact re-serialisation check in restore_legacy rejects any
-## non-canonical or duplicated row, and the score/banked bounds below
-## reject rows no real run could have produced. Round 0 is a quit.
-restore_challenge_row : Model, List(Str) -> Try(Model, [BadSnapshot])
-restore_challenge_row = |model, words| {
-    set = parse_u64(Commands.arg(words, 1))
-    round = parse_u64(Commands.arg(words, 2))
-    score = parse_i64(Commands.arg(words, 3))
-    banked = parse_i64(Commands.arg(words, 4))
-    tries = parse_u64(Commands.arg(words, 5))
-    streak = parse_u64(Commands.arg(words, 6))
-    hint_used = Commands.arg(words, 7)
-    active = Commands.arg(words, 8)
-    completed = if active == "1" and round.value >= 1 { round.value - 1 } else if round.value == 5 { 5 } else { 0 }
-    hint_cost : I64
-    hint_cost = if hint_used == "1" and (active == "1" or round.value == 5) { 25 } else { 0 }
-    set_capped = if set.value >= 1 and set.value <= 1000 { set.value } else { 1 }
-    streak_bound = if round.value >= 1 { round.value - 1 } else { 0 }
-    shape = (active == "1" and round.value >= 1 and round.value <= 5 and tries.value >= 1 and tries.value <= 3 and streak.value <= streak_bound)
-        or (active == "0" and round.value == 5 and ((tries.value == 0 and streak.value == 0) or (tries.value >= 1 and tries.value <= 3 and streak.value >= 1 and streak.value <= 5)))
-        or (active == "0" and round.value == 0 and score.value == 0 and tries.value == 3 and streak.value == 0 and hint_used == "0")
-    valid = List.len(words) == 9 and set.ok and round.ok and score.ok and banked.ok and tries.ok and streak.ok
-        and set.value >= 1 and set.value <= 1000 and round.value <= 5 and tries.value <= 3 and streak.value <= 5
-        and (hint_used == "0" or hint_used == "1") and (active == "0" or active == "1") and shape
-        and score.value % 5 == 0 and banked.value % 5 == 0
-        and score.value >= 0 - 25 * completed.to_i64_wrap() - hint_cost
-        and score.value <= max_completed_score(completed) - hint_cost
-        and banked.value >= 0 - 125 * (set_capped - 1).to_i64_wrap()
-        and banked.value <= 600 * (set_capped - 1).to_i64_wrap()
-    if valid {
-        Ok({ ..model, challenge_active: active == "1", challenge_set: set.value, challenge_round: round.value, challenge_score: score.value, challenge_banked: banked.value, challenge_tries: tries.value, challenge_streak: streak.value, challenge_hint_used: hint_used == "1" })
-    } else {
-        Err(BadSnapshot)
-    }
-}
-
-## Best score after that many finished rounds: 100, then the streak
-## bonus grows it to 110/120/130/140. A snapshot claiming more (or a
-## banked total no finished sets could have produced) is forged.
-max_completed_score : U64 -> I64
-max_completed_score = |completed| match completed {
-    0 => 0
-    1 => 100
-    2 => 210
-    3 => 330
-    4 => 460
-    _ => 600
-}
-
 
 ## ---- Records, Graph Plan & Exact id.backup/v2 NodeBackupManifest ------------
 
@@ -1331,7 +893,7 @@ backup_manifest_str = |model| {
 
 records : Model -> Str
 records = |model| {
-    "{\"app_id\":${Line.json_quote(app_id)},\"message\":${Line.json_quote(model.message)},\"ok\":${json_bool_str(model.ok)},\"lines\":${json_str_list(List.concat([button_row, hud_line(model)], model.lines))},\"workspace_schema\":\"id.workspace/v1\",\"persistence_hint\":${Line.json_quote(persistence_hint(model))},\"workspace_export\":${workspace_export_str(model)},\"graph_proposal\":${Line.json_quote(graph_proposal_str(model))},\"backup_manifest\":${backup_manifest_str(model)}}"
+    "{\"app_id\":${Line.json_quote(app_id)},\"message\":${Line.json_quote(model.message)},\"ok\":${json_bool_str(model.ok)},\"lines\":${json_str_list(model.lines)},\"workspace_schema\":\"id.workspace/v1\",\"persistence_hint\":${Line.json_quote(persistence_hint(model))},\"workspace_export\":${workspace_export_str(model)},\"graph_proposal\":${Line.json_quote(graph_proposal_str(model))},\"backup_manifest\":${backup_manifest_str(model)}}"
 }
 
 ## ---- Dual-Mode Snapshot / Restore -------------------------------------------
@@ -1343,9 +905,8 @@ legacy_snapshot = |model| {
         if item.fixture { "drop ${item.name} ${item.size.to_str()} ${common}" } else { "text ${item.name} ${common} ${item.text}" }
     })
     view_lines = List.map(model.lines, |line| "line ${line}")
-    head = if model.seed == 0 { ["file-drop-share 1", "clock ${model.clock.to_str()}"] } else { ["file-drop-share 1", "clock ${model.clock.to_str()}", "seed ${model.seed.to_str()}"] }
-    challenge_rows = if model.challenge_set == 0 { [] } else { ["challenge ${model.challenge_set.to_str()} ${model.challenge_round.to_str()} ${model.challenge_score.to_str()} ${model.challenge_banked.to_str()} ${model.challenge_tries.to_str()} ${model.challenge_streak.to_str()} ${flag(model.challenge_hint_used)} ${flag(model.challenge_active)}"] }
-    tail = List.concat(List.concat(["ok ${flag(model.ok)}", "message ${model.message}"], view_lines), challenge_rows)
+    head = ["file-drop-share 1", "clock ${model.clock.to_str()}"]
+    tail = List.concat(["ok ${flag(model.ok)}", "message ${model.message}"], view_lines)
     Str.join_with(List.concat(List.concat(head, drops), tail), "\n")
 }
 
@@ -1430,7 +991,7 @@ restore_json = |text| match RocJson.decode_bounded(text, 65536) {
                     presets = List.fold(List.take_first(json_array(doc, "presets"), max_presets), [], |acc, item| {
                         pname = json_str(item, "name")
                         pcmd = json_str(item, "command")
-                        if is_valid_name(pname) and is_preset_command(pcmd) and Str.count_utf8_bytes(pcmd) <= max_command_bytes and !List.any(acc, |p| p.name == pname) {
+                        if is_valid_name(pname) and pcmd != "" and Str.count_utf8_bytes(pcmd) <= max_command_bytes and !List.any(acc, |p| p.name == pname) {
                             List.append(acc, { name: pname, command: pcmd })
                         } else {
                             acc
@@ -1465,21 +1026,16 @@ restore_row : Model, Str -> Try(Model, [BadSnapshot])
 restore_row = |model, row| {
     words = Str.split_on(row, " ")
     rest = Str.join_with(List.drop_first(words, 1), " ")
-    match Commands.arg(words, 0) {
+    match arg(words, 0) {
         "clock" => match U64.from_str(rest) {
             Ok(n) if n <= max_clock => Ok({ ..model, clock: n })
             _ => Err(BadSnapshot)
         }
-        "seed" => match U64.from_str(rest) {
-            Ok(n) if n < 1000000 => Ok({ ..model, seed: n })
-            _ => Err(BadSnapshot)
-        }
-        "drop" => restore_drop(model, Commands.arg(words, 1), Commands.arg(words, 2), List.drop_first(words, 3), "")
-        "text" => restore_drop(model, Commands.arg(words, 1), "0", List.take_first(List.drop_first(words, 2), 6), Str.join_with(List.drop_first(words, 8), " "))
+        "drop" => restore_drop(model, arg(words, 1), arg(words, 2), List.drop_first(words, 3), "")
+        "text" => restore_drop(model, arg(words, 1), "0", List.take_first(List.drop_first(words, 2), 6), Str.join_with(List.drop_first(words, 8), " "))
         "ok" => Ok({ ..model, ok: rest == "1" })
         "message" => Ok({ ..model, message: rest })
         "line" => Ok({ ..model, lines: List.append(model.lines, rest) })
-        "challenge" => restore_challenge_row(model, words)
         _ => Err(BadSnapshot)
     }
 }
@@ -1493,12 +1049,12 @@ restore_drop = |model, name, size_text, fields, text| {
     limit = List.get(values, 2) ?? 0
     downloads = List.get(values, 3) ?? max_clock
     size = if fixture { U64.from_str(size_text) ?? (max_size + 1) } else { Str.count_utf8_bytes(text) }
-    digest = Commands.arg(fields, 5)
+    digest = arg(fields, 5)
     sane = List.len(fields) == 6 and created <= model.clock and ttl >= 60 and ttl <= 604800 and limit >= 1 and limit <= 100 and downloads <= limit and size <= max_size
     if !sane or !is_safe_drop_name(name) or List.len(model.drops) >= max_drops or content_digest(fixture, size, text) != digest {
         Err(BadSnapshot)
     } else {
-        item = { name, size, fixture, text, digest, created, ttl, limit, downloads, revoked: Commands.arg(fields, 4) == "1" }
+        item = { name, size, fixture, text, digest, created, ttl, limit, downloads, revoked: arg(fields, 4) == "1" }
         Ok({ ..model, drops: List.append(model.drops, item) })
     }
 }
@@ -1641,218 +1197,4 @@ expect {
     and after.pinned
     and after.ws_rev == 1
     and bump_ws({ ..m, ws_rev: 18446744073709551615 }, "pin").ws_rev == 18446744073709551615
-}
-
-## ---- Ticket Rush Oracles ----------------------------------------------------
-
-## Declared button row and goal/score/round HUD are in the view, the
-## stdio view and the records; help names the arcade commands.
-expect Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Example] [Help] [Reset]")
-    and Str.count_utf8_bytes(button_row) <= 78
-    and Str.contains(view(init(0)), "Goal: 300")
-    and Str.contains(view(init(0)), "Score: 0")
-    and Str.contains(view(init(0)), "Round: 0/5")
-    and Str.contains(stdio_view(init(0)), "[Challenge] [Hint] [Next] [Example] [Help] [Reset]")
-    and Str.contains(records(init(0)), "[Challenge] [Hint] [Next] [Example] [Help] [Reset]")
-    and Str.contains(update(init(0), 1, "help").message, "Ticket Rush")
-    and Str.contains(update(init(0), 1, "help").message, "answer <n>")
-
-## Set 1 answers from the tool's own parsers (64KB, 4KiB, 2h-90m in
-## minutes, 9-4 downloads, 1MiB-1MB), all first-try, so scoring is
-## 100+110+120+130+140 with the streak bonus = 600, WIN, grade S; next
-## banks the 600 and starts the harder set 2, whose first answer is
-## 64KiB in bytes.
-expect {
-    c1 = update(init(0), 1, "challenge")
-    c2 = update(c1, 1, "answer 64000")
-    c3 = update(c2, 1, "answer 4096")
-    c4 = update(c3, 1, "answer 30")
-    c5 = update(c4, 1, "answer 5")
-    c6 = update(c5, 1, "answer 48576")
-    n1 = update(c6, 1, "next")
-    n2 = update(n1, 1, "answer 65536")
-    c1.challenge_active and c1.challenge_round == 1
-        and c2.challenge_score == 100 and c3.challenge_score == 210
-        and c4.challenge_score == 330 and c5.challenge_score == 460
-        and c6.challenge_score == 600 and !c6.challenge_active
-        and List.any(lines(c6), |l| Str.contains(l, "WIN"))
-        and List.any(lines(c6), |l| Str.contains(l, "Grade: S"))
-        and Str.contains(c6.message, "WIN")
-        and restore(snapshot(c6)) == c6
-        and n1.challenge_active and n1.challenge_set == 2 and n1.challenge_round == 1
-        and n1.challenge_score == 0 and n1.challenge_banked == 600
-        and n2.challenge_score == 100 and n2.challenge_round == 2
-}
-
-## Second-try scores 60, third-try scores 30 plus the 10-point streak
-## bonus, wrong answers say too low/high, and the last try raises DANGER
-## in both the message and the lines. A bare number also answers, and a
-## non-number answer uses no try.
-expect {
-    c1 = update(init(0), 1, "challenge")
-    bad = update(c1, 1, "answer soon")
-    w1 = update(c1, 1, "answer 1")
-    a1 = update(w1, 1, "64000")
-    w2 = update(a1, 1, "answer 999999")
-    w3 = update(w2, 1, "answer 1")
-    a2 = update(w3, 1, "answer 4096")
-    bad.challenge_tries == 3 and bad.challenge_score == 0
-        and w1.challenge_tries == 2 and Str.contains(w1.message, "too low")
-        and a1.challenge_score == 60 and a1.challenge_streak == 1
-        and Str.contains(w2.message, "too high")
-        and w3.challenge_tries == 1
-        and List.any(lines(w3), |l| Str.contains(l, "DANGER"))
-        and Str.contains(w3.message, "DANGER")
-        and a2.challenge_score == 100 and a2.challenge_round == 3
-}
-
-## Hint costs 25 once per round (even from zero), gives a range and a
-## first step rather than the answer, and uses no try.
-expect {
-    c1 = update(init(0), 1, "challenge")
-    h1 = update(c1, 1, "hint")
-    h2 = update(h1, 1, "hint")
-    a1 = update(h2, 1, "answer 64000")
-    h1.challenge_score == -25 and h1.challenge_hint_used and h1.challenge_tries == 3
-        and Str.contains(h1.message, "between 42665 and 85335")
-        and List.any(lines(h1), |l| Str.contains(l, "Hint:"))
-        and h2.challenge_score == -25
-        and a1.challenge_score == 75 and a1.challenge_round == 2
-        and !update(init(0), 1, "hint").ok
-}
-
-## Losing every round (3 wrong answers each) shows the final-round
-## DANGER, ends below the goal after round 5 with the LOSE banner and
-## grade D, and next still banks the score and starts set 2. Next
-## before any challenge fails; next mid-set does not advance.
-expect {
-    c1 = update(init(0), 1, "challenge")
-    mid = update(c1, 1, "next")
-    w12 = List.fold(["answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1"], c1, |m, cmd| update(m, 1, cmd))
-    w15 = List.fold(["answer 1", "answer 1", "answer 1"], w12, |m, cmd| update(m, 1, cmd))
-    n1 = update(w15, 1, "next")
-    mid.challenge_active and mid.challenge_round == 1
-        and !update(init(0), 1, "next").ok
-        and w12.challenge_round == 5 and w12.challenge_score == 0
-        and List.any(lines(w12), |l| Str.contains(l, "DANGER: final round"))
-        and !w15.challenge_active and w15.challenge_round == 5 and w15.challenge_score == 0
-        and List.any(lines(w15), |l| Str.contains(l, "LOSE"))
-        and List.any(lines(w15), |l| Str.contains(l, "Grade: D"))
-        and restore(snapshot(w15)) == w15
-        and n1.challenge_active and n1.challenge_set == 2 and n1.challenge_banked == 0
-}
-
-## A mid-challenge snapshot carries the additive challenge row and
-## round-trips exactly, including inside the workspace JSON snapshot;
-## legacy snapshots have no challenge row and restore unchanged and idle.
-expect {
-    c1 = update(init(0), 1, "challenge")
-    c2 = update(c1, 1, "answer 64000")
-    c3 = update(c2, 1, "hint")
-    c4 = update(c3, 1, "answer 1")
-    pinned = update(c4, 1, "pin")
-    Str.contains(snapshot(c4), "\nchallenge 1 2 75 0 2 1 1 1")
-        and restore(snapshot(c4)) == c4
-        and Str.starts_with(snapshot(pinned), "{")
-        and restore(snapshot(pinned)) == pinned
-        and !Str.contains(snapshot(small), "\nchallenge ")
-        and restore(snapshot(small)) == small
-        and restore(snapshot(small)).challenge_set == 0
-        and restore("file-drop-share 1\nclock 0\nok 1\nmessage ok") == { ..init(0), message: "ok" }
-        and restore("file-drop-share 1\nclock 0\nok 1\nmessage ok\nchallenge 1 9 0 0 3 0 0 1") == init(0)
-}
-
-## Tool commands are paused during a challenge so they cannot reveal
-## the answer (drop would print the byte count round 1 asks about),
-## and the pause changes nothing but the message. Quit forfeits the
-## set, keeps drops and banked points, and unpauses the tool; again
-## banks a finished set like next, challenge/again mid-round keep
-## progress instead of wiping it, and reset clears the challenge.
-expect {
-    c1 = update(init(0), 1, "challenge")
-    blocked = update(c1, 1, "drop vault.bin 64KB 1h 3")
-    blocked_wait = update(c1, 1, "wait 90m")
-    a1 = update(blocked, 1, "answer 64000")
-    restarted = update(a1, 1, "challenge")
-    again_mid = update(a1, 1, "again")
-    quit = update(a1, 1, "quit")
-    dropped = update(quit, 1, "drop report.bin 4KiB")
-    won = List.fold(["answer 64000", "answer 4096", "answer 30", "answer 5", "answer 48576"], update(init(0), 1, "challenge"), |m, cmd| update(m, 1, cmd))
-    again = update(won, 1, "again")
-    !blocked.ok and List.is_empty(blocked.drops) and blocked.challenge_active and blocked.challenge_round == 1 and blocked.challenge_score == 0
-        and !blocked_wait.ok and blocked_wait.clock == 0
-        and a1.challenge_score == 100 and a1.challenge_round == 2
-        and restarted.challenge_score == 100 and restarted.challenge_round == 2
-        and again_mid.challenge_score == 100 and again_mid.challenge_round == 2
-        and !quit.challenge_active and quit.challenge_round == 0 and quit.challenge_score == 0
-        and restore(snapshot(quit)) == quit
-        and dropped.ok and List.len(dropped.drops) == 1
-        and again.challenge_active and again.challenge_set == 2 and again.challenge_banked == 600
-        and update(a1, 1, "reset") == init(0)
-        and !update(init(0), 1, "challenge now").ok
-        and !update(init(0), 1, "answer 64000").ok
-        and !update(init(0), 1, "quit").ok
-}
-
-## The declared capitalised buttons work verbatim, and only the
-## command word is case-folded. Example is paused mid-round like every
-## other tool command; Help still answers and Reset still clears.
-expect {
-    c1 = update(init(0), 1, "Challenge")
-    h1 = update(c1, 1, "Hint")
-    a1 = update(h1, 1, "ANSWER 64000")
-    n1 = update(a1, 1, "Next")
-    e1 = update(a1, 1, "Example")
-    help_shown = update(a1, 1, "Help")
-    ex = update(init(0), 1, "Example")
-    c1.challenge_active and c1.challenge_round == 1
-        and h1.challenge_score == -25
-        and a1.challenge_score == 75 and a1.challenge_round == 2
-        and !n1.ok and n1.challenge_round == 2 and n1.challenge_score == 75
-        and !e1.ok and List.is_empty(e1.drops) and e1.challenge_round == 2
-        and help_shown.ok and Str.contains(help_shown.message, "Ticket Rush")
-        and update(a1, 1, "Reset") == init(0)
-        and ex.ok and List.len(ex.drops) == 1
-        and !update(c1, 1, "answer soon").ok
-        and update(c1, 1, "answer soon").challenge_tries == 3
-}
-
-## A nonzero seed generates different numbers (seed 1 set 1 asks
-## 512KiB, 3d-18h, 91-22 downloads, 656KiB, 1MiB-848KB), the seed
-## round-trips in the snapshot, and both a win and a loss work there.
-## Set 4 no longer repeats set 3: it asks 672KiB first.
-expect {
-    won = List.fold(["answer 524288", "answer 54", "answer 69", "answer 671744", "answer 200576"], update(init(1), 1, "challenge"), |m, cmd| update(m, 1, cmd))
-    lost = List.fold(["answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1", "answer 1"], update(init(1), 1, "challenge"), |m, cmd| update(m, 1, cmd))
-    set4 = restore("file-drop-share 1\nclock 0\nok 1\nmessage ok\nchallenge 4 1 0 0 3 0 0 1")
-    won.challenge_score == 600 and !won.challenge_active
-        and List.any(lines(won), |l| Str.contains(l, "WIN"))
-        and restore(snapshot(won)) == won
-        and Str.contains(snapshot(init(1)), "\nseed 1")
-        and restore(snapshot(init(1))) == init(1)
-        and !lost.challenge_active and lost.challenge_score == 0
-        and List.any(lines(lost), |l| Str.contains(l, "LOSE"))
-        and restore(snapshot(lost)) == lost
-        and List.any(challenge_lines(set4), |l| Str.contains(l, "672KiB"))
-        and update(set4, 1, "answer 688128").challenge_score == 100
-}
-
-## Forged challenge rows are refused whole: an inflated score or
-## banked total, a score no finished rounds could have produced, an
-## impossible streak/tries shape, and a quit row carrying a score.
-## A restored preset that is not a drop/text command is dropped, so
-## load can never replay answer/challenge/reset from a workspace.
-expect {
-    forged = [
-        "challenge 1 5 999999 0 3 4 0 1",
-        "challenge 1 1 0 600 3 0 0 1",
-        "challenge 1 2 140 0 3 1 0 1",
-        "challenge 1 5 0 0 0 3 0 0",
-        "challenge 1 0 100 0 3 0 0 0",
-        "challenge 1001 1 0 600000 3 0 0 1",
-    ]
-    wrapped = "{\"schema\":\"id.workspace/v1\",\"v\":1,\"app_id\":\"file-drop-share\",\"legacy\":${Line.json_quote(legacy_snapshot(init(0)))},\"bundle\":[],\"pinned\":false,\"ws_rev\":1,\"presets\":[{\"name\":\"evil\",\"command\":\"answer 64000\"}],\"history\":[]}"
-    List.all(forged, |row| restore("file-drop-share 1\nclock 0\nok 1\nmessage ok\n${row}") == init(0))
-        and List.is_empty(restore(wrapped).presets)
-        and restore("file-drop-share 1\nclock 0\nok 1\nmessage ok\nchallenge 2 0 0 600 3 0 0 0").challenge_banked == 600
 }

@@ -5,12 +5,6 @@
 - **Tracking**: Refs #20791, Refs #10192, Refs #20785
 - **Method**: Derived from public ingress, import, apply, parse, and publish entry points across `pkgs/id/crates/id-import-atproto/`, `pkgs/id/crates/id-import-notion/`, `pkgs/id/crates/id-bridge-irc/`, `pkgs/id/crates/id-android-remote/`, `pkgs/id/src/hosted_ingest.rs`, and `pkgs/id/src/device_bridge.rs`, cross-referenced against `pkgs/id/tests/operation-path-inventory.md` and `pkgs/id/crates/id-store/src/admission.rs`.
 
-> **Status update (2026-12-27 at `2336a378b4`)**: Two previously uninventoried importer crates now have rows in `pkgs/id/tests/operation-path-inventory.md`, and the `hosted_ingest` public bypass has been restricted:
-> - **`id-import-atproto` inventoried as `P-ING-07` (`partial`)**: `pkgs/id/crates/id-import-atproto/src/repo.rs :: ingest_car` is now tracked in `operation-path-inventory.md` with bypass test `pkgs/id/crates/id-import-atproto/tests/live_file_inventory.rs`; it still uses crate-local verification rather than the uniform `AdmissionPipeline`.
-> - **`id-import-notion` inventoried as `P-ING-08` (`unmigrated`)**: `pkgs/id/crates/id-import-notion/src/lib.rs :: crawl_inventory` is now tracked in `operation-path-inventory.md` with bypass test `pkgs/id/crates/id-import-notion/tests/recorded_inventory.rs`; no `AdmissionPipeline` adapter is wired yet.
-> - **`hosted_ingest` restricted to `pub(crate)` (`#23011`)**: `pkgs/id/src/hosted_ingest.rs` now declares `pub(crate) async fn ingest_import` (line 545) and `pub(crate) async fn ingest_import_with_state` (line 563), closing external direct-caller bypasses on `P-ING-05` (while `P-ING-05` stays `partial` until remaining direct `verify_import` callers migrate).
-> - **Still uninventoried**: `pkgs/id/crates/id-bridge-irc/src/bridge.rs`, `pkgs/id/src/device_bridge.rs`, and `pkgs/id/crates/id-android-remote/src/lib.rs` remain absent from `operation-path-inventory.md`.
-
 ## Discovered Ingress Paths
 
 | Path                                          | Code location (verified at `a403639abd`)                                                                                      | Store / state reached                                      | `AdmissionPipeline` adapter?                                                                  | Inventory row?                                                            | Tests present?                                                           | Follow-up disposition                                                                                                        |

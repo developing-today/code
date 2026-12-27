@@ -218,7 +218,6 @@ fn bytes(term: &Term) -> Vec<u8> {
     term.to_bytes().unwrap_or_default()
 }
 
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn checked_bytes(term: &Term) -> Result<Vec<u8>, DatalogError> {
     term.to_bytes()
         .map_err(|_| DatalogError::InvalidProgram("term exceeds maximum encoded byte length"))
@@ -300,7 +299,7 @@ impl Relations {
             .unwrap_or_default()
     }
     fn term(&self, key: &[u8]) -> Term {
-        self.terms.get(key).cloned().unwrap_or_else(|| Term::Typed {
+        self.terms.get(key).cloned().unwrap_or(Term::Typed {
             type_tag: 0,
             bytes: key.to_vec(),
         })
@@ -349,22 +348,22 @@ fn validate(program: &Program) -> Result<(), DatalogError> {
             }
         }
         for arg in [&rule.head_subject, &rule.head_object] {
-            if let Some(name) = arg_var(arg)
-                && !positive_vars.contains(name)
-            {
-                return Err(DatalogError::InvalidProgram(
-                    "head variable not bound by a positive body literal",
-                ));
+            if let Some(name) = arg_var(arg) {
+                if !positive_vars.contains(name) {
+                    return Err(DatalogError::InvalidProgram(
+                        "head variable not bound by a positive body literal",
+                    ));
+                }
             }
         }
         for literal in rule.body.iter().filter(|l| l.negated) {
             for arg in [&literal.subject, &literal.object] {
-                if let Some(name) = arg_var(arg)
-                    && !positive_vars.contains(name)
-                {
-                    return Err(DatalogError::InvalidProgram(
-                        "negated variable not bound by a positive body literal",
-                    ));
+                if let Some(name) = arg_var(arg) {
+                    if !positive_vars.contains(name) {
+                        return Err(DatalogError::InvalidProgram(
+                            "negated variable not bound by a positive body literal",
+                        ));
+                    }
                 }
             }
         }
@@ -393,11 +392,11 @@ fn stratify(program: &Program) -> Result<BTreeMap<Vec<u8>, u32>, DatalogError> {
                 let pred = bytes(&literal.predicate);
                 if let Some(&body_stratum) = strata.get(&pred) {
                     let need = body_stratum + u32::from(literal.negated);
-                    if let Some(entry) = strata.get_mut(&head)
-                        && *entry < need
-                    {
-                        *entry = need;
-                        changed = true;
+                    if let Some(entry) = strata.get_mut(&head) {
+                        if *entry < need {
+                            *entry = need;
+                            changed = true;
+                        }
                     }
                 }
             }
@@ -414,15 +413,14 @@ type Bindings = BTreeMap<String, Vec<u8>>;
 fn unify(arg: &Arg, value: &[u8], bindings: &mut Bindings, terms: &Relations) -> bool {
     match arg {
         Arg::Const(term) => bytes(term) == value,
-        Arg::Var(var) => {
-            if let Some(bound) = bindings.get(var.name()) {
-                bound == value
-            } else {
+        Arg::Var(var) => match bindings.get(var.name()) {
+            Some(bound) => bound == value,
+            None => {
                 bindings.insert(var.name().to_owned(), value.to_vec());
                 let _ = terms;
                 true
             }
-        }
+        },
     }
 }
 
@@ -813,14 +811,13 @@ pub fn compile(program: &Program) -> Result<CompiledProgram, DatalogError> {
 fn unify_compiled(arg: &CompiledArg, value: &[u8], b: &mut Bindings) -> bool {
     match arg {
         CompiledArg::Const { bytes, .. } => bytes.as_slice() == value,
-        CompiledArg::Var(v) => {
-            if let Some(ex) = b.get(v.name()) {
-                ex == value
-            } else {
+        CompiledArg::Var(v) => match b.get(v.name()) {
+            Some(ex) => ex == value,
+            None => {
                 b.insert(v.name().to_owned(), value.to_vec());
                 true
             }
-        }
+        },
     }
 }
 

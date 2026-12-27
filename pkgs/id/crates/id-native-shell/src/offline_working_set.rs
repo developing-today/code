@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 
 /// One app-declared bounded request. ID order also determines budget order.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct Request {
     /// Requested record IDs in deterministic priority order.
     pub ids: Vec<String>,
@@ -23,7 +22,6 @@ pub struct Request {
 
 /// Request-scoped authorization and local readback facts for one ID.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct Observation {
     /// Requested ID.
     pub id: String,
@@ -64,7 +62,6 @@ pub enum SelectedStatus {
 
 /// The status-only portion of a `selected_records` response.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct SelectedOutcome {
     pub id: String,
     pub status: SelectedStatus,
@@ -213,23 +210,8 @@ pub enum Status {
     OfflineUnverified,
 }
 
-impl Status {
-    /// Returns `true` when the record is live-authorized, locally present, and within budget.
-    #[must_use]
-    pub const fn is_ready(&self) -> bool {
-        matches!(self, Self::Ready)
-    }
-
-    /// Returns `true` when the record is present locally without live authorization.
-    #[must_use]
-    pub const fn is_offline_unverified(&self) -> bool {
-        matches!(self, Self::OfflineUnverified)
-    }
-}
-
 /// One ID/status result; never contains a record value or denial metadata.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Item {
     /// Selected ID.
     pub id: String,
@@ -239,7 +221,6 @@ pub struct Item {
 
 /// Aggregate counts from one request-scoped readiness projection.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Plan {
     /// Results in request order.
     pub items: Vec<Item>,
@@ -258,52 +239,6 @@ pub struct Plan {
     /// Declared byte limit.
     #[serde(rename = "maxBytes")]
     pub max_bytes: usize,
-}
-
-impl Plan {
-    /// Remaining object slots available under `max_objects`.
-    #[must_use]
-    pub const fn remaining_objects(&self) -> usize {
-        self.max_objects.saturating_sub(self.ready_objects)
-    }
-
-    /// Remaining encoded byte budget available under `max_bytes`.
-    #[must_use]
-    pub const fn remaining_bytes(&self) -> usize {
-        self.max_bytes.saturating_sub(self.ready_bytes)
-    }
-
-    /// Count projected items matching `status`.
-    #[must_use]
-    pub fn count_with_status(&self, status: &Status) -> usize {
-        self.items
-            .iter()
-            .filter(|item| &item.status == status)
-            .count()
-    }
-
-    /// Returns `true` when at least one record was requested and every requested record is ready.
-    #[must_use]
-    pub const fn is_all_ready(&self) -> bool {
-        self.requested_objects > 0 && self.ready_objects == self.requested_objects
-    }
-
-    /// Returns `true` when any item is locally present but unverified offline.
-    #[must_use]
-    pub fn has_offline_unverified(&self) -> bool {
-        self.items
-            .iter()
-            .any(|item| item.status.is_offline_unverified())
-    }
-
-    /// Look up the projected status for a specific requested record ID.
-    #[must_use]
-    pub fn status_for(&self, id: &str) -> Option<&Status> {
-        self.items
-            .iter()
-            .find(|item| item.id == id)
-            .map(|item| &item.status)
-    }
 }
 
 /// Compute deterministic status-only outcomes from a request and its facts.
@@ -385,7 +320,7 @@ pub fn plan(
 
 #[cfg(test)]
 mod offline_presence_tests {
-    use super::{Authorization, Observation, Request, Status, plan, plan_offline_presence};
+    use super::{Request, Status, plan_offline_presence};
 
     fn selected() -> Request {
         Request {
@@ -413,98 +348,5 @@ mod offline_presence_tests {
         let mut unsupported = selected();
         unsupported.max_objects = 65;
         assert!(plan_offline_presence(&unsupported, &[]).is_err());
-    }
-
-    #[test]
-    fn plan_and_status_queries_report_readiness_and_remaining_budget() -> Result<(), String> {
-        let offline = plan_offline_presence(&selected(), &["note".to_string()])?;
-        assert!(!offline.is_all_ready());
-        assert!(offline.has_offline_unverified());
-        assert_eq!(offline.remaining_objects(), 2);
-        assert_eq!(offline.remaining_bytes(), 64);
-        assert_eq!(offline.count_with_status(&Status::OfflineUnverified), 1);
-        assert_eq!(offline.count_with_status(&Status::Missing), 1);
-        assert!(
-            offline
-                .status_for("note")
-                .is_some_and(Status::is_offline_unverified)
-        );
-        assert_eq!(offline.status_for("absent"), None);
-
-        let live = plan(
-            &selected(),
-            &[
-                Observation {
-                    id: "map".to_string(),
-                    authorization: Authorization::Granted,
-                    locally_available: true,
-                    bytes: 20,
-                },
-                Observation {
-                    id: "note".to_string(),
-                    authorization: Authorization::Granted,
-                    locally_available: true,
-                    bytes: 12,
-                },
-            ],
-            false,
-        )?;
-        assert!(live.is_all_ready());
-        assert!(!live.has_offline_unverified());
-        assert_eq!(live.remaining_objects(), 0);
-        assert_eq!(live.remaining_bytes(), 32);
-        assert_eq!(live.count_with_status(&Status::Ready), 2);
-        assert!(live.status_for("map").is_some_and(Status::is_ready));
-        Ok(())
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_deny_unknown_fields_tests {
-    use super::*;
-
-    #[test]
-    fn offline_working_set_structs_reject_unknown_fields() {
-        let req_ok: Request =
-            serde_json::from_str(r#"{"ids":["a"],"maxObjects":1,"maxBytes":64}"#).unwrap();
-        assert_eq!(req_ok.ids, vec!["a".to_string()]);
-        let req_err = serde_json::from_str::<Request>(
-            r#"{"ids":["a"],"maxObjects":1,"maxBytes":64,"bypassBudget":true}"#,
-        )
-        .unwrap_err();
-        assert!(req_err.to_string().contains("unknown field"));
-
-        let obs_err = serde_json::from_str::<Observation>(
-            r#"{"id":"a","authorization":"granted","locallyAvailable":true,"bytes":8,"extra":1}"#,
-        )
-        .unwrap_err();
-        assert!(obs_err.to_string().contains("unknown field"));
-
-        let sel_err = serde_json::from_str::<SelectedOutcome>(
-            r#"{"id":"a","status":"granted","value":"leaked"}"#,
-        )
-        .unwrap_err();
-        assert!(sel_err.to_string().contains("unknown field"));
-
-        let item_err = serde_json::from_str::<Item>(
-            r#"{"id":"a","status":"denied","reason":"leaked_policy"}"#,
-        )
-        .unwrap_err();
-        assert!(item_err.to_string().contains("unknown field"));
-
-        let plan_err = serde_json::from_str::<Plan>(
-            r#"{
-                "items":[{"id":"a","status":"ready"}],
-                "requestedObjects":1,
-                "readyObjects":1,
-                "readyBytes":8,
-                "maxObjects":1,
-                "maxBytes":64,
-                "extra":true
-            }"#,
-        )
-        .unwrap_err();
-        assert!(plan_err.to_string().contains("unknown field"));
     }
 }

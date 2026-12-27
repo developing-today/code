@@ -214,16 +214,9 @@ elif sys.argv[1] == "build":
         # Oracle: the manifests, module filenames and public test imports agree.
         rows = json.loads(self.cli("list", "--json"))
         groups = {row["package"] for row in rows}
-        self.assertEqual(groups, {"roc-world", *("id-" + n for n in
-                         ("app-kit", "foundation", "interaction", "runtime", "scene", "sync", "live"))})
-        # The shared world modules every app imports as `lib` are listed too.
-        lib = [r for r in rows if r["package"] == "roc-world"]
-        exports = re.search(r"^package \[([^\]]+)\]", (ROOT / "examples/roc-world/package.roc").read_text(), re.M)
-        self.assertCountEqual([r["module"] for r in lib], [m.strip() for m in exports[1].split(",")])
-        self.assertTrue(all(r["alias"] == "lib" and r["signatures"] for r in lib))
-        self.assertIn("import lib.Pointer", self.cli("list", "pointer"))
-        self.assertIn("get_strings_or", self.cli("list", "get_strings"))
-        for name in groups - {"roc-world"}:
+        self.assertEqual(groups, {"id-" + n for n in
+                         ("app-kit", "foundation", "interaction", "runtime", "scene", "sync", "live")})
+        for name in groups:
             folder = ROOT / "packages" / name
             actual = [r["module"] for r in rows if r["package"] == name]
             self.assertCountEqual(actual, [p.stem for p in folder.glob("[A-Z]*.roc")])
@@ -467,44 +460,6 @@ elif sys.argv[1] == "build":
         self.assertIn("WorkspaceLine.apply", app)
         manifest = tomllib.loads((dest / "app.toml").read_text())
         self.assertIn("presets, history", manifest["app"]["description"])
-        for main in dest.glob("*/main.roc"):
-            for dep in re.findall(r'"([^"]+\.roc)"', main.read_text()):
-                self.assertTrue((main.parent / dep).is_file(), dep)
-        self.roc(dest, "core/main.roc")
-
-    def test_board_starter(self):
-        # Oracle: the board template is the packaged Lights Out game renamed
-        # to core/App, reads clicks with Pointer.read, and passes its expects.
-        self.cli("new", "glow-grid", "--template", "board")
-        dest = self.root / "glow-grid"
-        app = (dest / "core/App.roc").read_text()
-        self.assertIn("App := {}.{", app)
-        self.assertIn("Pointer.read", app)
-        self.assertIn('RocJson.String("glow-grid")', app)
-        self.assertNotIn("lights-out", app)
-        self.assertNotIn("Lights Out", app)
-        self.assertIn("package [App]", (dest / "core/main.roc").read_text())
-        manifest = tomllib.loads((dest / "app.toml").read_text())
-        self.assertIn("board puzzle", manifest["app"]["description"])
-        for main in dest.glob("*/main.roc"):
-            for dep in re.findall(r'"([^"]+\.roc)"', main.read_text()):
-                self.assertTrue((main.parent / dep).is_file(), dep)
-        self.roc(dest, "core/main.roc")
-
-    def test_table_starter(self):
-        # Oracle: the table template follows a fresh project's ID and title,
-        # keeps hands private through the seated-table kit, and passes its own
-        # deal, privacy, turn, commitment and replay expects.
-        self.cli("new", "rook-night", "--template", "table")
-        dest = self.root / "rook-night"
-        app = (dest / "core/App.roc").read_text()
-        self.assertIn('app_id = "rook-night"', app)
-        self.assertIn('title = "Rook Night"', app)
-        self.assertNotIn("High Trick", app)
-        self.assertIn("Panel.seated_table", app)
-        self.assertIn("Sha256.hash_bytes", app)
-        manifest = tomllib.loads((dest / "app.toml").read_text())
-        self.assertIn("hidden hands", manifest["app"]["description"])
         for main in dest.glob("*/main.roc"):
             for dep in re.findall(r'"([^"]+\.roc)"', main.read_text()):
                 self.assertTrue((main.parent / dep).is_file(), dep)

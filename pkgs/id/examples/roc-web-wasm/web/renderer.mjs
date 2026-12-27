@@ -497,9 +497,7 @@ export function renderPlainText(container, text, opts = {}) {
   const wrapper = docRef.createElement("div");
   wrapper.className = "plain-view";
 
-  // Tic-Tac-Toe's first line is its board; any lines after it are its
-  // scoreboard and help, kept in the plain text below the grid.
-  const tttMatch = /^([XO-]{9})\s+plays=(\d+)\s+(.*)$/.exec(str.trim().split("\n")[0]);
+  const tttMatch = /^([XO-]{9})\s+plays=(\d+)\s+(.*)$/.exec(str.trim());
   if (tttMatch) {
     const [, board, plays, status] = tttMatch;
     const grid = docRef.createElement("div");

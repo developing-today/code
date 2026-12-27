@@ -1,7 +1,3 @@
-// ABI scope: host-side Rust integration test for `id_worlds::world::signed`;
-// defines no C/WASM FFI exports or Roc platform shims. Guest-to-host ABI
-// contracts live in `pkgs/id/examples/roc-world/ABI.md`,
-// `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_worlds::world::signed::{MOVE_KIND, MoveChain, sign_move, world_group};
@@ -30,9 +26,7 @@ fn move_chain_verifies_and_advances_sequential_signed_moves() {
     assert_eq!(mc.frontier(), Some(accepted0.id));
 
     let ev1 = sign_move(&key, "world-a", 1, mc.frontier(), b"step-1").unwrap();
-    let verified1 = mc
-        .verify(&ev1.bytes, "world-a", b"step-1", &author)
-        .unwrap();
+    let verified1 = mc.verify(&ev1.bytes, "world-a", b"step-1", &author).unwrap();
     mc.accept(&verified1);
     assert_eq!(mc.next_seq(), 2);
 }
@@ -45,12 +39,6 @@ fn move_chain_rejects_blank_world_and_wrong_input_bytes() {
 
     let ev = sign_move(&key, "world-a", 0, None, b"expected").unwrap();
     let mc = MoveChain::new();
-    assert!(
-        mc.verify(&ev.bytes, "world-a", b"tampered", &author)
-            .is_err()
-    );
-    assert!(
-        mc.verify(&ev.bytes, "world-b", b"expected", &author)
-            .is_err()
-    );
+    assert!(mc.verify(&ev.bytes, "world-a", b"tampered", &author).is_err());
+    assert!(mc.verify(&ev.bytes, "world-b", b"expected", &author).is_err());
 }

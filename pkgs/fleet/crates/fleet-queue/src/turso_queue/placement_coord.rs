@@ -940,59 +940,6 @@ fn coordinator_claim_state_age_counts(t: &TursoBackend, now: &str) -> Result<Val
     }))
 }
 
-/// Drain the claim-contention counters into one aggregate
-/// `claim_contention` event for the interval since the last
-/// report (#26841 item 3, design §4.3): total claims, total race
-/// losses, and the conflict fraction losses / (claims + losses).
-/// One event per sweep interval WITH activity — an idle interval
-/// records nothing, so the 20 s sweep cannot flood the event
-/// store, and a lost race never gets its own event. Returns the
-/// event detail, or Null when the interval had no pick activity.
-/// The reported_* watermark advances to the totals read here, so
-/// increments landing during the drain count in the next
-/// interval, never twice and never lost.
-fn record_claim_contention_event(t: &TursoBackend, now: &str) -> Result<Value, TErr> {
-    let rows = t.query_objs(
-        "SELECT claims, losses, reported_claims, reported_losses, reported_at \
-         FROM claim_contention_counters WHERE id = 1",
-        &[],
-        &[],
-    )?;
-    let Some(row) = rows.into_iter().next() else {
-        return Ok(Value::Null);
-    };
-    let get = |k: &str| row.get(k).and_then(Value::as_i64).unwrap_or(0);
-    let (claims_total, losses_total) = (get("claims"), get("losses"));
-    let claims = (claims_total - get("reported_claims")).max(0);
-    let losses = (losses_total - get("reported_losses")).max(0);
-    if claims + losses == 0 {
-        return Ok(Value::Null);
-    }
-    let detail = json!({
-        "claims": claims,
-        "losses": losses,
-        "conflict_fraction": losses as f64 / (claims + losses) as f64,
-        "interval_start": row.get("reported_at").cloned().unwrap_or(Value::Null),
-        "interval_end": now,
-    });
-    t.exec(
-        "INSERT INTO events (worker_id, task_id, kind, detail, created_at) \
-         VALUES ('coordinator-sweep', NULL, 'claim_contention', ?, ?)",
-        &[Arg::Text(detail.to_string()), Arg::Text(now.to_string())],
-    )?;
-    t.exec(
-        "UPDATE claim_contention_counters \
-         SET reported_claims = ?, reported_losses = ?, reported_at = ? \
-         WHERE id = 1",
-        &[
-            Arg::Int(claims_total),
-            Arg::Int(losses_total),
-            Arg::Text(now.to_string()),
-        ],
-    )?;
-    Ok(detail)
-}
-
 /// The sweep: refresh the true load view, expire stale holds,
 /// settle finished Blacksmith runs, recompute the counters from
 /// the claims table (self-healing), and grant the waitlist FIFO
@@ -1269,8 +1216,7 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
         Err(e) => errors.push(json!(format!("settle scan: {e}"))),
     }
     // Confirmed GitHub claims are released only after a complete owner
-    // live-list read and a correlated, recognized terminal result. A failed
-    // job still frees its slot. Its session conclusion is unchanged.
+    // live-list read and a correlated successful terminal detail read.
     // Live IDs need no detail call; a run absent from a complete list
     // is checked directly to distinguish a stale list from completion.
     let gh_done = t.query_objs(
@@ -1319,7 +1265,7 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                     continue;
                 }
                 match gh.run_state(&repo, run_id) {
-                    Ok(CoordRunState::Succeeded | CoordRunState::OtherTerminal) => {
+                    Ok(CoordRunState::Succeeded) => {
                         match t.exec(
                             "UPDATE placement_claims SET state = 'released', updated_at = ? \
                             WHERE handle = ? AND owner = ? AND surface = ? \
@@ -1337,7 +1283,9 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
                             Err(e) => errors.push(json!(format!("release {handle}: {e}"))),
                         }
                     }
-                    Ok(CoordRunState::Live | CoordRunState::Unknown) => {}
+                    Ok(
+                        CoordRunState::Live | CoordRunState::OtherTerminal | CoordRunState::Unknown,
+                    ) => {}
                     Err(e) => errors.push(json!(format!("run {repo}/{run_id}: {e}"))),
                 }
             }
@@ -1535,16 +1483,6 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
             Value::Null
         }
     };
-    // (6) Claim contention: one aggregate event for the interval
-    // since the last report (#26841 item 3). Failure-tolerant
-    // like every other leg.
-    let claim_contention = match record_claim_contention_event(t, now) {
-        Ok(detail) => detail,
-        Err(e) => {
-            errors.push(json!(format!("claim contention: {e}")));
-            Value::Null
-        }
-    };
     json!({
         "ok": true,
         "refreshed": refreshed,
@@ -1553,7 +1491,6 @@ pub(crate) fn coordinator_sweep(t: &TursoBackend, gh: &dyn CoordGh, now: &str) -
         "github_released": github_released,
         "granted": granted,
         "claim_state_age_counts": claim_state_age_counts,
-        "claim_contention": claim_contention,
         "errors": errors,
     })
 }
@@ -2170,15 +2107,6 @@ mod placement_coord_tests {
 
     #[test]
     fn coordinator_sweep_confirmed_github_success_releases_once_and_grants_fifo() {
-        check_terminal_release(CoordRunState::Succeeded);
-    }
-
-    #[test]
-    fn coordinator_sweep_failed_or_cancelled_run_also_releases_exactly_one_slot() {
-        check_terminal_release(CoordRunState::OtherTerminal);
-    }
-
-    fn check_terminal_release(state: CoordRunState) {
         let t = fake_backend();
         let run_id = 7001;
         seed_confirmed_github_with_waiter(&t, run_id);
@@ -2187,7 +2115,7 @@ mod placement_coord_tests {
             loads: HashMap::new(),
             live: HashMap::new(),
             live_errors: HashMap::new(),
-            run_states: HashMap::from([((repo, run_id), state)]),
+            run_states: HashMap::from([((repo, run_id), CoordRunState::Succeeded)]),
             run_errors: HashMap::new(),
             terminal: HashMap::new(),
             run_calls: Mutex::new(Vec::new()),
@@ -2270,7 +2198,11 @@ mod placement_coord_tests {
 
     #[test]
     fn coordinator_sweep_confirmed_github_live_and_uncertain_states_keep_reservation() {
-        for state in [CoordRunState::Live, CoordRunState::Unknown] {
+        for state in [
+            CoordRunState::Live,
+            CoordRunState::OtherTerminal,
+            CoordRunState::Unknown,
+        ] {
             let t = fake_backend();
             let run_id = 7100;
             seed_confirmed_github_with_waiter(&t, run_id);
@@ -2416,67 +2348,6 @@ mod placement_coord_tests {
         assert_eq!(counts["counts"]["settled"]["lt_5m"], 0, "{counts}");
         assert_eq!(counts["bucket_boundaries_seconds"]["5m_to_30m"][0], 300);
         assert_eq!(counts["bucket_boundaries_seconds"]["30m_to_2h"][0], 1800);
-    }
-
-    /// #26841 item 3 oracle: pick activity recorded in the
-    /// counters drains into exactly one claim_contention event
-    /// per sweep interval with the expected conflict fraction;
-    /// an idle interval records nothing (no per-loss events, no
-    /// idle flood), and the next interval reports only its own
-    /// delta.
-    #[test]
-    fn sweep_records_one_claim_contention_event_per_interval_26841() {
-        let t = fake_backend();
-        let gh = FakeGh {
-            loads: HashMap::new(),
-            live: HashMap::new(),
-            live_errors: HashMap::new(),
-            run_states: HashMap::new(),
-            run_errors: HashMap::new(),
-            terminal: HashMap::new(),
-            run_calls: Mutex::new(Vec::new()),
-        };
-        let events = |t: &TursoBackend| -> Vec<Value> {
-            t.query_objs(
-                "SELECT detail FROM events WHERE kind = 'claim_contention' ORDER BY id",
-                &[],
-                &[],
-            )
-            .unwrap()
-            .iter()
-            .map(|r| serde_json::from_str(r["detail"].as_str().unwrap()).unwrap())
-            .collect()
-        };
-        // Idle before any pick: no event.
-        let sum = coordinator_sweep(&t, &gh, "2026-12-24T00:00:00Z");
-        assert_eq!(sum["claim_contention"], Value::Null, "{sum}");
-        assert!(events(&t).is_empty());
-        // 3 claims, 1 loss -> fraction 1/4.
-        record_claim_contention(&t, 2, 1);
-        record_claim_contention(&t, 1, 0);
-        let sum = coordinator_sweep(&t, &gh, "2026-12-24T00:01:00Z");
-        assert_eq!(sum["claim_contention"]["claims"], 3, "{sum}");
-        assert_eq!(sum["claim_contention"]["losses"], 1, "{sum}");
-        assert_eq!(sum["claim_contention"]["conflict_fraction"], 0.25, "{sum}");
-        let ev = events(&t);
-        assert_eq!(ev.len(), 1, "{ev:?}");
-        assert_eq!(ev[0]["claims"], 3);
-        assert_eq!(ev[0]["losses"], 1);
-        assert_eq!(ev[0]["conflict_fraction"], 0.25);
-        assert_eq!(ev[0]["interval_end"], "2026-12-24T00:01:00Z");
-        // Idle interval: still exactly one event.
-        let sum = coordinator_sweep(&t, &gh, "2026-12-24T00:02:00Z");
-        assert_eq!(sum["claim_contention"], Value::Null, "{sum}");
-        assert_eq!(events(&t).len(), 1);
-        // Next interval reports only its delta: 1 claim, 3 losses.
-        record_claim_contention(&t, 1, 3);
-        let sum = coordinator_sweep(&t, &gh, "2026-12-24T00:03:00Z");
-        assert_eq!(sum["claim_contention"]["conflict_fraction"], 0.75, "{sum}");
-        let ev = events(&t);
-        assert_eq!(ev.len(), 2, "{ev:?}");
-        assert_eq!(ev[1]["claims"], 1);
-        assert_eq!(ev[1]["losses"], 3);
-        assert_eq!(ev[1]["interval_start"], "2026-12-24T00:01:00Z");
     }
 
     /// Test 4: saturation queues, and the sweep grants FIFO as

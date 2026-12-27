@@ -84,23 +84,9 @@ pub struct RemoteFeedStatus {
     pub reconnect_exhausted: bool,
 }
 
-impl RemoteFeedStatus {
-    /// Whether the remote feed is current and has not exhausted reconnects.
-    #[must_use]
-    pub const fn is_healthy(&self) -> bool {
-        !self.stale && !self.reconnect_exhausted
-    }
-
-    /// Whether the remote feed is currently stale and still eligible to reconnect.
-    #[must_use]
-    pub const fn is_reconnecting(&self) -> bool {
-        self.stale && !self.reconnect_exhausted
-    }
-}
-
 /// A request from the presenter.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     /// Join: the presenter's v1 device manifest, in wire form.
     Hello {
@@ -126,22 +112,9 @@ pub enum Request {
     },
 }
 
-impl Request {
-    /// Wire operation name matching the `#[serde(tag = "op")]` tag.
-    #[must_use]
-    pub const fn op_name(&self) -> &'static str {
-        match self {
-            Self::Hello { .. } => "hello",
-            Self::ReadAfter { .. } => "read_after",
-            Self::PendingAfter { .. } => "pending_after",
-            Self::Submit { .. } => "submit",
-        }
-    }
-}
-
 /// The host's reply to one request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "reply", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "reply", rename_all = "snake_case")]
 pub enum Reply {
     /// The manifest was accepted; these providers are granted.
     Welcome {
@@ -991,126 +964,5 @@ mod tests {
             .join()
             .unwrap_or_else(|payload| std::panic::resume_unwind(payload))?;
         Ok(())
-    }
-
-    #[test]
-    fn remote_feed_status_predicates_and_request_op_names() {
-        let healthy = RemoteFeedStatus {
-            stale: false,
-            reconnect_attempts: 0,
-            reconnect_exhausted: false,
-        };
-        assert!(healthy.is_healthy());
-        assert!(!healthy.is_reconnecting());
-
-        let reconnecting = RemoteFeedStatus {
-            stale: true,
-            reconnect_attempts: 1,
-            reconnect_exhausted: false,
-        };
-        assert!(!reconnecting.is_healthy());
-        assert!(reconnecting.is_reconnecting());
-
-        let exhausted = RemoteFeedStatus {
-            stale: true,
-            reconnect_attempts: 3,
-            reconnect_exhausted: true,
-        };
-        assert!(!exhausted.is_healthy());
-        assert!(!exhausted.is_reconnecting());
-
-        assert_eq!(
-            Request::Hello {
-                device: serde_json::json!({}),
-            }
-            .op_name(),
-            "hello"
-        );
-        assert_eq!(
-            Request::ReadAfter {
-                after: None,
-                max: 1
-            }
-            .op_name(),
-            "read_after"
-        );
-        assert_eq!(
-            Request::PendingAfter { after: Some(2) }.op_name(),
-            "pending_after"
-        );
-        assert_eq!(
-            Request::Submit {
-                frame: serde_json::json!({}),
-            }
-            .op_name(),
-            "submit"
-        );
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_deny_unknown_fields_tests {
-    use super::*;
-
-    #[test]
-    fn remote_request_rejects_unknown_fields() {
-        let valid: Request = serde_json::from_str(r#"{"op":"hello","device":{}}"#).unwrap();
-        assert_eq!(valid.op_name(), "hello");
-
-        let extra_hello = serde_json::from_str::<Request>(
-            r#"{"op":"hello","device":{},"grant_override":["admin"]}"#,
-        )
-        .unwrap_err();
-        assert!(
-            extra_hello.to_string().contains("unknown field"),
-            "unexpected error: {extra_hello}"
-        );
-
-        let extra_read = serde_json::from_str::<Request>(
-            r#"{"op":"read_after","after":1,"max":10,"extra":true}"#,
-        )
-        .unwrap_err();
-        assert!(
-            extra_read.to_string().contains("unknown field"),
-            "unexpected error: {extra_read}"
-        );
-
-        let extra_submit =
-            serde_json::from_str::<Request>(r#"{"op":"submit","frame":{},"bypass_gate":true}"#)
-                .unwrap_err();
-        assert!(
-            extra_submit.to_string().contains("unknown field"),
-            "unexpected error: {extra_submit}"
-        );
-    }
-
-    #[test]
-    fn remote_reply_rejects_unknown_fields() {
-        let valid: Reply =
-            serde_json::from_str(r#"{"reply":"welcome","granted":["world"]}"#).unwrap();
-        assert_eq!(
-            valid,
-            Reply::Welcome {
-                granted: vec!["world".to_owned()],
-            }
-        );
-
-        let extra_welcome = serde_json::from_str::<Reply>(
-            r#"{"reply":"welcome","granted":[],"injected_cap":"root"}"#,
-        )
-        .unwrap_err();
-        assert!(
-            extra_welcome.to_string().contains("unknown field"),
-            "unexpected error: {extra_welcome}"
-        );
-
-        let extra_refused =
-            serde_json::from_str::<Reply>(r#"{"reply":"refused","reason":"denied","extra":1}"#)
-                .unwrap_err();
-        assert!(
-            extra_refused.to_string().contains("unknown field"),
-            "unexpected error: {extra_refused}"
-        );
     }
 }

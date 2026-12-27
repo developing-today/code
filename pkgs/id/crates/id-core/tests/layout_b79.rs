@@ -16,13 +16,10 @@ fn all_named_presets_solve_and_round_trip_through_codec() {
         assert_eq!(decoded, tree);
 
         let slots = solve(&tree, viewport);
-        assert_ne!(slots, [] as [id_core::layout::ResolvedSlot; 0]);
+        assert!(!slots.is_empty());
         assert_eq!(collect_slots(&tree).len(), slots.len());
         assert!(hit_test(&slots, 10, 10).is_some());
-        assert_ne!(
-            split_for_breakpoint(&tree, Breakpoint::SM),
-            [] as [id_core::layout::PageView; 0]
-        );
+        assert!(!split_for_breakpoint(&tree, Breakpoint::SM).is_empty());
     }
     assert!(matches!(
         preset("no-such-preset"),

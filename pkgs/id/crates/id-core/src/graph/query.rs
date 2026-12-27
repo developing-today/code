@@ -50,7 +50,7 @@
 //! too, not the rows already returned. Format-v2 offset cursors are
 //! refused.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use super::cursor::{
@@ -318,8 +318,6 @@ pub fn encode_keyset_disambig_cursor(
 ///
 /// [`CursorError::Mismatch`] on malformed/wrong-query cursors or
 /// [`CursorError::Expired`] on stale frontier, generation, or scope.
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
-#[allow(clippy::type_complexity)] // single-site return pair, documented above - see #30153
 pub fn resume_keyset_maybe_disambig(
     cursor: &Cursor,
     frontier: Frontier,
@@ -404,7 +402,6 @@ pub fn hash_profile_from_tag(tag: u8) -> Option<HashProfile> {
 /// # Errors
 ///
 /// [`QueryError::InvalidPattern`] if encoding fails.
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn canonical_term_bytes(term: &Term) -> Result<Vec<u8>, QueryError> {
     term.to_bytes()
         .map_err(|_| QueryError::InvalidPattern("term exceeds maximum encoded byte length"))
@@ -413,14 +410,14 @@ pub fn canonical_term_bytes(term: &Term) -> Result<Vec<u8>, QueryError> {
 impl StoredAssertion {
     /// Returns this assertion's keyset cursor identity.
     #[must_use]
-    pub const fn assertion_ref(&self) -> AssertionRef {
+    pub fn assertion_ref(&self) -> AssertionRef {
         stored_assertion_ref(self)
     }
 }
 
 /// The cursor identity of `assertion`.
 #[must_use]
-pub const fn stored_assertion_ref(assertion: &StoredAssertion) -> AssertionRef {
+pub fn stored_assertion_ref(assertion: &StoredAssertion) -> AssertionRef {
     let id = assertion.record.content_id();
     AssertionRef {
         graph: *assertion.graph.as_bytes(),
@@ -586,10 +583,10 @@ impl Snapshot {
 
     /// Whether two graph-qualified assertions share one feed support id.
     pub(super) fn has_duplicate_supports(&self) -> bool {
-        let mut seen = HashSet::with_capacity(self.assertions.len());
+        let mut seen = HashMap::with_capacity(self.assertions.len());
         self.assertions.iter().any(|(_, assertion)| {
             let key = (*assertion.record.content_id().digest(), assertion.index);
-            !seen.insert(key)
+            seen.insert(key, ()).is_some()
         })
     }
 
@@ -634,10 +631,6 @@ impl Snapshot {
     }
 
     /// The graphs in this snapshot `policy` may read, ascending.
-    // Same name as the `TriplePatternSource` method below on purpose:
-    // this is the infallible inherent core, and the trait
-    // implementation is the fallible adapter that delegates to it.
-    #[allow(clippy::same_name_method)]
     pub(super) fn readable_graphs(&self, policy: &dyn GraphReadPolicy) -> Vec<[u8; 32]> {
         self.by_graph
             .keys()
@@ -685,10 +678,6 @@ impl Snapshot {
     /// digests. Equals [`Self::frontier`] byte-for-byte when `policy`
     /// may read every graph present in the snapshot, and is completely
     /// invariant to assertions in unreadable graphs.
-    // Same name as the `TriplePatternSource` method below on purpose:
-    // this is the infallible inherent core, and the trait
-    // implementation is the fallible adapter that delegates to it.
-    #[allow(clippy::same_name_method)]
     #[must_use]
     pub fn visible_frontier(&self, policy: &dyn GraphReadPolicy) -> Frontier {
         fold_frontiers(
@@ -880,7 +869,6 @@ fn encode_snapshot_seek(inclusive: bool, at: usize) -> Vec<u8> {
     out
 }
 
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn decode_snapshot_seek(token: &[u8]) -> Result<(bool, usize), QueryError> {
     if token.len() != 9 || token[0] > 1 {
         return Err(QueryError::CursorMismatch);
@@ -1739,40 +1727,40 @@ fn run_inner(
         let mut next = Vec::new();
         let bound = after.as_ref().map(|after| after[position]);
         'rows: for (chosen, bindings, tight) in &partial {
-            if let Some((forced_position, assertion)) = forced_match
-                && forced_position == position
-            {
-                if !policy.may_read(&assertion.graph) {
-                    continue;
-                }
-                let Some(&at) = snapshot.by_id.get(&stored_assertion_ref(assertion)) else {
-                    continue;
-                };
-                let before_resume = bound.is_some_and(|bound| {
-                    *tight
-                        && if position == last {
-                            at <= bound
-                        } else {
-                            at < bound
-                        }
-                });
-                if before_resume {
-                    continue;
-                }
-                scanned += 1;
-                if scanned > profile.max_steps {
-                    return Err(QueryError::BudgetExceeded { scanned });
-                }
-                let mut extended = bindings.clone();
-                if matches(pattern, &snapshot.assertions[at].1, &mut extended) {
-                    let mut path = chosen.clone();
-                    path.push(at);
-                    next.push((path, extended, *tight && Some(at) == bound));
-                    if position == last && next.len() as u64 > wanted {
-                        break 'rows;
+            if let Some((forced_position, assertion)) = forced_match {
+                if forced_position == position {
+                    if !policy.may_read(&assertion.graph) {
+                        continue;
                     }
+                    let Some(&at) = snapshot.by_id.get(&stored_assertion_ref(assertion)) else {
+                        continue;
+                    };
+                    let before_resume = bound.is_some_and(|bound| {
+                        *tight
+                            && if position == last {
+                                at <= bound
+                            } else {
+                                at < bound
+                            }
+                    });
+                    if before_resume {
+                        continue;
+                    }
+                    scanned += 1;
+                    if scanned > profile.max_steps {
+                        return Err(QueryError::BudgetExceeded { scanned });
+                    }
+                    let mut extended = bindings.clone();
+                    if matches(pattern, &snapshot.assertions[at].1, &mut extended) {
+                        let mut path = chosen.clone();
+                        path.push(at);
+                        next.push((path, extended, *tight && Some(at) == bound));
+                        if position == last && next.len() as u64 > wanted {
+                            break 'rows;
+                        }
+                    }
+                    continue;
                 }
-                continue;
             }
             for list in snapshot.candidates(pattern, bindings, &readable, policy) {
                 let from = match bound {

@@ -2,11 +2,8 @@
 
 This document specifies the byte-level boundary between an `id` world host and
 a Roc world compiled for Wasm32. Version 1 is the interface implemented by
-[`host/src/host.zig`](host/src/host.zig), [`platform.roc`](platform.roc) (its
-capability-free `wasm32`-only sibling [`platform-pure.roc`](platform-pure.roc),
-and the `#5957` negative-test fixture [`platform-no-caps.roc`](platform-no-caps.roc)
-which implements the v1 ABI without `RocCap`, `Term`, `Ui`, or `Line`),
-and the import-free guest runner in [`../../crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
+[`host/src/host.zig`](host/src/host.zig), [`platform.roc`](platform.roc), and
+the import-free guest runner in [`../../crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 The Roc platform's module-level functions are described in the
 [world-platform README](README.md).
 
@@ -51,7 +48,7 @@ version getter.
 
 ## Viewer projection contract (pre-v2)
 
-`id_worlds::program_bundle::Viewer` defines the tagged JSON value reserved for
+`id-worlds::program_bundle::Viewer` defines the tagged JSON value reserved for
 future viewer-scoped projection calls:
 
 ```json
@@ -200,11 +197,8 @@ Core runtime providers in the v1 capability protocol include (see [`../../crates
 
 The `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`,
 and `Line` names are the nine platform modules exposed to Roc source by
-`platform.roc`, not runtime request providers (the capability-free `wasm32`-only
-sibling [`platform-pure.roc`](platform-pure.roc) exposes the eight non-capability
-modules and exports 15 `plaza_*` symbols, omitting `RocCap`, `wants`, `roc_wants`,
-and the optional `plaza_wants` export). The full `id-caps` production
-catalog (`PRODUCTION_CATALOG_ENTRIES`, 90 entries) registers 77 runtime
+`platform.roc`, not runtime request providers. The full `id-caps` production
+catalog (`PRODUCTION_CATALOG_ENTRIES`, 63 entries) registers 50 runtime
 providers and 13 `PlatformModule`s (also including `AudioOut`, `LayoutPure`,
 `Qr`, and `Pdf`), plus 2 client-side entries in `CLIENT_CATALOG_ENTRIES`
 (`client.file.read` and `client.notify`). The
@@ -217,31 +211,14 @@ outstanding requests after replay.
 ## Source references
 
 - Export implementation and memory/output ownership: [`host/src/host.zig`](host/src/host.zig).
-- Wasm export list and Roc-to-host declarations: [`platform.roc`](platform.roc)
-  (full 16-symbol capability-enabled platform) and
-  [`platform-pure.roc`](platform-pure.roc) (15-symbol capability-free `wasm32`
-  sibling without `RocCap`/`plaza_wants`).
+- Wasm export list and Roc-to-host declarations: [`platform.roc`](platform.roc).
 - Required/optional export checks, memory marshalling, and result handling:
   [`../../crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 - Full capability protocol specification:
   [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
 - Capability schema, limits, and catalog:
-  [`../../crates/id-caps/src/world_caps.rs`](../../crates/id-caps/src/world_caps.rs),
-  [`../../crates/id-caps/src/world_caps/catalog.rs`](../../crates/id-caps/src/world_caps/catalog.rs),
-  and [`../../crates/id-caps/src/world_caps/client.rs`](../../crates/id-caps/src/world_caps/client.rs).
+  [`../../crates/id-caps/src/world_caps.rs`](../../crates/id-caps/src/world_caps.rs) and
+  [`../../crates/id-caps/src/world_caps/catalog.rs`](../../crates/id-caps/src/world_caps/catalog.rs).
 - Capability execution and result values:
   [`../../crates/id-worlds/src/world/actor.rs`](../../crates/id-worlds/src/world/actor.rs) and
   [`../../crates/id-worlds/src/world/actor/execution/requests.rs`](../../crates/id-worlds/src/world/actor/execution/requests.rs).
-
-## Scope vs cartridge machine adapters (#32083)
-
-Plaza ABI v1 governs **ID/Roc app execution platforms** running ordinary
-compiled Roc/Rust/Zig catalog guests (`init`/`update`/`view`, `records`,
-`wants`, `snapshot`/`restore`). Fixed-capability **cartridge machine
-adapters** under `pkgs/id-explorer/platforms/` (Contract #3, documented in
-`pkgs/id-explorer/platforms/vm-abi-v1.md`) and their declarations under
-`pkgs/id/platforms/fantasy-console/` (`kind = "cartridge-machine"`,
-`roc_app_platform = false`) sit beside Plaza ABI v1 to execute
-machine-specific cartridges, stories, and ROMs; they are not ID/Roc app
-platforms unless separately promoted through `#21467`
-(`id-platform-conformance`).

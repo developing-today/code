@@ -2624,14 +2624,6 @@ mod tests {
         // --bogus` (and the repo-queue argv0 form) returned success.
         let surface = Surface::new(None, fleet_config::Config::default());
         let queue = domain("queue").expect("queue domain exists");
-        // The registry includes queue even when this build carries only
-        // the unavailable stub. Both spellings must refuse extra arguments,
-        // and neither refusal may initialize a worktree marker (#34276).
-        let (invalid, bare) = if cfg!(feature = "queue") {
-            (EXIT_USAGE, EXIT_OK)
-        } else {
-            (EXIT_UNAVAILABLE, EXIT_UNAVAILABLE)
-        };
         for flag in ["--version", "-V"] {
             let initialized = std::cell::Cell::new(false);
             assert_eq!(
@@ -2645,7 +2637,7 @@ mod tests {
                         Ok(None)
                     },
                 ),
-                invalid,
+                EXIT_USAGE,
                 "{flag} must reject a trailing argument"
             );
             assert!(
@@ -2654,8 +2646,8 @@ mod tests {
             );
             assert_eq!(
                 run_domain(&surface, queue, &args(&[flag]), "fleet"),
-                bare,
-                "bare {flag} must honor the compiled queue capability"
+                EXIT_OK,
+                "bare {flag} stays accepted"
             );
         }
     }

@@ -23,7 +23,6 @@ export function appPath(url) {
 }
 
 export function recents(storage) {
-  if (!storage || typeof storage.getItem !== "function") return null;
   const raw = storage.getItem(key);
   if (!raw || raw.length > 8192) return null;
   let rows;
@@ -74,12 +73,8 @@ export function renderRecents(container) {
         const li = document.createElement("li"), link = document.createElement("a");
         link.href = path;
         link.textContent = title(path);
-        let crossOrigin = false;
-        try { crossOrigin = new URL(path, location.href).origin !== location.origin; } catch {}
-        if (crossOrigin) {
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-        }
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
         li.append(link, " · " + new Date(at).toLocaleString());
         list.append(li);
       }

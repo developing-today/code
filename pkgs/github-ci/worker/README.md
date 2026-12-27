@@ -1,10 +1,7 @@
 # github-ci Worker
 
 The GitHub webhook receiver (developing-today/code#5693). It writes
-over the libSQL `/v2/pipeline` client to Cloudflare D1 via the `D1GW`
-service binding (`d1-gateway` Worker, moved from Turso 2026-11-25 in
-`wrangler.toml`, with direct Turso HTTP still supported); it is the
-sole receiver for every fleet repo.
+only to Turso; it is the sole receiver for every fleet repo.
 
 ## Shape
 
@@ -35,19 +32,6 @@ sole receiver for every fleet repo.
   reaches its configured age threshold.
 - `src/mirror.ts` — the #8580 GitHub issue/PR/comment read-model
   mirror (`mirror.sql`).
-- Admin sync-queue endpoints (`src/index.ts`, `src/sync_queue.ts`): both
-  require `Authorization: Bearer <ADMIN_TOKEN>` and fail closed with
-  `503 admin_token_not_configured` when `ADMIN_TOKEN` is unset or
-  `401 unauthorized` on mismatch.
-  - `GET /admin/sync-queue` — lists sync-queue items via
-    `listSyncQueue(env)` (`{ok: true, items}`).
-  - `POST /admin/repair` — accepts an optional JSON object body up to
-    64 KiB (`413 payload_too_large`, `400 bad_json` /
-    `invalid_json_object`) with optional `repos` (array of known
-    `FLEET_REPOS` strings; `400 invalid_repos_list` / `unknown_repo`)
-    and `reset_dead_letter` (boolean, defaults to `true`), enqueues a
-    repair sweep via `enqueueRepairSweep`, and returns
-    `{ok: true, enqueued}`.
 
 ## Broker route (#6925)
 
@@ -65,18 +49,15 @@ agent token → 401 from the broker; both correct → the broker
 answers. Unsetting `EVENTS_BROKER_URL` reverts the sink to the
 direct-Turso INSERT fallback with no code change.
 
-## Writes (D1 via `D1GW` / libSQL — no Postgres anywhere)
+## Writes (Turso only — no Postgres anywhere)
 
 - `workflow_run` → `ci_events` in **fleet-platform**,
   `INSERT OR IGNORE` on `dedupe_key`, `id` unset (dedupe_key is
   the identity; readers use `received_at`).
 - Fleet-repo `push` → head_sha advance in `agent_repo_snapshots`
   (fleet-queue) + a `push` sink event.
-- Fleet-repo `pull_request` / `issues` / `issue_comment` / `sub_issues` /
-  `pull_request_review` / `pull_request_review_comment` / `check_run` /
-  `status` → sink event + `dirty:<repo>` watermark in `agent_watermarks`
-  (fleet-queue) + GitHub mirror upsert (`src/mirror.ts`; `#8580`, `#14170`,
-  `#32402`).
+- Fleet-repo `pull_request` / `issues` → sink event +
+  `dirty:<repo>` watermark in `agent_watermarks` (fleet-queue).
 
 ## Secrets (names only; set with `wrangler secret put`)
 
@@ -91,9 +72,6 @@ broker's own agent token — the value in
 (the #6925 Access service token, vaulted in BWS as
 `cloudflare.access.queue-broker-client-id` /
 `cloudflare.access.queue-broker-client-secret`).
-Optional `ADMIN_TOKEN` enables bearer authentication for
-`GET /admin/sync-queue` and `POST /admin/repair` (both fail closed
-when unset).
 
 ## Run locally
 
@@ -187,17 +165,11 @@ idempotent.
 
 ## GitHub mirror (#8580)
 
-Fleet-repo `issues` / `pull_request` / `issue_comment` / `sub_issues` /
-`pull_request_review` / `pull_request_review_comment` / `check_run` /
-`status` deliveries also upsert the GitHub mirror in **fleet-queue**
-(`src/mirror.ts`; DDL in `mirror.sql`): `github_mirror_issues` (title,
-body hash, state, labels, assignees, comments count, latest agent-note
-pointer), `github_mirror_pull_requests` (+ merged, draft, head/base),
-`github_mirror_pr_comments` (issue and inline review comments; bodies
-stored as `NULL` for non-public repos, `#32402`, `#32234`),
-`github_mirror_pr_reviews` (review states, bodies, and commit IDs),
-`github_mirror_check_summaries` (head-SHA-bound `check_run` / `status`
-summaries; Actions logs and artifacts are never stored), and
+Fleet-repo `issues` / `pull_request` / `issue_comment` deliveries also
+upsert the GitHub mirror in **fleet-queue** (`src/mirror.ts`; DDL in
+`mirror.sql`): `github_mirror_issues` (title, body hash, state, labels,
+assignees, comments count, latest agent-note pointer),
+`github_mirror_pull_requests` (+ merged, draft, head/base), and
 `github_mirror_meta` (per-repo staleness: `last_webhook_at` /
 `last_webhook_event` stamped here; `last_backfill_at` stamped by the
 backfill/repair sweep).
@@ -229,18 +201,3 @@ npm run backfill -- [owner/repo ...]   # default: every FLEET_REPOS repo
 
 Output is one JSON summary line per repo (seen / upserted /
 vanished_deleted / pointers_set / pointers_cleared / unchanged).
-
-## Scheduled CI
-
-The Worker's vitest suite runs in GitHub Actions via
-`.github/workflows/github-ci-worker-tests.yml` (inventoried in
-`doc/fleet-schedule-registry.md` Surface 4) daily at 07:17 UTC
-(`17 7 * * *`) and on `workflow_dispatch` with a 10-minute timeout
-(main tier, no `push` or `pull_request` triggers). It asserts
-`package.json`, `package-lock.json`, and all four suite files under
-`pkgs/github-ci/worker/test/` (`policy.test.ts`, `turso.test.ts`,
-`sink.test.ts`, `worker.test.ts`) exist, then runs `npm ci` and
-`npm test` on Node 24.
-
-Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass
-whenever this schedule or entrypoint changes.

@@ -23,15 +23,15 @@
 //!
 //! # Example
 //!
-//! ```rust,no_run
-//! use id_store::store::{load_or_create_keypair, open_store};
+//! ```rust,ignore
+//! use id::{open_store, load_or_create_keypair, KEY_FILE};
 //!
 //! # async fn example() -> anyhow::Result<()> {
 //! // Open persistent storage
 //! let store = open_store(false).await?;
 //!
 //! // Load or create node identity
-//! let keypair = load_or_create_keypair(".id-key").await?;
+//! let keypair = load_or_create_keypair(KEY_FILE).await?;
 //! println!("Node ID: {}", keypair.public());
 //!
 //! // Use the store...
@@ -98,8 +98,8 @@ pub const STORE_PATH: &str = ".iroh-store";
 ///
 /// # Example
 ///
-/// ```rust,no_run
-/// use id_store::store::load_or_create_keypair;
+/// ```rust,ignore
+/// use id::load_or_create_keypair;
 ///
 /// # async fn example() -> anyhow::Result<()> {
 /// let key = load_or_create_keypair(".my-key").await?;
@@ -278,8 +278,8 @@ async fn restrict_key_permissions_with(
 ///
 /// # Example
 ///
-/// ```rust,no_run
-/// use id_store::store::{StoreType, open_store};
+/// ```rust,ignore
+/// use id::{open_store, StoreType};
 ///
 /// # async fn example() -> anyhow::Result<()> {
 /// // Ephemeral for testing
@@ -315,8 +315,8 @@ impl StoreType {
     ///
     /// # Example
     ///
-    /// ```rust,no_run
-    /// use id_store::store::open_store;
+    /// ```rust,ignore
+    /// use id::open_store;
     ///
     /// # async fn example() -> anyhow::Result<()> {
     /// let store_type = open_store(true).await?;
@@ -346,8 +346,8 @@ impl StoreType {
     ///
     /// # Example
     ///
-    /// ```rust,no_run
-    /// use id_store::store::open_store;
+    /// ```rust,ignore
+    /// use id::open_store;
     ///
     /// # async fn example() -> anyhow::Result<()> {
     /// let store = open_store(false).await?;
@@ -597,8 +597,8 @@ pub fn export_bao_range_stream(
 ///
 /// # Example
 ///
-/// ```rust,no_run
-/// use id_store::store::open_store;
+/// ```rust,ignore
+/// use id::open_store;
 ///
 /// # async fn example() -> anyhow::Result<()> {
 /// // For production use

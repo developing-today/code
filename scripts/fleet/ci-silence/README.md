@@ -62,6 +62,6 @@ issue, fresh stays quiet, an existing tracking issue is updated not
 duplicated, no-runs fires, threshold boundary, newest-run selection,
 and per-repo independence.
 
-The suite runs daily in CI inside [`.github/workflows/scripts-test.yml`](../../../.github/workflows/scripts-test.yml)
+The suite runs daily in CI inside `.github/workflows/scripts-test.yml`
 (`17 7 * * *` UTC + `workflow_dispatch`, #17716); see
-[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (Surface 4).
+`../../../doc/fleet-schedule-registry.md`.

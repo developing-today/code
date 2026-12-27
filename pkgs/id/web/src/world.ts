@@ -28,10 +28,8 @@ import {
 } from "./documents";
 import { loadWorldSnapshot, saveWorldSnapshot, type StoredWorldSnapshot } from "./world-snapshot-store";
 import {
-  documentOfflineReadiness,
   forgetOfflineWorkingSet,
   loadOfflineWorkingSet,
-  offlineReadinessLabel,
   planOfflineWorkingSet,
   observationsFromSelectedResponse,
   saveOfflineWorkingSet,
@@ -644,17 +642,6 @@ function initWorld(): void {
   const renderWorkingSetItems = (plan: OfflineWorkingSetPlan, label?: string) => {
     if (!workingSetResults) return;
     workingSetResults.replaceChildren();
-    // #26251: labelled per-document offline readiness indicator, derived
-    // from the same plan so it flips live as caching completes/evicts.
-    const readiness = documentOfflineReadiness(
-      plan,
-      plan.items.map((item) => item.id),
-    );
-    const indicator = document.createElement("li");
-    indicator.dataset.offlineReadiness = readiness;
-    indicator.setAttribute("aria-label", `Offline readiness: ${offlineReadinessLabel(readiness)}`);
-    indicator.textContent = offlineReadinessLabel(readiness);
-    workingSetResults.append(indicator);
     for (const item of plan.items) {
       const row = document.createElement("li");
       row.textContent = `${item.id}: ${label ?? item.status}`;

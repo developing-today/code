@@ -14,7 +14,6 @@ import (
 	"github.com/developing-today/code/pkgs/mcpx/internal/config"
 	"github.com/developing-today/code/pkgs/mcpx/internal/daemon"
 	"github.com/developing-today/code/pkgs/mcpx/internal/tasks"
-	"github.com/developing-today/code/pkgs/mcpx/internal/testsupport"
 )
 
 func taskStoreDaemon(t *testing.T, dir string) *daemon.Server {
@@ -88,7 +87,7 @@ func waitTaskResult(t *testing.T, store *tasks.Store, id string) {
 }
 
 func TestDuplicateDaemonStartDoesNotRecoverTheActiveTaskStore(t *testing.T) {
-	dir := testsupport.SocketDir(t)
+	dir := t.TempDir()
 	active := taskStoreDaemon(t, dir)
 	if err := active.Listen(0); err != nil {
 		t.Fatalf("active Listen: %v", err)
@@ -120,7 +119,7 @@ func TestDuplicateDaemonStartDoesNotRecoverTheActiveTaskStore(t *testing.T) {
 }
 
 func TestTakeoverOpensTaskStoreAfterPredecessorTaskCompletes(t *testing.T) {
-	dir := testsupport.SocketDir(t)
+	dir := t.TempDir()
 	predecessor := taskStoreDaemon(t, dir)
 	if err := predecessor.Listen(0); err != nil {
 		t.Fatalf("predecessor Listen: %v", err)

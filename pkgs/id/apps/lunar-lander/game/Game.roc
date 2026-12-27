@@ -1,6 +1,4 @@
-import lib.RocText
 import lib.Line
-import lib.RocJson
 import sim.Fixed
 import sim.Kinematics
 import sim.SimSnapshot
@@ -54,6 +52,12 @@ main_engine = Fixed.from_raw(753664)
 
 fuel_burn : I32
 fuel_burn = 6554
+
+bytes_to_str : List(U8) -> Str
+bytes_to_str = |bs| match Str.from_utf8(bs) {
+    Ok(s) => s
+    Err(_) => ""
+}
 
 init_stage : U64, U64, U64 -> Model
 init_stage = |seed, stage, score| {
@@ -175,9 +179,8 @@ advance = |model|
                     model.fuel
                 }
                 next_tick = if model.tick < max_tick { model.tick + 1 } else { max_tick }
-                walled = wall_clamp(body)
-                next = { ..model, body: walled, fuel: fuel, tick: next_tick }
-                x_m = Fixed.to_int(walled.position.x)
+                next = { ..model, body: body, fuel: fuel, tick: next_tick }
+                x_m = Fixed.to_int(body.position.x)
                 ground_raw = match I64.to_i32_try(terrain_height_m(model.stage, x_m) * 65536) {
                     Ok(v) => v
                     Err(_) => 0
@@ -185,7 +188,7 @@ advance = |model|
                 if Fixed.to_raw(body.position.y) > ground_raw {
                     next
                 } else {
-                    impact = { ..walled, position: { ..walled.position, y: Fixed.from_raw(ground_raw) } }
+                    impact = { ..body, position: { ..body.position, y: Fixed.from_raw(ground_raw) } }
                     vx = Fixed.to_raw(impact.velocity.x)
                     vy = Fixed.to_raw(impact.velocity.y)
                     upright = model.angle == 0
@@ -209,21 +212,6 @@ advance = |model|
         }
     }
 
-## The canyon is 29 m wide. Hitting a wall stops sideways drift instead
-## of letting the craft sail off the strip and out of the game.
-wall_clamp : Kinematics.Body -> Kinematics.Body
-wall_clamp = |body| {
-    x = Fixed.to_raw(body.position.x)
-    limit = 14 * 65536
-    if x > limit {
-        { position: { x: Fixed.from_raw(limit), y: body.position.y }, velocity: { x: Fixed.from_raw(0), y: body.velocity.y } }
-    } else if x < -limit {
-        { position: { x: Fixed.from_raw(-limit), y: body.position.y }, velocity: { x: Fixed.from_raw(0), y: body.velocity.y } }
-    } else {
-        body
-    }
-}
-
 indices : U64 -> List(U64)
 indices = |n|
     if n == 0 { [] } else { List.map_with_index(List.repeat(0, n), |_, i| i) }
@@ -234,10 +222,6 @@ parse_step_n = |s| match U64.from_str(s) {
     _ => 0
 }
 
-## One button press / host tick (100 ms) flies six 60 Hz physics ticks.
-advance_n : Model, U64 -> Model
-advance_n = |model, n| List.fold(indices(n), model, |m, _| advance(m))
-
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
     event = Str.trim(raw)
@@ -247,35 +231,27 @@ update = |model, _pid, raw| {
         init_stage(model.seed, model.stage + 1, model.score)
     } else if model.outcome != "flying" {
         model
-    } else if event == "thrust" or event == "w" or event == "\u(1b)[A" {
-        advance_n({ ..model, thrusting: Bool.True }, 6)
-    } else if event == "coast" or event == "o" or event == "\u(1b)[B" {
-        advance_n({ ..model, thrusting: Bool.False }, 6)
-    } else if event == "left" or event == "a" or event == "\u(1b)[D" {
+    } else if event == "thrust" or event == "w" {
+        { ..model, thrusting: Bool.True }
+    } else if event == "coast" or event == "o" {
+        { ..model, thrusting: Bool.False }
+    } else if event == "left" or event == "a" {
         na = if model.angle > -2 { model.angle - 1 } else { -2 }
-        advance_n({ ..model, angle: na }, 6)
-    } else if event == "right" or event == "d" or event == "\u(1b)[C" {
+        { ..model, angle: na }
+    } else if event == "right" or event == "d" {
         na = if model.angle < 2 { model.angle + 1 } else { 2 }
-        advance_n({ ..model, angle: na }, 6)
+        { ..model, angle: na }
     } else if event == "level" or event == "s" {
-        advance_n({ ..model, angle: 0 }, 6)
+        { ..model, angle: 0 }
     } else if event == "tick" or event == "." {
         advance(model)
-    } else if is_tick_event(event) {
-        advance_n(model, 6)
     } else if Str.starts_with(event, "step ") {
-        arg = RocText.text_of(List.drop_first(Str.to_utf8(event), 5))
+        arg = bytes_to_str(List.drop_first(Str.to_utf8(event), 5))
         n = parse_step_n(Str.trim(arg))
         if n > 0 { List.fold(indices(n), model, |m, _| advance(m)) } else { model }
     } else {
         model
     }
-}
-
-is_tick_event : Str -> Bool
-is_tick_event = |event| match RocJson.decode(event) {
-    Ok(doc) => RocJson.get_string_or(doc, "cap", "") == "time.tick"
-    Err(_) => Bool.False
 }
 
 persistence_hint : Model -> Str
@@ -290,12 +266,12 @@ outcome_text : Model -> Str
 outcome_text = |model|
     if model.outcome == "won" { "Mission complete! All 3 stages landed." }
     else if model.outcome == "landed" { "Soft landing (${model.pad_mult.to_str()}x pad)! Send 'next' for Stage ${(model.stage + 1).to_str()}." }
-    else if model.outcome == "crashed" { "Crashed! Land upright (tilt 0) on a pad (_) at <=2 m/s. [Reset] to retry." }
+    else if model.outcome == "crashed" { "Hard landing — send 'reset' to retry." }
     else { "Flying" }
 
 pad_strip : U64, I64 -> Str
 pad_strip = |stage, craft_x| {
-    xs = List.map(indices(29), |i| i.to_i64_wrap() - 14)
+    xs = List.map(indices(21), |i| i.to_i64_wrap() - 10)
     Str.join_with(List.map(xs, |x|
         if x == craft_x { "V" }
         else {
@@ -315,14 +291,7 @@ view = |model| {
     vx = Fixed.to_int(model.body.velocity.x)
     thrust = if model.thrusting { "ON" } else { "OFF" }
     strip = pad_strip(model.stage, x)
-    agl = y - terrain_height_m(model.stage, x)
-    alarm = if model.outcome != "flying" { "" }
-        else if Fixed.to_raw(model.fuel) == 0 { "  NO FUEL!" }
-        else if agl <= 15 and vy < -2 { "  PULL UP!" }
-        else if agl <= 15 and model.angle != 0 { "  LEVEL OUT!" }
-        else if Fixed.to_int(model.fuel) <= 15 { "  LOW FUEL" }
-        else { "" }
-    "LUNAR LANDER  Stage ${model.stage.to_str()}/${max_stages.to_str()}  SCORE ${model.score.to_str()}\nAltitude ${agl.to_str()} m above ground   Vertical speed ${vy.to_str()} m/s${alarm}\nDrift ${x.to_str()} m   Lateral speed ${vx.to_str()} m/s   Tilt ${model.angle.to_str()}\nFuel ${Fixed.to_int(model.fuel).to_str()}   Main engine ${thrust}\n[${strip}]\n${outcome_text(model)}\nButtons: [< Tilt] [^ Thrust] [v Coast] [> Tilt] [Level] [Next] [Reset] — each press flies. Keys w/a/s/d/o + arrows; text: tick, step N. (~ opens terminal)"
+    "LUNAR LANDER  Stage ${model.stage.to_str()}/${max_stages.to_str()}  SCORE ${model.score.to_str()}\nAltitude ${y.to_str()} m   Vertical speed ${vy.to_str()} m/s\nDrift ${x.to_str()} m   Lateral speed ${vx.to_str()} m/s   Tilt ${model.angle.to_str()}\nFuel ${Fixed.to_int(model.fuel).to_str()}   Main engine ${thrust}\n[${strip}]\n${outcome_text(model)}\nControls: thrust/w, coast/o, left/a, right/d, level/s, tick, step N, next, reset."
 }
 
 layout : Model, U64, U64 -> Str
@@ -406,10 +375,8 @@ records = |model| {
     ], ",")
 }
 
-## Real-time flight: the host clock drives the sim while flying, and
-## stops the moment the run ends.
 wants : Model -> Str
-wants = |model| if model.outcome == "flying" { "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}" } else { "{}" }
+wants = |_model| "{}"
 
 # --- FNV-1a checksum-verified snapshot (LL2|...|<fnv16>) ---
 
@@ -417,7 +384,7 @@ sign_ll2 : Str -> Str
 sign_ll2 = |body| {
     bs = Str.to_utf8(body)
     chk = SimSnapshot.hex_u64(SimSnapshot.fnv1a64(bs))
-    "${RocText.text_of(bs)}|${chk}"
+    "${bytes_to_str(bs)}|${chk}"
 }
 
 snapshot : Model -> Str
@@ -454,19 +421,19 @@ is_lower_hex : List(U8) -> Bool
 is_lower_hex = |bs| List.all(bs, |b| (b >= 48 and b <= 57) or (b >= 97 and b <= 102))
 
 u64_b : List(U8) -> U64
-u64_b = |bs| match U64.from_str(RocText.text_of(bs)) {
+u64_b = |bs| match U64.from_str(bytes_to_str(bs)) {
     Ok(value) => value
     Err(_) => 18446744073709551615
 }
 
 i64_b : List(U8) -> I64
-i64_b = |bs| match I64.from_str(RocText.text_of(bs)) {
+i64_b = |bs| match I64.from_str(bytes_to_str(bs)) {
     Ok(value) => value
     Err(_) => 99
 }
 
 fixed_b : List(U8) -> Fixed.Fixed
-fixed_b = |bs| match I64.from_str(RocText.text_of(bs)) {
+fixed_b = |bs| match I64.from_str(bytes_to_str(bs)) {
     Ok(value) => match I64.to_i32_try(value) {
         Ok(raw) => Fixed.from_raw(raw)
         Err(_) => Fixed.from_raw(0)
@@ -486,7 +453,7 @@ restore = |text| {
         body_b = List.sublist(bytes, { start: 0, len: sep_idx })
         if (List.get(bytes, sep_idx) ?? 0) != 124
             or !is_lower_hex(chk_b)
-            or SimSnapshot.hex_u64(SimSnapshot.fnv1a64(body_b)) != RocText.text_of(chk_b)
+            or SimSnapshot.hex_u64(SimSnapshot.fnv1a64(body_b)) != bytes_to_str(chk_b)
         {
             init(0)
         } else {
@@ -505,9 +472,9 @@ restore = |text| {
                         thrusting: thr_b == [49],
                         score: u64_b(score_b),
                         pad_mult: u64_b(pad_b),
-                        outcome: RocText.text_of(out_b),
+                        outcome: bytes_to_str(out_b),
                     }
-                    if valid(candidate) and snapshot(candidate) == RocText.text_of(bytes) { candidate } else { init(0) }
+                    if valid(candidate) and snapshot(candidate) == bytes_to_str(bytes) { candidate } else { init(0) }
                 }
                 _ => init(0)
             }
@@ -608,21 +575,8 @@ expect List.all([0, 1, 2, 17, 99], |seed| {
 ## Seed-derived gusts affect lateral motion without reading host time or entropy.
 expect Fixed.to_raw(advance(init(1)).body.velocity.x) != Fixed.to_raw(advance(init(2)).body.velocity.x)
 
-## The host clock drives flight and stops at the end of the run; a
-## time.tick event advances exactly like a manual tick.
-expect Str.contains(wants(init(0)), "time.tick:100")
-expect update(init(0), 1, "{\"cap\":\"time.tick\"}").tick == 6
-expect {
-    crashed = play(1, ["step 500"])
-    crashed.outcome == "crashed" and wants(crashed) == "{}"
-}
-## Full-tilt flight hits the canyon wall and stays in the game instead
-## of drifting off-strip forever; the run still ends on the ground.
-expect {
-    flown = play(1, ["right", "right", "thrust", "step 500", "step 500", "step 500"])
-    x = Fixed.to_int(flown.body.position.x)
-    x <= 14 and x >= -14 and flown.outcome != "flying" and models_eq(restore(snapshot(flown)), flown)
-}
+## Pure wants() returns literal "{}"
+expect wants(init(0)) == "{}"
 
 ## Rotation & directional thrust steer craft horizontally
 expect {
@@ -746,13 +700,4 @@ expect {
     models_eq(restore(stage_2e18), init(0))
     and models_eq(restore(stage_2pow63), init(0))
     and models_eq(restore(stage_add_ovf), init(0))
-}
-
-## A thrust press flies immediately; holding coast crashes (endgame).
-expect {
-    burned = update(init(1), 1, "thrust")
-    coasted = update(init(1), 1, "coast")
-    fallen = List.fold(List.repeat("coast", 60), init(1), |m, c| update(m, 1, c))
-    burned.tick == 6 and Fixed.to_raw(burned.body.velocity.y) > Fixed.to_raw(coasted.body.velocity.y)
-    and fallen.outcome == "crashed"
 }

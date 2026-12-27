@@ -13,21 +13,6 @@ only an opaque claim code; the credentials are encrypted in the Worker and
 returned once over HTTPS. Never paste the credential values into the agent
 prompt.
 
-## Scheduled CI for the handoff Worker
-
-The handoff Worker test workflow ([`.github/workflows/muse-handoff-worker-tests.yml`](../../.github/workflows/muse-handoff-worker-tests.yml),
-inventoried in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 4) runs daily at 06:13 UTC
-(`13 6 * * *`) and on `workflow_dispatch` with a 10-minute timeout (no `push` or
-`pull_request` triggers). It asserts each file exists and runs the three hermetic
-`node:test` suites with Node 24:
-
-- `scripts/muse/handoff/worker/release-contract.test.mjs`
-- `scripts/muse/handoff/worker/version.test.mjs`
-- `scripts/muse/handoff/worker/workflow-guards.test.mjs`
-
-Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever the
-workflow schedule or entrypoint changes.
-
 The standalone legacy bootstrap still accepts a BWS token by hidden prompt or
 stdin. It also accepts `OP_SERVICE_ACCOUNT_TOKEN`, stores it in
 `~/.config/op/service-account-token` with mode 0600, and restores
@@ -123,9 +108,8 @@ It prints the tag and sha256; update `FLEET_URL`/`FLEET_SHA256` in
 a one-off run).
 
 Publishing is also automated (#14999):
-[`.github/workflows/fleet-static-release.yml`](../../.github/workflows/fleet-static-release.yml) (inventoried in
-[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 4) runs the same script from
-GitHub Actions on a daily schedule (`41 5 * * *`, 05:41 UTC) and on
+`.github/workflows/fleet-static-release.yml` runs the same script from
+GitHub Actions on a daily schedule (05:41 UTC) and on
 `workflow_dispatch`, skipping the build when the target revision's
 release already exists — so the newest fetchable release tracks
 current main without an operator remembering the manual step.

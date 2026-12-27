@@ -7,13 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21500`, `#21506`, `#21512`, `#21519`, `#21460`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27, verified at `b17567ca22`)**: Packets `D1-A`, `D1-C`, and `D1-D` plus related live-query and accelerator slices have landed since the `2026-12-10` snapshot (`6eab8fe82a`):
->
-> - **Packet `D1-A` (`IDEA-0494`, `IDEA-0499`, `#22834`)**: Two-tier local + S3-compatible blob backend landed in `pkgs/id/crates/id-store/src/tiered_blobs.rs` (352 lines: `TieredBlobs`, `ObjectTier`, `WritePolicy`, `TierStats` implementing `BlobBackend` behind `pkgs/id/crates/id-store/src/content_store.rs`, 771 lines), and cross-namespace reachability GC landed in `pkgs/id/crates/id-store/src/shared_blob_reachability.rs` (378 lines: `ReachabilityLedger`, `SweepPlan`, `ReachabilityError`, `MIN_GRACE_SECS = 86_400`, `tier2_key`, `verify_read`; alongside `pkgs/id/crates/id-store/src/graph_gc.rs`, 1,848 lines).
-> - **Packet `D1-C` (`IDEA-0498`) & Packet `D1-D` (`IDEA-0503`)**: Path-set graph reads landed in `pkgs/id/crates/id-core/src/graph/path_set.rs` (516 lines, `#23395`: `GraphPath`, `PathSetRequest`, `PathOutcome`, `MAX_PATHS = 256`, `MAX_HOPS = 16`, `MAX_FAN_OUT = 1024`), and per-namespace revocation-freshness contracts landed in `pkgs/id/crates/id-core/src/graph/read_freshness.rs` (286 lines: `FreshnessContract`, `PositionToken`, `PolicyView`, `FreshnessRefusal`, `FreshnessVerdict`, `check_read`, `ContractTable`).
-> - **Related landed slices**: Live graph subscriptions (`IDEA-0505` / `#21460`) landed in `pkgs/id/crates/id-core/src/graph/live_sub.rs` (1,589 lines) and `pkgs/id/crates/id-core/src/graph/live_query.rs` (2,359 lines); `GraphAcceleratorPort` (`#21500`) first slice landed in `pkgs/id/crates/id-core/src/graph/accelerator.rs` (376 lines); and `StoreProfile` declarations landed in `pkgs/id/crates/id-store/src/port_adapter.rs` (356 lines, `#10174`).
-> - **Still open**: Packet `D1-B` (`IDEA-0496` hosted journal fan-out projection and broker evaluation), Parquet cold-history export (`#21512`), and TOML issue-number backfills (`IDEA-0492`, `IDEA-0493`, `IDEA-0501`).
-
 ## 1. Entry Accounting Table (11 Entries)
 
 | Entry ID    | Tier | Disposition                                           | Target Packet / Existing Issue / Reason                                                                                                                       |

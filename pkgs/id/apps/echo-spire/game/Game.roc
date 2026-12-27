@@ -51,11 +51,6 @@ Model : {
     cleared_rooms : List(U64),
     attempts : U64,
     deaths : U64,
-    run : U64,
-    aborts : U64,
-    hints_used : U64,
-    debt : U64,
-    restarts : U64,
     phase : Str,
     notice : Str,
     overlay_mode : Bool,
@@ -102,18 +97,6 @@ total_rooms = 12
 
 max_ghost_cap : U64
 max_ghost_cap = 64
-
-# Arcade-quarter stakes: a run ends (phase "lost") at this many deaths,
-# hints are capped for the lifetime of the save (debt survives wipe/rematch), and one attempt may last at most this many ticks
-# (waiting/bumping forever to farm a hazard phase times out as a death).
-max_deaths : U64
-max_deaths = 30
-
-max_hints : U64
-max_hints = 24
-
-attempt_tick_cap : U64
-attempt_tick_cap = 99
 
 # ---------------------------------------------------------------------------
 # 12 Handcrafted Deterministic Precision Hazard Rooms (17x9)
@@ -360,7 +343,7 @@ rooms = [
     {
         id: 12,
         name: "Apex Echo",
-        par: 14,
+        par: 28,
         rows: [
             "#################",
             "#....#..E..#....#",
@@ -378,9 +361,7 @@ rooms = [
         ],
         lasers: [
             { x: 4, y1: 2, y2: 6, period: 5, on_len: 2, phase: 2 },
-            # on_len 1 (was 2): with 2 the exit shaft had only 2 safe ticks for a
-            # >=3-tick traverse, making Room 12 (and the game) unwinnable.
-            { x: 8, y1: 2, y2: 6, period: 4, on_len: 1, phase: 0 },
+            { x: 8, y1: 2, y2: 6, period: 4, on_len: 2, phase: 0 },
             { x: 12, y1: 2, y2: 6, period: 5, on_len: 2, phase: 4 },
         ],
     },
@@ -618,47 +599,14 @@ init = |seed| {
         cleared_rooms: [],
         attempts: 0,
         deaths: 0,
-        run: 1,
-        aborts: 0,
-        hints_used: 0,
-        debt: 0,
-        restarts: 0,
         phase: "in_progress",
-        notice: "Room 1: First Spark. Reach E in every room - clear all 12 to win. You have 30 lives; type help for commands.",
+        notice: "Room 1: First Spark. Reach E! (overlay views all attempt ghosts)",
         overlay_mode: Bool.False,
         overlay_ctrl: Overlay.control_init,
         overlay_filter: All,
         history: [],
     }
 }
-
-lives_left : Model -> U64
-lives_left = |m| if m.deaths >= max_deaths { 0 } else { max_deaths - m.deaths }
-
-# Deaths cost more on each rematch run (Run 1: 10, Run 2: 20, ...).
-death_penalty : Model -> U64
-death_penalty = |m| 10 * (if m.run == 0 { 1 } else if m.run > 100 { 100 } else { m.run })
-
-# Lifetime debt: hint/abort/restart charges accumulate in `debt`, survive
-# wipe/rematch/retry-after-loss and snapshot/restore (ES3), block grade S,
-# and are subtracted from every run's score. Hint and restart charges
-# escalate with lifetime use, so farming assists gets dearer, never free.
-hint_cost : Model -> U64
-hint_cost = |m| 5 + m.hints_used
-
-restart_charge : Model -> U64
-restart_charge = |m| 5 + m.restarts
-
-carry_debt : Model, Model -> Model
-carry_debt = |fresh, old|
-    { ..fresh, debt: old.debt, hints_used: old.hints_used, aborts: old.aborts, restarts: old.restarts }
-
-unlocked_room : Model -> U64
-unlocked_room = |m|
-    List.fold(m.cleared_rooms, 1, |acc, rid| if rid + 1 > acc { rid + 1 } else { acc })
-
-next_seed : U64 -> U64
-next_seed = |seed| if seed == 18446744073709551615 { 0 } else { seed + 1 }
 
 respawn_in_room : Model, U64, Str -> Model
 respawn_in_room = |m, room_id, notice| {
@@ -810,100 +758,63 @@ apply_bounce = |room, next_tick, x, y, _unused, collected, steps_left| {
 }
 
 apply_step_outcome : Model, RoomDef, U64, StepOutcome -> Model
-apply_step_outcome = |m, room, next_tick, raw_outcome| {
-    # Attempt clock: still alive at the cap means the attempt times out and
-    # counts as a death; reaching E on the cap tick still clears (below).
-    outcome = match raw_outcome {
-        Alive(st) =>
-            if next_tick >= attempt_tick_cap {
-                Dead({ x: st.x, y: st.y, cause: "timeout" })
-            } else {
-                raw_outcome
-            }
-        _ => raw_outcome
+apply_step_outcome = |m, room, next_tick, outcome| match outcome {
+    Dead(info) => {
+        frames = List.append(m.current_frames, { tick: next_tick, x: info.x, y: info.y, state: "dead" })
+        fail_info : Overlay.FailureInfo
+        fail_info = { tick: next_tick, x: info.x, y: info.y, cause: info.cause }
+        committed = commit_attempt(m, frames, Failed(fail_info))
+        death_notice = "Died (${info.cause}) at t=${U64.to_str(next_tick)} (${I64.to_str(info.x)},${I64.to_str(info.y)}). #${U64.to_str(committed.attempts)} saved to overlay."
+        respawn_in_room({ ..committed, deaths: m.deaths + 1 }, m.room_id, death_notice)
     }
-    match outcome {
-        Dead(info) => {
-            frames = List.append(m.current_frames, { tick: next_tick, x: info.x, y: info.y, state: "dead" })
-            fail_info : Overlay.FailureInfo
-            fail_info = { tick: next_tick, x: info.x, y: info.y, cause: info.cause }
-            committed = commit_attempt(m, frames, Failed(fail_info))
-            deaths = m.deaths + 1
-            if deaths >= max_deaths {
-                {
-                    ..committed,
-                    deaths,
-                    px: info.x,
-                    py: info.y,
-                    attempt_tick: next_tick,
-                    current_frames: frames,
-                    phase: "lost",
-                    notice: "GAME OVER: died (${info.cause}) at t=${U64.to_str(next_tick)} - that was life ${U64.to_str(max_deaths)}/${U64.to_str(max_deaths)}. Cleared ${U64.to_str(List.len(m.cleared_rooms))}/12. Grade F. Type rematch/next to retry Run ${U64.to_str(m.run)} at the same death cost, retry/reset for a fresh same-seed run, or overlay to study your ghosts. Debt ${U64.to_str(m.debt)} carries over.",
-                }
+    ReachedExit(pos) => {
+        frames = List.append(m.current_frames, { tick: next_tick, x: pos.x, y: pos.y, state: "cleared" })
+        committed = commit_attempt(m, frames, Cleared)
+        cleared_rooms = insert_unique_sorted(m.cleared_rooms, m.room_id)
+        best_ticks = set_best_for_room(m.best_ticks, m.room_id, next_tick)
+        all_done = List.len(cleared_rooms) >= total_rooms
+        phase = if all_done { "won" } else { "room_cleared" }
+        par_tag = if next_tick <= room.par { " [PAR!]" } else { "" }
+        msg =
+            if all_done {
+                "APEX CLEARED! All 12 rooms conquered! Last: R${U64.to_str(m.room_id)} in ${U64.to_str(next_tick)}t${par_tag}."
             } else {
-                death_notice = "Died (${info.cause}) at t=${U64.to_str(next_tick)} (${I64.to_str(info.x)},${I64.to_str(info.y)}). #${U64.to_str(committed.attempts)} saved to overlay. Lives left: ${U64.to_str(max_deaths - deaths)}/${U64.to_str(max_deaths)}."
-                respawn_in_room({ ..committed, deaths }, m.room_id, death_notice)
+                "Cleared Room ${U64.to_str(m.room_id)} in ${U64.to_str(next_tick)}t (par ${U64.to_str(room.par)})${par_tag}! Type next, retry, or overlay."
             }
+        {
+            ..committed,
+            px: pos.x,
+            py: pos.y,
+            attempt_tick: next_tick,
+            current_frames: frames,
+            best_ticks,
+            cleared_rooms,
+            phase,
+            notice: msg,
         }
-        ReachedExit(pos) => {
-            frames = List.append(m.current_frames, { tick: next_tick, x: pos.x, y: pos.y, state: "cleared" })
-            committed = commit_attempt(m, frames, Cleared)
-            cleared_rooms = insert_unique_sorted(m.cleared_rooms, m.room_id)
-            best_ticks = set_best_for_room(m.best_ticks, m.room_id, next_tick)
-            all_done = List.len(cleared_rooms) >= total_rooms
-            phase = if all_done { "won" } else { "room_cleared" }
-            par_tag = if next_tick <= room.par { " [PAR!]" } else { "" }
-            msg =
-                if all_done {
-                    "APEX CLEARED! All 12 rooms conquered! Last: R${U64.to_str(m.room_id)} in ${U64.to_str(next_tick)}t${par_tag}. Type rematch/next for Run ${U64.to_str(m.run + 1)} (deaths cost ${U64.to_str(death_penalty({ ..m, run: m.run + 1 }))}), retry to replay this room, or overlay."
-                } else {
-                    "Cleared Room ${U64.to_str(m.room_id)} in ${U64.to_str(next_tick)}t (par ${U64.to_str(room.par)})${par_tag}! Type next, retry, or overlay."
-                }
-            {
-                ..committed,
-                px: pos.x,
-                py: pos.y,
-                attempt_tick: next_tick,
-                current_frames: frames,
-                best_ticks,
-                cleared_rooms,
-                phase,
-                notice: msg,
+    }
+    Alive(st) => {
+        frames = List.append(m.current_frames, { tick: next_tick, x: st.x, y: st.y, state: st.state })
+        msg =
+            if st.notice != "" {
+                st.notice
+            } else if st.state == "bump" {
+                "Blocked by wall."
+            } else {
+                "Tick ${U64.to_str(next_tick)} (${I64.to_str(st.x)},${I64.to_str(st.y)})"
             }
-        }
-        Alive(st) => {
-            frames = List.append(m.current_frames, { tick: next_tick, x: st.x, y: st.y, state: st.state })
-            msg =
-                if st.notice != "" {
-                    st.notice
-                } else if st.state == "bump" {
-                    "Blocked by wall - the tick still passes and hazards move."
-                } else {
-                    "Tick ${U64.to_str(next_tick)} (${I64.to_str(st.x)},${I64.to_str(st.y)})"
-                }
-            {
-                ..m,
-                px: st.x,
-                py: st.y,
-                dashes: st.dashes,
-                collected: st.collected,
-                attempt_tick: next_tick,
-                current_frames: frames,
-                notice: msg,
-            }
+        {
+            ..m,
+            px: st.x,
+            py: st.y,
+            dashes: st.dashes,
+            collected: st.collected,
+            attempt_tick: next_tick,
+            current_frames: frames,
+            notice: msg,
         }
     }
 }
-
-# Moving after a clear starts a replay attempt in the same room (progress,
-# bests and ghosts kept) - say so instead of silently respawning.
-prefix_replay_notice : Model, Model -> Model
-prefix_replay_notice = |before, after|
-    if (before.phase == "room_cleared" or before.phase == "won") and after.phase == "in_progress" {
-        { ..after, notice: "Replay attempt in Room ${U64.to_str(after.room_id)} (progress kept). ${after.notice}" }
-    } else {
-        after
-    }
 
 step_move : Model, I64, I64, Str, Str -> Model
 step_move = |m, dx, dy, state_label, token| {
@@ -927,7 +838,7 @@ step_move = |m, dx, dy, state_label, token| {
             resolve_cell(room, next_tick, tx, ty, base.dashes, base.collected, state_label, 1)
         }
     updated = apply_step_outcome({ ..base, facing_dx, facing_dy, overlay_mode: Bool.False }, room, next_tick, moved)
-    record_history(prefix_replay_notice(m, updated), token)
+    record_history(updated, token)
 }
 
 dash_step_loop : RoomDef, U64, I64, I64, I64, I64, List(Coord), U64 -> StepOutcome
@@ -977,116 +888,43 @@ step_dash = |m| {
     if base.dashes == 0 {
         # Recorded like any other command: it still closes the overlay, and a
         # replay that missed it would open the overlay where play closed it.
-        record_history({ ..base, overlay_mode: Bool.False, notice: "ERROR: No dash charge! Touch * or B to recharge." }, "dash")
+        record_history({ ..base, overlay_mode: Bool.False, notice: "No dash charge! Touch * or B to recharge." }, "dash")
     } else {
         room = get_room(base.room_id)
         next_tick = base.attempt_tick + 1
         outcome = dash_step_loop(room, next_tick, base.px, base.py, base.facing_dx, base.facing_dy, base.collected, 2)
         updated = apply_step_outcome({ ..base, overlay_mode: Bool.False }, room, next_tick, outcome)
-        record_history(prefix_replay_notice(m, updated), "dash")
+        record_history(updated, "dash")
     }
 }
 
-# retry/reset/restart all land here (recorded canonically as "retry" so old
-# tapes replay identically). Abandoning a live attempt is an abort: it is
-# recorded as a failed ghost and costs 5 score, so retrying a tick before a
-# hazard cannot farm a flawless grade. Cleared rooms, bests, ghosts, score
-# setup and the seed are always preserved - only `wipe confirm` erases a run.
-cmd_retry : Model, Str -> Model
-cmd_retry = |m, verb| {
-    if m.phase == "lost" {
-        fresh = carry_debt({ ..init(m.seed), run: m.run }, m)
-        {
-            ..fresh,
-            restarts: m.restarts + 1,
-            debt: m.debt + restart_charge(m),
-            notice: "Fresh Run ${U64.to_str(m.run)} on the same seed: 30 lives, Room 1. Restart #${U64.to_str(m.restarts + 1)} charged ${U64.to_str(restart_charge(m))} debt (total ${U64.to_str(m.debt + restart_charge(m))}); hints/aborts/debt carry over, they are never wiped.",
+cmd_retry : Model -> Model
+cmd_retry = |m| {
+    committed =
+        if m.phase == "in_progress" and m.attempt_tick > 0 {
+            frames = List.append(m.current_frames, { tick: m.attempt_tick, x: m.px, y: m.py, state: "retry" })
+            commit_attempt(m, frames, Failed({ tick: m.attempt_tick, x: m.px, y: m.py, cause: "retry" }))
+        } else {
+            m
         }
-    } else {
-        aborted = m.phase == "in_progress" and m.attempt_tick > 0
-        committed =
-            if aborted {
-                frames = List.append(m.current_frames, { tick: m.attempt_tick, x: m.px, y: m.py, state: "retry" })
-                aborted_model = commit_attempt(m, frames, Failed({ tick: m.attempt_tick, x: m.px, y: m.py, cause: "retry" }))
-                { ..aborted_model, aborts: m.aborts + 1, debt: m.debt + 5 }
-            } else {
-                m
-            }
-        room = get_room(m.room_id)
-        abort_note = if aborted { " Attempt aborted (-5 score, ghost saved)." } else { "" }
-        charged = { ..committed, restarts: m.restarts + 1, debt: committed.debt + restart_charge(m) }
-        next = respawn_in_room(
-            { ..charged, overlay_mode: Bool.False },
-            m.room_id,
-            "${verb} Room ${U64.to_str(m.room_id)}: ${room.name}.${abort_note} Restart #${U64.to_str(m.restarts + 1)} charged ${U64.to_str(restart_charge(m))} debt (total ${U64.to_str(charged.debt)}). Cleared rooms, bests and ghosts kept.",
-        )
-        record_history(next, "retry")
-    }
-}
-
-# rematch/again (and next after won/lost): next run, seed advances and the
-# death penalty escalates. Rejected with an explanation mid-run.
-cmd_rematch : Model -> Model
-cmd_rematch = |m| {
-    if m.phase == "won" {
-        run = m.run + 1
-        fresh = carry_debt({ ..init(next_seed(m.seed)), run }, m)
-        { ..fresh, notice: "Run ${U64.to_str(run)}: same 12 rooms, 30 lives, but deaths now cost ${U64.to_str(death_penalty({ ..m, run }))} score. Debt ${U64.to_str(m.debt)} carries over. Clear all 12 to win again." }
-    } else if m.phase == "lost" {
-        # Loss eases: same run number and death cost (no escalation), but the
-        # retry is counted/charged and lifetime debt/hints/aborts carry.
-        fresh = carry_debt({ ..init(next_seed(m.seed)), run: m.run }, m)
-        {
-            ..fresh,
-            restarts: m.restarts + 1,
-            debt: m.debt + restart_charge(m),
-            notice: "Run ${U64.to_str(m.run)} retried at the same death cost ${U64.to_str(death_penalty(m))}: 30 lives, Room 1. Restart #${U64.to_str(m.restarts + 1)} charged ${U64.to_str(restart_charge(m))} debt (total ${U64.to_str(m.debt + restart_charge(m))}).",
-        }
-    } else {
-        { ..m, notice: "ERROR: Rematch starts the next run only after you win (clear all 12) or lose (30 deaths). Mid-run, retry/reset restarts this room and wipe confirm erases the run. Nothing changed." }
-    }
-}
-
-# wipe is the only full erase, and it needs an explicit confirm; the seed
-# (the setup) is preserved.
-cmd_wipe : Model, Str -> Model
-cmd_wipe = |m, arg| {
-    if arg == "confirm" {
-        fresh = carry_debt(init(m.seed), m)
-        wipe_charge = restart_charge(m) + 20
-        {
-            ..fresh,
-            restarts: m.restarts + 1,
-            debt: m.debt + wipe_charge,
-            notice: "Wiped: fresh Run 1 on the same seed - cleared rooms, bests and ghosts erased, but lifetime debt/hints/aborts survive (wipe charged ${U64.to_str(wipe_charge)}, debt total ${U64.to_str(m.debt + wipe_charge)}). Room 1: First Spark.",
-        }
-    } else if arg == "" {
-        { ..m, notice: "ERROR: wipe needs confirm - it erases cleared rooms, bests and ghosts (seed and lifetime debt kept). Nothing erased yet - type wipe confirm to do it, or retry/reset to restart just this room." }
-    } else {
-        { ..m, notice: "ERROR: Usage: wipe confirm (erases the run, keeps the seed and debt). Got wipe ${arg} - nothing erased." }
-    }
+    room = get_room(m.room_id)
+    next = respawn_in_room({ ..committed, overlay_mode: Bool.False }, m.room_id, "Retried Room ${U64.to_str(m.room_id)}: ${room.name}.")
+    record_history(next, "retry")
 }
 
 cmd_room : Model, U64 -> Model
 cmd_room = |m, target_id| {
-    unlocked = unlocked_room(m)
     if target_id < 1 or target_id > total_rooms {
-        { ..m, notice: "ERROR: Room ${U64.to_str(target_id)} does not exist - choose a room from 1 to 12 (unlocked up to Room ${U64.to_str(unlocked)})." }
-    } else if target_id > unlocked {
-        { ..m, notice: "ERROR: Room ${U64.to_str(target_id)} is locked. Clear Room ${U64.to_str(unlocked)} first (cleared ${U64.to_str(List.len(m.cleared_rooms))}/12). Nothing changed." }
+        { ..m, notice: "Choose a room from 1 to 12." }
     } else {
-        aborted = m.phase == "in_progress" and m.attempt_tick > 0
         committed =
-            if aborted {
+            if m.phase == "in_progress" and m.attempt_tick > 0 {
                 frames = List.append(m.current_frames, { tick: m.attempt_tick, x: m.px, y: m.py, state: "abort" })
-                aborted_model = commit_attempt(m, frames, Failed({ tick: m.attempt_tick, x: m.px, y: m.py, cause: "switch" }))
-                { ..aborted_model, aborts: m.aborts + 1, debt: m.debt + 5 }
+                commit_attempt(m, frames, Failed({ tick: m.attempt_tick, x: m.px, y: m.py, cause: "switch" }))
             } else {
                 m
             }
         room = get_room(target_id)
-        abort_note = if aborted { " Previous attempt aborted (-5 score, ghost saved)." } else { "" }
-        same_note = if target_id == m.room_id { " (restarted the same room)" } else { "" }
         next = respawn_in_room(
             {
                 ..committed,
@@ -1094,7 +932,7 @@ cmd_room = |m, target_id| {
                 overlay_ctrl: Overlay.seek(Overlay.pause(committed.overlay_ctrl), 0),
             },
             target_id,
-            "Room ${U64.to_str(target_id)}: ${room.name} (par ${U64.to_str(room.par)})${same_note}.${abort_note}",
+            "Room ${U64.to_str(target_id)}: ${room.name} (par ${U64.to_str(room.par)}).",
         )
         record_history(next, "room ${U64.to_str(target_id)}")
     }
@@ -1103,7 +941,7 @@ cmd_room = |m, target_id| {
 cmd_next : Model -> Model
 cmd_next = |m| {
     if m.room_id >= total_rooms {
-        { ..m, notice: "ERROR: Already at Room 12 (Apex Echo), cleared ${U64.to_str(List.len(m.cleared_rooms))}/12 - there is no Room 13. Use room <1-12> to revisit an uncleared room or retry to replay this one." }
+        { ..m, notice: "Already at Room 12 (Apex Echo)." }
     } else {
         cmd_room(m, m.room_id + 1)
     }
@@ -1135,10 +973,8 @@ cmd_overlay_toggle = |m| {
     tl = filtered_timeline(m)
     count = List.len(tl.attempts)
     msg =
-        if next_mode and count == 0 {
-            "Overlay ON: no attempts recorded in this room yet - die, retry or clear once and your ghost appears here. Type overlay to return to live play."
-        } else if next_mode {
-            "Overlay ON: ${U64.to_str(count)} ghost(s), filter=${filter_name(m.overlay_filter)}, t=${U64.to_str(Overlay.playhead_tick(m.overlay_ctrl))}/${U64.to_str(Overlay.duration_ticks(tl))}. play/pause/step/scrub/filter/loop/speed drive it."
+        if next_mode {
+            "Overlay ON: ${U64.to_str(count)} ghost(s), filter=${filter_name(m.overlay_filter)}, t=${U64.to_str(Overlay.playhead_tick(m.overlay_ctrl))}/${U64.to_str(Overlay.duration_ticks(tl))}."
         } else {
             "Overlay OFF. Back to live play."
         }
@@ -1148,34 +984,25 @@ cmd_overlay_toggle = |m| {
 cmd_play : Model -> Model
 cmd_play = |m| {
     ctrl = Overlay.play(m.overlay_ctrl)
-    ghost_count = List.len(filtered_timeline(m).attempts)
-    msg =
-        if ghost_count == 0 {
-            "Overlay playing at ${format_speed(ctrl.speed_x100)}, but no attempts are recorded in this room yet - finish or fail an attempt first."
-        } else if m.overlay_ctrl.playing {
-            "Overlay already playing at ${format_speed(ctrl.speed_x100)} (${U64.to_str(ghost_count)} ghost(s)). pause holds it; step/scrub move the playhead."
-        } else {
-            "Overlay playing at ${format_speed(ctrl.speed_x100)} (${U64.to_str(ghost_count)} ghost(s))."
-        }
-    record_history({ ..m, overlay_mode: Bool.True, overlay_ctrl: ctrl, notice: msg }, "play")
+    record_history(
+        { ..m, overlay_mode: Bool.True, overlay_ctrl: ctrl, notice: "Overlay playing at ${format_speed(ctrl.speed_x100)}." },
+        "play",
+    )
 }
 
 cmd_pause : Model -> Model
 cmd_pause = |m| {
     ctrl = Overlay.pause(m.overlay_ctrl)
-    msg =
-        if m.overlay_ctrl.playing {
-            "Overlay paused at tick ${U64.to_str(Overlay.playhead_tick(ctrl))}. play resumes."
-        } else {
-            "Overlay already paused at tick ${U64.to_str(Overlay.playhead_tick(ctrl))}. play resumes; step/scrub move the playhead."
-        }
-    record_history({ ..m, overlay_ctrl: ctrl, notice: msg }, "pause")
+    record_history(
+        { ..m, overlay_ctrl: ctrl, notice: "Overlay paused at tick ${U64.to_str(Overlay.playhead_tick(ctrl))}." },
+        "pause",
+    )
 }
 
 cmd_speed : Model, U64 -> Model
 cmd_speed = |m, speed| {
     if !is_valid_speed(speed) {
-        { ..m, notice: "ERROR: Speed ${U64.to_str(speed)} is not available - valid speeds: 25, 50, 100, 200, 400, 800, 1600 (hundredths, so 100 = 1.00x). Speed unchanged." }
+        { ..m, notice: "Valid speeds: 25, 50, 100, 200, 400, 800, 1600." }
     } else {
         ctrl = Overlay.set_speed_x100(m.overlay_ctrl, speed)
         record_history(
@@ -1190,17 +1017,8 @@ cmd_step = |m, delta| {
     dur = Overlay.duration_ticks(filtered_timeline(m))
     stepped = Overlay.step_ticks(m.overlay_ctrl, delta)
     clamped = Overlay.seek_clamped(stepped, dur, Overlay.playhead_tick(stepped))
-    at = Overlay.playhead_tick(clamped)
-    clamp_note =
-        if (delta < 0 and at == 0) or (delta > 0 and at == dur) {
-            " (clamped to the 0..${U64.to_str(dur)} range)"
-        } else if delta == 0 {
-            " (step 0 moves nothing - try step 1 or step -1)"
-        } else {
-            ""
-        }
     record_history(
-        { ..m, overlay_mode: Bool.True, overlay_ctrl: clamped, notice: "Overlay tick ${U64.to_str(at)}/${U64.to_str(dur)}${clamp_note}." },
+        { ..m, overlay_mode: Bool.True, overlay_ctrl: clamped, notice: "Overlay tick ${U64.to_str(Overlay.playhead_tick(clamped))}/${U64.to_str(dur)}." },
         "step ${I64.to_str(delta)}",
     )
 }
@@ -1209,16 +1027,15 @@ cmd_scrub : Model, U64 -> Model
 cmd_scrub = |m, tick| {
     dur = Overlay.duration_ticks(filtered_timeline(m))
     ctrl = Overlay.seek_clamped(m.overlay_ctrl, dur, tick)
-    clamp_note = if tick > dur { " (clamped: the timeline ends at ${U64.to_str(dur)})" } else { "" }
     record_history(
-        { ..m, overlay_mode: Bool.True, overlay_ctrl: ctrl, notice: "Scrubbed overlay to tick ${U64.to_str(Overlay.playhead_tick(ctrl))}/${U64.to_str(dur)}${clamp_note}." },
+        { ..m, overlay_mode: Bool.True, overlay_ctrl: ctrl, notice: "Scrubbed overlay to tick ${U64.to_str(Overlay.playhead_tick(ctrl))}/${U64.to_str(dur)}." },
         "scrub ${U64.to_str(tick)}",
     )
 }
 
 cmd_filter : Model, Str -> Model
 cmd_filter = |m, name| match parse_filter(name) {
-    Err(_) => { ..m, notice: if name == "" { "ERROR: Usage: filter <all|last25|winners|failures>. Filter unchanged." } else { "ERROR: Unknown filter ${name} - valid filters: all, last25, winners, failures. Filter unchanged." } }
+    Err(_) => { ..m, notice: "Valid filters: all, last25, winners, failures." }
     Ok(f) => {
         tl = Overlay.filter_attempts(active_timeline(m), f)
         dur = Overlay.duration_ticks(tl)
@@ -1243,7 +1060,7 @@ cmd_loop = |m, mode| {
             "loop off",
         )
     } else {
-        { ..m, notice: if mode == "" { "ERROR: Usage: loop <on|off>. Loop unchanged." } else { "ERROR: Unknown loop mode ${mode} - usage: loop <on|off>. Loop unchanged." } }
+        { ..m, notice: "Usage: loop <on|off>." }
     }
 }
 
@@ -1256,16 +1073,17 @@ cmd_tick = |m| {
             { ..m, overlay_ctrl: ctrl, notice: "Overlay tick ${U64.to_str(Overlay.playhead_tick(ctrl))}/${U64.to_str(dur)}." },
             "tick",
         )
-    } else if !m.overlay_mode {
-        { ..m, notice: "ERROR: tick only advances a playing overlay, and the overlay is off. Type overlay, then play." }
     } else {
-        { ..m, notice: "ERROR: tick only advances a playing overlay, and it is paused at tick ${U64.to_str(Overlay.playhead_tick(m.overlay_ctrl))}. Type play, or step/scrub to move by hand." }
+        m
     }
 }
 
 # ---------------------------------------------------------------------------
 # Pure Byte-Based String Helpers (Wasm32 safe — avoids Str.split_on reuse)
 # ---------------------------------------------------------------------------
+
+is_space : U8 -> Bool
+is_space = |b| b == 32 or b == 9 or b == 10 or b == 13
 
 ascii_lower_byte : U8 -> U8
 ascii_lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
@@ -1281,7 +1099,7 @@ trim_left_bytes = |bytes, idx| {
     match List.get(bytes, idx) {
         Err(_) => []
         Ok(b) =>
-            if RocText.is_space(b) {
+            if is_space(b) {
                 trim_left_bytes(bytes, idx + 1)
             } else {
                 List.drop_first(bytes, idx)
@@ -1297,7 +1115,7 @@ trim_right_bytes = |bytes, end| {
         match List.get(bytes, end - 1) {
             Err(_) => []
             Ok(b) =>
-                if RocText.is_space(b) {
+                if is_space(b) {
                     trim_right_bytes(bytes, end - 1)
                 } else {
                     List.take_first(bytes, end)
@@ -1329,10 +1147,7 @@ split_words_lower = |raw| {
     if List.len(bytes) == 0 {
         []
     } else {
-        words = List.keep_if(split_bytes_on(bytes, 32), |w| w != "")
-        # Button labels work exactly as typed, brackets included: "[dash]"
-        # and "[step 1]" drive the same commands as dash / step 1.
-        List.map(words, |w| RocText.text_of(List.keep_if(Str.to_utf8(w), |b| b != 91 and b != 93)))
+        List.keep_if(split_bytes_on(bytes, 32), |w| w != "")
     }
 }
 
@@ -1340,165 +1155,36 @@ split_words_lower = |raw| {
 # Command Dispatcher
 # ---------------------------------------------------------------------------
 
-# Exit gate position in a room (every room has exactly one 'E').
-exit_coord : RoomDef -> Coord
-exit_coord = |room| {
-    found = List.fold([0, 1, 2, 3, 4, 5, 6, 7, 8], { x: 0, y: 0 }, |acc, y|
-        List.fold([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], acc, |a, x|
-            if room_byte(room, x, y) == 69 { { x, y } } else { a }))
-    found
-}
-
-grade_label : Model -> Str
-grade_label = |m| {
-    cleared = List.len(m.cleared_rooms)
-    # S is flawless for the save's lifetime: no deaths this run and zero
-    # debt (any hint/abort/restart/wipe ever blocks it). A loss is grade F
-    # however many rooms were cleared before the 30th death.
-    if m.phase == "lost" { "F" }
-    else if cleared == 12 and m.deaths == 0 and m.debt == 0 { "S" }
-    else if cleared == 12 { "A" }
-    else if cleared >= 8 { "B" }
-    else if cleared >= 4 { "C" }
-    else if cleared >= 1 { "D" }
-    else { "-" }
-}
-
-# Hazard on a neighbouring cell next tick: name it before stepping.
-danger_line : Model -> Str
-danger_line = |m| {
-    room = get_room(m.room_id)
-    tick = m.attempt_tick + 1
-    spots = [
-        { x: m.px - 1, y: m.py, dir: "left" },
-        { x: m.px + 1, y: m.py, dir: "right" },
-        { x: m.px, y: m.py - 1, dir: "up" },
-        { x: m.px, y: m.py + 1, dir: "down" },
-    ]
-    hits = List.keep_if(spots, |sp| match hazard_at(room, tick, sp.x, sp.y) {
-        Ok(_) => Bool.True
-        Err(_) => Bool.False
-    })
-    if List.is_empty(hits) {
-        ""
-    } else {
-        "DANGER next tick: ${Str.join_with(List.map(hits, |sp| sp.dir), "/")}"
-    }
-}
-
-hint_line : Model -> Str
-hint_line = |m| {
-    room = get_room(m.room_id)
-    exit = exit_coord(room)
-    dx = exit.x - m.px
-    dy = exit.y - m.py
-    horiz = if dx > 0 { "${I64.to_str(dx)} right" } else if dx < 0 { "${I64.to_str(0 - dx)} left" } else { "aligned x" }
-    vert = if dy > 0 { "${I64.to_str(dy)} down" } else if dy < 0 { "${I64.to_str(0 - dy)} up" } else { "aligned y" }
-    dash = if m.dashes > 0 { "dash ready" } else { "dash empty - find * or B" }
-    danger = danger_line(m)
-    danger_note = if danger == "" { "" } else { " ${danger}." }
-    "Exit ${horiz}, ${vert}; par ${U64.to_str(room.par)}t, tick ${U64.to_str(m.attempt_tick)}/${U64.to_str(attempt_tick_cap)}; ${dash}.${danger_note} (No route is given - read the hazards.)"
-}
-
-# Hint debt escalates (5, 6, 7, ... by lifetime use), is capped at
-# max_hints for the save's lifetime, survives wipe/rematch/restore, and is
-# tape-recorded so a snapshot cannot refund it. It never gives a route.
-cmd_hint : Model -> Model
-cmd_hint = |m| {
-    if m.phase == "won" or m.phase == "lost" {
-        { ..m, notice: "ERROR: No hint needed - the run is over. Type rematch/next, retry/reset for a fresh same-seed run, or overlay to study your ghosts. Nothing charged." }
-    } else if m.hints_used >= max_hints {
-        { ..m, notice: "ERROR: Hint cap reached (${U64.to_str(max_hints)} lifetime) - no hint given and nothing charged. Wipe/rematch do not reset the cap." }
-    } else {
-        used = m.hints_used + 1
-        cost = hint_cost(m)
-        record_history(
-            { ..m, hints_used: used, debt: m.debt + cost, notice: "Hint (-${U64.to_str(cost)} debt, ${U64.to_str(used)}/${U64.to_str(max_hints)} lifetime used, debt total ${U64.to_str(m.debt + cost)}): ${hint_line(m)}" },
-            "hint",
-        )
-    }
-}
-
-help_text : Str
-help_text = "Commands (case-insensitive; button labels work exactly as typed, brackets included; text box and ~ terminal drive the same commands): left/right/up/down (l/r/u/d, WASD, arrows ^<v>, north/south/east/west, jump), dash (space), wait (.) | hint (escalating debt 5,6,7..., cap ${U64.to_str(max_hints)} lifetime, survives wipe/rematch), retry/reset/restart (restart room, progress kept; counted and charged escalating debt, aborting a live attempt +5 debt), next, rematch/again (after win: harder run; after loss: same-cost retry, charged), room <1-12 unlocked>, score/status, help | overlay, play, pause, speed <25|50|100|200|400|800|1600>, step <n>, scrub <tick>, filter <all|last25|winners|failures>, loop <on|off>, tick | wipe confirm (erase run, seed and lifetime debt kept). Goal: reach E in all 12 rooms before 30 deaths (loss = grade F); one attempt lasts at most ${U64.to_str(attempt_tick_cap)} ticks."
-
-is_zero_arg_cmd : Str -> Bool
-is_zero_arg_cmd = |cmd|
-    cmd == "left" or cmd == "l" or cmd == "a" or cmd == "<" or cmd == "west" or
-        cmd == "right" or cmd == "r" or cmd == "d" or cmd == ">" or cmd == "east" or
-        cmd == "up" or cmd == "u" or cmd == "w" or cmd == "jump" or cmd == "^" or cmd == "north" or
-        cmd == "down" or cmd == "s" or cmd == "v" or cmd == "south" or
-        cmd == "dash" or cmd == "space" or cmd == "wait" or cmd == "." or
-        cmd == "hint" or cmd == "?" or cmd == "help" or cmd == "commands" or
-        cmd == "retry" or cmd == "reset" or cmd == "restart" or
-        cmd == "next" or cmd == "rematch" or cmd == "again" or
-        cmd == "overlay" or cmd == "play" or cmd == "pause" or cmd == "tick" or
-        cmd == "score" or cmd == "status"
-
-is_one_arg_cmd : Str -> Bool
-is_one_arg_cmd = |cmd|
-    cmd == "room" or cmd == "speed" or cmd == "step" or cmd == "scrub" or
-        cmd == "filter" or cmd == "loop" or cmd == "wipe"
-
-is_move_cmd : Str -> Bool
-is_move_cmd = |cmd|
-    cmd == "left" or cmd == "l" or cmd == "a" or cmd == "<" or cmd == "west" or
-        cmd == "right" or cmd == "r" or cmd == "d" or cmd == ">" or cmd == "east" or
-        cmd == "up" or cmd == "u" or cmd == "w" or cmd == "jump" or cmd == "^" or cmd == "north" or
-        cmd == "down" or cmd == "s" or cmd == "v" or cmd == "south" or
-        cmd == "dash" or cmd == "space" or cmd == "wait" or cmd == "."
-
 update : Model, U64, Str -> Model
 update = |m, _pid, raw| {
     words = split_words_lower(raw)
     match List.get(words, 0) {
-        Err(_) => { ..m, notice: "ERROR: No command given - nothing happened. Move with left/right/up/down (or the Buttons row), dash, wait, or type help for every command." }
+        Err(_) => m
         Ok(cmd) => {
             arg1 = match List.get(words, 1) {
                 Ok(a) => a
                 Err(_) => ""
             }
-            extra_args = (is_zero_arg_cmd(cmd) and List.len(words) > 1) or (is_one_arg_cmd(cmd) and List.len(words) > 2)
-            if extra_args {
-                { ..m, notice: "ERROR: Too many words for '${cmd}' - nothing happened. Type help for exact forms (e.g. room 2, step -1, wipe confirm)." }
-            } else if m.phase == "lost" and (is_move_cmd(cmd) or cmd == "room") {
-                { ..m, notice: "ERROR: GAME OVER - '${cmd}' cannot move a finished run. Type rematch/next to retry at the same death cost, retry/reset for a fresh same-seed run, overlay to study your ghosts, or wipe confirm to erase. Nothing changed." }
-            } else if cmd == "left" or cmd == "l" or cmd == "a" or cmd == "<" or cmd == "west" {
+            if cmd == "left" or cmd == "l" or cmd == "a" {
                 step_move(m, -1, 0, "run", "left")
-            } else if cmd == "right" or cmd == "r" or cmd == "d" or cmd == ">" or cmd == "east" {
+            } else if cmd == "right" or cmd == "r" or cmd == "d" {
                 step_move(m, 1, 0, "run", "right")
-            } else if cmd == "up" or cmd == "u" or cmd == "w" or cmd == "jump" or cmd == "^" or cmd == "north" {
+            } else if cmd == "up" or cmd == "u" or cmd == "w" or cmd == "jump" {
                 step_move(m, 0, -1, "jump", "up")
-            } else if cmd == "down" or cmd == "s" or cmd == "v" or cmd == "south" {
+            } else if cmd == "down" or cmd == "s" {
                 step_move(m, 0, 1, "fall", "down")
             } else if cmd == "dash" or cmd == "space" {
                 step_dash(m)
             } else if cmd == "wait" or cmd == "." {
                 step_move(m, 0, 0, "wait", "wait")
-            } else if cmd == "hint" or cmd == "?" {
-                cmd_hint(m)
-            } else if cmd == "help" or cmd == "commands" {
-                { ..m, notice: help_text }
-            } else if cmd == "score" or cmd == "status" {
-                { ..m, notice: "Run ${U64.to_str(m.run)}: score ${U64.to_str(score(m))}, grade ${grade_label(m)}, cleared ${U64.to_str(List.len(m.cleared_rooms))}/12, lives ${U64.to_str(lives_left(m))}/${U64.to_str(max_deaths)}, deaths ${U64.to_str(m.deaths)} (-${U64.to_str(death_penalty(m))} each), aborts ${U64.to_str(m.aborts)}, hints ${U64.to_str(m.hints_used)}/${U64.to_str(max_hints)} lifetime, restarts ${U64.to_str(m.restarts)}, debt ${U64.to_str(m.debt)} (subtracted, survives wipe/rematch). Phase: ${m.phase}." }
-            } else if cmd == "wipe" {
-                cmd_wipe(m, arg1)
             } else if cmd == "retry" {
-                cmd_retry(m, "Retried")
-            } else if cmd == "reset" {
-                cmd_retry(m, "Reset")
-            } else if cmd == "restart" {
-                cmd_retry(m, "Restarted")
-            } else if cmd == "rematch" or cmd == "again" {
-                cmd_rematch(m)
-            } else if cmd == "next" and (m.phase == "won" or m.phase == "lost") {
-                cmd_rematch(m)
+                cmd_retry(m)
             } else if cmd == "next" {
                 cmd_next(m)
             } else if cmd == "room" {
                 match U64.from_str(arg1) {
                     Ok(n) => cmd_room(m, n)
-                    Err(_) => { ..m, notice: if arg1 == "" { "ERROR: Usage: room <1-12> for an unlocked room (e.g. room 1). Nothing changed." } else { "ERROR: Room '${arg1}' is not a number - usage: room <1-12> for an unlocked room. Nothing changed." } }
+                    Err(_) => { ..m, notice: "Usage: room <1-12>." }
                 }
             } else if cmd == "overlay" {
                 cmd_overlay_toggle(m)
@@ -1508,18 +1194,18 @@ update = |m, _pid, raw| {
                 cmd_pause(m)
             } else if cmd == "speed" {
                 match U64.from_str(arg1) {
-                    Ok(sp) => cmd_speed(m, sp)
-                    Err(_) => { ..m, notice: if arg1 == "" { "ERROR: Usage: speed <25|50|100|200|400|800|1600> (hundredths; 100 = 1.00x). Speed unchanged." } else { "ERROR: Speed '${arg1}' is not a number - usage: speed <25|50|100|200|400|800|1600>. Speed unchanged." } }
+                    Ok(s) => cmd_speed(m, s)
+                    Err(_) => { ..m, notice: "Usage: speed <25|50|100|200|400|800|1600>." }
                 }
             } else if cmd == "step" {
                 match I64.from_str(arg1) {
                     Ok(n) => cmd_step(m, n)
-                    Err(_) => { ..m, notice: if arg1 == "" { "ERROR: Usage: step <n> (e.g. step 1, step -2). Playhead unchanged." } else { "ERROR: Step '${arg1}' is not a signed number - usage: step <n> (e.g. step 1, step -2). Playhead unchanged." } }
+                    Err(_) => { ..m, notice: "Usage: step <n>." }
                 }
             } else if cmd == "scrub" {
                 match U64.from_str(arg1) {
                     Ok(t) => cmd_scrub(m, t)
-                    Err(_) => { ..m, notice: if arg1 == "" { "ERROR: Usage: scrub <tick> (clamped to the timeline). Playhead unchanged." } else { "ERROR: Scrub '${arg1}' is not a tick number - usage: scrub <tick>. Playhead unchanged." } }
+                    Err(_) => { ..m, notice: "Usage: scrub <tick>." }
                 }
             } else if cmd == "filter" {
                 cmd_filter(m, arg1)
@@ -1528,7 +1214,7 @@ update = |m, _pid, raw| {
             } else if cmd == "tick" {
                 cmd_tick(m)
             } else {
-                { ..m, notice: "ERROR: Unknown command '${cmd}' - nothing happened. Type help for every command; button labels work exactly as typed (e.g. [dash])." }
+                { ..m, notice: "Unknown command. Try: l/r/u/d, dash, wait, room <1-12>, retry, next, overlay." }
             }
         }
     }
@@ -1626,13 +1312,6 @@ timeline_bar = |tick, dur| {
     "[${Str.join_with(cells, "")}]"
 }
 
-# State-aware verbatim buttons: every label is an exact command the parser
-# accepts in this state; spent/invalid actions (empty dash, capped hint,
-# locked next, bare wipe, play while playing, step past either end) hide.
-buttons_row : List(Str) -> Str
-buttons_row = |labels|
-    "Buttons: ${Str.join_with(List.map(labels, |label| "[${label}]"), " ")}"
-
 view_overlay : Model, RoomDef -> Str
 view_overlay = |m, room| {
     tl = filtered_timeline(m)
@@ -1659,13 +1338,8 @@ view_overlay = |m, room| {
     } else {
         Str.join_with(legend_rows, "\n")
     }
-    hint = "G:active W:wait C:clear X/x:fail 2+:overlap | typed: speed <25|50|100|200|400|800|1600> scrub <tick> filter <all|last25|winners|failures> loop <on|off> tick"
-    goal = "GOAL: study every attempt ghost at once, then overlay off and beat the room. DANGER: X/x marks where attempts died."
-    play_btn = if m.overlay_ctrl.playing { ["pause"] } else if dur > 0 { ["play"] } else { [] }
-    back_btn = if clamped_tick > 0 { ["step -1"] } else { [] }
-    fwd_btn = if clamped_tick < dur { ["step 1"] } else { [] }
-    buttons = buttons_row(List.concat(List.concat(play_btn, back_btn), List.concat(fwd_btn, ["overlay", "help"])))
-    "${header}\n${bar}\n${hud}\n${grid}\n${legend}\n${m.notice}\n${goal}\n${hint}\n${buttons}"
+    hint = "G:active W:wait C:clear X/x:fail 2+:overlap | play pause speed step scrub filter loop overlay"
+    "${header}\n${bar}\n${hud}\n${grid}\n${legend}\n${m.notice}\n${hint}"
 }
 
 view_play : Model, RoomDef -> Str
@@ -1675,37 +1349,13 @@ view_play = |m, room| {
     dash_str = if m.dashes > 0 { "READY" } else { "EMPTY" }
     ghost_count = List.len(active_timeline(m).attempts)
     header = "ECHO SPIRE  Room ${U64.to_str(room.id)}/12: ${room.name}  par ${U64.to_str(room.par)}  best ${best_str}"
-    stats = "Run ${U64.to_str(m.run)}  Score ${U64.to_str(score(m))}  Grade ${grade_label(m)}  Lives ${U64.to_str(lives_left(m))}/${U64.to_str(max_deaths)}  Tick ${U64.to_str(m.attempt_tick)}/${U64.to_str(attempt_tick_cap)}  Dash:${dash_str}  Cleared:${U64.to_str(List.len(m.cleared_rooms))}/12  Att:${U64.to_str(m.attempts)}  Deaths:${U64.to_str(m.deaths)}  Aborts:${U64.to_str(m.aborts)}  Hints:${U64.to_str(m.hints_used)}/${U64.to_str(max_hints)}  Debt:${U64.to_str(m.debt)}  Restarts:${U64.to_str(m.restarts)}  Ghosts:${U64.to_str(ghost_count)}${if m.phase == "won" { "  APEX CLEARED" } else if m.phase == "lost" { "  GAME OVER" } else { "" }}"
+    stats = "Tick ${U64.to_str(m.attempt_tick)}  Dash:${dash_str}  Cleared:${U64.to_str(List.len(m.cleared_rooms))}/12  Att:${U64.to_str(m.attempts)}  Deaths:${U64.to_str(m.deaths)}  Ghosts:${U64.to_str(ghost_count)}"
     grid = Str.join_with(
         List.map([0, 1, 2, 3, 4, 5, 6, 7, 8], |y| render_play_row(m, room, y)),
         "\n",
     )
-    hint = "Text (same commands in text box / ~ terminal): l/r/u/d WASD arrows dash wait | room <unlocked> retry/reset next rematch overlay score help wipe confirm"
-    dash_btn = if m.dashes > 0 or m.phase == "room_cleared" { ["dash"] } else { [] }
-    hint_btn = if m.hints_used < max_hints { ["hint"] } else { [] }
-    retry_btn = if m.attempt_tick > 0 or m.phase == "room_cleared" { ["retry"] } else { [] }
-    next_btn = if m.room_id < total_rooms and m.room_id + 1 <= unlocked_room(m) { ["next"] } else { [] }
-    buttons =
-        if m.phase == "won" or m.phase == "lost" {
-            buttons_row(["rematch", "retry", "overlay", "help", "wipe confirm"])
-        } else {
-            buttons_row(List.concat(
-                List.concat(["up", "left", "down", "right"], dash_btn),
-                List.concat(List.concat(["wait"], hint_btn), List.concat(retry_btn, List.concat(next_btn, ["overlay", "help"]))),
-            ))
-        }
-    goal =
-        if m.phase == "won" {
-            "GOAL: Apex cleared - rematch/next starts Run ${U64.to_str(m.run + 1)} (deaths cost ${U64.to_str(death_penalty({ ..m, run: m.run + 1 }))}); retry replays this room; wipe confirm erases progress, never debt."
-        } else if m.phase == "lost" {
-            "GOAL: Game over (grade F) - rematch/next retries Run ${U64.to_str(m.run)} at the same death cost (charged); retry/reset starts a fresh same-seed Run ${U64.to_str(m.run)} (charged); wipe confirm erases progress but never debt."
-        } else {
-            "GOAL: Reach E in Room ${U64.to_str(room.id)}/12 (par ${U64.to_str(room.par)}t, +50 score at/under par); clear all 12 rooms to win before your ${U64.to_str(max_deaths)} lives run out."
-        }
-    danger_static = "DANGER: ^ spikes, S saws and | lasers kill (1 life, -${U64.to_str(death_penalty(m))} score); : is a safe laser; aborting a live attempt +5 debt, hint debt escalates 5,6,7... (cap ${U64.to_str(max_hints)} lifetime), restart debt escalates and survives wipe/rematch, attempt limit ${U64.to_str(attempt_tick_cap)} ticks."
-    danger = danger_line(m)
-    danger_row = if danger == "" { "" } else { "\n${danger}" }
-    "${header}\n${stats}\n${grid}\n${m.notice}${danger_row}\n${goal}\n${danger_static}\n${hint}\n${buttons}"
+    hint = "WASD/l/r/u/d/jump  dash/space  wait/. | room <1-12>  retry  next  overlay"
+    "${header}\n${stats}\n${grid}\n${m.notice}\n${hint}"
 }
 
 view : Model -> Str
@@ -1722,27 +1372,20 @@ layout : Model, U64, U64 -> Str
 layout = |m, _width, _height| view(m)
 
 wants : Model -> Str
-wants = |_m| "{}"
+wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"
 
 # ---------------------------------------------------------------------------
 # Scoring & Canonical JSON / ID-Graph Export (`records`)
 # ---------------------------------------------------------------------------
 
 score : Model -> U64
-score = |m| {
-    base = List.fold(m.cleared_rooms, 0, |acc, rid| {
+score = |m|
+    List.fold(m.cleared_rooms, 0, |acc, rid| {
         room = get_room(rid)
         best = best_for_room(m, rid)
         par_bonus = if best > 0 and best <= room.par { 50 } else { 0 }
         acc + 100 + par_bonus
     })
-    # Penalties saturate at zero: deaths cost death_penalty each this run
-    # (10 on Run 1, escalating per won rematch) plus lifetime debt (hints,
-    # aborts, restarts, wipes), which no reset can refund.
-    capped = |count, per| if count > 1000 { 1000 * per } else { count * per }
-    penalty = capped(m.deaths, death_penalty(m)) + (if m.debt > 1000000 { 1000000 } else { m.debt })
-    if base > penalty { base - penalty } else { 0 }
-}
 
 quote_json : Str -> Str
 quote_json = |text| {
@@ -1789,13 +1432,6 @@ records = |m| {
         "\"par\":${U64.to_str(room.par)}",
         "\"attempts\":${U64.to_str(m.attempts)}",
         "\"deaths\":${U64.to_str(m.deaths)}",
-        "\"run\":${U64.to_str(m.run)}",
-        "\"livesLeft\":${U64.to_str(lives_left(m))}",
-        "\"maxDeaths\":${U64.to_str(max_deaths)}",
-        "\"aborts\":${U64.to_str(m.aborts)}",
-        "\"hintsUsed\":${U64.to_str(m.hints_used)}",
-        "\"debt\":${U64.to_str(m.debt)}",
-        "\"restarts\":${U64.to_str(m.restarts)}",
         "\"clearedRooms\":[${cleared_json}]",
         "\"clearedCount\":${U64.to_str(cleared_count)}",
         "\"totalRooms\":${U64.to_str(total_rooms)}",
@@ -1814,103 +1450,44 @@ records = |m| {
 # Snapshot / Restore (Deterministic Canonical Replay Tape)
 # ---------------------------------------------------------------------------
 
-# ES3 adds lifetime debt/hints/aborts/restarts totals so a wipe/rematch
-# cannot shed penalties through save/restore. ES2 (seed+run+tape) and ES1
-# (seed+tape, run = 1) still restore; their debt is whatever the tape
-# itself accrues on replay (a legacy post-wipe empty tape has none left to
-# recover). Canonical tokens are unchanged, so old tapes replay to the
-# same history. One legacy exception: ES1 had no lives limit, so an ES1
-# tape with more than max_deaths deaths now ends at game over mid-tape -
-# accept that replay instead of rejecting the whole save. Forged totals
-# are bounded to reachable ranges and debt must cover the minimum the
-# hint/abort/restart counts imply, or the save is rejected.
 snapshot : Model -> Str
 snapshot = |m|
-    "ES3|${U64.to_str(m.seed)}|${U64.to_str(m.run)}|${U64.to_str(m.debt)}|${U64.to_str(m.hints_used)}|${U64.to_str(m.aborts)}|${U64.to_str(m.restarts)}|${Str.join_with(m.history, ";")}"
-
-legacy_snapshot : Model -> Str
-legacy_snapshot = |m|
     "ES1|${U64.to_str(m.seed)}|${Str.join_with(m.history, ";")}"
-
-es2_snapshot : Model -> Str
-es2_snapshot = |m|
-    "ES2|${U64.to_str(m.seed)}|${U64.to_str(m.run)}|${Str.join_with(m.history, ";")}"
-
-# Minimum debt a given lifetime count set must have accrued: hints cost
-# 5,6,7..., restarts 5,6,7..., aborts 5 flat (wipes only add more).
-min_debt : U64, U64, U64 -> U64
-min_debt = |hints, aborts, restarts| {
-    hint_sum = if hints == 0 { 0 } else { 5 * hints + hints * (hints - 1) / 2 }
-    restart_sum = if restarts == 0 { 0 } else { 5 * restarts + restarts * (restarts - 1) / 2 }
-    hint_sum + 5 * aborts + restart_sum
-}
-
-num_or_huge : Str -> U64
-num_or_huge = |text| match U64.from_str(text) {
-    Ok(n) => n
-    Err(_) => 18446744073709551615
-}
 
 restore : Str -> Model
 restore = |raw| {
     parts = split_bytes_on(Str.to_utf8(raw), 124) # '|'
-    part = |idx| match List.get(parts, idx) {
-        Ok(v) => v
-        Err(_) => ""
-    }
-    ver = part(0)
-    valid_shape = (ver == "ES1" and List.len(parts) == 3) or (ver == "ES2" and List.len(parts) == 4) or (ver == "ES3" and List.len(parts) == 8)
-    if !valid_shape {
+    if List.len(parts) != 3 {
         init(0)
     } else {
-        run = if ver == "ES1" { 1 } else { num_or_huge(part(2)) }
-        tape = if ver == "ES1" { part(2) } else if ver == "ES2" { part(3) } else { part(7) }
-        match U64.from_str(part(1)) {
-            Err(_) => init(0)
-            Ok(seed) =>
-                if run == 0 or run > 99 {
-                    init(0)
-                } else {
+        ver = match List.get(parts, 0) {
+            Ok(v) => v
+            Err(_) => ""
+        }
+        seed_str = match List.get(parts, 1) {
+            Ok(s) => s
+            Err(_) => ""
+        }
+        tape = match List.get(parts, 2) {
+            Ok(t) => t
+            Err(_) => ""
+        }
+        if ver != "ES1" {
+            init(0)
+        } else {
+            match U64.from_str(seed_str) {
+                Err(_) => init(0)
+                Ok(seed) => {
+                    start = init(seed)
                     cmds = if tape == "" {
                         []
                     } else {
                         split_bytes_on(Str.to_utf8(tape), 59) # ';'
                     }
-                    replayed = List.fold(cmds, { ..init(seed), run }, |acc, cmd| update(acc, 1, cmd))
-                    if ver == "ES3" {
-                        total_debt = num_or_huge(part(3))
-                        total_hints = num_or_huge(part(4))
-                        total_aborts = num_or_huge(part(5))
-                        total_restarts = num_or_huge(part(6))
-                        bounded = total_hints <= max_hints and total_aborts <= 100000 and total_restarts <= 100000 and total_debt <= 10000000000 and total_debt >= min_debt(total_hints, total_aborts, total_restarts)
-                        counts_ok = total_hints >= replayed.hints_used and total_aborts >= replayed.aborts and total_restarts >= replayed.restarts
-                        if !bounded or !counts_ok {
-                            init(0)
-                        } else {
-                            # Counts carried into the tape shift hint/restart
-                            # prices, so replay again from the carried counts;
-                            # the remaining debt is what was carried in.
-                            carried_start = {
-                                ..init(seed),
-                                run,
-                                hints_used: total_hints - replayed.hints_used,
-                                aborts: total_aborts - replayed.aborts,
-                                restarts: total_restarts - replayed.restarts,
-                            }
-                            replayed2 = List.fold(cmds, carried_start, |acc, cmd| update(acc, 1, cmd))
-                            restored_model = { ..replayed2, debt: total_debt }
-                            if total_debt >= replayed2.debt and snapshot(restored_model) == raw {
-                                restored_model
-                            } else {
-                                init(0)
-                            }
-                        }
-                    } else if es2_snapshot(replayed) == raw or legacy_snapshot(replayed) == raw or (ver == "ES1" and replayed.phase == "lost") {
-                        replayed
-                    } else {
-                        init(0)
-                    }
+                    replayed = List.fold(cmds, start, |acc, cmd| update(acc, 1, cmd))
+                    if snapshot(replayed) == raw { replayed } else { init(0) }
                 }
+            }
         }
     }
 }
@@ -2024,7 +1601,7 @@ expect {
     no_dash = update(dashed, 1, "dash")
     recharged = run_cmds(dashed, ["r", "r", "r", "r"])
     dashed_again = update(recharged, 1, "dash")
-    vaulted = run_cmds({ ..init(0), cleared_rooms: [1, 2, 3] }, ["room 4", "right"])
+    vaulted = run_cmds(init(0), ["room 4", "right"])
     dashed.px == 4 and dashed.py == 4 and dashed.dashes == 0 and dashed.attempt_tick == 5 and
         no_dash.attempt_tick == 5 and
         recharged.px == 8 and recharged.py == 4 and recharged.dashes == 1 and
@@ -2034,8 +1611,9 @@ expect {
 
 # Oracle: snapshot/restore round-trips full game state, overlay timelines, and playback settings; rejects invalid data.
 expect {
-    played = run_cmds(run_cmds(init(1337), room1_clear_cmds), [
-        "room 2", "r", "u", "u",
+    played = run_cmds(init(1337), [
+        "r", "r", "r",
+        "room 4", "r", "u", "u", "u",
         "room 1", "overlay", "speed 200", "loop on", "scrub 2",
     ])
     snap = snapshot(played)
@@ -2048,14 +1626,14 @@ expect {
 
 # Oracle: dynamic saws and lasers oscillate deterministically and timed laser kills on active tick in Room 5.
 expect {
-    saw_room = run_cmds({ ..init(0), cleared_rooms: [1, 2] }, ["room 3"])
+    saw_room = run_cmds(init(0), ["room 3"])
     saw_start = saw_pos_at({ x0: 5, y0: 1, dx: 0, dy: 1, span: 6, period: 1, phase: 0 }, 0)
     saw_mid = saw_pos_at({ x0: 5, y0: 1, dx: 0, dy: 1, span: 6, period: 1, phase: 0 }, 6)
     saw_ret = saw_pos_at({ x0: 5, y0: 1, dx: 0, dy: 1, span: 6, period: 1, phase: 0 }, 12)
     laser_on = laser_active_at({ x: 4, y1: 1, y2: 7, period: 4, on_len: 2, phase: 0 }, 1)
     laser_off = laser_active_at({ x: 4, y1: 1, y2: 7, period: 4, on_len: 2, phase: 0 }, 2)
     # In Room 5, start=(1,4); waiting 2 ticks then walking right 3 hits laser at x=4 on tick 5 (5%4=1 < 2 -> ON).
-    zapped = run_cmds({ ..init(0), cleared_rooms: [1, 2, 3, 4] }, ["room 5", "wait", "wait", "r", "r", "r"])
+    zapped = run_cmds(init(0), ["room 5", "wait", "wait", "r", "r", "r"])
     z_markers = Overlay.failure_markers(active_timeline(zapped), 10)
     zapped_ok = match List.get(z_markers, 0) {
         Ok(mk) => mk.tick == 5 and mk.x == 4 and mk.y == 4 and mk.cause == "laser"
@@ -2070,310 +1648,14 @@ expect {
 # Oracle: room 4 clears cleanly via bounce pad vault, and advancing via `next` increments room ID without erasing room 1 timeline.
 expect {
     r1 = run_cmds(init(5), ["r", "r", "r"])
-    r4_won = run_cmds({ ..r1, cleared_rooms: [1, 2, 3] }, [
+    r4_won = run_cmds(r1, [
         "room 4", "r", "u", "u", "u",
         "r", "r", "r", "r", "r", "r", "r", "r", "r", "r", "r", "r", "r",
     ])
     back_r1 = update(r4_won, 1, "room 1")
     r4_won.phase == "room_cleared" and
-        r4_won.cleared_rooms == [1, 2, 3, 4] and
+        r4_won.cleared_rooms == [4] and
         List.len(active_timeline(back_r1).attempts) == 1 and
-        Str.starts_with(wants(back_r1), "{") and
+        Str.contains(wants(back_r1), "subscribe") and
         layout(back_r1, 80, 24) == view(back_r1)
-}
-
-# Quarter fixes: Room 12 is actually clearable (was unwinnable), rooms unlock
-# in order, score is visible and deaths cost points.
-expect {
-    m = run_cmds({ ..init(0), cleared_rooms: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
-        ["room 12", "right", "up", "up", "right", "right", "dash", "down", "right", "right", "up", "dash"])
-    m.phase == "won" and List.len(m.cleared_rooms) == 12
-}
-expect {
-    update(init(0), 1, "room 12").room_id == 1 and
-        Str.contains(view(init(0)), "Score 0") and
-        score({ ..init(0), cleared_rooms: [1], deaths: 3 }) < score({ ..init(0), cleared_rooms: [1] })
-}
-
-# Lane RY oracles: arrows canonicalise, hint points at the exit,
-# grade/buttons/danger surface in the view.
-expect update(init(0), 1, ">").px == update(init(0), 1, "right").px
-expect update(init(0), 1, "^").py == update(init(0), 1, "up").py
-expect {
-    hinted = update(init(0), 1, "hint")
-    Str.contains(hinted.notice, "Exit") and hinted.history == ["hint"] and hinted.hints_used == 1
-}
-expect Str.contains(view(init(0)), "[dash]") and Str.contains(view(init(0)), "Grade -")
-expect grade_label({ ..init(0), cleared_rooms: [1, 2, 3, 4] }) == "C"
-
-expect {
-    rematched = update({ ..init(0), phase: "won" }, 1, "next")
-    rematched.seed == 1 and rematched.run == 2 and rematched.phase == "in_progress" and rematched.deaths == 0
-}
-
-# ---------------------------------------------------------------------------
-# Lane XA tranche FW oracles: win/lose to completion, verbatim buttons,
-# explanatory rejections, hint/abort stakes, reset vs wipe, legacy saves.
-# ---------------------------------------------------------------------------
-
-# Full win from a fresh run: all 12 rooms in order, every clear at/under
-# par, no deaths/aborts/hints, so score is 12 * (100 + 50) and grade is S.
-full_win_cmds : List(Str)
-full_win_cmds = [
-    "right", "right", "up", "up", "up", "right", "right", "right", "dash", "right", "right", "right", "right", "right", "right", "right", "down", "dash", "next",
-    "right", "up", "right", "right", "right", "up", "up", "up", "right", "dash", "right", "right", "up", "up", "right", "right", "right", "dash", "next",
-    "right", "right", "right", "right", "right", "up", "right", "right", "right", "right", "right", "right", "right", "dash", "down", "next",
-    "right", "right", "up", "up", "up", "right", "right", "right", "dash", "right", "right", "right", "right", "right", "dash", "next",
-    "right", "right", "right", "right", "up", "right", "right", "right", "right", "right", "right", "down", "right", "right", "dash", "next",
-    "left", "left", "right", "dash", "right", "right", "dash", "right", "right", "dash", "right", "dash", "next",
-    "right", "up", "right", "right", "right", "right", "right", "right", "right", "right", "right", "right", "right", "right", "up", "up", "up", "dash", "right", "next",
-    "right", "up", "up", "up", "up", "right", "right", "dash", "down", "right", "right", "right", "right", "up", "right", "right", "right", "dash", "next",
-    "left", "right", "dash", "up", "right", "right", "dash", "right", "right", "dash", "right", "dash", "down", "next",
-    "right", "right", "up", "right", "right", "right", "right", "right", "right", "right", "right", "right", "right", "dash", "down", "next",
-    "right", "up", "right", "right", "up", "up", "right", "right", "right", "right", "right", "dash", "right", "right", "right", "up", "right", "next",
-    "right", "up", "up", "right", "right", "dash", "down", "right", "right", "up", "dash",
-]
-expect {
-    won = run_cmds(init(11), full_win_cmds)
-    won.phase == "won" and List.len(won.cleared_rooms) == 12 and
-        won.deaths == 0 and won.aborts == 0 and won.hints_used == 0 and
-        won.attempts == 12 and score(won) == 1800 and grade_label(won) == "S" and
-        restore(snapshot(won)) == won and
-        Str.contains(view(won), "Buttons: [rematch] [retry] [overlay] [help] [wipe confirm]") and
-        Str.contains(records(won), "\"run\":1") and
-        Str.contains(records(won), "\"livesLeft\":30")
-}
-
-# Lose to completion: 30 spike deaths end the run (grade F); movement is
-# then refused, rematch eases (same Run 1 death cost, charged restart),
-# retry restarts same-seed (also charged).
-expect {
-    lost = run_cmds(init(7), List.repeat("right", 90))
-    blocked = update(lost, 1, "right")
-    rematched = update(lost, 1, "rematch")
-    fresh = update(lost, 1, "retry")
-    lost.phase == "lost" and lost.deaths == 30 and lives_left(lost) == 0 and
-        Str.contains(view(lost), "GAME OVER") and
-        Str.contains(view(lost), "Buttons: [rematch] [retry] [overlay] [help] [wipe confirm]") and grade_label(lost) == "F" and
-        blocked.phase == "lost" and blocked.deaths == 30 and
-        Str.contains(blocked.notice, "GAME OVER") and
-        rematched.run == 1 and rematched.seed == 8 and rematched.phase == "in_progress" and
-        rematched.deaths == 0 and lives_left(rematched) == 30 and
-        rematched.restarts == 1 and rematched.debt == 5 and death_penalty(rematched) == 10 and
-        { ..restore(snapshot(rematched)), notice: rematched.notice } == rematched and
-        fresh.run == 1 and fresh.seed == 7 and fresh.phase == "in_progress" and fresh.deaths == 0 and
-        fresh.restarts == 1 and fresh.debt == 5
-}
-
-# Attempt clock: waiting out the 99-tick cap times out as a death.
-expect {
-    timed_out = run_cmds(init(0), List.repeat("wait", 99))
-    timed_out.deaths == 1 and timed_out.attempt_tick == 0 and timed_out.px == 1 and
-        Str.contains(timed_out.notice, "timeout") and
-        Str.contains(timed_out.notice, "Lives left: 29/30")
-}
-
-# Verbatim Buttons rows, bracketed labels, and case-insensitive aliases.
-expect {
-    dead = run_cmds(init(0), ["r", "r", "r"])
-    overlayed = update(dead, 1, "overlay")
-    stepped = update(overlayed, 1, "[STEP 1]")
-    Str.contains(view(init(0)), "Buttons: [up] [left] [down] [right] [dash] [wait] [hint] [overlay] [help]") and
-        Str.contains(view(init(0)), "GOAL: Reach E in Room 1/12") and
-        Str.contains(view(init(0)), "DANGER: ^ spikes") and
-        update(init(0), 1, "[RIGHT]").px == 2 and
-        update(init(0), 1, "[Dash]").px == 3 and
-        update(init(0), 1, "NORTH").py == 6 and
-        Str.contains(view(overlayed), "Buttons: [play] [step 1] [overlay] [help]") and
-        Str.contains(view(overlayed), "GOAL: study every attempt ghost") and
-        Overlay.playhead_tick(stepped.overlay_ctrl) == 1
-}
-
-# No silent invalid input: empty, extra words, unknown and malformed
-# commands all explain themselves and change nothing.
-expect {
-    m = init(0)
-    Str.contains(update(m, 1, "").notice, "No command given") and
-        Str.contains(update(m, 1, "   ").notice, "No command given") and
-        update(m, 1, "left please").px == 1 and
-        Str.contains(update(m, 1, "left please").notice, "Too many words") and
-        Str.contains(update(m, 1, "bogus").notice, "Unknown command 'bogus'") and
-        Str.contains(update(m, 1, "room abc").notice, "not a number") and
-        Str.contains(update(m, 1, "room").notice, "ERROR: Usage: room <1-12>") and
-        Str.contains(update(m, 1, "speed 999").notice, "not available") and
-        Str.contains(update(m, 1, "filter bogus").notice, "Unknown filter bogus") and
-        Str.contains(update(m, 1, "loop maybe").notice, "Unknown loop mode maybe") and
-        Str.contains(update(m, 1, "tick").notice, "overlay is off") and
-        Str.contains(update(m, 1, "help").notice, "wipe confirm") and
-        Str.contains(update(m, 1, "score").notice, "lives 30/30")
-}
-
-# Hint debt escalates from 5, is lifetime-capped, gives no route, and
-# is tape-recorded so restore cannot refund it.
-expect {
-    cleared = run_cmds(init(3), room1_clear_cmds)
-    hinted = update(cleared, 1, "hint")
-    capped = update({ ..init(3), hints_used: 24 }, 1, "hint")
-    score(cleared) == 150 and score(hinted) == 145 and hinted.hints_used == 1 and
-        Str.contains(hinted.notice, "Hint (-5 debt, 1/24 lifetime used") and
-        Str.contains(hinted.notice, "No route is given") and
-        restore(snapshot(hinted)) == hinted and
-        capped.hints_used == 24 and Str.contains(capped.notice, "Hint cap reached")
-}
-
-# Reset restarts the room and preserves setup; aborting a live attempt
-# costs 5; wipe needs confirm and is the only erase (seed preserved).
-expect {
-    moved = update(init(9), 1, "right")
-    reset = update(moved, 1, "reset")
-    reset_again = update(reset, 1, "retry")
-    cleared = run_cmds(init(9), room1_clear_cmds)
-    in_room2 = run_cmds(cleared, ["next", "right"])
-    reset2 = update(in_room2, 1, "reset")
-    wipe_asked = update(cleared, 1, "wipe")
-    wiped = update(cleared, 1, "wipe confirm")
-    reset.px == 1 and reset.aborts == 1 and reset.attempts == 1 and
-        Str.contains(reset.notice, "Attempt aborted (-5 score") and
-        Str.contains(reset.notice, "kept") and
-        reset_again.aborts == 1 and
-        reset2.room_id == 2 and reset2.cleared_rooms == [1] and
-        best_for_room(reset2, 1) == 20 and score(reset2) == 140 and reset2.debt == 10 and reset2.restarts == 1 and
-        wipe_asked.cleared_rooms == [1] and Str.contains(wipe_asked.notice, "wipe confirm") and
-        wiped.cleared_rooms == [] and wiped.seed == 9 and wiped.phase == "in_progress" and
-        Str.contains(update(cleared, 1, "wipe bogus").notice, "Usage: wipe confirm")
-}
-
-# Legacy ES1 saves restore (run defaults to 1), including an over-30-deaths
-# tape that now ends at game over; new saves are ES3; tampered tapes reject.
-expect {
-    legacy_dead = restore("ES1|42|right;right;right")
-    legacy_tape = Str.join_with(List.repeat("right", 93), ";")
-    legacy_lost = restore("ES1|5|${legacy_tape}")
-    hinted = run_cmds(init(3), ["hint", "right"])
-    legacy_dead.deaths == 1 and legacy_dead.px == 1 and legacy_dead.run == 1 and
-        restore("ES1|7|") == init(7) and
-        legacy_lost.phase == "lost" and legacy_lost.deaths == 30 and
-        Str.contains(snapshot(hinted), "ES3|3|1|5|1|0|0|hint;right") and
-        restore(snapshot(hinted)) == hinted and
-        restore("ES2|5|1|bogus") == init(0) and
-        restore("ES2|5|0|") == init(0)
-}
-
-# Overlay feedback: empty timeline, already-paused, and clamp notes.
-expect {
-    dead = run_cmds(init(0), ["r", "r", "r"])
-    scrubbed = update(dead, 1, "scrub 999")
-    stepped = update(scrubbed, 1, "step -99")
-    Str.contains(update(init(0), 1, "play").notice, "no attempts are recorded") and
-        Str.contains(update(init(0), 1, "pause").notice, "already paused") and
-        Str.contains(update(init(0), 1, "overlay").notice, "no attempts recorded") and
-        Overlay.playhead_tick(scrubbed.overlay_ctrl) == 3 and
-        Str.contains(scrubbed.notice, "clamped") and
-        Overlay.playhead_tick(stepped.overlay_ctrl) == 0 and
-        Str.contains(stepped.notice, "clamped")
-}
-
-# Locked next, end-of-course next, replay-after-clear, mid-run rematch.
-expect {
-    cleared = run_cmds(init(0), room1_clear_cmds)
-    replaying = update(cleared, 1, "right")
-    at_apex = run_cmds({ ..init(0), cleared_rooms: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }, ["room 12"])
-    update(init(0), 1, "next").room_id == 1 and
-        Str.contains(update(init(0), 1, "next").notice, "Room 2 is locked") and
-        Str.contains(update(at_apex, 1, "next").notice, "no Room 13") and
-        replaying.phase == "in_progress" and replaying.cleared_rooms == [1] and
-        Str.contains(replaying.notice, "Replay attempt in Room 1") and
-        Str.contains(update(init(0), 1, "rematch").notice, "only after you win")
-}
-
-# Scoring stakes: S needs flawless, aborts/hints cost 5, Run 2 deaths cost 20.
-expect {
-    grade_label({ ..init(0), cleared_rooms: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }) == "S" and
-        grade_label({ ..init(0), cleared_rooms: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], aborts: 1, debt: 5 }) == "A" and
-        score({ ..init(0), cleared_rooms: [1], aborts: 1, hints_used: 1, debt: 10 }) == 90 and
-        score({ ..init(0), cleared_rooms: [1], deaths: 1, run: 2 }) == 80
-}
-
-# Bump and empty-dash feedback: a wall still costs the tick.
-expect {
-    bumped = update(init(0), 1, "left")
-    dashed = run_cmds(init(0), ["up", "up", "up", "right", "dash"])
-    no_dash = update(dashed, 1, "dash")
-    bumped.px == 1 and bumped.attempt_tick == 1 and
-        Str.contains(bumped.notice, "Blocked by wall - the tick still passes") and
-        no_dash.attempt_tick == dashed.attempt_tick and
-        Str.contains(no_dash.notice, "No dash charge")
-}
-
-# ---------------------------------------------------------------------------
-# Lane AAA tranche IW oracles: lifetime debt, state-aware buttons, junk
-# zero-change, loss grade cap, forged-save bounds.
-# ---------------------------------------------------------------------------
-
-# Junk/invalid/wrong-state input: loud ERROR and zero state change beyond
-# the notice itself (no tick, score, debt, history or position mutation).
-expect {
-    m = run_cmds(init(4), ["right", "hint"])
-    junk = ["", "bogus", "left please", "room abc", "room 99", "room 12", "speed 999", "filter bogus", "loop maybe", "wipe bogus", "wipe", "rematch", "hint extra", "step x"]
-    List.all(junk, |cmd| {
-        after = update(m, 1, cmd)
-        { ..after, notice: m.notice } == m and Str.starts_with(after.notice, "ERROR:")
-    })
-}
-
-# Hint debt escalates 5,6,7... and survives wipe + restore; the lifetime
-# cap and count survive too, so wipe cannot farm fresh cheap hints.
-expect {
-    hinted = run_cmds(init(3), ["hint", "hint"])
-    wiped = update(hinted, 1, "wipe confirm")
-    hinted_again = update(wiped, 1, "hint")
-    hinted.debt == 11 and hinted.hints_used == 2 and
-        wiped.debt == 36 and wiped.hints_used == 2 and wiped.restarts == 1 and wiped.cleared_rooms == [] and
-        hinted_again.debt == 43 and hinted_again.hints_used == 3 and
-        { ..restore(snapshot(hinted_again)), notice: hinted_again.notice } == hinted_again and
-        { ..restore(snapshot(wiped)), notice: wiped.notice } == wiped
-}
-
-# Restarts are counted and charged escalating debt even at tick 0, and
-# abort debt survives a lost-run rematch (loss eases, debt does not).
-expect {
-    restarted = run_cmds(init(2), ["retry", "reset"])
-    lost = run_cmds(init(2), List.concat(["hint"], List.repeat("right", 90)))
-    rematched = update(lost, 1, "rematch")
-    restarted.restarts == 2 and restarted.debt == 11 and
-        lost.phase == "lost" and lost.debt == 5 and grade_label(lost) == "F" and
-        rematched.run == 1 and rematched.hints_used == 1 and rematched.debt == 10 and
-        grade_label({ ..init(0), phase: "lost", cleared_rooms: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] }) == "F"
-}
-
-# State-aware buttons: spent/invalid labels hide, valid ones execute
-# verbatim (including the two-word [wipe confirm]).
-expect {
-    moved = update(init(0), 1, "right")
-    dashed = run_cmds(init(0), ["up", "up", "up", "right", "dash"])
-    capped = { ..init(0), hints_used: 24 }
-    cleared = run_cmds(init(0), room1_clear_cmds)
-    dead = run_cmds(init(0), ["r", "r", "r"])
-    playing = run_cmds(dead, ["overlay", "play"])
-    !Str.contains(view(init(0)), "[retry]") and !Str.contains(view(init(0)), "[next]") and
-        Str.contains(view(moved), "[retry]") and !Str.contains(view(moved), "[next]") and
-        dashed.dashes == 0 and !Str.contains(view(dashed), "[dash]") and
-        !Str.contains(view(capped), "[hint]") and
-        Str.contains(view(cleared), "[next]") and Str.contains(view(cleared), "[retry]") and
-        update(cleared, 1, "[next]").room_id == 2 and
-        Str.contains(view(playing), "[pause]") and !Str.contains(view(playing), "[play]") and
-        update(init(0), 1, "[wipe confirm]").restarts == 1
-}
-
-# Forged ES3 totals are bounded to reachable ranges; legacy ES2 tapes
-# still restore with their tape-accrued debt.
-expect {
-    carried = restore("ES3|5|1|36|2|0|1|")
-    legacy_es2 = restore("ES2|5|1|hint")
-    carried.debt == 36 and carried.hints_used == 2 and carried.restarts == 1 and
-        restore("ES3|5|1|0|1|0|0|") == init(0) and
-        restore("ES3|5|100|0|0|0|0|") == init(0) and
-        restore("ES3|5|1|500|25|0|0|") == init(0) and
-        restore("ES3|5|1|5|0|0|0|hint") == init(0) and
-        legacy_es2.hints_used == 1 and legacy_es2.debt == 5
 }

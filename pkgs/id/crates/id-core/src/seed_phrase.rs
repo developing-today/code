@@ -49,9 +49,9 @@ pub fn encode(entropy: &[u8]) -> Result<String> {
     let digest = Sha256::digest(entropy);
     let mut bits = BitWriter::default();
     for byte in entropy {
-        bits.push(u32::from(*byte), 8);
+        bits.push(*byte as u32, 8);
     }
-    bits.push(u32::from(digest[0] >> (8 - checksum_bits)), checksum_bits);
+    bits.push((digest[0] >> (8 - checksum_bits)) as u32, checksum_bits);
     let word_count = bits.len() / 11;
     let mut phrase = String::new();
     for i in 0..word_count {
@@ -65,10 +65,8 @@ pub fn encode(entropy: &[u8]) -> Result<String> {
 
 /// Decode a seed phrase back to its entropy, verifying every word
 /// against the wordlist and the trailing checksum against SHA-256.
-///
 /// Input is normalized the way a person pastes: any whitespace runs
 /// separate words, and case is folded (the wordlist is lowercase).
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn decode(phrase: &str) -> Result<Zeroizing<Vec<u8>>> {
     let words = wordlist();
     let tokens: Vec<&str> = phrase.split_whitespace().collect();
@@ -87,8 +85,7 @@ pub fn decode(phrase: &str) -> Result<Zeroizing<Vec<u8>>> {
         let index = words.binary_search(&lowered.as_str()).map_err(|_| {
             anyhow::anyhow!("seed phrase word {} is not in the wordlist", position + 1)
         })?;
-        // The wordlist has 2048 entries, so the index always fits.
-        bits.push(u32::try_from(index)?, 11);
+        bits.push(index as u32, 11);
     }
     let entropy_bits = total_bits * 32 / 33;
     let entropy_len = entropy_bits / 8;
@@ -99,7 +96,7 @@ pub fn decode(phrase: &str) -> Result<Zeroizing<Vec<u8>>> {
         *byte = bits.byte(i);
     }
     let checksum_bits = total_bits - entropy_bits;
-    let expected = u32::from(Sha256::digest(&entropy[..])[0] >> (8 - checksum_bits));
+    let expected = (Sha256::digest(&entropy[..])[0] >> (8 - checksum_bits)) as u32;
     let actual = bits.bits(entropy_bits, checksum_bits);
     if actual != expected {
         bail!("seed phrase checksum mismatch: a word is wrong or out of order");
@@ -160,7 +157,7 @@ impl BitWriter {
         }
     }
 
-    const fn len(&self) -> usize {
+    fn len(&self) -> usize {
         self.len
     }
 
@@ -169,14 +166,11 @@ impl BitWriter {
         for i in 0..count {
             let pos = start + i;
             let bit = (self.bytes[pos / 8] >> (7 - (pos % 8))) & 1;
-            value = (value << 1) | u32::from(bit);
+            value = (value << 1) | bit as u32;
         }
         value
     }
 
-    // `bits(.., 8)` accumulates exactly 8 bits, so the value always
-    // fits in a u8; this accessor has no error channel to say otherwise.
-    #[allow(clippy::cast_possible_truncation)] // 8 accumulated bits always fit - see #30152
     fn byte(&self, index: usize) -> u8 {
         self.bits(index * 8, 8) as u8
     }
@@ -358,7 +352,7 @@ mod tests {
             }
 
             /// Oracle: a valid phrase carrying fewer than 32 bytes decodes
-            /// as entropy but is never an identity key — `decode_key` rejects
+            /// as entropy but is never an identity key — decode_key rejects
             /// every generated sub-key-length phrase.
             #[test]
             fn a_short_phrase_is_never_a_key(

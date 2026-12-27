@@ -7,12 +7,6 @@
 - **Dedupe evidence**: Checked live GitHub issues (closed `#10706`, `#10708`, `#10712`, `#18519`; `#10709`, `#6277`, `#2091`, `#6312`, `#6276`, `#9106`, `#9109`, `#9117`, `#6291`) and `pkgs/id/crates/id-core/src/holders.rs:16`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27 at `5573de5ddb`)**: Major portions of Packets **D1-A**, **D1-B**, and **D1-C** have landed on `main` since the `84deec1545` triage snapshot:
->
-> - **Packet D1-A (`IDEA-0019`, `#9117` / `#10980`)**: Core `id://` URI parsing, formatting, and v2 range/hint support are implemented in `pkgs/id/crates/id-core/src/id_uri.rs` (`MAX_ID_URI_LEN`, `Component`, `IdUriError`, `IdUri::parse`), `pkgs/id/crates/id-core/src/id_uri_parse.rs` (`SCHEME`, `VERSION`, `CONTENT_PROFILE`, `UriTarget`, `IdUriV1::parse`), `pkgs/id/crates/id-core/src/id_uri_format.rs` (`format`, `format_array`, `format_content`, `resolve_context`), and `pkgs/id/crates/id-core/src/id_uri_v2.rs` (`IdUriV2Error`, `ByteRange`, `IdUriV2::parse`, `via_hints`).
-> - **Packet D1-B (`IDEA-0043`, `#6291`)**: Signed program bundle format and manifest/lineage validation are implemented in `pkgs/id/crates/id-worlds/src/program_bundle.rs` (`BUNDLE_MAGIC`, `MAX_MANIFEST_BYTES`, `MAX_LINEAGE_DEPTH`, `PLAZA_ABI_FAMILY`, `PLAZA_ABI_VERSION`); end-to-end CLI world-template commands remain open.
-> - **Packet D1-C (`IDEA-0385`, `#23399`)**: Private-world holder discovery framing and Bloom-filter prioritization are implemented in `pkgs/id/crates/id-core/src/private_holders.rs` (`PRIVATE_HOLDER_FRAME_MAGIC`, `PRIVATE_HOLDER_VERSION`, `WorldHolderKey::derive`, `topic`, `world_tag`) and `pkgs/id/crates/id-core/src/holder_bloom.rs` (`HolderBloom`, `build`, `may_hold`, `encode`, `decode`, `prioritize`); authenticated bounded peer announcements (`IDEA-0379`) remain open.
-
 ## 1. Entry Accounting Table (8 Entries)
 
 | Entry ID    | Tier | Disposition                                                                    | Target Packet / Existing Issue / Reason                                                                                                                                                    |

@@ -3,7 +3,7 @@
 //! This issue asks for one capability-scoped write API by which CLI
 //! tools, external apps and agents submit signed records validated
 //! against a versioned schema registry and routed through
-//! `AppendAdmission` (idempotent, epoch-fenced). This module is the pure
+//! AppendAdmission (idempotent, epoch-fenced). This module is the pure
 //! core of that pipeline — the three checks every submission passes
 //! before any store, projection or notification work happens:
 //!
@@ -16,7 +16,7 @@
 //!    [`Submission`] against the registered version: unknown type,
 //!    unknown version, a missing required field, an undeclared field and
 //!    a field of the wrong type are distinct refusals.
-//! 3. **Admission ledger.** [`AdmissionLedger`] is the `AppendAdmission`
+//! 3. **Admission ledger.** [`AdmissionLedger`] is the AppendAdmission
 //!    contract in miniature: a submission carries an idempotency key, a
 //!    payload digest and the writer epoch it was stamped in. The same
 //!    key with the same digest is a duplicate and is admitted only
@@ -26,7 +26,7 @@
 //!    only moves forward.
 //!
 //! Pure and I/O-free: no signing (the envelope layer's job), no HTTP or
-//! CLI surface, no `WriterSet` projection and no `GraphSub` wiring — those
+//! CLI surface, no WriterSet projection and no GraphSub wiring — those
 //! consume this core, they are not re-implemented here.
 
 use std::collections::BTreeMap;
@@ -118,7 +118,7 @@ pub enum Value {
 impl Value {
     /// The primitive type of this value.
     #[must_use]
-    pub const fn ty(&self) -> FieldType {
+    pub fn ty(&self) -> FieldType {
         match self {
             Self::Bool(_) => FieldType::Bool,
             Self::Int(_) => FieldType::Int,
@@ -277,7 +277,7 @@ impl SchemaRegistry {
             .ok_or_else(|| ValidateError::UnknownType(sub.type_name.clone()))?;
         let def = versions
             .get(&sub.version)
-            .ok_or_else(|| ValidateError::UnknownVersion {
+            .ok_or(ValidateError::UnknownVersion {
                 type_name: sub.type_name.clone(),
                 version: sub.version,
             })?;
@@ -335,13 +335,13 @@ impl AdmissionLedger {
 
     /// The ledger's current epoch.
     #[must_use]
-    pub const fn epoch(&self) -> u64 {
+    pub fn epoch(&self) -> u64 {
         self.epoch
     }
 
     /// Move the current epoch forward. Moving it backward (or to the
     /// same value) is refused and changes nothing.
-    pub const fn advance_epoch(&mut self, next: u64) -> bool {
+    pub fn advance_epoch(&mut self, next: u64) -> bool {
         if next <= self.epoch {
             return false;
         }
@@ -372,7 +372,7 @@ impl AdmissionLedger {
         let seq = self.next_seq;
         self.next_seq += 1;
         self.admitted
-            .insert(idempotency_key.to_owned(), (payload_digest, seq));
+            .insert(idempotency_key.to_string(), (payload_digest, seq));
         AdmitOutcome::Admitted(seq)
     }
 
@@ -409,7 +409,7 @@ mod tests {
 
     fn sub(version: u32) -> Submission {
         let mut fields = BTreeMap::new();
-        fields.insert("title".to_owned(), Value::Text("hello".into()));
+        fields.insert("title".to_string(), Value::Text("hello".into()));
         Submission {
             type_name: "note.post".into(),
             version,

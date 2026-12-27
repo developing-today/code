@@ -65,6 +65,8 @@ function setViewer(id) {
   } else {
     const signIn = el("a", "Sign in", "pg-btn button");
     signIn.href = "/try/store/?account=1";
+    signIn.target = "_blank";
+    signIn.rel = "noopener noreferrer";
     $("viewer").replaceChildren(signIn);
   }
 }

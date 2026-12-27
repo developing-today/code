@@ -9,7 +9,6 @@ Multi-platform reactive notebook supporting Jupyter `.ipynb` v4 and Roclet topol
 - Monotonic `execution_count` (`1`, `2`, ...) and structured cycle detection (`cycle_detected`, `cycle_nodes`).
 - Safe expression & assignment evaluator (`var = expr`, `+`, `-`, `*`, `/`, `%`, `sum`, `round`, `abs`, `min`, `max`, `len`) with Jupyter v4 error output isolation (`ZeroDivisionError`, `SandboxError`, `SyntaxError`, `NameError`).
 - Exports to `.ipynb` (nbformat 4 JSON), `.html` (`<!doctype html>...`), and `.roc` (`app [main]...`), plus `import_ipynb <json>`.
-- Arcade challenge: 5 escalating rounds predicting notebook execution, with score/lives/streak, escalating hints, and a declared `[Challenge] [Hint] [Next] [Help]` button row.
 
 ## Commands
 
@@ -22,42 +21,7 @@ Multi-platform reactive notebook supporting Jupyter `.ipynb` v4 and Roclet topol
 - `import_ipynb <json>`
 - `graph [export]`
 - `clear`
-- `challenge [seed]` (alias `play`)
-- `answer <value>` (alias `guess`)
-- `hint`
-- `next`
-- `restart`
-- `quit` (leaves an active challenge; plain `BYE` when idle)
-- `help`
-
-## Challenge: Reactive Cell Gauntlet
-
-`challenge [seed]` (default seed `42`, deterministic per seed) starts five
-escalating rounds over the notebook's own domain: (1) a value after Roclet
-dependency reordering, (2) a `sum([...])` total, (3) which cell gets
-`execution_count=1` in a dependency chain, (4) an `abs`/modulo expression,
-and (5) a four-cell `a -> b -> c -> d` chain. The view shows the goal, the
-current prompt (never the answer), and live `score`/`lives`/`streak`/`round`,
-plus the declared button row `[Challenge] [Hint] [Next] [Help]` (also Ui
-actions) for default-controls/text-box/Quake-terminal surfaces; keyboard/text
-commands work everywhere.
-
-- Correct answer: `80 + round*20` points plus a streak bonus of `10` per
-  consecutive correct answer before it, minus hint costs spent this round;
-  then `next` advances (round 5 correct is `WIN`; a perfect no-hint run
-  scores `800`).
-- Wrong answer: named feedback (`OvershootError` / `UndershootError` /
-  `OrderError` / `SyntaxError`), streak resets, one of 3 lives is lost, and
-  the same round is retried; at 1 life a `DANGER` warning shows, and losing
-  the last life is `GAME OVER`.
-- `hint` escalates concept -> method -> parity/range (or first letter) and
-  costs `15` / `25` / `40` points off that round's award.
-- `restart` replays the same seed from round 1; `quit` leaves an active
-  challenge (idle `quit` still replies plain `BYE`), and normal notebook
-  commands keep working during and after a game.
-- Challenge state is excluded from the `NB1` snapshot (and `records`):
-  legacy snapshots restore idle exactly as before, and a snapshot taken
-  mid-challenge restores the notebook with the game dropped.
+- `quit`
 
 ## ID Graph
 
@@ -69,8 +33,6 @@ commands work everywhere.
 
 ## Build & Test
 
-`core/App.roc` defines 16 inline `expect` tests. From `pkgs/id/apps/notebook/` inside the pinned `pkgs/id` Nix development shell:
-
 ```bash
 roc test core/main.roc
 bash program/build.sh
@@ -80,9 +42,4 @@ bash stdio/build.sh
 
 ## Platforms and manifest
 
-Declared in `app.toml` and `core/App.roc`:
-
-- **Identity & genres**: `id = "notebook"`, `name = "Notebook"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
-- **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/notebook"`), `wasm_bundle = "web/notebook-web.wasm"`
-- **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`)
-- **Purity, permissions & wants**: `purity = "impure"`, `permissions = ["exec.python", "graph", "graph.read"]`; `core/App.roc:147` currently returns `wants = |_model| "{}"` (cells evaluate inside the built-in Roc expression evaluator and emit passive `graph_records` / `graph export` triples).
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/notebook` with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["exec.python", "graph", "graph.read"]`, and `wasm_bundle = "web/notebook-web.wasm"`.

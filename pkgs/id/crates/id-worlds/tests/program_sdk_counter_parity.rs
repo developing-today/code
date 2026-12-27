@@ -1,4 +1,3 @@
-#![cfg(feature = "sandbox-exec")]
 //! Cross-guest parity test executing the checked-in `roc-counter`,
 //! `rust-counter`, and `zig-counter` `.wasm` modules through `id-worlds`'
 //! Wasmtime `Sandbox` and `WorldProgram` interface.

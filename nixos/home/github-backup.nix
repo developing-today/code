@@ -1,10 +1,6 @@
 # github-backup — the GitHub estate mirror system's laptop timers
 # (developing-today/code#3215): drain the Worker webhook queue every
-# 5 minutes, fetch all mirrors daily, and reconcile weekly.
-# The hosted publisher owns the four critical Drive cold bundles.
-# A laptop Drive fallback may be explicitly enabled during a deliberate
-# switchover; it is not another scheduled writer by default. The wider
-# repository inventory continues to be mirrored locally.
+# 5 minutes, fetch all mirrors daily, reconcile weekly, and verify R2 bundles daily.
 #
 # Home-manager module: imported by the amd host config
 # (nixos/hosts/default.nix) with services.github-backup.enable = true.
@@ -12,7 +8,7 @@
 # Folded into the flake 2026-11-01 (developing-today/code#3720):
 # until now these units were plain files in ~/.config/systemd/user
 # installed by infra/github-backup's installer. Currently declares
-# the three core timers (drain, fetch, reconcile); note that
+# the four core timers (drain, fetch, reconcile, r2); note that
 # github-backup-drain uses OnBootSec=3min + OnUnitActiveSec=5min
 # here (vs OnCalendar=*:0/5 + OnBootSec=3min in
 # infra/github-backup/systemd/github-backup-drain.timer), and the
@@ -47,8 +43,7 @@ let
 in
 {
   options.services.github-backup = {
-    enable = lib.mkEnableOption "the github-backup local mirror timers (drain, fetch, reconcile)";
-    driveFallback = lib.mkEnableOption "the laptop publisher for the four critical Drive bundles, as an explicit fallback for the hosted publisher";
+    enable = lib.mkEnableOption "the github-backup mirror timers (drain, fetch, reconcile, R2)";
   };
 
   config = lib.mkIf cfg.enable {
@@ -56,9 +51,7 @@ in
       github-backup-drain = netService "github-backup: drain webhook queue from the Worker and fetch" "${infra}/systemd/drain-wrapper.sh";
       github-backup-fetch = netService "github-backup: daily fetch of all mirrors" "/usr/bin/env python3 ${infra}/bin/fetch_mirrors.py";
       github-backup-reconcile = netService "github-backup: weekly reconciliation sweep" "/usr/bin/env python3 ${infra}/bin/reconcile.py";
-      github-backup-drive = lib.mkIf cfg.driveFallback (
-        netService "github-backup: verify and upload four critical cold bundles to Google Drive" "/usr/bin/env bash ${infra}/systemd/run-drive.sh"
-      );
+      github-backup-r2 = netService "github-backup: verify and upload all planned cold bundles to R2" "/usr/bin/env bash ${infra}/systemd/run-r2.sh";
     };
 
     systemd.user.timers = {
@@ -89,10 +82,10 @@ in
         };
         Install.WantedBy = [ "timers.target" ];
       };
-      github-backup-drive = lib.mkIf cfg.driveFallback {
-        Unit.Description = "github-backup verified Drive bundles (daily)";
+      github-backup-r2 = {
+        Unit.Description = "github-backup verified R2 bundles (daily)";
         Timer = {
-          OnCalendar = "*-*-* 02:30:00";
+          OnCalendar = "*-*-* 01:30:00";
           Persistent = true;
           RandomizedDelaySec = "30m";
         };

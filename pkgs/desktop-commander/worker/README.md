@@ -45,9 +45,7 @@ Standard MCP authorization shape, so Claude and ChatGPT can connect:
 - `POST /register` — dynamic client registration (RFC 7591); public
   clients only (`token_endpoint_auth_method: "none"`), redirect URIs
   must be https or loopback http. Clients live in the `OAUTH_KV`
-  namespace under `client:<id>`. Requests are limited to 8 KiB, eight
-  redirect URIs, and bounded metadata strings. A Cloudflare rate-limit
-  binding allows five registrations per source IP per 60 seconds.
+  namespace under `client:<id>`.
 - `GET /authorize` — the approval page, and the ONE path still behind
   Cloudflare Access: the "desktop-commander" Access app is scoped to
   `commander.security.cab/authorize` with the owner-email policy only.
@@ -132,7 +130,7 @@ before upload.
 
 ## Schedule & CI registry alignment
 
-Cross-reference with `doc/fleet-schedule-registry.md` (Surface 7, #15793, #13404):
+Cross-reference with `doc/fleet-schedule-registry.md` (§6, #15793, #13404):
 
 - **Worker cron triggers:** none (`wrangler.toml` and `cloudflare.config.ts` declare no cron triggers). The Worker is polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `DESKTOP_COMMANDER` service binding (`pm-stack/console/edge/wrangler.jsonc`). Note: `wrangler.toml` explicitly sets `workers_dev = false`, while `cloudflare.config.ts` does not yet set `workersDev: false`.
 - **CI & release workflows (not scheduled):** `.github/workflows/desktop-commander-worker-tests.yml` runs on pushes to `main` touching `pkgs/desktop-commander/worker/**` (no `schedule` or `workflow_dispatch` trigger), and `.github/workflows/desktop-commander-auto-release.yml` runs on pushes to `main` and `workflow_dispatch`.

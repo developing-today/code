@@ -44,7 +44,6 @@ webpki-compat = { package = "rustls-webpki", version = "0.102", default-features
 # The Cloudflare secrets door leg (#17181) speaks HTTPS to the
 # fleet-hosted Worker; same ureq shape as fleet-queue's legs.
 ureq = { version = "3", features = ["rustls", "json", "platform-verifier"] }
-url = "2"
 # REC-01a (#18363): the AEAD suite pinned for encrypted
 # reconciliation artifacts. aes-gcm is the workspace's existing
 # audited AEAD dependency (already in Cargo.lock for other fleet

@@ -6,7 +6,7 @@ Keep the simulation deterministic. Emit records from the guest. Let the host dec
 
 1. Use the Roc app kit's `RunEnvelope.solo_run`, `solo_points` and `encode_run_records` as in Trio Drop. Include the phase and total score. Only a final loss or completion qualifies. A cleared wave can lead to another wave.
 2. Register the game ID, terminal phase, outcome, player and optional maximum in the `solo` registry in `app-services.mjs`. The player and League Worker share the rule. A new metric, mode or difficulty needs its own board policy. Keep such scores out of the default points cohort.
-3. Add a real terminal record and a nonterminal record to `test/app-services.test.mjs`. Check the board, privacy and malformed requests in `test/league.test.mjs` (and `test/super-leaderboards.test.mjs` for Super boards). Run `node test/pacifism-league-browser.mjs` against staged player assets with Chromium and playwright-core.
+3. Add a real terminal record and a nonterminal record to `test/app-services.test.mjs`. Check the board, privacy and malformed requests in `test/league.test.mjs`. Run `node test/pacifism-league-browser.mjs` against staged player assets with Chromium and playwright-core.
 
 ## Compose a host
 
@@ -35,9 +35,7 @@ const scores = mountScorebook({
 scores.sync(guest.records());
 ```
 
-The scorebook only records a finished transition. Restored, stepped, offline, truncated or modified runs use a separate private practice best. Unsupported or contradictory results are excluded. The current `solo` rules apply to Asteroids, Space Invaders, Trio Drop, Bricks and Yacht. Pacifism uses its own eight cohorts and Midway keeps its per-seat rules.
-
-Super native JS-reducer games register separately in `superBoards` (`lanterns`: max `5575`, step `5`; `rally`: max `9999`, step `1`; `metric: "points"`, `order: "desc"`, with `pool` explicitly excluded), exposed via `hasSuperBoard`, `superBoardRule`, `maxPoints` and step-checked `validPoints`. Keeping `superBoards` separate from `solo` ensures `scoreGame()` in `src/score-verifier.mjs` (`id === "pacifism" || hasSoloBoard(id)`) routes only WASM guests through the `roc-web-wasm` verifier while `src/runs.mjs` routes JS-reducer replays (such as `rally`) through `JS_REDUCERS` / `super/sdk.mjs`.
+The scorebook only records a finished transition. Restored, stepped, offline, truncated or modified runs use a separate private practice best. Unsupported or contradictory results are excluded. The current rules apply to Asteroids, Space Invaders, Trio Drop, Bricks and Yacht. Pacifism uses its own eight cohorts and Midway keeps its per-seat rules.
 
 A custom surface can call `services.discussions()` to render per-game chat and forum links. Call `services.standings(2)` to read the default board or pass `true` as the second argument for followed players. The built-in view refreshes every 30 seconds while open and visible. A write requires a separate user gesture and a signed-in account. Never pass a save or a guest-supplied action to the transport. Only a dedicated composer sends a message.
 

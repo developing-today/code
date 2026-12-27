@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import os
 import subprocess
 from collections.abc import Callable
 from datetime import datetime
@@ -21,21 +20,6 @@ from .models import GraphSnapshot, PlannedAction
 from .safety import evaluate_issue_safety
 
 P0_4_DECISION_MARKER = "Graph Hygiene Decision Request (`P0.4`)"
-
-# Leaked git-redirection variables retarget `git -C <repo>` at a decoy repo
-# (#24249); scrub them so the proof judges the named repository only.
-GIT_REDIRECTION_VARS = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-)
-
-
-def _scrubbed_env() -> dict:
-    return {k: v for k, v in os.environ.items() if k not in GIT_REDIRECTION_VARS}
 
 
 def verify_commit_on_main(
@@ -48,45 +32,21 @@ def verify_commit_on_main(
     run = runner or subprocess.run
     repo_path = str(repo_dir)
 
-    try:
-        exists_proc = run(
-            ["git", "-C", repo_path, "cat-file", "-e", f"{commit_sha}^{{commit}}"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-            env=_scrubbed_env(),
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return (
-            False,
-            f"git proof failed closed for {commit_sha} in {repo_path}: {exc!r}",
-        )
+    exists_proc = run(
+        ["git", "-C", repo_path, "cat-file", "-e", f"{commit_sha}^{{commit}}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if exists_proc.returncode != 0:
         return False, f"commit {commit_sha} not found in {repo_path}"
 
-    try:
-        anc_proc = run(
-            [
-                "git",
-                "-C",
-                repo_path,
-                "merge-base",
-                "--is-ancestor",
-                commit_sha,
-                target_ref,
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-            env=_scrubbed_env(),
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return (
-            False,
-            f"git proof failed closed for {commit_sha} in {repo_path}: {exc!r}",
-        )
+    anc_proc = run(
+        ["git", "-C", repo_path, "merge-base", "--is-ancestor", commit_sha, target_ref],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if anc_proc.returncode == 0:
         return True, f"commit {commit_sha[:10]} verified as ancestor of {target_ref}"
     return False, f"commit {commit_sha[:10]} is NOT an ancestor of {target_ref}"

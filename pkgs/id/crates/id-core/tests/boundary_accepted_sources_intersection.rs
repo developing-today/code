@@ -31,9 +31,9 @@ fn accepted_sources_restriction_blocks_unlisted_policy_source() {
         subject_class: SubjectClass::User,
         evidence_req: EvidenceRequirement {
             minimum_assurance: BoundaryAssurance::OrgAttested,
-            accepted_sources: std::iter::once("strict-source".to_owned()).collect(),
+            accepted_sources: ["strict-source".to_owned()].into_iter().collect(),
         },
-        enforcement: std::iter::once(EnforcementPoint::RelayTransit).collect(),
+        enforcement: [EnforcementPoint::RelayTransit].into_iter().collect(),
         failure: FailureBehaviour::Deny,
         data_ref: None,
         enabled: true,

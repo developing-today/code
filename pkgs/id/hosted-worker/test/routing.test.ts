@@ -315,12 +315,6 @@ test("a tenant D1 id selects its own Workers for Platforms script and binding", 
       class_name: "BlobHolderDO",
       script_name: "id-hosted-worker",
     },
-    {
-      type: "durable_object_namespace",
-      name: "TENANT_OPS",
-      class_name: "TenantOpsDO",
-      script_name: "id-hosted-worker",
-    },
   ]);
   assert.deepEqual(tenantWorkerBindings(dbB, "eu", "tenant-eu"), [
     { type: "d1", name: "TENANT_DB", database_id: dbB },
@@ -331,12 +325,6 @@ test("a tenant D1 id selects its own Workers for Platforms script and binding", 
       type: "durable_object_namespace",
       name: "BLOB_HOLDERS",
       class_name: "BlobHolderDO",
-      script_name: "id-hosted-worker",
-    },
-    {
-      type: "durable_object_namespace",
-      name: "TENANT_OPS",
-      class_name: "TenantOpsDO",
       script_name: "id-hosted-worker",
     },
   ]);

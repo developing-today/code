@@ -348,7 +348,6 @@ pub fn phase_receipt_signing_bytes(receipt: &[u8]) -> Vec<u8> {
 
 /// How a replay was run, as a verifier reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ReplayProfile {
     /// Whether the Wasm engine canonicalized NaN bit patterns.
     pub nan_canonicalization: bool,
@@ -393,7 +392,7 @@ impl ReplayProfile {
         if !self.nan_canonicalization {
             gaps.push(ReplayGap::NanNotCanonicalized);
         }
-        if matches!(self.fuel_ceiling, None | Some(0)) {
+        if self.fuel_ceiling.is_none() {
             gaps.push(ReplayGap::NoFuelCeiling);
         }
         if self.source_date_epoch.is_none() {
@@ -600,60 +599,5 @@ mod tests {
         })
         .unwrap();
         assert_eq!(json["gap"], "fuel_ceiling_mismatch");
-    }
-
-    #[test]
-    fn zero_fuel_ceiling_is_reported_as_missing_fuel_ceiling() {
-        let zero_fuel = ReplayProfile {
-            nan_canonicalization: true,
-            fuel_ceiling: Some(0),
-            source_date_epoch: Some(1_700_000_000),
-        };
-        assert_eq!(zero_fuel.gaps(), vec![ReplayGap::NoFuelCeiling]);
-
-        let valid = ReplayProfile {
-            nan_canonicalization: true,
-            fuel_ceiling: Some(1_000_000),
-            source_date_epoch: Some(1_700_000_000),
-        };
-        assert!(
-            zero_fuel
-                .replay_gaps(&valid)
-                .contains(&ReplayGap::NoFuelCeiling)
-        );
-        assert!(
-            valid
-                .replay_gaps(&zero_fuel)
-                .contains(&ReplayGap::NoFuelCeiling)
-        );
-    }
-
-    #[test]
-    fn replay_profile_and_sentinel_reject_unknown_serde_fields() {
-        let profile = ReplayProfile {
-            nan_canonicalization: true,
-            fuel_ceiling: Some(1_000_000),
-            source_date_epoch: Some(1_700_000_000),
-        };
-        let mut profile_val = serde_json::to_value(profile).unwrap();
-        assert_eq!(
-            serde_json::from_value::<ReplayProfile>(profile_val.clone()).unwrap(),
-            profile
-        );
-        profile_val
-            .as_object_mut()
-            .unwrap()
-            .insert("extra_field".to_owned(), serde_json::json!(1));
-        assert!(serde_json::from_value::<ReplayProfile>(profile_val).is_err());
-
-        let salt = FieldSalt::from_bytes([7u8; SALT_LEN]);
-        let secret = SecretInput::new(b"redacted-sample".to_vec());
-        let sentinel = RedactionSentinel::commit(&secret, &salt);
-        let mut sentinel_val = serde_json::to_value(&sentinel).unwrap();
-        sentinel_val
-            .as_object_mut()
-            .unwrap()
-            .insert("extra_field".to_owned(), serde_json::json!(1));
-        assert!(serde_json::from_value::<RedactionSentinel>(sentinel_val).is_err());
     }
 }

@@ -370,13 +370,10 @@ fn apply_commits_once_and_never_reissues() {
     assert!(batch::apply(&b, tmp.path(), &approve).is_err());
 }
 
-/// One unsafe-batch case: name, mutation, expected refusal substring.
-type RefusalCase = (&'static str, Box<dyn Fn(&mut Value)>, &'static str);
-
 #[test]
 fn the_parser_refuses_unsafe_batches() {
     let tmp = base_with_root("refuse");
-    let cases: Vec<RefusalCase> = vec![
+    let cases: Vec<(&str, Box<dyn Fn(&mut Value)>, &str)> = vec![
         (
             "bare signer reference",
             Box::new(|v| {

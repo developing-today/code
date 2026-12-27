@@ -105,9 +105,7 @@ remain evidence/rehearsal obligations; a declaration alone is not measurement.
 
 No `.github/workflows/` workflow currently runs this suite (neither on a
 nightly schedule nor via `workflow_dispatch`). Run locally — and wire into
-remote CI/Actions (such as `.github/workflows/scripts-test.yml`, scheduled
-`17 7 * * *` UTC + `workflow_dispatch` and cataloged in the
-[fleet schedule registry](../../../doc/fleet-schedule-registry.md)) — with:
+remote CI/Actions (such as `.github/workflows/scripts-test.yml`) — with:
 
 ```sh
 python3 -m unittest discover -s infra/tigerbeetle/tests -p 'test_*.py'
