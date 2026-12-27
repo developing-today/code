@@ -37,19 +37,6 @@ pub enum NativeEvent {
     Chat(String),
 }
 
-impl NativeEvent {
-    /// Canonical F13.1 contract frame type name for this native event.
-    #[must_use]
-    pub const fn kind(&self) -> &'static str {
-        match self {
-            Self::KeyInput(_) => "input",
-            Self::Paste(_) => "paste",
-            Self::Resize { .. } => "resize",
-            Self::Chat(_) => "chat",
-        }
-    }
-}
-
 /// Build the contract frame for one native event.
 ///
 /// # Errors
@@ -116,80 +103,6 @@ pub fn resize_frame_for_window(
     resize_frame(width, height)
 }
 
-/// Convert a window's logical size to contract resize dimensions,
-/// given one cell's logical size (the Bevy window reports logical
-/// pixels, and the renderer's cell metrics are logical too).
-///
-/// Floor division, clamped into the contract bounds exactly like
-/// [`resize_dimensions`]. A non-finite or non-positive cell size, or a
-/// non-finite window size, maps to the minimum 1 rather than a
-/// garbage grid.
-#[must_use]
-pub fn resize_dimensions_logical(
-    window_width: f32,
-    window_height: f32,
-    cell_width: f32,
-    cell_height: f32,
-) -> (u16, u16) {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn cells(window: f32, cell: f32, max: u16) -> u16 {
-        if !(window.is_finite() && cell.is_finite() && cell > 0.0) {
-            return 1;
-        }
-        // Clamped into 1..=max first, so the cast is exact.
-        (window / cell).floor().clamp(1.0, f32::from(max)) as u16
-    }
-    (
-        cells(window_width, cell_width, MAX_RESIZE_WIDTH),
-        cells(window_height, cell_height, MAX_RESIZE_HEIGHT),
-    )
-}
-
-/// The grid size last sent to one session, so the session gets a
-/// `resize` frame when its window grid changes (and once when it
-/// opens) but never twice for the same size.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ResizeTracker {
-    sent: Option<(u16, u16)>,
-}
-
-impl ResizeTracker {
-    /// The resize event the session still needs for the current grid,
-    /// or `None` when it already has this size.
-    #[must_use]
-    pub fn pending(&self, grid: (u16, u16)) -> Option<NativeEvent> {
-        (self.sent != Some(grid)).then_some(NativeEvent::Resize {
-            width: grid.0,
-            height: grid.1,
-        })
-    }
-
-    /// Record that a resize to `grid` was queued for the session. A
-    /// resize that could not be queued is not recorded, so it is
-    /// offered again on the next frame.
-    pub const fn mark_sent(&mut self, grid: (u16, u16)) {
-        self.sent = Some(grid);
-    }
-
-    /// The last grid size recorded as sent, if any.
-    #[must_use]
-    pub const fn last_sent(&self) -> Option<(u16, u16)> {
-        self.sent
-    }
-
-    /// True when at least one resize grid has been recorded as sent.
-    #[must_use]
-    pub const fn has_sent(&self) -> bool {
-        self.sent.is_some()
-    }
-
-    /// Reset tracked resize state (for example on session reconnect) so the next
-    /// grid check emits a fresh `resize` frame.
-    pub const fn reset(&mut self) {
-        self.sent = None;
-    }
-}
-
 /// Modifier keys held during one key press, as far as the terminal
 /// byte mapping and the paste chord care. Shift is already folded
 /// into the produced text by the platform, so the byte mapping
@@ -203,20 +116,6 @@ pub struct KeyModifiers {
     pub alt: bool,
     /// A Shift key is held.
     pub shift: bool,
-}
-
-impl KeyModifiers {
-    /// True when no tracked modifier key (`ctrl`, `alt`, or `shift`) is held.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        !(self.ctrl || self.alt || self.shift)
-    }
-
-    /// True when at least one tracked modifier key (`ctrl`, `alt`, or `shift`) is held.
-    #[must_use]
-    pub const fn any(&self) -> bool {
-        self.ctrl || self.alt || self.shift
-    }
 }
 
 /// Whether a key press is the paste chord rather than a key to send.
@@ -389,66 +288,6 @@ mod tests {
                 height: 24
             })
         );
-    }
-
-    #[test]
-    fn logical_window_sizes_convert_and_clamp_to_contract_cells() {
-        // 960x480 logical at 12x24 cells is an 80x20 grid; a partial
-        // cell is not counted.
-        assert_eq!(
-            resize_dimensions_logical(960.0, 480.0, 12.0, 24.0),
-            (80, 20)
-        );
-        assert_eq!(
-            resize_dimensions_logical(971.9, 503.9, 12.0, 24.0),
-            (80, 20)
-        );
-        // Smaller than a cell, zero, negative or NaN: the 1x1 minimum.
-        assert_eq!(resize_dimensions_logical(5.0, 5.0, 12.0, 24.0), (1, 1));
-        assert_eq!(resize_dimensions_logical(0.0, -3.0, 12.0, 24.0), (1, 1));
-        assert_eq!(
-            resize_dimensions_logical(f32::NAN, f32::INFINITY, 12.0, 24.0),
-            (1, 1)
-        );
-        assert_eq!(resize_dimensions_logical(960.0, 480.0, 0.0, -1.0), (1, 1));
-        // A huge window clamps to the contract maximum, not beyond.
-        assert_eq!(
-            resize_dimensions_logical(1.0e9, 1.0e9, 12.0, 24.0),
-            (MAX_RESIZE_WIDTH, MAX_RESIZE_HEIGHT)
-        );
-        // Every output is a frame the contract builder accepts.
-        let (width, height) = resize_dimensions_logical(1.0e9, 0.0, 12.0, 24.0);
-        assert!(resize_frame(width, height).is_ok());
-    }
-
-    #[test]
-    fn a_session_gets_each_grid_size_once() {
-        let mut tracker = ResizeTracker::default();
-        // A fresh session has no size yet, so the current grid is due.
-        assert_eq!(
-            tracker.pending((80, 24)),
-            Some(NativeEvent::Resize {
-                width: 80,
-                height: 24
-            })
-        );
-        // Not queued (full channel): still due on the next frame.
-        assert!(tracker.pending((80, 24)).is_some());
-        tracker.mark_sent((80, 24));
-        // Same size again: nothing to send.
-        assert_eq!(tracker.pending((80, 24)), None);
-        // The window changed: the new size is due, and only it.
-        assert_eq!(
-            tracker.pending((100, 30)),
-            Some(NativeEvent::Resize {
-                width: 100,
-                height: 30
-            })
-        );
-        tracker.mark_sent((100, 30));
-        assert_eq!(tracker.pending((100, 30)), None);
-        // Back to an earlier size is a change too.
-        assert!(tracker.pending((80, 24)).is_some());
     }
 
     #[test]
@@ -685,45 +524,5 @@ mod tests {
             native_event_frame(&NativeEvent::KeyInput(bytes)).unwrap(),
             input_frame(b"\x1b[A")
         );
-    }
-
-    #[test]
-    fn event_kind_resize_tracker_and_modifier_helpers_work_consistently() {
-        assert_eq!(NativeEvent::KeyInput(vec![b'a']).kind(), "input");
-        assert_eq!(NativeEvent::Paste("hi".to_owned()).kind(), "paste");
-        assert_eq!(
-            NativeEvent::Resize {
-                width: 80,
-                height: 24,
-            }
-            .kind(),
-            "resize"
-        );
-        assert_eq!(NativeEvent::Chat("hello".to_owned()).kind(), "chat");
-
-        let mut tracker = ResizeTracker::default();
-        assert!(!tracker.has_sent());
-        assert_eq!(tracker.last_sent(), None);
-        assert_eq!(
-            tracker.pending((80, 24)),
-            Some(NativeEvent::Resize {
-                width: 80,
-                height: 24,
-            })
-        );
-        tracker.mark_sent((80, 24));
-        assert!(tracker.has_sent());
-        assert_eq!(tracker.last_sent(), Some((80, 24)));
-        assert_eq!(tracker.pending((80, 24)), None);
-        tracker.reset();
-        assert!(!tracker.has_sent());
-        assert_eq!(tracker.last_sent(), None);
-        assert!(tracker.pending((80, 24)).is_some());
-
-        assert!(PLAIN.is_empty());
-        assert!(!PLAIN.any());
-        assert!(!CTRL.is_empty());
-        assert!(CTRL.any());
-        assert!(SHIFT.any());
     }
 }

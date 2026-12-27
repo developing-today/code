@@ -43,7 +43,6 @@ use p2panda_core::{Hash, SeqNum};
 use redb::{ReadableMultimapTable, ReadableTable, WriteTransaction};
 
 use id_core::waiting::AuthorKey;
-use id_store::event_rows::RowRead;
 
 use super::{
     ACTIONS, APPLIED, BODIES, CHAINS, COMPACTED, Chain, DEVICE_OPS, EVENTS, EventStore, FORKS,
@@ -167,18 +166,13 @@ fn decode_residue(author: AuthorKey, seq: SeqNum, bytes: &[u8]) -> Result<Residu
         .ok_or_else(|| corrupt("a residue is shorter than its contents"))?;
     offset += 4;
     let count = u32::from_be_bytes(count) as usize;
-    // The count comes from stored bytes. Check it against the hashes that
-    // follow before reserving, so a damaged row is an error rather than a
-    // multi-gigabyte allocation.
-    match count.checked_mul(32).map(|len| offset + len) {
-        Some(end) if end == bytes.len() => {}
-        Some(end) if end < bytes.len() => return Err(corrupt("a residue has trailing bytes")),
-        _ => return Err(corrupt("a residue is shorter than its contents")),
-    }
     let mut after = Vec::with_capacity(count);
     for _ in 0..count {
         after.push(hash_at(bytes, offset)?);
         offset += 32;
+    }
+    if offset != bytes.len() {
+        return Err(corrupt("a residue has trailing bytes"));
     }
     Ok(Residue {
         author,
@@ -224,31 +218,6 @@ pub(super) fn load_residue_read(txn: &redb::ReadTransaction) -> Result<Vec<Resid
         Err(redb::TableError::TableDoesNotExist(_)) => Ok(Vec::new()),
         Err(err) => Err(err.into()),
     }
-}
-
-/// Every residue row read through the backend-neutral event row interface.
-pub(super) fn load_residue_rows<T: RowRead + ?Sized>(
-    rows: &mut T,
-) -> Result<Vec<Residue>, StoreError> {
-    rows.scan_all("compacted")?
-        .into_iter()
-        .map(|(position, value)| {
-            let (author, seq) = split_position(&position)?;
-            decode_residue(author, seq, &value)
-        })
-        .collect()
-}
-
-/// The residue at `(author, seq)`, using a backend-neutral row read.
-pub(super) fn residue_at_rows<T: RowRead + ?Sized>(
-    rows: &mut T,
-    author: &AuthorKey,
-    seq: SeqNum,
-) -> Result<Option<Residue>, StoreError> {
-    let key = position_key(author, seq);
-    rows.get("compacted", &key)?
-        .map(|value| decode_residue(*author, seq, &value))
-        .transpose()
 }
 
 impl EventStore {
@@ -1065,34 +1034,5 @@ mod tests {
         let pruned = store.prune_behind_cut(&[events[3].id], &[]).unwrap();
         assert_eq!(pruned, 4);
         store.check_invariants().unwrap();
-    }
-
-    #[test]
-    fn a_residue_with_a_damaged_dependency_count_is_an_error_not_an_allocation() {
-        let residue = Residue {
-            author: [7; 32],
-            seq: 3,
-            id: Hash::digest(b"id"),
-            backlink: None,
-            after: vec![Hash::digest(b"a"), Hash::digest(b"b")],
-        };
-        let good = encode_residue(&residue).unwrap();
-        assert_eq!(
-            decode_residue([7; 32], 3, &good).unwrap().after,
-            residue.after
-        );
-        // The count sits right after the id and the backlink flag.
-        let at = 32 + 1;
-        for count in [u32::MAX, 3, 1] {
-            let mut bad = good.clone();
-            bad[at..at + 4].copy_from_slice(&count.to_be_bytes());
-            assert!(
-                decode_residue([7; 32], 3, &bad).is_err(),
-                "count {count} must be rejected"
-            );
-        }
-        let mut extra = good.clone();
-        extra.push(0);
-        assert!(decode_residue([7; 32], 3, &extra).is_err());
     }
 }

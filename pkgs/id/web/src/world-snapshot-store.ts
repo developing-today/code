@@ -39,19 +39,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isSafeNonNegativeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
-const isStoredScreenCell = (value: unknown): boolean =>
-  isRecord(value) &&
-  typeof value.symbol === "string" &&
-  typeof value.fg === "number" &&
-  Number.isSafeInteger(value.fg) &&
-  typeof value.bg === "number" &&
-  Number.isSafeInteger(value.bg) &&
-  typeof value.bold === "boolean" &&
-  typeof value.columns === "number" &&
-  Number.isSafeInteger(value.columns) &&
-  value.columns >= 0 &&
-  (value.token === undefined || value.token === null || typeof value.token === "string");
-
 const isStoredSurface = (value: unknown): value is ScreenSurface =>
   isRecord(value) &&
   value.kind === "screen" &&
@@ -61,8 +48,7 @@ const isStoredSurface = (value: unknown): value is ScreenSurface =>
   (value.width as number) >= 1 &&
   (value.height as number) >= 1 &&
   Array.isArray(value.cells) &&
-  value.cells.length === (value.width as number) * (value.height as number) &&
-  value.cells.every(isStoredScreenCell);
+  value.cells.length === (value.width as number) * (value.height as number);
 
 const isStoredView = (value: unknown): value is StoredWorldView | null => {
   if (value === null) return true;
@@ -92,10 +78,7 @@ export function parseStoredWorldSnapshot(raw: string | null): StoredWorldSnapsho
         typeof participant.display_name === "string",
     ) ||
     !isStoredView(parsed.view) ||
-    !(
-      parsed.view_revision === null ||
-      (typeof parsed.view_revision === "number" && Number.isFinite(parsed.view_revision))
-    ) ||
+    !(parsed.view_revision === null || (typeof parsed.view_revision === "number" && Number.isFinite(parsed.view_revision))) ||
     !isRecord(parsed.records)
   ) {
     return null;
@@ -121,13 +104,5 @@ export function saveWorldSnapshot(
     storage.setItem(worldSnapshotStoreKey(host, world), JSON.stringify(snapshot));
   } catch {
     // Best-effort: a full or unavailable store never breaks the session.
-  }
-}
-
-export function clearWorldSnapshot(storage: Storage, host: string, world: string | null): void {
-  try {
-    storage.removeItem(worldSnapshotStoreKey(host, world));
-  } catch {
-    // Best-effort: storage failures never break the session.
   }
 }

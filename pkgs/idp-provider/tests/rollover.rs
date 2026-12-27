@@ -141,7 +141,6 @@ fn app_with_signer(signer: TokenSigner, jwks: Jwks) -> axum::Router {
         account: Account {
             account_id: "drew".to_string(),
             display_name: "Drew".to_string(),
-            email: None,
             roles: ["owner", "orchestrator", "agent", "read-only"]
                 .iter()
                 .map(|s| s.to_string())
@@ -154,7 +153,6 @@ fn app_with_signer(signer: TokenSigner, jwks: Jwks) -> axum::Router {
         },
         allowlist: vec!["devtoday-local:drew".to_string()],
         clients: vec![Client {
-            binding_ids: Default::default(),
             client_id: "test-rp".to_string(),
             name: "Test RP".to_string(),
             redirect_uris: vec!["http://127.0.0.1:8912/callback".to_string()],
@@ -184,9 +182,6 @@ fn app_with_signer(signer: TokenSigner, jwks: Jwks) -> axum::Router {
         oidc_cert_paths: vec![],
         signing_key_paths: vec![],
         oidc_active_kid: None,
-        saml_key_paths: vec![],
-        saml_cert_paths: vec![],
-        saml_active_kid: None,
     };
     build_app_with_flow(config, jwks, Some(flow))
 }

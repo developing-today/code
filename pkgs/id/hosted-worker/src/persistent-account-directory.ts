@@ -4,7 +4,6 @@
 
 import {
   createHostedAccountRecord,
-  HOSTED_DIRECTORY_ALLOWLISTED_COLUMNS,
   inventoryLegacyHostedAccount,
   migrationShapeError,
   planDirectoryTransition,
@@ -31,13 +30,6 @@ export interface HostedDirectoryDatabase {
   prepare(query: string): HostedDirectoryStatement;
 }
 
-/** The front door reads only the migration gate. Account and binding
- * identity remain owned by TENANCY_DB; this projection cannot supply either. */
-export type HostedRoutingMetadata = Pick<
-  HostedAccountRecord,
-  "jurisdiction" | "jurisdictionPending" | "migrationId" | "phase" | "routingEpoch"
->;
-
 /** A coordinator's hold on one account's migration (#3404). */
 export interface MigrationLease {
   owner: string;
@@ -56,27 +48,10 @@ type StoredAccountRow = Record<string, unknown> & {
   routing_epoch: number;
 };
 
-const COLUMNS = HOSTED_DIRECTORY_ALLOWLISTED_COLUMNS.join(", ");
+const COLUMNS =
+  "subject_key, binding_id, jurisdiction, jurisdiction_pending, migration_id, phase, routing_epoch";
 
 const LEGACY_COLUMNS = "subject_key, binding_id, classification";
-
-/** A legacy-inventoried subject cannot sign up beside its legacy entry. */
-function legacySubjectRequiresMigration(): FailClosed {
-  return new FailClosed(
-    409,
-    "legacy_subject_requires_migration",
-    "subject has a legacy account of unknown jurisdiction; signup cannot relabel it — migration is a separately reviewed procedure",
-  );
-}
-
-/** A validated subject cannot also be inventoried as legacy. */
-function legacySubjectAlreadyRegistered(): FailClosed {
-  return new FailClosed(
-    409,
-    "legacy_subject_already_registered",
-    "subject already has a validated account record; it cannot be inventoried as legacy",
-  );
-}
 
 type StoredLegacyAccountRow = Record<string, unknown> & {
   subject_key: string;
@@ -137,37 +112,10 @@ function fromRow(row: StoredAccountRow): HostedAccountRecord {
     }
     return record;
   } catch {
-    throw new FailClosed(503, "invalid_directory_record", "stored hosted account record is invalid; failing closed");
-  }
-}
-
-function routingMetadataFromRow(row: Record<string, unknown>): HostedRoutingMetadata {
-  try {
-    if (
-      typeof row.jurisdiction !== "string" ||
-      (row.jurisdiction_pending !== null && typeof row.jurisdiction_pending !== "string") ||
-      typeof row.phase !== "string" ||
-      typeof row.routing_epoch !== "number" ||
-      (row.migration_id !== null && typeof row.migration_id !== "string")
-    ) {
-      throw new Error("stored migration routing metadata has the wrong column types");
-    }
-    const record: HostedRoutingMetadata = {
-      jurisdiction: parseJurisdiction(row.jurisdiction),
-      jurisdictionPending: row.jurisdiction_pending === null ? null : parseJurisdiction(row.jurisdiction_pending),
-      migrationId: row.migration_id,
-      phase: row.phase as HostedMigrationPhase,
-      routingEpoch: row.routing_epoch,
-    };
-    if (migrationShapeError({ subjectKey: "projection", bindingId: "a".repeat(32), ...record }) !== null) {
-      throw new Error("stored migration routing metadata is outside the account contract");
-    }
-    return record;
-  } catch {
     throw new FailClosed(
       503,
       "invalid_directory_record",
-      "stored hosted migration routing metadata is invalid; failing closed",
+      "stored hosted account record is invalid; failing closed",
     );
   }
 }
@@ -217,39 +165,30 @@ export class PersistentHostedAccountDirectory {
     return record;
   }
 
-  /** Read only the migration gate for a centrally validated binding. The
-   * duplicated subject and binding values in hosted_accounts are not returned
-   * to, or used by, the front door. */
-  async findRoutingMetadataByBindingId(bindingId: string): Promise<HostedRoutingMetadata | undefined> {
-    const validatedBindingId = parseBindingId(bindingId);
-    const row = await this.database
-      .prepare(
-        "SELECT jurisdiction, jurisdiction_pending, migration_id, phase, routing_epoch " +
-          "FROM hosted_accounts WHERE binding_id = ?",
-      )
-      .bind(validatedBindingId)
-      .first<Record<string, unknown>>();
-    if (!row) return undefined;
-    return routingMetadataFromRow(row);
-  }
-
   async signup(input: NewHostedAccount): Promise<HostedAccountRecord> {
-    // Issue the two independent pre-insert advisory reads concurrently to
-    // halve D1 latency while preserving legacy-before-existing precedence.
-    const [legacy, existing] = await Promise.all([this.legacyInventory(input.subjectKey), this.get(input.subjectKey)]);
-    if (legacy) throw legacySubjectRequiresMigration();
+    // A legacy-inventoried subject must never gain a second, validated
+    // store beside its legacy entry: signup fails closed and the
+    // separately reviewed migration procedure owns the way out.
+    const legacy = await this.legacyInventory(input.subjectKey);
+    if (legacy) {
+      throw new FailClosed(
+        409,
+        "legacy_subject_requires_migration",
+        "subject has a legacy account of unknown jurisdiction; signup cannot relabel it — migration is a separately reviewed procedure",
+      );
+    }
+
+    // Match the directory contract: a duplicate subject reads its authoritative
+    // row and never replaces its jurisdiction with a new signup's value.
+    const existing = await this.get(input.subjectKey);
     if (existing) return this.existingSubject(existing, input.bindingId);
 
     const candidate = createHostedAccountRecord(input);
     let inserted: StoredAccountRow | null;
     try {
-      // The legacy check above is advisory: an inventory can land between
-      // it and this write. The insert re-checks inside the one statement,
-      // so a subject never lands in both tables (#15661).
       inserted = await this.database
         .prepare(
-          `INSERT INTO hosted_accounts (${COLUMNS}) SELECT ?, ?, ?, ?, ?, ?, ? ` +
-            "WHERE NOT EXISTS (SELECT 1 FROM legacy_hosted_accounts WHERE subject_key = ?) " +
+          `INSERT INTO hosted_accounts (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?) ` +
             "ON CONFLICT(subject_key) DO NOTHING " +
             `RETURNING ${COLUMNS}`,
         )
@@ -261,34 +200,36 @@ export class PersistentHostedAccountDirectory {
           candidate.migrationId,
           candidate.phase,
           candidate.routingEpoch,
-          candidate.subjectKey,
         )
         .first<StoredAccountRow>();
     } catch (error) {
-      const [winner, bindingOwner] = await Promise.all([
-        this.get(candidate.subjectKey),
-        this.getByBindingId(candidate.bindingId),
-      ]);
+      const winner = await this.get(candidate.subjectKey);
       if (winner) return this.existingSubject(winner, candidate.bindingId);
+
+      const bindingOwner = await this.getByBindingId(candidate.bindingId);
       if (bindingOwner) {
-        throw new FailClosed(409, "binding_conflict", "binding id is already assigned to another subject");
+        throw new FailClosed(
+          409,
+          "binding_conflict",
+          "binding id is already assigned to another subject",
+        );
       }
       throw error;
     }
     if (inserted) return fromRow(inserted);
 
-    // A competing signup, legacy inventory, or binding collision may have won
-    // after the initial read. Issue the three independent resolution lookups
-    // concurrently while preserving winner -> legacy -> bindingOwner precedence.
-    const [winner, legacyWinner, bindingOwner] = await Promise.all([
-      this.get(candidate.subjectKey),
-      this.legacyInventory(candidate.subjectKey),
-      this.getByBindingId(candidate.bindingId),
-    ]);
+    // A competing signup may have won after the initial read. Re-read the
+    // authoritative subject row; never fall back to the candidate snapshot.
+    const winner = await this.get(candidate.subjectKey);
     if (winner) return this.existingSubject(winner, candidate.bindingId);
-    if (legacyWinner) throw legacySubjectRequiresMigration();
+
+    const bindingOwner = await this.getByBindingId(candidate.bindingId);
     if (bindingOwner) {
-      throw new FailClosed(409, "binding_conflict", "binding id is already assigned to another subject");
+      throw new FailClosed(
+        409,
+        "binding_conflict",
+        "binding id is already assigned to another subject",
+      );
     }
 
     throw new FailClosed(
@@ -312,16 +253,15 @@ export class PersistentHostedAccountDirectory {
     event: DirectoryMigrationEvent,
     lease?: { lease: MigrationLease; nowMs: number },
   ): Promise<HostedAccountRecord> {
-    if (lease && (!Number.isSafeInteger(lease.nowMs) || lease.nowMs < 0)) {
-      throw new FailClosed(400, "invalid_lease_ttl", "lease times are positive integer milliseconds");
-    }
     const next = planDirectoryTransition(expected, event);
     // With a lease, the same statement checks the lease is still held:
     // a coordinator that lost it cannot move the record (#3404).
     const leaseClause = lease
       ? " AND EXISTS (SELECT 1 FROM migration_leases WHERE subject_key = ? AND owner = ? AND token = ? AND expires_ms > ?)"
       : "";
-    const leaseValues = lease ? [expected.subjectKey, lease.lease.owner, lease.lease.token, lease.nowMs] : [];
+    const leaseValues = lease
+      ? [expected.subjectKey, lease.lease.owner, lease.lease.token, lease.nowMs]
+      : [];
     const updated = await this.database
       .prepare(
         "UPDATE hosted_accounts SET jurisdiction = ?, jurisdiction_pending = ?, migration_id = ?, phase = ?, routing_epoch = ? " +
@@ -348,15 +288,12 @@ export class PersistentHostedAccountDirectory {
       .first<StoredAccountRow>();
     if (updated) return fromRow(updated);
 
-    const [current, stillHeld] = await Promise.all([
-      this.get(expected.subjectKey),
-      lease ? this.leaseHeld(expected.subjectKey, lease.lease, lease.nowMs) : Promise.resolve(true),
-    ]);
+    const current = await this.get(expected.subjectKey);
     if (!current) {
       throw new FailClosed(404, "directory_account_missing", "no hosted account record for this subject");
     }
     if (sameDirectoryRecord(current, next)) return current;
-    if (lease && !stillHeld) {
+    if (lease && !(await this.leaseHeld(expected.subjectKey, lease.lease, lease.nowMs))) {
       throw new FailClosed(409, "lease_lost", "this coordinator no longer holds the migration lease");
     }
     throw new FailClosed(
@@ -376,13 +313,7 @@ export class PersistentHostedAccountDirectory {
     if (typeof owner !== "string" || owner.trim() === "" || owner.length > 128) {
       throw new FailClosed(400, "invalid_lease_owner", "a lease owner is 1 to 128 characters");
     }
-    if (
-      !Number.isSafeInteger(nowMs) ||
-      nowMs < 0 ||
-      !Number.isSafeInteger(ttlMs) ||
-      ttlMs <= 0 ||
-      !Number.isSafeInteger(nowMs + ttlMs)
-    ) {
+    if (!Number.isSafeInteger(nowMs) || !Number.isSafeInteger(ttlMs) || ttlMs <= 0) {
       throw new FailClosed(400, "invalid_lease_ttl", "lease times are positive integer milliseconds");
     }
     const row = await this.database
@@ -414,19 +345,17 @@ export class PersistentHostedAccountDirectory {
 
   /** Whether `lease` is still the account's live lease at `nowMs`. */
   async leaseHeld(subjectKey: string, lease: MigrationLease, nowMs: number): Promise<boolean> {
-    if (!Number.isSafeInteger(nowMs) || nowMs < 0) {
-      throw new FailClosed(400, "invalid_lease_ttl", "lease times are positive integer milliseconds");
-    }
     const row = await this.database
-      .prepare(
-        "SELECT token FROM migration_leases WHERE subject_key = ? AND owner = ? AND token = ? AND expires_ms > ?",
-      )
+      .prepare("SELECT token FROM migration_leases WHERE subject_key = ? AND owner = ? AND token = ? AND expires_ms > ?")
       .bind(subjectKey, lease.owner, lease.token, nowMs)
       .first();
     return row !== null;
   }
 
-  private existingSubject(row: HostedAccountRecord, bindingId: string): HostedAccountRecord {
+  private existingSubject(
+    row: HostedAccountRecord,
+    bindingId: string,
+  ): HostedAccountRecord {
     if (row.bindingId !== bindingId) {
       throw new FailClosed(
         409,
@@ -445,20 +374,23 @@ export class PersistentHostedAccountDirectory {
    */
   async inventoryLegacy(input: LegacyHostedAccountInput): Promise<LegacyHostedAccount> {
     const entry = inventoryLegacyHostedAccount(input);
-    if (await this.get(entry.subjectKey)) throw legacySubjectAlreadyRegistered();
+    if (await this.get(entry.subjectKey)) {
+      throw new FailClosed(
+        409,
+        "legacy_subject_already_registered",
+        "subject already has a validated account record; it cannot be inventoried as legacy",
+      );
+    }
 
     let inserted: StoredLegacyAccountRow | null;
     try {
-      // As in signup: the validated-row check above is advisory, so the
-      // insert re-checks in the same statement (#15661).
       inserted = await this.database
         .prepare(
-          `INSERT INTO legacy_hosted_accounts (${LEGACY_COLUMNS}) SELECT ?, ?, ? ` +
-            "WHERE NOT EXISTS (SELECT 1 FROM hosted_accounts WHERE subject_key = ?) " +
+          `INSERT INTO legacy_hosted_accounts (${LEGACY_COLUMNS}) VALUES (?, ?, ?) ` +
             "ON CONFLICT(subject_key) DO NOTHING " +
             `RETURNING ${LEGACY_COLUMNS}`,
         )
-        .bind(entry.subjectKey, entry.bindingId, entry.classification, entry.subjectKey)
+        .bind(entry.subjectKey, entry.bindingId, entry.classification)
         .first<StoredLegacyAccountRow>();
     } catch (error) {
       const winner = await this.legacyInventory(entry.subjectKey);
@@ -467,15 +399,11 @@ export class PersistentHostedAccountDirectory {
     }
     if (inserted) return fromLegacyRow(inserted);
 
-    // A competing inventory or signup may have won after the validated-row
-    // read. Resolve both concurrently while preserving legacy-winner before
-    // already-registered precedence.
-    const [winner, registered] = await Promise.all([
-      this.legacyInventory(entry.subjectKey),
-      this.get(entry.subjectKey),
-    ]);
+    // A competing inventory may have won after the validated-row read.
+    // Re-read the authoritative entry; a relabel attempt still fails
+    // closed against the winner's binding.
+    const winner = await this.legacyInventory(entry.subjectKey);
     if (winner) return this.existingLegacy(winner, entry.bindingId);
-    if (registered) throw legacySubjectAlreadyRegistered();
 
     throw new FailClosed(
       503,
@@ -529,7 +457,10 @@ export class PersistentHostedAccountDirectory {
     return rows.map(fromLegacyRow);
   }
 
-  private existingLegacy(row: LegacyHostedAccount, bindingId: string): LegacyHostedAccount {
+  private existingLegacy(
+    row: LegacyHostedAccount,
+    bindingId: string,
+  ): LegacyHostedAccount {
     if (row.bindingId !== bindingId) {
       throw new FailClosed(
         409,

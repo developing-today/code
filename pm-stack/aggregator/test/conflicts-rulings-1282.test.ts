@@ -95,8 +95,7 @@ describe("validateRulingInput (#1282 slice 2)", () => {
     }
   });
 
-  test("rejects classes without a ruling path and trusted values from another class", () => {
-    expect(validateRulingInput({ classId: "quota-records", trusted: "derived" }).ok).toBe(false);
+  test("rejects anything outside the slice-2 class", () => {
     expect(validateRulingInput({ classId: "kaneo-vs-github", trusted: "derived" }).ok).toBe(false);
     expect(validateRulingInput({ classId: "project-vs-derived", trusted: "kaneo" }).ok).toBe(false);
     expect(validateRulingInput({ classId: "project-vs-derived", trusted: "derived", reason: "x".repeat(501) }).ok).toBe(
@@ -224,7 +223,10 @@ describe("renders apply the ruling (#1282 slice 2)", () => {
   });
 
   test("/conflicts names the ruling, the suppressed count, and the revoke path", () => {
-    const html = renderConflicts(conflictInbox({ pool: clashPool(), now: NOW, rulings: [ruling()] }), PROV);
+    const html = renderConflicts(
+      conflictInbox({ pool: clashPool(), now: NOW, rulings: [ruling()] }),
+      PROV,
+    );
     expect(html).toContain("Trust rulings");
     expect(html).toContain("trusts <strong>derived</strong>");
     expect(html).toContain("suppressed from this queue");

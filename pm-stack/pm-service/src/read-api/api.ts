@@ -18,10 +18,6 @@
  *   read wave: overview totals/breakdowns and the open-pool queue
  *   view, both derived over the same projections (waves.ts) with
  *   data-plane freshness in the served shape.
- * - GET /api/program.json — the CF-5d Epic grouping view over the
- *   existing Project pool, with truthful Epic and snapshot freshness.
- * - GET /api/quota.json — the CF-5d quota snapshot from the tenant
- *   projection; returns 503 with null freshness until a snapshot lands.
  *
  * Read-only: the handler answers GETs only and the store layer
  * issues SELECTs only. No token is read, minted, or persisted on
@@ -29,10 +25,8 @@
  */
 import type { SqlDb } from "../tenant-store/migrate.ts";
 import { deriveGenealogy } from "./genealogy.ts";
-import { eventsProjectionJson } from "./events-projection.ts";
-import { conflictsProjectionJson, discussProjectionJson, sessionsProjectionJson } from "./heavy-projections.ts";
-import { loadBoardSummaries, loadPool, loadQuotaProjection, loadReleaseSnapshots, loadRoadmapRows } from "./store.ts";
-import { freshnessFromSummaries, overviewFromPool, programFromPool, queueFromPool } from "./waves.ts";
+import { loadBoardSummaries, loadPool, loadReleaseSnapshots, loadRoadmapRows } from "./store.ts";
+import { freshnessFromSummaries, overviewFromPool, queueFromPool } from "./waves.ts";
 
 export interface ReadApiDeps {
   db: SqlDb;
@@ -74,14 +68,6 @@ export function roadmapJson(deps: ReadApiDeps) {
   return { generatedAt: now(), rows: loadRoadmapRows(deps.db, pool) };
 }
 
-/** CF-5d program view over Epic ancestry already present in the pool. */
-export function programJson(deps: ReadApiDeps) {
-  const now = deps.now ?? (() => new Date().toISOString());
-  const summaries = loadBoardSummaries(deps.db);
-  const pool = loadPool(deps.db);
-  return { generatedAt: now(), freshness: freshnessFromSummaries(summaries), ...programFromPool(pool) };
-}
-
 /** CF-5d (#14970) wave: the overview view over the projections,
  * with data-plane freshness visible in the served shape. */
 export function overviewJson(deps: ReadApiDeps) {
@@ -115,36 +101,13 @@ export function releasesJson(deps: ReadApiDeps) {
   };
 }
 
-/** CF-5d quota projection reader. Missing data is 503, never fabricated zeros. */
-export function quotaJson(deps: ReadApiDeps): { status: number; body: unknown } {
-  const snapshot = loadQuotaProjection(deps.db);
-  if (!snapshot) {
-    return {
-      status: 503,
-      body: { error: "quota projection is not loaded", freshness: { latestSnapshotAt: null } },
-    };
-  }
-  const now = deps.now ?? (() => new Date().toISOString());
-  return {
-    status: 200,
-    body: {
-      generatedAt: now(),
-      source: snapshot.source,
-      freshness: { latestSnapshotAt: snapshot.generatedAt, snapshotId: snapshot.snapshotId },
-      quota: snapshot.quota,
-    },
-  };
-}
-
 const ITEM_PATH = /^\/api\/item\/(.+)\.json$/;
-const DISCUSS_PATH = /^\/api\/discuss\/(.+)\.json$/;
 
-/** The fetch handler the Worker entry mounts. It is GET-only; other
- * methods and unknown paths are JSON 404s. */
+/** The fetch handler the Worker entry mounts. Only the four GET
+ * routes exist; anything else is a JSON 404. */
 export function createReadApiHandler(deps: ReadApiDeps): (req: Request) => Promise<Response> {
   return async (req) => {
-    const url = new URL(req.url);
-    const path = url.pathname;
+    const path = new URL(req.url).pathname;
     if (req.method === "GET" && path === "/api/projects.json") return json(projectsJson(deps));
     const itemMatch = ITEM_PATH.exec(path);
     if (req.method === "GET" && itemMatch) {
@@ -157,53 +120,8 @@ export function createReadApiHandler(deps: ReadApiDeps): (req: Request) => Promi
       const { status, body } = itemJson(deps, ref);
       return json(body, status);
     }
-    if (req.method === "GET" && path === "/api/sessions.json") {
-      const { status, body } = await sessionsProjectionJson(
-        deps.db,
-        url.searchParams,
-        deps.now ?? (() => new Date().toISOString()),
-      );
-      return json(body, status);
-    }
-    const discussMatch = DISCUSS_PATH.exec(path);
-    if (req.method === "GET" && discussMatch) {
-      let ref: string;
-      try {
-        ref = decodeURIComponent(discussMatch[1] as string);
-      } catch {
-        return json({ error: `malformed percent-encoding in path segment: ${discussMatch[1]}` }, 400);
-      }
-      const { status, body } = await discussProjectionJson(
-        deps.db,
-        ref,
-        url.searchParams,
-        deps.now ?? (() => new Date().toISOString()),
-      );
-      return json(body, status);
-    }
-    if (req.method === "GET" && path === "/api/conflicts.json") {
-      const { status, body } = await conflictsProjectionJson(
-        deps.db,
-        url.searchParams,
-        deps.now ?? (() => new Date().toISOString()),
-      );
-      return json(body, status);
-    }
     if (req.method === "GET" && path === "/api/roadmap.json") return json(roadmapJson(deps));
     if (req.method === "GET" && path === "/api/releases.json") return json(releasesJson(deps));
-    if (req.method === "GET" && path === "/api/events.json") {
-      const { status, body } = await eventsProjectionJson(
-        deps.db,
-        url.searchParams,
-        deps.now ?? (() => new Date().toISOString()),
-      );
-      return json(body, status);
-    }
-    if (req.method === "GET" && path === "/api/quota.json") {
-      const { status, body } = quotaJson(deps);
-      return json(body, status);
-    }
-    if (req.method === "GET" && path === "/api/program.json") return json(programJson(deps));
     if (req.method === "GET" && path === "/api/overview.json") return json(overviewJson(deps));
     if (req.method === "GET" && path === "/api/queue.json") return json(queueJson(deps));
     return json({ error: `not found: ${path}` }, 404);

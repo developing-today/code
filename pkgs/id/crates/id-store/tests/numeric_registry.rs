@@ -24,7 +24,6 @@ fn definition(name: &str) -> NamespaceDefinition {
         write_policy: Token::new("write", "owner").unwrap(),
         shorthand_policy: Token::new("shorthand", "none").unwrap(),
         schema_version: 1,
-        store_profile: Token::new("store_profile", "redb").unwrap(),
     }
 }
 

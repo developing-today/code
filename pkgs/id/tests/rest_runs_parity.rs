@@ -20,9 +20,7 @@ use clap::CommandFactory;
 use id::web::runs::{RunRequest, RunsConfig, StdinMode, execute, validate};
 
 fn id_exe() -> PathBuf {
-    std::env::var_os("CARGO_BIN_EXE_id")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_id")))
+    PathBuf::from(env!("CARGO_BIN_EXE_id"))
 }
 
 /// Run `argv` both ways and assert the results match.

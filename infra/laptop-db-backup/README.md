@@ -37,33 +37,20 @@ database moving mid-run cannot smear the copy.
   `systemd/install-units.sh` from a checkout on the laptop.
 - `docs/RUNBOOK.md` — provisioning a new leg's home, the restore
   path, and the drill procedure.
-- `tests/` — hermetic tests; sqlite3 is the oracle. Wired into CI
-  (#17743): `.github/workflows/scripts-test.yml` (`17 7 * * *` UTC +
-  `workflow_dispatch`) runs all three suites. Run locally:
+- `tests/` — hermetic tests; sqlite3 is the oracle. Run:
   `python3 -I tests/test_import_to_turso.py`,
-  `python3 -I tests/test_leg_wiring.py`,
   `python3 -I tests/test_restore_drill.py`.
 
 ## Legs
 
-| Source (laptop-local)                               | Home                            | Token (Bitwarden name)                         | Schedule                                                                                |
-| --------------------------------------------------- | ------------------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `~/.local/state/pm-projector/projector.db`          | `laptop-backup-pm-projector`    | `turso.laptop-backup-pm-projector-rw-token`    | `laptop-db-backup-pm-projector.timer`, Sundays 05:40 + up to 30 min randomized delay    |
-| `~/.local/state/fleet/metadata.db`                  | `laptop-backup-fleet-metadata`  | `turso.laptop-backup-fleet-metadata-rw-token`  | `laptop-db-backup-fleet-metadata.timer`, Sundays 06:20 + up to 30 min randomized delay  |
-| `~/.opencode-mem/data/user-prompts.db`              | `laptop-backup-user-prompts`    | `turso.laptop-backup-user-prompts-rw-token`    | `laptop-db-backup-user-prompts.timer`, Sundays 07:00 + up to 30 min randomized delay    |
-| `~/.local/share/t3code/userdata/statev2.sqlite`     | `laptop-backup-t3code-statev2`  | `turso.laptop-backup-t3code-statev2-rw-token`  | `laptop-db-backup-t3code-statev2.timer`, Sundays 07:40 + up to 30 min randomized delay  |
-| `~/.local/share/ready-for-agent/ready-for-agent.db` | `laptop-backup-ready-for-agent` | `turso.laptop-backup-ready-for-agent-rw-token` | `laptop-db-backup-ready-for-agent.timer`, Sundays 08:20 + up to 30 min randomized delay |
+| Source (laptop-local)                      | Home                         | Token (Bitwarden name)                      | Schedule                                                                             |
+| ------------------------------------------ | ---------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `~/.local/state/pm-projector/projector.db` | `laptop-backup-pm-projector` | `turso.laptop-backup-pm-projector-rw-token` | `laptop-db-backup-pm-projector.timer`, Sundays 05:40 + up to 30 min randomized delay |
 
-All five qualifying databases from the #13459 inventory now have
-legs under #13474 by the same pattern: one home, one token, one
-wrapper, one timer each (installed by
-[`systemd/install-units.sh`](systemd/install-units.sh)). All five
-`systemd/*.timer` units set `Persistent=true` and `RandomizedDelaySec=30m`
-(activating `systemd/*.service` units with `TimeoutStartSec=2h`); live
-schedule status is tracked in
-[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
-(**Surface 2b**, parity-checked by
-[`tests/test_leg_wiring.py`](tests/test_leg_wiring.py)).
+The remaining qualifying databases from the #13459 inventory
+(user-prompts.db, fleet metadata.db, t3code statev2.sqlite,
+ready-for-agent.db) get their own legs under #13474 by the same
+pattern: one home, one token, one wrapper, one timer each.
 
 ## Credentials
 

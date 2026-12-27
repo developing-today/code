@@ -46,7 +46,6 @@ function seededBoard(): FixtureGitHubWriter {
   github.seedProject({
     owner: OWNER,
     number: PROJECT_NUMBER,
-    singleSelectFields: [{ name: "Kind", options: ["Task", "Epic"] }],
     items: [{ repo: REPO, kind: "issue", number: 7, values: { Status: "Todo" } }],
   });
   return github;
@@ -56,7 +55,6 @@ const RECONCILE_OPS = {
   project: { owner: OWNER, number: PROJECT_NUMBER },
   ops: [
     { op: "add-issue", repo: REPO, number: 42, status: "Todo" },
-    { op: "set-status", issue: `${REPO}#42`, field: "Kind", to: "Task" },
     { op: "set-status", issue: `${REPO}#7`, to: "Done" },
   ],
 };
@@ -77,14 +75,11 @@ test("project-reconcile's write set runs end to end with the script path's end s
     [
       ["add-issue", "added"],
       ["set-status", "status_set"],
-      ["set-status", "status_set"],
     ],
   );
-  assert.equal(doc.results[1].field, "Kind");
-  assert.equal(doc.results[1].to, "Task");
-  assert.equal(doc.results[2].from, "Todo");
-  assert.equal(doc.results[2].to, "Done");
-  assert.deepEqual(doc.counts, { applied: 3, already: 0, failed: 0 });
+  assert.equal(doc.results[1].from, "Todo");
+  assert.equal(doc.results[1].to, "Done");
+  assert.deepEqual(doc.counts, { applied: 2, already: 0, failed: 0 });
   // The endpoint names the raw-gh call sites it retires.
   assert.ok(doc.retires.some((r) => r.includes("gh project item-add")));
   assert.ok(doc.retires.some((r) => r.includes("gh project item-edit")));
@@ -95,7 +90,6 @@ test("project-reconcile's write set runs end to end with the script path's end s
   const state = await github.getProjectState(OWNER, PROJECT_NUMBER);
   const byNumber = new Map(state!.items.map((i) => [i.number, i]));
   assert.equal(byNumber.get(42)?.values["Status"], "Todo");
-  assert.equal(byNumber.get(42)?.values["Kind"], "Task");
   assert.equal(byNumber.get(7)?.values["Status"], "Done");
 });
 
@@ -113,9 +107,9 @@ test("a full retry of a landed project sync writes nothing twice", async () => {
   };
   assert.deepEqual(
     doc.results.map((r) => r.outcome),
-    ["already_present", "already_set", "already_set"],
+    ["already_present", "already_set"],
   );
-  assert.deepEqual(doc.counts, { applied: 0, already: 3, failed: 0 });
+  assert.deepEqual(doc.counts, { applied: 0, already: 2, failed: 0 });
   // Identical end state, and still exactly one item per issue.
   assert.deepEqual(await github.getProjectState(OWNER, PROJECT_NUMBER), before);
 });

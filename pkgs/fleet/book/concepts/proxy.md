@@ -2,8 +2,8 @@
 
 The _session proxy_ is how a sandbox seat reaches the laptop's services. The
 proxy domain's verbs are `serve`, `connect`, `init`, `ssh`, `splice`,
-`get`, `put`, and `copy`, gated per verb on the capabilities `proxy-serve` (serve),
-`proxy-connect` (connect/init/get/put/copy/ssh), and `proxy-raw-splice`
+`get`, and `put`, gated per verb on the capabilities `proxy-serve` (serve),
+`proxy-connect` (connect/init/get/put/ssh), and `proxy-raw-splice`
 (splice). The proxy succeeds an earlier Python trio of broker/connect
 scripts, behaviour for behaviour. The wire is the `fleet-proxy-proto`
 protocol alone: **8-byte big-endian length-prefixed JSON** frames.
@@ -170,7 +170,7 @@ host> --port %p`. The fleet proxy credential stays in the environment and is
 sent only by the CONNECT relay — never in the SSH argv. The command `exec`s
 the system `ssh` (Unix only; elsewhere exit 69).
 
-## `get`/`put`/`copy`: verified transfers
+## `get`/`put`: verified transfers
 
 Both verbs talk to the laptop-agent daemon's file routes (port 4799)
 through the broker, in JSON envelopes carrying **2 MiB raw chunks,
@@ -195,19 +195,7 @@ temp's size.
   **Recursive get is deferred in v1**: the daemon protocol has no
   directory-listing route.
 
-- `fleet proxy copy [--mode OCTAL] [--no-resume] <src> <dst>` provides
-  any-to-any file copy with SCP-style addressing on both sides (`copy.rs`,
-  #10355): a non-empty prefix without `/` before `:` names a remote (so
-  `./odd:name` and `/abs:x` stay local). `local`, `localhost`, and this
-  machine's own `fleet init` location resolve to the local host; other
-  names resolve through `REMOTES` (currently `laptop`). Local-to-remote
-  and remote-to-local transfers reuse the hash-verified `put`/`get`
-  paths; remote-to-remote on the same host uses `copy_file_direct`, while
-  cross-remote copies use destination-scoped delegation when the
-  destination has a direct tailnet endpoint and fall back to caller relay
-  otherwise.
-
-Exit codes for all three: 2 usage, 3 transport, 69 capability-unavailable.
+Exit codes for both: 2 usage, 3 transport, 69 capability-unavailable.
 
 ## Splice: raw TCP for RustDesk
 
@@ -219,18 +207,3 @@ requires the broker to advertise raw-splice support in its hello (the
 `proxy-raw-splice` capability plus the service flag); a legacy or
 non-advertising broker is a transport error, not a silent fallback. This is
 the RustDesk direct-access path that avoids the relayed session.
-
-## Opt-in CONNECT-UDP spike (`fleet-connect-udp` and `fleet-udp-forward`)
-
-Under the `serve` feature, `fleet-proxy` also carries an opt-in RFC 9298
-CONNECT-UDP spike (`connect_udp.rs`, `udp_forward.rs`, #6109): the
-listener is enabled only when `[proxy] connect_udp` is configured in
-`fleet.toml` and is not wired into the live broker path. It serves
-`CONNECT-UDP /.well-known/masque/udp/{host}/{port}/` with
-`Capsule-Protocol: ?1` over HTTP/1.1 + RFC 9297 capsules (Context ID 0
-only; TCP carrier for capability proof, not media streaming). Two
-standalone binaries expose the surface for deliberate opt-in hosts:
-`fleet-connect-udp` serves the endpoint standalone, and
-`fleet-udp-forward` wraps local UDP sockets into lazy per-peer
-CONNECT-UDP sessions (`PEER_IDLE_TIMEOUT = 120s`, with a per-socket
-concurrent peer session cap per #6152).

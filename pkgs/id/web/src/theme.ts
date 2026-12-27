@@ -14,11 +14,9 @@ const THEME_STORAGE_KEY = "id-theme";
  * Get the currently active theme from localStorage.
  */
 export function getTheme(): Theme {
-  try {
-    const stored = localStorage.getItem(THEME_STORAGE_KEY);
-    if (stored && isValidTheme(stored)) return stored;
-  } catch {
-    // Browser storage is optional. Keep the shell usable in private WebViews.
+  const stored = localStorage.getItem(THEME_STORAGE_KEY);
+  if (stored && isValidTheme(stored)) {
+    return stored;
   }
   return "sneak";
 }
@@ -34,14 +32,6 @@ export function getCurrentTabTheme(): Theme {
   return getTheme();
 }
 
-/** Reflect the active theme in every header and settings group, including SPA swaps. */
-export function syncThemeButtons(): void {
-  const theme = getCurrentTabTheme();
-  for (const button of document.querySelectorAll("button.theme-btn[data-theme]")) {
-    button.setAttribute("aria-pressed", String(button.getAttribute("data-theme") === theme));
-  }
-}
-
 /**
  * Set the active theme.
  */
@@ -51,15 +41,11 @@ export function setTheme(theme: Theme): void {
     return;
   }
 
-  try {
-    localStorage.setItem(THEME_STORAGE_KEY, theme);
-  } catch {
-    // The DOM remains authoritative for the current tab.
-  }
+  // Update localStorage
+  localStorage.setItem(THEME_STORAGE_KEY, theme);
 
   // Update document attribute
   document.documentElement.setAttribute("data-theme", theme);
-  syncThemeButtons();
 
   // Dispatch event for any listeners
   // Cast needed: Datastar overrides Document.dispatchEvent to only accept DatastarSignalEvent
@@ -75,11 +61,10 @@ export function setTheme(theme: Theme): void {
 export function initTheme(): void {
   const theme = getTheme();
   document.documentElement.setAttribute("data-theme", theme);
-  syncThemeButtons();
 
   // Add keyboard shortcut for theme cycling (Alt+T)
   document.addEventListener("keydown", (event: KeyboardEvent) => {
-    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.repeat && event.code === "KeyT") {
+    if (event.altKey && event.code === "KeyT") {
       event.preventDefault();
       cycleTheme();
     }

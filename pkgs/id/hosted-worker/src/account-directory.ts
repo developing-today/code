@@ -11,13 +11,7 @@
 // relabelled `us` (or any other jurisdiction) or silently backfilled.
 
 import { isMigrationId } from "./migration-fence.ts";
-import {
-  FailClosed,
-  parseBindingId,
-  parseJurisdiction,
-  SUPPORTED_JURISDICTIONS,
-  type Jurisdiction,
-} from "./routing.ts";
+import { FailClosed, parseBindingId, parseJurisdiction, SUPPORTED_JURISDICTIONS, type Jurisdiction } from "./routing.ts";
 
 /**
  * Directory migration phases (#3404, design §7). `stable` is the only
@@ -29,26 +23,6 @@ import {
  */
 export const HOSTED_MIGRATION_PHASES = ["stable", "pending", "frozen", "verified", "switched"] as const;
 export type HostedMigrationPhase = (typeof HOSTED_MIGRATION_PHASES)[number];
-
-/**
- * #3401 data-minimal allowlist: the only columns the shared directory
- * may hold — pseudonymous subject/binding identifiers plus minimal
- * jurisdiction and migration metadata. No graph content, journals,
- * blob bytes, or private profile data. The D1 migration, query layer
- * (`COLUMNS` in persistent-account-directory.ts), and
- * hosted-directory-allowlist suite pin this list. Separate legacy
- * inventory and migration lease tables have their own minimal allowlists
- * in that suite, so widening shared residency needs a reviewed slice.
- */
-export const HOSTED_DIRECTORY_ALLOWLISTED_COLUMNS = [
-  "subject_key",
-  "binding_id",
-  "jurisdiction",
-  "jurisdiction_pending",
-  "migration_id",
-  "phase",
-  "routing_epoch",
-] as const;
 
 /** Durable routing metadata required before a hosted user object is derived. */
 export interface HostedAccountRecord {
@@ -204,16 +178,9 @@ export class HostedAccountDirectory {
     return this.legacyRows.size;
   }
 
-  /** The validated account record for a subject, if registered (defensive copy). */
-  get(subjectKey: string): HostedAccountRecord | undefined {
-    const existing = this.rows.get(subjectKey);
-    return existing === undefined ? undefined : { ...existing };
-  }
-
-  /** The legacy inventory entry for a subject, if one was recorded (defensive copy). */
+  /** The legacy inventory entry for a subject, if one was recorded. */
   legacyInventory(subjectKey: string): LegacyHostedAccount | undefined {
-    const existing = this.legacyRows.get(subjectKey);
-    return existing === undefined ? undefined : { ...existing };
+    return this.legacyRows.get(subjectKey);
   }
 
   /**
@@ -243,10 +210,10 @@ export class HostedAccountDirectory {
           "subject key is already bound to a different binding id; failing closed",
         );
       }
-      return { ...existing };
+      return existing;
     }
     this.legacyRows.set(entry.subjectKey, entry);
-    return { ...entry };
+    return entry;
   }
 
   signup(input: NewHostedAccount): HostedAccountRecord {
@@ -259,19 +226,18 @@ export class HostedAccountDirectory {
     }
     const existing = this.rows.get(input.subjectKey);
     if (existing !== undefined) {
-      const bindingId = parseBindingId(input.bindingId);
-      if (existing.bindingId !== bindingId) {
+      if (existing.bindingId !== input.bindingId) {
         throw new FailClosed(
           409,
           "duplicate_subject_conflict",
           "subject key is already bound to a different binding id; failing closed",
         );
       }
-      return { ...existing };
+      return existing;
     }
     const record = createHostedAccountRecord(input);
     this.rows.set(record.subjectKey, record);
-    return { ...record };
+    return record;
   }
 }
 
@@ -315,8 +281,7 @@ export function migrationShapeError(record: HostedAccountRecord): string | null 
   if (!(SUPPORTED_JURISDICTIONS as readonly string[]).includes(record.jurisdiction)) return "unsupported jurisdiction";
   switch (record.phase) {
     case "stable":
-      if (record.jurisdictionPending !== null || record.migrationId !== null)
-        return "stable record carries migration state";
+      if (record.jurisdictionPending !== null || record.migrationId !== null) return "stable record carries migration state";
       return null;
     case "pending":
     case "frozen":

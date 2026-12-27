@@ -138,7 +138,7 @@ export type ToolRuntime = {
 
 /**
  * The daemon-facing runtime the tools share: the v1 ladder, caching and
- * fallback logic from the retired V1 adapter, with ctx.storage standing in for
+ * fallback logic from mcpx-session.ts, with ctx.storage standing in for
  * the remember file. One runtime per plugin instance (per setup call).
  */
 export function createToolRuntime(deps: ToolRuntimeDeps): ToolRuntime {
@@ -329,17 +329,6 @@ export function createToolRuntime(deps: ToolRuntimeDeps): ToolRuntime {
   };
 
   const result = (text: string): { content: string } => ({ content: text });
-  const pinnedEndpointError = (target: Target): string | undefined => {
-    if (!options.pinnedEndpoint) return undefined;
-    const configured = options.endpoint?.trim();
-    if (!configured) {
-      return "This session is pinned to its configured endpoint, but no endpoint is configured; no daemon change was applied.";
-    }
-    const key = (value: string) => value.replace(/\/+$/, "");
-    return key(targetKey(target)) === key(configured)
-      ? "This session is pinned to its configured endpoint; daemon selection is disabled."
-      : "This session is pinned to its configured endpoint; another daemon cannot be selected.";
-  };
 
   const daemonTools: McpxToolInfo[] = [
     {
@@ -415,8 +404,6 @@ export function createToolRuntime(deps: ToolRuntimeDeps): ToolRuntime {
         if (!pick) {
           return result(`No candidate [${input.candidate}]. mcpx_daemon_status lists 0..${list.length - 1}.`);
         }
-        const pinError = pinnedEndpointError(pick.target);
-        if (pinError) return result(pinError);
         const scope = (input.remember ?? options.remember ?? "session") as
           | "session"
           | "until-gone"
@@ -504,18 +491,10 @@ export function createToolRuntime(deps: ToolRuntimeDeps): ToolRuntime {
         });
         const list = rank(d.candidates, deps.directory);
         if (input.candidate === undefined) {
-          if (options.pinnedEndpoint) {
-            return result("This session is pinned to its configured endpoint; another daemon cannot be selected.");
-          }
           if (list.length === 0 && d.target) {
             return result(`Using ${targetKey(d.target)} (named explicitly; no scan was done).`);
           }
           return result(renderPickerMenu(list, d.target));
-        }
-        const pick = list[input.candidate];
-        if (pick) {
-          const pinError = pinnedEndpointError(pick.target);
-          if (pinError) return result(pinError);
         }
         const scope = (input.remember ?? options.remember ?? "session") as PickerScope;
         const outcome = await runPickerSelection({
