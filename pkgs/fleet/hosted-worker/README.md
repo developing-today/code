@@ -109,13 +109,20 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   failed insert leaves the GitHub item intact and is reported in the
   response (`metadata_inserted: false`) for ingestion to heal.
   Unconfigured signing fails closed (503) before any write.
-- **GitHub rotation point** (`src/github.ts`, #12585): the fleet
-  App's installation-token rotation, held as Worker secrets
-  (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PKCS8`,
-  `GITHUB_APP_INSTALLATION_IDS` — configuration by name only).
-  Installation tokens are minted from an App JWT (RS256, WebCrypto)
-  and cached; rate-limit and permission refusals fail over to the
-  next installation, the native #8887 rule. Callers never see a
+- **GitHub rotation point** (`src/github.ts`, `src/config.ts`, #12585,
+  #32361): a 4-credential GitHub pool ordered by `GITHUB_POOL_ORDER`
+  (default `["fleet", "devtoday", "backup", "personal"]`), held as
+  Worker secrets by name only — the Fleet App leg (`GITHUB_APP_ID`,
+  `GITHUB_APP_PRIVATE_KEY_PKCS8`, `GITHUB_APP_INSTALLATION_IDS`),
+  the DevToday App leg (`GITHUB_APP_DEVTODAY_ID`,
+  `GITHUB_APP_DEVTODAY_PRIVATE_KEY_PKCS8`,
+  `GITHUB_APP_DEVTODAY_INSTALLATION_IDS`), the Backup App leg
+  (`GITHUB_APP_BACKUP_ID`, `GITHUB_APP_BACKUP_PRIVATE_KEY_PKCS8`,
+  `GITHUB_APP_BACKUP_INSTALLATION_IDS`), and the Personal token leg
+  (`GITHUB_PERSONAL_TOKEN` or `GITHUB_PERSONAL_HOSTS_YML`).
+  App installation tokens are minted from an App JWT (RS256, WebCrypto)
+  and cached; rate-limit and permission refusals fail over across
+  installations and pool slots, the native #8887 rule. Callers never see a
   GitHub token, and there is no raw passthrough: every hosted GitHub
   write goes through a verb that can stamp.
 - **Metadata query surface** (`src/routes/query.ts`, `src/query.ts`,
@@ -368,8 +375,9 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   unauthenticated and `400 invalid_body` on a non-object body). Audit
   entries write through `D1McpAuditStore` backed by `QUEUE_D1` when
   bound, and GitHub-backed tool calls fail closed with
-  `503 github_not_configured` when `GITHUB_APP_*` credentials are
-  absent.
+  `503 github_not_configured` when none of the GitHub credential pool
+  legs (`GITHUB_APP_*`, `GITHUB_APP_DEVTODAY_*`, `GITHUB_APP_BACKUP_*`,
+  `GITHUB_PERSONAL_TOKEN` / `GITHUB_PERSONAL_HOSTS_YML`) are configured.
 
 ## What is a stub
 
