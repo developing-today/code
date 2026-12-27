@@ -901,7 +901,7 @@ pub fn format_id(id: &Id) -> String {
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    crate::hex::hex_encode(bytes)
 }
 
 fn hex_decode(text: &str, what: &str) -> Result<Vec<u8>, IdShapeError> {

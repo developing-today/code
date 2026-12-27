@@ -230,7 +230,7 @@ impl DeclarationId {
 
     /// Lower-case hexadecimal, as used in logs and references.
     pub fn to_hex(self) -> String {
-        self.0.iter().map(|b| format!("{b:02x}")).collect()
+        crate::hex::hex_encode(&self.0)
     }
 }
 
