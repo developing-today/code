@@ -66,7 +66,7 @@ function makeRecorder(canvas = null) {
   };
   for (const name of [
     "translate", "scale", "rotate", "beginPath", "lineTo", "moveTo", "closePath",
-    "roundRect", "rect", "fillRect", "strokeRect", "clearRect", "ellipse", "arc",
+    "roundRect", "rect", "fillRect", "strokeRect", "clearRect", "ellipse", "arc", "arcTo",
     "bezierCurveTo", "stroke", "fill", "quadraticCurveTo",
   ]) {
     c[name] = (...args) => calls.push([name, ...args]);
@@ -373,7 +373,7 @@ test("oracle: gallery.thumbnail produces a drawn canvas for every Midway entry (
       "twin-banco": "TWIN BANCO\nPlayer 6\n2C 4H\nBank 7\n2H 5C\nTrail PBB\n\nBet Player",
       "gilded-draw": "GILDED DRAW\nAS 3H 4D 6C 7H\n- - - - -\n^\nHigh card",
       "moon-wheel": "MOON WHEEL\nLast 7 red\nStake 1\nRed\nTrack 7 21 30",
-      "morris-mill": field("MORRIS MILL", 5, "Place"),
+      "morris-mill": field("MORRIS MILL", 6, "Place"),
       "lantern-boxes": field("LANTERN BOXES", 5, "Move"),
       "crown-crossing": field("CROWN CROSSING", 4, "Move"),
       "honey-run": field("HONEY RUN", 7, "Play"),
