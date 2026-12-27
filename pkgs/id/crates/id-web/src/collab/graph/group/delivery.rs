@@ -31,19 +31,17 @@ use id_core::frames::MAX_FRAME_BYTES;
 use id_events::groups::{GroupView, Key, Projection, Role, Scheme};
 use id_groups::encryption::{self, DeviceSets, Envelope, Received, Session as Cipher};
 use id_store::collab_graph::{Batch, Session, SignedBatch};
-use p2panda_core::{AnyHeader, Header};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::{GroupAuthority, grant_id};
 
+pub mod audit;
 mod sign;
 pub use sign::Position;
 
 const DOMAIN: &str = "id.collab.dcgka/v1";
 const MAX_PACKET: usize = 8 * MAX_FRAME_BYTES;
 const MAX_MESSAGES: usize = 64;
-const MAX_INDEX: u64 = (1 << 53) - 1;
 
 /// A single authorization frontier. Account keys are the device keys in
 /// this profile. A multi-device account must first resolve its device scope.
@@ -237,41 +235,8 @@ fn commitment(header: &[u8], messages: &[Envelope]) -> Result<Vec<u8>> {
 // Compare all signed metadata, including the two opening pins that are
 // intentionally absent from the public Batch projection.
 fn check_header(bytes: &[u8], opening: &Session, batch: &Batch) -> Result<()> {
-    ensure!(bytes.len() <= MAX_FRAME_BYTES, "oversize header");
-    let raw = AnyHeader::decode(bytes)?;
-    ensure!(raw.encode() == bytes && raw.verifying_key.as_bytes() == &author(batch)?
-        && raw.hash().to_hex() == batch.operation
-        && u64::from(raw.seq_num) == batch.author_sequence
-        && raw.backlink.map(|h| h.to_hex()) == batch.backlink
-        && raw.payload_hash.context("missing commitment")?.to_hex() == batch.body_hash
-        && u64::from(raw.payload_size) == batch.frame_bytes
-        && (1..=1000).contains(&batch.steps)
-        && batch.sequence <= MAX_INDEX && opening.initial_version <= MAX_INDEX
-        && batch.base_version <= MAX_INDEX - batch.steps
-        && batch.step_bytes >= batch.steps && batch.step_bytes < batch.frame_bytes
-        && batch.frame_bytes <= u64::try_from(MAX_FRAME_BYTES)?
-        && matches!(batch.classification.as_str(), "public" | "internal" | "private" | "sensitive")
-        && super::super::directory::graph(&batch.doc)
-        && super::super::directory::graph(&batch.authority)
-        && super::super::directory::hash(&opening.initial_head)
-        && super::super::directory::hash(&opening.host)
-        && (1..=512).contains(&opening.session.len())
-        && (batch.sequence == 0) == batch.previous_batch.is_none()
-        && batch.previous_batch.as_deref().is_none_or(super::super::directory::hash)
-        && (batch.author_sequence == 0) == batch.backlink.is_none()
-        && (batch.sequence != 0 || batch.base_version == opening.initial_version)
-        && batch.doc == opening.doc && batch.session == opening.session
-        && batch.host == opening.host && batch.schema == "id.collab.steps/v1"
-        && batch.encoding == "msgpack", "incorrect signed projection");
-    let extension = Header::<Value>::try_from(raw)?.extensions;
-    let mut fields = serde_json::to_value(batch)?;
-    let map = fields.as_object_mut().context("missing fields")?;
-    for field in ["author", "authorSequence", "backlink", "operation", "bodyHash", "frameBytes"] {
-        map.remove(field);
-    }
-    map.insert("initialHead".into(), opening.initial_head.clone().into());
-    map.insert("initialVersion".into(), opening.initial_version.into());
-    ensure!(extension == fields, "incorrect header claims");
+    let (signed_opening, signed_batch) = SignedBatch::verify_header(bytes)?;
+    ensure!(signed_opening == *opening && signed_batch == *batch, "incorrect signed projection");
     Ok(())
 }
 

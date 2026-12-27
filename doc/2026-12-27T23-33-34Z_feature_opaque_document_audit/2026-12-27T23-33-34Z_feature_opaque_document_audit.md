@@ -25,3 +25,8 @@ reference, altered role history, incorrect time, missing clearance,
 modified ciphertext or incorrect position all fail. A later operation
 from a different author still proves both ordered commitments. The audit
 returns signed metadata only and never a Class 1 content assertion.
+
+The same retained head verifies closed sessions on both sides of a
+recorded transform merge. Removing that middle entry must invalidate
+both recordings. A dropped review summary retains its signed hash and
+requires a later signed tombstone.

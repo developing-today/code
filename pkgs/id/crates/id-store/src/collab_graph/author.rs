@@ -184,7 +184,7 @@ impl SignedBatch {
             && (x.sequence != 0 || x.base_version == session.initial_version)
             && (header.seq_num == 0) == header.backlink.is_none()
             && (1..=1000).contains(&x.steps) && x.base_version <= MAX_INDEX - x.steps
-            && (1..=wire::STEP_BYTES as u64).contains(&x.step_bytes)
+            && (x.steps..=wire::STEP_BYTES as u64).contains(&x.step_bytes)
             && x.step_bytes < frame_bytes, "invalid signed batch");
         let batch = Batch {
             schema: x.schema, doc: x.doc, classification: x.classification,
