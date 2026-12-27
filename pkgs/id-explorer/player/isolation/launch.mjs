@@ -266,7 +266,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, now 
         ({ publisher, app, selected: [...selected], expires, uses, lastUsed, id,
           noAdditional: declared.noAdditional, expiresInMs: expires === null ? null : expires - at }));
   }
-  const policy = Object.freeze({ open, list, revoke, subscribe });
+  const policy = Object.freeze({ open, list, revoke, subscribe, owns: owner => owner === user });
   policies.add(policy);
   return policy;
 }
