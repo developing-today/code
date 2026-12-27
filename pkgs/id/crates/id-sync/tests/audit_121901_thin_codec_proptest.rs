@@ -229,9 +229,9 @@ proptest! {
         with_trailing.extend_from_slice(&extra);
         let trailing_err = decode_thin_frame(&with_trailing).unwrap_err();
         if with_trailing.len() > THIN_MAX_FRAME_BYTES {
-            prop_assert!(matches!(trailing_err, ThinCodecError::Oversized { .. }));
+            prop_assert!(matches!(trailing_err, ThinCodecError::Oversized { .. }), "expected Oversized");
         } else {
-            prop_assert!(matches!(trailing_err, ThinCodecError::Trailing { .. }));
+            prop_assert!(matches!(trailing_err, ThinCodecError::Trailing { .. }), "expected Trailing");
         }
 
         let cut_len = (encoded.len().saturating_sub(1) * cut_ratio) / 100;
@@ -248,13 +248,16 @@ proptest! {
     ) {
         let buf = vec![fill; THIN_MAX_FRAME_BYTES + extra_len];
         let err = decode_thin_frame(&buf).unwrap_err();
-        prop_assert!(matches!(
-            err,
-            ThinCodecError::Oversized {
-                actual,
-                limit,
-            } if actual == THIN_MAX_FRAME_BYTES + extra_len && limit == THIN_MAX_FRAME_BYTES
-        ));
+        prop_assert!(
+            matches!(
+                err,
+                ThinCodecError::Oversized {
+                    actual,
+                    limit,
+                } if actual == THIN_MAX_FRAME_BYTES + extra_len && limit == THIN_MAX_FRAME_BYTES
+            ),
+            "expected Oversized with actual/limit"
+        );
     }
 
     /// `DisplayStrip` validates `strip_index < strip_count` and exact
