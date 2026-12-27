@@ -1093,8 +1093,9 @@ expect win_seq.winner == "X" and win_seq.plays == 5 and win_seq.board == "XXXOO-
 expect update(win_seq, 1, "5").plays == 5
 expect update(win_seq, 1, "reset").board == "---------" and update(win_seq, 1, "reset").x_wins == 0 and update(win_seq, 1, "reset").series_x == 1 and Str.contains(view(update(win_seq, 1, "reset")), "concedes the match to X")
 expect {
+    fresh = init(0)
     malformed = restore("<<<malformed-not-json-snapshot>>>")
-    !malformed.restore_valid and malformed.board == init(0).board
+    !malformed.restore_valid and snapshot(malformed) == snapshot(fresh)
 }
 expect Str.contains(records(win_seq), "\"result_kind\":\"match\"")
 expect Str.contains(records(win_seq), "\"outcome\":\"X\"")
@@ -1196,10 +1197,19 @@ expect {
 # sides holding a line, mark counts no starter could produce, both
 # scores at 3, and scores that do not account for the finished rounds.
 expect {
-    !restore("XXXOOO---").restore_valid
-    and !restore("XX-------").restore_valid
-    and !restore("T2OOOXX----3306OD").restore_valid
-    and !restore("T2---------1001XD").restore_valid
+    fresh_snapshot = snapshot(init(0))
+    invalid_legacy_both_win = restore("XXXOOO---")
+    invalid_legacy_parity = restore("XX-------")
+    invalid_t2_board = restore("T2OOOXX----3306OD")
+    invalid_t2_rounds = restore("T2---------1001XD")
+    !invalid_legacy_both_win.restore_valid
+    and snapshot(invalid_legacy_both_win) == fresh_snapshot
+    and !invalid_legacy_parity.restore_valid
+    and snapshot(invalid_legacy_parity) == fresh_snapshot
+    and !invalid_t2_board.restore_valid
+    and snapshot(invalid_t2_board) == fresh_snapshot
+    and !invalid_t2_rounds.restore_valid
+    and snapshot(invalid_t2_rounds) == fresh_snapshot
 }
 
 # The signed-turn record is an explicit package-owned oracle: malformed
@@ -1222,6 +1232,7 @@ expect {
     and Str.contains(records(moved), "\"next_mark\":\"O\"")
     and Str.contains(records(tapped), "\"accepted\":true")
     and Str.contains(records(malformed_legacy), "\"snapshot_valid\":false")
+    and snapshot(malformed_legacy) == snapshot(fresh)
     and Str.contains(records(recovered_after_invalid), "\"snapshot_valid\":false")
     and Str.contains(records(valid_legacy), "\"snapshot_valid\":true")
     and snapshot(valid_legacy) == "T2X--------0001XD"
@@ -1503,4 +1514,22 @@ expect {
 # T3 encoding of a legacy state. Legacy T2 snapshots (including a
 # legacy champion) still round-trip byte-identically, and a long
 # draw-heavy match (10 draws, round 11) survives via T3.
-expect !restore("T2---------1002XD").restore_valid and !restore("T2XXXOO-O--1001XD").restore_valid and !restore("T2---------3004OD").restore_valid and !restore("T3---------000001XDP9000").restore_valid and !restore("T3---------000001XDP0000").restore_valid and snapshot(restore("T2----O----1002OD")) == "T2----O----1002OD" and snapshot(restore("T2XXXOO----3003XD")) == "T2XXXOO----3003XD" and restore("T3---------001011XDP0000").round == 11 and restore("T3---------001011XDP0000").draws == 10 and snapshot(restore("T3---------001011XDP0000")) == "T3---------001011XDP0000"
+expect {
+    fresh_snapshot = snapshot(init(0))
+    wrong_round = restore("T2---------1002XD")
+    unreachable_winner = restore("T2XXXOO-O--1001XD")
+    impossible_score = restore("T2---------3004OD")
+    over_cap_penalty = restore("T3---------000001XDP9000")
+    noncanonical_t3 = restore("T3---------000001XDP0000")
+    long_draws = restore("T3---------001011XDP0000")
+    !wrong_round.restore_valid and snapshot(wrong_round) == fresh_snapshot
+    and !unreachable_winner.restore_valid and snapshot(unreachable_winner) == fresh_snapshot
+    and !impossible_score.restore_valid and snapshot(impossible_score) == fresh_snapshot
+    and !over_cap_penalty.restore_valid and snapshot(over_cap_penalty) == fresh_snapshot
+    and !noncanonical_t3.restore_valid and snapshot(noncanonical_t3) == fresh_snapshot
+    and snapshot(restore("T2----O----1002OD")) == "T2----O----1002OD"
+    and snapshot(restore("T2XXXOO----3003XD")) == "T2XXXOO----3003XD"
+    and long_draws.round == 11
+    and long_draws.draws == 10
+    and snapshot(long_draws) == "T3---------001011XDP0000"
+}
