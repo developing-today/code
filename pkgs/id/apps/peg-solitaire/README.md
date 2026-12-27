@@ -75,8 +75,9 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/peg-solitaire/stdio/build.sh
 ```
 
 The build scripts emit `program/peg-solitaire.wasm`, `web/peg-solitaire-web.wasm`, and `stdio/peg-solitaire-stdio`.
+
 ## Host ABI & Platform Contracts
 
-- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` and `Game.stdio_program` with `wants = |_model| "{}"` (`game/Game.roc:652`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
-- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/peg-solitaire-web.wasm`) bind `Game.program`; `stdio/main.roc` (`roc-stdio`) binds `Game.stdio_program`.
+- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` and `Game.stdio_program` with `wants = |_model| "{}"` (`game/Game.roc:651-652`), matching `app.toml` (`purity = "pure"`, `permissions = []`) under [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:** `program/main.roc` binds `Game.program` to `roc-world` ([`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md), `plaza_*` v1); `web/main.roc` binds `Game.program` to `roc-web-wasm` ([`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), `web_*` v1, bundle `web/peg-solitaire-web.wasm`); `stdio/main.roc` binds `Game.stdio_program` to `roc-stdio` ([`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md), `roc_init`/`roc_update`/`roc_view`).
 - **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/peg-solitaire"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `text` surface (`line_mode = true`).

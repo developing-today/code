@@ -165,3 +165,12 @@ Note: `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are all checked i
 `app.toml` declares app ID `core-arena` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/core-arena` (`mode = "adapter"`, `wasm_bundle = "web/core-arena-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
 Source layout: `game/` (`Game.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), and `web/` (`main.roc`, `build.sh`).
+
+## Host ABI & Platform Contract
+
+This app binds to the three canonical Roc host platforms via thin entrypoints:
+
+- **Native world host (`program/main.roc` -> `Game.program`):** targets [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) and conforms to [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (`roc-world`, plus adapter-backed `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`).
+- **Browser WASM host (`web/main.roc` -> `Game.program`):** targets [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) and conforms to [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), emitting `web/core-arena-web.wasm` for route `/core-arena` (`[interfaces.web] mode = "adapter"`).
+- **Stdio host (`stdio/main.roc` -> `Game.stdio_program`):** targets [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc) and the line-oriented Zig host protocol in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (documented in [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & `wants`:** `game/Game.roc` (line 1701) returns `wants = |_m| "{}"` with zero runtime host subscriptions or capability requests, while `app.toml` declares `purity = "pure"`, `permissions = ["graph", "graph.read"]`, `default_surface = "text"`, and `line_mode = true`.
