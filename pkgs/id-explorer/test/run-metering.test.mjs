@@ -405,3 +405,54 @@ test("workerd joins a browser trace to a server query, preserves access boundari
   assert.equal((await call("report", [])).n, 0);
   assert.equal((await call("stages", [], { at: 6000 })).n, 0);
 });
+
+test("the private actor prunes raw samples when idle without a read or another write", async t => {
+  const call = await sqliteMeter(t, tags);
+  const opts = { durable: true, at: null, options: { retentionMs: 1200 } };
+  assert.equal(await call("observe", [complete], opts), true);
+  const first = await call("inspect", [], opts);
+  assert.equal(first.rows, 1);
+  assert.equal(first.deadline, first.oldest + 1200);
+  const deadline = Date.now() + 12_000;
+  // This probe is a direct count of rows on disk. It never opens a meter
+  // or executes expiry logic. Only workerd can invoke the alarm here.
+  let after;
+  do {
+    await new Promise(resolve => setTimeout(resolve, 100));
+    after = await call("inspect", [], opts);
+    if (!after.rows) break;
+  } while (Date.now() < deadline);
+  assert.deepEqual(after, { rows: 0, deadline: null, oldest: null });
+});
+
+test("idle maintenance follows the persisted deadline through bursts, access changes and partial expiry", async t => {
+  const call = await sqliteMeter(t, tags);
+  const base = Date.now() + 120_000;
+  const mode = { durable: true, at: base };
+  const inspect = () => call("inspect", [], mode);
+  const maintenance = at => call("wake", [], { ...mode, at, roles: [] });
+  const site = { component: "server", deployment: sha("deploy"), instance: sha("partition") };
+  const span = { stage: "fetch", trace: newRunSpan(), outcome: "complete", elapsedMs: 2.25 };
+  assert.equal(await call("frames", [[1, 2, 3]], { ...mode, failSchedule: true }), false);
+  assert.deepEqual(await inspect(), { rows: 0, deadline: null, oldest: null });
+  assert.equal(await call("frame", [2], { ...mode, roles: [] }), false);
+  assert.equal((await inspect()).deadline, null);
+  assert.equal(await call("observe", [complete], mode), true);
+  const second = { ...mode, at: base + 800 };
+  assert.equal(await call("frames", [[5, 6]], second), true);
+  assert.equal(await call("span", [site, span], second), false);
+  assert.equal(await call("span", [site, span], { ...second, roles: ["write", "span"] }), true);
+  assert.deepEqual(await inspect(), { rows: 4, deadline: base + 2000, oldest: base });
+  assert.equal(await call("observe", [complete], { ...second, scope: sha("another") }), "refused");
+  assert.equal(await call("observe", [complete], { ...second, options: { retentionMs: 99 } }), "refused");
+  await maintenance(base - 500);
+  assert.equal((await inspect()).deadline, base + 2000);
+  await maintenance(base + 2000);
+  assert.deepEqual(await inspect(), { rows: 3, deadline: base + 2800, oldest: base + 800 });
+  await maintenance(base + 2800);
+  assert.deepEqual(await inspect(), { rows: 0, deadline: null, oldest: null });
+  const empty = await call("read", [], { ...mode, at: base + 2800, roles: ["receipts"] });
+  assert.equal(empty.lifetimeLoss.droppedFrames, 3);
+  assert.equal(await call("frame", [12], { ...mode, at: base + 3000 }), true);
+  assert.equal((await inspect()).deadline, base + 5000);
+});
