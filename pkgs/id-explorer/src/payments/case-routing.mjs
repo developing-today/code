@@ -160,6 +160,11 @@ export class CaseRouting {
       check(order?.unit === ledger.unit && tx.market.seller === order.seller && tx.market.buyer === order.buyer);
       this.#collect(order, worlds);
     }
+    for (const { object } of tx.bundle?.objects ?? []) {
+      const world = this.#object?.(object, tx.bundle);
+      check(world === null || graph(world));
+      if (world) worlds.add(world);
+    }
     for (const item of tx.app_bindings ?? []) {
       const binding = ledger.env.APP_BINDINGS?.asOfTime(item.app, tx.at, item.binding_id);
       check(binding?.key === item.key && binding.version === item.version && graph(binding.world));
@@ -277,13 +282,13 @@ export function transactionRoute(ledger, tx) {
   const registry = ledger.env.CURRENCY_REGISTRY;
   if (!registry) {
     const stored = ledger.transaction(tx);
-    check(!ledger.policy.currency_id && !stored?.currency_id && !stored?.market && !stored?.app_bindings?.length);
+    check(!ledger.policy.currency_id && !stored?.currency_id && !stored?.market && !stored?.bundle && !stored?.app_bindings?.length);
     return null;
   }
   const row = registry.head(ledger.unit);
   const result = ledger.transaction(tx);
   check(row && row.id === ledger.policy.currency_id && result?.status === "settled");
-  if (row.kind !== "world" && !result.market && !result.app_bindings?.length) return null;
+  if (row.kind !== "world" && !result.market && !result.bundle?.objects?.length && !result.app_bindings?.length) return null;
   const routes = ledger.env.CASE_ROUTING;
   check(routes instanceof CaseRouting);
   const world = routes.transactionWorld(ledger, tx);

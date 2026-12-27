@@ -10,7 +10,8 @@ export const instrument = kind => ["freeze", "reversal", "revocation"].includes(
 
 export function receiptPolicy(ops, at, policy) {
   const unilateral = ops.every(op => instrument(op.kind));
-  const phase = ops.some(op => op.kind === "hold" && op.custodian === "escrow");
+  const phase = ops.some(op => op.contingent === "all" || (op.kind === "hold" && op.custodian === "escrow") ||
+    (op.order_id && op.rationale === "decision"));
   const type = unilateral ? "C" : phase ? "B" : "A";
   const timeout = policy.receipt_ms ?? 86_400_000;
   requireLedger(Number.isSafeInteger(timeout) && timeout > 0 && Number.isSafeInteger(at + timeout),

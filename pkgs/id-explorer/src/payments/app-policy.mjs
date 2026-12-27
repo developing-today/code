@@ -44,7 +44,7 @@ function subjects({ account, app, proposal }) {
       add(op?.actor?.principal);
       if (op?.proposal) add(op.proposal.key, true);
       // A retired app key cannot return as either direct transfer party.
-      if (op?.kind === "transfer" || op?.kind === "marketplace-order") add(op.to);
+      if (["transfer", "object-transfer", "marketplace-order"].includes(op?.kind)) add(op.to);
     }
   }
   return keys;
