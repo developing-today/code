@@ -35,7 +35,7 @@ The five rounds cover, in escalating order: an adjacent status transition, prior
 - **Web Interface**: `[interfaces.web] mode = "adapter"`, `route = "/jira"`, `wasm_bundle = "web/jira-web.wasm"`
 - **Platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input**: `default_surface = "semantic"`, `line_mode = true`
-- **Purity & Permissions**: `purity = "impure"`, `permissions = ["issues", "layout.self"]` (`core/App.roc:920` `wants` subscribes to `["issues"]` with empty `requests`, and `layout.self` authorizes composable `id-layout` self-layout rendering)
+- **Purity & Permissions**: `purity = "impure"`, `permissions = ["issues", "layout.self"]` (`core/App.roc:919-920` `wants` subscribes to `["issues"]` with empty `requests` per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), and `layout.self` authorizes composable `id-layout` self-layout rendering)
 
 ## Build & Verification
 
@@ -48,7 +48,7 @@ The five rounds cover, in escalating order: an adjacent status transition, prior
 
 `jira` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["issues", "layout.self"]`, and `[interfaces.web]` `mode = "adapter"` on route `/jira` (`wasm_bundle = "web/jira-web.wasm"`).
 
-- **`roc-world` native host (`program/main.roc` -> `App.program`):** exports the 10-function `RocStr` host ABI specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-world` host (`program/main.roc` -> `App.program`):** targets the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
 - **`roc-web-wasm` browser host (`web/main.roc` -> `App.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
 - **`roc-stdio` line host (`stdio/main.roc` -> `App.stdio_program`):** binds to the newline-delimited stdin/stdout host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **`wants` capability contract (`core/App.roc:920`):** emits `{"v":1,"subscribe":["issues"],"requests":[]}` and declares `permissions = ["issues", "layout.self"]` with `purity = "impure"` in `app.toml`.
+- **`wants` capability contract (`core/App.roc:919-920`):** emits `{"v":1,"subscribe":["issues"],"requests":[]}` (per [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)) and declares `permissions = ["issues", "layout.self"]` with `purity = "impure"` in `app.toml`.
