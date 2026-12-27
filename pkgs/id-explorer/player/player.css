@@ -3708,7 +3708,13 @@ body.no-deck-hints #hint,
 #keys .deck-hidden {
   display: none !important;
 }
-body:has(#keys .deck-floating) #main-content > header {
+body.bar-bottom[data-cabinet="play"][data-state="ready"] #main-content:not(.bc) > header {
+  grid-area: bar;
+  position: relative;
+  inset: auto;
+  z-index: 9;
+}
+body:not([data-cabinet]):has(#keys .deck-floating) #main-content > header {
   position: relative;
   z-index: 9;
 }
