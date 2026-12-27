@@ -52,14 +52,13 @@ A `D1` snapshot stores the valley, current cursor and each paid order with its c
 
 ## Host ABI & Platform Contracts
 
-Declared in [`app.toml`](app.toml) and verified against `game/Game.roc` and the platform adapters:
+Declared in [`app.toml`](app.toml) and verified against [`game/Game.roc`](game/Game.roc) and the living host specifications:
 
-- **Identity & genres:** `id = "delta-works"`, `name = "Delta Works"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
+- **Identity & genres:** `id = "delta-works"`, `name = "Delta Works"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "strategy"]`
 - **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/delta-works"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & input:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/delta-works-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_m| "{}"` at `game/Game.roc:422`; 35 inline `expect` checks)
-- **Adapter bindings:** `program/main.roc` and `web/main.roc` export `Game.program`; `stdio/main.roc` exports `Inspect.stdio(Game.program)` via `id-midway-kit`
+- **Host ABI bindings:** [`program/main.roc`](program/main.roc) ([`roc-world`](../../examples/roc-world/ABI.md)) and [`web/main.roc`](web/main.roc) ([`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md), bundle `web/delta-works-web.wasm`) export the 8-field `Game.program` record (`game/Game.roc:27-37`); [`stdio/main.roc`](stdio/main.roc) ([`roc-stdio`](../../examples/roc-stdio/README.md)) exports `Inspect.stdio(Game.program)` via `id-midway-kit`.
+- **Supported platforms & surface:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "text"`, `line_mode = true`.
+- **Wants, purity & tests:** [`game/Game.roc`](game/Game.roc) line 422 implements `wants = |_m| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (35 inline `expect` checks).
 
 ## Checks
 
