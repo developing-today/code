@@ -295,7 +295,7 @@ def candidate_status_seek_oracle():
     db.executemany(
         "INSERT INTO tasks (id,queue,status,priority,created_at,not_before,manual_only,attempts,"
         "wait_kind,ready_condition,progress,payload,required_budget_minutes,max_attempts,updated_at) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,'fixture')",
+        "VALUES(?,?,?,?,?,?,?,?,?,?,COALESCE(?,'{}'),?,?,1,'fixture')",
         rows,
     )
     db.executemany(
