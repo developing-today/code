@@ -19,7 +19,7 @@ export async function conditionWallet(options) {
     settings,
     show(region) {
       live();
-      return showLaunchGrants(region, launchPolicy, options.signal, settings);
+      return showLaunchGrants(region, launchPolicy, options.signal, settings, snapshot.signal);
     },
     connect(catalog, identity, host) {
       live();
