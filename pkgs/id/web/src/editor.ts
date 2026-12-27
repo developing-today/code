@@ -890,7 +890,7 @@ export function initEditor(
 
   // Add cursor plugin if sendCursor callback provided
   if (sendCursor) {
-    plugins.push(createCursorPlugin(clientID, sendCursor));
+    plugins.push(createCursorPlugin(surface === "graph" ? null : clientID, sendCursor, surface === "graph"));
   }
 
   // Create editor state

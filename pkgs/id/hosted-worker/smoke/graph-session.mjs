@@ -98,7 +98,7 @@ export async function hostedReplica(origin) {
           return { status: 101, webSocket };
         },
       });
-      const grants = { target: pair.target };
+      const grants = { target: pair.target, presence: pair.presence === true };
       for (const channel of ["data", "control"]) {
         const path = "/" + random();
         local.set(path, { sender, key, channel });
