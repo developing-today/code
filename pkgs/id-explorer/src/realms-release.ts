@@ -61,4 +61,5 @@ export class PublicLaunchpad extends Catalog {
 }
 
 export { SuperWorld } from "../super/world.mjs";
+export { CurrencyLedger } from "./payments/currency-ledger.mjs";
 export default launchpad;
