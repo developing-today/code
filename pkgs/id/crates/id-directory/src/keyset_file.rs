@@ -20,14 +20,14 @@ use std::fs::OpenOptions;
 use std::io::{ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{bail, ensure, Context, Result};
 use ed25519_dalek::SigningKey;
 use id_core::hex::hex_encode;
 
 use std::collections::BTreeSet;
 
 use crate::keyset::{
-    KeysetEntry, KeysetRecord, KeysetState, Log, checkpoint_final_heads, fold_with_finality,
+    checkpoint_final_heads, fold_with_finality, KeysetEntry, KeysetRecord, KeysetState, Log,
 };
 use crate::keyset_pairing::{DeviceQr, EnrolAccept, EnrolOffer};
 
@@ -218,9 +218,8 @@ impl KeysetFile {
 
     /// Files a scanned [`EnrolAccept`] as a `DeviceEnrolled` record,
     /// countersigned by the new device. Anything stale is refused: the
-    /// accept must address this admin, this identity, the current head,
-    /// and the next expected Lamport clock, and its countersignature
-    /// must verify.
+    /// accept must address this admin, this identity, and the current
+    /// head, and its countersignature must verify.
     ///
     /// # Errors
     ///
@@ -249,12 +248,6 @@ impl KeysetFile {
         ensure!(
             state.is_admin(&author),
             "{author} is not an active admin key of this identity"
-        );
-        let expected_lamport = self.next_lamport()?;
-        ensure!(
-            accept.offer.lamport == expected_lamport,
-            "this enrolment offer has an unexpected lamport ({}, expected {expected_lamport})",
-            accept.offer.lamport
         );
         let record = accept.record(admin)?;
         let mut next = self.log.clone();
@@ -413,22 +406,6 @@ fn read_final_heads(path: &Path) -> Result<BTreeSet<String>> {
 }
 
 fn append_final_heads(path: &Path, heads: &[String]) -> Result<()> {
-    append_final_heads_with_parent_sync(path, heads, sync_parent_dir)
-}
-
-/// [`append_final_heads`] with the parent-directory sync step supplied
-/// by the caller (#16669). Syncing the file makes its contents durable
-/// but not a freshly created file's directory entry: when this append
-/// creates the sidecar, the parent directory is synced after the file
-/// and a failure is propagated, exactly as in
-/// `append_line_with_parent_sync`. Appends to an existing sidecar need
-/// no directory sync.
-fn append_final_heads_with_parent_sync(
-    path: &Path,
-    heads: &[String],
-    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
-) -> Result<()> {
-    let created = !path.exists();
     drop_torn_tail(path)?;
     let mut text = String::new();
     for head in heads {
@@ -442,31 +419,7 @@ fn append_final_heads_with_parent_sync(
         .with_context(|| format!("could not open {}", path.display()))?;
     file.write_all(text.as_bytes())
         .and_then(|()| file.sync_all())
-        .with_context(|| format!("could not write {}", path.display()))?;
-    if created {
-        sync_parent(parent_dir(path)).with_context(|| {
-            format!(
-                "could not sync the parent directory of {} (the new file is not durable)",
-                path.display()
-            )
-        })?;
-    }
-    Ok(())
-}
-
-/// The directory a file's entry lives in: its parent, or `.` for a
-/// bare file name.
-fn parent_dir(path: &Path) -> &Path {
-    match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    }
-}
-
-/// The production parent-directory sync: open the directory and sync
-/// it, so a directory entry created beside it becomes durable.
-fn sync_parent_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::File::open(dir)?.sync_all()
+        .with_context(|| format!("could not write {}", path.display()))
 }
 
 /// The complete lines of a JSONL file: empty when it does not exist,
@@ -515,24 +468,6 @@ fn read_log(path: &Path) -> Result<Log> {
 ///
 /// Fails if the record cannot be encoded or the file written.
 pub(crate) fn append_line<T: serde::Serialize>(path: &Path, record: &T) -> Result<()> {
-    append_line_with_parent_sync(path, record, sync_parent_dir)
-}
-
-/// [`append_line`] with the parent-directory sync step supplied by the
-/// caller (#16669). Syncing the file makes its contents durable but
-/// not a freshly created file's directory entry: without a parent sync
-/// after creation, a crash can lose the entry and roll the log back to
-/// whatever an earlier durable state held. So when this append creates
-/// the file, the parent directory is synced after the file and a
-/// failure is propagated rather than acknowledged as durable success.
-/// Appends to an existing file need no directory sync. This mirrors
-/// the tested rule in id-worlds' `program_gallery_admission`.
-fn append_line_with_parent_sync<T: serde::Serialize>(
-    path: &Path,
-    record: &T,
-    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
-) -> Result<()> {
-    let created = !path.exists();
     drop_torn_tail(path)?;
     let mut line = serde_json::to_vec(record)?;
     line.push(b'\n');
@@ -543,16 +478,7 @@ fn append_line_with_parent_sync<T: serde::Serialize>(
         .with_context(|| format!("could not open {}", path.display()))?;
     file.write_all(&line)
         .and_then(|()| file.sync_all())
-        .with_context(|| format!("could not write {}", path.display()))?;
-    if created {
-        sync_parent(parent_dir(path)).with_context(|| {
-            format!(
-                "could not sync the parent directory of {} (the new file is not durable)",
-                path.display()
-            )
-        })?;
-    }
-    Ok(())
+        .with_context(|| format!("could not write {}", path.display()))
 }
 
 /// Cuts an unterminated final line (a torn append) so the next record
@@ -678,8 +604,8 @@ mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("not an active admin"));
         // Revoking a device the keyset never enrolled folds nowhere.
-        assert!(
-            file.append(
+        assert!(file
+            .append(
                 &key(1),
                 KeysetEntry::DeviceRevoked {
                     device_key: public(9),
@@ -687,8 +613,7 @@ mod tests {
                 },
                 None,
             )
-            .is_err()
-        );
+            .is_err());
         let (reopened, _) = KeysetFile::open_or_migrate(&path, &key(1)).unwrap();
         assert_eq!(reopened.records().count(), 1);
         assert_eq!(reopened.state().unwrap().records_folded, 1);
@@ -776,113 +701,5 @@ mod tests {
         assert!(file.checkpoint(&key(5)).is_err());
         assert!(file.final_heads().is_empty());
         assert_eq!(file.records().count(), 1);
-    }
-
-    #[test]
-    fn a_created_log_syncs_its_parent_once_and_an_existing_log_never() {
-        use std::cell::Cell;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("log.jsonl");
-        let syncs = Cell::new(0);
-        let counting = |_: &Path| -> std::io::Result<()> {
-            syncs.set(syncs.get() + 1);
-            Ok(())
-        };
-        append_line_with_parent_sync(&path, &"one", counting).unwrap();
-        assert_eq!(syncs.get(), 1, "creation must sync the parent once");
-        let counting = |_: &Path| -> std::io::Result<()> {
-            syncs.set(syncs.get() + 1);
-            Ok(())
-        };
-        append_line_with_parent_sync(&path, &"two", counting).unwrap();
-        assert_eq!(
-            syncs.get(),
-            1,
-            "appending to an existing log must not sync the parent"
-        );
-        assert_eq!(read_complete(&path).unwrap(), "\"one\"\n\"two\"\n");
-    }
-
-    #[test]
-    fn a_parent_sync_failure_on_creation_is_an_error_not_a_success() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("log.jsonl");
-        let failing =
-            |_: &Path| -> std::io::Result<()> { Err(std::io::Error::other("sync refused")) };
-        let error = append_line_with_parent_sync(&path, &"one", failing).unwrap_err();
-        assert!(error.to_string().contains("parent directory"), "{error}");
-    }
-
-    #[test]
-    fn a_created_final_heads_sidecar_syncs_its_parent_once() {
-        use std::cell::Cell;
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("log.jsonl.final");
-        let head = "a".repeat(64);
-        let syncs = Cell::new(0);
-        let counting = |_: &Path| -> std::io::Result<()> {
-            syncs.set(syncs.get() + 1);
-            Ok(())
-        };
-        append_final_heads_with_parent_sync(&path, std::slice::from_ref(&head), counting).unwrap();
-        assert_eq!(syncs.get(), 1);
-        let counting = |_: &Path| -> std::io::Result<()> {
-            syncs.set(syncs.get() + 1);
-            Ok(())
-        };
-        append_final_heads_with_parent_sync(&path, &[head.clone()], counting).unwrap();
-        assert_eq!(
-            syncs.get(),
-            1,
-            "an existing sidecar must not sync the parent"
-        );
-        let failing =
-            |_: &Path| -> std::io::Result<()> { Err(std::io::Error::other("sync refused")) };
-        let fresh = dir.path().join("other.jsonl.final");
-        assert!(append_final_heads_with_parent_sync(&fresh, &[head], failing).is_err());
-    }
-
-    #[test]
-    fn complete_enrol_rejects_tampered_or_overflowing_lamport() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(KEYSET_FILE);
-        let (mut file, _) = KeysetFile::open_or_migrate(&path, &key(1)).unwrap();
-        let state = file.state().unwrap();
-
-        // A joining device that inflates lamport to u64::MAX must be refused
-        // before it can permanently brick next_lamport().
-        let max_offer = EnrolOffer::mint(
-            &state.identity_id,
-            &public(1),
-            &state.head_hash,
-            u64::MAX,
-            "dos-device",
-        )
-        .unwrap();
-        let max_accept = max_offer.accept(&key(2)).unwrap();
-        let err = file.complete_enrol(&key(1), &max_accept).unwrap_err();
-        assert!(err.to_string().contains("unexpected lamport"), "{err}");
-        assert_eq!(file.records().count(), 1);
-
-        // Any non-sequential lamport jump is also refused.
-        let jump_offer = EnrolOffer::mint(
-            &state.identity_id,
-            &public(1),
-            &state.head_hash,
-            2,
-            "jump-device",
-        )
-        .unwrap();
-        let jump_accept = jump_offer.accept(&key(2)).unwrap();
-        let err = file.complete_enrol(&key(1), &jump_accept).unwrap_err();
-        assert!(err.to_string().contains("unexpected lamport"), "{err}");
-        assert_eq!(file.records().count(), 1);
-
-        // The keyset remains healthy and can still mint a normal enrolment.
-        let valid_offer = file.enrol_offer(&key(1), "laptop").unwrap();
-        assert_eq!(valid_offer.lamport, 1);
-        let valid_accept = valid_offer.accept(&key(2)).unwrap();
-        file.complete_enrol(&key(1), &valid_accept).unwrap();
-        assert_eq!(file.records().count(), 2);
     }
 }

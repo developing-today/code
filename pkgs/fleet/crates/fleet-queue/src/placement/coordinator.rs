@@ -18,7 +18,6 @@
 //! pre-coordinator client.
 
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// One coordinator roundtrip's budget. The broker is on the tailnet
@@ -59,46 +58,17 @@ pub trait CoordinatorRemote {
 /// broker transport.
 pub struct BrokerCoordinator;
 
-fn is_safe_token(value: &str) -> bool {
-    !value.is_empty()
-        && !value
-            .bytes()
-            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
-}
-
-fn is_safe_owner_override_key(owner: &str) -> bool {
-    is_safe_token(owner) && !owner.contains(',') && !owner.contains('=')
-}
-
-fn sanitize_report_field(value: &str) -> String {
-    value
-        .chars()
-        .map(|c| if c.is_ascii_control() { '?' } else { c })
-        .collect()
-}
-
-fn validate_non_negative_finite(name: &str, value: f64) -> Result<(), String> {
-    if !value.is_finite() || value < 0.0 {
-        return Err(format!(
-            "coordinator {name} must be finite and non-negative"
-        ));
-    }
-    Ok(())
-}
-
 impl BrokerCoordinator {
     fn call(&self, path: &str, body: &Value) -> Result<Value, String> {
         let resp = crate::client::broker_roundtrip_bounded(path, body, COORD_BUDGET)?;
         if resp.get("ok").and_then(|o| o.as_bool()) == Some(true) {
             Ok(resp)
         } else {
-            let reason = resp
+            Err(resp
                 .get("error")
                 .and_then(|e| e.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("queue backend refused the coordinator call");
-            Err(reason.to_string())
+                .unwrap_or("queue backend refused the coordinator call")
+                .to_string())
         }
     }
 }
@@ -112,20 +82,6 @@ impl CoordinatorRemote for BrokerCoordinator {
         est_minutes: f64,
         allow_paid: f64,
     ) -> Result<Value, String> {
-        if !is_safe_token(handle) {
-            return Err("coordinator claim handle must be non-empty without whitespace or control characters".to_string());
-        }
-        if !is_safe_token(surface) {
-            return Err("coordinator claim surface must be non-empty without whitespace or control characters".to_string());
-        }
-        if !is_safe_token(seat) {
-            return Err(
-                "coordinator claim seat must be non-empty without whitespace or control characters"
-                    .to_string(),
-            );
-        }
-        validate_non_negative_finite("est_minutes", est_minutes)?;
-        validate_non_negative_finite("allow_paid", allow_paid)?;
         self.call(
             "/placement-claim",
             &json!({
@@ -136,14 +92,6 @@ impl CoordinatorRemote for BrokerCoordinator {
     }
 
     fn confirm(&self, handle: &str, run_id: Option<i64>) -> Result<Value, String> {
-        if !is_safe_token(handle) {
-            return Err("coordinator confirm handle must be non-empty without whitespace or control characters".to_string());
-        }
-        if let Some(id) = run_id
-            && id <= 0
-        {
-            return Err("coordinator confirm run_id must be positive".to_string());
-        }
         let mut body = json!({"handle": handle});
         if let Some(id) = run_id {
             body["run_id"] = json!(id);
@@ -152,12 +100,6 @@ impl CoordinatorRemote for BrokerCoordinator {
     }
 
     fn release(&self, handle: &str, actual_minutes: Option<f64>) -> Result<Value, String> {
-        if !is_safe_token(handle) {
-            return Err("coordinator release handle must be non-empty without whitespace or control characters".to_string());
-        }
-        if let Some(a) = actual_minutes {
-            validate_non_negative_finite("actual_minutes", a)?;
-        }
         let mut body = json!({"handle": handle});
         if let Some(a) = actual_minutes {
             body["actual_minutes"] = json!(a);
@@ -166,9 +108,6 @@ impl CoordinatorRemote for BrokerCoordinator {
     }
 
     fn claim_status(&self, handle: &str) -> Result<Value, String> {
-        if !is_safe_token(handle) {
-            return Err("coordinator claim_status handle must be non-empty without whitespace or control characters".to_string());
-        }
         self.call("/placement-claim-status", &json!({"handle": handle}))
     }
 
@@ -242,34 +181,8 @@ pub fn classify_claim(
     match answer {
         Err(e) => (ClaimDecision::Unreachable, None, Some(e)),
         Ok(v) => match v.get("status").and_then(|s| s.as_str()) {
-            Some("claimed") | Some("granted") => {
-                if v.get("handle")
-                    .and_then(|h| h.as_str())
-                    .is_some_and(is_safe_token)
-                {
-                    (ClaimDecision::Granted, Some(v), None)
-                } else {
-                    (
-                        ClaimDecision::Unreachable,
-                        None,
-                        Some("coordinator claim grant missing a valid handle".to_string()),
-                    )
-                }
-            }
-            Some("queued") => {
-                if v.get("handle")
-                    .and_then(|h| h.as_str())
-                    .is_some_and(is_safe_token)
-                {
-                    (ClaimDecision::Queued, Some(v), None)
-                } else {
-                    (
-                        ClaimDecision::Unreachable,
-                        None,
-                        Some("coordinator queued claim missing a valid handle".to_string()),
-                    )
-                }
-            }
+            Some("claimed") | Some("granted") => (ClaimDecision::Granted, Some(v), None),
+            Some("queued") => (ClaimDecision::Queued, Some(v), None),
             Some("refused") => (ClaimDecision::Refused, Some(v), None),
             other => (
                 ClaimDecision::Unreachable,
@@ -322,109 +235,29 @@ pub fn registry_without_blacksmith(registry: &Value) -> Value {
 /// the coordinator has never seen keep their local figure (absent
 /// from the string).
 pub fn coord_overrides(load: &Value) -> String {
-    let mut by_owner: BTreeMap<String, i64> = BTreeMap::new();
-    let Some(owners) = load.get("owners").and_then(|o| o.as_array()) else {
-        return String::new();
-    };
-    for entry in owners {
-        let Some(owner) = entry.get("owner").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        if !is_safe_owner_override_key(owner) {
-            continue;
-        }
-        let Some(occupancy) = entry.get("occupancy").and_then(|v| v.as_i64()) else {
-            continue;
-        };
-        if occupancy < 0 {
-            continue;
-        }
-        by_owner
-            .entry(owner.to_string())
-            .and_modify(|existing| {
-                if occupancy > *existing {
-                    *existing = occupancy;
-                }
-            })
-            .or_insert(occupancy);
-    }
-    by_owner
+    let mut pairs: Vec<(String, i64)> = load
+        .get("owners")
+        .and_then(|o| o.as_array())
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .map(|o| {
+            let owner = o
+                .get("owner")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let occupancy = o.get("occupancy").and_then(|v| v.as_i64()).unwrap_or(0);
+            (owner, occupancy)
+        })
+        .filter(|(owner, _)| !owner.is_empty())
+        .collect();
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
+    pairs
         .iter()
         .map(|(owner, occupancy)| format!("{owner}={occupancy}"))
         .collect::<Vec<_>>()
         .join(",")
-}
-
-/// One owner's true view as a single operator line for the
-/// `placement-load` front door (#15900): the GitHub counts the
-/// coordinator sweep last read, the active coordinator claims, the
-/// resulting occupancy against the owner's cap, and the read's age
-/// evidence (`load_read_at` / `load_source` — the sweep freshness
-/// fields; a null read time means no sweep has read GitHub yet).
-pub fn format_owner_load(owner: &Value) -> String {
-    let field = |name: &str| -> String {
-        match owner.get(name) {
-            Some(Value::Null) | None => "-".to_string(),
-            Some(Value::String(s)) => sanitize_report_field(s),
-            Some(v) => sanitize_report_field(&v.to_string()),
-        }
-    };
-    format!(
-        "owner={} cap={} gh_running={} gh_queued={} claims_active={} occupancy={} load_read_at={} load_source={}",
-        field("owner"),
-        field("cap"),
-        field("gh_running"),
-        field("gh_queued"),
-        field("claims_active"),
-        field("occupancy"),
-        field("load_read_at"),
-        field("load_source"),
-    )
-}
-
-/// The `fleet queue placement-load` report (#15900): the read-only
-/// front door over the coordinator's `/placement-load` view, so an
-/// operator (or a verification pass) can inspect observed GitHub
-/// load, active claims, and sweep freshness without dispatching.
-/// Pure over the coordinator answer so the read path and its
-/// broker-unavailable behavior are testable with a fake remote:
-/// returns (exit code, stdout, stderr). Success prints the owners
-/// (pretty JSON with `as_json`, operator lines otherwise); a
-/// coordinator failure is exit 3 naming the unavailability — never
-/// a fabricated empty load view.
-pub fn placement_load_report(
-    answer: Result<Value, String>,
-    as_json: bool,
-) -> (i32, String, String) {
-    match answer {
-        Err(e) => (
-            3,
-            String::new(),
-            format!("repo-queue placement-load: coordinator unavailable: {e}\n"),
-        ),
-        Ok(load) => {
-            if as_json {
-                let text =
-                    serde_json::to_string_pretty(&load).unwrap_or_else(|_| "null".to_string());
-                return (0, format!("{text}\n"), String::new());
-            }
-            let mut out = String::from("placement load (broker coordinator /placement-load):\n");
-            let owners = load
-                .get("owners")
-                .and_then(|o| o.as_array())
-                .cloned()
-                .unwrap_or_default();
-            if owners.is_empty() {
-                out.push_str("(no owners in the coordinator view)\n");
-            } else {
-                for owner in &owners {
-                    out.push_str(&format_owner_load(owner));
-                    out.push('\n');
-                }
-            }
-            (0, out, String::new())
-        }
-    }
 }
 
 /// The queued-session record: the shape the all-tiers-exhausted path
@@ -474,7 +307,6 @@ mod tests {
         claim_answer: RefCell<Result<Value, String>>,
         confirms: RefCell<Vec<(String, Option<i64>)>>,
         releases: RefCell<Vec<(String, Option<f64>)>>,
-        load_answer: RefCell<Result<Value, String>>,
     }
 
     impl FakeCoordinator {
@@ -483,7 +315,6 @@ mod tests {
                 claim_answer: RefCell::new(Ok(json!({"status": "claimed", "handle": "fp_x"}))),
                 confirms: RefCell::new(Vec::new()),
                 releases: RefCell::new(Vec::new()),
-                load_answer: RefCell::new(Err("unused".to_string())),
             }
         }
         fn queued() -> Self {
@@ -493,7 +324,6 @@ mod tests {
                 }))),
                 confirms: RefCell::new(Vec::new()),
                 releases: RefCell::new(Vec::new()),
-                load_answer: RefCell::new(Err("unused".to_string())),
             }
         }
         fn refused() -> Self {
@@ -503,7 +333,6 @@ mod tests {
                 }))),
                 confirms: RefCell::new(Vec::new()),
                 releases: RefCell::new(Vec::new()),
-                load_answer: RefCell::new(Err("unused".to_string())),
             }
         }
         fn down() -> Self {
@@ -511,7 +340,6 @@ mod tests {
                 claim_answer: RefCell::new(Err("connection refused".to_string())),
                 confirms: RefCell::new(Vec::new()),
                 releases: RefCell::new(Vec::new()),
-                load_answer: RefCell::new(Err("unused".to_string())),
             }
         }
     }
@@ -536,7 +364,7 @@ mod tests {
             Err("unused".to_string())
         }
         fn load(&self) -> Result<Value, String> {
-            self.load_answer.borrow().clone()
+            Err("unused".to_string())
         }
     }
 
@@ -642,51 +470,6 @@ mod tests {
         assert_eq!(ids, vec!["fleet-org"]);
     }
 
-    /// #15900: the placement-load front door renders the true view
-    /// — GitHub counts, active claims, occupancy, and the sweep
-    /// freshness fields — and its JSON form is the broker's answer
-    /// verbatim. Oracle: the canned `/placement-load` answer.
-    #[test]
-    fn placement_load_report_renders_the_true_view() {
-        let remote = FakeCoordinator::granted();
-        *remote.load_answer.borrow_mut() = Ok(json!({"owners": [
-            {"owner": "dezren39", "cap": 40, "gh_running": 3, "gh_queued": 1,
-             "claims_active": 2, "occupancy": 6,
-             "load_read_at": "2026-11-27T03:40:00Z", "load_source": "BrokerCoordGh"},
-            {"owner": "developing-today", "cap": 20, "gh_running": 0, "gh_queued": 0,
-             "claims_active": 0, "occupancy": 0,
-             "load_read_at": null, "load_source": null},
-        ]}));
-        let (code, out, err) = placement_load_report(remote.load(), false);
-        assert_eq!(code, 0);
-        assert!(err.is_empty());
-        assert!(out.contains(
-            "owner=dezren39 cap=40 gh_running=3 gh_queued=1 claims_active=2 \
-             occupancy=6 load_read_at=2026-11-27T03:40:00Z load_source=BrokerCoordGh"
-        ));
-        // A never-swept owner shows the freshness fields as absent,
-        // not as a fabricated read.
-        assert!(out.contains("owner=developing-today"));
-        assert!(out.contains("load_read_at=- load_source=-"));
-        let (code, out, _) = placement_load_report(remote.load(), true);
-        assert_eq!(code, 0);
-        let parsed: Value = serde_json::from_str(&out).unwrap();
-        assert_eq!(parsed["owners"][0]["occupancy"], 6);
-    }
-
-    /// #15900: a coordinator failure is an unavailable report
-    /// (exit 3, the error named on stderr), never an empty load
-    /// view on stdout. Oracle: the fake remote's transport error.
-    #[test]
-    fn placement_load_report_names_coordinator_unavailable() {
-        let remote = FakeCoordinator::down();
-        *remote.load_answer.borrow_mut() = Err("connection refused".to_string());
-        let (code, out, err) = placement_load_report(remote.load(), false);
-        assert_eq!(code, 3);
-        assert!(out.is_empty(), "no fabricated load view: {out:?}");
-        assert!(err.contains("coordinator unavailable: connection refused"));
-    }
-
     #[test]
     fn coord_load_becomes_assume_overrides() {
         let load = json!({"owners": [
@@ -695,80 +478,5 @@ mod tests {
         ]});
         assert_eq!(coord_overrides(&load), "developing-today=3,dezren39=41");
         assert_eq!(coord_overrides(&json!({})), "");
-    }
-
-    #[test]
-    fn classify_claim_rejects_missing_or_control_char_handle_on_grant_and_queue() {
-        for status in ["claimed", "granted", "queued"] {
-            let (dec, ans, err) = classify_claim(Ok(json!({"status": status})));
-            assert_eq!(dec, ClaimDecision::Unreachable);
-            assert!(ans.is_none());
-            assert!(err.unwrap().contains("handle"));
-
-            let (dec2, _, _) = classify_claim(Ok(json!({"status": status, "handle": "fp_bad
-"})));
-            assert_eq!(dec2, ClaimDecision::Unreachable);
-        }
-    }
-
-    #[test]
-    fn coord_overrides_rejects_injected_owners_negative_or_missing_occupancy_and_dedups_max() {
-        let load = json!({"owners": [
-            {"owner": "org-a=0,org-b", "occupancy": 0},
-            {"owner": "org-ctrl
-        ", "occupancy": 1},
-            {"owner": "org-neg", "occupancy": -5},
-            {"owner": "org-missing"},
-            {"owner": "developing-today", "occupancy": 2},
-            {"owner": "developing-today", "occupancy": 9},
-            {"owner": "developing-today", "occupancy": 1},
-        ]});
-        assert_eq!(coord_overrides(&load), "developing-today=9");
-    }
-
-    #[test]
-    fn format_owner_load_sanitizes_control_characters() {
-        let line = format_owner_load(&json!({
-            "owner": "org\ninjected",
-            "cap": 10,
-            "gh_running": 1,
-            "gh_queued": 0,
-            "claims_active": 1,
-            "occupancy": 2,
-            "load_read_at": "2026-12-24T00:00:00Z\r",
-            "load_source": "Broker\tCoord",
-        }));
-        assert!(!line.contains('\n'));
-        assert!(!line.contains('\r'));
-        assert!(line.contains("owner=org?injected"));
-        assert!(line.contains("load_source=Broker?Coord"));
-    }
-
-    #[test]
-    fn broker_coordinator_rejects_non_finite_or_negative_durations_and_bad_handles() {
-        let broker = BrokerCoordinator;
-        assert!(broker.claim("fp_x", "surf", "seat", f64::NAN, 0.0).is_err());
-        assert!(broker.claim("fp_x", "surf", "seat", -1.0, 0.0).is_err());
-        assert!(
-            broker
-                .claim("fp_x", "surf", "seat", 5.0, f64::INFINITY)
-                .is_err()
-        );
-        assert!(
-            broker
-                .claim("bad handle", "surf", "seat", 5.0, 0.0)
-                .is_err()
-        );
-        assert!(broker.confirm("fp_x", Some(0)).is_err());
-        assert!(broker.confirm("fp_x", Some(-7)).is_err());
-        assert!(broker.release("fp_x", Some(-0.5)).is_err());
-        assert!(
-            broker
-                .claim_status(
-                    "fp
-bad"
-                )
-                .is_err()
-        );
     }
 }

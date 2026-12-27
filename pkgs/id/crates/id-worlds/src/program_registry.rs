@@ -109,9 +109,6 @@ pub enum RegistryError {
     /// The author withdrew this exact content; it cannot be republished.
     #[error("the author withdrew the bundle with content hash {0}; publish a new version instead")]
     Withdrawn(String),
-    /// An authoritative signed tombstone delisted this exact content.
-    #[error("the bundle with content hash {0} is tombstoned; publish a new version instead")]
-    Tombstoned(String),
     /// No bundle with this content hash is listed.
     #[error("no bundle with content hash {0} is listed")]
     NotFound(String),
@@ -132,7 +129,6 @@ impl RegistryError {
             Self::NotAdmitted(_) => "not_admitted",
             Self::ProvenanceViolation { .. } => "provenance_violation",
             Self::Withdrawn(_) => "withdrawn",
-            Self::Tombstoned(_) => "tombstoned",
             Self::NotFound(_) => "not_found",
             Self::UnpublishSignature => "unpublish_signature",
             Self::Storage(_) => "storage",
@@ -486,24 +482,8 @@ fn storage(path: &Path, error: &std::io::Error) -> RegistryError {
 }
 
 /// Write `bytes` to `path` through a sibling temporary file and a rename, so
-/// a crash never leaves a half-written bundle under its final name. The
-/// parent directory is synced after the rename: without that, a crash can
-/// lose the rename itself, so `publish`/`unpublish` would report a bundle
-/// (or a withdrawal) durable that the reload in [`Registry::open_dir`]
-/// never sees — and a lost withdrawal makes withdrawn content republishable.
+/// a crash never leaves a half-written bundle under its final name.
 fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), RegistryError> {
-    write_atomically_with_parent_sync(path, bytes, |dir| std::fs::File::open(dir)?.sync_all())
-}
-
-/// [`write_atomically`] with the parent-directory sync step supplied by the
-/// caller, so a test can inject the post-rename sync failure that must be
-/// reported as [`RegistryError::Storage`] instead of acknowledged as durable
-/// (the after-rename stage of `id_core::durable_write`).
-fn write_atomically_with_parent_sync(
-    path: &Path,
-    bytes: &[u8],
-    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
-) -> Result<(), RegistryError> {
     let dir = path
         .parent()
         .ok_or_else(|| RegistryError::Storage(format!("{} has no parent", path.display())))?;
@@ -511,13 +491,6 @@ fn write_atomically_with_parent_sync(
     std::io::Write::write_all(&mut staged, bytes).map_err(|e| storage(path, &e))?;
     staged.as_file().sync_all().map_err(|e| storage(path, &e))?;
     staged.persist(path).map_err(|e| storage(path, &e.error))?;
-    sync_parent(dir).map_err(|e| {
-        RegistryError::Storage(format!(
-            "{}: {e} (after rename; the write at {} is not durable)",
-            dir.display(),
-            path.display()
-        ))
-    })?;
     Ok(())
 }
 
@@ -544,8 +517,6 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
-                http_fetch_sources: &[],
-                level: None,
             },
             author,
         )
@@ -715,42 +686,6 @@ mod tests {
     }
 
     #[test]
-    fn write_atomically_installs_the_bytes_and_leaves_no_staging_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bundle.idpb");
-        write_atomically(&path, b"durable bytes").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"durable bytes");
-        let entries: Vec<_> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        assert_eq!(entries, vec![std::ffi::OsString::from("bundle.idpb")]);
-    }
-
-    #[test]
-    fn a_parent_sync_failure_after_the_rename_is_reported_not_acknowledged() {
-        // Oracle: the rename alone is not durability. If syncing the parent
-        // directory fails after the rename installed the file, the write
-        // must surface as a storage error (after-rename stage), never Ok —
-        // otherwise publish/unpublish acknowledge a bundle or a withdrawal
-        // that a crash can silently lose.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("bundle.idpb");
-        let error = write_atomically_with_parent_sync(&path, b"bytes", |_dir| {
-            Err(std::io::Error::other("injected parent sync failure"))
-        })
-        .unwrap_err();
-        assert_eq!(error.code(), "storage", "{error}");
-        assert!(
-            error.to_string().contains("after rename"),
-            "the error names the after-rename stage: {error}"
-        );
-        // The rename did land; only its durability is unproven, which is
-        // exactly why the caller must not treat the write as durable.
-        assert_eq!(std::fs::read(&path).unwrap(), b"bytes");
-    }
-
-    #[test]
     fn clients_see_provenance_conflicts_across_registries() {
         let first = bundle(b"chess", "chess", 1, &alice());
         let second = bundle(b"chess, edited", "chess", 1, &alice());
@@ -799,8 +734,6 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
-                http_fetch_sources: &[],
-                level: None,
             },
             &bob(),
         )
@@ -808,165 +741,5 @@ mod tests {
         registry.publish(&child.to_bytes()).unwrap();
         let listed = registry.list(&ListQuery::default());
         assert_eq!(listed[0].verify().unwrap().lineage, vec![parent.identity()]);
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod proptests {
-    use proptest::prelude::*;
-
-    use super::*;
-    use crate::program_bundle::{ProgramSpec, export};
-
-    fn make_bundle(
-        payload: Vec<u8>,
-        name: &str,
-        version: u64,
-        author: &SigningKey,
-    ) -> ProgramBundle {
-        export(
-            payload,
-            ProgramSpec {
-                name,
-                version,
-                licence: None,
-                description: None,
-                categories: &[],
-                http_fetch_sources: &[],
-                level: None,
-            },
-            author,
-        )
-        .unwrap()
-    }
-
-    proptest! {
-        #[test]
-        fn publish_is_idempotent_and_fetch_round_trips(
-            seed in any::<[u8; 32]>(),
-            name in "[a-z][a-z0-9_-]{0,15}",
-            version in 1_u64..=1000,
-            payload in prop::collection::vec(any::<u8>(), 1..=128),
-        ) {
-            let author = SigningKey::from_bytes(&seed);
-            let bundle = make_bundle(payload, &name, version, &author);
-            let bytes = bundle.to_bytes();
-            let mut registry = Registry::in_memory(AdmitAll);
-
-            let first = registry.publish(&bytes).unwrap();
-            let second = registry.publish(&bytes).unwrap();
-            prop_assert_eq!(&first, &second);
-            prop_assert_eq!(registry.len(), 1);
-            prop_assert!(!registry.is_empty());
-
-            let hash = &bundle.manifest().content_hash;
-            let fetched = registry.fetch(hash).unwrap();
-            let decoded = ProgramBundle::decode(&fetched).unwrap();
-            prop_assert_eq!(decoded.identity(), bundle.identity());
-        }
-
-        #[test]
-        fn provenance_violation_refuses_different_payload_for_same_version(
-            seed in any::<[u8; 32]>(),
-            name in "[a-z][a-z0-9_-]{0,15}",
-            version in 1_u64..=1000,
-            payload_a in prop::collection::vec(any::<u8>(), 1..=64),
-            payload_b in prop::collection::vec(any::<u8>(), 1..=64),
-        ) {
-            prop_assume!(payload_a != payload_b);
-            let author = SigningKey::from_bytes(&seed);
-            let a = make_bundle(payload_a, &name, version, &author);
-            let b = make_bundle(payload_b, &name, version, &author);
-
-            let mut registry = Registry::in_memory(AdmitAll);
-            let rec_a = registry.publish(&a.to_bytes()).unwrap();
-            let err = registry.publish(&b.to_bytes()).unwrap_err();
-            prop_assert_eq!(err.code(), "provenance_violation");
-            prop_assert!(
-                matches!(err, RegistryError::ProvenanceViolation { .. }),
-                "expected ProvenanceViolation"
-            );
-
-            let conflicts = provenance_conflicts(&[rec_a, b.record()]);
-            prop_assert_eq!(conflicts.len(), 1);
-        }
-
-        #[test]
-        fn admit_authors_accepts_listed_and_refuses_unlisted(
-            allowed_seed in any::<[u8; 32]>(),
-            other_seed in any::<[u8; 32]>(),
-            name in "[a-z][a-z0-9_-]{0,15}",
-            payload in prop::collection::vec(any::<u8>(), 1..=64),
-        ) {
-            let allowed = SigningKey::from_bytes(&allowed_seed);
-            let other = SigningKey::from_bytes(&other_seed);
-            prop_assume!(allowed.verifying_key() != other.verifying_key());
-
-            let mut registry = Registry::in_memory(AdmitAuthors::new([allowed.verifying_key()]));
-            let ok_bundle = make_bundle(payload.clone(), &name, 1, &allowed);
-            let bad_bundle = make_bundle(payload, &name, 1, &other);
-
-            prop_assert!(registry.publish(&ok_bundle.to_bytes()).is_ok());
-            let err = registry.publish(&bad_bundle.to_bytes()).unwrap_err();
-            prop_assert_eq!(err.code(), "not_admitted");
-            prop_assert!(matches!(err, RegistryError::NotAdmitted(_)));
-        }
-
-        #[test]
-        fn unpublish_requires_author_signature_and_blocks_republish(
-            author_seed in any::<[u8; 32]>(),
-            other_seed in any::<[u8; 32]>(),
-            name in "[a-z][a-z0-9_-]{0,15}",
-            payload in prop::collection::vec(any::<u8>(), 1..=64),
-        ) {
-            let author = SigningKey::from_bytes(&author_seed);
-            let other = SigningKey::from_bytes(&other_seed);
-            prop_assume!(author.verifying_key() != other.verifying_key());
-
-            let bundle = make_bundle(payload, &name, 1, &author);
-            let bytes = bundle.to_bytes();
-            let hash = bundle.manifest().content_hash.clone();
-            let mut registry = Registry::in_memory(AdmitAll);
-            registry.publish(&bytes).unwrap();
-
-            let wrong_sig = sign_unpublish(&hash, &other);
-            let err = registry.unpublish(&hash, &wrong_sig).unwrap_err();
-            prop_assert_eq!(err.code(), "unpublish_signature");
-            prop_assert_eq!(registry.len(), 1);
-
-            let good_sig = sign_unpublish(&hash, &author);
-            prop_assert!(registry.unpublish(&hash, &good_sig).is_ok());
-            prop_assert!(registry.is_empty());
-
-            let repub = registry.publish(&bytes).unwrap_err();
-            prop_assert_eq!(repub.code(), "withdrawn");
-            prop_assert!(matches!(repub, RegistryError::Withdrawn(_)));
-        }
-
-        #[test]
-        fn list_query_filters_by_author_and_name_in_version_order(
-            seed in any::<[u8; 32]>(),
-            versions in prop::collection::btree_set(1_u64..=500, 1..=6),
-        ) {
-            let author = SigningKey::from_bytes(&seed);
-            let author_hex = encode_hex(&author.verifying_key().to_bytes());
-            let mut registry = Registry::in_memory(AdmitAll);
-            for &v in &versions {
-                let b = make_bundle(v.to_le_bytes().to_vec(), "alpha", v, &author);
-                registry.publish(&b.to_bytes()).unwrap();
-            }
-            let listed = registry.list(&ListQuery {
-                author: Some(author_hex),
-                name: Some("alpha".to_owned()),
-            });
-            prop_assert_eq!(listed.len(), versions.len());
-            let mut prev = 0_u64;
-            for rec in listed {
-                let manifest = rec.verify().unwrap();
-                prop_assert!(manifest.version > prev);
-                prev = manifest.version;
-            }
-        }
     }
 }

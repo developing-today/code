@@ -13,23 +13,22 @@ does what only a machine can.
 With the switch on and both tokens there (the usual state; see
 "The two tokens" below):
 
-| Thing                                                                                                         | Where                                                                                                                 | With no machine connected                                                                                                                                                                       |
-| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The app's page, script and icons                                                                              | edge                                                                                                                  | unchanged                                                                                                                                                                                       |
-| Checking who is calling                                                                                       | edge, and again on the laptop                                                                                         | the edge still answers the owner; anyone it is unsure of gets nothing                                                                                                                           |
-| The board, the owner's prompts, pull requests, ranked issues, what is labelled as needing the owner           | edge, read from GitHub and the queue store on each section's own interval                                             | unchanged                                                                                                                                                                                       |
-| One pull request's page, the queue by state, roadmaps, bugs, intake, releases                                 | edge, read when asked for                                                                                             | unchanged                                                                                                                                                                                       |
-| Ask, reply, close a prompt, comment, rank, move a task, merge, start a deploy, file a note, a bug or a change | edge, at once; never sent to a machine, so never done twice                                                           | unchanged                                                                                                                                                                                       |
-| Messages to agents; the agents list and the message log                                                       | edge, through the bridge Worker on its service binding, under the PM stack's own bridge identity (`service:pm-stack`) | unchanged while the bridge holds that identity; without it, a message is held for a machine as before, and the lists are a machine's report                                                     |
-| The queue task of a prompt, a note or a bug filed at the edge                                                 | a machine: the edge files the issue and holds the task (`prompt.enqueue`, `triage.enqueue`)                           | held, filed once when one connects, dropped after a day and said so                                                                                                                             |
-| Sessions (and what one of them is waiting on the owner for), questions, units                                 | a machine's report, kept at the edge                                                                                  | as of its last report, and the app says how old                                                                                                                                                 |
-| Notifications: keys, subscriptions, sending                                                                   | edge                                                                                                                  | unchanged; a reply to a prompt is noticed by the edge itself, which wakes each minute while a device is subscribed; one says the laptop has gone quiet                                          |
-| Linked phones and the widget's summary                                                                        | edge                                                                                                                  | unchanged                                                                                                                                                                                       |
-| Actions only a machine can do, safe to do late (answers, messages to agents, …)                               | a machine, relayed at once                                                                                            | held at the edge, run once when it is back, dropped after a day and said so                                                                                                                     |
-| Actions only a machine can do, not safe to do late (units, unblock, …)                                        | a machine, relayed at once                                                                                            | refused, saying why                                                                                                                                                                             |
-| The dashboard's own pages, logs                                                                               | a machine                                                                                                             | a plain notice with a link to the app                                                                                                                                                           |
-| Front-door directory (`/pages`), `/projects` redirect, and unknown-page 404s                                  | edge (`src/entry.ts` + `src/route-manifest.ts`)                                                                       | unchanged: `/pages` lists the 38 target PM surfaces, `/projects` redirects (302) to `/program#projects-pool` preserving filter query params (#1497), and unknown HTML paths return a hosted 404 |
-| The signed Android build (`/console/pm-console.apk`)                                                          | GitHub's release first; else the laptop, and a copy at the edge                                                       | the release is served (checked against its own description of itself); with none published, the copy is, and the app says so when the copy is older than the laptop's newest                    |
+| Thing                                                                                                         | Where                                                                                                                 | With no machine connected                                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The app's page, script and icons                                                                              | edge                                                                                                                  | unchanged                                                                                                                                                                    |
+| Checking who is calling                                                                                       | edge, and again on the laptop                                                                                         | the edge still answers the owner; anyone it is unsure of gets nothing                                                                                                        |
+| The board, the owner's prompts, pull requests, ranked issues, what is labelled as needing the owner           | edge, read from GitHub and the queue store on each section's own interval                                             | unchanged                                                                                                                                                                    |
+| One pull request's page, the queue by state, roadmaps, bugs, intake, releases                                 | edge, read when asked for                                                                                             | unchanged                                                                                                                                                                    |
+| Ask, reply, close a prompt, comment, rank, move a task, merge, start a deploy, file a note, a bug or a change | edge, at once; never sent to a machine, so never done twice                                                           | unchanged                                                                                                                                                                    |
+| Messages to agents; the agents list and the message log                                                       | edge, through the bridge Worker on its service binding, under the PM stack's own bridge identity (`service:pm-stack`) | unchanged while the bridge holds that identity; without it, a message is held for a machine as before, and the lists are a machine's report                                  |
+| The queue task of a prompt, a note or a bug filed at the edge                                                 | a machine: the edge files the issue and holds the task (`prompt.enqueue`, `triage.enqueue`)                           | held, filed once when one connects, dropped after a day and said so                                                                                                          |
+| Sessions (and what one of them is waiting on the owner for), questions, units                                 | a machine's report, kept at the edge                                                                                  | as of its last report, and the app says how old                                                                                                                              |
+| Notifications: keys, subscriptions, sending                                                                   | edge                                                                                                                  | unchanged; a reply to a prompt is noticed by the edge itself, which wakes each minute while a device is subscribed; one says the laptop has gone quiet                       |
+| Linked phones and the widget's summary                                                                        | edge                                                                                                                  | unchanged                                                                                                                                                                    |
+| Actions only a machine can do, safe to do late (answers, messages to agents, …)                               | a machine, relayed at once                                                                                            | held at the edge, run once when it is back, dropped after a day and said so                                                                                                  |
+| Actions only a machine can do, not safe to do late (units, unblock, …)                                        | a machine, relayed at once                                                                                            | refused, saying why                                                                                                                                                          |
+| The dashboard's own pages, logs                                                                               | a machine                                                                                                             | a plain notice with a link to the app                                                                                                                                        |
+| The signed Android build (`/console/pm-console.apk`)                                                          | GitHub's release first; else the laptop, and a copy at the edge                                                       | the release is served (checked against its own description of itself); with none published, the copy is, and the app says so when the copy is older than the laptop's newest |
 
 With the switch off, or a token missing, the edge reads and does
 nothing itself: every section is the laptop's last report, and every
@@ -56,10 +55,9 @@ phone / browser
 Cloudflare Access ── sign-in (email code; Google once its client exists)
       │
 pm-console-edge (this Worker, on the hostname's route)
-  ├─ src/worker.ts          wiring: the object, the app's files, the laptop
-  ├─ src/entry.ts           what to do with a request
-  ├─ src/route-manifest.ts  38-surface target route manifest, /pages, and 404s
-  ├─ src/edge.ts            the state, in one Durable Object
+  ├─ src/worker.ts   wiring: the object, the app's files, the laptop
+  ├─ src/entry.ts    what to do with a request
+  ├─ src/edge.ts     the state, in one Durable Object
   └─ src/direct.ts   the console's own classes (Ops, Work, Plan) with
                      stand-ins for the fleet binary: GitHub's REST API
                      and the queue store, called from here
@@ -81,13 +79,7 @@ laptop: pm-console (../src/server.ts), reporting through ../src/sync.ts
   shows at once. `/console/health` says, to anyone, which release of the
   Android app this side knows of (`androidRelease`), beside the copy of
   the laptop's build (`androidBuild`): that is how either arriving here
-  is checked from outside. Beside them it says which commit this Worker
-  was deployed from (`version`, the full commit id the release stamps as
-  the `VERSION` var) and when (`deployedAt`, the `DEPLOYED_AT` var the
-  release stamps with the deploy; `ageSeconds` counts the seconds since,
-  so a stale copy cannot pass the deploy's health gate as this one).
-  The canonical root path `/health` and the existing `/console/health`
-  path both return this same public report.
+  is checked from outside.
 - **No class keeps the platform's `fetch` itself.** In the Worker
   runtime `fetch` refuses to be called as a method of another object
   ("Illegal invocation"), and bun does not mind, so no test under bun
@@ -101,16 +93,8 @@ laptop: pm-console (../src/server.ts), reporting through ../src/sync.ts
   (`androidReleaseTrouble`).
 - **The laptop reports** to `POST /console/edge/sync`: the sections of
   state that changed, how current each unchanged one is, and what became
-  of anything held for it. `version` is the running commit and `tree` is
-  the full 40-character Git tree object ID from the active release's
-  immutable `.release` metadata. `tree` is absent on older hosts and
-  checkout/dev runs. The edge validates the full tree ID and exposes the
-  last accepted value as `hostTree` in `/console/health` and each machine
-  row in `/console/api/machines`; it is `null` until a valid report.
-  Worker-side tree comparison and a sustained-divergence warning in the
-  Machines screen are a follow-on, not part of this reporting contract.
-  The answer says whether anyone is looking, and carries the actions the
-  owner took while it was away.
+  of anything held for it. The answer says whether anyone is looking, and
+  carries the actions the owner took while it was away.
 - **The signed Android build travels in a report**, once per build, when
   the edge says it lacks it, and is kept only if it matches its
   fingerprint. It never stands in the way of the reports themselves,
@@ -474,8 +458,7 @@ which drive this Worker's routing and state against the laptop's real
 handler; a bundle; a run of that bundle in the Worker runtime itself
 (`scripts/edge-smoke.ts`, below), because the tests run under bun and
 the two do not behave alike everywhere; the release; then a check that
-the deployed Worker answers its health check as that commit, with a
-truthful deployed age.
+the deployed Worker answers its health check as that commit.
 
 The release is [`release.mjs`](release.mjs), and it starts from whatever
 is there, including nothing:
@@ -521,67 +504,6 @@ python3 pm-stack/console/scripts/expose.py --edge off   # hostname goes straight
 gh workflow run pm-console-edge-deploy.yml -f rollback_version=<version id>   # an earlier version of the Worker
 git revert <merge>                                       # and the next push deploys it
 ```
-
-### Queue transport notification rollout (#13503)
-
-Slice 1 (additive) made the console the notifier: it read
-`queue-transport-alert`'s `/status` over a service binding on the
-five-minute trigger and told the owner itself, while the alert Worker
-stayed the probe and kept its GitHub incident, Telegram and enqueue
-handling.
-
-### Queue transport retirement rollout (#13503 slice 2, #16242)
-
-This slice retires the alert Worker: the object probes the broker
-itself on the same five-minute trigger (`queue-transport.ts` ports
-the Worker's probe, state machine, incident and recovery-enqueue
-semantics; telling the owner stays the console's own notifications).
-The probe asks the broker's public `/healthz` through Cloudflare
-Access with a service token the console holds as its own Worker
-secrets (`QUEUE_BROKER_ACCESS_ID` / `QUEUE_BROKER_ACCESS_SECRET`),
-provisioned by name from the vault by `infra/pm-cloudflare`'s apply
-(repository secrets `PMCF_BROKER_ACCESS_ID` / `PMCF_BROKER_ACCESS_SECRET`,
-holding the same named Access token the retired Worker's deploy
-used — `cloudflare.access.queue-broker-client-id` /
-`cloudflare.access.queue-broker-client-secret` — provisioned by
-name, never copied off the retiring Worker). Without the pair the
-probe is skipped, never an alert. Incidents are filed and commented
-with the console's own GitHub token, and the recovery triage task is
-enqueued through the console's own queue door with the same
-repo-task/v1 packet and dedupe key the Worker used.
-
-Deploy-before-merge gate, as slice 1: deploy this change from
-Actions on its branch, then `/console/health` must include
-`queueTransport` with a non-null `checkedAt` from a subsequent tick
-— the console's own probe, not the retired Worker's `/status` —
-before the slice is merged. The retired Worker's Cloudflare script
-is deleted only after the merged deploy on main is seen answering
-with a fresh `queueTransport`: until then it stays in service as
-the rollback's probe (the two implementations dedupe onto one
-incident by title prefix, so an overlap files nothing twice).
-
-Rollback, quickest first:
-
-1. While the alert Worker still exists: put back the console version
-   that was serving before this rollout (the version the health
-   answer named before the branch deploy) with
-   `gh workflow run pm-console-edge-deploy.yml -f rollback_version=<version id>`.
-   That version reads the alert Worker's `/status` over the binding
-   this slice removes from `wrangler.jsonc` — the binding is only
-   gone from the new version's upload, and the alert Worker is
-   untouched, so the slice-1 path resumes whole.
-2. After the alert Worker is deleted: redeploy this slice's version
-   (the probe is self-contained; its state starts afresh in the
-   object and incidents dedupe by title prefix), or `git revert` the
-   merge and let the next push deploy the revert — a revert restores
-   the Worker's source and registry row in the repository, and its
-   deploy workflow stands it back up.
-
-The rollout adds storage keys only (`queue-transport-probe` beside
-the slice-1 keys), with no Durable Object migration or deletion;
-the previous version ignores those keys. Cron Triggers are applied
-separately after version deployment; rolling back a version leaves
-the five-minute trigger in place.
 
 ## Run it here
 
@@ -710,15 +632,3 @@ open nothing.
   it, and the health answer counts them.
 - The storage is one Durable Object. A section larger than one stored
   value is kept in pieces.
-
-## Schedule & CI registry alignment
-
-Cross-reference with `doc/fleet-schedule-registry.md` (Surface 4, Surface 6, and Surface 7, #15793, #14297, #17379, #12505, #13494):
-
-- **Worker cron trigger (`wrangler.jsonc` `triggers.crons`):** `*/5 * * * *` (every 5 minutes UTC) invokes `scheduled` in `src/worker.ts`, polling all 30 platform Worker service bindings in `WORKER_BINDINGS` (`src/worker-checks.ts`, plus `self`) and probing `QUEUE_BROKER_URL` (`https://queue-broker.security.cab`, #13503 slice 2). Note: `wrangler.jsonc` currently declares 30 total `services` bindings (`BRIDGE` + 29 platform Workers); `cloudflare.config.ts` currently declares only 2 (`BRIDGE`, `DECISION_EVENTS`), omits `DECISION_PAGES`, and omits `triggers.crons`.
-- **Durable Object alarm (`src/edge.ts` `Edge.alarm`):** fires 10 minutes after the last host report when the laptop goes silent (#12505).
-- **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):**
-  - `.github/workflows/pm-console-nightly.yml` — runs `tsc --noEmit` and `bun test` (monitored by `.github/workflows/main-broken.yml`).
-  - `.github/workflows/pm-console-android-offline.yml` — builds and runs the offline Android emulator check.
-  - [`.github/workflows/pm-stack-tests.yml`](../../../.github/workflows/pm-stack-tests.yml) (`pm-stack tests`, job `test`) — runs `npm ci --no-audit --no-fund` (`Install the console's type-check tools`) and `npx tsc --noEmit -p ../tsconfig.json` (`Type-check the console`) from `pm-stack/console/edge` (catalogued under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md)).
-- **Push/dispatch deploy workflows (not scheduled):** `.github/workflows/pm-console-edge-deploy.yml` (automatic main deploy) and `.github/workflows/pm-console-edge-cf-release.yml` (opt-in staged `cf` release).

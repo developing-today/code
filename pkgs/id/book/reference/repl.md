@@ -2,7 +2,7 @@
 
 Source: https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/repl/runner.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/repl/input.rs, https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/commands/repl.rs
 
-The interactive REPL is a second command language inside the `id` binary. It does not reuse the clap parser described in [The id command line](cli.md). A line is whitespace-split and matched against literal patterns in `crates/id-cli/src/repl/runner.rs`, so clap flags, clap defaults and `--help` do not exist inside the REPL except where a hand parser re-implements them. Global flags such as `--data-dir` must be given to `id repl` itself, before entering; they cannot be set from inside a session.
+The interactive REPL is a second command language inside the `id` binary. It does not reuse the clap parser described in [The id command line](cli.md). A line is whitespace-split and matched against literal patterns in `runner.rs`, so clap flags, clap defaults and `--help` do not exist inside the REPL except where a hand parser re-implements them. Global flags such as `--data-dir` must be given to `id repl` itself, before entering; they cannot be set from inside a session.
 
 ## Entry
 
@@ -23,13 +23,13 @@ Startup failures of this kind, and failures to open the store, exit with status 
 
 ## Modes
 
-The mode is detected at startup and printed in the banner as `id repl (<mode>)` using `ReplContext::mode_str()` in `crates/id-cli/src/commands/repl.rs`.
+The mode is detected at startup and printed in the banner as `id repl (<mode>)`.
 
-| Banner `<mode>`       | Internal variant | Condition                                                           | Where operations run                            |
-| --------------------- | ---------------- | ------------------------------------------------------------------- | ----------------------------------------------- |
-| `local`               | `Local`          | No serve is running for the data directory.                         | Directly against the local store.               |
-| `local-serve`         | `Remote`         | The serve lock `.iroh-serve.lock` is present in the data directory. | Proxied to the local `id serve` process.        |
-| `remote:<8-hex>`      | `RemoteNode`     | Started as `id repl <NODE_ID>` with a valid node ID.                | Against that remote node for the whole session. |
+| Mode         | Condition                                                           | Where operations run                            |
+| ------------ | ------------------------------------------------------------------- | ----------------------------------------------- |
+| `Local`      | No serve is running for the data directory.                         | Directly against the local store.               |
+| `Remote`     | The serve lock `.iroh-serve.lock` is present in the data directory. | Proxied to the local `id serve` process.        |
+| `RemoteNode` | Started as `id repl <NODE_ID>` with a valid node ID.                | Against that remote node for the whole session. |
 
 The session target is fixed at startup. In local-serve (`Remote`) mode, individual commands can additionally be aimed at another node with the `@NODE_ID` syntax described below.
 
@@ -41,7 +41,7 @@ At startup the REPL prints a one-line command summary:
 commands: list, put, get, cat, gethash, delete, rename, copy, send, find, search, show, peek, tag, tags, peers, migrate-tags, help, quit
 ```
 
-The dispatch in `runner.rs` implements 20 command groups, counting the `!` shell escape handled in the `run_repl` loop alongside the 19 word-command groups in `execute_repl_command`. The banner names those 19 word commands; it does not name the shell escape, which the `help` text does list. It once listed only 8 commands, omitting `delete`, `rename`, `copy`, `send`, `find`, `search`, `show`, `peek`, the whole `tag` family, `tags`, and `migrate-tags` (disagreement CLI-12, resolved). The dispatch table in this chapter remains the complete reference.
+The dispatch in `runner.rs` implements 20 command groups, and the banner now names them all. It once listed only 8 commands, omitting `delete`, `rename`, `copy`, `send`, `find`, `search`, `show`, `peek`, the whole `tag` family, `tags`, and `migrate-tags` (disagreement CLI-12, resolved). The dispatch table in this chapter remains the complete reference.
 
 ## Command list
 
@@ -88,25 +88,25 @@ The REPL tag commands accept no value-encoding flags. `--value-hex` and `--value
 
 ## Search commands and their hand-parsed flags
 
-`find`, `search`, and `show` / `view` share one hand parser (`parse_find_args` in `crates/id-cli/src/repl/runner.rs`), though `show` / `view` only acts on `--name`, `--all` (and its aliases), `--first`, `--last`, `--exclude`, `-o` / `--output`, and `>FILE` (it still validates `--format` values). `peek` uses its own hand parser (`parse_peek_args`).
+`find` and `search` share one hand parser. `show` and `peek` have their own, smaller flag sets.
 
-| Flag                                                             | `find` / `search`                                         | `show` / `view`          | `peek`           |
-| ---------------------------------------------------------------- | --------------------------------------------------------- | ------------------------ | ---------------- |
-| `--name`                                                         | yes                                                       | yes                      | yes              |
-| `--all` (`--out`, `--export`, `--save`, `--full`)                | yes (all five spellings)                                  | yes (all five spellings) | yes (`--all`)    |
-| `--first [N]`                                                    | yes                                                       | yes                      | yes              |
-| `--last [N]`                                                     | yes                                                       | yes                      | yes              |
-| `--count`                                                        | yes                                                       | parsed, ignored          | —                |
-| `--exclude <PAT>`                                                | yes                                                       | yes                      | yes              |
-| `--dir <DIR>`                                                    | yes (`find` output directory; parsed/ignored on `search`) | parsed, ignored          | —                |
-| `--format <tag\|group\|union>` / `--tag` / `--group` / `--union` | yes                                                       | validated, ignored       | —                |
-| `--file`                                                         | yes                                                       | parsed, ignored          | —                |
-| `>FILE` redirect token                                           | yes                                                       | yes                      | yes              |
-| `-o <FILE>` / `--output <FILE>`                                  | yes                                                       | yes                      | yes              |
-| `--lines <N>` / `-n <N>`                                         | —                                                         | —                        | yes; default `5` |
-| `--head-only` / `--head`, `--tail-only` / `--tail`               | —                                                         | —                        | yes              |
-| `--chars` / `--words`                                            | —                                                         | —                        | yes              |
-| `--quiet` / `-q`                                                 | —                                                         | —                        | yes              |
+| Flag                           | `find` / `search`             | `show` / `view` | `peek`           |
+| ------------------------------ | ----------------------------- | --------------- | ---------------- |
+| `--name`                       | yes                           | yes             | —                |
+| `--all`                        | yes                           | yes             | yes              |
+| `--first [N]`                  | yes                           | yes             | yes              |
+| `--last [N]`                   | yes                           | yes             | yes              |
+| `--count`                      | yes                           | —               | —                |
+| `--exclude <PAT>`              | yes                           | yes             | yes              |
+| `--dir <DIR>`                  | yes (`find` output directory) | —               | —                |
+| `--format <tag\|group\|union>` | yes                           | —               | —                |
+| `--file`                       | yes                           | —               | —                |
+| `>FILE` redirect token         | yes                           | —               | yes              |
+| `-o <FILE>`                    | —                             | yes             | yes              |
+| `--lines <N>` / `-n <N>`       | —                             | —               | yes; default `5` |
+| `--head-only` / `--tail-only`  | —                             | —               | yes              |
+| `--chars` / `--words`          | —                             | —               | yes              |
+| `--quiet` / `-q`               | —                             | —               | yes              |
 
 Queries are case-insensitive. Match quality is exact, then prefix, then contains, over name and hash. There is no glob matching.
 
@@ -116,7 +116,7 @@ In the REPL, `find` and `search` default to `--format union`. The clap `id find`
 
 ### Interactive match selection
 
-With multiple matches and no `--all`, `find` prompts before fetching (`search` only lists matches and never prompts):
+With multiple matches and no `--all`, `find` and `search` prompt before fetching:
 
 ```text
 select numbers (e.g. '1 3 5' or '1,2,3') or enter to cancel
@@ -175,7 +175,7 @@ error: content requires a name (e.g., put $(cmd) name.txt)
 - The delimiter may be quoted: `<<'EOF'` or `<<"EOF"`.
 - Trailing text after the delimiter is an error: `unexpected trailing text after heredoc delimiter`.
 - An empty delimiter is an error: `heredoc delimiter cannot be empty`.
-- Both Ctrl+C and Ctrl+D cancel the heredoc without running the command (`continue_heredoc` returns `Ok(None)` on `ReadlineError::Interrupted` and `ReadlineError::Eof`; Ctrl+C also prints `^C (heredoc cancelled)`).
+- Ctrl+C cancels the heredoc. Ctrl+D ends it with what was read.
 
 ### The pipe that does not exist (CLI-7, resolved)
 
@@ -227,7 +227,7 @@ Toy data: a node whose ID is written here as `NODE_ID`, and two small text files
 
 ```text
 $ id repl
-id repl (local)
+id repl (Local)
 > put notes.txt shopping-list
 > put $(printf 'milk\neggs\n') groceries.txt
 > list

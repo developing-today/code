@@ -146,11 +146,11 @@ pub(super) const fn entry_cost(object: &SocialObject) -> usize {
 /// The authorized objects by ID, and each one's authorized children
 /// in [`ref_order_key`] order. Unauthorized objects take no part; a
 /// repeated listing of one ID keeps the first.
-pub(super) fn authorized_index(
-    objects: &[SocialObject],
+pub(super) fn authorized_index<'a>(
+    objects: &'a [SocialObject],
     authorized: impl Fn(&SocialObject) -> bool,
 ) -> (
-    HashMap<ObjectRef, &SocialObject>,
+    HashMap<ObjectRef, &'a SocialObject>,
     HashMap<ObjectRef, Vec<ObjectRef>>,
 ) {
     let mut by_id: HashMap<ObjectRef, &SocialObject> = HashMap::new();
@@ -383,7 +383,7 @@ pub struct FeedLedger {
 impl FeedLedger {
     /// A fresh ledger for `scope`, at generation 1.
     #[must_use]
-    pub const fn new(scope: FeedScope) -> Self {
+    pub fn new(scope: FeedScope) -> Self {
         Self {
             scope,
             generation: 1,
@@ -397,7 +397,7 @@ impl FeedLedger {
     /// A ledger restored from durable state after a restart: the
     /// generation and high-water mark continue where they left off.
     #[must_use]
-    pub const fn restored(scope: FeedScope, generation: u64, next_seq: u64) -> Self {
+    pub fn restored(scope: FeedScope, generation: u64, next_seq: u64) -> Self {
         Self {
             scope,
             generation,
@@ -410,13 +410,13 @@ impl FeedLedger {
 
     /// The scope this ledger serves.
     #[must_use]
-    pub const fn scope(&self) -> &FeedScope {
+    pub fn scope(&self) -> &FeedScope {
         &self.scope
     }
 
     /// The current projection generation.
     #[must_use]
-    pub const fn generation(&self) -> u64 {
+    pub fn generation(&self) -> u64 {
         self.generation
     }
 
@@ -468,7 +468,7 @@ impl FeedLedger {
     /// Rotates the projection generation, as after a ledger loss or
     /// rollback. The high-water mark does not move; cursors of older
     /// generations stop being honoured.
-    pub const fn rotate_generation(&mut self) {
+    pub fn rotate_generation(&mut self) {
         self.generation = self.generation.saturating_add(1);
     }
 
@@ -476,9 +476,11 @@ impl FeedLedger {
     /// frontiers of everything appended so far.
     #[must_use]
     pub fn cursor(&self) -> FeedCursor {
-        let (seq, entry_id) = self.entries.last().map_or((0, String::new()), |entry| {
-            (entry.last_projection_seq, entry.entry_id.clone())
-        });
+        let (seq, entry_id) = self
+            .entries
+            .last()
+            .map(|entry| (entry.last_projection_seq, entry.entry_id.clone()))
+            .unwrap_or((0, String::new()));
         FeedCursor {
             server_id: self.scope.server_id.clone(),
             tenant_id: self.scope.tenant_id.clone(),
@@ -537,20 +539,12 @@ impl FeedLedger {
             })
     }
 
-    // Cursor position is the lexicographic pair (last_projection_seq,
-    // last_entry_id) by design: the tie-break compares the entry's id
-    // against the cursor's recorded `last_entry_id` (the cursor has no
-    // `entry_id` field).
-    #[allow(clippy::suspicious_operation_groupings)]
     fn after(entry: &FeedEntry, cursor: &FeedCursor) -> bool {
         entry.last_projection_seq > cursor.last_projection_seq
             || (entry.last_projection_seq == cursor.last_projection_seq
                 && entry.entry_id > cursor.last_entry_id)
     }
 
-    // Same deliberate cursor tie-break as `after`: the entry's id is
-    // compared against the cursor's `last_entry_id` by design.
-    #[allow(clippy::suspicious_operation_groupings)]
     fn is_before_frontier(entry: &FeedEntry, cursor: &FeedCursor) -> bool {
         entry.last_projection_seq < cursor.last_projection_seq
             || (entry.last_projection_seq == cursor.last_projection_seq

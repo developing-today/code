@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ pkgs, inputs, ... }:
 {
   # solaar module was upstreamed into nixpkgs (programs.solaar); flake input removed
   services = {
@@ -6,9 +6,10 @@
     gvfs.enable = true;
 
     # Removable-media mounting (needed by gvfs/MTP phone mounting).
-    # modules/shared.nix sets the same `services.gvfs.enable` for the clan
-    # machine path (machines/user/configuration.nix), which does not reach
-    # this host; keep both in sync.
+    # Mirrors modules/shared.nix, which is only imported by the clan machine
+    # path (machines/user/configuration.nix) and so does not reach this host.
+    # NB: shared.nix writes `programs.gvfs.enable`; the real option is
+    # `services.gvfs.enable`, set above.
     udisks2.enable = true;
 
     # mDNS / service discovery on the local network.

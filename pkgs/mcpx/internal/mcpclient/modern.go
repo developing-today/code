@@ -75,14 +75,6 @@ type Options struct {
 	// handed to each of them. Nil means the client builds its own,
 	// which bounds it at per-session strength.
 	ServerLimiter *ServerRequestLimiter
-	// TraceCapture opts the session into recording every frame the
-	// transport carries as a CallTrace (capture.go). Off by default:
-	// the zero value leaves the transport exactly as handed in, and
-	// only an explicitly enabled capture wraps it in a
-	// RecordTransport. The recorded trace always carries credential
-	// content verbatim, so persistence must go through the redacted
-	// form (CallTrace.Redacted / MarshalRedacted), never the raw one.
-	TraceCapture bool
 }
 
 // NewWithOptions connects with everything known up front.
@@ -152,12 +144,11 @@ func (c *Client) elicitModeDeclared(mode string) bool {
 	c.mu.Lock()
 	h := c.onElicit
 	c.mu.Unlock()
-	metadata := c.Metadata()
 	switch mode {
 	case "", "form":
 		return true
 	case "url":
-		return h != nil && (metadata.Era == EraModern || spec.AtOrAfter("2025-11-25")(metadata.Negotiated))
+		return h != nil && (c.modernEra() == EraModern || spec.AtOrAfter("2025-11-25")(c.negotiatedVersion()))
 	}
 	return false
 }
@@ -379,11 +370,12 @@ func narrowCapabilities(own map[string]any, relayed json.RawMessage) map[string]
 // elicitation and sampling only -- so with the broker on, which is always,
 // every roots/list got "not implemented" while the roots sat configured.
 func (c *Client) answer(ctx context.Context, method string, params json.RawMessage) (any, *rpcError) {
-	// Both sampling paths arrive here, so the era and version the request
-	// was made under are stamped once from one coherent snapshot for the
-	// relay that answers it to validate against.
-	metadata := c.Metadata()
-	ctx = WithSamplingEra(ctx, SamplingEra{Negotiated: metadata.Negotiated, Era: metadata.Era})
+	// Both sampling paths arrive here, so the era the request was made under
+	// is stamped once, for the relay that answers it to validate against.
+	// modern and negotiated are the atomic mirrors rather than Era and
+	// Negotiated: a concurrent recovery's finishLegacy writes both, and
+	// this runs on the server's goroutine.
+	ctx = WithSamplingEra(ctx, SamplingEra{Negotiated: c.negotiatedVersion(), Era: c.modernEra()})
 	c.mu.Lock()
 	h := c.onElicit
 	roots := append([]Root(nil), c.roots...)
@@ -645,7 +637,7 @@ func (c *Client) cancelled(method string, id int64, cause error) {
 	if method == "initialize" {
 		return
 	}
-	if _, isHTTP := c.bareTransport().(*HTTPTransport); isHTTP && c.Metadata().MetaVersion != "" {
+	if _, isHTTP := c.t.(*HTTPTransport); isHTTP && c.metaVersion != "" {
 		return
 	}
 	cp, _ := json.Marshal(map[string]any{"requestId": id, "reason": cancelReason(cause)})
@@ -658,11 +650,12 @@ func (c *Client) cancelled(method string, id int64, cause error) {
 // parameters: modern, over HTTP. stdio clients MAY ignore the annotations,
 // and a legacy revision never defined them.
 //
-// The handshake snapshot keeps this decision safe while a concurrent
-// recovery replaces the protocol state.
+// The atomic modern mirror, not c.Era: CallTool reaches this on the
+// caller's goroutine while a concurrent call's recovery (finishLegacy)
+// may be writing Era. That pair is the data race #2842 reproduced.
 func (c *Client) mirrorsHeaders() bool {
-	_, isHTTP := c.bareTransport().(*HTTPTransport)
-	return isHTTP && c.Metadata().Era == EraModern
+	_, isHTTP := c.t.(*HTTPTransport)
+	return isHTTP && c.modern.Load()
 }
 
 // Warning is something mcpx noticed about a server that is not an error.

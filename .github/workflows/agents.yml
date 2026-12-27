@@ -42,7 +42,6 @@ jobs:
     permissions:
       id-token: write
       contents: read
-      issues: write
     with:
       schedule: ${{ github.event.schedule }}
       # Empty on schedule events (inputs are empty there, and the

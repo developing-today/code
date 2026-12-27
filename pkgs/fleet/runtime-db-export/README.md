@@ -25,16 +25,14 @@ impossible. Their last state is in git history before that removal.
   to this file (verified by diff against the cron projection).
 - `load_rows.py` — the landing loader (spec JSON on stdin; upserts, history
   archiving, epoch→date/hour conversion pinned to UTC; drops `_`-prefixed
-  columns). Writes to Turso via `turso_client.py` by default.
-- `turso_client.py` — the Turso libSQL pipeline transport and SQLite DDL for
-  all landing tables. `RDE_D1GW_URL=https://d1-gateway.developing-today.workers.dev/db/fleet-mirror/v2/pipeline`
-  selects one atomic, no-baton D1 Gateway batch, using the existing named
-  `turso.fleet-mirror-rw-token`; the scheduled writer remains on Turso until
-  backfill, parity, and cutover are complete. `RDE_TURSO_URL=file:/path.db`
-  still runs the SQL path against a local SQLite file.
-- History-table pages compare incoming conflict keys and payload hashes with
-  a CTE in one batch; they do not create temporary tables, which D1 does not
-  authorize.
+  columns). Writes to Turso via `turso_client.py`.
+- `turso_client.py` — the Turso transport (libsql HTTP pipeline) + the
+  SQLite DDL for all 28 landing tables (created on first use; the 20
+  migration-copied tables already exist). Token by BWS name only
+  (`turso.muse-mirror-rw-token`), resolved via `fleet secrets get` with an
+  automatic direct-BWS fallback when the broker's cached value is rejected.
+  Also provides the staging mode: `RDE_TURSO_URL=file:/path.db` runs the
+  identical SQL path against a local SQLite file.
 - `load_from_output.py` / `page_load.py` — feed saved oversized muse.db
   outputs into the loader without rows passing through agent generation;
   page_load prints the next keyset cursor.
@@ -133,12 +131,6 @@ every run.)
   per unit; failures are isolated per unit and named in the run's report
   line).
 - Manual run: `cron.run runtime-db-export`. Cadence changes need the user.
-- Schedule registry: cataloged in
-  [doc/fleet-schedule-registry.md](../../../doc/fleet-schedule-registry.md)
-  under Surface 1 — Muse cron as `runtime-db-export` (`interval@6h`). Note:
-  that registry row still carries the pre-migration `2026-11-03` Supabase
-  description; the live job targets Turso `muse-mirror` (`code#5691`;
-  retired PG loaders removed in `code#13245`).
 - Steady-state cost (measured on the inaugural run, 2026-10-29):
   50,772,671 input tokens / 199,890 output across the run's 6-agent tree
   (worker root + live worker + 4 subagents), 3,067s wall. Usage rows post
