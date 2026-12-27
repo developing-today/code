@@ -42,7 +42,7 @@ export function checkProvisionalCall(env, unit, policy, op, intent) {
   confirm(service.commerce, op, intent);
 }
 
-export function provisionalAdmission(ledger, policy, intent, ticket) {
+export function provisionalAdmission(ledger, policy, intent, ticket, market) {
   const { env, unit } = ledger;
   let plan, trustedIndex;
   const validate = () => {
@@ -50,6 +50,11 @@ export function provisionalAdmission(ledger, policy, intent, ticket) {
     if (!service) {
       check(!intent.ops.some(op => op.kind === "purchase-issuance" ||
         op.purchase_id !== undefined || op.issuance !== undefined));
+      return;
+    }
+    if (market) {
+      check(intent.ops.length === 1 && intent.ops[0].kind === "marketplace-order" && market.current());
+      acceptProvisional(service.policy, { kind: "purchase", to: market.record.seller, purpose: market.record.purpose });
       return;
     }
     // Only an authenticated internal exchange ticket can enter here.

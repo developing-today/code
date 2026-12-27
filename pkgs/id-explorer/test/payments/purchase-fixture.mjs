@@ -127,7 +127,7 @@ export async function purchaseFixture(t) {
         assert.equal(key, owner.id);
         return sign(owner.key, domain, record);
       },
-      object, resolve, commerce: () => false, entitlements: () => [] });
+      object, resolve, commerce: () => false, entitlements: row => state.entitlements?.(row) ?? [] });
     env.PROVISIONAL_UNITS[unit] = host.projection;
     return host;
   };
@@ -138,5 +138,5 @@ export async function purchaseFixture(t) {
     return host.service.start({ record, signature: await sign(buyer.key, "purchase-intent", record) });
   }
   return { state, host, restart, begin, steam, buyer, owner, ledger, currency, journal, object,
-    authority, steamId, transid, windowMs, env };
+    authority, steamId, transid, windowMs, env, actors, names, policy, registry, catalog };
 }

@@ -8,6 +8,7 @@ import { authorityKey, commitment, sign, verifyParties } from "./signing.mjs";
 import { prepareEntitlementRevocations } from "./entitlement-revocations.mjs";
 import { exchangeAccess, exchangeVisible } from "./exchange.mjs";
 import { registeredPolicy } from "./registered-unit.mjs";
+import { marketAdmission } from "./market-payment.mjs";
 import { provisionalAdmission } from "./provisional-gate.mjs";
 import { emptyAccount, identifier, LedgerError, publicKey, requireLedger, stage } from "./stage.mjs";
 
@@ -187,7 +188,7 @@ export class CurrencyLedger {
     const failed = this.transaction(requestId);
     if (failed && !ticket) return failed;
     const at = Date.now();
-    let authenticated = false, reason, staged, admission, permitted;
+    let authenticated = false, reason, staged, admission, permitted, market;
     const spent = new Map();
     try {
       requireLedger(!invalidated, invalidated || "app-binding-changed");
@@ -201,6 +202,7 @@ export class CurrencyLedger {
         requireLedger(caller === admission.policy.operator && nonce === submission_id &&
           intent.ops.every(op => op?.kind === (submission_id.startsWith("purchase-")
             ? "purchase-issuance" : "revocation")), "reserved-purchase-submission");
+      market = marketAdmission(this, intent, admission.policy);
       const usage = await verifyParties(proposal, admission.policy, at);
       if (original?.intent_hash === intentHash) return original;
       requireLedger(!retry, "idempotency-conflict");
@@ -213,8 +215,8 @@ export class CurrencyLedger {
         requireLedger(n <= cap, "cumulative-cap");
         spent.set(id, String(n));
       }
-      permitted = provisionalAdmission(this, admission.policy, intent, ticket);
-      staged = this.stagePayments(intent.ops, ticket?.at ?? at, admission.policy.fees, transactionId);
+      permitted = provisionalAdmission(this, admission.policy, intent, ticket, market);
+      staged = this.stagePayments(intent.ops, ticket?.at ?? at, market?.record.fees ?? admission.policy.fees, transactionId);
     } catch (error) {
       // A coordinator decision is already final. A transient freeze or
       // outage must pause its delivery, never consume its terminal nonce.
@@ -227,6 +229,7 @@ export class CurrencyLedger {
     const outputs = staged?.outputs ?? [];
     const result = await this.record("outputs", { tx_id, submission_id, intent_hash: intentHash, at,
       status, reason: reason ?? null, outputs,
+      ...(staged && market && { market: market.record }),
       ...(staged && admission.policy.currency_id && { currency_id: admission.policy.currency_id,
         registry_head: admission.policy.registry_head }),
       ...(staged && admission.policy.bindings && { proposal_hash: requestId }),
@@ -258,6 +261,7 @@ export class CurrencyLedger {
       // Signing and scheduling yield. Pin the same active registry heads
       // inside the final write, including app proposals on direct transfers.
       if (staged && (!admission.current() || staged.addressesCurrent?.() === false)) return "app-binding-changed";
+      if (staged && market && !market.current()) return "market-order-changed";
       if (staged && ticket && !ticket.current()) return "exchange-unavailable";
       if (staged && !permitted.current()) return "payment-policy-changed";
       if (staged) {
@@ -272,6 +276,7 @@ export class CurrencyLedger {
       }
       this.save("proposal:" + tx_id, proposal);
       this.sql.exec("INSERT INTO ledger_tx VALUES (?,?)", tx_id, JSON.stringify(tx));
+      if (staged && market) market.commit(tx_id);
       if (staged && ticket) ticket.commit(tx_id);
       writeRevocations?.();
       for (const event of journal)

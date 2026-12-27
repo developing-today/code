@@ -11,7 +11,7 @@ const system = ["issuance", "fees", "escrow", "revoked"];
 const transactionId = id => typeof id === "string" && /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(id);
 const MAX = (1n << 128n) - 1n;
 export const OP_KINDS = Object.freeze([
-  "issuance", "purchase-issuance", "conversion", "transfer", "charge", "grant", "hold", "release", "refund",
+  "issuance", "purchase-issuance", "conversion", "marketplace-order", "transfer", "charge", "grant", "hold", "release", "refund",
   "reversal", "revocation", "freeze",
 ]);
 export const RECORDING_KINDS = Object.freeze([...OP_KINDS, "fee"]);
@@ -112,6 +112,7 @@ export function stage(ops, view, now, fees = { bps: 0, flat: "0" }, tx_id) {
         post(from, "available", -amount, kind);
         post(to, "available", amount, kind);
         break;
+      case "marketplace-order":
       case "transfer":
       case "charge":
       case "grant": {
