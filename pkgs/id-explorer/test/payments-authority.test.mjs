@@ -149,3 +149,147 @@ test("#32537 authority verifies before signing and only exposes private legs to 
   assert.deepEqual((await call(other, "statement")).items, []);
   assert.deepEqual((await call(admin, "statement")).items.map(row => row.ops[0].kind), ["issuance"]);
 });
+
+test("#32537 Class A evidence is append-only across timeout, retry, rollback and restart", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { alice, bob, other, authority, policy, ledger, mint, submit, call, lookup, proof, restart, setExecHook } =
+    await fixture(t);
+  await mint(alice, "13");
+  const sale = await submit(alice, "sale", [pay(alice, bob, "8")], [alice, bob]);
+  const initial = await lookup(sale);
+  assert.deepEqual(initial.receipts.map(item => item.state), ["pending", "pending"]);
+  const wrong = await proof(alice, "after", initial, "sign", { digest: commitment("outputs", {}) });
+  await call(alice, "after", wrong, 400);
+  await call(other, "after", await proof(other, "after", initial, "foreign"), 400);
+  const aliceProof = await proof(alice, "after", initial, "sign");
+  await call(bob, "after", aliceProof, 403);
+  await call(alice, "after", { ...aliceProof, signature: "0".repeat(128) }, 400);
+  await call(alice, "after", await proof(alice, "after", initial, "sale"), 400);
+  setExecHook(sql => { if (sql.startsWith("INSERT INTO ledger_evidence")) throw Error("storage fault"); });
+  await call(alice, "after", aliceProof, 503);
+  setExecHook(null);
+  restart();
+  assert.deepEqual(await lookup(sale), initial);
+  const event = await call(alice, "after", aliceProof);
+  assert.deepEqual(await call(alice, "after", aliceProof), event);
+  assert.equal(event.record.detail.late, false);
+  assert.ok(await verifies(authority.id, event.signature, "event", event.record));
+  assert.ok(await verifies(alice.id, event.record.detail.signature, "after", event.record.detail.record));
+  assert.equal((await submit(alice, "sign", [pay(alice, bob, "1")], [alice, bob])).reason, "idempotency-conflict");
+  now += policy.receipt_ms;
+  assert.deepEqual((await lookup(sale)).receipts.map(item => item.state), ["signed", "absent"]);
+  assert.equal((await call(bob, "account")).available, "8");
+  const lateProof = await proof(bob, "after", initial, "sign");
+  const late = await call(bob, "after", lateProof);
+  assert.equal(late.record.detail.late, true);
+  restart();
+  assert.deepEqual(await call(bob, "after", lateProof), late);
+  const result = await lookup(sale);
+  assert.deepEqual(result.record, initial.record);
+  assert.deepEqual(result.receipts.map(item => item.state), ["signed", "signed"]);
+  assert.equal(result.receipts[1].evidence.hash, late.hash);
+  assert.equal((await ledger.log()).filter(item => item.record.state === "after").length, 2);
+});
+
+test("#32537 escrow terms stay private and phase B needs a specific next-intent commitment", async t => {
+  const { alice, bob, other, admin, actor, mint, submit, call, lookup, proof } = await fixture(t);
+  await mint(alice, "8");
+  const hold = { kind: "hold", from: alice.id, to: bob.id, amount: "7", actor: direct(alice),
+    custodian: "escrow", hold_id: "h1", conditions: "private-order-conditions", expires: Date.now() + 150_000,
+    on_expiry: "refund" };
+  const receipt = await submit(alice, "reserve", [hold]);
+  const result = await lookup(receipt);
+  assert.equal(result.policy.class, "B");
+  assert.equal(JSON.stringify(result).includes(hold.conditions), false);
+  assert.equal((await call(alice, "hold/h1")).conditions, hold.conditions);
+  assert.equal((await call(bob, "hold/h1")).remaining, "7");
+  await call(other, "hold/h1", undefined, 404);
+  await call(admin, "hold/h1", undefined, 404);
+  await call(alice, "after", await proof(alice, "after", result, "phase"), 400);
+  const release = await proposal(unit, "confirm", [{ kind: "release", from: alice.id, to: bob.id, amount: "7",
+    actor: { ...direct(admin), capability_id: actor.capability_id }, rationale: "delivery", hold_id: "h1" }], [admin]);
+  const next_intent = commitment("intent", release.intent);
+  const signature = await proof(alice, "after", result, "phase", { next_intent });
+  const event = await call(alice, "after", signature);
+  assert.equal(event.record.detail.record.next_intent, next_intent);
+  await call(alice, "submit", release, 403);
+  assert.equal((await call(admin, "submit", release)).status, "settled");
+  assert.equal((await call(alice, "hold/h1")).remaining, "0");
+  assert.equal((await call(bob, "account")).available, "7");
+});
+
+test("#32537 attributed instruments are operator-only, and contested in the signed log without rewriting", async t => {
+  const { admin, alice, bob, actor, ledger, call, proof, mint, submit, lookup, restart } = await fixture(t);
+  await mint(alice, "15");
+  const freeze = { kind: "freeze", from: alice.id, actor, rationale: "manual-review" };
+  await call(alice, "submit", await proposal(unit, "impersonate", [{ ...freeze, actor: direct(alice) }], [alice]), 403);
+  await call(admin, "submit", await proposal(unit, "unattributed", [
+    { ...freeze, actor: { ...actor, admin_id: "someone-else" } },
+  ], [admin]), 403);
+  const blocked = await submit(admin, "freeze", [freeze]);
+  assert.equal(blocked.status, "settled");
+  assert.equal(blocked.instruments[0].admin_id, actor.admin_id);
+  assert.equal((await call(alice, "account")).frozen_by, blocked.tx_id);
+  assert.equal((await submit(alice, "blocked", [pay(alice, bob, "1")], [alice, bob])).reason, "frozen");
+  await mint(alice, "3", "credit");
+  assert.equal((await call(alice, "account")).available, "18");
+  const revocation = { kind: "revocation", from: alice.id, to: "revoked", amount: "5", actor };
+  assert.equal((await submit(admin, "unlinked", [revocation])).reason, "bad-freeze-link");
+  const revoked = await submit(admin, "revoke", [{ ...revocation, freeze_id: blocked.tx_id }]);
+  assert.equal(revoked.status, "settled");
+  assert.equal((await ledger.account("revoked")).available, "5");
+  assert.equal((await call(alice, "account")).available, "13");
+  const receipt = await lookup(revoked);
+  assert.equal(receipt.record.instruments[0].freeze_id, blocked.tx_id);
+  assert.equal(receipt.receipts[0].state, "not-expected");
+  await call(alice, "after", await proof(alice, "after", receipt, "not-allowed"), 400);
+  const contest = (user, tx, nonce) => proof(user, "contest", tx, nonce, { rationale: "misidentified" });
+  await call(bob, "contest", await contest(bob, receipt, "stranger"), 400);
+  const appeal = await call(alice, "contest", await contest(alice, receipt, "contest"));
+  assert.equal((await lookup(revoked)).receipts[0].contested, true);
+  const decision = (user, tx, nonce, contest_id) => proof(user, "appeal", tx, nonce,
+    { contest_id, decision: "upheld", rationale: "identity-verified", admin_id: actor.admin_id,
+      capability_id: actor.capability_id });
+  await call(alice, "appeal", await decision(alice, receipt, "self", appeal.hash), 403);
+  const frozen = await lookup(blocked);
+  await call(admin, "appeal", await decision(admin, frozen, "misbound", appeal.hash), 400);
+  const challenge = await call(alice, "contest", await contest(alice, frozen, "challenge"));
+  const upheld = await decision(admin, frozen, "lift", challenge.hash);
+  const ruling = await call(admin, "appeal", upheld);
+  restart();
+  assert.equal((await call(alice, "account")).frozen_by, undefined);
+  assert.deepEqual((await lookup(blocked)).record, frozen.record);
+  assert.deepEqual((await lookup(blocked)).appeals, [ruling]);
+  assert.equal((await ledger.account("revoked")).available, "5");
+  const again = await submit(admin, "freeze-again", [freeze]);
+  assert.deepEqual(await call(admin, "appeal", upheld), ruling);
+  assert.equal((await call(alice, "account")).frozen_by, again.tx_id);
+  const log = await ledger.log(0, 100);
+  for (const [i, event] of log.entries()) {
+    assert.equal(event.record.previous, log[i - 1]?.hash ?? null);
+    assert.equal(commitment("entry", { record: event.record, signature: event.signature }), event.hash);
+  }
+});
+
+test("#32537 unreachable compensation carries a signed obligation without a fictitious credit", async t => {
+  const { admin, alice, bob, other, authority, actor, mint, submit, call, lookup } = await fixture(t);
+  await mint(alice, "12");
+  const sale = await submit(alice, "sale", [pay(alice, bob, "12")], [alice, bob]);
+  const original = await lookup(sale);
+  await submit(bob, "spend", [pay(bob, other, "12")], [bob, other]);
+  const reversal = { kind: "reversal", reversal_of: sale.tx_id, from: bob.id, to: alice.id,
+    amount: "12", actor, rationale: "review" };
+  const result = await submit(admin, "undo", [reversal]);
+  const receipt = await lookup(result);
+  assert.deepEqual(receipt.record.outputs, []);
+  assert.deepEqual(receipt.record.obligations, [
+    { reversal_of: sale.tx_id, from: bob.id, to: alice.id, amount: "12", reason: "unreachable" },
+  ]);
+  assert.ok(await verifies(authority.id, receipt.signature, "outputs", receipt.record));
+  assert.equal((await call(alice, "account")).available, "0");
+  assert.equal((await call(other, "account")).available, "12");
+  assert.deepEqual((await lookup(sale)).record, original.record);
+  assert.equal((await lookup(sale)).reversed_by, result.tx_id);
+  assert.equal((await submit(admin, "twice", [reversal])).reason, "bad-reversal");
+});
