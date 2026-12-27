@@ -5,7 +5,7 @@ const finite = n => Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER
 const fraction = n => finite(n) && n <= 1;
 const hash = s => typeof s === "string" && /^[a-f0-9]{64}$/.test(s);
 const types = ["text", "json", "wasm", "image", "video", "audio", "other"];
-const choices = ["custom", "reusable", "individual", "partial"];
+const choices = ["none", "custom", "reusable", "individual", "partial"];
 const ratio = (a, b) => b ? a / b : null;
 
 function check(ok) {
@@ -25,11 +25,13 @@ function fields(value, schema) {
 
 // Copy numeric inputs and bounded categories only. No request IDs,
 // private descriptors, raw receipts, URLs, names or client identifiers.
-function decision({ strategy, policy, estimatedBytes, actualBytes, inputs }) {
+function decision({ strategy, policy, estimatedBytes, actualBytes, inputs, completed }) {
   check(choices.includes(strategy) && hash(policy) && natural(estimatedBytes) && natural(actualBytes));
   const { sizes, ratios } = inputs;
-  check(Array.isArray(sizes) && sizes.length > 0 && sizes.length <= 1000 &&
+  check(Array.isArray(sizes) && (sizes.length === 0) === (strategy === "none") && sizes.length <= 1000 &&
     Array.isArray(ratios) && sizes.length === ratios.length);
+  if (strategy === "none") check(estimatedBytes === 0 && actualBytes === 0);
+  check(completed === undefined || typeof completed === "boolean");
   let total = 0;
   const items = [], compression = [];
   for (let i = 0; i < sizes.length; i++) {
@@ -48,7 +50,17 @@ function decision({ strategy, policy, estimatedBytes, actualBytes, inputs }) {
     clean.overheadMs !== undefined && clean.load !== undefined);
   if (clean.wasteBytes !== undefined) check(clean.wasteBytes <= clean.bundleBytes);
   if (clean.diffBytes !== undefined) check(clean.diffBytes <= clean.objectBytes);
-  return { strategy, policy, estimatedBytes, actualBytes, inputs: {
+  if (inputs.covered !== undefined) {
+    const list = inputs.covered;
+    check(Array.isArray(list) && list.length <= sizes.length);
+    const seen = new Set();
+    for (const index of list) {
+      check(natural(index) && index < sizes.length && !seen.has(index));
+      seen.add(index);
+    }
+    clean.covered = [...seen];
+  }
+  return { strategy, policy, estimatedBytes, actualBytes, completed, inputs: {
     sizes: items, ratios: compression, total, ...clean,
   } };
 }
