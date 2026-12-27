@@ -1,0 +1,9 @@
+# Fleet Queue Drive snapshot staging (#32787)
+
+This manually gated proof writes no rows to D1 or Turso. It reads the live queue through the existing logical exporter rather than using the native D1 export endpoint that can temporarily block the live database. As with the logical mirror, this is a per-table export of a moving source, not a transactional point-in-time snapshot. Retain D1 Time Travel for in-place recovery when an exact point is needed.
+
+Dispatch the existing fleet-queue D1 backup workflow with both `verify_only=true` and `drive_snapshot=true` against the reviewed ref. The former also protects against unwanted imports if the workflow is evaluated without the new input. The stage does not change the schedule or existing recovery copies.
+
+The bundle is stored in the existing dedicated backup Drive, subdirectory `fleet-queue/d1-snapshots/<run id>-<attempt>`. The archive contains SQL and can hold private work data; never attach it to a public CI run. The committed marker is `verified.json`, written only after the gzip passed a disposable SQLite restore and Drive download verification. A folder with only the gzip is an incomplete attempt. Check the SHA-256 in the manifest before use, and restore to a fresh scratch SQLite instance before any recovery write. The SQL dump and the manifest retain full table counts but no separate public task data.
+
+Once a real Drive publish and restore are verified, make Drive the daily writer and replace legacy freshness checks with Drive manifest checks. Only then stop recopying into the D1 backup DB. Keep the last D1 copy available during rollback and do not pretend that the weekly Turso mirror of a frozen copy is fresh. Migrate that consumer or document and verify its replacement before retiring it. No R2 cold copy and no deletion in this patch.
