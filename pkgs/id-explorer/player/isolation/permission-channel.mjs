@@ -9,20 +9,19 @@ export function permissionChannel(input, host, starting, signal) {
   const { port1, port2 } = new MessageChannel();
   const grants = new Map();
   const session = crypto.randomUUID();
-  let gate, active, busy = false, closed = false;
+  let gate, active, planned, busy = false, closed = false;
   const policy = { ...host, signal, session, allowStanding: false };
   const current = key => !closed && !signal.aborted && host.grants?.has(key) === true;
   const live = item => item && current(item.key) && item.expires > host.now();
   const allows = key => active?.key === key && live(active);
 
-  async function request(effect) {
-    gate ??= await createEscalation(input, policy);
-    if (closed || signal.aborted) return denied;
-    // An existing launch grant has its own lifetime. Never overlay a
-    // narrower receipt while the original authority still permits use.
+  const overlaps = effect => {
     const scope = effect.args?.scope;
-    if (starting.includes(scope?.op === "graph.get" ? scope.ref : scope?.op)) return denied;
-    const result = await gate.request(effect);
+    return starting.includes(scope?.op === "graph.get" ? scope.ref : scope?.op);
+  };
+  const staged = new Map();
+
+  function install(result) {
     if (result.status !== "grant") return result;
     // Only the host gate can mint an entry. Neither effect.args nor a
     // capability echoed in a later request can populate this table.
@@ -31,6 +30,40 @@ export function permissionChannel(input, host, starting, signal) {
     if (!current(key) || grant.session !== session || grant.expires <= host.now()) return denied;
     grants.set(key, { key, expires: grant.expires, remaining: grant.maxUses });
     return result;
+  }
+
+  async function permission({ op, effect, effects, id }) {
+    gate ??= await createEscalation(input, policy);
+    if (closed || signal.aborted) return denied;
+    if (op === "collect") {
+      const result = staged.get(id);
+      staged.delete(id);
+      if (!result) return denied;
+      await policy.verifiedLaunch(input, policy);
+      return install(result);
+    }
+    staged.clear();
+    if (op === "present") {
+      const batch = planned;
+      planned = null;
+      check(batch?.length >= 2, "capability");
+      const answers = await gate.requestShared(batch);
+      // A callback may remove the next outstanding request. Stage each
+      // answer without usable authority until the worker rechecks wants.
+      if (!closed && !signal.aborted) batch.forEach(({ id }, i) => staged.set(id, answers[i]));
+      return { count: batch.length };
+    }
+    planned = null;
+    if (op === "plan") {
+      check(Array.isArray(effects) && effects.length >= 2 && effects.length <= 8, "capability");
+      const overlap = effects.findIndex(overlaps);
+      const count = gate.shareCount(overlap < 0 ? effects : effects.slice(0, overlap));
+      if (count >= 2) planned = effects.slice(0, count);
+      return { count };
+    }
+    // Do not overlay a launch grant with a differently bounded receipt.
+    check(op === "request", "capability");
+    return overlaps(effect) ? denied : install(await gate.request(effect));
   }
 
   async function use(op, key) {
@@ -56,7 +89,8 @@ export function permissionChannel(input, host, starting, signal) {
     if (busy || closed || signal.aborted) return;
     busy = true;
     try {
-      const result = data.op === "request" ? await request(data.effect) : await use(data.op, data.key);
+      const result = data.op === "begin" || data.op === "deliver" ?
+        await use(data.op, data.key) : await permission(data);
       if (!closed && !signal.aborted) port1.postMessage(result);
     } catch (error) {
       if (!closed && !signal.aborted)
@@ -68,7 +102,8 @@ export function permissionChannel(input, host, starting, signal) {
     close() {
       closed = true;
       gate?.close();
-      active = null;
+      active = planned = null;
+      staged.clear();
       grants.clear();
       port1.close();
       port2.close();
