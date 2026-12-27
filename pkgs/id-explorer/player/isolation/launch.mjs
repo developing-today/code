@@ -125,6 +125,20 @@ export function createLaunchPolicy({ user, keys, prompt, append, now = Date.now,
   check(typeof user === "string" && user.length > 0 && user.length <= 128 && validTime(windowMs) &&
     typeof prompt === "function" && typeof append === "function", "launch-policy");
   const standing = new Map(), active = new Map();
+  const listeners = new Set();
+  function subscribe(listener) {
+    check(typeof listener === "function", "launch-listener");
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  }
+  function notifyGrants() {
+    // An observer receives an invalidation only. A broken or detached
+    // display cannot participate in signing or enforcement.
+    for (const listener of listeners) queueMicrotask(() => {
+      if (!listeners.has(listener)) return;
+      try { Promise.resolve(listener()).catch(() => {}); } catch {}
+    });
+  }
   const live = (grant, at) => grant.expires === null || at < grant.expires;
   const recent = (grant, at) => !grant.once && live(grant, at) && grant.lastUsed !== null &&
     at >= grant.lastUsed && at - grant.lastUsed < windowMs;
@@ -181,6 +195,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, now = Date.now,
         grant.id = await record(grant, decision, at);
         check(!signal.aborted && live(grant, now()), "revoked");
         standing.set(id, grant);
+        notifyGrants();
       }
       if (grant?.expires != null) {
         const remaining = grant.expires - now();
@@ -216,6 +231,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, now = Date.now,
       if (result.ok && grant && !signal.aborted && live(grant, now())) {
         grant.lastUsed = now();
         grant.uses++;
+        if (!grant.once && grant.selected.length) notifyGrants();
       }
       return { ...result, grant: !grant?.selected.length ? "no-grant" : grant.once ? "once" : "standing" };
     } finally {
@@ -224,19 +240,26 @@ export function createLaunchPolicy({ user, keys, prompt, append, now = Date.now,
     }
   }
 
-  async function revoke(publisher, app) {
+  async function revoke(publisher, app, expectedId) {
     const id = identity(publisher, app), grant = standing.get(id);
+    // A stale control may only withdraw the exact standing decision it
+    // displayed. The host can still cancel an arbitrary run without a grant.
+    if (expectedId !== undefined && (expectedId !== grant?.id || grant.once ||
+        !grant.selected.length || !live(grant, now()))) return false;
     active.get(id)?.abort();
     standing.delete(id);
     if (!grant) return false;
+    notifyGrants();
     await record(grant, "revoke", now());
     return true;
   }
 
   function list() {
-    return [...standing.values()].filter(grant => !grant.once && grant.selected.length && live(grant, now()))
-      .map(({ publisher, app, selected, expires, uses, lastUsed, id }) =>
-        ({ publisher, app, selected: [...selected], expires, uses, lastUsed, id }));
+    const at = now();
+    return [...standing.values()].filter(grant => !grant.once && grant.selected.length && live(grant, at))
+      .map(({ publisher, app, declared, selected, expires, uses, lastUsed, id }) =>
+        ({ publisher, app, selected: [...selected], expires, uses, lastUsed, id,
+          noAdditional: declared.noAdditional, expiresInMs: expires === null ? null : expires - at }));
   }
-  return Object.freeze({ open, list, revoke });
+  return Object.freeze({ open, list, revoke, subscribe });
 }

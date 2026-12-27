@@ -208,3 +208,96 @@ test("model: all intersections of exact host grants and requests exclude later-o
     }
   }
 });
+
+test("oracle: standing grants notify on successful launches, supersession and revocation only within the session", async () => {
+  const h = setup(m => ({ selected: [...m.added, ...m.retained] }));
+  const snapshots = [];
+  const remove = h.policy.subscribe(() => snapshots.push(h.policy.list()));
+  h.policy.subscribe(() => { throw Error("display failure"); });
+  const input = await signed();
+  assert.ok((await h.open(input)).ok);
+  const [[created], [used]] = snapshots;
+  assert.equal(created.uses, 0);
+  assert.equal(created.lastUsed, null);
+  assert.equal(created.expiresInMs, DEFAULT_WINDOW_MS);
+  assert.equal(used.uses, 1);
+  assert.equal(used.lastUsed, h.clock.now);
+  h.clock.now += day;
+  await h.open(input);
+  assert.equal(snapshots.at(-1)[0].uses, 2);
+  assert.equal(snapshots.at(-1)[0].expiresInMs, DEFAULT_WINDOW_MS - day);
+  h.host.budget = { outputBytes: 0 };
+  assert.equal((await h.open(input)).reason, "outputBytes");
+  assert.equal(snapshots.length, 3);
+  delete h.host.budget;
+  await h.open(await signed(zones([read], [], true)));
+  const [replacement] = h.policy.list();
+  assert.equal(replacement.noAdditional, true);
+  assert.notEqual(replacement.id, used.id);
+  assert.equal(await h.policy.revoke("peer", "checklist", used.id), false);
+  assert.deepEqual(h.policy.list(), [replacement]);
+  const revocation = h.policy.revoke("peer", "checklist", replacement.id);
+  assert.deepEqual(h.policy.list(), [], "withdrawal precedes storage");
+  assert.equal(await revocation, true);
+  assert.deepEqual(snapshots.at(-1), []);
+  const event = JSON.parse(h.journal.at(-1).record);
+  assert.equal(event.previous, replacement.id);
+  assert.equal(event.decision, "revoke");
+  assert.ok(await verifyDecision(wallet.publicKey, h.journal.at(-1)));
+  remove();
+  const seen = snapshots.length;
+  await h.open(input);
+  assert.equal(snapshots.length, seen);
+});
+
+test("oracle: stale controls never withdraw denied, one-off or expired selections", async () => {
+  for (const duration of ["denied", "once", day]) {
+    const h = setup(() => duration === "denied" ? null : { selected: [tick.op], duration });
+    await h.open(await signed());
+    const id = createHash("sha256").update(h.journal[0].record).digest("hex");
+    if (duration === day) {
+      assert.equal(h.policy.list()[0].id, id);
+      h.clock.now += day;
+    }
+    assert.deepEqual(h.policy.list(), []);
+    assert.equal(await h.policy.revoke("peer", "checklist", id), false);
+    assert.equal(h.journal.length, 1);
+  }
+});
+
+test("oracle: revoking a listed decision stops an in-flight worker and its outstanding graph authorization", async () => {
+  const h = setup(() => ({ selected: [read.ref] }));
+  const bytes = buildSyntheticRocWasmBytes({}, { wants: JSON.stringify({
+    requests: [{ id: "wait", cap: "graph.get", args: { ref: read.ref } }],
+  }) });
+  const request = await signed(zones([read]), {}, bytes);
+  let enter, halted = false;
+  const reached = new Promise(resolve => { enter = resolve; });
+  h.host.publicGraph = { policy: "read-test", resolve: (_, signal) => new Promise(resolve => {
+    signal.addEventListener("abort", () => { halted = true; resolve(null); }, { once: true });
+    enter();
+  }) };
+  const run = h.open({ ...request, actions: [{ op: "effects" }] });
+  assert.equal(await Promise.race([reached.then(() => true), run.then(() => false)]), true);
+  const [grant] = h.policy.list();
+  assert.equal(grant.uses, 0);
+  assert.equal(await h.policy.revoke(grant.publisher, grant.app, "wrong-id"), false);
+  assert.equal(halted, false);
+  assert.equal(await h.policy.revoke(grant.publisher, grant.app, grant.id), true);
+  assert.equal((await run).reason, "revoked");
+  assert.equal(halted, true);
+  assert.deepEqual(h.policy.list(), []);
+});
+
+test("oracle: failed revocation storage never reinstates local authority", async () => {
+  const h = setup(() => ({ selected: [tick.op] }), {
+    append: receipt => JSON.parse(receipt.record).decision !== "revoke",
+  });
+  const input = await signed();
+  await h.open(input);
+  const [grant] = h.policy.list();
+  await assert.rejects(h.policy.revoke(grant.publisher, grant.app, grant.id), /decision-storage/);
+  assert.deepEqual(h.policy.list(), []);
+  await h.open(input);
+  assert.equal(h.prompts.length, 2);
+});
