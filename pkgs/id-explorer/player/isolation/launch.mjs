@@ -85,11 +85,11 @@ export async function verifiedLaunch(input, host) {
   } finally { clearTimeout(timer); }
 }
 
-function declaration(claim, host) {
+function declaration(claim, host, blocked) {
   const { askedFor, canAskFor, noAdditional } = claim.priv;
   const asked = askedFor.map(keyOf).sort();
   return {
-    asked, eligible: asked.filter(key => host.grants?.has(key) === true),
+    asked, eligible: asked.filter(key => !blocked.has(key) && host.grants?.has(key) === true),
     later: canAskFor.map(keyOf).sort(), noAdditional,
     libraries: claim.libraries.map(item => item.id + "@" + item.sha256).sort(),
   };
@@ -125,8 +125,10 @@ function selection(answer, declared, at, windowMs) {
  * Discarding this wallet session discards standing authority (fail closed).
  * The host supplies grants as a ceiling, never an app-supplied permission.
  */
-export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, now = Date.now, windowMs = DEFAULT_WINDOW_MS }) {
+export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, launchBlocks,
+  now = Date.now, windowMs = DEFAULT_WINDOW_MS }) {
   checkRideAlong(rideAlong, user);
+  check(launchBlocks === undefined || typeof launchBlocks === "function", "launch-policy");
   check(typeof user === "string" && user.length > 0 && user.length <= 128 && validTime(windowMs) &&
     typeof prompt === "function" && typeof append === "function", "launch-policy");
   const standing = new Map(), active = new Map();
@@ -175,13 +177,34 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, now 
         raw.length <= Math.min(host.budget?.moduleBytes ?? defaultBudget.moduleBytes, 24 << 20), "size");
       const bytes = new Uint8Array(raw);
       check(await sha(bytes) === buildSha256, "artifact");
-      const declared = declaration(claim, host);
-      let grant = standing.get(id);
+      // Permanent refusals belong to the wallet, independent of which
+      // admission zone a later build chooses. Never restore positive grants.
+      async function refusals() {
+        if (!launchBlocks || !claim.priv.askedFor.length) return new Set();
+        const live = AbortSignal.any([signal, AbortSignal.timeout(defaultBudget.timeMs)]);
+        try {
+          const result = await guarded(live, () => launchBlocks(claim, live));
+          check(result instanceof Set, "capability");
+          return result;
+        } catch { check(false, signal.aborted ? "revoked" : "capability"); }
+      }
+      const blocked = await refusals();
+      const declared = declaration(claim, host, blocked);
+      const unchanged = denied => JSON.stringify(declaration(claim, host, denied)) === JSON.stringify(declared);
+      const prior = standing.get(id);
+      let grant = prior, previous = prior?.id;
+      if (grant?.selected.some(key => blocked.has(key))) {
+        standing.delete(id);
+        notifyGrants();
+        previous = await record(grant, "revoke", now());
+        check(!signal.aborted, "revoked");
+        grant = undefined;
+      }
       const changed = !grant || JSON.stringify(grant.declared) !== JSON.stringify(declared);
       const silent = !changed && recent(grant, now());
       if (!silent && (grant || declared.eligible.length || declared.libraries.length)) {
-        const reason = !grant ? "first" : changed ? "changed" : "stale";
-        const display = model(claim, declared, grant, reason, windowMs, JSON.parse(snapshot.record).explanation);
+        const reason = !prior ? "first" : changed ? "changed" : "stale";
+        const display = model(claim, declared, prior, reason, windowMs, JSON.parse(snapshot.record).explanation);
         const remaining = claim.expires - Date.now();
         check(remaining > 0, "revoked");
         timer = setTimeout(() => lease.abort(), Math.min(remaining, 2_147_483_647));
@@ -190,14 +213,15 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, now 
         // Pins, publication, authorization and the policy ceiling can all
         // change while the human is deciding. Never sign stale consent.
         await verifiedLaunch(snapshot, { ...host, signal });
-        check(JSON.stringify(declaration(claim, host)) === JSON.stringify(declared), "policy-changed");
+        check(unchanged(await refusals()), "policy-changed");
         const at = now();
         const choice = selection(answer, declared, at, windowMs);
         grant = { app, publisher, buildSha256, declared, ...choice, lastUsed: null, uses: 0,
-          admission: await sha(utf8.encode(snapshot.record)), id: grant?.id };
+          admission: await sha(utf8.encode(snapshot.record)), id: previous };
         const decision = !grant.selected.length ? "deny" :
           grant.selected.length < declared.asked.length ? "narrow" : "grant";
         grant.id = await record(grant, decision, at);
+        check(unchanged(await refusals()), "capability");
         check(!signal.aborted && live(grant, now()), "revoked");
         standing.set(id, grant);
         notifyGrants();
@@ -210,7 +234,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, rideAlong, now 
       const grants = { has: key => !signal.aborted && grant?.selected.includes(key) === true &&
         live(grant, now()) && host.grants?.has(key) === true };
       const authorized = () => !signal.aborted && (!grant || live(grant, now())) &&
-        JSON.stringify(declaration(claim, host)) === JSON.stringify(declared) &&
+        unchanged(blocked) &&
         claim.libraries.every(({ id, sha256 }) => host.pins?.get(id) === sha256);
       const run = {
         ...host, grants, releaseSignal: signal,

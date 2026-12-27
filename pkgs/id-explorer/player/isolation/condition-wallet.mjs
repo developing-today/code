@@ -2,15 +2,22 @@
 // revision revokes the old session, including prompts and cached runs.
 import { createLaunchPolicy } from "./launch.mjs";
 import { conditionSettings } from "./condition-store.mjs";
+import { denialJournal } from "./denial-store.mjs";
 import { connectedRelease } from "../../src/connected-release.mjs";
 import { showLaunchGrants } from "./grant-view.mjs";
 
-export async function conditionWallet(options) {
+export async function conditionWallet(input) {
+  // Capture one principal and signing pair before awaiting private storage.
+  const options = { ...input };
+  const { privateKey, publicKey } = options.keys;
+  options.keys = Object.freeze({ privateKey, publicKey });
   const settings = conditionSettings(options);
   const snapshot = await settings.read();
   const { user, keys, prompt, append, now, windowMs } = options;
+  const bind = denialJournal({ actor: user, publicKey, signal: snapshot.signal,
+    store: options.denialStore, report: options.report });
   const launchPolicy = createLaunchPolicy({ user, keys, prompt, append, now, windowMs,
-    rideAlong: snapshot.rideAlong });
+    rideAlong: snapshot.rideAlong, launchBlocks: bind.launchBlocks });
   function live() {
     if (snapshot.signal.aborted) throw Error("wallet-reopen-required");
   }
@@ -23,9 +30,16 @@ export async function conditionWallet(options) {
     },
     connect(catalog, identity, host) {
       live();
-      if (!(host.releaseSignal instanceof AbortSignal)) throw Error("missing-release-channel");
-      const releaseSignal = AbortSignal.any([snapshot.signal, host.releaseSignal]);
-      return connectedRelease(catalog, identity, { ...host, launchPolicy, releaseSignal });
+      const { publisher, app, buildSha256 } = identity;
+      const controls = { ...host };
+      if (!(controls.releaseSignal instanceof AbortSignal)) throw Error("missing-release-channel");
+      const releaseSignal = AbortSignal.any([snapshot.signal, controls.releaseSignal]);
+      if (controls.escalation) {
+        const extra = { ...controls.escalation };
+        const { appKey, prompt, retain } = extra;
+        controls.escalation = { ...extra, ...bind({ publisher, app, appKey, prompt, retain }) };
+      }
+      return connectedRelease(catalog, { publisher, app, buildSha256 }, { ...controls, launchPolicy, releaseSignal });
     },
   });
 }
