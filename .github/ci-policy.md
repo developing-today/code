@@ -73,9 +73,12 @@ A red `host-eval` therefore means "fix work is filed and routed", never
   non-main cases below.
 - **Payment simulation (#32587, #32939, 2026-12-27).** The per-commit
   requirement applies to payment branches and main. `id-payment-fuzz.yml`
-  runs on branch pushes touching the payment implementation, conditions,
-  tests or simulation workflow and scripts. The agreement checker pins the
-  complete trigger. Simulation has read-only access. Only a clean main
+  runs on branch pushes touching the payments directory, the specific
+  wallet, consent, purchase, storage, release and ledger entry points,
+  their payment tests, or the simulation workflow and scripts. The agreement
+  checker pins these paths individually (#32970). Once a push matches, test
+  every revision and the tip even when per-commit paths are missing.
+  Simulation has read-only access. Only a clean main
   job can propose failure corpus PRs. No PR events, tag runs, cancellation,
   auto-retries or automatic budget increases.
 - `pull_request`, `pull_request_target`, PR review/comment, and `merge_group`
