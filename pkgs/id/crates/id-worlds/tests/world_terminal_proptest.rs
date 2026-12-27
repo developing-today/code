@@ -69,11 +69,12 @@ proptest! {
             prop_assert_eq!(tier, PresentationTier::Tier3);
         }
 
-        let outcome = ProbeOutcome {
-            profile,
-            replay: Vec::new(),
-            ..ProbeOutcome::default()
-        };
+        // `conflicted` is pub(crate) by design, so build the outcome from
+        // the public default and assign the public fields (same value:
+        // profile as given, empty replay, conflicted = false).
+        let mut outcome = ProbeOutcome::default();
+        outcome.profile = profile;
+        outcome.replay = Vec::new();
         prop_assert_eq!(DisplayMode::Auto.tier(&outcome), outcome.tier());
         prop_assert_eq!(DisplayMode::Text.tier(&outcome), PresentationTier::Tier3);
 
