@@ -1031,7 +1031,8 @@ mod tests {
         Guest {
             wants: json!({"requests":[{
                 "cap":"graph.get","id":"read1","args":{"ref":id}
-            }]}).to_string(),
+            }]})
+            .to_string(),
             events: Vec::new(),
             revoke_on_final: None,
         }
@@ -1045,7 +1046,11 @@ mod tests {
         let description = file(&content, bytes.len() as u64, "text", &[], "text")?;
         let object = validate(&description)?;
         for id in [&object, &content] {
-            let mut grant = Grant { object: id, file: &description, ..fixture.grant() };
+            let mut grant = Grant {
+                object: id,
+                file: &description,
+                ..fixture.grant()
+            };
             let mut guest = scalar_guest(id);
             let log = scalar::read(&mut guest, &grant, |requested, limit| {
                 assert_eq!(requested, id);
@@ -1053,10 +1058,13 @@ mod tests {
                 Ok(Some(bytes.to_vec()))
             })?;
             assert_eq!(log.bandwidth, bytes.len());
-            assert_eq!(serde_json::from_str::<Value>(&guest.events[0])?, json!({
-                "cap":"result","id":"read1","ok":true,
-                "value":{"ref":content,"size":5,"encoding":"utf8","data":"café"}
-            }));
+            assert_eq!(
+                serde_json::from_str::<Value>(&guest.events[0])?,
+                json!({
+                    "cap":"result","id":"read1","ok":true,
+                    "value":{"ref":content,"size":5,"encoding":"utf8","data":"café"}
+                })
+            );
             let mut replay = scalar_guest(id);
             grant.limits.bandwidth = 0;
             log.replay(&mut replay, &grant)?;
@@ -1075,12 +1083,19 @@ mod tests {
         let fixture = Fixture::new()?;
         let content = cid(b"good");
         let description = file(&content, 4, "text", &[], "text")?;
-        let mut grant = Grant { object: &content, file: &description, ..fixture.grant() };
+        let mut grant = Grant {
+            object: &content,
+            file: &description,
+            ..fixture.grant()
+        };
         for (reason, data) in [
-            ("not_found", None), ("bad_content", Some(b"evil".to_vec())),
+            ("not_found", None),
+            ("bad_content", Some(b"evil".to_vec())),
             ("result_too_large", None),
         ] {
-            if reason == "result_too_large" { grant.limits.output = 3; }
+            if reason == "result_too_large" {
+                grant.limits.output = 3;
+            }
             let mut guest = scalar_guest(&content);
             let log = scalar::read(&mut guest, &grant, |_, _| {
                 assert_ne!(reason, "result_too_large");
@@ -1092,7 +1107,10 @@ mod tests {
             let mut replay = scalar_guest(&content);
             log.replay(&mut replay, &grant)?;
             assert_eq!(replay.events, guest.events);
-            assert!(log.replay(&mut scalar_guest(&fixture.object), &grant).is_err());
+            assert!(
+                log.replay(&mut scalar_guest(&fixture.object), &grant)
+                    .is_err()
+            );
         }
         Ok(())
     }
@@ -1106,7 +1124,11 @@ mod tests {
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../id-explorer/test/core-graph-read.mjs");
         let output = Command::new("node").arg(script).output()?;
-        ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let web: Value = serde_json::from_slice(&output.stdout)?;
         let fixture = Fixture::new()?;
         let bytes = "café".as_bytes();
@@ -1114,10 +1136,16 @@ mod tests {
         let description = file(&content, bytes.len() as u64, "text", &[], "text")?;
         let object = validate(&description)?;
         for id in [&content, &object] {
-            let grant = Grant { object: id, file: &description, ..fixture.grant() };
-            let mut native = NativeProgram::new(Path::new(&path), 13, NativeLimits::default(), None)?;
+            let grant = Grant {
+                object: id,
+                file: &description,
+                ..fixture.grant()
+            };
+            let mut native =
+                NativeProgram::new(Path::new(&path), 13, NativeLimits::default(), None)?;
             native.update(&WorldEvent {
-                sequence: 1, participant_id: 1,
+                sequence: 1,
+                participant_id: 1,
                 kind: WorldEventKind::Input(format!("inspect {id}").into_bytes()),
             })?;
             let snapshot = native.snapshot()?.context("no snapshot")?;
@@ -1125,12 +1153,23 @@ mod tests {
             scalar::read(&mut oracle, &grant, |_, _| Ok(Some(bytes.to_vec())))?;
             assert_eq!(web[id.as_str()]["event"], oracle.events[0]);
             let journal = scalar::read(&mut native, &grant, |_, _| Ok(Some(bytes.to_vec())))?;
-            let mut offline = NativeProgram::new(Path::new(&path), 13, NativeLimits::default(), Some(&snapshot))?;
+            let mut offline = NativeProgram::new(
+                Path::new(&path),
+                13,
+                NativeLimits::default(),
+                Some(&snapshot),
+            )?;
             journal.replay(&mut offline, &grant)?;
             assert_eq!(native.snapshot()?, offline.snapshot()?);
             assert_eq!(native.records()?, offline.records()?);
-            assert_eq!(web[id.as_str()]["snapshot"], native.snapshot()?.context("missing save")?);
-            assert_eq!(web[id.as_str()]["records"], native.records()?.context("missing records")?);
+            assert_eq!(
+                web[id.as_str()]["snapshot"],
+                native.snapshot()?.context("missing save")?
+            );
+            assert_eq!(
+                web[id.as_str()]["records"],
+                native.records()?.context("missing records")?
+            );
         }
         Ok(())
     }
