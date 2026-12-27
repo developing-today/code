@@ -36,3 +36,25 @@ An overlap produces base ranges and no output until explicitly resolved.
 Either choice preserves unrelated edits and replays to the expected
 document. Mismatched inputs, reused operations, wrong frame versions,
 stale choices and over-budget paths fail without producing a proposal.
+
+---
+
+## 2026-12-27T22-20-20Z Update: private fork review
+
+Bind the Explorer catalog's document merge hook to the pinned editor.
+The trusted host resolves the actor's three exact catalog IDs to a
+verified native divergence, with a binding from each catalog revision
+to the corresponding signed note. Check every projected snapshot against
+the catalog's bytes. Recompute the entire proposal at preview and commit.
+
+For documents, show the two lists of changed step ranges and operation
+evidence. Offer only the two branches as overlap resolutions. A failed
+transform needs a repaired branch and prevents publication. The signed
+catalog event binds the ordered graph inputs, choices, output and a
+proof committing to the native parent pins and transformed steps.
+The host must separately admit the signed note under its current head set.
+
+**Verified when** the private Chromium view previews and explicitly
+resolves a step overlap, publishes the chosen PM bytes through the signed
+catalog and preserves the unrelated edit. Altered bindings, stale choices
+and revoked access prevent publication.

@@ -180,11 +180,12 @@ export class GraphForks {
     check(typeof engine === "function");
     const proposal = engine(structuredClone({ base, left, right, resolutions }), actor);
     check(Array.isArray(proposal?.conflicts));
-    if (proposal.conflicts.length) return { conflicts: proposal.conflicts,
+    const details = base.document && proposal.changes ? { changes: structuredClone(proposal.changes) } : {};
+    if (proposal.conflicts.length) return { ...details, conflicts: proposal.conflicts,
       proof: graphId(proposal.proof) ? proposal.proof : null, output: null };
     check(graphId(proposal.proof) && proposal.output);
     const output = content(descriptor(proposal.output.file), proposal.output);
-    return { conflicts: [], output, proof: proposal.proof };
+    return { ...details, conflicts: [], output, proof: proposal.proof };
   }
 
   async #verified(read) {
