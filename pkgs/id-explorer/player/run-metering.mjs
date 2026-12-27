@@ -58,7 +58,7 @@ function copyCounters(target, input, fields) {
 
 // Only host-issued trace context, never baggage, URLs or free-form names.
 // Trace identifiers can link receipts but must not multiply metric series.
-function copyTrace(row, { traceId, spanId, parentSpanId }) {
+export function copyTrace(row, { traceId, spanId, parentSpanId }) {
   const span = value => typeof value === "string" && /^[0-9a-f]{16}$/.test(value) && !/^0+$/.test(value);
   requireValid(typeof traceId === "string" && /^[0-9a-f]{32}$/.test(traceId) && !/^0+$/.test(traceId) &&
     span(spanId) && (parentSpanId === undefined || span(parentSpanId) && parentSpanId !== spanId));
@@ -69,7 +69,7 @@ function copyTrace(row, { traceId, spanId, parentSpanId }) {
 
 // Exact nearest ranks. A percentile needs at least one observation in its
 // upper tail. n=0 is missing, otherwise null means insufficient coverage.
-function distribution(values) {
+export function distribution(values) {
   values.sort((a, b) => a - b);
   const n = values.length;
   const rank = p => n * (100 - p) >= 100 ? values[Math.ceil(n * p / 100) - 1] : null;
