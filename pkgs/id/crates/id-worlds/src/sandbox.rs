@@ -4661,6 +4661,14 @@ mod tests {
         r#""result_kind":"match","players":["X","O"],"outcome":"in_progress","score":0,"#,
         r#""summary":"Round 1 in progress (0 plays); match X 0 - 0 O, draws 0, mode duo"}}"#,
     );
+    const TIC_INVALID_RESTORE: &str = concat!(
+        r#"{"board":"---------","plays":0,"winner":"","x_wins":0,"o_wins":0,"draws":0,"#,
+        r#""round":1,"mode":"duo","champion":"","points_x":0,"points_o":0,"#,
+        r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
+        r#""level":1,"hint_cell":9,"danger":0,"signed_turn":{"version":1,"snapshot_valid":false,"next_mark":"X","accepted":false},"app_result":{"app_id":"tic-tac-toe","#,
+        r#""result_kind":"match","players":["X","O"],"outcome":"in_progress","score":0,"#,
+        r#""summary":"Round 1 in progress (0 plays); match X 0 - 0 O, draws 0, mode duo"}}"#,
+    );
     const TIC_OPENING: &str = concat!(
         r#"{"board":"X--------","plays":1,"winner":"","x_wins":0,"o_wins":0,"draws":0,"#,
         r#""round":1,"mode":"duo","champion":"","points_x":0,"points_o":0,"#,
@@ -4813,7 +4821,10 @@ mod tests {
         assert_eq!(legacy.snapshot().unwrap().unwrap(), snapshot);
         let mut bad = runner.instantiate(7).unwrap();
         bad.restore(b"short").unwrap();
-        assert_eq!(bad.records().unwrap().unwrap(), TIC_EMPTY.as_bytes());
+        assert_eq!(
+            bad.records().unwrap().unwrap(),
+            TIC_INVALID_RESTORE.as_bytes()
+        );
     }
 
     #[test]
