@@ -14,6 +14,37 @@ import (
 // is held: ReleaseKey leaves a busy instance alone, KillKey ends it anyway.
 // sessions_read observes the difference as the instance leaving the pool's
 // Status (live 1 -> 0).
+// ResumeKey is reattachment, not resurrection or acquisition: only the exact
+// live session key is eligible, and holders remain unchanged. Oracle: the pool's
+// status snapshot is the reference live-set and holder-count model.
+func TestResumeKeyOnlyRenewsAnExistingSessionInstance(t *testing.T) {
+	bin := testsupport.FakeMCPBinary(t)
+	p := pool.New(resolved(t, bin, &config.Extras{Sharing: config.SharingShared, Scope: config.ScopeSession, Max: 2}))
+	defer p.Close()
+	lease, err := p.Acquire(context.Background(), config.ResolvedScope{Key: "session:s1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := p.Status()
+	if !p.ResumeKey("session:s1") {
+		t.Fatal("live session key did not resume")
+	}
+	after := p.Status()
+	if after.Live != before.Live || after.Instances[0].ID != before.Instances[0].ID || after.Instances[0].Holders != before.Instances[0].Holders {
+		t.Fatalf("resume changed live set, instance identity, or holders: before=%+v after=%+v", before, after)
+	}
+	if p.ResumeKey("session:missing") || p.ResumeKey("global") {
+		t.Fatal("resume accepted a missing or non-session key")
+	}
+	lease.Release()
+	if n := p.ReleaseKey("session:s1"); n != 1 {
+		t.Fatalf("release after return = %d, want 1", n)
+	}
+	if p.ResumeKey("session:s1") || p.Status().Live != 0 {
+		t.Fatal("resume resurrected a released instance")
+	}
+}
+
 func TestKillKeyEndsAHeldInstanceWhileReleaseKeyDoesNot(t *testing.T) {
 	bin := testsupport.FakeMCPBinary(t)
 	p := pool.New(resolved(t, bin, &config.Extras{Sharing: config.SharingExclusive, Scope: config.ScopeSession, Max: 2}))
