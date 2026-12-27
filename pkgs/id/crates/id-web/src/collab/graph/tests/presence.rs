@@ -56,6 +56,8 @@ fn spoof() -> CollabMessage {
 async fn queued_cursors_recheck_source_and_recipient_without_writing() -> Result<()> {
     let f = Fixture::create("rich", None)?;
     let (doc, policy) = room(&f)?;
+    let path = f.dir.path().join("graph.redb");
+    let before = std::fs::read(&path)?;
     let (a,b,c) = (editor(10), editor(11), editor(12));
     let mut events = doc.presence.sockets.subscribe();
     assert!(doc.admit_editor(c).is_err());
@@ -87,6 +89,7 @@ async fn queued_cursors_recheck_source_and_recipient_without_writing() -> Result
     let mut expected = vec![a,b];
     expected.sort();
     assert_eq!(doc.closed_participants()?, expected);
+    assert!(std::fs::read(&path)? == before, "cursor traffic changed the redb file");
     assert!(f.log.batches(&f.session, "private")?.is_empty());
     assert_eq!(f.view()?.version, 0);
     Ok(())
@@ -97,6 +100,8 @@ async fn gossip_only_cursor_remove_and_revocation() -> Result<()> {
     timeout(Duration::from_secs(28), async {
         let f = Fixture::create("rich", None)?;
         let (doc, policy) = room(&f)?;
+        let path = f.dir.path().join("graph.redb");
+        let before = std::fs::read(&path)?;
         let lookup = MemoryLookup::new();
         let endpoint = |seed: u8| {
             Ok::<_, anyhow::Error>(Endpoint::builder(presets::Minimal)
@@ -145,6 +150,7 @@ async fn gossip_only_cursor_remove_and_revocation() -> Result<()> {
         replacement.send(&spoof().encode()).await?;
         doc.end_session(EndReason::HostLost)?;
         assert!(replacement.send(&spoof().encode()).await.is_err());
+        assert!(std::fs::read(&path)? == before, "cursor traffic changed the redb file");
         assert!(f.log.batches(&f.session, "private")?.is_empty());
         assert_eq!(f.view()?.version, 0);
         drop((alice,bob,replacement));
