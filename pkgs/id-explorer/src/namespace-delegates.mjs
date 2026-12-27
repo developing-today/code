@@ -28,6 +28,10 @@ async function verifyActor(key, signed) {
 function decode(row) {
   check(row);
   const record = JSON.parse(row.record);
+  // Restores can recompute the outer ID. No unsigned fields may
+  // shadow signed content when we project a binding from the journal.
+  check(record && Object.keys(record).length === 3 &&
+    ["signed", "receipt", "chain"].every(key => Object.hasOwn(record, key)) && Array.isArray(record.chain));
   const { event } = record.signed;
   check(recordId(record) === row.id && event.namespace === row.namespace &&
     row.actor === event.actor && row.nonce === event.nonce && row.path === (event.path ?? null) &&
@@ -35,7 +39,7 @@ function decode(row) {
     row.revoked === (event.operation === "revoke" ? event.target : null) &&
     record.receipt.event.classification === row.classification &&
     record.receipt.event.action === actionId(record.signed) && record.receipt.event.chain === chainId(record.chain));
-  return { id: row.id, event: record.signed.event, ...record };
+  return { id: row.id, event, signed: record.signed, receipt: record.receipt, chain: record.chain };
 }
 
 export function initializeNamespaceActions(sql) {
