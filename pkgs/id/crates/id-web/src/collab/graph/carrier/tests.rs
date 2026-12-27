@@ -222,3 +222,39 @@ async fn quic_refuses_wrong_identity_document_and_session_without_directory_fall
         Ok(())
     }).await?
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn interrupted_or_oversize_quic_frames_end_only_that_transport() -> Result<()> {
+    timeout(LIMIT, async {
+        let host = endpoint(17).await?;
+        let peer = endpoint(18).await?;
+        let route = target(Carrier::Iroh, *host.id().as_bytes());
+        for prefix in [
+            vec![0, 0],                     // truncated envelope
+            vec![0, 0, 0, 3, 0x92, 3],     // missing the last ack byte
+            vec![0, 0x10, 0, 1],           // 1 MiB + 1, with no body
+        ] {
+            let (mut server, mut client) = tokio::try_join!(
+                accept(&host, &route, *peer.id().as_bytes()),
+                LiveCarrier::connect(&peer, address(&host), &route, |_| true),
+            )?;
+            // Write below the safe sender to emulate an interrupted peer.
+            let Some(Output::Peer(tx)) = client.writer.output.as_mut() else {
+                bail!("expected QUIC");
+            };
+            tx.write_all(&prefix).await?;
+            client.close().await?;
+            assert!(server.recv().await.is_err());
+            assert_eq!(server.recv().await?, None);
+            assert!(server.send(&[0x92, 3, 1]).await.is_err());
+        }
+        // A new authorized stream starts on a clean frame boundary.
+        let (mut server, mut client) = tokio::try_join!(
+            accept(&host, &route, *peer.id().as_bytes()),
+            LiveCarrier::connect(&peer, address(&host), &route, |_| true),
+        )?;
+        client.send(&[0x92, 3, 1]).await?;
+        assert_eq!(server.recv().await?, Some(vec![0x92, 3, 1]));
+        Ok(())
+    }).await?
+}
