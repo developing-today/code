@@ -26,7 +26,7 @@ fn site_metadata_escapes_html_and_rejects_unsafe_urls() {
     assert_eq!(scheme_rel.render_head(), Err(MetadataError::BadUrl));
 
     let valid = SiteMetadata {
-        title: "App <1> & "Quotes"".to_owned(),
+        title: "App <1> & \"Quotes\"".to_owned(),
         description: Some("Safe 'desc' <tag>".to_owned()),
         canonical_url: Some("https://example.org/app".to_owned()),
         og_type: None,
@@ -39,8 +39,8 @@ fn site_metadata_escapes_html_and_rejects_unsafe_urls() {
     let head = valid.render_head().unwrap();
     assert!(head.contains("<title>App &lt;1&gt; &amp; &quot;Quotes&quot;</title>"));
     assert!(head.contains("Safe &#39;desc&#39; &lt;tag&gt;"));
-    assert!(head.contains("property="og:type" content="website""));
-    assert!(head.contains("type="application/atom+xml""));
+    assert!(head.contains("property=\"og:type\" content=\"website\""));
+    assert!(head.contains("type=\"application/atom+xml\""));
 }
 
 #[test]
