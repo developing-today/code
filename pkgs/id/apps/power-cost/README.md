@@ -10,7 +10,7 @@ Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset 
 
 ## Platforms and build
 
-`app.toml` (`id = "power-cost"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, web route `/power-cost`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/power-cost-web.wasm"`. In `core/App.roc`, `wants = |_model| "{}"` (no runtime capability subscriptions or requests) and defines 45 `expect` checks.
+`app.toml` (`id = "power-cost"`, `name = "Power Cost"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/power-cost"`) declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/power-cost-web.wasm"`. In `core/App.roc:87`, `wants = |_model| "{}"` (no runtime capability subscriptions or requests) and defines 45 `expect` checks.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
