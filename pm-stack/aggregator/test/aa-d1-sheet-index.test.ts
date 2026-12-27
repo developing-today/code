@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import indexSql from "../scripts/ainventory-sheet-rows-d1-index.sql" with { type: "text" };
+import { readFileSync } from "node:fs";
 import { aaNumericInputsSql, aaSectionQueries, assertAaNumericInputs } from "../src/aa-turso-sql.ts";
 
 test("D1 sheet lookup index narrows scans without changing validation or read-through", () => {
@@ -41,6 +41,7 @@ test("D1 sheet lookup index narrows scans without changing validation or read-th
     expect(plan(aaNumericInputsSql(active))).toContain("SCAN s");
 
     // Run the exact deployable SQL twice to exercise idempotence.
+    const indexSql = readFileSync(new URL("../scripts/ainventory-sheet-rows-d1-index.sql", import.meta.url), "utf8");
     db.exec(indexSql);
     db.exec(indexSql);
     const name = "ainventory_sheet_rows_batch_sheet_row_idx";
