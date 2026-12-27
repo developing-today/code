@@ -1,0 +1,186 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+import { Worker } from "node:worker_threads";
+import { digest } from "../graph/pack.mjs";
+import { createRunMeter } from "../player/run-metering.mjs";
+import { Catalog } from "../src/catalog.mjs";
+import { connectedRelease } from "../src/connected-release.mjs";
+import { catalogDb } from "./catalog-db.mjs";
+import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
+
+const sha = bytes => createHash("sha256").update(bytes).digest("hex");
+const owner = { id: "u-" + "1".repeat(64) };
+const admin = { id: "u-" + "2".repeat(64), admin: true };
+const source = "connected-test";
+const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+const ref = digest(new Uint8Array([1]));
+const wants = JSON.stringify({ requests: [{ id: "r1", cap: "graph.get", args: { ref } }] });
+
+async function signed(identity) {
+  const record = JSON.stringify({
+    schema: "id.roc.admission/v1", ...identity, expires: Date.now() + 60_000, abi: "id.roc-web-wasm/v1",
+    route: "reviewed", approval: sha("review"), libraries: [],
+    priv: { askedFor: [{ op: "graph.get", ref }], canAskFor: [], noAdditional: true },
+  });
+  const signature = await crypto.subtle.sign("Ed25519", keys.privateKey, new TextEncoder().encode(record));
+  return { record, signature: new Uint8Array(signature) };
+}
+
+async function setup(t) {
+  const db = catalogDb();
+  t.after(db.close);
+  const writer = new Catalog(db.sql, []), reader = new Catalog(db.sql, []);
+  const publish = bytes => db.transactionSync(() => writer.write(owner, {
+    op: "publish", listing: { namespace: owner.id, name: "test", shards: 1 },
+    bytes: bytes.buffer, sha256: sha(bytes), filename: "test.wasm",
+  }));
+  const bytes = buildSyntheticRocWasmBytes({}, { wants });
+  const { id: app } = publish(bytes);
+  const identity = { app, publisher: owner.id, buildSha256: sha(bytes) };
+  const proof = await signed(identity);
+  const change = hidden => writer.write(admin, { op: "hide", id: app, hidden });
+  const hide = (hidden = true) => db.transactionSync(() => change(hidden));
+  const channel = new AbortController();
+  const meter = createRunMeter({ appId: app, buildSha256: identity.buildSha256,
+    variantHash: sha("demo"), source, cache: "unknown" });
+  const hooks = {
+    workers: 0, lookups: 0, status: () => "active",
+    message: () => {},
+  };
+  function connect(target = identity) {
+    const release = connectedRelease(reader, target, {
+      releaseSignal: channel.signal, authority: keys.publicKey, grants: new Set([ref]),
+      status(...args) { ++hooks.lookups; return hooks.status(...args); },
+      budget: { source }, observe: meter.observe,
+      createWorker() {
+        ++hooks.workers;
+        const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: { hang: true } });
+        hooks.exit = new Promise(resolve => thread.once("exit", resolve));
+        const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
+        thread.on("message", data => {
+          adapter.onmessage({ data });
+          hooks.message(data);
+        });
+        thread.on("error", err => adapter.onerror(err));
+        return adapter;
+      },
+    });
+    t.after(release.disconnect);
+    return release;
+  }
+  return { db, writer, publish, hide, change, channel, meter, hooks, connect,
+    identity, proof, input: { bytes, ...proof }, release: connect() };
+}
+
+function denied(result, reason) {
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, reason);
+  assert.equal(result.metering.outcome, reason);
+  assert.equal("results" in result || "events" in result, false);
+}
+
+test("oracle: a warm launch still checks signature, exact publisher and fresh independent status", async t => {
+  const { input, proof, identity, release, hooks, connect } = await setup(t);
+  assert.equal((await release.run(input)).ok, true);
+  input.bytes.fill(0);
+  assert.equal((await release.run(proof)).ok, true, "cache owns a verified byte copy");
+  denied(await release.run({ ...proof, record: proof.record + " " }), "admission");
+  const other = { ...identity, publisher: admin.id };
+  denied(await release.run(await signed(other)), "revoked");
+  denied(await connect(other).run({ ...input, ...await signed(other) }), "revoked");
+  assert.equal(hooks.lookups, 2);
+  hooks.status = () => "suspended";
+  denied(await release.run(proof), "revoked");
+  assert.deepEqual([hooks.lookups, hooks.workers, release.hasArtifact()], [3, 2, false]);
+});
+
+test("oracle: a committed hide interrupts pending I/O and stops downloads, a failed transaction does neither", async t => {
+  const { db, writer, release, input, proof, hooks, hide, change, identity, connect } = await setup(t);
+  assert.equal((await release.run(input)).ok, true);
+  assert.throws(() => db.transactionSync(() => { change(true); throw Error("rollback"); }), /rollback/);
+  await Promise.resolve();
+  assert.ok(release.hasArtifact());
+  assert.deepEqual(db.transactionSync(() => writer.download(identity.app)).bytes, input.bytes.buffer);
+  hooks.message = data => { if (data.progress && data.counters.effects === 1) hide(); };
+  const result = await release.run({ ...proof, actions: [{ op: "effects" }] });
+  denied(result, "revoked");
+  assert.equal(result.metering.effects, 1);
+  assert.equal(await hooks.exit, 1, "the worker was terminated during its host call");
+  assert.equal(release.hasArtifact(), false);
+  assert.throws(() => db.transactionSync(() => writer.download(identity.app)), { status: 404 });
+  hide(false);
+  denied(await release.run(input), "revoked");
+  assert.equal((await connect().run(input)).ok, true, "restoration uses fresh authorization");
+});
+
+test("oracle: a late active response cannot resurrect a withdrawn run", async t => {
+  const { hooks, hide, release, input } = await setup(t);
+  let aborted = false;
+  hooks.status = async (app, hash, signal) => {
+    signal.addEventListener("abort", () => { aborted = true; });
+    hide();
+    await Promise.resolve();
+    return "active";
+  };
+  denied(await release.run(input), "revoked");
+  assert.ok(aborted);
+  assert.equal(hooks.workers, 0);
+  assert.equal(release.hasArtifact(), false);
+});
+
+test("oracle: a withdrawal queued with a successful worker reply suppresses delivery and cache insertion", async t => {
+  const { hooks, channel, release, input, meter } = await setup(t);
+  hooks.message = data => { if (data.ok) channel.abort("suspended"); };
+  denied(await release.run({ ...input, actions: [{ op: "records" }] }), "revoked");
+  assert.equal(release.hasArtifact(), false);
+  assert.deepEqual(meter.report().outcomes, { revoked: 1 });
+});
+
+test("oracle: delivery checks committed visibility even ahead of a queued change notification", async t => {
+  const { hooks, hide, release, input } = await setup(t);
+  hooks.message = data => { if (data.ok) hide(); };
+  denied(await release.run(input), "revoked");
+  assert.equal(release.hasArtifact(), false);
+});
+
+test("oracle: replacements and rollbacks invalidate only the superseded publisher package", async t => {
+  const { db, writer, publish, input, identity, release, connect } = await setup(t);
+  assert.equal((await release.run(input)).ok, true);
+  const seq = writer.releases(owner, identity.app).versions[0].seq;
+  const bytes = buildSyntheticRocWasmBytes({ revision: 2 }, { wants });
+  assert.equal(publish(bytes).id, identity.app);
+  await Promise.resolve();
+  assert.equal(release.hasArtifact(), false);
+  denied(await release.run(input), "revoked");
+  const next = { ...identity, buildSha256: sha(bytes) };
+  const current = connect(next);
+  assert.equal((await current.run({ bytes, ...await signed(next) })).ok, true);
+  db.transactionSync(() => writer.rollback(owner, { id: identity.app, seq }));
+  await Promise.resolve();
+  assert.equal(current.hasArtifact(), false);
+  assert.equal((await connect().run(input)).ok, true);
+});
+
+test("oracle: a disconnected channel grants no stale access and cannot erase a separate offline copy", async t => {
+  const { release, input, proof, hooks, meter, channel, identity } = await setup(t);
+  const offline = input.bytes.slice();
+  assert.equal((await release.run(input)).ok, true);
+  hooks.message = data => { if (data.progress && data.counters.effects) channel.abort("disconnected"); };
+  denied(await release.run({ ...proof, actions: [{ op: "effects" }] }), "disconnected");
+  assert.equal(await hooks.exit, 1);
+  denied(await release.run(input), "disconnected");
+  assert.equal(release.hasArtifact(), false);
+  assert.equal(sha(offline), identity.buildSha256);
+  assert.deepEqual(meter.report().outcomes, { complete: 1, disconnected: 2 });
+  assert.equal(meter.report().partial, 2);
+});
+
+test("oracle: an unavailable status service never authorizes the cached artifact", async t => {
+  const { release, input, proof, hooks } = await setup(t);
+  assert.equal((await release.run(input)).ok, true);
+  hooks.status = () => { throw Error("status unavailable"); };
+  denied(await release.run(proof), "disconnected");
+  assert.equal(hooks.workers, 1);
+  assert.equal(release.hasArtifact(), false);
+});
