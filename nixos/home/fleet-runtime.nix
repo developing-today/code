@@ -82,7 +82,7 @@ in
             "QUEUE_BROKER_BACKEND=turso"
           ];
         };
-        Install.WantedBy = [ "default.target" ];
+        Install.WantedBy = [ "multi-user.target" ];
       };
 
       # Keep the existing activation policy: the secrets broker unit
@@ -118,7 +118,6 @@ in
     };
 
     services.queue-coverage-reconcile.fleetPackage = fleetPackage;
-    services.lane-share-daily.fleetPackage = fleetPackage;
     services.laptop-backups.fleetPackage = fleetPackage;
     services.laptop-drift-census = {
       enable = true;

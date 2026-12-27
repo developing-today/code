@@ -485,11 +485,33 @@ def _poll_last_phase(stderr):
     )
 
 
-POLL_INCOMPLETE_RETRIES = 1
-POLL_RETRY_DELAY_SECONDS = 0.1
-
-
-def _validate_poll_snapshot(data, phase):
+def run_poll(*, timeout=POLL_MAX_SECONDS) -> Dict[str, Any]:
+    """Read a snapshot within one deadline; never log child output on error."""
+    poll_script = PRIMARY_CLONE / "pm-stack" / "opencode-claimant" / "poll.py"
+    if timeout <= 0:
+        raise PollFailure("deadline", "poll_start")
+    if not poll_script.exists():
+        raise PollFailure("entrypoint_missing", "poll_start")
+    try:
+        result = subprocess.run(
+            ["python3", str(poll_script)],
+            cwd=str(PRIMARY_CLONE),
+            env={**os.environ, "OPENCODE_CLAIMANT_POLL_SECONDS": str(timeout)},
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as e:
+        raise PollFailure("deadline", _poll_last_phase(e.stderr)) from None
+    except OSError:
+        raise PollFailure("spawn_error", "poll_start") from None
+    phase = _poll_last_phase(result.stderr)
+    if result.returncode != 0:
+        raise PollFailure("child_exit", phase)
+    try:
+        data = json.loads(result.stdout)
+    except (TypeError, ValueError):
+        raise PollFailure("invalid_snapshot", phase) from None
     if not isinstance(data, dict) or not isinstance(data.get("candidates"), list):
         raise PollFailure("invalid_snapshot", phase)
     if type(data.get("cap_room")) is not int or data["cap_room"] < 0:
@@ -503,55 +525,6 @@ def _validate_poll_snapshot(data, phase):
     if data.get("ledger_readable") is not True:
         raise PollFailure("incomplete_snapshot", "ledger_read")
     return data
-
-
-def run_poll(*, timeout=POLL_MAX_SECONDS) -> Dict[str, Any]:
-    """Read a complete snapshot within one deadline; never log child output."""
-    poll_script = PRIMARY_CLONE / "pm-stack" / "opencode-claimant" / "poll.py"
-    if timeout <= 0:
-        raise PollFailure("deadline", "poll_start")
-    if not poll_script.exists():
-        raise PollFailure("entrypoint_missing", "poll_start")
-    deadline = time.monotonic() + timeout
-    for attempt in range(POLL_INCOMPLETE_RETRIES + 1):
-        remaining = timeout if attempt == 0 else deadline - time.monotonic()
-        if remaining <= 0:
-            raise PollFailure("deadline", "poll_start")
-        try:
-            result = subprocess.run(
-                ["python3", str(poll_script)],
-                cwd=str(PRIMARY_CLONE),
-                env={
-                    **os.environ,
-                    "OPENCODE_CLAIMANT_POLL_SECONDS": str(remaining),
-                },
-                capture_output=True,
-                text=True,
-                timeout=remaining,
-            )
-        except subprocess.TimeoutExpired as e:
-            raise PollFailure("deadline", _poll_last_phase(e.stderr)) from None
-        except OSError:
-            raise PollFailure("spawn_error", "poll_start") from None
-        phase = _poll_last_phase(result.stderr)
-        if result.returncode != 0:
-            raise PollFailure("child_exit", phase)
-        try:
-            data = json.loads(result.stdout)
-        except (TypeError, ValueError):
-            raise PollFailure("invalid_snapshot", phase) from None
-        try:
-            return _validate_poll_snapshot(data, phase)
-        except PollFailure as failure:
-            if (
-                failure.category != "incomplete_snapshot"
-                or attempt >= POLL_INCOMPLETE_RETRIES
-            ):
-                raise
-            time.sleep(
-                min(POLL_RETRY_DELAY_SECONDS, max(0, deadline - time.monotonic()))
-            )
-    raise PollFailure("incomplete_snapshot", "snapshot")
 
 
 _poll_module = None
@@ -2237,8 +2210,6 @@ working and at every checkpoint - heartbeat --extend-seconds 900 -
 so the claim lease never lapses under a live session; a lease that
 expires while you work hands the task to supervision/recovery.
 Build discipline: run heavy cargo builds/tests through ~/tools/cargo-target-broker exec --repo <repo short name> --profile <test|dev|release> -- cargo ... so they use a leased pooled target dir (code#6797); never use a per-worktree CARGO_TARGET_DIR and never blank RUSTC_WRAPPER. ~/tools/fleet-build-lock is an accepted equivalent wrapper.
-
-HARVEST CONTRACT (#1187): before your terminal verb, verify the PR's merged state with Fleet GitHub (`fleet gh pr view <pr> --repo <owner/repo> --json state,mergedAt`) - never from CI colour or your own message. If merged, complete the task with the PR URL and merge commit in --result, and post the agent-note on the issue. Do not complete a task while its PR is open or unmerged; park the task with the PR URL as the resume point (reason class ci-wait) so a reviewer or the next lane merges and harvests it.
 Finish with a queue terminal verb (complete, park, block, or fail) carrying --worker {worker_id} and --execution '{{"lane": "opencode", "session_id": "{session_id}"}}'.
 """
 

@@ -19,7 +19,9 @@ from urllib.parse import urlsplit
 
 
 TURSO_ORG = "dezren39"
-FLEET_QUEUE_D1_URL = "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
+FLEET_QUEUE_D1_URL = (
+    "https://d1-gateway.developing-today.workers.dev/db/fleet-queue"
+)
 FLEET_QUEUE_TOKEN_NAME = "turso.fleet-queue-rw-token"
 D1_USER_AGENT = "fleet-d1-client/1"
 TURSO_USER_AGENT = (
@@ -49,7 +51,7 @@ def req(method, url, tok, body=None, *, user_agent=None, no_redirect=False):
         with response:
             return response.status, response.read().decode()
     except urllib.error.HTTPError as error:
-        return error.code, ""
+        return error.code, error.read().decode()
 
 
 def parse_args(argv=None):
@@ -84,9 +86,7 @@ def queue_d1_url():
         parsed = urlsplit(url)
         port = parsed.port
     except ValueError:
-        raise ValueError(
-            "TURSO_QUEUE_URL must identify the fleet-queue D1 gateway"
-        ) from None
+        raise ValueError("TURSO_QUEUE_URL must identify the fleet-queue D1 gateway") from None
     if (
         parsed.scheme != "https"
         or parsed.hostname != "d1-gateway.developing-today.workers.dev"
@@ -132,7 +132,8 @@ def queue_d1_token():
 def pipeline_body(statements):
     return {
         "requests": [
-            {"type": "execute", "stmt": {"sql": statement}} for statement in statements
+            {"type": "execute", "stmt": {"sql": statement}}
+            for statement in statements
         ]
         + [{"type": "close"}]
     }
@@ -188,39 +189,21 @@ def main(argv=None):
             status, body = legacy_turso_query(args.db_name, statements)
         print("HTTP", status)
         if status != 200:
-            print("pipeline request failed", status, file=sys.stderr)
+            print("pipeline request failed", status, body[:300], file=sys.stderr)
             return 1
         output = json.loads(body)
-        results = output.get("results") if isinstance(output, dict) else None
-        expected = ["execute"] * len(statements) + ["close"]
-        if not isinstance(results, list) or len(results) != len(expected):
-            raise RuntimeError("incomplete pipeline response")
-        # Validate the full response before emitting any successful rows. An
-        # earlier statement may already have committed, so never auto-retry.
-        for index, (item, kind) in enumerate(zip(results, expected)):
-            reply = item.get("response") if isinstance(item, dict) else None
-            if (
-                not isinstance(reply, dict)
-                or item.get("type") != "ok"
-                or reply.get("type") != kind
-                or (kind == "execute" and not isinstance(reply.get("result"), dict))
-            ):
-                raise RuntimeError(f"pipeline {kind} failed at index {index}")
-        for index, result in enumerate(results[:-1]):
-            response = result["response"]["result"]
+        for index, result in enumerate(output.get("results", [])):
+            if result.get("type") == "error":
+                print(f"[{index}] ERROR", result["error"])
+                continue
+            response = result.get("response", {}).get("result", {})
             rows = response.get("rows", [])
             print(
                 f"[{index}] ok affected={response.get('affected_row_count')} "
                 f"rowid={response.get('last_insert_rowid')} rows={rows}"
             )
         return 0
-    except (
-        OSError,
-        ValueError,
-        RuntimeError,
-        TypeError,
-        json.JSONDecodeError,
-    ) as error:
+    except (OSError, ValueError, RuntimeError, TypeError, json.JSONDecodeError) as error:
         print(f"turso-exec: {error}", file=sys.stderr)
         return 1
 

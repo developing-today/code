@@ -1,5 +1,3 @@
-import { figure } from "./motion.mjs";
-
 // All pieces, scores and focus marks come from the same text the line
 // player sees. The pictures never advance a round or decide legality.
 const ink = "#10182b";
@@ -118,7 +116,6 @@ function morris(c, lines) {
     const col=i%3, row=Math.floor(i/3), x=137+103*col, y=51+89*row;
     const cell=lines[2+2*row].slice(5*col,5*col+3);
     const mark=cell[1], side=mark.toUpperCase();
-    figure(c,"stone",side,x,y-4,51,46,cell[0]==="[");
     oval(c,x,y+2,20,20,"#f4ba78");
     oval(c,x,y,20,20,"#623332");
     oval(c,x,y,15,15,"#42252d");
@@ -151,7 +148,6 @@ function pebbles(c,lines) {
   slab(c,17,24,446,236,47,"#a85d48");
   slab(c,20,27,440,230,43,fade(c,27,230,"#f9ca87","#dc915c"));
   const cups=(x,y,rx,ry,value,selected,side)=>{
-    figure(c,"cup",value,x,y,2*rx,2*ry,selected);
     oval(c,x,y+3,rx+2,ry+2,"#ffe0a3");
     oval(c,x,y,rx+2,ry+2,"#87453d");
     oval(c,x,y,rx,ry,fade(c,y-ry,2*ry,"#162841","#276579"));
@@ -186,7 +182,6 @@ function pebbles(c,lines) {
 }
 
 function lantern(c,x,y,owner) {
-  figure(c,"lamp",owner,x,y,42);
   const lit=Boolean(silk[owner]);
   const paint=lit ? silk[owner] : "#545379";
   const trim=lit ? shade[owner] : "#343553";
@@ -230,7 +225,6 @@ function festival(c,lines) {
       const start=k*6+(horizontal?3:0);
       const cell=lines[2+row].slice(start,start+3);
       const selected=cell[0]==="[", light=silk[cell[1]];
-      figure(c,"edge",cell[1],x+dx/2,y+dy/2,dx||20,dy||20,selected);
       const paint=light || (selected ? gold : "#716895");
       line(c,x,y,x+dx,y+dy,ink,10);
       line(c,x,y,x+dx,y+dy,paint,light||selected?5:2);
@@ -291,7 +285,6 @@ function crossing(c,lines) {
     const row=Math.floor(i/4), col=i%4;
     const cell=lines[row+2].slice(col*3,col*3+3);
     const x=141+66*col,y=45+64*row;
-    figure(c,"stone",cell[1],x,y-2,46,45,cell[0]==="[");
     const pale=(row+col)%2===0;
     slab(c,x-32,y-31,64,62,3,pale?"#8a7883":"#303455");
     slab(c,x-32,y-31,64,58,3,pale?"#dbccba":"#5a6481");
@@ -301,116 +294,6 @@ function crossing(c,lines) {
   return [2,5];
 }
 
-const bridgeColor = { r: "#ff5e6c", g: "#ffcf56", t: "#5be5c8" };
-const bridgeShade = { r: "#8a2232", g: "#8d6812", t: "#146e66" };
-
-function parseBridgeSlice(slice) {
-  if (slice === "   ") return null;
-  const m = /^(\[| )([rgt])(\]| )$/.exec(slice);
-  if (!m) return undefined;
-  if ((m[1] === "[") !== (m[3] === "]")) return undefined;
-  return { ch: m[2], selected: m[1] === "[" };
-}
-
-function twelveBridges(c, lines) {
-  if (!Array.isArray(lines) || lines.length < 6) return null;
-  const islands = [];
-  const bridges = [];
-  for (let r = 0; r < 3; r++) {
-    const row = String(lines[1 + r * 2] ?? "");
-    if (row.length < 14) return null;
-    for (let col = 0; col < 3; col++) {
-      const g = row[1 + col * 6];
-      if (!"ABo".includes(g)) return null;
-      islands.push(g);
-    }
-    for (let k = 0; k < 2; k++) {
-      const e = r * 2 + k;
-      const parsed = parseBridgeSlice(row.slice(3 + k * 6, 6 + k * 6));
-      if (parsed === undefined) return null;
-      bridges.push({ e, r, k, horizontal: true, state: parsed });
-    }
-  }
-  for (let r = 0; r < 2; r++) {
-    const row = String(lines[2 + r * 2] ?? "");
-    if (row.length < 15) return null;
-    for (let k = 0; k < 3; k++) {
-      const e = 6 + r * 3 + k;
-      const parsed = parseBridgeSlice(row.slice(k * 6, k * 6 + 3));
-      if (parsed === undefined) return null;
-      bridges.push({ e, r, k, horizontal: false, state: parsed });
-    }
-  }
-
-  // Deep ocean backdrop & archipelago frame
-  slab(c, 0, 0, 480, 288, 0, fade(c, 0, 288, "#102849", "#174b68"));
-  for (let i = 0; i < 6; i++) {
-    const wy = 32 + i * 44;
-    line(c, 22 + (i % 2) * 18, wy, 440 - (i % 2) * 12, wy, "#2c7da033", 2);
-  }
-  slab(c, 64, 10, 352, 268, 22, "#0a1b33cc");
-  slab(c, 68, 14, 344, 260, 18, "#0f2c4dcc");
-
-  const islandX = col => 120 + col * 120;
-  const islandY = row => 48 + row * 96;
-
-  // Bridges beneath islands
-  for (const b of bridges) {
-    const x1 = islandX(b.horizontal ? b.k : b.k);
-    const y1 = islandY(b.horizontal ? b.r : b.r);
-    const x2 = islandX(b.horizontal ? b.k + 1 : b.k);
-    const y2 = islandY(b.horizontal ? b.r : b.r + 1);
-    const bx = (x1 + x2) / 2;
-    const by = (y1 + y2) / 2;
-    if (!b.state) {
-      // Faint dashed ghost for burnt bridge
-      if (c.setLineDash) c.setLineDash([5, 6]);
-      line(c, x1, y1, x2, y2, "#6fa8c738", 2);
-      if (c.setLineDash) c.setLineDash([]);
-      continue;
-    }
-    const { ch, selected } = b.state;
-    const color = bridgeColor[ch];
-    const dark = bridgeShade[ch];
-    const hw = b.horizontal ? 84 : 28;
-    const hh = b.horizontal ? 28 : 64;
-    figure(c, "bridge", `${b.e}:${ch}`, bx, by, hw, hh, selected);
-    line(c, x1, y1, x2, y2, ink, selected ? 20 : 16);
-    line(c, x1, y1, x2, y2, dark, selected ? 14 : 11);
-    line(c, x1, y1, x2, y2, color, selected ? 8 : 6);
-    // Plank ticks
-    for (let t = -1; t <= 1; t++) {
-      if (b.horizontal) line(c, bx + t * 18, by - 7, bx + t * 18, by + 7, ink, 2);
-      else line(c, bx - 7, by + t * 16, bx + 7, by + t * 16, ink, 2);
-    }
-    // Colour medallion
-    oval(c, bx, by + 2, 13, 13, ink);
-    oval(c, bx, by, 11, 11, color);
-    label(c, ch.toUpperCase(), bx, by + 0.5, 13, ink);
-    if (selected) {
-      focus(c, bx, by, b.horizontal ? 72 : 34, b.horizontal ? 34 : 56);
-    }
-  }
-
-  // Islands & A/B pawns on top
-  for (let i = 0; i < 9; i++) {
-    const r = Math.floor(i / 3), col = i % 3;
-    const x = islandX(col), y = islandY(r);
-    const glyph = islands[i];
-    figure(c, "island", glyph, x, y, 42, 42, false);
-    oval(c, x, y + 5, 25, 20, "#081427cc");
-    oval(c, x, y + 2, 23, 18, "#c29e68");
-    oval(c, x, y - 1, 21, 16, "#efd8a4");
-    oval(c, x, y - 3, 15, 11, "#5ba262");
-    if (glyph === "A" || glyph === "B") {
-      pawn(c, x, y - 10, glyph);
-    } else {
-      oval(c, x - 3, y - 5, 5, 3, "#86c879");
-    }
-  }
-  return [1, 5];
-}
-
 export function draw(ctx,id,lines) {
   ctx.lineCap="round";
   switch (id) {
@@ -418,6 +301,5 @@ export function draw(ctx,id,lines) {
     case "pebble-sow": return pebbles(ctx,lines);
     case "lantern-boxes": return festival(ctx,lines);
     case "crown-crossing": return crossing(ctx,lines);
-    case "twelve-bridges": return twelveBridges(ctx,lines);
   }
 }

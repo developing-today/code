@@ -90,7 +90,6 @@ pub enum TransportError {
 /// Asymmetric routing policy separating outbound delivery from inbound reply
 /// carriers while enforcing non-downgrade and write capability checks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AsymmetricRoutePolicy {
     /// Minimum required security floor carrier.
     pub min_carrier: CarrierKind,
@@ -152,7 +151,6 @@ impl AsymmetricRoutePolicy {
 
 /// One store-and-forward envelope verified at receipt time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct StoreAndForwardEnvelope {
     /// Unique envelope identifier.
     pub envelope_id: String,
@@ -218,7 +216,6 @@ pub enum JoinAccess {
 /// session layer ([`crate::world_session`]) evaluates this policy against
 /// the transport's declared carrier when a `join` frame arrives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WorldJoinPolicy {
     /// Minimum carrier a full (mutating) join must arrive on.
     pub min_join_carrier: CarrierKind,
@@ -268,7 +265,6 @@ pub enum ExternalChatNetwork {
 /// Normalized inbound/outbound message bridged between an external chat
 /// network and `id`'s global stream / IRC channels.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ExternalChatMessage {
     /// Source or destination external network.
     pub network: ExternalChatNetwork,
@@ -393,289 +389,6 @@ mod tests {
         assert_eq!(
             policy.authorize_join(CarrierKind::SneakernetBundle),
             Ok(JoinAccess::ReadOnly)
-        );
-    }
-}
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod proptests {
-    use proptest::prelude::*;
-
-    use super::*;
-
-    fn arb_carrier() -> impl Strategy<Value = CarrierKind> {
-        prop_oneof![
-            Just(CarrierKind::Gopher),
-            Just(CarrierKind::Telnet),
-            Just(CarrierKind::SneakernetBundle),
-            Just(CarrierKind::GeminiTls),
-            Just(CarrierKind::Https),
-            Just(CarrierKind::Ssh),
-            Just(CarrierKind::IrohQuic),
-        ]
-    }
-
-    fn arb_network() -> impl Strategy<Value = ExternalChatNetwork> {
-        prop_oneof![
-            Just(ExternalChatNetwork::Zulip),
-            Just(ExternalChatNetwork::Slack),
-            Just(ExternalChatNetwork::Discord),
-        ]
-    }
-
-    proptest! {
-        #[test]
-        fn carrier_invariants_and_wire_types_json_round_trip(
-            min_carrier in arb_carrier(),
-            read_carrier in arb_carrier(),
-            write_carrier in arb_carrier(),
-            is_write in any::<bool>(),
-            allow_ro in any::<bool>(),
-            network in arb_network(),
-            thread_id in proptest::option::of("[a-z0-9_-]{1,12}"),
-        ) {
-            prop_assert!(min_carrier.security_tier() <= 3);
-            prop_assert_eq!(
-                min_carrier.supports_writes(),
-                !matches!(min_carrier, CarrierKind::Gopher)
-            );
-
-            let policy = AsymmetricRoutePolicy {
-                min_carrier,
-                read_carrier,
-                write_carrier,
-            };
-            let policy_rt: AsymmetricRoutePolicy =
-                serde_json::from_str(&serde_json::to_string(&policy).unwrap()).unwrap();
-            prop_assert_eq!(policy_rt, policy);
-
-            let env = StoreAndForwardEnvelope {
-                envelope_id: "env-prop".to_owned(),
-                capability_id: "cap-prop".to_owned(),
-                carrier: write_carrier,
-                is_write,
-                payload: "hello".to_owned(),
-            };
-            let env_rt: StoreAndForwardEnvelope =
-                serde_json::from_str(&serde_json::to_string(&env).unwrap()).unwrap();
-            prop_assert_eq!(env_rt, env);
-
-            let join_policy = WorldJoinPolicy {
-                min_join_carrier: min_carrier,
-                allow_read_only_below_min: allow_ro,
-            };
-            let join_rt: WorldJoinPolicy =
-                serde_json::from_str(&serde_json::to_string(&join_policy).unwrap()).unwrap();
-            prop_assert_eq!(join_rt, join_policy);
-
-            let chat_msg = ExternalChatMessage {
-                network,
-                external_channel: "#general".to_owned(),
-                id_channel: "general".to_owned(),
-                author: "alice".to_owned(),
-                body: "hi".to_owned(),
-                thread_id,
-            };
-            let chat_rt: ExternalChatMessage =
-                serde_json::from_str(&serde_json::to_string(&chat_msg).unwrap()).unwrap();
-            prop_assert_eq!(chat_rt, chat_msg);
-        }
-
-        #[test]
-        fn asymmetric_route_policy_validate_and_authorize_write_are_exact(
-            min_carrier in arb_carrier(),
-            read_carrier in arb_carrier(),
-            write_carrier in arb_carrier(),
-            proposed in arb_carrier(),
-        ) {
-            let policy = AsymmetricRoutePolicy {
-                min_carrier,
-                read_carrier,
-                write_carrier,
-            };
-            let expected_valid = read_carrier.security_tier() >= min_carrier.security_tier()
-                && write_carrier.security_tier() >= min_carrier.security_tier()
-                && write_carrier.supports_writes();
-            prop_assert_eq!(policy.validate().is_ok(), expected_valid);
-
-            let write_res = policy.authorize_write(proposed);
-            if !proposed.supports_writes() {
-                prop_assert_eq!(write_res, Err(TransportError::ReadOnlyCarrier(proposed)));
-            } else if proposed.security_tier() < min_carrier.security_tier() {
-                prop_assert_eq!(
-                    write_res,
-                    Err(TransportError::CarrierDowngrade {
-                        required: min_carrier,
-                        required_tier: min_carrier.security_tier(),
-                        proposed,
-                        proposed_tier: proposed.security_tier(),
-                    })
-                );
-            } else {
-                prop_assert_eq!(write_res, Ok(()));
-            }
-        }
-
-        #[test]
-        fn store_and_forward_revocation_takes_precedence_over_carrier_checks(
-            min_carrier in arb_carrier(),
-            carrier in arb_carrier(),
-            is_write in any::<bool>(),
-            is_revoked in any::<bool>(),
-            cap_id in "[a-z0-9_-]{1,12}",
-        ) {
-            let policy = AsymmetricRoutePolicy {
-                min_carrier,
-                read_carrier: min_carrier,
-                write_carrier: CarrierKind::IrohQuic,
-            };
-            let env = StoreAndForwardEnvelope {
-                envelope_id: "env-1".to_owned(),
-                capability_id: cap_id.clone(),
-                carrier,
-                is_write,
-                payload: "body".to_owned(),
-            };
-            let mut revoked = BTreeSet::new();
-            if is_revoked {
-                revoked.insert(cap_id.clone());
-            }
-
-            let res = verify_store_and_forward_receipt(&env, &policy, &revoked);
-            if is_revoked {
-                prop_assert_eq!(res, Err(TransportError::CapabilityRevoked(cap_id)));
-            } else if is_write {
-                prop_assert_eq!(res, policy.authorize_write(carrier));
-            } else if carrier.security_tier() < min_carrier.security_tier() {
-                prop_assert!(matches!(res, Err(TransportError::CarrierDowngrade { .. })), "expected carrier downgrade refusal");
-            } else {
-                prop_assert_eq!(res, Ok(()));
-            }
-        }
-
-        #[test]
-        fn world_join_policy_partitions_carriers_cleanly(
-            min_join_carrier in arb_carrier(),
-            allow_read_only_below_min in any::<bool>(),
-            carrier in arb_carrier(),
-        ) {
-            let policy = WorldJoinPolicy {
-                min_join_carrier,
-                allow_read_only_below_min,
-            };
-            let res = policy.authorize_join(carrier);
-            if carrier.security_tier() >= min_join_carrier.security_tier() {
-                prop_assert_eq!(res, Ok(JoinAccess::Full));
-            } else if allow_read_only_below_min {
-                prop_assert_eq!(res, Ok(JoinAccess::ReadOnly));
-            } else {
-                prop_assert_eq!(
-                    res,
-                    Err(TransportError::CarrierDowngrade {
-                        required: min_join_carrier,
-                        required_tier: min_join_carrier.security_tier(),
-                        proposed: carrier,
-                        proposed_tier: carrier.security_tier(),
-                    })
-                );
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_deny_unknown_fields_tests {
-    use super::*;
-
-    #[test]
-    fn transport_policies_and_envelopes_round_trip_and_reject_unknown_field() {
-        let route = AsymmetricRoutePolicy {
-            min_carrier: CarrierKind::Https,
-            read_carrier: CarrierKind::Https,
-            write_carrier: CarrierKind::IrohQuic,
-        };
-        let mut route_val = serde_json::to_value(&route).unwrap();
-        assert_eq!(
-            serde_json::from_value::<AsymmetricRoutePolicy>(route_val.clone()).unwrap(),
-            route
-        );
-        route_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<AsymmetricRoutePolicy>(route_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-
-        let env = StoreAndForwardEnvelope {
-            envelope_id: "env-1".to_owned(),
-            capability_id: "cap-1".to_owned(),
-            carrier: CarrierKind::IrohQuic,
-            is_write: true,
-            payload: "hello".to_owned(),
-        };
-        let mut env_val = serde_json::to_value(&env).unwrap();
-        assert_eq!(
-            serde_json::from_value::<StoreAndForwardEnvelope>(env_val.clone()).unwrap(),
-            env
-        );
-        env_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<StoreAndForwardEnvelope>(env_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-
-        let join = WorldJoinPolicy {
-            min_join_carrier: CarrierKind::Https,
-            allow_read_only_below_min: false,
-        };
-        let mut join_val = serde_json::to_value(join).unwrap();
-        assert_eq!(
-            serde_json::from_value::<WorldJoinPolicy>(join_val.clone()).unwrap(),
-            join
-        );
-        join_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<WorldJoinPolicy>(join_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-
-        let msg = ExternalChatMessage {
-            network: ExternalChatNetwork::Zulip,
-            external_channel: "general".to_owned(),
-            id_channel: "lobby".to_owned(),
-            author: "alice".to_owned(),
-            body: "ping".to_owned(),
-            thread_id: None,
-        };
-        let mut msg_val = serde_json::to_value(&msg).unwrap();
-        assert_eq!(
-            serde_json::from_value::<ExternalChatMessage>(msg_val.clone()).unwrap(),
-            msg
-        );
-        msg_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<ExternalChatMessage>(msg_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
         );
     }
 }

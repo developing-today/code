@@ -26,10 +26,10 @@ export function checkpoints(meta, storage) {
     return memory.has(slot) || get(key(meta,slot)) !== null ||
       (slot === "A" && get(legacy) !== null);
   }
-  async function save(slot, state, seed, instantiate, order) {
+  async function save(slot, state, seed, instantiate) {
     check(state);
     if (seed != null && !validSeed(seed)) throw new Error("Invalid deal");
-    const text = JSON.stringify({state, seed, order});
+    const text = JSON.stringify({state, seed});
     check(text);
     await stageCopy(state,instantiate);
     try {
@@ -43,10 +43,10 @@ export function checkpoints(meta, storage) {
   }
   async function load(slot, instantiate) {
     const text = memory.get(slot) ?? get(key(meta,slot));
-    let state, seed, order;
+    let state, seed;
     if (text !== null) {
       check(text);
-      ({state, seed, order} = JSON.parse(text));
+      ({state, seed} = JSON.parse(text));
     } else if (slot === "A") {
       // Older releases kept an optional sidecar. Never borrow a seed
       // from another position, even if the current page has a seed.
@@ -58,7 +58,7 @@ export function checkpoints(meta, storage) {
     }
     check(state);
     if (seed != null && !validSeed(seed)) throw new Error("Invalid deal");
-    return {app:await stageCopy(state,instantiate),seed,order};
+    return {app:await stageCopy(state,instantiate),seed};
   }
   function forget(slot) {
     // Remove legacy A before the new value, so it cannot unexpectedly

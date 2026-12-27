@@ -31,13 +31,9 @@ const PAGE = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Agent credentials — PM service</title>
 </head>
 <body>
-<nav aria-label="PM navigation">
-  <a href="/console/#more">PM Console</a> · <a href="/settings/mcpx-clients">MCPX clients</a>
-</nav>
 <h1>Agent credentials</h1>
 <p>
   Mint an agent credential for exactly one tenant (H4, #14262).

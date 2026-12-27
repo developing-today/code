@@ -31,12 +31,12 @@ const APPLIED_LEDGER = JSON.stringify({
 });
 const EMPTY_LEDGER = JSON.stringify({ version: 1, records: [] });
 
-async function fixture(files: Record<string, string>) {
+async function fixture(files) {
   const dir = await mkdtemp(join(tmpdir(), "verify-apply-"));
   for (const [name, body] of Object.entries(files)) await writeFile(join(dir, name), body);
   return {
     dir,
-    args: (...extra: string[]) => [
+    args: (...extra) => [
       "--deployed-applier",
       join(dir, "applier.ts"),
       "--deployed-server",
@@ -50,14 +50,14 @@ async function fixture(files: Record<string, string>) {
   };
 }
 
-async function run(args: string[]) {
+async function run(args) {
   const proc = Bun.spawn(["bun", "run", SCRIPT, ...args], { stdout: "pipe", stderr: "pipe" });
-  const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
+  const [out, err] = await Promise.all([proc.stdout.text(), proc.stderr.text()]);
   return { code: await proc.exited, out, err };
 }
 
-const cleanups: string[] = [];
-const mk = async (files: Record<string, string>) => {
+const cleanups = [];
+const mk = async (files) => {
   const f = await fixture(files);
   cleanups.push(f.dir);
   return f;
@@ -115,8 +115,6 @@ describe("verify-actions-exec-apply verdicts", () => {
   test("an unreadable artifact is exit 2, not a fake verdict", async () => {
     const dir = await mkdtemp(join(tmpdir(), "verify-apply-"));
     cleanups.push(dir);
-    await writeFile(join(dir, "server.ts"), SERVER_S3);
-    await writeFile(join(dir, "ledger.json"), EMPTY_LEDGER);
     const r = await run([
       "--deployed-applier",
       join(dir, "missing.ts"),

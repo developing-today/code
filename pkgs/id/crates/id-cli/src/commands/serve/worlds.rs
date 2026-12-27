@@ -107,7 +107,7 @@ impl id_worlds::world_hub::WorldOpener for MemberReadReplicaOpener {
 }
 
 #[cfg(all(test, feature = "world-state"))]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod member_replica_config_tests {
     use super::*;
     use id_worlds::world_hub::WorldOpener;
@@ -682,6 +682,13 @@ pub fn resolve_world_idle_secs(given: Option<u64>, world_host: bool) -> Result<u
 #[cfg(feature = "world-state")]
 pub(super) const OUTBOX_FLUSH_SECS: u64 = 30;
 
+/// Directory of one durable world, relative to the data directory.
+#[cfg(feature = "world-state")]
+#[must_use]
+pub fn world_dir(name: &str) -> PathBuf {
+    PathBuf::from(WORLDS_DIR).join(name)
+}
+
 /// Validate a partition before using it as a single directory component.
 /// Keep the journal binding and CLI label grammar: 1–63 ASCII `[a-z0-9-]` bytes.
 pub(super) fn validate_partition(partition: &str) -> Result<()> {
@@ -873,7 +880,6 @@ pub(super) struct ServeWorlds {
     pub(super) blobs: iroh_blobs::api::Store,
     pub(super) docs: Docs,
     pub(super) checkpoint_every: u64,
-    pub(super) min_tick_ms: u64,
     pub(super) default_world: String,
     pub(super) default_module: Option<PathBuf>,
     pub(super) grant_on_use: bool,
@@ -964,11 +970,6 @@ pub(super) fn world_visible(root: &Path, name: &str, partition: Option<&str>) ->
     let Ok(dir) = serving_world_dir(root, name, partition) else {
         return false;
     };
-    // The sidecar is terminal lifecycle state. Malformed tombstones fail
-    // closed too: discovery cannot make a deleted or ambiguous world visible.
-    if !matches!(id_worlds::world_store::read_world_tombstone(&dir), Ok(None)) {
-        return false;
-    }
     match partition {
         None => dir.join("journal.jsonl").is_file(),
         Some(partition) => id_worlds::world_store::world_bound_to_partition(&dir, name, partition),
@@ -1019,7 +1020,6 @@ impl ServeWorlds {
 
         let limits = WorldLimits {
             checkpoint_every: self.checkpoint_every,
-            min_tick_ms: self.min_tick_ms,
             grant_on_use: self.grant_on_use,
             server_caps: self.server_caps.clone(),
             http_fetch_hosts: self.http_fetch_hosts.clone(),

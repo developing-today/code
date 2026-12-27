@@ -1828,79 +1828,13 @@ const OPENAI_ENDPOINT_PATHS = {
 };
 
 const NATIVE_PASSTHROUGH_KINDS = new Set(["fireworks", "baseten", "modal"]);
-const CLOUDFLARE_WORKERS_AI_KIND = "cloudflare-workers-ai";
-
-const cloudflareWhisperInput = (rawBody, contentType) => {
-  const form = multipartModelForm(rawBody, contentType);
-  if (!form || form.files.length !== 1)
-    throw new LeafError("Cloudflare transcription requires one unambiguous multipart audio file", {
-      tag: "InvalidRequest",
-      retryable: 0,
-    });
-  const payload = {
-    audio: rawBody.subarray(form.files[0].start, form.files[0].end).toString("base64"),
-  };
-  const fieldNames = new Set();
-  const names = {
-    language: "language",
-    task: "task",
-    prompt: "initial_prompt",
-    initial_prompt: "initial_prompt",
-    prefix: "prefix",
-    vad_filter: "vad_filter",
-    beam_size: "beam_size",
-    condition_on_previous_text: "condition_on_previous_text",
-    no_speech_threshold: "no_speech_threshold",
-    compression_ratio_threshold: "compression_ratio_threshold",
-    log_prob_threshold: "log_prob_threshold",
-    hallucination_silence_threshold: "hallucination_silence_threshold",
-  };
-  const booleanFields = new Set(["vad_filter", "condition_on_previous_text"]);
-  const integerFields = new Set(["beam_size"]);
-  const numberFields = new Set([
-    "no_speech_threshold",
-    "compression_ratio_threshold",
-    "log_prob_threshold",
-    "hallucination_silence_threshold",
-  ]);
-  for (const field of form.fields) {
-    const target = names[field.name];
-    if (!target) continue;
-    if (fieldNames.has(target))
-      throw new LeafError(`duplicate Cloudflare transcription field: ${field.name}`, {
-        tag: "InvalidRequest",
-        retryable: 0,
-      });
-    fieldNames.add(target);
-    const value = rawBody.subarray(field.start, field.end).toString("utf8");
-    if (booleanFields.has(target)) {
-      if (value !== "true" && value !== "false")
-        throw new LeafError(`${field.name} must be true or false`, {
-          tag: "InvalidRequest",
-          retryable: 0,
-        });
-      payload[target] = value === "true";
-    } else if (integerFields.has(target) || numberFields.has(target)) {
-      const parsed = Number(value);
-      if (!Number.isFinite(parsed) || (integerFields.has(target) && !Number.isInteger(parsed)))
-        throw new LeafError(`${field.name} must be a ${integerFields.has(target) ? "integer" : "number"}`, {
-          tag: "InvalidRequest",
-          retryable: 0,
-        });
-      payload[target] = parsed;
-    } else {
-      payload[target] = value;
-    }
-  }
-  return payload;
-};
 
 // Build one leaf HTTP request for a purpose. `payload` is the client
 // JSON body (model mapped to the leaf) or, for transcription
 // passthrough, the raw multipart Buffer. Returns null when the leaf
 // cannot serve the endpoint (no usable surface): the caller skips
 // the leaf before spending an attempt on it.
-const buildLeafRequest = (cfg, leaf, purpose, payload, sessionLabel, contentType = "") => {
+const buildLeafRequest = (cfg, leaf, purpose, payload, sessionLabel) => {
   const base = providerBaseURL(cfg, leaf.providerId);
   if (!base)
     throw new LeafError(`no endpoint configured for provider ${leaf.providerId}`, {
@@ -1935,30 +1869,6 @@ const buildLeafRequest = (cfg, leaf, purpose, payload, sessionLabel, contentType
       url: base + p,
       headers: jsonHeaders,
       body: JSON.stringify({ ...payload, model: leafModel }),
-    };
-  }
-  if (kind === CLOUDFLARE_WORKERS_AI_KIND) {
-    if (!descPath || !["transcribe", "speak"].includes(purpose)) return null;
-    const path = descPath.replaceAll("{model}", encodeURI(leafModel));
-    let body;
-    if (purpose === "transcribe") {
-      if (!raw) return null;
-      body = cloudflareWhisperInput(payload, contentType);
-    } else {
-      if (raw || typeof payload?.input !== "string" || !payload.input)
-        throw new LeafError("Cloudflare speech input must be a non-empty string", {
-          tag: "InvalidRequest",
-          retryable: 0,
-        });
-      body = { prompt: payload.input };
-      if (typeof payload.lang === "string" && payload.lang) body.lang = payload.lang;
-    }
-    return {
-      url: base + path,
-      headers: jsonHeaders,
-      body: JSON.stringify(body),
-      contentType: "application/json",
-      responseAdapter: purpose,
     };
   }
   if (raw) return null; // only the OpenAI audio surface takes multipart
@@ -3057,7 +2967,7 @@ const runAudioPassthrough = async (
   );
   const usable = candidates.filter((leaf) => {
     try {
-      return buildLeafRequest(cfg, leaf, purpose, rawBody, "probe", contentType) !== null;
+      return buildLeafRequest(cfg, leaf, purpose, rawBody, "probe") !== null;
     } catch {
       return true;
     }
@@ -3090,15 +3000,14 @@ const runAudioPassthrough = async (
         const payload = purpose === "transcribe"
           ? rewriteMultipartModel(rawBody, contentType, leafModel)
           : rawBody;
-        built = buildLeafRequest(cfg, leaf, purpose, payload, sessionLabel, contentType);
+        built = buildLeafRequest(cfg, leaf, purpose, payload, sessionLabel);
       } catch (err) {
         lastErr = err;
         continue;
       }
       if (!built) continue;
       built.headers = { ...built.headers };
-      if (contentType && !built.headers["content-type"])
-        built.headers["content-type"] = contentType;
+      if (contentType) built.headers["content-type"] = contentType;
       let res;
       try {
         res = await postLeaf(built, signal);
@@ -3180,49 +3089,6 @@ const runAudioPassthrough = async (
         if (signal.aborted) throw err;
         continue;
       }
-      let responseBody = buf;
-      let responseContentType = res.headers.get("content-type") || "application/octet-stream";
-      if (built.responseAdapter === "transcribe" || built.responseAdapter === "speak") {
-        try {
-          if (built.responseAdapter === "transcribe") {
-            const provider = JSON.parse(buf.toString("utf8"));
-            const text = provider?.result?.text ?? provider?.text;
-            if (typeof text !== "string") throw new Error("Cloudflare transcription response has no text");
-            responseBody = Buffer.from(JSON.stringify({ text }));
-            responseContentType = "application/json";
-          } else if (responseContentType.includes("application/json")) {
-            const provider = JSON.parse(buf.toString("utf8"));
-            const audio = provider?.result?.audio ?? provider?.audio;
-            if (typeof audio !== "string" || !audio)
-              throw new Error("Cloudflare speech response has no audio");
-            responseBody = Buffer.from(audio, "base64");
-            responseContentType = "audio/mpeg";
-          }
-        } catch (err) {
-          const ended = Date.now();
-          const adapterErr = new LeafError(`Cloudflare ${purpose} response normalization failed: ${err?.message || err}`, {
-            tag: "ProviderInternal",
-          });
-          recordAttempt({
-            started,
-            ended,
-            routeId,
-            providerId: leaf.providerId,
-            modelId: leaf.modelKey,
-            variant: leaf.variant,
-            outcome: "failure",
-            errorTag: adapterErr.tag,
-            errorMessage: String(adapterErr.message).slice(0, 500),
-            retryable: 1,
-            outputStarted: false,
-            failedOverTo,
-            responseMs: ended - started,
-          });
-          lastErr = adapterErr;
-          if (signal.aborted) throw adapterErr;
-          continue;
-        }
-      }
       recordAttempt({
         started,
         ended,
@@ -3236,8 +3102,8 @@ const runAudioPassthrough = async (
       });
       return {
         status: res.status,
-        contentType: responseContentType,
-        body: responseBody,
+        contentType: res.headers.get("content-type") || "application/octet-stream",
+        body: buf,
       };
     }
     throw lastErr || new Error(`route ${routeId}: all candidates failed`);
@@ -3924,7 +3790,6 @@ const multipartModelForm = (buf, contentType) => {
   let boundary = nextBoundary(0);
   let model = null;
   const files = [];
-  const fields = [];
   while (boundary && !boundary.closed) {
     const headerStart = boundary.end + 2;
     const next = nextBoundary(headerStart);
@@ -3942,12 +3807,9 @@ const multipartModelForm = (buf, contentType) => {
     if (disposition.get("name") === "file") {
       files.push({ start: headerEnd + 4, end: next.at - 2 });
     }
-    if (disposition.get("name") && !disposition.has("filename") && !disposition.has("filename*")) {
-      fields.push({ name: disposition.get("name"), start: headerEnd + 4, end: next.at - 2 });
-    }
     boundary = next;
   }
-  return boundary?.closed ? { part: model, files, fields, closing: boundary.at, marker } : null;
+  return boundary?.closed ? { part: model, files, closing: boundary.at, marker } : null;
 };
 
 const rewriteMultipartModel = (buf, contentType, model) => {

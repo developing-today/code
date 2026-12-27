@@ -1,8 +1,7 @@
 # Laptop state backup set — inventory (developing-today/code#10298)
 
-The set definition is `laptop-state-backup.sh` (restic, daily `05:40` local with
-`Persistent=true` and `RandomizedDelaySec=15m` in `nixos/home/laptop-backups.nix`).
-Verified 2026-11-17 by names, paths and sizes only;
+The set definition is `laptop-state-backup.sh` (restic, daily ~05:40,
+`laptop-backups.nix`). Verified 2026-11-17 by names, paths and sizes only;
 acceptance evidence re-verified 2026-11-23 (see gap 3, resolved).
 No secret contents were read, printed or archived to produce this note.
 
@@ -62,16 +61,11 @@ Docker data stores (Kaneo Postgres, Grist sqlite, Pad sqlite + attachments
    `/home/user/.local/state/opencode-claimant/mode` and `fires.jsonl`
    (names only; no contents read).
 
-## Projector boundary
+## Projector boundary (unchanged)
 
-`projector.db` (`~/.local/state/pm-projector/projector.db`) remains outside the
-daily restic `laptop-state-backup` set; `pmp_links` continues to be exported
-daily by `pm-dashboard-backup` (`nixos/home/laptop-backups.nix`). Since #13474,
-`projector.db` is backed up weekly by the backup-mesh class-E leg
-`laptop-db-backup-pm-projector.timer` (`OnCalendar=Sun *-*-* 05:40:00`,
-`RandomizedDelaySec=30m`, `Persistent=true`, `TimeoutStartSec=2h`) into the
-Turso home `laptop-backup-pm-projector` (see `infra/laptop-db-backup/README.md`
-and the [fleet schedule registry](../../doc/fleet-schedule-registry.md)).
+`projector.db` is mostly unbacked by design; `pmp_links` is exported daily.
+This note restates that boundary and does not change it. (Not located by name
+under `~` at this check; the boundary is taken from issue #10298.)
 
 ## Scope discipline
 

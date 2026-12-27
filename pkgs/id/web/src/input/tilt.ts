@@ -12,7 +12,6 @@ export type BrowserMotionEvent = {
 type PermissionResult = "granted" | "denied";
 type ActivationResult = { status: "active" | "cancelled" | "denied" | "unavailable" };
 type MotionListener = (event: BrowserMotionEvent) => void;
-type SampleListener = (sample: AngularRateSample) => void;
 
 export type BrowserTiltProviderOptions = {
   addMotionListener: (listener: MotionListener) => void;
@@ -21,8 +20,6 @@ export type BrowserTiltProviderOptions = {
   permission: () => Promise<PermissionResult>;
   addLifecycleListeners?: (deactivate: () => void) => () => void;
   supported?: boolean;
-  /** Optional minimum spacing for delivered samples, within a monotonic clock stretch. */
-  minSampleIntervalUs?: number;
 };
 
 const degreesToRadians = Math.PI / 180;
@@ -39,14 +36,9 @@ export function normalizeRotationRate(
 ): AngularRateSample | null {
   if (
     rate === null ||
-    rate.alpha === null ||
-    rate.beta === null ||
-    rate.gamma === null ||
-    !Number.isFinite(rate.alpha) ||
-    !Number.isFinite(rate.beta) ||
-    !Number.isFinite(rate.gamma) ||
-    !Number.isFinite(elapsedSinceActivationMs) ||
-    elapsedSinceActivationMs < 0
+    rate.alpha === null || rate.beta === null || rate.gamma === null ||
+    !Number.isFinite(rate.alpha) || !Number.isFinite(rate.beta) || !Number.isFinite(rate.gamma) ||
+    !Number.isFinite(elapsedSinceActivationMs) || elapsedSinceActivationMs < 0
   ) {
     return null;
   }
@@ -64,14 +56,7 @@ export function normalizeRotationRate(
 }
 
 export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
-  const interval = options.minSampleIntervalUs;
-  if (interval !== undefined && (!Number.isSafeInteger(interval) || interval <= 0)) {
-    throw new RangeError("Sample spacing must be a positive integer in microseconds");
-  }
-  let lastObservedUs: number | undefined;
-  let lastDeliveredUs: number | undefined;
-  const subscribers = new Map<SampleListener, symbol>();
-  let deliverySnapshot: Array<[SampleListener, symbol]> = [];
+  const subscribers = new Set<(sample: AngularRateSample) => void>();
   const discontinuities = new Set<() => void>();
   let active = false;
   let activationTime = 0;
@@ -87,24 +72,11 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
       for (const reset of discontinuities) reset();
       return;
     }
-    if (interval !== undefined) {
-      const time = sample.elapsedSinceActivationUs;
-      if (lastObservedUs !== undefined && time < lastObservedUs) {
-        lastObservedUs = time;
-        lastDeliveredUs = undefined;
-        for (const reset of discontinuities) reset();
-        return;
-      }
-      lastObservedUs = time;
-      if (lastDeliveredUs !== undefined && time - lastDeliveredUs < interval) return;
-      lastDeliveredUs = time;
-    }
     const deliveryEpoch = epoch;
-    for (const [subscriber, subscription] of deliverySnapshot) {
-      // The snapshot is replaced only on subscription changes. A removed
-      // listener or a newly registered copy does not see this sample.
+    for (const subscriber of subscribers) {
+      // A listener may stop the provider while handling this sample.
       if (!active || epoch !== deliveryEpoch) break;
-      if (subscribers.get(subscriber) === subscription) subscriber(sample);
+      subscriber(sample);
     }
   };
 
@@ -117,8 +89,6 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
   const stop = () => {
     ++epoch;
     pending = undefined;
-    lastObservedUs = undefined;
-    lastDeliveredUs = undefined;
     const wasActive = active;
     active = false;
     if (wasActive) options.removeMotionListener(onMotion);
@@ -130,19 +100,9 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
   };
 
   return {
-    subscribe(subscriber: SampleListener) {
-      const existing = subscribers.get(subscriber);
-      const subscription = existing ?? Symbol();
-      if (existing === undefined) {
-        subscribers.set(subscriber, subscription);
-        deliverySnapshot = [...subscribers];
-      }
-      return () => {
-        if (subscribers.get(subscriber) !== subscription) return false;
-        subscribers.delete(subscriber);
-        deliverySnapshot = [...subscribers];
-        return true;
-      };
+    subscribe(subscriber: (sample: AngularRateSample) => void) {
+      subscribers.add(subscriber);
+      return () => subscribers.delete(subscriber);
     },
 
     /** Subscribe to discarded motion samples or the end of an active session. */
@@ -194,17 +154,14 @@ export function createBrowserTiltProvider(options: BrowserTiltProviderOptions) {
 
 /** Create a provider backed by the browser's optional DeviceMotion API. */
 export function createBrowserTiltProviderFromWindow() {
-  const motionType = globalThis.DeviceMotionEvent as
-    | (typeof DeviceMotionEvent & {
-        requestPermission?: () => Promise<PermissionResult>;
-      })
-    | undefined;
+  const motionType = globalThis.DeviceMotionEvent as typeof DeviceMotionEvent & {
+    requestPermission?: () => Promise<PermissionResult>;
+  } | undefined;
   const supported = typeof window !== "undefined" && motionType !== undefined;
   return createBrowserTiltProvider({
     supported,
     addMotionListener: (listener) => window.addEventListener("devicemotion", listener as unknown as EventListener),
-    removeMotionListener: (listener) =>
-      window.removeEventListener("devicemotion", listener as unknown as EventListener),
+    removeMotionListener: (listener) => window.removeEventListener("devicemotion", listener as unknown as EventListener),
     addLifecycleListeners: (deactivate) => {
       const onBlur = () => deactivate();
       const onVisibilityChange = () => {

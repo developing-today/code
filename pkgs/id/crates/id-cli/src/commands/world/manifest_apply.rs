@@ -18,8 +18,9 @@ pub(crate) fn parse_manifest_file(
 /// Fetch the current world state the manifest is compared against: the active
 /// module hash, the grants, the ceiling, the execution profile, the pending
 /// schedules and the install seed. The host returns the seed only to a caller
-/// presenting the admin token (#240), so a capability-only read (diff) keeps
-/// the seed unknown instead of comparing it as zero.
+/// presenting the admin token (#240), so a capability-only read (diff) plans
+/// with seed 0 — a seed alone never plans a step, and apply always reads with
+/// the admin token.
 pub(crate) async fn current_world_state(
     client: &WorldClient,
     capability: &str,
@@ -61,7 +62,7 @@ pub(crate) async fn current_world_state(
         .await?;
     Ok(id_caps::world_manifest::WorldState {
         module_hash: info.active_module_hash,
-        seed,
+        seed: seed.unwrap_or(0),
         grants: caps.granted,
         ceiling,
         profile,

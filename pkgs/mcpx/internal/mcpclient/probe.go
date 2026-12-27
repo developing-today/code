@@ -71,15 +71,7 @@ func legacyHTTPRefusal(err error) error {
 // whole round trip -- and the probe needs to be able to give up on a reply
 // without giving up on the request.
 func (c *Client) begin(ctx context.Context, method string, params json.RawMessage) (int64, <-chan *rpcResponse, <-chan struct{}) {
-	id, err := c.allocateRequestID()
-	if err != nil {
-		ch := make(chan *rpcResponse, 1)
-		ch <- &rpcResponse{sendErr: err}
-		done := make(chan struct{})
-		close(done)
-		return 0, ch, done
-	}
-	return c.beginIDWithDone(ctx, id, method, params)
+	return c.beginIDWithDone(ctx, c.nextID.Add(1), method, params)
 }
 
 // beginID is begin with an id the caller allocated, for a caller that must
@@ -201,14 +193,14 @@ func (c *Client) judge(resp *rpcResponse, tried map[string]int) (verdict, string
 		}
 		return isModernError, "", err
 	}
-	c.publishMetadata(ClientMetadata{
-		Era:          EraModern,
-		Negotiated:   chosen,
-		ServerInfo:   dr.Meta.ServerInfo,
-		Capabilities: dr.Capabilities,
-		Instructions: dr.Instructions,
-		MetaVersion:  chosen,
-	})
+	c.metaVersion = chosen
+	c.Negotiated = chosen
+	c.negotiated.Store(chosen)
+	c.ServerInfo = dr.Meta.ServerInfo
+	c.Capabilities = dr.Capabilities
+	c.Instructions = dr.Instructions
+	c.Era = EraModern
+	c.modern.Store(true)
 	return isModern, "", nil
 }
 

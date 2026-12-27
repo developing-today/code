@@ -14,8 +14,8 @@ go build -tags sqlite ./...   # local sqlite storage
 go build -tags libsql ./...   # libsql storage
 ```
 
-CI builds and vets both variants nightly at 07:17 UTC (`17 7 * * *`) and on
-`workflow_dispatch` ([`.github/workflows/identity-build.yml`](../../.github/workflows/identity-build.yml), #340; no `push` or `pull_request` triggers). The `build-sqlite.ps1` / `build-libsql.ps1`
+CI builds and vets both variants on every `pkgs/identity` change
+(`identity-build.yml`, #340). The `build-sqlite.ps1` / `build-libsql.ps1`
 helpers derive the same tag from their filename.
 
 ## Container images
@@ -37,14 +37,3 @@ nix build .#packages.x86_64-linux.identity-image \
 `web/` is not a separate executable or image target. The main `charm` server
 embeds and starts that Go package. Its generated Gowebly Dockerfile is
 documented as an exception in [`web/CONTAINER-EXCEPTION.md`](web/CONTAINER-EXCEPTION.md).
-
-## Scheduled CI
-
-Both tagged Go build variants (`sqlite` and `libsql`) are built and vetted in
-GitHub Actions via [`.github/workflows/identity-build.yml`](../../.github/workflows/identity-build.yml) (inventoried in
-[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 4) daily at 07:17 UTC (`17 7 * * *`)
-and on `workflow_dispatch` with a 15-minute timeout per matrix job (no `push`
-or `pull_request` triggers).
-
-Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever
-this schedule or entrypoint changes.

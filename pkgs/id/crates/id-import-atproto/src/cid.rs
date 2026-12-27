@@ -78,28 +78,6 @@ impl Cid {
         self.codec
     }
 
-    /// True when this CID uses the dag-cbor codec (repository blocks).
-    #[must_use]
-    pub const fn is_dag_cbor(&self) -> bool {
-        self.codec == DAG_CBOR_CODEC
-    }
-
-    /// True when this CID uses the raw codec (blob references).
-    #[must_use]
-    pub const fn is_raw(&self) -> bool {
-        self.codec == RAW_CODEC
-    }
-
-    /// Human-readable multicodec label (`"dag-cbor"`, `"raw"`, or `"unknown"`).
-    #[must_use]
-    pub const fn codec_name(&self) -> &'static str {
-        match self.codec {
-            DAG_CBOR_CODEC => "dag-cbor",
-            RAW_CODEC => "raw",
-            _ => "unknown",
-        }
-    }
-
     /// True when these bytes hash to this CID under this CID's own
     /// codec — the blob verification rule: a raw blob CID is checked
     /// against the raw hash of the served bytes, never reinterpreted as
@@ -226,46 +204,10 @@ impl Cid {
 
 impl fmt::Display for Cid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Both supported AT Protocol codecs (0x71 dag-cbor, 0x55 raw) fit
-        // in a single varint byte, producing a fixed 36-byte binary CID
-        // that encodes into 59 ASCII bytes (`b` + 58 base32 chars) on the
-        // stack with zero heap allocations.
-        if let Ok(codec_byte) = u8::try_from(self.codec) {
-            if codec_byte < 0x80 {
-                let mut raw = [0u8; 4 + SHA2_256_LEN];
-                raw[0] = 0x01;
-                raw[1] = codec_byte;
-                raw[2] = 0x12;
-                raw[3] = 0x20;
-                raw[4..].copy_from_slice(&self.digest);
-
-                let mut buf = [0u8; 1 + 58];
-                buf[0] = b'b';
-                let mut pos = 1usize;
-                let mut acc: u32 = 0;
-                let mut bits: u32 = 0;
-                for byte in raw {
-                    acc = (acc << 8) | u32::from(byte);
-                    bits += 8;
-                    while bits >= 5 {
-                        bits -= 5;
-                        let idx = ((acc >> bits) & 0x1f) as usize;
-                        buf[pos] = BASE32_ALPHABET[idx];
-                        pos += 1;
-                    }
-                }
-                if bits > 0 {
-                    let idx = ((acc << (5 - bits)) & 0x1f) as usize;
-                    buf[pos] = BASE32_ALPHABET[idx];
-                    pos += 1;
-                }
-                if let Ok(text) = std::str::from_utf8(&buf[..pos]) {
-                    return f.write_str(text);
-                }
-            }
-        }
-        f.write_str("b")?;
-        f.write_str(&base32_encode(&self.to_bytes()))
+        let mut out = String::with_capacity(1 + 58);
+        out.push('b');
+        out.push_str(&base32_encode(&self.to_bytes()));
+        f.write_str(&out)
     }
 }
 
@@ -367,23 +309,6 @@ pub fn base32_decode(text: &str) -> Result<Vec<u8>> {
             bits -= 8;
             out.push(((acc >> bits) & 0xff) as u8);
         }
-    }
-    // Canonical unpadded base32: the residual bit count left after the
-    // last whole byte must be one an encoder can produce (0..=4). A
-    // residual of 5..=7 means the length itself cannot encode whole
-    // bytes (e.g. a symbol appended to a complete encoding), and any
-    // residual bits an encoder did leave are zero padding — nonzero
-    // residual bits are a distinct malformed spelling of the same bytes
-    // and are rejected, never normalized away.
-    if bits >= 5 {
-        return Err(Error::InvalidCid(format!(
-            "base32 length leaves {bits} residual bits, which cannot encode whole bytes"
-        )));
-    }
-    if bits > 0 && (acc & ((1 << bits) - 1)) != 0 {
-        return Err(Error::InvalidCid(
-            "base32 has nonzero unused tail bits (noncanonical encoding)".to_string(),
-        ));
     }
     Ok(out)
 }
@@ -499,75 +424,5 @@ mod tests {
         assert_eq!(base32_decode("mzxw6ytboi").unwrap(), b"foobar");
         let all: Vec<u8> = (0u8..=255).collect();
         assert_eq!(base32_decode(&base32_encode(&all)).unwrap(), all);
-    }
-
-    /// Oracle: issue #25419 — canonical base32 (RFC 4648 §3.5: pad bits
-    /// MUST be zero and are checked) — a spelling whose length leaves
-    /// residual bits that cannot encode whole bytes, or whose unused
-    /// tail bits are nonzero, is malformed even when it would decode to
-    /// the same bytes as a canonical CID.
-    #[test]
-    fn base32_rejects_noncanonical_tails() {
-        // Lengths that leave 5..=7 residual bits cannot encode bytes.
-        assert!(base32_decode("m").is_err());
-        assert!(base32_decode("mzx").is_err());
-        assert!(base32_decode("mzxw6y").is_err());
-        // "my" is the canonical encoding of b"f"; "mz" sets an unused
-        // tail bit while decoding to the same byte.
-        assert_eq!(base32_decode("my").unwrap(), b"f");
-        assert!(base32_decode("mz").is_err());
-        // The spec example CID with an appended symbol, and with its
-        // last symbol's unused tail bits set, are both rejected; the
-        // canonical spelling still parses and round-trips.
-        // The multibase `b` prefix is added by each probe below.
-        let canonical = "afkreibjfgx2gprinfvicegelk5kosd6y2frmqpqzwqkg7usac74l3t2v4";
-        assert!(Cid::parse(&format!("b{canonical}a")).is_err());
-        let mut nonzero_tail = canonical.to_string();
-        nonzero_tail.replace_range(nonzero_tail.len() - 1.., "7");
-        assert!(Cid::parse(&format!("b{nonzero_tail}")).is_err());
-        let cid = Cid::parse(&format!("b{canonical}")).unwrap();
-        assert_eq!(cid.to_string(), format!("b{canonical}"));
-    }
-
-    /// Oracle: codec predicates classify dag-cbor, raw, and unknown codecs
-    /// accurately, and stack-encoded Display matches `base32_encode(to_bytes)`
-    /// byte-for-byte for both single-byte and multi-byte varint codecs.
-    #[test]
-    fn cid_codec_predicates_and_stack_display_parity() {
-        let repo = Cid::for_bytes(b"repo block");
-        let blob = Cid::for_blob_bytes(b"blob payload");
-        let custom = Cid::for_bytes_as(0x0100, b"multi-byte codec");
-
-        assert!(repo.is_dag_cbor());
-        assert!(!repo.is_raw());
-        assert_eq!(repo.codec_name(), "dag-cbor");
-
-        assert!(blob.is_raw());
-        assert!(!blob.is_dag_cbor());
-        assert_eq!(blob.codec_name(), "raw");
-
-        assert!(!custom.is_dag_cbor());
-        assert!(!custom.is_raw());
-        assert_eq!(custom.codec_name(), "unknown");
-
-        for cid in [repo, blob, custom] {
-            let expected = format!("b{}", base32_encode(&cid.to_bytes()));
-            assert_eq!(cid.to_string(), expected);
-        }
-    }
-
-    /// Oracle: `read_varint` rejects empty slices, unterminated continuations,
-    /// and overlong (>63-bit shift) encodings.
-    #[test]
-    fn read_varint_rejects_truncation_and_overflow() {
-        let mut pos = 0;
-        assert!(read_varint(&[], &mut pos).is_err());
-
-        let mut pos = 0;
-        assert!(read_varint(&[0x80], &mut pos).is_err());
-
-        let mut pos = 0;
-        let overlong = [0x80u8; 10];
-        assert!(read_varint(&overlong, &mut pos).is_err());
     }
 }

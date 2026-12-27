@@ -836,15 +836,6 @@ pub struct SecretsConfig {
     /// 1Password item field holding the value (`credential` when
     /// unset). Env `FLEET_OP_FIELD` beats this file value.
     pub op_field: Option<String>,
-    /// Opt in to a read-only 1Password Connect REST source before the
-    /// existing `op` CLI fallback. Disabled by default.
-    pub op_connect_read: bool,
-    /// Base URL of a Connect server. Only HTTPS and loopback HTTP are
-    /// accepted because the provider sends a bearer token.
-    pub op_connect_url: Option<String>,
-    /// Path to the Connect access-token file. The token value is read
-    /// at runtime and never belongs in fleet.toml.
-    pub op_connect_token_file: Option<String>,
 }
 
 /// `[<role>]` — a broker role's local transport view (#6215,
@@ -1071,33 +1062,6 @@ fn resolve_under(home: &std::path::Path, path: &std::path::Path) -> PathBuf {
 
 fn resolve_under_home(path: &str) -> PathBuf {
     resolve_under(&home_dir(), &PathBuf::from(path))
-}
-
-/// Whether a Connect base URL is safe to pair with its bearer token.
-/// Remote servers require HTTPS; plain HTTP is limited to loopback
-/// Connect instances used on the same host.
-pub fn op_connect_url_is_safe(value: &str) -> bool {
-    let Ok(url) = url::Url::parse(value.trim()) else {
-        return false;
-    };
-    if url.username() != ""
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || url.path() != "/"
-    {
-        return false;
-    }
-    match url.scheme() {
-        "https" => url.host_str().is_some(),
-        "http" => url.host_str().is_some_and(|host| {
-            host.eq_ignore_ascii_case("localhost")
-                || host
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|address| address.is_loopback())
-        }),
-        _ => false,
-    }
 }
 
 /// The transport a fleet client should use to reach a broker role
@@ -1340,11 +1304,6 @@ impl Config {
             ),
             (&self.secrets.op_vault, "[secrets] op_vault"),
             (&self.secrets.op_field, "[secrets] op_field"),
-            (&self.secrets.op_connect_url, "[secrets] op_connect_url"),
-            (
-                &self.secrets.op_connect_token_file,
-                "[secrets] op_connect_token_file",
-            ),
             (&self.dispatch.url, "[dispatch] url"),
             (&self.dispatch.token_name, "[dispatch] token_name"),
             (&self.gh.cache_local, "[gh] cache_local"),
@@ -1394,26 +1353,6 @@ impl Config {
                 path: path.to_path_buf(),
                 message: "[secrets] bws_embedded_read requires bws_organization_id".to_string(),
             });
-        }
-        if self.secrets.op_connect_read {
-            let Some(op_connect_url) = self.secrets.op_connect_url.as_deref() else {
-                return Err(ConfigError::Parse {
-                    path: path.to_path_buf(),
-                    message: "[secrets] op_connect_read requires op_connect_url".to_string(),
-                });
-            };
-            if self.secrets.op_connect_token_file.is_none() {
-                return Err(ConfigError::Parse {
-                    path: path.to_path_buf(),
-                    message: "[secrets] op_connect_read requires op_connect_token_file".to_string(),
-                });
-            }
-            if !op_connect_url_is_safe(op_connect_url) {
-                return Err(ConfigError::Parse {
-                    path: path.to_path_buf(),
-                    message: "[secrets] op_connect_url must be HTTPS or loopback HTTP without credentials, path, query, or fragment".to_string(),
-                });
-            }
         }
         // [gh] rotation (code#10311 ask (a)): an order entry or
         // an owner entry that is empty or blank is the #6405
@@ -2422,29 +2361,6 @@ impl Config {
             .map(str::to_string)
     }
 
-    /// Whether the read-only 1Password Connect leg is enabled.
-    pub fn secrets_op_connect_read(&self) -> bool {
-        self.secrets.op_connect_read
-    }
-
-    /// Validated Connect server base URL from fleet.toml.
-    pub fn secrets_op_connect_url(&self) -> Option<String> {
-        self.secrets
-            .op_connect_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-    }
-
-    /// Connect bearer-token file path, resolved under $HOME.
-    pub fn secrets_op_connect_token_file(&self) -> Option<PathBuf> {
-        self.secrets
-            .op_connect_token_file
-            .as_deref()
-            .map(resolve_under_home)
-    }
-
     /// `~/.local/state/fleet` (or `$XDG_STATE_HOME/fleet`).
     pub fn state_dir() -> PathBuf {
         Self::state_dir_from(env_xdg_base("XDG_STATE_HOME"), &home_dir())
@@ -2555,58 +2471,6 @@ mod tests {
                 .to_string()
                 .contains("bws_organization_id")
         );
-    }
-
-    #[test]
-    fn op_connect_read_config_is_off_by_default_and_accepts_explicit_opt_in() {
-        // Oracle (#13950): the embedded Connect reader is opt-in; a
-        // valid URL and token-file path enable only the read source.
-        let (_dir, path) = write_temp("");
-        let cfg = Config::load_from(&path).unwrap();
-        assert!(!cfg.secrets.op_connect_read);
-
-        let (_dir, path) = write_temp(
-            "[secrets]\nop_connect_read = true\nop_connect_url = \"https://connect.example\"\nop_connect_token_file = \".config/1password/connect-token\"\n",
-        );
-        let cfg = Config::load_from(&path).unwrap();
-        assert!(cfg.secrets.op_connect_read);
-        assert_eq!(
-            cfg.secrets.op_connect_url.as_deref(),
-            Some("https://connect.example")
-        );
-        assert_eq!(
-            cfg.secrets.op_connect_token_file.as_deref(),
-            Some(".config/1password/connect-token")
-        );
-    }
-
-    #[test]
-    fn op_connect_read_config_requires_a_safe_url_and_token_file() {
-        // Oracle (#13950): opt-in fails closed unless it has both
-        // connection inputs; remote plaintext Connect URLs are refused.
-        for (config, expected) in [
-            (
-                "[secrets]\nop_connect_read = true\nop_connect_token_file = \"token\"\n",
-                "op_connect_url",
-            ),
-            (
-                "[secrets]\nop_connect_read = true\nop_connect_url = \"https://connect.example\"\n",
-                "op_connect_token_file",
-            ),
-            (
-                "[secrets]\nop_connect_read = true\nop_connect_url = \"http://connect.example\"\nop_connect_token_file = \"token\"\n",
-                "HTTPS",
-            ),
-        ] {
-            let (_dir, path) = write_temp(config);
-            assert!(
-                Config::load_from(&path)
-                    .unwrap_err()
-                    .to_string()
-                    .contains(expected),
-                "configuration should reject missing/unsafe Connect input: {config}"
-            );
-        }
     }
 
     #[test]

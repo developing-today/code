@@ -1,0 +1,56 @@
+[1mdiff --git a/pkgs/id/crates/id-web/src/markdown.rs b/pkgs/id/crates/id-web/src/markdown.rs[m
+[1mindex 07e25d646b16..1233939d423f 100644[m
+[1m--- a/pkgs/id/crates/id-web/src/markdown.rs[m
+[1m+++ b/pkgs/id/crates/id-web/src/markdown.rs[m
+[36m@@ -2804,6 +2804,51 @@[m [mmod tests {[m
+         }[m
+     }[m
+ [m
+[32m+[m[32m    #[test][m
+[32m+[m[32m    fn test_image_alt_literal_markdown_characters_roundtrip() {[m
+[32m+[m[32m        let original = r"![literal \~\~strike\~\~ and \&amp; and \&#65;](/x.png)";[m
+[32m+[m[32m        let expected_alt = r"literal \~\~strike\~\~ and \&amp; and \&#65;";[m
+[32m+[m
+[32m+[m[32m        let doc = markdown_to_prosemirror(original);[m
+[32m+[m[32m        let img = &doc["content"][0]["content"][0];[m
+[32m+[m[32m        assert_eq!(img["attrs"]["alt"], expected_alt, "stored literal alt");[m
+[32m+[m
+[32m+[m[32m        let saved = prosemirror_to_markdown(&doc).expect("save converts");[m
+[32m+[m[32m        let reparsed = markdown_to_prosemirror(&saved);[m
+[32m+[m[32m        assert_eq!([m
+[32m+[m[32m            reparsed["content"][0]["content"][0]["attrs"]["alt"],[m
+[32m+[m[32m            expected_alt,[m
+[32m+[m[32m            "literal tildes and entity-like text survive save and reparse"[m
+[32m+[m[32m        );[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    #[test][m
+[32m+[m[32m    fn test_image_alt_nested_destinations_with_spaces_roundtrip() {[m
+[32m+[m[32m        for (original, expected_alt) in [[m
+[32m+[m[32m            ([m
+[32m+[m[32m                "![link [text](<two words>)](/x.png)\n",[m
+[32m+[m[32m                "link [text](<two words>)",[m
+[32m+[m[32m            ),[m
+[32m+[m[32m            ([m
+[32m+[m[32m                "![image ![nested](<two words>)](/x.png)\n",[m
+[32m+[m[32m                "image ![nested](<two words>)",[m
+[32m+[m[32m            ),[m
+[32m+[m[32m        ] {[m
+[32m+[m[32m            let doc = markdown_to_prosemirror(original);[m
+[32m+[m[32m            let img = &doc["content"][0]["content"][0];[m
+[32m+[m[32m            assert_eq!(img["attrs"]["alt"], expected_alt, "stored alt for {original}");[m
+[32m+[m
+[32m+[m[32m            let saved = prosemirror_to_markdown(&doc).expect("save converts");[m
+[32m+[m[32m            assert_eq!(saved.trim(), original.trim(), "round-trip for {original}");[m
+[32m+[m[32m            let reparsed = markdown_to_prosemirror(&saved);[m
+[32m+[m[32m            assert_eq!([m
+[32m+[m[32m                reparsed["content"][0]["content"][0]["attrs"]["alt"],[m
+[32m+[m[32m                expected_alt,[m
+[32m+[m[32m                "spaced nested destination survives save and reparse for {original}"[m
+[32m+[m[32m            );[m
+[32m+[m[32m        }[m
+[32m+[m[32m    }[m
+[32m+[m
+     #[test][m
+     fn test_image_alt_markup_pm_to_md() {[m
+         // #1417, save direction alone: a PM image whose alt attr is in[m

@@ -153,7 +153,6 @@ mod tests {
     };
 
     #[test]
-    #[expect(clippy::unwrap_used)]
     fn correction_preserves_declaration_and_prior_detector_evidence() {
         let correction = DetectorCorrection {
             supersedes: OLD.id,

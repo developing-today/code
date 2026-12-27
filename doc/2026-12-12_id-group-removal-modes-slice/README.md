@@ -5,25 +5,14 @@ Source design: `doc/2026-11-02T04-44-00Z_design_group_remove_modes/2026-11-02T04
 Depends on: group membership events. Unblocks: predictable moderation;
 content-on-removal policy (IDEA-0285 / #22342).
 
-## Shipped membership modes
+## Statement
 
-The [CLI][cli] implements `server-default`, `revoke`, `keep-prior`,
-`reassign-to-group` and `transfer`. These are **grant-disposition modes**,
-not content hide or purge commands. The [group log][action] resolves
-`ServerDefault` through the group's current removal policy before recording
-an event. It rejects a disallowed mode before that API records the removal.
-The recorded event carries the resolved mode, and the CLI reports that value.
+Removing a member from a group is not one operation. Today the effect of a
+remove call — on the member's content, on their history visibility, and on
+re-join — is implied by the call site. This slice makes removal modes
+explicit, named, and defaulted by server policy.
 
-[Local log tests][tests] pin the compatibility behavior: old serialized
-removals without a successor decode as `Revoke`; those with a successor
-decode as `Transfer(Member)`. Do not apply the proposal's default below to
-historical events. Membership removal alone does not establish any content
-visibility or purge behavior; that is tracked separately under #22342.
-
-## Proposed content moderation modes
-
-The following names describe content behavior proposed by this design. They
-are not aliases for the shipped CLI grant-disposition modes.
+## The modes (the contract this slice fixes)
 
 1. **`remove`** — membership ends; the member's existing content stays,
    attributed as before. This is the least destructive mode.
@@ -35,7 +24,7 @@ are not aliases for the shipped CLI grant-disposition modes.
    purged from the group. Irreversible; requires the strongest authority of
    the three modes and is never a default.
 
-## Proposed rules
+## Rules
 
 - **Server policy owns the default.** Each server publishes a removal policy
   naming the default mode per group kind; a remove call that names no mode
@@ -44,26 +33,24 @@ are not aliases for the shipped CLI grant-disposition modes.
 - **No silent escalation.** A caller may name a less destructive mode than
   the policy default freely; naming a more destructive mode requires the
   authority that mode requires, checked at apply time, not at plan time.
-- **Record the content decision separately.** A proposed content directive
-  would record the resolved visibility action independently of the existing
-  grant-disposition mode. Audit and visibility readers must not infer it
-  from the membership mode.
+- **The event records the mode.** The membership event emitted for a removal
+  carries the resolved mode verbatim, so every downstream surface (content
+  visibility, audit, re-join checks) reads one fact instead of re-deriving
+  intent from the call.
 - **Re-join is mode-independent.** Whether a removed member may re-join is a
   separate policy question; no mode implies a ban.
 
-## Proposed implementation steps
+## Implementation steps
 
-1. If content behavior is persisted, give it a separate optional directive.
-   Absence means no content visibility or purge action, including for
-   historical events. Do not change historical grant-disposition decoding:
-   `Revoke` without a successor, `Transfer(Member)` with one.
-2. Resolve proposed content defaults at the server boundary, separately from
-   the shipped grant-disposition policy.
+1. Add the mode enum to the membership event schema, defaulting absent modes
+   in historical events to `remove` (the least destructive reading).
+2. Thread the resolved mode through the remove executor; resolve defaults
+   from server policy at the server boundary.
 3. Gate `remove-and-purge` on its authority at apply; reject with an explicit
    rejection reason (never a silent downgrade to a lesser mode).
 4. Surface the resolved mode in group status/admin views.
 
-## Proposed content-moderation tests
+## Tests at the named layer
 
 - Policy-default resolution: a modeless remove under each published policy
   records the policy's mode in the emitted event.
@@ -78,7 +65,3 @@ are not aliases for the shipped CLI grant-disposition modes.
 This document plus the IDEA-0295 inventory update land in one PR referencing
 #22352. The inventory entry is updated in the same pass, per the issue's
 acceptance sketch.
-
-[cli]: ../../pkgs/id/crates/id-cli/src/cli/groups.rs
-[action]: ../../pkgs/id/crates/id-groups/src/groups/actions.rs
-[tests]: ../../pkgs/id/crates/id-groups/src/groups/log.rs

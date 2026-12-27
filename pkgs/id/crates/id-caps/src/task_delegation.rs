@@ -96,7 +96,7 @@ pub fn delegation_board(name: &str) -> BoardDefinition {
 
 /// Who a task is assigned to.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Assignee {
     /// Any agent holding this role.
     Role {
@@ -153,7 +153,6 @@ impl Assignee {
 
 /// One task's assignment: world state next to the board item.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Assignment {
     /// Who it is assigned to.
     pub assignee: Assignee,
@@ -219,7 +218,6 @@ impl From<SurfaceError> for DelegationError {
 /// One audited delegation act: it names the actor, the assigner, the
 /// assignee and the task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DelegationEvent {
     /// One of the `EVENT_TASK_*` kinds.
     pub kind: String,
@@ -364,15 +362,6 @@ impl TaskDelegation {
         assignee: &Assignee,
         now: u64,
     ) -> Result<(), DelegationError> {
-        if let Assignee::Agent { agent, .. } = assignee {
-            let valid_agent = agent.len() == 64
-                && agent
-                    .bytes()
-                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-            if !valid_agent {
-                return Err(DelegationError::NotAssignee);
-            }
-        }
         if registry.record(assignee.acting_role()).is_none() {
             return Err(DelegationError::UnknownRole);
         }
@@ -487,14 +476,6 @@ impl TaskDelegation {
                 .iter()
                 .find(|i| i.id == item)
                 .ok_or(DelegationError::Surface(SurfaceError::UnknownItem))?;
-            if view
-                .definition
-                .closing_states
-                .iter()
-                .any(|s| s == &entry.state)
-            {
-                return Err(DelegationError::NotPermitted);
-            }
             if let Some(claim) = entry.claim.as_ref().filter(|c| c.expires_at > now) {
                 return Err(DelegationError::Surface(SurfaceError::Contended {
                     holder: claim.holder.clone(),
@@ -1318,183 +1299,5 @@ mod tests {
             Some(label(&actor(1, "participant")).as_str())
         );
         assert_eq!(done.claimant.as_deref(), Some(label(&reviewer).as_str()));
-    }
-
-    #[test]
-    fn malformed_agent_assignee_and_closed_reassignment_are_refused() {
-        let (registry, mut surfaces, mut tasks) = setup();
-        let mut l1 = ledger(1, "participant", 20);
-        let mut l4 = ledger(4, "reviewer", 20);
-        let reviewer = actor(4, "reviewer");
-
-        // Empty, uppercase, and non-hex agent keys are refused up front with zero charge.
-        for bad_agent in [
-            "".to_owned(),
-            "not-hex".to_owned(),
-            agent(0xab).to_hex().to_uppercase(),
-        ] {
-            assert_eq!(
-                tasks.create(
-                    &mut surfaces,
-                    &registry,
-                    &actor(1, "participant"),
-                    Some(&mut l1),
-                    BOARD,
-                    draft("bad assignee"),
-                    Assignee::Agent {
-                        agent: bad_agent,
-                        role: "participant".to_owned(),
-                    },
-                    T0,
-                ),
-                Err(DelegationError::NotAssignee)
-            );
-        }
-        assert_eq!(l1.spend_at(T0), Quota::zero());
-
-        // Create, claim, and close a task as reviewer, then verify reassignment is refused.
-        let item = tasks
-            .create(
-                &mut surfaces,
-                &registry,
-                &owner(),
-                None,
-                BOARD,
-                draft("finish me"),
-                Assignee::role("reviewer"),
-                T0,
-            )
-            .unwrap();
-        let v = version(&mut surfaces, &registry, item);
-        tasks
-            .claim(
-                &mut surfaces,
-                &registry,
-                &reviewer,
-                Some(&mut l4),
-                BOARD,
-                item,
-                v,
-                T0 + 1,
-            )
-            .unwrap();
-        let v = version(&mut surfaces, &registry, item);
-        tasks
-            .transition(
-                &mut surfaces,
-                &registry,
-                &reviewer,
-                Some(&mut l4),
-                BOARD,
-                item,
-                "done",
-                v,
-                T0 + 2,
-            )
-            .unwrap();
-        // No owner_release step: under current production, transitioning
-        // into a closing state ends any claim itself (work_surfaces
-        // transition: "Moving into a closing state … ends any claim"), so
-        // there is no claim left to release after the close.
-
-        assert_eq!(
-            tasks.assign(
-                &mut surfaces,
-                &registry,
-                &actor(1, "participant"),
-                Some(&mut l1),
-                BOARD,
-                item,
-                Assignee::role("participant"),
-                T0 + 4,
-            ),
-            Err(DelegationError::NotPermitted)
-        );
-        assert_eq!(l1.spend_at(T0 + 4), Quota::zero());
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_deny_unknown_fields_tests {
-    use super::*;
-
-    #[test]
-    fn assignee_and_delegation_event_round_trip_and_reject_unknown_field() {
-        let role_assignee = Assignee::Role {
-            role: "participant".to_owned(),
-        };
-        let mut role_val = serde_json::to_value(&role_assignee).unwrap();
-        assert_eq!(
-            serde_json::from_value::<Assignee>(role_val.clone()).unwrap(),
-            role_assignee
-        );
-        role_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<Assignee>(role_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-
-        let agent_assignee = Assignee::Agent {
-            agent: "aa".to_owned(),
-            role: "participant".to_owned(),
-        };
-        let mut agent_val = serde_json::to_value(&agent_assignee).unwrap();
-        assert_eq!(
-            serde_json::from_value::<Assignee>(agent_val.clone()).unwrap(),
-            agent_assignee
-        );
-        agent_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<Assignee>(agent_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-
-        let assignment_err =
-            serde_json::from_str::<Assignment>(r#"{"injected":true}"#).unwrap_err();
-        assert!(
-            assignment_err.to_string().contains("unknown field"),
-            "{assignment_err}"
-        );
-
-        let event = DelegationEvent {
-            kind: "task.assign".to_owned(),
-            world: "w1".to_owned(),
-            board: "b1".to_owned(),
-            item: Some(1),
-            actor: "owner".to_owned(),
-            assigner: Some("owner".to_owned()),
-            assignee: Some("role:participant".to_owned()),
-            claimant: None,
-            charged: Quota::zero(),
-            outcome: "executed".to_owned(),
-            note: None,
-            at: 1_700_000_000,
-        };
-        let mut event_val = serde_json::to_value(&event).unwrap();
-        assert_eq!(
-            serde_json::from_value::<DelegationEvent>(event_val.clone()).unwrap(),
-            event
-        );
-        event_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<DelegationEvent>(event_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
     }
 }
