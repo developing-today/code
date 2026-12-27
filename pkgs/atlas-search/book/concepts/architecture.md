@@ -148,12 +148,12 @@ walks the pipeline in order.
 
 The Rust workspace is `pkgs/atlas-search/`, four crates:
 
-| Crate          | Role                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `atlas-core`   | The engine as a library: search orchestration and the result envelope, the FTS and vector branches and their fusion, filters and sensitivity ceilings, the Turso and local backends, staging, classification, the promotion aggregator, shards, evaluation, traces and feedback. It also carries the helper binaries `atlas-classify`, `atlas-cold-roundtrip-verify`, `atlas-eval`, `atlas-github-comments`, and `atlas-sweep`. |
-| `atlas-embed`  | The Snowflake embedder: dynamically loaded ONNX Runtime, the model's own Unigram tokenizer, CLS pooling, full-768 output. It knows nothing about queries or prompts; that policy lives in atlas-core.                                                                                                                                                                                                                           |
-| `atlas-proto`  | The wire contract: serde types only — no HTTP, no storage, no search policy — shared by the service and the via-service CLI client so their definitions cannot drift. It also carries the versioned query-parameter defaults both sides read.                                                                                                                                                                                   |
-| `atlas-search` | The binary: the one-shot CLI, the via-service client, and `serve` mode, plus the `atlas-stage` staging tool.                                                                                                                                                                                                                                                                                                                    |
+| Crate          | Role                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `atlas-core`   | The engine as a library: search orchestration and the result envelope, the FTS and vector branches and their fusion, filters and sensitivity ceilings, the Turso and local backends, staging, classification, the promotion aggregator, shards, evaluation, traces and feedback. It also carries the helper binaries `atlas-classify`, `atlas-eval`, `atlas-github-comments`, and `atlas-sweep`. |
+| `atlas-embed`  | The Snowflake embedder: dynamically loaded ONNX Runtime, the model's own Unigram tokenizer, CLS pooling, full-768 output. It knows nothing about queries or prompts; that policy lives in atlas-core.                                                                                                                                                                                            |
+| `atlas-proto`  | The wire contract: serde types only — no HTTP, no storage, no search policy — shared by the service and the via-service CLI client so their definitions cannot drift. It also carries the versioned query-parameter defaults both sides read.                                                                                                                                                    |
+| `atlas-search` | The binary: the one-shot CLI, the via-service client, and `serve` mode, plus the `atlas-stage` staging tool.                                                                                                                                                                                                                                                                                     |
 
 Two further implementations shadow these. `atlas_search.py`, kept in the same
 package, is the production Python implementation the Rust was ported from; it
@@ -213,12 +213,9 @@ boundaries, in the order data crosses them:
    no Turso token, no shard list. Fan-out, embedding, and merging live in the
    fleet search service, which the Worker calls over a tunnel hostname with a
    Cloudflare Access service token, presenting its own client token as the
-   `cf-worker` identity (ceiling `personal`). The Worker pins the `personal`
-   upper bound and `hosted-per-user` disclosure context as compile-time
-   constants, optionally narrows `/mcp` callers to `shareable` and/or scoped
-   `corpora` via `AGENT_POLICY` (#8625, #16880), and verifies the service's
-   reported `effective_ceiling` and `effective_corpora` before any result enters
-   its cache.
+   `cf-worker` identity (ceiling `personal`). The Worker pins that ceiling
+   and its disclosure context as compile-time constants and verifies the
+   service's reported effective ceiling before any result enters its cache.
 7. **The output boundary.** Even after retrieval, results pass the disclosure
    check: the destination surface's ceiling intersects the caller's, and
    cached or paged payloads inherit the filter because the served set is

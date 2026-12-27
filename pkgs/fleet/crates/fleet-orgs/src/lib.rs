@@ -7,7 +7,6 @@
 //! their `Link` headers, so a sync sees every installation.
 
 pub mod cli;
-pub mod drift;
 pub mod github;
 pub mod jwt;
 pub mod link;

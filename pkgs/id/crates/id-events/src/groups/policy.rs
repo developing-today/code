@@ -60,29 +60,10 @@ impl RemoveSuccessor {
             Self::Actor => SuccessorKind::Actor,
         }
     }
-
-    /// Whether any embedded successor key is non-zero (role-resolved variants are always valid).
-    #[must_use]
-    pub const fn has_valid_key(self) -> bool {
-        match self {
-            Self::Member(key) | Self::Designated(key) => {
-                let mut i = 0;
-                while i < key.len() {
-                    if key[i] != 0 {
-                        return true;
-                    }
-                    i += 1;
-                }
-                false
-            }
-            Self::Admin | Self::Actor => true,
-        }
-    }
 }
 
 /// Options specific to a transfer removal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TransferOpts {
     /// The successor that receives the removed member's grants.
     pub successor: RemoveSuccessor,
@@ -120,7 +101,6 @@ impl RemoveMode {
 
 /// Group policy for explicit member-removal modes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RemovePolicy {
     /// Concrete modes callers may request. `ServerDefault` is not a concrete mode.
     pub allowed_modes: Vec<RemoveModeKind>,
@@ -174,8 +154,7 @@ impl RemovePolicy {
             && self.allowed_modes.contains(&default_kind)
             && match self.default_mode {
                 RemoveMode::Transfer(opts) => {
-                    opts.successor.has_valid_key()
-                        && self.allowed_successors.contains(&opts.successor.kind())
+                    self.allowed_successors.contains(&opts.successor.kind())
                 }
                 RemoveMode::ServerDefault => false,
                 _ => true,
@@ -192,8 +171,7 @@ impl RemovePolicy {
         self.allowed_modes.contains(&kind)
             && match mode {
                 RemoveMode::Transfer(opts) => {
-                    opts.successor.has_valid_key()
-                        && self.allowed_successors.contains(&opts.successor.kind())
+                    self.allowed_successors.contains(&opts.successor.kind())
                 }
                 RemoveMode::ServerDefault => false,
                 _ => true,
@@ -253,7 +231,6 @@ pub enum Delegation {
 
 /// A key-agreement scheme and its version (design §8.7). A policy with no scheme has `None`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Scheme {
     /// The scheme's name.
     pub name: String,
@@ -261,21 +238,9 @@ pub struct Scheme {
     pub version: u32,
 }
 
-impl Scheme {
-    /// Whether this scheme carries a non-empty, trimmed, control-free name and version `>= 1`.
-    #[must_use]
-    pub fn is_valid(&self) -> bool {
-        self.version >= 1
-            && !self.name.is_empty()
-            && self.name == self.name.trim()
-            && !self.name.chars().any(char::is_control)
-    }
-}
-
 /// Which role may change roles and the policy record. Only Admin may, so the field is a rule and
 /// not a choice: [`Policy::is_valid`] refuses any other value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RoleRules {
     /// The least role that may change roles and policy.
     pub change: Role,
@@ -283,7 +248,6 @@ pub struct RoleRules {
 
 /// A group's policy record.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Policy {
     /// The most members the group may have. `None` means no cap. Only an Admin may change it.
     pub member_cap: Option<usize>,
@@ -356,7 +320,6 @@ impl Policy {
         self.roles.change == Role::Admin
             && self.member_cap.is_none_or(|cap| cap >= 1)
             && !matches!(self.history, History::Recent(0))
-            && self.scheme.as_ref().is_none_or(Scheme::is_valid)
             && self.remove_policy.is_valid()
     }
 }
@@ -528,174 +491,5 @@ mod tests {
             ..Policy::default()
         };
         assert!(one_epoch.is_valid());
-    }
-
-    #[test]
-    fn test_remove_policy_rejects_zero_key_transfer_successors() {
-        let policy = RemovePolicy::default();
-        assert!(!policy.allows(RemoveMode::Transfer(TransferOpts {
-            successor: RemoveSuccessor::Member([0; 32]),
-        })));
-        assert!(!policy.allows(RemoveMode::Transfer(TransferOpts {
-            successor: RemoveSuccessor::Designated([0; 32]),
-        })));
-
-        let zero_default_member = RemovePolicy {
-            default_mode: RemoveMode::Transfer(TransferOpts {
-                successor: RemoveSuccessor::Member([0; 32]),
-            }),
-            ..RemovePolicy::default()
-        };
-        assert!(!zero_default_member.is_valid());
-
-        let zero_default_designated = RemovePolicy {
-            default_mode: RemoveMode::Transfer(TransferOpts {
-                successor: RemoveSuccessor::Designated([0; 32]),
-            }),
-            ..RemovePolicy::default()
-        };
-        assert!(!zero_default_designated.is_valid());
-    }
-
-    #[test]
-    fn test_policy_validates_scheme_name_and_version() {
-        let valid = Policy {
-            scheme: Some(Scheme {
-                name: "mls".to_owned(),
-                version: 1,
-            }),
-            ..Policy::default()
-        };
-        assert!(valid.is_valid());
-
-        for bad_scheme in [
-            Scheme {
-                name: String::new(),
-                version: 1,
-            },
-            Scheme {
-                name: "   ".to_owned(),
-                version: 1,
-            },
-            Scheme {
-                name: " mls ".to_owned(),
-                version: 1,
-            },
-            Scheme {
-                name: "mls\n1".to_owned(),
-                version: 1,
-            },
-            Scheme {
-                name: "mls".to_owned(),
-                version: 0,
-            },
-        ] {
-            let policy = Policy {
-                scheme: Some(bad_scheme),
-                ..Policy::default()
-            };
-            assert!(!policy.is_valid());
-        }
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_deny_unknown_fields_tests {
-    use super::*;
-
-    #[test]
-    fn policy_and_sub_structs_round_trip_and_reject_unknown_field() {
-        let transfer = TransferOpts {
-            successor: RemoveSuccessor::Member([0x11; 32]),
-        };
-        let mut transfer_val = serde_json::to_value(transfer).unwrap();
-        assert_eq!(
-            serde_json::from_value::<TransferOpts>(transfer_val.clone()).unwrap(),
-            transfer
-        );
-        transfer_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<TransferOpts>(transfer_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-
-        let remove_policy = RemovePolicy::default();
-        let mut rp_val = serde_json::to_value(&remove_policy).unwrap();
-        assert_eq!(
-            serde_json::from_value::<RemovePolicy>(rp_val.clone()).unwrap(),
-            remove_policy
-        );
-        rp_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<RemovePolicy>(rp_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-
-        let scheme = Scheme {
-            name: "mls".to_owned(),
-            version: 1,
-        };
-        let mut scheme_val = serde_json::to_value(&scheme).unwrap();
-        assert_eq!(
-            serde_json::from_value::<Scheme>(scheme_val.clone()).unwrap(),
-            scheme
-        );
-        scheme_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<Scheme>(scheme_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-
-        let role_rules = RoleRules {
-            change: Role::Admin,
-        };
-        let mut rr_val = serde_json::to_value(role_rules).unwrap();
-        assert_eq!(
-            serde_json::from_value::<RoleRules>(rr_val.clone()).unwrap(),
-            role_rules
-        );
-        rr_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<RoleRules>(rr_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-
-        let policy = Policy::default();
-        let mut policy_val = serde_json::to_value(&policy).unwrap();
-        assert_eq!(
-            serde_json::from_value::<Policy>(policy_val.clone()).unwrap(),
-            policy
-        );
-        policy_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<Policy>(policy_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
     }
 }

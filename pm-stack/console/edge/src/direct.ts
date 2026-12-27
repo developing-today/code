@@ -34,7 +34,6 @@ import type { Json } from "../../../../pkgs/fleet/hosted-worker/src/queue-valida
 import type { Config } from "../../src/config.ts";
 import type { EdgeConfig } from "../../src/edge-proto.ts";
 import { OpError } from "../../src/errors.ts";
-import { githubAppInstallationToken } from "./github-app-auth.ts";
 import { type Fetch, Ops, type Run, type RunResult } from "../../src/ops.ts";
 import { Plan } from "../../src/plan.ts";
 import { timed } from "../../src/timed.ts";
@@ -110,9 +109,6 @@ export const READ_FROM: Record<(typeof DIRECT_READ_SECTIONS)[number], Outward["t
 
 export interface DirectSecrets {
   githubToken?: string;
-  githubAppId?: string;
-  githubAppPrivateKey?: string;
-  githubAppInstallationId?: string;
   queueToken?: string;
   /** The PM stack's own bridge credential (#14373): minted on the
    * bridge for service:pm-stack, held here as a Worker secret (put
@@ -719,15 +715,13 @@ async function ghApi(
   argv: string[],
   stdin: string | undefined,
   token: string | undefined,
-  appAuth: { appId?: string; privateKey?: string; installationId?: string } | undefined,
   fetchImpl: Fetch,
   origin: string,
   seen?: (call: Outward) => void,
   memory?: GitHubMemory,
   now: () => number = Date.now,
 ): Promise<RunResult> {
-  const appConfigured = Boolean(appAuth?.appId || appAuth?.privateKey || appAuth?.installationId);
-  if (!token && !appConfigured) throw new OpError(502, "the edge has no GitHub token");
+  if (!token) throw new OpError(502, "the edge has no GitHub token");
   let method = "GET";
   let path = "";
   const fields: [string, string][] = [];
@@ -784,21 +778,11 @@ async function ghApi(
     // The answer and its body, within the time; and no timer left
     // running after (see `timed`).
     got = await timed(GITHUB_ASK_MS, async (signal) => {
-      const authToken = appConfigured
-        ? await githubAppInstallationToken(
-            appAuth?.appId ?? "",
-            appAuth?.privateKey ?? "",
-            appAuth?.installationId ?? "",
-            fetchImpl as unknown as typeof fetch,
-            now,
-          )
-        : token;
-      if (!authToken) throw new OpError(502, "the edge has no GitHub token");
       const res = await fetchImpl(url, {
         method,
         headers: {
           accept: "application/vnd.github+json",
-          authorization: `Bearer ${authToken}`,
+          authorization: `Bearer ${token}`,
           // The Workers runtime supplies no User-Agent of its own, and
           // GitHub requires one: without it every direct call is refused.
           "user-agent": "pm-console-edge",
@@ -1153,11 +1137,6 @@ export function edgeRun(config: Config, secrets: DirectSecrets, fetchImpl: Fetch
         rest.slice(1),
         opts?.stdin,
         secrets.githubToken,
-        {
-          appId: secrets.githubAppId,
-          privateKey: secrets.githubAppPrivateKey,
-          installationId: secrets.githubAppInstallationId,
-        },
         fetchImpl,
         origin,
         secrets.seen,
@@ -1205,7 +1184,6 @@ export function directConfig(edge: EdgeConfig): Config {
     devicesFile: "",
     edgeUrl: null,
     edgeKeyFile: "",
-    edgeEnrollCode: null,
     edgeDoneFile: "",
     machineName: "",
     decisionsFile: "",
@@ -1223,14 +1201,7 @@ export interface DirectClasses {
   work: Work;
   plan: Plan;
   trends: Trends;
-  /** File a task through the queue's enqueue verb, straight into the
-   * queue's store. With `wait`, a task that is filed new is filed
-   * already waiting (src/filing.ts `waiting`), in the same write, and
-   * the answer says so. */
-  queueEnqueue(
-    packet: unknown,
-    wait?: QueueWait,
-  ): Promise<{ code: number; stdout: string; stderr: string; waiting?: boolean }>;
+  queueEnqueue(packet: unknown): Promise<{ code: number; stdout: string; stderr: string }>;
   /** The Questions discovery section (#13491): the decision sets the
    * decision-events Worker holds, each with its state, read from the
    * Worker itself. Throws when this edge holds no decision-events
@@ -1264,10 +1235,7 @@ export function directClasses(edge: EdgeConfig, options: DirectOptions): DirectC
   const ops = new Ops(config, edgeRun(config, options, fetchImpl, queueAct), options.seen ? queueFetch : fetchImpl);
   const clock = options.now ? () => new Date((options.now as () => number)()) : undefined;
   const work = new Work(ops, undefined, clock);
-  const queueEnqueue = async (
-    packet: unknown,
-    wait?: QueueWait,
-  ): Promise<{ code: number; stdout: string; stderr: string; waiting?: boolean }> => {
+  const queueEnqueue = async (packet: unknown): Promise<{ code: number; stdout: string; stderr: string }> => {
     // Only the synchronous verb's read set is staged locally. Decisions about
     // dedupe, identity, revival and label bands still belong to that verb.
     const { fields, encode, stmt, query, pipeline, decode } = queueWire(config, options, fetchImpl);
@@ -1345,13 +1313,7 @@ export function directClasses(edge: EdgeConfig, options: DirectOptions): DirectC
         // shared hosted verb has not ported that rule yet. Conservatively hand
         // these candidates back to the machine rather than revive done work.
         // Failed/cancelled predecessors still use the shared revival path.
-        // Triage is native's own exception (#16349): a triage re-filing over
-        // completed triage is a reassessment, never absorbed, and files a
-        // fresh task linked to its predecessor, which is what the shared
-        // verb does with any finished predecessor. So completed rows send
-        // only other kinds of work back to a machine. An owner's reply on
-        // a prompt whose work is finished is the case that matters here.
-        if (payload.kind !== "triage" && raw.some((row) => row.status === "done")) {
+        if (raw.some((row) => row.status === "done")) {
           return { code: 1, stdout: "", stderr: "queue enqueue requires native completed-work dedupe" };
         }
         const snapshot = raw.map(decode);
@@ -1364,40 +1326,13 @@ export function directClasses(edge: EdgeConfig, options: DirectOptions): DirectC
             stderr: String(response.error ?? "queue enqueue refused"),
           };
         }
-        const made = response.row as unknown as TaskRow;
+        const task = response.row as unknown as TaskRow;
         const metadata = {
           warnings: response.warnings,
           ...(response.work_identity_collision ? { work_identity_collision: response.work_identity_collision } : {}),
           ...(response.revived_from ? { revived_from: response.revived_from } : {}),
         };
-        // A task that was already there is the answer as it stands: what
-        // the owner named to wait for is not laid on work someone has.
-        if (made.id !== -1) {
-          return {
-            code: 0,
-            stdout: JSON.stringify({ queued: false, ...metadata }),
-            stderr: "",
-            ...(wait ? { waiting: false } : {}),
-          };
-        }
-        // Filed waiting: the verb's row, left as the block verb leaves a
-        // task, and that verb's event after the enqueue's own.
-        const asObject = (value: unknown) =>
-          value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, Json>) : {};
-        const task: TaskRow = wait
-          ? ({
-              ...made,
-              ...wait.row,
-              progress: { ...asObject(made.progress), ...wait.mark },
-              result: { ...asObject(made.result), ...wait.mark },
-            } as TaskRow)
-          : made;
-        const events = [
-          ...(await store.allEvents()),
-          ...(wait
-            ? [{ worker_id: "pm-console", task_id: -1, kind: "blocked", detail: wait.event, created_at: wait.at }]
-            : []),
-        ];
+        if (task.id !== -1) return { code: 0, stdout: JSON.stringify({ queued: false, ...metadata }), stderr: "" };
         // Optimistic read-set guard: no matching row may have appeared,
         // disappeared or changed since the read. A lost race re-runs the verb
         // against fresh state; this covers identity races as well as dedupe.
@@ -1420,7 +1355,7 @@ export function directClasses(edge: EdgeConfig, options: DirectOptions): DirectC
           { stmt: insert, condition: { type: "ok", step: 0 } },
         ];
         const insertedId = `(SELECT max(id) FROM tasks WHERE queue = ? AND dedupe_key IS ?)`;
-        for (const event of events) {
+        for (const event of await store.allEvents()) {
           let detailSql = "?";
           const detailArgs: unknown[] = [JSON.stringify(event.detail)];
           if (event.kind === "revived_by") {
@@ -1459,12 +1394,7 @@ export function directClasses(edge: EdgeConfig, options: DirectOptions): DirectC
           throw new Error("queue store returned an invalid enqueue batch");
         }
         if (resultBatch.step_results[1].affected_row_count === 1) {
-          return {
-            code: 0,
-            stdout: JSON.stringify({ queued: true, ...metadata, ...(wait ? { waiting: true } : {}) }),
-            stderr: "",
-            ...(wait ? { waiting: true } : {}),
-          };
+          return { code: 0, stdout: JSON.stringify({ queued: true, ...metadata }), stderr: "" };
         }
       }
       return { code: 1, stdout: "", stderr: "queue enqueue lost concurrent writes; retry the request" };
@@ -1482,10 +1412,9 @@ export function directClasses(edge: EdgeConfig, options: DirectOptions): DirectC
   const questionSets = async (): Promise<QuestionsDiscovery> => {
     const source = options.decisionEvents;
     if (!source) throw new Error("the decision-events Worker is not configured on this edge");
-    const via = (source.fetch ?? fetchImpl) as Fetch;
     const workerFetch: Fetch = async (url, init) => {
       try {
-        const res = await via(url, init);
+        const res = await fetchImpl(url, init);
         options.seen?.({ to: "worker", write: false, status: res.status });
         return res;
       } catch (error) {
@@ -1663,22 +1592,6 @@ class ActStore extends FixtureQueueStore {
   }
 }
 
-/** What a task filed waiting carries over the enqueue verb's row
- * (src/filing.ts `waiting`): the columns the block verb sets, what it
- * merges into progress and result, and its event. */
-export interface QueueWait {
-  row: {
-    status: string;
-    blocked_deps: Json;
-    dep_next_recheck_at: string;
-    dep_blocked_until: string;
-    dep_recheck_seconds: number;
-  };
-  mark: Record<string, Json>;
-  event: Record<string, Json>;
-  at: string;
-}
-
 export type QueueAct = (
   verb: "cancel" | "unblock",
   task: number,
@@ -1712,11 +1625,7 @@ export async function queueTaskAct(
       const store = new ActStore(before ? decode(before) : null);
       const response = await executeQueueVerb(store, verb, request, env);
       if (response.ok !== true) {
-        return {
-          code: Number(response.exit ?? 2),
-          stdout: "",
-          stderr: String(response.error ?? `queue ${verb} refused`),
-        };
+        return { code: Number(response.exit ?? 2), stdout: "", stderr: String(response.error ?? `queue ${verb} refused`) };
       }
       const answer = JSON.stringify({ task: taskId, action: verb });
       if (!store.touched) return { code: 0, stdout: answer, stderr: "" };

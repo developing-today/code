@@ -9,7 +9,7 @@ import {
   encodeCanonical,
   validateRecord,
   type CborValue,
-} from "../../../hosted-primitives/src/canonical-cbor.ts";
+} from "../src/canonical-cbor.ts";
 
 // The golden table is shared with the Rust suite
 // (crates/id-core/tests/canonical_cbor_vectors.rs): same logical
@@ -69,9 +69,11 @@ function fromFixture(value: FixtureValue): CborValue {
   }
 }
 
-const GOLDEN = SHARED_VECTORS.canonical_cbor.map(
-  ({ name, value, encoded_hex }) => [fromFixture(value), encoded_hex, name] as const,
-);
+const GOLDEN = SHARED_VECTORS.canonical_cbor.map(({ name, value, encoded_hex }) => [
+  fromFixture(value),
+  encoded_hex,
+  name,
+] as const);
 
 test("golden vectors encode and decode byte-exactly", () => {
   assert.equal(GOLDEN.length, 27, "shared canonical CBOR fixture retains every vector");
@@ -165,23 +167,4 @@ test("unknown critical fields reject and others tolerate", () => {
     knownFields: ["subject", "future_proof"],
     criticalFields: ["future_proof"],
   });
-});
-
-test("non-text record keys reject whatever the spec (#21556)", () => {
-  const record: CborValue = {
-    kind: "map",
-    value: [
-      [uint(0n), text("hidden")],
-      [text("subject"), text("content:abc")],
-    ],
-  };
-  for (const spec of [
-    { knownFields: ["subject"], criticalFields: ["subject", "future_proof"] },
-    { knownFields: ["subject"], criticalFields: [] },
-  ]) {
-    assert.throws(
-      () => validateRecord(record, spec),
-      (err: unknown) => err instanceof CborError && err.code === "NonTextRecordKey",
-    );
-  }
 });

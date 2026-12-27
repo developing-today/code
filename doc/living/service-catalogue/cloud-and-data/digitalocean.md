@@ -1,1 +1,0 @@
-../app-platforms/digitalocean.md

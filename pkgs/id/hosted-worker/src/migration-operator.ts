@@ -10,64 +10,6 @@ import { FailClosed, parseBindingId, parseJurisdiction } from "./routing.ts";
 const MAX_BODY_BYTES = 4096;
 const LEASE_TTL_MS = 60_000;
 const PATH_PREFIX = "/v1/internal/migrations/";
-const MAX_TOKEN_DIGEST_CACHE_ENTRIES = 8;
-
-const TEXT_ENCODER = new TextEncoder();
-const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
-const configuredTokenDigestCache = new Map<string, Uint8Array>();
-
-export interface MigrationOperatorStats {
-  requestsTotal: number;
-  authFailures: number;
-  bodyTooLargeRejections: number;
-  tokenDigestCacheHits: number;
-  tokenDigestCacheMisses: number;
-  tokenDigestCacheSize: number;
-  actions: {
-    start: number;
-    resume: number;
-    abort: number;
-  };
-}
-
-const operatorStats = {
-  requestsTotal: 0,
-  authFailures: 0,
-  bodyTooLargeRejections: 0,
-  tokenDigestCacheHits: 0,
-  tokenDigestCacheMisses: 0,
-  actions: {
-    start: 0,
-    resume: 0,
-    abort: 0,
-  },
-};
-
-/** Return a snapshot of isolate-local migration operator telemetry counters. */
-export function getMigrationOperatorStats(): MigrationOperatorStats {
-  return {
-    requestsTotal: operatorStats.requestsTotal,
-    authFailures: operatorStats.authFailures,
-    bodyTooLargeRejections: operatorStats.bodyTooLargeRejections,
-    tokenDigestCacheHits: operatorStats.tokenDigestCacheHits,
-    tokenDigestCacheMisses: operatorStats.tokenDigestCacheMisses,
-    tokenDigestCacheSize: configuredTokenDigestCache.size,
-    actions: { ...operatorStats.actions },
-  };
-}
-
-/** Reset isolate-local migration operator stats and token digest cache (intended for tests). */
-export function resetMigrationOperatorStats(): void {
-  operatorStats.requestsTotal = 0;
-  operatorStats.authFailures = 0;
-  operatorStats.bodyTooLargeRejections = 0;
-  operatorStats.tokenDigestCacheHits = 0;
-  operatorStats.tokenDigestCacheMisses = 0;
-  operatorStats.actions.start = 0;
-  operatorStats.actions.resume = 0;
-  operatorStats.actions.abort = 0;
-  configuredTokenDigestCache.clear();
-}
 
 export interface MigrationOperatorEnv {
   MIGRATION_OPERATOR_TOKEN?: string;
@@ -88,29 +30,14 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-async function configuredDigest(configured: string): Promise<Uint8Array> {
-  const cached = configuredTokenDigestCache.get(configured);
-  if (cached !== undefined) {
-    operatorStats.tokenDigestCacheHits++;
-    return cached;
-  }
-  operatorStats.tokenDigestCacheMisses++;
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(configured)));
-  if (configuredTokenDigestCache.size >= MAX_TOKEN_DIGEST_CACHE_ENTRIES) {
-    const oldestKey = configuredTokenDigestCache.keys().next().value;
-    if (oldestKey !== undefined) configuredTokenDigestCache.delete(oldestKey);
-  }
-  configuredTokenDigestCache.set(configured, digest);
-  return digest;
-}
-
 async function sameToken(candidate: string, configured: string): Promise<boolean> {
+  const encoder = new TextEncoder();
   const [left, right] = await Promise.all([
-    crypto.subtle.digest("SHA-256", TEXT_ENCODER.encode(candidate)),
-    configuredDigest(configured),
+    crypto.subtle.digest("SHA-256", encoder.encode(candidate)),
+    crypto.subtle.digest("SHA-256", encoder.encode(configured)),
   ]);
   const a = new Uint8Array(left);
-  const b = right;
+  const b = new Uint8Array(right);
   let difference = 0;
   for (let i = 0; i < a.length; i++) difference |= a[i]! ^ b[i]!;
   return difference === 0;
@@ -119,7 +46,6 @@ async function sameToken(candidate: string, configured: string): Promise<boolean
 async function bodyObject(req: Request): Promise<Record<string, unknown>> {
   const declared = req.headers.get("content-length");
   if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_BODY_BYTES)) {
-    operatorStats.bodyTooLargeRejections++;
     throw new FailClosed(413, "body_too_large", "migration operator request body exceeds 4096 bytes");
   }
   const reader = req.body?.getReader();
@@ -132,26 +58,20 @@ async function bodyObject(req: Request): Promise<Record<string, unknown>> {
       size += value.byteLength;
       if (size > MAX_BODY_BYTES) {
         await reader.cancel();
-        operatorStats.bodyTooLargeRejections++;
         throw new FailClosed(413, "body_too_large", "migration operator request body exceeds 4096 bytes");
       }
       chunks.push(value);
     }
   }
-  let bytes: Uint8Array;
-  if (chunks.length === 1) {
-    bytes = chunks[0]!;
-  } else {
-    bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
+  const bytes = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
   }
   let value: unknown;
   try {
-    value = JSON.parse(UTF8_DECODER.decode(bytes));
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
   } catch {
     throw new FailClosed(400, "invalid_body", "migration operator request body must be JSON");
   }
@@ -167,12 +87,7 @@ function exactKeys(value: Record<string, unknown>, keys: string[]): void {
   }
 }
 
-function responseRecord(record: {
-  migrationId: string | null;
-  phase: string;
-  jurisdiction: string;
-  routingEpoch: number;
-}) {
+function responseRecord(record: { migrationId: string | null; phase: string; jurisdiction: string; routingEpoch: number }) {
   return {
     migration_id: record.migrationId,
     phase: record.phase,
@@ -192,29 +107,22 @@ export async function handleMigrationOperatorRequest(
   try {
     const url = new URL(req.url);
     if (!url.pathname.startsWith(PATH_PREFIX)) return json({ error: "not_found" }, 404);
-    operatorStats.requestsTotal++;
     if (!migrationOperatorEnabled(env)) {
       throw new FailClosed(503, "migration_operator_disabled", "migration operator route is disabled");
     }
     const authorization = req.headers.get("authorization") ?? "";
     const match = /^Bearer (\S{1,4096})$/.exec(authorization);
     if (!match || !(await sameToken(match[1]!, env.MIGRATION_OPERATOR_TOKEN))) {
-      operatorStats.authFailures++;
       throw new FailClosed(401, "operator_auth_required", "a valid migration operator bearer token is required");
     }
-    if (req.method !== "POST")
-      throw new FailClosed(405, "method_not_allowed", "migration operator routes require POST");
+    if (req.method !== "POST") throw new FailClosed(405, "method_not_allowed", "migration operator routes require POST");
 
     const action = url.pathname.slice(PATH_PREFIX.length);
     if (action !== "start" && action !== "resume" && action !== "abort") {
       throw new FailClosed(404, "not_found", "no such migration operator route");
     }
-    operatorStats.actions[action]++;
     const body = await bodyObject(req);
-    exactKeys(
-      body,
-      action === "abort" ? ["binding_id", "migration_id"] : ["binding_id", "migration_id", "target_jurisdiction"],
-    );
+    exactKeys(body, action === "abort" ? ["binding_id", "migration_id"] : ["binding_id", "migration_id", "target_jurisdiction"]);
     if (typeof body.binding_id !== "string") {
       throw new FailClosed(400, "invalid_binding_id", "binding_id must be a minted 32-character hexadecimal ID");
     }
@@ -229,8 +137,7 @@ export async function handleMigrationOperatorRequest(
     }
     const migrationId = body.migration_id;
     const record = await ports.directory.findByBindingId(bindingId);
-    if (record == null)
-      throw new FailClosed(404, "directory_account_missing", "no hosted account record for this binding");
+    if (record == null) throw new FailClosed(404, "directory_account_missing", "no hosted account record for this binding");
 
     const run = {
       subjectKey: record.subjectKey,
@@ -246,18 +153,11 @@ export async function handleMigrationOperatorRequest(
     const targetJurisdiction = parseJurisdiction(
       typeof body.target_jurisdiction === "string" ? body.target_jurisdiction : null,
     );
-    if (
-      record.phase !== "stable" &&
-      (record.migrationId !== migrationId || record.jurisdictionPending !== targetJurisdiction)
-    ) {
+    if (record.phase !== "stable" && (record.migrationId !== migrationId || record.jurisdictionPending !== targetJurisdiction)) {
       throw new FailClosed(409, "migration_in_progress", "binding has a different migration or target in progress");
     }
     if (action === "resume" && record.phase === "stable" && record.jurisdiction !== targetJurisdiction) {
-      throw new FailClosed(
-        409,
-        "migration_not_in_progress",
-        "resume requires the requested migration to be in progress or already complete",
-      );
+      throw new FailClosed(409, "migration_not_in_progress", "resume requires the requested migration to be in progress or already complete");
     }
     const result = await driveMigration(ports, { ...run, targetJurisdiction });
     return json({ result: "complete", account: responseRecord(result) });

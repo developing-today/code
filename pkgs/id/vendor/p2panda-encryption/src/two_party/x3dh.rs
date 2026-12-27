@@ -94,7 +94,6 @@ pub fn x3dh_encrypt<KB: KeyBundle>(
     // SK = KDF(DH1 || DH2 || DH3 || DH4)
     let sk: [u8; 32] = {
         let salt = vec![0_u8; 32];
-        // hkdf-audit: info=KDF_INFO (X3DH shared-key domain)
         hkdf(&salt, &ikm, Some(KDF_INFO))?
     };
 
@@ -109,7 +108,6 @@ pub fn x3dh_encrypt<KB: KeyBundle>(
         buf
     };
 
-    // hkdf-audit: legacy=X3DH nonce output compatibility requires protocol review before relabeling
     let nonce: AeadNonce = hkdf(b"", &sk, None)?;
     let ciphertext = aead_encrypt(&sk, plaintext, nonce, Some(&ad))?;
 
@@ -164,7 +162,6 @@ pub fn x3dh_decrypt(
     // SK = KDF(DH1 || DH2 || DH3 || DH4)
     let sk: [u8; 32] = {
         let salt = vec![0_u8; 32];
-        // hkdf-audit: info=KDF_INFO (X3DH shared-key domain)
         hkdf(&salt, &ikm, Some(KDF_INFO))?
     };
 
@@ -178,7 +175,6 @@ pub fn x3dh_decrypt(
         buf
     };
 
-    // hkdf-audit: legacy=X3DH nonce output compatibility requires protocol review before relabeling
     let nonce: AeadNonce = hkdf(b"", &sk, None)?;
     let plaintext = aead_decrypt(&sk, &their_ciphertext.ciphertext, nonce, Some(&ad))?;
 

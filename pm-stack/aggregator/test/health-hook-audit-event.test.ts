@@ -44,18 +44,11 @@ describe("health-hook audit event (#9571)", () => {
     const dir = await mkdtemp(join(tmpdir(), "health-hook-events-"));
     try {
       const store = new EventsStore(join(dir, "events.json"));
-      // The list endpoint reads the hot stream. Keep both real incident
-      // timestamps inside the retention window regardless of the run date.
-      const recoveredAt = Date.now();
-      const down = healthHookAuditEvent({
-        source: "health-hook",
-        title: "OpenCode down",
-        stackHealth: { ...stackHealth, since: new Date(recoveredAt - 5 * 60_000).toISOString() },
-      });
+      const down = healthHookAuditEvent({ source: "health-hook", title: "OpenCode down", stackHealth });
       const up = healthHookAuditEvent({
         source: "health-hook",
         title: "OpenCode recovered",
-        stackHealth: { ...stackHealth, state: "up", since: new Date(recoveredAt).toISOString() },
+        stackHealth: { ...stackHealth, state: "up", since: "2026-11-21T12:05:00.000Z" },
       });
       if (!down || !up) throw new Error("health-hook events should be generated");
       await store.record(down);

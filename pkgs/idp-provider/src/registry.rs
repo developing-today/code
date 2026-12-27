@@ -183,10 +183,6 @@ pub struct Client {
     #[serde(default)]
     pub name: String,
     pub redirect_uris: Vec<String>,
-    /// Reviewed client-specific account -> tenancy binding links. Never
-    /// inferred from a door identifier, email address or login parameters.
-    #[serde(default)]
-    pub binding_ids: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -207,9 +203,6 @@ pub struct Account {
     pub account_id: String,
     #[serde(default)]
     pub display_name: String,
-    /// Verified email used only as a proposal signal for pending identity claims.
-    #[serde(default)]
-    pub email: Option<String>,
     /// The account's #1253 role set (owner / orchestrator / agent /
     /// read-only). Roles live on the account, not the door.
     pub roles: Vec<String>,
@@ -446,12 +439,6 @@ impl ProviderConfig {
 
     pub fn client(&self, client_id: &str) -> Option<&Client> {
         self.clients.iter().find(|c| c.client_id == client_id)
-    }
-
-    /// Only the code's client and resolved account can select this claim.
-    pub fn binding_id(&self, client: &str, account: &str) -> Option<&str> {
-        let value = self.client(client)?.binding_ids.get(account)?;
-        (!value.is_empty() && value.trim() == value).then_some(value.as_str())
     }
 
     pub fn is_allowlisted(&self, identity_key: &str) -> bool {

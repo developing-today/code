@@ -115,7 +115,6 @@ fn split_versioned(s: &str) -> Result<(&str, u32), AssetRefError> {
     Ok((name, parse_revision(rev)?))
 }
 
-#[collapse_debuginfo(yes)]
 macro_rules! name_type {
     ($(#[$doc:meta])* $ty:ident) => {
         name_type!($(#[$doc])* $ty, check_name);
@@ -170,7 +169,6 @@ name_type!(
     PartName
 );
 
-#[collapse_debuginfo(yes)]
 macro_rules! versioned_type {
     ($(#[$doc:meta])* $ty:ident, $name:ident: $name_ty:ty, $num:ident) => {
         $(#[$doc])*
