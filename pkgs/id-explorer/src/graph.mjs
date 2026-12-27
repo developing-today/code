@@ -1,6 +1,7 @@
 // Public-only graph. A descriptor ID never encodes where its bytes live.
 // Catalog references resolve only through the host's trusted inventory.
 import { MANIFEST, readChunkedObject, storeChunkedObject } from "../graph/chunks.mjs";
+import { createPullSource } from "../graph/read-pull.mjs";
 import { createBlake3 } from "../graph/blake3.mjs";
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 import { activity, appVerb, targets, relations, subjectOf } from "../community/action-record.mjs";
@@ -794,6 +795,13 @@ function chunkReader(db, bucket) {
       check(value && value.size === size, "Chunk unavailable", 503);
       return new Uint8Array(await value.arrayBuffer());
     },
+    async getFragment(hash, offset, length, size) {
+      const value = await bucket.get(chunkKey(hash), { range: { offset, length } });
+      check(value && value.size === size, "Chunk unavailable", 503);
+      const bytes = new Uint8Array(await value.arrayBuffer());
+      check(bytes.length === length, "Chunk fragment unavailable", 503);
+      return bytes;
+    },
   };
 }
 
@@ -842,12 +850,33 @@ async function promoteGraphObjects(db, bucket, blobs, actor, created, signal) {
   }
 }
 
-async function verifiedChunkStream(db, bucket, manifest, start, end, signal) {
+async function storedChunkFile(db, manifest) {
   const row = await db.prepare("SELECT body FROM objects WHERE id=?").bind(manifest.id).first();
   const file = row && JSON.parse(row.body);
   check(file && file.hash === manifest.root_hash && file.size === manifest.byte_len &&
     file.sources?.[0] === "id:chunks/v1/" + manifest.tree_root,
     "Stored descriptor failed verification", 503);
+  return file;
+}
+
+// Private adapter only. A host must grant access to the exact descriptor
+// before resolving any metadata. No HTTP route is registered here.
+export function graphChunkSource(db, bucket, { authorize, maxObjectBytes }) {
+  return createPullSource({
+    authorize, maxObjectBytes,
+    async lookup(object) {
+      await init(db);
+      const row = await db.prepare(
+        "SELECT id,root_hash,byte_len,tree_root FROM blob_manifests WHERE id=? AND mode='cdc-v1'",
+      ).bind(object).first();
+      check(row, "Unknown chunked object", 404);
+      return { file: await storedChunkFile(db, row), store: chunkReader(db, bucket) };
+    },
+  });
+}
+
+async function verifiedChunkStream(db, bucket, manifest, start, end, signal) {
+  const file = await storedChunkFile(db, manifest);
   const chunks = readChunkedObject(chunkReader(db, bucket), manifest.id, file,
     { start, end: end + 1, maxBytes: file.size, signal });
   // Fail closed before committing a 200/206 if the first chunk is corrupt.
@@ -3422,7 +3451,7 @@ async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
 
 // Names live on one shard so that a name has a single newest binding.
 const NAME_PARAMS = ["name", "names", "history", "version", "limit", "before"];
-async function graphNames(request, env, p, viewer) {
+async function graphNames(request, env, p, viewer, authority) {
   for (const key of p.keys()) check(NAME_PARAMS.includes(key) && p.getAll(key).length === 1, "Invalid name parameters");
   const db = resolveGraphShard(env, "names", { write: request.method === "POST" }).db;
   await init(db);
@@ -3445,7 +3474,7 @@ async function graphNames(request, env, p, viewer) {
       }
       return false;
     };
-    return json(await bindName(db, message, viewer, Date.now(), { check, exists }), 201);
+    return json(await bindName(db, message, viewer, Date.now(), { check, exists, authority }), 201);
   }
   const limit = number(p.get("limit") ?? "25", 50);
   const before = number(p.get("before") ?? String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER);
@@ -3470,7 +3499,7 @@ async function resolveReadShardForQuery(env, p) {
   return cfg.shards.map(s => s.db);
 }
 
-export async function graphResponse(request,env,actor=null,admit=null,committed=null) {
+export async function graphResponse(request,env,actor=null,admit=null,committed=null,authority=null) {
   try {
     const url=new URL(request.url), viewer=actor && !actor.guest?actor.id:null;
     const write=request.method==="POST";
@@ -3511,7 +3540,7 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
     check(env.GRAPH,"Public graph unavailable",503);
     // Gallery searches also filter by name. Only a query without a room is a graph name.
     if (url.searchParams.has("names") || (url.searchParams.has("name") && !url.searchParams.has("room"))) {
-      const result=await graphNames(request,env,url.searchParams,viewer);
+      const result=await graphNames(request,env,url.searchParams,viewer,authority);
       return actor?result:anonymous(result);
     }
     if (url.searchParams.has("directory")) {
