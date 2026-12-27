@@ -72,9 +72,9 @@ proptest! {
         prop_assert_eq!(decoded.object_id, object_id);
         prop_assert_eq!(decoded.resolves, resolves);
         prop_assert_eq!(decoded.parents, expected_parents);
-        prop_assert_eq!(decoded.body, body);
+        prop_assert_eq!(&decoded.body, &body);
         // Canonical re-encoding is idempotent.
-        prop_assert_eq!(decoded.encode(), encoded);
+        prop_assert_eq!(decoded.encode(), encoded.clone());
 
         // Wrong domain prefix fails.
         let mut wrong_domain = encoded.clone();
@@ -241,7 +241,7 @@ proptest! {
         prop_assert_eq!(store.heads(&obj_a), vec![v1, v2]);
         let stored = store.report(&report_id).unwrap();
         prop_assert_eq!(stored.status, ReportStatus::Open);
-        prop_assert_eq!(stored.report.base, vec![v0]);
+        prop_assert_eq!(&stored.report.base, &vec![v0]);
         let expected_key = stored.report.conflict_key();
         prop_assert_eq!(expected_key, conflict_key(&[v1, v2]));
 
