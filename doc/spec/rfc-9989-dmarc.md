@@ -22,23 +22,24 @@ RFC 9989 elevates DMARC to an IETF Standards Track protocol and replaces both RF
 
 Published as a DNS TXT record at `_dmarc.<domain>` (multiple character-strings MUST be concatenated in order). Unknown tags MUST be ignored.
 
-| Tag | Required / Default | Valid Values | Semantics |
-| --- | --- | --- | --- |
-| `v` | REQUIRED (must be first) | `DMARC1` (case-sensitive) | Protocol version; if absent, not first, or != `DMARC1`, ignore entire record |
-| `p` | RECOMMENDED (defaults to `none` if omitted with valid `rua`) | `none` / `quarantine` / `reject` | Domain Owner Assessment Policy for queried domain and fallback for subdomains |
-| `sp` | OPTIONAL | `none` / `quarantine` / `reject` | Assessment policy for existing subdomains of an Organizational Domain / PSD |
-| `np` | OPTIONAL | `none` / `quarantine` / `reject` | Assessment policy for non-existent subdomains (NXDOMAIN per RFC 8020); falls back to `sp`, then `p` |
-| `adkim` | OPTIONAL (default `r`) | `r` (relaxed) / `s` (strict) | DKIM Identifier Alignment mode |
-| `aspf` | OPTIONAL (default `r`) | `r` (relaxed) / `s` (strict) | SPF Identifier Alignment mode |
-| `psd` | OPTIONAL (default `u`) | `y` / `n` / `u` | `y`: PSD (MUST be set by PSOs); `n`: Organizational Domain (not PSD); `u`: unknown |
-| `t` | OPTIONAL (default `n`) | `y` / `n` | Test mode (`y` lowers effective enforcement by one level: `reject -> quarantine`, `quarantine -> none`, and signals special intermediary handling) |
-| `rua` | OPTIONAL | Comma-separated RFC 3986 URIs | Aggregate report destinations (Mail Receivers MUST support `mailto:`) |
-| `ruf` | OPTIONAL | Comma-separated RFC 3986 URIs | Failure report destinations (MUST NOT be published by multi-org PSDs) |
-| `fo` | OPTIONAL (default `0`) | Colon-separated `0`/`1` (mutually exclusive), `d`, `s` | Failure reporting options (ignored if `ruf` absent) |
+| Tag     | Required / Default                                           | Valid Values                                           | Semantics                                                                                                                                          |
+| ------- | ------------------------------------------------------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `v`     | REQUIRED (must be first)                                     | `DMARC1` (case-sensitive)                              | Protocol version; if absent, not first, or != `DMARC1`, ignore entire record                                                                       |
+| `p`     | RECOMMENDED (defaults to `none` if omitted with valid `rua`) | `none` / `quarantine` / `reject`                       | Domain Owner Assessment Policy for queried domain and fallback for subdomains                                                                      |
+| `sp`    | OPTIONAL                                                     | `none` / `quarantine` / `reject`                       | Assessment policy for existing subdomains of an Organizational Domain / PSD                                                                        |
+| `np`    | OPTIONAL                                                     | `none` / `quarantine` / `reject`                       | Assessment policy for non-existent subdomains (NXDOMAIN per RFC 8020); falls back to `sp`, then `p`                                                |
+| `adkim` | OPTIONAL (default `r`)                                       | `r` (relaxed) / `s` (strict)                           | DKIM Identifier Alignment mode                                                                                                                     |
+| `aspf`  | OPTIONAL (default `r`)                                       | `r` (relaxed) / `s` (strict)                           | SPF Identifier Alignment mode                                                                                                                      |
+| `psd`   | OPTIONAL (default `u`)                                       | `y` / `n` / `u`                                        | `y`: PSD (MUST be set by PSOs); `n`: Organizational Domain (not PSD); `u`: unknown                                                                 |
+| `t`     | OPTIONAL (default `n`)                                       | `y` / `n`                                              | Test mode (`y` lowers effective enforcement by one level: `reject -> quarantine`, `quarantine -> none`, and signals special intermediary handling) |
+| `rua`   | OPTIONAL                                                     | Comma-separated RFC 3986 URIs                          | Aggregate report destinations (Mail Receivers MUST support `mailto:`)                                                                              |
+| `ruf`   | OPTIONAL                                                     | Comma-separated RFC 3986 URIs                          | Failure report destinations (MUST NOT be published by multi-org PSDs)                                                                              |
+| `fo`    | OPTIONAL (default `0`)                                       | Colon-separated `0`/`1` (mutually exclusive), `d`, `s` | Failure reporting options (ignored if `ruf` absent)                                                                                                |
 
 ## 3. DNS Tree Walk Algorithm (Section 4.10)
 
 ### 3.1 Bounded Query Walk (Max 8 Queries)
+
 1. Query `_dmarc.<start_domain>` for TXT records; keep only records starting with `v=DMARC1`. If multiple valid DMARC records exist at a single node, discard all of them.
 2. If a single valid record remains and contains `psd=n` or `psd=y`, stop.
 3. Split the subject domain into `x` labels (numbered right-to-left).
@@ -47,13 +48,17 @@ Published as a DNS TXT record at `_dmarc.<domain>` (multiple character-strings M
 4. Repeat removing the left-most label until a `psd=n` / `psd=y` stop condition triggers or no labels remain.
 
 ### 3.2 Policy Discovery Precedence (Section 4.10.1)
+
 1. Author Domain (`p` tag applies).
 2. Organizational Domain of Author Domain (`sp` for existing subdomain, `np` for non-existent subdomain, else `p`).
 3. PSD of Author Domain (only when neither Author Domain nor Organizational Domain publishes a record).
+
 - If a discovered record lacks a valid `p` (or has an invalid `sp`/`np`), treat as `p=none` if a syntactically valid `rua` URI is present; otherwise apply no DMARC processing.
 
 ### 3.3 Organizational Domain Selection for Relaxed Alignment (Section 4.10.2)
+
 Inspect valid DMARC records found by the Tree Walk from longest to shortest domain:
+
 1. First record with `psd=n` -> that domain is the Organizational Domain.
 2. First record (other than the starting domain) with `psd=y` -> the domain **one label below** it is the Organizational Domain.
 3. Otherwise -> the valid record with the **fewest labels** is the Organizational Domain.

@@ -30,19 +30,21 @@ related_items:
 ## Mechanics, Protocols & State Models
 
 ### Native (`evdev`) vs. Browser Gamepad API Latency Pipeline
+
 Understanding where milliseconds accumulate prevents misattributing browser overhead to controller firmware:
 
-| Pipeline Stage | Native Linux (`evdev` / Raw Input) | Chromium Browser (`navigator.getGamepads()`) | Notes |
-| --- | --- | --- | --- |
-| Firmware Scan + USB Full-Speed Report (`1000 Hz`) | `0.76 ms` avg (XInput) / `0.91 ms` (PS5) | `0.76 ms` avg (XInput) | `GP2040-CE v0.7.12` (`inputlag.science` method) |
-| OS Kernel Input Delivery | `< 0.5 ms` (`evdev` interrupt -> poll) | `< 0.5 ms` (OS -> browser process) | Unthrottled on native desktop |
-| Browser Process Gamepad Poll | `0 ms` (bypassed) | `0`–`4 ms` (`2 ms` avg) | Chromium `kPollingIntervalMilliseconds = 4` (`~250 Hz` cap) |
-| Page Read / Frame Gate (`rAF`) | Game tick decoupled or vsync-aligned | `0`–`16.7 ms` (`60 Hz`) / `0`–`6.9 ms` (`144 Hz`) | `requestAnimationFrame` quantizes reads to monitor refresh |
-| Display Scanout + Frame Queue (~1.5 frames avg) | `~25 ms` (`60 Hz`) / `~10.4 ms` (`144 Hz`) | `~25 ms` (`60 Hz`) / `~10.4 ms` (`144 Hz`) | Upgrading `60 Hz -> 144 Hz` saves `~14.6 ms` vs. `~3.5 ms` for `125 Hz -> 1000 Hz` |
+| Pipeline Stage                                    | Native Linux (`evdev` / Raw Input)         | Chromium Browser (`navigator.getGamepads()`)      | Notes                                                                              |
+| ------------------------------------------------- | ------------------------------------------ | ------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Firmware Scan + USB Full-Speed Report (`1000 Hz`) | `0.76 ms` avg (XInput) / `0.91 ms` (PS5)   | `0.76 ms` avg (XInput)                            | `GP2040-CE v0.7.12` (`inputlag.science` method)                                    |
+| OS Kernel Input Delivery                          | `< 0.5 ms` (`evdev` interrupt -> poll)     | `< 0.5 ms` (OS -> browser process)                | Unthrottled on native desktop                                                      |
+| Browser Process Gamepad Poll                      | `0 ms` (bypassed)                          | `0`–`4 ms` (`2 ms` avg)                           | Chromium `kPollingIntervalMilliseconds = 4` (`~250 Hz` cap)                        |
+| Page Read / Frame Gate (`rAF`)                    | Game tick decoupled or vsync-aligned       | `0`–`16.7 ms` (`60 Hz`) / `0`–`6.9 ms` (`144 Hz`) | `requestAnimationFrame` quantizes reads to monitor refresh                         |
+| Display Scanout + Frame Queue (~1.5 frames avg)   | `~25 ms` (`60 Hz`) / `~10.4 ms` (`144 Hz`) | `~25 ms` (`60 Hz`) / `~10.4 ms` (`144 Hz`)        | Upgrading `60 Hz -> 144 Hz` saves `~14.6 ms` vs. `~3.5 ms` for `125 Hz -> 1000 Hz` |
 
 - **Measurement Trap**: Browser-based polling tests reading `navigator.getGamepads()` inside `requestAnimationFrame` measure the monitor's refresh rate (`~60 Hz` on a `60 Hz` display), not the USB bus. Even with a tight `MessageChannel` loop reading `Gamepad.timestamp`, Chromium's `4 ms` provider timer caps observable reports at `~250 Hz`—so a `1000 Hz` `GP2040-CE` stick can only be certified natively (`evdev` / hardware optical-electrical tester), never via a browser webpage.
 
 ### Tournament SOCD Cleaning Standards (Hardware vs. Game Code)
+
 **SOCD (Simultaneous Opposite Cardinal Directions)** occurs on all-button ("leverless" / Hit Box-style) controllers and keyboards when a player holds `Left + Right` or `Up + Down` simultaneously—states physically impossible on a mechanical arcade lever.
 
 - **GP2040-CE Built-In Modes**:
