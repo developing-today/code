@@ -163,7 +163,7 @@ struct JournalHeader {
 /// BEFORE `create_dir_all`, so the post-creation sync covers exactly the
 /// directories this open created. `Ok(None)` means nothing up to the
 /// filesystem root exists yet (the creation then fails loudly below).
-fn nearest_existing_ancestor(parent: &Path) -> Result<Option<PathBuf>> {
+pub(super) fn nearest_existing_ancestor(parent: &Path) -> Result<Option<PathBuf>> {
     let mut probe = Some(parent);
     while let Some(dir) = probe {
         if dir.try_exists()? {
@@ -181,7 +181,10 @@ fn nearest_existing_ancestor(parent: &Path) -> Result<Option<PathBuf>> {
 /// parent-directory fsync. Syncing stops before `existing_ancestor`, whose
 /// own entry was already durable. Failures propagate: a directory-sync
 /// failure must never report a successful creation.
-fn sync_created_journal_dirs(parent: &Path, existing_ancestor: Option<&Path>) -> Result<()> {
+pub(super) fn sync_created_journal_dirs(
+    parent: &Path,
+    existing_ancestor: Option<&Path>,
+) -> Result<()> {
     let mut dir = Some(parent);
     while let Some(current) = dir {
         if Some(current) == existing_ancestor {
@@ -366,7 +369,7 @@ impl FileJournal {
         )
     }
 
-    fn open_impl(
+    pub(super) fn open_impl(
         path: &Path,
         world_id: &str,
         max_bytes: u64,
@@ -540,7 +543,7 @@ impl FileJournal {
     /// an unrelated I/O error) before the corruption was reported.
     /// An unterminated line is torn only when nothing follows it;
     /// that is probed with a single byte, never a drain.
-    fn scan_entries<R: BufRead>(
+    pub(super) fn scan_entries<R: BufRead>(
         reader: &mut R,
         path: &Path,
     ) -> Result<(Vec<JournalEntry>, u64, bool)> {
