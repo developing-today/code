@@ -122,3 +122,38 @@ test("keyset pages survive changes to preceding rows without leaking private sav
   assert.deepEqual(page(query, admin).library, []);
   assert.equal(second.counts.atLeast.apps, 13);
 });
+
+test("a sparse intersection may continue after an empty page without skipping its next match", t => {
+  const seeds = Array.from({ length: 300 }, (_, i) => ({
+    id: "seed-" + String(i).padStart(3, "0"), name: "App " + i, kind: "app", namespace: "id",
+    title: i <= 128 ? "Blue" : "Red", primaryGenre: i >= 128 ? "arcade" : "logic",
+  }));
+  const { page } = fixture(t, seeds);
+  const query = { q: "blue", genre: "arcade" };
+  const first = page(query);
+  assert.deepEqual(first.listings, []);
+  assert.ok(first.nextCursor);
+  const second = page({ ...query, cursor: first.nextCursor });
+  assert.deepEqual(second.listings.map(row => row.id), ["seed-128"]);
+  assert.equal(second.nextCursor, null);
+  assert.equal(second.counts.atLeast.apps, 1);
+  assert.deepEqual(second.counts.query, { q:"blue", category:"", genre:"arcade" });
+  assert.throws(() => page({ ...query, cursor: first.nextCursor, genre:"logic" }), { status:400 });
+});
+
+test("cursor and query limits cannot bypass suspension of two releases sharing one object", t => {
+  const digest = "c".repeat(64);
+  const decision = { id:"content/raw-blake3-256." + "b".repeat(64), local:true,
+    scope:"object", operator:admin.id, rationale:"misattribution",
+    action:"suspend", sha256:digest, previous:null };
+  const { db, catalog, publish, page } = fixture(t, [], { localPackageDecision: () => decision });
+  publish("Garden A", "1", "c");
+  publish("Garden B", "2", "c");
+  const first = page({ q:"garden", limit:1 });
+  assert.equal(first.counts.atLeast.apps, 2);
+  db.transactionSync(() => catalog.applyPackageDecision(decision.id));
+  const next = page({ q:"garden", cursor:first.nextCursor });
+  assert.deepEqual(next.listings, []);
+  assert.equal(next.counts.atLeast.apps, 0);
+  assert.equal(page().counts.atLeast.variants, 0);
+});

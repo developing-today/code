@@ -194,6 +194,7 @@ export function selectPage(catalog, query, visible, now) {
     nextCursor: last ? encode(last.key) : null,
     counts: {
       scope: "Published listings visible to this server for this query",
+      query: { q: query.q ?? "", category: query.category ?? "", genre: query.genre ?? "" },
       observedAt: new Date(now).toISOString(),
       atLeast: { listings, apps, versions, variants },
     },
