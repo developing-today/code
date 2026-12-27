@@ -157,7 +157,7 @@ proptest! {
             prop_assert!(serving.serve_page(&ctx, &snapshot, 0).is_ok());
         }
         let refused = serving.serve_page(&ctx, &snapshot, 0);
-        prop_assert!(matches!(refused, Err(ServingRefusal::RateLimited { .. })));
+        prop_assert!(matches!(refused, Err(ServingRefusal::RateLimited { .. })), "expected RateLimited refusal");
     }
 }
 
