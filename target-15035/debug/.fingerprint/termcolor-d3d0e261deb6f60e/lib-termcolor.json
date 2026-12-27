@@ -1,1 +1,0 @@
-{"rustc":5453380456741987221,"features":"[]","declared_features":"[]","target":386963995487357571,"profile":11926785003450549200,"path":11415460624696453602,"deps":[],"local":[{"CheckDepInfo":{"dep_info":"debug/.fingerprint/termcolor-d3d0e261deb6f60e/dep-lib-termcolor","checksum":false}}],"rustflags":["-C","link-arg=-fuse-ld=lld"],"config":9396254390672932401,"compile_kind":0}
