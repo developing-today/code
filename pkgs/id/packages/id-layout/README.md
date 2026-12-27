@@ -79,6 +79,9 @@ inactive slots and count overlapping active areas separately.
 - **Responsive breakpoints**: `Layout.breakpoint_px` (`XL >= 1280`, `LG >= 1024`, `MD >= 640`, else `SM`) and `Layout.breakpoint_cols` (`XL >= 120`, `LG >= 90`, `MD >= 60`, else `SM`) classify viewports; `Layout.split_for_breakpoint(node, bp)` splits a layout into switchable `PageView` pages while preserving `slot_id` and `session_id`.
 - **JSON serialization**: `Layout.encode(node)` and `Layout.decode(str)` (`Try(LayoutNode, [InvalidJson])`) round-trip layout trees.
 
-## Unexported modules on disk
+## Track allocation
 
-`package.roc` currently exports only `Layout`. `FlexTrack.roc` exists in the package directory but is not yet exported in `package.roc`, and `tests/FlexTrack2320z.roc`, `tests/LayoutBoundary1820z.roc`, and `tests/LayoutPresets0526z.roc` are not yet wired into `tests/package.roc`.
+`FlexTrack` allocates space between tracks after deducting the gap.
+The consumer package includes `FlexTrack2320z` and checks the odd
+remainder explicitly. `LayoutBoundary1820z` and `LayoutPresets0526z`
+remain outside the test manifest.

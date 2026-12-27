@@ -1,7 +1,7 @@
 {
   "schema": "id.vm-bench-suite/v1",
   "schemaVersion": 1,
-  "generatedAtUtc": "2026-12-27T10:53:39Z",
+  "generatedAtUtc": "2026-12-27T16:23:44Z",
   "results": [
     {
       "schema": "id.vm-bench-result/v1",
@@ -36,31 +36,31 @@
         "memoryBytes": 16788353024,
         "osKernel": "Linux 6.18.65 x64",
         "runnerVersion": "node v22.23.5",
-        "gitRevision": "333cfc95c",
-        "startTimeUtc": "2026-12-27T10:53:39Z"
+        "gitRevision": "9b5c41b4b",
+        "startTimeUtc": "2026-12-27T16:23:44Z"
       },
       "timings": {
-        "coldLaunchMs": 6.564663,
-        "validateMs": 2.873577,
+        "coldLaunchMs": 9.468642,
+        "validateMs": 5.328521,
         "compileMs": 0,
-        "warmFrameP50Ms": 0.267824,
-        "warmFrameP95Ms": 0.840219,
-        "warmFrameP99Ms": 4.864986,
-        "warmFrameMaxMs": 7.859296,
-        "guestMs": 0.190539,
-        "guestP95Ms": 0.268521,
-        "abiMs": 0.002059,
-        "renderMs": 0.282668,
-        "snapshotMs": 6.293178,
-        "restoreMs": 7.897856,
-        "inputToVisibleMs": 0.476489,
+        "warmFrameP50Ms": 0.247156,
+        "warmFrameP95Ms": 0.495027,
+        "warmFrameP99Ms": 5.60216,
+        "warmFrameMaxMs": 10.697874,
+        "guestMs": 0.156146,
+        "guestP95Ms": 0.161052,
+        "abiMs": 0.001453,
+        "renderMs": 0.278553,
+        "snapshotMs": 5.594212,
+        "restoreMs": 2.764906,
+        "inputToVisibleMs": 0.437086,
         "audioUnderruns": 0,
         "frameDeadlineMisses": 0,
         "peakMemoryBytes": 24624,
         "fuelUsed": 552,
         "fuelLimit": 250000,
         "artifactBytes": 702,
-        "firstPlayableMs": 14.423959,
+        "firstPlayableMs": 17.586656,
         "cpuWallRatio": null
       },
       "remotePhases": {
@@ -83,9 +83,9 @@
       },
       "repetitions": 3,
       "p95SamplesMs": [
-        3.322221,
-        0.736933,
-        0.279477
+        0.495027,
+        0.439881,
+        3.11147
       ],
       "privacy": {
         "sanitized": true,

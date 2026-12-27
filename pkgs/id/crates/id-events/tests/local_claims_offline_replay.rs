@@ -78,9 +78,10 @@ fn tampered_jsonl_unknown_fields_control_chars_and_nfd_fail_closed() {
     let path = dir_unknown.path().join(FILE_NAME);
     let mut val: serde_json::Value =
         serde_json::from_str(std::fs::read_to_string(&path).unwrap().trim()).unwrap();
-    val.as_object_mut()
-        .unwrap()
-        .insert("scope".to_owned(), serde_json::Value::String("shared".to_owned()));
+    val.as_object_mut().unwrap().insert(
+        "scope".to_owned(),
+        serde_json::Value::String("shared".to_owned()),
+    );
     std::fs::write(&path, format!("{val}\n")).unwrap();
     assert_eq!(
         LocalClaims::open(dir_unknown.path()).unwrap_err().kind(),
@@ -182,7 +183,10 @@ fn clear_enforces_author_isolation_and_set_rejects_limit_and_nfc_violations() {
     );
     let long_name = "a".repeat(MAX_NAME_BYTES + 1);
     assert_eq!(
-        store.set(&alice, subj, &long_name, None).unwrap_err().kind(),
+        store
+            .set(&alice, subj, &long_name, None)
+            .unwrap_err()
+            .kind(),
         ErrorKind::InvalidInput
     );
     let long_value = "v".repeat(MAX_VALUE_BYTES + 1);

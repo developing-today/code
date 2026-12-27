@@ -21,10 +21,10 @@ SRP is designed for networks where multicast is inefficient, unscalable, or powe
 
 SRP defines two requester profiles tailored to network capabilities:
 
-| Variant | Registration Domain | Registrar Discovery | Transport & Spoofing Defense |
-| :--- | :--- | :--- | :--- |
-| Full-Featured Hosts (Section 3.1.1) | Configured manually or via DNS-SD Domain Enumeration (`r._dns-sd._udp`, RFC 6763 Section 11) | Find closest enclosing zone apex via SOA queries (RFC 8765 Section 6.1), then query `_dnssd-srp._tcp.<zone>` or `_dnssd-srp-tls._tcp.<zone>` SRV | TCP required; TLS (`_dnssd-srp-tls._tcp`) SHOULD be used when available (Opportunistic Privacy, RFC 7858); MUST NOT accept TCP Fast Open (RFC 7413) unless ingress spoofing is prevented |
-| Constrained Hosts / CNNs (Section 3.1.2) | Special-use domain `default.service.arpa.` (RFC 6761); registrar MAY rewrite to a broader scope | Network-specific provisioning (e.g., join-time configuration) or fixed IPv6 anycast address `2001:1::3/128` | UDP or TCP; UDP requires retransmission (RFC 1035, RFC 8085) and router-level ingress source-address filtering (BCP 38 / RFC 2827, RFC 7084) |
+| Variant                                  | Registration Domain                                                                             | Registrar Discovery                                                                                                                              | Transport & Spoofing Defense                                                                                                                                                             |
+| :--------------------------------------- | :---------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Full-Featured Hosts (Section 3.1.1)      | Configured manually or via DNS-SD Domain Enumeration (`r._dns-sd._udp`, RFC 6763 Section 11)    | Find closest enclosing zone apex via SOA queries (RFC 8765 Section 6.1), then query `_dnssd-srp._tcp.<zone>` or `_dnssd-srp-tls._tcp.<zone>` SRV | TCP required; TLS (`_dnssd-srp-tls._tcp`) SHOULD be used when available (Opportunistic Privacy, RFC 7858); MUST NOT accept TCP Fast Open (RFC 7413) unless ingress spoofing is prevented |
+| Constrained Hosts / CNNs (Section 3.1.2) | Special-use domain `default.service.arpa.` (RFC 6761); registrar MAY rewrite to a broader scope | Network-specific provisioning (e.g., join-time configuration) or fixed IPv6 anycast address `2001:1::3/128`                                      | UDP or TCP; UDP requires retransmission (RFC 1035, RFC 8085) and router-level ingress source-address filtering (BCP 38 / RFC 2827, RFC 7084)                                             |
 
 ## 3. SRP Update Structure and Instruction Rules
 
@@ -80,8 +80,8 @@ Every SRP Update MUST contain **exactly one** Host Description Instruction for a
 - **Response Honor & Clock Skew**: Registrars MUST echo an EDNS(0) Update Lease option in responses; requesters MUST adopt the registrar-granted lease times (whether shorter or longer), compute expiration from initial transmission time (while registrars compute from receipt time), and renew in advance per RFC 9664.
 - **Expiration Semantics**: Hostname lease expiry MUST simultaneously remove the hostname, all dependent service instances, and all `PTR` records pointing to them (retaining `KEY` RRs until `KEY-LEASE` expires). Registrars MUST also track per-service-instance leases to purge forgotten services.
 - **Explicit Removal (Section 3.2.5.5)**:
-  - *All services*: Send Host Description Instruction with `Delete All RRsets From A Name`, no `A`/`AAAA` adds, and `LEASE = 0` (`KEY-LEASE = 0` for permanent release, or nonzero to reserve the name). The registrar MUST delete all dependent service instances and `PTR` records.
-  - *Single service*: Send Service Description Instruction with `Delete All RRsets From A Name` and no `SRV`/`TXT` adds (SHOULD also include `PTR` delete; registrar MUST delete pointing `PTR`s regardless). Hostname is preserved and its lease is refreshed.
+  - _All services_: Send Host Description Instruction with `Delete All RRsets From A Name`, no `A`/`AAAA` adds, and `LEASE = 0` (`KEY-LEASE = 0` for permanent release, or nonzero to reserve the name). The registrar MUST delete all dependent service instances and `PTR` records.
+  - _Single service_: Send Service Description Instruction with `Delete All RRsets From A Name` and no `SRV`/`TXT` adds (SHOULD also include `PTR` delete; registrar MUST delete pointing `PTR`s regardless). Hostname is preserved and its lease is refreshed.
 
 ## 6. Security, Privacy, and Special-Use Domain Rules
 
@@ -92,12 +92,12 @@ Every SRP Update MUST contain **exactly one** Host Description Instruction for a
 
 ## 7. IANA Registrations (Section 10)
 
-| Registry | Entry / Value | Notes |
-| :--- | :--- | :--- |
-| Special-Use Domain Names & Locally-Served DNS Zones | `service.arpa.` (`SERVICE.ARPA.`) | Delegated; Transport-Independent Locally-Served Zone |
-| `service.arpa.` Subdomain Registry (new, Standards Action / IESG Approval) | `default.service.arpa.` | Default domain for SRP Updates |
-| Service Name and Transport Protocol Port Number Registry | `dnssd-srp` (`tcp`), `dnssd-srp-tls` (`tcp`) | Port Number: None; Service Code: None |
-| IANA IPv6 Special-Purpose Address Registry | `2001:1::3/128` | DNS-SD SRP Anycast Address (Source/Dest/Forwardable/Globally Reachable: True; Reserved-by-Protocol: False) |
+| Registry                                                                   | Entry / Value                                | Notes                                                                                                      |
+| :------------------------------------------------------------------------- | :------------------------------------------- | :--------------------------------------------------------------------------------------------------------- |
+| Special-Use Domain Names & Locally-Served DNS Zones                        | `service.arpa.` (`SERVICE.ARPA.`)            | Delegated; Transport-Independent Locally-Served Zone                                                       |
+| `service.arpa.` Subdomain Registry (new, Standards Action / IESG Approval) | `default.service.arpa.`                      | Default domain for SRP Updates                                                                             |
+| Service Name and Transport Protocol Port Number Registry                   | `dnssd-srp` (`tcp`), `dnssd-srp-tls` (`tcp`) | Port Number: None; Service Code: None                                                                      |
+| IANA IPv6 Special-Purpose Address Registry                                 | `2001:1::3/128`                              | DNS-SD SRP Anycast Address (Source/Dest/Forwardable/Globally Reachable: True; Reserved-by-Protocol: False) |
 
 ## 8. Conformance Checklist
 

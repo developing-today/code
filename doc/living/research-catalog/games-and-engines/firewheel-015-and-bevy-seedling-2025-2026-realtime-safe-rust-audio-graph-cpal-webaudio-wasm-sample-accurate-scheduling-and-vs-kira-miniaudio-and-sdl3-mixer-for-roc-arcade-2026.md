@@ -14,6 +14,7 @@ Crucially for **ROC Arcade**, even though Firewheel's roadmap aligns closely wit
 ## 2. Architecture & Real-Time Guarantees
 
 ### 2.1 Lock-Free Directed Acyclic Graph (DAG) & `collector`
+
 Firewheel models audio routing as an arbitrary **Directed Acyclic Graph** supporting both one-to-many sends and many-to-one buses ([`github.com/BillyDM/firewheel`](https://github.com/BillyDM/firewheel), [`docs.rs/firewheel`](https://docs.rs/firewheel)):
 
 - **Zero mutexes on the audio thread**: All parameter changes, graph updates, and scheduled events cross the main-thread -> audio-thread boundary via lock-free ring buffers (`ringbuf 0.5` + `portable-atomic`) (`ContextQueue`).
@@ -23,17 +24,19 @@ Firewheel models audio routing as an arbitrary **Directed Acyclic Graph** suppor
 - **Stream fault tolerance**: Handles OS audio device hot-swaps (such as unplugging headphones or switching Bluetooth headsets on Android/desktop) without crashing or stalling the game loop.
 
 ### 2.2 Backends: `cpal`, `rtaudio`, and Wasm `web_audio`
+
 Firewheel decouples the audio graph (`firewheel-core` / `firewheel-graph`) from OS audio stream backends:
 
-| Backend Crate | Platforms | Key Strength | Build / Operational Trade-Off |
-| :--- | :--- | :--- | :--- |
-| **`firewheel-cpal`** (`cpal 0.18`, default) | Windows, macOS, Linux, **Android, iOS, Wasm** | Broadest cross-platform reach, pure-Rust Cargo integration | Higher full-duplex input->output latency than RtAudio; waits for API selection before exposing device entities |
-| **`firewheel-rtaudio`** (`0.14.0`, `rtaudio 0.8.0`) | Windows, macOS, Linux desktop only | Low-latency **full-duplex** audio I/O; optional `jack_linux` and `asio` features | Requires **CMake**, `pkg-config`, `libasound2-dev`/`libpulse-dev` on Linux; no mobile or Wasm support |
-| **`web_audio` (via `bevy_seedling 0.8`–`0.9`)** | Browser **WebAssembly** | Simplified multi-threaded WebAudio (`AudioWorklet`) without manual `cfg` gating (`bevy run web -U multi-threading`) | Requires `SharedArrayBuffer` / COOP+COEP HTTP headers on hosting (e.g., Cloudflare Pages/Workers) |
+| Backend Crate                                       | Platforms                                     | Key Strength                                                                                                        | Build / Operational Trade-Off                                                                                  |
+| :-------------------------------------------------- | :-------------------------------------------- | :------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------- |
+| **`firewheel-cpal`** (`cpal 0.18`, default)         | Windows, macOS, Linux, **Android, iOS, Wasm** | Broadest cross-platform reach, pure-Rust Cargo integration                                                          | Higher full-duplex input->output latency than RtAudio; waits for API selection before exposing device entities |
+| **`firewheel-rtaudio`** (`0.14.0`, `rtaudio 0.8.0`) | Windows, macOS, Linux desktop only            | Low-latency **full-duplex** audio I/O; optional `jack_linux` and `asio` features                                    | Requires **CMake**, `pkg-config`, `libasound2-dev`/`libpulse-dev` on Linux; no mobile or Wasm support          |
+| **`web_audio` (via `bevy_seedling 0.8`–`0.9`)**     | Browser **WebAssembly**                       | Simplified multi-threaded WebAudio (`AudioWorklet`) without manual `cfg` gating (`bevy run web -U multi-threading`) | Requires `SharedArrayBuffer` / COOP+COEP HTTP headers on hosting (e.g., Cloudflare Pages/Workers)              |
 
 Sources: [`github.com/BillyDM/firewheel`](https://github.com/BillyDM/firewheel), [`lib.rs/crates/firewheel-rtaudio`](https://lib.rs/crates/firewheel-rtaudio), [`github.com/CorvusPrudens/bevy_seedling/releases`](https://github.com/CorvusPrudens/bevy_seedling/releases).
 
 ### 2.3 `bevy_seedling 0.9.0` Ergonomics & Diagnostics
+
 For Bevy-based hosts or tools, `bevy_seedling 0.9.0` (`~7.5K` SLoC, `MIT OR Apache-2.0`) exposes Firewheel nodes as Bevy ECS entities ([`docs.rs/bevy_seedling`](https://docs.rs/bevy_seedling/latest/bevy_seedling/)):
 
 - **Static & dynamic sampler pools** for zero-allocation arcade SFX polyphony.
@@ -51,14 +54,14 @@ For Bevy-based hosts or tools, `bevy_seedling 0.9.0` (`~7.5K` SLoC, `MIT OR Apac
 
 ## 4. Comparative Matrix: Firewheel vs. Kira, `miniaudio` & `SDL3_mixer`
 
-| Dimension | Firewheel `0.15` (+ `bevy_seedling 0.9`) | Kira | `miniaudio 0.11.26` | `SDL3_mixer 3.2.6` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Language & license** | Pure Rust (`MIT OR Apache-2.0`, Rust 2024) | Pure Rust (`MIT OR Apache-2.0`) | C single/split header (`MIT-0` / public domain) | C (`zlib`) |
-| **Audio graph model** | Arbitrary DAG (1-to-N, N-to-1) + custom DSP nodes + silence skipping | Tracks, sends, clocks, tweens (higher-level expressive music API) | Node graph + engine + raw device callbacks | Track-based mixer & audio graph |
-| **Real-time safety** | Lock-free ring buffers + deferred `collector` GC (zero mutexes) | Lock-free command queues | Lock-free ring buffers (manual C safety) | C callback threads |
-| **Wasm / Android story** | `cpal` (Android/iOS/Wasm) + `web_audio` multi-threaded Wasm (`AudioWorklet`) | `cpal` / WebAudio (historically tighter Wasm constraints) | Native AAudio (Android) + AudioWorklet (Emscripten/Wasm) | Native Android + Emscripten Wasm |
-| **Nix / hermetic build** | **High** (`cpal` pure Rust); `rtaudio` needs CMake/ALSA | **High** (pure Rust) | **High** (zero external deps, C compiler only) | Medium (SDL3 CMake toolchain) |
-| **Best fit for ROC Arcade** | **Primary Rust host mixer + custom chiptune/PCM DSP nodes** | Rhythm/musical-clock games needing rich tweened stems | C/Zig/Roc FFI hosts wanting zero Rust runtime overhead | Hosts already standardized on SDL3 + SDL3_image |
+| Dimension                   | Firewheel `0.15` (+ `bevy_seedling 0.9`)                                     | Kira                                                              | `miniaudio 0.11.26`                                      | `SDL3_mixer 3.2.6`                              |
+| :-------------------------- | :--------------------------------------------------------------------------- | :---------------------------------------------------------------- | :------------------------------------------------------- | :---------------------------------------------- |
+| **Language & license**      | Pure Rust (`MIT OR Apache-2.0`, Rust 2024)                                   | Pure Rust (`MIT OR Apache-2.0`)                                   | C single/split header (`MIT-0` / public domain)          | C (`zlib`)                                      |
+| **Audio graph model**       | Arbitrary DAG (1-to-N, N-to-1) + custom DSP nodes + silence skipping         | Tracks, sends, clocks, tweens (higher-level expressive music API) | Node graph + engine + raw device callbacks               | Track-based mixer & audio graph                 |
+| **Real-time safety**        | Lock-free ring buffers + deferred `collector` GC (zero mutexes)              | Lock-free command queues                                          | Lock-free ring buffers (manual C safety)                 | C callback threads                              |
+| **Wasm / Android story**    | `cpal` (Android/iOS/Wasm) + `web_audio` multi-threaded Wasm (`AudioWorklet`) | `cpal` / WebAudio (historically tighter Wasm constraints)         | Native AAudio (Android) + AudioWorklet (Emscripten/Wasm) | Native Android + Emscripten Wasm                |
+| **Nix / hermetic build**    | **High** (`cpal` pure Rust); `rtaudio` needs CMake/ALSA                      | **High** (pure Rust)                                              | **High** (zero external deps, C compiler only)           | Medium (SDL3 CMake toolchain)                   |
+| **Best fit for ROC Arcade** | **Primary Rust host mixer + custom chiptune/PCM DSP nodes**                  | Rhythm/musical-clock games needing rich tweened stems             | C/Zig/Roc FFI hosts wanting zero Rust runtime overhead   | Hosts already standardized on SDL3 + SDL3_image |
 
 ## 5. Concrete Recommendations for ROC Arcade (`#28437`)
 

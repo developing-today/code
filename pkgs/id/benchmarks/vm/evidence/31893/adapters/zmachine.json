@@ -1,7 +1,7 @@
 {
   "schema": "id.vm-bench-suite/v1",
   "schemaVersion": 1,
-  "generatedAtUtc": "2026-12-27T10:53:47Z",
+  "generatedAtUtc": "2026-12-27T16:23:51Z",
   "results": [
     {
       "schema": "id.vm-bench-result/v1",
@@ -36,31 +36,31 @@
         "memoryBytes": 16788353024,
         "osKernel": "Linux 6.18.65 x64",
         "runnerVersion": "node v22.23.5",
-        "gitRevision": "333cfc95c",
-        "startTimeUtc": "2026-12-27T10:53:47Z"
+        "gitRevision": "9b5c41b4b",
+        "startTimeUtc": "2026-12-27T16:23:51Z"
       },
       "timings": {
-        "coldLaunchMs": 3.621338,
-        "validateMs": 2.599627,
+        "coldLaunchMs": 4.419401,
+        "validateMs": 3.19723,
         "compileMs": 0,
-        "warmFrameP50Ms": 0.372986,
-        "warmFrameP95Ms": 0.885841,
-        "warmFrameP99Ms": 6.374637,
-        "warmFrameMaxMs": 25.759575,
-        "guestMs": 0.095675,
-        "guestP95Ms": 0.13986,
-        "abiMs": 0.001562,
-        "renderMs": 0.490938,
-        "snapshotMs": 0.746484,
-        "restoreMs": 0.538651,
-        "inputToVisibleMs": 0.589294,
+        "warmFrameP50Ms": 0.52938,
+        "warmFrameP95Ms": 2.179745,
+        "warmFrameP99Ms": 6.254435,
+        "warmFrameMaxMs": 21.095605,
+        "guestMs": 0.160008,
+        "guestP95Ms": 0.22009,
+        "abiMs": 0.001447,
+        "renderMs": 0.698667,
+        "snapshotMs": 1.069811,
+        "restoreMs": 0.596571,
+        "inputToVisibleMs": 0.861453,
         "audioUnderruns": 0,
         "frameDeadlineMisses": 0,
         "peakMemoryBytes": 1116,
         "fuelUsed": 13,
         "fuelLimit": 100000,
         "artifactBytes": 1116,
-        "firstPlayableMs": 29.380913,
+        "firstPlayableMs": 25.515006,
         "cpuWallRatio": null
       },
       "remotePhases": {
@@ -83,9 +83,9 @@
       },
       "repetitions": 3,
       "p95SamplesMs": [
-        1.198598,
-        0.477999,
-        0.4427
+        4.852917,
+        0.878763,
+        1.457983
       ],
       "privacy": {
         "sanitized": true,

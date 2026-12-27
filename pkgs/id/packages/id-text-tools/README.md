@@ -121,8 +121,9 @@ selection and edit, reject it or use an editor-specific rebase.
   - Constants & span/boundary helpers: `max_bytes` (`4096`), `is_empty`, `old_len`, `new_len`, `deleted_bytes` (`Span -> U64`), `inserted_bytes` (`Span -> U64`), `net_byte_delta` (`Span -> I64`, `inserted_bytes - deleted_bytes`), `map_offset` (translate a byte offset in `old` into `new`), `is_boundary`, `prefix_boundary`, `suffix_boundary`, `contained_window`, `snap_window` (smallest enclosing whole-scalar byte range), `between`, `apply_span` (reconstruct `new` from `old` via a `between` span), `invert` (symmetric undo span from an applied span and its original slice; applying it to `new` with `old` as source restores `old`), `replace_range`, `slice_exact`.
   - UTF-16 bridge helpers: `byte_to_utf16`, `utf16_to_byte`, `utf16_range_to_bytes`, `byte_range_to_utf16`, `utf16_len`.
 
-### Package export boundary and test entry list
+### Line wrapping
 
-- **Exposed package modules (`package.roc`)**: `package [AsciiWords, EditSpan] {}`.
-- **Unexposed sibling module in directory**: `LineWrap.roc` defines pure column-budget line-wrapping helpers (`Step`, `fits_width`, `clamp_column`, `remaining_columns`, `line_count_for_len`, `can_append_word`, `next_column_after_word`, `pad_columns`), but is not currently listed in `package.roc` and cannot be imported via `text.LineWrap` until exported.
-- **Test entry list (`tests/package.roc`)**: `package [Consumer] { text: "../package.roc" }`. Additional test module `tests/TextToolsBoundary1533z.roc` exists in `tests/` but is not yet listed in `tests/package.roc`.
+The package exports `AsciiWords`, `EditSpan` and `LineWrap`.
+`LineWrap` tracks a column budget, including the separator between words.
+The consumer suite covers exact fits, a wrap at the next column and zero
+width. `TextToolsBoundary1533z` remains outside the test manifest.

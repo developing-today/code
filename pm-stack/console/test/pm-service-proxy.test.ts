@@ -132,15 +132,39 @@ test("pmServiceProxyRoute fails closed on host, protocol, method, and binding er
   };
 
   // Wrong host / http protocol -> 404
-  expect((await pmServiceProxyRoute(new Request("https://evil.example/settings/mcpx-clients"), host, failing))?.status).toBe(404);
-  expect((await pmServiceProxyRoute(new Request("http://pm.security.cab/settings/mcpx-clients"), host, failing))?.status).toBe(404);
-  expect((await pmServiceProxyRoute(new Request("https://evil.example/api/mcpx/bootstrap/mint", { method: "POST" }), host, failing))?.status).toBe(404);
+  expect(
+    (await pmServiceProxyRoute(new Request("https://evil.example/settings/mcpx-clients"), host, failing))?.status,
+  ).toBe(404);
+  expect(
+    (await pmServiceProxyRoute(new Request("http://pm.security.cab/settings/mcpx-clients"), host, failing))?.status,
+  ).toBe(404);
+  expect(
+    (
+      await pmServiceProxyRoute(
+        new Request("https://evil.example/api/mcpx/bootstrap/mint", { method: "POST" }),
+        host,
+        failing,
+      )
+    )?.status,
+  ).toBe(404);
 
   // Disallowed methods -> 405
-  expect((await pmServiceProxyRoute(new Request(origin + "/settings/mcpx-clients", { method: "POST" }), host, failing))?.status).toBe(405);
-  expect((await pmServiceProxyRoute(new Request(origin + "/agent-credentials", { method: "DELETE" }), host, failing))?.status).toBe(405);
-  expect((await pmServiceProxyRoute(new Request(origin + "/api/mcpx/bootstrap/mint", { method: "GET" }), host, failing))?.status).toBe(405);
-  expect((await pmServiceProxyRoute(new Request(origin + "/api/agent-credentials", { method: "PATCH" }), host, failing))?.status).toBe(405);
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/settings/mcpx-clients", { method: "POST" }), host, failing))
+      ?.status,
+  ).toBe(405);
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/agent-credentials", { method: "DELETE" }), host, failing))
+      ?.status,
+  ).toBe(405);
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/api/mcpx/bootstrap/mint", { method: "GET" }), host, failing))
+      ?.status,
+  ).toBe(405);
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/api/agent-credentials", { method: "PATCH" }), host, failing))
+      ?.status,
+  ).toBe(405);
 
   // Missing binding -> 503 { error: "pm_service_unavailable" }
   const missingRes = await pmServiceProxyRoute(new Request(origin + "/api/mcpx/clients"), host);

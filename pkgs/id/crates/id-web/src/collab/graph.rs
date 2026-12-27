@@ -22,6 +22,7 @@ use super::{ContentMode, DocModel, StepSchema, check_steps_in_doc};
 pub mod carrier;
 pub mod catchup;
 pub mod directory;
+pub mod presence;
 
 /// Authorization requests presented only to the trusted embedding host.
 /// A graph reference, numeric editor client ID or open socket grants no access.
@@ -146,6 +147,7 @@ pub struct GraphDocument {
     owner: Option<[u8; 32]>,
     state: Mutex<View>,
     updates: broadcast::Sender<Arc<Update>>,
+    presence: presence::Hub,
     termination: watch::Sender<Option<catchup::EndReason>>,
 }
 
@@ -313,6 +315,7 @@ impl GraphDocument {
             owner,
             state: Mutex::new(state),
             updates: broadcast::channel(16).0,
+            presence: presence::Hub::new(),
             termination: watch::channel(None).0,
         };
         let mut state = document.lock()?;
@@ -391,10 +394,18 @@ impl GraphDocument {
     /// Commit one author-signed batch. A retry returns the original receipt
     /// without another broadcast. The receipt is the acknowledgment boundary.
     pub fn accept(&self, signed: &SignedBatch) -> Result<Batch> {
+        self.accept_scoped(signed, |_| true)
+    }
+
+    // Bind the transport identity and authorization lifetime to the same
+    // durable boundary as the author's write permission, including retries.
+    fn accept_scoped(
+        &self, signed: &SignedBatch, transport: impl Fn(&Batch) -> bool,
+    ) -> Result<Batch> {
         let mut state = self.lock()?;
         let (batch, _, _) = signed.decode()?;
         let authorized = |b: &Batch| {
-            permitted_author(self.owner, b)
+            transport(b) && permitted_author(self.owner, b)
                 && self.host.authorize(&self.descriptor, Access::Write(&self.session, b))
         };
         let mut next = None;

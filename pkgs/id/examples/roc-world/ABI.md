@@ -2,8 +2,10 @@
 
 This document specifies the byte-level boundary between an `id` world host and
 a Roc world compiled for Wasm32. Version 1 is the interface implemented by
-[`host/src/host.zig`](host/src/host.zig), [`platform.roc`](platform.roc) (and its
-capability-free `wasm32`-only sibling [`platform-pure.roc`](platform-pure.roc)),
+[`host/src/host.zig`](host/src/host.zig), [`platform.roc`](platform.roc) (its
+capability-free `wasm32`-only sibling [`platform-pure.roc`](platform-pure.roc),
+and the `#5957` negative-test fixture [`platform-no-caps.roc`](platform-no-caps.roc)
+which implements the v1 ABI without `RocCap`, `Term`, `Ui`, or `Line`),
 and the import-free guest runner in [`../../crates/id-worlds/src/sandbox.rs`](../../crates/id-worlds/src/sandbox.rs).
 The Roc platform's module-level functions are described in the
 [world-platform README](README.md).

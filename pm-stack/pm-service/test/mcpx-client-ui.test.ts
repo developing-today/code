@@ -70,15 +70,16 @@ test("the owner page is no-store, nonce bound, and has a parseable secret-handli
   // Verify showBootstrapSecret formats unix epoch seconds rather than rendering a raw number.
   const secretNode = { textContent: "" };
   const oneTimeNode = { hidden: true };
-  const copyNode = { focused: false, focus() { this.focused = true; } };
+  const copyNode = {
+    focused: false,
+    focus() {
+      this.focused = true;
+    },
+  };
   const nodes: Record<string, unknown> = { secret: secretNode, "one-time": oneTimeNode, copy: copyNode };
   const fnMatch = /function showBootstrapSecret\(record\) \{[\s\S]*?\n\}/.exec(script[2]);
   expect(fnMatch).not.toBeNull();
-  const showBootstrapSecret = new Function(
-    "el",
-    "date",
-    fnMatch![0] + "\nreturn showBootstrapSecret;",
-  )(
+  const showBootstrapSecret = new Function("el", "date", fnMatch![0] + "\nreturn showBootstrapSecret;")(
     (id: string) => nodes[id],
     (seconds: number) => new Date(seconds * 1000).toLocaleString(),
   ) as (record: { bootstrap_token: string; agent_id: string; expires_at: number }) => void;

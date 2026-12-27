@@ -27,13 +27,13 @@ To compute the COSE Key Thumbprint of a `COSE_Key`, implementations MUST execute
 
 The `kty` parameter (label `1`) MUST be present for every key type and MUST use its integer value from the IANA "COSE Key Types" registry (`tstr` values are NOT used).
 
-| Key Type | `kty` (label `1`) | Required Parameters (Label, CBOR Type) | Canonical Map Key Order |
-| :--- | :--- | :--- | :--- |
-| Octet Key Pair (`OKP`, Section 4.1) | `1` (`int`) | `crv` (`-1`, `int`), `x` (`-2`, `bstr`) | `1, -1, -2` |
-| Elliptic Curve (`EC2`, Section 4.2) | `2` (`int`) | `crv` (`-1`, `int`), `x` (`-2`, `bstr`), `y` (`-3`, `bstr`) | `1, -1, -2, -3` |
-| RSA Public Key (`RSA`, Section 4.3) | `3` (`int`) | `n` (`-1`, `bstr`), `e` (`-2`, `bstr`) | `1, -1, -2` |
-| Symmetric Key (`Symmetric`, Section 4.4) | `4` (`int`) | `k` (`-1`, `bstr`) | `1, -1` |
-| HSS-LMS Public Key (`HSS-LMS`, Section 4.5) | `5` (`int`) | `pub` (`-1`, `bstr`) | `1, -1` |
+| Key Type                                    | `kty` (label `1`) | Required Parameters (Label, CBOR Type)                      | Canonical Map Key Order |
+| :------------------------------------------ | :---------------- | :---------------------------------------------------------- | :---------------------- |
+| Octet Key Pair (`OKP`, Section 4.1)         | `1` (`int`)       | `crv` (`-1`, `int`), `x` (`-2`, `bstr`)                     | `1, -1, -2`             |
+| Elliptic Curve (`EC2`, Section 4.2)         | `2` (`int`)       | `crv` (`-1`, `int`), `x` (`-2`, `bstr`), `y` (`-3`, `bstr`) | `1, -1, -2, -3`         |
+| RSA Public Key (`RSA`, Section 4.3)         | `3` (`int`)       | `n` (`-1`, `bstr`), `e` (`-2`, `bstr`)                      | `1, -1, -2`             |
+| Symmetric Key (`Symmetric`, Section 4.4)    | `4` (`int`)       | `k` (`-1`, `bstr`)                                          | `1, -1`                 |
+| HSS-LMS Public Key (`HSS-LMS`, Section 4.5) | `5` (`int`)       | `pub` (`-1`, `bstr`)                                        | `1, -1`                 |
 
 - **EC2 Point Compression Rule (Section 4.2)**: Although RFC 9052 allows compressed elliptic curve points (`y` as `bool`), implementations adhering to RFC 9679 MUST use the **uncompressed** point representation (`y` as `bstr`). Compressed EC2 keys MUST be decompressed prior to thumbprint computation.
 - **Other Key Types (Section 4.6)**: Future key types rely on their defining specifications to identify required parameters beyond `kty`.
@@ -92,10 +92,10 @@ urn:ietf:params:oauth:ckt:<hash-name-string>:<base64url-thumbprint>
 
 ## 8. IANA Registrations (Section 8)
 
-| Registry | Name / URN | Key / Value | Reference |
-| :--- | :--- | :--- | :--- |
-| CWT Confirmation Methods (RFC 8747) | `ckt` (COSE Key SHA-256 Thumbprint) | Confirmation Key `5`, Value Type `binary string`, JWT Name `(none)` | RFC 9679 |
-| OAuth URI (RFC 6755) | `urn:ietf:params:oauth:ckt` | Common Name: `COSE Key Thumbprint URI` | RFC 9679 |
+| Registry                            | Name / URN                          | Key / Value                                                         | Reference |
+| :---------------------------------- | :---------------------------------- | :------------------------------------------------------------------ | :-------- |
+| CWT Confirmation Methods (RFC 8747) | `ckt` (COSE Key SHA-256 Thumbprint) | Confirmation Key `5`, Value Type `binary string`, JWT Name `(none)` | RFC 9679  |
+| OAuth URI (RFC 6755)                | `urn:ietf:params:oauth:ckt`         | Common Name: `COSE Key Thumbprint URI`                              | RFC 9679  |
 
 ## 9. Conformance Checklist
 

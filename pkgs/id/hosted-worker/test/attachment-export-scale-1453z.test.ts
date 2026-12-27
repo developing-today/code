@@ -16,7 +16,7 @@ function makeSource(ids: string[]) {
     backend: "turso" as const,
     db: {
       async execute(_stmt: { sql: string; args: (string | number)[] }) {
-        return { rows: ids.map((content_id) => ({ content_id })) };
+        return { rows: [...ids].sort().map((content_id) => ({ content_id })) };
       },
     },
   };
@@ -89,7 +89,7 @@ describe("attachment-export scale, metrics, and refusal invariants (1453z)", () 
       // replica indices 1 and 2 count as replicaReads; 0 is primary.
       assert.equal(res.value.metrics.replicaReads, 2);
       assert.ok(res.value.metrics.totalMs >= res.value.metrics.listMs);
-      assert.equal(res.value.export.objects.length, 3);
+      assert.deepEqual(res.value.export.objects.map((o) => o.contentId), [...ids].sort());
     }
 
     const plain = await exportAttachmentPage(makeSource(ids), plane, async (id) => makeGrant(id), { limit: 10 });

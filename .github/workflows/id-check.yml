@@ -415,8 +415,52 @@ jobs:
           path: flake-check.log
           if-no-files-found: ignore
 
+  # Lightweight contracts outside the flake and the hosted-worker package.
+  source-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - name: Test Sprite Studio contracts
+        run: node --test pkgs/id/apps/sprite-studio/studio/*.test.mjs
+      - name: Test CHIP-8, fantasy console, license and Roc contracts
+        run: |
+          python3 -I pkgs/id/apps/chip8/scripts/test_import_chip8_archive.py -v
+          python3 -I pkgs/id/platforms/fantasy-console/test_check_declarations.py -v
+          python3 -I pkgs/id/scripts/test_check_licenses.py -v
+          python3 -I pkgs/id/scripts/test_roc_app_ux_conformance.py -v
+          python3 -I pkgs/id/scripts/test_roc_package_modules.py -v
+      - name: Test collaboration graph schema
+        run: |
+          # Match the test's inline dependency metadata.
+          python3 -m venv "$RUNNER_TEMP/collab-graph"
+          "$RUNNER_TEMP/collab-graph/bin/python3" -m pip install 'jsonschema==4.25.1'
+          "$RUNNER_TEMP/collab-graph/bin/python3" -I pkgs/id/web/src/test-fixtures/test_collab_graph_schema.py -v
+
   # Dispatch-only coverage for suites outside the default Cargo members
   # and the sandboxed Playwright config. Keep nightly costs unchanged.
+  native-formats:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run ID wire and capture contract tests
+        working-directory: pkgs/id
+        run: cargo test --locked -p id-wire -p id-pcap --tests
+
   firmware-host:
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
