@@ -24,8 +24,11 @@ from a matching hash. Resolve mutable aliases before this step.
 
 The gate checks the complete authorized input set, deduplicates shared edges
 and binds all paths, edges, evidence IDs and digests into the recipe. Only
-regular Roc files under apps or packages and the two pinned platform inputs
-are eligible in this profile. The entry form check rejects obvious non-source
+regular Roc files under apps or packages, the two pinned platform inputs
+and individually pinned shared Roc World modules are eligible. The trusted
+service maps each allowed `examples/roc-world/` package file or uppercase
+module path to its exact graph ID in `worldModules`. No other platform or
+examples directory is eligible. The entry form check rejects obvious non-source
 input. Only a successful isolated compiler run can establish Roc validity.
 The recipe contains the exact argument vector. A fresh isolated filesystem
 must contain only the verified input files, pinned toolchain and bounded
