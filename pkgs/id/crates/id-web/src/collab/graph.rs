@@ -254,7 +254,9 @@ impl GraphDocument {
         current_head: &str,
         ceiling: &str,
     ) -> Result<Self> {
-        Self::restore(log, host, session, current_head, ceiling, None)
+        let doc = Self::restore(log, host, session, current_head, ceiling, None)?;
+        ensure!(doc.log.session_close(&doc.session, ceiling)?.is_none(), "session already closed");
+        Ok(doc)
     }
 
     /// Reopen an owner-only session. Require a valid signed note chain for
@@ -268,7 +270,24 @@ impl GraphDocument {
         ceiling: &str,
         owner: [u8; 32],
     ) -> Result<Self> {
-        Self::restore(log, host, session, current_head, ceiling, Some(owner))
+        let doc = Self::restore(log, host, session, current_head, ceiling, Some(owner))?;
+        ensure!(doc.log.session_close(&doc.session, ceiling)?.is_none(), "session already closed");
+        Ok(doc)
+    }
+
+    /// Rebuild a closed document for a currently authorized reader.
+    /// A replay returns only a verified view. It never installs a writer,
+    /// consumer stream or gossip grant for a retired session.
+    pub fn replay_closed(
+        log: Arc<DocumentLog>, host: Arc<dyn GraphHost>, session: Session,
+        current_head: &str, ceiling: &str, viewer: [u8; 32],
+    ) -> Result<View> {
+        let doc = Self::restore(log, host, session, current_head, ceiling, None)?;
+        doc.readable(&viewer)?;
+        ensure!(doc.log.session_close(&doc.session, ceiling)?.is_some(), "missing session close");
+        let view = doc.lock()?.clone();
+        doc.readable(&viewer)?;
+        Ok(view)
     }
 
     fn restore(

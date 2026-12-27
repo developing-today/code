@@ -22,6 +22,7 @@ fn editor(seed: u8) -> [u8;32] {
 impl GraphHost for Roster {
     fn authorize(&self, d: &Descriptor, access: Access<'_>) -> bool {
         match access {
+            Access::Open(s, first, _) if s.host == author(4) => first.head == d.origin,
             Access::Read(_, peer) => *peer == editor(10)
                 || (*peer == editor(11) && !self.denied.load(SeqCst)),
             other => self.policy.authorize(d, other),
@@ -151,4 +152,64 @@ async fn gossip_only_cursor_remove_and_revocation() -> Result<()> {
         rb.shutdown().await?;
         Ok::<_,anyhow::Error>(())
     }).await?
+}
+
+#[test]
+fn live_close_preserves_the_departed_reader_and_allows_only_read_only_replay() -> Result<()> {
+    use id_store::collab_graph::SessionClose;
+    use id_store::talk_page::verify_chain;
+
+    let f = Fixture::create("rich", None)?;
+    let (_, policy) = room(&f)?;
+    let session = Session { session: "closing".to_owned(), host: author(4), ..f.session.clone() };
+    let signer = ed25519_dalek::SigningKey::from_bytes(&[4;32]);
+    let open = || GraphDocument::open(
+        Arc::clone(&f.log), policy.clone(), session.clone(), &session.initial_head, "private",
+    );
+    let replay = |viewer| GraphDocument::replay_closed(
+        Arc::clone(&f.log), policy.clone(), session.clone(), &session.initial_head, "private", viewer,
+    );
+    let doc = open()?;
+    let (writer, observer) = (editor(10), editor(11));
+    doc.admit_editor(writer)?;
+    doc.admit_editor(observer)?;
+    publish(&doc, observer, spoof(), || true)?;
+    let signed = f.log.sign(&session, &key(10), &graph(5), &insert(0, 6, "!")?)?;
+    let through = doc.accept(&signed)?.through();
+    let participants = [writer, observer];
+    let close = SessionClose {
+        participants: &participants, opened_at: 5, closed_at: 15, ceiling: "private",
+        expected_through: Some(&through), expected_head: None,
+    };
+    let authorize = |s: &Session, class: &str, members: &[[u8;32]]| {
+        s == &session && s.host == author(4) && class == "private" && members == participants
+    };
+    assert!(replay(writer).is_err());
+    assert!(doc.record_session_close(&signer, close, authorize).is_err());
+    policy.denied.store(true, SeqCst);
+    doc.end_session(EndReason::Closed)?;
+    let other = ed25519_dalek::SigningKey::from_bytes(&[8;32]);
+    assert!(doc.record_session_close(&other, close, authorize).is_err());
+    assert!(doc.record_session_close(&signer, close, |_,_,_| false).is_err());
+    assert!(doc.record_session_close(&signer, SessionClose {
+        participants: &[writer], ..close
+    }, |_,_,_| true).is_err());
+    assert!(doc.record_session_close(&signer, SessionClose {
+        expected_through: None, ..close
+    }, authorize).is_err());
+    assert!(f.log.session_changelog(&session.doc, "private")?.is_empty());
+    let summary = doc.record_session_close(&signer, close, authorize)?;
+    assert!(summary == doc.record_session_close(&signer, close, authorize)?);
+    assert_eq!(summary.record.op_log.as_ref().map(|r| r.count), Some(1));
+    assert_eq!(summary.record.participants.len(), 2);
+    assert!(summary.record.participants.contains(&author(11)));
+    let entries = f.log.session_changelog(&session.doc, "private")?;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(verify_chain(summary.entry.signed().object_id(), None, &entries)?, Some(summary.entry.checkpoint()?));
+    assert!(open().is_err());
+    assert!(replay(observer).is_err());
+    let view = replay(writer)?;
+    assert_eq!(view.through.as_ref(), Some(&through));
+    assert_eq!(view.pm["content"][0]["content"][0]["text"], "hello!");
+    Ok(())
 }
