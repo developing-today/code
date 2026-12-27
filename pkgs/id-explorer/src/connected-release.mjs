@@ -1,5 +1,6 @@
 // Internal, per-account binding for publisher packages that are themselves
 // the exact admitted artifact. No user-upload or public serving entry point.
+import { verifyDemo } from "../player/isolation/release-demo.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
 
 /**
@@ -67,8 +68,21 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
       },
     });
   }
+  // The authenticated release manifest supplies the permitted demo IDs.
+  // The listing never trusts an uploaded success flag or guest-supplied ID.
+  async function checkDemo({ bytes = cached, record, signature }, id, raw) {
+    const permitted = () => !lease.signal.aborted && host.demoIds?.has(id) === true && refresh();
+    if (!permitted()) throw Error("demo-unavailable");
+    const { summary } = await verifyDemo({ bytes, record, signature }, {
+      ...host, status: active, releaseSignal: lease.signal,
+    }, id, raw);
+    const { expires } = JSON.parse(record);
+    if (!permitted() || host.signal?.aborted || summary.buildSha256 !== buildSha256 ||
+        Date.now() >= expires) throw Error("demo-unavailable");
+    return { summary, expires, signal: host.signal ? AbortSignal.any([host.signal, lease.signal]) : lease.signal };
+  }
   return Object.freeze({
-    run,
+    run, checkDemo,
     hasArtifact: () => cached !== undefined && refresh(),
     disconnect: () => withdraw("disconnected"),
   });

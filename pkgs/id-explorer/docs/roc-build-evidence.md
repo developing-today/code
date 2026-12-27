@@ -187,3 +187,19 @@ actual network transfers, cache state, first interaction and rendered
 frames. These stay missing in the offline worker-only probe. The Fleet
 Checklist smoke prints the measured stage distributions for both capture
 and verification.
+
+## Connected listing check
+
+For an internal listing, supply the trusted release manifest's exact demo
+file IDs as `demoIds` on the connected release host. Use a distinct
+connection per manifest. Disconnect the old connection if the release,
+viewer or manifest changes. Call `showDemoCheck` from the trusted host
+with a dedicated region, the connection, current admission and artifact,
+the selected ID and the demo bytes. The listing verifies the pinned ID
+and reruns the checks. It renders only the exact build hash, host labels
+and input counts. It discards stale results and clears evidence on
+withdrawal or expiry. Call the returned cleanup function when removing
+the listing. No public catalog or community execution route is enabled.
+
+Run `ID_OWNED_PLAYER=/path/to/player node test/listing-check-browser.mjs`
+from `pkgs/id-explorer` on Fleet with the owned catalog and Checklist.
