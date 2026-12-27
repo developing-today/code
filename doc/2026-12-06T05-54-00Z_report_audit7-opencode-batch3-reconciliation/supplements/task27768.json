@@ -1,0 +1,136 @@
+{
+  "task": {
+    "id": 27768,
+    "queue": "repo-health-code-pilot",
+    "title": "Reconcile AUDIT-7 OpenCode batch3 receipts and identify exact tracker residue (#13879)",
+    "priority": 70,
+    "status": "claimed",
+    "dedupe_key": "repo-health:v1:fix:developing-today/code:issue:13879:dispatch:13879c01",
+    "created_at": "2026-12-06T05:49:38Z",
+    "not_before": null,
+    "worker_id": "repo-worker-code",
+    "claimed_at": "2026-12-06T05:49:55Z",
+    "lease_until": "2026-12-06T09:49:55Z",
+    "lane_id": "oc-code-04",
+    "platform": null,
+    "attempts": 1,
+    "max_attempts": 3,
+    "claim_provider": null,
+    "claim_model": null,
+    "claim_variant": null,
+    "claim_session_id": null,
+    "resume_session_id": null,
+    "progress": {
+      "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+      "session_id_source": "assigned",
+      "launched_by": "repo-worker-code"
+    },
+    "payload": {
+      "schema": "repo-task/v1",
+      "kind": "ci_investigation",
+      "repo": "developing-today/code",
+      "problem": "The audit tracker was reopened after report PR20402 accidentally completed it. Live comments now report 192 prior receipts plus disjoint recovery reports of 20,20,18 rows; arithmetic is not a verified set-equality or repository-wide completion proof. Produce a durable source-backed coverage reconciliation without redoing completed audits.",
+      "priority_reason": "Low-priority audit closeout; restore concrete live coverage after the triage safety-net task, without duplicate audit slices or premature tracker closure.",
+      "evidence": [
+        "2026-12-06 live issue13879 is OPEN with priority/low, effort/l, kind/tracker, queue/queued, status/in-review and no hold label.",
+        "Comment7451752204 explicitly corrects unintended tracker completion by PR20402; merged SHA97adee91161f5db343e090c2519ca91e459098ee covers only 20 receipts.",
+        "Task27727 final11 reconciliation reported 192/250 receipts; recovery tasks27729/27730/27731 report the remaining 20/20/18 individually sourced rows.",
+        "Task27762 checked all live pilot statuses on 2026-12-06; no separate live task naming issue13879 was found.",
+        "Atlas public-surface search query_id 01a249e0-1e12-7735-af4a-c2eca5ccdfae: shareable context ceiling, personal caller ceiling, zero disclosed hits; no historical inference from the miss."
+      ],
+      "acceptance": [
+        "Read issue13879 and linked ledger/report artifacts from current main; honor holds and do not infer tracker completion from PR closure metadata.",
+        "Use doc/2026-12-06T04-02-00Z_report_audit7-opencode-final11/supplements/task21608.json and reconciliation-final.json in that same directory, merged by PR20394. Successor packets packet309.json/packet310.json/packet311.json there define exact recovery ranges. Pin current-main commit SHA.",
+        "Slice309 report exists at doc/2026-12-06T04-23-00Z_audit_audit7_opencode_slice309/2026-12-06T04-23-00Z_audit_audit7_opencode_slice309.md. Tasks27730/27731 have durable GitHub receipts in comments7451332276/7451260178 but no report files were located on main; recover source-backed report artifacts from those receipts rather than repeating audits.",
+        "Publish machine-checkable set difference, duplicate and count results: expected PR set vs uniquely source-backed receipts; check each expected PR has exactly one audit outcome label against live GitHub.",
+        "Fix only demonstrated ledger/index/label defects; never regenerate the already completed 58-row recovery or code batch3 250-row closeout PR18646.",
+        "Publish a bounded reconciliation report by PR using an isolated worktree, naming exact missing rows or cross-repository closeout criteria. If no residue exists, verify the full original tracker scope before closing; do not close on batch3 proof alone.",
+        "If concrete work remains beyond the reconciliation, enqueue only that exact work with evidence and reflect live queue state in the tracker labels. Complete with durable report/PR refs, not another generic sibling-batches-remain note."
+      ],
+      "tests": [
+        "Assert set equality for expected snapshot and unique receipt IDs; duplicate/missing IDs must be empty for a complete batch. Validate live exact-one outcome labels and record the read timestamp."
+      ],
+      "context_refs": [
+        "https://github.com/developing-today/code/issues/13879",
+        "https://github.com/developing-today/code/issues/13879#issuecomment-7451752204",
+        "https://github.com/developing-today/code/issues/13879#issuecomment-7449605152",
+        "https://github.com/developing-today/code/issues/13879#issuecomment-7451681459",
+        "https://github.com/developing-today/code/issues/13879#issuecomment-7451332276",
+        "https://github.com/developing-today/code/issues/13879#issuecomment-7451260178",
+        "https://github.com/developing-today/code/pull/20402"
+      ],
+      "issue": {
+        "number": 13879,
+        "title": "AUDIT-7 Lane 4 — MERGED-PR-AUDIT: merged PRs since 2026-10-23 vs their spawning issues",
+        "url": "https://github.com/developing-today/code/issues/13879"
+      },
+      "scope": {
+        "include": [
+          "Receipt-set reconciliation and live outcome-label proof",
+          "Durable report and exact residual routing"
+        ],
+        "exclude": [
+          "Repeating completed audit batches",
+          "Product implementation gaps already independently covered",
+          "Closing the tracker on partial-scope proof"
+        ]
+      },
+      "risk": {
+        "level": "low",
+        "flags": []
+      },
+      "timebox_minutes": 45,
+      "dedupe": {
+        "checked_at": "2026-12-06T05:45:00Z",
+        "basis": "All pilot queued/claimed/parked/blocked tasks read live, including full parked/blocked lists; only task27762 names issue13879. Prior recovery reports exist; route only their closeout reconciliation."
+      },
+      "labels": [
+        "effort/l",
+        "kind/tracker",
+        "priority/low",
+        "queue/queued",
+        "status/in-review"
+      ],
+      "max_attempts": 3
+    },
+    "park_kind": null,
+    "wait_kind": null,
+    "ready_condition": null,
+    "last_error": null,
+    "blocked_deps": null,
+    "dep_next_recheck_at": null,
+    "dep_blocked_until": null,
+    "labels": [
+      "effort/l",
+      "kind/tracker",
+      "priority/low",
+      "queue/queued",
+      "status/in-review"
+    ],
+    "labels_synced_at": "2026-12-06T05:49:56Z"
+  },
+  "notes": [],
+  "note_count": 0,
+  "history": [
+    {
+      "id": 570162,
+      "kind": "session_bound",
+      "created_at": "2026-12-06T05:49:56Z",
+      "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim"
+    },
+    {
+      "id": 570163,
+      "kind": "claimed",
+      "created_at": "2026-12-06T05:49:56Z",
+      "session_id": "asg_8fbc9ad95d10f60bd38e3670a1db31c4",
+      "provider": null,
+      "model": null,
+      "variant": null,
+      "trigger": "claim_repo_task_turso"
+    }
+  ]
+}
