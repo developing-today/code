@@ -537,12 +537,20 @@ impl FeedLedger {
             })
     }
 
+    // Cursor position is the lexicographic pair (last_projection_seq,
+    // last_entry_id) by design: the tie-break compares the entry's id
+    // against the cursor's recorded `last_entry_id` (the cursor has no
+    // `entry_id` field).
+    #[allow(clippy::suspicious_operation_groupings)]
     fn after(entry: &FeedEntry, cursor: &FeedCursor) -> bool {
         entry.last_projection_seq > cursor.last_projection_seq
             || (entry.last_projection_seq == cursor.last_projection_seq
                 && entry.entry_id > cursor.last_entry_id)
     }
 
+    // Same deliberate cursor tie-break as `after`: the entry's id is
+    // compared against the cursor's `last_entry_id` by design.
+    #[allow(clippy::suspicious_operation_groupings)]
     fn is_before_frontier(entry: &FeedEntry, cursor: &FeedCursor) -> bool {
         entry.last_projection_seq < cursor.last_projection_seq
             || (entry.last_projection_seq == cursor.last_projection_seq

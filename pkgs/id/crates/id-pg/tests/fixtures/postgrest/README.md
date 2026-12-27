@@ -41,3 +41,7 @@ Contract enum and views in schema `api`:
 The script initializes a test fixture only; the user-facing HTTP credential
 case supplies a deliberately invalid bearer JWT. Do not use these credentials
 outside disposable CI containers.
+## Scheduled verification & fleet registry
+
+- **Contract workflow:** [`.github/workflows/id-pg-postgrest-contract.yml`](../../../../../../../.github/workflows/id-pg-postgrest-contract.yml) runs on a daily `19 6 * * *` (`06:19 UTC`) schedule and `workflow_dispatch` (`postgrest-contract` job, `25 min` timeout, running `nix develop ./pkgs/id --command bash pkgs/id/scripts/test-postgrest-contract.sh`).
+- **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../../../../../doc/fleet-schedule-registry.md).
