@@ -114,6 +114,14 @@ roc test packages/id-audio-mml/tests/package.roc
 roc test packages/id-archivists-conspiracy/tests/package.roc
 roc test packages/id-spatial/tests/package.roc
 roc test packages/id-pathfinding/tests/package.roc
+echo "=== Graph, runtime and utility consumers (#34330) ==="
+roc test packages/id-foundation/tests/package.roc
+roc test packages/id-graph/tests/package.roc
+roc test packages/id-live/tests/package.roc
+roc test packages/id-runtime/tests/package.roc
+roc test packages/id-social/tests/package.roc
+roc test packages/id-sync/tests/package.roc
+roc test packages/id-utility-kit/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
