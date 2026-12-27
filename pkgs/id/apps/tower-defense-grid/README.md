@@ -16,7 +16,7 @@ The score is 10 per kill, plus 20 per life left and the gold left over on a win,
 
 ## Manifest, capabilities, and protocol
 
-Declared in `app.toml` (`id = "tower-defense-grid"`, `name = "Tower Defense"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`) and implemented in `game/Game.roc` (`31` inline `expect` tests):
+Declared in `app.toml` (`id = "tower-defense-grid"`, `name = "Tower Defense"`, `version = "0.1.0"`, `primary_genre = "strategy"`, `genres = ["strategy", "tactics"]`) and implemented in `game/Game.roc` (`31` inline `expect` tests):
 
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/tower-defense-grid"` (`wasm_bundle = "web/tower-defense-grid-web.wasm"`).
 - **Platforms:** `roc-world`, `roc-web-wasm`, and `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
@@ -32,3 +32,11 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+## Host ABI & Platform Contract
+
+`tower-defense-grid` targets the 3 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`) with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `[interfaces.web]` `mode = "adapter"` on route `/tower-defense-grid` (`wasm_bundle = "web/tower-defense-grid-web.wasm"`).
+
+- **`roc-world` native host (`program/main.roc` -> `Game.program`):** exports the 10-function `RocStr` host ABI specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `Game.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` line host (`stdio/main.roc` -> `Inspect.stdio(Game.program)`):** wraps `Game.program` via `id-midway-kit` for the newline-delimited host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`wants` capability contract (`game/Game.roc:647`):** calls `RocCap.beat_subscription(m.running and m.phase == "in_progress" and !m.paused, 500)` to subscribe to `time.tick:500` only during active unpaused waves, matching `purity = "impure"` and `permissions = ["time.tick"]` in `app.toml`.
