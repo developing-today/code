@@ -53,6 +53,12 @@ no input expires), its monochrome framebuffer, and its stdio surface
 plus Screen JSON rendering (`apps/chip8/game/Game.roc` and
 `apps/chip8/stdio/main.roc`). A declaration that drifts from the
 app fails the gate.
+
+## Gate CLI contract (`gate.py` & `fixtures.json`)
+
+- **Arguments & exit codes**: `gate.py` accepts no CLI arguments (exiting `2` with `usage: gate.py  (takes no arguments)` on stderr if any argument is passed), exits `1` printing `FAIL ...` lines on any fixture or declaration failure, and exits `0` printing `GATE_OK <N> fixtures x 2 shells pass; chip8 accessibility declaration audited truthful` on success.
+- **Fixture corpus & shells**: `fixtures.json` defines 4 named fixtures (`focus-preserved-across-insert`, `stale-pointer-admits-zero`, `announce-once-per-accepted-operation`, `labelled-button-one-name-one-action`) executed against `SHELLS = {"native": NativeShell, "web": WebShell}`.
+
 ## Scheduled verification & fleet registry
 
 - **Workspace CI workflow:** [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) runs on a daily `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch` (`10–360 min` per-job timeouts covering `pkgs/id` workspace verification).
