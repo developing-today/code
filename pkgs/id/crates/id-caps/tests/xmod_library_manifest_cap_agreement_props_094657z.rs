@@ -144,7 +144,7 @@ proptest! {
             prop_assert_eq!(a.agreement_hash_hex().len(), 64);
             prop_assert_eq!(a.agreement_hash_hex(), b.agreement_hash_hex());
 
-            let diff = diff_agreements(&a, &b);
+            let diff = diff_agreements(&a, &b, None);
             prop_assert!(diff.is_equivalent());
             prop_assert!(!diff.has_widening());
             prop_assert!(!diff.has_narrowing());
@@ -153,6 +153,9 @@ proptest! {
             let decision = evaluate_approval_policy(
                 &a,
                 &b,
+                None,
+                None,
+                None,
                 &SilentNarrowingPolicy::default(),
             );
             prop_assert!(decision.is_auto_approved());
