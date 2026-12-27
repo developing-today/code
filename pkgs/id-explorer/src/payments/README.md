@@ -18,8 +18,10 @@ private key is the Worker secret `LEDGER_SIGNER` in PKCS#8 hex. The test
 fixture creates temporary keys. No unit or key is provisioned by this change.
 
 The unit can include `apps` mapping app keys to treasury controllers,
-`disabled_keys`, `revoked_grants` and `fees`. These are trusted inputs to
-the backend until the registry and app binding adapters land. Fees default
+`disabled_keys`, `revoked_grants` and `fees`. The leaf signer for a delegated
+or app-self operation must be in `apps`. A revoked grant cannot authorize
+an operator action even when the operator key is still active. These are
+trusted inputs until the registry and app binding adapters land. Fees default
 to zero basis points and a zero flat amount. Rates round down in integer
 units per payment leg. The first fee-bearing leg accounts for the
 transaction's flat fee. Each leg commits its expected fee, including a

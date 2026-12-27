@@ -7,7 +7,7 @@ import { descriptor, digest } from "../graph/pack.mjs";
 import { CurrencyLedger } from "../src/payments/currency-ledger.mjs";
 import { publishCheckpoint } from "../src/payments/checkpoints.mjs";
 import { cloudflareLedger } from "../src/payments/ledger-core.mjs";
-import { hex } from "../src/payments/signing.mjs";
+import { commitment, hex, verifyParties } from "../src/payments/signing.mjs";
 import { stage } from "../src/payments/stage.mjs";
 import { makeSuperWorldCtx } from "./e2e-teamwork/helpers/doubles.mjs";
 import { conformance, proposal, signer } from "./payments/conformance.mjs";
@@ -67,15 +67,41 @@ test("#32536 CloudflareLedger conformance with SQLite Durable Objects and D1 gra
   });
   // Oracle: the namespace resolves to the exact descriptor of the signed
   // commitment and the stored payload verifies against its BLAKE3 address.
-  const { record, signature, binding } = await ledgers[0].checkpoint();
+  const journal = ledgers.find(ledger => ledger.unit === "journal");
+  const { record, signature, binding } = await journal.checkpoint();
   const read = params => mf.dispatchFetch("https://test.invalid/?" + new URLSearchParams(params));
   const byName = await (await read({ name: binding.name })).json();
   assert.equal(byName.target, binding.target);
-  assert.ok(binding.name.startsWith("u-" + record.operator + "/ledger/"));
+  const path = unit => "u-" + record.operator + "/ledger/" + commitment("unit", unit).split(".").at(-1);
+  assert.equal(binding.name, path("journal") + "/" + record.count);
   const bytes = new Uint8Array(await (await read({ blob: binding.target })).arrayBuffer());
   assert.equal(descriptor({ kind: "file", format: "record", label: "id.ledger/checkpoint/v1",
     hash: digest(bytes), size: bytes.length, sources: [] }), binding.target);
   assert.deepEqual(JSON.parse(new TextDecoder().decode(bytes)), { record, signature });
+  // Same operator, two independent histories. A second currency must not
+  // inherit the journal tip or change the first currency's binding.
+  const other = await ledgers.find(ledger => ledger.unit === "holds").checkpoint();
+  assert.equal(other.record.operator, record.operator);
+  assert.equal(other.record.previous, null);
+  assert.equal(other.binding.name, path("holds") + "/" + other.record.count);
+  assert.notEqual(other.binding.target, binding.target);
+  for (const expected of [binding, other.binding]) {
+    const actual = await (await read({ name: expected.name })).json();
+    assert.equal(actual.target, expected.target);
+  }
+});
+
+test("oracle: revocation blocks the operator instrument even with a valid operator signature", async () => {
+  const operator = await signer(), buyer = await signer(), seller = await signer();
+  const policy = { operator: operator.id, operator_capability: "operator-1" };
+  const release = await proposal("test", "release", [{
+    kind: "release", from: buyer.id, to: seller.id, hold_id: "h1", amount: "3", rationale: "delivery",
+    actor: { mode: "direct", signer: operator.id, principal: operator.id, capability_id: "operator-1" },
+  }], [operator]);
+  const now = Date.now();
+  await verifyParties(release, policy, now);
+  await assert.rejects(verifyParties(release, { ...policy, revoked_grants: ["operator-1"] }, now),
+    /operator-only/);
 });
 
 test("oracle: injected journal failure rolls back all projections and retry survives actor restart", async t => {
