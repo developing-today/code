@@ -959,7 +959,7 @@ mod tests {
         db.insert(id_core::portable_graph::property(
             &least,
             "weight",
-            json!(42),
+            &json!(42),
         )?)?;
         let view = super::super::syntax::parse(
             "MATCH (x)-[r:popular]->(y) RETURN r,r.weight AS w,x.label AS source LIMIT 1",
@@ -994,7 +994,7 @@ mod tests {
         let c = right.insert(file(&cid(b"c"), 1, "C", &[], "bytes")?)?;
         let first = left.insert(link(&a, "cites", &b, "", false)?)?;
         let second = right.insert(link(&b, "cites", &c, "", false)?)?;
-        annotations.insert(property(&b, "id", json!(7))?)?;
+        annotations.insert(property(&b, "id", &json!(7))?)?;
         left.insert(link(&a, "unrelated", &first, "", false)?)?;
         let mut req = json!({
             "match":[{"from":"x","edge":"e","to":"y","relation":"cites"},
@@ -1031,8 +1031,8 @@ mod tests {
         let b = db.insert(file(&cid(b"b"), 1, "B", &[], "bytes")?)?;
         let shared = db.insert(link(&a, "same", &b, "", true)?)?;
         let evidence = db.insert(link(&b, "supports", &shared, "", false)?)?;
-        let score = db.insert(property(&shared, "score", json!(95))?)?;
-        let unrelated = db.insert(property(&shared, "unrelated", json!("no"))?)?;
+        let score = db.insert(property(&shared, "score", &json!(95))?)?;
+        let unrelated = db.insert(property(&shared, "unrelated", &json!("no"))?)?;
         let req = json!({
             "match":[{"from":"x","edge":"e","to":"y","relation":"same","direction":"undirected"},
                      {"from":"y","edge":"proof","to":"e","relation":"supports"}],
