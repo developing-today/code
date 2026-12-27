@@ -1,5 +1,6 @@
 // Public-only graph. A descriptor ID never encodes where its bytes live.
 // Catalog references resolve only through the host's trusted inventory.
+import { MANIFEST, readChunkedObject, storeChunkedObject } from "../graph/chunks.mjs";
 import { createBlake3 } from "../graph/blake3.mjs";
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 import { activity, appVerb, targets, relations, subjectOf } from "../community/action-record.mjs";
@@ -775,6 +776,93 @@ export async function putLargeGraphBlob(db, bucket, source, options = {}) {
   };
 }
 
+// Public graph adapter for the CDC object model. Legacy multipart cleanup
+// must never retire a live graph chunk while this writer stages its tree.
+const chunkKey = hash => "public/chunks/v1/" + hash;
+function chunkReader(db, bucket) {
+  return {
+    async getNode(id, limit) {
+      const row = await db.prepare(
+        "SELECT o.hash,b.size,b.data FROM objects o JOIN blobs b ON b.hash=o.hash WHERE o.id=?",
+      ).bind(id).first();
+      check(row && row.size <= limit, "Chunk manifest unavailable", 503);
+      return loadBlob(bucket, row, row);
+    },
+    async getChunk(hash, size) {
+      const value = await bucket.get(chunkKey(hash));
+      check(value && value.size === size, "Chunk unavailable", 503);
+      return new Uint8Array(await value.arrayBuffer());
+    },
+  };
+}
+
+export async function putGraphChunkObject(db, bucket, source, {
+  actor = "id:system", created = Date.now(), expectedHash, maxBytes, signal,
+} = {}) {
+  check(db && bucket, "Public graph unavailable", 503);
+  await init(db);
+  const rows = [];
+  const store = {
+    ...chunkReader(db, bucket),
+    async putNode(id, file, bytes) {
+      const batch = [];
+      addObject(db, batch, id, file, actor, created);
+      await saveBlobs(db, bucket, batch, [[file.hash, bytes]]);
+      await db.batch(batch);
+    },
+    async putChunk(chunkHash, bytes, idx, offset) {
+      const r2Key = chunkKey(chunkHash);
+      await bucket.put(r2Key, bytes, { onlyIf: { etagDoesNotMatch: "*" } });
+      rows.push({ idx, offset, size: bytes.length, chunkHash, r2Key });
+    },
+  };
+  const result = await storeChunkedObject(iterateByteSource(source, signal), store, { expectedHash, maxBytes, signal });
+  const { id, file, manifest, count } = result;
+  // A staged index alone is never a completion marker or a read authority.
+  await insertChunkRows(db, id, rows);
+  const commit = [];
+  addObject(db, commit, id, file, actor, created);
+  commit.push(db.prepare(
+    `INSERT OR IGNORE INTO blob_manifests(id,root_hash,byte_len,chunk_bytes,chunk_count,media_type,tree_root,mode,actor,created)
+     VALUES(?,?,?,0,?,'application/octet-stream',?,'cdc-v1',?,?)`,
+  ).bind(id, file.hash, file.size, count, manifest, actor, created));
+  signal?.throwIfAborted();
+  await db.batch(commit);
+  return result;
+}
+
+// Keep the existing pack promotion threshold. The legacy media multipart
+// writer is never a fallback for a failed graph object.
+async function promoteGraphObjects(db, bucket, blobs, actor, created) {
+  for (const [expectedHash, bytes] of blobs) {
+    if (bytes.length <= MAX_CHUNK_BYTES / 2) continue;
+    await putGraphChunkObject(db, bucket, bytes, { actor, created, expectedHash, maxBytes: bytes.length });
+    blobs.delete(expectedHash);
+  }
+}
+
+async function verifiedChunkStream(db, bucket, manifest, start, end, signal) {
+  const row = await db.prepare("SELECT body FROM objects WHERE id=?").bind(manifest.id).first();
+  const file = row && JSON.parse(row.body);
+  check(file && file.hash === manifest.root_hash && file.size === manifest.byte_len,
+    "Stored descriptor failed verification", 503);
+  const chunks = readChunkedObject(chunkReader(db, bucket), manifest.id, file,
+    { start, end: end + 1, maxBytes: file.size, signal });
+  // Fail closed before committing a 200/206 if the first chunk is corrupt.
+  let first;
+  try { first = await chunks.next(); }
+  catch { throw new Problem("Stored content failed verification", 503); }
+  return new ReadableStream({
+    async pull(controller) {
+      const item = first ?? await chunks.next();
+      first = null;
+      if (item.done) controller.close();
+      else controller.enqueue(item.value);
+    },
+    async cancel() { await chunks.return(); },
+  });
+}
+
 export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}) {
   check(db && bucket, "Public graph unavailable", 503);
   await init(db);
@@ -815,6 +903,13 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
       isPartial = start > 0 || end < totalSize - 1 || options.start !== undefined || options.end !== undefined;
     }
 
+    if (manifest.mode === "cdc-v1") {
+      const stream = await verifiedChunkStream(db, bucket, manifest, start, end, options.signal);
+      return {
+        stream, totalSize, start, end, length: end - start + 1, etag, contentType: manifest.media_type,
+        chunked: true, chunkBytes: 0, isPartial, manifest,
+      };
+    }
     if (totalSize === 0) {
       return {
         stream: new ReadableStream({ start(c) { c.close(); } }),
@@ -1109,18 +1204,9 @@ export async function putChunkedPack(db, bucket, itemsOrPack, options = {}) {
     if (page.length) await flush();
   }
 
-  const newBlobs = new Map();
-  const oversizedBlobs = new Map();
-  for (const [hash, bytes] of validatedBlobs) {
-    if (existingHashes.has(hash)) continue;
-    if (bytes.length > MAX_CHUNK_BYTES / 2) oversizedBlobs.set(hash, bytes);
-    else newBlobs.set(hash, bytes);
-  }
-
-  // Stream any > 4 MiB blobs via putLargeGraphBlob first.
-  for (const [, bytes] of oversizedBlobs) {
-    await putLargeGraphBlob(db, bucket, bytes, { actor, created });
-  }
+  const newBlobs = new Map(validatedBlobs);
+  for (const hash of existingHashes) newBlobs.delete(hash);
+  await promoteGraphObjects(db, bucket, newBlobs, actor, created);
 
   const stmts = [];
   let root = null;
@@ -1497,6 +1583,7 @@ async function publish(request,db,bucket,actor,url,committed) {
       batch.push(db.prepare("INSERT OR IGNORE INTO members(root,member) VALUES(?,?)").bind(root,oid));
     }
     blobs=graph.blobs;
+    await promoteGraphObjects(db, bucket, blobs, actor, created);
   } else {
     let msg;
     try { msg=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)); }
@@ -1583,10 +1670,18 @@ async function download(db,bucket,root,full) {
   for (const row of results) {
     const obj=graph.objects.get(row.id);
     if (obj.kind!=="file" || graph.blobs.has(obj.hash)) continue;
-    check(row.size===obj.size,"Only references are available for some files",409);
     total+=obj.size;
     check(total<=MAX_PACK,"Full pack exceeds 8 MiB",413);
-    graph.blobs.set(obj.hash,await loadBlob(bucket,obj,row));
+    if (row.size == null) {
+      const cdc = await db.prepare(
+        "SELECT id FROM blob_manifests WHERE root_hash=? AND byte_len=? AND mode='cdc-v1' LIMIT 1",
+      ).bind(obj.hash, obj.size).first();
+      check(cdc, "Only references are available for some files", 409);
+      const { stream } = await getGraphBlobRange(db, bucket, cdc.id);
+      graph.blobs.set(obj.hash, new Uint8Array(await new Response(stream).arrayBuffer()));
+    } else {
+      graph.blobs.set(obj.hash,await loadBlob(bucket,obj,row));
+    }
   }
   return binary(pack(graph,true));
 }
@@ -3236,10 +3331,15 @@ async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
       ${details?"LEFT JOIN post_context c ON c.seq=e.seq"+quoteJoins:""} WHERE o.id=?`).bind(query).first();
     check(row,"Unknown graph object",404);
     const out = item(row);
-    const manifest = await db.prepare("SELECT root_hash,byte_len,chunk_bytes,chunk_count,mode,media_type FROM blob_manifests WHERE id=?").bind(query).first();
+    const manifest = await db.prepare(
+      `SELECT id,root_hash,byte_len,chunk_bytes,chunk_count,mode,media_type,tree_root
+       FROM blob_manifests WHERE id=?1 OR (mode='cdc-v1' AND root_hash=?2 AND byte_len=?3)
+       ORDER BY id=?1 DESC LIMIT 1`,
+    ).bind(query, out.object?.hash ?? null, out.object?.size ?? null).first();
     if (manifest) {
       out.manifest = {
-        schema: "id.blob/v1",
+        schema: manifest.mode === "cdc-v1" ? MANIFEST : "id.blob/v1",
+        ...(manifest.mode === "cdc-v1" ? { descriptor: manifest.id, root: manifest.tree_root } : {}),
         contentId: manifest.root_hash,
         byteLength: manifest.byte_len,
         chunkBytes: manifest.chunk_bytes,
