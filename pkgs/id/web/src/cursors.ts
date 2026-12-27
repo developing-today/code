@@ -18,7 +18,7 @@
  * WeakMap keyed by EditorView to support multiple editors without interference.
  */
 
-import { type EditorState, Plugin, PluginKey, type Transaction } from "prosemirror-state";
+import { type EditorState, Plugin, PluginKey, Selection, type Transaction } from "prosemirror-state";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import {
   type CursorDisplayState,
@@ -1040,6 +1040,16 @@ function createCursorDecorations(
   return DecorationSet.create(state.doc, decorations);
 }
 
+// A cursor may arrive ahead of its signed edit. A position at doc.content.size
+// would put an uneditable widget *after* the final paragraph. Keep the widget
+// in an actual inline parent, even after remapping through a remote edit.
+function inlineCursor(doc: EditorState["doc"], pos: number): number | undefined {
+  const at = doc.resolve(Math.min(doc.content.size, Math.max(0, pos)));
+  if (at.parent.inlineContent) return at.pos;
+  const selection = Selection.findFrom(at, -1, true) ?? Selection.findFrom(at, 1, true);
+  return selection?.head;
+}
+
 export type SendCursorFn = (head: number, anchor: number) => void;
 
 /**
@@ -1078,10 +1088,13 @@ export function createCursorPlugin(myClientID: string | number | null, sendCurso
               // Preserve cached name if the incoming message doesn't provide one
               const existing = pluginState.cursors.get(cursorUpdate.clientID);
               const name = cursorUpdate.name ?? existing?.name;
+              const head = privateSession ? inlineCursor(tr.doc, cursorUpdate.head) : cursorUpdate.head;
+              const anchor = privateSession ? inlineCursor(tr.doc, cursorUpdate.anchor) : cursorUpdate.anchor;
+              if (head === undefined || anchor === undefined) return pluginState;
               newCursors.set(cursorUpdate.clientID, {
                 clientID: cursorUpdate.clientID,
-                head: cursorUpdate.head,
-                anchor: cursorUpdate.anchor,
+                head,
+                anchor,
                 name,
                 color: cursorUpdate.color,
                 lastUpdate,
@@ -1177,8 +1190,11 @@ export function createCursorPlugin(myClientID: string | number | null, sendCurso
         if (tr.docChanged) {
           const newCursors = new Map<string | number, CursorInfo>();
           pluginState.cursors.forEach((cursor, clientID) => {
-            const newHead = tr.mapping.map(cursor.head);
-            const newAnchor = tr.mapping.map(cursor.anchor);
+            const mappedHead = tr.mapping.map(cursor.head);
+            const mappedAnchor = tr.mapping.map(cursor.anchor);
+            const newHead = privateSession ? inlineCursor(tr.doc, mappedHead) : mappedHead;
+            const newAnchor = privateSession ? inlineCursor(tr.doc, mappedAnchor) : mappedAnchor;
+            if (newHead === undefined || newAnchor === undefined) return;
             newCursors.set(clientID, {
               ...cursor,
               head: newHead,

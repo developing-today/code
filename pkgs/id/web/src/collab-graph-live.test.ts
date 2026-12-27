@@ -81,6 +81,27 @@ async function fixture(cursors = false) {
 }
 
 describe("private #32507 replica handoff", () => {
+  it("keeps a cursor that beats its edit inside the last text block", async () => {
+    const { live, first, editor, sent, sign } = await fixture(true);
+    const listen = vi.fn();
+    first.presence = { listen, send: vi.fn() };
+    await live.connect();
+    const { view } = editor;
+    const before = view.state.doc;
+    const size = before.content.size;
+    const receive = listen.mock.calls[0][0];
+    for (const head of [size, size + 1, 0x7fffffff]) {
+      receive({ tag: 4, id: 8, head, anchor: 0 });
+      const cursor = cursorPluginKey.getState(view.state)!.cursors.get(8)!;
+      expect(view.state.doc.resolve(cursor.head).parent.inlineContent).toBe(true);
+      expect(view.state.doc.resolve(cursor.anchor).parent.inlineContent).toBe(true);
+      expect(view.dom.querySelector(":scope > .collab-cursor")).toBeNull();
+    }
+    expect(view.state.doc.eq(before)).toBe(true);
+    expect(sent).toEqual([]);
+    expect(sign).not.toHaveBeenCalled();
+  });
+
   it("keeps presence out of the document, clears on disconnect and ignores an expired lease", async () => {
     const { live, editor, first, host, sign, sent } = await fixture(true);
     const send = vi.fn(), listen = vi.fn();
