@@ -1,0 +1,17 @@
+{
+  "version": 3,
+  "updatedAt": "2026-11-25T13:33:27.211Z",
+  "segments": [
+    {
+      "file": "seg-000001.jsonl",
+      "records": 105,
+      "lastHash": "4210ded06fefdffb247ee93cc86db5e143f99ecbfcf902bf1c8e86484cae6c88"
+    }
+  ],
+  "checkpoint": {
+    "records": 105,
+    "lastHash": "4210ded06fefdffb247ee93cc86db5e143f99ecbfcf902bf1c8e86484cae6c88",
+    "at": "2026-11-25T13:33:27.211Z"
+  },
+  "nextSeq": 1
+}
