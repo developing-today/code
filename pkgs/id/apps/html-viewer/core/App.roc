@@ -2776,7 +2776,21 @@ expect {
     and bad_json.current_path == "/sample"
 }
 
-# 17. Oracle lock: while a round is live, open/follow/embed/sanitize/
+# 17. A self-generated lost state round-trips after paying for a hint.
+# The snapshot oracle is byte equality after restore; losing on the first
+# question must retain its one hint and debt instead of normalising them away.
+expect {
+    hinted = update(update(init(0), 1, "challenge"), 1, "hint")
+    wrong1 = update(hinted, 1, "answer 1")
+    wrong2 = update(wrong1, 1, "answer 1")
+    lost = update(wrong2, 1, "answer 1")
+    restored = restore(snapshot(lost))
+    Str.contains(lost.game, "ch1:1:0:0:0:0:0:1:1:l:30:0")
+    and snapshot(restored) == snapshot(lost)
+    and Str.contains(ch_hud(restored.game), "Hints:1")
+}
+
+# 18. Oracle lock: while a round is live, open/follow/embed/sanitize/
 # validate are refused (they would reveal counts/clamp answers), starting
 # from /xss pins the page to /sample, and challenge off unlocks browsing.
 expect {
