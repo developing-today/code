@@ -31,7 +31,7 @@ function conditions(leg, result, operator) {
     return null;
   }
   if (escrow.reason !== "purchase-reversal")
-    check(["purchase_id", "exposure", "checkpoint"].every(key => !Object.hasOwn(escrow, key)));
+    check(["purchase_id", "exposure", "checkpoint", "reversal_at"].every(key => !Object.hasOwn(escrow, key)));
   const { order, listing, buyer, seller, amount, fee } = market;
   const { terms, agreement, expires, on_expiry, hold_id, evidence, reason, milestone } = escrow;
   check(graphId(terms) && graphId(order) && graphId(currency_id) && order === leg.order_id &&
@@ -221,8 +221,11 @@ async function verifyReturns(trust, entries, provisional) {
     replay.reconcile(head);
     const { purchase_id, evidence, exposure, hold_id } = result.escrow;
     const origin = replay.byPurchase(purchase_id);
+    const { reversal_at = result.at } = result.escrow;
     check(graphId(purchase_id) && origin?.recording === evidence && origin.policy_id === policy.id &&
-      provisionalWindow(policy, origin.method, origin.at, result.at).reversible);
+      reversal_at <= result.at && provisionalWindow(policy, origin.method, origin.at, reversal_at).reversible);
+    if (result.escrow.reversal_at !== undefined && provisional.reversalTime)
+      check(provisional.reversalTime(purchase_id, evidence) === reversal_at);
     const plan = replay.plan(purchase_id);
     const held = plan.held.find(row => row.hold_id === hold_id);
     check(plan.exchanged === "0" && held?.account === result.market.buyer &&

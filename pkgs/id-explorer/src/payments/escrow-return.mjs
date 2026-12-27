@@ -4,7 +4,7 @@
 import { graphId } from "./evidence.mjs";
 import { isIssuanceTrace } from "./issuance-trace.mjs";
 import { provisionalService } from "./provisional-gate.mjs";
-import { provisionalWindow } from "./provisional-policy.mjs";
+import { verifiedReturnTime } from "./provisional-reversal.mjs";
 import { registeredPolicy } from "./registered-unit.mjs";
 import { commitment } from "./signing.mjs";
 import { amountOf, publicKey, requireLedger } from "./stage.mjs";
@@ -21,21 +21,19 @@ function current(book, purchase_id, now) {
     trace.unit === unit && trace.trueUnit === service.policy.currency &&
     trace.operator === policy.operator && trace.authority === policy.authority);
   const issued = trace.byPurchase(purchase_id);
-  check(issued?.policy_id === service.policy.id && graphId(issued.recording) &&
-    provisionalWindow(service.policy, issued.method, issued.at, now).reversible);
+  check(graphId(issued?.recording));
   const plan = trace.plan(purchase_id);
   check(plan.issuance === issued.recording && plan.exchanged === "0");
-  let confirmed = false;
-  try { confirmed = service.reversed(purchase_id, issued.recording) === true; } catch {}
+  const reversal_at = verifiedReturnTime(service, issued, now);
   const { tip, count } = book.tip();
-  check(confirmed && trace === service.trace && trace.tip === tip && trace.count === count);
-  return { book, plan, policy, checkpoint: trace.checkpoint };
+  check(trace === service.trace && trace.tip === tip && trace.count === count);
+  return { book, plan, policy, checkpoint: trace.checkpoint, reversal_at };
 }
 
 // Tie the physical hold to the exact order terms and signed funding
 // receipt. Only this lane can refund a market order. Neither an ordinary
 // reservation nor a pending owner exchange is a market escrow.
-function forHold({ book, plan, policy, checkpoint }, { account, hold_id, amount: exposure }) {
+function forHold({ book, plan, policy, checkpoint, reversal_at }, { account, hold_id, amount: exposure }) {
   const hold = book.hold(hold_id);
   check(hold?.state === "open" && hold.hold_id === hold_id && hold.custodian === "escrow" &&
     !hold.minted && !hold.purchase_id && graphId(hold.order_id) && graphId(hold.conditions) &&
@@ -81,7 +79,7 @@ function forHold({ book, plan, policy, checkpoint }, { account, hold_id, amount:
   // actual exposure, including any earlier release to the beneficiary.
   return Object.freeze({ order, agreement, hold_id, kind: "refund", amount: hold.remaining,
     milestone: "order-return", reason: "purchase-reversal", evidence: plan.issuance,
-    purchase_id: plan.purchase_id, checkpoint, exposure });
+    purchase_id: plan.purchase_id, checkpoint, exposure, ...(reversal_at !== undefined && { reversal_at }) });
 }
 
 export function escrowReturns(book, purchase_id, now = Date.now()) {

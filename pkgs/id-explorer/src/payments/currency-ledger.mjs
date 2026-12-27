@@ -229,6 +229,7 @@ export class CurrencyLedger {
     const outputs = staged?.outputs ?? [];
     const result = await this.record("outputs", { tx_id, submission_id, intent_hash: intentHash, at,
       status, reason: reason ?? null, outputs,
+      ...(staged && permitted.plan?.reversal_at !== undefined && { reversal_at: permitted.plan.reversal_at }),
       ...(staged && market && { market: market.record }),
       ...(staged && market?.escrow && { escrow: market.escrow }),
       ...(staged && admission.policy.currency_id && { currency_id: admission.policy.currency_id,

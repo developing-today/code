@@ -43,12 +43,14 @@ function receipt(row, redirect = false) {
 
 export class PurchaseService {
   #storage; #registry; #policy; #methods; #catalog; #authority; #issue; #issued; #reverse; #now;
+  #recording;
   #pending = new Map();
   #polling = new Map();
 
-  constructor(storage, { registry, policy, methods, catalog, authority, issue, issued, reverse, now = Date.now }) {
+  constructor(storage, { registry, policy, methods, catalog, authority, issue, issued, reverse, recording, now = Date.now }) {
     check(isProvisionalPolicy(policy) && publicKey(authority) &&
-      [catalog, issue, issued, reverse, now].every(f => typeof f === "function"));
+      [catalog, issue, issued, reverse, now].every(f => typeof f === "function") &&
+      (recording === undefined || typeof recording === "function"));
     this.#storage = storage;
     this.#registry = registry;
     this.#policy = policy;
@@ -57,6 +59,7 @@ export class PurchaseService {
     this.#authority = authority;
     this.#issue = issue;
     this.#issued = issued;
+    this.#recording = recording;
     this.#reverse = reverse;
     this.#now = now;
     this.#sql(`CREATE TABLE IF NOT EXISTS hosted_purchases(
@@ -64,6 +67,17 @@ export class PurchaseService {
       terms TEXT NOT NULL, signature TEXT NOT NULL, state TEXT NOT NULL, reference TEXT, url TEXT,
       tx_id TEXT UNIQUE, issued_at INTEGER, reversal TEXT UNIQUE, reason TEXT,
       UNIQUE(buyer,nonce), UNIQUE(method,reference))`);
+    // The purchase ID commits to the buyer, signed terms, method and
+    // policy. Keep the authority's first observation across retries even
+    // when it has to recover a lost issuance acknowledgement afterwards.
+    this.#sql(`CREATE TABLE IF NOT EXISTS hosted_reversals(
+      id TEXT PRIMARY KEY REFERENCES hosted_purchases(id), reason TEXT NOT NULL,
+      confirmed_at INTEGER NOT NULL, issuance TEXT UNIQUE)`);
+    this.#sql(`CREATE TRIGGER IF NOT EXISTS immutable_return_time BEFORE UPDATE ON hosted_reversals
+      WHEN OLD.id!=NEW.id OR OLD.reason!=NEW.reason OR OLD.confirmed_at!=NEW.confirmed_at OR OLD.issuance IS NOT NULL
+      BEGIN SELECT RAISE(ABORT,'immutable provider confirmation'); END`);
+    this.#sql(`CREATE TRIGGER IF NOT EXISTS keep_return_time BEFORE DELETE ON hosted_reversals
+      BEGIN SELECT RAISE(ABORT,'immutable provider confirmation'); END`);
     this.#sql(`CREATE TABLE IF NOT EXISTS purchase_reports(
       method TEXT PRIMARY KEY, cursor TEXT NOT NULL, scanned INTEGER NOT NULL)`);
     this.#sql(`CREATE TABLE IF NOT EXISTS purchase_checks(
@@ -83,12 +97,14 @@ export class PurchaseService {
   #sql(sql, ...args) { return this.#storage.sql.exec(sql, ...args).toArray(); }
   #read(id) {
     check(graph(id));
-    const row = this.#sql("SELECT * FROM hosted_purchases WHERE id=?", id)[0];
+    const row = this.#sql(`SELECT p.*,r.confirmed_at,r.issuance,r.reason AS confirmed_reason
+      FROM hosted_purchases p LEFT JOIN hosted_reversals r ON r.id=p.id WHERE p.id=?`, id)[0];
     if (!row) return null;
     const record = exact(JSON.parse(row.terms), terms);
     check(purchaseId(record) === id && record.buyer === row.buyer && record.method === row.method &&
       record.idempotency_key === row.nonce && record.notice === PURCHASE_NOTICE &&
-      record.policy_id === this.#policy.id && record.unit === this.#policy.provisional);
+      record.policy_id === this.#policy.id && record.unit === this.#policy.provisional &&
+      (row.confirmed_at === null || row.confirmed_reason === row.reason));
     return { ...row, record };
   }
 
@@ -206,13 +222,45 @@ export class PurchaseService {
     } catch { return false; }
   };
 
+  #confirmedAt(row) {
+    const at = row.confirmed_at;
+    check(row.reference && graph(row.tx_id) && time(at) && at <= this.#now() &&
+      ["chargeback", "refund", "fraud"].includes(row.reason) &&
+      provisionalWindow(this.#policy, row.method, row.issued_at, at).reversible);
+    return at;
+  }
+
+  // Historical reads retain the confirmation after completion. Only the
+  // reversing state can still authorize a new compensation posting.
+  reversalTime = (id, recording) => {
+    try {
+      const row = this.#read(id);
+      if (!graph(recording) || row?.issuance !== recording ||
+          !["reversing", "reversed"].includes(row.state)) return null;
+      return this.#confirmedAt(row);
+    } catch { return null; }
+  };
+
   reversed = (id, recording) => {
     try {
       const row = this.#read(id);
-      // The ledger independently compares the recording with the verified
-      // trace at its exact tip before it consults this method decision.
-      return row?.state === "reversing" && graph(recording) &&
+      if (row?.state !== "reversing" || !graph(recording)) return false;
+      if (row.issuance) return this.reversalTime(id, recording) !== null;
+      // Legacy adapters that rely on the ledger's exact trace comparison
+      // cannot authorize a deferred debit without a recording pin.
+      return !this.#recording && this.#confirmedAt(row) <= this.#now() &&
         provisionalWindow(this.#policy, row.method, row.issued_at, this.#now()).reversible;
+    } catch { return false; }
+  };
+
+  // The exchange also checks the method's age and the ledger's live tip.
+  // An out-of-window reversal stays issued and cannot strand the balance.
+  exchangeable = id => {
+    try {
+      const row = this.#read(id);
+      return row?.state === "issued" && !!row.reference && graph(row.tx_id) && time(row.issued_at) &&
+        (row.confirmed_at === null ||
+          provisionalWindow(this.#policy, row.method, row.issued_at, row.confirmed_at).exchangeable);
     } catch { return false; }
   };
 
@@ -235,8 +283,9 @@ export class PurchaseService {
     } else {
       // The trusted reverse hook drains the complete trace, including
       // bounded batches, and returns the signed final step.
-      check(Array.isArray(ops) && ops.length > 0 && ops.length <= 64 &&
-        provisionalWindow(this.#policy, row.method, row.issued_at, at).reversible);
+      check(Array.isArray(ops) && ops.length > 0 && ops.length <= 64 && this.#confirmedAt(row) <= at &&
+        (row.issuance ? row.issuance === ops[0].issuance :
+          !this.#recording && provisionalWindow(this.#policy, row.method, row.issued_at, at).reversible));
       let total = 0n;
       const lines = [];
       for (const op of ops) {
@@ -279,9 +328,14 @@ export class PurchaseService {
         return receipt(this.#advance(row, "failed", { url: null }));
       }
       if (status === "reversed") {
-        check(["chargeback", "refund", "fraud"].includes(reason));
+        const confirmedAt = this.#now();
+        check(time(confirmedAt) && adapter === this.#method(row.method) &&
+          ["chargeback", "refund", "fraud"].includes(reason));
         if (row.state === "pending") return receipt(this.#advance(row, "failed", { reason, url: null }));
-        row = this.#advance(row, "reconciling", { reason });
+        row = this.#storage.transactionSync(() => {
+          this.#sql("INSERT INTO hosted_reversals(id,reason,confirmed_at) VALUES(?,?,?)", id, reason, confirmedAt);
+          return this.#advance(row, "reconciling", { reason });
+        });
       } else {
         check(status === "confirmed");
         if (row.state === "issued") return receipt(row);
@@ -306,11 +360,18 @@ export class PurchaseService {
         const { tx_id, at } = await this.#verify(row, tx);
         row = this.#advance(row, "reconciling", { tx_id, issued_at: at });
       }
-      const window = provisionalWindow(this.#policy, row.method, row.issued_at, this.#now());
+      const window = provisionalWindow(this.#policy, row.method, row.issued_at, row.confirmed_at);
       if (!window.reversible) return receipt(this.#advance(row, "issued"));
-      row = this.#advance(row, "reversing");
+      const recording = this.#recording && await this.#recording(id, row.tx_id);
+      check(!this.#recording || graph(recording));
+      row = this.#storage.transactionSync(() => {
+        if (recording) this.#sql("UPDATE hosted_reversals SET issuance=? WHERE id=?", recording, id);
+        return this.#advance(row, "reversing");
+      });
     }
     check(row.state === "reversing");
+    this.#confirmedAt(row);
+    check(!this.#recording || graph(row.issuance));
     const result = await this.#reverse(id, key("reverse", id));
     const { tx_id } = await this.#verify(row, result, true);
     return receipt(this.#advance(row, "reversed", { reversal: tx_id }));
