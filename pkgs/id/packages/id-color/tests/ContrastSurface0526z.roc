@@ -28,11 +28,13 @@ expect {
         and !Contrast.is_valid_hex("#12345g")
 }
 
-# Highest WCAG target classification and contrast_score ordering.
+# Black/white is 21:1. The report rounds to hundredths and ranking uses five decimal places.
 expect Contrast.highest_target(Contrast.black, Contrast.white) == AaaNormal
     and Contrast.highest_target(Contrast.black, Contrast.black) == None
-    and Contrast.contrast_score(Contrast.black, Contrast.white) == 2100
-    and Contrast.contrast_score(Contrast.white, Contrast.white) == 100
+    and Contrast.evaluate(Contrast.black, Contrast.white).ratio_hundredths == 2100
+    and Contrast.contrast_score(Contrast.black, Contrast.white) == 2_100_000
+    and Contrast.evaluate(Contrast.white, Contrast.white).ratio_hundredths == 100
+    and Contrast.contrast_score(Contrast.white, Contrast.white) == 100_000
     and Contrast.meets_target(Contrast.black, Contrast.white, Contrast.Target.AaaNormal)
     and !Contrast.meets_target(Contrast.grayscale(120), Contrast.grayscale(120), Contrast.Target.AaLarge)
 

@@ -147,5 +147,5 @@ a normalized run list. The counts do not imply a serialized wire size.
 `ByteHeader` reads and writes fixed-width unsigned 16-bit and 32-bit values
 in either byte order. `Checksum` computes and verifies Fletcher-16 and Adler-32.
 The consumer suite exercises these exports, including truncated headers and
-a mutated payload. `CodecEdge1925z` and `FrameDeltaVarint0808z` remain
-outside the test manifest.
+a mutated payload. `CodecEdge1925z` and `FrameDeltaVarint0808z` also exercise
+canonical encodings, edit inversion and malformed inputs.

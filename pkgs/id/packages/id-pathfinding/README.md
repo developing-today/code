@@ -139,4 +139,4 @@ weighted Manhattan distance and four-way and eight-way adjacency predicates.
 
 The consumer package runs `GridPathFlow0716z` and `Heuristic2320z`
 alongside `Consumer`, `MultiFlowConsumer` and `AstarConsumer`.
-`GridPathEdge1925z` remains outside the test manifest.
+`GridPathEdge1925z` covers additional grid and routing boundaries.

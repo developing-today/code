@@ -57,5 +57,6 @@ substitute for checking focus, legibility, and other interface states.
 
 `PaletteScale` interpolates integer sRGB channels and supports clamped
 colors, tints, shades and bounded ramps. The consumer package includes
-`PaletteScale0808z`. `ColorBoundary1629z` and `ContrastSurface0526z`
-remain outside the test manifest.
+`PaletteScale0808z`, `ColorBoundary1629z` and `ContrastSurface0526z`.
+The contrast report rounds to hundredths. Ranking with `contrast_score`
+multiplies the ratio by 100,000 and truncates the result.
