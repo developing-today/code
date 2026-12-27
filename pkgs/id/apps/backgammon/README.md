@@ -129,10 +129,10 @@ pre-win points at a win) restores a new game.
 (`mode = "adapter"`, `route = "/backgammon"`), and `[platforms]`
 (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
 `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/backgammon-web.wasm"`,
-`purity = "pure"`, `permissions = []`; `game/Game.roc` implements `wants = |_model| "{}"`).
-All 93 `expect` tests live in `game/Game.roc`; `program/build.sh`,
-`web/build.sh`, and `stdio/build.sh` (delegating to
-`pkgs/id/scripts/build-midway.sh`) are all checked in.
+`purity = "pure"`, `permissions = []`; `game/Game.roc:984` implements `wants = |_model| "{}"`).
+All 93 `expect` tests live in `game/Game.roc`; `program/build.sh` and
+`web/build.sh` are standalone Wasm build scripts, while `stdio/build.sh`
+delegates to `pkgs/id/scripts/build-midway.sh`.
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)
