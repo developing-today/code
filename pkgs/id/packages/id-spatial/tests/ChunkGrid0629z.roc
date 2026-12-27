@@ -4,6 +4,9 @@ import spatial.GridLine
 
 ChunkGrid0629z := {}.{}
 
+coords : List(GridLine.Cell) -> List((U64, U64))
+coords = |cells| List.map(cells, |cell| (cell.x, cell.y))
+
 # ChunkCoord: Euclidean division/modulo identity and tile -> chunk/local -> tile round-trip.
 expect {
     coords : List(I64)
@@ -16,8 +19,8 @@ expect {
             (Ok(chunk), Ok(local)) =>
                 match (ChunkCoord.chunk_origin(chunk, 16), ChunkCoord.local_index(local, 16)) {
                     (Ok(origin), Ok(idx)) =>
-                        origin.tx + I64.from_u64_wrap(local.lx) == tx
-                            and origin.ty + I64.from_u64_wrap(local.ly) == -tx
+                        origin.tx + U64.to_i64_wrap(local.lx) == tx
+                            and origin.ty + U64.to_i64_wrap(local.ly) == -tx
                             and local.lx < 16
                             and local.ly < 16
                             and idx < 256
@@ -43,10 +46,15 @@ expect {
         and GridLine.contains(bounds, cell)
         and !GridLine.is_boundary(bounds, cell)
         and GridLine.is_boundary(bounds, { x: 4, y: 2 })
-        and GridLine.to_index(bounds, cell) == Ok(13)
-        and GridLine.from_index(bounds, 13) == Ok(cell)
-        and GridLine.from_index(bounds, 20) == Err(GridLine.Failure.Outside)
-        and GridLine.clamp(bounds, { x: 99, y: 50 }) == Ok({ x: 4, y: 3 })
+        and match (
+            GridLine.to_index(bounds, cell),
+            GridLine.from_index(bounds, 13),
+            GridLine.from_index(bounds, 20),
+            GridLine.clamp(bounds, { x: 99, y: 50 }),
+        ) {
+            (Ok(13), Ok({ x: 3, y: 2 }), Err(GridLine.Failure.Outside), Ok({ x: 4, y: 3 })) => Bool.True
+            _ => Bool.False
+        }
 }
 
 # GridLine: deterministic N/W/E/S neighbors4, row-major neighbors8, and adjacency metrics.
@@ -54,11 +62,17 @@ expect {
     bounds = { columns: 3, rows: 3 }
     center = { x: 1, y: 1 }
     corner = { x: 0, y: 0 }
-    GridLine.neighbors4(bounds, corner) == Ok([{ x: 1, y: 0 }, { x: 0, y: 1 }])
-        and GridLine.neighbors4(bounds, center)
-            == Ok([{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: 2, y: 1 }, { x: 1, y: 2 }])
-        and GridLine.neighbors8(bounds, corner)
-            == Ok([{ x: 1, y: 0 }, { x: 0, y: 1 }, { x: 1, y: 1 }])
+    match (
+        GridLine.neighbors4(bounds, corner),
+        GridLine.neighbors4(bounds, center),
+        GridLine.neighbors8(bounds, corner),
+    ) {
+        (Ok(edge), Ok(around), Ok(diagonal)) =>
+            coords(edge) == [(1, 0), (0, 1)]
+                and coords(around) == [(1, 0), (0, 1), (2, 1), (1, 2)]
+                and coords(diagonal) == [(1, 0), (0, 1), (1, 1)]
+        _ => Bool.False
+    }
         and GridLine.is_adjacent(corner, center)
         and !GridLine.is_orthogonal_adjacent(corner, center)
         and GridLine.chebyshev_distance(corner, { x: 2, y: 1 }) == 2
@@ -78,7 +92,7 @@ expect {
         GridLine.trace({ columns: 0, rows: 8 }, a, z, 16),
     ) {
         (Ok(fwd), Ok(rev), Err(GridLine.Failure.OverCellBudget), Err(GridLine.Failure.InvalidBounds)) =>
-            List.len(fwd) == 6 and List.reverse(rev) == fwd
+            List.len(fwd) == 6 and coords(fwd) == List.fold(coords(rev), [], |acc, point| List.concat([point], acc))
         _ => Bool.False
     }
 }
