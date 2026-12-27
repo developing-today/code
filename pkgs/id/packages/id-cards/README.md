@@ -59,11 +59,3 @@ The [external consumer](tests/Consumer.roc) checks that a fresh deck has
 pinned to Patience's and Bridge's existing deals, and that dealing
 partitions the deck. Patience, Bridge, and the other migrated card
 games deal through this package.
-
-## Scheduled CI coverage
-
-Nightly CI checks [`Cards.roc`](Cards.roc) (`sort_hand :` witness, #26157) in
-[`scripts-test.yml`](../../../../.github/workflows/scripts-test.yml) (scheduled
-daily at `17 7 * * *` UTC plus `workflow_dispatch`, tracked in
-[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
-External consumer checks live in [`tests/Consumer.roc`](tests/Consumer.roc).

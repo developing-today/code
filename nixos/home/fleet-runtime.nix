@@ -118,7 +118,6 @@ in
     };
 
     services.queue-coverage-reconcile.fleetPackage = fleetPackage;
-    services.lane-share-daily.fleetPackage = fleetPackage;
     services.laptop-backups.fleetPackage = fleetPackage;
     services.laptop-drift-census = {
       enable = true;

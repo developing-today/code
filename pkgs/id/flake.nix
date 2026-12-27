@@ -515,17 +515,6 @@
             // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
               idCargoTarget = pkgs.stdenv.targetPlatform.rust.cargoShortTarget;
               installPhase = builtins.readFile ./nix/install-runtime.sh;
-              # #29822: a single cargo test held thousands of integration
-              # executables until the end of the build. Limit their lifetime
-              # without changing the release build or the ci-check profile.
-              idCheckFeatures = pkgs.lib.concatStringsSep "," args.buildFeatures;
-              idCheckDefaults = if args.buildNoDefaultFeatures or false then "no" else "yes";
-              idCheckFlags = builtins.toJSON args.checkFlags;
-              checkPhase = ''
-                runHook preCheck
-                ${pkgs.python3}/bin/python3 -I ${./nix/check-runtime.py}
-                runHook postCheck
-              '';
             }
           );
 
@@ -738,6 +727,23 @@
                   path = individualChecks.${member};
                 }) members
               );
+            ciBuildChecks = {
+              # python3 via variantFeaturesNativeBuildInputs: just build /
+              # just release run scripts/build.sh, which resolves the
+              # variant feature set with scripts/variant-features.sh
+              # (`python3 -I`, tomllib). The lean sandbox has no python3
+              # otherwise (id-release exit 127, #16350).
+              build = mkCheckWith {
+                name = "build";
+                justCmd = "build";
+                extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
+              };
+              release = mkCheckWith {
+                name = "release";
+                justCmd = "release";
+                extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
+              };
+            };
             # #29822: the full check compiled the identical release crash
             # binary five times. Keep all five recipes and their filters in
             # one build directory. A failure still runs the other recipes
@@ -761,21 +767,6 @@
               # instead of rerunning the full CI recipe in a second derivation.
 
               # Individual checks
-              # python3 via variantFeaturesNativeBuildInputs: just build /
-              # just release run scripts/build.sh, which resolves the
-              # variant feature set with scripts/variant-features.sh
-              # (`python3 -I`, tomllib). The lean sandbox has no python3
-              # otherwise (id-release exit 127, #16350).
-              build = mkCheckWith {
-                name = "build";
-                justCmd = "build";
-                extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
-              };
-              release = mkCheckWith {
-                name = "release";
-                justCmd = "release";
-                extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
-              };
               cargo-fmt-check = mkCheckRustOnly "cargo-fmt-check" "cargo-fmt-check";
               web-fmt-check = mkCheckBiome "web-fmt-check" "web-fmt-check";
               clippy-lint = mkCheck "clippy-lint" "clippy-lint";
@@ -1382,7 +1373,7 @@
                 );
               }
             );
-            ciChecks = individualChecks;
+            ciChecks = individualChecks // ciBuildChecks;
           in
           individualChecks
           // {

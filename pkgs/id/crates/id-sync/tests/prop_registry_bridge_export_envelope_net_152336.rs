@@ -8,10 +8,6 @@ use id_sync::envelope_net::ENVELOPE_ALPN;
 use id_sync::registry::{MAX_POLICY_CHARS, Registry, SignedRegistryList};
 use proptest::prelude::*;
 
-#[path = "support/property.rs"]
-mod property;
-use property::failed;
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(32))]
 
@@ -28,17 +24,17 @@ proptest! {
         let too_long = "a".repeat(MAX_POLICY_CHARS + 1);
         prop_assert!(Registry::new(SigningKey::from_bytes(&seed), too_long).is_err());
 
-        let mut reg = Registry::new(SigningKey::from_bytes(&seed), policy).map_err(failed("registry builds"))?;
+        let mut reg = Registry::new(SigningKey::from_bytes(&seed), policy).expect("registry builds");
         let reg_key = reg.registry_key();
         let other_key = SigningKey::from_bytes(&other_seed).verifying_key().to_bytes();
 
-        let published = reg.publish(now).map_err(failed("registry publishes"))?;
+        let published = reg.publish(now).expect("registry publishes");
         prop_assert!(published.verify().is_ok());
         prop_assert!(published.verify_from(&reg_key).is_ok());
         prop_assert!(published.verify_from(&other_key).is_err());
 
-        let wire = published.to_bytes().map_err(failed("signed list encodes"))?;
-        let decoded = SignedRegistryList::from_bytes(&wire).map_err(failed("signed list decodes"))?;
+        let wire = published.to_bytes().expect("signed list encodes");
+        let decoded = SignedRegistryList::from_bytes(&wire).expect("signed list decodes");
         prop_assert_eq!(&decoded, &published);
         prop_assert!(decoded.verify_from(&reg_key).is_ok());
     }

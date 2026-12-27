@@ -157,7 +157,6 @@ function exactRecord(body: Record<string, unknown>): SignedRebindRecord {
   }
   const fields = RECORD_KEYS.map((key) => body[key]);
   if (fields.some((value) => typeof value !== "string")) {
-    routeStats.invalidBodyRejections++;
     throw new FailClosed(400, "invalid_rebind_record", "all Rust RebindRecord fields must be strings");
   }
   return {

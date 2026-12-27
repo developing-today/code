@@ -2059,11 +2059,6 @@ function viewMore() {
     out.push(h("h2", {}, `Dashboard: ${g.group}`), ...g.pages.map((p) => h("a", { class: "link", href: p.route }, p.title, h("span", {}, p.blurb))));
   }
   out.push(
-    h("h2", {}, "Access & credentials"),
-    h("a", { class: "link", href: "/settings/mcpx-clients" }, "MCPX clients", h("span", {}, "Create, rotate, revoke clients and mint OAuth bootstrap codes")),
-    h("a", { class: "link", href: "/agent-credentials" }, "Agent credentials", h("span", {}, "Mint and revoke tenant-scoped surface C credentials")),
-  );
-  out.push(
     h("h2", {}, "This app"),
     h("p", { class: "meta" }, `Signed in as ${me.email || me.certName || me.via || "…"}`),
     me.androidApp ? h("a", { class: "link", href: "/console/pm-console.apk" }, "Android app", h("span", {}, "Download the signed build for this phone")) : null,

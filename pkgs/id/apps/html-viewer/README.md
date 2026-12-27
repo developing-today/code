@@ -19,59 +19,37 @@ Multi-platform Lynx/w3m-style semantic TUI and sanitized HTML viewer.
 - `sanitize <html>` — Sanitize untrusted HTML input directly.
 - `validate <css_or_markup>` — Validate semantic markup/CSS and contrast assertions.
 - `quit` — End session.
-- `challenge` — Start Link Quest (see below); `challenge seed <n>` sets the
-  question-order seed while idle, `challenge off` exits (setup preserved),
-  `challenge restart` retries level 1 (seed/debt preserved).
-- `answer <n>` / bare number, `hint`, `next` — Link Quest controls (below).
-
-Every view ends with a verbatim state-aware `Buttons:` row whose labels are
-exactly commands that work when typed in that state. Commands are
-case/bracket-insensitive (`[Hint]` works), aliases (`play`/`quest`,
-`guess`) canonicalise, and extra words or unknown commands are refused with
-a `NOTICE:` and no effect.
+- `challenge` — Start Link Quest (see below).
 
 ## Link Quest (Arcade Challenge)
 
-`challenge` starts a 6-round sanitizer quiz about the sample pages. The
-seed (from `init`, or `challenge seed <n>` while idle; seed 0 is the
-original order) rotates the question order, and levels above 2 rotate
-further. You have 3 lives; a wrong answer costs one (`DANGER` on the last),
-correct answers score 100–350 points plus a streak bonus, and `hint` costs
-30 points once per round — as debt when the score cannot cover it, repaid
-from the next gain and carried across `challenge off`, `challenge restart`
-and `reset` so it cannot be wiped. Answer with `answer <n>`, a bare number,
-or the round's four `answer <n>` buttons. While a round is live the page is
-pinned to `/sample` and browsing/`sanitize`/`validate` are locked with a
-`NOTICE:` (they would reveal the answers); `challenge off` unlocks them and
-preserves level/seed/debt for the next run. Clearing all 6 rounds wins with
-a grade (S/A/B/C); running out of lives loses (F). `next` after a win starts
-a harder level, `next` after a loss retries the same level. Forged or
-malformed quest saves are clamped to reachable states or discarded with a
-`NOTICE:`.
+`challenge` (or `play`) starts a 6-round sanitizer quiz about the sample
+pages: numbered-link counts and targets on `/sample`, neutralized URLs,
+stripped handlers/scripts and the safe link on `/xss`, and the validator's
+contrast-clamp floor (×10). You have 3 lives; a wrong answer costs one
+(`DANGER` on the last), correct answers score 100–350 points plus a streak
+bonus, and `hint` costs 30 points once per round. Answer with `answer <n>`
+or a bare number; browsing (`open`/`follow`) stays available mid-quest.
+Clearing all 6 rounds wins with a grade (S/A/B/C); running out of lives
+loses (F). `next` after finishing starts a harder run with combined-count
+questions, `challenge restart` retries level 1, and `challenge off` exits.
+Idle behaviour is unchanged when no quest is active.
 
-## Host ABI & Platform Contracts
+## Platforms & Manifest
 
-Declared in `app.toml` and `core/App.roc`:
+Declared in `app.toml`:
 
 - **App metadata**: `id = "html-viewer"`, `name = "HTML Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program & web interface**: `[program] kind = "roc-world"`, `source = "program/"`; `[interfaces.web] mode = "adapter"`, `route = "/html-viewer"`
 - **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle**: `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/html-viewer-web.wasm"`
-- **Source & WANTS contract**: `app.toml` declares `purity = "impure"` and `permissions = ["http.fetch"]`, while `core/App.roc` (18 inline `expect` tests) returns `wants = |_model| "{}"` at `core/App.roc:150` (and asserts `wants(m1) == "{}"` at `core/App.roc:2485`), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) without yet issuing runtime `http.fetch` capability requests.
-- **Host adapters**:
-  - `program/main.roc` (`roc-world`): binds `App.program`
-  - `web/main.roc` (`roc-web-wasm`, bundle `web/html-viewer-web.wasm`): binds `App.program`
-  - `stdio/main.roc` (`roc-stdio`): binds `App.stdio_program`
+- **Purity & permissions**: `purity = "impure"`, `permissions = ["http.fetch"]` (note: current `core/App.roc` returns `wants = |_model| "{}"`, defines 6 inline `expect` tests, and does not yet issue runtime `http.fetch` capability requests)
 
 ## Build & Test
 
-From the repository root inside `nix develop ./pkgs/id`:
-
 ```bash
-nix develop ./pkgs/id --command roc test pkgs/id/apps/html-viewer/core/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/html-viewer/stdio/build.sh
+roc test pkgs/id/apps/html-viewer/core/main.roc
+bash pkgs/id/apps/html-viewer/program/build.sh
+bash pkgs/id/apps/html-viewer/web/build.sh
+bash pkgs/id/apps/html-viewer/stdio/build.sh
 ```
-
-The build scripts emit `program/html-viewer.wasm`, `web/html-viewer-web.wasm`, and `stdio/html-viewer-stdio`.

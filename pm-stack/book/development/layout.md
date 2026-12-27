@@ -32,13 +32,13 @@ Each integrated app keeps its own directory, with its own compose file, seed, an
 
 ### Workers and the platform registry
 
-| Directory                          | What lives there                                                                                                                                                                                                                                                                                                                          |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pm-stack/decision-events-worker/` | The `decision-events` Worker: `src/`, `schema.sql`, `test/`, `wrangler.toml`. In service, deployed from Actions                                                                                                                                                                                                                           |
-| `pm-stack/voice-line-worker/`      | The `voice-line` Worker: `src/`, `test/`, `wrangler.toml`. In service                                                                                                                                                                                                                                                                     |
-| `pm-stack/notify-relay/`           | The `pm-notify` relay Worker: `src/`, `test/`, `wrangler.toml`. In service in the registry, deployed from GitHub Actions (`pm-notify-deploy.yml`, CF-10, #14950; originally deployed by hand 2026-11-26) at `https://pm-notify.developing-today.workers.dev` (the pre-deployment D5 picture — not deployed, address null — is superseded) |
-| `pm-stack/console/edge/`           | The `pm-console-edge` Worker, inside the console tree rather than at the top level. Deployed from Actions                                                                                                                                                                                                                                 |
-| `pm-stack/platform/`               | Not a service. The Workers registry: `workers.json` (34 Workers: 32 in service — 28 Actions-deployed, 4 deployed by hand — and 2 not deployed; earlier snapshots listed 18 on 2026-11-23 and 24 on 2026-11-30, D6), its README, and `workers.test.ts`, which holds the list to the repository's wrangler files                            |
+| Directory                          | What lives there                                                                                                                                                                                                                                                                                                                                                                               |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pm-stack/decision-events-worker/` | The `decision-events` Worker: `src/`, `schema.sql`, `test/`, `wrangler.toml`. In service, deployed from Actions                                                                                                                                                                                                                                                                                |
+| `pm-stack/voice-line-worker/`      | The `voice-line` Worker: `src/`, `test/`, `wrangler.toml`. In service                                                                                                                                                                                                                                                                                                                          |
+| `pm-stack/notify-relay/`           | The `pm-notify` relay Worker: `src/`, `test/`, `wrangler.toml`. In service in the registry, deployed by hand 2026-11-26 (CF-10, #14950) at `https://pm-notify.developing-today.workers.dev` (the pre-deployment D5 picture — not deployed, address null — is superseded)                                                                                                                       |
+| `pm-stack/console/edge/`           | The `pm-console-edge` Worker, inside the console tree rather than at the top level. Deployed from Actions                                                                                                                                                                                                                                                                                      |
+| `pm-stack/platform/`               | Not a service. The Workers registry: `workers.json` (24 Workers, re-derived 2026-11-30), its README, and `workers.test.ts`, which holds the list to the repository's wrangler files. The README now states the registry figures (twenty-four listed, nineteen in service, seventeen Actions-deployed, two deployed by hand; its earlier count of eighteen was stale, D6, corrected 2026-11-30) |
 
 ### Execution, guards, and monitors
 
@@ -58,14 +58,14 @@ Each integrated app keeps its own directory, with its own compose file, seed, an
 
 ### Quota, usage, and exporters
 
-| Directory                     | What lives there                                                                                                                                    |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pm-stack/exporters/`         | The browser-dependent quota watchdog core. The only adapter present is a synthetic fixture; live per-provider production use is UNVERIFIED          |
-| `pm-stack/cloudflare-export/` | `cloudflare-quota-export.mjs` with service and timer units                                                                                          |
-| `pm-stack/meta-exporter/`     | `meta-quota-export.mjs` with service and timer units                                                                                                |
-| `pm-stack/provider-usage/`    | `check-usage.py` and `reconcile.py`: the provider and fleet snapshot a failover job consults                                                        |
-| `pm-stack/quota-check/`       | One helper, `turso-mirror-read.py`: per-database libsql HTTP reads of `fleet-platform` (via `d1-gateway`, Cloudflare D1) and `fleet-mirror` (Turso) |
-| `pm-stack/scheduled-history/` | `collect.py` and `watchdog.py`: the reconciler for OpenChamber scheduled-task runs                                                                  |
+| Directory                     | What lives there                                                                                                                           |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pm-stack/exporters/`         | The browser-dependent quota watchdog core. The only adapter present is a synthetic fixture; live per-provider production use is UNVERIFIED |
+| `pm-stack/cloudflare-export/` | `cloudflare-quota-export.mjs` with service and timer units                                                                                 |
+| `pm-stack/meta-exporter/`     | `meta-quota-export.mjs` with service and timer units                                                                                       |
+| `pm-stack/provider-usage/`    | `check-usage.py` and `reconcile.py`: the provider and fleet snapshot a failover job consults                                               |
+| `pm-stack/quota-check/`       | One helper, `turso-mirror-read.py`: per-database libsql HTTP reads of the `fleet-platform` and `fleet-mirror` stores                       |
+| `pm-stack/scheduled-history/` | `collect.py` and `watchdog.py`: the reconciler for OpenChamber scheduled-task runs                                                         |
 
 ### Contracts, ledgers, and shared state
 
@@ -113,7 +113,7 @@ Neighbouring books keep the same shape in their own subject trees: the fleet boo
 
 - `doc/` at the repository root: the dated design-record corpus, including the canonical PM-stack design of 2026-10-24 and the Turso-to-D1 migration audit of 2026-11-23. See [Project Management: prioritised issue map and dependency map](issue-map.md).
 - `nixos/services/pm-stack`: the deploy-time declaration of the main units.
-- `.github/workflows/`: the build and test workflows, including `pm-stack-tests.yml` (nightly `17 7 * * *` / 07:17 UTC plus `workflow_dispatch`, 5–20 min per-job timeouts; tracked in `doc/fleet-schedule-registry.md`) and `pm-aggregator-tests.yml`. See [Building and testing](building-and-testing.md).
+- `.github/workflows/`: the build and test workflows, including `pm-stack-tests.yml` and `pm-aggregator-tests.yml`. See [Building and testing](building-and-testing.md).
 - GitHub Project #4, "Developing Today": the portfolio record the aggregator reads. It is data the stack consumes, not a directory in this repository.
 
 Sources. Survey file `~/workspace/pm-book/survey/apps.md` (§1–§36 and the Nix packages summary); `~/workspace/pm-book/survey/disagreements.md` (D1, D2, D3, D5, D6); `~/workspace/pm-book/coverage-ledger.md`; `~/workspace/pm-book/placement-correction.md`; repo paths `pm-stack/`, `pm-stack/README.md`, `pm-stack/PORTS.md`, `pkgs/pm-aggregator/package.nix`, `pkgs/pm-dispatch/`, `pkgs/pm-projector/`, `pkgs/pm-git-sync/`, read on the laptop clone at `44aaf73` for the package list.

@@ -3,14 +3,10 @@
 A pure Roc catalog selector for ID Explorer at `/try/store` (served at `/try/store/`).
 All eight manifest-declared hosts (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`,
 `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) run the same selection logic.
-The HTML and World adapters expose a semantic document whose actions match
-the state, and every view declares a state-aware `Buttons:` row (for example
-`Buttons: [Challenge] [Prev] [Next] [Launch] [Help]` on a loaded catalog,
-`Buttons: [Hint] [Restart] [Quit] [Help]` mid-round) for default-controls,
-text-box and Quake-terminal hosts. Every button label works typed verbatim;
-commands and answers are case-insensitive (the vim keys `g`/`G` stay
-distinct). Dead or unknown controls answer with a `NOTICE:` line instead of
-silence. The terminal adapter prints plain text.
+The HTML and World adapters expose a semantic document with Challenge, Hint,
+Next, Help, Previous and Launch actions, and every view declares the button
+row `[Challenge] [Hint] [Next] [Help]` for default-controls, text-box and
+Quake-terminal hosts. The terminal adapter prints plain text.
 
 ## Host contract
 
@@ -36,7 +32,7 @@ process permissions. Standalone stdio prints the request for a host to handle.
 
 ### Workspace commands and host outputs
 
-Alongside catalog navigation, `core/App.roc` (36 inline `expect` tests) supports `help`, `catalog` / `back` (return to the catalog view), and the shared `Workspace` commands:
+Alongside catalog navigation, `core/App.roc` (31 inline `expect` tests) supports `help`, `catalog` / `back` (return to the catalog view), and the shared `Workspace` commands:
 
 | Command                                                         | Effect                                                                                                                                                   |
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,7 +42,7 @@ Alongside catalog navigation, `core/App.roc` (36 inline `expect` tests) supports
 | `undo` / `redo`                                                 | Step backward or forward through workspace state                                                                                                         |
 | `export csv\|md\|json\|graph`                                   | Export workspace history in CSV, Markdown, JSON, or graph format                                                                                         |
 
-`wants` (`core/App.roc:128`, `wants = |_m| "{}"`) returns `"{}"`, and `records()` emits JSON `{ "app_id", "selected", "launch" }`.
+`wants` returns `"{}"`, and `records()` emits JSON `{ "app_id", "selected", "launch" }`.
 
 ### Challenge: Launch Sequence
 
@@ -58,31 +54,22 @@ Keyboard/text commands always work; the declared buttons send the same words.
 
 | Command             | Effect                                                                 |
 | ------------------- | ---------------------------------------------------------------------- |
-| `challenge [seed]`  | Start (alias `play`); default seed 7. While a game is running it refuses to reset it — use `restart`. Replaying a seed already seen carries 150 pt debt; a new seed is clean. |
-| `answer <...>`      | Guess the listing (alias `guess`), case-insensitively. Round 1 accepts the exact ID only (title is the clue), round 2 title/slug only (ID is the clue), rounds 3–5 any form, final round exact ID only. Right listing, wrong form: `NOTICE:`, no life lost. |
-| `hint`              | Escalating hint, costing points: category (−15), title pattern (−30), exact ID (−50). Three per round, six per game; cost the score cannot cover becomes debt eaten by the next award, so hints are never free. |
+| `challenge [seed]`  | Start (alias `play`); default seed 7. While a game is running it refuses to reset it — use `restart`. |
+| `answer <...>`      | Guess the listing by ID, title, or slug (alias `guess`). The final round accepts the exact ID only. |
+| `hint`              | Escalating hint, costing points: category (−15), title pattern (−30), exact ID (−50). Three per round. |
 | `next`              | Advance after solving a round. Outside a challenge, `next` still moves the catalog cursor. |
-| `restart`           | Restart preserving the seed setup (default seed when never played), with the 150 pt replay debt. |
+| `restart`           | Restart on the same seed (or the default seed when idle).              |
 | `quit`              | Leave the challenge; the catalog and selection are untouched.          |
 
 Six escalating rounds: title→ID, ID→title, title pattern + category,
 pattern only, category only, then category with the exact ID required.
 A correct answer scores `100 × round + 25 × streak` (streak before the
-answer) minus any hint/replay debt; a perfect default-seed run scores 2475
-and grades **S** (grades run S/A/B/C/D on a win, D/F on a loss, from score,
-wrong guesses, and hints used). A wrong answer costs one of three lives
-and resets the streak, and never names what the guess matched — there is
-no enumeration oracle. The challenge view always shows the `GOAL:`, score,
-lives, streak, seed, hints used, wrong count and debt, plus `DANGER:`
-lines at one life, with debt outstanding, and on the final round.
-Clearing round 6 is **WIN**; losing the last life is **GAME OVER** and
-reveals the listing.
-
-While a challenge runs, the catalog and workspace are locked and masked:
-`prev`, `launch`, `select`, presets, `undo`/`redo`, `clear` and friends
-refuse with a `NOTICE:` until you `quit` (the host `add` catalog feed still
-lands, unseen, so a catalog arriving mid-game is not lost). `help` shows
-the challenge commands without leaving the round.
+answer); a perfect default-seed run scores 2475. A wrong answer names what
+you guessed, costs one of three lives, and resets the streak; at one life
+the view shows `DANGER: one life left!`. Clearing round 6 is **WIN**;
+losing the last life is **GAME OVER** and reveals the listing. Score,
+lives, streak, round and seed are always in the challenge view, and hint
+costs never take the score below zero.
 
 Challenge state is excluded from `snapshot()`/`restore()`: a snapshot is
 still just the selected catalog key, legacy snapshots restore exactly as
@@ -93,13 +80,13 @@ before, and a restored app starts with no challenge running.
 Run on Fleet in the ID build environment from this directory.
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/launchpad/core/main.roc
-nix develop ./pkgs/id --command roc test pkgs/id/apps/launchpad/html/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/launchpad/web/build.sh
-node pkgs/id/apps/launchpad/web/test.mjs
-nix develop ./pkgs/id --command bash pkgs/id/apps/launchpad/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/launchpad/stdio/build.sh
-printf 'add\tpersonal-1\tSketch\nadd\tgroup-7\tSketch\nnext\nlaunch\n' | pkgs/id/apps/launchpad/stdio/launchpad-stdio
+roc test core/main.roc
+roc test html/main.roc
+bash web/build.sh
+node web/test.mjs
+bash program/build.sh
+bash stdio/build.sh
+printf 'add\tpersonal-1\tSketch\nadd\tgroup-7\tSketch\nnext\nlaunch\n' | stdio/launchpad-stdio
 ```
 
 The final line should request `group-7`. The WebAssembly test also checks
@@ -134,25 +121,8 @@ JS
 | `app.id` / `app.name` / `app.version`        | `launchpad` / `ID Launchpad` / `0.1.0`                                                                    |
 | `app.primary_genre` / `app.genres`           | `productivity` / `["productivity", "dev-tool"]`                                                           |
 | `program.kind` / `program.source`            | `roc-world` / `program/`                                                                                  |
-| `interfaces.web.mode` / `route`              | `adapter` / `/try/store` (intentional ID Explorer catalog route, rather than `/launchpad`)               |
+| `interfaces.web.mode` / `route`              | `adapter` / `/try/store`                                                                                  |
 | `platforms.supported`                        | `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` |
 | `platforms.default_surface` / `line_mode`    | `semantic` / `true`                                                                                       |
 | `platforms.wasm_bundle`                      | `web/launchpad-web.wasm`                                                                                  |
 | `platforms.purity` / `platforms.permissions` | `pure` / `[]`                                                                                             |
-
-## Host ABI & Platform Contracts
-
-- **World (`program/main.roc`)**: binds
-  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
-  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
-  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
-  (`roc_init`, `roc_update`, `roc_view`), driven by
-  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
-  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

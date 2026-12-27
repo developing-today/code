@@ -31,35 +31,16 @@ pub enum DeletionState {
     /// The object has no local deletion or hide state.
     Available,
     /// An author/group request is retained as evidence and awaits workflow.
-    DeleteRequested {
-        /// Identity of the request awaiting workflow.
-        request_id: u64,
-    },
+    DeleteRequested { request_id: u64 },
     /// The request is in the bounded moderation queue.
-    ModerationQueued {
-        /// Identity of the queued request.
-        request_id: u64,
-        /// Identity of the moderation ticket assigned to the request.
-        ticket_id: u64,
-    },
+    ModerationQueued { request_id: u64, ticket_id: u64 },
     /// Serving is hidden locally while evidence and bytes remain.
-    HiddenInProjection {
-        /// The state in effect before the hide; serving returns to it when the hide clears.
-        prior: Box<Self>,
-        /// Identity of the moderation ticket that caused the hide.
-        ticket_id: u64,
-    },
+    HiddenInProjection { prior: Box<Self>, ticket_id: u64 },
     /// A delete request was declined by an authority holder; the decline
     /// is recorded and the object was NOT deleted (#14232).
-    DeleteDeclined {
-        /// Identity of the declined request.
-        request_id: u64,
-    },
+    DeleteDeclined { request_id: u64 },
     /// The server's controlled bytes were physically deleted under policy.
-    TrueDeletedOnThisServer {
-        /// Identity of the receipt recording the physical deletion.
-        receipt_id: u64,
-    },
+    TrueDeletedOnThisServer { receipt_id: u64 },
 }
 
 /// One signed append-only state transition/evidence record.
@@ -85,7 +66,6 @@ pub struct DeletionEvidence {
 }
 
 /// Return the canonical audit actor for an authenticated Ed25519 signer.
-///
 /// Grant and decline callers pass this value as `actor`; the state machine
 /// checks it against both the evidence signing key and delivered key set.
 #[must_use]
@@ -94,9 +74,7 @@ pub fn authenticated_actor_id(key: &VerifyingKey) -> String {
 }
 
 /// Sign a delivery attestation with the server's trusted delivery-service
-/// key.
-///
-/// The attestation binds the object, request, reason, and exact authority
+/// key. The attestation binds the object, request, reason, and exact authority
 /// key set; a requester's own key cannot mint it unless configured as trusted.
 pub fn sign_request_delivery(
     object: ObjectId,
@@ -110,7 +88,6 @@ pub fn sign_request_delivery(
     Ok(key.sign(&bytes).to_bytes())
 }
 
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn delivery_preimage(
     object: ObjectId,
     request_id: u64,
@@ -154,7 +131,6 @@ fn delivery_preimage(
 
 impl DeletionEvidence {
     /// Verify this evidence independently of the state machine.
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn verify(&self) -> Result<(), DeletionError> {
         let key = VerifyingKey::from_bytes(&self.signer).map_err(|_| DeletionError::BadKey)?;
         if !key.verify(
@@ -176,7 +152,6 @@ impl DeletionEvidence {
 }
 
 /// A reason-carrying request delivered to authority holders (#14232).
-///
 /// `delivered_to` stores the Ed25519 public keys resolved for the tag
 /// author, group admins, and server owners by the trusted delivery
 /// boundary. This state machine checks that a grant/decline signer is in
@@ -197,17 +172,12 @@ pub struct DeleteRequestEnvelope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeletionAction {
     /// Author/group request for the next bounded batch.
-    Request {
-        /// Identity of the request being made.
-        request_id: u64,
-    },
+    Request { request_id: u64 },
     /// Reason-carrying request delivered to authority holders (#14232).
     /// The caller must resolve these keys from the authoritative graph and
     /// server-owner records before passing them to this local state machine.
     RequestReasoned {
-        /// Identity of the request being made.
         request_id: u64,
-        /// The requester's reason, carried to the authority holders.
         reason: String,
         /// Ed25519 public keys authorized to grant or decline this request.
         delivered_to: Vec<[u8; 32]>,
@@ -216,42 +186,19 @@ pub enum DeletionAction {
     },
     /// An authority holder grants the request: a true delete under the
     /// server's policy path, distinct from an admin delete (#14232).
-    Grant {
-        /// Identity of the granted request.
-        request_id: u64,
-        /// Identity of the server policy path the true delete runs under.
-        policy_id: String,
-    },
+    Grant { request_id: u64, policy_id: String },
     /// An authority holder declines the request: recorded, no delete
     /// (#14232).
-    Decline {
-        /// Identity of the declined request.
-        request_id: u64,
-        /// The authority holder's reason for declining.
-        reason: String,
-    },
+    Decline { request_id: u64, reason: String },
     /// Put a request into the moderation queue.
-    Queue {
-        /// Identity of the request being queued.
-        request_id: u64,
-        /// Identity of the moderation ticket assigned to the request.
-        ticket_id: u64,
-    },
+    Queue { request_id: u64, ticket_id: u64 },
     /// Hide serving in a local projection.
-    Hide {
-        /// Identity of the moderation ticket causing the hide.
-        ticket_id: u64,
-    },
+    Hide { ticket_id: u64 },
     /// Clear a local projection hide without erasing evidence.
-    ClearHide {
-        /// Identity of the moderation ticket whose hide is cleared.
-        ticket_id: u64,
-    },
+    ClearHide { ticket_id: u64 },
     /// Server-policy true delete; reference override is explicit.
     AdminTrueDelete {
-        /// Identity of the server policy authorizing the true delete.
         policy_id: String,
-        /// Whether the delete overrides live references to the object instead of deferring.
         references_override: bool,
     },
 }
@@ -374,14 +321,13 @@ impl DeletionStateMachine {
 
     /// Apply one action. Repeating a state-equivalent action is idempotent;
     /// true deletion never reverses.
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn apply(
         &mut self,
         actor: &str,
         action: DeletionAction,
         key: &SigningKey,
     ) -> Result<TransitionOutcome, DeletionError> {
-        Self::validate_actor(actor)?;
+        self.validate_actor(actor)?;
         let ticket_id = action_ticket(&action);
         match action {
             DeletionAction::Request { request_id } => match self.state {
@@ -701,7 +647,7 @@ impl DeletionStateMachine {
         horizon_elapsed: bool,
         key: &SigningKey,
     ) -> Result<TransitionOutcome, DeletionError> {
-        Self::validate_actor(actor)?;
+        self.validate_actor(actor)?;
         checked_label(policy_id)?;
         if matches!(self.state, DeletionState::TrueDeletedOnThisServer { .. }) {
             return Ok(TransitionOutcome::Idempotent);
@@ -744,7 +690,7 @@ impl DeletionStateMachine {
         marker_created_at: u64,
         key: &SigningKey,
     ) -> Result<TransitionOutcome, DeletionError> {
-        Self::validate_actor(actor)?;
+        self.validate_actor(actor)?;
         checked_label(policy_id)?;
         if matches!(self.state, DeletionState::TrueDeletedOnThisServer { .. }) {
             return Ok(TransitionOutcome::Idempotent);
@@ -776,7 +722,7 @@ impl DeletionStateMachine {
         rationale: &str,
         key: &SigningKey,
     ) -> Result<TransitionOutcome, DeletionError> {
-        Self::validate_actor(actor)?;
+        self.validate_actor(actor)?;
         if matches!(self.state, DeletionState::TrueDeletedOnThisServer { .. }) {
             return Ok(TransitionOutcome::Idempotent);
         }
@@ -787,11 +733,10 @@ impl DeletionStateMachine {
         Ok(TransitionOutcome::Applied)
     }
 
-    fn validate_actor(actor: &str) -> Result<(), DeletionError> {
+    fn validate_actor(&self, actor: &str) -> Result<(), DeletionError> {
         checked_label(actor)
     }
 
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn verify_request_delivery(
         &self,
         request_id: u64,
@@ -890,7 +835,6 @@ fn checked_label(label: &str) -> Result<(), DeletionError> {
     }
 }
 
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn preimage(
     sequence: u64,
     action: &str,

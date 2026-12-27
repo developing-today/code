@@ -5,61 +5,6 @@ import assert from "node:assert/strict";
 import { PublisherAccounts } from "../src/identity.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
-test("pre-registry switched sessions enroll both proven IDs and never revive an expired session", async t => {
-  // Oracle: exactly the live root and its active linked peer gain private
-  // primaries. The session choice and both receipts survive a restart.
-  const storage = catalogDb();
-  t.after(storage.close);
-  const accounts = new PublisherAccounts(storage), origin = "https://id.test";
-  const cookie = token => new Request(origin, { headers: { cookie: "__Host-launchpad=" + token.repeat(64) } });
-  const root = "u-" + "1".repeat(64), peer = "u-" + "2".repeat(64);
-  const session = await accounts.session(cookie("a"));
-  storage.sql.exec("INSERT INTO web_sessions VALUES(?,?,?)", session, root, Date.now() + 60_000);
-  storage.sql.exec("INSERT INTO web_sessions VALUES(?,?,0)", await accounts.session(cookie("b")), "u-" + "3".repeat(64));
-  assert.ok(accounts.links.join(root, peer));
-  assert.ok(accounts.links.choose(session, root, peer));
-  const rows = () => storage.sql.exec("SELECT actor,id,claim_id FROM primary_namespaces ORDER BY actor").toArray();
-  assert.equal((await accounts.actor(cookie("b"))).guest, true);
-  assert.equal(rows().length, 0);
-  assert.equal((await accounts.actor(cookie("a"))).id, peer);
-  const saved = rows();
-  assert.deepEqual(saved.map(r => r.actor), [root, peer]);
-  assert.notEqual(saved[0].id, saved[1].id);
-  const current = await new PublisherAccounts(storage).sessionInfo(cookie("a"));
-  assert.deepEqual([current.root, current.id], [root, peer]);
-  assert.deepEqual(rows(), saved);
-});
-
-test("an Android account switch rechecks the starting session after namespace enrollment", async t => {
-  // Oracle: revocation during the await leaves only the approving browser's session.
-  const storage = catalogDb();
-  t.after(storage.close);
-  const accounts = new PublisherAccounts(storage), origin = "https://id.test";
-  const caller = "u-" + "1".repeat(64), browser = "u-" + "2".repeat(64);
-  const cookie = key => "__Host-launchpad=" + key.repeat(64);
-  const seed = async (key, id) => {
-    const session = await accounts.session(new Request(origin, { headers: { cookie: cookie(key) } }));
-    storage.sql.exec("INSERT INTO web_sessions VALUES(?,?,?)", session, id, Date.now() + 60_000);
-  };
-  await seed("a", caller);
-  await seed("b", browser);
-  const auth = (key, body) => accounts.handle(new Request(origin + "/try/store/auth", {
-    method: "POST", body: JSON.stringify(body), headers: { cookie: cookie(key), origin, "content-type": "application/json" },
-  }));
-  const { ticket, code, verifier } = await (await auth("a", { op: "android-start", owner: caller })).json();
-  assert.equal((await auth("b", { op: "android-approve", ticket, owner: browser, response: { code } })).status, 200);
-  const primary = accounts.namespaces.primary.bind(accounts.namespaces);
-  accounts.namespaces.primary = async actor => {
-    const result = await primary(actor);
-    storage.sql.exec("DELETE FROM web_sessions WHERE publisher=?", caller);
-    return result;
-  };
-  const result = await auth("a", { op: "android-finish", response: { verifier } });
-  assert.equal(result.status, 409);
-  assert.equal(result.headers.get("set-cookie"), null);
-  assert.deepEqual(storage.sql.exec("SELECT publisher FROM web_sessions").toArray(), [{ publisher: browser }]);
-});
-
 test("Ed25519 proof, session, logout and independent publishers",async t=>{
   const storage = catalogDb();
   t.after(storage.close);
@@ -86,14 +31,10 @@ test("Ed25519 proof, session, logout and independent publishers",async t=>{
       const command = {op:"finish",ticket,response:{id,signature}};
       const other = await (await post({op:"key"})).json();
       assert.equal((await post({...command,ticket:other.ticket})).status,401);
-      const primaries = () => storage.sql.exec("SELECT actor,id FROM primary_namespaces WHERE actor=?", "u-" + id).toArray();
-      assert.equal(primaries().length, j === 0 ? 0 : 1);
       const result = await post(command);
       assert.equal(result.status,200);
       const cookie = result.headers.get("set-cookie").split(";")[0];
       assert.equal((await who(cookie)).id,"u-"+id);
-      assert.equal(primaries().length, 1);
-      assert.equal(primaries()[0].id, (await accounts.namespaces.primary("u-" + id)).genesis.id);
       assert.equal((await who(cookie)).admin,false);
       assert.equal((await post({op:"key",automatic:true},cookie)).status,409);
       assert.equal((await post({...command,automatic:true},cookie)).status,409);

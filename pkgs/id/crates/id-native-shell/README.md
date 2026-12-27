@@ -65,10 +65,7 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
     #8938): pure form rendering and `form_result` / presentation-token
     handling;
   - client capability provider grant and local audit adapter
-    (`src/providers.rs`, `tests/provider_file_read_e2e.rs`, F13.7),
-    including `FileReadExecutor` (`client.file.read`,
-    `LocalBounds::DESIGN_DEFAULT`) and `NotifyExecutor` (`client.notify`,
-    `LocalBounds::NOTIFY_DEFAULT`, #10930);
+    (`src/providers.rs`, `tests/provider_file_read_e2e.rs`, F13.7);
   - optional graph neighborhood viewer command
     (`src/commands/graph_view.rs`, `tests/graph_view.rs`, #10235);
   - request-scoped offline working-set readiness projection
@@ -78,15 +75,7 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
     `--suggest-tags <one-file>`);
   - module contract integration suites (`tests/audio_contract.rs`,
     `tests/directory_contract.rs`, `tests/events_contract.rs`,
-    `tests/form_contract.rs`, `tests/providers_contract.rs`,
-    `tests/render_contract.rs`, `tests/scene_contract.rs`,
-    `tests/session_contract.rs`, `tests/widget_contract.rs`);
-  - frame-builder, bounds, agent-join, fallback-presentation, and
-    offline-working-set parity suites (`tests/native_shell_parity_1245z.rs`,
-    `tests/native_shell_parity_1443z.rs`,
-    `tests/native_shell_parity_1530z.rs`,
-    `tests/native_shell_parity_1737z.rs`,
-    `tests/native_shell_scene_and_form_1028z.rs`).
+    `tests/render_contract.rs`, `tests/scene_contract.rs`).
 
 ## Recorded shells v1 capability statements
 
@@ -151,12 +140,7 @@ session and the startup line on stdout says so. Passing
 Ollama tag-suggestion mode (`src/tag_suggestions.rs`, showing a
 disclosure and requiring explicit consent before sending file bytes
 locally); it cannot be combined with `--node`, `--capability`,
-`--world`, `--addr`, or `--no-relay`. Setting `ID_SHELL_FILE_READ_ROOT`
-to a local directory opts into `client.file.read` for the joined world
-under `LocalBounds::DESIGN_DEFAULT` (32 KiB, 10 reads/minute, 2 in
-flight) and acknowledges that returned bytes become journaled world
-data; when unset (the default), no client provider is registered,
-offered, or executed.
+`--world`, `--addr`, or `--no-relay`.
 
 Inside a session, key presses go to the world as the terminal's own
 `input` bytes. Ctrl+Shift+V and Shift+Insert paste the system

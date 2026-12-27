@@ -384,17 +384,17 @@ mod tests {
 
     /// The §3.2 interoperability vector's identity and seed.
     fn vector_identity() -> [u8; 32] {
-        std::array::from_fn(|i| u8::try_from(i).unwrap())
+        std::array::from_fn(|i| i as u8)
     }
 
     fn vector_seed() -> RecoverySeed {
-        RecoverySeed::from_entropy(std::array::from_fn(|i| u8::try_from(i).unwrap()))
+        RecoverySeed::from_entropy(std::array::from_fn(|i| i as u8))
     }
 
     proptest! {
         /// Oracle: #5888 §3.2 encodes the versioned domain followed by uint8(slot).
         #[test]
-        fn recovery_key_info_encodes_domain_and_slot(index in 0u8..u8::try_from(RECOVERY_SLOT_COUNT).unwrap()) {
+        fn recovery_key_info_encodes_domain_and_slot(index in 0u8..RECOVERY_SLOT_COUNT as u8) {
             let slot = RecoverySlot::new(index).unwrap();
             let info = RecoveryKeyInfo::for_slot(slot).encode();
 

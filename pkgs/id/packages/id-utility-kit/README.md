@@ -75,8 +75,6 @@ cd pkgs/id/packages/id-utility-kit
 roc test tests/package.roc
 ```
 
-`tests/package.roc` currently exports only `[Consumer]` (32 `expect` assertions). `tests/WorkspaceUndoSlots0225z.roc` (3 `expect` assertions covering undo/redo tracking, empty stack rejection, and clearing redo on a new commit) is present in `tests/` but is not currently wired into `tests/package.roc`.
-
 ## WorkspaceLine
 
 `WorkspaceLine.apply(model, words, app_id, hooks)` is the same command set

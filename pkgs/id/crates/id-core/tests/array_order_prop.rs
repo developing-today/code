@@ -64,14 +64,14 @@ fn golden_ordering_cases() {
     let b = Some(vec![0x62]);
     // Null before bytes; empty bytes is the smallest bytes value
     // and distinct from null.
-    assert_eq!(cmp_slot(null.as_ref(), empty.as_ref()), Ordering::Less);
-    assert_eq!(cmp_slot(empty.as_ref(), a.as_ref()), Ordering::Less);
+    assert_eq!(cmp_slot(&null, &empty), Ordering::Less);
+    assert_eq!(cmp_slot(&empty, &a), Ordering::Less);
     // Unsigned lexicographic: first differing byte decides.
-    assert_eq!(cmp_slot(a.as_ref(), b.as_ref()), Ordering::Less);
+    assert_eq!(cmp_slot(&a, &b), Ordering::Less);
     assert_eq!(cmp_bytes(&[0xFF], &[0x00, 0x00]), Ordering::Greater);
     // A strict prefix sorts before its extension, slot and
     // address level alike.
-    assert_eq!(cmp_slot(a.as_ref(), a_ext.as_ref()), Ordering::Less);
+    assert_eq!(cmp_slot(&a, &a_ext), Ordering::Less);
     assert_eq!(
         cmp_address(&[a.clone()], &[a, null.clone()]),
         Ordering::Less

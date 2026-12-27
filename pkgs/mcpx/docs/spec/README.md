@@ -46,12 +46,3 @@ lootbox and Cloudflare code mode, and every place two of them disagree, is
 [`../compare/`](../compare/) — start with
 [matrix-revisions.md](../compare/matrix-revisions.md) and
 [conflicts.md](../compare/conflicts.md).
-
-## Nightly CI schedule
-
-The official MCP conformance suite and spec-parity checks run on main via
-[`.github/workflows/mcpx-conformance.yml`](../../../../.github/workflows/mcpx-conformance.yml)
-at `17 7 * * *` (daily `07:17 UTC`) and on `workflow_dispatch` (10–30 min
-timeout per job across `leg`, `spec-parity`, and `records`). This schedule is
-inventoried in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-under Surface 4.

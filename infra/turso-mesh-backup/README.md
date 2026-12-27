@@ -2,7 +2,7 @@
 
 The runner is
 `pkgs/cold-store-reaper/scripts/turso-mesh-restic-runner.py`: per
-active class-A database (`fleet-platform`, `atlas`) it runs
+class-A database (`fleet-queue`, `fleet-platform`, `atlas`) it runs
 the export seam (the `export-turso.sh` proven path with its repair
 filter), builds the slice-1 export manifest, streams the dump through
 zstd, and takes one restic snapshot — compressed dump + manifest
@@ -14,12 +14,7 @@ keep-weekly 8 / keep-monthly 12 with `--prune` (design §5).
 `systemd/` holds the templated service `turso-mesh-restic@.service`
 and one timer per database implementing the slice-1 stagger plan
 (`turso-mesh-class-a.py plan`): atlas Saturday, fleet-platform
-Sunday, both 05:10 + `RandomizedDelaySec=30m`. The former Turso
-`fleet-queue` source was deleted on 2026-12-24. Its Monday timer is
-retired, and Fleet queue snapshots now go to [Drive](../fleet-queue-backup/docs/DRIVE-SNAPSHOT.md).
-Do not reinstall or enable `turso-mesh-restic@fleet-queue.timer`.
-Preserve historical Restic snapshots; this retirement changes no retention
-or restore tooling.
+Sunday, fleet-queue Monday, all 05:10 + `RandomizedDelaySec=30m`.
 
 The class-B daily composition is
 `systemd/turso-mesh-restic-class-b.service` plus
@@ -76,17 +71,16 @@ by name; it is never committed or copied into the Nix store.
 Secrets are by name only: the repository URL and the NAME of the
 restic password variable arrive through the unit's EnvironmentFile,
 materialized from Bitwarden at install time; the same local-only file
-contains `TURSO_PLATFORM_API_TOKEN` for the exporter. Automated class-B unit
-coverage uses fake Turso, exporter, compressor, and Restic executables
-without performing live exports or R2 writes during tests; live timer
-activation status is tracked in `doc/fleet-schedule-registry.md` above.
+contains `TURSO_PLATFORM_API_TOKEN` for the exporter. Automated class-B
+coverage uses fake Turso, exporter, compressor, and Restic executables.
+This slice does not perform a live export, R2 write, or timer activation.
 
 Restic re-encrypts snapshot metadata when copying between repositories, so a
 copied snapshot receives a new storage ID. Its `original` field retains the
 source snapshot ID. Mesh verification compares these lineage IDs and rejects
 missing, extra, or duplicate lineages without removing destination snapshots.
 
-## Class-A restore verification (code#13463: R2, laptop, and Drive slices)
+## Class-A restore verification (code#13463, first R2 slice)
 
 `pkgs/cold-store-reaper/scripts/turso-mesh-restore-verify.py run`
 restores the newest tagged snapshot for each class-A database from one
@@ -119,7 +113,8 @@ the daily class-B job. The service reads the R2 repository URL and the
 Restic password-variable name from the local-only environment file. It
 writes `class-a.r2.json` under `~/backups/mesh/restore-verification` and
 uses the user's runtime directory for temporary restore data. The timer
-is not installed or enabled yet, and the mesh watchdog stays disabled.
+is not installed or enabled; the other leg/store pairs remain unscheduled,
+and the mesh watchdog stays disabled.
 
 The repo-shipped `systemd/turso-mesh-restore-verify-class-a-laptop.service`
 and `.timer` add the Wednesday 08:10 class-A/laptop slice, following the
@@ -127,7 +122,8 @@ Tuesday R2 slot one pair per week. The unit reads
 `TURSO_MESH_LAPTOP_REPOSITORY` and the Restic password-variable name from
 the same local-only environment file, and writes `class-a.laptop.json` to
 the existing watchdog receipt directory. Its timer is not installed or
-enabled yet, and the mesh watchdog stays disabled.
+enabled; the other leg/store pairs remain unscheduled, and the mesh
+watchdog stays disabled.
 
 The repo-shipped `systemd/turso-mesh-restore-verify-class-a-drive.service`
 and `.timer` add the Thursday 08:10 class-A/Drive slice, following the
@@ -139,13 +135,14 @@ pairs are unscheduled, and the mesh watchdog stays disabled.
 
 ## Systemd Timer Inventory
 
-The repo-shipped user timers under `systemd/` are tracked in
+All seven repo-shipped user timers under `systemd/` are tracked in
 [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 2b):
 
 | Timer Unit                                                                                                         | Schedule                                                                     | Target Service                                     | Scope                                                       |
 | :----------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------- | :------------------------------------------------- | :---------------------------------------------------------- |
 | [`systemd/turso-mesh-restic@atlas.timer`](systemd/turso-mesh-restic@atlas.timer)                                   | `OnCalendar=Sat *-*-* 05:10:00`, `Persistent=true`, `RandomizedDelaySec=30m` | `turso-mesh-restic@atlas.service`                  | Class-A weekly backup (`atlas`)                             |
 | [`systemd/turso-mesh-restic@fleet-platform.timer`](systemd/turso-mesh-restic@fleet-platform.timer)                 | `OnCalendar=Sun *-*-* 05:10:00`, `Persistent=true`, `RandomizedDelaySec=30m` | `turso-mesh-restic@fleet-platform.service`         | Class-A weekly backup (`fleet-platform`)                    |
+| [`systemd/turso-mesh-restic@fleet-queue.timer`](systemd/turso-mesh-restic@fleet-queue.timer)                       | `OnCalendar=Mon *-*-* 05:10:00`, `Persistent=true`, `RandomizedDelaySec=30m` | `turso-mesh-restic@fleet-queue.service`            | Class-A weekly backup (`fleet-queue`)                       |
 | [`systemd/turso-mesh-restic-class-b.timer`](systemd/turso-mesh-restic-class-b.timer)                               | `OnCalendar=*-*-* 06:10:00`, `Persistent=true`, `RandomizedDelaySec=30m`     | `turso-mesh-restic-class-b.service`                | Class-B daily cohort backup                                 |
 | [`systemd/turso-mesh-restore-verify-class-a-r2.timer`](systemd/turso-mesh-restore-verify-class-a-r2.timer)         | `OnCalendar=Tue *-*-* 08:10:00`, `Persistent=true`, `RandomizedDelaySec=30m` | `turso-mesh-restore-verify-class-a-r2.service`     | Class-A weekly restore verify (`r2`, not yet installed)     |
 | [`systemd/turso-mesh-restore-verify-class-a-laptop.timer`](systemd/turso-mesh-restore-verify-class-a-laptop.timer) | `OnCalendar=Wed *-*-* 08:10:00`, `Persistent=true`, `RandomizedDelaySec=30m` | `turso-mesh-restore-verify-class-a-laptop.service` | Class-A weekly restore verify (`laptop`, not yet installed) |

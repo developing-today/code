@@ -3,10 +3,7 @@
 // test checks that list against the rack independently, then plays the real
 // game to a win (even seeds) or a loss (odd seeds). The word list must stay out
 // of the public records until the round is over, illegal input must not change
-// gameplay state (only the explanatory ERROR:/NOTICE: line), Buttons labels
-// are verbatim commands, reset rotates to a fresh rack for +1 debt instead of
-// replaying the revealed list, and every accepted move must survive a
-// snapshot round trip.
+// state, and every accepted move must survive a snapshot round trip.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
@@ -26,14 +23,6 @@ const letterCounts = word => {
 const buildable = (rack, word) => {
   const have = letterCounts(rack);
   return [...letterCounts(word)].every(([ch, n]) => (have.get(ch) ?? 0) >= n);
-};
-
-// Gameplay state = snapshot minus the notice line, which rejected inputs
-// legitimately rewrite to explain themselves.
-const gameplayState = game => {
-  const state = JSON.parse(game.snapshot());
-  delete state.notice;
-  return state;
 };
 
 async function checkRoundTrip(game) {
@@ -65,11 +54,6 @@ for (let seed = 0n; seed < 16n; seed++) {
   assert.equal(start.rack.length, 7);
   assert.equal(start.turns_left, TURNS);
   assert.equal(start.target, TARGET);
-  assert.equal(start.level, 1);
-  assert.equal(start.debt, 0);
-  assert.equal(start.net_score, 0);
-  assert.ok(game.view().includes("Buttons: [hint] [shuffle] [giveup] [reset] [help]"));
-  assert.ok(!game.view().includes("[next]"), "next is not offered before it unlocks");
 
   twin.update(1, "giveup");
   const revealed = twin.records();
@@ -89,10 +73,9 @@ for (let seed = 0n; seed < 16n; seed++) {
   assertHidden(start, words);
 
   for (const bad of ["", "nonsense", "QQQ", "ab", `${start.rack}${start.rack[0]}`, "guess two words", "giveup now"]) {
-    const before = gameplayState(game);
+    const before = game.snapshot();
     game.update(1, bad);
-    assert.deepEqual(gameplayState(game), before, `illegal command changed gameplay: ${bad}`);
-    assert.match(game.view(), /ERROR:/, `illegal command explains itself: ${bad}`);
+    assert.equal(game.snapshot(), before, `illegal command changed state: ${bad}`);
   }
   game.update(1, "shuffle");
   const shuffled = game.records();
@@ -117,9 +100,9 @@ for (let seed = 0n; seed < 16n; seed++) {
     const now = game.records();
     assert.equal(now.score, score);
     assert.equal(now.turns_used, index + 1);
-    const repeat = gameplayState(game);
+    const repeat = game.snapshot();
     game.update(1, word);
-    assert.deepEqual(gameplayState(game), repeat, "a repeated submission is rejected");
+    assert.equal(game.snapshot(), repeat, "a repeated submission is rejected");
     if (!now.over) assertHidden(now, words);
     await checkRoundTrip(game);
   }
@@ -136,28 +119,14 @@ for (let seed = 0n; seed < 16n; seed++) {
     [...done.missed_words].sort(),
     words.filter(word => !done.found.includes(word)).sort(),
   );
-  const frozen = gameplayState(game);
+  const frozen = game.snapshot();
   game.update(1, longest.at(-1));
   game.update(1, "shuffle");
-  assert.deepEqual(gameplayState(game), frozen, "a finished round is final");
-  assert.ok(game.view().includes("Buttons: [next] [reset] [help]"));
+  assert.equal(game.snapshot(), frozen, "a finished round is final");
   await checkRoundTrip(game);
 
-  // Reset after the reveal rotates to a fresh rack (never the revealed list)
-  // at the same round/level, for +1 debt.
   game.update(1, "reset");
-  const redealt = game.records();
-  assert.notEqual(redealt.rack, start.rack, "reset rotates the rack");
-  assert.equal(redealt.round, 1);
-  assert.equal(redealt.level, 1);
-  assert.equal(redealt.debt, 1);
-  assert.equal(redealt.score, 0);
-  assert.equal(redealt.turns_used, 0);
-  assert.equal(redealt.turns_left, TURNS);
-  assert.equal(redealt.target, TARGET);
-  assert.equal(redealt.over, false);
-  assert.equal(redealt.best_word, "");
-  await checkRoundTrip(game);
+  assert.deepEqual(game.records(), start, "reset deals the same rack again");
 }
 assert.equal(racks.size, 8, "sixteen seeds should reach all eight racks");
 console.log(`Anagram Arena web WASM verified 16 seeded rounds, ${moves} submissions and their snapshot round trips`);

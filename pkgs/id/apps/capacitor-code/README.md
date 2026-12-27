@@ -24,7 +24,7 @@ Type `challenge` (or `challenge 7` to pick a seed, 0–99999) to play eight dete
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "capacitor-code"`, `name = "Capacitor and Inductor Code Decoder"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/capacitor-code`):
+Declared in `app.toml` (`id = "capacitor-code"`, `version = "0.1.0"`, web adapter route `/capacitor-code`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/capacitor-code-web.wasm"`
@@ -42,15 +42,3 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
-
-## Host ABI & Platform Contracts
-
-- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = App.program`. `wants = |_model| "{}"` at `core/App.roc:32` matches `app.toml` `purity = "pure"` and `permissions = []`. Built by standalone `program/build.sh` to `program/capacitor-code.wasm`.
-- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = App.program`. Built by standalone `web/build.sh` to `web/capacitor-code-web.wasm`, matching `app.toml` `wasm_bundle`.
-- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = App.stdio_program` (`core/App.roc:24`). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/capacitor-code-stdio`.
-- **Semantic-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "semantic"` and `line_mode = true`.
-- **Repo-root verification commands (`27` inline `expect` checks in `core/App.roc`):**
-  - `nix develop ./pkgs/id --command roc test pkgs/id/apps/capacitor-code/core/main.roc`
-  - `nix develop ./pkgs/id --command bash pkgs/id/apps/capacitor-code/program/build.sh`
-  - `nix develop ./pkgs/id --command bash pkgs/id/apps/capacitor-code/web/build.sh`
-  - `nix develop ./pkgs/id --command bash pkgs/id/apps/capacitor-code/stdio/build.sh`

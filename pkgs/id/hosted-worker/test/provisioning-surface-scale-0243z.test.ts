@@ -81,7 +81,7 @@ test("createCloudflareApiClient rejects malformed accountIds and blank tokens, a
   const client = createCloudflareApiClient({
     accountId: "acct-scale-01",
     apiToken: "tok-scale-01",
-    fetchFn: fakeFetch,
+    fetchImpl: fakeFetch,
   });
 
   const created = await client.createR2Bucket("blobs-eu-01", "eu");
@@ -107,8 +107,8 @@ test("gatherAccountEvidence probes 60 buckets in parallel across default, eu, us
   }
 
   const evidence = await gatherAccountEvidence(fake, {
-    buckets: bucketNames,
-    canary: [
+    bucketNames,
+    canaryResults: [
       { jurisdiction: "eu", durableObjects: "supported", runtimeTypes: "supported" },
       { jurisdiction: "us", durableObjects: "supported" },
       { jurisdiction: "ap-unsupported", durableObjects: "supported", runtimeTypes: "supported" },

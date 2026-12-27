@@ -124,9 +124,6 @@ ses_*/*.json
 **/ses_*/*.json
 .opencode/plugin/subtask2/logs/*.log
 .opencode/worktrees/
-# Lane worktrees inside the primary clone are other checkouts, never
-# strays for pm-git-sync's quarantine move to swallow (#32978).
-.worktrees/
 .iroh*
 .id-worlds/
 .identity.db

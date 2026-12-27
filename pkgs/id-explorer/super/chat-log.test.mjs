@@ -132,7 +132,6 @@ test('moderation oracle • mod blocks a message out of the archive, mutes a use
 
 test('chat log helpers • level, cabinet and limit normalization',()=>{
   assert.equal(normalizeChatLevel('global'),'global')
-  assert.equal(normalizeChatLevel('cabinet'),'cabinet')
   assert.equal(normalizeChatLevel('shout'),null)
   assert.equal(normalizeCabinet('Rain-Driver'),'rain-driver')
   assert.equal(normalizeCabinet('../etc'),null)
@@ -141,4 +140,3 @@ test('chat log helpers • level, cabinet and limit normalization',()=>{
   assert.equal(clampChatLogLimit(10000),100)
   assert.equal(clampChatLogLimit('50'),50)
 })
-

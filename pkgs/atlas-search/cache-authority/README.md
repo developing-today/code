@@ -37,8 +37,3 @@ npm test -- test/authority.test.ts test/cache_policy.test.ts test/control_record
 ```
 
 The Worker pool uses local D1 and Durable Object emulation on Fleet. Search and embedding replies are synthetic. The warm-hit oracle counts source reads, advances the policy epoch, checks immediate refusal and grants the next epoch under a distinct cache key.
-
-## Scheduled verification & fleet registry
-
-- **Worker test workflow:** [`.github/workflows/atlas-search-worker-tests.yml`](../../../.github/workflows/atlas-search-worker-tests.yml) runs on a daily `17 7 * * *` (`07:17 UTC`) schedule and `workflow_dispatch` (`worker-tests` job, `15 min` timeout, running `npm ci && npm test` in `pkgs/atlas-search/worker`).
-- **Fleet schedule registry:** See [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) (Surface 4 for `atlas-search-worker-tests.yml` and Surface 7 for the `atlas-search` Cloudflare Worker retention cycle `17 */6 * * *`, every 6 hours at `:17 UTC`).

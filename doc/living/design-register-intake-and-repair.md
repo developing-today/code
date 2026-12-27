@@ -1,7 +1,7 @@
 ---
 created: 2026-12-02
-last-modified: 2026-12-27
-revision: 5
+last-modified: 2026-12-02
+revision: 3
 ---
 
 # Design register: new-design intake and repair items
@@ -108,9 +108,7 @@ Project #4.
 
 The weekly unit (slice 5) is `design-register-audit.timer`; it runs the
 one-shot `design-register-audit.service` on Sundays at 03:45 local, with up to
-10 minutes of randomized delay (`Persistent=true`, `TimeoutStartSec=20min`;
-cataloged in the [fleet schedule registry](../fleet-schedule-registry.md)). The
-NixOS unit reads the cached fleet feed and
+10 minutes of randomized delay. The NixOS unit reads the cached fleet feed and
 the Projector App environment, and writes dated reports outside the checkout:
 `~/.local/state/pm-aggregator/design-register-audits/`.
 
@@ -217,6 +215,3 @@ reads the board snapshot and reports a missing or stale snapshot as
 - r4 (2026-12-04): Registered the weekly PM-stack user timer, documented its
   incomplete exit behavior and recovery path, and moved scheduled reports to
   the aggregator state directory.
-- r5 (2026-12-27): Linked `design-register-audit.timer` to the fleet schedule
-  registry, recorded `Persistent=true` and `TimeoutStartSec=20min`, and synced
-  frontmatter revision metadata.

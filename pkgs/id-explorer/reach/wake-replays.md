@@ -61,12 +61,6 @@ artifacts fail verification. The format remains separate from `id.run/v1`.
 Players can withdraw their League profile and all scores at any time from the
 **Scores** dialog. See #28052, #28055 and #28105.
 
-## Implementation surface (`src/wake-verified.mjs`, `src/wake-league.mjs`, `src/replay-library.mjs`)
-
-- `src/wake-verified.mjs` exports `replayBodyLimit` (`maxReplayBytes + 1024`), `initializeVerifiedWake(query)`, `submitVerifiedWake(storage, query, viewer, board, message, env, origin, moderation, check)`, and `verifiedWake(query, viewer, board, env, origin, blocked, check)`.
-- `src/wake-league.mjs` exports `controls` (`["touch", "pointer", "keyboard", "gamepad", "mixed", "unknown"]`), `orders` (`best`, `fast`, `recent`), `better`, `wakeBoard(params, check)`, `initializeWake(query)`, `submitWake(query, viewer, board, message, check)`, and `wakeStandings(query, viewer, board, isHidden = null)`.
-- `src/replay-library.mjs` exports `inspectReplay(bytes, { inspect, pins }, expected)` and `mountReplayLibrary(...)`.
-
 ## Verification
 
 From `pkgs/id-explorer`, run the following on Fleet with Node 24.

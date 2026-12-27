@@ -29,30 +29,19 @@ update = |model, raw_line| {
     line = Str.trim(raw_line)
     word = lower(line)
     if word == "quit" or word == "exit" {
-        # Quitting mid-sky is a recorded forfeit loss, not a free escape;
-        # quitting at a fresh sky or after the perch/fall just says bye.
-        g =
-            if model.game.phase == "crossing" and model.game.tick > 0 {
-                (Game.program.update)(model.game, 1, "forfeit")
-            } else {
-                model.game
-            }
-        { game: g, reply: "BYE cloud-cobbler phase=${g.phase} outcome=${g.outcome} losses=${g.losses.to_str()} debt=${g.debt.to_str()}" }
+        { game: model.game, reply: "BYE cloud-cobbler phase=${model.game.phase}" }
     } else if word == "records" or word == "state" {
         { game: model.game, reply: (Game.program.records)(model.game) }
     } else if word == "help" {
-        { game: model.game, reply: "HELP stitch east shift wait hint undo forfeit reset next records quit" }
+        { game: model.game, reply: "HELP stitch east shift wait undo reset next records quit" }
     } else {
-        # Exact tokens only (case-insensitive): the terminal, text box and
-        # button deck drive identical verbs, and bracketed junk ERRORs
-        # with no game-state change.
+        # The game canonicalises case, aliases and bracketed button labels,
+        # so the terminal, text box and button deck drive identical verbs.
         next = (Game.program.update)(model.game, 1, line)
-        reply = if Str.starts_with(next.notice, "notice-") {
-            "ERROR ${next.notice} tick=${next.tick.to_str()} phase=${next.phase}"
-        } else if next.notice != "" {
-            "OK ${next.notice} tick=${next.tick.to_str()} phase=${next.phase} debt=${next.debt.to_str()}"
+        reply = if next.notice != "" {
+            "NOTICE ${next.notice} tick=${next.tick.to_str()} phase=${next.phase}"
         } else {
-            "OK tick=${next.tick.to_str()} phase=${next.phase} outcome=${next.outcome} debt=${next.debt.to_str()}"
+            "OK tick=${next.tick.to_str()} phase=${next.phase} outcome=${next.outcome}"
         }
         { game: next, reply }
     }

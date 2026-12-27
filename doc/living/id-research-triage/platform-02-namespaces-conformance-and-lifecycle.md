@@ -7,14 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21473`, `#21467`, `#21508`, `#18744`, `#18746`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`2026-12-27`, verified at `d041323358`)**: Core capability-purity, specialization, translatability, conformance, and localization items triaged above have landed in `pkgs/id/`:
->
-> - **`IDEA-0451` & `IDEA-0533` (Packet P2-A)**: Structural purity taxonomy and specialization declarations landed across `pkgs/id/crates/id-caps/src/world_caps/purity.rs` (480 lines; `PurityClass`, `ImpurityKind`, `PurityLevel`), `pkgs/id/crates/id-caps/src/composition_purity.rs` (1,926 lines), `pkgs/id/crates/id-caps/src/specialization.rs` (2,047 lines; `SpecializationManifest`, `EquivalenceMode`, `DivergenceSeverity`), and `pkgs/id/crates/id-cli/src/app_manifest.rs` (`AppManifest`, `PurityDeclaration`). `IDEA-0475` (gatherer pipeline phase records) remains open.
-> - **`IDEA-0532` (Packet P2-B)**: Data-driven component translatability catalogue covering all 39 portable `semantic/1` element kinds across 7 platform families landed in `pkgs/id/crates/id-render/src/translatability.rs` (1,537 lines; `PlatformFamily`, `FidelityGrade`, `PlatformFidelity`, `ComponentTranslatability`). `IDEA-0482` remains open.
-> - **`IDEA-0539` (`#21467`)**: Platform conformance kit runner, built-in surface declarations, and Gemini pre-flight wiring landed in `pkgs/id/crates/id-caps/src/conformance_kit.rs` (1,252 lines; `ConformanceSuite`, `ConformanceReport`, `run_core_conformance_kit`), `pkgs/id/crates/id-caps/src/session_synth/platforms.rs` (462 lines; `BuiltinSurface`), and `pkgs/id/crates/id-platform-gemini/src/preflight/mod.rs` (330 lines).
-> - **`IDEA-0641` (Packet P2-D)**: Signed decentralized localization bundles (`id.l10n.bundle/1`) and locale fallback chains landed in `pkgs/id/crates/id-core/src/localization_bundle.rs` (682 lines; `SignedL10nBundle`, `VerifiedBundle`, `AdmittedBundle`, `#22934`).
-> - **Still open**: Packet P2-C (`IDEA-0633`, `IDEA-0650`), Packet P2-E (`IDEA-0303`, `IDEA-0332`), and Packet P2-F (`IDEA-0313` OCapN/Glowcap spike).
-
 ## 1. Entry Accounting Table (15 Entries)
 
 | Entry ID    | Tier | Disposition                             | Target Packet / Existing Issue / Reason                                                                                                                                         |
@@ -89,3 +81,20 @@
 - **Problem statement**: Capability interop with OCapN (sturdy references, promise pipelining, certified three-party handoff) has not been empirically evaluated against ID's capability model.
 - **Acceptance criteria**:
   1. Execute a bounded comparative spike using Glowcap, clearly labelled `OCapN-inspired` until independent interop vectors pass.
+     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
+     | --- | --- | --- | --- |
+     | `IDEA-0286` | 3 | **Deduped -> open `#21508` / `#21473`** | Plan 9/NDN contextual name resolution and petname resolver chains are covered by `#21508` and `#21473`. |
+     | `IDEA-0303` | 3 | **Clustered -> Packet P2-E** | Gecko and WebKit engine conformance evidence (extending CDP/Chromium-only suite with per-engine drivers). |
+     | `IDEA-0313` | 3 | **Clustered -> Packet P2-F** | OCapN comparative interop experiment via Rust-facing Glowcap candidate (sturdy refs, promise pipelining, 3-party handoff). |
+     | `IDEA-0332` | 3 | **Clustered -> Packet P2-E** | Self-hosting and interop stance: conformance proven by executable tests, not Rust library reuse. |
+     | `IDEA-0451` | 3 | **Clustered -> Packet P2-A** | Declared purity-level taxonomy for apps (`partially-landed` `#18744`; unify into generalized specialization declaration). |
+     | `IDEA-0475` | 3 | **Clustered -> Packet P2-A** | Phase record for gatherer pipelines naming pure core artifact/interface hashes and input/capture/output content IDs. |
+     | `IDEA-0480` | 3 | **Deduped -> open `#21473`** | Platforms as assembled Plan 9 namespaces is covered by `#21473`. |
+     | `IDEA-0482` | 2 | **Clustered -> Packet P2-B** | Presence, chat, and threaded notes as guaranteed platform services over the shell contract. |
+     | `IDEA-0532` | 2 | **Clustered -> Packet P2-B** | Component translatability catalogue with named degradations across HTML/web, native, TUI, Gemini/Gopher, hardware. |
+     | `IDEA-0533` | 1 | **Clustered -> Packet P2-A** | One platform-declaration format for specializations unifying `#18746` (`http.fetch` source sets) and `#18744` (purity levels). |
+     | `IDEA-0539` | 2 | **Deduped -> open `#21467`** | Platform conformance kit (honesty, semantics, journal) is verbatim `#21467`. |
+     | `IDEA-0543` | 2 | **Deduped -> open `#21473`** | Plan 9 per-session private namespace mount table (`rfork(RFCNAMEG)`) is verbatim `#21473`. |
+     | `IDEA-0633` | 2 | **Clustered -> Packet P2-C** | Five-year runnable archive guarantee: content-addressed ABI/UI compat shims (`shim_hash`), cold-tier offline replay, standing reflection gate. |
+     | `IDEA-0641` | 2 | **Clustered -> Packet P2-D** | Decentralized localization bundles (`l10n.bundle/1`, Mozilla Fluent `.ftl` / Unicode MF2 `.mf2`) as signed Track B overlays. |
+     | `IDEA-0650` | 2 | **Clustered -> Packet P2-C** | Five-stage deprecation lifecycle (`experimental` -> `stable` -> `deprecated` -> `frozen-compat-shim` -> `retired`) with RFC 9745/8594 wire signals and `id world doctor` lints. |

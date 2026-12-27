@@ -4,7 +4,7 @@
  * and ProseMirror plugin creation.
  */
 
-import { Slice } from "prosemirror-model";
+import type { Slice } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -467,8 +467,7 @@ describe("handlePaste/handleDrop oversized filtering", () => {
       plugin,
       view as unknown as EditorView,
       event as unknown as ClipboardEvent,
-      Slice.empty,
-      false,
+      undefined as unknown as Slice,
     );
     expect(result).toBe(false);
     expect(event.preventDefault).not.toHaveBeenCalled();
@@ -550,8 +549,7 @@ describe("handlePaste/handleDrop oversized filtering", () => {
       plugin,
       view as unknown as EditorView,
       event as unknown as ClipboardEvent,
-      Slice.empty,
-      false,
+      undefined as unknown as Slice,
     );
     expect(result).toBe(true);
     expect(event.preventDefault).toHaveBeenCalledOnce();
@@ -617,7 +615,7 @@ describe("handlePaste batch ordering (#1323)", () => {
 
   function paste(v: EditorView, files: File[]): void {
     const event = { clipboardData: { files }, preventDefault: vi.fn() };
-    const result = handlePaste!.call(plugin!, v, event as unknown as ClipboardEvent, Slice.empty, false);
+    const result = handlePaste!.call(plugin!, v, event as unknown as ClipboardEvent, undefined as unknown as Slice);
     expect(result).toBe(true);
   }
 
@@ -761,8 +759,7 @@ describe("upload completing after the document shrank (#1379)", () => {
         plugin,
         view,
         event as unknown as ClipboardEvent,
-        Slice.empty,
-        false,
+        undefined as unknown as Slice,
       );
       expect(claimed).toBe(true);
 
@@ -832,7 +829,7 @@ describe("upload progress, cancel and retry (#26191)", () => {
 
   function paste(v: EditorView, files: File[]): void {
     const event = { clipboardData: { files }, preventDefault: vi.fn() };
-    const result = handlePaste!.call(plugin!, v, event as unknown as ClipboardEvent, Slice.empty, false);
+    const result = handlePaste!.call(plugin!, v, event as unknown as ClipboardEvent, undefined as unknown as Slice);
     expect(result).toBe(true);
   }
 

@@ -391,8 +391,7 @@ test("oracle: community/palette.mjs includes /try/super/ and CI gate runs super/
   assert.match(paletteSrc, /id:\s*"nav-super"/);
 
   const workflow = readRepo(".github/workflows/id-explorer-deploy.yml");
-  assert.match(workflow, /for file in test\/\*\.test\.mjs super\/\*\.test\.mjs/);
-  assert.ok(workflow.includes('node --experimental-transform-types --test "${remaining[@]}"'));
+  assert.match(workflow, /node --experimental-transform-types --test test\/\*\.test\.mjs super\/\*\.test\.mjs/);
 });
 
 test("oracle: all 15 owned HTML pages declare viewport-fit=cover, avoid stale local-only copy, preserve offline self-contained pages, and expose expected nav links", () => {

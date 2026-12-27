@@ -78,8 +78,8 @@ pub fn carried_comments(
     while let Some(at) = queue.pop_front() {
         let steps = distance[&at];
         for predecessor in dag.predecessors_of(&at) {
-            if let std::collections::hash_map::Entry::Vacant(slot) = distance.entry(predecessor) {
-                slot.insert(steps + 1);
+            if !distance.contains_key(&predecessor) {
+                distance.insert(predecessor, steps + 1);
                 queue.push_back(predecessor);
             }
         }

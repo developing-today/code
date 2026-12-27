@@ -75,15 +75,3 @@ cd pkgs/id && cargo test --locked -p id-worlds --all-features sandbox::tests::co
 This runs the host ABI, ownership, restore, and capability checks over the
 checked-in guests. It does not rebuild the Zig SDK or guest module. Pinning and
 wiring the separate SDK build script into shared CI is not part of this result.
-## Host ABI & Platform Contract
-
-- Targets the Plaza ABI v1 wire contract in
-  [`../roc-world/ABI.md`](../roc-world/ABI.md) (`screen/1` view documents,
-  64 KiB / depth-64 JSON records and snapshots, and capability `wants`
-  sessions) for `wasm32-freestanding` Zig guests such as
-  [`../zig-counter/README.md`](../zig-counter/README.md).
-- Provides pure guest-side helper libraries (`json`, `grid`, `screen`, `cap`)
-  with explicit caller-owned allocation; host FFI exports (`plaza_*`) live in
-  the guest entrypoint module rather than in `zig-sdk` itself.
-- Distinct from the browser Web Wasm contract in
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md).

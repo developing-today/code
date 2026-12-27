@@ -57,9 +57,6 @@
         </button>
         <button type="button" id="pause" hidden>Pause</button>
         <button type="button" id="step" hidden>Step</button>
-        <button type="button" id="layout-open" aria-haspopup="dialog" hidden>
-          Layout
-        </button>
         <button type="button" id="restart" disabled>Restart</button>
       </header>
       <div id="player-card"></div>
@@ -109,48 +106,45 @@
       </details>
       <section id="surface" tabindex="0" aria-label="Running app"></section>
       <section id="controls" aria-label="App controls" hidden>
-        <div
-          class="session-tabs"
+        <nav
+          class="row session-tabs"
           id="session-tabs"
-          role="radiogroup"
           aria-label="Session panels"
+          role="tablist"
         >
           <button
             type="button"
-            role="radio"
+            role="tab"
             data-session-tab="all"
-            aria-checked="true"
+            aria-selected="true"
           >
             All
           </button>
           <button
             type="button"
-            role="radio"
+            role="tab"
             data-session-tab="play"
-            aria-checked="false"
-            tabindex="-1"
+            aria-selected="false"
           >
             Play
           </button>
           <button
             type="button"
-            role="radio"
+            role="tab"
             data-session-tab="saves"
-            aria-checked="false"
-            tabindex="-1"
+            aria-selected="false"
           >
             Saves
           </button>
           <button
             type="button"
-            role="radio"
+            role="tab"
             data-session-tab="share"
-            aria-checked="false"
-            tabindex="-1"
+            aria-selected="false"
           >
             Multiplayer &amp; Share
           </button>
-        </div>
+        </nav>
         <div class="row" id="keys"></div>
         <p id="activity" hidden></p>
         <div class="row" id="seats" hidden>
@@ -287,14 +281,6 @@
           <p id="capabilities"></p>
           <pre id="records"></pre>
         </details>
-        <details id="vm-diagnostics">
-          <summary>VM Performance Diagnostics</summary>
-          <div id="vm-diagnostics-mount"></div>
-        </details>
-        <details id="third-party-notices">
-          <summary>Third-Party Notices &amp; Licenses</summary>
-          <div id="third-party-notices-mount"></div>
-        </details>
       </section>
       <aside data-public-room></aside>
     </main>
@@ -303,28 +289,5 @@
       id="game-dialog"
       aria-label="Midway games"
     ></dialog>
-    <dialog id="deck-editor" aria-label="Customize controls">
-      <div class="deck-tools">
-        <select id="deck-item" aria-label="Control"></select>
-        <input
-          type="range"
-          id="deck-size"
-          min="44"
-          max="192"
-          aria-label="Control size"
-        />
-        <button type="button" id="deck-hide">Hide</button>
-        <select id="deck-bar" aria-label="Toolbar position">
-          <option value="top">Top bar</option>
-          <option value="bottom">Bottom bar</option>
-        </select>
-        <label><input type="checkbox" id="deck-hints" /> Hints</label>
-        <button type="button" id="deck-reset">Reset</button>
-        <button type="button" id="deck-cancel">Cancel</button>
-        <button type="button" class="primary" id="deck-save">Save</button>
-        <small id="deck-info" role="status"></small>
-      </div>
-      <div id="deck-preview"></div>
-    </dialog>
   </body>
 </html>

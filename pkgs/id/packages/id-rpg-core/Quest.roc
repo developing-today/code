@@ -1,4 +1,3 @@
-import foundation.Sat
 ## Quest/storyline DAG with prerequisites, multi-objective tracking, branching state machine, and rewards.
 Quest := {}.{
     Status : [Locked, Available, Active, Completed, Failed]
@@ -74,7 +73,7 @@ Quest := {}.{
             entries = List.map(defs, |def| {
                 initial_status = if List.len(def.prerequisites) == 0 { Available } else { Locked }
                 clamped_objs = List.map(def.objectives, |obj| {
-                    { ..obj, progress: Sat.min(obj.progress, obj.required) }
+                    { ..obj, progress: min_u64(obj.progress, obj.required) }
                 })
                 { def, status: initial_status, objectives: clamped_objs }
             })
@@ -147,7 +146,7 @@ Quest := {}.{
                             Ok(oidx) => match List.get(entry.objectives, oidx) {
                                 Err(_) => Err(ObjectiveNotFound)
                                 Ok(obj) => {
-                                    next_progress = Sat.min(Sat.add(obj.progress, amount), obj.required)
+                                    next_progress = min_u64(sat_add(obj.progress, amount), obj.required)
                                     next_objs = set_obj_at(entry.objectives, oidx, { ..obj, progress: next_progress })
                                     next_entries = set_entry_at(journal.entries, idx, { ..entry, objectives: next_objs })
                                     Ok({ ..journal, entries: next_entries })
@@ -204,8 +203,8 @@ Quest := {}.{
                             merged_flags = merge_unique_strs(journal.flags, reward.unlock_flags)
                             with_reward = {
                                 entries: updated_entries,
-                                total_xp: Sat.add(journal.total_xp, reward.xp),
-                                total_gold: Sat.add(journal.total_gold, reward.gold),
+                                total_xp: sat_add(journal.total_xp, reward.xp),
+                                total_gold: sat_add(journal.total_gold, reward.gold),
                                 flags: merged_flags,
                             }
                             Ok({ journal: refresh_availability(with_reward), reward })
@@ -266,6 +265,15 @@ Quest := {}.{
         { ..journal, entries: next_entries }
     }
 }
+
+max_u64 : U64
+max_u64 = 18446744073709551615
+
+min_u64 : U64, U64 -> U64
+min_u64 = |a, b| if a < b { a } else { b }
+
+sat_add : U64, U64 -> U64
+sat_add = |a, b| if max_u64 - a < b { max_u64 } else { a + b }
 
 contains_str : List(Str), Str -> Bool
 contains_str = |items, target| List.any(items, |item| item == target)
@@ -342,7 +350,7 @@ advance_obj_for_event = |obj, event| {
     if delta == 0 {
         obj
     } else {
-        { ..obj, progress: Sat.min(Sat.add(obj.progress, delta), obj.required) }
+        { ..obj, progress: min_u64(sat_add(obj.progress, delta), obj.required) }
     }
 }
 

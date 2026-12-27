@@ -46,32 +46,23 @@ Records carry the puzzle number, the cards in words, the sets found so far, hint
 
 A snapshot holds the seed, the sets found, hint/strike counts and the journal under the original `SETDAILY1` keys, plus additive `level`, `total`, `banked` and `lost` keys. A restore deals the seed again and refuses found sets that are not sets of that deal, or that repeat, and starts puzzle 1 instead. A legacy snapshot without the additive keys restores at level 1, with total/banked derived if it was already solved so it cannot be banked again.
 
-## Host ABI & Platform Contracts
-
-Declared in `app.toml` and `core/App.roc`:
-
-- **App metadata:** `id = "set-daily"`, `name = "Set Daily"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
-- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/set-daily"`
-- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/set-daily-web.wasm"`)
-- **Source & WANTS contract:** `purity = "pure"`, `permissions = []`; `core/App.roc` (21 inline `expect` tests) implements `wants = |_model| "{}"` at `core/App.roc:227`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md), [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
-- **Host adapters:**
-  - `program/main.roc` (`roc-world`): binds `App.program`
-  - `web/main.roc` (`roc-web-wasm`, bundle `web/set-daily-web.wasm`): binds `App.program`
-  - `stdio/main.roc` (`roc-stdio`): binds `App.stdio_program`
-
 ## Build and test
 
-From the repository root (remote CI is the supported verification path; `core/App.roc` contains 21 inline `expect` tests):
+From `pkgs/id`, inside `nix develop`:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/set-daily/core/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/set-daily/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/set-daily/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/set-daily/stdio/build.sh
+roc test apps/set-daily/core/main.roc
+bash apps/set-daily/program/build.sh
+bash apps/set-daily/web/build.sh
+bash apps/set-daily/stdio/build.sh
 ```
 
-Build pipelines:
+The layout follows the other games here: the game lives in `core/App.roc`, and the `program/`, `web/` and `stdio/` adapters each wrap it.
 
-- `program/build.sh` builds `program/set-daily.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate`.
-- `web/build.sh` builds `web/set-daily-web.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`, and enforces `wasm_size_budget set-daily set-daily-web.wasm` via `../../../examples/wasm-size-budget.sh`.
-- `stdio/build.sh` builds `stdio/set-daily-stdio` (`--target=x64musl`).
+## Manifest contract (`app.toml`)
+
+- **Identity:** `id = "set-daily"`, `name = "Set Daily"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/set-daily"`
+- **Platforms & surface:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/set-daily-web.wasm"`
+- **Capabilities & purity:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` in `core/App.roc`, covered by 21 inline `expect` tests)
+- **Build outputs:** `program/set-daily.wasm`, `web/set-daily-web.wasm`, and `stdio/set-daily-stdio`

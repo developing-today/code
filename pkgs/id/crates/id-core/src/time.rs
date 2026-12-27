@@ -7,10 +7,5 @@
 pub fn unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        // Saturates instead of wrapping; u64 milliseconds cover the
-        // next ~584 million years, so saturation is unreachable in
-        // practice and identical to the old cast for every real clock.
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }

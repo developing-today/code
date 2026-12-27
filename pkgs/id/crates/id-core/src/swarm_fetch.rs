@@ -1,4 +1,4 @@
-//! Proof-of-concept fetch-loop driver for the #2261 multi-provider retrieval scheduler.
+//! PoC fetch-loop driver for the #2261 multi-provider retrieval scheduler.
 //!
 //! [`swarm`](crate::swarm) is the scheduling *policy* (which holder serves
 //! which chunk-group range, in what order). This module is the fetch-loop
@@ -6,9 +6,9 @@
 //! transport fetches, translates transport outcomes back into
 //! [`SchedEvent`](crate::swarm::SchedEvent)s, and records per-range
 //! provenance. The default `get` path is untouched — this driver is the
-//! opt-in experimental proof-of-concept wiring, review-gated per the
-//! #2261 Adapt decision (experimental proof of concept only; not the
-//! permanent retrieval feature without the review round).
+//! opt-in experimental PoC wiring, review-gated per the #2261 Adapt
+//! decision (experimental PoC only; not the permanent retrieval feature
+//! without the review round).
 //!
 //! Outcome mapping (documented heuristic, pinned by tests):
 //! - transport success (bytes verified against the blob root hash) → `Verified`;
@@ -132,7 +132,7 @@ where
                 FetchOutcome::BadGroup => SchedEvent::BadGroup { holder, range },
                 FetchOutcome::Unavailable => SchedEvent::Missing { holder, range },
             };
-            sched.apply(&event);
+            sched.apply(event);
         }
     }
     stats.complete = sched.is_complete();
