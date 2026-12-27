@@ -18,12 +18,14 @@
 //! - The database leg is the queue broker's store: up when the
 //!   broker served the verb, down when the call failed into the
 //!   fallback switch.
-//! - The replica leg names a client-held local replica. This
-//!   client holds none today — `SqliteReplica` (#8583) is not
-//!   wired into the client — so a dead store selects
-//!   `github-markers`, exactly the route the fallback switch
-//!   hands the work to. Filling `replica: true` here before a
-//!   replica is actually wired would report a route no verb took.
+//! - The replica leg names a client-held local replica, filled
+//!   from the caller's observation. This client's callers pass
+//!   `false` today — `SqliteReplica` (#8583) is not wired into the
+//!   client — so a dead store selects `github-markers`, exactly the
+//!   route the fallback switch hands the work to. A caller that
+//!   observes a held replica passes `true`, and `route_for`'s
+//!   decided order (cloud, then local replica, then markers —
+//!   FDR-0013) selects it.
 //! - The GitHub legs are what the verb itself observed: claim's
 //!   #6741 fallback guard reads GitHub on every served claim, so a
 //!   guard read failure is a real gh-read observation; verbs that
@@ -49,29 +51,29 @@ fn contract_verb(path_or_verb: &str) -> &str {
 
 /// Legs for a verb the broker just served: the database leg
 /// answered. `github_write` / `github_read` are the legs the verb
-/// itself observed while serving (claim's fallback guard is the
-/// standing gh-read probe). The replica leg is filled false: it
-/// is consulted only when the database is down, and this client
-/// holds no replica (see the module docs).
-pub(super) fn legs_served(github_write: bool, github_read: bool) -> LegAvailability {
+/// `replica` is the caller's observation of whether a client-held
+/// replica exists — consulted only when the database is down, so
+/// it does not reroute a served call.
+pub(super) fn legs_served(github_write: bool, github_read: bool, replica: bool) -> LegAvailability {
     LegAvailability {
         database: true,
-        replica: false,
+        replica,
         github_write,
         github_read,
     }
 }
 
-/// Legs for the fallback switch: the database leg failed and the
-/// client holds no local replica, so `route_for`'s order lands
-/// on the GitHub-marker fallback — the route the switch hands
-/// the work to. The GitHub legs are filled unobserved (up):
-/// `route_for` does not consult them once the database leg is
-/// down, because the selected route is the database-degraded one.
-pub(super) fn legs_store_down() -> LegAvailability {
+/// Legs for the fallback switch: the database leg failed.
+/// `replica` is the caller's observation: with no client-held
+/// replica, `route_for`'s order lands on the GitHub-marker
+/// fallback — the route the switch hands the work to; with one
+/// observed, that order selects `local-replica` instead. The
+/// GitHub legs are filled unobserved (up): `route_for` does not
+/// consult them once the database leg is down.
+pub(super) fn legs_store_down(replica: bool) -> LegAvailability {
     LegAvailability {
         database: false,
-        replica: false,
+        replica,
         github_write: true,
         github_read: true,
     }
@@ -112,6 +114,6 @@ pub(super) fn attach_mode_line(out: &mut Value, verb: &str, legs: LegAvailabilit
 /// legs explicitly because they observe the fallback guard.
 pub(super) fn served_row(row: Value, verb: &str) -> Value {
     let mut out = row;
-    attach_mode_line(&mut out, verb, legs_served(true, true));
+    attach_mode_line(&mut out, verb, legs_served(true, true, false));
     out
 }

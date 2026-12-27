@@ -770,7 +770,7 @@ pub(super) fn fallback_switch_json(verb: &str, code: i32, msg: &str) -> Value {
         "fallback": true,
         "switch_to": "github-fallback",
         "verb": verb,
-        "mode_line": mode_line_for(verb, legs_store_down()).json_value(),
+        "mode_line": mode_line_for(verb, legs_store_down(false)).json_value(),
         "broker_exit": code,
         "error": msg,
         "hint": "continue this work with: fleet queue fallback scan|claim|heartbeat|release|unblock",

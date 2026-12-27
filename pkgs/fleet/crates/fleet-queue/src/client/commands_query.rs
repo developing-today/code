@@ -1939,7 +1939,7 @@ pub(crate) fn exact_task_status(
         }
         Ok(env) => {
             // The broker answered: the cloud route served.
-            let line = mode_line_for("list", legs_served(true, true));
+            let line = mode_line_for("list", legs_served(true, true, false));
             let (mode, route) = (line.mode.label(), line.route);
             record["source"] = json!("cloud");
             if env.get("ok").and_then(Value::as_bool) != Some(true) {

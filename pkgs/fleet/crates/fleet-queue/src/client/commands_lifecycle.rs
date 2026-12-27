@@ -351,7 +351,7 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
             &no_claim_diagnostic(&resp)
                 .unwrap_or_else(|| "repo-queue: no claimable task".to_string()),
         );
-        attach_mode_line(&mut out, "claim", legs_served(true, true));
+        attach_mode_line(&mut out, "claim", legs_served(true, true, false));
         print_json(&out);
         return code;
     }
@@ -388,7 +388,7 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
                 "repo": repo,
                 "issue": issue,
             });
-            attach_mode_line(&mut held_out, "claim", legs_served(true, true));
+            attach_mode_line(&mut held_out, "claim", legs_served(true, true, false));
             print_json(&held_out);
             NO_CLAIM_EXIT
         }
@@ -401,7 +401,7 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
                     )),
                 );
             }
-            attach_mode_line(&mut out, "claim", legs_served(true, false));
+            attach_mode_line(&mut out, "claim", legs_served(true, false, false));
             print_json(&out);
             code
         }
@@ -414,7 +414,7 @@ pub(super) fn cmd_claim(rest: &[String]) -> i32 {
                 &worker,
                 body.get("lane").and_then(|v| v.as_str()).unwrap_or(""),
             );
-            attach_mode_line(&mut out, "claim", legs_served(true, true));
+            attach_mode_line(&mut out, "claim", legs_served(true, true, false));
             print_json(&out);
             code
         }
@@ -621,7 +621,7 @@ pub(super) fn claim_by_ids_output(resp: &Value, worker: &str, requested: i64) ->
         "requested": requested,
         "guard_held": held,
     });
-    attach_mode_line(&mut out, "claim", legs_served(true, github_read));
+    attach_mode_line(&mut out, "claim", legs_served(true, github_read, false));
     print_json(&out);
     if held_by_session == 0 {
         eprint("repo-queue: by-ids claim held none of the named tasks (#9178 §3)");
@@ -726,7 +726,7 @@ pub(super) fn claim_batch_output(resp: &Value, worker: &str, requested: i64) -> 
             }
         }
     }
-    attach_mode_line(&mut out, "claim", legs_served(true, github_read));
+    attach_mode_line(&mut out, "claim", legs_served(true, github_read, false));
     print_json(&out);
     if claimed == 0 {
         eprint(
@@ -1049,7 +1049,7 @@ pub(super) fn cmd_heartbeat(rest: &[String]) -> i32 {
         "/heartbeat",
     );
     let mut row = require_row(&resp, "heartbeat_task");
-    attach_mode_line(&mut row, "heartbeat", legs_served(true, true));
+    attach_mode_line(&mut row, "heartbeat", legs_served(true, true, false));
     print_json(&row);
     0
 }
@@ -1079,7 +1079,7 @@ pub(super) fn cmd_checkpoint(rest: &[String]) -> i32 {
         "/checkpoint",
     );
     let mut row = require_row(&resp, "checkpoint_task");
-    attach_mode_line(&mut row, "checkpoint", legs_served(true, true));
+    attach_mode_line(&mut row, "checkpoint", legs_served(true, true, false));
     print_json(&row);
     0
 }

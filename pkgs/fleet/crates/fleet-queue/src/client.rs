@@ -1025,31 +1025,48 @@ mod tests {
         // not the route (writes before reads); a dead store with
         // no client-held replica lands on the marker fallback,
         // db-degraded.
-        let v = mode_line_for("claim", legs_served(true, true)).json_value();
+        let v = mode_line_for("claim", legs_served(true, true, false)).json_value();
         assert_eq!(
             v,
             json!({"verb": "claim", "mode": "normal", "route": "cloud"})
         );
-        let v = mode_line_for("claim", legs_served(true, false)).json_value();
+        let v = mode_line_for("claim", legs_served(true, false, false)).json_value();
         assert_eq!(
             v,
             json!({"verb": "claim", "mode": "gh-read-degraded", "route": "cloud"})
         );
-        let v = mode_line_for("claim", legs_served(false, true)).json_value();
+        let v = mode_line_for("claim", legs_served(false, true, false)).json_value();
         assert_eq!(
             v,
             json!({"verb": "claim", "mode": "gh-write-degraded", "route": "cloud"})
         );
-        let v = mode_line_for("/claim", legs_store_down()).json_value();
+        let v = mode_line_for("/claim", legs_store_down(false)).json_value();
         assert_eq!(
             v,
             json!({"verb": "claim", "mode": "db-degraded", "route": "github-markers"})
         );
         // The bind path is the claim verb served in one round
         // trip: /claim-flow reports as "claim".
-        let v = mode_line_for("/claim-flow", legs_store_down()).json_value();
+        let v = mode_line_for("/claim-flow", legs_store_down(false)).json_value();
         assert_eq!(v["verb"], json!("claim"));
         assert_eq!(v["route"], json!("github-markers"));
+        // A client that observes a held replica on its outage path
+        // reports it: the replica leg is filled from observation,
+        // not hardcoded false, so `route_for`'s decided order
+        // (cloud, then local replica, then markers — FDR-0013) is
+        // reachable from the client surface (#8583).
+        let v = mode_line_for("claim", legs_store_down(true)).json_value();
+        assert_eq!(
+            v,
+            json!({"verb": "claim", "mode": "db-degraded", "route": "local-replica"})
+        );
+        // The database leg dominates: an observed replica does not
+        // reroute a served call.
+        let v = mode_line_for("claim", legs_served(true, true, true)).json_value();
+        assert_eq!(
+            v,
+            json!({"verb": "claim", "mode": "normal", "route": "cloud"})
+        );
     }
 
     #[test]
@@ -1072,14 +1089,14 @@ mod tests {
         // claim_flow_partial additive-key pattern); a non-object
         // output has nowhere to carry it and is left untouched.
         let mut row = json!({"id": 7, "status": "claimed"});
-        attach_mode_line(&mut row, "heartbeat", legs_served(true, true));
+        attach_mode_line(&mut row, "heartbeat", legs_served(true, true, false));
         assert_eq!(
             row["mode_line"],
             json!({"verb": "heartbeat", "mode": "normal", "route": "cloud"})
         );
         assert_eq!(row["id"], json!(7));
         let mut scalar = json!(5);
-        attach_mode_line(&mut scalar, "heartbeat", legs_served(true, true));
+        attach_mode_line(&mut scalar, "heartbeat", legs_served(true, true, false));
         assert_eq!(scalar, json!(5));
     }
 
