@@ -1,0 +1,1 @@
+{"rustc":5453380456741987221,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[11997547937435638845,"build_script_build",false,7782778440733357418]],"local":[{"RerunIfChanged":{"output":"debug/build/hax-lib-4fc9494ecadbf36e/output","paths":["build.rs"]}}],"rustflags":["-C","link-arg=-fuse-ld=lld"],"config":0,"compile_kind":0}
