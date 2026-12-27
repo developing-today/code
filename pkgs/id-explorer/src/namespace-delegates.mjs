@@ -1,6 +1,7 @@
 // Private, authoritative catalog. The trust callbacks are synchronous
 // projections of verified host records. No caller-provided key, group list,
 // target availability, ownership or ceiling is accepted in their place.
+import { activeAccount, catalogRoot, initializeControl, liveState } from "./namespace-state.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { snapshotNamespaceAction, verifyNamespaceAction } from "./namespace-signatures.mjs";
@@ -27,6 +28,10 @@ async function verifyActor(key, signed) {
 function decode(row) {
   check(row);
   const record = JSON.parse(row.record);
+  // Restores can recompute the outer ID. No unsigned fields may
+  // shadow signed content when we project a binding from the journal.
+  check(record && Object.keys(record).length === 3 &&
+    ["signed", "receipt", "chain"].every(key => Object.hasOwn(record, key)) && Array.isArray(record.chain));
   const { event } = record.signed;
   check(recordId(record) === row.id && event.namespace === row.namespace &&
     row.actor === event.actor && row.nonce === event.nonce && row.path === (event.path ?? null) &&
@@ -34,34 +39,42 @@ function decode(row) {
     row.revoked === (event.operation === "revoke" ? event.target : null) &&
     record.receipt.event.classification === row.classification &&
     record.receipt.event.action === actionId(record.signed) && record.receipt.event.chain === chainId(record.chain));
-  return { id: row.id, event: record.signed.event, ...record };
+  return { id: row.id, event, signed: record.signed, receipt: record.receipt, chain: record.chain };
+}
+
+export function initializeNamespaceActions(sql) {
+  initializeControl(sql);
+  sql(`CREATE TABLE IF NOT EXISTS namespace_actions(
+    seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, namespace TEXT NOT NULL, classification TEXT NOT NULL,
+    actor TEXT NOT NULL, nonce TEXT NOT NULL, record TEXT NOT NULL, path TEXT, rank TEXT,
+    revoked TEXT UNIQUE, UNIQUE(actor,nonce))`);
+  sql("CREATE INDEX IF NOT EXISTS namespace_bindings ON namespace_actions(namespace,path,rank,seq)");
+  for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS immutable_namespace_action_${op}
+    BEFORE ${op} ON namespace_actions BEGIN SELECT RAISE(ABORT,'immutable namespace action'); END`);
 }
 
 export class NamespaceDelegates {
   constructor(authority, trust) {
     this.authority = authority;
     this.trust = trust;
-    const { sql } = authority;
-    sql(`CREATE TABLE IF NOT EXISTS namespace_actions(
-      seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, namespace TEXT NOT NULL, classification TEXT NOT NULL,
-      actor TEXT NOT NULL, nonce TEXT NOT NULL, record TEXT NOT NULL, path TEXT, rank TEXT,
-      revoked TEXT UNIQUE, UNIQUE(actor,nonce))`);
-    sql("CREATE INDEX IF NOT EXISTS namespace_bindings ON namespace_actions(namespace,path,rank,seq)");
-    for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS immutable_namespace_action_${op}
-      BEFORE ${op} ON namespace_actions BEGIN SELECT RAISE(ABORT,'immutable namespace action'); END`);
+    initializeNamespaceActions(authority.sql);
   }
 
   #principal(namespace) {
     const { sql } = this.authority;
-    const primary = sql("SELECT actor,claim_id FROM primary_namespaces WHERE id=?", namespace)[0];
-    if (primary) return { owner: primary.actor, era: primary.claim_id, classification: "public" };
-    const named = sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='named_namespace_claims'").length &&
-      sql("SELECT actor,claim_id,classification FROM named_namespace_claims WHERE id=?", namespace)[0];
-    if (named) return { owner: named.actor, era: named.claim_id, classification: named.classification };
+    const root = catalogRoot(sql, namespace);
+    if (root) return root;
+    // A group assertion can never confer authority over a reserved root.
+    if (sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='namespace_canonical'").length)
+      check(!sql("SELECT 1 FROM namespace_canonical WHERE id=?", namespace).length);
+    // Pinning a foreign root never makes its path a local group, even
+    // after expiry or withdrawal of the mirror.
+    if (sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='namespace_mirrors'").length)
+      check(!sql("SELECT 1 FROM namespace_mirrors WHERE namespace=? LIMIT 1", namespace).length);
     const group = this.trust.group?.(namespace);
     check(group && group.namespace === namespace && typeof group.owner === "string" &&
       group.owner.startsWith("group:") && graphId(group.owner.slice(6)) && graphId(group.era));
-    return group;
+    return liveState(sql, namespace, group);
   }
 
   #grant(id, event) {
@@ -77,10 +90,11 @@ export class NamespaceDelegates {
     const { namespace, owner, era, actor, grant, operation } = event;
     const { sql } = this.authority;
     const current = this.#principal(namespace);
+    check(current.freeze === "none" || (current.freeze === "control" && operation === "publish"));
     const key = this.trust.key(actor), ceiling = this.trust.ceiling(actor);
     const home = sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
     const at = Date.now();
-    check(hexKey(home) && hexKey(key) && current.owner === owner && current.era === era &&
+    check(activeAccount(sql, actor) && hexKey(home) && hexKey(key) && current.owner === owner && current.era === era &&
       canReadNamespace(current.classification, ceiling) && event.at <= at);
     check(!sql("SELECT 1 FROM namespace_actions WHERE actor=? AND nonce=?", actor, event.nonce).length);
     if (operation === "publish") check(this.trust.exists(event.target, current.classification) === true);
@@ -107,7 +121,7 @@ export class NamespaceDelegates {
           permits(area, { namespace, at, path, recipient: child.actor, operation: action }));
         if (child.operation === "grant") check(attenuates(area, child.area));
         check(parent.receipt.event.classification === current.classification &&
-          this.trust.key(parent.event.actor) === parent.receipt.event.key);
+          activeAccount(sql, parent.event.actor) && this.trust.key(parent.event.actor) === parent.receipt.event.key);
         lineage.unshift(parent);
         child = parent.event;
       }
@@ -117,7 +131,7 @@ export class NamespaceDelegates {
       } else check(child.actor === owner);
     }
     const ids = lineage.map(row => row.id);
-    return { home, key, member, classification: current.classification, ids, at, lineage };
+    return { home, key, member, disputed: current.freeze === "control", classification: current.classification, ids, at, lineage };
   }
 
   async commit(input) {
@@ -128,23 +142,23 @@ export class NamespaceDelegates {
     const { sql, atomic } = this.authority;
     const before = atomic(() => this.#review(event));
     check(before.key === key);
-    const { home, classification, ids, member, at } = before;
+    const { home, classification, ids, member, at, disputed } = before;
     for (const [index, row] of before.lineage.entries()) {
       const evidence = row.receipt.event;
       check(evidence.action === actionId(row.signed) && evidence.chain === chainId(ids.slice(0, index)) &&
         await verifyActionReceipt(row.receipt, home));
       await verifyActor(evidence.key, row.signed);
     }
-    const receipt = await this.authority.attestAction(actionId(signed), chainId(ids), member, classification, key, at);
+    const receipt = await this.authority.attestAction(actionId(signed), chainId(ids), member, classification, key, at, disputed);
     const attested = receipt.event;
-    check(attested.action === actionId(signed) && attested.chain === chainId(ids) &&
+    check(Boolean(attested.underDispute) === disputed && attested.action === actionId(signed) && attested.chain === chainId(ids) &&
       attested.classification === classification && attested.member === member &&
       attested.timestamp === at && attested.key === key && await verifyActionReceipt(receipt, home));
     const record = { signed, receipt, chain: ids };
     const id = recordId(record);
     return atomic(() => {
       const final = this.#review(event);
-      check(final.at >= at && final.home === home && final.key === key && final.member === member &&
+      check(final.disputed === disputed && final.at >= at && final.home === home && final.key === key && final.member === member &&
         final.classification === classification && chainId(final.ids) === receipt.event.chain);
       const row = sql(`INSERT INTO namespace_actions(id,namespace,classification,actor,nonce,record,path,rank,revoked)
         VALUES(?,?,?,?,?,?,?,?,?) RETURNING *`, id, event.namespace, classification, event.actor, event.nonce,
@@ -160,10 +174,12 @@ export class NamespaceDelegates {
     check(splitName(namespace + "/" + path)?.path === path && graphId(namespace) &&
       Number.isSafeInteger(before) && before > 0);
     const current = this.#principal(namespace);
-    check(canReadNamespace(current.classification, ceiling));
+    check(current.freeze !== "full" && canReadNamespace(current.classification, ceiling));
     return this.authority.sql(`SELECT * FROM namespace_actions WHERE namespace=? AND path=?
       AND seq<? ORDER BY seq DESC LIMIT 50`, namespace, path, before)
       .filter(row => canReadNamespace(row.classification, ceiling))
       .map(row => ({ ...decode(row), seq: row.seq }));
   }
 }
+
+export { actionId, chainId, recordId, verifyActor, decode };

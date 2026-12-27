@@ -23,9 +23,10 @@ decisions.
 
 ## Pieces
 
-- `bin/export_to_d1.py` — historical migration tooling for the
-  former Turso queue source. That production database was deleted;
-  this is not an active export or rollback path.
+- `bin/export_to_d1.py` / `bin/delta_to_d1.py` — historical migration
+  and cutover delta tooling for the former Turso queue source. That
+  production database was deleted; neither is an active export or
+  rollback path.
 - `bin/restore_drill.py` — the historical Turso-target restore drill.
   Current recovery uses the D1-to-D1 drill below, not the retired
   live Turso queue.
@@ -38,6 +39,8 @@ decisions.
   and target names coincide. This is the daily export; the former
   Turso -> D1 leg is retired and must not replace the backup with an
   older queue snapshot.
+- `bin/verify_backup_d1.py` — read-only D1 backup freshness and
+  row-count monitor run by `.github/workflows/fleet-queue-backup-d1.yml`.
 - `bin/restore_drill_d1.py` — the CF-3 restore drill: rebuilds the
   backup D1 copy into a scratch D1 database and verifies its counts
   and table set against the export record in the backup's meta
@@ -95,9 +98,11 @@ decisions.
 Environment only, fetched by name, never written down:
 `cloudflare.api-token-account-wide` (active D1 export source and target).
 The retired Turso migration tools do not provide a rollback to the
-deleted live queue. The D1 restore drill takes a
-token for its scratch target via `TURSO_TARGET_TOKEN` — never the
-production queue token. The class-D leg takes the home's token via
+deleted live queue. The active D1 restore drill (`bin/restore_drill_d1.py`) uses
+`CLOUDFLARE_API_TOKEN` (`cloudflare.api-token-account-wide`) and
+`CLOUDFLARE_ACCOUNT_ID`. The historical Turso-target restore drill
+(`bin/restore_drill.py`) takes a scratch-target token via
+`TURSO_TARGET_TOKEN` — never the production queue token. The class-D leg takes the home's token via
 `TURSO_HOME_TOKEN` (`turso.d1-backup-fleet-queue-backup-rw-token`,
 minted when the home is provisioned; see the runbook).
 
@@ -116,5 +121,4 @@ The D1 -> Turso home leg's code, weekly units, and hermetic tests
 are in this directory; the home database itself is provisioned in
 that issue's live leg (create `d1-backup-fleet-queue-backup`, mint
 its token into the vault, install the units, first verified import
-
-- drill), which is recorded on #13458.
++ drill), which is recorded on #13458.

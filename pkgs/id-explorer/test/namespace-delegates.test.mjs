@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { digest } from "../graph/pack.mjs";
-import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
+import { NamespaceDelegates, recordId } from "../src/namespace-delegates.mjs";
 import { graphRecord, NamespaceAuthority, verifyActionReceipt } from "../src/namespace-registry.mjs";
 import { signNamespaceAction, verifyNamespaceAction } from "../src/namespace-signatures.mjs";
 import { catalogDb } from "./catalog-db.mjs";
@@ -200,4 +200,16 @@ test("catalog input cannot hide fields, borrow another receipt, or substitute an
   sql("DROP TRIGGER immutable_namespace_action_UPDATE");
   sql("UPDATE namespace_actions SET path='other' WHERE id=?", saved.id);
   assert.throws(() => catalog.history(scope.namespace, "other", "public"));
+});
+
+test("a restore cannot replace signed fields by changing the outer record and ID", async t => {
+  const { catalog, authority, publish, history } = await fixture(t);
+  const { signed, receipt, chain } = await catalog.commit(await publish(owner, null));
+  assert.equal(history()[0].event.target, id(1));
+  authority.sql("DROP TRIGGER immutable_namespace_action_UPDATE");
+  for (const extra of [{ id: id(2) }, { event: { ...signed.event, target: id(2) } }, { unexpected: true }]) {
+    const record = { signed, receipt, chain, ...extra };
+    authority.sql("UPDATE namespace_actions SET id=?,record=?", recordId(record), JSON.stringify(record));
+    assert.throws(history, /Namespace action refused/);
+  }
 });

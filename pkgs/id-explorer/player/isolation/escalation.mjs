@@ -1,6 +1,7 @@
 // Private #32571 host boundary. The only guest input is a structured effect.
 // The admission verifier, user policy, signer, UI and journal belong to the
 // host. Do not expose these functions or the decision store to a guest.
+import { checkRideAlong } from "./conditions.mjs";
 import { descriptor, digest } from "../../graph/pack.mjs";
 
 const text = new TextEncoder();
@@ -66,8 +67,9 @@ async function journal(host, event, signal) {
 // Pass #32570 verifiedLaunch, signDecision and verifyDecision as trusted
 // dependencies. The terminal callback returns only a grant, deny or pending.
 export async function createEscalation(input, host) {
-  const { actor, appKey, session, state, now = Date.now, maxRequests = 4,
+  const { actor, appKey, session, state, rideAlong, now = Date.now, maxRequests = 4,
     windowMs = 60_000, cooldownMs = 300_000, timeoutMs = 60_000 } = host;
+  checkRideAlong(rideAlong, actor);
   if (!token(actor) || !token(session) || typeof appKey !== "string" || !/^[0-9a-f]{64}$/.test(appKey) ||
       ![maxRequests, windowMs, cooldownMs, timeoutMs].every(positive) || maxRequests > 256 || timeoutMs > 600_000)
     throw Error("escalation policy");
@@ -90,8 +92,15 @@ export async function createEscalation(input, host) {
         (ask && host.grants?.has(ask.key) !== true)) throw Error("withdrawn");
   }
 
+  function stillPermitted({ ask, share }) {
+    if (!rideAlong) return true;
+    const result = rideAlong.classify(ask, admission);
+    return result === "share" || (!share && result === "separate");
+  }
+
   async function decide(item, choice) {
     await current(item.ask);
+    if (!stillPermitted(item)) return denied;
     const { ask, pair } = item, at = now();
     const grant = choice?.action === "standing" && host.allowStanding === false
       ? null : narrow(ask, choice, at, session);
@@ -112,11 +121,13 @@ export async function createEscalation(input, host) {
     try { id = await Promise.race([journal(host, event, signal), aborted]); }
     finally { signal.removeEventListener("abort", cancel); }
     await current(ask);
-    return grant && grant.expires > now() ? { status: "grant", capability: { id, ...grant } } : denied;
+    return grant && grant.expires > now() && stillPermitted(item) ? { status: "grant", capability: { id, ...grant } } : denied;
   }
 
   async function present(batch) {
     await current();
+    if (batch.some(item => !stillPermitted(item) || host.grants?.has(item.ask.key) !== true ||
+        item.ask.expires <= now())) return;
     const model = Object.freeze({
       app, publisher, buildSha256, priv, allowStanding: host.allowStanding !== false,
       requests: Object.freeze(batch.map(item => item.ask)),
@@ -163,40 +174,84 @@ export async function createEscalation(input, host) {
           state.waiting.delete(item.pair);
           const expired = item.result?.capability && item.result.capability.expires <= now();
           item.resolve(signal.aborted || expired || admission.expires <= now() ||
-            host.grants?.has(item.ask.key) !== true ? denied : item.result ?? denied);
+            host.grants?.has(item.ask.key) !== true || !stillPermitted(item) ? denied : item.result ?? denied);
         }
       }
     }
     running = false;
   }
 
+  function prepare(effect, at, charge) {
+    const ask = parse(effect, at);
+    if (!ask || signal.aborted || at >= admission.expires) return denied;
+    const starting = initial.has(ask.key);
+    // The signed no-additional marker precedes even the user's own policy.
+    if (priv.noAdditional && !starting) return denied;
+    if (host.grants?.has(ask.key) !== true) return denied;
+    const pair = JSON.stringify([appId, ask.key]), blocked = state.denials.get(pair);
+    if (blocked === "never" || at < blocked) return denied;
+    if (state.waiting.has(pair)) return pending;
+    if (charge) {
+      const history = recent(at);
+      if (history.length >= maxRequests || entries.length >= maxRequests) return denied;
+      state.rates.set(appId, [...history, at]);
+    }
+    const { scope, maxUses, expires } = ask;
+    const query = Object.freeze({ scope, maxUses, expires });
+    const user = rideAlong?.classify(query, admission);
+    if (user === "block") return denied;
+    const policy = host.classify ? host.classify(query, admission) : user ?? "separate";
+    if (policy !== "share" && policy !== "separate") return denied;
+    return { pair, share: policy === "share" && user !== "separate",
+      ask: Object.freeze({ ...ask, warning: starting || later.has(ask.key) ? null : warning }) };
+  }
+
+  function recent(at) {
+    return (state.rates.get(appId) ?? []).filter(t => at - t < windowMs);
+  }
+
+  function enqueue(item) {
+    if (item.status) return Promise.resolve(item);
+    state.waiting.add(item.pair);
+    return new Promise(resolve => {
+      entries.push({ ...item, resolve });
+      if (!running) {
+        running = true;
+        queueMicrotask(drain);
+      }
+    });
+  }
+
   function request(effect) {
     try {
-      const at = now(), ask = parse(effect, at);
-      if (!ask || signal.aborted || at >= admission.expires) return Promise.resolve(denied);
-      const starting = initial.has(ask.key);
-      // The signed no-additional marker precedes even the user's own policy.
-      if (priv.noAdditional && !starting) return Promise.resolve(denied);
-      if (host.grants?.has(ask.key) !== true) return Promise.resolve(denied);
-      const pair = JSON.stringify([appId, ask.key]), blocked = state.denials.get(pair);
-      if (blocked === "never" || at < blocked) return Promise.resolve(denied);
-      if (state.waiting.has(pair)) return Promise.resolve(pending);
-      const recent = (state.rates.get(appId) ?? []).filter(t => at - t < windowMs);
-      if (recent.length >= maxRequests || entries.length >= maxRequests) return Promise.resolve(denied);
-      state.rates.set(appId, [...recent, at]);
-      const { scope, maxUses, expires } = ask;
-      const policy = host.classify ? host.classify({ scope, maxUses, expires }, admission) : "separate";
-      if (policy !== "share" && policy !== "separate") return Promise.resolve(denied);
-      state.waiting.add(pair);
-      return new Promise(resolve => {
-        entries.push({ pair, resolve, share: policy === "share",
-          ask: Object.freeze({ ...ask, warning: starting || later.has(ask.key) ? null : warning }) });
-        if (!running) {
-          running = true;
-          queueMicrotask(drain);
-        }
-      });
+      return enqueue(prepare(effect, now(), true));
     } catch { return Promise.resolve(denied); }
   }
-  return { request, close: () => lifetime.abort() };
+
+  // Only a contiguous, jointly eligible prefix can be preflighted. A plan
+  // has no side effects. Recheck it after the worker pays for every effect.
+  function prefix(effects, at) {
+    const group = [], seen = new Set();
+    const room = maxRequests - Math.max(recent(at).length, entries.length);
+    if (!rideAlong || room < 2) return group;
+    for (const effect of effects) {
+      if (group.length >= room) break;
+      let item;
+      try { item = prepare(effect, at, false); } catch { break; }
+      if (!item.share || seen.has(item.pair)) break;
+      seen.add(item.pair);
+      group.push(item);
+    }
+    return group;
+  }
+  function shareCount(effects) {
+    return prefix(effects, now()).length;
+  }
+  function requestShared(effects) {
+    const at = now(), group = prefix(effects, at);
+    if (group.length < 2 || group.length !== effects.length) return Promise.resolve(effects.map(() => denied));
+    state.rates.set(appId, [...recent(at), ...group.map(() => at)]);
+    return Promise.all(group.map(enqueue));
+  }
+  return { request, shareCount, requestShared, close: () => lifetime.abort() };
 }
