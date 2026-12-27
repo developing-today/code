@@ -27,9 +27,9 @@ Permissions control access eligibility, whereas subscriptions control active cli
 
 ## 3. Capabilities Object Extensions (Section 1.5)
 
-| Capability URI | Scope | Value Schema |
-| :--- | :--- | :--- |
-| `urn:ietf:params:jmap:principals` | Session `capabilities` and Account `accountCapabilities` | In Session `capabilities`: `{}` (empty object). In Account `accountCapabilities`: `{ "currentUserPrincipalId": Id \| null }` identifying the Principal corresponding to the authenticated user in that Account. |
+| Capability URI                          | Scope                                                                | Value Schema                                                                                                                                                                                                                                            |
+| :-------------------------------------- | :------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `urn:ietf:params:jmap:principals`       | Session `capabilities` and Account `accountCapabilities`             | In Session `capabilities`: `{}` (empty object). In Account `accountCapabilities`: `{ "currentUserPrincipalId": Id \| null }` identifying the Principal corresponding to the authenticated user in that Account.                                         |
 | `urn:ietf:params:jmap:principals:owner` | Account `accountCapabilities` ONLY (never in Session `capabilities`) | `{ "accountIdForPrincipal": Id, "principalId": Id }` linking an owned Account back to the Account holding its owning `Principal` object and that Principal's `id`. Omitted for Accounts not owned by a Principal (e.g., a directory Principal Account). |
 
 ## 4. The `Principal` Data Type (Section 2)
@@ -101,10 +101,10 @@ Every shareable JMAP data type MUST define three common properties:
 
 - **Internationalization (Section 5)**: Servers MAY restrict allowed Unicode code points in unconstrained `String` fields (e.g., using PRECIS FreeformClass, RFC 8264 Section 4.3), either stripping forbidden characters and returning transformed values in `/set` responses or rejecting with `invalidProperties`.
 - **Security (Section 6)**:
-  - *Spoofing*: Letting users edit `Principal.name` (or `email`/`description`/`type`) enables impersonation via misspellings or Unicode homoglyphs; servers MAY forbid edits and SHOULD maintain audit logs.
-  - *Unnoticed Sharing*: Brief client compromise can become persistent via silent sharing; mitigate with step-up authorization or out-of-band notifications to the sharer.
-  - *Denial of Service*: Rapid permission toggling can flood `ShareNotification` storage; mitigate via coalescing, rate-limiting, and bounded retention (preferring coalescing over silently dropping security-relevant alerts).
-  - *Unauthorized Principals*: Adding Principals MUST be strictly controlled to prevent accidental mis-sharing, unwanted content, or notification spam.
+  - _Spoofing_: Letting users edit `Principal.name` (or `email`/`description`/`type`) enables impersonation via misspellings or Unicode homoglyphs; servers MAY forbid edits and SHOULD maintain audit logs.
+  - _Unnoticed Sharing_: Brief client compromise can become persistent via silent sharing; mitigate with step-up authorization or out-of-band notifications to the sharer.
+  - _Denial of Service_: Rapid permission toggling can flood `ShareNotification` storage; mitigate via coalescing, rate-limiting, and bounded retention (preferring coalescing over silently dropping security-relevant alerts).
+  - _Unauthorized Principals_: Adding Principals MUST be strictly controlled to prevent accidental mis-sharing, unwanted content, or notification spam.
 - **IANA Registrations (Section 7)**:
   - JMAP Capabilities: `urn:ietf:params:jmap:principals` (common) and `urn:ietf:params:jmap:principals:owner` (common).
   - JMAP Data Types: `Principal` (Blobs: No, State Change: Yes) and `ShareNotification` (Blobs: No, State Change: Yes), both under `urn:ietf:params:jmap:principals`.

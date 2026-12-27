@@ -24,7 +24,7 @@ Erin Catto's **Box3D** (`erincatto/box3d`, MIT-licensed portable **C17**) and it
 
 ## 2. History & Evolution
 
-Box3D emerged in mid-2026 from production requirements on *The Legend of California*, a server-authoritative open-world game requiring falling trees, ragdolls, voxels, doors, and large entity counts where Unreal Engine's native physics created friction ([Box3D Overview](https://tundrabit.com/posts/box3d-open-source-physics-engine)). Its codebase evolved through a home version of Valve's Rubikon physics design before converging on Box2D v3's portable C data-oriented architecture—keeping 2D and 3D APIs, graph coloring, soft-step solving, and deterministic replay loops structurally aligned.
+Box3D emerged in mid-2026 from production requirements on _The Legend of California_, a server-authoritative open-world game requiring falling trees, ragdolls, voxels, doors, and large entity counts where Unreal Engine's native physics created friction ([Box3D Overview](https://tundrabit.com/posts/box3d-open-source-physics-engine)). Its codebase evolved through a home version of Valve's Rubikon physics design before converging on Box2D v3's portable C data-oriented architecture—keeping 2D and 3D APIs, graph coloring, soft-step solving, and deterministic replay loops structurally aligned.
 
 By late 2026, community wrappers such as `Stink-O/box3d-godot` (`v0.7.0`, synced to upstream commit `c49bcc6`) and `SifuInTheShell/Box3D_Demo` (Godot 4.7 demo featuring fracturing trees, propagating fire, breaking glass, and interactive water) demonstrated Box3D running across tens of thousands of bodies with live side-by-side toggling against Godot Physics and Jolt ([SifuInTheShell/Box3D_Demo](https://github.com/SifuInTheShell/Box3D_Demo), [Stink-O/box3d-godot](https://github.com/Stink-O/box3d-godot)).
 
@@ -32,13 +32,13 @@ By late 2026, community wrappers such as `Stink-O/box3d-godot` (`v0.7.0`, synced
 
 ### 3.1 Box3D Core Kernel Mechanics
 
-| Subsystem | Box3D Implementation | Determinism / Replay Relevance |
-| --- | --- | --- |
-| **Language & ABI** | Portable **C17** core library (MIT); C++20 only for sample harness | Clean C-ABI boundary for Rust/Zig/Roc FFI hosts without C++ ABI/vtable friction |
-| **Solver & Islands** | Data-oriented **soft-step solver**, **graph-colored multithreaded contact islands**, island sleep | Graph coloring ensures deterministic constraint solve order regardless of worker thread scheduling |
-| **Precision & Scale** | Large-world support using **`double`** positions; wide SIMD (`SSE2`, `AVX2`, `Neon AArch64`) | `BOX3D_DISABLE_SIMD` compile flag provides a scalar reference baseline to audit SIMD rounding drift |
-| **Collision & Joints** | Convex hulls, capsules, spheres, triangle meshes, height fields, baked compounds, CCD; `Hinge`, `Slider`, `Distance`, `Ball`, `Fixed`, `Motor`, `Wheel`, `Parallel`, `MotionLock`, `Mover` joints | `v0.7.0` replaced per-body locks with fixed rotation + `Box3DMotionLockJoint`, unifying constraint state |
-| **Character & Tasks** | `Box3DDynamicCharacter` (dynamic capsule on a pogo spring) & pull-model task API | Pull-model task scheduling integrates cleanly with external host threadpools (e.g., `rayon` or `id` runtime) |
+| Subsystem              | Box3D Implementation                                                                                                                                                                              | Determinism / Replay Relevance                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| **Language & ABI**     | Portable **C17** core library (MIT); C++20 only for sample harness                                                                                                                                | Clean C-ABI boundary for Rust/Zig/Roc FFI hosts without C++ ABI/vtable friction                              |
+| **Solver & Islands**   | Data-oriented **soft-step solver**, **graph-colored multithreaded contact islands**, island sleep                                                                                                 | Graph coloring ensures deterministic constraint solve order regardless of worker thread scheduling           |
+| **Precision & Scale**  | Large-world support using **`double`** positions; wide SIMD (`SSE2`, `AVX2`, `Neon AArch64`)                                                                                                      | `BOX3D_DISABLE_SIMD` compile flag provides a scalar reference baseline to audit SIMD rounding drift          |
+| **Collision & Joints** | Convex hulls, capsules, spheres, triangle meshes, height fields, baked compounds, CCD; `Hinge`, `Slider`, `Distance`, `Ball`, `Fixed`, `Motor`, `Wheel`, `Parallel`, `MotionLock`, `Mover` joints | `v0.7.0` replaced per-body locks with fixed rotation + `Box3DMotionLockJoint`, unifying constraint state     |
+| **Character & Tasks**  | `Box3DDynamicCharacter` (dynamic capsule on a pogo spring) & pull-model task API                                                                                                                  | Pull-model task scheduling integrates cleanly with external host threadpools (e.g., `rayon` or `id` runtime) |
 
 ### 3.2 Replay-First Simulation & Pacing Patterns
 
@@ -48,7 +48,7 @@ By late 2026, community wrappers such as `Stink-O/box3d-godot` (`v0.7.0`, synced
 
 ## 4. Trade-Offs & Failure Modes
 
-- **Upstream 64-Bit Only Constraint vs. `wasm32`**: Upstream `erincatto/box3d` explicitly states *"Box3D only supports 64-bit desktop platforms. 32-bit builds, such as Win32, are not supported"* ([erincatto/box3d](https://github.com/erincatto/box3d)). While `box3d-godot` ships a Web artifact in its 5-platform zip, running Box3D on 32-bit WebAssembly (`wasm32`) requires validating pointer-size assumptions, alignment, and SIMD behavior (`wasm128` vs. `BOX3D_DISABLE_SIMD`) in CI.
+- **Upstream 64-Bit Only Constraint vs. `wasm32`**: Upstream `erincatto/box3d` explicitly states _"Box3D only supports 64-bit desktop platforms. 32-bit builds, such as Win32, are not supported"_ ([erincatto/box3d](https://github.com/erincatto/box3d)). While `box3d-godot` ships a Web artifact in its 5-platform zip, running Box3D on 32-bit WebAssembly (`wasm32`) requires validating pointer-size assumptions, alignment, and SIMD behavior (`wasm128` vs. `BOX3D_DISABLE_SIMD`) in CI.
 - **Silent Replay Breakage on Constraint Refactors**: Removing per-body locks (`v0.7.0`) proved that even minor constraint-model cleanups invalidate binary snapshot compatibility; golden replay suites must pin engine commit SHAs and treat schema bumps as explicit migration milestones.
 - **Single-Axis Rotation Lock Removal**: In `v0.7.0`, locking exactly one rotation axis via legacy body flags is no longer supported (warns and is ignored); callers must construct explicit `Box3DMotionLockJoint` constraints.
 - **Debug vs. Release Packaging Drift**: Shipping prebuilt multi-platform extensions without verifying both debug and release targets (`template_debug` + `template_release`) across Windows, Linux, macOS, Android, and Web causes silent export failures only discovered when users package games.
@@ -62,15 +62,18 @@ By late 2026, community wrappers such as `Stink-O/box3d-godot` (`v0.7.0`, synced
 ## 6. Evidence Classification
 
 ### Verified Facts
+
 - `erincatto/box3d` is MIT-licensed portable C17 (C++20 samples), supports 64-bit platforms only (no Win32), uses `SSE2`/`AVX2`/`Neon` SIMD (disableable via `BOX3D_DISABLE_SIMD`), and ships cross-platform determinism plus recording/replay ([erincatto/box3d](https://github.com/erincatto/box3d)).
 - `Stink-O/box3d-godot` v0.7.0 (synced to upstream `c49bcc6`) ships one `addons/box3d/` zip for Windows, Linux, macOS, Android, and Web, adds `Box3DDynamicCharacter`, `Box3DMotionLockJoint`, and `Box3DMoverJoint`, and refuses `.b3rec` recordings created with `<= 0.6.0` after upstream bumped the snapshot/recording format ([Stink-O/box3d-godot](https://github.com/Stink-O/box3d-godot)).
 - `SifuInTheShell/Box3D_Demo` targets Godot 4.7 with vendored `box3d-godot`, headless settle tests, and frame-paced fracture queues ([SifuInTheShell/Box3D_Demo](https://github.com/SifuInTheShell/Box3D_Demo)).
 
 ### Vendor / Author Claims
+
 - `Box3D_Demo` authors describe driving tens of thousands of bodies deterministically across machines in destruction and water scenes.
-- Upstream/commentary notes Box3D's origin in server-authoritative open-world simulation (*The Legend of California*) and its goal of making production 3D physics portable and inspectable ([Box3D Overview](https://tundrabit.com/posts/box3d-open-source-physics-engine)).
+- Upstream/commentary notes Box3D's origin in server-authoritative open-world simulation (_The Legend of California_) and its goal of making production 3D physics portable and inspectable ([Box3D Overview](https://tundrabit.com/posts/box3d-open-source-physics-engine)).
 
 ### Speculation & Open Questions
+
 - Bit-for-bit cross-ISA determinism between native x86-64 AVX2, ARM64 NEON, and `wasm32` (`BOX3D_DISABLE_SIMD`) under compiler FMA differences (`-ffp-contract=off`) has not yet been benchmarked inside `developing-today/code`; ROC Arcade CI must measure and verify it empirically before relying on Box3D for cross-platform rollback netplay.
 
 ## 7. Concrete Relevance to `id`, `Roc`, `Launchpad`, `Super`, and `Fleet`
@@ -81,7 +84,7 @@ By late 2026, community wrappers such as `Stink-O/box3d-godot` (`v0.7.0`, synced
 
 ## 8. Primary Citations
 
-1. Erin Catto, *Box3D: A 3D Physics Engine for Games*, GitHub (2026): https://github.com/erincatto/box3d
-2. Stink-O, *box3d-godot: Box3D for Godot (v0.7.0 Release & Multi-Platform GDExtension)*, GitHub (2026): https://github.com/Stink-O/box3d-godot
-3. SifuInTheShell, *Box3D_Demo: Godot 4.7 Demo on Erin Catto's Box3D Physics*, GitHub (2026): https://github.com/SifuInTheShell/Box3D_Demo
-4. Tundrabit, *Box3D Brings Box2D-Style Game Physics to Open-Source 3D* (Jul 2, 2026): https://tundrabit.com/posts/box3d-open-source-physics-engine
+1. Erin Catto, _Box3D: A 3D Physics Engine for Games_, GitHub (2026): https://github.com/erincatto/box3d
+2. Stink-O, _box3d-godot: Box3D for Godot (v0.7.0 Release & Multi-Platform GDExtension)_, GitHub (2026): https://github.com/Stink-O/box3d-godot
+3. SifuInTheShell, _Box3D_Demo: Godot 4.7 Demo on Erin Catto's Box3D Physics_, GitHub (2026): https://github.com/SifuInTheShell/Box3D_Demo
+4. Tundrabit, _Box3D Brings Box2D-Style Game Physics to Open-Source 3D_ (Jul 2, 2026): https://tundrabit.com/posts/box3d-open-source-physics-engine

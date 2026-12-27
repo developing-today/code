@@ -30,14 +30,14 @@ Both **Jazz (`garden-co/jazz`, `cojson`)** and **Ink & Switch's Keyhive (`@keyhi
 
 ## 3. Architecture, Mechanics & State Models
 
-| Dimension | Jazz (`cojson` `Group` CoValues) | Keyhive `v0.6.0` (BeeKEM + Keyline) |
-| --- | --- | --- |
-| **Key Distribution Topology** | Flat per-member sealed `readKey` (`keyUsed` on `PrivateTransaction`) | Binary key tree (**BeeKEM**): members at leaves, group secret at root, shared subtree secrets at internal nodes |
-| **Rotation Cost (`10` vs. `1,000` members)** | `O(N)` sealed encryptions per rotation; trivial at `10`, heavy at `1,000` | `O(log N)` path updates (`< 1 ms` sender update at `512` members in author benchmarks); linear worst case under massive concurrent conflicts |
-| **Forward Secrecy (FS) vs. PCS** | Rotating `readKey` provides PCS for *future* transactions; historical ciphertext stays readable by design for CRDT history | **Intentionally trades away FS** for CRDT history (`keyhive_content` causal ancestor keys) while preserving **PCS** on revocation |
-| **Concurrent Offline Revocations** | CRDT merge of signed `Group` transactions; revoked member retains old `readKey` for past ops, loses access after rotation | **BeeKEM** sorts concurrently added leaves, blanks overlapping paths into **conflict cells** that self-heal on next update; **Keyline** enforces late-bound whiteout + dueling-admin rules |
-| **Zero-Knowledge Relay Protocol** | `KnownStateMessage` / `NewContentMessage` over WebSockets (Cloudflare DO reference) | **Subduction + Sedimentree** (hash-zero strata diffing + RIBLT membership reconciliation) over WS, HTTP long-poll, or **Iroh QUIC** |
-| **Cryptographic Primitives & Audit** | BLAKE3 `co_z<hash>` IDs + Rust crypto (`cojson-core-wasm`/`napi-rs`); MIT | X25519 + ChaCha20 + BLAKE3 + canonical `keyhive_codec`; **pre-alpha / no third-party security audit yet** |
+| Dimension                                    | Jazz (`cojson` `Group` CoValues)                                                                                           | Keyhive `v0.6.0` (BeeKEM + Keyline)                                                                                                                                                        |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Key Distribution Topology**                | Flat per-member sealed `readKey` (`keyUsed` on `PrivateTransaction`)                                                       | Binary key tree (**BeeKEM**): members at leaves, group secret at root, shared subtree secrets at internal nodes                                                                            |
+| **Rotation Cost (`10` vs. `1,000` members)** | `O(N)` sealed encryptions per rotation; trivial at `10`, heavy at `1,000`                                                  | `O(log N)` path updates (`< 1 ms` sender update at `512` members in author benchmarks); linear worst case under massive concurrent conflicts                                               |
+| **Forward Secrecy (FS) vs. PCS**             | Rotating `readKey` provides PCS for _future_ transactions; historical ciphertext stays readable by design for CRDT history | **Intentionally trades away FS** for CRDT history (`keyhive_content` causal ancestor keys) while preserving **PCS** on revocation                                                          |
+| **Concurrent Offline Revocations**           | CRDT merge of signed `Group` transactions; revoked member retains old `readKey` for past ops, loses access after rotation  | **BeeKEM** sorts concurrently added leaves, blanks overlapping paths into **conflict cells** that self-heal on next update; **Keyline** enforces late-bound whiteout + dueling-admin rules |
+| **Zero-Knowledge Relay Protocol**            | `KnownStateMessage` / `NewContentMessage` over WebSockets (Cloudflare DO reference)                                        | **Subduction + Sedimentree** (hash-zero strata diffing + RIBLT membership reconciliation) over WS, HTTP long-poll, or **Iroh QUIC**                                                        |
+| **Cryptographic Primitives & Audit**         | BLAKE3 `co_z<hash>` IDs + Rust crypto (`cojson-core-wasm`/`napi-rs`); MIT                                                  | X25519 + ChaCha20 + BLAKE3 + canonical `keyhive_codec`; **pre-alpha / no third-party security audit yet**                                                                                  |
 
 ### 3.1 Concurrent Admin-Revocation & Conflict-Cell Healing
 
@@ -61,14 +61,17 @@ In offline-first groups, two admins (`A` and `B`) can simultaneously revoke each
 ## 6. Evidence Classification
 
 ### Verified Facts
+
 - BeeKEM is modeled on TreeKEM + Causal TreeKEM, requires only causal order (no central server), provides `O(log N)` performance (linear worst case), uses standard Diffie-Hellman (X25519) + BLAKE3, and resolves concurrent leaf additions by sorting leaves and blanking overlapping paths into conflict keys ([Keyhive Notebook](https://www.inkandswitch.com/keyhive/notebook/)).
 - Jazz peers sync via bidirectional `KnownStateMessage` and `NewContentMessage` frames, with `Group` CoValues storing per-member sealed `readKey`s (`keyUsed` on `PrivateTransaction`) ([Classic Jazz Code Review](https://www.codeline.co/repo-bookmarks/repo-review/2025/classic-jazz-local-first-crdt-database)).
 - Keyhive `v0.6.0` (`keyhive_core v0.10.0`) split out `no_std`/Wasm `Keyline`, added `keyhive_content` causal ancestor envelopes (trading away FS to keep CRDT history readable while preserving PCS), adopted canonical `keyhive_codec`, and replaced "World Public" with App Reader + App Fetcher ([This Month in Automerge: Nov 2026](https://automerge.org/blog/2026-november/)).
 
 ### Vendor / Author Claims
+
 - Keyhive authors report BeeKEM sender updates staying `< 1 ms` at `512` members (vs. WKHB `> 100 ms`) and recipient updates ~10x faster than WKHB/OpenMLS in `eprint.iacr.org/2026/1434`.
 
 ### Speculation & Open Questions
+
 - Whether Jazz will introduce a tree-based CGKA mode for `> 1,000`-member groups or remain focused on `< 100`-member collaborative workspaces remains open.
 - Production deployment of Keyhive/BeeKEM for high-sensitivity `id` vaults should wait for an independent third-party cryptographic audit or run behind a defense-in-depth transport/storage envelope.
 
@@ -80,6 +83,6 @@ In offline-first groups, two admins (`A` and `B`) can simultaneously revoke each
 
 ## 8. Primary Citations
 
-1. Ink & Switch, *Keyhive: Local-First Access Control (BeeKEM, Causal TreeKEM, Conflict Keys)* (2025–2026): https://www.inkandswitch.com/keyhive/notebook/
-2. Automerge Core Team, *This Month in Automerge: November '26 (Keyhive v0.6.0, Keyline, Causal Encryption, `keyhive_codec`, BeeKEM Benchmarks)* (Nov 2026): https://automerge.org/blog/2026-november/
-3. Codeline Repo Review, *Classic Jazz: The Local-First Database That Syncs Everywhere (`cojson`, `KnownStateMessage`/`NewContentMessage`)* (Nov 22, 2025): https://www.codeline.co/repo-bookmarks/repo-review/2025/classic-jazz-local-first-crdt-database
+1. Ink & Switch, _Keyhive: Local-First Access Control (BeeKEM, Causal TreeKEM, Conflict Keys)_ (2025–2026): https://www.inkandswitch.com/keyhive/notebook/
+2. Automerge Core Team, _This Month in Automerge: November '26 (Keyhive v0.6.0, Keyline, Causal Encryption, `keyhive_codec`, BeeKEM Benchmarks)_ (Nov 2026): https://automerge.org/blog/2026-november/
+3. Codeline Repo Review, _Classic Jazz: The Local-First Database That Syncs Everywhere (`cojson`, `KnownStateMessage`/`NewContentMessage`)_ (Nov 22, 2025): https://www.codeline.co/repo-bookmarks/repo-review/2025/classic-jazz-local-first-crdt-database

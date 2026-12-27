@@ -23,7 +23,10 @@ MOCK
 chmod +x "$tmp/gh"
 export PATH="$tmp:$PATH"
 check() { bash "$here/id-payment-assess.sh"; }
-reject() { if check >/dev/null 2>&1; then echo "Assessment should have failed"; exit 1; fi; }
+reject() { if check >/dev/null 2>&1; then
+  echo "Assessment should have failed"
+  exit 1
+fi; }
 CLASSIFICATION=unclassified reject
 RESULT=success reject
 GITHUB_REF=refs/heads/dev reject

@@ -18,6 +18,7 @@ Historically, Google Cloud Bigtable was a strict single-row-key, raw-byte-string
 ## 2. Architecture & 2025–2026 Feature Evolution
 
 ### 2.1 Core Storage & Consistency Model
+
 Bigtable stores data in sparse, sorted 3D key-value maps indexed solely by a single **row key**, organized into **column families**, **column qualifiers**, and per-cell **timestamps** ([Bigtable overview](https://docs.cloud.google.com/bigtable/docs/overview)). Aside from 64-bit big-endian integer increments, Bigtable treats cell payloads as raw byte strings at the storage layer.
 
 - **Single-cluster instances**: Provide **strong consistency** for single-row operations.
@@ -25,20 +26,22 @@ Bigtable stores data in sparse, sorted 3D key-value maps indexed solely by a sin
 - **No multi-row ACID transactions**: Unlike [Cloud Spanner](./gcp-spanner-late-2026-default-isolation-parameterized-views-queues-and-direct-connectivity-2026.md), Bigtable remains single-row atomic; cross-row invariants still require application-level idempotency or Spanner.
 
 ### 2.2 GoogleSQL, Views, and Structured Row Key Schemas
+
 GoogleSQL for Bigtable bridges the gap between Bigtable's schemaless wide-column layout and relational access patterns without rewriting stored bytes:
 
-| Capability | Launch Stage (Late 2026) | Mechanism & Access Control | Key Constraint |
-| :--- | :--- | :--- | :--- |
-| **GoogleSQL for Bigtable** | GA | SQL queries over wide-column tables, including **Avro** payload decoding | Requires client libraries supporting SQL or Bigtable Studio |
-| **Logical Views** | GA | Instance-level saved read-only SQL queries; grant `bigtable.logicalViews.readRows` via IAM condition without source-table read access | Read-only; defining query cannot use `SELECT *` |
-| **Continuous Materialized Views (CMVs)** | GA | Automatically maintained precomputed tables kept in sync with source mutations for real-time secondary access & reporting | Consumes cluster compute/storage for continuous view maintenance |
-| **Authorized Views** | GA | Table-level subset access control over specific row-key prefixes and column qualifiers | Focused on Data API / row-subset isolation rather than SQL transforms |
-| **Row Key Schemas** | Preview | Declarative segment parsing (e.g., `DelimitedBytes` with `#` delimiter + typed fields) for structured SQL queries | Ignored by raw Data API `ReadRows` calls |
-| **Distributed Counters** | GA | Write-time aggregate cells maintained incrementally without read-modify-write races | Scoped to supported aggregate column types |
+| Capability                               | Launch Stage (Late 2026) | Mechanism & Access Control                                                                                                            | Key Constraint                                                        |
+| :--------------------------------------- | :----------------------- | :------------------------------------------------------------------------------------------------------------------------------------ | :-------------------------------------------------------------------- |
+| **GoogleSQL for Bigtable**               | GA                       | SQL queries over wide-column tables, including **Avro** payload decoding                                                              | Requires client libraries supporting SQL or Bigtable Studio           |
+| **Logical Views**                        | GA                       | Instance-level saved read-only SQL queries; grant `bigtable.logicalViews.readRows` via IAM condition without source-table read access | Read-only; defining query cannot use `SELECT *`                       |
+| **Continuous Materialized Views (CMVs)** | GA                       | Automatically maintained precomputed tables kept in sync with source mutations for real-time secondary access & reporting             | Consumes cluster compute/storage for continuous view maintenance      |
+| **Authorized Views**                     | GA                       | Table-level subset access control over specific row-key prefixes and column qualifiers                                                | Focused on Data API / row-subset isolation rather than SQL transforms |
+| **Row Key Schemas**                      | Preview                  | Declarative segment parsing (e.g., `DelimitedBytes` with `#` delimiter + typed fields) for structured SQL queries                     | Ignored by raw Data API `ReadRows` calls                              |
+| **Distributed Counters**                 | GA                       | Write-time aggregate cells maintained incrementally without read-modify-write races                                                   | Scoped to supported aggregate column types                            |
 
 Sources: [Bigtable release notes](https://docs.cloud.google.com/bigtable/docs/release-notes), [Create and manage logical views](https://docs.cloud.google.com/bigtable/docs/create-manage-logical-views), [Manage row key schemas](https://docs.cloud.google.com/bigtable/docs/manage-row-key-schemas).
 
 ### 2.3 Three-Tier Hybrid Storage: In-Memory (RAM), SSD, and Tiered Infrequent Access
+
 Bigtable's 2026 storage architecture collapses three separate infrastructure layers (cache + hot OLTP + warm archive) under one API:
 
 1. **In-Memory Tier (RAM)**: Extends Enterprise Plus nodes with vertically autoscaled in-memory serving for sub-millisecond read latency and high QPS ([Bigtable overview](https://docs.cloud.google.com/bigtable/docs/overview)). Capacity is billed in **40k QPS bundles at `\$0.20/hr`** (`us-central1`) as a node SKU multiplier: `1.0x` at 40k QPS, `1.235x` at 80k QPS, `1.471x` at 120k QPS ([Bigtable pricing](https://cloud.google.com/bigtable/pricing)).
@@ -58,14 +61,14 @@ Bigtable's 2026 storage architecture collapses three separate infrastructure lay
 
 ## 4. Comparative Matrix: Bigtable vs. Spanner, Firestore Enterprise, ScyllaDB & SlateDB
 
-| Dimension | Cloud Bigtable (2026) | Cloud Spanner (Late 2026) | Firestore Enterprise (2026) | ScyllaDB `2026.2` | SlateDB `0.18` on R2/GCS |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Data model** | Sparse wide-column + GoogleSQL / CMVs / Avro | Distributed relational + ISO GQL Spanner Graph | Document (MongoDB-compatible + Firestore API) | Wide-column (CQL) w/ Tablets | Embedded LSM-tree KV on object storage |
-| **Consistency / Txns** | Single-row strong; multi-cluster eventual/RYW/strong | Global external consistency (TrueTime) + multi-row ACID | Spanner-backed strong consistency | Per-tablet Raft strong consistency | Single-writer fencing + object-store durability |
-| **Minimum monthly floor** | ~`\$474.50/mo` (1 Enterprise node, `us-central1`) | Instance/PU floor (higher for multi-region) | **Pay-per-use** (read/write units, scale to zero) | Self-hosted cluster VMs / Talos nodes | **Near-zero** (object storage + app compute) |
-| **Max storage density** | Up to **64 TB/node** (Enterprise Plus tiered) | Elastic managed storage | Elastic managed storage | Local NVMe per node | Unlimited object storage (R2/GCS) |
-| **Licensing / Lock-in** | Managed GCP service (Cassandra API eases exit) | Managed GCP service | Managed GCP service (MongoDB API eases exit) | Source-available (ScyllaDB Enterprise/Source-Available) | **Apache-2.0** open-source Rust crate |
-| **Best fit in `developing-today/code`** | High-QPS `fleet`/`atlas` telemetry, feature stores, >10 TB time-series | Global multi-row ACID ledgers & `atlas` Spanner Graph | Scale-to-zero `launchpad` document workloads | Self-hosted high-IOPS NVMe wide-column on homelab/Talos | Cost-minimal `fleet`/`id` KV state on Cloudflare R2 |
+| Dimension                               | Cloud Bigtable (2026)                                                  | Cloud Spanner (Late 2026)                               | Firestore Enterprise (2026)                       | ScyllaDB `2026.2`                                       | SlateDB `0.18` on R2/GCS                            |
+| :-------------------------------------- | :--------------------------------------------------------------------- | :------------------------------------------------------ | :------------------------------------------------ | :------------------------------------------------------ | :-------------------------------------------------- |
+| **Data model**                          | Sparse wide-column + GoogleSQL / CMVs / Avro                           | Distributed relational + ISO GQL Spanner Graph          | Document (MongoDB-compatible + Firestore API)     | Wide-column (CQL) w/ Tablets                            | Embedded LSM-tree KV on object storage              |
+| **Consistency / Txns**                  | Single-row strong; multi-cluster eventual/RYW/strong                   | Global external consistency (TrueTime) + multi-row ACID | Spanner-backed strong consistency                 | Per-tablet Raft strong consistency                      | Single-writer fencing + object-store durability     |
+| **Minimum monthly floor**               | ~`\$474.50/mo` (1 Enterprise node, `us-central1`)                      | Instance/PU floor (higher for multi-region)             | **Pay-per-use** (read/write units, scale to zero) | Self-hosted cluster VMs / Talos nodes                   | **Near-zero** (object storage + app compute)        |
+| **Max storage density**                 | Up to **64 TB/node** (Enterprise Plus tiered)                          | Elastic managed storage                                 | Elastic managed storage                           | Local NVMe per node                                     | Unlimited object storage (R2/GCS)                   |
+| **Licensing / Lock-in**                 | Managed GCP service (Cassandra API eases exit)                         | Managed GCP service                                     | Managed GCP service (MongoDB API eases exit)      | Source-available (ScyllaDB Enterprise/Source-Available) | **Apache-2.0** open-source Rust crate               |
+| **Best fit in `developing-today/code`** | High-QPS `fleet`/`atlas` telemetry, feature stores, >10 TB time-series | Global multi-row ACID ledgers & `atlas` Spanner Graph   | Scale-to-zero `launchpad` document workloads      | Self-hosted high-IOPS NVMe wide-column on homelab/Talos | Cost-minimal `fleet`/`id` KV state on Cloudflare R2 |
 
 ## 5. Concrete Recommendations for `developing-today/code`
 
