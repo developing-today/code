@@ -236,12 +236,12 @@ proptest! {
 
         // Fork (different author) is refused as WrongLine.
         prop_assert!(matches!(
-            check_line(&installed, &fork_bundle.manifest),
+            check_line(&installed, &fork_bundle.manifest()),
             Err(UpdateRefusal::WrongLine { .. })
         ), "expected UpdateRefusal::WrongLine");
         // Same version is refused as NotNewer.
         prop_assert_eq!(
-            check_line(&installed, &inst_bundle.manifest),
+            check_line(&installed, &inst_bundle.manifest()),
             Err(UpdateRefusal::NotNewer {
                 installed: v_installed,
                 offered: v_installed,
@@ -261,7 +261,7 @@ proptest! {
 
         let Ok(decision) = decide_update(
             &installed,
-            &cand_bundle.manifest,
+            &cand_bundle.manifest(),
             RequiredCapabilities {
                 installed: &inst_caps,
                 candidate: &cand_caps,
