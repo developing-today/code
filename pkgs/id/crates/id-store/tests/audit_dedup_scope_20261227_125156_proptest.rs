@@ -258,7 +258,7 @@ proptest! {
                     let outcome = index.release(scope, content, &secrets);
                     match model.get_mut(&expected_key) {
                         None => {
-                            prop_assert_eq!(outcome, Err(DedupError::UnknownObject));
+                            prop_assert_eq!(outcome.as_ref().err(), Some(&DedupError::UnknownObject));
                             if let Err(err) = outcome {
                                 prop_assert_eq!(err.class(), "unknown_object");
                             }
@@ -322,7 +322,7 @@ proptest! {
 
         // Local scope is rejected on both admit and release in a shared bucket.
         let local_admit = index.admit(&DedupScope::Local, &content, &secrets);
-        prop_assert_eq!(local_admit, Err(DedupError::LocalScopeInSharedBucket));
+        prop_assert_eq!(local_admit.as_ref().err(), Some(&DedupError::LocalScopeInSharedBucket));
         if let Err(err) = local_admit {
             prop_assert_eq!(err.class(), "local_scope_in_shared_bucket");
             prop_assert!(!err.to_string().is_empty());
@@ -336,7 +336,7 @@ proptest! {
             jurisdiction: Jurisdiction(String::new()),
         };
         let empty_key = dedup_key(&empty_scope, &content, &secrets);
-        prop_assert_eq!(empty_key, Err(DedupError::EmptyJurisdiction));
+        prop_assert_eq!(empty_key.as_ref().err(), Some(&DedupError::EmptyJurisdiction));
         if let Err(err) = empty_key {
             prop_assert_eq!(err.class(), "empty_jurisdiction");
             prop_assert!(!err.to_string().is_empty());
@@ -356,7 +356,7 @@ proptest! {
             jurisdiction: Jurisdiction(format!("{}-unprovisioned", jurisdiction.0)),
         };
         let missing_key = dedup_key(&missing_scope, &content, &secrets);
-        prop_assert_eq!(missing_key, Err(DedupError::MissingScopeSecret));
+        prop_assert_eq!(missing_key.as_ref().err(), Some(&DedupError::MissingScopeSecret));
         if let Err(err) = missing_key {
             prop_assert_eq!(err.class(), "missing_scope_secret");
             prop_assert!(!err.to_string().is_empty());
