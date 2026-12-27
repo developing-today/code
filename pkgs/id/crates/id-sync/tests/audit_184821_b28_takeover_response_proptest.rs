@@ -135,11 +135,11 @@ proptest! {
             prop_assert_eq!(resp.historical_validity(rec_id), Some(HistoricalValidity::Indeterminate));
             match exp.window {
                 Window::Prior => {
-                    prop_assert!(matches!(exp.status, RecordStatus::Flagged { .. }));
+                    prop_assert!(matches!(exp.status, RecordStatus::Flagged { .. }), "expected Flagged");
                     prop_assert!(exp.status.is_releasable());
                 }
                 Window::Suspect => {
-                    prop_assert!(matches!(exp.status, RecordStatus::Quarantined { .. }));
+                    prop_assert!(matches!(exp.status, RecordStatus::Quarantined { .. }), "expected Quarantined");
                     prop_assert!(!exp.status.is_releasable());
                 }
             }
