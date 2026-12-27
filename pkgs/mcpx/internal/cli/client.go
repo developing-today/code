@@ -512,11 +512,10 @@ func (c *Client) readReply(resp *http.Response) ([]byte, int, error) {
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		var e struct {
-			Error           string `json:"error"`
-			Code            string `json:"code"`
-			Message         string `json:"message"`
-			RequestID       string `json:"requestId"`
-			ClientFaultCode int    `json:"clientFaultCode"`
+			Error     string `json:"error"`
+			Code      string `json:"code"`
+			Message   string `json:"message"`
+			RequestID string `json:"requestId"`
 		}
 		msg := fmt.Sprintf("http %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
 		if json.Unmarshal(b, &e) == nil {
@@ -529,7 +528,7 @@ func (c *Client) readReply(resp *http.Response) ([]byte, int, error) {
 				msg = e.Message + " (request " + e.RequestID + ")"
 			}
 		}
-		return nil, resp.StatusCode, &HTTPError{Status: resp.StatusCode, Body: b, Msg: msg, ClientFaultCode: e.ClientFaultCode}
+		return nil, resp.StatusCode, &HTTPError{Status: resp.StatusCode, Body: b, Msg: msg}
 	}
 	return b, resp.StatusCode, nil
 }
@@ -540,10 +539,9 @@ func (c *Client) readReply(resp *http.Response) ([]byte, int, error) {
 // recipe that could not be filled in is telling the caller what it needed,
 // and collapsing that to a string would throw the useful half away.
 type HTTPError struct {
-	Status          int
-	Body            []byte
-	Msg             string
-	ClientFaultCode int
+	Status int
+	Body   []byte
+	Msg    string
 }
 
 func (e *HTTPError) Error() string { return e.Msg }
@@ -551,10 +549,6 @@ func (e *HTTPError) Error() string { return e.Msg }
 // HTTPStatus lets a caller one hop further -- /v1/tools, relaying a tool
 // that made a daemon call -- answer with the status the daemon gave.
 func (e *HTTPError) HTTPStatus() int { return e.Status }
-
-// RPCCode lets protocol callers preserve a local validation failure that
-// crossed the daemon HTTP boundary. Zero means this was not such a failure.
-func (e *HTTPError) RPCCode() int { return e.ClientFaultCode }
 
 func isDialErr(err error) bool {
 	var oe *net.OpError
@@ -703,7 +697,7 @@ func (c *Client) EnsureDaemon(ctx context.Context) error {
 		// daemon to a grandchild that is still starting — so with no
 		// new log output the wait runs to the deadline as before.
 		if !daemon.ProcessAlive(pid) {
-			if tail := c.logTailSince(logPath, logOffset); tail != "" && !strings.Contains(tail, "a daemon is already listening on") {
+			if tail := c.logTailSince(logPath, logOffset); tail != "" {
 				return fmt.Errorf("daemon did not become ready; see %s\n%s", logPath, tail)
 			}
 		}

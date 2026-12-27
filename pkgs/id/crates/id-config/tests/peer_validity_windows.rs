@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use id_config::{ConfigDocument, ConfigError, PER_PEER_TIMEOUT_MS_LIMIT, PeerClass, PeerEntry};
+use id_config::{
+    ConfigDocument, ConfigError, PER_PEER_TIMEOUT_MS_LIMIT, PeerClass, PeerEntry,
+};
 
 fn base_doc() -> ConfigDocument {
     ConfigDocument::parse(
@@ -53,25 +55,17 @@ fn valid_rfc3339_windows_including_offsets_and_leap_day_pass() {
 #[test]
 fn invalid_instants_empty_windows_and_bad_timeouts_are_rejected() {
     let mut doc = base_doc();
-    doc.peers
-        .push(peer_with_window(Some("2023-02-29T00:00:00Z"), None, None));
+    doc.peers.push(peer_with_window(Some("2023-02-29T00:00:00Z"), None, None));
     assert!(matches!(
         doc.validate(),
-        Err(ConfigError::InvalidPeerInstant {
-            field: "valid_from",
-            ..
-        })
+        Err(ConfigError::InvalidPeerInstant { field: "valid_from", .. })
     ));
 
     let mut doc = base_doc();
-    doc.peers
-        .push(peer_with_window(None, Some("not-a-timestamp"), None));
+    doc.peers.push(peer_with_window(None, Some("not-a-timestamp"), None));
     assert!(matches!(
         doc.validate(),
-        Err(ConfigError::InvalidPeerInstant {
-            field: "expires_at",
-            ..
-        })
+        Err(ConfigError::InvalidPeerInstant { field: "expires_at", .. })
     ));
 
     // Equal timestamps (after timezone normalization) produce an empty window.
@@ -88,14 +82,10 @@ fn invalid_instants_empty_windows_and_bad_timeouts_are_rejected() {
 
     for bad_timeout in [0, PER_PEER_TIMEOUT_MS_LIMIT + 1] {
         let mut doc = base_doc();
-        doc.peers
-            .push(peer_with_window(None, None, Some(bad_timeout)));
+        doc.peers.push(peer_with_window(None, None, Some(bad_timeout)));
         assert!(matches!(
             doc.validate(),
-            Err(ConfigError::OutOfRange {
-                field: "peers[].timeout_ms",
-                ..
-            })
+            Err(ConfigError::OutOfRange { field: "peers[].timeout_ms", .. })
         ));
     }
 }

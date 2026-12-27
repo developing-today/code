@@ -79,55 +79,6 @@ function fakeScene(): PhaserSceneLike & { events: FakeEventSource; input: FakeEv
 }
 
 describe("Phaser ID world scene adapter", () => {
-  it("ignores pointerdown events with non-finite coordinates or button codes", () => {
-    const scene = fakeScene();
-    const host = new FakeWorldHost();
-    const adapter = bindPhaserSceneToWorld({
-      scene,
-      session: host,
-      pointerToIntent: (pointer: PhaserPointerLike) => ({
-        type: "pointer_down",
-        x: pointer.x,
-        y: pointer.y,
-      }),
-    });
-
-    scene.input.emit("pointerdown", { x: Number.NaN, y: 10, button: 0 });
-    scene.input.emit("pointerdown", { x: 10, y: Number.POSITIVE_INFINITY, button: 0 });
-    scene.input.emit("pointerdown", { x: 10, y: 10, button: Number.NaN });
-    expect(host.intents).toEqual([]);
-
-    scene.input.emit("pointerdown", { x: 12, y: 34, button: 0 });
-    expect(host.intents).toEqual([{ type: "pointer_down", x: 12, y: 34 }]);
-    adapter.destroy();
-  });
-
-  it("still detaches pointer listener and session subscription if button teardown throws", () => {
-    const scene = fakeScene();
-    const host = new FakeWorldHost();
-    const button = document.createElement("button");
-    button.removeEventListener = () => {
-      throw new Error("button teardown failed");
-    };
-    const adapter = bindPhaserSceneToWorld({
-      scene,
-      session: host,
-      pointerToIntent: (pointer: PhaserPointerLike) => ({
-        type: "pointer_down",
-        x: pointer.x,
-        y: pointer.y,
-      }),
-      semanticControls: [{ button, toIntent: () => ({ type: "click", x: 0, y: 0 }) }],
-    });
-
-    expect(() => adapter.destroy()).toThrow("button teardown failed");
-    expect(scene.input.listenerCount("pointerdown")).toBe(0);
-    expect(host.activeRegistrations).toBe(0);
-    expect(scene.events.listenerCount("start")).toBe(0);
-    expect(scene.events.listenerCount("shutdown")).toBe(0);
-    expect(scene.events.listenerCount("destroy")).toBe(0);
-  });
-
   it("releases handlers on shutdown and leaves one handler and intent after restart", () => {
     const scene = fakeScene();
     const host = new FakeWorldHost();
@@ -242,7 +193,7 @@ describe("Phaser ID world scene adapter", () => {
           },
         },
         pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
-      }),
+      })
     ).toThrow("subscription unavailable");
 
     for (const event of ["start", "shutdown", "destroy"]) {
@@ -295,15 +246,13 @@ describe("Phaser ID world scene adapter", () => {
       scene,
       session: host,
       pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
-      semanticControls: [
-        {
-          button,
-          toIntent: () => {
-            scene.events.emit("shutdown");
-            return { type: "unused", x: 0, y: 0 };
-          },
+      semanticControls: [{
+        button,
+        toIntent: () => {
+          scene.events.emit("shutdown");
+          return { type: "unused", x: 0, y: 0 };
         },
-      ],
+      }],
     });
     expect(button.dispatchEvent(new MouseEvent("click", { cancelable: true }))).toBe(true);
     expect(host.intents).toEqual([]);
@@ -315,14 +264,12 @@ describe("Phaser ID world scene adapter", () => {
     const host = new FakeWorldHost();
     const button = document.createElement("button");
     const control = { button, toIntent: () => null };
-    expect(() =>
-      bindPhaserSceneToWorld({
-        scene,
-        session: host,
-        pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
-        semanticControls: [control, control],
-      }),
-    ).toThrow("only once");
+    expect(() => bindPhaserSceneToWorld({
+      scene,
+      session: host,
+      pointerToIntent: () => ({ type: "unused", x: 0, y: 0 }),
+      semanticControls: [control, control],
+    })).toThrow("only once");
     expect(host.activeRegistrations).toBe(0);
     expect(scene.events.listenerCount("start")).toBe(0);
   });

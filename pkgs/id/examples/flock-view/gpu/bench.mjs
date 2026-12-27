@@ -1,5 +1,3 @@
-// Browser WebGPU-vs-CPU parity benchmark driving `probe.mjs` over text trace rows;
-// invokes no Wasm guest ABI exports directly (see `../../roc-web-wasm/ABI.md`).
 import { Probe } from "./probe.mjs";
 
 const $ = selector => document.querySelector(selector);

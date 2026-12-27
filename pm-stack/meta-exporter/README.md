@@ -3,10 +3,7 @@
 Laptop-side exporter for the Meta "Muse Code High Usage" plan quota,
 built on the #1167 investigation (report: usage-billing-hub goal,
 `hidden_files/meta-console-investigation-2026-10-26.md`). Part of the
-Stage-2 quota plane (epic #1149, gatherer #1151 — originally on the
-sandbox, now retired under #3362/#8570 in favor of the in-process
-15-minute quota scheduler inside `pm-aggregator.service` on the
-laptop).
+Stage-2 quota plane (epic #1149); the sandbox gatherer is #1151.
 
 ## Why laptop-side
 
@@ -32,15 +29,14 @@ Endpoints read per tick (both cookie-auth GETs, JSON):
 
 ## Export format (the gatherer file-export convention)
 
-This exporter defines the file-export ingest convention used by the
-quota gatherer (#1151):
+The gatherer (#1151) had no file-export ingest convention yet, so
+this exporter defines it; #1151 should adopt it as-is:
 
 - Location (on the laptop):
   `~/atlas/meta-quota-export/latest.json` (written atomically,
   tmp + rename) plus an append-only `history.jsonl` of every run.
-  `pm-aggregator.service` reads `~/atlas/meta-quota-export/latest.json`
-  locally on its 15-minute in-process quota tick (`startPmCoreSchedulers`,
-  #8570; the earlier sandbox SSH reader was retired under #3362).
+  The sandbox side reads it over the existing multiplexed SSH channel
+  (`~/tools/laptop-ssh.sh 'cat ~/atlas/meta-quota-export/latest.json'`).
 - Success document:
 
 ```json
@@ -107,10 +103,7 @@ Installs the script to `~/atlas/meta-quota-export/`, renders
 `meta-quota-export.service` (with the laptop's node path) +
 `meta-quota-export.timer` into `~/.config/systemd/user/`, and enables
 a user timer firing every 15 minutes (`OnCalendar=*:0/15`,
-`RandomizedDelaySec=20`, `Persistent=true`; registered in
-`doc/fleet-schedule-registry.md` Surface 2b as repo-shipped, not
-installed on the laptop as of 2026-12-03). Note: user timers run while
-the user has a
+`Persistent=true`). Note: user timers run while the user has a
 session; `loginctl enable-linger user` (needs sudo) would make them
 fully boot-persistent — the laptop's graphical session is the normal
 state, and staleness is visible via the age rule above either way.
@@ -127,18 +120,3 @@ journalctl --user -u meta-quota-export.service
 ```sh
 node --test pm-stack/meta-exporter/meta-quota-export.test.mjs
 ```
-
-## Schedule Registry & Nightly CI
-
-- **Laptop timer (Surface 2b):** `meta-quota-export.timer` (`OnCalendar=*:0/15`,
-  `RandomizedDelaySec=20`, `Persistent=true`, triggering `meta-quota-export.service`)
-  is tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
-  under **Surface 2b** as repo-shipped (not installed on the laptop as of 2026-12-03).
-- **Nightly CI (Surface 4):** [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)
-  runs `node --test pm-stack/meta-exporter/meta-quota-export.test.mjs` on Node 24
-  (job `test`, step `Test meta-exporter suite`, #6344) daily at `17 7 * * *`
-  (07:17 UTC) plus `workflow_dispatch`, tracked under **Surface 4** of
-  [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).
-
-Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
-in the same pass whenever these schedules, test entrypoints, or deployment states change.

@@ -80,7 +80,6 @@ function parsePrincipal(value: string): ResolvedPrincipal | null {
       bindingId: record.bindingId,
       providerSub: record.providerSub,
       tokenId: record.tokenId,
-      ...(typeof record.issuer === "string" ? { issuer: record.issuer } : {}),
       roles: [...new Set(record.roles)].sort() as Role[],
     };
   } catch {
@@ -105,21 +104,11 @@ export class D1PendingLoginStore implements PendingLoginStore {
     ]);
   }
 
-  get(state: string): Promise<PendingLogin | null> {
-    return this.lookup(state, false);
-  }
-
-  consume(state: string): Promise<PendingLogin | null> {
-    return this.lookup(state, true);
-  }
-
-  private async lookup(state: string, consume: boolean): Promise<PendingLogin | null> {
+  async get(state: string): Promise<PendingLogin | null> {
     const row = (
       await read<PendingLoginRow>(
         this.database,
-        consume
-          ? "DELETE FROM pm_oauth_pending_login WHERE state = ? RETURNING state, nonce, verifier, created_at"
-          : "SELECT state, nonce, verifier, created_at FROM pm_oauth_pending_login WHERE state = ? LIMIT 1",
+        "SELECT state, nonce, verifier, created_at FROM pm_oauth_pending_login WHERE state = ? LIMIT 1",
         [state],
       )
     )[0];

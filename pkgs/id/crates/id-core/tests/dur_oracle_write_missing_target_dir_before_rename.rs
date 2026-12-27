@@ -1,8 +1,6 @@
-//! Durable write oracle: missing target parent reports `BeforeRename`.
+//! Durable write oracle: missing target parent reports BeforeRename.
 //!
 //! Refs #10192
-
-#![expect(clippy::expect_used)]
 
 use id_core::durable_write::{WriteStage, write_durable};
 

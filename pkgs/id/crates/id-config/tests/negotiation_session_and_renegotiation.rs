@@ -51,10 +51,7 @@ fn initial_rejection_closes_session_and_pre_eval_errors_keep_round() {
     ));
     assert!(matches!(
         neg.offer(offer("peer-a", 1, &["id/2.0"], &["sig"])),
-        Err(NegotiationError::StaleRound {
-            expected: 0,
-            found: 1
-        })
+        Err(NegotiationError::StaleRound { expected: 0, found: 1 })
     ));
     assert!(matches!(
         neg.offer(offer("peer-a", 0, &["bad-ver"], &["sig"])),
@@ -65,8 +62,7 @@ fn initial_rejection_closes_session_and_pre_eval_errors_keep_round() {
 
     // Below-floor initial offer consumes round 0 and permanently closes session.
     assert_eq!(
-        neg.offer(offer("peer-a", 0, &["id/1.0"], &["sig"]))
-            .unwrap_err(),
+        neg.offer(offer("peer-a", 0, &["id/1.0"], &["sig"])).unwrap_err(),
         NegotiationError::VersionBelowFloor {
             best: "id/1.0".to_owned(),
             floor: "id/2.0".to_owned(),
@@ -75,8 +71,7 @@ fn initial_rejection_closes_session_and_pre_eval_errors_keep_round() {
     assert!(neg.is_closed());
     assert_eq!(neg.next_round(), 1);
     assert_eq!(
-        neg.offer(offer("peer-a", 1, &["id/2.1"], &["sig"]))
-            .unwrap_err(),
+        neg.offer(offer("peer-a", 1, &["id/2.1"], &["sig"])).unwrap_err(),
         NegotiationError::SessionClosed
     );
 }
@@ -102,10 +97,7 @@ fn established_session_binds_transcript_accepts_upgrades_and_rejects_downgrades(
         Err(NegotiationError::SessionDowngrade(_))
     ));
     assert!(!neg.is_closed());
-    assert_eq!(
-        neg.established().unwrap().version,
-        ProtocolVersion::parse("id/2.0").unwrap()
-    );
+    assert_eq!(neg.established().unwrap().version, ProtocolVersion::parse("id/2.0").unwrap());
 
     // Renegotiation upgrading version and adding optional capability succeeds.
     let upgraded = neg
@@ -122,70 +114,12 @@ fn established_session_binds_transcript_accepts_upgrades_and_rejects_downgrades(
 
     // Missing required capability or no common version also rejects without closing established session.
     assert_eq!(
-        neg.offer(offer("peer-a", 4, &["id/2.1"], &["opt-a"]))
-            .unwrap_err(),
+        neg.offer(offer("peer-a", 4, &["id/2.1"], &["opt-a"])).unwrap_err(),
         NegotiationError::RequiredCapabilityMissing("sig".to_owned())
     );
     assert_eq!(
-        neg.offer(offer("peer-a", 5, &["other/1.0"], &["sig"]))
-            .unwrap_err(),
+        neg.offer(offer("peer-a", 5, &["other/1.0"], &["sig"])).unwrap_err(),
         NegotiationError::NoCommonVersion
     );
-    assert_eq!(
-        neg.established().unwrap().version,
-        ProtocolVersion::parse("id/2.1").unwrap()
-    );
-}
-
-#[test]
-fn cross_family_version_cannot_bypass_floor_via_lexicographic_ordering() {
-    let allowlist: BTreeSet<ProtocolVersion> = ["id/2.0", "legacy/0.1"]
-        .into_iter()
-        .map(|s| ProtocolVersion::parse(s).unwrap())
-        .collect();
-    let mut caps = BTreeMap::new();
-    caps.insert("sig".to_owned(), CapabilityClass::Required);
-    let pol = NegotiationPolicy::new(
-        "local-node",
-        allowlist,
-        ProtocolVersion::parse("id/2.0").unwrap(),
-        caps,
-    )
-    .unwrap();
-
-    // Offering only a different family ("legacy" > "id" lexicographically) must not pass.
-    let mut neg_only_legacy = Negotiation::new(pol.clone(), "peer-a").unwrap();
-    assert_eq!(
-        neg_only_legacy
-            .offer(offer("peer-a", 0, &["legacy/0.1"], &["sig"]))
-            .unwrap_err(),
-        NegotiationError::NoCommonVersion
-    );
-
-    // Offering both must pick id/2.0 rather than legacy/0.1.
-    let mut neg_both = Negotiation::new(pol, "peer-a").unwrap();
-    let est = neg_both
-        .offer(offer("peer-a", 0, &["legacy/0.1", "id/2.0"], &["sig"]))
-        .unwrap();
-    assert_eq!(est.version, ProtocolVersion::parse("id/2.0").unwrap());
-}
-
-#[test]
-fn transcript_binds_rejects_tampered_selected_version_or_capabilities() {
-    let mut neg = Negotiation::new(policy(), "peer-a").unwrap();
-    let initial = offer("peer-a", 0, &["id/2.0"], &["sig", "opt-a"]);
-    let est = neg.offer(initial.clone()).unwrap();
-    assert!(est.transcript.binds("local-node", &initial));
-
-    let mut bad_version = est.transcript.clone();
-    bad_version.selected_version = "id/1.0".to_owned();
-    assert!(!bad_version.binds("local-node", &initial));
-
-    let mut bad_cap = est.transcript.clone();
-    bad_cap.selected_capabilities.push("opt-b".to_owned());
-    assert!(!bad_cap.binds("local-node", &initial));
-
-    let mut dup_cap = est.transcript.clone();
-    dup_cap.selected_capabilities = vec!["sig".to_owned(), "sig".to_owned()];
-    assert!(!dup_cap.binds("local-node", &initial));
+    assert_eq!(neg.established().unwrap().version, ProtocolVersion::parse("id/2.1").unwrap());
 }

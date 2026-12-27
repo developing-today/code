@@ -23,12 +23,12 @@ fn verify_checkpoint_attestations_batch_enforces_journal_binding_and_witness_sig
         app_module_hash: raw_content_id(b"mod"),
         initial_writer_set: WriterSetSpec {
             epoch: 0,
-            writers: std::iter::once(writer.verifying_key().to_bytes()).collect(),
+            writers: [writer.verifying_key().to_bytes()].into_iter().collect(),
         },
         checkpoint_policy: JournalCheckpointPolicy {
             max_entries: 4,
             quorum_m: 1,
-            witness_keys: std::iter::once(w1.verifying_key().to_bytes()).collect(),
+            witness_keys: [w1.verifying_key().to_bytes()].into_iter().collect(),
         },
     }
     .sign(graph, "ctx", "writer", &writer)
@@ -76,9 +76,7 @@ fn verify_checkpoint_attestations_batch_enforces_journal_binding_and_witness_sig
         witness_sigs: Vec::new(),
     };
     let dw = wrong_cp.attestation_digest();
-    wrong_cp
-        .witness_sigs
-        .push(WitnessAttestation::sign(&w1, &dw));
+    wrong_cp.witness_sigs.push(WitnessAttestation::sign(&w1, &dw));
     let opened_wrong = wrong_cp.sign(graph, "ctx", "writer", &writer).unwrap();
     assert!(matches!(
         verify_checkpoint_attestations_batch(&[opened_wrong], &genesis),

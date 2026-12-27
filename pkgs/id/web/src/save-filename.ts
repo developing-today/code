@@ -49,7 +49,6 @@ export function sanitizeSaveFilename(name: string): string {
   const withoutDrive = name.replace(/^[a-zA-Z]:/, "");
   const segments = withoutDrive.split(/[\\/]+/).filter((segment) => segment.length > 0);
   let out = segments.length > 0 ? segments[segments.length - 1] : "";
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what this strips from file names
   out = out.replace(/[\u0000-\u001f\u007f<>:"|?*]/g, "_");
   out = out.replace(/[. ]+$/, "");
   const dot = out.indexOf(".");
@@ -58,13 +57,4 @@ export function sanitizeSaveFilename(name: string): string {
     out = dot === -1 ? `${out}_` : `${stem}_${out.slice(dot)}`;
   }
   return out.length > 0 ? out : "untitled";
-}
-
-/** A delayed rename belongs to the original page and editor session.
- * A replacement page can even have the same filename after back navigation.
- */
-export function captureRenameTarget(page: HTMLElement, currentView: () => unknown): () => boolean {
-  const view = currentView();
-  const filename = page.dataset.filename;
-  return () => page.isConnected && page.dataset.filename === filename && currentView() === view;
 }

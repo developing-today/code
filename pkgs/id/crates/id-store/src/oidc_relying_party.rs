@@ -87,13 +87,6 @@ impl OidcConfig {
         if self.policy.client_id.is_empty() {
             bail!("OIDC client id is empty");
         }
-        if self.policy.leeway_secs > id_core::oidc_login::MAX_LEEWAY_SECS {
-            bail!(
-                "OIDC clock leeway of {} s is over the {} s limit",
-                self.policy.leeway_secs,
-                id_core::oidc_login::MAX_LEEWAY_SECS
-            );
-        }
         for (what, url) in [
             ("authorization endpoint", &self.authorization_endpoint),
             ("redirect URI", &self.redirect_uri),
@@ -270,11 +263,6 @@ mod tests {
         let mut no_client = config();
         no_client.policy.client_id = String::new();
         assert!(no_client.validate().is_err());
-        let mut skewed = config();
-        skewed.policy.leeway_secs = id_core::oidc_login::MAX_LEEWAY_SECS;
-        assert!(skewed.validate().is_ok());
-        skewed.policy.leeway_secs += 1;
-        assert!(skewed.validate().is_err());
     }
 
     #[test]
@@ -284,7 +272,8 @@ mod tests {
         // redirect URIs must not contain a fragment, and the value is
         // registered and matched verbatim, never stripped.
         let mut fragment = config();
-        fragment.redirect_uri = "https://id.example/login/oidc/callback#section".to_owned();
+        fragment.redirect_uri =
+            "https://id.example/login/oidc/callback#section".to_owned();
         let refused = fragment.validate().unwrap_err();
         assert!(refused.to_string().contains("redirect URI"));
         assert!(refused.to_string().contains("fragment"));

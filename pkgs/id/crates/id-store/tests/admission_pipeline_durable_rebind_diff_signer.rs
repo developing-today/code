@@ -1,10 +1,4 @@
 //! Durable cross-signer OperationId rebind refusal oracle for `AdmissionPipeline::run` (issue #10192).
-//!
-//! ABI.md drift audit (2026-12-26T21:08:27Z, base `d63271e7317c`, Refs #20792, Refs #20785):
-//! Audited line-by-line against `pkgs/id/examples/roc-world/ABI.md` and
-//! `pkgs/id/examples/roc-web-wasm/ABI.md`; pure safe Rust durable cross-signer
-//! `OperationId` rebind refusal oracle for `AdmissionPipeline::run` with zero
-//! FFI exports, `unsafe` blocks, or Roc host ABI drift.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -19,9 +13,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
-    MemoryOperationLedger, MemoryOutboxJournal, OperationId, OutboxEvent, OutboxHook,
-    PipelineOutcome, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
+    OperationId, OutboxEvent, OutboxHook, PipelineOutcome, PrepareDecision, PrepareHook,
+    PrepareInput, Reauthorizer, FileOperationLedger, FileOutboxJournal,
 };
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
@@ -101,22 +95,12 @@ fn durable_operation_id_rebind_by_different_signer_is_refused_after_restart() {
     let env_a = carrier("alice", &alice, b"payload-1");
     let env_b = carrier("bob", &bob, b"payload-2");
     {
-        let pipeline = AdmissionPipeline::new(
-            gate_two_signers(),
-            Arc::new(AlwaysAllow),
-            Arc::new(FileOperationLedger::new(durable_dir.path().join("ledger"))),
-            Arc::new(FileOutboxJournal::new(durable_dir.path().join("outbox"))),
-        );
-        let res = pipeline.run(op("op-rebind"), &env_a, &ca, |_c| Ok(()));
+        let pipeline = AdmissionPipeline::new(gate_two_signers(), Arc::new(AlwaysAllow), Arc::new(FileOperationLedger::new(durable_dir.path().join("ledger"))), Arc::new(FileOutboxJournal::new(durable_dir.path().join("outbox"))));
+    let res = pipeline.run(op("op-rebind"), &env_a, &ca, |_c| Ok(()));
         assert!(matches!(res.unwrap(), PipelineOutcome::Committed { .. }));
     }
 
-    let pipeline = AdmissionPipeline::new(
-        gate_two_signers(),
-        Arc::new(AlwaysAllow),
-        Arc::new(FileOperationLedger::new(durable_dir.path().join("ledger"))),
-        Arc::new(FileOutboxJournal::new(durable_dir.path().join("outbox"))),
-    );
+    let pipeline = AdmissionPipeline::new(gate_two_signers(), Arc::new(AlwaysAllow), Arc::new(FileOperationLedger::new(durable_dir.path().join("ledger"))), Arc::new(FileOutboxJournal::new(durable_dir.path().join("outbox"))));
     let res = pipeline.run(op("op-rebind"), &env_b, &cb, |_c| Ok(()));
     let err = res.unwrap_err();
     assert_eq!(err.stage(), "replay");

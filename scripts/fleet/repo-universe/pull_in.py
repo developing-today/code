@@ -17,18 +17,19 @@ diff) and ACTS on the delta, per the surface Drew confirmed on
   label `universe/<class>` (class from the inventory: owned, fork,
   upstream-dependency, archive-nested).
 - A `changed` delta whose title moved retitles the open mirror.
-- A `closed` delta only comments a link to the source (#10136). A mirror CONVERTED to locally-owned work —
+- A `closed` delta resolves the mirror: a comment linking the
+  source, then close. A mirror CONVERTED to locally-owned work —
   its marker removed, the conversion noted in a comment — is never
   found by the marker search and is therefore never resolved; that
   absence IS the conversion mechanism, by design.
-- A `reopened` delta comments on a closed mirror without changing state.
+- A `reopened` delta reopens a resolved mirror (with a comment).
 - A first run for a repo BASELINES it (the checker's rule): no
   mirrors are created for pre-existing history.
 - The target repo itself is never mirrored. Its issues already live
   there, and mirroring it would mirror every mirror created in it,
   one level deeper each cycle. Its state is still recorded.
 - A `new` issue that is already closed gets no mirror (an open
-  mirror found for it gets a comment), so a mirror never opens for
+  mirror found for it is resolved), so a mirror never opens for
   finished work.
 - A failed fetch is an explicit ERROR line and a non-zero exit; the
   repo's persisted state is left untouched and no mirror action is
@@ -157,7 +158,7 @@ def mirror_body(repo: str, repo_class: str, issue: dict) -> str:
         "This is a mirrored tracking issue: it exists so the fleet workflow "
         "(labels, triage, the repo-health queue) can work the source issue "
         "from developing-today/code. When the source issue closes, the next "
-        "pull-in cycle comments here with the source link for review on this "
+        "pull-in cycle comments here with the source link and closes this "
         "mirror — unless this mirror has been converted into a locally-owned "
         "work issue (remove the marker below and note the conversion in a "
         "comment; converted mirrors are left alone).",
@@ -306,6 +307,12 @@ class GhMirrorStore:
             ]
         )
 
+    def close(self, number: int) -> None:
+        self._gh(["issue", "close", str(number), "--repo", self.target_repo])
+
+    def reopen(self, number: int) -> None:
+        self._gh(["issue", "reopen", str(number), "--repo", self.target_repo])
+
     def ensure_label(self, name: str, color: str, description: str) -> None:
         self._gh(
             [
@@ -368,6 +375,12 @@ class FixtureMirrorStore:
     def comment(self, number: int, body: str) -> None:
         self._get(number).setdefault("comments", []).append(body)
 
+    def close(self, number: int) -> None:
+        self._get(number)["state"] = "closed"
+
+    def reopen(self, number: int) -> None:
+        self._get(number)["state"] = "open"
+
     def ensure_label(self, name: str, color: str, description: str) -> None:
         pass  # labels are plain strings in fixture mode
 
@@ -415,6 +428,12 @@ class DryRunStore:
 
     def comment(self, number: int, body: str) -> None:
         self.planned.append(f"comment #{number}")
+
+    def close(self, number: int) -> None:
+        self.planned.append(f"close #{number}")
+
+    def reopen(self, number: int) -> None:
+        self.planned.append(f"reopen #{number}")
 
     def ensure_label(self, name: str, color: str, description: str) -> None:
         self.planned.append(f"ensure-label {name}")
@@ -543,10 +562,11 @@ def _act_on_delta(repo: str, repo_class: str, result: dict, store) -> list[str]:
             if existing["state"] == "closed":
                 store.comment(
                     existing["number"],
-                    f"Source {key} is open again ({issue['html_url']}); please review this mirror on GitHub.",
+                    f"Source {key} is open again ({issue['html_url']}); reopening this mirror.",
                 )
+                store.reopen(existing["number"])
                 actions.append(
-                    f"reported source reopening on mirror #{existing['number']} for {key} (was resolved, source open)"
+                    f"reopened mirror #{existing['number']} for {key} (was resolved, source open)"
                 )
             elif existing["title"] != mirror_title(repo, issue):
                 store.update_title(existing["number"], mirror_title(repo, issue))
@@ -576,11 +596,10 @@ def _act_on_delta(repo: str, repo_class: str, result: dict, store) -> list[str]:
         if existing is not None and existing["state"] == "closed":
             store.comment(
                 existing["number"],
-                f"Source {key} reopened ({issue['html_url']}); please review this mirror on GitHub.",
+                f"Source {key} reopened ({issue['html_url']}); reopening this mirror.",
             )
-            actions.append(
-                f"reported source reopening on mirror #{existing['number']} for {key}"
-            )
+            store.reopen(existing["number"])
+            actions.append(f"reopened mirror #{existing['number']} for {key}")
     for issue in sorted(result["closed"], key=lambda i: i["number"]):
         key = source_key(repo, issue["number"])
         existing = store.find_mirror(key)
@@ -597,9 +616,10 @@ def _act_on_delta(repo: str, repo_class: str, result: dict, store) -> list[str]:
 def _resolve(store, existing: dict, key: str, issue: dict) -> str:
     store.comment(
         existing["number"],
-        f"Source {key} closed ({issue['html_url']}); please review this mirror on GitHub.",
+        f"Source {key} closed ({issue['html_url']}); resolving this mirror.",
     )
-    return f"reported source closure on mirror #{existing['number']} for {key} (source closed)"
+    store.close(existing["number"])
+    return f"resolved mirror #{existing['number']} for {key} (source closed)"
 
 
 def main(argv: list[str] | None = None) -> int:

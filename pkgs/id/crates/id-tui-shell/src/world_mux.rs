@@ -51,7 +51,7 @@ mod draw;
 mod tree;
 
 use draw::*;
-pub use draw::{draw_default_view_with_mux, draw_three_pane, render_screen_surface};
+pub use draw::{draw_default_view_with_mux, render_screen_surface};
 use tree::*;
 
 /// Ordered presets cycled by `'p'` in shell navigation mode.
@@ -68,9 +68,8 @@ const DEFAULT_WASM_SEED: u64 = 7;
 /// At narrow widths, keep one catalogue row above the workspace if both can be
 /// legible. Very short panes retain the full workspace.
 fn explorer_regions(inner: Rect, open: bool) -> (Option<Rect>, Rect) {
-    // A catalogue needs one row between its borders, and a selection/purity
-    // prefix plus one name cell between its side borders.
-    if !open || inner.width < 9 || inner.height < 3 {
+    // Two borders plus the six-cell selection/purity prefix and one name cell.
+    if !open || inner.width < 9 {
         return (None, inner);
     }
     if inner.width >= MIN_SIDEBAR_WORKSPACE_WIDTH {
@@ -87,83 +86,6 @@ fn explorer_regions(inner: Rect, open: bool) -> (Option<Rect>, Rect) {
     } else {
         (None, inner)
     }
-}
-
-/// Minimum width at which tree, list, and detail panes are all legible
-/// side by side (#26048). Below it only the focused pane is drawn.
-pub const THREE_PANE_MIN_WIDTH: u16 = 72;
-
-/// Focused pane of the three-pane world-mux layout (#26048). Tab cycles
-/// Tree -> List -> Detail -> Tree; BackTab cycles the reverse.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ThreePaneFocus {
-    #[default]
-    Tree,
-    List,
-    Detail,
-}
-
-impl ThreePaneFocus {
-    /// Next pane in Tab order, wrapping from Detail back to Tree.
-    #[must_use]
-    pub const fn next(self) -> Self {
-        match self {
-            Self::Tree => Self::List,
-            Self::List => Self::Detail,
-            Self::Detail => Self::Tree,
-        }
-    }
-
-    /// Previous pane in BackTab order, wrapping from Tree to Detail.
-    #[must_use]
-    pub const fn prev(self) -> Self {
-        match self {
-            Self::Tree => Self::Detail,
-            Self::List => Self::Tree,
-            Self::Detail => Self::List,
-        }
-    }
-
-    /// Border title for this pane.
-    #[must_use]
-    pub const fn title(self) -> &'static str {
-        match self {
-            Self::Tree => " Tree ",
-            Self::List => " List ",
-            Self::Detail => " Detail ",
-        }
-    }
-
-    const fn index(self) -> usize {
-        match self {
-            Self::Tree => 0,
-            Self::List => 1,
-            Self::Detail => 2,
-        }
-    }
-}
-
-/// Geometry for the three-pane layout (#26048): `[tree, list, detail]`
-/// regions. At or above [`THREE_PANE_MIN_WIDTH`] (and at least three rows
-/// tall, so borders leave a content row) all three panes share the width;
-/// below that the layout collapses to the single focused pane filling
-/// `inner`, so focus is never drawn off-screen.
-#[must_use]
-pub fn three_pane_regions(inner: Rect, focus: ThreePaneFocus) -> [Option<Rect>; 3] {
-    if inner.width < THREE_PANE_MIN_WIDTH || inner.height < 3 {
-        let mut regions = [None, None, None];
-        if inner.width > 0 && inner.height > 0 {
-            regions[focus.index()] = Some(inner);
-        }
-        return regions;
-    }
-    let [tree, list, detail] = Layout::horizontal([
-        Constraint::Length(EXPLORER_SIDEBAR_COLS),
-        Constraint::Percentage(35),
-        Constraint::Fill(1),
-    ])
-    .areas(inner);
-    [Some(tree), Some(list), Some(detail)]
 }
 
 /// Sanitize an arbitrary `app_id` into a lowercase ASCII slug valid inside
@@ -228,7 +150,6 @@ const fn status_tag(status: SessionStatus) -> &'static str {
     match status {
         SessionStatus::Foreground => "FG",
         SessionStatus::Background => "BG",
-        SessionStatus::Faulted => "FLT",
         SessionStatus::Detached => "DET",
         SessionStatus::Destroyed => "END",
     }
@@ -745,23 +666,6 @@ impl ChildPaneSession {
         self.tick_count = self.tick_count.saturating_add(1);
         self.last_active_at = clock_tick;
         Ok(())
-    }
-
-    /// Move this pane to `Faulted` after a world fault (design
-    /// #21484 crash containment): the slot, rect and lease are kept,
-    /// the fault is recorded on `last_error`, and the projected
-    /// lines become the host-drawn placeholder (title, fault
-    /// reason, fault restarts used, the `Restart` action) — never
-    /// drawn by the part itself.
-    pub fn mark_faulted(&mut self, error: &str) {
-        let reason = escape_free(error);
-        self.status = SessionStatus::Faulted;
-        self.last_error = Some(reason.clone());
-        self.last_surface = None;
-        self.last_lines = sanitize_lines(&format!(
-            "{}\nfaulted: {reason}\nrestarts: {}\n[Restart]",
-            self.title, self.restart_count
-        ));
     }
 
     /// Build a [`SessionDescriptor`] for Tier 0–3 layout introspection redaction.
@@ -1312,18 +1216,14 @@ impl WorldPaneMux {
                         s.mode,
                     );
                     s.slot_id = Some(slot_id.clone());
-                    if s.status != SessionStatus::Faulted {
-                        s.status = SessionStatus::Foreground;
-                    }
+                    s.status = SessionStatus::Foreground;
                     if prev_focused_sid.as_deref() == Some(sid.as_str()) {
                         new_focused_slot = Some(slot_id.clone());
                     }
                 }
             } else if let Some(s) = self.sessions.get_mut(&sid) {
                 s.slot_id = None;
-                if s.status != SessionStatus::Faulted {
-                    s.status = SessionStatus::Background;
-                }
+                s.status = SessionStatus::Background;
                 if self.input_target == InputTarget::ChildPane(sid) {
                     self.input_target = InputTarget::Shell;
                 }
@@ -1374,9 +1274,7 @@ impl WorldPaneMux {
             clear_leaf_binding(&mut self.workspace_tree, &slot_id);
         }
         if let Some(s) = self.sessions.get_mut(session_id) {
-            if s.status != SessionStatus::Faulted {
-                s.status = SessionStatus::Background;
-            }
+            s.status = SessionStatus::Background;
             s.slot_id = None;
         }
         if self.input_target == InputTarget::ChildPane(session_id.to_owned()) {
@@ -1425,9 +1323,7 @@ impl WorldPaneMux {
                     &s.title,
                     s.mode,
                 );
-                if s.status != SessionStatus::Faulted {
-                    s.status = SessionStatus::Foreground;
-                }
+                s.status = SessionStatus::Foreground;
                 s.slot_id = Some(dest_slot.clone());
             }
         }
@@ -1498,17 +1394,9 @@ impl WorldPaneMux {
 
     /// Send bare UTF-8 bytes directly to `session_id` without appending `\n`/`\r`.
     ///
-    /// Crash containment (design #21484): a world fault on input or
-    /// on the post-input view refresh no longer propagates. The
-    /// pane is moved to `Faulted`, the fault is recorded on its
-    /// `last_error`, and this returns `Ok` — siblings and the host
-    /// are untouched. Input addressed to an already-`Faulted` pane
-    /// is dropped with `Ok` (routing falls back to the host until
-    /// the pane is restarted).
-    ///
     /// # Errors
     ///
-    /// Returns an error only if `session_id` is unknown.
+    /// Returns an error if `session_id` is unknown or input delivery fails.
     pub async fn send_input_bytes(
         &mut self,
         session_id: &str,
@@ -1528,78 +1416,7 @@ impl WorldPaneMux {
             .sessions
             .get_mut(session_id)
             .ok_or_else(|| anyhow!("unknown session `{session_id}`"))?;
-        if session.status == SessionStatus::Faulted {
-            return Ok(());
-        }
-        match session.send_input(bytes, pane_vp, tick).await {
-            Ok(()) => Ok(()),
-            Err(err) => {
-                session.mark_faulted(&err.to_string());
-                Ok(())
-            }
-        }
-    }
-
-    /// Restart a `Faulted` pane (design #21484): reopen its world
-    /// by name through the hub — the same rebuild path a fresh
-    /// launch takes — and remount the slot with its lease replaced.
-    /// `restart_count` counts these fault restarts only; layout,
-    /// page and breakpoint changes never increment it. A restart
-    /// whose first refresh faults again returns the pane to
-    /// `Faulted` and still returns `Ok` (the fault is contained).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if `session_id` is unknown, the pane is not
-    /// `Faulted`, or the world cannot be reopened.
-    pub async fn restart_faulted_pane(
-        &mut self,
-        session_id: &str,
-        viewport: (u16, u16),
-    ) -> anyhow::Result<()> {
-        let (world_name, app_id, slot_id) = {
-            let session = self
-                .sessions
-                .get(session_id)
-                .ok_or_else(|| anyhow!("unknown session `{session_id}`"))?;
-            if session.status != SessionStatus::Faulted {
-                bail!("session `{session_id}` is not faulted");
-            }
-            (
-                session.world_name.clone(),
-                session.app_id.clone(),
-                session.slot_id.clone(),
-            )
-        };
-        let wasm_bytes = self.catalog.load_wasm(&app_id)?;
-        let _ = self.hub.close(&world_name).await;
-        self.opener.closed(&world_name);
-        let (lease, capability) = self
-            .spawn_installed_world(&world_name, &app_id, wasm_bytes)
-            .await?;
-        let pane_vp = slot_id
-            .as_deref()
-            .map_or(viewport, |slot_id| self.slot_viewport(slot_id, viewport));
-        self.clock_tick = self.clock_tick.saturating_add(1);
-        let tick = self.clock_tick;
-        let session = self
-            .sessions
-            .get_mut(session_id)
-            .ok_or_else(|| anyhow!("unknown session `{session_id}`"))?;
-        session.lease = lease;
-        session.capability = capability;
-        session.restart_count = session.restart_count.saturating_add(1);
-        session.last_sequence = 0;
-        session.last_error = None;
-        session.status = if session.slot_id.is_some() {
-            SessionStatus::Foreground
-        } else {
-            SessionStatus::Background
-        };
-        if let Err(err) = session.refresh_view(pane_vp, tick).await {
-            session.mark_faulted(&err.to_string());
-        }
-        Ok(())
+        session.send_input(bytes, pane_vp, tick).await
     }
 
     /// Send bare UTF-8 text (without appending `\n` or `\r`) to `session_id`.
@@ -1683,9 +1500,7 @@ impl WorldPaneMux {
     /// page switches while preserving `slot_id`, `WorldLease`, and `restart_count == 0`.
     pub fn sync_page_visibility(&mut self, explore_graph_visible: bool) {
         for session in self.sessions.values_mut() {
-            // A faulted pane keeps its status across page switches
-            // (design #21484): visibility sync must not resurrect it.
-            if session.slot_id.is_some() && session.status != SessionStatus::Faulted {
+            if session.slot_id.is_some() {
                 session.status = if explore_graph_visible {
                     SessionStatus::Foreground
                 } else {
@@ -1949,9 +1764,7 @@ impl WorldPaneMux {
             .filter(|sid| exclude != Some(sid.as_str()) && self.sessions.contains_key(sid));
         if let Some(sid) = prev {
             if let Some(s) = self.sessions.get_mut(&sid) {
-                if s.status != SessionStatus::Faulted {
-                    s.status = SessionStatus::Background;
-                }
+                s.status = SessionStatus::Background;
                 s.slot_id = None;
             }
             if self.input_target == InputTarget::ChildPane(sid) {
@@ -2431,167 +2244,17 @@ mod tests {
     #[test]
     fn wide_and_tiny_explorer_geometry_preserve_existing_fallback() {
         let wide = Rect::new(4, 5, 36, 10);
-        assert_eq!(
-            explorer_regions(wide, true),
-            (Some(Rect::new(4, 5, 24, 10)), Rect::new(28, 5, 12, 10),)
-        );
+        assert_eq!(explorer_regions(wide, true), (
+            Some(Rect::new(4, 5, 24, 10)), Rect::new(28, 5, 12, 10),
+        ));
         let short = Rect::new(4, 5, 35, 6);
         assert_eq!(explorer_regions(short, true), (None, short));
         let sliver = Rect::new(4, 5, 8, 8);
         assert_eq!(explorer_regions(sliver, true), (None, sliver));
         let first_legible = Rect::new(4, 5, 9, 7);
-        assert_eq!(
-            explorer_regions(first_legible, true),
-            (Some(Rect::new(4, 5, 9, 3)), Rect::new(4, 8, 9, 4),)
-        );
-    }
-
-    #[tokio::test]
-    async fn wide_short_explorer_keeps_workspace_until_catalogue_has_a_row() {
-        let mut mux = WorldPaneMux::new(AppCatalog::empty());
-        mux.set_explorer_open(true);
-        for height in [0, 1, 2] {
-            let inner = Rect::new(4, 5, 36, height);
-            assert_eq!(explorer_regions(inner, true), (None, inner));
-            assert_eq!(
-                mux.workspace_rect_for_area(Rect::new(3, 4, 38, height + 2)),
-                inner
-            );
-        }
-        assert!(mux.is_explorer_open());
-        let inner = Rect::new(4, 5, 36, 3);
-        let work = Rect::new(28, 5, 12, 3);
-        assert_eq!(
-            explorer_regions(inner, true),
-            (Some(Rect::new(4, 5, 24, 3)), work)
-        );
-        assert_eq!(mux.workspace_rect_for_area(Rect::new(3, 4, 38, 5)), work);
-    }
-
-    #[tokio::test]
-    async fn explorer_resize_draws_the_retained_selection_above_the_workspace() {
-        use ratatui::{Terminal, backend::TestBackend};
-
-        let mut catalog = AppCatalog::empty();
-        for index in 0..20 {
-            catalog.register_bytes(
-                format!("app-{index:02}"),
-                format!("App {index}"),
-                COUNTER_WASM,
-                true,
-            );
-        }
-        let mut mux = WorldPaneMux::new(catalog);
-        mux.set_explorer_open(true);
-        assert!(mux.select_catalog_app("app-17"));
-        let mut state = DefaultViewState::new();
-        state.explorer_lines = vec!["Workspace intact".to_owned()];
-        let draw = |cols, rows| {
-            let mut terminal = Terminal::new(TestBackend::new(cols, rows)).unwrap();
-            terminal
-                .draw(|frame| {
-                    let area = frame.area();
-                    draw_explore_mux_region(frame, area, &state, &mux);
-                })
-                .unwrap();
-            let buf = terminal.backend().buffer();
-            (0..rows)
-                .map(|row| {
-                    (0..cols)
-                        .map(|col| buf[(col, row)].symbol())
-                        .collect::<String>()
-                })
-                .collect::<Vec<_>>()
-        };
-
-        let too_short = draw(32, 8);
-        assert!(too_short.iter().any(|row| row.contains("Workspace intact")));
-        assert!(!too_short.iter().any(|row| row.contains("app-17")));
-        let narrow = draw(32, 9);
-        assert!(narrow[2].contains("> [P] app-17"));
-        assert!(!narrow.iter().any(|row| row.contains("app-16")));
-        assert!(narrow[4].contains("Workspace intact"));
-        let wide = draw(52, 10);
-        assert!(wide.iter().any(|row| row.contains("> [P] app-17")));
-        assert!(wide.iter().any(|row| row.contains("Workspace intact")));
-        assert_eq!(mux.explorer_selected(), 17);
-        mux.shutdown_all().await;
-    }
-
-    #[test]
-    fn three_pane_focus_cycles_in_tab_order() {
-        let order = [
-            ThreePaneFocus::Tree,
-            ThreePaneFocus::List,
-            ThreePaneFocus::Detail,
-            ThreePaneFocus::Tree,
-        ];
-        for pair in order.windows(2) {
-            assert_eq!(pair[0].next(), pair[1]);
-            assert_eq!(pair[1].prev(), pair[0]);
-        }
-    }
-
-    #[test]
-    fn three_pane_regions_split_wide_and_collapse_narrow() {
-        let wide = Rect::new(0, 0, 90, 10);
-        let [tree, list, detail] = three_pane_regions(wide, ThreePaneFocus::List);
-        let (tree, list, detail) = (tree.unwrap(), list.unwrap(), detail.unwrap());
-        assert_eq!(tree.width, EXPLORER_SIDEBAR_COLS);
-        assert_eq!(tree.x + tree.width, list.x);
-        assert_eq!(list.x + list.width, detail.x);
-        assert_eq!(detail.x + detail.width, wide.width);
-        let narrow = Rect::new(2, 3, THREE_PANE_MIN_WIDTH - 1, 10);
-        assert_eq!(
-            three_pane_regions(narrow, ThreePaneFocus::Detail),
-            [None, None, Some(narrow)]
-        );
-        assert_eq!(
-            three_pane_regions(Rect::new(0, 0, 90, 2), ThreePaneFocus::Tree),
-            [Some(Rect::new(0, 0, 90, 2)), None, None]
-        );
-        assert_eq!(
-            three_pane_regions(Rect::new(0, 0, 0, 0), ThreePaneFocus::Tree),
-            [None, None, None]
-        );
-    }
-
-    #[test]
-    fn three_pane_draw_renders_all_panes_wide_and_focused_only_narrow() {
-        use ratatui::{Terminal, backend::TestBackend};
-        let lines: [Vec<String>; 3] = [
-            vec!["world-a".to_owned()],
-            vec!["item-1".to_owned()],
-            vec!["detail-body".to_owned()],
-        ];
-        let render = |cols: u16, focus: ThreePaneFocus| {
-            let mut terminal = Terminal::new(TestBackend::new(cols, 8)).unwrap();
-            terminal
-                .draw(|frame| {
-                    let area = frame.area();
-                    draw_three_pane(frame, area, focus, [&lines[0], &lines[1], &lines[2]]);
-                })
-                .unwrap();
-            let buf = terminal.backend().buffer();
-            (0..8)
-                .map(|row| {
-                    (0..cols)
-                        .map(|col| buf[(col, row)].symbol())
-                        .collect::<String>()
-                })
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let wide = render(90, ThreePaneFocus::List);
-        for needle in ["Tree", "List", "Detail", "world-a", "item-1", "detail-body"] {
-            assert!(
-                wide.contains(needle),
-                "wide render missing {needle}:\n{wide}"
-            );
-        }
-        let narrow = render(40, ThreePaneFocus::Detail);
-        assert!(narrow.contains("Detail") && narrow.contains("detail-body"));
-        assert!(!narrow.contains("world-a") && !narrow.contains("item-1"));
+        assert_eq!(explorer_regions(first_legible, true), (
+            Some(Rect::new(4, 5, 9, 3)), Rect::new(4, 8, 9, 4),
+        ));
     }
 
     #[tokio::test]

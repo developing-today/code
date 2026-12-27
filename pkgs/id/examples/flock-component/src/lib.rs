@@ -1,19 +1,6 @@
 //! Typed contract for the optional flock component experiment.
 //!
 //! This crate stays outside the ID workspace and standard CLI dependency graph.
-//!
-//! Boundary contract:
-//! - WIT interface: `wit/world.wit` (`package id:flock`, `world flight`,
-//!   exported `run(first-tick, inputs) -> result<list<tick-output>, string>`).
-//! - Adapter & guest ABI: `adapter.zig` bridges the canonical ABI (`wasm32`
-//!   record sizes `Input` 32B / `Output` 24B / `Result` 12B) onto a core Roc
-//!   guest speaking `../roc-web-wasm/ABI.md` (`web_*` ABI v1, checked via
-//!   `web_abi_version() == 1`).
-//! - Host boundary validation: `run_checked` separates pre-call batch errors
-//!   (`FlightCallError::InvalidInput`, enforcing `1..=MAX_TICKS_PER_CALL`),
-//!   Wasmtime/component traps (`FlightCallError::Backend`), guest refusal
-//!   strings (`FlightCallError::Guest`), and post-call tick-order mismatches
-//!   (`FlightCallError::InvalidOutput`).
 
 wasmtime::component::bindgen!({
     path: "wit",
@@ -99,10 +86,7 @@ pub fn run_checked<E>(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        FlightCallError, MAX_TICKS_PER_CALL, TickInput, TickOutput, run_checked, validate_batch,
-        validate_tick_outputs,
-    };
+    use super::{FlightCallError, MAX_TICKS_PER_CALL, TickInput, TickOutput, run_checked, validate_batch, validate_tick_outputs};
 
     fn input(tick: u32) -> TickInput {
         TickInput {
@@ -186,24 +170,16 @@ mod tests {
 
     #[test]
     fn checked_call_validates_before_invocation_and_preserves_tick_order() {
-        let invalid = run_checked::<()>(2, &[input(3)], |_, _| {
-            panic!("invalid batch invoked backend")
-        });
+        let invalid = run_checked::<()>(2, &[input(3)], |_, _| panic!("invalid batch invoked backend"));
         assert!(matches!(invalid, Err(FlightCallError::InvalidInput(_))));
 
         let outputs = run_checked::<()>(2, &[input(2), input(3)], |first, observations| {
             assert_eq!(first, 2);
             assert_eq!(observations.len(), 2);
-            Ok(Ok(observations
-                .iter()
-                .map(|input| steering(input.tick))
-                .collect()))
+            Ok(Ok(observations.iter().map(|input| steering(input.tick)).collect()))
         })
         .unwrap();
-        assert_eq!(
-            outputs.iter().map(|output| output.tick).collect::<Vec<_>>(),
-            [2, 3]
-        );
+        assert_eq!(outputs.iter().map(|output| output.tick).collect::<Vec<_>>(), [2, 3]);
     }
 
     #[test]

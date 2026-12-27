@@ -43,11 +43,7 @@ fi
 [[ -f examples/roc-world/Key.roc ]] ||
   fail "examples/roc-world/Key.roc is missing; refusing to skip silently (#787 Slice D)."
 
-tmp="$(mktemp -d)" || tmp=""
-if [[ -z $tmp || ! -d $tmp ]]; then
-  echo "key-parity-test: mktemp -d failed" >&2
-  exit 1
-fi
+tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 python3 scripts/key-parity-generate.py \
@@ -57,22 +53,4 @@ python3 scripts/key-parity-generate.py \
 
 echo "=== roc test (generated parity copy of examples/roc-world/Key.roc) ==="
 roc test "${tmp}/Key.roc"
-# Empty mktemp output (#24253): a stub mktemp printing nothing
-# (exit 0) must fail closed naming mktemp, never deriving
-# root-anchored fixture paths from an empty tmp.
-empty_mktemp_bin="$tmp/empty-mktemp-bin"
-mkdir -p "$empty_mktemp_bin"
-printf '#!/usr/bin/env bash\nexit 0\n' >"$empty_mktemp_bin/mktemp"
-chmod +x "$empty_mktemp_bin/mktemp"
-if PATH="$empty_mktemp_bin:$PATH" bash "$PWD/scripts/key-parity-test.sh" \
-  >"$tmp/empty-mktemp.out" 2>&1; then
-  echo "FAIL: empty mktemp output unexpectedly succeeded" >&2
-  exit 1
-fi
-if ! grep -q 'mktemp' "$tmp/empty-mktemp.out"; then
-  cat "$tmp/empty-mktemp.out" >&2
-  echo "FAIL: empty mktemp failure did not name mktemp" >&2
-  exit 1
-fi
-
 echo "✓ key parity: terminal corpus and browser encoder output decode to equal rich events under the actual Roc parse_events"

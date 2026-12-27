@@ -1,6 +1,6 @@
 # Texas Hold'em (holdem)
 
-Texas Hold'em for 2 to 6 seats for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"` via `Ui.render_json`), part of the hidden-information game suite (#21455).
+Texas Hold'em for 2 to 6 seats for `roc-world`, `roc-web-wasm` and `roc-stdio`, part of the hidden-information game suite (#21455).
 
 The app is pure: it reads no clock and no random source. Each hand's deck is shuffled from the match seed and the hand number, so the same commands give the same game on every platform. Chips are play chips only; nothing in the app stands for money.
 
@@ -44,48 +44,13 @@ Every view is a projection for one viewer, picked with `as p1` to `as p6` or `as
 | `new <seed> [players] [stack]` | Start a match of 2 to 6 seats with stacks of 100 to 100000 |
 | `help`, `quit`                 | Show the commands, or end the session                      |
 
-## Manifest & Platforms
+## Build and test
 
-Declared in [`app.toml`](app.toml) and implemented in [`core/App.roc`](core/App.roc):
-
-- **Identity:** `id = "holdem"`, `name = "Texas Hold'em"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`
-- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/holdem"`
-- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/holdem-web.wasm"`)
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:159` declares `wants = |_model| "{}"`, conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); 31 inline `expect` checks in `core/App.roc`)
-- **Build & test:** From the repository root:
+From `pkgs/id`, inside `nix develop`:
 
 ```sh
-nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/core/main.roc
-nix develop ./pkgs/id --command roc test pkgs/id/apps/holdem/program/main.roc
-nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/program/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/web/build.sh
-nix develop ./pkgs/id --command bash pkgs/id/apps/holdem/stdio/build.sh
+roc test apps/holdem/program/main.roc
+bash apps/holdem/program/build.sh
+bash apps/holdem/web/build.sh
+bash apps/holdem/stdio/build.sh
 ```
-
-## Host ABI & Platform Contracts
-
-- **World (`program/main.roc`)**: binds
-  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
-  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
-  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
-  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
-  (`roc_init`, `roc_update`, `roc_view`), driven by
-  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
-  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-
-## Solo play (2026-12-24)
-
-`cpu` plays the seat on turn (own hand + public info only), `hint` advises the seat on turn privately, `next`/`rematch` starts a new match after the end. A declared button row in the view drives the default-controls deck, text box, and Quake terminal.
-
-## Scheduled CI & Fleet Registry
-
-Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
-
-- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
-- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `10`–`360` min).

@@ -6,7 +6,7 @@ use id_core::world_definition::{
     CoreKind, SignedWorldDefinition, WorldDefinition, WorldDefinitionError,
 };
 
-const fn cid(seed: u8) -> ContentId {
+fn cid(seed: u8) -> ContentId {
     ContentId::new(HashProfile::RawBlake3_256, [seed; 32])
 }
 
@@ -92,8 +92,5 @@ fn rejects_zero_issued_at_and_inverted_validity_window_but_allows_equal_bounds()
     let mut equal = base_def();
     equal.valid_from = Some(500);
     equal.valid_until = Some(500);
-    SignedWorldDefinition::sign(equal, &key)
-        .unwrap()
-        .verify()
-        .unwrap();
+    SignedWorldDefinition::sign(equal, &key).unwrap().verify().unwrap();
 }

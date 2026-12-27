@@ -105,7 +105,7 @@ impl CommandRunner for OpTokenRunner {
     }
 }
 
-/// External 1Password CLI fallback. One read per name:
+/// Source 3, opt-in: the 1Password CLI. One read per name:
 /// `op read --no-newline op://<vault>/<name>/<field>`, so the item
 /// title in the vault is the fleet secret name. It joins the default
 /// chain where a vault is named, or — on a 1Password-provisioned
@@ -170,21 +170,6 @@ impl OpSource {
     /// credential is the same self-loaded service-account token as
     /// [`OpSource::from_environment`].
     pub fn from_config(config: &fleet_config::Config) -> Option<OpSource> {
-        let (vault, field) = Self::configured_vault_field(config, None);
-        Self::from_values(
-            vault.as_deref(),
-            field.as_deref(),
-            Box::new(OpTokenRunner::from_environment()),
-        )
-    }
-
-    /// Resolve the vault and field shared by the Connect and CLI
-    /// sources. An explicit per-call vault wins, then the environment,
-    /// then the config aliases.
-    pub(crate) fn configured_vault_field(
-        config: &fleet_config::Config,
-        selected_vault: Option<&str>,
-    ) -> (Option<String>, Option<String>) {
         let env_vault = std::env::var(Self::VAULT_ENV)
             .ok()
             .map(|v| v.trim().to_string())
@@ -193,14 +178,13 @@ impl OpSource {
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty());
-        let vault = selected_vault
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_string)
-            .or(env_vault)
-            .or_else(|| config.secrets_op_vault());
+        let vault = env_vault.or_else(|| config.secrets_op_vault());
         let field = env_field.or_else(|| config.secrets_op_field());
-        (vault, field)
+        Self::from_values(
+            vault.as_deref(),
+            field.as_deref(),
+            Box::new(OpTokenRunner::from_environment()),
+        )
     }
 
     /// The backup-path source (#17140): [`OpSource::from_config`]
@@ -215,8 +199,14 @@ impl OpSource {
         if let Some(op) = Self::from_config(config) {
             return Some(op);
         }
-        op_service_account_token()?;
-        let (_, field) = Self::configured_vault_field(config, None);
+        if op_service_account_token().is_none() {
+            return None;
+        }
+        let field = std::env::var(Self::FIELD_ENV)
+            .ok()
+            .map(|f| f.trim().to_string())
+            .filter(|f| !f.is_empty())
+            .or_else(|| config.secrets_op_field());
         Self::discover(
             Box::new(OpTokenRunner::from_environment()),
             field.as_deref(),
@@ -251,7 +241,7 @@ impl OpSource {
         Self::from_values(Some(names[0]), field, runner)
     }
 
-    pub(crate) fn is_segment(s: &str) -> bool {
+    fn is_segment(s: &str) -> bool {
         !s.is_empty()
             && !s
                 .chars()

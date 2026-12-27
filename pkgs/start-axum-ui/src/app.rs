@@ -1,11 +1,12 @@
 use crate::dark_mode::DarkModeToggle;
+use cfg_if::cfg_if;
 use leptos::*;
 use leptos_meta::*;
 use leptos_router::*;
 use start_axum_error::{AppError, ErrorTemplate};
 
-cfg_select! {
-    feature = "ssr" => {
+cfg_if! {
+    if #[cfg(feature = "ssr")] {
         use std::sync::{Mutex};
         use once_cell::sync::Lazy;
         use libsql::{Connection, Database};
@@ -305,7 +306,6 @@ cfg_select! {
             log!("Initialized DB");
         }
     }
-    _ => {}
 }
 
 // Server Functions

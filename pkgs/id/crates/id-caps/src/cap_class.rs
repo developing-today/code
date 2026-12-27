@@ -160,24 +160,6 @@ impl CapClass {
     pub const fn disclosing(&self) -> bool {
         self.message.is_some()
     }
-
-    /// True when this class is the messageless [`CLASS_NONE`] slot.
-    #[must_use]
-    pub fn is_none(&self) -> bool {
-        self.id == CLASS_NONE
-    }
-
-    /// True when this class is the fail-closed [`CLASS_UNKNOWN`] slot.
-    #[must_use]
-    pub fn is_unknown(&self) -> bool {
-        self.id == CLASS_UNKNOWN
-    }
-
-    /// True when this class is a reserved §2.3 slot.
-    #[must_use]
-    pub const fn is_reserved(&self) -> bool {
-        self.reserved
-    }
 }
 
 /// The `unknown` class, as a value: the resolution target for every
@@ -368,12 +350,6 @@ pub fn resolve_cap_class(id: &str) -> &'static CapClass {
     cap_class(id).unwrap_or(&UNKNOWN_CAP_CLASS)
 }
 
-/// True when `id` is registered in the shipped [`CAP_CLASSES`] table.
-#[must_use]
-pub fn is_known_cap_class(id: &str) -> bool {
-    cap_class(id).is_some()
-}
-
 impl ProviderManifest {
     /// This provider's capability class, resolved against the shipped
     /// table. A manifest whose `class` id the table does not know
@@ -512,8 +488,6 @@ mod tests {
             ("layout.inspect.pages", CLASS_LAYOUT_PAGES),
             ("layout.inspect.background", CLASS_LAYOUT_BACKGROUND),
             ("net.connect", CLASS_NET_OUT),
-            ("net.send", CLASS_NET_OUT),
-            ("net.close", CLASS_NET_OUT),
             ("http.request", CLASS_NET_OUT),
             ("ws.connect", CLASS_NET_OUT),
             ("ws.send", CLASS_NET_OUT),
@@ -528,34 +502,6 @@ mod tests {
             ("clipboard.write", CLASS_DEVICE_CLIPBOARD_WRITE),
             ("fs.sandbox.read", CLASS_FS_SANDBOX),
             ("fs.sandbox.write", CLASS_FS_SANDBOX),
-            // Fantasy-console and retro-hardware host capabilities (table version 3).
-            ("display.framebuffer", CLASS_DEVICE_SCREEN),
-            ("input.gamepad", CLASS_DEVICE_KEYBOARD),
-            ("input.keypad", CLASS_DEVICE_KEYBOARD),
-            ("input.pointer", CLASS_DEVICE_KEYBOARD),
-            ("input.keyboard", CLASS_DEVICE_KEYBOARD),
-            ("audio.tone", CLASS_DEVICE_SPEAKER),
-            ("audio.beep", CLASS_DEVICE_SPEAKER),
-            ("storage.disk", CLASS_WORLD_STORAGE),
-            ("program.cartridge", CLASS_NONE),
-            ("timer.delay", CLASS_NONE),
-            ("timer.sound", CLASS_NONE),
-            ("netplay.rollback", CLASS_NET_OUT),
-            ("display.text-stream", CLASS_DEVICE_SCREEN),
-            ("display.tile-text", CLASS_DEVICE_SCREEN),
-            ("input.controller", CLASS_DEVICE_KEYBOARD),
-            ("input.keyboard-text", CLASS_DEVICE_KEYBOARD),
-            ("program.bundle", CLASS_NONE),
-            ("program.gba", CLASS_NONE),
-            ("program.rom", CLASS_NONE),
-            ("program.story", CLASS_NONE),
-            ("program.world", CLASS_NONE),
-            ("step.frame", CLASS_NONE),
-            ("step.instruction", CLASS_NONE),
-            ("step.turn", CLASS_NONE),
-            ("storage.memory-card", CLASS_WORLD_STORAGE),
-            ("storage.snapshot", CLASS_WORLD_STORAGE),
-            ("storage.sram", CLASS_WORLD_STORAGE),
         ];
         for (name, class) in expected {
             let manifest = PROVIDER_REGISTRY.get(name).expect(name);
@@ -578,8 +524,8 @@ mod tests {
             .map(|entry| entry.name)
             .collect();
         assert_eq!(fs_sandbox, ["fs.sandbox.read", "fs.sandbox.write"]);
-        // net.out holds http.fetch, http.request, the three raw socket and
-        // three WebSocket providers, and netplay.rollback.
+        // net.out holds http.fetch, net.connect, http.request and the
+        // three WebSocket providers.
         let net_out: Vec<&str> = CATALOG_ENTRIES
             .iter()
             .filter(|entry| entry.class == CLASS_NET_OUT)
@@ -590,13 +536,10 @@ mod tests {
             [
                 "http.fetch",
                 "net.connect",
-                "net.send",
-                "net.close",
                 "http.request",
                 "ws.connect",
                 "ws.send",
-                "ws.close",
-                "netplay.rollback"
+                "ws.close"
             ]
         );
     }
@@ -651,27 +594,5 @@ mod tests {
         for class in CAP_CLASSES {
             assert_eq!(class.disclosing(), class.id != CLASS_NONE, "{}", class.id);
         }
-    }
-
-    #[test]
-    fn cap_class_predicates_and_known_lookup() {
-        let none = resolve_cap_class(CLASS_NONE);
-        assert!(none.is_none());
-        assert!(!none.is_unknown());
-        assert!(!none.is_reserved());
-
-        let unknown = resolve_cap_class("future.unregistered.class");
-        assert!(unknown.is_unknown());
-        assert!(!unknown.is_none());
-        assert!(!unknown.is_reserved());
-
-        let net_out = resolve_cap_class(CLASS_NET_OUT);
-        assert!(net_out.is_reserved());
-        assert!(!net_out.is_unknown());
-        assert!(!net_out.is_none());
-
-        assert!(is_known_cap_class(CLASS_CHAT_READ));
-        assert!(is_known_cap_class(CLASS_UNKNOWN));
-        assert!(!is_known_cap_class("future.unregistered.class"));
     }
 }

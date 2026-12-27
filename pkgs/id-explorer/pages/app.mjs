@@ -1,7 +1,5 @@
 import { personBadge } from "../community/people.mjs";
-import { createAtlasEmbedCard, mountEditor, parseAtlasEmbed, renderAtlasEmbedHTML } from "./editor.mjs";
-
-export { createAtlasEmbedCard, parseAtlasEmbed, renderAtlasEmbedHTML };
+import { mountEditor } from "./editor.mjs";
 
 const $ = (id) => document.getElementById(id);
 const pageURL = (id) => "/try/pages/?id=" + encodeURIComponent(id);
@@ -17,7 +15,6 @@ const scopeInput = $("page-scope");
 const writeInput = $("page-write");
 const groupInput = $("page-group");
 let viewer, page, editor, groups, editing, busy = false;
-let knownPages = [];
 let filter = "", next = null, searchTimer, request = 0;
 
 async function api(body) {
@@ -61,10 +58,12 @@ function setViewer(id) {
   viewer = id;
   $("new-page").disabled = false;
   if (id) {
-    $("viewer").replaceChildren(personBadge(id, viewer, "pages"));
+    $("viewer").replaceChildren(personBadge(id, viewer));
   } else {
     const signIn = el("a", "Sign in", "pg-btn button");
     signIn.href = "/try/store/?account=1";
+    signIn.target = "_blank";
+    signIn.rel = "noopener noreferrer";
     $("viewer").replaceChildren(signIn);
   }
 }
@@ -90,7 +89,7 @@ function pageRow(item) {
   link.href = pageURL(item.id);
   link.dataset.pageId = item.id;
   link.append(scopeTag(item.scope), title);
-  row.append(link, personBadge(item.owner, viewer, "pages"), time);
+  row.append(link, personBadge(item.owner, viewer), time);
   return row;
 }
 
@@ -123,14 +122,11 @@ async function listPages(before = null) {
     if (before && result.viewer !== viewer) return listPages();
     setViewer(result.viewer);
     groups = result.groups;
-    if (!before) knownPages = result.pages.map((p) => ({ id: p.id, title: p.title }));
-    else for (const p of result.pages) if (!knownPages.some((k) => k.id === p.id)) knownPages.push({ id: p.id, title: p.title });
     list.append(...result.pages.map(pageRow));
     next = result.next;
     $("more-pages").hidden = !next;
     if (!list.children.length) {
       $("empty").textContent = q ? "No matching pages. Try another title."
-        : filter === "public" ? "No public pages yet."
         : viewer ? "No pages here yet. Choose New page to start writing."
         : "Sign in to create a page or open pages shared with you.";
       $("empty").hidden = false;
@@ -155,7 +151,7 @@ function showAccess(updated) {
     $("doc-title").textContent = page.title;
     document.title = page.title + " · Pages";
   }
-  if (previous?.owner !== page.owner) $("owner").replaceChildren(personBadge(page.owner, viewer, "pages"));
+  if (previous?.owner !== page.owner) $("owner").replaceChildren(personBadge(page.owner, viewer));
   if (previous?.scope !== page.scope) $("scope-tag").replaceChildren(scopeTag(page.scope));
   $("edit-access").hidden = !page.canManage;
   $("mode").textContent = page.canEdit ? "Editing" : "Read only";
@@ -212,7 +208,7 @@ function showPeers(peers) {
   $("peer-count").textContent = String(ids.length);
   $("neighbors").replaceChildren(...ids.map((id) => {
     const row = el("div");
-    row.append(personBadge(id, viewer, "pages"));
+    row.append(personBadge(id, viewer));
     if (id === viewer) row.append(el("small", "You"));
     return row;
   }));
@@ -230,15 +226,8 @@ async function openPage() {
     showPeers(result.peers || []);
     $("workspace").hidden = false;
     $("presence").open = $("about-page").open = matchMedia("(min-width: 62rem)").matches;
-    knownPages = [{ id: result.page.id, title: result.page.title }];
-    api({ op: "list" }).then((listData) => {
-      if (listData?.pages?.length && page?.id === result.page.id) {
-        knownPages = listData.pages.map((p) => ({ id: p.id, title: p.title }));
-      }
-    }).catch(() => { /* Offline fallback keeps current page title. */ });
     editor = mountEditor({
       mount: $("editor"), page, doc: result.doc, viewer, api,
-      localPages: () => knownPages,
       onStatus: (text, level) => message("save-status", text, level),
       onPeers: showPeers,
       onAccess: (updated, state) => updated ? showAccess(updated) : lostAccess(state?.dirty),
@@ -307,7 +296,7 @@ function individualAccess() {
         individualAccess();
         input.focus();
       };
-      row.append(personBadge(id, viewer, "pages"), remove);
+      row.append(personBadge(id, viewer), remove);
       return row;
     }));
   }

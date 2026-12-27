@@ -1,12 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-// ABI scope: Rust host-side integration test verifying `AuthorGrowth`
-// and `GrowthBuilder` daily join aggregation over JSONL journal streams
-// in `id-worlds`. Exercises host Rust types only and invokes no Wasm32
-// guest exports from `../../../examples/roc-world/ABI.md` (`plaza_*`),
-// `../../../examples/roc-web-wasm/ABI.md` (`web_*`), or
-// `../../../examples/roc-stdio/platform.roc`.
-
 use std::io::Cursor;
 
 use ed25519_dalek::SigningKey;
@@ -55,10 +48,7 @@ fn aggregates_daily_joins_and_round_trips_json() {
     assert_eq!(wg.total_joins, 3);
     assert_eq!(wg.buckets.len(), 1);
     assert_eq!(wg.buckets[0].joins, 3);
-    assert!(matches!(
-        wg.buckets[0].returning,
-        BucketCount::BelowThreshold
-    ));
+    assert!(matches!(wg.buckets[0].returning, BucketCount::BelowThreshold));
 
     let json = growth.to_json().unwrap();
     let decoded = AuthorGrowth::from_json(&json).unwrap();

@@ -17,12 +17,12 @@ fn make_genesis(scope: JournalScope, writer: [u8; 32], witness: [u8; 32]) -> Jou
         app_module_hash: raw_content_id(b"app-module-v1"),
         initial_writer_set: WriterSetSpec {
             epoch: 0,
-            writers: std::iter::once(writer).collect(),
+            writers: [writer].into_iter().collect(),
         },
         checkpoint_policy: JournalCheckpointPolicy {
             max_entries: 32,
             quorum_m: 1,
-            witness_keys: std::iter::once(witness).collect(),
+            witness_keys: [witness].into_iter().collect(),
         },
     }
 }
@@ -30,9 +30,7 @@ fn make_genesis(scope: JournalScope, writer: [u8; 32], witness: [u8; 32]) -> Jou
 #[test]
 fn genesis_roundtrips_all_scope_variants_and_opens_signed_envelope() {
     let key = SigningKey::from_bytes(&[21u8; 32]);
-    let witness = SigningKey::from_bytes(&[22u8; 32])
-        .verifying_key()
-        .to_bytes();
+    let witness = SigningKey::from_bytes(&[22u8; 32]).verifying_key().to_bytes();
     let writer = key.verifying_key().to_bytes();
 
     let scopes = [

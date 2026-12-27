@@ -15,9 +15,9 @@ fn surface_enforcement_points_round_trip_via_for_point() {
         Surface::WorldMembershipBlobs,
         Surface::BridgeFederationRelay,
     ] {
-        assert_ne!(surface.name(), "");
-        assert_ne!(surface.hop_planes(), []);
-        assert_ne!(surface.enforcement_points(), []);
+        assert!(!surface.name().is_empty());
+        assert!(!surface.hop_planes().is_empty());
+        assert!(!surface.enforcement_points().is_empty());
         for &pt in surface.enforcement_points() {
             assert_eq!(Surface::for_point(pt), Some(surface));
         }
@@ -27,18 +27,9 @@ fn surface_enforcement_points_round_trip_via_for_point() {
 #[test]
 fn assurance_conversions_are_bijective() {
     let pairs = [
-        (
-            ResidencyAssurance::SelfDeclared,
-            BoundaryAssurance::SelfDeclared,
-        ),
-        (
-            ResidencyAssurance::OrgAttested,
-            BoundaryAssurance::OrgAttested,
-        ),
-        (
-            ResidencyAssurance::ProviderVerified,
-            BoundaryAssurance::ProviderVerified,
-        ),
+        (ResidencyAssurance::SelfDeclared, BoundaryAssurance::SelfDeclared),
+        (ResidencyAssurance::OrgAttested, BoundaryAssurance::OrgAttested),
+        (ResidencyAssurance::ProviderVerified, BoundaryAssurance::ProviderVerified),
     ];
     for (res, bnd) in pairs {
         assert_eq!(assurance_to_boundary(res), bnd);

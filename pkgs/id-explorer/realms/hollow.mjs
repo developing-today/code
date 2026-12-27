@@ -3,7 +3,6 @@ import { drawMine, targetAt, oreIcon } from "./mine-art.mjs";
 import { drawTown, lots, people, portrait } from "./town-art.mjs";
 import { showPanel } from "./town-panel.mjs";
 import { createSaves } from "./hollow-saves.mjs";
-import { getSharedAudio } from "../community/audio.mjs";
 
 const $ = id => document.getElementById(id);
 const all = sel => document.querySelectorAll(sel);
@@ -84,12 +83,9 @@ function tone(hz, length=.12, later=0, kind="sine") {
 function reward() { [523,659,784,1047].forEach((hz,i)=>tone(hz,.34,i*.07)); }
 $("sound").onclick = async () => {
   try {
-    const shared = getSharedAudio();
-    audio = shared.unlock() ?? audio ?? new AudioContext();
+    audio ??= new AudioContext();
     if (audio.state === "suspended") await audio.resume();
     sound = !sound;
-    if (sound) shared.startMusic("cavern", { stage: 1, intensity: 0.22, force: true });
-    else shared.stopMusic();
     $("sound").setAttribute("aria-pressed",String(sound));
     $("sound").textContent = sound ? "Sound on" : "Sound off";
     tone(660);
@@ -102,7 +98,7 @@ function persist() {
     saves.save(app,mine,mode);
     dirty = unsaved = false;
     message("warning","");
-    $("durable").textContent = "Town " + (slot+1) + " · Cached locally · syncs on Launchpad";
+    $("durable").textContent = "Town " + (slot+1) + " · Saved on this device";
     return true;
   } catch (e) {
     unsaved = true;
@@ -141,7 +137,7 @@ function adopt(state) {
   t = app.records();
   dirty = unsaved = false;
   message("warning","");
-  $("durable").textContent = "Town " + (slot+1) + " · Cached locally · syncs on Launchpad";
+  $("durable").textContent = "Town " + (slot+1) + " · Saves on this device";
   switchView();
   if (mine) pause();
 }
@@ -461,7 +457,7 @@ for (const b of all("button[data-key]")) {
   b.onpointerdown = e=>{
     if (e.button !== 0) return;
     e.preventDefault();
-    try { b.setPointerCapture?.(e.pointerId); } catch {}
+    b.setPointerCapture(e.pointerId);
     hold(e.pointerId,b.dataset.key);
   };
   b.onlostpointercapture = e=>release(e.pointerId);
@@ -469,7 +465,6 @@ for (const b of all("button[data-key]")) {
 }
 function aim(e) {
   const r = $("shaft").getBoundingClientRect();
-  if (!(r.width > 0) || !(r.height > 0)) return;
   const target = targetAt(mine,shaft,(e.clientX-r.left)*shaft.canvas.width/r.width,
     (e.clientY-r.top)*shaft.canvas.height/r.height);
   if (e.type==="pointerdown") {
@@ -483,7 +478,7 @@ $("shaft").oncontextmenu = e=>e.preventDefault();
 $("shaft").onpointerdown = e=>{
   if (!mine || paused || e.button !== 0) return;
   e.preventDefault();
-  try { $("shaft").setPointerCapture?.(e.pointerId); } catch {}
+  $("shaft").setPointerCapture(e.pointerId);
   aim(e);
 };
 $("shaft").onpointermove = e=>{

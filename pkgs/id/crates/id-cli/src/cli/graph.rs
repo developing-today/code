@@ -20,8 +20,6 @@ pub struct GraphArgs {
 /// Operations on a single portable collection.
 #[derive(Subcommand, Debug)]
 pub enum GraphCommand {
-    /// Manage signed branches of one exact owner binding in this collection.
-    Fork(ForkArgs),
     /// Evaluate an explicit snapshot and app operations from JSON on stdin, without storage.
     Eval,
     /// Apply an app proposal from stdin as a single transaction.
@@ -142,8 +140,6 @@ pub enum GraphCommand {
         #[arg(long)]
         also: Vec<PathBuf>,
     },
-    /// Execute a `GraphQueryIR` or `GraphJoinIR` JSON spec directly against a `GraphIndex`.
-    QueryIr(GraphQueryIrArgs),
     /// Run a signed query across local and explicitly trusted remote collections.
     Federate(FederateArgs),
     /// Serve a bounded number of signed graph queries or act as a forwarding peer.
@@ -179,13 +175,6 @@ pub enum GraphCommand {
         /// Local reference pack.
         #[arg(long)]
         pack: PathBuf,
-    },
-    /// Maintain a persistent `id.journal/v1` store: status, witness
-    /// handovers, prefix prunes, retention pins and fork resolution.
-    Journal {
-        /// Journal maintenance operation.
-        #[command(subcommand)]
-        action: crate::commands::graph_journal::GraphJournalAction,
     },
     /// Merge a verified pack without removing existing local data.
     Unpack {
@@ -384,164 +373,4 @@ pub struct QueryHostArgs {
     /// Allow N0 public relay and discovery.
     #[arg(long)]
     pub relay: bool,
-}
-
-/// Sort direction flag for `id graph query-ir --sort-dir`.
-#[derive(clap::ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GraphSortDir {
-    /// Ascending order over canonical CBOR term bytes.
-    Asc,
-    /// Descending order over canonical CBOR term bytes.
-    Desc,
-}
-
-/// Execute a `GraphQueryIR` or `GraphJoinIR` JSON spec directly against a `GraphIndex`.
-#[derive(Args, Debug, Clone, PartialEq, Eq)]
-pub struct GraphQueryIrArgs {
-    /// Path to the persistent `redb` `GraphIndex` file.
-    #[arg(long)]
-    pub index: PathBuf,
-    /// Optional path to a JSON query spec file (reads stdin when omitted).
-    #[arg(long)]
-    pub query: Option<PathBuf>,
-    /// 64-hex-char readable logical graph ID (repeatable). Required unless `--allow-all-graphs`.
-    #[arg(long = "allow-graph")]
-    pub allow_graphs: Vec<String>,
-    /// Explicitly permit reading every logical graph in the index.
-    #[arg(long, conflicts_with = "allow_graphs")]
-    pub allow_all_graphs: bool,
-    /// Authority generation bound into continuation cursors.
-    #[arg(long, default_value_t = 0)]
-    pub policy_epoch: u64,
-    /// Optional page size override (`1..=1000`).
-    #[arg(long)]
-    pub limit: Option<u32>,
-    /// Optional base64-encoded continuation cursor from the previous page.
-    #[arg(long)]
-    pub cursor: Option<String>,
-    /// Optional bound variable name for deterministic sorting (`kind="join"` only).
-    #[arg(long)]
-    pub sort_by: Option<String>,
-    /// Sort direction when `--sort-by` is set (defaults to JSON direction or `asc`).
-    #[arg(long, value_enum, requires = "sort_by")]
-    pub sort_dir: Option<GraphSortDir>,
-    /// Optional bounded intermediate-row cap (`kind="join"` only).
-    #[arg(long)]
-    pub max_intermediate_rows: Option<usize>,
-    /// Maximum index steps one page evaluation may scan.
-    #[arg(long, default_value_t = id_core::graph::query::Profile::INITIAL.max_steps)]
-    pub max_steps: u64,
-    /// Treat unauthorized named graphs as empty instead of returning `unauthorized_graph`.
-    #[arg(long)]
-    pub low_disclosure: bool,
-}
-
-/// Native forks stay inside the caller-authorized portable graph collection.
-#[derive(Args, Debug)]
-pub struct ForkArgs {
-    /// Signed name assertion ID returned by graph bind, never a bare name.
-    #[arg(long)]
-    pub binding: String,
-    /// Branch operation.
-    #[command(subcommand)]
-    pub action: ForkAction,
-}
-
-/// A personal edit may be publicly readable without being nominated.
-#[derive(Args, Debug, Default)]
-pub struct ForkIntent {
-    /// Mark new content as public. All inputs must already be public.
-    #[arg(long)]
-    pub public: bool,
-    /// Nominate a public edit as a candidate for ranking.
-    #[arg(long, requires = "public")]
-    pub nominate: bool,
-}
-
-/// A new portable file revision under one parent.
-#[derive(Args, Debug)]
-pub struct ForkEdit {
-    /// Exact parent descriptor ID.
-    pub parent: String,
-    /// New bytes in the parent's format.
-    pub source: PathBuf,
-    /// Publication intent.
-    #[command(flatten)]
-    pub intent: ForkIntent,
-}
-
-/// Operations on a signed lineage. No operation rebinds a name.
-#[derive(Subcommand, Debug)]
-pub enum ForkAction {
-    /// Authorize the signed binding target as the root of this lineage.
-    Start {
-        /// The owner explicitly attests that this root is publicly readable.
-        #[arg(long)]
-        public: bool,
-    },
-    /// Show the parents, children, provenance and binding history of a revision.
-    Inspect {
-        /// Exact revision descriptor ID.
-        target: String,
-    },
-    /// Compare revisions by ID, retaining line endings and positions.
-    Compare {
-        /// Left revision.
-        left: String,
-        /// Right revision.
-        right: String,
-    },
-    /// Branch from an exact revision, including an older head.
-    Create(ForkEdit),
-    /// Add a new revision with an explicit parent.
-    Update(ForkEdit),
-    /// Preview a three-way merge. Commit only with its exact review ID.
-    Merge {
-        /// Common ancestor.
-        base: String,
-        /// Left revision.
-        left: String,
-        /// Right revision.
-        right: String,
-        /// Confirm the immutable preview ID.
-        #[arg(long)]
-        review: Option<String>,
-        /// JSON array of explicit conflict resolutions from this preview.
-        #[arg(long, requires = "review")]
-        resolutions: Option<PathBuf>,
-        /// Publication intent.
-        #[command(flatten)]
-        intent: ForkIntent,
-    },
-    /// Record an immutable choice of one exact child.
-    Pin {
-        /// Parent descriptor.
-        parent: String,
-        /// Direct child descriptor.
-        child: String,
-        /// Why this child is pinned.
-        #[arg(long)]
-        reason: String,
-    },
-    /// Record the nominated child selected by a trusted ranking snapshot.
-    Follow {
-        /// Parent descriptor.
-        parent: String,
-        /// Private captured ranking JSON from the authorized resolver.
-        ranking: PathBuf,
-        /// Expected raw content ID of the ranking bytes, from trusted policy.
-        #[arg(long)]
-        expect: String,
-        /// Trusted policy ID required in the ranking trace.
-        #[arg(long)]
-        policy: String,
-        /// Why this selection follows the resolver.
-        #[arg(long)]
-        reason: String,
-    },
-    /// Read the original pin or ranked result without consulting live ranking.
-    Replay {
-        /// Signed choice property ID.
-        choice: String,
-    },
 }

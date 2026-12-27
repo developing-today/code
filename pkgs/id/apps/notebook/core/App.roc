@@ -1,7 +1,6 @@
 import lib.Line
 import lib.RocJson
 import lib.Ui
-import lib.RocText
 
 ## Jupyter .ipynb v4 + Roclet Reactive DAG Notebook in pure Roc.
 ##
@@ -14,8 +13,6 @@ import lib.RocText
 ## - Safe assignment & expression evaluator (`+`, `-`, `*`, `/`, `%`, `sum`,
 ##   `round`, `abs`, `min`, `max`, `len`, list literals) with Jupyter v4 error
 ##   isolation (`ZeroDivisionError`, `SandboxError`, `SyntaxError`, `NameError`).
-## - Arcade challenge (`challenge [seed]`): 5 escalating rounds predicting
-##   notebook execution (values, sums, dependency order, expressions, chains).
 ## - Exports to `.ipynb` (nbformat 4), `.html` (`<!doctype html>...`), and
 ##   `.roc` (`app [main]...`), plus `import_ipynb <json>`.
 
@@ -45,14 +42,6 @@ Model : {
     steps : U64,
     last_reply : Str,
     stdio_lines : List(Str),
-    ch_active : Bool,
-    ch_phase : Str,
-    ch_seed : U64,
-    ch_rnd : U64,
-    ch_score : U64,
-    ch_lives : U64,
-    ch_streak : U64,
-    ch_hints : U64,
 }
 
 Token : [
@@ -132,14 +121,6 @@ init = |_seed| {
         steps: 0,
         last_reply: reply,
         stdio_lines: [reply],
-        ch_active: Bool.False,
-        ch_phase: "idle",
-        ch_seed: 42,
-        ch_rnd: 0,
-        ch_score: 0,
-        ch_lives: 3,
-        ch_streak: 0,
-        ch_hints: 0,
     }
 }
 
@@ -172,14 +153,6 @@ update = |model, _pid, raw_ev| {
                     steps: model.steps + 1,
                     last_reply: reply,
                     stdio_lines: [reply],
-                    ch_active: model.ch_active,
-                    ch_phase: model.ch_phase,
-                    ch_seed: model.ch_seed,
-                    ch_rnd: model.ch_rnd,
-                    ch_score: model.ch_score,
-                    ch_lives: model.ch_lives,
-                    ch_streak: model.ch_streak,
-                    ch_hints: model.ch_hints,
                 }
             }
             "add_md" => {
@@ -201,14 +174,6 @@ update = |model, _pid, raw_ev| {
                         steps: model.steps + 1,
                         last_reply: reply,
                         stdio_lines: [reply],
-                        ch_active: model.ch_active,
-                        ch_phase: model.ch_phase,
-                        ch_seed: model.ch_seed,
-                        ch_rnd: model.ch_rnd,
-                        ch_score: model.ch_score,
-                        ch_lives: model.ch_lives,
-                        ch_streak: model.ch_streak,
-                        ch_hints: model.ch_hints,
                     }
                 }
             }
@@ -232,14 +197,6 @@ update = |model, _pid, raw_ev| {
                         steps: model.steps + 1,
                         last_reply: reply,
                         stdio_lines: [reply],
-                        ch_active: model.ch_active,
-                        ch_phase: model.ch_phase,
-                        ch_seed: model.ch_seed,
-                        ch_rnd: model.ch_rnd,
-                        ch_score: model.ch_score,
-                        ch_lives: model.ch_lives,
-                        ch_streak: model.ch_streak,
-                        ch_hints: model.ch_hints,
                     }
                 }
             }
@@ -262,14 +219,6 @@ update = |model, _pid, raw_ev| {
                         steps: model.steps + 1,
                         last_reply: reply,
                         stdio_lines: [reply],
-                        ch_active: model.ch_active,
-                        ch_phase: model.ch_phase,
-                        ch_seed: model.ch_seed,
-                        ch_rnd: model.ch_rnd,
-                        ch_score: model.ch_score,
-                        ch_lives: model.ch_lives,
-                        ch_streak: model.ch_streak,
-                        ch_hints: model.ch_hints,
                     }
                 }
             }
@@ -286,14 +235,6 @@ update = |model, _pid, raw_ev| {
                     steps: model.steps + 1,
                     last_reply: reply,
                     stdio_lines: [reply],
-                    ch_active: model.ch_active,
-                    ch_phase: model.ch_phase,
-                    ch_seed: model.ch_seed,
-                    ch_rnd: model.ch_rnd,
-                    ch_score: model.ch_score,
-                    ch_lives: model.ch_lives,
-                    ch_streak: model.ch_streak,
-                    ch_hints: model.ch_hints,
                 }
             }
             "export" => {
@@ -309,14 +250,6 @@ update = |model, _pid, raw_ev| {
                         steps: model.steps + 1,
                         last_reply: out,
                         stdio_lines: [out],
-                        ch_active: model.ch_active,
-                        ch_phase: model.ch_phase,
-                        ch_seed: model.ch_seed,
-                        ch_rnd: model.ch_rnd,
-                        ch_score: model.ch_score,
-                        ch_lives: model.ch_lives,
-                        ch_streak: model.ch_streak,
-                        ch_hints: model.ch_hints,
                     }
                 } else if fmt == "html" {
                     out = export_html(model)
@@ -329,14 +262,6 @@ update = |model, _pid, raw_ev| {
                         steps: model.steps + 1,
                         last_reply: out,
                         stdio_lines: [out],
-                        ch_active: model.ch_active,
-                        ch_phase: model.ch_phase,
-                        ch_seed: model.ch_seed,
-                        ch_rnd: model.ch_rnd,
-                        ch_score: model.ch_score,
-                        ch_lives: model.ch_lives,
-                        ch_streak: model.ch_streak,
-                        ch_hints: model.ch_hints,
                     }
                 } else if fmt == "roc" {
                     out = export_roc(model)
@@ -350,68 +275,12 @@ update = |model, _pid, raw_ev| {
                         steps: model.steps + 1,
                         last_reply: out,
                         stdio_lines: lines,
-                        ch_active: model.ch_active,
-                        ch_phase: model.ch_phase,
-                        ch_seed: model.ch_seed,
-                        ch_rnd: model.ch_rnd,
-                        ch_score: model.ch_score,
-                        ch_lives: model.ch_lives,
-                        ch_streak: model.ch_streak,
-                        ch_hints: model.ch_hints,
                     }
                 } else {
                     err_model(model, "ERR: unknown_export_format")
                 }
             }
             "import_ipynb" => apply_import_ipynb(model, split0.rest)
-            "graph" => {
-                sub = lower_ascii(split_first_word(split0.rest).first)
-                if sub == "export" {
-                    exported = graph_records_of(model)
-                    reply = if exported == "" { "GRAPH_EXPORT empty" } else { exported }
-                    {
-                        mode: model.mode,
-                        cells: model.cells,
-                        execution_order: model.execution_order,
-                        cycle_detected: model.cycle_detected,
-                        cycle_nodes: model.cycle_nodes,
-                        steps: model.steps + 1,
-                        last_reply: reply,
-                        stdio_lines: if exported == "" { [reply] } else { split_lines_str(exported) },
-                        ch_active: model.ch_active,
-                        ch_phase: model.ch_phase,
-                        ch_seed: model.ch_seed,
-                        ch_rnd: model.ch_rnd,
-                        ch_score: model.ch_score,
-                        ch_lives: model.ch_lives,
-                        ch_streak: model.ch_streak,
-                        ch_hints: model.ch_hints,
-                    }
-                } else if sub == "" {
-                    dep_count = List.fold(model.cells, 0, |acc, c| acc + List.len(add_unique_strs(c.deps, c.auto_deps)))
-                    reply = "GRAPH cells=${U64.to_str(List.len(model.cells))} deps=${U64.to_str(dep_count)}"
-                    {
-                        mode: model.mode,
-                        cells: model.cells,
-                        execution_order: model.execution_order,
-                        cycle_detected: model.cycle_detected,
-                        cycle_nodes: model.cycle_nodes,
-                        steps: model.steps + 1,
-                        last_reply: reply,
-                        stdio_lines: [reply],
-                        ch_active: model.ch_active,
-                        ch_phase: model.ch_phase,
-                        ch_seed: model.ch_seed,
-                        ch_rnd: model.ch_rnd,
-                        ch_score: model.ch_score,
-                        ch_lives: model.ch_lives,
-                        ch_streak: model.ch_streak,
-                        ch_hints: model.ch_hints,
-                    }
-                } else {
-                    err_model(model, "ERR: usage: graph [export]")
-                }
-            }
             "clear" => {
                 {
                     mode: model.mode,
@@ -422,26 +291,22 @@ update = |model, _pid, raw_ev| {
                     steps: model.steps + 1,
                     last_reply: "CLEARED",
                     stdio_lines: ["CLEARED"],
-                    ch_active: model.ch_active,
-                    ch_phase: model.ch_phase,
-                    ch_seed: model.ch_seed,
-                    ch_rnd: model.ch_rnd,
-                    ch_score: model.ch_score,
-                    ch_lives: model.ch_lives,
-                    ch_streak: model.ch_streak,
-                    ch_hints: model.ch_hints,
                 }
             }
-            "challenge" => ch_start(model, split0.rest)
-            "play" => ch_start(model, split0.rest)
-            "answer" => ch_answer(model, split0.rest)
-            "guess" => ch_answer(model, split0.rest)
-            "hint" => ch_hint(model)
-            "next" => ch_next(model)
-            "restart" => ch_restart(model)
-            "quit" => ch_quit(model)
+            "quit" => {
+                {
+                    mode: model.mode,
+                    cells: model.cells,
+                    execution_order: model.execution_order,
+                    cycle_detected: model.cycle_detected,
+                    cycle_nodes: model.cycle_nodes,
+                    steps: model.steps + 1,
+                    last_reply: "BYE",
+                    stdio_lines: ["BYE"],
+                }
+            }
             "help" => {
-                msg = "COMMANDS: mode <roclet|ipynb> | add_md <id> <src> | add_code <id> <src> | dep <id> <dep> | run | export <ipynb|html|roc> | import_ipynb <json> | graph [export] | clear | challenge [seed] (alias play) | answer <value> (alias guess) | hint | next | restart | quit | help BUTTONS: [Challenge] [Hint] [Next] [Help]"
+                msg = "COMMANDS: mode <roclet|ipynb> | add_md <id> <src> | add_code <id> <src> | dep <id> <dep> | run | export <ipynb|html|roc> | import_ipynb <json> | clear | quit"
                 err_model(model, msg)
             }
             _ => err_model(model, "ERR: unknown_command")
@@ -459,14 +324,6 @@ err_model = |model, msg| {
     steps: model.steps + 1,
     last_reply: msg,
     stdio_lines: [msg],
-    ch_active: model.ch_active,
-    ch_phase: model.ch_phase,
-    ch_seed: model.ch_seed,
-    ch_rnd: model.ch_rnd,
-    ch_score: model.ch_score,
-    ch_lives: model.ch_lives,
-    ch_streak: model.ch_streak,
-    ch_hints: model.ch_hints,
 }
 
 apply_import_ipynb : Model, Str -> Model
@@ -487,14 +344,6 @@ apply_import_ipynb = |model, json_text| {
                 steps: model.steps + 1,
                 last_reply: reply,
                 stdio_lines: [reply],
-                ch_active: model.ch_active,
-                ch_phase: model.ch_phase,
-                ch_seed: model.ch_seed,
-                ch_rnd: model.ch_rnd,
-                ch_score: model.ch_score,
-                ch_lives: model.ch_lives,
-                ch_streak: model.ch_streak,
-                ch_hints: model.ch_hints,
             }
         }
     }
@@ -508,9 +357,9 @@ parse_ipynb_cells = |arr, idx, len, acc| {
         match List.get(arr, idx) {
             Err(_) => acc
             Ok(item) => {
-                raw_id = RocJson.get_string_or(item, "id", "")
+                raw_id = json_str_or(item, "id", "")
                 cid = if raw_id == "" { "cell_${U64.to_str(idx + 1)}" } else { raw_id }
-                raw_ct = lower_ascii(RocJson.get_string_or(item, "cell_type", "code"))
+                raw_ct = lower_ascii(json_str_or(item, "cell_type", "code"))
                 ct = if raw_ct == "markdown" { "markdown" } else { "code" }
                 src = parse_ipynb_source(item)
                 deps = List.fold(json_arr_or(item, "deps"), [], |ds, d| match RocJson.as_string(d) {
@@ -829,8 +678,8 @@ collect_ident_uses = |toks, idx, len, local_defs, acc| {
 is_sandbox_forbidden : Str -> Bool
 is_sandbox_forbidden = |src| {
     bytes = Str.to_utf8(src)
-    clean = RocText.text_of(bytes)
-    low = RocText.text_of(RocText.lowercase_bytes(bytes))
+    clean = bytes_to_str(bytes)
+    low = bytes_to_str(lowercase_bytes(bytes))
     Str.contains(clean, "__import__")
         or Str.contains(clean, "__builtins__")
         or Str.contains(clean, "__subclasses__")
@@ -988,7 +837,7 @@ tok_loop = |bytes, idx, len, acc| {
     if idx >= len {
         acc
     } else {
-        b = RocText.byte_at(bytes, idx)
+        b = byte_at(bytes, idx)
         if b == 32 or b == 9 or b == 10 or b == 13 {
             tok_loop(bytes, idx + 1, len, acc)
         } else if b == 35 {
@@ -1031,7 +880,7 @@ tok_loop = |bytes, idx, len, acc| {
             }
         } else if is_ident_start(b) {
             end_i = scan_ident(bytes, idx, len)
-            ident = RocText.text_of(List.sublist(bytes, { start: idx, len: end_i - idx }))
+            ident = bytes_to_str(List.sublist(bytes, { start: idx, len: end_i - idx }))
             tok_loop(bytes, end_i, len, List.append(acc, TIdent(ident)))
         } else {
             List.append(acc, TInvalid)
@@ -1044,11 +893,11 @@ scan_str = |bytes, idx, len, quote, acc| {
     if idx >= len {
         { ok: Bool.False, text: "", next: len }
     } else {
-        b = RocText.byte_at(bytes, idx)
+        b = byte_at(bytes, idx)
         if b == quote {
-            { ok: Bool.True, text: RocText.text_of(acc), next: idx + 1 }
+            { ok: Bool.True, text: bytes_to_str(acc), next: idx + 1 }
         } else if b == 92 and idx + 1 < len {
-            scan_str(bytes, idx + 2, len, quote, List.append(acc, RocText.byte_at(bytes, idx + 1)))
+            scan_str(bytes, idx + 2, len, quote, List.append(acc, byte_at(bytes, idx + 1)))
         } else {
             scan_str(bytes, idx + 1, len, quote, List.append(acc, b))
         }
@@ -1058,16 +907,16 @@ scan_str = |bytes, idx, len, quote, acc| {
 scan_num : List(U8), U64, U64 -> U64
 scan_num = |bytes, idx, len| {
     i1 = scan_digits(bytes, idx, len)
-    if i1 < len and RocText.byte_at(bytes, i1) == 46 { scan_digits(bytes, i1 + 1, len) } else { i1 }
+    if i1 < len and byte_at(bytes, i1) == 46 { scan_digits(bytes, i1 + 1, len) } else { i1 }
 }
 
 scan_digits : List(U8), U64, U64 -> U64
 scan_digits = |bytes, idx, len|
-    if idx < len and is_digit(RocText.byte_at(bytes, idx)) { scan_digits(bytes, idx + 1, len) } else { idx }
+    if idx < len and is_digit(byte_at(bytes, idx)) { scan_digits(bytes, idx + 1, len) } else { idx }
 
 scan_ident : List(U8), U64, U64 -> U64
 scan_ident = |bytes, idx, len|
-    if idx < len and is_ident_char(RocText.byte_at(bytes, idx)) { scan_ident(bytes, idx + 1, len) } else { idx }
+    if idx < len and is_ident_char(byte_at(bytes, idx)) { scan_ident(bytes, idx + 1, len) } else { idx }
 
 is_invalid_tok : Token -> Bool
 is_invalid_tok = |t| match t {
@@ -1441,7 +1290,7 @@ parse_fp_bytes = |bytes, start, end_i| {
     if start >= end_i {
         Err(BadNum)
     } else {
-        first = RocText.byte_at(bytes, start)
+        first = byte_at(bytes, start)
         neg = first == 45
         idx0 = if first == 45 or first == 43 { start + 1 } else { start }
         if idx0 >= end_i { Err(BadNum) } else { parse_fp_whole(bytes, idx0, end_i, 0, Bool.False, neg) }
@@ -1453,7 +1302,7 @@ parse_fp_whole = |bytes, idx, end_i, whole, saw, neg| {
     if idx >= end_i {
         if saw { Ok(if neg { 0 - whole * fp_scale } else { whole * fp_scale }) } else { Err(BadNum) }
     } else {
-        b = RocText.byte_at(bytes, idx)
+        b = byte_at(bytes, idx)
         if is_digit(b) {
             parse_fp_whole(bytes, idx + 1, end_i, whole * 10 + (b - 48).to_i64(), Bool.True, neg)
         } else if b == 46 {
@@ -1474,7 +1323,7 @@ parse_fp_frac = |bytes, idx, end_i, whole, frac, digits, saw, neg| {
             Err(BadNum)
         }
     } else {
-        b = RocText.byte_at(bytes, idx)
+        b = byte_at(bytes, idx)
         if is_digit(b) {
             nf = if digits < 6 { frac * 10 + (b - 48).to_i64() } else { frac }
             nd = if digits < 6 { digits + 1 } else { digits }
@@ -1511,19 +1360,19 @@ pad6 : Str -> Str
 pad6 = |s| {
     bytes = Str.to_utf8(s)
     len = List.len(bytes)
-    if len >= 6 { RocText.text_of(bytes) } else { RocText.text_of(List.concat(List.repeat(48.U8, 6 - len), bytes)) }
+    if len >= 6 { bytes_to_str(bytes) } else { bytes_to_str(List.concat(List.repeat(48.U8, 6 - len), bytes)) }
 }
 
 trim_trailing_zeros : Str -> Str
 trim_trailing_zeros = |s| {
     bytes = Str.to_utf8(s)
     end_i = trim_tz_loop(bytes, List.len(bytes))
-    RocText.text_of(List.sublist(bytes, { start: 0, len: end_i }))
+    bytes_to_str(List.sublist(bytes, { start: 0, len: end_i }))
 }
 
 trim_tz_loop : List(U8), U64 -> U64
 trim_tz_loop = |bytes, end_i|
-    if end_i > 1 and RocText.byte_at(bytes, end_i - 1) == 48 { trim_tz_loop(bytes, end_i - 1) } else { end_i }
+    if end_i > 1 and byte_at(bytes, end_i - 1) == 48 { trim_tz_loop(bytes, end_i - 1) } else { end_i }
 
 nb_val_to_str : NbVal -> Str
 nb_val_to_str = |v| match v {
@@ -1537,7 +1386,7 @@ nb_val_to_str = |v| match v {
 export_ipynb : Model -> Str
 export_ipynb = |model| {
     cells_j = List.map(model.cells, encode_ipynb_cell)
-    RocJson.encode_or(
+    encode_json_safe(
         RocJson.Object([
             { key: "nbformat", value: RocJson.Number("4") },
             { key: "nbformat_minor", value: RocJson.Number("5") },
@@ -1557,7 +1406,7 @@ export_ipynb = |model| {
             },
             { key: "cells", value: RocJson.Array(cells_j) },
         ]),
-    "{}")
+    )
 }
 
 encode_ipynb_cell : NbCell -> RocJson
@@ -1603,7 +1452,7 @@ encode_output_json = |o| match o {
             { key: "output_type", value: RocJson.String("error") },
             { key: "ename", value: RocJson.String(e.ename) },
             { key: "evalue", value: RocJson.String(e.evalue) },
-            { key: "traceback", value: RocJson.from_strings(e.traceback) },
+            { key: "traceback", value: RocJson.Array(List.map(e.traceback, |s| RocJson.String(s))) },
         ])
 }
 
@@ -1664,342 +1513,7 @@ escape_html = |s| {
             List.append(acc, b)
         }
     })
-    RocText.text_of(escaped)
-}
-
-# --- Arcade Challenge: Reactive Cell Gauntlet ------------------------------
-#
-# Five escalating rounds over the notebook's own domain: predict a value
-# after Roclet dependency reordering, a sum, which cell runs first, an
-# abs/modulo expression, then a four-cell chain. Deterministic from the
-# seed (default 42). Correct: 80 + round*20 points plus a streak bonus of
-# 10 per consecutive correct answer before it, minus hint costs taken this
-# round (15 / 25 / 40, escalating). Wrong: lose a life (3 total) and retry
-# the same round; hints stay spent. Challenge state is NOT in the NB1
-# snapshot (nor records): restore always lands idle, so legacy snapshots
-# restore unchanged and a snapshot taken mid-challenge drops the game.
-
-ChQuestion : {
-    prompt : Str,
-    answer : Str,
-    ans_num : U64,
-    is_num : Bool,
-    kind : Str,
-    hint_a : Str,
-    hint_b : Str,
-}
-
-ch_model : Model, Bool, Str, U64, U64, U64, U64, U64, U64, Str -> Model
-ch_model = |model, active, phase, seed, rnd, score, lives, streak, hints, reply| {
-    mode: model.mode,
-    cells: model.cells,
-    execution_order: model.execution_order,
-    cycle_detected: model.cycle_detected,
-    cycle_nodes: model.cycle_nodes,
-    steps: model.steps + 1,
-    last_reply: reply,
-    stdio_lines: [reply],
-    ch_active: active,
-    ch_phase: phase,
-    ch_seed: seed,
-    ch_rnd: rnd,
-    ch_score: score,
-    ch_lives: lives,
-    ch_streak: streak,
-    ch_hints: hints,
-}
-
-ch_begin : Model, U64, Str -> Model
-ch_begin = |model, raw_seed, verb| {
-    seed = if raw_seed == 0 { 42 } else { raw_seed }
-    q = ch_question(seed, 1)
-    reply = "${verb} seed=${U64.to_str(seed)} round=1/5 score=0 lives=3 streak=0 GOAL: predict notebook execution across 5 rounds. PROMPT: ${q.prompt} Commands: answer <value> | hint | next | restart | quit"
-    ch_model(model, Bool.True, "playing", seed, 1, 0, 3, 0, 0, reply)
-}
-
-ch_start : Model, Str -> Model
-ch_start = |model, rest| ch_begin(model, ch_parse_seed(rest), "CHALLENGE")
-
-ch_restart : Model -> Model
-ch_restart = |model| ch_begin(model, model.ch_seed, "RESTART")
-
-ch_quit : Model -> Model
-ch_quit = |model|
-    if model.ch_active {
-        reply = "CHALLENGE QUIT score=${U64.to_str(model.ch_score)} round=${U64.to_str(model.ch_rnd)}/5 BYE"
-        ch_model(model, Bool.False, "idle", model.ch_seed, 0, 0, 3, 0, 0, reply)
-    } else {
-        # Idle quit keeps its original semantics exactly: BYE, state kept.
-        ch_model(model, model.ch_active, model.ch_phase, model.ch_seed, model.ch_rnd, model.ch_score, model.ch_lives, model.ch_streak, model.ch_hints, "BYE")
-    }
-
-ch_answer : Model, Str -> Model
-ch_answer = |model, rest| {
-    if !model.ch_active or model.ch_phase != "playing" or model.ch_rnd == 0 or model.ch_rnd > 5 {
-        err_model(model, "ERR: no_challenge (start with: challenge [seed])")
-    } else {
-        guess = trim_spaces_str(rest)
-        if guess == "" {
-            err_model(model, "ERR: usage: answer <value>")
-        } else {
-            q = ch_question(model.ch_seed, model.ch_rnd)
-            if ch_answer_ok(q, guess) {
-                raw_pts = 80 + model.ch_rnd * 20 + model.ch_streak * 10
-                cost = ch_hint_cost_total(model.ch_hints)
-                pts = if raw_pts > cost { raw_pts - cost } else { 10 }
-                new_score = model.ch_score + pts
-                new_streak = model.ch_streak + 1
-                if model.ch_rnd >= 5 {
-                    reply = "CORRECT round=5/5 +${U64.to_str(pts)} score=${U64.to_str(new_score)} lives=${U64.to_str(model.ch_lives)} streak=${U64.to_str(new_streak)} WIN: gauntlet cleared! Type challenge or restart to play again."
-                    ch_model(model, Bool.False, "won", model.ch_seed, 5, new_score, model.ch_lives, new_streak, 0, reply)
-                } else {
-                    reply = "CORRECT round=${U64.to_str(model.ch_rnd)}/5 +${U64.to_str(pts)} score=${U64.to_str(new_score)} lives=${U64.to_str(model.ch_lives)} streak=${U64.to_str(new_streak)} Type next for round ${U64.to_str(model.ch_rnd + 1)}."
-                    ch_model(model, Bool.True, "resolved", model.ch_seed, model.ch_rnd, new_score, model.ch_lives, new_streak, 0, reply)
-                }
-            } else {
-                new_lives = if model.ch_lives > 0 { model.ch_lives - 1 } else { 0 }
-                feedback = ch_wrong_feedback(q, guess)
-                if new_lives == 0 {
-                    reply = "WRONG ${feedback} round=${U64.to_str(model.ch_rnd)}/5 score=${U64.to_str(model.ch_score)} lives=0 streak=0 GAME OVER: out of lives. Type challenge or restart to try again."
-                    ch_model(model, Bool.False, "lost", model.ch_seed, model.ch_rnd, model.ch_score, 0, 0, model.ch_hints, reply)
-                } else {
-                    danger = if new_lives == 1 { " DANGER: 1 life left!" } else { "" }
-                    reply = "WRONG ${feedback} round=${U64.to_str(model.ch_rnd)}/5 score=${U64.to_str(model.ch_score)} lives=${U64.to_str(new_lives)} streak=0${danger} PROMPT: ${q.prompt}"
-                    ch_model(model, Bool.True, "playing", model.ch_seed, model.ch_rnd, model.ch_score, new_lives, 0, model.ch_hints, reply)
-                }
-            }
-        }
-    }
-}
-
-ch_hint : Model -> Model
-ch_hint = |model| {
-    if !model.ch_active or model.ch_phase != "playing" or model.ch_rnd == 0 or model.ch_rnd > 5 {
-        err_model(model, "ERR: no_challenge (start with: challenge [seed])")
-    } else if model.ch_hints >= 3 {
-        err_model(model, "ERR: no hints left this round")
-    } else {
-        new_hints = model.ch_hints + 1
-        cost = ch_hint_cost(new_hints)
-        q = ch_question(model.ch_seed, model.ch_rnd)
-        text = if new_hints == 1 { q.hint_a } else if new_hints == 2 { q.hint_b } else { ch_hint_c(q) }
-        raw_pts = 80 + model.ch_rnd * 20 + model.ch_streak * 10
-        total_cost = ch_hint_cost_total(new_hints)
-        potential = if raw_pts > total_cost { raw_pts - total_cost } else { 10 }
-        reply = "HINT ${U64.to_str(new_hints)}/3 cost=${U64.to_str(cost)} potential=${U64.to_str(potential)} score=${U64.to_str(model.ch_score)} lives=${U64.to_str(model.ch_lives)} streak=${U64.to_str(model.ch_streak)}: ${text}"
-        ch_model(model, Bool.True, "playing", model.ch_seed, model.ch_rnd, model.ch_score, model.ch_lives, model.ch_streak, new_hints, reply)
-    }
-}
-
-ch_next : Model -> Model
-ch_next = |model| {
-    if model.ch_active and model.ch_phase == "resolved" and model.ch_rnd >= 1 and model.ch_rnd < 5 {
-        nr = model.ch_rnd + 1
-        q = ch_question(model.ch_seed, nr)
-        danger = if model.ch_lives == 1 { " DANGER: 1 life left!" } else { "" }
-        reply = "ROUND ${U64.to_str(nr)}/5 score=${U64.to_str(model.ch_score)} lives=${U64.to_str(model.ch_lives)} streak=${U64.to_str(model.ch_streak)}${danger} PROMPT: ${q.prompt}"
-        ch_model(model, Bool.True, "playing", model.ch_seed, nr, model.ch_score, model.ch_lives, model.ch_streak, 0, reply)
-    } else if model.ch_active and model.ch_phase == "playing" {
-        err_model(model, "ERR: answer the current round first (or quit)")
-    } else {
-        err_model(model, "ERR: no_challenge (start with: challenge [seed])")
-    }
-}
-
-ch_panel_text : Model -> Str
-ch_panel_text = |model| {
-    status = "Challenge score=${U64.to_str(model.ch_score)} lives=${U64.to_str(model.ch_lives)} streak=${U64.to_str(model.ch_streak)} round=${U64.to_str(model.ch_rnd)}/5 seed=${U64.to_str(model.ch_seed)}"
-    danger = if model.ch_active and model.ch_lives == 1 { " DANGER: 1 life left!" } else { "" }
-    if model.ch_phase == "playing" and model.ch_rnd >= 1 and model.ch_rnd <= 5 {
-        q = ch_question(model.ch_seed, model.ch_rnd)
-        "${status} GOAL: predict notebook execution across 5 rounds. PROMPT: ${q.prompt}${danger}"
-    } else if model.ch_phase == "resolved" {
-        "${status} Correct - type next for the next round.${danger}"
-    } else if model.ch_phase == "won" {
-        "${status} WIN: gauntlet cleared! Type challenge or restart to play again."
-    } else if model.ch_phase == "lost" {
-        "${status} GAME OVER: out of lives. Type challenge or restart to try again."
-    } else {
-        "${status} GOAL: predict notebook execution across 5 rounds. Type challenge [seed] to play."
-    }
-}
-
-ch_hint_cost : U64 -> U64
-ch_hint_cost = |n| if n == 1 { 15 } else if n == 2 { 25 } else if n == 3 { 40 } else { 0 }
-
-ch_hint_cost_total : U64 -> U64
-ch_hint_cost_total = |n| if n == 0 { 0 } else if n == 1 { 15 } else if n == 2 { 40 } else { 80 }
-
-ch_num : U64, U64, U64, U64, U64 -> U64
-ch_num = |seed, rnd, salt, span, base|
-    base + ((seed % 997) * 73 + rnd * 131 + salt * 37 + 17) % span
-
-ch_name_at : U64 -> Str
-ch_name_at = |idx| match idx {
-    0 => "alpha"
-    1 => "beta"
-    _ => "gamma"
-}
-
-ch_question : U64, U64 -> ChQuestion
-ch_question = |seed, rnd| {
-    if rnd == 1 {
-        a = ch_num(seed, 1, 1, 9, 3)
-        k = ch_num(seed, 1, 2, 4, 2)
-        ans = a * k
-        {
-            prompt: "document order: result = base * ${U64.to_str(k)} then base = ${U64.to_str(a)}. Roclet reorders by dependency. What is result? answer <number>",
-            answer: U64.to_str(ans),
-            ans_num: ans,
-            is_num: Bool.True,
-            kind: "value",
-            hint_a: "Execution follows dependencies, not document position.",
-            hint_b: "Compute base first, then multiply by ${U64.to_str(k)}.",
-        }
-    } else if rnd == 2 {
-        x = ch_num(seed, 2, 1, 20, 5)
-        y = ch_num(seed, 2, 2, 20, 7)
-        z = ch_num(seed, 2, 3, 20, 3)
-        ans = x + y + z
-        {
-            prompt: "total = sum([${U64.to_str(x)}, ${U64.to_str(y)}, ${U64.to_str(z)}]). What is total? answer <number>",
-            answer: U64.to_str(ans),
-            ans_num: ans,
-            is_num: Bool.True,
-            kind: "sum",
-            hint_a: "sum() adds every element of the list.",
-            hint_b: "Add the first two elements, then add the third.",
-        }
-    } else if rnd == 3 {
-        root_idx = (seed + 3) % 3
-        root = ch_name_at(root_idx)
-        mid = ch_name_at((root_idx + 1) % 3)
-        top = ch_name_at((root_idx + 2) % 3)
-        {
-            prompt: "document order is [${top}, ${mid}, ${root}]; ${top} depends on ${mid}, ${mid} depends on ${root}. Which cell gets execution_count=1? answer <cell_id>",
-            answer: root,
-            ans_num: 0,
-            is_num: Bool.False,
-            kind: "order",
-            hint_a: "Execution follows dependencies, not document position.",
-            hint_b: "Find the cell with no dependencies; it runs first.",
-        }
-    } else if rnd == 4 {
-        p = ch_num(seed, 4, 1, 40, 18)
-        qv = ch_num(seed, 4, 2, 9, 3)
-        k = ch_num(seed, 4, 3, 4, 2)
-        diff = if p >= qv { p - qv } else { qv - p }
-        ans = diff * k + p % qv
-        {
-            prompt: "value = abs(${U64.to_str(p)} - ${U64.to_str(qv)}) * ${U64.to_str(k)} + ${U64.to_str(p)} % ${U64.to_str(qv)}. What is value? answer <number>",
-            answer: U64.to_str(ans),
-            ans_num: ans,
-            is_num: Bool.True,
-            kind: "expression",
-            hint_a: "abs() makes the difference positive; % is the remainder.",
-            hint_b: "Compute the abs difference first, multiply, then add the remainder.",
-        }
-    } else if rnd == 5 {
-        a = ch_num(seed, 5, 1, 12, 4)
-        x = ch_num(seed, 5, 2, 9, 3)
-        y = ch_num(seed, 5, 3, 4, 2)
-        z = ch_num(seed, 5, 4, 8, 2)
-        ans = (a + x) * y - z
-        {
-            prompt: "chain: a = ${U64.to_str(a)}; b = a + ${U64.to_str(x)}; c = b * ${U64.to_str(y)}; d = c - ${U64.to_str(z)}. What is d? answer <number>",
-            answer: U64.to_str(ans),
-            ans_num: ans,
-            is_num: Bool.True,
-            kind: "chain",
-            hint_a: "Follow the chain in dependency order: a, then b, then c, then d.",
-            hint_b: "Each step feeds the next; do not skip b or c.",
-        }
-    } else {
-        {
-            prompt: "no round in play",
-            answer: "",
-            ans_num: 0,
-            is_num: Bool.False,
-            kind: "none",
-            hint_a: "Start with: challenge [seed]",
-            hint_b: "Start with: challenge [seed]",
-        }
-    }
-}
-
-ch_hint_c : ChQuestion -> Str
-ch_hint_c = |q| {
-    if q.is_num {
-        parity = if q.ans_num % 2 == 0 { "even" } else { "odd" }
-        lo = if q.ans_num >= 10 { q.ans_num - 10 } else { 0 }
-        hi = q.ans_num + 10
-        "The answer is ${parity} and between ${U64.to_str(lo)} and ${U64.to_str(hi)}."
-    } else {
-        bytes = Str.to_utf8(q.answer)
-        letter = if List.is_empty(bytes) { "?" } else { RocText.text_of(List.sublist(bytes, { start: 0, len: 1 })) }
-        "The cell_id starts with '${letter}'."
-    }
-}
-
-ch_answer_ok : ChQuestion, Str -> Bool
-ch_answer_ok = |q, guess| {
-    if q.is_num {
-        parsed = ch_parse_u64_opt(guess)
-        parsed.ok and parsed.val == q.ans_num
-    } else {
-        lower_ascii(guess) == q.answer
-    }
-}
-
-ch_wrong_feedback : ChQuestion, Str -> Str
-ch_wrong_feedback = |q, guess| {
-    if q.is_num {
-        parsed = ch_parse_u64_opt(guess)
-        if !parsed.ok {
-            "SyntaxError: expected a number for this ${q.kind} round, got '${guess}'"
-        } else if parsed.val > q.ans_num {
-            "OvershootError: guess ${guess} is too high for this ${q.kind} round"
-        } else {
-            "UndershootError: guess ${guess} is too low for this ${q.kind} round"
-        }
-    } else {
-        "OrderError: '${guess}' still waits on a dependency; follow deps backwards"
-    }
-}
-
-ch_digit_val : U8 -> U64
-ch_digit_val = |b| match b {
-    48 => 0
-    49 => 1
-    50 => 2
-    51 => 3
-    52 => 4
-    53 => 5
-    54 => 6
-    55 => 7
-    56 => 8
-    _ => 9
-}
-
-ch_parse_u64_opt : Str -> { ok : Bool, val : U64 }
-ch_parse_u64_opt = |text| {
-    bytes = Str.to_utf8(trim_spaces_str(text))
-    if List.is_empty(bytes) {
-        { ok: Bool.False, val: 0 }
-    } else {
-        List.fold(bytes, { ok: Bool.True, val: 0 }, |acc, b|
-            if acc.ok and is_digit(b) {
-                { ok: Bool.True, val: if acc.val > 100_000_000 { acc.val } else { acc.val * 10 + ch_digit_val(b) } }
-            } else {
-                { ok: Bool.False, val: acc.val }
-            })
-    }
-}
-
-ch_parse_seed : Str -> U64
-ch_parse_seed = |rest| {
-    parsed = ch_parse_u64_opt(split_first_word(rest).first)
-    if parsed.ok and parsed.val > 0 { parsed.val % 100_000 } else { 42 }
+    bytes_to_str(escaped)
 }
 
 # --- Semantic UI View, Layout, Stdio View ----------------------------------
@@ -2030,12 +1544,6 @@ layout = |model, width, height| {
     } else {
         []
     }
-    ch_nodes = [
-        Ui.card("Challenge", [
-            Ui.text(ch_panel_text(model)),
-            Ui.text("[Challenge] [Hint] [Next] [Help]"),
-        ]),
-    ]
     status = Ui.status_bar_text(
         "Notebook",
         "mode=${model.mode} cells=${U64.to_str(List.len(model.cells))} order=${Str.join_with(model.execution_order, ",")} vp=${U64.to_str(width)}x${U64.to_str(height)} | ${model.last_reply}",
@@ -2047,7 +1555,7 @@ layout = |model, width, height| {
                 "Notebook",
                 List.concat(
                     [Ui.heading(1, "Notebook (${model.mode})")],
-                    List.concat(cyc_alert, List.concat(cell_nodes, List.concat(ch_nodes, [status]))),
+                    List.concat(cyc_alert, List.concat(cell_nodes, [status])),
                 ),
             ),
         ]),
@@ -2056,22 +1564,13 @@ layout = |model, width, height| {
             Ui.action("ipynb", "export ipynb", "Export .ipynb"),
             Ui.action("html", "export html", "Export .html"),
             Ui.action("roc", "export roc", "Export .roc"),
-            Ui.action("challenge", "challenge", "[Challenge]"),
-            Ui.action("hint", "hint", "[Hint]"),
-            Ui.action("next", "next", "[Next]"),
-            Ui.action("help", "help", "[Help]"),
         ],
     )
     Ui.render_json(doc)
 }
 
 stdio_view : Model -> Str
-stdio_view = |model|
-    if Str.starts_with(model.last_reply, "id.notebook/v1:") {
-        model.last_reply
-    } else {
-        Line.format_lines(model.stdio_lines)
-    }
+stdio_view = |model| Line.format_lines(model.stdio_lines)
 
 # --- Records, Snapshot, Restore (RocJson.encode) ---------------------------
 
@@ -2083,72 +1582,27 @@ records = |model| {
             { key: "id", value: RocJson.String(c.id) },
             { key: "cell_type", value: RocJson.String(c.cell_type) },
             { key: "source", value: RocJson.String(c.source) },
-            { key: "deps", value: RocJson.from_strings(c.deps) },
-            { key: "auto_deps", value: RocJson.from_strings(c.auto_deps) },
+            { key: "deps", value: RocJson.Array(List.map(c.deps, |s| RocJson.String(s))) },
+            { key: "auto_deps", value: RocJson.Array(List.map(c.auto_deps, |s| RocJson.String(s))) },
             { key: "execution_count", value: ec_val },
             { key: "outputs", value: RocJson.Array(List.map(c.outputs, encode_output_json)) },
         ])
     })
-    RocJson.encode_or(
+    encode_json_safe(
         RocJson.Object([
             { key: "app_id", value: RocJson.String("notebook") },
             { key: "nbformat", value: RocJson.Number("4") },
             { key: "nbformat_minor", value: RocJson.Number("5") },
             { key: "mode", value: RocJson.String(model.mode) },
-            { key: "execution_order", value: RocJson.from_strings(model.execution_order) },
+            { key: "execution_order", value: RocJson.Array(List.map(model.execution_order, |s| RocJson.String(s))) },
             { key: "cycle_detected", value: RocJson.Bool(model.cycle_detected) },
-            { key: "cycle_nodes", value: RocJson.from_strings(model.cycle_nodes) },
+            { key: "cycle_nodes", value: RocJson.Array(List.map(model.cycle_nodes, |s| RocJson.String(s))) },
             { key: "cells", value: RocJson.Array(cells_j) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
-            { key: "graph_records", value: RocJson.String(graph_records_of(model)) },
         ]),
-    "{}")
+    )
 }
-
-## Emit newline-delimited ID-graph triples (subject<TAB>predicate<TAB>json_object)
-## under id.notebook/v1 for every cell and explicit/automatic dependency edge.
-graph_records_of : Model -> Str
-graph_records_of = |model| {
-    lines = List.fold(model.cells, [], |acc, c| {
-        subject = "id.notebook/v1:cell:${encode_id_component(c.id)}"
-        base = [
-            triple_line(subject, "type", Line.json_quote("notebook_cell")),
-            triple_line(subject, "id", Line.json_quote(c.id)),
-            triple_line(subject, "cell_type", Line.json_quote(c.cell_type)),
-            triple_line(subject, "mode", Line.json_quote(model.mode)),
-            triple_line(subject, "execution_count", U64.to_str(c.execution_count)),
-            triple_line(subject, "source", Line.json_quote(c.source)),
-        ]
-        all_deps = add_unique_strs(c.deps, c.auto_deps)
-        dep_lines = List.map(all_deps, |d| triple_line(subject, "depends_on", Line.json_quote(d)))
-        List.concat(acc, List.concat(base, dep_lines))
-    })
-    Str.join_with(lines, "\n")
-}
-
-triple_line : Str, Str, Str -> Str
-triple_line = |subject, predicate, obj| "${subject}\t${predicate}\t${obj}"
-
-encode_id_component : Str -> Str
-encode_id_component = |text| {
-    encoded = List.fold(Str.to_utf8(text), [], |out, b| {
-        is_unreserved =
-            (b >= 65 and b <= 90) or
-            (b >= 97 and b <= 122) or
-            (b >= 48 and b <= 57) or
-            b == 45 or b == 95 or b == 46
-        if is_unreserved {
-            List.append(out, b)
-        } else {
-            List.concat(out, [37, hex_upper(b / 16), hex_upper(b % 16)])
-        }
-    })
-    RocText.text_of(encoded)
-}
-
-hex_upper : U8 -> U8
-hex_upper = |n| if n < 10 { 48 + n } else { 55 + n }
 
 snapshot : Model -> Str
 snapshot = |model| {
@@ -2157,19 +1611,19 @@ snapshot = |model| {
             { key: "id", value: RocJson.String(c.id) },
             { key: "cell_type", value: RocJson.String(c.cell_type) },
             { key: "source", value: RocJson.String(c.source) },
-            { key: "deps", value: RocJson.from_strings(c.deps) },
+            { key: "deps", value: RocJson.Array(List.map(c.deps, |s| RocJson.String(s))) },
         ])
     })
-    RocJson.encode_or(
+    encode_json_safe(
         RocJson.Object([
             { key: "v", value: RocJson.String("NB1") },
             { key: "mode", value: RocJson.String(model.mode) },
             { key: "cells", value: RocJson.Array(cells_j) },
             { key: "steps", value: RocJson.Number(U64.to_str(model.steps)) },
             { key: "last_reply", value: RocJson.String(model.last_reply) },
-            { key: "stdio_lines", value: RocJson.from_strings(model.stdio_lines) },
+            { key: "stdio_lines", value: RocJson.Array(List.map(model.stdio_lines, |s| RocJson.String(s))) },
         ]),
-    "{}")
+    )
 }
 
 restore : Str -> Model
@@ -2177,14 +1631,14 @@ restore = |raw| {
     match RocJson.decode(raw) {
         Err(_) => init(0)
         Ok(doc) =>
-            if RocJson.get_string_or(doc, "v", "") != "NB1" {
+            if json_str_or(doc, "v", "") != "NB1" {
                 init(0)
             } else {
-                mode_raw = lower_ascii(RocJson.get_string_or(doc, "mode", "roclet"))
+                mode_raw = lower_ascii(json_str_or(doc, "mode", "roclet"))
                 mode = if mode_raw == "ipynb" { "ipynb" } else { "roclet" }
                 raws = parse_ipynb_cells(json_arr_or(doc, "cells"), 0, List.len(json_arr_or(doc, "cells")), [])
                 executed = run_notebook(mode, raws)
-                reply = RocJson.get_string_or(doc, "last_reply", "RESTORED")
+                reply = json_str_or(doc, "last_reply", "RESTORED")
                 lines = List.map(json_arr_or(doc, "stdio_lines"), |it| match RocJson.as_string(it) {
                     Ok(s) => s
                     Err(_) => ""
@@ -2196,23 +1650,42 @@ restore = |raw| {
                     execution_order: executed.order,
                     cycle_detected: executed.cycle_detected,
                     cycle_nodes: executed.cycle_nodes,
-                    steps: RocJson.get_number_u64_or(doc, "steps", 0),
+                    steps: json_u64_or(doc, "steps", 0),
                     last_reply: reply,
                     stdio_lines: stdio_lines,
-                    ch_active: Bool.False,
-                    ch_phase: "idle",
-                    ch_seed: 42,
-                    ch_rnd: 0,
-                    ch_score: 0,
-                    ch_lives: 3,
-                    ch_streak: 0,
-                    ch_hints: 0,
                 }
             }
     }
 }
 
 # --- Wasm32-Safe Helpers ---------------------------------------------------
+
+encode_json_safe : RocJson -> Str
+encode_json_safe = |val| match RocJson.encode(val) {
+    Ok(s) => s
+    Err(_) => "{}"
+}
+
+json_str_or : RocJson, Str, Str -> Str
+json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(s) => s
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_u64_or : RocJson, Str, U64 -> U64
+json_u64_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_number(v) {
+        Ok(s) => match U64.from_str(s) {
+            Ok(n) => n
+            Err(_) => fallback
+        }
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
 
 json_arr_or : RocJson, Str -> List(RocJson)
 json_arr_or = |obj, key| match RocJson.get(obj, key) {
@@ -2241,16 +1714,16 @@ split_statements = |s| {
 split_stmt_loop : List(U8), U64, U64, U8, List(U8), List(Str) -> List(Str)
 split_stmt_loop = |bytes, idx, len, in_quote, cur, acc| {
     if idx >= len {
-        if List.is_empty(cur) { acc } else { List.append(acc, RocText.text_of(cur)) }
+        if List.is_empty(cur) { acc } else { List.append(acc, bytes_to_str(cur)) }
     } else {
-        b = RocText.byte_at(bytes, idx)
+        b = byte_at(bytes, idx)
         if in_quote != 0 {
             next_q = if b == in_quote { 0.U8 } else { in_quote }
             split_stmt_loop(bytes, idx + 1, len, next_q, List.append(cur, b), acc)
         } else if b == 34 or b == 39 {
             split_stmt_loop(bytes, idx + 1, len, b, List.append(cur, b), acc)
         } else if b == 59 or b == 10 {
-            next_acc = if List.is_empty(cur) { acc } else { List.append(acc, RocText.text_of(cur)) }
+            next_acc = if List.is_empty(cur) { acc } else { List.append(acc, bytes_to_str(cur)) }
             split_stmt_loop(bytes, idx + 1, len, 0, [], next_acc)
         } else {
             split_stmt_loop(bytes, idx + 1, len, 0, List.append(cur, b), acc)
@@ -2261,7 +1734,7 @@ split_stmt_loop = |bytes, idx, len, in_quote, cur, acc| {
 split_lines_str : Str -> List(Str)
 split_lines_str = |s| {
     parts = Line.split_newlines_bytes(Str.to_utf8(s))
-    List.map(parts, RocText.text_of)
+    List.map(parts, bytes_to_str)
 }
 
 split_first_word : Str -> { first : Str, rest : Str }
@@ -2270,19 +1743,19 @@ split_first_word = |s| {
     len = List.len(bytes)
     i0 = skip_sp(bytes, 0, len)
     i1 = skip_non_sp(bytes, i0, len)
-    first = if i1 > i0 { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
+    first = if i1 > i0 { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) } else { "" }
     i2 = skip_sp(bytes, i1, len)
-    rest = if i2 < len { RocText.text_of(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
+    rest = if i2 < len { bytes_to_str(List.sublist(bytes, { start: i2, len: len - i2 })) } else { "" }
     { first: first, rest: rest }
 }
 
 skip_sp : List(U8), U64, U64 -> U64
 skip_sp = |bytes, idx, len|
-    if idx >= len { len } else if RocText.byte_at(bytes, idx) == 32 or RocText.byte_at(bytes, idx) == 9 { skip_sp(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if byte_at(bytes, idx) == 32 or byte_at(bytes, idx) == 9 { skip_sp(bytes, idx + 1, len) } else { idx }
 
 skip_non_sp : List(U8), U64, U64 -> U64
 skip_non_sp = |bytes, idx, len|
-    if idx >= len { len } else if RocText.byte_at(bytes, idx) != 32 and RocText.byte_at(bytes, idx) != 9 { skip_non_sp(bytes, idx + 1, len) } else { idx }
+    if idx >= len { len } else if byte_at(bytes, idx) != 32 and byte_at(bytes, idx) != 9 { skip_non_sp(bytes, idx + 1, len) } else { idx }
 
 trim_spaces_str : Str -> Str
 trim_spaces_str = |s| {
@@ -2290,15 +1763,21 @@ trim_spaces_str = |s| {
     len = List.len(bytes)
     i0 = skip_sp(bytes, 0, len)
     i1 = trim_sp_end(bytes, len)
-    if i0 >= i1 { "" } else { RocText.text_of(List.sublist(bytes, { start: i0, len: i1 - i0 })) }
+    if i0 >= i1 { "" } else { bytes_to_str(List.sublist(bytes, { start: i0, len: i1 - i0 })) }
 }
 
 trim_sp_end : List(U8), U64 -> U64
 trim_sp_end = |bytes, end_i|
-    if end_i > 0 and (RocText.byte_at(bytes, end_i - 1) == 32 or RocText.byte_at(bytes, end_i - 1) == 9) { trim_sp_end(bytes, end_i - 1) } else { end_i }
+    if end_i > 0 and (byte_at(bytes, end_i - 1) == 32 or byte_at(bytes, end_i - 1) == 9) { trim_sp_end(bytes, end_i - 1) } else { end_i }
+
+lower_byte : U8 -> U8
+lower_byte = |b| if b >= 65 and b <= 90 { b + 32 } else { b }
 
 lower_ascii : Str -> Str
-lower_ascii = |s| RocText.text_of(List.map(Str.to_utf8(s), RocText.lower_byte))
+lower_ascii = |s| bytes_to_str(List.map(Str.to_utf8(s), lower_byte))
+
+lowercase_bytes : List(U8) -> List(U8)
+lowercase_bytes = |bs| List.map(bs, lower_byte)
 
 is_digit : U8 -> Bool
 is_digit = |b| b >= 48 and b <= 57
@@ -2308,6 +1787,15 @@ is_ident_start = |b| (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
 
 is_ident_char : U8 -> Bool
 is_ident_char = |b| is_ident_start(b) or is_digit(b)
+
+byte_at : List(U8), U64 -> U8
+byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+
+bytes_to_str : List(U8) -> Str
+bytes_to_str = |bytes| match Str.from_utf8(bytes) {
+    Ok(s) => s
+    Err(_) => ""
+}
 
 # --- Unit Expect Tests -----------------------------------------------------
 
@@ -2440,157 +1928,4 @@ expect {
     and run.cycle_nodes == ["r1", "r2"]
     and downstream_blocked
     and unrelated_ran
-}
-
-expect {
-    # ID Graph emission: seeded cells include auto-dependency edge c_derived -> c_base.
-    m0 = init(0)
-    m_sum = update(m0, 1, "graph")
-    m_exp = update(m0, 1, "graph export")
-    exported = stdio_view(m_exp)
-    rec = records(m0)
-    m_empty = update(update(m0, 1, "clear"), 1, "graph export")
-    m_sum.last_reply == "GRAPH cells=3 deps=1"
-    and Str.contains(exported, "id.notebook/v1:cell:c_md\ttype\t\"notebook_cell\"")
-    and Str.contains(exported, "id.notebook/v1:cell:c_derived\tdepends_on\t\"c_base\"")
-    and Str.contains(exported, "id.notebook/v1:cell:c_base\texecution_count\t1")
-    and !Line.has_escape(exported)
-    and Str.contains(rec, "\"graph_records\":\"id.notebook/v1:cell:c_md\\ttype\\t\\\"notebook_cell\\\"")
-    and m_empty.last_reply == "GRAPH_EXPORT empty"
-}
-
-expect {
-    # Explicit dep edges and JSON escaping of quotes/tabs/newlines in cell sources.
-    m1 = update(update(init(0), 1, "clear"), 1, "add_code s1 x = \"a\\\"b\\tc\"")
-    m2 = update(m1, 1, "add_code s2 y = 1")
-    m3 = update(m2, 1, "dep s2 s1")
-    m_exp = update(m3, 1, "graph export")
-    g = stdio_view(m_exp)
-    Str.contains(g, "id.notebook/v1:cell:s1\tsource\t\"x = \\\"a\\\\\\\"b\\\\tc\\\"\"")
-    and Str.contains(g, "id.notebook/v1:cell:s2\tdepends_on\t\"s1\"")
-    and !Line.has_escape(g)
-}
-
-expect {
-    # Challenge perfect run (default seed 42): 10, 52, alpha, 77, 49 -> WIN, 800.
-    m0 = update(init(0), 1, "challenge")
-    m1 = update(m0, 1, "answer 10")
-    m2 = update(m1, 1, "next")
-    m3 = update(m2, 1, "answer 52")
-    m4 = update(m3, 1, "next")
-    m5 = update(m4, 1, "answer alpha")
-    m6 = update(m5, 1, "next")
-    m7 = update(m6, 1, "answer 77")
-    m8 = update(m7, 1, "next")
-    m9 = update(m8, 1, "answer 49")
-    Str.contains(m0.last_reply, "CHALLENGE seed=42 round=1/5")
-        and Str.contains(m0.last_reply, "result = base * 2")
-        and m1.ch_score == 100
-        and m1.ch_phase == "resolved"
-        and m3.ch_score == 230
-        and m5.ch_score == 390
-        and m7.ch_score == 580
-        and m9.ch_score == 800
-        and m9.ch_phase == "won"
-        and m9.ch_lives == 3
-        and m9.ch_streak == 5
-        and Str.contains(m9.last_reply, "WIN")
-        and Str.contains(view(m9), "WIN")
-}
-
-expect {
-    # Challenge losing path: named feedback, DANGER at 1 life, GAME OVER.
-    m0 = update(init(0), 1, "challenge")
-    m1 = update(m0, 1, "answer 9999")
-    m2 = update(m1, 1, "answer 9999")
-    m3 = update(m2, 1, "answer 9999")
-    Str.contains(m1.last_reply, "OvershootError")
-        and m1.ch_lives == 2
-        and m1.ch_streak == 0
-        and m2.ch_lives == 1
-        and Str.contains(m2.last_reply, "DANGER")
-        and Str.contains(view(m2), "DANGER")
-        and m3.ch_lives == 0
-        and m3.ch_phase == "lost"
-        and Str.contains(m3.last_reply, "GAME OVER")
-        and Str.contains(view(m3), "GAME OVER")
-}
-
-expect {
-    # Hints escalate and cost points: 15 then 25 off the round-1 award.
-    m0 = update(init(0), 1, "challenge")
-    h1 = update(m0, 1, "hint")
-    h2 = update(h1, 1, "hint")
-    m1 = update(h2, 1, "answer 10")
-    Str.contains(h1.last_reply, "HINT 1/3 cost=15 potential=85")
-        and Str.contains(h2.last_reply, "HINT 2/3 cost=25 potential=60")
-        and h1.last_reply != h2.last_reply
-        and m1.ch_score == 60
-}
-
-expect {
-    # Aliases play/guess, next gating, and restart resets to round 1.
-    m0 = update(init(0), 1, "play")
-    early = update(m0, 1, "next")
-    m1 = update(m0, 1, "guess 10")
-    m2 = update(m1, 1, "next")
-    m3 = update(m2, 1, "restart")
-    Str.contains(m0.last_reply, "CHALLENGE seed=42")
-        and Str.contains(early.last_reply, "answer the current round first")
-        and m2.ch_rnd == 2
-        and Str.contains(m2.last_reply, "ROUND 2/5")
-        and m3.ch_rnd == 1
-        and m3.ch_score == 0
-        and m3.ch_lives == 3
-        and Str.contains(m3.last_reply, "RESTART seed=42 round=1/5")
-}
-
-expect {
-    # Declared button row + live challenge status in view; help lists it.
-    m0 = update(init(0), 1, "challenge")
-    help_m = update(init(0), 1, "help")
-    Str.contains(view(init(0)), "[Challenge] [Hint] [Next] [Help]")
-        and Str.contains(view(m0), "GOAL: predict notebook execution")
-        and Str.contains(view(m0), "score=0 lives=3 streak=0 round=1/5")
-        and Str.contains(help_m.last_reply, "challenge [seed]")
-        and Str.contains(help_m.last_reply, "[Challenge] [Hint] [Next] [Help]")
-}
-
-expect {
-    # Legacy NB1 snapshot (no challenge fields) restores idle and playable;
-    # challenge state is excluded from snapshots taken mid-game.
-    legacy = "{\"v\":\"NB1\",\"mode\":\"roclet\",\"cells\":[{\"id\":\"c_base\",\"cell_type\":\"code\",\"source\":\"base = 21\",\"deps\":[]},{\"id\":\"c_derived\",\"cell_type\":\"code\",\"source\":\"result = base * 2\",\"deps\":[]}],\"steps\":3,\"last_reply\":\"RESTORED\",\"stdio_lines\":[\"RESTORED\"]}"
-    r0 = restore(legacy)
-    r1 = update(r0, 1, "challenge")
-    active = update(init(0), 1, "challenge 7")
-    snap = snapshot(active)
-    restored = restore(snap)
-    first_plain_output(r0.cells, "c_derived") == "42"
-        and r0.ch_phase == "idle"
-        and r0.ch_rnd == 0
-        and Str.contains(r1.last_reply, "CHALLENGE seed=42")
-        and !Str.contains(snap, "ch_score")
-        and restored.ch_phase == "idle"
-        and first_plain_output(restored.cells, "c_derived") == "42"
-}
-
-expect {
-    # Idle answer/hint/next error without underflow; quit leaves the game
-    # and normal commands work afterwards; idle quit is still plain BYE.
-    idle_a = update(init(0), 1, "answer 10")
-    idle_h = update(init(0), 1, "hint")
-    idle_n = update(init(0), 1, "next")
-    m0 = update(init(0), 1, "challenge")
-    q0 = update(m0, 1, "quit")
-    r0 = update(q0, 1, "run")
-    bye = update(init(0), 1, "quit")
-    Str.contains(idle_a.last_reply, "ERR: no_challenge")
-        and Str.contains(idle_h.last_reply, "ERR: no_challenge")
-        and Str.contains(idle_n.last_reply, "ERR: no_challenge")
-        and idle_a.ch_rnd == 0
-        and Str.contains(q0.last_reply, "CHALLENGE QUIT")
-        and Str.contains(q0.last_reply, "BYE")
-        and q0.ch_phase == "idle"
-        and Str.starts_with(r0.last_reply, "RUN_OK")
-        and bye.last_reply == "BYE"
 }

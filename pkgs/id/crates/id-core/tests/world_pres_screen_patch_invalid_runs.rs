@@ -22,14 +22,8 @@ fn screen_patch_apply_rejects_overlap_out_of_order_oob_and_version_mismatch() {
         width: 2,
         height: 2,
         runs: vec![
-            CellRun {
-                start: 0,
-                cells: vec![cell("x"), cell("y")],
-            },
-            CellRun {
-                start: 1,
-                cells: vec![cell("z")],
-            },
+            CellRun { start: 0, cells: vec![cell("x"), cell("y")] },
+            CellRun { start: 1, cells: vec![cell("z")] },
         ],
     };
     assert!(overlap.apply(&base).is_none());
@@ -39,14 +33,8 @@ fn screen_patch_apply_rejects_overlap_out_of_order_oob_and_version_mismatch() {
         width: 2,
         height: 2,
         runs: vec![
-            CellRun {
-                start: 2,
-                cells: vec![cell("x")],
-            },
-            CellRun {
-                start: 0,
-                cells: vec![cell("y")],
-            },
+            CellRun { start: 2, cells: vec![cell("x")] },
+            CellRun { start: 0, cells: vec![cell("y")] },
         ],
     };
     assert!(out_of_order.apply(&base).is_none());
@@ -55,10 +43,7 @@ fn screen_patch_apply_rejects_overlap_out_of_order_oob_and_version_mismatch() {
         version: 1,
         width: 2,
         height: 2,
-        runs: vec![CellRun {
-            start: 3,
-            cells: vec![cell("x"), cell("y")],
-        }],
+        runs: vec![CellRun { start: 3, cells: vec![cell("x"), cell("y")] }],
     };
     assert!(oob.apply(&base).is_none());
 

@@ -50,22 +50,6 @@ The same world package must run in every shape; what changes is who operates the
 
 The invariant across shapes: a world's identity, journal and capability rules do not change when its hosting does. A shape change is an operations event (export, move, restore, re-announce), never an app change. Any feature that only works in one shape is a platform bug by this contract — the historical evidence is Track A's: PLATO communities died with their host, and Furcadia survived by staying small enough to move.
 
-## Pilot budgets for quiet hosting costs
-
-These are **proposed acceptance ceilings for a synthetic pilot**, not measured capacity, production limits, retention defaults, or provider guarantees. The idle RSS figures above tell us nothing about persisted directory bytes, backup duration, or GC scan time.
-
-| Shape            | Pilot world count per host or bounded batch |                 Directory metadata | Incremental backup window | Incremental GC scan window |
-| ---------------- | ------------------------------------------: | ---------------------------------: | ------------------------: | -------------------------: |
-| Solo server      |                                  1, 10, 100 |  4 KiB per world + 64 KiB per host |                     5 min |                       30 s |
-| Friend by ticket |                                  1, 10, 100 |  4 KiB per world + 64 KiB per host |        10 min while awake |           30 s while awake |
-| Community hub    |                          100, 1,000, 10,000 |   4 KiB per world + 1 MiB per host |                    30 min |                      5 min |
-| Hosted backstop  |                          100, 1,000, 10,000 | 4 KiB per world + 1 MiB per tenant |   15 min per tenant batch |     2 min per tenant batch |
-
-- **Directory.** Count encoded directory records and directory-specific indexes, including fixed host or tenant overhead; exclude journals, blobs and world payloads. Compare the byte ceiling at each tier against inactive retained worlds too, not just active sessions. At 10,000 worlds the proposed 4 KiB slope contributes about 39.1 MiB before fixed overhead.
-- **Backup.** At each tier, begin with one verified baseline; then run a no-change interval and a fixture that modifies 1% of worlds (at least one), each adding 64 KiB of journal and 1 MiB of blob data. Time from inventory start through verified manifest; report scanned, read, uploaded and deduplicated bytes separately. Reopen one changed and one unchanged world from the backup, where both exist. Report full-baseline and restore times separately; neither is covered by the incremental ceiling. An asleep owner-host must report the missed window, not a successful zero-byte backup.
-- **GC.** Use workloads with 1% newly eligible candidates and with no new candidates. Time a complete logical incremental scan, including resumed pages, not one conveniently fast page. Record candidates, deferred candidates, and reads/writes; use mark-only fixtures until the partition oracle in Cliff 4 and restore retention pass. Exceeding a time or scan budget pauses cleanup rather than skipping reachability.
-- **Review.** At every aggregation pass record exact revision, fixture seed, requested and actual world counts, hardware or runner, cold/warm cache, and pass/miss/not measured for each cell. Use the same fixture and placement between revisions. Split work into resumable pages when a window is missed; keep the miss visible until rerun. Do not extrapolate a 10,000-world run to a million worlds or change live scheduling based on this table alone.
-
 ## The long horizon
 
 - **Data outlives code.** Journals and graph data written in year one must be readable in year five; that makes format versioning (Track I) a scale property, not a hygiene one: the migration path is exercised at terabyte scale or it is not exercised at all.
@@ -100,11 +84,3 @@ Checked against open issues on 2026-12-03: the scale spine (#6281 → #6304 → 
 
 1. **The cliff-test programme** (IDEA-0516 to IDEA-0519): attach the four unmeasured cliff tests (query fan-out, journal replay at 10⁷, blob GC under partition, namespace resolution) to the #6304 spine as named sub-work, so the 100× question in #13088 inherits their evidence.
 2. **The hosting-shape contract** (IDEA-0520, IDEA-0521): one design issue stating the four shapes, the per-shape platform obligations, and the capacity-honesty surface.
-
-## Offline capacity preview and live reporting
-
-[The operator capacity issue #23054](https://github.com/developing-today/code/issues/23054) now tracks IDEA-0521. The four-shape contract and the offline forecast do not by themselves establish live operator reporting.
-
-The [offline capacity preview](../../crates/id-worlds/examples/capacity_preview.rs) reads one regular JSON file, up to 256 KiB. Give it an explicit report time (`now_secs`) and one to three distinct curves named `members`, `storage_bytes` or `fan_out`. Each curve supplies its cap and timestamped measurements; an empty sample list represents an unmeasured dimension. Duplicate dimensions are rejected. The report labels observations as caller-supplied and distinguishes measured, stale and missing evidence rather than treating missing observations as spare capacity.
-
-[The preview verification](https://github.com/developing-today/code/pull/28121) used local input fixtures; [the later arithmetic verification](https://github.com/developing-today/code/pull/32266) covered a rising rate whose intermediate scaling would otherwise overflow. These are offline checks, not evidence of collection, live operator alerts or a demonstrated hosting limit. Wiring per-host observations into a live report and verifying that operators see measured headroom before refusals remains open under #23054.

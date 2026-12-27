@@ -1,13 +1,7 @@
 //! Three-hook PrepareHook veto short-circuit oracle for EventsAdmission::admit_shared
 //! (P-ING-04, issue #10192).
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    dead_code,
-    unused_imports
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
 
 mod common;
 
@@ -146,20 +140,11 @@ struct StepPrepare {
 }
 
 impl PrepareHook for StepPrepare {
-    fn id(&self) -> &HookId {
-        &self.id
-    }
-    fn namespace(&self) -> &str {
-        self.ns
-    }
-    fn priority(&self) -> i32 {
-        self.prio
-    }
+    fn id(&self) -> &HookId { &self.id }
+    fn namespace(&self) -> &str { self.ns }
+    fn priority(&self) -> i32 { self.prio }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        self.trace
-            .lock()
-            .unwrap()
-            .push(self.id.as_str().to_string());
+        self.trace.lock().unwrap().push(self.id.as_str().to_string());
         if self.veto {
             PrepareDecision::Veto {
                 reason: "blocked by middle hook".to_string(),
@@ -176,9 +161,7 @@ struct CountOutbox {
 }
 
 impl OutboxHook for CountOutbox {
-    fn id(&self) -> &HookId {
-        &self.id
-    }
+    fn id(&self) -> &HookId { &self.id }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -227,17 +210,10 @@ fn middle_prepare_veto_short_circuits_downstream_hooks_and_commit() {
             None,
             &context("alice", TENANT_A),
             1000,
-        )
-        .unwrap_err();
+        ).unwrap_err();
     assert_eq!(err.stage(), "prepare");
     assert_eq!(*trace.lock().unwrap(), vec!["p1", "p2"]);
     assert_eq!(reauth.calls.load(Ordering::SeqCst), 0);
     assert_eq!(outbox_calls.load(Ordering::SeqCst), 0);
-    assert!(
-        shared
-            .read(|s| Ok(s.event_by_id(&event.id)))
-            .unwrap()
-            .unwrap()
-            .is_none()
-    );
+    assert!(shared.read(|s| Ok(s.event_by_id(&event.id))).unwrap().unwrap().is_none());
 }

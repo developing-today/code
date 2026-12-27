@@ -19,10 +19,8 @@ button[data-activity-open] {
     sans-serif;
   cursor: pointer;
 }
-@media (hover: hover) {
-  button[data-activity-open]:hover {
-    background: #185649;
-  }
+button[data-activity-open]:hover {
+  background: #185649;
 }
 [data-activity-open][hidden],
 #activity [hidden] {
@@ -115,10 +113,8 @@ button[data-activity-open] {
   opacity: 0.55;
   cursor: default;
 }
-@media (hover: hover) {
-  #activity :is(button:enabled, select):hover {
-    border-color: var(--activity-accent);
-  }
+#activity :is(button:enabled, select):hover {
+  border-color: var(--activity-accent);
 }
 #activity :focus-visible,
 [data-activity-open]:focus-visible {
@@ -200,11 +196,9 @@ button[data-activity-open] {
   text-decoration: none;
   font-weight: 450;
 }
-@media (hover: hover) {
-  #activity #activity-list a:hover {
-    color: var(--activity-accent);
-    text-decoration: underline;
-  }
+#activity #activity-list a:hover {
+  color: var(--activity-accent);
+  text-decoration: underline;
 }
 #activity-list :is(strong, .activity-subject, span[dir]),
 #activity-target {

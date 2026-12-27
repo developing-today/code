@@ -86,11 +86,6 @@ export function deviceSlot(id, storage=()=>localStorage, body=bodies) {
     },
     current() { check(); return !blocked; },
     available() { return head!==undefined; },
-    syncRemoved() {
-      generation++;
-      if (head!==undefined) head=null;
-      blocked=false;
-    },
   };
 }
 
@@ -106,7 +101,6 @@ export function decodeActivity(text,meta,seatLimit) {
       !Array.isArray(d.alarms) || d.alarms.length>256 || !d.alarms.every(alarm) ||
       (d.alarms.length && !meta.permissions?.includes("schedule.at")) ||
       (d.seed!=null && !/^\d{1,16}$/.test(d.seed)) ||
-      (d.toolCommand!=null && (typeof d.toolCommand!=="string" || d.toolCommand.length>16384)) ||
       typeof d.state!=="string" || !d.state || d.state==="{}" || d.state==="null") throw invalid();
   return d;
 }
@@ -123,7 +117,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
   const slot=deviceSlot(key);
   const el=document.getElementById("activity");
   const retry=document.getElementById("activity-retry");
-  let pending, writing, dirty=false, stopped=false, clearing=false, last=0, damaged=null;
+  let pending, writing, dirty=false, stopped=false, last=0, damaged=null;
   function status(message,warn=false) {
     el.hidden=false;
     el.textContent=message;
@@ -138,7 +132,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
         await slot.write(data);
         if (!stopped) {
           committed(source);
-          status("Cached locally");
+          status("Saved on this device");
         }
       } catch (error) {
         status(error.name==="Error"?error.message:offline().message,true);
@@ -146,7 +140,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
     }
   }
   function save(timed=false) {
-    if (stopped || clearing || !active()) return;
+    if (stopped || !active()) return;
     dirty=true;
     if (timed && performance.now()-last<1200) return;
     try {
@@ -159,8 +153,8 @@ export async function connectActivity({id,key,capture,install,committed,active,f
   }
   function flush() { if (dirty) save(); }
   function reset() {
-    if (!active() || stopped || clearing) return false;
-    if (!confirm("Start over in this browser? This clears the local cache and drafts. Cloud backups and public posts stay available.")) return false;
+    if (!active() || stopped) return false;
+    if (!confirm("Start over on this device? This removes the automatic save and local app drafts. Separate checkpoints, account backups and public posts stay available.")) return false;
     try {
       if (slot.available()) slot.remove();
       if (!forgetDrafts()) throw offline();
@@ -174,7 +168,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
   }
   async function replace(data,stillCurrent=()=>true) {
     if (writing) await writing;
-    const canReplace=()=>active() && !stopped && !clearing && slot.current() && stillCurrent();
+    const canReplace=()=>active() && !stopped && slot.current() && stillCurrent();
     if (!canReplace()) throw conflict();
     await install(data,canReplace,false);
     await save();
@@ -206,7 +200,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       try { slot.current(); } catch { status(conflict().message,true); }
     }
   });
-  status("Caching locally · syncs when signed in");
+  status("Autosave on this device");
   try {
     const data=await slot.read();
     if (data!==null) {
@@ -214,7 +208,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       await install(data,()=>slot.current(),true);
       damaged=null;
       el.dataset.recovered="";
-      status("Restored from local cache");
+      status("Restored on this device");
     }
   } catch {
     slot.protect();
@@ -227,7 +221,7 @@ export async function connectActivity({id,key,capture,install,committed,active,f
     }
   }
   async function forget() {
-    if (!active() || stopped || clearing) return false;
+    if (!active() || stopped) return false;
     try {
       pending=null;
       dirty=false;
@@ -242,20 +236,5 @@ export async function connectActivity({id,key,capture,install,committed,active,f
       return false;
     }
   }
-  async function prepareClearCache() {
-    clearing=true;
-    pending=null;
-    dirty=false;
-    if (writing) await writing.catch(()=>null);
-  }
-  function clearCacheSync(removed=true) {
-    clearing=false;
-    if (!removed) return;
-    pending=null;
-    dirty=false;
-    slot.syncRemoved();
-    delete el.dataset.recovered;
-    status("Device save cleared");
-  }
-  return {save,flush,replace,reset,forget,prepareClearCache,clearCacheSync};
+  return {save,flush,replace,reset,forget};
 }
