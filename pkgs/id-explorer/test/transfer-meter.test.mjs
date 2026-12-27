@@ -4,6 +4,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { assembleBundle } from "../graph/bundle.mjs";
+import { resolveTransferPolicy } from "../graph/transfer-policy.mjs";
+import { decideTransfer, replayTransfer } from "../graph/transfer-strategy.mjs";
 import { descriptor, digest } from "../graph/pack.mjs";
 
 const require = createRequire(import.meta.url);
@@ -21,6 +23,9 @@ async function fixture(t) {
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
       import { transferMeter } from "./src/transfer-meter.mjs";
+      import { deliverTransfer } from "./graph/transfer-delivery.mjs";
+      import { resolveTransferPolicy } from "./graph/transfer-policy.mjs";
+      import { descriptor, digest } from "./graph/pack.mjs";
       export class Meter {
         constructor(ctx) { this.storage = ctx.storage; }
         async fetch(request) {
@@ -31,17 +36,33 @@ async function fixture(t) {
               allowed: (role, partition) => partition === "${scope}" && permissions.includes(role),
               publicBundle: id => visible && id === "${bundle}",
             });
+            if (action === "deliver") {
+              const policy = resolveTransferPolicy();
+              const bytes = new TextEncoder().encode("private-note");
+              const file = { kind: "file", format: "text", label: "private-note", sources: [],
+                size: bytes.length, hash: digest(bytes) };
+              const store = new Map();
+              const result = await deliverTransfer({
+                policy, expectedVersion: policy.version, meter, store, authorize: () => "public",
+                items: [{ file, object: descriptor(file), ratio: 1 }], source: () => bytes,
+                inputs: { load: 0.3, parallel: 2, overheadMs: 0, latencyMs: 3,
+                  bandwidth: 100, assemblyMs: 2, bundleRatio: 0.9 },
+              });
+              return Response.json({ observed: result.observed, transferred: result.decision.actualBytes,
+                valid: digest(store.get(file.hash)) === file.hash });
+            }
             if (action === "write") return Response.json(meter.observe(value));
             return Response.json(meter.report(value));
           } catch { return new Response(null, { status: 403 }); }
         }
       }
       export default { fetch: (request, env) => env.LOG.get(env.LOG.idFromName("release")).fetch(request) };
-    ` }, bundle: true, write: false, format: "esm",
+    ` }, bundle: true, write: false, format: "esm", external: ["node:zlib"],
   });
   const options = { cf: {}, workers: [{
     name: "transfer-test", modules: [{ type: "ESModule", path: "internal.mjs", contents: outputFiles[0].text }],
-    compatibilityDate: "2026-10-01", durableObjects: { LOG: { className: "Meter", useSQLite: true } },
+    compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
+    durableObjects: { LOG: { className: "Meter", useSQLite: true } },
   }] };
   const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
   t.after(() => mf.dispose());
@@ -109,4 +130,54 @@ test("invalid data drops without bypassing access, and expiry and pressure stay 
   assert.equal(await call("read", { limit: 65 }), "refused");
   assert.equal((await call("read", {}, { now: 7002 })).n, 1);
   assert.equal((await call("read", {}, { now: 7003 })).n, 0);
+});
+
+test("workerd delivers through a real batch and replays the stored decision under its original policy", async t => {
+  const call = await fixture(t);
+  const { observed, transferred, valid } = await call("deliver");
+  assert.equal(observed, true);
+  assert.equal(valid, true);
+  assert.ok(transferred > 12, "the response includes manifest and frame bytes");
+  const { decisions, dropped } = await call("read", { decisions: true });
+  assert.equal(dropped, 0);
+  assert.equal(decisions.length, 1);
+  const [record] = decisions;
+  assert.equal(record.strategy, "individual");
+  assert.equal(record.completed, true);
+  assert.equal(record.actualBytes, transferred);
+  assert.doesNotMatch(JSON.stringify(decisions), /private-note/);
+  const policy = resolveTransferPolicy();
+  assert.equal(replayTransfer({ decision: record, policy }).strategy, "individual");
+  const changed = resolveTransferPolicy({ user: { label: "test", settings: { smallBatch: 0 } } });
+  assert.throws(() => replayTransfer({ decision: record, policy: changed }));
+  const denied = await call("deliver", {}, { permissions: [] });
+  assert.equal(denied.observed, false);
+  assert.equal(denied.valid, true, "losing telemetry cannot weaken the delivery checks");
+  assert.equal((await call("read")).n, 1);
+});
+
+test("a fully held batch, partial failure and a noncontiguous reusable candidate survive a SQLite round trip", async t => {
+  const call = await fixture(t);
+  const policy = resolveTransferPolicy();
+  const common = { policy, expectedVersion: policy.version };
+  const link = { load: 0.5, latencyMs: 10, bandwidth: 500, assemblyMs: 30, bundleRatio: 0.8, parallel: 2, overheadMs: 1 };
+  const choices = [
+    { ...link, sizes: [], ratios: [] },
+    { ...link, sizes: [1000], ratios: [1], diffBytes: 12, objectBytes: 1000 },
+    { ...link, sizes: [500, 10, 500], ratios: [1, 1, 1],
+      candidate: { bundleBytes: 600, wasteBytes: 0, covered: [0, 2], edgeHot: true, edgeBandwidth: 1000 } },
+  ];
+  for (const [index, inputs] of choices.entries()) {
+    const picked = decideTransfer({ ...common, inputs });
+    const actualBytes = [0, 4, 620][index];
+    assert.equal(await call("write", { decision: { ...picked, completed: index !== 1, actualBytes } }), true);
+  }
+  const { decisions } = await call("read", { decisions: true });
+  assert.deepEqual(decisions.map(r => r.completed), [true, false, true]);
+  assert.deepEqual(decisions.map(r => replayTransfer({ policy, decision: r }).strategy),
+    ["none", "partial", "reusable"]);
+  assert.deepEqual(decisions[2].inputs.covered, [0, 2]);
+  const wrong = structuredClone(decisions[2]);
+  wrong.inputs.covered = [0, 0];
+  assert.equal(await call("write", { decision: wrong }), false);
 });
