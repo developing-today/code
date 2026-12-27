@@ -74,6 +74,21 @@ export function verifyNamedClaim(claim, trustedHome) {
   return verifyReceipt(claim, trustedHome, event => namedEvent(trustedHome, event.namespace, event));
 }
 
+function actionFields({ action, chain, member, classification, key, timestamp }) {
+  const id = value => typeof value === "string" && stableId.test(value);
+  return id(action) && id(chain) && (member === null || id(member)) &&
+    ["public", "internal", "private"].includes(classification) && isHome(key) &&
+    Number.isSafeInteger(timestamp) && timestamp >= 0;
+}
+
+export async function verifyActionReceipt(claim, home) {
+  if (!claim?.event || !actionFields(claim.event)) return false;
+  return verifyReceipt(claim, home, event => ({
+    schema: "id.namespace.authorization/v1", home, action: event.action, chain: event.chain,
+    member: event.member, classification: event.classification, key: event.key, timestamp: event.timestamp,
+  }));
+}
+
 async function signClaim(home, key, event) {
   const signature = hex(await crypto.subtle.sign("Ed25519", key, signedBytes(event)));
   const receipt = { algorithm: "Ed25519", issuer: home, signature };
@@ -113,6 +128,16 @@ export class NamespaceAuthority {
     }
     const key = await crypto.subtle.importKey("pkcs8", saved.secret, "Ed25519", false, ["sign"]);
     return { home: saved.home, key };
+  }
+
+  // A private catalog attestation commits to the exact actor proof and
+  // grant ancestry reviewed for this act. Only a committed action is live.
+  async attestAction(action, chain, member, classification, key, at) {
+    const { home, key: signer } = await this.#signer();
+    const event = { schema: "id.namespace.authorization/v1", home, action, chain,
+      member, classification, key, timestamp: at };
+    if (!actionFields(event)) throw new Error("Invalid namespace authorization");
+    return signClaim(home, signer, event);
   }
 
   async #prepare(actor) {
