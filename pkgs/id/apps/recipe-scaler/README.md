@@ -48,3 +48,12 @@ bash stdio/build.sh
 ```
 
 With both Bill Split and Recipe Scaler web bundles built, run `node ../../examples/roc-web-wasm/test/portions.mjs` to exercise the browser ABI.
+
+## Host ABI & Platform Contracts
+
+`recipe-scaler` targets three Roc platform bindings sharing `core/App.roc` (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `route = "/recipe-scaler"`, `wasm_bundle = "web/recipe-scaler-web.wasm"`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`):
+
+- **Server / multi-surface host (`program/main.roc` -> `App.program`)**: implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
+- **Browser WebAssembly (`web/main.roc` -> `App.program`)**: implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
+- **Line-oriented stdio (`stdio/main.roc` -> `App.stdio_program`)**: exposes the `roc-stdio` interface backed by the same `core/App.roc` state machine.
+- **Host subscriptions & capability requests**: `core/App.roc` defines `wants = |_model| "{}"` (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.
