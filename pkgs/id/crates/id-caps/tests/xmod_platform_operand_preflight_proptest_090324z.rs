@@ -105,13 +105,13 @@ proptest! {
 
         prop_assert_eq!(report.passes(), !comp_missing && !cap_missing);
         if report.passes() {
-            prop_assert_eq!(composed.integrated, vec![comp_name]);
+            prop_assert_eq!(&composed.integrated, &vec![comp_name]);
             prop_assert!(composed.degraded.is_empty());
         } else {
             prop_assert!(composed.integrated.is_empty());
             prop_assert_eq!(composed.degraded.len(), 1);
             if comp_missing {
-                prop_assert_eq!(composed.degraded[0].why, Absence::MissingComponent);
+                prop_assert_eq!(&composed.degraded[0].why, &Absence::MissingComponent);
             } else {
                 let Absence::MissingCapabilities(ref missing) = composed.degraded[0].why else {
                     return Err(TestCaseError::fail("expected MissingCapabilities when component exists"));
@@ -211,7 +211,7 @@ proptest! {
             && plat_caps.contains("fs.scoped")
             && plat_caps.contains("http.fetch");
         if has_both {
-            prop_assert_eq!(report.disclosures, vec![CompoundDisclosure::ScopedFsPlusHttp]);
+            prop_assert_eq!(&report.disclosures, &vec![CompoundDisclosure::ScopedFsPlusHttp]);
         } else {
             prop_assert!(report.disclosures.is_empty());
         }

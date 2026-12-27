@@ -324,7 +324,7 @@ proptest! {
 
         if new_exp > orig_exp {
             prop_assert_eq!(
-                res,
+                res.clone(),
                 Err(CeilingAttenuateError::LaterExpiry {
                     cap_expires_at: orig_exp,
                     requested: new_exp,
@@ -334,7 +334,7 @@ proptest! {
                 prop_assert_eq!(err.code(), "cap_later_expiry");
             }
         } else if new_seq > orig_seq {
-            prop_assert_eq!(res, Err(CeilingAttenuateError::RaisedCeiling));
+            prop_assert_eq!(res.clone(), Err(CeilingAttenuateError::RaisedCeiling));
             if let Err(err) = res {
                 prop_assert_eq!(err.code(), "cap_raised_ceiling");
             }
@@ -353,7 +353,7 @@ proptest! {
 
         let incomp_exp = orig_exp.min(new_exp);
         let incomp = cap.attenuate(incomp_exp, frontier_for("divergent_feed", new_seq));
-        prop_assert_eq!(incomp, Err(CeilingAttenuateError::IncomparableCeiling));
+        prop_assert_eq!(incomp.clone(), Err(CeilingAttenuateError::IncomparableCeiling));
         if let Err(err) = incomp {
             prop_assert_eq!(err.code(), "cap_incomparable_ceiling");
         }
