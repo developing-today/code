@@ -9,6 +9,7 @@ import { rideAlongPolicy } from "../player/isolation/conditions.mjs";
 import { escalationState } from "../player/isolation/escalation.mjs";
 import { createLaunchPolicy, verifyDecision } from "../player/isolation/launch.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
+import { catalogDb } from "./catalog-db.mjs";
 
 const pair = () => crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
 const issuer = await pair(), wallet = await pair();
@@ -92,12 +93,12 @@ function denials() {
   };
 }
 
-async function connected(t, denialStore, { user = "fixture", keys = wallet, answer = "once", append } = {}) {
+async function connected(t, denialStore, { user = "fixture", keys = wallet, answer = "once", append, standing } = {}) {
   const session = new AbortController();
   t.after(() => session.abort());
   const launches = [], prompts = [], receipts = [], reports = [];
   const host = await conditionWallet({
-    user, keys, signal: session.signal, denialStore, store: { read: () => undefined },
+    user, keys, signal: session.signal, denialStore, standing, store: { read: () => undefined },
     prompt(model) { launches.push(model); return { selected: model.added }; },
     append(proof) { receipts.push(JSON.parse(proof.record)); return append ? append(proof) : true; },
     report: code => reports.push(code),
@@ -116,6 +117,30 @@ async function connected(t, denialStore, { user = "fixture", keys = wallet, answ
   }
   return { connect, session, launches, prompts, receipts, reports };
 }
+
+test("a trusted connected wallet reopens its bounded grant until a signed permanent refusal supersedes it", async t => {
+  const storage = catalogDb();
+  t.after(storage.close);
+  const store = denials(), standing = { storage, provider: "home", active: user => user === "fixture" };
+  const launch = await fixture({ before: time, priv: { askedFor: [tick], canAskFor: [] } });
+  const first = await connected(t, store, { standing });
+  assert.ok((await first.connect(launch)([inputTick])).ok);
+  assert.equal(first.launches.length, 1);
+  first.session.abort();
+  const next = await connected(t, store, { standing });
+  assert.ok((await next.connect(launch)([inputTick])).ok);
+  assert.deepEqual(next.launches, []);
+  assert.deepEqual(next.receipts, []);
+  next.session.abort();
+
+  const other = await connected(t, store, { answer: "never" });
+  assert.ok((await other.connect(await fixture())([effects])).ok);
+  const blocked = await connected(t, store, { standing });
+  await refusal(blocked.connect(launch)([inputTick]));
+  assert.deepEqual(blocked.launches, []);
+  assert.deepEqual(blocked.receipts.map(row => row.decision), ["revoke"]);
+  assert.deepEqual(launch.trace.allowed, [[tick.op], [tick.op], []]);
+});
 
 test("connected wallet honors signed never in Wasm after logout, key rotation and a move to launch", async t => {
   const store = denials();

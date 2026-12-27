@@ -26,12 +26,12 @@ with unchanged declarations can carry the prior narrowed selection. The
 default validity and recent-use window share one setting of 30 days. Only a
 successful run refreshes recency. An explicit open-ended grant still needs
 review after inactivity. `policy.list()` returns copies of live standing
-selections and session use counts. `policy.revoke(publisher, app)` withdraws
+selections and use counts. `policy.revoke(publisher, app)` withdraws
 the selection and interrupts an active run or prompt before logging.
 
-Standing state lasts only for this wallet session. A new session prompts
-again. Signed receipts provide audit evidence and cannot authorize a guest
-on their own. Durable Meadowcap graph grants, namespace and path enforcement
+Without a trusted wallet journal, grants last only for this wallet session.
+Signed receipts provide audit evidence and cannot authorize a guest on
+their own. Durable Meadowcap graph grants, namespace and path enforcement
 and graph-backed usage accounting remain dependencies of #32570.
 
 Pass the authenticated wallet's optional [ride-along policy](ride-conditions.md)
@@ -54,7 +54,8 @@ The view uses `policy.list()` and listens for invalidations via
 `policy.subscribe(refresh)`. It refreshes on expiry and visibility changes.
 It shows the publisher, app, exact selected scopes, additional-request rule,
 expiration, successful launches and last successful launch. The counters
-cover launches under the current standing decision in this wallet session.
+cover successful launches under the current decision, including verified
+prior uses if the wallet restored the decision.
 They do not count individual effects. Denials and one-off decisions stay
 out of the list.
 
@@ -62,6 +63,46 @@ A trusted click calls `policy.revoke(publisher, app, decisionId)`. A stale
 row cannot revoke a replacement grant. Authority is withdrawn and any
 running guest is interrupted before the signed revocation is stored. A
 storage failure leaves the grant withdrawn and displays a local warning.
+
+## Restoring bounded launch grants
+
+An authenticated host can opt in to the [standing grant journal](../player/isolation/standing-journal.mjs)
+with `conditionWallet({ ...options, standing: { storage, provider, active } })`.
+Give it the private wallet service's SQLite Durable Object storage and
+stable provider ID. The trusted synchronous `active(user, provider, id)`
+must return true for the current account session when `id` is null and
+for a still-authorized launch decision when given its SHA-256. The host
+must withdraw the session signal when logging out. Only the trusted
+wallet service owns this storage. A guest or browser import cannot set
+the current head.
+
+On each open the host verifies the admission and bytes before reading
+the user's exact publisher and app row. It checks the wallet signature
+on the head and on the original selection. The signed head pins the
+provider, raw Ed25519 admission public key, graph policy and escalation
+app key. The admission key must have an exportable public component.
+The same narrowed selection can carry across verified builds when
+permissions, pinned libraries and host ceiling are unchanged.
+Publications and wallet authority must still be active. The host checks
+permanent refusals again at launch. A damaged row or unrecognized
+wallet verification key prevents restoration and requires trusted
+recovery. No change to the provider can reuse the prior grant.
+
+The journal stores at most one head per user, publisher and app. A
+successful launch commits its start time and increments the signed use
+count when the worker result is accepted. A failed run never refreshes
+recency. The original expiry remains fixed. Run-only choices, denials
+and open-ended selections supply no restorable approval. Open-ended
+choices remain available within their original session. Restoration
+is lazy, so the grants view lists restored grants after the app opens.
+
+Withdrawal invalidates the previous head synchronously before awaiting
+the signed record. An interruption can leave an empty head which
+confers no authority. The revision check rejects stale writers and
+other sessions sharing the SQLite handle receive immediate
+invalidation. Across processes the trusted host still supplies live
+withdrawal signals. The journal depends on the service protecting its
+SQLite state from rollback. It provides no cross-device transport.
 
 ## Connected runs
 
