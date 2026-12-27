@@ -222,3 +222,11 @@ specification prose have relative links expanded to absolute ones.
   summarises the character of each revision and product, not the obligations.
 - [`../opencode-plugin.md`](../opencode-plugin.md): the plugin's design. Claims in
   it that the pinned sources contradict are in [conflicts.md §E](conflicts.md#e-mcpxs-documents-against-its-code).
+## Related CI Schedules & Registry
+
+Documentation under `pkgs/mcpx/docs/**` is validated and built on a daily schedule
+by [`.github/workflows/mcpx-docs.yml`](../../../../.github/workflows/mcpx-docs.yml)
+(`17 7 * * *` daily 07:17 UTC + `workflow_dispatch`, 10–30 min per-job timeout;
+tracked under `#10956`). The canonical inventory of repository and fleet schedules
+is maintained in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+(`#17379`).
