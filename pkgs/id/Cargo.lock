@@ -6023,6 +6023,7 @@ dependencies = [
  "redb 5.0.1",
  "reqwest",
  "ring",
+ "rmp-serde",
  "rusqlite",
  "serde",
  "serde_bytes",
