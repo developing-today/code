@@ -236,6 +236,7 @@ async fn main() -> Result<()> {
             peer.context("transport")?).await;
     }
     ensure!(peer.is_none() && origin.is_none(), "unexpected transport");
+    let signers = [key(92), key(93)];
     let host = ed25519_dalek::SigningKey::from_bytes(&[91; 32]);
     let pin = host.verifying_key().to_bytes();
     let mut directory = Directory::default();
