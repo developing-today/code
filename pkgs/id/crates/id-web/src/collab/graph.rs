@@ -22,6 +22,7 @@ use super::{ContentMode, DocModel, StepSchema, check_steps_in_doc};
 pub mod carrier;
 pub mod catchup;
 pub mod directory;
+pub mod group;
 pub mod presence;
 
 /// Authorization requests presented only to the trusted embedding host.
