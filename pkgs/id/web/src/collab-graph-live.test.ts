@@ -126,6 +126,28 @@ describe("private #32507 replica handoff", () => {
     expect(editor.view.state.doc.textContent).toBe("hello");
   });
 
+  it("closes a stale join that finishes after reconnect without retiring the new link", async () => {
+    const { live, first, link, transport } = await fixture();
+    let entered!: () => void;
+    let finish!: (channel: GraphLink) => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const delayed = new Promise<GraphLink>(resolve => { finish = resolve; });
+    const second = link();
+    transport.join.mockImplementationOnce(() => { entered(); return delayed; })
+      .mockResolvedValueOnce(second);
+    const lost = expect(live.connect()).rejects.toThrow(/disconnected/);
+    await started;
+    live.disconnect();
+    await lost;
+    await live.connect();
+    finish(first);
+    await delayed;
+    expect(first.signal.aborted).toBe(true);
+    expect(second.signal.aborted).toBe(false);
+    expect(live.status).toBe("live");
+    expect(live.read().version).toBe(2);
+  });
+
   it("recovers the serialized editor after host loss during an unanswered page", async () => {
     const { live, first, link, transport } = await fixture();
     let entered!: () => void;

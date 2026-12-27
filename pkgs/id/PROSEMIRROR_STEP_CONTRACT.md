@@ -371,7 +371,7 @@ export ID_PM_FOLD_CLI="$PWD/web/src/test-fixtures/fold-graph-editor.ts"
   cd web
   bun install --frozen-lockfile
   bun run typecheck
-  bun run test src/collab-graph-editor.test.ts src/collab-graph.test.ts src/collab.test.ts src/editor.test.ts src/collab-step-budget.test.ts src/prosemirror-step-corpus.test.ts
+  bun run test src/collab-graph-live.test.ts src/collab-graph-editor.test.ts src/collab-graph.test.ts src/collab.test.ts src/editor.test.ts src/collab-step-budget.test.ts src/prosemirror-step-corpus.test.ts
   ID_GRAPH_EDITOR_WRITE="$out/seed.json" bun run test src/collab-graph-native.test.ts
 )
 cargo test --locked -p id-store --lib collab_graph
@@ -392,3 +392,39 @@ collection by graph ID, signed name and revision pin. Its stdout must
 match the editor bytes exactly. A mismatched owner must get no bytes. The explicit native tests use a pinned editor fixture
 and synthetic signing identities. They neither publish a collection nor
 enable an HTTP endpoint.
+
+### Fleet proof for live sessions
+
+Use the same revision for both native examples and the browser client.
+Run these commands from `pkgs/id` on Fleet with Node 24, Bun, the repository
+Rust toolchain and Chromium's system libraries. The checkout above includes
+`apps/tic-tac-toe/program/tic-tac-toe.wasm`, which the CLI embeds even when
+only the web examples are built. A narrower checkout must also include that
+directory, the web scripts, editor fixtures and Explorer's graph modules.
+
+```sh
+set -eu
+test -s apps/tic-tac-toe/program/tic-tac-toe.wasm
+(cd web && bun install --frozen-lockfile && bun run typecheck)
+(
+  cd ../id-explorer
+  npm install --no-save --no-package-lock --include=dev ws@8
+  node node_modules/playwright-core/cli.js install chromium --only-shell
+)
+cargo build --locked -p id-web --example collab_graph_peer --example collab_graph_authority
+bin="${CARGO_TARGET_DIR:-$PWD/target}/debug/examples"
+export ID_GRAPH_BROWSER_BRIDGE="$bin/collab_graph_peer"
+export ID_GRAPH_AUTHORITY="$bin/collab_graph_authority"
+export ID_GRAPH_EDITOR="$PWD/web/src/test-fixtures/fold-graph-editor.ts"
+test -x "$ID_GRAPH_BROWSER_BRIDGE" && test -x "$ID_GRAPH_AUTHORITY" || exit 1
+node web/scripts/collab-graph-browser.mjs
+```
+
+The driver uses Explorer's esbuild and playwright-core, plus the explicit
+WebSocket dependency above. Require both WebSocket and iroh results with
+`nativeRestart: true`. Each must show six accepted operations, replay of
+position 5 for the lost acknowledgement and positions 2 and 3 for the
+offline editor. The driver rejects changed bytes and author mismatches and
+compares the reopened database to the final editor state. A run without the
+peer helper covers WebSocket only. A run without the authority helper uses
+an in-memory replica. These are private loopback checks with fixture keys.

@@ -11,6 +11,33 @@ fn edit(f: &Fixture, version: u64) -> Result<(Batch, SignedBatch)> {
     Ok((f.document.accept(&signed)?, signed))
 }
 
+// Oracle: only the current authenticated host, descriptor, session and
+// accepted operation may select a snapshot, even across a racing write.
+#[test]
+fn routed_join_rechecks_the_live_position_before_releasing_a_snapshot() -> Result<()> {
+    use super::super::directory::{Carrier, Target};
+    let f = Fixture::create("rich", None)?;
+    let mut route = Target {
+        doc: f.session.doc.clone(), host: [4; 32], session: f.session.session.clone(),
+        head: f.session.initial_head.clone(), carrier: Carrier::WebSocket, roster: graph(10),
+    };
+    let admit = |target: &Target| f.document.catch_up_routed(VIEWER, None, target)
+        .map(|cursor| cursor.start().end);
+    assert_eq!(admit(&route)?, 0);
+    assert!(f.document.catch_up_routed([2; 32], None, &route).is_err());
+    let (batch, _) = edit(&f, 0)?;
+    assert!(admit(&route).is_err());
+    route.head = batch.operation;
+    route.carrier = Carrier::Iroh;
+    assert_eq!(admit(&route)?, 1);
+    assert!(admit(&Target { doc: graph(9), ..route.clone() }).is_err());
+    assert!(admit(&Target { session: "other".into(), ..route.clone() }).is_err());
+    assert!(admit(&Target { host: [9; 32], ..route.clone() }).is_err());
+    f.policy.live.store(false, SeqCst);
+    assert!(admit(&route).is_err());
+    Ok(())
+}
+
 #[tokio::test]
 async fn lost_page_racing_writes_and_live_cutover_are_exact() -> Result<()> {
     let f = Fixture::create("rich", None)?;

@@ -21,22 +21,29 @@ const packet = ({ batch, signed }) => ({ batch, signed: {
 } });
 
 window.actor = author;
-window.mountGraph = async ({ saved, opening, pm, proof, authors, path, authority }) => {
+window.mountGraph = async ({ saved, opening, pm, proof, authors, path, authority, nativeAuthor }) => {
+  // Each native editor signs with a separate fixture identity. The browser
+  // cannot select another editor's key.
+  const identity = nativeAuthor ?? author;
   const element = document.querySelector("main");
   const editor = initEditor(element, pm, 0, "rich");
   let approval, live, own = null;
   const host = {
-    enabled: true, author, build: saved.descriptor.editor.build, digest, descriptor,
+    enabled: true, author: identity, build: saved.descriptor.editor.build, digest, descriptor,
     async verifySnapshot(value) {
       return verify(opening.host, unhex(proof), value);
     },
     async verifyJoin(target, start) {
-      return verify(opening.host, unhex(approval), { author, target, start });
+      return verify(opening.host, unhex(approval), { author: identity, target, start });
     },
     current: target => target.host === opening.host && target.session === opening.session,
     async sign({ frame, pm, ...at }) {
       const folded = applyGraphFrame("rich", live.read().pm, at.baseVersion, frame);
       if (JSON.stringify(folded.pm) !== JSON.stringify(pm)) throw Error("wrong proposal");
+      if (nativeAuthor) {
+        const { header } = await window.replica("sign", [...frame]);
+        return new Uint8Array(header);
+      }
       const record = { schema: "id.collab.steps/v1", ...at, classification: saved.descriptor.classification,
         author, authorSequence: own ? own.authorSequence + 1 : 0, backlink: own?.operation ?? null, authority,
         steps: folded.steps.length, stepBytes: folded.stepBytes, frameBytes: frame.length,
@@ -46,6 +53,12 @@ window.mountGraph = async ({ saved, opening, pm, proof, authors, path, authority
       return new Uint8Array([...new Uint8Array(signature), ...encoded]);
     },
     async verifySigned({ batch, signed }) {
+      if (nativeAuthor) {
+        const { valid } = await window.replica("verify", {
+          batch, frame: [...signed.frame], header: [...signed.header],
+        });
+        return valid;
+      }
       const { operation, ...record } = batch;
       const ok = authors.includes(record.author) && record.authority === authority &&
         digest(signed.header).slice(-64) === operation && digest(signed.frame).slice(-64) === record.bodyHash &&
@@ -63,7 +76,7 @@ window.mountGraph = async ({ saved, opening, pm, proof, authors, path, authority
       signal.addEventListener("abort", () => ws.close(), { once: true });
       await new Promise((resolve, reject) => {
         ws.onopen = resolve;
-        ws.onerror = () => reject(Error("loopback connection failed"));
+        ws.onerror = ws.onclose = () => reject(Error("loopback connection failed"));
       });
       const socket = graphSocket(ws, {
         reserve: header => window.replica("reserve", [...header]),
@@ -72,7 +85,27 @@ window.mountGraph = async ({ saved, opening, pm, proof, authors, path, authority
           return { batch, header: new Uint8Array(header) };
         },
       });
-      const { start, target, signature } = await window.replica("join", resume);
+      // The socket can close before openGraphLive receives its link. Fence
+      // that pending callback as well as any authentication result that
+      // resolves after a newer connection has taken over.
+      const cancelled = AbortSignal.any([signal, socket.signal]);
+      let abort;
+      const lost = new Promise((_, reject) => {
+        abort = () => reject(Error("disconnected during join"));
+        cancelled.addEventListener("abort", abort, { once: true });
+      });
+      let reply;
+      try {
+        cancelled.throwIfAborted();
+        reply = await Promise.race([window.replica("join", resume), lost]);
+        cancelled.throwIfAborted();
+      } catch (error) {
+        socket.close();
+        throw error;
+      } finally {
+        cancelled.removeEventListener("abort", abort);
+      }
+      const { start, target, signature } = reply;
       approval = signature;
       let offset = start.start;
       return { ...socket, start, target, async page() {

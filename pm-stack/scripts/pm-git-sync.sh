@@ -29,8 +29,25 @@
 #   Agents and scheduled sessions whose cwd is this clone kept dropping
 #   ledgers, logs and dashboards here (#5209, #5389, #5562, #8170, and
 #   three stalls on 2026-11-17/19/20), and every one stopped the laptop
-#   behind main until someone moved the file by hand. Nothing is deleted:
-#   the file keeps its content and mtime in the quarantine folder.
+#   behind main until someone moved the file by hand. A moved file
+#   keeps its content and mtime in the quarantine folder.
+# - Registered worktrees are NEVER moved aside (#32978): a worktree
+#   inside this clone (lane campaigns keep them under .worktrees/) is
+#   another checkout, not stray files. Before this exclusion the move
+#   swallowed whole worktree trees — 21G of active lane checkouts in
+#   one pass on 2026-12-26. Untracked paths inside a registered
+#   worktree (from git worktree list, collected below) and anything
+#   under the .worktrees/ root are skipped, and .worktrees/ is in the
+#   repo .gitignore as a second line of defence.
+# - Quarantine entries are kept for a bounded time (#32978): at the
+#   end of every successful run, stamp directories older than
+#   $PM_GIT_SYNC_QUARANTINE_RETENTION_DAYS (default 30) are deleted,
+#   each deletion logged. Before this policy the quarantine only ever
+#   grew — "nothing is deleted" was the whole retention policy.
+# - A single run whose moves total more than
+#   $PM_GIT_SYNC_QUARANTINE_ALERT_BYTES (default 1073741824 = 1 GiB)
+#   logs an ALERT naming the total and the largest paths moved
+#   (#32978): a multi-gigabyte move is never routine.
 # - Empty commits that only this clone has are MOVED ASIDE when they
 #   are what stops the pull (2026-11-22). A system rebuild leaves an
 #   empty "<host> <generation>" marker commit on this clone's main
@@ -57,6 +74,54 @@ cd "$REPO" || {
   echo "pm-git-sync: ALERT (#12520) FAIL cannot cd $REPO — not pulling; merged changes stop deploying until this is resolved"
   exit 1
 }
+# Quarantine knobs (#32978): how long a quarantine entry is kept, and
+# how large one run's moves may get before they are alerted on. Both
+# are read once here so a bad value is named before any work runs; a
+# bad value disables just that feature for the run, never the sync.
+QUARANTINE_ROOT="${PM_GIT_SYNC_QUARANTINE:-$HOME/backups/pm-git-sync-quarantine}"
+RETENTION_DAYS="${PM_GIT_SYNC_QUARANTINE_RETENTION_DAYS:-30}"
+ALERT_BYTES="${PM_GIT_SYNC_QUARANTINE_ALERT_BYTES:-1073741824}"
+case "$RETENTION_DAYS" in
+'' | *[!0-9]*)
+  echo "pm-git-sync: WARNING PM_GIT_SYNC_QUARANTINE_RETENTION_DAYS='$RETENTION_DAYS' is not a non-negative integer; quarantine pruning is disabled for this run"
+  RETENTION_DAYS=""
+  ;;
+esac
+case "$ALERT_BYTES" in
+'' | *[!0-9]*)
+  echo "pm-git-sync: WARNING PM_GIT_SYNC_QUARANTINE_ALERT_BYTES='$ALERT_BYTES' is not a non-negative integer; the large-move alert is disabled for this run"
+  ALERT_BYTES=""
+  ;;
+esac
+# Delete quarantine stamp directories older than the retention age.
+# Only directories this script creates (named <UTC stamp>-<pid>) are
+# eligible; anything else in the root is left alone. Every deletion is
+# logged; a failure is a warning, never a failed sync.
+prune_quarantine() {
+  [ -n "$RETENTION_DAYS" ] || return 0
+  [ -d "$QUARANTINE_ROOT" ] || return 0
+  local now cutoff entry name mtime size
+  now="$(date +%s)"
+  cutoff=$((now - RETENTION_DAYS * 86400))
+  for entry in "$QUARANTINE_ROOT"/*; do
+    [ -d "$entry" ] || continue
+    name="$(basename "$entry")"
+    case "$name" in
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z-*) ;;
+    *) continue ;;
+    esac
+    mtime="$(stat -c %Y -- "$entry" 2>/dev/null || echo 0)"
+    case "$mtime" in '' | *[!0-9]*) continue ;; esac
+    [ "$mtime" -lt "$cutoff" ] || continue
+    size="$(du -sb -- "$entry" 2>/dev/null | cut -f1)"
+    if rm -rf -- "$entry"; then
+      echo "pm-git-sync: pruned quarantine entry $name (${size:-unknown} bytes, older than $RETENTION_DAYS days)"
+    else
+      echo "pm-git-sync: WARNING could not prune quarantine entry $entry — it stays for the next run"
+    fi
+  done
+  return 0
+}
 # A second registered worktree on main can hold the shared deploy branch
 # away from the primary clone. Report it on every timer cycle so the
 # condition is visible in the journal without changing the sync decision.
@@ -71,12 +136,16 @@ if [ -z "$toplevel" ] || [ "$(cd "$toplevel" 2>/dev/null && pwd -P)" != "$(pwd -
 fi
 primary_worktree="$(pwd -P)"
 worktree_path=""
+all_worktrees=()
 # -z: a worktree path may contain a newline, which the plain
 # porcelain form would split into forged journal lines and a
 # mis-associated branch record (#12520). %q keeps the alert one line.
 while IFS= read -r -d '' line; do
   case "$line" in
-  "worktree "*) worktree_path="${line#worktree }" ;;
+  "worktree "*)
+    worktree_path="${line#worktree }"
+    all_worktrees+=("$worktree_path")
+    ;;
   "branch refs/heads/main")
     if [ "$worktree_path" != "$primary_worktree" ]; then
       printf 'pm-git-sync: ALERT (#8170) registered worktree holds main: %q\n' "$worktree_path"
@@ -85,6 +154,48 @@ while IFS= read -r -d '' line; do
   "") worktree_path="" ;;
   esac
 done < <(git worktree list --porcelain -z)
+# Repo-relative prefixes whose untracked files are never this clone's
+# strays (#32978): every registered worktree inside the clone, plus
+# the .worktrees/ root itself (a lane worktree can sit there briefly
+# before it is registered, and a registration can outlive its tree).
+worktree_prefixes=(".worktrees")
+for wt in "${all_worktrees[@]}"; do
+  case "$wt" in
+  "$primary_worktree") ;;
+  "$primary_worktree"/*) worktree_prefixes+=("${wt#"$primary_worktree"/}") ;;
+  esac
+done
+in_worktree() {
+  local p="$1" prefix
+  for prefix in "${worktree_prefixes[@]}"; do
+    case "$p" in
+    "$prefix" | "$prefix"/*) return 0 ;;
+    esac
+  done
+  return 1
+}
+# Read newline-separated repo-relative paths on stdin; print those
+# that are not inside a registered worktree.
+filter_non_worktree() {
+  local p
+  while IFS= read -r p; do
+    in_worktree "$p" || printf '%s\n' "$p"
+  done
+}
+# git status counterpart of filter_non_worktree: drop lines whose
+# path is a worktree prefix or under one (status collapses a nested
+# worktree to a single "?? <dir>/" entry).
+filter_status() {
+  local line p
+  while IFS= read -r line; do
+    p="${line:3}"
+    case "$p" in
+    '"'*) p="${p#\"}"; p="${p%\"}" ;;
+    esac
+    p="${p%/}"
+    in_worktree "$p" || printf '%s\n' "$line"
+  done
+}
 branch="$(git branch --show-current)"
 if [ -z "$branch" ]; then
   # Detached HEAD (#13126 aggravator, 2026-11-23): a lane verification
@@ -107,17 +218,29 @@ fi
 # An untracked .gitignore holds ignore rules for the files beside it;
 # moving it would turn those ignored files into untracked ones. Refuse as
 # before and let a human/agent decide what that ignore file is for.
-untracked_ignores="$(git ls-files --others --exclude-standard -- ':(glob)**/.gitignore')"
+untracked_ignores="$(git ls-files --others --exclude-standard -- ':(glob)**/.gitignore' | filter_non_worktree)"
 if [ -n "$untracked_ignores" ]; then
   echo "pm-git-sync: ALERT (#12520) FAIL $REPO has untracked .gitignore file(s) — not moving or pulling; merged changes stop deploying until this is resolved:"
   echo "$untracked_ignores"
   exit 1
 fi
-if [ -n "$(git ls-files --others --exclude-standard | head -n 1)" ]; then
-  QUARANTINE_ROOT="${PM_GIT_SYNC_QUARANTINE:-$HOME/backups/pm-git-sync-quarantine}"
+if [ -n "$(git ls-files --others --exclude-standard | filter_non_worktree | head -n 1)" ]; then
   qdir="$QUARANTINE_ROOT/$(date -u +%Y%m%dT%H%M%SZ)-$$"
   moved=0
+  moved_bytes=0
+  moved_sizes=()
+  skipped=0
   while IFS= read -r -d '' path; do
+    # A registered worktree's files are that checkout's own business
+    # (#32978): count them and leave every one in place.
+    if in_worktree "$path"; then
+      skipped=$((skipped + 1))
+      continue
+    fi
+    size="$(stat -c %s -- "$path" 2>/dev/null || echo 0)"
+    case "$size" in '' | *[!0-9]*) size=0 ;; esac
+    moved_bytes=$((moved_bytes + size))
+    moved_sizes+=("$size $path")
     dest="$qdir/$path"
     # The quarantine path is predictable (stamp + pid): a pre-planted
     # symlink at the root, the stamp dir, or any destination directory
@@ -156,10 +279,19 @@ if [ -n "$(git ls-files --others --exclude-standard | head -n 1)" ]; then
     printf 'pm-git-sync: moved untracked %q -> %q\n' "$path" "$dest"
     moved=$((moved + 1))
   done < <(git ls-files --others --exclude-standard -z)
-  echo "pm-git-sync: moved $moved untracked file(s) out of $REPO into $qdir"
-  if [ -n "$(git status --porcelain)" ]; then
+  echo "pm-git-sync: moved $moved untracked file(s) ($moved_bytes bytes) out of $REPO into $qdir"
+  if [ "$skipped" -gt 0 ]; then
+    echo "pm-git-sync: left $skipped untracked file(s) inside registered worktrees in place (#32978)"
+  fi
+  if [ -n "$ALERT_BYTES" ] && [ "$moved_bytes" -gt "$ALERT_BYTES" ]; then
+    # <4> is the journal priority prefix (warning): a move this large
+    # must surface above the routine per-file lines.
+    echo "<4>pm-git-sync: ALERT (#32978) one quarantine move took $moved file(s), $moved_bytes bytes, over the $ALERT_BYTES-byte alert threshold; largest moved paths:"
+    printf '%s\n' "${moved_sizes[@]}" | sort -rn | head -n 5 | sed 's/^/pm-git-sync:   /'
+  fi
+  if [ -n "$(git status --porcelain | filter_status)" ]; then
     echo "pm-git-sync: ALERT (#12520) FAIL $REPO still dirty after moving untracked files — not pulling; merged changes stop deploying until this is resolved. Dirty paths:"
-    git status --porcelain
+    git status --porcelain | filter_status
     exit 1
   fi
 fi
@@ -171,6 +303,7 @@ current="$(git rev-parse HEAD)"
 remote="$(git rev-parse origin/main)"
 if [ "$current" = "$remote" ]; then
   echo "pm-git-sync: ok clean main, up to date at $current"
+  prune_quarantine
   exit 0
 fi
 ahead="$(git rev-list --count origin/main..HEAD)"
@@ -256,6 +389,7 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -gt 0 ]; then
     exit 1
   fi
   echo "pm-git-sync: moved $ahead empty commit(s) aside; updated $current -> $remote"
+  prune_quarantine
   exit 0
 fi
 if [ "$ahead" -gt 0 ] && [ "$behind" -eq 0 ]; then
@@ -265,6 +399,7 @@ if [ "$ahead" -gt 0 ] && [ "$behind" -eq 0 ]; then
   # keeper that stopped pushing is visible instead of silent.
   echo "pm-git-sync: ALERT (#12520) $REPO main is $ahead commit(s) ahead of origin/main and not behind; the hourly keeper should push:"
   git log --oneline origin/main..HEAD
+  prune_quarantine
   exit 0
 fi
 if ! git pull --ff-only origin main; then
@@ -272,3 +407,4 @@ if ! git pull --ff-only origin main; then
   exit 1
 fi
 echo "pm-git-sync: updated $current -> $(git rev-parse HEAD)"
+prune_quarantine
