@@ -224,13 +224,13 @@ impl HashProfile {
         match self {
             Self::RawBlake3_256 => Ok(*blake3::hash(bytes).as_bytes()),
             Self::AtlasChunkSha256Utf8 => {
+                use sha2::Digest as _;
                 if std::str::from_utf8(bytes).is_err() {
                     return Err(IdShapeError::InvalidProfileParameters {
                         profile: self,
                         detail: "atlas-chunk-sha256-utf8 is defined over UTF-8 text",
                     });
                 }
-                use sha2::Digest as _;
                 let digest = sha2::Sha256::digest(bytes);
                 let mut out = [0u8; DIGEST_BYTES];
                 out.copy_from_slice(&digest);
