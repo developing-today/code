@@ -82,7 +82,7 @@ Two `id` tracks, three fleet changes, one rule for decisions.
 | ---------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------- |
 | Hosted worlds v1 and discovery                       | Phase 14's first implementation items; they need F12.10 and F12.12 to hold under load | #6276, #10695, #10706, #10708, #10709 |
 | Agents-in-worlds spike                               | The differentiating spike named in the Phase 14 decision                              | #6300, #7913, #7914, #7916, #7917     |
-| Phase 13 shells: tiers, kitty keyboard, native shell | Wait behind Phase 12 foundations per the `id` roadmap                                 | #786, #787, #788                      |
+| Android, ESP32, native GUI and TUI                   | Phase 13 native shell #788 landed; the remaining platform issues can now be sliced    | #7938, #5783, #1071, #1072            |
 | Remaining #9106 rows, in the recorded sequence       | After the Track B slice proves the path                                               | #9106, #9112                          |
 
 ### Later (kept, with the trigger that starts each)
@@ -98,7 +98,6 @@ Nothing here is dropped. In-flight PRs in these lines are shepherded to merge or
 | Serverless edition, store abstraction     | Hosted worlds v1 running                                    | #5524, #9080, #9082, #5681          |
 | Importers (Notion, Joplin)                | Notes model implemented                                     | #6513, #8419, #7675                 |
 | Spill v2                                  | F12.12 target met                                           | #7572, #7573, #7574                 |
-| Android, ESP32, Bevy, native GUI and TUI  | Phase 13 native shell (#788) landed                         | #7938, #5783, #5781, #1071, #1072   |
 | Phase 14 v2 to v4 outlines                | The matching v1 is implemented                              | The open outlines under #6312       |
 | Crate splits outside `pkgs/id`            | A Now or Next item needs the split                          | #8977, #8954 to #8969               |
 | New fleet and PM-stack features           | Names the scoreboard row it moves (rule F6)                 | #1184, #1340, #1352                 |
@@ -325,6 +324,7 @@ To undo: revert the plan's PR. The skills are additive and are loaded by descrip
 
 ## Progress
 
+- 2026-12-03: Phase 13 native shell #788 closed, firing the Later trigger for the Android/ESP32/native-client line. Moved the remaining open issues (#7938, #5783, #1071, #1072) to Next; Bevy design #5781 is already closed. PR #18694 starts the #5783 software slice with the bounded fake-device journal and reconnect gap oracle.
 - 2026-12-02: The Phase 12 exit audit re-run #4 (A1, #12231) records 8 met / 1 not met / 0 unmeasured. Row 6 measured p99 2.018 ms against the 50 ms target in `cargo bench --bench world_bench --no-run` plus `--only many_worlds` (fleet run 46471868967); row 1 measured 556 s against the 300 s target in run 46482625771. Audit record: [re-run #4](../doc/2026-12-02T07-05-00Z_phase_id_phase12_exit_audit_rerun/2026-12-02T07-05-00Z_phase_id_phase12_exit_audit_rerun.md). The `id/v0.12.0` tag remains uncreated while row 1 is unmet.
 - 2026-12-02: Correction after the reference-machine review and merged A1 re-run #4 in PR #18332: the prior same-day entry counted a fleet-runner result that does not settle the reference-laptop criterion. Current audit: 7 met / 2 not met / 0 unmeasured; the reference-laptop p99 is 426.224 ms, and run 46825702656 measured the five-minute path at 568 s. [Current audit](../doc/2026-12-02T07-20-00Z_phase_id_phase12_exit_audit_rerun/2026-12-02T07-20-00Z_phase_id_phase12_exit_audit_rerun.md). #12231 and #557 are open again; the tag remains uncreated.
 - 2026-12-02: PR #18345 makes the five-minute path pass row 1: `bash pkgs/id/scripts/five-minute-path.sh --ref agent-next-23-local/12231-row1-cold-build` completed in 168 s (Fleet run 46846518306), using the disposable bootstrap profile. Re-run #6 records 8 met / 1 not met; row 6 still fails the reference-laptop p99 target. #12231 and #557 remain open, and `id/v0.12.0` is untagged.
