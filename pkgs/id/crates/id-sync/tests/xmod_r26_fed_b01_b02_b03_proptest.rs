@@ -1,3 +1,9 @@
+//! ABI.md drift audit (Run 117, 2026-12-27T02:03:55Z, base_sha 0be9176594cd): pure safe Rust
+//! property-based test suite (`b01_key_lifecycle`, `b02_key_revocation`,
+//! `b03_replay_guard`) with zero `unsafe` blocks, FFI exports, or Roc host shims;
+//! zero drift against `pkgs/id/examples/roc-world/ABI.md` and
+//! `pkgs/id/examples/roc-web-wasm/ABI.md`.
+//! Refs #20792, Refs #20785
 //! Cross-module property-based tests for `b01_key_lifecycle`, `b02_key_revocation`,
 //! and `b03_replay_guard` (Run 26).
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
