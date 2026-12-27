@@ -80,11 +80,16 @@ it.skipIf(!read)("creates, confirms, checkpoints and replays the signed native e
   const native: NativeEvidence = JSON.parse(readFileSync(read, "utf8"));
   const { descriptor: d, initial, checkpoint, opening, batch, header, frame, pm } = native;
   const input = seed();
-  expect(d).toEqual({ schema: "id.collab.descriptor/v1", origin: key(1), owner: input.owner,
+  expect(d.origin).toMatch(/^[a-f0-9]{64}$/);
+  expect(d.origin).not.toBe(key(1));
+  expect(d).toEqual({ schema: "id.collab.descriptor/v1", origin: initial.head, owner: input.owner,
     mode: input.mode, editor: input.editor, classification: input.classification });
-  expect(opening).toMatchObject({ session: "fixture", host: key(4), initialHead: key(1), initialVersion: 0 });
+  expect(opening).toMatchObject({ session: "fixture", host: key(4), initialHead: d.origin, initialVersion: 0 });
   expect(initial.head).toBe(opening.initialHead);
-  expect(checkpoint.head).toBe(key(6));
+  expect(checkpoint.head).toMatch(/^[a-f0-9]{64}$/);
+  expect(checkpoint.head).not.toBe(key(6));
+  expect(checkpoint.head).not.toBe(initial.head);
+  expect(checkpoint.parents).toEqual([d.origin]);
   expect(frame).toEqual(input.frame);
   expect(header.length).toBeGreaterThan(64);
   expect(header.every(n => Number.isInteger(n) && n >= 0 && n <= 255)).toBe(true);
