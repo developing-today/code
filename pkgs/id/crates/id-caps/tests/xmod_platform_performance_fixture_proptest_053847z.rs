@@ -132,7 +132,8 @@ proptest! {
         prop_assert_eq!(signed.evidence.format_version, PERFORMANCE_EVIDENCE_FORMAT_VERSION);
         prop_assert_eq!(signed.evidence.fixture.as_str(), ECS_WORKLOAD_FIXTURE_ID);
         prop_assert_eq!(signed.evidence.fixture_version.as_str(), ECS_WORKLOAD_FIXTURE_VERSION);
-        prop_assert_eq!(signed.evidence.fixture_digest.as_str(), fixture.digest().as_str());
+        let fixture_digest = fixture.digest();
+        prop_assert_eq!(signed.evidence.fixture_digest.as_str(), fixture_digest.as_str());
         prop_assert_eq!(signed.evidence.entity_count, entities);
         prop_assert_eq!(signed.evidence.update_count, entities * updates);
         prop_assert_eq!(signed.evidence.sample_count, 1);
