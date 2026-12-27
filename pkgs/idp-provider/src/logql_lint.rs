@@ -88,18 +88,12 @@ fn split_stages(tail: &str) -> Vec<String> {
                     current.push(c);
                 }
                 '|' => {
-                    // `|=` is a line filter: its pipe is the
-                    // stage separator and the stage text begins
-                    // with `=` — the shape `is_line_filter`
-                    // matches. Keeping the pipe in the stage
-                    // text (`|= "..."`) made the filter
-                    // unrecognisable, so a filter placed before
-                    // a parser stage was still flagged as
-                    // parser-before-filter (#25968).
+                    // `|=` and `!=` are line filters whose
+                    // pipe is part of the operator, not a
+                    // stage separator.
                     if chars.peek() == Some(&'=') {
-                        stages.push(current.trim().to_string());
-                        chars.next();
-                        current = "=".to_string();
+                        current.push(c);
+                        current.push(chars.next().unwrap());
                     } else {
                         stages.push(current.trim().to_string());
                         current = String::new();

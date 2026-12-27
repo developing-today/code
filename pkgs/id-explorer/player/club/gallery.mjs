@@ -8,7 +8,6 @@ import { hasOverride } from "../../community/target.mjs";
 import { classics, gardenListing } from "./classics.mjs";
 import { atlas } from "./atlas.mjs";
 import { gardenPreview } from "./garden.mjs";
-import { createGridCanvas, drawCoverFallback } from "./grid-canvas.mjs";
 
 export const hasInvite = id=>canPair(id,midway.get(id));
 const groups = new Map([
@@ -107,47 +106,38 @@ function button(cls,text,click) {
 // Opening boards are data baked into the release. Rendering these small
 // thumbnails needs no second instance of a game or extra requests for WASM.
 export function thumbnail(id,game,opening,width=240) {
-  const safeWidth=Number.isFinite(width) && width>0 ? Math.max(1,Math.round(width)) : 240;
-  const safeHeight=Math.max(1,Math.round(safeWidth*.6));
-  const scale=Math.max(1,Math.min(3,Math.ceil(safeWidth/480)));
   const holder=elem("div","shelf-cover");
   holder.setAttribute("aria-hidden","true");
-  const info=game||classics.get(id);
+  if (!opening && id!=="garden") return holder;
   const pre=elem("pre");
-  pre.dataset.scale=String(scale);
-  if (id==="garden") {
+  pre.dataset.scale=String(Math.ceil(width/480));
+  if (classics.has(id)) {
+    const art=atlas(id)(opening.view,opening.state,Math.ceil(width/480));
+    if (art) pre.append(art);
+  } else if (id==="garden") {
     const art=elem("canvas");
-    art.width=safeWidth; art.height=safeHeight;
+    art.width=width; art.height=Math.round(width*.6);
     gardenPreview(art);
     pre.append(art);
-  } else if (classics.has(id) && opening) {
-    const art=atlas(id)(opening.view,opening.state,scale);
-    if (art) pre.append(art);
-  } else if (id==="loomdeep" && opening && typeof opening==="object") {
-    try { drawLoom(pre,opening,1,()=>{}); } catch { /* Fall through to stylized cover. */ }
-  } else if (opening) {
+  } else if (id==="loomdeep") drawLoom(pre,opening,1,()=>{});
+  else {
     pre.textContent=opening;
-    if (game?.family) clubBoard()(pre,id,game.family,true);
+    if (game.family) clubBoard()(pre,id,game.family,true);
     else makeTiles(()=>{})(pre,id,true);
   }
-  if (!pre.querySelector("canvas") && typeof opening==="string" && opening.length>0) {
-    try { createGridCanvas(id,null)?.(pre,opening,null,true); } catch { /* Fall through to stylized cover. */ }
-  }
   const source=pre.querySelector("canvas");
-  const image=elem("canvas");
-  image.width=safeWidth;
-  image.height=safeHeight;
-  const ctx=image.getContext("2d");
-  if (ctx) {
-    if (source && source.width>0 && source.height>0) {
-      // No game events, interactive elements or listeners in the cover.
+  if (source) {
+    // No game events, interactive elements or listeners in the cover.
+    const image=elem("canvas");
+    image.width=width;
+    image.height=Math.round(width*.6);
+    const ctx=image.getContext("2d");
+    if (ctx) {
       const scale=Math.min(image.width/source.width,image.height/source.height);
       const w=Math.round(source.width*scale), h=Math.round(source.height*scale);
       ctx.drawImage(source,Math.floor((image.width-w)/2),Math.floor((image.height-h)/2),w,h);
-    } else {
-      drawCoverFallback(ctx,image.width,image.height,id,info,opening);
+      holder.append(image);
     }
-    holder.append(image);
   }
   return holder;
 }

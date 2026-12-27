@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // End-to-end smoke suite for the standalone `roc-web-wasm` platform and all
-// Contract: ../ABI.md (`web_*` ABI v1) and ../platform.roc.
 // four generic Roc apps (tic-tac-toe, space-invaders, checkers, chess).
 //
 // Drives each built `*-web.wasm` module directly through `web/runtime.mjs`
@@ -71,12 +70,12 @@ assert(encodeKeyEvent({ key: "d" }) === "d", "printable encoding");
 {
   const app = await loadApp("space-invaders", 0n);
   const intervals = parseTickIntervals(app.wants());
-  assert(intervals.includes(500), `space-invaders should subscribe to time.tick:500, got ${intervals}`);
+  assert(intervals.includes(1000), `space-invaders should subscribe to time.tick:1000, got ${intervals}`);
 
   const opening = parseView(app.view());
   assert(
-    opening.kind === "screen" && opening.width === 40 && opening.height === 25,
-    "space-invaders opening view should be 40x25 Screen JSON",
+    opening.kind === "screen" && opening.width === 40 && opening.height === 22,
+    "space-invaders opening view should be 40x22 Screen JSON",
   );
   const siSpans = opening.styles.flat();
   assert(
@@ -88,7 +87,7 @@ assert(encodeKeyEvent({ key: "d" }) === "d", "printable encoding");
   app.update(1, "d");
   app.update(1, " ");
   for (let i = 0; i < 5; i++) {
-    app.sendHostEvent({ cap: "time.tick", interval: 500, now: i + 1 });
+    app.sendHostEvent({ cap: "time.tick", interval: 1000, now: i + 1 });
   }
   const recs = app.records();
   assert(

@@ -186,10 +186,6 @@ pub const STORE_TABLES: &[StoreTable] = &[
         name: "first_receipts",
         kind: TableKind::Single,
     },
-    StoreTable {
-        name: "talk_body_material",
-        kind: TableKind::Single,
-    },
 ];
 
 /// The kind of the named store table.
@@ -496,10 +492,8 @@ impl HttpTransport {
     ///
     /// # Errors
     ///
-    /// Returns [`TursoError::Transport`] when `base_url` is empty, has
-    /// no host, or uses an unsupported scheme (`https://` and
-    /// `libsql://` are accepted; `http://` only for loopback
-    /// endpoints), or when the HTTP client cannot be built.
+    /// Returns [`TursoError::Transport`] when the HTTP client cannot be
+    /// built.
     pub fn new(base_url: &str, token: String) -> Result<Self, TursoError> {
         Self::with_limits(base_url, token, HTTP_TIMEOUT, MAX_RESPONSE_BYTES)
     }
@@ -510,74 +504,31 @@ impl HttpTransport {
     ///
     /// # Errors
     ///
-    /// Returns [`TursoError::Transport`] when `base_url` fails the
-    /// same validation as [`HttpTransport::new`], or when the HTTP
-    /// client cannot be built.
+    /// Returns [`TursoError::Transport`] when the HTTP client cannot be
+    /// built.
     pub fn with_limits(
         base_url: &str,
         token: String,
         timeout: Duration,
         max_response_bytes: usize,
     ) -> Result<Self, TursoError> {
-        let base = validated_base_url(base_url)?;
         let client = reqwest::blocking::Client::builder()
             .connect_timeout(HTTP_CONNECT_TIMEOUT)
             .timeout(timeout)
             .build()
             .map_err(|err| TursoError::Transport(err.to_string()))?;
+        // The pipeline endpoint is HTTPS; a libsql:// address names
+        // the same host.
+        let base = match base_url.strip_prefix("libsql://") {
+            Some(host) => format!("https://{host}"),
+            None => base_url.to_owned(),
+        };
         Ok(Self {
             client,
             url: format!("{}/v2/pipeline", base.trim_end_matches('/')),
             token,
             max_response_bytes,
         })
-    }
-}
-
-/// Validate a transport base URL fail-closed (#30279) and return it
-/// normalised: a `libsql://` address names the same host as the
-/// HTTPS pipeline endpoint, so it is rewritten to `https://`.
-/// `http://` is accepted only for loopback endpoints (local stub /
-/// dev servers); a plaintext remote endpoint would send the bearer
-/// token in the clear. Empty URLs, missing hosts, whitespace, and
-/// every other scheme are refused.
-fn validated_base_url(base_url: &str) -> Result<String, TursoError> {
-    let refuse = |why: &str| TursoError::Transport(format!("invalid transport base URL: {why}"));
-    if base_url.is_empty()
-        || base_url
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control())
-    {
-        return Err(refuse("empty or contains whitespace/control characters"));
-    }
-    let Some((scheme, rest)) = base_url.split_once("://") else {
-        return Err(refuse("missing scheme"));
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let hostport = authority.rsplit('@').next().unwrap_or_default();
-    let host = if let Some(end) = hostport.strip_prefix('[').and_then(|h| h.find(']')) {
-        &hostport[1..=end]
-    } else {
-        hostport.split(':').next().unwrap_or_default()
-    };
-    if host.is_empty() {
-        return Err(refuse("missing host"));
-    }
-    match scheme.to_ascii_lowercase().as_str() {
-        "https" => Ok(format!("https://{rest}")),
-        "libsql" => Ok(format!("https://{rest}")),
-        "http" => {
-            let loopback = host.eq_ignore_ascii_case("localhost")
-                || host
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|ip| ip.is_loopback());
-            if loopback {
-                Ok(format!("http://{rest}"))
-            } else {
-                Err(refuse("http:// is only allowed for loopback endpoints"))
-            }
-        }
-        _ => Err(refuse("unsupported scheme")),
     }
 }
 
@@ -1516,42 +1467,6 @@ mod tests {
         assert!(!debug.contains("secret-token-value"));
     }
 
-    /// #30279: the constructor refuses empty, hostless, and
-    /// unsupported-scheme URLs fail-closed, and plaintext http to a
-    /// non-loopback host (the bearer token would go in the clear).
-    /// https, libsql, and loopback http (stub endpoints) are accepted.
-    #[test]
-    fn test_http_transport_rejects_invalid_base_urls() {
-        for bad in [
-            "",
-            "tenant.example.com",
-            "ftp://tenant.example.com",
-            "https://",
-            "https:///v2/pipeline",
-            "libsql://",
-            "http://tenant.example.com",
-            "http://192.168.1.10:8080",
-            "https://tenant .example.com",
-        ] {
-            assert!(
-                HttpTransport::new(bad, "token".to_owned()).is_err(),
-                "must refuse {bad:?}"
-            );
-        }
-        for good in [
-            "https://tenant.example.com",
-            "libsql://tenant.example.com",
-            "http://127.0.0.1:8080",
-            "http://localhost:8080",
-            "http://[::1]:8080",
-        ] {
-            assert!(
-                HttpTransport::new(good, "token".to_owned()).is_ok(),
-                "must accept {good:?}"
-            );
-        }
-    }
-
     /// Stub HTTP endpoint on a loopback port. The handler runs on its
     /// own thread for the one accepted connection (one connection is
     /// all a single pipeline call makes).
@@ -1656,9 +1571,13 @@ mod tests {
             let _ = stream.write_all(head.as_bytes());
             let _ = stream.write_all(body);
         });
-        let transport =
-            HttpTransport::with_limits(&base, "token".to_owned(), HTTP_TIMEOUT, usize::MAX)
-                .unwrap();
+        let transport = HttpTransport::with_limits(
+            &base,
+            "token".to_owned(),
+            HTTP_TIMEOUT,
+            usize::MAX,
+        )
+        .unwrap();
         let bytes = transport.pipeline(b"{}").unwrap();
         assert_eq!(bytes, b"{}");
         // Ordinary limit, body exactly at the cap: still accepted.

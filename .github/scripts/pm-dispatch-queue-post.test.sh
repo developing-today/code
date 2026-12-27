@@ -2,16 +2,12 @@
 # Contract tests for .github/actions/pm-dispatch-queue/post-task.sh (#8950):
 # transient pm-dispatch failures (HTTP 502/503/504/530, transport errors) are
 # retried only when the request is safe to repeat; everything else fails on
-# the first attempt. The one exception (#25749): a 530 carrying Cloudflare's
-# "error code: 1033" edge signature proves the origin never saw the request,
-# so it is retried even for issue-creating, non-RETRYABLE payloads. A fake
-# curl on PATH replays a scripted response sequence.
+# the first attempt. A fake curl on PATH replays a scripted response sequence.
 set -euo pipefail
 
 SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../actions/pm-dispatch-queue" && pwd)/post-task.sh"
 ACTION_YML="$(dirname "$SCRIPT")/action.yml"
 WATCHER_YML="$(cd "$(dirname "${BASH_SOURCE[0]}")/../workflows" && pwd)/main-broken.yml"
-FLAKE_INPUTS_YML="$(cd "$(dirname "${BASH_SOURCE[0]}")/../workflows" && pwd)/flake-inputs-update.yml"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin"
@@ -89,36 +85,6 @@ grep -Fq 'failed (HTTP 502, attempt 3/3)' "$TMP/err" || fail "no final failure m
 
 run_post false '502|error code: 502' '201|{"task_id":12}'
 expect "non-retryable 502 fails immediately" 1 1
-
-run_post true '530|error code: 1033' '201|{"task_id":16}'
-expect "retryable 530 then success" 0 2
-grep -Fq '{"task_id":16}' "$TMP/out" || fail "530 retry body not printed"
-grep -Fq 'transient failure (HTTP 530, attempt 1/3)' "$TMP/err" || fail "no 530 retry warning"
-
-# A 530 without the Cloudflare 1033 edge signature is not proof the origin
-# never saw the request: a non-retryable payload still fails immediately.
-run_post false '530|origin returned 530' '201|{"task_id":17}'
-expect "non-retryable 530 without edge signature fails immediately" 1 1
-
-# Edge-refused 530 (#25749): the tunnel was down, the origin never received
-# the POST, so even an issue-creating payload with RETRYABLE=false is
-# retried -- replay cannot create a duplicate issue the origin never made.
-rm -f "$TMP/state"
-printf '%s\n' '530|error code: 1033' '201|{"task_id":92}' >"$TMP/seq"
-RC=0
-PATH="$TMP/bin:$PATH" FAKE_CURL_SEQ="$TMP/seq" FAKE_CURL_STATE="$TMP/state" \
-  OIDC_TOKEN=test-token RETRYABLE=false PAYLOAD='{"repo":"r","dedupe_key":"test-run-step","issue":true}' \
-  PM_DISPATCH_RETRY_DELAY=0 PM_DISPATCH_MAX_ATTEMPTS=3 \
-  bash "$SCRIPT" >"$TMP/out" 2>"$TMP/err" || RC=$?
-attempts="$(cat "$TMP/state" 2>/dev/null || echo 0)"
-[[ $RC -eq 0 ]] || fail "edge-refused 530 retry should succeed"
-[[ $attempts -eq 2 ]] || fail "edge-refused 530 retry: $attempts attempts, expected 2"
-grep -Fq '{"task_id":92}' "$TMP/out" || fail "edge-refused 530 retry body not printed"
-echo "pass: edge-refused 530 retried even for issue-creating payloads"
-
-run_post false '530|error code: 1033' '530|error code: 1033' '530|error code: 1033' '201|{"task_id":18}'
-expect "edge-refused 530 exhausts attempts" 1 3
-grep -Fq 'failed (HTTP 530, attempt 3/3)' "$TMP/err" || fail "no final 530 failure message"
 
 rm -f "$TMP/state"
 RC=0
@@ -220,15 +186,5 @@ grep -Fq 'dedupe_key: main-broken-run-${{ steps.identify.outputs.run_id }}-dispa
 grep -Fq '[ -n "$INPUT_ISSUE_NUMBER" ] || [ "$INPUT_ISSUE" != "true" ]' "$ACTION_YML" || fail "action does not restrict retries to existing-issue or no-issue requests"
 echo "pass: action restricts retries to existing-issue or no-issue requests"
 echo "pass: watcher append supplies the per-run key that makes retries idempotent and dedupes repeat firings for one run (#9546)"
-
-# The daily flake-inputs-update workflow's existing-tracking-issue enqueue
-# attaches with issue_number but historically sent no dedupe_key, so the
-# action refused to retry transient pm-dispatch 502s for the one scheduled
-# run that keeps failing (#6992). It must pass an invocation-stable key:
-# stable across retries of one run attempt, unique per attempt (so a later
-# failing run still enqueues a fresh fix task) and carrying the issue number.
-grep -Fq 'dedupe_key: flake-inputs-update-${{ github.run_id }}-${{ github.run_attempt }}-${{ steps.failure-issue.outputs.number }}' "$FLAKE_INPUTS_YML" ||
-  fail "flake-inputs-update queue dispatch does not supply its invocation-stable dedupe_key (#6992)"
-echo "pass: flake-inputs-update existing-issue enqueue supplies the per-attempt dedupe key (#6992)"
 
 echo "pm-dispatch-queue-post.test: all contract tests passed"

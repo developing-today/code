@@ -14,7 +14,7 @@
 /// so rows sort by kind, then by value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
-    /// An Iroh endpoint key (the `EndpointId` of abuse.rs): refuse the peer's
+    /// An Iroh endpoint key (the EndpointId of abuse.rs): refuse the peer's
     /// new sessions, blob serving, and gossip subscriptions.
     PeerKey,
     /// An IP address, enforced at the listener only (best-effort).
@@ -24,24 +24,19 @@ pub enum BlockKind {
 }
 
 impl BlockKind {
-    /// The kind's tag byte.
-    ///
-    /// The tag leads the row key in `blocks`, so rows sort by kind,
-    /// then by value.
-    pub const fn tag(self) -> u8 {
+    pub fn tag(self) -> u8 {
         match self {
-            Self::PeerKey => 0,
-            Self::Ip => 1,
-            Self::TopicTag => 2,
+            BlockKind::PeerKey => 0,
+            BlockKind::Ip => 1,
+            BlockKind::TopicTag => 2,
         }
     }
 
-    /// The kind named by tag byte `tag`, or `None` for an unknown byte.
-    pub const fn from_tag(tag: u8) -> Option<Self> {
+    pub fn from_tag(tag: u8) -> Option<Self> {
         match tag {
-            0 => Some(Self::PeerKey),
-            1 => Some(Self::Ip),
-            2 => Some(Self::TopicTag),
+            0 => Some(BlockKind::PeerKey),
+            1 => Some(BlockKind::Ip),
+            2 => Some(BlockKind::TopicTag),
             _ => None,
         }
     }
@@ -73,8 +68,8 @@ impl BlockLookup {
     /// The bool verdict: only a definite block blocks. An indeterminate
     /// lookup fails open, exactly as the bool seam always has.
     #[must_use]
-    pub const fn is_blocked(&self) -> bool {
-        matches!(self, Self::Blocked)
+    pub fn is_blocked(&self) -> bool {
+        matches!(self, BlockLookup::Blocked)
     }
 }
 
@@ -92,11 +87,11 @@ pub enum BlockLookupFailure {
 impl BlockLookupFailure {
     /// The failure's operator-facing label, for logs and diagnostics.
     #[must_use]
-    pub const fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
-            Self::Corrupt => "corrupt block row",
-            Self::Storage => "block storage read failed",
-            Self::Unavailable => "block list unavailable",
+            BlockLookupFailure::Corrupt => "corrupt block row",
+            BlockLookupFailure::Storage => "block storage read failed",
+            BlockLookupFailure::Unavailable => "block list unavailable",
         }
     }
 }
@@ -156,28 +151,8 @@ pub trait BlockList: std::fmt::Debug + Send + Sync + 'static {
     }
 
     /// The [`BlockLookup`] form of [`BlockList::ip_blocked`].
-    ///
-    /// For dual-stack IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`), checks
-    /// both the literal IPv6 form and the mapped IPv4 form so an IPv4 block
-    /// cannot be bypassed over an IPv6 dual-stack socket.
     fn ip_lookup(&self, ip: &std::net::IpAddr) -> BlockLookup {
-        let primary = self.lookup(BlockKind::Ip, ip.to_string().as_bytes());
-        if matches!(primary, BlockLookup::Blocked) {
-            return BlockLookup::Blocked;
-        }
-        if let std::net::IpAddr::V6(v6) = ip
-            && let Some(v4) = v6.to_ipv4_mapped()
-        {
-            let mapped = self.lookup(BlockKind::Ip, v4.to_string().as_bytes());
-            if matches!(mapped, BlockLookup::Blocked) {
-                return BlockLookup::Blocked;
-            }
-            if matches!(primary, BlockLookup::Indeterminate(_)) {
-                return primary;
-            }
-            return mapped;
-        }
-        primary
+        self.lookup(BlockKind::Ip, ip.to_string().as_bytes())
     }
 
     /// Whether the endpoint with this 32-byte key is blocked.
@@ -194,18 +169,9 @@ pub trait BlockList: std::fmt::Debug + Send + Sync + 'static {
 
     /// Whether this IP is blocked. IP rows name the address in its text
     /// form (as the storage tests write them), so the check formats `ip`
-    /// the same way, and also checks the mapped IPv4 form for dual-stack
-    /// IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`).
+    /// the same way.
     fn ip_blocked(&self, ip: &std::net::IpAddr) -> bool {
-        if self.is_blocked(BlockKind::Ip, ip.to_string().as_bytes()) {
-            return true;
-        }
-        if let std::net::IpAddr::V6(v6) = ip
-            && let Some(v4) = v6.to_ipv4_mapped()
-        {
-            return self.is_blocked(BlockKind::Ip, v4.to_string().as_bytes());
-        }
-        false
+        self.is_blocked(BlockKind::Ip, ip.to_string().as_bytes())
     }
 }
 
@@ -216,68 +182,5 @@ impl<T: BlockList + ?Sized> BlockList for std::sync::Arc<T> {
 
     fn lookup(&self, kind: BlockKind, value: &[u8]) -> BlockLookup {
         (**self).lookup(kind, value)
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod tests {
-    use super::*;
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-
-    #[derive(Debug)]
-    struct StaticIpBlocks {
-        blocked: Vec<Vec<u8>>,
-        fail_on: Option<Vec<u8>>,
-    }
-
-    impl BlockList for StaticIpBlocks {
-        fn is_blocked(&self, kind: BlockKind, value: &[u8]) -> bool {
-            kind == BlockKind::Ip && self.blocked.iter().any(|b| b.as_slice() == value)
-        }
-
-        fn lookup(&self, kind: BlockKind, value: &[u8]) -> BlockLookup {
-            if kind == BlockKind::Ip
-                && self
-                    .fail_on
-                    .as_deref()
-                    .is_some_and(|target| target == value)
-            {
-                return BlockLookup::Indeterminate(BlockLookupFailure::Storage);
-            }
-            if self.is_blocked(kind, value) {
-                BlockLookup::Blocked
-            } else {
-                BlockLookup::Unblocked
-            }
-        }
-    }
-
-    #[test]
-    fn ipv4_mapped_ipv6_matches_ipv4_block_entry() {
-        let list = StaticIpBlocks {
-            blocked: vec![b"203.0.113.7".to_vec()],
-            fail_on: None,
-        };
-        let mapped = IpAddr::V6(Ipv4Addr::new(203, 0, 113, 7).to_ipv6_mapped());
-        let other_v6 = IpAddr::V6(Ipv6Addr::LOCALHOST);
-
-        assert!(list.ip_blocked(&mapped));
-        assert_eq!(list.ip_lookup(&mapped), BlockLookup::Blocked);
-        assert!(!list.ip_blocked(&other_v6));
-        assert_eq!(list.ip_lookup(&other_v6), BlockLookup::Unblocked);
-    }
-
-    #[test]
-    fn ipv4_mapped_ipv6_preserves_indeterminate_when_unblocked() {
-        let list = StaticIpBlocks {
-            blocked: vec![],
-            fail_on: Some(b"203.0.113.7".to_vec()),
-        };
-        let mapped = IpAddr::V6(Ipv4Addr::new(203, 0, 113, 7).to_ipv6_mapped());
-        assert_eq!(
-            list.ip_lookup(&mapped),
-            BlockLookup::Indeterminate(BlockLookupFailure::Storage)
-        );
     }
 }

@@ -209,10 +209,10 @@ fn set_dir_of(bundle_dir: &Path) -> PathBuf {
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_default();
-        if (name == "roots" || name == "issuers" || name == "leaves")
-            && let Some(parent) = cur.parent()
-        {
-            return parent.to_path_buf();
+        if name == "roots" || name == "issuers" || name == "leaves" {
+            if let Some(parent) = cur.parent() {
+                return parent.to_path_buf();
+            }
         }
         match cur.parent() {
             Some(parent) if parent != cur => cur = parent,
@@ -863,16 +863,20 @@ fn upload_escrow_to_drive_with(
 fn publish_now_flow(bundle_dir: &Path, hosts: &[String]) -> Result<(String, Value, bool)> {
     let cfg = crate::publish_live::LiveConfig::from_env();
     let mut text = String::new();
-    let apply = crate::publish_live::publish_both(bundle_dir, &cfg)?;
-    for report in &apply {
-        text.push_str(&format!(
-            "Publish live apply [{}]: {} uploaded, {} unchanged ({})\n",
-            report.target,
-            report.uploaded.len(),
-            report.unchanged.len(),
-            report.detail
-        ));
-    }
+    let r2 = crate::publish_live::publish_r2(bundle_dir, &cfg)?;
+    text.push_str(&format!(
+        "Publish live apply [r2]: {} uploaded, {} unchanged ({})\n",
+        r2.uploaded.len(),
+        r2.unchanged.len(),
+        r2.detail
+    ));
+    let git = crate::publish_live::publish_git(bundle_dir, &cfg)?;
+    text.push_str(&format!(
+        "Publish live apply [git]: {} uploaded, {} unchanged ({})\n",
+        git.uploaded.len(),
+        git.unchanged.len(),
+        git.detail
+    ));
     let report = crate::publish_live::verify_live(bundle_dir, hosts)?;
     text.push_str(&format!(
         "Publish live verify: {} against {}\n",
@@ -896,7 +900,7 @@ fn publish_now_flow(bundle_dir: &Path, hosts: &[String]) -> Result<(String, Valu
         }
     ));
     let value = json!({
-        "apply": apply,
+        "apply": [r2, git],
         "verify": report,
     });
     Ok((text, value, report.valid))

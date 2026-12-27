@@ -7,12 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#9114`, `#6301`, `#10052`, `#21552`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27, `main` at `09672f844e`):** Two entries triaged at `2ef13b9bbc30` now have landed crate implementations in `pkgs/id/`:
->
-> - **`IDEA-0282` (Packet P5-D, `#22340`):** `pkgs/id/crates/id-core/src/holder_bloom.rs` (`HolderBloom`, `sizing`, `build`, `may_hold`, `encode`, `decode`, `prioritize`) implements the optional negotiated Bloom-filter tail hint for large holder announcements.
-> - **`IDEA-0338` (Packet P5-G, `#22394` / `#10052`):** `pkgs/id/crates/id-caps/src/population_budget.rs` (`PopulationPolicy`, `EventBudget`, `PolicyError`, `PopulationRefusal`, paired with `pkgs/id/crates/id-caps/src/agent_majority.rs`) implements standing-population caps and per-role event-rate budgets for agent-majority worlds.
-> - **Still open:** `IDEA-0287` (per-content-class CRDT evaluation), `IDEA-0283` (ATProto commit-signature/MST), `IDEA-0302` / `IDEA-0327` (Packet P5-C), `IDEA-0308` / `IDEA-0309` (Packet P5-A), `IDEA-0288` (Packet P5-E), `IDEA-0336` (Packet P5-F), `IDEA-0337` (owner-review standing approvals), and `IDEA-0323` (Packet P5-H).
-
 ## 1. Entry Accounting Table (16 Entries)
 
 | Entry ID    | Tier | Disposition                            | Target Packet / Existing Issue / Reason                                                                                               |

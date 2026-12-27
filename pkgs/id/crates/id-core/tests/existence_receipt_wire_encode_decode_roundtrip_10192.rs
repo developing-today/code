@@ -25,10 +25,7 @@ fn signed_ack_encode_decode_roundtrips_and_rejects_truncation_or_trailing() {
 
     let mut trailing = wire.clone();
     trailing.push(0x00);
-    assert_eq!(
-        SignedAck::decode(&trailing).unwrap_err(),
-        AckError::Malformed
-    );
+    assert_eq!(SignedAck::decode(&trailing).unwrap_err(), AckError::Malformed);
 
     assert_eq!(
         SignedAck::decode(&wire[..wire.len() - 1]).unwrap_err(),
@@ -37,8 +34,5 @@ fn signed_ack_encode_decode_roundtrips_and_rejects_truncation_or_trailing() {
 
     let mut bad_domain = wire;
     bad_domain[0] ^= 0xff;
-    assert_eq!(
-        SignedAck::decode(&bad_domain).unwrap_err(),
-        AckError::Malformed
-    );
+    assert_eq!(SignedAck::decode(&bad_domain).unwrap_err(), AckError::Malformed);
 }

@@ -1,4 +1,4 @@
-//! `BlockList` oracle: default `lookup()` derives from `is_blocked()`.
+//! BlockList oracle: default lookup() derives from is_blocked().
 //!
 //! Refs #10192
 
@@ -16,10 +16,7 @@ impl BlockList for StaticTagBlock {
 #[test]
 fn default_lookup_maps_bool_to_definite_outcomes() {
     let list = StaticTagBlock(b"spam");
-    assert_eq!(
-        list.lookup(BlockKind::TopicTag, b"spam"),
-        BlockLookup::Blocked
-    );
+    assert_eq!(list.lookup(BlockKind::TopicTag, b"spam"), BlockLookup::Blocked);
     assert_eq!(
         list.lookup(BlockKind::TopicTag, b"clean"),
         BlockLookup::Unblocked

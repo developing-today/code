@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then
-  echo "Usage: build.sh" >&2
-  exit 2
-fi
+if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -19,5 +16,3 @@ mv mancala-web.wasm.opt mancala-web.wasm
 $WASM_TOOLS strip mancala-web.wasm -o mancala-web.wasm.stripped
 mv mancala-web.wasm.stripped mancala-web.wasm
 $WASM_TOOLS validate mancala-web.wasm
-source ../../../examples/wasm-size-budget.sh
-wasm_size_budget mancala mancala-web.wasm

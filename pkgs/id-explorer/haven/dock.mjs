@@ -60,8 +60,7 @@ export function setupDock(pets,goods) {
   for(let n=1;n<=lastDock;n++) $("number").add(new Option("Dock "+n,n));
   $("number").onchange=()=>{
     dock=choice("number");
-    // A change of dock stays at this cabinet. Copied public invitations stay ordinary links.
-    history.replaceState(null,"",url()+(params.get("cabinet")==="1"?"&cabinet=1":"")+"#dock");
+    history.replaceState(null,"",url()+"#dock");
     links();
     tag=null;
     view=null;

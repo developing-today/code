@@ -140,7 +140,7 @@ pub fn issue(
     let index = claim.check()?;
     let signature = hex_encode(&key.sign(&claim.message()?).to_bytes());
     let value = Signed { claim, signature }.encode()?;
-    property(target, &index, &Value::String(value))
+    property(target, &index, Value::String(value))
 }
 
 /// Verify canonical encoding, the owner's signature, and the outer property
@@ -172,9 +172,7 @@ pub fn verify(obj: &Value) -> Result<Binding> {
     })
 }
 
-/// Fold candidate assertions for exactly one owner and path.
-///
-/// Unrelated,
+/// Fold candidate assertions for exactly one owner and path. Unrelated,
 /// malformed or forged assertions cannot mask an honest answer. Retain all
 /// distinct heads in descriptor ID order so merge order never breaks ties.
 pub fn heads<'a>(
@@ -228,10 +226,7 @@ mod tests {
         assert_eq!(heads([&old, &a, &b, &a, &alt], &owner, path)?, expected);
         assert_eq!(heads([&b, &alt, &a, &old], &owner, path)?, expected);
         assert_eq!(heads([&a, &next, &b], &owner, path)?, [verify(&next)?]);
-        assert_eq!(
-            heads([&a], &owner, "apps/Checkers")?,
-            [] as [crate::portable_graph::names::Binding; 0]
-        );
+        assert!(heads([&a], &owner, "apps/Checkers")?.is_empty());
         Ok(())
     }
 
@@ -242,9 +237,9 @@ mod tests {
         let honest = issue(&signer, "chat", &cid(b"target"), 1, 10)?;
         let binding = verify(&honest)?;
         let mut bad = honest.clone();
-        let mut signed_value: Signed = serde_json::from_str(text(&honest, "value")?)?;
-        signed_value.claim.generation = MAX_SAFE;
-        bad["value"] = json!(signed_value.encode()?);
+        let mut signed: Signed = serde_json::from_str(text(&honest, "value")?)?;
+        signed.claim.generation = MAX_SAFE;
+        bad["value"] = json!(signed.encode()?);
         assert!(verify(&bad).is_err());
         let mut redirected = honest.clone();
         redirected["subject"] = json!(cid(b"other"));
@@ -252,7 +247,7 @@ mod tests {
         let mut renamed = honest.clone();
         renamed["key"] = json!(key(&binding.owner, "other")?);
         assert!(verify(&renamed).is_err());
-        let unsigned = property(&binding.target, text(&honest, "key")?, &json!(true))?;
+        let unsigned = property(&binding.target, text(&honest, "key")?, json!(true))?;
         assert_eq!(
             heads(
                 [&bad, &unsigned, &honest, &redirected, &renamed],

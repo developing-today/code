@@ -31,7 +31,7 @@ use crate::session::{
 };
 use axum::{
     Json,
-    extract::{Form, Path, State},
+    extract::{Form, State},
     http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Response},
 };
@@ -210,117 +210,6 @@ pub async fn links_list(State(st): State<crate::AppState>, headers: HeaderMap) -
     )
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub struct DoorUnlinkParams {
-    pub subject: Option<String>,
-}
-
-/// `POST /account/doors/{provider}/unlink`: unlink a door from the
-/// authenticated account while retaining its identity history. The
-/// identity store makes the ownership and last-door check atomically.
-pub async fn door_unlink(
-    State(st): State<crate::AppState>,
-    Path(provider): Path<String>,
-    headers: HeaderMap,
-    Form(p): Form<DoorUnlinkParams>,
-) -> Response {
-    let flow = match flow_or_503(&st) {
-        Ok(f) => f,
-        Err(resp) => return resp,
-    };
-    let session = match require_session(flow, &headers) {
-        Ok(s) => s,
-        Err(resp) => return resp,
-    };
-    if let Err(resp) = rate_limit(flow, &session) {
-        return resp;
-    }
-    let subject = p.subject.unwrap_or_default();
-    if provider.is_empty() || subject.is_empty() {
-        return denied(
-            flow,
-            "account/unlink",
-            "missing_identity_fields",
-            "",
-            &session.identity_key,
-            StatusCode::BAD_REQUEST,
-            "invalid_request",
-            "provider and subject are required",
-        );
-    }
-    let identity_key = format!("{provider}:{subject}");
-    match flow.identities.unlink_for_account(
-        &provider,
-        &subject,
-        &session.account_id,
-        "established-session",
-    ) {
-        Ok(true) => {}
-        Ok(false) => {
-            let is_own_active = matches!(
-                flow.identities.status(&provider, &subject),
-                Ok(Some(ref status)) if status == "active"
-            ) && matches!(
-                flow.identities.account_id_for(&provider, &subject),
-                Ok(Some(ref account)) if account == &session.account_id
-            );
-            if is_own_active {
-                return denied(
-                    flow,
-                    "account/unlink",
-                    "last_active_identity",
-                    "",
-                    &identity_key,
-                    StatusCode::CONFLICT,
-                    "last_sign_in_door",
-                    "keep at least one active sign-in door on the account",
-                );
-            }
-            return denied(
-                flow,
-                "account/unlink",
-                "identity_not_found",
-                "",
-                &identity_key,
-                StatusCode::NOT_FOUND,
-                "not_found",
-                "no active identity by that provider and subject for this account",
-            );
-        }
-        Err(_) => {
-            return err_json(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "server_error",
-                "identity store unavailable",
-            );
-        }
-    }
-    if flow
-        .audit
-        .record(
-            "account/unlink",
-            "allowed",
-            "identity_unlinked",
-            "",
-            &identity_key,
-        )
-        .is_err()
-    {
-        return err_json(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "server_error",
-            "audit write failed",
-        );
-    }
-    Json(serde_json::json!({
-        "provider": provider,
-        "subject": subject,
-        "account_id": session.account_id,
-        "status": "unlinked",
-    }))
-    .into_response()
-}
-
 fn no_store(mut response: Response) -> Response {
     response.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -329,19 +218,10 @@ fn no_store(mut response: Response) -> Response {
     response
 }
 
-fn html_escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
 /// `GET /account`: small browser page for the authenticated account's
-/// linked-door history and configured door-link actions. The browser reads
-/// the same account-scoped JSON surface as API clients; dynamic values are
-/// inserted with `textContent` so provider subjects can never become markup.
+/// linked-door history. The browser reads the same account-scoped JSON
+/// surface as API clients; dynamic values are inserted with `textContent`
+/// so provider subjects can never become markup.
 pub async fn account_page(State(st): State<crate::AppState>, headers: HeaderMap) -> Response {
     let flow = match flow_or_503(&st) {
         Ok(f) => f,
@@ -372,24 +252,6 @@ pub async fn account_page(State(st): State<crate::AppState>, headers: HeaderMap)
         );
     }
 
-    let link_forms = flow
-        .doors
-        .iter()
-        .filter(|door| door.enabled())
-        .map(|door| {
-            let name = html_escape(&crate::registry::url_encode(door.name()));
-            let label = html_escape(&door.config.display_name);
-            format!(
-                "<form method=\"post\" action=\"/account/doors/{name}/start\"><button type=\"submit\">Link {label}</button></form>"
-            )
-        })
-        .collect::<Vec<_>>();
-    let link_controls = if link_forms.is_empty() {
-        "<p>No federated doors are configured.</p>".to_string()
-    } else {
-        link_forms.join("\n")
-    };
-
     let page = r##"<!doctype html>
 <html lang="en">
 <head>
@@ -401,14 +263,9 @@ pub async fn account_page(State(st): State<crate::AppState>, headers: HeaderMap)
   <main>
     <h1>Sign-in doors</h1>
     <p>Current links and retained sign-in history for this account.</p>
-    <section aria-labelledby="link-door-heading">
-      <h2 id="link-door-heading">Add a sign-in door</h2>
-      <p>Verify with a configured provider to link it to this account.</p>
-      <div id="account-door-link-actions"><!-- account-door-link-forms --></div>
-    </section>
     <p id="account-status" role="status">Loading sign-in history…</p>
     <table>
-      <thead><tr><th scope="col">Provider</th><th scope="col">Identity</th><th scope="col">Status</th><th scope="col">Linked at</th><th scope="col">Unlinked at</th><th scope="col">Actions</th></tr></thead>
+      <thead><tr><th scope="col">Provider</th><th scope="col">Identity</th><th scope="col">Status</th><th scope="col">Linked at</th><th scope="col">Unlinked at</th></tr></thead>
       <tbody id="account-links"></tbody>
     </table>
   </main>
@@ -428,25 +285,6 @@ pub async fn account_page(State(st): State<crate::AppState>, headers: HeaderMap)
             cell.textContent = value == null ? '—' : String(value);
             row.append(cell);
           }
-          const actions = document.createElement('td');
-          if (link.status === 'active') {
-            const form = document.createElement('form');
-            form.method = 'post';
-            form.action = '/account/doors/' + encodeURIComponent(String(link.provider)) + '/unlink';
-            form.addEventListener('submit', (event) => {
-              if (!window.confirm('Unlink this sign-in door?')) event.preventDefault();
-            });
-            const subject = document.createElement('input');
-            subject.type = 'hidden';
-            subject.name = 'subject';
-            subject.value = String(link.subject);
-            const button = document.createElement('button');
-            button.type = 'submit';
-            button.textContent = 'Unlink';
-            form.append(subject, button);
-            actions.append(form);
-          }
-          row.append(actions);
           table.append(row);
         }
         status.textContent = result.links.length ? 'Sign-in history loaded.' : 'No sign-in history yet.';
@@ -455,7 +293,6 @@ pub async fn account_page(State(st): State<crate::AppState>, headers: HeaderMap)
   </script>
 </body>
 </html>"##;
-    let page = page.replace("<!-- account-door-link-forms -->", &link_controls);
     no_store(Html(page).into_response())
 }
 

@@ -24,7 +24,6 @@ BUN_DIRS = {
     "pkgs/id/e2e",
     "pkgs/id/web",
     "pkgs/mcpx/plugin/opencode",
-    "pkgs/pm-search/worker",
     "pm-stack/aggregator",
     "pm-stack/dispatch",
     "pm-stack/dispatch-hosted",

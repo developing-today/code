@@ -1,9 +1,6 @@
 import type { VerifiedWorldRelease } from "./world-http";
 
-export const WORLD_TICKET_PREFIX = "id://ticket/";
-const PREFIX = WORLD_TICKET_PREFIX;
-const textEncoder = new TextEncoder();
-const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+const PREFIX = "id://ticket/";
 const MAX_TEXT_BYTES = 16 * 1024;
 const MAX_CAPABILITY_BYTES = 8 * 1024;
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -35,7 +32,7 @@ export function decodeBrowserWorldTicket(text: string): BrowserWorldTicket {
     throw new Error("Invalid browser world ticket");
   };
   const trimmed = text.trim();
-  if (textEncoder.encode(trimmed).byteLength > MAX_TEXT_BYTES || !trimmed.startsWith(PREFIX)) return fail();
+  if (new TextEncoder().encode(trimmed).byteLength > MAX_TEXT_BYTES || !trimmed.startsWith(PREFIX)) return fail();
   const encoded = trimmed.slice(PREFIX.length);
   let bytes: Uint8Array;
   try {
@@ -45,7 +42,7 @@ export function decodeBrowserWorldTicket(text: string): BrowserWorldTicket {
   }
   let json: string;
   try {
-    json = utf8Decoder.decode(bytes);
+    json = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
     return fail();
   }
@@ -75,7 +72,7 @@ export function decodeBrowserWorldTicket(text: string): BrowserWorldTicket {
     !/^[a-z0-9_-]{1,64}$/.test(world) ||
     typeof capability !== "string" ||
     capability.length === 0 ||
-    textEncoder.encode(capability).byteLength > MAX_CAPABILITY_BYTES ||
+    new TextEncoder().encode(capability).byteLength > MAX_CAPABILITY_BYTES ||
     /\p{Cc}/u.test(capability) ||
     !isEndpointHints(endpointHints)
   ) {
@@ -92,22 +89,11 @@ export function decodeBrowserWorldTicket(text: string): BrowserWorldTicket {
   });
 }
 
-/** Non-throwing ticket decoder for live form and clipboard validation. */
-export function tryDecodeBrowserWorldTicket(text: string): BrowserWorldTicket | null {
-  try {
-    return decodeBrowserWorldTicket(text);
-  } catch {
-    return null;
-  }
-}
-
-/** Return true iff `text` is a valid canonical browser world ticket. */
-export function isBrowserWorldTicketText(text: string): boolean {
-  return tryDecodeBrowserWorldTicket(text) !== null;
-}
-
 /** Compare untrusted ticket release pins only with a successfully verified proof. */
-export function matchesVerifiedWorldTicketRelease(ticket: BrowserWorldTicket, release: VerifiedWorldRelease): boolean {
+export function matchesVerifiedWorldTicketRelease(
+  ticket: BrowserWorldTicket,
+  release: VerifiedWorldRelease,
+): boolean {
   return (
     ticket.moduleHash === release.moduleHash.toLowerCase() &&
     ticket.releaseIdentity === release.releaseIdentity.toLowerCase() &&

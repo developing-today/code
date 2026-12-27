@@ -2,31 +2,16 @@
 // Index contains canonical pixel data plus the public ancestor, if any.
 const namespace='id.sprite-studio';
 const legacy=namespace+'.saved.v1';
-let opening,openedName;
+let opening;
 function database(){
-  const name=namespace+(globalThis.idSaveSuffix||'');
-  if(opening && openedName===name)return opening;
-  // A connection belongs to exactly one local save scope.
-  opening?.then(db=>db.close(),()=>{});
-  openedName=name;
-  const pending=new Promise((resolve,reject)=>{
-    const req=indexedDB.open(name,1);
+  if(!opening)opening=new Promise((resolve,reject)=>{
+    const req=indexedDB.open(namespace+(globalThis.idSaveSuffix||''),1);
     req.onupgradeneeded=()=>req.result.createObjectStore('drawings',{keyPath:'name'});
-    req.onsuccess=()=>{
-      const db=req.result;
-      // A blocked request can still succeed after a retry.
-      if(opening!==pending){db.close();reject(Error('Drawing library changed. Retry.'));return;}
-      const release=()=>{if(opening===pending)opening=null;};
-      db.onversionchange=()=>{release();db.close();};
-      db.onclose=release;
-      resolve(db);
-    };
+    req.onsuccess=()=>resolve(req.result);
     req.onerror=()=>reject(req.error);
     req.onblocked=()=>reject(Error('Close other editor tabs and retry.'));
   });
-  opening=pending;
-  pending.catch(()=>{if(opening===pending)opening=null;});
-  return pending;
+  return opening;
 }
 async function run(write,operation){
   const db=await database();
@@ -34,7 +19,7 @@ async function run(write,operation){
     const tx=db.transaction('drawings',write?'readwrite':'readonly');
     const request=operation(tx.objectStore('drawings'));
     tx.oncomplete=()=>resolve(request.result);
-    tx.onabort=()=>reject(tx.error || request?.error || Error('Drawing transaction failed.'));
+    tx.onabort=()=>reject(tx.error || Error('Drawing transaction failed.'));
   });
 }
 export async function readShelf(){
@@ -46,19 +31,11 @@ export async function readShelf(){
     for(const artwork of old){
       if(!artwork?.name || rows.some(item=>item.name===artwork.name))continue;
       const row={name:artwork.name,artwork};
-      try{
-        await run(true,store=>store.add(row));
-        rows.push(row);
-        globalThis.idSaveChanged?.('sprite',row.name);
-      }catch(error){
-        if(error?.name!=='ConstraintError')throw error;
-        const existing=await run(false,store=>store.get(row.name));
-        if(existing&&!rows.some(item=>item.name===existing.name))rows.push(existing);
-      }
+      await run(true,store=>store.add(row));
+      rows.push(row);
+      globalThis.idSaveChanged?.('sprite',row.name);
     }
-    if(old.length){
-      try{localStorage.removeItem(legacy);}catch{}
-    }
+    if(old.length)localStorage.removeItem(legacy);
   }
   return rows;
 }

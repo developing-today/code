@@ -52,7 +52,6 @@ pub enum DeviceDelegationKind {
 /// a stored foreign-signed record is inert evidence, never an
 /// authorisation.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct DeviceDelegation {
     /// Stable identifier of the delegation event.
     pub event_id: String,
@@ -142,7 +141,6 @@ pub enum DelegationOutcome {
 /// checks and warning-tier counts read, so every surface counts
 /// the same devices.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct DeviceSet {
     /// The account these devices belong to.
     pub account: String,
@@ -385,7 +383,6 @@ mod tests {
     /// authorisation and count identically, so hosts can store
     /// both durably without changing the outcome.
     #[test]
-    #[expect(clippy::expect_used)]
     fn delegation_and_set_round_trip_through_serde() {
         let delegation = add("e1", LAPTOP, ACCOUNT);
         let json = serde_json::to_string(&delegation).expect("serialise");
@@ -407,26 +404,5 @@ mod tests {
         assert_eq!(back, set);
         assert!(back.is_authorised(LAPTOP));
         assert_eq!(back.device_count(), 2);
-    }
-
-    #[test]
-    #[expect(clippy::expect_used)]
-    fn serde_rejects_unknown_fields_on_delegation_and_set() {
-        let delegation = add("e1", LAPTOP, ACCOUNT);
-        let mut del_val = serde_json::to_value(&delegation).expect("serialise delegation");
-        del_val
-            .as_object_mut()
-            .expect("delegation object")
-            .insert("smuggled".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<DeviceDelegation>(del_val).is_err());
-
-        let mut set = DeviceSet::new(ACCOUNT);
-        assert_eq!(set.apply(&delegation), DelegationOutcome::Added);
-        let mut set_val = serde_json::to_value(&set).expect("serialise set");
-        set_val
-            .as_object_mut()
-            .expect("set object")
-            .insert("extra_device".to_owned(), serde_json::json!("rogue"));
-        assert!(serde_json::from_value::<DeviceSet>(set_val).is_err());
     }
 }

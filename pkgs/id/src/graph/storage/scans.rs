@@ -108,7 +108,7 @@ fn test_page_verifies_before_counting_and_preserves_complete_views() -> Result<(
         "order":[{"by":"id","desc":true}]});
     assert_eq!(a.query(&req)?, json!([{"id":last}]));
     b.insert(nodes[1].1.clone())?;
-    b.insert(property(last, "score", &json!(42))?)?;
+    b.insert(property(last, "score", json!(42))?)?;
     let mut req = scan(1);
     constrain(&mut req, "score", json!(42));
     assert_eq!(

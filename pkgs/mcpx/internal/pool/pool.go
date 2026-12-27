@@ -361,23 +361,13 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.mu.Unlock()
 
 			in, err := p.startLane(ctx, legacy, rs)
-			if !legacy {
+			if !legacy && alreadyAttachedRefusal(err) {
 				// A supervisor can still have the previous transport attached
-				// briefly after its pool entry was retired. Once it detaches, its
-				// stdin pump may report a partial write and mark the child dirty.
-				// Retry that refusal by restarting the child; both refusals are
-				// transient handoff states, not pool-wide start failures.
+				// briefly after its pool entry was retired. That refusal is
+				// transient: retry before recording a pool-wide start failure
+				// and making the next caller trip over restart cooldown.
 				deadline := time.Now().Add(probeRedialBudget)
-				for time.Now().Before(deadline) {
-					if stdinContaminatedRefusal(err) {
-						in, err = p.startLaneMode(ctx, legacy, rs, dialRestart)
-						if err == nil {
-							break
-						}
-					}
-					if !alreadyAttachedRefusal(err) {
-						break
-					}
+				for alreadyAttachedRefusal(err) && time.Now().Before(deadline) {
 					select {
 					case <-ctx.Done():
 					case <-time.After(probeRedialInterval):
@@ -418,12 +408,6 @@ func (p *Pool) Acquire(ctx context.Context, rs config.ResolvedScope) (*Lease, er
 			p.failCount = 0
 			p.lastErr = nil
 			p.cooldownUntil = time.Time{}
-			if p.closed {
-				p.cond.Broadcast()
-				p.mu.Unlock()
-				_ = in.Client.Close()
-				return nil, errClosed
-			}
 			// Another caller may have created this key while the lock was
 			// released; keep theirs and retire the duplicate.
 			if dup := p.findLaneLocked(key, legacy); dup != nil {
@@ -467,11 +451,6 @@ func alreadyAttachedRefusal(err error) bool {
 		strings.Contains(err.Error(), "already attached")
 }
 
-func stdinContaminatedRefusal(err error) bool {
-	return err != nil && mcpclient.IsSupervisorRefusal(err) &&
-		strings.Contains(err.Error(), "child stdin stream contaminated")
-}
-
 // followLegacy reports whether this acquisition should get a legacy-only
 // session: the server is configured protocol: follow, the caller speaks a
 // legacy revision, and the server has not already refused initialize.
@@ -493,7 +472,7 @@ func (p *Pool) findLaneLocked(key string, legacy bool) *Instance {
 		if in.key != key || in.retiring {
 			continue
 		}
-		if legacy && (in.legacyLane || in.Client.Metadata().Era == mcpclient.EraLegacy) || !legacy && !in.legacyLane {
+		if legacy && (in.legacyLane || in.Client.Era == mcpclient.EraLegacy) || !legacy && !in.legacyLane {
 			return in
 		}
 	}
@@ -883,7 +862,7 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 		opts.Preference, opts.Cached = mcpclient.ForceLegacy, ""
 		cl, err = mcpclient.NewWithOptions(sctx, tr, opts)
 		source = mcpclient.SourceProbe
-		if err == nil && cached.Era != "" && cached.Era != cl.Metadata().Era {
+		if err == nil && cached.Era != "" && cached.Era != cl.Era {
 			cl.CachedEraWrong = true
 		}
 	}
@@ -891,9 +870,8 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 		_ = tr.Close()
 		return nil, fmt.Errorf("server %q: %w", p.cfg.Name, p.oauthWaitError(err))
 	}
-	metadata := cl.Metadata()
 	// Self-connection loop guard (#1877): see guardSelfConnection.
-	if metadata.ServerInfo.Name == ownServerName {
+	if cl.ServerInfo.Name == ownServerName {
 		if err := p.guardSelfConnection(sctx, cl, tr); err != nil {
 			return nil, err
 		}
@@ -901,11 +879,11 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 	if cl.CachedEraWrong {
 		lifecycle("server.era.stale", map[string]any{
 			"server": p.cfg.Name, "cached": string(cached.Era), "cachedAt": cached.At,
-			"era": string(metadata.Era), "negotiated": metadata.Negotiated,
+			"era": string(cl.Era), "negotiated": cl.Negotiated,
 		})
 	}
 	if eras != nil && !forced && source != mcpclient.SourceCache {
-		rec := EraRecord{Era: metadata.Era, Version: metadata.Negotiated, At: time.Now(), Source: source}
+		rec := EraRecord{Era: cl.Era, Version: cl.Negotiated, At: time.Now(), Source: source}
 		if _, ok := tr.(*mcpclient.LegacySSETransport); ok {
 			rec.Transport = TransportHTTPSSE
 		}
@@ -952,13 +930,13 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 	})
 	// A replacement instance -- after a restart, a crash, an eviction --
 	// knows nothing of what its predecessor was subscribed to.
-	p.resubscribe(sctx, in, false)
+	p.resubscribe(sctx, in)
 	lifecycle("server.start", map[string]any{
 		"server": p.cfg.Name, "instance": in.ID, "pid": in.PID(),
 		"trace": in.trace, "sharing": string(p.cfg.Sharing), "scope": string(p.cfg.Scope),
 		"transport": transportName(p.cfg),
 		"key":       rs.Key, "root": rs.Root, "cwdSource": cwdSource,
-		"era": string(metadata.Era), "negotiated": metadata.Negotiated, "eraSource": source,
+		"era": string(cl.Era), "negotiated": cl.Negotiated, "eraSource": source,
 		// Time to ready, not time to spawn: the event fires after the
 		// handshake has answered, so this is when the server could first
 		// take a call.
@@ -968,7 +946,7 @@ func (p *Pool) startLaneMode(ctx context.Context, legacy bool, rs config.Resolve
 	// session this start established, and keep saving whenever the
 	// transport adopts a new session id mid-flight. Installed on the
 	// final transport, after every redial path above has settled.
-	p.installSessionPersistence(eff, rs.Key, legacy, ref, in, cl, tr)
+	p.installSessionPersistence(eff, rs.Key, legacy, ref, cl, tr)
 	if resumedSession {
 		// Startup-only probes and configuration notifications are complete;
 		// the next request is the first one exposed to the caller.
@@ -1013,20 +991,19 @@ var ownReactiveTools = []string{"request_tools", "batch_call"}
 // serving mcpx's meta tools with no distinguishable identity is
 // treated as self, the safe side of the ambiguity.
 func (p *Pool) guardSelfConnection(ctx context.Context, cl *mcpclient.Client, tr mcpclient.Transport) error {
-	metadata := cl.Metadata()
-	own, peer := OwnInstanceID, metadata.ServerInfo.Instance
+	own, peer := OwnInstanceID, cl.ServerInfo.Instance
 	if own != "" && peer != "" {
 		if peer != own {
 			lifecycle("server.peer_mcpx_admitted", map[string]any{
-				"server": p.cfg.Name, "serverInfoName": metadata.ServerInfo.Name,
-				"serverInfoVersion": metadata.ServerInfo.Version, "instance": peer,
+				"server": p.cfg.Name, "serverInfoName": cl.ServerInfo.Name,
+				"serverInfoVersion": cl.ServerInfo.Version, "instance": peer,
 			})
 			return nil
 		}
 		err := fmt.Errorf("server %q: refusing self-connection: upstream is this daemon itself (instance %q matches this process); an entry pointing at mcpx's own MCP endpoint would proxy mcpx's tools back into mcpx and grow tools/list on every reload (#1877)", p.cfg.Name, peer)
 		lifecycle("server.self_connection_refused", map[string]any{
-			"server": p.cfg.Name, "serverInfoName": metadata.ServerInfo.Name,
-			"serverInfoVersion": metadata.ServerInfo.Version, "instance": peer, "via": "instance",
+			"server": p.cfg.Name, "serverInfoName": cl.ServerInfo.Name,
+			"serverInfoVersion": cl.ServerInfo.Version, "instance": peer, "via": "instance",
 		})
 		p.dropSchemas(err)
 		_ = cl.Close()
@@ -1045,7 +1022,6 @@ func (p *Pool) guardSelfConnection(ctx context.Context, cl *mcpclient.Client, tr
 // identity check could not clear it, and a catalogue that cannot be
 // listed could not be served either.
 func (p *Pool) refuseIfAggregate(ctx context.Context, cl *mcpclient.Client, tr mcpclient.Transport) error {
-	metadata := cl.Metadata()
 	tools, lerr := cl.ListTools(ctx)
 	meta := ""
 	if lerr == nil {
@@ -1070,19 +1046,19 @@ func (p *Pool) refuseIfAggregate(ctx context.Context, cl *mcpclient.Client, tr m
 		}
 		if meta == "" {
 			lifecycle("server.namesake_admitted", map[string]any{
-				"server": p.cfg.Name, "serverInfoName": metadata.ServerInfo.Name,
-				"serverInfoVersion": metadata.ServerInfo.Version,
+				"server": p.cfg.Name, "serverInfoName": cl.ServerInfo.Name,
+				"serverInfoVersion": cl.ServerInfo.Version,
 			})
 			return nil
 		}
 	}
-	err := fmt.Errorf("server %q: refusing self-connection: upstream identifies as %q (mcpx itself) and serves mcpx's aggregate surface (%s); an entry pointing at mcpx's own MCP endpoint would proxy mcpx's tools back into mcpx and grow tools/list on every reload (#1877)", p.cfg.Name, metadata.ServerInfo.Name, meta)
+	err := fmt.Errorf("server %q: refusing self-connection: upstream identifies as %q (mcpx itself) and serves mcpx's aggregate surface (%s); an entry pointing at mcpx's own MCP endpoint would proxy mcpx's tools back into mcpx and grow tools/list on every reload (#1877)", p.cfg.Name, cl.ServerInfo.Name, meta)
 	if lerr != nil {
-		err = fmt.Errorf("server %q: refusing self-connection: upstream identifies as %q (mcpx itself) and its tools could not be listed to clear the identity check: %w (#1877)", p.cfg.Name, metadata.ServerInfo.Name, lerr)
+		err = fmt.Errorf("server %q: refusing self-connection: upstream identifies as %q (mcpx itself) and its tools could not be listed to clear the identity check: %w (#1877)", p.cfg.Name, cl.ServerInfo.Name, lerr)
 	}
 	lifecycle("server.self_connection_refused", map[string]any{
-		"server": p.cfg.Name, "serverInfoName": metadata.ServerInfo.Name,
-		"serverInfoVersion": metadata.ServerInfo.Version, "metaTool": meta,
+		"server": p.cfg.Name, "serverInfoName": cl.ServerInfo.Name,
+		"serverInfoVersion": cl.ServerInfo.Version, "metaTool": meta,
 	})
 	p.dropSchemas(err)
 	_ = cl.Close()
@@ -1562,10 +1538,9 @@ func (p *Pool) refreshSchemasScoped(ctx context.Context, scoped *config.Resolved
 	// prevent overflow. Legacy refreshes keep a zero deadline: their cache
 	// never expires.
 	fetchedAt := time.Now()
-	metadata := cl.Metadata()
 	var deadline time.Time
 	var private bool
-	if metadata.Era == mcpclient.EraModern {
+	if cl.Era == mcpclient.EraModern {
 		var earliest time.Time
 		consider := func(h mcpclient.CacheHints) {
 			if h.FreshUntil.IsZero() {
@@ -1593,7 +1568,7 @@ func (p *Pool) refreshSchemasScoped(ctx context.Context, scoped *config.Resolved
 	p.prompts = prompts
 	p.tools, p.resources, p.schemaErr, p.schemaAt = tools, resources, nil, fetchedAt
 	p.schemaDeadline, p.schemaPrivate = deadline, private
-	p.instructions = metadata.Instructions
+	p.instructions = cl.Instructions
 	p.schemaMu.Unlock()
 
 	lease.Release()

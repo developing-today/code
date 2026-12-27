@@ -7,8 +7,6 @@
 
 import type { Schema } from "prosemirror-model";
 import type { EditorView } from "prosemirror-view";
-import { altTextFromFileName } from "./image-node-view";
-import { fetchWorldGet } from "./world-http";
 
 // ============================================================================
 // Types
@@ -109,44 +107,25 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
   const footer = document.createElement("div");
   footer.className = "pm-image-browser-footer";
 
-  const altLabel = document.createElement("label");
-  altLabel.className = "pm-image-browser-alt";
-  altLabel.textContent = "Image description";
-  const alt = document.createElement("input");
-  alt.type = "text";
-  alt.placeholder = "Describe this image";
-  alt.disabled = true;
-  altLabel.appendChild(alt);
-
-  const decorativeLabel = document.createElement("label");
-  decorativeLabel.className = "pm-image-browser-decorative";
-  const decorative = document.createElement("input");
-  decorative.type = "checkbox";
-  decorative.disabled = true;
-  decorativeLabel.append(decorative, "Decorative image");
-
   const insertBtn = document.createElement("button");
   insertBtn.className = "pm-image-browser-insert";
   insertBtn.textContent = "Insert";
   insertBtn.disabled = true;
-  function insertSelected(): void {
-    if (selectedImage && !insertBtn.disabled) {
+  insertBtn.addEventListener("click", () => {
+    if (selectedImage) {
       // Dispatching on a destroyed view throws: log it and dismiss in a
       // finally, so the dialog never stays stuck on screen (#1381).
       try {
-        insertImage(selectedImage, decorative.checked ? "" : alt.value.trim());
+        insertImage(selectedImage);
       } catch (err) {
         console.warn("[image-browser] Insert failed:", err);
       } finally {
         close();
       }
     }
-  }
+  });
 
-  alt.addEventListener("input", updateInsertState);
-  decorative.addEventListener("change", updateInsertState);
-  insertBtn.addEventListener("click", insertSelected);
-  footer.append(altLabel, decorativeLabel, insertBtn);
+  footer.appendChild(insertBtn);
 
   const loadMoreBtn = document.createElement("button");
   loadMoreBtn.className = "pm-image-browser-load-more";
@@ -174,31 +153,6 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
 
   // State
   let selectedImage: ImageEntry | null = null;
-  let closed = false;
-  const pendingThumbs = new Map<Element, () => void>();
-  const observer =
-    typeof IntersectionObserver === "function"
-      ? new IntersectionObserver(
-          (entries) => {
-            if (closed) return;
-            for (const entry of entries) {
-              if (!entry.isIntersecting) continue;
-              const load = pendingThumbs.get(entry.target);
-              if (!load) continue;
-              pendingThumbs.delete(entry.target);
-              observer?.unobserve(entry.target);
-              load();
-            }
-          },
-          { root: grid, rootMargin: "120px 0px" },
-        )
-      : null;
-
-  function updateInsertState(): void {
-    alt.disabled = selectedImage === null || decorative.checked;
-    decorative.disabled = selectedImage === null;
-    insertBtn.disabled = selectedImage === null || (!decorative.checked && !alt.value.trim());
-  }
 
   let nextCursor: string | null = null;
   let hasCards = false;
@@ -221,7 +175,6 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
     .catch(showLoadError);
 
   function renderPage(page: ImageListPage, firstPage: boolean): void {
-    if (closed) return;
     if (firstPage) grid.textContent = "";
     if (page.images.length > 0 && !hasCards) grid.textContent = "";
     if (page.images.length === 0 && firstPage && page.next_cursor === null) {
@@ -243,52 +196,18 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
       card.setAttribute("aria-label", `Select image ${img.name}`);
       card.setAttribute("aria-pressed", "false");
 
-      const media = document.createElement("div");
-      media.className = "pm-image-browser-media";
-
-      const placeholder = document.createElement("span");
-      placeholder.className = "pm-image-browser-thumb-placeholder";
-      placeholder.textContent = "Preview pending";
-      // The card and filename already name this image for assistive technology.
-      placeholder.setAttribute("aria-hidden", "true");
-
       const thumb = document.createElement("img");
+      thumb.src = img.url;
       thumb.alt = img.name;
       thumb.className = "pm-image-browser-thumb";
-      thumb.setAttribute("aria-hidden", "true");
-      thumb.loading = observer ? "eager" : "lazy";
-      thumb.addEventListener(
-        "load",
-        () => {
-          if (closed) return;
-          placeholder.hidden = true;
-          thumb.removeAttribute("aria-hidden");
-          thumb.classList.add("is-ready");
-        },
-        { once: true },
-      );
-      thumb.addEventListener(
-        "error",
-        () => {
-          if (!closed) placeholder.textContent = "Preview unavailable";
-        },
-        { once: true },
-      );
-      media.append(placeholder, thumb);
-
-      const load = () => {
-        placeholder.textContent = "Loading preview…";
-        thumb.src = img.url;
-      };
-      if (observer) pendingThumbs.set(media, load);
-      else load();
+      thumb.loading = "lazy";
 
       const name = document.createElement("span");
       name.className = "pm-image-browser-name";
       name.textContent = img.name;
       name.title = img.name;
 
-      card.appendChild(media);
+      card.appendChild(thumb);
       card.appendChild(name);
       card.addEventListener("click", () => {
         for (const c of grid.querySelectorAll(".pm-image-browser-card.selected")) {
@@ -297,16 +216,18 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
         }
         card.classList.add("selected");
         card.setAttribute("aria-pressed", "true");
-        if (selectedImage !== img) {
-          selectedImage = img;
-          alt.value = altTextFromFileName(img.name);
-          decorative.checked = false;
-        }
-        updateInsertState();
+        selectedImage = img;
+        insertBtn.disabled = false;
       });
       card.addEventListener("dblclick", () => {
-        if (selectedImage !== img) card.click();
-        insertSelected();
+        selectedImage = img;
+        try {
+          insertImage(img);
+        } catch (err) {
+          console.warn("[image-browser] Insert failed:", err);
+        } finally {
+          close();
+        }
       });
       card.addEventListener("keydown", (e: KeyboardEvent) => {
         if (e.key === "Enter" || e.key === " ") {
@@ -315,7 +236,6 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
         }
       });
       grid.appendChild(card);
-      observer?.observe(media);
       hasCards = true;
     }
 
@@ -327,7 +247,6 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
   }
 
   function showLoadError(err: unknown): void {
-    if (closed) return;
     // Keep already-loaded cards visible if a later page fails.
     if (!hasCards) {
       grid.textContent = "";
@@ -338,10 +257,10 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
     }
   }
 
-  function insertImage(img: ImageEntry, altText: string): void {
+  function insertImage(img: ImageEntry): void {
     const imageNode = schema.nodes.image.create({
       src: img.url,
-      alt: altText,
+      alt: img.name,
     });
     const tr = view.state.tr.replaceSelectionWith(imageNode);
     view.dispatch(tr);
@@ -349,10 +268,6 @@ export function openImageBrowser(view: EditorView, schema: Schema): void {
   }
 
   function close(): void {
-    if (closed) return;
-    closed = true;
-    observer?.disconnect();
-    pendingThumbs.clear();
     if (activeBrowser?.close === close) {
       activeBrowser = null;
     }
@@ -419,7 +334,7 @@ function parseImagePage(data: unknown): ImageListPage {
 
 async function fetchImagePage(after?: string): Promise<ImageListPage> {
   const query = after !== undefined ? `?after=${encodeURIComponent(after)}` : "";
-  const response = await fetchWorldGet(fetch, `/api/images${query}`);
+  const response = await fetch(`/api/images${query}`);
   if (!response.ok) {
     throw new Error(`Failed to fetch images: ${response.status}`);
   }

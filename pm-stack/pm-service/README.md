@@ -21,12 +21,6 @@ Design: `doc/2026-11-23T03-22-03Z_design_pm-service-workers-edition/`
   §12), roadmap rows, milestones + release-milestone close-out
   snapshots (#9060 §4), reconcile findings, and the writer-of-record
   lease row (design §5).
-- Additional tenant-store migrations in `src/tenant-store/migrations/`:
-  `0002_pm_search_index.sql` (`pm_items_fts` FTS5 title/ref index),
-  `0003_pm_quota_snapshots.sql` (`pm_quota_snapshots`),
-  `0004_pm_events_snapshots.sql` (`pm_events_snapshots`), and
-  `0005_pm_heavy_surface_projections.sql` (indexed projection tables and
-  watermarks for sessions, discuss, and conflicts).
 - `migrate.ts` — the migration runner: applies pending migrations in
   version order, each in a transaction, and records them in
   `pm_schema_migrations` (the schema-version record). Runtime-agnostic
@@ -61,10 +55,7 @@ bun run typecheck
 ## Slice 2 — Hosted collector (#12826)
 
 `src/collector/` is the registry-driven multi-board ingest of
-design §3, designed to run on Workers Cron Triggers (note:
-`pm-stack/pm-service/wrangler.toml` currently declares no `[triggers]`
-cron while production collector/refresh adapters remain pending per
-`pm-stack/platform/workers.json`, `#14969`, `#14970`):
+design §3, running on Workers Cron Triggers:
 
 - `pool.ts` — the same GraphQL pool query the laptop collector runs
   (fields, views, `parent`, `blockedBy`/`blocking`, labels,
@@ -130,18 +121,12 @@ or persisted on this path (E §2.3).
   per-field where set; unset fields derive over the pool), and
   release snapshots (stored records first, computed retroactive
   accounting for the rest).
-- `api.ts` — the read-API endpoints and their fetch handler:
+- `api.ts` — the four endpoints and their fetch handler:
   `/api/projects.json` (`projects[]` + per-board audit + the merged
   pool), `/api/item/<id>.json` (item + `ancestors[]` + `release` +
   the genealogy sentence; unknown ref → structured 404),
   `/api/roadmap.json` (rows with `priority`/`afterRefs`/
   `releaseRef`), `/api/releases.json` (milestone snapshots).
-  Later slices add the M5/CF-5 surfaces (`/api/overview.json`,
-  `/api/queue.json`, `/api/program.json`, `/api/quota.json`,
-  `/api/events.json`) and the CF-7/M7 indexed heavy-surface readers
-  (`/api/sessions.json`, `/api/discuss/<ref>.json`,
-  `/api/conflicts.json`). `async-api.ts` mirrors these routes for the
-  Worker and adds the hosted-only `/api/search.json` FTS5 endpoint.
 
 Invariants pinned by `test/read-api.test.ts`:
 
@@ -168,36 +153,8 @@ on fixture pools of 0, 1 and 5 rows, negative reads previously materialised
 0, 1 and 5 payload rows respectively; now they materialise zero, and
 `EXPLAIN QUERY PLAN` must select the covering ref index. Sync/async body
 parity remains the response oracle. This is fixture row-count evidence,
-not a live hosted latency measurement; production data/binding remain
-outstanding.
-
-### CF-7 / M7 indexed heavy-surface readers (#14947, #14107)
-
-The remaining heavy-surface read endpoints are implemented as bounded,
-read-only indexed queries:
-
-- `GET /api/search.json` (`src/read-api/search.ts`, hosted-only in
-  `async-api.ts`): FTS5 `bm25` search against `pm_items_fts` (migration
-  `0002_pm_search_index.sql`), deduplicated by `ref` with
-  `SEARCH_DEFAULT_LIMIT = 50` and `SEARCH_MAX_LIMIT = 200`. Covers item
-  titles and refs only (no issue bodies).
-- `GET /api/sessions.json` (`src/read-api/heavy-projections.ts`,
-  migration `0005_pm_heavy_surface_projections.sql`, served by both
-  `api.ts` and `async-api.ts`): bounded indexed `SELECT` + `COUNT(*)`
-  over the sessions projection (`state`, `ref`, `session_id`, `limit`
-  default `50` / max `200`, `offset`); returns `503` until its
-  watermark row is written by `rebuildSessionsProjectionAsync`.
-- `GET /api/discuss/<ref>.json` (`src/read-api/heavy-projections.ts`,
-  served by both `api.ts` and `async-api.ts`): bounded indexed entries
-  for `<ref>` (`limit`, `offset`); returns `400` on malformed
-  percent-encoding or missing ref and `503` until rebuilt by
-  `rebuildDiscussProjectionAsync`.
-- `GET /api/conflicts.json` (`src/read-api/heavy-projections.ts`,
-  served by both `api.ts` and `async-api.ts`): strictly read-only
-  (`CONFLICTS_RESOLUTION_POLICY = "blocked on #1282 trust rulings"`),
-  accepting `status` (`open` or `resolved`), `ref`, `limit`, and
-  `offset`; returns `400` on invalid `status` and `503` until rebuilt
-  by `rebuildConflictsProjectionAsync`.
+not a live hosted latency measurement; production data/binding and the
+other CF-7 surfaces remain outstanding.
 
 ## H4 slice — surface C agent request acceptance (#14262)
 
@@ -346,9 +303,9 @@ the synchronous path's behaviour:
   `TENANCY_DB`, and the configured OAuth provider vars/secrets. The
   D1 store holds pending PKCE state, opaque browser sessions, and an
   append-only session audit; provider token values are not persisted.
-  The Wrangler configuration declares public database IDs, the OAuth
-  client ID, endpoints and a deployment-specific tenant pin. Supply
-  the client secret separately.
+  Deployment still needs its real D1 bindings and provider settings;
+  this source tree intentionally contains no account-specific database
+  IDs or provider secret.
 - `.github/workflows/pm-service-deploy.yml` — the design §4
   versions standard: test, `wrangler versions upload` stamped
   with the full commit SHA and timestamp, health gate after
@@ -359,51 +316,6 @@ the synchronous path's behaviour:
 ```sh
 cd pm-stack/pm-service && bun test && bun run typecheck
 ```
-
-### Browser identity activation and rollback (#14866, #9077)
-
-1. Check the production Worker revision and retain the previous Cloudflare
-   version ID. Confirm Access protects the console host and the edge forwards
-   `/login`, `/oauth/callback` and `/logout` to PM_SERVICE. Direct
-   workers.dev access remains health-only. Register the exact HTTPS callback
-   URI on the selected OAuth client. Supply its own client secret to the
-   Worker. Never reuse a secret when changing providers.
-2. Verify `PM_BROWSER_BINDING_ID`, `PM_BROWSER_JURISDICTION` and
-   `PM_BROWSER_DATABASE_ID` against both the active user_hosted D1 record
-   in central tenancy and that region’s configured D1 binding. This Worker
-   serves one PM database. Another tenant needs its own deployment or
-   explicitly partitioned storage before gaining access.
-3. For Google, perform an upstream sign-in while independently authenticated
-   to the target tenancy account through an existing linked door. Verify
-   both identities. In the serialized tenancy control plane follow
-   [linkDoor](../../pkgs/id/hosted-worker/src/identity-link.ts) with the
-   authenticated session and fresh Google proof. Commit the link and
-   identity_link_event together atomically. Require a matching actor
-   binding, active account, provider subject and audit event on readback.
-   Keep the original door. A missing session, ambiguous ownership, a
-   historical link to another account or an unavailable transactional
-   adapter stops activation. Never match emails, copy a laptop provider
-   row without proof, or infer identity from the single owner record.
-4. For devtoday, register the client and exact callback in the provider
-   registry. Set that client's `binding_ids` map from the verified
-   provider account ID to the matching active tenancy binding. Verify
-   the existing devtoday link matches the signed subject. The ID token
-   must include the binding, roles, jti and nonce. Google authenticates
-   a subject only. In both modes the Worker resolves actual permissions
-   from live D1 grants on every request.
-5. Test a fresh authenticated login, a private PM read and logout. Check
-   session audit event counts without logging credentials. Confirm that
-   a different account gets no data, reusing state fails and denied
-   callbacks stop at 403. Monitor callback failures, 503s, access
-   denials and unexpected session volume alongside the SHA health gate.
-   The signed fixture and SQLite-backed tests cover revocation and a
-   concurrent callback without modifying any live grants.
-6. On regression, promote the captured version with the deploy workflow's
-   `rollback_version` input, verify production health and the Access gate,
-   and retain both databases and prior provider credentials. Revoke any
-   incorrect link using the audited unlink ceremony with a surviving
-   active door. Preserve the audit trail. Clients with pre-upgrade
-   sessions must sign in again.
 
 ## CF-5d — M5 read waves over tenant-DB projections (#14970)
 
@@ -566,21 +478,3 @@ also checks that:
 ```sh
 cd pm-stack/pm-service && bun test test/reconcile-engine.test.ts
 ```
-
-## Scheduling, deployment & CI posture
-
-- **Worker bindings & scheduling (`pm-stack/pm-service/wrangler.toml`):**
-  Binds `BOARD_DO` (`BoardDO`) and three D1 databases (`TENANCY_DB` /
-  `id-hosted-tenancy`, `PM_AUTH_DB` / `pm-auth`, `PM_TENANT_US_D1` /
-  `pm-service`). No `[triggers]` cron is declared in `wrangler.toml` yet;
-  `pm-stack/platform/workers.json` tracks production adapters for the
-  scheduled collector and quota/event refresh under `#14969` and `#14970`.
-- **Release workflow (`.github/workflows/pm-service-deploy.yml`):**
-  Runs on pushes to `main` touching `pm-stack/pm-service/**`,
-  `pm-stack/platform/workers.json`, or
-  `.github/workflows/pm-service-deploy.yml`, and on `workflow_dispatch`
-  (with optional `rollback_version`), running `bun test` and
-  `bun run typecheck` before deploying and health-gating `/health`.
-- **Nightly test workflow (`.github/workflows/pm-stack-tests.yml`):**
-  Runs nightly at `17 7 * * *` UTC and on `workflow_dispatch` (registered
-  in `doc/fleet-schedule-registry.md` Surface 4).

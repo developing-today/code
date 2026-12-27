@@ -68,9 +68,9 @@ Three attributes deliberately stay on the monolithic `buildRustPackage` path:
 - `fleet-static` and `fleet-connect-static` — under `pkgsStatic`, crane applies `crt-static` to host build scripts, and a libc build script then fails to link.
 - `fleet-brokers` — its `--bins` build and its lib-tests check split do not map onto crane's single `cargoExtraArgs`.
 
-The build source (`fleetSrc`) is rooted at the repository root (`../..`) as a six-path fileset union of `pkgs/fleet`, `../atlas-search/Cargo.toml`, `../atlas-search/crates`, `../atlas-search/schema`, `../atlas-search/fixtures` (for `atlas-core` tests that `include_str!` `id_projection_rows.json`), and `../../config/transport-adapters/registry.json` (for `fleet-transport`'s registry-deserialize test), because `fleet-search` consumes the atlas crates by path. `sourceRoot` is `${fleetSrc.name}/pkgs/fleet` and `cargoLock` is `./Cargo.lock`.
+The build source is the whole `pkgs/` tree (a fileset union of `pkgs/fleet`, `../atlas-search/Cargo.toml`, `../atlas-search/crates`, and `../atlas-search/schema`), because `fleet-search` consumes the atlas crates by path. `sourceRoot` is the `fleet` directory inside it and `cargoLock` is `./Cargo.lock`.
 
-The check phase runs `cargoWithProfile test --locked` — deliberately flagless and workspace-wide. Crane's default would append `-p fleet` and narrow the run to the binary crate's tests alone. `nativeCheckInputs` supplies `checkTools = [ python3 bash util-linux git ]`, and `preCheck` both points `HOME` at a build-temporary directory (`$TMPDIR/fleet-check-home`, because some atlas-search server tests write under `$HOME/.local/state/atlas-search` and the sandbox `HOME` is not writable) and exports `RUST_TEST_THREADS=1` to avoid abrupt parallel-harness exits in `fleet-queue`.
+The check phase runs `cargoWithProfile test --locked` — deliberately flagless and workspace-wide. Crane's default would append `-p fleet` and narrow the run to the binary crate's tests alone. `preCheck` points `HOME` at a build-temporary directory because some atlas-search server tests write under `$HOME/.local/state/atlas-search` and the sandbox `HOME` is not writable.
 
 One environment detail: non-static, non-connect builds bake `ATLAS_SEARCH_ORT_LIB_DEFAULT` to the pinned ONNX Runtime library (ONNX Runtime is `dlopen`'d at runtime). The statics get no such default — a glibc `libonnxruntime` cannot be `dlopen`'d from a static binary — so the search-serve role in a static binary needs `ATLAS_ORT_LIB` supplied at runtime.
 
@@ -105,7 +105,7 @@ Feature sets are defined in `crates/fleet/Cargo.toml` under `[features]`: `defau
 
 ### The toolchain pin
 
-`pkgs/fleet/rust-toolchain.toml` pins channel `1.99.1` with components `rustfmt` and `clippy` and profile `minimal`. Its header warns: do not delete the file — it is required for Nix builds — and a channel bump may cause rustc itself to build, so check that nixpkgs has the new channel cached before committing a bump. The nightly CI workflow installs this same pin; see [Testing](testing.md).
+`pkgs/fleet/rust-toolchain.toml` pins channel `1.99.1` with components `rustfmt` and `clippy` and profile `default`. Its header warns: do not delete the file — it is required for Nix builds — and a channel bump may cause rustc itself to build, so check that nixpkgs has the new channel cached before committing a bump. The nightly CI workflow installs this same pin; see [Testing](testing.md).
 
 `crates/fleet/build.rs` bakes the version facts into the binary: `FLEET_SOURCE_REV` (from the environment, else `git rev-parse`, else the honest string `unknown` — the Nix sandbox has no `.git`) and `FLEET_DERIVED_VERSION` (derived, never hand-maintained, from `git describe` over `fleet/v*` tags via the shared derivation in `src/derived_version.rs`, with fallbacks).
 

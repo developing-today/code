@@ -83,14 +83,11 @@ pm-aggregator package); the watchdog watches the document directly either
 way. `test/fixtures/fixture-producer.mjs` is the scenario-driven stub the
 acceptance tests use in place of a browser producer.
 
-`../systemd/pm-quota-watchdog.service` + `.timer` — the oneshot + timer
-(`OnCalendar=*:3/15`, `Persistent=true`, `RandomizedDelaySec=20`, service
-`TimeoutStartSec=240`), on the gatherer's 15-minute rhythm offset to
-`*:3/15` so each tick judges fresh producer documents. Installed on the
-laptop as user units (tracked in `doc/fleet-schedule-registry.md`,
-#17365); the service runs this directory as deployed under
-`~/pm-stack/exporters/` with adapters from
-`~/.config/quota-watchdog/adapters/`.
+`../systemd/pm-quota-watchdog.service` + `.timer` — the oneshot + timer,
+on the gatherer's 15-minute rhythm offset to `*:3/15` so each tick judges
+fresh producer documents. Installed on the laptop as user units; the
+service runs this directory as deployed under `~/pm-stack/exporters/`
+with adapters from `~/.config/quota-watchdog/adapters/`.
 
 ## Tests
 
@@ -109,34 +106,8 @@ persistence (every tick re-reads the state file from disk — the #5928
 oracle), the classification of missing-document / stale-read / dead-CDP
 observations, and the adapter loader's defect handling.
 
-Additional landed suites in `test/` cover rung-4 escalation hand-offs
-(`test/watchdog-escalation.test.ts`), origin allowlist boundaries
-(`test/watchdog-origin-boundary.test.ts`), and wedged-source recovery
-(`test/watchdog-wedge.test.ts`).
-
 Run them:
 
 ```bash
 cd pm-stack/aggregator && bun test ../exporters/test/
 ```
-
-## Schedule Registry & Nightly CI
-
-- **Laptop timer (Surface 2b):** `pm-quota-watchdog.timer` (`OnCalendar=*:3/15`,
-  `Persistent=true`, `RandomizedDelaySec=20`, triggering `pm-quota-watchdog.service`
-  with `TimeoutStartSec=240`) is tracked in
-  [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) under
-  **Surface 2b** (#17365).
-- **Nightly CI (Surface 4):** [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)
-  runs `bun test ../exporters/test/watchdog-state.test.ts` (job `test`, step
-  `Test watchdog-state suite`, #8026) and
-  `bun test ../exporters/test/watchdog.test.ts ../exporters/test/watchdog-escalation.test.ts ../exporters/test/watchdog-wedge.test.ts`
-  (job `test`, step `Test watchdog sibling suites (exporters)`, #17803) from
-  `pm-stack/aggregator` daily at `17 7 * * *` (07:17 UTC) plus `workflow_dispatch`,
-  tracked under **Surface 4** of
-  [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).
-  (`test/watchdog-origin-boundary.test.ts` runs locally via `bun test ../exporters/test/`
-  and is not yet wired into `.github/workflows/pm-stack-tests.yml`.)
-
-Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
-in the same pass whenever these schedules or test entrypoints change.

@@ -13,10 +13,7 @@ fn base_policy() -> NegotiationPolicy {
     ]);
     let floor = ProtocolVersion::parse("id/1.2").unwrap();
     let capabilities = BTreeMap::from([
-        (
-            "signature-verification".to_owned(),
-            CapabilityClass::Required,
-        ),
+        ("signature-verification".to_owned(), CapabilityClass::Required),
         ("compression".to_owned(), CapabilityClass::Optional),
     ]);
     NegotiationPolicy::new("local-node", allowlist, floor, capabilities).unwrap()

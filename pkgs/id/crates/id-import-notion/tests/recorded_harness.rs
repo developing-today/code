@@ -203,7 +203,6 @@ fn completed_manifest() -> Manifest {
             resolved: false,
             reported_attachment_count: None,
             has_pending_attachments: None,
-            attachments: Vec::new(),
         }],
     );
 

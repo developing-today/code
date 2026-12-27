@@ -1,10 +1,4 @@
 //! Mixed priority and lexical tie-break OutboxHook oracle for `EventsAdmission::admit_batch_shared` (P-WR-02, issue #10192).
-//!
-//! ABI.md drift-audit note (Run 134, 2026-12-27T19:26:23Z, Refs #20792, Refs #20785).
-//! Audited against pkgs/id/examples/roc-world/ABI.md, pkgs/id/examples/roc-web-wasm/ABI.md,
-//! and Roc platform bindings (roc-world, roc-web-wasm, roc-stdio).
-//! Scope: pure safe Rust EventsAdmission::admit_batch_shared OutboxHook oracle test;
-//! zero unsafe, zero FFI exports, zero Roc host ABI shims, and zero drift at 785d2983.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -16,8 +10,9 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
+    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -155,12 +150,6 @@ fn outbox_hooks_break_priority_ties_lexically_by_hook_id() {
     let items = [BatchAdmissionItem::new(op("op-tie-out"), &env, &c)];
     let mut outcomes = admission.admit_batch_shared(&shared, &items, 1_000);
     let res = outcomes.pop().unwrap();
-    assert!(matches!(
-        res.unwrap(),
-        EventsAdmissionOutcome::Committed { .. }
-    ));
-    assert_eq!(
-        *order.lock().unwrap(),
-        vec!["first", "tie-a", "tie-b", "tie-c"]
-    );
+    assert!(matches!(res.unwrap(), EventsAdmissionOutcome::Committed { .. }));
+    assert_eq!(*order.lock().unwrap(), vec!["first", "tie-a", "tie-b", "tie-c"]);
 }

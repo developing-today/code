@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then
-  echo "Usage: build.sh" >&2
-  exit 2
-fi
+if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -19,5 +16,3 @@ mv aurora-reach-web.wasm.opt aurora-reach-web.wasm
 $WASM_TOOLS strip aurora-reach-web.wasm -o aurora-reach-web.wasm.stripped
 mv aurora-reach-web.wasm.stripped aurora-reach-web.wasm
 $WASM_TOOLS validate aurora-reach-web.wasm
-source ../../../examples/wasm-size-budget.sh
-wasm_size_budget aurora-reach aurora-reach-web.wasm

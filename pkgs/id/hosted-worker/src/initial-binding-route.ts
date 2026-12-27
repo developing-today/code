@@ -24,9 +24,7 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-function enabled(
-  env: InitialBindingRouteEnv,
-): env is InitialBindingRouteEnv & { TENANCY_REGISTRY_WRITE_TOKEN: string } {
+function enabled(env: InitialBindingRouteEnv): env is InitialBindingRouteEnv & { TENANCY_REGISTRY_WRITE_TOKEN: string } {
   return typeof env.TENANCY_REGISTRY_WRITE_TOKEN === "string" && /^\S{1,4096}$/.test(env.TENANCY_REGISTRY_WRITE_TOKEN);
 }
 
@@ -140,8 +138,7 @@ export async function handleInitialBindingRequest(req: Request, env: InitialBind
     if (!url.pathname.startsWith(PREFIX)) return json({ error: "not_found" }, 404);
     if (url.pathname === ACCOUNT_READ_PATH || url.pathname === BINDING_READ_PATH) {
       if (req.method !== "GET") throw new FailClosed(405, "method_not_allowed", "registry read route requires GET");
-      if (!enabled(env))
-        throw new FailClosed(503, "registry_read_unconfigured", "trusted registry read token is required");
+      if (!enabled(env)) throw new FailClosed(503, "registry_read_unconfigured", "trusted registry read token is required");
       const match = /^Bearer (\S{1,4096})$/.exec(req.headers.get("authorization") ?? "");
       if (!match || !(await sameToken(match[1]!, env.TENANCY_REGISTRY_WRITE_TOKEN))) {
         throw new FailClosed(401, "registry_read_auth_required", "valid registry authorization is required");
@@ -149,18 +146,12 @@ export async function handleInitialBindingRequest(req: Request, env: InitialBind
       const registry = new TenancyRegistry(env.TENANCY_DB);
       if (url.pathname === ACCOUNT_READ_PATH) {
         const sub = url.searchParams.get("sub");
-        // A blank subject names no provider identity: refuse it before
-        // the registry is read.
-        if (sub === null || sub.trim() === "") {
-          throw new FailClosed(400, "invalid_account_subject", "provider subject is required");
-        }
+        if (sub === null) throw new FailClosed(400, "invalid_account_subject", "provider subject is required");
         const account = await registry.accountBySubject(sub);
         return account ? json({ result: "found", ...account }) : json({ result: "missing" });
       }
       const bindingId = url.searchParams.get("binding_id");
-      if (bindingId === null || bindingId.trim() === "") {
-        throw new FailClosed(400, "invalid_binding_record", "binding id is required");
-      }
+      if (bindingId === null) throw new FailClosed(400, "invalid_binding_record", "binding id is required");
       const binding = await registry.bindingDetails(bindingId);
       return binding ? json({ result: "found", ...binding }) : json({ result: "missing" });
     }

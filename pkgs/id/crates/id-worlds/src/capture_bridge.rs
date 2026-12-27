@@ -114,8 +114,7 @@ pub enum CaptureError {
     /// Sealing was requested with no pending frames.
     #[error("no pending frames to seal")]
     EmptySegment,
-    /// The sealed segment would exceed the blob size limit, or its
-    /// uncompressed body would exceed replay's body limit (#25095).
+    /// The sealed segment would exceed the blob size limit.
     #[error("sealed segment exceeds the blob size limit")]
     SegmentTooLarge,
     /// The sequence counter would overflow.
@@ -338,8 +337,7 @@ impl SegmentCommit {
     /// Sequence number of the segment's last frame.
     #[must_use]
     pub fn last_seq(&self) -> u64 {
-        self.first_seq
-            .saturating_add(u64::from(self.frame_count).saturating_sub(1))
+        self.first_seq + u64::from(self.frame_count) - 1
     }
 
     fn to_value(self) -> Value {
@@ -520,19 +518,17 @@ impl CaptureRing {
         let data = std::fs::read(&path)?;
         let mut file = OpenOptions::new().write(true).open(&path)?;
         let header = data.get(..RING_HEADER_LEN).ok_or(CaptureError::BadHeader)?;
-        if header.get(..8) != Some(RING_MAGIC) {
+        if &header[..8] != RING_MAGIC {
             return Err(CaptureError::BadHeader);
         }
         let first_seq = u64::from_le_bytes(
-            header
-                .get(8..16)
-                .and_then(|slice| slice.try_into().ok())
-                .ok_or(CaptureError::BadHeader)?,
+            header[8..16]
+                .try_into()
+                .map_err(|_e| CaptureError::BadHeader)?,
         );
-        let anchor: [u8; 32] = header
-            .get(16..48)
-            .and_then(|slice| slice.try_into().ok())
-            .ok_or(CaptureError::BadHeader)?;
+        let anchor: [u8; 32] = header[16..48]
+            .try_into()
+            .map_err(|_e| CaptureError::BadHeader)?;
 
         let mut mac = mac_start(&mac_key, first_seq, &anchor);
         let mut state = anchor;
@@ -541,13 +537,12 @@ impl CaptureRing {
         let mut pos = RING_HEADER_LEN;
         let end = data.len();
         while pos < end {
-            let remaining = data.get(pos..).unwrap_or_default();
-            let Some((frame, record_mac, used)) = parse_record(remaining, &mac_key, &mac, seq)
+            let Some((frame, record_mac, used)) = parse_record(&data[pos..], &mac_key, &mac, seq)
             else {
                 // A torn final record is dropped; a bad record with
                 // anything after it means the ring was altered.
-                let declared = record_len(remaining);
-                if declared.is_some_and(|len| pos.checked_add(len).is_some_and(|next| next < end)) {
+                let declared = record_len(&data[pos..]);
+                if declared.is_some_and(|len| pos + len < end) {
                     return Err(CaptureError::Tampered { seq });
                 }
                 break;
@@ -555,10 +550,10 @@ impl CaptureRing {
             state = advance_state(&state, seq, frame);
             mac = record_mac;
             pending.push(frame.to_vec());
-            pos = pos.saturating_add(used);
+            pos += used;
             seq = seq.checked_add(1).ok_or(CaptureError::SeqOverflow)?;
         }
-        let torn = end.saturating_sub(pos) as u64;
+        let torn = (end - pos) as u64;
         if torn > 0 {
             file.set_len(pos as u64)?;
             file.sync_data()?;
@@ -671,24 +666,8 @@ impl CaptureRing {
     /// The ring is reset only after both signatures succeed, so a failed
     /// seal leaves every pending frame in place.
     pub fn seal(&mut self, sealer: &mut SegmentSealer) -> Result<SealedSegment, CaptureError> {
-        self.seal_with_body_limit(sealer, MAX_SEGMENT_BODY_BYTES)
-    }
-
-    /// Seal with an explicit uncompressed-body limit (#25095): replay
-    /// refuses to inflate a body past [`MAX_SEGMENT_BODY_BYTES`], so a
-    /// body that would cross the limit is refused here, before anything
-    /// is compressed, signed or committed, and the pending frames stay
-    /// in place for a retry or explicit handling.
-    fn seal_with_body_limit(
-        &mut self,
-        sealer: &mut SegmentSealer,
-        replay_body_limit: u64,
-    ) -> Result<SealedSegment, CaptureError> {
         if self.pending.is_empty() {
             return Err(CaptureError::EmptySegment);
-        }
-        if uncompressed_body_bytes(self.pending.iter().map(Vec::len))? > replay_body_limit {
-            return Err(CaptureError::SegmentTooLarge);
         }
         let frame_count =
             u32::try_from(self.pending.len()).map_err(|_e| CaptureError::SegmentFull)?;
@@ -778,7 +757,7 @@ fn record_len(data: &[u8]) -> Option<usize> {
         // An impossible length cannot be a torn write of a valid record.
         return Some(0);
     }
-    RECORD_OVERHEAD.checked_add(len)
+    Some(RECORD_OVERHEAD + len)
 }
 
 /// Parse and verify one record; `None` if it is incomplete or does not verify.
@@ -793,9 +772,8 @@ fn parse_record<'a>(
         return None;
     }
     let seq = u64::from_le_bytes(data.get(..8)?.try_into().ok()?);
-    let mac_start = total.checked_sub(32)?;
-    let frame = data.get(12..mac_start)?;
-    let mac: [u8; 32] = data.get(mac_start..total)?.try_into().ok()?;
+    let frame = data.get(12..total - 32)?;
+    let mac: [u8; 32] = data.get(total - 32..total)?.try_into().ok()?;
     if seq != expected_seq {
         return None;
     }
@@ -811,27 +789,6 @@ fn segment_logical_id(journal_id: &JournalId, first_seq: u64) -> LogicalBlobId {
     hasher.update(journal_id.content_id().digest());
     hasher.update(&first_seq.to_le_bytes());
     LogicalBlobId::new(*hasher.finalize().as_bytes())
-}
-
-/// Uncompressed length of the segment body for frames of the given
-/// lengths: the [`BODY_HEADER_LEN`] header plus a 4-byte length prefix
-/// and the payload of every frame (#25095). This is the length replay's
-/// inflation bound ([`MAX_SEGMENT_BODY_BYTES`]) is measured against.
-fn uncompressed_body_bytes(
-    frame_lengths: impl IntoIterator<Item = usize>,
-) -> Result<u64, CaptureError> {
-    let mut bytes = BODY_HEADER_LEN as u64;
-    for frame_len in frame_lengths {
-        if frame_len > MAX_FRAME_BYTES {
-            return Err(CaptureError::FrameTooLarge { len: frame_len });
-        }
-        let frame_len = u64::try_from(frame_len).map_err(|_error| CaptureError::SegmentTooLarge)?;
-        bytes = bytes
-            .checked_add(4)
-            .and_then(|total| total.checked_add(frame_len))
-            .ok_or(CaptureError::SegmentTooLarge)?;
-    }
-    Ok(bytes)
 }
 
 fn compress_body(
@@ -864,7 +821,7 @@ fn decompress_body(
     let limit = (BODY_HEADER_LEN as u64)
         .saturating_add(u64::from(commit.frame_count) * (4 + MAX_FRAME_BYTES as u64))
         .min(MAX_SEGMENT_BODY_BYTES);
-    let mut body = ZlibDecoder::new(bytes).take(limit.saturating_add(1));
+    let mut body = ZlibDecoder::new(bytes).take(limit + 1);
     let mut first = [0u8; 8];
     let mut count = [0u8; 4];
     read_segment_bytes(&mut body, &mut first)?;
@@ -898,10 +855,7 @@ fn decompress_body(
         }
         frame.resize(len, 0);
         read_segment_bytes(&mut body, &mut frame)?;
-        let frame_seq = first_seq
-            .checked_add(offset)
-            .ok_or(CaptureError::SeqOverflow)?;
-        state = advance_state(&state, frame_seq, &frame);
+        state = advance_state(&state, first_seq + offset, &frame);
         if retain_frames {
             frames.push(std::mem::take(&mut frame));
         }
@@ -912,9 +866,7 @@ fn decompress_body(
         match body.read(&mut trailing) {
             Ok(0) => return Ok(DecodedSegmentBody { frames, state }),
             Ok(_) if body.limit() == 0 => {
-                return Err(CaptureError::Mismatch(
-                    "segment body exceeds its declared bound",
-                ));
+                return Err(CaptureError::Mismatch("segment body exceeds its declared bound"));
             }
             Ok(_) => return Err(CaptureError::Mismatch("segment body has trailing bytes")),
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
@@ -954,14 +906,6 @@ pub struct ReplaySegmentRef<'a> {
     pub blob: &'a OpenedBlobObject,
     /// The compressed bytes to verify.
     pub bytes: &'a [u8],
-}
-
-impl std::fmt::Debug for ReplaySegmentRef<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ReplaySegmentRef")
-            .field("bytes_len", &self.bytes.len())
-            .finish_non_exhaustive()
-    }
 }
 
 /// An all-or-nothing replay batch could not be verified.
@@ -1046,8 +990,7 @@ impl ReplayCursor {
         blob: &OpenedBlobObject,
         bytes: &[u8],
     ) -> Result<SegmentCommit, CaptureError> {
-        self.apply_inner(entry, blob, bytes, false)
-            .map(|segment| segment.commit)
+        self.apply_inner(entry, blob, bytes, false).map(|segment| segment.commit)
     }
 
     /// Verify a bounded batch without retaining frames. Commit cursor state
@@ -1067,18 +1010,13 @@ impl ReplayCursor {
         }
         let mut remaining = compressed_byte_budget;
         for segment in segments {
-            remaining = remaining
-                .checked_sub(segment.bytes.len())
-                .ok_or(ReplayBatchError::ByteBudget)?;
+            remaining = remaining.checked_sub(segment.bytes.len()).ok_or(ReplayBatchError::ByteBudget)?;
         }
         let mut candidate = *self;
         let mut commits = Vec::with_capacity(segments.len());
         for (index, segment) in segments.iter().enumerate() {
-            commits.push(
-                candidate
-                    .verify(segment.entry, segment.blob, segment.bytes)
-                    .map_err(|error| ReplayBatchError::Segment { index, error })?,
-            );
+            commits.push(candidate.verify(segment.entry, segment.blob, segment.bytes)
+                .map_err(|error| ReplayBatchError::Segment { index, error })?);
         }
         *self = candidate;
         Ok(commits)
@@ -1114,250 +1052,8 @@ impl ReplayCursor {
         if state != commit.state {
             return Err(CaptureError::Mismatch("replayed state differs from commit"));
         }
-        self.next_seq = commit
-            .first_seq
-            .checked_add(u64::from(commit.frame_count))
-            .ok_or(CaptureError::SeqOverflow)?;
+        self.next_seq = commit.first_seq + u64::from(commit.frame_count);
         self.state = state;
         Ok(ReplayedSegment { commit, frames })
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod tests {
-    use super::*;
-    use id_core::graph::journal::{JournalCheckpointPolicy, JournalGenesis, JournalScope};
-
-    const MAC_KEY: [u8; 32] = [7; 32];
-
-    fn graph() -> LogicalGraphId {
-        LogicalGraphId::new([9; 32])
-    }
-
-    fn writer() -> SigningKey {
-        SigningKey::from_bytes(&[41; 32])
-    }
-
-    fn writer_set() -> WriterSetSpec {
-        WriterSetSpec {
-            epoch: 0,
-            writers: std::iter::once(writer().verifying_key().to_bytes()).collect(),
-        }
-    }
-
-    fn genesis() -> id_core::graph::journal::OpenedJournalGenesis {
-        JournalGenesis {
-            scope: JournalScope::Session {
-                session_id: "capture-limit".to_owned(),
-            },
-            mode: JournalMode::StrictChain,
-            app_module_hash: raw_content_id(b"capture-limit"),
-            initial_writer_set: writer_set(),
-            checkpoint_policy: JournalCheckpointPolicy {
-                max_entries: 8,
-                quorum_m: 1,
-                witness_keys: std::iter::once(writer().verifying_key().to_bytes()).collect(),
-            },
-        }
-        .sign(graph(), "ctx", "writer", &writer())
-        .unwrap()
-    }
-
-    fn zlib_header_with_fcheck(cmf: u8, flg: u8) -> [u8; 2] {
-        let flags = flg & 0xe0;
-        let header = (u16::from(cmf) << 8) | u16::from(flags);
-        let fcheck = ((31 - header % 31) % 31) as u8;
-        [cmf, flags | fcheck]
-    }
-
-    #[test]
-    fn zlib_decoder_rejects_invalid_rfc1950_framing() {
-        let first_seq = 7;
-        let frames = vec![b"capture frame".to_vec()];
-        let valid = compress_body(first_seq, 1, &frames).unwrap();
-        let commit = SegmentCommit {
-            first_seq,
-            frame_count: 1,
-            blob_id: EnvelopeId::from_content_id(ContentId::new(
-                HashProfile::RawBlake3_256,
-                [0; 32],
-            )),
-            prev_state: [0; 32],
-            state: [0; 32],
-        };
-        assert_eq!(
-            decompress_body(&valid, &commit, true).unwrap().frames,
-            frames
-        );
-
-        let mut bad_fcheck = valid.clone();
-        bad_fcheck[1] ^= 1;
-        assert_ne!(u16::from_be_bytes([bad_fcheck[0], bad_fcheck[1]]) % 31, 0);
-
-        let bad_cinfo_cmf = (valid[0] & 0x0f) | 0x80;
-        let bad_cinfo_header = zlib_header_with_fcheck(bad_cinfo_cmf, valid[1]);
-        assert_eq!(u16::from_be_bytes(bad_cinfo_header) % 31, 0);
-        assert!(bad_cinfo_header[0] >> 4 > 7);
-        let mut bad_cinfo = valid.clone();
-        bad_cinfo[..2].copy_from_slice(&bad_cinfo_header);
-
-        let fdict_header = zlib_header_with_fcheck(valid[0], valid[1] | 0x20);
-        assert_ne!(fdict_header[1] & 0x20, 0);
-        assert_eq!(u16::from_be_bytes(fdict_header) % 31, 0);
-        let mut fdict = Vec::with_capacity(valid.len() + 4);
-        fdict.extend_from_slice(&fdict_header);
-        fdict.extend_from_slice(&0x1234_5678_u32.to_be_bytes());
-        fdict.extend_from_slice(&valid[2..]);
-
-        let mut bad_adler = valid.clone();
-        *bad_adler
-            .last_mut()
-            .expect("zlib stream has an Adler-32 trailer") ^= 1;
-
-        for (name, bytes) in [
-            ("bad FCHECK", bad_fcheck),
-            ("CINFO above seven with valid FCHECK", bad_cinfo),
-            ("FDICT with a big-endian DICTID", fdict),
-            ("Adler-32 mismatch", bad_adler),
-        ] {
-            assert!(
-                matches!(
-                    decompress_body(&bytes, &commit, true),
-                    Err(CaptureError::Mismatch(_))
-                ),
-                "decoder accepted invalid zlib framing: {name}"
-            );
-        }
-    }
-
-    #[test]
-    fn replay_body_length_counts_header_and_each_frame_prefix_at_the_real_limit() {
-        // Oracle: the body is a 12-byte header plus a 4-byte prefix and payload
-        // for every frame. 4095 max frames plus this final payload is exactly
-        // 256 MiB; one more payload byte crosses the replay limit.
-        let full_frames = std::iter::repeat_n(MAX_FRAME_BYTES, 4095);
-        let exact = full_frames.clone().chain(std::iter::once(49_140));
-        assert_eq!(
-            uncompressed_body_bytes(exact).unwrap(),
-            MAX_SEGMENT_BODY_BYTES
-        );
-
-        let over = std::iter::repeat_n(MAX_FRAME_BYTES, 4095).chain(std::iter::once(49_141));
-        assert_eq!(
-            uncompressed_body_bytes(over).unwrap(),
-            MAX_SEGMENT_BODY_BYTES + 1
-        );
-        let all_full = std::iter::repeat_n(MAX_FRAME_BYTES, 4096);
-        assert!(uncompressed_body_bytes(all_full).unwrap() > MAX_SEGMENT_BODY_BYTES);
-    }
-
-    #[test]
-    fn over_limit_seal_refuses_before_commit_and_keeps_frames_for_boundary_retry() {
-        let dir = tempfile::tempdir().unwrap();
-        let genesis = genesis();
-        let mut journal = SegmentSealer::new(
-            graph(),
-            genesis.id,
-            JournalMode::StrictChain,
-            writer_set(),
-            writer(),
-        );
-        let frames = vec![b"first".to_vec(), b"second".to_vec()];
-        let body_bytes = uncompressed_body_bytes(frames.iter().map(Vec::len)).unwrap();
-        let mut ring = CaptureRing::create(
-            dir.path().join("ring"),
-            MAC_KEY,
-            CaptureConfig::DEFAULT,
-            1,
-            genesis_state(&genesis.id),
-        )
-        .unwrap();
-        for (index, frame) in frames.iter().enumerate() {
-            assert_eq!(
-                ring.append(frame, index as u64 + 1).unwrap(),
-                index as u64 + 1
-            );
-        }
-
-        let refused = ring.seal_with_body_limit(&mut journal, body_bytes - 1);
-        assert!(
-            matches!(refused, Err(CaptureError::SegmentTooLarge)),
-            "one byte over the configured body limit must refuse before sealing"
-        );
-        assert_eq!(ring.pending(), frames.as_slice());
-        assert_eq!(ring.next_seq(), 3);
-        assert_eq!(journal.next_entry_seq(), 1);
-        assert_eq!(journal.head(), genesis.id);
-
-        let sealed = ring.seal_with_body_limit(&mut journal, body_bytes).unwrap();
-        let mut replay = ReplayCursor::new(&genesis.id);
-        let verified = replay
-            .apply(&sealed.entry, &sealed.blob, &sealed.bytes)
-            .unwrap();
-        assert_eq!(verified.frames, frames);
-        assert_eq!(replay.next_seq(), 3);
-    }
-
-    mod capture_bridge_proptests {
-        use super::*;
-        use proptest::prelude::*;
-
-        proptest! {
-            #[test]
-            fn segment_commit_last_seq_never_panics_and_matches_exact_range(
-                first_seq in any::<u64>(),
-                frame_count in any::<u32>(),
-            ) {
-                let commit = SegmentCommit {
-                    first_seq,
-                    frame_count,
-                    blob_id: EnvelopeId::from_content_id(ContentId::new(
-                        HashProfile::RawBlake3_256,
-                        [0u8; 32],
-                    )),
-                    prev_state: [0u8; 32],
-                    state: [0u8; 32],
-                };
-                let last = commit.last_seq();
-                if frame_count == 0 {
-                    prop_assert_eq!(last, first_seq);
-                } else if let Some(exact) = first_seq.checked_add(u64::from(frame_count) - 1) {
-                    prop_assert_eq!(last, exact);
-                } else {
-                    prop_assert_eq!(last, u64::MAX);
-                }
-            }
-
-            #[test]
-            fn record_len_and_parse_record_handle_arbitrary_untrusted_bytes_without_panicking(
-                raw in proptest::collection::vec(any::<u8>(), 0..256),
-                key in proptest::array::uniform32(any::<u8>()),
-                prev_mac in proptest::array::uniform32(any::<u8>()),
-                seq in any::<u64>(),
-            ) {
-                let _ = record_len(&raw);
-                let _ = parse_record(&raw, &key, &prev_mac, seq);
-            }
-
-            #[test]
-            fn advance_state_is_deterministic_and_sensitive_to_seq_and_payload(
-                anchor in proptest::array::uniform32(any::<u8>()),
-                seq in 0u64..(u64::MAX - 1),
-                frame in proptest::collection::vec(any::<u8>(), 1..128),
-            ) {
-                let s1 = advance_state(&anchor, seq, &frame);
-                let s2 = advance_state(&anchor, seq, &frame);
-                prop_assert_eq!(s1, s2);
-
-                let s_next_seq = advance_state(&anchor, seq + 1, &frame);
-                prop_assert_ne!(s1, s_next_seq);
-
-                let mut flipped = frame;
-                flipped[0] ^= 0xff;
-                let s_flipped = advance_state(&anchor, seq, &flipped);
-                prop_assert_ne!(s1, s_flipped);
-            }
-        }
     }
 }

@@ -90,17 +90,11 @@ fn invalid_overrides_rejected_with_specific_errors() {
         vec![PeerOperation::Relay],
         true,
         PeerOperation::Relay,
-        OperationOverride {
-            adapter: Some("iroh".to_owned()),
-            timeout_ms: None,
-        },
+        OperationOverride { adapter: Some("iroh".to_owned()), timeout_ms: None },
     ));
     assert!(matches!(
         doc.validate(),
-        Err(ConfigError::InvalidOperationOverride {
-            operation: "relay",
-            ..
-        })
+        Err(ConfigError::InvalidOperationOverride { operation: "relay", .. })
     ));
 
     // Ungranted operation cannot be overridden.
@@ -109,17 +103,11 @@ fn invalid_overrides_rejected_with_specific_errors() {
         vec![PeerOperation::SyncSend],
         false,
         PeerOperation::QueryOut,
-        OperationOverride {
-            adapter: Some("iroh".to_owned()),
-            timeout_ms: None,
-        },
+        OperationOverride { adapter: Some("iroh".to_owned()), timeout_ms: None },
     ));
     assert!(matches!(
         doc.validate(),
-        Err(ConfigError::InvalidOperationOverride {
-            operation: "query.out",
-            ..
-        })
+        Err(ConfigError::InvalidOperationOverride { operation: "query.out", .. })
     ));
 
     // Unadvertised adapter rejected.
@@ -128,17 +116,11 @@ fn invalid_overrides_rejected_with_specific_errors() {
         vec![PeerOperation::QueryOut],
         false,
         PeerOperation::QueryOut,
-        OperationOverride {
-            adapter: Some("tcp".to_owned()),
-            timeout_ms: None,
-        },
+        OperationOverride { adapter: Some("tcp".to_owned()), timeout_ms: None },
     ));
     assert!(matches!(
         doc.validate(),
-        Err(ConfigError::UnadvertisedOverrideAdapter {
-            operation: "query.out",
-            ..
-        })
+        Err(ConfigError::UnadvertisedOverrideAdapter { operation: "query.out", .. })
     ));
 
     // Timeout out of range rejected.
@@ -148,17 +130,11 @@ fn invalid_overrides_rejected_with_specific_errors() {
             vec![PeerOperation::QueryOut],
             false,
             PeerOperation::QueryOut,
-            OperationOverride {
-                adapter: None,
-                timeout_ms: Some(bad),
-            },
+            OperationOverride { adapter: None, timeout_ms: Some(bad) },
         ));
         assert!(matches!(
             doc.validate(),
-            Err(ConfigError::OutOfRange {
-                field: "peers[].overrides.timeout_ms",
-                ..
-            })
+            Err(ConfigError::OutOfRange { field: "peers[].overrides.timeout_ms", .. })
         ));
     }
 }

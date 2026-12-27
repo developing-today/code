@@ -6,7 +6,7 @@ use p2panda_auth::Access;
 use p2panda_auth::group::{GroupAction, GroupMember};
 use p2panda_core::Hash;
 
-const fn ind(byte: u8) -> GroupMember<AuthId> {
+fn ind(byte: u8) -> GroupMember<AuthId> {
     GroupMember::Individual(AuthId::Key([byte; 32]))
 }
 

@@ -7,13 +7,6 @@
 - **Dedupe evidence**: Checked live GitHub issues (`#7938`, `#8546`, `#10665`, `#6303`, `#1069`, `#9141`) and `pkgs/id/crates/id-worlds/src/attachment_dispatch.rs:13`, `pkgs/id/crates/id-worlds/src/world/replica.rs:13`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27, verified at `aa630258c4`)**: Several compile, bridge, federation, and replica slices have landed since the `2026-12-09` snapshot (`84deec1545`):
->
-> - **Packet `A3-A` (`IDEA-0092`, compile service)**: Admin-only on-the-fly Roc compilation landed in `pkgs/id/crates/id-worlds/src/world_compile.rs` (3,746 lines: `CompileSpec`, `Compiler`, `MAX_COMPILE_FILES = 8`, `MAX_COMPILE_FILE_BYTES = 128 * 1024`, `MAX_COMPILE_TOTAL_BYTES = 256 * 1024`, `COMPILE_TIMEOUT = 120s`, `ADMIN_CACHE_AUTHOR`), alongside `pkgs/id/crates/id-worlds/src/compile_credits.rs` (330 lines); source-only dual provenance and admin trust-list signature checks (`IDEA-0105`, `IDEA-0114`) remain open.
-> - **Packet `A3-C` (`IDEA-0089`, hosted/native bridge)**: The native Rust `/id-range-sync/1` bridge dialer (`TAG_CHALLENGE`, `TAG_AUTH`, `TAG_HELLO`, `TAG_RANGE`, `TAG_WANT`, `TAG_BATCH`, `TAG_DONE`, `TAG_RESUME`) landed in `pkgs/id/crates/id-sync/src/bridge.rs` (1,873 lines, `#3818`), alongside `pkgs/id/crates/id-sync/src/bridge_http.rs` (3,818 lines) and `pkgs/id/crates/id-sync/src/bridge_export.rs` (524 lines).
-> - **Packet `A3-D` (`IDEA-0107`, `IDEA-0111`, peer classes & replica phase 5)**: Directional peer-class policy matrix landed in `pkgs/id/crates/id-sync/src/federation/slices/b31_peer_classes.rs` (410 lines, `#10186`: `PeerClass`, `Direction`, `Operation`, `GateEvidence`, `PeerPolicy`, `Decision`, `DenyReason`, `decide`). In `pkgs/id/crates/id-worlds/src/world/replica.rs` (2,262 lines), phase 5 task 15853 landed signed Directory/Module sidecar frames installed by `pkgs/id/crates/id-worlds/src/world/replication_receiver.rs` (1,855 lines), while operator fetch CLI/config and resilience exercises remain open.
-> - **Still open**: `pkgs/id/crates/id-worlds/src/attachment_dispatch.rs` (523 lines, `#12640`: `AttachmentDispatch`, `InvocationRefusal`) still defers live verb dispatch, declared-migration execution, and registry persistence (`IDEA-0088`), and the seccomp-confined native Roc tier (`IDEA-0106`) and peer-class inventory greeting scoping (`IDEA-0112`) remain open.
-
 ## 1. Entry Accounting Table (13 Entries)
 
 | Entry ID    | Tier | Disposition                            | Target Packet / Existing Issue / Reason                                                                                                   |

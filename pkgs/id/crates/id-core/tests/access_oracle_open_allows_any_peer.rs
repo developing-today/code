@@ -1,4 +1,4 @@
-//! `AccessPolicy` oracle: open policy permits any peer.
+//! AccessPolicy oracle: open policy permits any peer.
 //!
 //! Refs #10192
 
@@ -14,5 +14,5 @@ fn open_policy_allows_arbitrary_peers() {
     assert!(policy.is_open());
     assert!(policy.can_write(&p1));
     assert!(policy.can_write(&p2));
-    assert_eq!(policy.writers(), [] as [iroh_base::PublicKey; 0]);
+    assert!(policy.writers().is_empty());
 }

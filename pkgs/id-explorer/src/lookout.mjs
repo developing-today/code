@@ -81,7 +81,7 @@ export class Lookout {
     };
     try {
       const result=await this.store.get(this.store.idFromName("aurora:v1:"+edge.z))
-        .fetch("https://reach.internal/try/reach/ws?z="+edge.z,{headers:{Upgrade:"websocket","X-Reach-Lookout":"1"}});
+        .fetch("https://reach.internal/try/reach/ws?z="+edge.z,{headers:{Upgrade:"websocket"}});
       ws=result.webSocket;
       if(!ws) { await result.body?.cancel(); lost(); return; }
       if(!current()) { ws.accept(); ws.close(); return; }

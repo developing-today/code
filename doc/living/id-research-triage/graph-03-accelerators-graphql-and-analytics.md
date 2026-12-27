@@ -7,13 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21500`, `#21541`, `#13583`, `#5842`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27, verified at `aa87628744`)**: Three graph/query code slices have landed in `pkgs/id/crates/id-core/src/graph/` since the `2026-12-09` snapshot (`842e72beb0`):
->
-> - **`IDEA-0557` / `#21500` (`GraphAcceleratorPort`)**: First code slice landed in `pkgs/id/crates/id-core/src/graph/accelerator.rs` (376 lines), providing `VisibilityScope`, `MaskedMatrix`, `Degree`, `AccelError`, `GraphAcceleratorPort`, and `ReferenceAccelerator` with pre-algorithm edge masking and staleness binding (`AccelError::StaleMask`); SuiteSparse:GraphBLAS + `LAGraph` FFI (`IDEA-0442`) remains future work.
-> - **Packet `G3-C` (`IDEA-0445`, Falcor path-set navigation)**: Native path-set graph reads borrowing Falcor's request shape (not the library) landed in `pkgs/id/crates/id-core/src/graph/path_set.rs` (516 lines, `IDEA-0498`, `Refs #23395`), exposing `GraphPath`, `PathSetRequest`, `PathSetResponse`, `PathOutcome`, `PathSource`, `resolve`, and `merge`.
-> - **Related GraphQL guard**: Pre-execution static AST caps, introspection refusal, and capability-filtered field pruning landed in `pkgs/id/crates/id-core/src/graph/graphql_guard.rs` (312 lines, `#21451`, `IDEA-0467` / `IDEA-0593`: `GqlDocument`, `GraphqlCaps`, `FieldPolicy`, `GuardReport`, `GuardError`, `guard`).
-> - **Still open**: Packets `G3-A` (`IDEA-0228`, `IDEA-0240`, `IDEA-0646`), `G3-B` (`IDEA-0221`), and `G3-D` (`IDEA-0235`) remain unlanded in `pkgs/id/crates/` at `aa87628744`.
-
 ## 1. Entry Accounting Table (9 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                       |
