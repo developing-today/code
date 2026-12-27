@@ -8,10 +8,11 @@ export function requireLedger(ok, reason) {
 export const publicKey = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 export const identifier = value => typeof value === "string" && /^[a-zA-Z0-9_.:-]{1,128}$/.test(value);
 const system = ["issuance", "fees", "escrow", "revoked"];
+const transactionId = id => typeof id === "string" && /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(id);
 const MAX = (1n << 128n) - 1n;
 export const OP_KINDS = Object.freeze([
   "issuance", "transfer", "charge", "grant", "hold", "release", "refund",
-  "reversal", "revocation", // Reserved. No revocation execution before the operator policy.
+  "reversal", "revocation", "freeze",
 ]);
 export const RECORDING_KINDS = Object.freeze([...OP_KINDS, "fee"]);
 
@@ -29,11 +30,16 @@ export function emptyAccount(id) {
 
 // Amounts on the wire and in storage are canonical integer strings. Only
 // exact BigInt arithmetic is used, including for percentage fees.
-export function stage(ops, view, now, fees = { bps: 0, flat: "0" }) {
+export function stage(ops, view, now, fees = { bps: 0, flat: "0" }, tx_id) {
   const accounts = new Map(), holds = new Map(), outputs = [], reversed = new Set();
+  const instruments = [], obligations = [];
   let flat = amountOf(fees.flat, true);
+  const account = id => accounts.get(id) ?? { ...emptyAccount(id), ...view.account(id) };
   function post(id, balance, delta, kind) {
-    const row = accounts.get(id) ?? { ...emptyAccount(id), ...view.account(id) };
+    const row = account(id);
+    // Existing signed holds already reserved these funds. Their release
+    // and refund debit only held funds, under their original conditions.
+    requireLedger(!row.frozen_by || delta >= 0n || balance === "held" || kind === "revocation", "frozen");
     const next = BigInt(row[balance]) + delta;
     requireLedger(next >= 0n || (id === "issuance" && balance === "available"), "insufficient-funds");
     requireLedger(next >= -MAX && next <= MAX, "amount-overflow");
@@ -47,10 +53,44 @@ export function stage(ops, view, now, fees = { bps: 0, flat: "0" }) {
     return holds.get(id) ?? view.hold(id);
   }
 
+  // Only the bounded, signed public fields are part of the instrument
+  // projection. verifyParties binds the actor and capability to unit policy.
+  function instrument(op, detail) {
+    const { admin_id, capability_id } = op.actor ?? {};
+    requireLedger(identifier(admin_id) && identifier(capability_id) &&
+      (identifier(op.rationale) || (op.kind === "revocation" && op.rationale === undefined)), "bad-instrument");
+    instruments.push({ kind: op.kind, from: op.from, admin_id, capability_id,
+      ...(op.rationale === undefined ? {} : { rationale: op.rationale }), ...detail });
+  }
+
   requireLedger(Array.isArray(ops) && ops.length > 0 && ops.length <= 64, "bad-batch");
   for (const op of ops) {
     const { kind, from, to, hold_id } = op;
+    if (kind === "freeze") {
+      requireLedger(publicKey(from) && transactionId(tx_id) && to === undefined && op.amount === undefined,
+        "bad-freeze");
+      const row = account(from);
+      requireLedger(!row.frozen_by, "already-frozen");
+      accounts.set(from, { ...row, frozen_by: tx_id });
+      instrument(op);
+      continue;
+    }
     const amount = amountOf(op.amount);
+    if (kind === "revocation") {
+      requireLedger(publicKey(from) && to === "revoked", "bad-revocation");
+      const { frozen_by } = account(from);
+      requireLedger(op.freeze_id === frozen_by, "bad-freeze-link");
+      if (frozen_by !== undefined) {
+        requireLedger(transactionId(frozen_by) && frozen_by !== tx_id, "bad-freeze-link");
+        const freeze = view.transaction(frozen_by);
+        requireLedger(freeze?.tx_id === frozen_by && freeze.status === "settled" &&
+          freeze.instruments?.some(event => event.kind === "freeze" && event.from === from), "bad-freeze-link");
+      }
+      post(from, "available", -amount, kind);
+      post(to, "available", amount, kind);
+      instrument(op, { to, amount: op.amount, ...(frozen_by ? { freeze_id: frozen_by } : {}) });
+      continue;
+    }
     requireLedger(publicKey(to), "bad-destination");
     switch (kind) {
       case "issuance":
@@ -105,14 +145,32 @@ export function stage(ops, view, now, fees = { bps: 0, flat: "0" }) {
         break;
       }
       case "reversal": {
-        requireLedger(typeof op.reversal_of === "string" && !reversed.has(op.reversal_of), "bad-reversal");
+        requireLedger(publicKey(from) && transactionId(op.reversal_of) && !reversed.has(op.reversal_of),
+          "bad-reversal");
         const original = view.transaction(op.reversal_of);
-        requireLedger(original?.status === "settled" && !original.reversed_by && original.ops.length === 1 &&
+        requireLedger(original?.tx_id === op.reversal_of && original.status === "settled" &&
+          !original.reversed_by && original.ops.length === 1 &&
           ["transfer", "charge", "grant"].includes(original.ops[0].kind), "bad-reversal");
         const sale = original.ops[0];
-        requireLedger(sale.to === from && sale.from === to && sale.amount === op.amount, "bad-reversal");
-        // No synthetic movement if proceeds cannot be recovered.
-        for (const line of original.outputs) post(line.account, line.balance, -BigInt(line.amount), kind);
+        const fee = amountOf(sale.fee ?? "0", true);
+        requireLedger(sale.to === from && sale.from === to && from !== to &&
+          sale.amount === op.amount && fee <= amount, "bad-reversal");
+        // Check the complete historical split before staging any inverse leg.
+        // A missing or frozen source leaves one obligation and no postings.
+        const split = [[to, -amount, sale.kind], [from, amount - fee, sale.kind], ["fees", fee, "fee"]];
+        requireLedger(original.outputs.length === split.length && split.every(([id, delta, type], i) => {
+          const line = original.outputs[i];
+          return line.account === id && line.balance === "available" &&
+            line.amount === String(delta) && line.kind === type;
+        }), "bad-reversal");
+        const unreachable = split.some(([id, delta]) => {
+          const row = account(id);
+          return delta > 0n && (row.frozen_by || BigInt(row.available) < delta);
+        });
+        const detail = { to, amount: op.amount, reversal_of: op.reversal_of };
+        if (unreachable) obligations.push({ from, ...detail, reason: "unreachable" });
+        else for (const [id, delta] of split) post(id, "available", -delta, kind);
+        instrument(op, detail);
         reversed.add(op.reversal_of);
         break;
       }
@@ -120,5 +178,5 @@ export function stage(ops, view, now, fees = { bps: 0, flat: "0" }) {
     }
   }
   requireLedger(outputs.reduce((sum, line) => sum + BigInt(line.amount), 0n) === 0n, "unbalanced");
-  return { accounts, holds, outputs, reversed };
+  return { accounts, holds, outputs, reversed, instruments, obligations };
 }
