@@ -110,7 +110,7 @@ proptest! {
         // Checkpoint & resume must reconstruct the exact scheduler state.
         let bytes = sched.checkpoint().unwrap();
         let resumed = MigrationScheduler::resume(limits, &bytes).unwrap();
-        prop_assert_eq!(resumed, sched);
+        prop_assert_eq!(resumed, sched.clone());
 
         // Failing a leased job max_attempts times transitions RetryAt -> Parked.
         if let Some(first) = dispatched.first() {

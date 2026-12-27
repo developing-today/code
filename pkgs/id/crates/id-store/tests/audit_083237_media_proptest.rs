@@ -44,7 +44,8 @@ proptest! {
         )
         .unwrap();
         prop_assert!(img.verify_content(&bytes).is_ok());
-        prop_assert_eq!(img.blob_hash().as_bytes(), img.content.as_bytes());
+        let blob_hash = img.blob_hash();
+        prop_assert_eq!(blob_hash.as_bytes(), img.content.as_bytes());
 
         let mut wrong_len = bytes.clone();
         wrong_len.push(0);
