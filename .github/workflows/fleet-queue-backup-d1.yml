@@ -100,12 +100,14 @@ jobs:
             '{access_token:$a,token_type:"Bearer",refresh_token:$r,expiry:$e}')"
           export RCLONE_CONFIG_GDRIVE_TOKEN
           base='gdrive:R2 Migration (2026-12-21)/supabase-backups'
-          folder="$(rclone lsjson --stat "$base" | jq -er '. | select(.IsDir) | .ID')"
+          # rclone's --stat on a directory can omit the ID; the parent listing includes it.
+          folder="$(rclone lsjson --dirs-only 'gdrive:R2 Migration (2026-12-21)'             | jq -er '[.[] | select(.IsDir and .Name == "supabase-backups")] |
+                select(length == 1) | .[0].ID | select(type == "string" and length > 0)')"             || { echo "::error::Could not resolve a unique backup Drive folder"; exit 1; }
           permissions="$(curl -fsS --max-time 30 -H "Authorization: Bearer $access_token" \
             "https://www.googleapis.com/drive/v3/files/$folder/permissions?supportsAllDrives=true&pageSize=100&fields=permissions(type,role),nextPageToken")"
           jq -e '(.nextPageToken | not) and (.permissions | length > 0) and
             all(.permissions[]; .type != "anyone" and .type != "domain")' \
-            <<<"$permissions" >/dev/null
+            <<<"$permissions" >/dev/null || { echo "::error::Backup Drive audience could not be verified"; exit 1; }
           root="$RUNNER_TEMP/fleet-queue-snapshot"
           remote="$base/fleet-queue/d1-snapshots/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           rclone copyto --immutable "$root/queue.sql.gz" "$remote/queue.sql.gz"
