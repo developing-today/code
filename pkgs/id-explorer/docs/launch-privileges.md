@@ -110,3 +110,40 @@ requires a reload. A failed write never displays a successful save.
 The Chromium proof in `test/condition-view-browser.mjs` exercises trusted
 touch, signed browser storage across reload, competing tabs and wallet
 replacement.
+
+## Publisher package withdrawal
+
+The private host binds a connection to the catalog's current publication
+revision. Hiding a publisher release, replacing its bytes, or changing
+the effective suspension of its SHA-256 advances that revision in the
+same SQLite transaction. A committed withdrawal interrupts a running
+worker or wallet prompt, drops its ephemeral artifact and clears the
+verified listing. A restore requires a fresh connection even if both
+changes committed before the queued watcher ran. A transaction rollback
+preserves the prior revision.
+
+For a recorded local object suspension or restoration, construct a
+catalog writer with the trusted synchronous `localPackageDecision(id)`
+lookup and call `catalog.applyPackageDecision(id)` inside the operator's
+`transactionSync`. Only this private writer can project decisions. The
+lookup authenticates the local journal and maps the exact object to its
+verified package SHA-256. It returns the effective disposition across
+all cases affecting those bytes, with `id` and `previous` immutable graph
+references (initially `previous` is null), `local: true`, `scope: "object"`,
+`operator` account ID, `rationale` class, `sha256` and `action` of
+`suspend` or `restore`. Out-of-order transitions fail. Repeating the
+current decision has no effect. The projection keeps the head for each
+hash. The journal retains the history and evidence.
+
+The catalog checks that projection independently of manual hides for
+all publisher listings with matching bytes. Download and publication
+checks include R2 handoff, alias changes and publisher rollbacks. A
+different build can replace a suspended package. Restoring an object
+cannot override an administrator's listing hide.
+
+Filing a report, annotation or receiving a foreign notice does not
+suspend distribution. Intake and adjudication belong to #32529–#32532.
+This hook adds no public command. The host still supplies a live
+release signal across process boundaries and aborts on loss of contact.
+Already delivered bytes, local saves and disconnected copies remain
+outside the server's control.

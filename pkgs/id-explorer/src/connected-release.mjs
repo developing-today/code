@@ -21,6 +21,9 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
     throw new TypeError("Expected an exact connected release and status channel");
   }
   const lease = new AbortController();
+  // The local catalog pins a committed publication revision. Remote hosts
+  // also supply a one-shot live signal for this particular connection.
+  const revision = catalog.publicationRevision?.(app);
   let cached;
   const unwatch = catalog.watchPublication(app, refresh);
   function withdraw(reason) {
@@ -38,7 +41,7 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
   function refresh() {
     if (lease.signal.aborted) return false;
     try {
-      if (catalog.published(app, publisher, buildSha256)) return true;
+      if (catalog.published(app, publisher, buildSha256, revision)) return true;
       withdraw("revoked");
     } catch {
       withdraw("disconnected");
