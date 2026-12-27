@@ -11,7 +11,7 @@ use std::time::Duration;
 use tokio::time::timeout;
 
 struct Roster {
-    policy: Policy,
+    policy: Arc<dyn GraphHost>,
     denied: AtomicBool,
 }
 
@@ -22,6 +22,7 @@ fn editor(seed: u8) -> [u8;32] {
 impl GraphHost for Roster {
     fn authorize(&self, d: &Descriptor, access: Access<'_>) -> bool {
         match access {
+            Access::Open(s, first, _) if s.host == author(4) => first.head == d.origin,
             Access::Read(_, peer) => *peer == editor(10)
                 || (*peer == editor(11) && !self.denied.load(SeqCst)),
             other => self.policy.authorize(d, other),
@@ -38,7 +39,7 @@ impl GraphHost for Roster {
 }
 
 fn room(f: &Fixture) -> Result<(Arc<GraphDocument>, Arc<Roster>)> {
-    let policy = Arc::new(Roster { policy: Policy::new(None), denied: AtomicBool::new(false) });
+    let policy = Arc::new(Roster { policy: Arc::new(Policy::new(None)), denied: AtomicBool::new(false) });
     let document = GraphDocument::open(
         Arc::clone(&f.log), policy.clone(), f.session.clone(), &f.session.initial_head, "private",
     )?;
@@ -55,6 +56,8 @@ fn spoof() -> CollabMessage {
 async fn queued_cursors_recheck_source_and_recipient_without_writing() -> Result<()> {
     let f = Fixture::create("rich", None)?;
     let (doc, policy) = room(&f)?;
+    let path = f.dir.path().join("graph.redb");
+    let before = std::fs::read(&path)?;
     let (a,b,c) = (editor(10), editor(11), editor(12));
     let mut events = doc.presence.sockets.subscribe();
     assert!(doc.admit_editor(c).is_err());
@@ -86,6 +89,7 @@ async fn queued_cursors_recheck_source_and_recipient_without_writing() -> Result
     let mut expected = vec![a,b];
     expected.sort();
     assert_eq!(doc.closed_participants()?, expected);
+    assert!(std::fs::read(&path)? == before, "cursor traffic changed the redb file");
     assert!(f.log.batches(&f.session, "private")?.is_empty());
     assert_eq!(f.view()?.version, 0);
     Ok(())
@@ -96,6 +100,8 @@ async fn gossip_only_cursor_remove_and_revocation() -> Result<()> {
     timeout(Duration::from_secs(28), async {
         let f = Fixture::create("rich", None)?;
         let (doc, policy) = room(&f)?;
+        let path = f.dir.path().join("graph.redb");
+        let before = std::fs::read(&path)?;
         let lookup = MemoryLookup::new();
         let endpoint = |seed: u8| {
             Ok::<_, anyhow::Error>(Endpoint::builder(presets::Minimal)
@@ -144,6 +150,7 @@ async fn gossip_only_cursor_remove_and_revocation() -> Result<()> {
         replacement.send(&spoof().encode()).await?;
         doc.end_session(EndReason::HostLost)?;
         assert!(replacement.send(&spoof().encode()).await.is_err());
+        assert!(std::fs::read(&path)? == before, "cursor traffic changed the redb file");
         assert!(f.log.batches(&f.session, "private")?.is_empty());
         assert_eq!(f.view()?.version, 0);
         drop((alice,bob,replacement));
@@ -151,4 +158,129 @@ async fn gossip_only_cursor_remove_and_revocation() -> Result<()> {
         rb.shutdown().await?;
         Ok::<_,anyhow::Error>(())
     }).await?
+}
+
+#[test]
+fn live_close_preserves_the_departed_reader_and_allows_only_read_only_replay() -> Result<()> {
+    use id_store::collab_graph::SessionClose;
+    use id_store::talk_page::verify_chain;
+
+    let f = Fixture::create("rich", None)?;
+    let (_, policy) = room(&f)?;
+    let session = Session { session: "closing".to_owned(), host: author(4), ..f.session.clone() };
+    let signer = ed25519_dalek::SigningKey::from_bytes(&[4;32]);
+    let open = || GraphDocument::open(
+        Arc::clone(&f.log), policy.clone(), session.clone(), &session.initial_head, "private",
+    );
+    let replay = |viewer| GraphDocument::replay_closed(
+        Arc::clone(&f.log), policy.clone(), session.clone(), &session.initial_head, "private", viewer,
+    );
+    let doc = open()?;
+    // Pause another replay immediately after folding the old, empty range.
+    let stale = GraphDocument::restore(
+        Arc::clone(&f.log), policy.clone(), session.clone(), &session.initial_head, "private", None,
+    )?;
+    let (writer, observer) = (editor(10), editor(11));
+    doc.admit_editor(writer)?;
+    doc.admit_editor(observer)?;
+    publish(&doc, observer, spoof(), || true)?;
+    let signed = f.log.sign(&session, &key(10), &graph(5), &insert(0, 6, "!")?)?;
+    let through = doc.accept(&signed)?.through();
+    let participants = [writer, observer];
+    let close = SessionClose {
+        participants: &participants, opened_at: 5, closed_at: 15, ceiling: "private",
+        expected_through: Some(&through), expected_head: None,
+    };
+    let authorize = |s: &Session, class: &str, members: &[[u8;32]]| {
+        s == &session && s.host == author(4) && class == "private" && members == participants
+    };
+    assert!(replay(writer).is_err());
+    assert!(doc.record_session_close(&signer, close, authorize).is_err());
+    policy.denied.store(true, SeqCst);
+    doc.end_session(EndReason::Closed)?;
+    let other = ed25519_dalek::SigningKey::from_bytes(&[8;32]);
+    assert!(doc.record_session_close(&other, close, authorize).is_err());
+    assert!(doc.record_session_close(&signer, close, |_,_,_| false).is_err());
+    assert!(doc.record_session_close(&signer, SessionClose {
+        participants: &[writer], ..close
+    }, |_,_,_| true).is_err());
+    assert!(doc.record_session_close(&signer, SessionClose {
+        expected_through: None, ..close
+    }, authorize).is_err());
+    assert!(f.log.session_changelog(&session.doc, "private")?.is_empty());
+    let summary = doc.record_session_close(&signer, close, authorize)?;
+    assert!(summary == doc.record_session_close(&signer, close, authorize)?);
+    assert_eq!(summary.record.op_log.as_ref().map(|r| r.count), Some(1));
+    assert_eq!(summary.record.participants.len(), 2);
+    assert!(summary.record.participants.contains(&author(11)));
+    let entries = f.log.session_changelog(&session.doc, "private")?;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(verify_chain(summary.entry.signed().object_id(), None, &entries)?, Some(summary.entry.checkpoint()?));
+    assert!(stale.closed_view(&session.initial_head, "private", writer).is_err());
+    assert!(open().is_err());
+    assert!(replay(observer).is_err());
+    let view = replay(writer)?;
+    assert_eq!(view.through.as_ref(), Some(&through));
+    assert_eq!(view.pm["content"][0]["content"][0]["text"], "hello!");
+    Ok(())
+}
+
+#[test]
+fn closed_note_replay_requires_the_real_owner_and_an_attested_checkpoint() -> Result<()> {
+    use id_store::collab_graph::SessionClose;
+    let dir = tempfile::tempdir()?;
+    let log = Arc::new(DocumentLog::open(dir.path().join("witnessed.redb"))?);
+    let policy = Arc::new(Roster {
+        policy: Arc::new(NoteHost { editor: Policy::new(None), save_checks: AtomicUsize::new(8) }),
+        denied: AtomicBool::new(false),
+    });
+    let (owner, other) = (editor(10), editor(11));
+    let before = initial("rich");
+    let template = Descriptor::new(&hex(1), "namespace", &graph(2), "rich", &graph(3), "private")?;
+    let (d, opening) = NoteWitness::create(&key(10), &template, &before, [9;32])?;
+    let origin = GraphDocument::create_witnessed(&log, policy.as_ref(), &d, &before, owner, &opening)?;
+    let session = Session {
+        doc: d.id()?, session: "witnessed-close".into(), host: author(4),
+        initial_head: origin.head.clone(), initial_version: 0,
+    };
+    let open = || GraphDocument::open_witnessed(
+        log.clone(), policy.clone(), session.clone(), &origin.head, "private", owner,
+    );
+    assert!(GraphDocument::open(
+        log.clone(), policy.clone(), session.clone(), &origin.head, "private",
+    ).is_err());
+    let doc = open()?;
+    doc.admit_editor(owner)?;
+    let signed = log.sign(&session, &key(10), &graph(5), &insert(0,6,"!")?)?;
+    let through = doc.accept(&signed)?.through();
+    let pm = doc.subscribe(owner)?.0.pm;
+    let parents = [origin.head.clone()];
+    let revision = NoteWitness::revise(&key(10), &d, parents.to_vec(), Some(through.clone()), &pm)?;
+    let saved = doc.checkpoint_witnessed(&origin.head, &snapshot_id(&pm)?, &revision)?;
+    doc.end_session(EndReason::Closed)?;
+    let signer = ed25519_dalek::SigningKey::from_bytes(&[4;32]);
+    doc.record_session_close(&signer, SessionClose {
+        participants: &[owner], opened_at: 10, closed_at: 20, ceiling: "private",
+        expected_through: Some(&through), expected_head: None,
+    }, |s, class, roster| s == &session && class == "private" && roster == [owner])?;
+    assert!(open().is_err());
+    let replay = |pin: &str, principal, reader| GraphDocument::replay_closed_witnessed(
+        log.clone(), policy.clone(), session.clone(), pin, "private", principal, reader,
+    );
+    assert!(GraphDocument::replay_closed(
+        log.clone(), policy.clone(), session.clone(), &saved.head, "private", owner,
+    ).is_err());
+    assert!(replay(&saved.head, other, other).is_err());
+    assert!(replay(&saved.head, owner, other).is_err());
+    let verified = replay(&saved.head, owner, owner)?;
+    assert_eq!(verified.checkpoint, saved);
+    assert_eq!(verified.pm, pm);
+    assert_eq!(verified.through, Some(through.clone()));
+    let unsigned = hex(7);
+    // The unsigned projection is a sibling of the witnessed revision,
+    // sharing its operation frontier and the original signed parent.
+    log.checkpoint(&session.doc, &unsigned, &parents, Some(through), &pm)?;
+    assert!(log.snapshot(&session.doc, &unsigned, "private").is_ok());
+    assert!(replay(&unsigned, owner, owner).is_err());
+    Ok(())
 }

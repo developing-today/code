@@ -294,11 +294,38 @@ pub(super) async fn run(
                     drop(peers);
                     for router in routers { router.shutdown().await?; }
                 }
+                // The fixture still holds the historical host key after the
+                // live sockets end. Reject missing readers or a wrong prefix.
+                let roster = document.closed_participants()?;
+                let signer = ed25519_dalek::SigningKey::from_bytes(&[91; 32]);
+                let close = id_store::collab_graph::SessionClose {
+                    participants: &roster, opened_at: 100, closed_at: 200,
+                    ceiling: "private", expected_through: before.through.as_ref(), expected_head: None,
+                };
+                let admitted = |session: &Session, class: &str, participants: &[[u8;32]]| {
+                    session == &policy.session && class == policy.descriptor.classification
+                        && session.host == hex_encode(signer.verifying_key().as_bytes())
+                        && participants.len() == policy.members.len()
+                        && policy.members.iter().all(|member| participants.contains(member))
+                };
+                let summary = document.record_session_close(&signer, close, admitted)?;
+                ensure!(document.record_session_close(&signer, close, admitted)? == summary);
+                ensure!(summary.record.op_log.as_ref().map_or(0, |range| range.count)
+                    == before.through.as_ref().map_or(0, |tip| tip.sequence + 1));
                 drop(document);
                 drop(log);
                 let recovered = Arc::new(DocumentLog::open_existing(root.join("document.redb"))?);
-                let restored = open(&recovered, &policy)?;
-                let view = restored.subscribe(policy.members[1])?.0;
+                ensure!(recovered.session_close(&policy.session, "private")?.as_ref() == Some(&summary));
+                let entries = recovered.session_changelog(&policy.session.doc, "private")?;
+                ensure!(entries.len() == 1 && id_store::talk_page::verify_chain(
+                    summary.entry.signed().object_id(), None, &entries,
+                )? == Some(summary.entry.checkpoint()?));
+                ensure!(open(&recovered, &policy).is_err(), "closed session admitted");
+                let host: Arc<dyn GraphHost> = policy.clone();
+                let view = GraphDocument::replay_closed(
+                    Arc::clone(&recovered), host, policy.session.clone(), &policy.descriptor.origin,
+                    "private", policy.members[1],
+                )?;
                 ensure!(before.pm == view.pm && before.through == view.through
                     && before.version == view.version, "durable replay diverged");
                 if let Some(host) = authority {
