@@ -72,6 +72,16 @@ function sample(raw, publicBundle) {
     reusableBytes: natural, wasteBytes: natural,
   });
   if (raw.decision !== undefined) data.decision = decision(raw.decision);
+  // A publisher's protected accounting index owns attribution and
+  // admission. Only the measured numeric deltas belong in telemetry.
+  if (raw.storage !== undefined) {
+    const request = value => value === 0 || value === 1;
+    data.storage = fields(raw.storage, {
+      storedBytes: Number.isSafeInteger, egressBytes: natural, replicaRequests: request, pinRequests: request,
+    });
+    check(Object.keys(data.storage).length === 4 &&
+      (!data.decision || data.storage.egressBytes === data.decision.actualBytes));
+  }
   if (data.assemblyMs !== undefined || data.load !== undefined || data.assembledBytes !== undefined)
     check(data.load !== undefined && data.assemblyMs !== undefined && data.assembledBytes !== undefined);
   for (const [n, d] of [["diffBytes", "objectBytes"], ["falseHits", "probes"], ["wasteBytes", "reusableBytes"]]) {
@@ -101,8 +111,9 @@ function sample(raw, publicBundle) {
 // client observations or infer false positives from evictions.
 function tuningSeries(rows, publicBundle) {
   const assembly = [], compression = [], network = [], waste = [], bloom = [], diff = [];
-  const bundles = new Map();
+  const bundles = new Map(), storage = [];
   for (const row of rows) {
+    if (row.storage) storage.push({ at: row.at, ...row.storage });
     if (row.assemblyMs !== undefined) assembly.push([row.load, row.assembledBytes, row.assemblyMs]);
     if (row.bundle !== undefined && publicBundle(row.bundle) === true) {
       const entry = bundles.get(row.bundle) ?? { bundle: row.bundle, hits: 0, n: 0 };
@@ -119,7 +130,7 @@ function tuningSeries(rows, publicBundle) {
     if (row.diffBytes !== undefined) diff.push([row.diffBytes, row.objectBytes, ratio(row.diffBytes, row.objectBytes)]);
   }
   const edge = [...bundles.values()].map(row => ({ ...row, rate: row.hits / row.n }));
-  return { assembly, edge, compression, network, waste, bloom, diff };
+  return { assembly, edge, compression, network, waste, bloom, diff, ...(storage.length && { storage }) };
 }
 
 export function transferMeter({ storage, scope, allowed, publicBundle = () => false,
