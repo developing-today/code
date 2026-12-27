@@ -233,6 +233,8 @@ proptest! {
             autosave_interval_ms: 5_000,
             keep_latest_checkpoints: 2,
             keep_replay: true,
+            backup_to_hosted: false,
+            retention_grace_ms: 500,
         };
         let (demoted_rec, demote_tx) = coord
             .demote_policy(

@@ -48,6 +48,8 @@ proptest! {
             autosave_interval_ms: 1_000,
             keep_latest_checkpoints: keep_latest,
             keep_replay: true,
+            backup_to_hosted: false,
+            retention_grace_ms: 500,
         };
         store
             .create_instance("inst-1", "app-a", "world-a", policy, 1, base_ms)
