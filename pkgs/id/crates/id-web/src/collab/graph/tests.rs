@@ -375,7 +375,7 @@ async fn editor_roundtrip() -> Result<()> {
     };
     let seed: Value = serde_json::from_slice(&fs::read(paths("ID_GRAPH_EDITOR_WRITE")?)?)?;
     let frame: Vec<u8> = serde_json::from_value(seed["frame"].clone())?;
-    let d: Descriptor = serde_json::from_value(json!({
+    let template: Descriptor = serde_json::from_value(json!({
         "schema": "id.collab.descriptor/v1",
         "origin": hex(1),
         "owner": seed["owner"],
@@ -383,7 +383,12 @@ async fn editor_roundtrip() -> Result<()> {
         "editor": seed["editor"],
         "classification": seed["classification"]
     }))?;
-    assert_eq!(d, Descriptor::new(&hex(1), "namespace", &graph(2), "rich", &graph(3), "private")?);
+    assert_eq!(template, Descriptor::new(&hex(1), "namespace", &graph(2), "rich", &graph(3), "private")?);
+    let signer = key(10);
+    let owner = *signer.verifying_key().as_bytes();
+    let mut nonce = [0_u8; 32];
+    rand::fill(&mut nonce);
+    let (d, create) = NoteWitness::create(&signer, &template, &seed["pm"], nonce)?;
     let opening = Session {
         doc: d.id()?,
         session: "fixture".to_owned(),
@@ -394,28 +399,66 @@ async fn editor_roundtrip() -> Result<()> {
     assert_eq!(opening.initial_version, 0);
     let mut policy = Policy::new(Some(paths("ID_PM_FOLD_CLI")?));
     policy.creation = Some(seed["pm"].clone());
-    let host: Arc<dyn GraphHost> = Arc::new(policy);
-    let dir = tempfile::tempdir()?;
-    let log = Arc::new(DocumentLog::open(dir.path().join("editor.redb"))?);
-    let origin = GraphDocument::create(
-        Arc::clone(&log), Arc::clone(&host), d.clone(), &seed["pm"],
+    let host: Arc<dyn GraphHost> = Arc::new(NoteHost {
+        editor: policy,
+        save_checks: AtomicUsize::new(100),
+    });
+    // Never open an existing collection for write. Fleet supplies a fresh
+    // private scratch directory and consumes its log in a separate process.
+    let temporary = if std::env::var_os("ID_GRAPH_COLLECTION").is_none() {
+        Some(tempfile::tempdir()?)
+    } else {
+        None
+    };
+    let receipt = paths("ID_GRAPH_EDITOR_READ")?;
+    let root = if let Some(dir) = &temporary {
+        dir.path().to_owned()
+    } else {
+        let dir = paths("ID_GRAPH_COLLECTION")?;
+        ensure!(dir.canonicalize()? == dir && fs::read_dir(&dir)?.next().is_none(),
+            "expected a fresh empty collection");
+        let scratch = dir.parent().context("collection needs a scratch parent")?;
+        ensure!(receipt.parent() == Some(scratch) && !receipt.try_exists()?,
+            "expected a new scratch receipt");
+        dir
+    };
+    let staging = tempfile::tempdir_in(&root)?;
+    let path = staging.path().join("collab.redb");
+    let log = Arc::new(DocumentLog::open(&path)?);
+    let origin = GraphDocument::create_witnessed(
+        &log, host.as_ref(), &d, &seed["pm"], owner, &create,
     )?;
-    let doc = GraphDocument::open(
-        Arc::clone(&log), host, opening.clone(), &origin.head, "private",
+    assert_eq!(origin.head, create.head());
+    let doc = GraphDocument::open_witnessed(
+        Arc::clone(&log), Arc::clone(&host), opening.clone(), &origin.head, "private", owner,
     )?;
-    let (start, mut reader) = doc.subscribe(VIEWER)?;
+    let (start, mut reader) = doc.subscribe(owner)?;
     assert_eq!(start.pm, seed["pm"]);
-    let signed = log.sign(&opening, &key(10), &graph(5), &frame)?;
+    let signed = log.sign(&opening, &signer, &graph(5), &frame)?;
     let batch = doc.accept(&signed)?;
     assert_eq!(batch.author, author(10));
     let sent = tokio::time::timeout(std::time::Duration::from_secs(1), reader.recv()).await??;
     assert_eq!(sent.signed, signed);
     assert_eq!(sent.batch, batch);
-    let (view, _) = doc.subscribe(VIEWER)?;
+    let (view, _) = doc.subscribe(owner)?;
     assert_ne!(view.pm, start.pm);
-    let saved = doc.checkpoint(&origin.head, &hex(6), &snapshot_id(&view.pm)?)?;
+    let revision = NoteWitness::revise(
+        &signer, &d, vec![origin.head.clone()], view.through.clone(), &view.pm,
+    )?;
+    let saved = doc.checkpoint_witnessed(&origin.head, &snapshot_id(&view.pm)?, &revision)?;
+    assert_eq!(saved.head, revision.head());
+    drop(reader);
+    drop(doc);
+    drop(log);
 
     // Export only after a fresh durable signature, authorization and hash read.
+    let log = Arc::new(DocumentLog::open_existing(&path)?);
+    let doc = GraphDocument::open_witnessed(
+        Arc::clone(&log), host, opening.clone(), &saved.head, "private", owner,
+    )?;
+    let (replayed, _) = doc.subscribe(owner)?;
+    assert_eq!(replayed.pm, view.pm);
+    assert_eq!(replayed.checkpoint, saved);
     let history = log.batches(&opening, "private")?;
     assert_eq!(history.len(), 1);
     let (record, stored) = &history[0];
@@ -423,7 +466,7 @@ async fn editor_roundtrip() -> Result<()> {
     assert_eq!(*record, batch);
     assert_eq!(*stored, signed);
     assert_eq!(saved.through, Some(record.through()));
-    let (checkpoint, bytes) = log.latest(&opening.doc, "private")?;
+    let (checkpoint, bytes) = log.verified_snapshot(&opening.doc, None, owner, "private")?;
     assert_eq!(checkpoint, saved);
     assert_eq!(bytes, snapshot_bytes(&view.pm)?);
     let result = json!({
@@ -439,7 +482,12 @@ async fn editor_roundtrip() -> Result<()> {
         "checkpoint":checkpoint,
         "pm":view.pm
     });
-    let out = fs::File::create_new(paths("ID_GRAPH_EDITOR_READ")?)?;
+    drop(doc);
+    drop(log);
+    // A link on the same filesystem publishes the closed, verified file
+    // without replacing a destination created during the editor round trip.
+    fs::hard_link(&path, root.join("collab.redb"))?;
+    let out = fs::File::create_new(receipt)?;
     serde_json::to_writer(out, &result)?;
     Ok(())
 }
@@ -457,7 +505,10 @@ impl GraphHost for NoteHost {
             return false;
         }
         match access {
-            Access::Create(pm) => *pm == initial("rich"),
+            Access::Create(pm) => self.editor.creation.as_ref().map_or_else(
+                || *pm == initial("rich"),
+                |expected| expected == pm,
+            ),
             Access::Read(_, _) => true,
             Access::Open(session, first, _) => session.host == hex(4) && first.head == d.origin,
             Access::Write(_, b) | Access::Replay(_, b) => b.authority == graph(5),
