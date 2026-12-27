@@ -221,7 +221,11 @@ fn sign_audit_report_rejects_spoofed_agreement_match_id_logic_and_roles() {
     // 1. Valid independent signing succeeds and preserves canonical body + dependencies.
     let event = sign_audit_report(&independent, 0, None, &agreement, &base, Vec::new()).unwrap();
     assert_eq!(event.header.extensions.kind, AUDIT_REPORT_KIND);
-    let raw_body = event.body.as_ref().unwrap().to_bytes();
+    // The signed event carries no body on current main: the header commits
+    // to the body's BLAKE3 hash and size (chain::sign).
+    let raw_body = base.body().unwrap();
+    assert_eq!(event.header.payload_hash, Some(Hash::digest(&raw_body)));
+    assert_eq!(event.header.payload_size, raw_body.len() as u32);
     let decoded = AuditReport::from_body(&raw_body).unwrap();
     assert_eq!(decoded, base);
     assert_eq!(decoded.dependencies().len(), 4);

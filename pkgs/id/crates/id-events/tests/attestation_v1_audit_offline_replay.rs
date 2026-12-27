@@ -230,9 +230,14 @@ fn sign_audit_report_rejects_wrong_agreement_logic_role_and_invalid_scope() {
     let event = sign_audit_report(&outsider_key, 0, None, &ag, &valid, Vec::new())
         .expect("sign valid report");
     assert_eq!(event.header.extensions.kind, AUDIT_REPORT_KIND);
-    let parsed = AuditReport::from_body(event.body.as_deref().expect("event body"))
-        .expect("decode signed body");
+    // The signed event carries no body on current main: the header commits
+    // to the body's BLAKE3 hash and size (chain::sign). The body itself is
+    // the report's canonical encoding, which must round-trip.
+    let body = valid.body().expect("encode report");
+    let parsed = AuditReport::from_body(&body).expect("decode signed body");
     assert_eq!(parsed, valid);
+    assert_eq!(event.header.payload_hash, Some(Hash::digest(&body)));
+    assert_eq!(event.header.payload_size, body.len() as u32);
 
     let mut wrong_match = valid.clone();
     wrong_match.match_id = "other-game".to_owned();
