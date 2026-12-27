@@ -171,12 +171,50 @@ export class CurrencyLedger {
     if (await this.storage.getAlarm() === null) await this.storage.setAlarm(at + checkpointInterval);
   }
 
+  // Both signed intents and contract executions use the same immutable
+  // journal. Preparing signatures must never advance the ledger tip.
+  async prepareJournal(tx, result, requestId, staged) {
+    const { tx_id, submission_id, intent_hash: intentHash, status, at, reason, ops } = tx;
+    const journal = [];
+    let { count, tip } = this.tip();
+    const append = async (state, id, detail) => {
+      const entry = await this.record("event", { seq: ++count, previous: tip, at, tx_id: id, state, detail });
+      tip = commitment("entry", entry);
+      journal.push({ ...entry, hash: tip });
+    };
+    await append("proposed", tx_id, { submission_id, intent_hash: intentHash, proposal_hash: requestId });
+    if (staged) await append("authorized", tx_id, { actors: ops.map(op => op.actor) });
+    await append(status, tx_id, { result_hash: commitment("result", result), reason: reason ?? null });
+    if (staged) {
+      for (const id of staged.reversed) await append("reversed", id, { compensation: tx_id });
+    }
+
+    return journal;
+  }
+
+  writeJournal({ intent, proposal, tx, journal, authenticated }) {
+    const { caller, idempotency_key: nonce, submission_id } = intent;
+    const { tx_id } = tx;
+    if (authenticated) {
+      this.sql.exec("INSERT INTO ledger_nonce VALUES (?,?,?)", caller, nonce, tx_id);
+      this.sql.exec("INSERT INTO ledger_submission VALUES (?,?)", submission_id, tx_id);
+    }
+    this.save("proposal:" + tx_id, proposal);
+    this.sql.exec("INSERT INTO ledger_tx VALUES (?,?)", tx_id, JSON.stringify(tx));
+    for (const event of journal)
+      this.sql.exec("INSERT INTO ledger_log VALUES (?,?,?)", event.record.seq, event.hash, JSON.stringify(event));
+  }
+
   async submit(proposal, invalidated = false, ticket = null) {
     const intent = proposal?.intent;
     requireLedger(intent?.unit === this.unit && publicKey(intent.caller) &&
       identifier(intent.idempotency_key) && identifier(intent.submission_id) &&
       Array.isArray(intent.ops) && intent.ops.length > 0 && intent.ops.length <= 64, "bad-intent");
     const { caller, idempotency_key: nonce, submission_id } = intent;
+    // A contract has its own signature domain. An ordinary submission
+    // must never claim an execution slot, including via the retry path.
+    const reserved = /^ctr-[0-9a-f]{64}$/;
+    requireLedger(!reserved.test(nonce) && !reserved.test(submission_id), "reserved-contract-submission");
     const intentHash = commitment("intent", intent);
     const transactionId = commitment("transaction", { unit: this.unit, caller, nonce, intentHash });
     const requestId = commitment("proposal", proposal);
@@ -248,19 +286,7 @@ export class CurrencyLedger {
     const tx = { ...result.record, signature: result.signature, ops: intent.ops };
     const writeRevocations = staged && permitted.plan?.entitlements.length ?
       await prepareEntitlementRevocations(this, permitted.plan, tx, at) : null;
-    const journal = [];
-    let { count, tip } = this.tip();
-    const append = async (state, id, detail) => {
-      const entry = await this.record("event", { seq: ++count, previous: tip, at, tx_id: id, state, detail });
-      tip = commitment("entry", entry);
-      journal.push({ ...entry, hash: tip });
-    };
-    await append("proposed", tx_id, { submission_id, intent_hash: intentHash, proposal_hash: requestId });
-    if (staged) await append("authorized", tx_id, { actors: intent.ops.map(op => op.actor) });
-    await append(status, tx_id, { result_hash: commitment("result", result), reason: reason ?? null });
-    if (staged) {
-      for (const id of staged.reversed) await append("reversed", id, { compensation: tx_id });
-    }
+    const journal = await this.prepareJournal(tx, result, requestId, staged);
 
     // Schedule before commit. A crash here can produce an empty alarm,
     // never a committed transaction that has no checkpoint wake-up.
@@ -279,18 +305,11 @@ export class CurrencyLedger {
         for (const [id, value] of spent) this.save("spent:" + id, value);
         for (const id of staged.reversed) this.sql.exec("INSERT INTO ledger_reversal VALUES (?,?)", id, tx_id);
       }
-      if (authenticated) {
-        this.sql.exec("INSERT INTO ledger_nonce VALUES (?,?,?)", caller, nonce, tx_id);
-        this.sql.exec("INSERT INTO ledger_submission VALUES (?,?)", submission_id, tx_id);
-      }
-      this.save("proposal:" + tx_id, proposal);
-      this.sql.exec("INSERT INTO ledger_tx VALUES (?,?)", tx_id, JSON.stringify(tx));
+      this.writeJournal({ intent, proposal, tx, journal, authenticated });
       if (staged && bundle) bundle.commit(tx_id);
       if (staged && market) market.commit(tx_id);
       if (staged && ticket) ticket.commit(tx_id);
       writeRevocations?.();
-      for (const event of journal)
-        this.sql.exec("INSERT INTO ledger_log VALUES (?,?,?)", event.record.seq, event.hash, JSON.stringify(event));
       return true;
     });
     // On a race, no write occurred. Keep the serial lane and record the
