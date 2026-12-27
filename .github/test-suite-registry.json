@@ -945,7 +945,8 @@
         "pkgs/id/crates/id-worlds/src/world_session/tilt.rs",
         "pkgs/id/crates/id-caps/src/preflight.rs",
         "pkgs/id/crates/id-caps/src/platform_performance.rs",
-        "pkgs/id/crates/id-web/src/collab/graph/tests/catchup.rs"
+        "pkgs/id/crates/id-web/src/collab/graph/tests/catchup.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/tests/session.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
       "venue": {
