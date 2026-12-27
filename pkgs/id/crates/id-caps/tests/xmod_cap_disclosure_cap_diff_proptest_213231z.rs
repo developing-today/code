@@ -77,12 +77,18 @@ proptest! {
             prop_assert_eq!(disc.requested_caps(), &requested);
             prop_assert!(!disc.state_name().is_empty());
 
-            // JSON round-trip preserves equality.
+            // JSON serialization is stable through a Value round-trip.
+            // (CapabilityDisclosure is serialize-only by design on current
+            // main: callers cannot invent a certified used set, so there is
+            // no Deserialize impl to round-trip through.)
             let enc = serde_json::to_string(&disc);
             prop_assert!(enc.is_ok());
             if let Ok(json) = enc {
-                let dec: Result<CapabilityDisclosure, _> = serde_json::from_str(&json);
-                prop_assert_eq!(dec.ok(), Some(disc));
+                let val: Result<serde_json::Value, _> = serde_json::from_str(&json);
+                prop_assert!(val.is_ok());
+                if let Ok(v) = val {
+                    prop_assert_eq!(serde_json::to_string(&v).ok(), Some(json));
+                }
             }
         }
 
