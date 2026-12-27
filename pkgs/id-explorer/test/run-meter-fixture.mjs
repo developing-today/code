@@ -12,15 +12,32 @@ export async function sqliteMeter(t, tags) {
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
       import { runMeterStore } from "./src/run-meter-store.mjs";
+      import { durableRunMeter, runMeterAlarm } from "./src/durable-run-meter.mjs";
       export class Collector {
-        constructor(ctx) { this.storage = ctx.storage; }
+        constructor(ctx) { this.ctx = ctx; this.storage = ctx.storage; }
+        async alarm() { await runMeterAlarm(this.ctx); }
         async fetch(req) {
-          const { action, scope, tags, at, roles, args, options } = await req.json();
+          const { action, scope, tags, at, roles, args, options, durable, failSchedule } = await req.json();
           try {
-            const meter = runMeterStore({ storage: this.storage, scope, tags, now: () => at,
-              allowed: role => roles.includes(role), ...options });
-            if (action === "span") return Response.json(meter.writer(args[0])(args[1]));
-            return Response.json(meter[action](...args));
+            const now = at === null ? Date.now : () => at;
+            if (action === "inspect") {
+              const stats = this.storage.sql.exec("SELECT count(*) AS rows,min(at) AS oldest FROM run_sample").one();
+              return Response.json({ ...stats, deadline: await this.storage.getAlarm() });
+            }
+            if (action === "wake") {
+              await runMeterAlarm(this.ctx, now);
+              return Response.json(true);
+            }
+            const config = { storage: this.storage, scope, tags, now,
+              allowed: role => roles.includes(role), ...options };
+            const ctx = !failSchedule ? this.ctx : {
+              blockConcurrencyWhile: f => this.ctx.blockConcurrencyWhile(f),
+              storage: { sql: this.storage.sql, transactionSync: f => this.storage.transactionSync(f),
+                getAlarm: () => this.storage.getAlarm(), setAlarm: () => Promise.reject(Error("outage")) },
+            };
+            const meter = durable ? durableRunMeter(ctx, config) : runMeterStore(config);
+            if (action === "span") return Response.json(await meter.writer(args[0])(args[1]));
+            return Response.json(await meter[action](...args));
           } catch { return new Response(null, { status: 403 }); }
         }
       }

@@ -7,7 +7,9 @@ digest, dependency and settings digest, measured cache class and budget
 source. Keep the namespace, raw credentials and access decisions outside
 guest code. Never accept a scope, grant, budget or timestamp from an app.
 
-Use `runMeterStore({ storage, scope, tags, allowed })` inside that object.
+Use `durableRunMeter(ctx, { scope, tags, allowed })` from
+`src/durable-run-meter.mjs` inside that object. Await its write callbacks.
+The lower-level synchronous store alone only expires rows on access.
 The host checks `allowed(action, scope, tags)` against its current policy.
 Only a writer can initialize the scope. Changing the scope or retention
 policy requires a different partition. Reopening an actor preserves the
@@ -33,10 +35,21 @@ individual intervals, including intervals in rejected batches. A capacity
 eviction inside the requested window flags the result as truncated. A lost
 write may itself be impossible to record during storage failure.
 
-Each read or write expires old rows. In an idle partition the host must
-also schedule an alarm after the first write and use `prune()` to rearm it
-until the partition is empty. This adapter does not register a public route,
-create a namespace, enable a production collector or export any data.
+The object owns its single alarm. Include this handler in the same class.
+
+```js
+async alarm() {
+  await runMeterAlarm(this.ctx);
+}
+```
+
+Each write arms the earliest deadline before committing a sample. A burst
+cannot postpone that deadline. If scheduling fails the write returns false.
+The alarm reopens the original policy for pruning only, deletes expired rows
+and rearms for any survivors. When adopting an older partition, invoke
+`runMeterAlarm(ctx)` once on activation to cover previously idle rows.
+Reads keep filtering by the current clock even if alarm delivery is late.
+This adapter registers no public route and does not enable a production collector.
 
 ## Linked stages
 
