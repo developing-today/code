@@ -1,5 +1,6 @@
 //! #32508. Independent oracles are the ordered #32506 JSON fields, raw
 //! p2panda operation digests and the existing talk-page signature verifier.
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Barrier;
 
@@ -10,7 +11,7 @@ use id_store::collab_graph::{Descriptor, DocumentLog, Session, SessionClose, Thr
 use id_store::talk_page::{
     ChangeKind, EntryDraft, EntryRef, OpLogRange, SignedEntry, verify_chain, verify_chain_to_head,
 };
-use redb::{Database, ReadableTable as _, TableDefinition};
+use redb::{Database, ReadableDatabase as _, ReadableTable as _, TableDefinition};
 use serde_json::Value;
 
 const ROWS: TableDefinition<'static, &'static str, &'static [u8]> =
@@ -119,6 +120,40 @@ fn session_closes_over_batches_and_retains_the_observer_but_no_cursor_data() -> 
     Ok(())
 }
 
+fn records(path: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
+    let db = Database::open(path)?;
+    let tx = db.begin_read()?;
+    let rows = tx.open_table(ROWS)?;
+    let mut result = BTreeMap::new();
+    for item in rows.iter()? {
+        let (key, value) = item?;
+        result.insert(key.value().to_owned(), value.value().to_vec());
+    }
+    Ok(result)
+}
+
+#[test]
+fn empty_close_changes_only_the_scoped_record_entry_and_retained_tip() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("private.redb");
+    let (log, session, _) = setup(&path)?;
+    drop(log);
+    let before = records(&path)?;
+    let log = DocumentLog::open_existing(&path)?;
+    let close = log.close_session(&session, &key(1), close(&[id(4)], None), admitted)?;
+    drop(log);
+    let mut diff = records(&path)?;
+    for (key, value) in before {
+        assert_eq!(diff.remove(&key), Some(value));
+    }
+    assert_eq!(diff.len(), 3);
+    let suffix = blake3::hash(session.session.as_bytes()).to_hex();
+    assert_eq!(diff[&format!("{}/session/{suffix}/close", session.doc)], serde_json::to_vec(&close.record)?);
+    assert_eq!(diff[&format!("{}/changelog/0000000000000000/{suffix}", session.doc)], close.entry.canonical_bytes()?);
+    assert!(diff.contains_key(&format!("{}/changelog-head", session.doc)));
+    Ok(())
+}
+
 #[test]
 fn empty_close_and_second_session_share_one_chain_and_retry_preserves_original_time() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -142,6 +177,11 @@ fn empty_close_and_second_session_share_one_chain_and_retry_preserves_original_t
     assert_eq!(last.record.op_log, Some(OpLogRange::single(operation)));
     let retry = SessionClose { closed_at: 300, ..initial };
     assert!(log.close_session(&first, &key(1), retry, admitted)? == prior);
+    let mut forged = prior.entry.checkpoint()?;
+    forged.hash = last.entry.entry_hash()?;
+    assert!(log.close_session(&first, &key(1), SessionClose {
+        expected_head: Some(forged), ..retry
+    }, admitted).is_err());
     let entries = log.session_changelog(&first.doc, "private")?;
     assert_eq!(entries, [prior.entry, last.entry.clone()]);
     let object = hex::decode(first.doc.split_once('.').context("descriptor")?.1)?;

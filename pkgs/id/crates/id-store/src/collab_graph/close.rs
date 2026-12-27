@@ -235,6 +235,19 @@ impl DocumentLog {
         let (span, through) = author::verified_span(&rows, session, close.ceiling, &participants)?;
         ensure!(through.as_ref() == close.expected_through, "stale batch cursor");
         if let Some(prior) = past.selected {
+            // A lost reply may be retried after later sessions finish.
+            // Accept the original precondition or a verified later point,
+            // never a fabricated or rolled-back checkpoint.
+            let seq = prior.entry.signed().seq();
+            match close.expected_head {
+                Some(expected) => {
+                    let retained = past.entries.get(usize::try_from(expected.seq)?)
+                        .context("missing retained entry")?.checkpoint()?;
+                    ensure!(expected.seq >= seq.saturating_sub(1) && retained == expected,
+                        "retained changelog head mismatch");
+                }
+                None => ensure!(seq == 0, "missing previous changelog head"),
+            }
             ensure!(prior.record.opened_at == close.opened_at && prior.record.participants == participants
                 && prior.record.op_log == span, "conflicting close");
             return Ok(prior);
