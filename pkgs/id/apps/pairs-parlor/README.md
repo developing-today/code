@@ -24,3 +24,23 @@ bash stdio/build.sh
 Arcade pass (lane RJ): matched pairs pay 100 pts plus 25 per streak step (points break a pairs tie), pairs/turns-left and closing/streak warnings in view, arrows + enter/space aliases, button row in view, and `next` after a result deals the next seed. Points/streak are derived from the P2 journal on restore, so old saves still load.
 
 Arcade-quarter second pass (lane AAP tranche JL): state-aware verbatim lowercase buttons, loud ERROR on junk/inapplicable input with zero change (CPU never moves on junk), priced capped hint debt surviving reset/quit/next/restore, quit forfeits at grade F, attempt-salted variant re-deals (escaping a started deal adds debt), win escalates / loss eases the level (turn limit and hint allowance), GOAL/DANGER/SCORE/GRADE lines, P3 snapshots with bounds-checked headers while P2 stays byte-identical at defaults, and the seed-zero solution tape removed from this README.
+
+## Manifest & Platforms
+
+- **Manifest (`app.toml`):** `id = "pairs-parlor"`, `name = "Pairs Parlor"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`.
+- **Program:** `[program]` `kind = "roc-world"`, `source = "program/"`.
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/pairs-parlor"`, `wasm_bundle = "web/pairs-parlor-web.wasm"`.
+- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+- **Purity & permissions:** `purity = "pure"`, `permissions = []`; verified against `game/Game.roc:474` (`wants = |_m| "{}"`).
+- **Verification commands (from repo root):**
+  - `nix develop ./pkgs/id --command roc test pkgs/id/apps/pairs-parlor/game/main.roc` (31 inline `expect` checks in `game/Game.roc`)
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/pairs-parlor/program/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/pairs-parlor/web/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/pairs-parlor/stdio/build.sh`
+
+## Host ABI & Platform Contracts
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program`. `program/build.sh` delegates to `../../../scripts/build-midway.sh`.
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = Game.program`. `web/build.sh` delegates to `../../../scripts/build-midway.sh` producing `web/pairs-parlor-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = Inspect.stdio(Game.program)` via `../../../packages/id-midway-kit/package.roc`. `stdio/build.sh` delegates to `../../../scripts/build-midway.sh`.
+- **Text-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "text"` and `line_mode = true`.
