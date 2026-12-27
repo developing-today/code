@@ -15,8 +15,7 @@
 mod b20;
 
 use b20::{
-    Classification, DedupError, DedupLedger, OriginKey, OriginNonce, OutcomeId, PeerKey,
-    QueryBinding, RequestId, RequestIdentity,
+    Classification, DedupError, DedupLedger, PeerKey, QueryBinding, RequestId, RequestIdentity,
 };
 use proptest::prelude::*;
 
@@ -170,7 +169,7 @@ proptest! {
             Classification::BindingConflict
         );
         prop_assert_eq!(
-            ledger.complete(&tampered, [0x42; 32] as OutcomeId),
+            ledger.complete(&tampered, [0x42u8; 32]),
             Err(DedupError::InvalidIdentity)
         );
     }
