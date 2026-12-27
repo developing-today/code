@@ -158,13 +158,13 @@ proptest! {
         let mut tampered = signed.clone();
         tampered.signature[flip_idx] ^= 0x01;
         let bad_sig = tampered.verify().unwrap_err();
-        prop_assert_eq!(bad_sig, LocationIndexError::BadSignature);
+        prop_assert_eq!(bad_sig.clone(), LocationIndexError::BadSignature);
         prop_assert_eq!(bad_sig.class(), "bad_signature");
 
         if other_secret != secret {
             let wrong_key = SigningKey::from_bytes(&other_secret);
             let mismatch = LocationTombstoneV1::sign(body, &wrong_key).unwrap_err();
-            prop_assert_eq!(mismatch, LocationIndexError::KeyMismatch);
+            prop_assert_eq!(mismatch.clone(), LocationIndexError::KeyMismatch);
             prop_assert_eq!(mismatch.class(), "key_mismatch");
         }
     }

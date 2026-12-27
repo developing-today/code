@@ -111,7 +111,8 @@ proptest! {
         .to_string();
         prop_assert!(ProviderEndpoints::parse(&missing_field, &issuer_a).is_err());
 
-        prop_assert!(ProviderEndpoints::parse("{not-json", &issuer_a).is_err());
+        let not_json = "{not-json";
+        prop_assert!(ProviderEndpoints::parse(not_json, &issuer_a).is_err());
     }
 
     #[test]
