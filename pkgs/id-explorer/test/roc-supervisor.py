@@ -127,7 +127,7 @@ class Supervisor(unittest.TestCase):
 
             def inspect(path, argv, env):
                 if (path != "/roc" or argv[0] != path or os.getcwd() != "/" or os.environ or
-                        env != {"HOME": "/nonexistent", "XDG_CACHE_HOME": "/nonexistent"} or
+                        env != {"HOME": "/scratch", "XDG_CACHE_HOME": "/scratch"} or
                         os.getuid() != 65534 or os.geteuid() != 65534 or
                         os.getgid() != 65534 or os.getegid() != 65534):
                     os._exit(98)
@@ -136,6 +136,9 @@ class Supervisor(unittest.TestCase):
                 denied(lambda: os.open("/proc/self/environ", os.O_RDONLY), errno.ENOENT)
                 denied(lambda: os.open(ENTRY, os.O_WRONLY), errno.EACCES)
                 denied(lambda: os.open("/extra", os.O_WRONLY | os.O_CREAT), errno.EACCES)
+                os.mkdir("/scratch/temporary")
+                denied(lambda: os.rename("result.wasm", "/scratch/swapped"), errno.EACCES)
+                denied(lambda: os.symlink("/roc", "/scratch/tool"), errno.EPERM)
                 denied(lambda: os.kill(os.getpid(), 0), errno.EPERM)
                 denied(lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM), errno.EPERM)
                 denied(lambda: socket.socket(socket.AF_UNIX, socket.SOCK_STREAM), errno.EPERM)
@@ -168,6 +171,14 @@ class Supervisor(unittest.TestCase):
             probe(oversized)
         with self.assertRaisesRegex(worker.Refusal, "build-output"):
             probe(lambda *_: None)
+
+    def test_excessive_scratch_is_refused(self):
+        def many_files(*_):
+            for index in range(260):
+                os.close(os.open("/scratch/" + str(index), os.O_CREAT | os.O_WRONLY))
+            os.write(os.open("result.wasm", os.O_WRONLY), HEADER)
+        with self.assertRaisesRegex(worker.Refusal, "scratch"):
+            probe(many_files)
 
 
 if __name__ == "__main__":

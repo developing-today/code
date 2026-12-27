@@ -59,12 +59,16 @@ The supervisor requires
 root to create the chroot and drop privileges, plus libseccomp and
 `close_range`. It refuses to run with missing isolation support. The
 private directory holds root-owned, read-only inputs, the verified compiler
-and one pre-created writable output inode. The child enters that root,
+and one pre-created output file. The child enters that root,
 drops groups, UIDs, GIDs and capabilities, prevents privilege gain, closes
 inherited descriptors, pins one CPU and applies a syscall allowlist. The
-compiler sees only fixed, nonexistent home and cache paths. No guest
-script, host compiler helper, network, package fetch or writable cache
-is available. The compiler receives no credentials or service handles.
+compiler runs with one job and caching disabled. Even in this mode the
+linker needs temporary object files. Its only writable directory is a fresh
+private scratch area removed on exit. The supervisor checks at each watchdog
+poll and after exit for a maximum of 256 entries, 16 directory levels and
+64 MiB. These are monitored limits. The per-file kernel limit still applies.
+No guest script, host compiler helper, network or shared cache is available.
+The compiler receives no credentials or service handles.
 
 | Counter | Enforcement and evidence |
 | --- | --- |

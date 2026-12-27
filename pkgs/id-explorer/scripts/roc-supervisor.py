@@ -27,7 +27,7 @@ HOST = "examples/roc-web-wasm/targets/wasm32/host.wasm"
 MODULE = re.compile(r"(?:apps|packages)/(?:[a-zA-Z0-9_-]+/){1,12}[a-zA-Z0-9_-]+\.roc")
 WORLD = re.compile(r"examples/roc-world/(?:package|[A-Z][a-zA-Z0-9_]*)\.roc")
 PROFILE = Path(__file__).resolve()
-ROC_ENV = {"HOME": "/nonexistent", "XDG_CACHE_HOME": "/nonexistent"}
+ROC_ENV = {"HOME": "/scratch", "XDG_CACHE_HOME": "/scratch"}
 
 
 class Refusal(Exception):
@@ -99,13 +99,17 @@ def stage(root, compiler, recipe, files):
         with dest.open("xb") as stream:
             stream.write(raw)
         dest.chmod(0o444)
-    # Root owns even the single writable inode. The compiler cannot change
-    # permissions, swap a symlink, create a cache, or write a sibling file.
+    # The output path cannot be removed or replaced by the compiler.
     output = root / "result.wasm"
     output.touch(exist_ok=False)
     output.chmod(0o666)
     for parent, _, _ in os.walk(root):
         os.chmod(parent, 0o555)
+    # Even with --no-cache Roc stages a relocatable object under its
+    # per-version scratch directory. It is never reused or exported.
+    scratch = root / "scratch"
+    scratch.mkdir()
+    scratch.chmod(0o733)
     return output
 
 
@@ -134,6 +138,7 @@ def filter_for_roc():
     for name in """
         read readv pread64 preadv write writev pwrite64 pwritev close close_range
         dup dup2 dup3 open openat lseek ftruncate truncate fsync fdatasync flock
+        mkdir mkdirat unlink unlinkat rmdir rename renameat renameat2
         fstat stat lstat newfstatat statx access faccessat faccessat2 getdents64
         getcwd chdir fchdir readlink readlinkat brk mmap mprotect munmap mremap
         madvise msync arch_prctl set_tid_address set_robust_list rseq futex
@@ -192,12 +197,47 @@ def confine(root, limits, log_fd, parent):
     check(libc.socket(2, 1, 0) == -1 and c.get_errno() == errno.EPERM, "seccomp")
 
 
+def bounded_scratch(directory):
+    # Only regular files and directories are permitted. Neither links nor
+    # mounts can be created under this filter. A concurrent rename can
+    # remove an entry between enumeration and stat.
+    size = entries = 0
+    pending = [(directory, 0)]
+    while pending:
+        root, depth = pending.pop()
+        if depth > 16:
+            return False
+        try:
+            with os.scandir(root) as children:
+                for item in children:
+                    entries += 1
+                    if entries > 256:
+                        return False
+                    try:
+                        info = item.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append((item.path, depth + 1))
+                    elif not stat.S_ISREG(info.st_mode):
+                        return False
+                    size += info.st_size
+                    if size > 64 * MIB:
+                        return False
+        except FileNotFoundError:
+            continue
+    return True
+
+
 def monitor(pid, start, output, fd, limits):
     status = usage = None
     refused = None
     diagnostics = 0
     try:
         while True:
+            if not bounded_scratch(output.parent / "scratch"):
+                refused = "scratch"
+                break
             # Drain at most one bounded block per tick so a noisy child
             # cannot starve the watchdog. All diagnostic bytes are discarded.
             try:
