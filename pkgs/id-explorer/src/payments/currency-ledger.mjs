@@ -84,9 +84,54 @@ export class CurrencyLedger {
     this.unit = unit;
   }
 
+  // Only the *posting address* is stable. Never substitute it into a
+  // signature check. Binding history fixes the first controller key as
+  // the identifier of this app's treasury, including after revocation.
+  postingAccount(id) {
+    const registry = this.env.APP_BINDINGS;
+    if (!publicKey(id) || !registry) return id;
+    const key = registry.byKey(id);
+    if (!key || key.version === 1) return id;
+    const root = registry.history(key.app, 0, 1)[0];
+    requireLedger(root?.action === "bind" && root.version === 1 && root.app === key.app &&
+      publicKey(root.key) && !this.load("account:" + id), "app-account-conflict");
+    return root.key;
+  }
+
   account(id) {
     const initial = emptyAccount(id);
-    return this.load("account:" + id) ?? initial;
+    const row = this.load("account:" + this.postingAccount(id));
+    return row ? { ...row, id } : initial;
+  }
+
+  // The immutable proposal and transaction retain the actual signer.
+  // Only the storage view, holds, instruments and signed balance deltas
+  // use the treasury address. Reversals compare the same historical view.
+  stagePayments(ops, at, fees, txId) {
+    if (!this.env.APP_BINDINGS) return stage(ops, this, at, fees, txId);
+    const addresses = new Map();
+    const resolve = key => {
+      if (!addresses.has(key)) addresses.set(key, this.postingAccount(key));
+      return addresses.get(key);
+    };
+    const project = op => ({ ...op, from: resolve(op.from),
+      ...(op.to !== undefined && { to: resolve(op.to) }),
+      ...(op.custodian !== undefined && { custodian: resolve(op.custodian) }) });
+    const view = {
+      account: id => this.account(id), hold: id => this.hold(id),
+      transaction: id => {
+        const tx = this.transaction(id);
+        return tx && { ...tx, ops: tx.ops.map(project) };
+      },
+    };
+    const staged = stage(ops.map(project), view, at, fees, txId);
+    staged.addressesCurrent = () => {
+      try {
+        for (const [key, account] of addresses) if (account !== this.postingAccount(key)) return false;
+        return true;
+      } catch { return false; }
+    };
+    return staged;
   }
 
   hold(id) {
@@ -152,7 +197,7 @@ export class CurrencyLedger {
         requireLedger(n <= cap, "cumulative-cap");
         spent.set(id, String(n));
       }
-      staged = stage(intent.ops, this, at, admission.policy.fees, transactionId);
+      staged = this.stagePayments(intent.ops, at, admission.policy.fees, transactionId);
     } catch (error) {
       if (!(error instanceof LedgerError)) throw error;
       reason = error.message;
@@ -189,7 +234,7 @@ export class CurrencyLedger {
     const committed = this.storage.transactionSync(() => {
       // Signing and scheduling yield. Pin the same active registry heads
       // inside the final write, including app proposals on direct transfers.
-      if (staged && !admission.current()) return false;
+      if (staged && (!admission.current() || staged.addressesCurrent?.() === false)) return false;
       if (staged) {
         for (const [id, row] of staged.accounts) this.save("account:" + id, row);
         for (const [id, row] of staged.holds) this.save("hold:" + id, row);
