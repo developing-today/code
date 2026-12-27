@@ -77,5 +77,8 @@ expect {
 expect {
     # First-seen tie preservation on equal precedence with differing build metadata.
     tied = ["3.1.4+first", "3.1.4+second", "3.1.4+third"]
-    Semver.highest(tied) == Ok("3.1.4+first") and Semver.lowest(tied) == Ok("3.1.4+first")
+    match (Semver.highest(tied), Semver.lowest(tied)) {
+        (Ok("3.1.4+first"), Ok("3.1.4+first")) => Bool.True
+        _ => Bool.False
+    }
 }

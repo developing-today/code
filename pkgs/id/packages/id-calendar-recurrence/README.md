@@ -180,4 +180,4 @@ and `Yearly` interval helpers):
 ## Package export boundary and test entry list
 
 - **Exposed package modules (`package.roc`)**: `package [Recurrence, Daily, Yearly, Monthly, Weekly, Journal, Agenda, AgendaText, EditText, Anniversary, Icalendar, Merge, BatchMerge, Portable, ImportPreview, ImportAccept, DateSet, CivilDay] {}` (`Ordinal.roc` remains unexported on disk).
-- **Test entry list (`tests/package.roc`)**: `package [Consumer, AcceptConsumer, PreviewModel, DailyConsumer, YearlyConsumer, MonthlyConsumer, WeeklyConsumer, PortableScopeConsumer, DateSetConsumer, IcalSetConsumer, CivilDayConsumer] { cal: "../package.roc" }`. Additional test modules `CivilDayBoundary1820z.roc`, `DateSet2320z.roc`, and `Ordinal0808z.roc` (which imports unexported `cal.Ordinal`) exist in `tests/` but are not yet listed in `tests/package.roc`.
+- [Consumer tests](tests/package.roc) include `CivilDayBoundary1820z`, `DateSet2320z` and `Ordinal0808z`. The latter checks Gregorian cycles through `CivilDay` and `Recurrence`. Direct checks of private ordinal helpers live in `Ordinal.roc`.

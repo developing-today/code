@@ -49,4 +49,4 @@ cd pkgs/id/packages/id-economy
 roc test tests/package.roc
 ```
 
-`tests/package.roc` exposes `package [Consumer] { econ: "../package.roc" }`; `tests/EconomyCurrency0225z.roc` is present in `tests/` but is not yet listed in `tests/package.roc`.
+The test manifest runs `Consumer` and `EconomyCurrency0225z`.
