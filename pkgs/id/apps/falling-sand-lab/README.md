@@ -155,7 +155,8 @@ Declared in `app.toml`:
 
 - **App ID / Route**: `falling-sand-lab` (`version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/falling-sand-lab`, `wasm_bundle = "web/falling-sand-lab-web.wasm"`).
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio"]` (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
-- **Purity & Permissions**: `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]` (`game/Game.roc` emits `wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"` and exports ID-graph JSON via `records`).
+- **Purity & Permissions**: `purity = "impure"`, `permissions = ["time.tick", "graph", "graph.read"]` (`game/Game.roc` exports the 8-field `program = { init, update, view, layout, records, wants, snapshot, restore }` record, emits `wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"`, and exports ID-graph JSON via `records`).
+- **Living specifications**: conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`time.tick:100` subscription matching `purity = "impure"` and `permissions = ["time.tick", "graph", "graph.read"]`).
 - **Stdio wrapper**: `stdio/main.roc` binds `Game.stdio_program` (routes each line to `update(m, 0, line)` and renders `view(m)` directly).
 
 Build and verification commands (from `pkgs/id/`):
