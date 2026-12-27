@@ -5334,7 +5334,11 @@ mod tests {
             .unwrap();
         let mut prev: Option<ArtifactHash> = None;
         for (index, (role, action)) in turns.iter().enumerate() {
-            let player = if *role == "x" { &creator } else { &opponent };
+            let player = if *role == creator_role {
+                &creator
+            } else {
+                &opponent
+            };
             prev = Some(
                 graph
                     .insert(game_turn_object(
