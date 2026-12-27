@@ -293,3 +293,34 @@ test("#32537 unreachable compensation carries a signed obligation without a fict
   assert.equal((await lookup(sale)).reversed_by, result.tx_id);
   assert.equal((await submit(admin, "twice", [reversal])).reason, "bad-reversal");
 });
+
+test("#32537 a separate issuer needs explicit issuance authority and cannot use it for anything else", async t => {
+  const { alice, other: issuer, policy, call, ledger } = await fixture(t);
+  policy.issuer = issuer.id;
+  const libraryCaller = structuredClone(issuer.caller);
+  issuer.caller.role = "admin";
+  delete issuer.caller.chain;
+  const mint = { kind: "issuance", from: "issuance", to: alice.id, amount: "10", actor: direct(issuer) };
+  const signed = await proposal(unit, "issue", [mint], [issuer]);
+  await call(issuer, "submit", signed, 403);
+  policy.issuance_capability = "issuance-1";
+  await call(issuer, "submit", signed, 403);
+  issuer.caller.capability_id = "different";
+  await call(issuer, "submit", signed, 403);
+  issuer.caller.capability_id = policy.issuance_capability;
+  policy.revoked_grants.push(policy.issuance_capability);
+  await call(issuer, "submit", signed, 403);
+  policy.revoked_grants.length = 0;
+  await call(issuer, "account", undefined, 403);
+  await call(issuer, "statement", undefined, 403);
+  const mixed = await proposal(unit, "mixed", [mint, pay(alice, issuer, "1")], [issuer, alice]);
+  await call(issuer, "submit", mixed, 403);
+  assert.deepEqual(await ledger.log(), []);
+  assert.equal((await call(issuer, "submit", signed)).status, "settled");
+  assert.equal((await call(alice, "account")).available, "10");
+  delete issuer.caller.capability_id;
+  Object.assign(issuer.caller, libraryCaller);
+  assert.equal((await call(issuer, "account")).id, issuer.id);
+  assert.equal((await call(issuer, "statement")).items.length, 1);
+  await call(issuer, "submit", signed, 403);
+});

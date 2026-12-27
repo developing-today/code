@@ -38,8 +38,14 @@ async function authorize(request, env, unit, policy, scope) {
   check(caller.unit === unit && publicKey(account) && !policy.disabled_keys?.includes(account) &&
     Array.isArray(scopes) && scopes.includes(scope), 403);
   if (role === "admin") {
-    check(account === policy.operator && chain === undefined && identifier(policy.operator_capability) &&
-      !policy.revoked_grants?.includes(policy.operator_capability), 403);
+    check(chain === undefined, 403);
+    if (account === policy.operator) {
+      check(identifier(policy.operator_capability) && !policy.revoked_grants?.includes(policy.operator_capability), 403);
+    } else {
+      check(scope === "submit" && account === policy.issuer && identifier(policy.issuance_capability) &&
+        caller.capability_id === policy.issuance_capability &&
+        !policy.revoked_grants?.includes(policy.issuance_capability), 403);
+    }
   } else {
     check(role === "library" && scope !== "appeal" && publicKey(policy.library) &&
       !policy.disabled_keys?.includes(policy.library) && Array.isArray(chain) &&
@@ -62,6 +68,9 @@ function proposalFor(body, caller, unit, policy) {
   check(intent?.unit === unit && identifier(intent.submission_id) && identifier(intent.idempotency_key) &&
     Array.isArray(intent.ops) && intent.ops.length > 0 && intent.ops.length <= 64);
   check(intent.caller === caller.account, 403);
+  if (caller.role === "admin" && caller.account !== policy.operator)
+    check(intent.ops.every(op => op?.kind === "issuance" && op.actor?.mode === "direct" &&
+      op.actor.signer === caller.account && op.actor.principal === caller.account), 403);
   for (const op of intent.ops) {
     if (instrument(op?.kind)) {
       check(caller.role === "admin" && op.actor?.mode === "direct" && op.actor.signer === caller.account &&
