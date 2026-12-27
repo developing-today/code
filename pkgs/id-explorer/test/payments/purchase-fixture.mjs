@@ -103,9 +103,14 @@ export async function purchaseFixture(t) {
           state.orderid = orderid;
           return ok({ orderid, transid, steamurl: state.url });
         case "QueryTxn":
+          if (state.queryError) throw Error("query unavailable");
           assert.equal(orderid, state.orderid);
           return ok({ orderid, transid, steamid: steamId, currency: product.currency, status: state.status,
             items: [{ itemid: product.itemId, qty: 1, amount: 275, vat: 24, itemstatus: state.status }] });
+        case "GetReport":
+          (state.since ??= []).push(fields.get("time"));
+          if (state.reportError) throw Error("report unavailable");
+          return ok({ count: 1, orders: [{ orderid: state.orderid, transid, time: state.report }] });
         case "FinalizeTxn":
           assert.equal(state.status, "Approved");
           state.status = "Succeeded";
