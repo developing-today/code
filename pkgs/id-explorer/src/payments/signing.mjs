@@ -56,7 +56,8 @@ const live = (policy, key) => publicKey(key) && !policy.disabled_keys?.includes(
 
 // Payment scopes use the Meadowcap attenuation rule. Unsupported condition
 // fields are rejected, never treated as if they placed no restriction.
-const accessKinds = ["account", "statement", "hold-read", "submit", "after", "contest"];
+const accessKinds = ["account", "statement", "hold-read", "submit", "after", "contest",
+  "queue", "escalate", "escalations"];
 export async function walkGrant(actor, chain, root, op, intent, policy, now, use) {
   // The Worker explicitly passes null for caller access. It cannot turn a
   // submit permission into debit authority or strip a user spending limit.
