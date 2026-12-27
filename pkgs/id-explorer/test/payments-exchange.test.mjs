@@ -254,3 +254,26 @@ test("oracle: a freeze during second delivery leaves the release recoverable on 
   await checkDecision(restored.decisions, order, proof, "release");
   await released(order, false);
 });
+
+test("oracle: an ordinary payment cannot reserve an exchange submission or delivery nonce", async t => {
+  const { authorize, give, treasury, buyer, exchange, decisions, checkDecision, released } = await fixture(t);
+  const order = await authorize("balance");
+  await exchange.prepare(order, "give");
+  const prefix = hold(order, "give");
+  // Both parties consent to this otherwise valid transfer, but the
+  // submission table is unit-wide and must protect the coordinator's lane.
+  const transfer = { kind: "transfer", from: treasury.id, to: buyer.id, actor: direct(treasury), amount: "1" };
+  const conflict = await proposal(goods, "other", [transfer], [treasury, buyer],
+    { submission_id: prefix + "-release" });
+  const mint = { kind: "issuance", from: "issuance", to: buyer.id, actor: direct(treasury), amount: "1" };
+  const reserved = await proposal(goods, prefix + "-refund", [mint], [treasury], { submission_id: "normal" });
+  for (const attempt of [conflict, reserved]) {
+    const denied = await give.submit(attempt);
+    assert.equal(denied.status, "failed");
+    assert.deepEqual(denied.outputs, []);
+  }
+  assert.equal((await give.account(treasury.id)).available, "4");
+  assert.equal((await give.account(buyer.id)).available, "0");
+  await checkDecision(decisions, order, await exchange.settle(order), "release");
+  await released(order, false);
+});
