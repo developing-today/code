@@ -760,6 +760,10 @@ mod tests {
     }
 
     #[test]
+    // Fixture bindings are named after the one-letter node labels they
+    // create (a, b) and the edges/properties built from them; longer
+    // names would obscure the fixture's shape.
+    #[allow(clippy::many_single_char_names)]
     fn test_project_assertion_and_selection() {
         // Oracle: the matching evidence link needs both its endpoints, including
         // the citation. Another alias, its properties and adjacent links are opt-in.

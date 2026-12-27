@@ -94,3 +94,26 @@ Run `python3 -m unittest -v` from the application directory on Fleet for the par
 | `interfaces.web.mode` / `route`       | `direct` / `/meeting-planner`                                               |
 | `resources.files`                     | `meeting.py`, `selection.py`                                                |
 | `platforms.supported`                 | `[]` (local-service app; no Roc hosts)                                      |
+
+## Scheduled CI coverage
+
+Scheduled CI exercises [`planner.py`](planner.py) and the browser suite in
+[`id-check.yml`](../../../../.github/workflows/id-check.yml) (scheduled daily at
+`41 8 * * *` UTC plus `workflow_dispatch`, tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)):
+
+- `guard` job (`timeout-minutes: 10`, runs on schedule and `workflow_dispatch`): runs `python3 -I -m unittest discover -s pkgs/id/apps/meeting-planner -p 'test_*.py' -v`.
+- `app-browsers` job (`timeout-minutes: 60`, `workflow_dispatch` only): runs Playwright with [`../../e2e/meeting-planner.config.ts`](../../e2e/meeting-planner.config.ts).
+
+## Host ABI & Platform Contract
+
+- Declares `[program] kind = "local-service"` (`source = "planner.py"`) with
+  `[platforms] supported = []` in `app.toml`, explicitly opting out of the
+  world-pane mux's legacy `roc-world` fallback.
+- Exposes direct CLI (`plan`, `calendar`, `draft`, `portable`, `review`,
+  `prune-expired`, `serve`, `arcade`) and direct HTTP (`route = "/meeting-planner"`)
+  interfaces rather than a Roc Wasm or stdio guest module.
+- Distinct from the Wasm guest contracts in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1)
+  and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
+  (Web Wasm ABI v1).

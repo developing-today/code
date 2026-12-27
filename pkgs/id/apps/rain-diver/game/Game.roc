@@ -1,3 +1,9 @@
+# ABI.md drift-audit note (2026-12-27, Refs #20792, Refs #20785):
+# Pure Roc 3-stage storm clock-tower arcade module (`Model`, `RocJson`,
+# `RocText`) with zero FFI exports or Roc host ABI shims.
+# Verified zero drift against `pkgs/id/examples/roc-world/ABI.md`,
+# `pkgs/id/examples/roc-web-wasm/ABI.md`, and `pkgs/id/examples/roc-stdio/platform.roc`.
+
 import lib.RocJson
 import lib.RocText
 

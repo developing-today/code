@@ -50,15 +50,23 @@ Each pulse visits the previous front and inspects four neighbours per active til
 
 A `D1` snapshot stores the valley, current cursor and each paid order with its coordinates. The maximum is 69 bytes regardless of free cursor movement or junk input. Levels above 1 append an additive `L<level>` suffix and level-1 assist appends `L1A<assist>` — unambiguous, since no legacy byte is ever `L` or `A` — so every legacy snapshot, plain or `L`-suffixed, still restores exactly as before. Loading replays the orders at the saved level/assist and requires an exact re-encoding; forged suffixes (assist above level 1, assist over the cap, a redundant `L1`) do not restore. Invalid saves start a new valley-zero run. The refusal/help notice is transient feedback and is not saved; restoring clears it. The state hash covers the map, orientation, cursor, turn, job count, pond count and outcome, plus the level above level 1 and any assist (plain level 1 keeps its legacy hash). It excludes the input history and traversal order. The program also publishes the assist count alongside turn, jobs, ponds, level and limits.
 
-## Hosts and checks
+## Host ABI & Platform Contracts
 
-`app.toml` declares `id = "delta-works"`, `name = "Delta Works"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"` (`source = "program/"`), and `[interfaces.web] mode = "adapter"` (`route = "/delta-works"`), supporting all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/delta-works-web.wasm"`, `purity = "pure"`, and `permissions = []` (`game/Game.roc:422` returns `wants = |_m| "{}"`).
+Declared in [`app.toml`](app.toml) and verified against [`game/Game.roc`](game/Game.roc) and the living host specifications:
 
-From `pkgs/id/apps/delta-works` inside the pinned ID build environment on a Fleet runner:
+- **Identity & genres:** `id = "delta-works"`, `name = "Delta Works"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "strategy"]`
+- **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/delta-works"`)
+- **Host ABI bindings:** [`program/main.roc`](program/main.roc) ([`roc-world`](../../examples/roc-world/ABI.md)) and [`web/main.roc`](web/main.roc) ([`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md), bundle `web/delta-works-web.wasm`) export the 8-field `Game.program` record (`game/Game.roc:27-37`); [`stdio/main.roc`](stdio/main.roc) ([`roc-stdio`](../../examples/roc-stdio/README.md)) exports `Inspect.stdio(Game.program)` via `id-midway-kit`.
+- **Supported platforms & surface:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`; `default_surface = "text"`, `line_mode = true`.
+- **Wants, purity & tests:** [`game/Game.roc`](game/Game.roc) line 422 implements `wants = |_m| "{}"` per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml) (35 inline `expect` checks).
+
+## Checks
+
+From the repository root, through Fleet:
 
 ```sh
-roc test game/main.roc        # 35 expect checks in game/Game.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/delta-works/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/delta-works/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/delta-works/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/delta-works/stdio/build.sh
 ```

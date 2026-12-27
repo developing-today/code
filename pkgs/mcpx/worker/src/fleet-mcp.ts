@@ -42,6 +42,7 @@ export const FLEET_TOOL_REQUIRED_SCOPES: Readonly<Record<string, FleetScope>> = 
   "fleet.repo.pulls.list": "fleet:read",
   "fleet.repo.pulls.get": "fleet:read",
   "fleet.repo.pulls.diff": "fleet:read",
+  "fleet.repo.issues.get": "fleet:read",
   "fleet.repo.issues.list": "fleet:read",
   "fleet.queue.enqueue": "fleet:queue",
   "fleet.queue.readback": "fleet:queue",
@@ -78,7 +79,18 @@ export const MCP_SERVER_INFO = {
   version: "0.2.0",
 } as const;
 
-export const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
+export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-03-26", "2025-06-18", "2025-11-25"] as const;
+export type McpProtocolVersion = (typeof SUPPORTED_PROTOCOL_VERSIONS)[number];
+export const DEFAULT_PROTOCOL_VERSION: McpProtocolVersion = "2025-11-25";
+export const MCP_TOOLS_CAPABILITY = { listChanged: false } as const;
+
+export function negotiateProtocolVersion(params: unknown): McpProtocolVersion {
+  if (!isRecord(params)) return DEFAULT_PROTOCOL_VERSION;
+  const supplied = typeof params["protocolVersion"] === "string" ? params["protocolVersion"].trim() : "";
+  return (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(supplied)
+    ? (supplied as McpProtocolVersion)
+    : DEFAULT_PROTOCOL_VERSION;
+}
 
 export interface McpToolSchema {
   name: string;
@@ -771,19 +783,14 @@ export async function handleFleetToolCall(
 }
 
 export function handleFleetInitialize(message: JsonRpcMessage): FleetRouteOutcome {
-  const params = isRecord(message.params) ? message.params : {};
-  const protocolVersion =
-    typeof params["protocolVersion"] === "string" && params["protocolVersion"].trim()
-      ? params["protocolVersion"].trim()
-      : DEFAULT_PROTOCOL_VERSION;
   return {
     status: 200,
     message: {
       jsonrpc: "2.0",
       id: message.id ?? null,
       result: {
-        protocolVersion,
-        capabilities: { tools: { listChanged: false } },
+        protocolVersion: negotiateProtocolVersion(message.params),
+        capabilities: { tools: MCP_TOOLS_CAPABILITY },
         serverInfo: MCP_SERVER_INFO,
       },
     },
