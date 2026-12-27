@@ -110,12 +110,12 @@ proptest! {
     ) {
         let single = InterestScope::SingleRoom(room_a.clone());
         let encoded_single = single.encode_canonical().unwrap();
-        prop_assert_eq!(InterestScope::decode_canonical(&encoded_single).unwrap(), single);
+        prop_assert_eq!(InterestScope::decode_canonical(&encoded_single).unwrap(), single.clone());
         prop_assert!(single.validate_for_profile(WireProfile::Thin).is_ok());
 
         let global = InterestScope::Global;
         let encoded_global = global.encode_canonical().unwrap();
-        prop_assert_eq!(InterestScope::decode_canonical(&encoded_global).unwrap(), global);
+        prop_assert_eq!(InterestScope::decode_canonical(&encoded_global).unwrap(), global.clone());
         prop_assert!(matches!(
             global.validate_for_profile(WireProfile::Thin),
             Err(NegotiationError::InterestViolation(_))
@@ -125,7 +125,7 @@ proptest! {
         if room_a != room_b {
             let multi = InterestScope::Rooms(vec![room_a, room_b]);
             let encoded_multi = multi.encode_canonical().unwrap();
-            prop_assert_eq!(InterestScope::decode_canonical(&encoded_multi).unwrap(), multi);
+            prop_assert_eq!(InterestScope::decode_canonical(&encoded_multi).unwrap(), multi.clone());
             prop_assert!(matches!(
                 multi.validate_for_profile(WireProfile::Thin),
                 Err(NegotiationError::InterestViolation(_))
@@ -192,11 +192,11 @@ proptest! {
             profile,
             qos,
             sync_state: ss,
-            interest: InterestScope::SingleRoom(room_id),
+            interest: Some(InterestScope::SingleRoom(room_id)),
         };
         let wire = init_session
             .encode_frame(
-                FrameKind::Operation,
+                FrameKind::Direct,
                 0,
                 initiator_id,
                 Some(responder_id),
