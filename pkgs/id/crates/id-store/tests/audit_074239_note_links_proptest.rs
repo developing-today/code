@@ -48,10 +48,13 @@ proptest! {
             pin: None,
         };
         prop_assert!(check_note_link_op(LINK_KIND, &op).is_ok());
-        prop_assert!(matches!(
-            check_note_link_op(&bad_kind, &op),
-            Err(NoteLinkError::KindMismatch { .. })
-        ));
+        prop_assert!(
+            matches!(
+                check_note_link_op(&bad_kind, &op),
+                Err(NoteLinkError::KindMismatch { .. })
+            ),
+            "expected KindMismatch for a mismatched link kind"
+        );
 
         let empty_op = NoteLinkOp::Assert {
             source: hash_from_u16(1, 1),

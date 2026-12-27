@@ -117,7 +117,8 @@ proptest! {
         };
         let cloned = pin.clone();
         prop_assert_eq!(&pin, &cloned);
-        prop_assert!(!format!("{:?}", pin).is_empty());
+        let pin_debug = format!("{:?}", pin);
+        prop_assert!(!pin_debug.is_empty());
         prop_assert_eq!(pin.plan_id.as_bytes(), &plan_bytes);
         prop_assert_eq!(pin.updated_mono_ms, updated_mono_ms);
     }

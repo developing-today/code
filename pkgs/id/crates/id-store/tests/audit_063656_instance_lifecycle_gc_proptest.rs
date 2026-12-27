@@ -73,10 +73,13 @@ proptest! {
         let deadline = start_ms.saturating_add(ttl_ms);
         // Strictly before deadline with force_close=false must fail closed.
         let before_deadline = deadline.saturating_sub(1);
-        prop_assert!(matches!(
-            coord.expire_ephemeral_instance("inst-eph", before_deadline, retraction_epoch, false),
-            Err(CoordinatorError::CannotExpireInstance { .. })
-        ));
+        prop_assert!(
+            matches!(
+                coord.expire_ephemeral_instance("inst-eph", before_deadline, retraction_epoch, false),
+                Err(CoordinatorError::CannotExpireInstance { .. })
+            ),
+            "expected CannotExpireInstance before the lease deadline"
+        );
 
         // At deadline, expiration tombstones the tracked blob.
         let tombstoned = coord
@@ -147,10 +150,13 @@ proptest! {
         );
 
         // PinnedPermanent cannot be expired even with force_close=true.
-        prop_assert!(matches!(
-            coord.expire_ephemeral_instance("inst-perm", 999_999, 10, true),
-            Err(CoordinatorError::CannotExpireInstance { .. })
-        ));
+        prop_assert!(
+            matches!(
+                coord.expire_ephemeral_instance("inst-perm", 999_999, 10, true),
+                Err(CoordinatorError::CannotExpireInstance { .. })
+            ),
+            "expected CannotExpireInstance for a PinnedPermanent instance"
+        );
 
         // Even with peer acks and far-future sweep time, zero permanent blobs are collected.
         coord.record_peer_frontier_ack(&peer, 100).unwrap();
@@ -170,10 +176,13 @@ proptest! {
                 .unwrap();
             prop_assert!(retained.reasons.contains(&PinHoldReason::LiveGraphReference));
             prop_assert!(retained.reasons.contains(&PinHoldReason::ExplicitPin));
-            prop_assert!(matches!(
-                coord.blob_store().delete_unpinned_blob(&blob.envelope_id),
-                Err(BlobObjectStoreError::BlobPinned { .. })
-            ));
+            prop_assert!(
+                matches!(
+                    coord.blob_store().delete_unpinned_blob(&blob.envelope_id),
+                    Err(BlobObjectStoreError::BlobPinned { .. })
+                ),
+                "expected BlobPinned for a pinned blob"
+            );
         }
     }
 
@@ -216,10 +225,13 @@ proptest! {
                 12_000,
             )
             .unwrap();
-        prop_assert!(matches!(
-            promoted_rec.policy,
-            InstancePersistencePolicy::PinnedPermanent { .. }
-        ));
+        prop_assert!(
+            matches!(
+                promoted_rec.policy,
+                InstancePersistencePolicy::PinnedPermanent { .. }
+            ),
+            "expected promoted policy to be PinnedPermanent"
+        );
         prop_assert_eq!(promo_tx.instance_id, "inst-promo");
 
         // After ack + far-future sweep, resurrected blob survives.

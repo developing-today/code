@@ -48,10 +48,13 @@ proptest! {
 
         let mut wrong_len = bytes.clone();
         wrong_len.push(0);
-        prop_assert!(matches!(
-            img.verify_content(&wrong_len),
-            Err(MediaError::Size { .. })
-        ));
+        prop_assert!(
+            matches!(
+                img.verify_content(&wrong_len),
+                Err(MediaError::Size { .. })
+            ),
+            "expected Size error for a length-mismatched image"
+        );
 
         let mut flipped = bytes.clone();
         let idx = flip_idx % flipped.len();
@@ -60,7 +63,10 @@ proptest! {
 
         let mut oversize = img.clone();
         oversize.size = MAX_MEDIA_BYTES + 1;
-        prop_assert!(matches!(oversize.check(), Err(MediaError::Oversize { .. })));
+        prop_assert!(
+            matches!(oversize.check(), Err(MediaError::Oversize { .. })),
+            "expected Oversize error"
+        );
 
         // Image cannot carry duration_ms
         prop_assert!(matches!(
@@ -173,10 +179,13 @@ proptest! {
 
         // Oversize single frame (> MAX_STREAM_FRAME_BYTES) fails before credit check
         let huge = vec![0u8; MAX_STREAM_FRAME_BYTES + 1];
-        prop_assert!(matches!(
-            stream.push_frame(&huge),
-            Err(StreamError::FrameTooLarge { .. })
-        ));
+        prop_assert!(
+            matches!(
+                stream.push_frame(&huge),
+                Err(StreamError::FrameTooLarge { .. })
+            ),
+            "expected FrameTooLarge for an oversize frame"
+        );
 
         stream.grant_credit(chunks.len());
         let mut expected = Vec::new();
@@ -189,10 +198,13 @@ proptest! {
 
         // Exceeding cumulative ceiling is refused without changing buffer or ending stream
         stream.grant_credit(1);
-        prop_assert!(matches!(
-            stream.push_frame(&extra_frame),
-            Err(StreamError::Media(MediaError::Oversize { .. }))
-        ));
+        prop_assert!(
+            matches!(
+                stream.push_frame(&extra_frame),
+                Err(StreamError::Media(MediaError::Oversize { .. }))
+            ),
+            "expected Media Oversize over the cumulative ceiling"
+        );
         prop_assert_eq!(stream.buffered_bytes(), expected.as_slice());
         prop_assert!(!stream.is_terminated());
 
