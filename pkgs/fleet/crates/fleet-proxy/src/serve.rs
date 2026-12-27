@@ -790,7 +790,7 @@ impl Broker {
                 payload.as_deref(),
                 &headers,
             ) {
-                Ok((status, data)) => {
+                Ok((status, data, _)) => {
                     if *transport == Transport::Cf && CF_EDGE_STATUSES.contains(&status) {
                         // The edge answered for a dead tunnel:
                         // not the service's reply. Drop the

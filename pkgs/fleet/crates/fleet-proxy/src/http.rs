@@ -313,6 +313,7 @@ impl HttpConn {
         body: Option<&[u8]>,
     ) -> Result<(u16, Vec<u8>), HttpError> {
         self.request_with_extra_headers(method, path, host_header, token, body, &[])
+            .map(|(status, body, _)| (status, body))
     }
 
     /// [`HttpConn::request`] with extra headers interpolated into
@@ -322,6 +323,11 @@ impl HttpConn {
     /// path: a control character in either is an injection onto
     /// this pooled connection (#5750's class) and is rejected
     /// before a byte is written.
+    ///
+    /// Returns the status, the raw response body, and the daemon's
+    /// `X-File-Size` total for `GET /file` range replies (None when
+    /// absent or unparsable — callers fall back to `off + len(data)`,
+    /// mirroring the Python client, code#16088).
     pub fn request_with_extra_headers(
         &mut self,
         method: &str,
@@ -330,7 +336,7 @@ impl HttpConn {
         token: &str,
         body: Option<&[u8]>,
         extra_headers: &[(String, String)],
-    ) -> Result<(u16, Vec<u8>), HttpError> {
+    ) -> Result<(u16, Vec<u8>, Option<u64>), HttpError> {
         // The method and path are interpolated into the request
         // line below: a control character in either is a CRLF
         // injection that forges headers or smuggles a whole second
@@ -378,7 +384,7 @@ impl HttpConn {
         // the stream, to be parsed as the next exchange's response
         // on this pooled connection.
         let mut interim_heads = 0usize;
-        let (status, content_length, chunked, close_after) = loop {
+        let (status, content_length, chunked, close_after, file_size) = loop {
             let head = self.read_response_head()?;
             if (100..200).contains(&head.0) && head.0 != 101 {
                 interim_heads += 1;
@@ -436,7 +442,7 @@ impl HttpConn {
                     )));
                 }
                 self.reusable = false;
-                return Ok((status, data));
+                return Ok((status, data, file_size));
             }
         }
         // No length, no chunking, keep-alive: the body is empty by
@@ -444,15 +450,18 @@ impl HttpConn {
         if close_after {
             self.reusable = false;
         }
-        Ok((status, data))
+        Ok((status, data, file_size))
     }
 
     /// Read one response head: the status line and the header
     /// block. Returns the status, the validated Content-Length
-    /// (if any), whether the body is chunked, and whether the
-    /// peer sent `Connection: close`. Zero bytes before the
+    /// (if any), whether the body is chunked, whether the
+    /// peer sent `Connection: close`, and the daemon's `X-File-Size`
+    /// total (if any). Zero bytes before the
     /// status line means the pooled connection was stale.
-    fn read_response_head(&mut self) -> Result<(u16, Option<usize>, bool, bool), HttpError> {
+    fn read_response_head(
+        &mut self,
+    ) -> Result<(u16, Option<usize>, bool, bool, Option<u64>), HttpError> {
         // Status line. Zero bytes read = stale pooled connection.
         let mut status_line = String::new();
         let n = self.read_line_bounded(&mut status_line)?;
@@ -473,6 +482,7 @@ impl HttpConn {
         let mut content_length: Option<usize> = None;
         let mut chunked = false;
         let mut close_after = false;
+        let mut file_size: Option<u64> = None;
         let mut header_lines = 0usize;
         loop {
             let mut line = String::new();
@@ -527,10 +537,18 @@ impl HttpConn {
                 "connection" => {
                     close_after = value.to_ascii_lowercase().contains("close");
                 }
+                // The daemon's GET /file total (code#16088): a hint
+                // with a local fallback, so an absent or unparsable
+                // value is None rather than an error.
+                "x-file-size" => {
+                    if let Ok(v) = value.parse::<u64>() {
+                        file_size = Some(v);
+                    }
+                }
                 _ => {}
             }
         }
-        Ok((status, content_length, chunked, close_after))
+        Ok((status, content_length, chunked, close_after, file_size))
     }
 
     fn read_chunked(&mut self, out: &mut Vec<u8>) -> Result<(), HttpError> {

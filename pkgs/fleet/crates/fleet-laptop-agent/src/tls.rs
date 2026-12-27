@@ -478,7 +478,7 @@ mod tests {
         let tcp = TcpStream::connect(addr)?;
         let mut conn = mode.connect(tcp, DAEMON_IP)?;
         conn.request_with_extra_headers("GET", "/health", DAEMON_IP, token, None, &[])
-            .map(|(status, _)| status)
+            .map(|(status, _, _)| status)
             .map_err(|e| std::io::Error::other(e.to_string()))
     }
 

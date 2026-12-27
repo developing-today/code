@@ -28,6 +28,11 @@ pub struct Request {
 pub struct Reply {
     pub status: u16,
     pub body: Vec<u8>,
+    /// The daemon's `X-File-Size` total on `GET /file` range replies
+    /// (None when absent — the broker leg never carries it, and the
+    /// SSH leg serves no `/file`). Callers fall back to
+    /// `off + len(data)`, mirroring the Python client (code#16088).
+    pub file_size: Option<u64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -210,6 +215,7 @@ mod tests {
         Ok(Reply {
             status,
             body: b"{}".to_vec(),
+            file_size: None,
         })
     }
 

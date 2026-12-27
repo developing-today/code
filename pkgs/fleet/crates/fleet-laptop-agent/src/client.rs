@@ -6,7 +6,7 @@
 //! deadline is abandoned (the process exits soon after), and the
 //! deadline path asks the daemon to cancel a running `/exec` by trip.
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -952,13 +952,15 @@ fn remote_sha256(ladder: &Arc<Ladder>, remote: &str) -> Result<String, String> {
 }
 
 /// One `GET /file` range of `len` bytes. Raw bytes, so the reply is
-/// not parsed as JSON.
+/// not parsed as JSON. Returns the bytes and the daemon's total file
+/// size: `X-File-Size` when the leg carried it, else `off + len(data)`
+/// — the Python `_fetch_chunk` fallback (code#16088).
 fn fetch_chunk(
     ladder: &Arc<Ladder>,
     remote: &str,
     off: u64,
     len: u64,
-) -> Result<Vec<u8>, CallFailure> {
+) -> Result<(Vec<u8>, u64), CallFailure> {
     let trip = crate::new_trip();
     let path = format!("/file?path={}&off={off}&len={len}", percent_encode(remote));
     let answer = send_ex(
@@ -978,7 +980,9 @@ fn fetch_chunk(
             message,
         });
     }
-    Ok(answer.reply.body)
+    let data = answer.reply.body;
+    let total = answer.reply.file_size.unwrap_or(off + data.len() as u64);
+    Ok((data, total))
 }
 
 fn percent_encode(s: &str) -> String {
@@ -992,12 +996,18 @@ fn percent_encode(s: &str) -> String {
         .collect()
 }
 
-/// Copy a remote file to `dest`, hash-checked: the bytes are written only
-/// when their sha256 matches the remote's own. `chunk` is the GET /file
-/// range size (`--chunk`, default 1 MiB); it is clamped to the daemon's
-/// 1 MiB per-request cap. Resume-from-existing-OUT, the overshoot
-/// refusal, and the legacy `N round trip(s)` receipt stay deferred to a
-/// follow-up slice — this transport downloads whole and verifies.
+/// Copy a remote file to `dest`, hash-checked: nothing is written
+/// unless the whole file's sha256 matches the remote's own. `chunk`
+/// is the GET /file range size (`--chunk`, default 1 MiB); it is
+/// clamped to the daemon's 1 MiB per-request cap.
+///
+/// Resume, overshoot, and receipt mirror the frozen Python oracle
+/// (`laptop-agent-legacy.py`, code#16088): an existing `dest` is
+/// continued from its current size, never restarted; a local file
+/// larger than the remote is refused with the legacy message; and
+/// the receipt names the `N round trip(s)` with the resumed offset
+/// when one applies. The sha256 gate stays: this transport verifies
+/// before writing.
 pub fn fetch(ladder: &Arc<Ladder>, remote: &str, dest: &std::path::Path, chunk: u64) -> i32 {
     let len = chunk.clamp(1, FILE_CHUNK_MAX);
     let want = match remote_sha256(ladder, remote) {
@@ -1007,32 +1017,120 @@ pub fn fetch(ladder: &Arc<Ladder>, remote: &str, dest: &std::path::Path, chunk: 
             return 1;
         }
     };
-    let mut data = Vec::new();
+    // Resume by offset: an existing OUT is continued from its current
+    // size, never restarted (the legacy `off`).
+    let resumed_from = std::fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+    let mut off = resumed_from;
+    let mut trips: u64 = 0;
+    let mut total: Option<u64> = None;
+    // New bytes land here first: nothing reaches `dest` until the
+    // whole file's sha256 matches the remote's own.
+    let mut fresh = Vec::new();
     loop {
-        match fetch_chunk(ladder, remote, data.len() as u64, len) {
-            Ok(chunk) if chunk.is_empty() => break,
-            Ok(chunk) => data.extend_from_slice(&chunk),
+        if total.is_some_and(|t| off >= t) {
+            break;
+        }
+        match fetch_chunk(ladder, remote, off, len) {
+            Ok((data, sz)) => {
+                trips += 1;
+                total = Some(sz);
+                if off > sz {
+                    eprintln!(
+                        "laptop-agent: local {} is {off} bytes but remote {remote} is only {sz}; refusing to append — remove or rename the local file and retry",
+                        dest.display()
+                    );
+                    return 1;
+                }
+                if data.is_empty() {
+                    if off < sz {
+                        eprintln!("laptop-agent: empty chunk before EOF; fetch incomplete");
+                        return 1;
+                    }
+                    break;
+                }
+                off += data.len() as u64;
+                fresh.extend_from_slice(&data);
+            }
+            Err(CallFailure::Http {
+                status: 416,
+                message,
+            }) => {
+                // `off` beyond end of file: the daemon answers 416
+                // with `{"size": N}`. Refuse like the legacy
+                // overshoot branch, using the daemon's size when it
+                // parses and the requested offset otherwise.
+                let size = serde_json::from_str::<Value>(&message)
+                    .ok()
+                    .and_then(|v| v.get("size").and_then(Value::as_u64))
+                    .unwrap_or(off);
+                eprintln!(
+                    "laptop-agent: local {} is {off} bytes but remote {remote} is only {size}; refusing to append — remove or rename the local file and retry",
+                    dest.display()
+                );
+                return 1;
+            }
             Err(e) => return fail(e),
         }
     }
-    let got: String = Sha256::digest(&data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let total = total.unwrap_or(off);
+    // Hash the whole file: the existing prefix streamed, then the
+    // fresh bytes — so a resume verifies exactly what `dest` will
+    // hold, without loading a large prefix into memory.
+    let mut hasher = Sha256::new();
+    if resumed_from > 0 {
+        match std::fs::File::open(dest) {
+            Ok(mut f) => {
+                let mut buf = vec![0u8; 1 << 20];
+                loop {
+                    match f.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => hasher.update(&buf[..n]),
+                        Err(e) => {
+                            eprintln!("laptop-agent: cannot read {}: {e}", dest.display());
+                            return 1;
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("laptop-agent: cannot read {}: {e}", dest.display());
+                return 1;
+            }
+        }
+    }
+    hasher.update(&fresh);
+    let got: String = format!("{:x}", hasher.finalize());
     if got != want {
         eprintln!(
             "laptop-agent: sha256 mismatch for {remote}: remote {want}, received {got}; nothing written"
         );
         return 1;
     }
-    if let Err(e) = std::fs::write(dest, &data) {
+    if resumed_from > 0 {
+        match std::fs::OpenOptions::new().append(true).open(dest) {
+            Ok(mut f) => {
+                if let Err(e) = f.write_all(&fresh) {
+                    eprintln!("laptop-agent: cannot write {}: {e}", dest.display());
+                    return 1;
+                }
+            }
+            Err(e) => {
+                eprintln!("laptop-agent: cannot write {}: {e}", dest.display());
+                return 1;
+            }
+        }
+    } else if let Err(e) = std::fs::write(dest, &fresh) {
         eprintln!("laptop-agent: cannot write {}: {e}", dest.display());
         return 1;
     }
+    let resumed = if resumed_from > 0 {
+        format!(" (resumed from offset {resumed_from})")
+    } else {
+        String::new()
+    };
     eprintln!(
-        "[laptop-agent] fetched {remote} -> {} ({} bytes, sha256 {got})",
+        "[laptop-agent] fetched {remote} -> {} ({total} bytes, sha256 {got}) in {trips} round trip(s){resumed}",
         dest.display(),
-        data.len()
     );
     0
 }
@@ -1057,6 +1155,7 @@ mod tests {
                 Ok(LegReply {
                     status: 200,
                     body: b"{\"ok\": true}".to_vec(),
+                    file_size: None,
                 })
             } else {
                 Err(LegError::Unsent("connect refused".into()))
@@ -1546,6 +1645,7 @@ mod tests {
                 Ok(LegReply {
                     status: 200,
                     body: Vec::new(),
+                    file_size: None,
                 })
             }
         }
@@ -1560,5 +1660,171 @@ mod tests {
         assert!(seen[0].contains("len=64"), "{}", seen[0]);
         assert!(seen[0].contains("off=0"), "{}", seen[0]);
         assert!(seen[1].contains("off=64"), "{}", seen[1]);
+    }
+
+    /// code#16088 resume slice: the daemon's `X-File-Size` rides the
+    /// reply into `fetch_chunk` as the total.
+    #[test]
+    fn fetch_chunk_uses_file_size_header_when_present() {
+        struct Sized;
+        impl Leg for Sized {
+            fn name(&self) -> &'static str {
+                "tailscale"
+            }
+            fn call(&self, _req: &Request) -> Result<LegReply, LegError> {
+                Ok(LegReply {
+                    status: 200,
+                    body: vec![0u8; 64],
+                    file_size: Some(100),
+                })
+            }
+        }
+        let ladder = Arc::new(Ladder::new(vec![Box::new(Sized) as Box<dyn Leg>]));
+        let (data, total) = fetch_chunk(&ladder, "/remote/a.bin", 0, 64).unwrap();
+        assert_eq!(data.len(), 64);
+        assert_eq!(total, 100);
+    }
+
+    /// code#16088 resume slice: without the header (the broker leg
+    /// never carries it), the total falls back to `off + len(data)`,
+    /// mirroring the Python `_fetch_chunk`.
+    #[test]
+    fn fetch_chunk_falls_back_to_off_plus_len_without_header() {
+        struct Unsized;
+        impl Leg for Unsized {
+            fn name(&self) -> &'static str {
+                "tailscale"
+            }
+            fn call(&self, _req: &Request) -> Result<LegReply, LegError> {
+                Ok(LegReply {
+                    status: 200,
+                    body: vec![0u8; 64],
+                    file_size: None,
+                })
+            }
+        }
+        let ladder = Arc::new(Ladder::new(vec![Box::new(Unsized) as Box<dyn Leg>]));
+        let (_, total) = fetch_chunk(&ladder, "/remote/a.bin", 64, 64).unwrap();
+        assert_eq!(total, 128);
+    }
+
+    /// code#16088 resume slice: an existing OUT is continued from its
+    /// size (never restarted), the whole file verifies against the
+    /// remote sha256, and only then are the fresh bytes appended.
+    #[test]
+    fn fetch_resumes_from_existing_out_and_verifies_whole_file() {
+        const FULL: &[u8] = b"hello world, hello world, hello world!";
+        let hex: String = Sha256::digest(FULL)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        struct Files {
+            hex: String,
+        }
+        impl Leg for Files {
+            fn name(&self) -> &'static str {
+                "tailscale"
+            }
+            fn call(&self, req: &Request) -> Result<LegReply, LegError> {
+                if req.path == "/exec" {
+                    let body = serde_json::json!({"results": [{
+                        "exit": 0,
+                        "stdout": format!("{}  /remote/a.bin\n", self.hex),
+                        "stderr": "",
+                    }]});
+                    return Ok(LegReply {
+                        status: 200,
+                        body: serde_json::to_vec(&body).unwrap(),
+                        file_size: None,
+                    });
+                }
+                // GET /file?path=..&off=N&len=M
+                let query = req.path.split_once('?').map(|(_, q)| q).unwrap_or("");
+                let mut off = 0usize;
+                let mut len = FULL.len();
+                for pair in query.split('&') {
+                    if let Some((k, v)) = pair.split_once('=')
+                        && (k == "off" || k == "len")
+                    {
+                        let n: usize = v.parse().unwrap_or(0);
+                        if k == "off" {
+                            off = n;
+                        } else {
+                            len = n;
+                        }
+                    }
+                }
+                let end = (off + len).min(FULL.len());
+                let data = if off >= FULL.len() {
+                    Vec::new()
+                } else {
+                    FULL[off..end].to_vec()
+                };
+                Ok(LegReply {
+                    status: 200,
+                    body: data,
+                    file_size: Some(FULL.len() as u64),
+                })
+            }
+        }
+        let ladder = Arc::new(Ladder::new(vec![Box::new(Files { hex }) as Box<dyn Leg>]));
+        let dest = std::env::temp_dir().join(format!("fetch-resume-{}.bin", std::process::id()));
+        let _ = std::fs::remove_file(&dest);
+        // Existing prefix: the first 5 bytes ("hello").
+        std::fs::write(&dest, &FULL[..5]).unwrap();
+        let rc = fetch(&ladder, "/remote/a.bin", &dest, 8);
+        assert_eq!(rc, 0);
+        assert_eq!(std::fs::read(&dest).unwrap(), FULL);
+        let _ = std::fs::remove_file(&dest);
+    }
+
+    /// code#16088 resume slice: a local file larger than the remote
+    /// is refused with the legacy overshoot message, and nothing is
+    /// written.
+    #[test]
+    fn fetch_refuses_overshoot_without_writing() {
+        const FULL: &[u8] = b"short";
+        let hex: String = Sha256::digest(FULL)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        struct Files {
+            hex: String,
+        }
+        impl Leg for Files {
+            fn name(&self) -> &'static str {
+                "tailscale"
+            }
+            fn call(&self, req: &Request) -> Result<LegReply, LegError> {
+                if req.path == "/exec" {
+                    let body = serde_json::json!({"results": [{
+                        "exit": 0,
+                        "stdout": format!("{}  /remote/a.bin\n", self.hex),
+                        "stderr": "",
+                    }]});
+                    return Ok(LegReply {
+                        status: 200,
+                        body: serde_json::to_vec(&body).unwrap(),
+                        file_size: None,
+                    });
+                }
+                let body =
+                    serde_json::json!({"error": "off beyond end of file", "size": FULL.len()});
+                Ok(LegReply {
+                    status: 416,
+                    body: serde_json::to_vec(&body).unwrap(),
+                    file_size: None,
+                })
+            }
+        }
+        let ladder = Arc::new(Ladder::new(vec![Box::new(Files { hex }) as Box<dyn Leg>]));
+        let dest = std::env::temp_dir().join(format!("fetch-overshoot-{}.bin", std::process::id()));
+        let _ = std::fs::remove_file(&dest);
+        std::fs::write(&dest, b"this local file is longer than the remote").unwrap();
+        let before = std::fs::read(&dest).unwrap();
+        let rc = fetch(&ladder, "/remote/a.bin", &dest, 8);
+        assert_eq!(rc, 1);
+        assert_eq!(std::fs::read(&dest).unwrap(), before);
+        let _ = std::fs::remove_file(&dest);
     }
 }
