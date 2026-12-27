@@ -896,6 +896,11 @@
                   rm doc
                   mkdir doc
                   cp ${../../doc/kitty-disambiguate-v1-fixtures.json} doc/kitty-disambiguate-v1-fixtures.json
+                  # Collab web tests import the canonical sibling Explorer pack codec.
+                  # The ID-only source being unpacked does not include it.
+                  mkdir -p ../id-explorer/graph
+                  cp ${../id-explorer/graph/pack.mjs} ../id-explorer/graph/pack.mjs
+                  cp ${../id-explorer/graph/blake3.mjs} ../id-explorer/graph/blake3.mjs
                 '';
               };
               test-web-typecheck = mkCheckWebOnly "test-web-typecheck" "test-web-typecheck";
