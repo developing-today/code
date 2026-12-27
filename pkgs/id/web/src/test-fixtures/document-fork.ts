@@ -14,8 +14,20 @@ function batch(n: number, ...steps: ReturnType<typeof replace>[]) {
   return { operation: id(n), baseVersion: 0, frame: new Uint8Array(wire.pack([1, 0, steps, n])) };
 }
 
-export function documentFork(actor: string) {
-  const path: GraphDivergence = {
+export function graphProjection(input: GraphDivergence) {
+  const path = structuredClone(input);
+  for (const side of [path.left, path.right]) {
+    for (const batch of side.batches) {
+      if (!Array.isArray(batch.frame) || batch.frame.length > 1024 * 1024 ||
+        !batch.frame.every(n => Number.isInteger(n) && n >= 0 && n <= 255)) throw Error("Bad native frame");
+      batch.frame = new Uint8Array(batch.frame);
+    }
+  }
+  return path;
+}
+
+export function documentFork(actor: string, native?: GraphDivergence) {
+  const path: GraphDivergence = native ? graphProjection(native) : {
     doc: document, mode: "rich",
     base: { head: id(1), pm: pm("a brown cat") },
     left: { head: id(2), pm: pm("a blue cat"), batches: [batch(10, replace(3, 8, "blue"))] },
