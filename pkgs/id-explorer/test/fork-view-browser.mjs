@@ -5,11 +5,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { descriptor, digest } from "../graph/pack.mjs";
+import { forkSelection } from "../src/fork-selection.mjs";
 import { GraphForks, verifyFork } from "../src/graph-forks.mjs";
 import { mergeRevisions } from "../src/graph-compare.mjs";
 import { signControl } from "../src/namespace-control-signatures.mjs";
 import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
-import { graphRecord, NamespaceAuthority } from "../src/namespace-registry.mjs";
+import { NamespaceAuthority } from "../src/namespace-registry.mjs";
 import { rankNamespaces, RANK_SIGNALS } from "../src/namespace-ranking.mjs";
 import { NamespaceSignals } from "../src/namespace-signals.mjs";
 import { signNamespaceAction } from "../src/namespace-signatures.mjs";
@@ -45,9 +46,10 @@ async function fixture(storage) {
   const binary = revision("\0opaque", "bytes");
   const hidden = revision("Working notes\n", "text", "private");
   const originals = new Map([base, similar, binary, hidden].map(value => [value.id, value]));
-  const known = new Set(originals.keys()), bindings = [], saved = [], commits = [];
-  const state = { preferred: left.id, previews: 0, refuseJournal: false };
+  const known = new Set(originals.keys()), bindings = [], commits = [];
+  const state = { preferred: left.id, previews: 0, active: true, rankings: 0 };
   const trust = {
+    active: actor => actor === alice && state.active,
     key: actor => keys.get(actor).publicKey, ceiling: () => "private",
     object: target => originals.get(target), canRead: target => known.has(target),
     authorize: () => id(5), bindings: target => bindings.filter(row => row.target === target),
@@ -87,6 +89,7 @@ async function fixture(storage) {
   await bind(bob, query.name, right.id);
 
   trust.rank = async (request, reader, eligible) => {
+    state.rankings++;
     const ids = new Set(eligible.map(r => r.signed.event.data.target));
     const rows = [];
     for (const binding of bindings.filter(b => b.current && b.path === request.name && ids.has(b.target))) {
@@ -99,6 +102,8 @@ async function fixture(storage) {
     return { ...result, trace: { ...result.trace, policy: trust.policy(reader) } };
   };
 
+  const selection = () => forkSelection(authority, forks, trust, alice, query);
+  const journal = selection();
   async function host(operation, value) {
     if (operation === "view") return encode(await forks.view(value, alice));
     if (operation === "similar") return value === base.id ? [similar.id, binary.id] : [];
@@ -112,17 +117,12 @@ async function fixture(storage) {
       commits.push(result);
       return result;
     }
-    if (operation === "resolve") return forks.resolve(value.parent, alice, value.options);
-    if (operation === "choices") return saved.filter(item => item.parent === value);
-    if (operation === "remember") {
-      if (state.refuseJournal) return "invalid ledger";
-      const ledger = graphRecord({ schema: "id.test.observation/v1", value }).id;
-      saved.push({ ...value, ledger });
-      return ledger;
-    }
+    if (operation === "resolve") return journal.resolve(value.parent, value.options);
+    if (operation === "choices") return journal.choices(value);
+    if (operation === "remember") return journal.remember(value);
     throw Error("Unknown host call");
   }
-  return { host, state, base, left, right, similar, binary, hidden, saved, commits, forks, bindings };
+  return { host, state, base, left, right, similar, binary, hidden, selection, commits, forks, bindings };
 }
 
 const storage = catalogDb();
@@ -187,11 +187,11 @@ try {
   await click("Back");
   await button("Review merge").waitFor();
 
-  f.state.refuseJournal = true;
+  f.state.active = false;
   await click("Pin " + short(left.id));
   await page.getByText(/^Action unavailable/).waitFor();
   assert.equal(await button("Open pinned").count(), 0);
-  f.state.refuseJournal = false;
+  f.state.active = true;
   await click("Pin " + short(left.id));
   await button("Open pinned").waitFor();
   await click("Follow ranked");
@@ -199,9 +199,18 @@ try {
   f.state.preferred = right.id;
   await click("Follow ranked");
   await wait(short(left.id) + " → " + short(right.id));
-  assert.deepEqual(f.saved.map(r => r.target), [left.id, left.id, right.id]);
-  assert.equal(f.saved[0].rule, "pin-exact");
-  assert.equal(f.saved[2].trace.policy, id(6));
+  const rankings = f.state.rankings;
+  const reopened = f.selection();
+  const saved = await reopened.choices(base.id);
+  assert.deepEqual(saved.map(r => r.target), [left.id, left.id, right.id]);
+  assert.deepEqual(saved.map(r => r.rule), ["pin-exact", "float-ranked", "float-ranked"]);
+  assert.equal(saved[2].trace.policy, id(6));
+  assert.notEqual(saved[1].trace.winner, saved[2].trace.winner);
+  assert.deepEqual(await reopened.replay(saved[1].ledger), saved[1]);
+  assert.equal(f.state.rankings, rankings);
+  f.state.active = false;
+  await assert.rejects(reopened.replay(saved[1].ledger), /Fork selection unavailable/);
+  f.state.active = true;
   await click("Refresh");
   await wait(short(left.id) + " → " + short(right.id));
   await click("Open pinned");
@@ -273,7 +282,7 @@ try {
   await page.evaluate(() => session.abort());
   assert.equal(await page.getByRole("region", { name: "Revision explorer" }).count(), 0);
   assert.deepEqual(errors, []);
-  console.log("PASS signed siblings, provenance, binding history, similarity vs links, binary diff refusal, pin vs changing rank, two conflicts, private fork and nominated update");
+  console.log("PASS signed siblings, provenance, binding history, similarity vs links, binary diff refusal, pin vs changing rank, signed journal replay, two conflicts, private fork and nominated update");
 } finally {
   await browser.close();
   storage.close();
