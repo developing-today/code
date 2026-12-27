@@ -10,7 +10,7 @@ const signedBytes = event => utf8.encode("id.namespace.receipt/v1\n" + JSON.stri
 const isHome = key => typeof key === "string" && /^[0-9a-f]{64}$/.test(key);
 export const stableId = /^content\/raw-blake3-256\.[0-9a-f]{64}$/;
 
-function graphRecord(value) {
+export function graphRecord(value) {
   const bytes = utf8.encode(JSON.stringify(value));
   const file = { kind: "file", format: "record", label: value.schema, sources: [], hash: digest(bytes), size: bytes.length };
   return { id: descriptor(file), file, bytes };
@@ -19,6 +19,28 @@ function graphRecord(value) {
 export function primaryGenesis(home, creator) {
   if (!isHome(home) || !validPersonID(creator)) throw new Error("Invalid primary principal");
   return graphRecord({ schema: "id.namespace.genesis/v1", home, creator, primary: true });
+}
+
+export function namedGenesis(home, creator, nonce) {
+  if (!isHome(home) || !validPersonID(creator) || !isHome(nonce)) throw new Error("Invalid namespace genesis");
+  return graphRecord({ schema: "id.namespace.genesis/v1", home, creator, primary: false, nonce });
+}
+
+// The existing account signer can attest this exact claim shape only.
+// The immutable owner authority is the claimant's primary graph genesis.
+function namedEvent(home, namespace, values) {
+  const { actor, raw, normalized, skeleton, claimClass, verification, classification, timestamp } = values;
+  if (!isHome(home) || !validPersonID(actor) || typeof namespace !== "string" || !stableId.test(namespace) ||
+      ![raw, normalized, skeleton].every(value => typeof value === "string" && value.length) ||
+      !["public", "internal", "private"].includes(classification) ||
+      !(claimClass === "standard" ? verification == null :
+        claimClass === "verified" && typeof verification === "string" && stableId.test(verification)) ||
+      !Number.isSafeInteger(timestamp) || timestamp < 0) throw new Error("Invalid named claim");
+  return {
+    schema: "id.namespace.claim/v1", namespace, actor, authority: primaryGenesis(home, actor).id,
+    raw, normalized, skeleton, claimClass, ...(claimClass === "verified" ? { verification } : {}),
+    classification, timestamp, home,
+  };
 }
 
 function primaryEvent(home, actor, timestamp) {
@@ -31,16 +53,31 @@ function primaryEvent(home, actor, timestamp) {
 
 // The trusted key comes from the account authority, independently of the
 // event and receipt. A valid signature alone never establishes a home.
-export async function verifyPrimaryClaim(claim, trustedHome) {
+async function verifyReceipt(claim, trustedHome, expected) {
   try {
     const { event, receipt } = claim;
-    if (claim.schema !== "id.namespace.provenance/v1" || !isHome(trustedHome) || receipt.algorithm !== "Ed25519" || receipt.issuer !== trustedHome ||
+    if (Object.keys(claim).length !== 3 || Object.keys(receipt).length !== 3 ||
+        claim.schema !== "id.namespace.provenance/v1" || !isHome(trustedHome) || receipt.algorithm !== "Ed25519" || receipt.issuer !== trustedHome ||
         typeof receipt.signature !== "string" || !/^[0-9a-f]{128}$/.test(receipt.signature) ||
         !Number.isSafeInteger(event.timestamp) || event.timestamp < 0 ||
-        JSON.stringify(event) !== JSON.stringify(primaryEvent(trustedHome, event.actor, event.timestamp))) return false;
+        JSON.stringify(event) !== JSON.stringify(expected(event))) return false;
     const key = await crypto.subtle.importKey("raw", unhex(trustedHome), "Ed25519", false, ["verify"]);
     return await crypto.subtle.verify("Ed25519", key, unhex(receipt.signature), signedBytes(event));
   } catch { return false; }
+}
+
+export function verifyPrimaryClaim(claim, trustedHome) {
+  return verifyReceipt(claim, trustedHome, event => primaryEvent(trustedHome, event.actor, event.timestamp));
+}
+
+export function verifyNamedClaim(claim, trustedHome) {
+  return verifyReceipt(claim, trustedHome, event => namedEvent(trustedHome, event.namespace, event));
+}
+
+async function signClaim(home, key, event) {
+  const signature = hex(await crypto.subtle.sign("Ed25519", key, signedBytes(event)));
+  const receipt = { algorithm: "Ed25519", issuer: home, signature };
+  return { schema: "id.namespace.provenance/v1", event, receipt };
 }
 
 export class NamespaceAuthority {
@@ -82,12 +119,23 @@ export class NamespaceAuthority {
     if (!validPersonID(actor)) throw new Error("Invalid account");
     const { home, key } = await this.#signer();
     const event = primaryEvent(home, actor, Date.now());
-    const signature = hex(await crypto.subtle.sign("Ed25519", key, signedBytes(event)));
-    const receipt = { algorithm: "Ed25519", issuer: home, signature };
-    const claim = { schema: "id.namespace.provenance/v1", event, receipt };
+    const claim = await signClaim(home, key, event);
     if (!await verifyPrimaryClaim(claim, home)) throw new Error("Invalid namespace signer");
     return { home, values: [actor, event.namespace, primaryGenesis(home, actor).bytes.buffer,
       graphRecord(claim).id, JSON.stringify(claim)] };
+  }
+
+  // Private catalog operation. This produces a proposal for a checked
+  // transaction. Only the unique committed row establishes ownership.
+  async namedReceipt(actor, name, decision, timestamp) {
+    const { home, key } = await this.#signer();
+    const genesis = namedGenesis(home, actor, hex(crypto.getRandomValues(new Uint8Array(32))));
+    const event = namedEvent(home, genesis.id, { ...name, ...decision, actor, timestamp });
+    if (this.sql("SELECT id FROM primary_namespaces WHERE actor=?", actor)[0]?.id !== event.authority)
+      throw new Error("Invalid primary authority");
+    const claim = await signClaim(home, key, event);
+    if (!await verifyNamedClaim(claim, home)) throw new Error("Invalid namespace signer");
+    return { genesis, proof: graphRecord(claim), claim };
   }
 
   #insert({ home, values }) {

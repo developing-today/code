@@ -1,0 +1,146 @@
+// Internal account-catalog authority. Neither policy evidence, activity
+// sources nor read ceilings are accepted from a claimant.
+import { validPersonID } from "./linked-ids.mjs";
+import { canReadNamespace, claimDecision } from "./namespace-policy.mjs";
+import { digest } from "../graph/pack.mjs";
+import { graphRecord, namedGenesis, stableId, verifyNamedClaim } from "./namespace-registry.mjs";
+
+const decoder = new TextDecoder("utf-8", { fatal: true });
+const pending = new WeakMap();
+const graphId = id => typeof id === "string" && stableId.test(id);
+function check(ok, code = "evidence") {
+  if (!ok) throw Object.assign(new Error("Namespace claim refused: " + code), { code });
+}
+
+export class NamedClaims {
+  constructor(authority, { normalize, evidence }) {
+    check(typeof normalize === "function" && typeof evidence === "function");
+    this.authority = authority;
+    this.normalize = normalize;
+    this.evidence = evidence;
+    const { sql } = authority;
+    sql(`CREATE TABLE IF NOT EXISTS named_namespace_claims(
+      id TEXT PRIMARY KEY, actor TEXT NOT NULL REFERENCES primary_namespaces(actor),
+      normalized TEXT UNIQUE NOT NULL, skeleton TEXT NOT NULL, created INTEGER NOT NULL,
+      classification TEXT NOT NULL CHECK(classification IN ('public','internal','private')),
+      genesis BLOB NOT NULL, claim_id TEXT UNIQUE NOT NULL, claim TEXT NOT NULL)`);
+    sql("CREATE INDEX IF NOT EXISTS named_skeleton ON named_namespace_claims(skeleton,created)");
+    sql(`CREATE TRIGGER IF NOT EXISTS immutable_named_claim_update BEFORE UPDATE ON named_namespace_claims
+      BEGIN SELECT RAISE(ABORT,'immutable namespace claim'); END`);
+    sql(`CREATE TRIGGER IF NOT EXISTS immutable_named_claim_delete BEFORE DELETE ON named_namespace_claims
+      BEGIN SELECT RAISE(ABORT,'immutable namespace claim'); END`);
+    sql(`CREATE TABLE IF NOT EXISTS named_namespace_activity(
+      namespace TEXT NOT NULL REFERENCES named_namespace_claims(id),
+      source TEXT NOT NULL, PRIMARY KEY(namespace,source))`);
+    if (!pending.has(authority)) pending.set(authority, new Map());
+  }
+
+  // Only committed server events count. Replaying an event cannot help a
+  // namespace pass the activity threshold twice.
+  recordActivity(id, source) {
+    check(graphId(id) && graphId(source));
+    return this.authority.sql(`INSERT OR IGNORE INTO named_namespace_activity
+      SELECT id,? FROM named_namespace_claims WHERE id=? RETURNING namespace`, source, id).length === 1;
+  }
+
+  #name(raw) {
+    try {
+      const name = this.normalize(raw);
+      check(typeof raw === "string" && name?.raw === raw && typeof name.normalized === "string", "name");
+      return Object.freeze(name);
+    } catch { check(false, "name"); }
+  }
+
+  #home() {
+    const home = this.authority.sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
+    check(typeof home === "string" && /^[a-f0-9]{64}$/.test(home));
+    return home;
+  }
+
+  async #verified(row, ceiling) {
+    check(row && canReadNamespace(row.classification, ceiling), "not-found");
+    const home = this.#home();
+    const bytes = new Uint8Array(row.genesis);
+    const genesis = namedGenesis(home, row.actor, JSON.parse(decoder.decode(bytes)).nonce);
+    const claim = JSON.parse(row.claim), proof = graphRecord(claim);
+    const { event } = claim;
+    const name = this.#name(event.raw);
+    check(row.id === genesis.id && digest(bytes) === genesis.file.hash && row.claim_id === proof.id &&
+      row.claim === JSON.stringify(claim) && event.namespace === row.id && event.actor === row.actor &&
+      event.timestamp === row.created && event.classification === row.classification &&
+      event.normalized === row.normalized && event.skeleton === row.skeleton &&
+      name.normalized === event.normalized && name.skeleton === event.skeleton &&
+      await verifyNamedClaim(claim, home));
+    // The home and enrolled account come from this catalog, never a receipt.
+    check(this.#home() === home && this.authority.sql("SELECT id FROM primary_namespaces WHERE actor=?",
+      row.actor)[0]?.id === event.authority);
+    return { genesis, proof, claim };
+  }
+
+  async resolve(key, ceiling) {
+    const byId = graphId(key);
+    const value = byId ? key : this.#name(key).normalized;
+    const row = this.authority.sql(`SELECT * FROM named_namespace_claims WHERE ${byId ? "id" : "normalized"}=?`, value)[0];
+    return this.#verified(row, ceiling);
+  }
+
+  // Called synchronously inside each transaction, both before signing
+  // and at commit. Only other spellings count toward a collision.
+  #review(actor, name, home) {
+    const { sql } = this.authority;
+    check(this.#home() === home);
+    const stamp = this.evidence(actor, name.normalized, name.skeleton);
+    const now = Date.now();
+    const established = (age, activity) => sql(`SELECT 1 FROM named_namespace_claims n
+      WHERE n.skeleton=? AND n.normalized<>? AND n.created<=? AND
+      (SELECT count(*) FROM named_namespace_activity a WHERE a.namespace=n.id)>=? LIMIT 1`,
+    name.skeleton, name.normalized, now - age, activity).length === 1;
+    const decision = claimDecision(name, actor, stamp, established, now);
+    const existing = sql("SELECT * FROM named_namespace_claims WHERE normalized=?", name.normalized)[0];
+    if (existing) {
+      check(canReadNamespace(existing.classification, stamp.ceiling), "forbidden");
+      check(existing.actor === actor, "taken");
+    }
+    return { existing, decision, now, ceiling: stamp.ceiling };
+  }
+
+  async #enroll(actor, name) {
+    const { sql, atomic } = this.authority;
+    // Do not let a string claim implicitly create a new account.
+    check(sql("SELECT 1 FROM primary_namespaces WHERE actor=?", actor).length, "forbidden");
+    const primary = await this.authority.primary(actor);
+    const home = primary.claim.event.home;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const before = atomic(() => this.#review(actor, name, home));
+      if (before.existing) return this.#verified(before.existing, before.ceiling);
+      const proposal = await this.authority.namedReceipt(actor, name, before.decision, before.now);
+      const { genesis, proof, claim } = proposal;
+      const result = atomic(() => {
+        const current = this.#review(actor, name, home);
+        if (current.existing) return current;
+        if (current.now < before.now || JSON.stringify(before.decision) !== JSON.stringify(current.decision))
+          return null;
+        check(claim.event.home === home && claim.event.authority === primary.genesis.id);
+        check(sql(`INSERT INTO named_namespace_claims
+          (id,actor,normalized,skeleton,created,classification,genesis,claim_id,claim)
+          VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`,
+        genesis.id, actor, name.normalized, name.skeleton, before.now, current.decision.classification,
+        genesis.bytes.buffer, proof.id, JSON.stringify(claim))[0]?.id === genesis.id);
+        return current;
+      });
+      if (result) return result.existing ? this.#verified(result.existing, result.ceiling) : proposal;
+    }
+    check(false, "retry");
+  }
+
+  async claim(actor, raw) {
+    check(validPersonID(actor), "forbidden");
+    const name = this.#name(raw), queue = pending.get(this.authority);
+    // Preserve arrival order across signing awaits on the same catalog.
+    // Other normalized keys do not wait. SQLite is the durable arbiter.
+    const job = Promise.resolve(queue.get(name.normalized)).catch(() => {}).then(() => this.#enroll(actor, name));
+    queue.set(name.normalized, job);
+    try { return await job; }
+    finally { if (queue.get(name.normalized) === job) queue.delete(name.normalized); }
+  }
+}
