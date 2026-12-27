@@ -283,7 +283,7 @@ proptest! {
         let eff = effective_at(&map, "r1", &world, &actor);
 
         // Script caps strictly narrow; `cap.extra` is dropped and recorded in `void`.
-        prop_assert_eq!(eff.script_caps, BTreeSet::from(["cap.a".to_owned()]));
+        prop_assert_eq!(&eff.script_caps, &BTreeSet::from(["cap.a".to_owned()]));
         prop_assert!(eff.void.iter().any(|w| w.domain == "parcel:p1" && w.script_caps.contains("cap.extra")));
 
         // Ban dominance (outermost domain wins) and strict scope narrowing.
