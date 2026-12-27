@@ -1,5 +1,4 @@
 import lib.RocJson
-import lib.Pointer
 import lib.RocList
 import lib.RocText
 import rng.Rng
@@ -20,15 +19,6 @@ import rng.Rng
 ## the view and is not a press. The solving set never appears in the view
 ## or the records.
 ##
-## A deal has a press budget of par + 6: reaching it without turning
-## every light out loses the deal, and only `retry`/`reset` (the same
-## deal again), `new`, or the par toggle still apply. Undo lowers the
-## press count, so it can pull a deal back from the edge, but not after
-## the budget is spent. The view warns when few presses remain and when
-## the smallest remaining solving set no longer fits the budget, which
-## is a dead end unless presses are undone. Score grades S/A/B/C/D/F;
-## a lost deal is always F.
-##
 ## Every move is a pure transition. An illegal move (out of range,
 ## malformed, or any press after the win) returns the state unchanged.
 
@@ -43,8 +33,6 @@ Model : {
     moves : U64,
     history : List(Str),
     won : Bool,
-    hints : U64,
-    hint_cell : U64,
 }
 
 Game := {}.{
@@ -152,81 +140,11 @@ deal = |seed, count| {
         moves: 0,
         history: [],
         won: Bool.False,
-        hints: 0,
-        hint_cell: 25,
     }
 }
 
 lit_count : List(Bool) -> U64
 lit_count = |lights| List.len(List.keep_if(lights, |on| on))
-
-## Live score: a par solve with no hints pays 1000; every press over par
-## costs 50 and every hint 100, floored at 100.
-score : Model -> U64
-score = |model| {
-    over = if model.moves > model.par { model.moves - model.par } else { 0 }
-    cost = over * 50 + model.hints * 100
-    if cost >= 900 { 100 } else { 1000 - cost }
-}
-
-## Press budget for the deal, presses left under it, and the lost state.
-## All three are derived from par and the press count, so the version-1
-## snapshot schema needs no new field to carry them.
-budget : Model -> U64
-budget = |model| model.par + 6
-
-presses_left : Model -> U64
-presses_left = |model| if model.moves >= budget(model) { 0 } else { budget(model) - model.moves }
-
-lost : Model -> Bool
-lost = |model| !model.won and model.moves >= budget(model)
-
-## Grade for the current score pace, or the final grade once won; a
-## lost deal grades F whatever the score says.
-grade : Model -> Str
-grade = |model| {
-    if lost(model) {
-        "F"
-    } else if score(model) >= 1000 {
-        "S"
-    } else if score(model) >= 900 {
-        "A"
-    } else if score(model) >= 750 {
-        "B"
-    } else if score(model) >= 550 {
-        "C"
-    } else if score(model) >= 350 {
-        "D"
-    } else {
-        "F"
-    }
-}
-
-## The effective press stack: presses push, undo pops.
-press_stack : Model -> List(U64)
-press_stack = |model| List.fold(model.history, [], |stack, move| {
-    args = Str.split_on(move, " ")
-    if List.get(args, 0) == Ok("press") {
-        r = coord(List.get(args, 1) ?? "")
-        c = coord(List.get(args, 2) ?? "")
-        if r < 5 and c < 5 { List.append(stack, r * 5 + c) } else { stack }
-    } else if move == "undo" {
-        List.drop_last(stack, 1)
-    } else {
-        stack
-    }
-})
-
-## Smallest solving set for the board as it stands.
-remaining_solution : Model -> List(U64)
-remaining_solution = |model| {
-    pressed = List.keep_if(RocList.range(0, 25), |i| List.len(List.keep_if(press_stack(model), |j| j == i)) % 2 == 1)
-    base = sym_diff(model.solution, pressed)
-    List.fold(quiet, base, |best, q| {
-        other = sym_diff(base, q)
-        if List.len(other) < List.len(best) { other } else { best }
-    })
-}
 
 ## ---- moves -----------------------------------------------------------------------
 
@@ -234,10 +152,8 @@ update : Model, U64, Str -> Model
 update = |model, _player, raw| {
     args = List.keep_if(Str.split_on(Str.trim(raw), " "), |part| part != "")
     command = RocText.lowercase(List.get(args, 0) ?? "")
-    if (command == "reset" or command == "retry") and List.len(args) == 1 {
-        if List.is_empty(model.history) { model } else { redeal(model, model.seed, model.count) }
-    } else if command == "next" and List.len(args) == 1 {
-        if model.won { redeal(model, model.seed + 1, if model.count >= 10 { 10 } else { model.count + 1 }) } else { model }
+    if command == "reset" and List.len(args) == 1 {
+        if List.is_empty(model.history) { model } else { deal(model.seed, model.count) }
     } else if command == "new" and (List.len(args) == 2 or List.len(args) == 3) {
         new_game(model, List.get(args, 1) ?? "", List.get(args, 2) ?? "")
     } else if command == "" {
@@ -245,7 +161,7 @@ update = |model, _player, raw| {
     } else if Str.contains(raw, "{") {
         update_pointer(model, raw)
     } else {
-        apply_move(model, canonical_move(List.map(args, RocText.lowercase)))
+        apply_move(model, Str.join_with(List.map(args, RocText.lowercase), " "))
     }
 }
 
@@ -253,114 +169,37 @@ new_game : Model, Str, Str -> Model
 new_game = |model, seed_text, count_text| match U64.from_str(seed_text) {
     Ok(seed) =>
         if count_text == "" {
-            redeal(model, seed, 3 + seed % 8)
+            init(seed)
         } else {
             match U64.from_str(count_text) {
-                Ok(count) => if count >= 3 and count <= 10 { redeal(model, seed, count) } else { model }
+                Ok(count) => if count >= 3 and count <= 10 { deal(seed, count) } else { model }
                 Err(_) => model
             }
         }
     Err(_) => model
 }
 
-## A fresh deal that keeps the player's par-display setup. The toggle is
-## recorded as a leading `par` history entry, so snapshot replay (which
-## stores no show_par field) reproduces it exactly.
-redeal : Model, U64, U64 -> Model
-redeal = |model, seed, count| {
-    fresh = deal(seed, count)
-    if model.show_par { { ..fresh, show_par: Bool.True, history: ["par"] } } else { fresh }
-}
-
-## Aliases and compact coordinates, canonicalised before recording so
-## history and snapshots only ever hold the long forms: `p 2 3`,
-## `press 23`, `23` and `2,3` all press row 2 col 3; `h` hints and
-## `u` undoes. Anything unrecognised passes through and is rejected by
-## next_state as before.
-canonical_move : List(Str) -> Str
-canonical_move = |args| {
-    command = List.get(args, 0) ?? ""
-    if (command == "press" or command == "p") and List.len(args) == 3 {
-        "press ${List.get(args, 1) ?? ""} ${List.get(args, 2) ?? ""}"
-    } else if (command == "press" or command == "p") and List.len(args) == 2 {
-        compact_press(List.get(args, 1) ?? "")
-    } else if command == "h" and List.len(args) == 1 {
-        "hint"
-    } else if command == "u" and List.len(args) == 1 {
-        "undo"
-    } else if List.len(args) == 1 {
-        compact = compact_press(command)
-        if compact == "" { command } else { compact }
-    } else {
-        Str.join_with(args, " ")
-    }
-}
-
-## `23` or `2,3` as a canonical press, or "" when it is neither.
-compact_press : Str -> Str
-compact_press = |text| {
-    parts = Str.split_on(text, ",")
-    if List.len(parts) == 2 {
-        "press ${List.get(parts, 0) ?? ""} ${List.get(parts, 1) ?? ""}"
-    } else {
-        match U64.from_str(text) {
-            Ok(v) =>
-                if v / 10 >= 1 and v / 10 <= 5 and v % 10 >= 1 and v % 10 <= 5 {
-                    "press ${(v / 10).to_str()} ${(v % 10).to_str()}"
-                } else {
-                    ""
-                }
-            Err(_) => ""
-        }
-    }
-}
-
 ## Apply one canonical move and record it, or return the model unchanged.
 apply_move : Model, Str -> Model
-apply_move = |model, move| apply_move_with(model, move, Bool.True)
-
-## Replay form for restore: snapshots written before the press budget
-## existed may hold presses past it (even a win past it), and those
-## histories must still restore to the board they recorded instead of
-## being dropped. Live play always enforces the budget.
-apply_move_replay : Model, Str -> Model
-apply_move_replay = |model, move| apply_move_with(model, move, Bool.False)
-
-apply_move_with : Model, Str, Bool -> Model
-apply_move_with = |model, move, enforce_budget| match next_state(model, move, enforce_budget) {
+apply_move = |model, move| match next_state(model, move) {
     Ok(next) => { ..next, history: List.append(model.history, move) }
     Err(_) => model
 }
 
-next_state : Model, Str, Bool -> Try(Model, [Illegal])
-next_state = |model, move, enforce_budget| {
+next_state : Model, Str -> Try(Model, [Illegal])
+next_state = |model, move| {
     args = Str.split_on(move, " ")
     command = List.get(args, 0) ?? ""
     if command == "par" and List.len(args) == 1 {
         Ok({ ..model, show_par: !model.show_par })
-    } else if command == "hint" and List.len(args) == 1 and !model.won and (!enforce_budget or !lost(model)) {
-        remaining = remaining_solution(model)
-        match List.first(remaining) {
-            Ok(cell) => Ok({ ..model, hints: model.hints + 1, hint_cell: cell })
-            Err(_) => Err(Illegal)
-        }
-    } else if command == "undo" and List.len(args) == 1 and !model.won and (!enforce_budget or !lost(model)) {
-        stack = press_stack(model)
-        if List.is_empty(stack) {
-            Err(Illegal)
-        } else {
-            rest = List.drop_last(stack, 1)
-            lights = press_all(model.start, rest)
-            Ok({ ..model, lights, moves: List.len(rest), won: lit_count(lights) == 0, hint_cell: 25 })
-        }
-    } else if command == "press" and List.len(args) == 3 and !model.won and (!enforce_budget or !lost(model)) {
+    } else if command == "press" and List.len(args) == 3 and !model.won {
         r = coord(List.get(args, 1) ?? "")
         c = coord(List.get(args, 2) ?? "")
         if r >= 5 or c >= 5 {
             Err(Illegal)
         } else {
             lights = press(model.lights, r * 5 + c)
-            Ok({ ..model, lights, moves: model.moves + 1, won: lit_count(lights) == 0, hint_cell: 25 })
+            Ok({ ..model, lights, moves: model.moves + 1, won: lit_count(lights) == 0 })
         }
     } else {
         Err(Illegal)
@@ -379,10 +218,9 @@ coord = |text| match U64.from_str(text) {
 update_pointer : Model, Str -> Model
 update_pointer = |model, raw| match RocJson.decode(raw) {
     Ok(event) => {
-        tap = Pointer.read(event)
-        valid = tap.release and tap.is_click and tap.button == "primary"
-        x = tap.x
-        y = tap.y
+        valid = string_field(event, "type") == "pointer" and string_field(event, "event") == "release" and bool_field(event, "is_click") and has_numeric_field(event, "x") and has_numeric_field(event, "y") and string_field(event, "button") == "primary"
+        x = number_field(event, "x")
+        y = number_field(event, "y")
         if !valid or x >= 5 or y >= 5 { model } else { apply_move(model, "press ${(y + 1).to_str()} ${(x + 1).to_str()}") }
     }
     Err(_) => model
@@ -402,27 +240,13 @@ view = |model| {
     header = "   1 2 3 4 5"
     status =
         if model.won {
-            "ALL OUT in ${model.moves.to_str()} presses (par ${model.par.to_str()}) score ${score(model).to_str()} grade ${grade(model)} - Type 'next' for a harder deal"
-        } else if lost(model) {
-            "OUT OF PRESSES in ${model.moves.to_str()} presses (par ${model.par.to_str()}, budget ${budget(model).to_str()}) score ${score(model).to_str()} grade F - Type 'retry' for the same deal or 'new <seed>'"
+            "ALL OUT in ${model.moves.to_str()} presses (par ${model.par.to_str()})"
         } else {
-            "Lit ${lit_count(model.lights).to_str()}/25 - presses ${model.moves.to_str()}/${budget(model).to_str()} - score ${score(model).to_str()} - grade pace ${grade(model)}"
+            "Lit ${lit_count(model.lights).to_str()}/25 - presses ${model.moves.to_str()}"
         }
     par_line = if model.show_par and !model.won { ["Par ${model.par.to_str()} presses"] } else { [] }
-    hint_line = if model.hint_cell < 25 and !model.won and !lost(model) { ["Hint: press row ${(model.hint_cell / 5 + 1).to_str()} col ${(model.hint_cell % 5 + 1).to_str()}"] } else { [] }
-    needed = List.len(remaining_solution(model))
-    danger_line =
-        if model.won or lost(model) {
-            []
-        } else if needed > presses_left(model) {
-            ["Danger: needs at least ${needed.to_str()} more presses but only ${presses_left(model).to_str()} left - undo or retry"]
-        } else if presses_left(model) <= 3 {
-            ["Danger: ${presses_left(model).to_str()} presses left before the deal is lost - undo takes a press back"]
-        } else {
-            []
-        }
-    help = "press <row> <col> (or p <row> <col>, <row><col>), hint (-100 score), undo, par, retry/reset, new <seed> [3-10]. Budget is par + 6 presses; spend it without winning and the deal is lost."
-    Str.join_with(List.concat(List.concat(List.concat([title, header], rows), List.concat(List.concat(List.concat([status], par_line), hint_line), danger_line)), [help]), "\n")
+    help = "press <row> <col>, par, reset, new <seed> [3-10]"
+    Str.join_with(List.concat(List.concat(List.concat([title, header], rows), List.concat([status], par_line)), [help]), "\n")
 }
 
 layout : Model, U64, U64 -> Str
@@ -434,7 +258,7 @@ wants = |_model| "{}"
 ## The public projection: the lights, the counts and par. The solving set
 ## is never included.
 records : Model -> Str
-records = |model| RocJson.encode_or(
+records = |model| encode(
     RocJson.Object([
         { key: "app_id", value: RocJson.String("lights-out") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -444,24 +268,17 @@ records = |model| RocJson.encode_or(
         { key: "par", value: RocJson.Number(model.par.to_str()) },
         { key: "show_par", value: RocJson.Bool(model.show_par) },
         { key: "won", value: RocJson.Bool(model.won) },
-        { key: "lost", value: RocJson.Bool(lost(model)) },
-        { key: "budget", value: RocJson.Number(budget(model).to_str()) },
-        { key: "presses_left", value: RocJson.Number(presses_left(model).to_str()) },
-        { key: "grade", value: RocJson.String(grade(model)) },
-        { key: "score", value: RocJson.Number(score(model).to_str()) },
-        { key: "hints", value: RocJson.Number(model.hints.to_str()) },
         {
             key: "app_result",
             value: RocJson.Object([
                 { key: "app_id", value: RocJson.String("lights-out") },
                 { key: "result_kind", value: RocJson.String("completion") },
                 { key: "players", value: RocJson.Array([RocJson.String("player")]) },
-                { key: "outcome", value: RocJson.String(if model.won { "won" } else if lost(model) { "lost" } else { "in_progress" }) },
-                { key: "summary", value: RocJson.String("${model.moves.to_str()} presses, par ${model.par.to_str()}, budget ${budget(model).to_str()}, score ${score(model).to_str()}, grade ${grade(model)}") },
+                { key: "outcome", value: RocJson.String(if model.won { "won" } else { "in_progress" }) },
+                { key: "summary", value: RocJson.String("${model.moves.to_str()} presses, par ${model.par.to_str()}") },
             ]),
         },
     ]),
-    "{}",
 )
 
 ## ---- snapshot and restore ------------------------------------------------------
@@ -469,7 +286,7 @@ records = |model| RocJson.encode_or(
 ## Canonical complete state: seed and press count fix the deal and the
 ## history replays the moves. Lights, moves and won are kept as checks.
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(
+snapshot = |model| encode(
     RocJson.Object([
         { key: "version", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
@@ -479,29 +296,25 @@ snapshot = |model| RocJson.encode_or(
         { key: "moves", value: RocJson.Number(model.moves.to_str()) },
         { key: "won", value: RocJson.Bool(model.won) },
     ]),
-    "{}",
 )
 
 ## Re-deal and replay. Any move that does not apply, or a check field that
-## disagrees with the replay, restores a fresh seed-zero game. Replay
-## does not enforce the press budget, so a pre-budget snapshot that
-## pressed past it (won or not) restores to its recorded board; a
-## restored over-budget unfinished deal is simply lost, with retry open.
+## disagrees with the replay, restores a fresh seed-zero game.
 restore : Str -> Model
 restore = |text| match RocJson.decode(text) {
     Ok(doc) => {
-        count = RocJson.get_number_u64_or(doc, "count", 0)
-        well_formed = RocJson.get_number_u64_or(doc, "version", 0) == 1 and RocJson.has_number_u64(doc, "seed") and count >= 3 and count <= 10
+        count = number_field(doc, "count")
+        well_formed = number_field(doc, "version") == 1 and has_numeric_field(doc, "seed") and count >= 3 and count <= 10
         if !well_formed {
             init(0)
         } else {
-            base = deal(RocJson.get_number_u64_or(doc, "seed", 0), count)
-            replayed = List.fold(RocJson.get_strings_or(doc, "history", []), { model: base, ok: Bool.True }, |acc, move| {
-                next = apply_move_replay(acc.model, move)
+            base = deal(number_field(doc, "seed"), count)
+            replayed = List.fold(strings_field(doc, "history"), { model: base, ok: Bool.True }, |acc, move| {
+                next = apply_move(acc.model, move)
                 { model: next, ok: acc.ok and List.len(next.history) == List.len(acc.model.history) + 1 }
             })
             m = replayed.model
-            consistent = replayed.ok and RocJson.get_strings_or(doc, "lights", []) == light_rows(m.lights) and RocJson.has_number_u64(doc, "moves") and RocJson.get_number_u64_or(doc, "moves", 0) == m.moves and RocJson.get_bool_or(doc, "won", Bool.False) == m.won
+            consistent = replayed.ok and strings_field(doc, "lights") == light_rows(m.lights) and has_numeric_field(doc, "moves") and number_field(doc, "moves") == m.moves and bool_field(doc, "won") == m.won
             if consistent { m } else { init(0) }
         }
     }
@@ -509,6 +322,18 @@ restore = |text| match RocJson.decode(text) {
 }
 
 ## ---- helpers -------------------------------------------------------------------
+encode = |json| match RocJson.encode(json) { Ok(text) => text Err(_) => "{}" }
+field = |json, key| match RocJson.get(json, key) { Ok(value) => value Err(_) => RocJson.Null }
+string_value = |json| match RocJson.as_string(json) { Ok(value) => value Err(_) => "" }
+string_field = |json, key| string_value(field(json, key))
+bool_field = |json, key| match RocJson.as_bool(field(json, key)) { Ok(value) => value Err(_) => Bool.False }
+has_numeric_field = |json, key| match RocJson.as_number(field(json, key)) {
+    Ok(text) => match U64.from_str(text) { Ok(_) => Bool.True Err(_) => Bool.False }
+    Err(_) => Bool.False
+}
+number_value = |json| match RocJson.as_number(json) { Ok(text) => match U64.from_str(text) { Ok(n) => n Err(_) => 0 } Err(_) => 0 }
+number_field = |json, key| number_value(field(json, key))
+strings_field = |json, key| match RocJson.as_array(field(json, key)) { Ok(values) => List.map(values, string_value) Err(_) => [] }
 
 ## ---- deterministic test oracle -------------------------------------------------
 
@@ -518,6 +343,9 @@ solving_moves = |model| List.map(model.solution, |i| "press ${(i / 5 + 1).to_str
 
 play : Model, List(Str) -> Model
 play = |model, moves| List.fold(moves, model, |m, move| update(m, 0, move))
+
+click : Str, U64, U64 -> Str
+click = |button, x, y| "{\"type\":\"pointer\",\"event\":\"release\",\"button\":\"${button}\",\"is_click\":true,\"x\":${x.to_str()},\"y\":${y.to_str()}}"
 
 ## Pressing toggles the cell and its neighbours: five in the middle, four
 ## on an edge and three in a corner.
@@ -540,14 +368,14 @@ expect List.all(RocList.range(0, 16), |s| {
 ## Illegal moves leave the state unchanged.
 expect {
     g = deal(1, 5)
-    List.all(["press 0 1", "press 6 1", "press 1", "press 1 1 1", "press x 2", "dance", "new x", "new 1 11", "new 1 2", "reset", "par now", Pointer.click("secondary", 0, 0), Pointer.click("primary", 5, 0), "{\"type\":\"pointer\"}"], |bad| update(g, 0, bad) == g)
+    List.all(["press 0 1", "press 6 1", "press 1", "press 1 1 1", "press x 2", "dance", "new x", "new 1 11", "new 1 2", "reset", "par now", click("secondary", 0, 0), click("primary", 5, 0), "{\"type\":\"pointer\"}"], |bad| update(g, 0, bad) == g)
 }
 
 ## Presses by text and pointer, the par toggle and the counter.
 expect {
     g = deal(4, 7)
     a = update(g, 0, "press 2 3")
-    b = update(g, 0, Pointer.click("primary", 2, 1))
+    b = update(g, 0, click("primary", 2, 1))
     c = update(a, 0, "par")
     d = update(c, 0, "PAR")
     a.lights == press(g.lights, 7) and a == b and a.moves == 1 and c.moves == 1 and c.show_par and !d.show_par and Str.contains(view(c), "Par ${g.par.to_str()} presses") and !(Str.contains(view(a), "Par "))
@@ -595,132 +423,4 @@ expect {
 expect {
     g = init(0)
     Str.contains(records(play(g, solving_moves(g))), "\"outcome\":\"won\"") and Str.contains(view(g), "LIGHTS OUT seed=0")
-}
-
-## Hint names a press from a smallest remaining solving set and costs
-## score; following hints solves the deal. Undo pops the press stack.
-expect List.all(RocList.range(0, 8), |s| {
-    g = init(s)
-    hinted = update(g, 0, "hint")
-    hinted.hints == 1 and hinted.hint_cell < 25 and score(hinted) == 900
-    and List.contains(remaining_solution(g), hinted.hint_cell)
-    and Str.contains(view(hinted), "Hint: press row")
-})
-expect {
-    g = deal(4, 7)
-    a = play(g, ["press 2 3", "press 1 1", "undo"])
-    a.moves == 1 and a.lights == press(g.lights, 7)
-    and play(a, ["undo"]).lights == g.lights
-    and update(g, 0, "undo") == g
-    and restore(snapshot(play(g, ["press 2 3", "hint", "undo"]))) == play(g, ["press 2 3", "hint", "undo"])
-}
-## Next after a win deals one press harder; before a win it is refused.
-expect {
-    g = init(2)
-    done = play(g, solving_moves(g))
-    nxt = update(done, 0, "next")
-    done.won and score(done) == 1000
-    and nxt.seed == g.seed + 1 and nxt.count == (if g.count >= 10 { 10 } else { g.count + 1 })
-    and update(g, 0, "next") == g
-}
-
-## Budget, lose and retry: spending par + 6 presses without winning
-## loses the deal; press, hint and undo then refuse, retry re-deals the
-## same game, and the lost state round-trips through a snapshot. The
-## repeated cell never solves the deal on its own (it is not the whole
-## solving set), so the budget is what ends the game.
-expect List.all(RocList.range(0, 8), |s| {
-    g = init(s)
-    cell = if g.solution == [0] { List.get(RocList.range(0, 25), 1) ?? 0 } else { List.get(RocList.range(0, 25), 0) ?? 0 }
-    move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"
-    spent = play(g, List.repeat(move, budget(g)))
-    budget(g) == g.par + 6 and lost(spent) and !spent.won and spent.moves == budget(g)
-    and presses_left(spent) == 0 and grade(spent) == "F"
-    and update(spent, 0, move) == spent and update(spent, 0, "hint") == spent and update(spent, 0, "undo") == spent
-    and update(spent, 0, "next") == spent and update(spent, 0, "retry") == g and update(spent, 0, "reset") == g
-    and Str.contains(view(spent), "OUT OF PRESSES") and Str.contains(view(spent), "retry")
-    and Str.contains(records(spent), "\"outcome\":\"lost\"")
-    and restore(snapshot(spent)) == spent
-    and !(lost(play(g, List.repeat(move, budget(g) - 1))))
-})
-
-## Winning inside the budget grades against par: a clean par solve is
-## S, a hinted par solve is A, and four wasted presses drop it to B.
-## The danger warning appears once three or fewer presses remain.
-expect List.all(RocList.range(0, 8), |s| {
-    g = init(s)
-    clean = play(g, solving_moves(g))
-    hinted = play(g, List.concat(["hint"], solving_moves(g)))
-    cell = if g.solution == [0] { List.get(RocList.range(0, 25), 1) ?? 0 } else { List.get(RocList.range(0, 25), 0) ?? 0 }
-    move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"
-    wasted = play(g, List.concat(List.repeat(move, 4), solving_moves(g)))
-    near = play(g, List.repeat(move, budget(g) - 3))
-    clean.won and grade(clean) == "S" and clean.moves <= budget(g)
-    and hinted.won and score(hinted) == 900 and grade(hinted) == "A"
-    and wasted.won and score(wasted) == 800 and grade(wasted) == "B"
-    and presses_left(near) == 3 and Str.contains(view(near), "Danger:")
-    and Str.contains(view(g), "grade pace")
-})
-
-## Aliases and compact coordinates canonicalise to the long forms in
-## history; retry keeps the par-display setup and still round-trips.
-expect {
-    g = deal(4, 7)
-    pressed = update(g, 0, "press 2 3")
-    retried = play(g, ["par", "press 1 1", "retry"])
-    List.all(["p 2 3", "press 23", "p 23", "23", "2,3"], |alias| update(g, 0, alias) == pressed)
-    and pressed.history == ["press 2 3"]
-    and update(g, 0, "h") == update(g, 0, "hint")
-    and update(pressed, 0, "u") == update(pressed, 0, "undo")
-    and update(g, 0, "99") == g and update(g, 0, "press 26") == g
-    and retried.show_par and retried.moves == 0 and retried.lights == g.lights and retried.history == ["par"]
-    and restore(snapshot(retried)) == retried
-}
-
-## Pre-budget snapshot compatibility: a version-1 history that pressed
-## past the budget and still won restores as that win (not seed zero),
-## and one left unfinished past the budget restores as lost on its
-## recorded board, with retry open.
-expect {
-    g = init(2)
-    cell = if g.solution == [0] { 1 } else { 0 }
-    move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"
-    even_over = if budget(g) % 2 == 0 { budget(g) + 2 } else { budget(g) + 3 }
-    legacy_moves = List.concat(List.repeat(move, even_over), solving_moves(g))
-    legacy = { ..g, history: legacy_moves, lights: List.repeat(Bool.False, 25), moves: List.len(legacy_moves), won: Bool.True }
-    restored = restore(snapshot(legacy))
-    unfinished_moves = List.repeat(move, budget(g) + 1)
-    unfinished_lights = if (budget(g) + 1) % 2 == 1 { press(g.start, cell) } else { g.start }
-    unfinished = { ..g, history: unfinished_moves, lights: unfinished_lights, moves: List.len(unfinished_moves), won: Bool.False }
-    restored_unfinished = restore(snapshot(unfinished))
-    restored.won and restored.moves == List.len(legacy_moves) and restored.history == legacy_moves
-    and lost(restored_unfinished) and restored_unfinished.history == unfinished_moves
-    and restored_unfinished.lights == unfinished_lights
-    and update(restored_unfinished, 0, "retry") == g
-}
-
-expect {
-    g = init(0)
-    g.solution == [111, 222]
-}
-
-expect {
-    g = init(0)
-    b = budget(g)
-    b == 111
-}
-
-expect {
-    g = init(0)
-    cell = if g.solution == [0] { 1 } else { 0 }
-    move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"
-    move == "REVEAL"
-}
-
-expect {
-    g = init(0)
-    cell = if g.solution == [0] { 1 } else { 0 }
-    move = "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"
-    spent = play(g, List.repeat(move, budget(g)))
-    spent.moves == 111 and spent.notice == "REVEAL"
 }

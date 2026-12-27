@@ -1,10 +1,8 @@
 # id-midway-kit
 
 The save, replay and result plumbing that seeded one-seat Midway games share.
-It is pure Roc: it reads no clock, file or host. Its dependencies are
-[id-json](../id-json/README.md) for string escaping and the pure
-[roc-world helpers](../../examples/roc-world/package.roc) for canonical
-integer parsing and JSON replay.
+It is pure Roc: it reads no clock, file or host, and depends only on
+[id-json](../id-json/README.md) for string escaping.
 
 ```roc
 import kit.Tape
@@ -163,24 +161,3 @@ Puzzles that save their seed, every command and a hash use
 replays the history from the seed and keeps the result only when every
 command changed the game, the replayed history matches and the hash agrees;
 anything else gives `start(0)`.
-
-A game that answers a refused command with a notice but does not tape the
-refusal can keep that one line beside the save, so a world host that restores
-the save publishes the same records (#32066):
-
-```roc
-snapshot = |model| HistorySave.with_note(snapshot_body(model), "notice", model.notice)
-restore = |text| HistorySave.keep_note(text, "notice", restore_body(text), |m| m.notice, |m, note| { ..m, notice: note }, snapshot)
-```
-
-`keep_note` keeps the note only when the text is exactly the save of the
-noted game, so an edited or refused save restores as `restore_body` left it,
-and a save written before the note existed keeps the replayed note.
-
-`with_list` and `keep_list` do the same for a list of lines, such as the audio
-cues of the last frame:
-
-```roc
-snapshot = |model| HistorySave.with_list(snapshot_body(model), "audio_cues", model.cues)
-restore = |text| HistorySave.keep_list(text, "audio_cues", restore_body(text), |m| m.cues, |m, cues| { ..m, cues }, snapshot)
-```

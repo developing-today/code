@@ -1,12 +1,5 @@
 //! Validated, transport-neutral presentations emitted by world programs.
 //!
-//! This module deliberately uses the `world_presentation.rs` +
-//! `world_presentation/` layout (the current Rust idiom for a module
-//! with submodules) rather than moving the file to
-//! `world_presentation/mod.rs`: the rename is pure churn across every
-//! path reference and gains no clarity.
-#![allow(clippy::self_named_module_files)]
-//!
 //! Legacy UTF-8 text remains valid. A program opts into a portable screen by
 //! returning the versioned `kind: screen` JSON document parsed here. Guests
 //! never supply terminal escapes, HTML, or CSS: adapters render this value
@@ -60,8 +53,6 @@
 //! and bold of overlapping style spans and retain their background. Text
 //! strips styling. Rendering and dithering are trusted adapter operations.
 
-use std::fmt::Write as _;
-
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -76,7 +67,6 @@ use paint::LogicalCell;
 mod semantic;
 pub use semantic::*;
 
-/// Maximum width accepted from one world screen.
 pub const MAX_SCREEN_WIDTH: usize = 120;
 /// Maximum height accepted from one world screen.
 pub const MAX_SCREEN_HEIGHT: usize = 50;
@@ -179,8 +169,6 @@ impl WorldSurface {
     }
 }
 
-/// A validated `text/1` document.
-///
 /// A validated `text/1` document: UTF-8 lines, wrapped to `width` columns
 /// except for the one-grapheme overhang documented on [`TextSurface::with_width`]
 /// (a single grapheme can be wider than `width` and is never split).
@@ -207,7 +195,7 @@ impl TextSurface {
     ///
     /// Rejects control characters (escapes included) in any line and
     /// documents that exceed [`MAX_TEXT_LINES`] after wrapping.
-    pub fn new(lines: &[String]) -> Result<Self> {
+    pub fn new(lines: Vec<String>) -> Result<Self> {
         Self::with_width(DEFAULT_TEXT_WIDTH, lines)
     }
 
@@ -228,11 +216,11 @@ impl TextSurface {
     ///
     /// Rejects a zero width, control characters in any line, and documents
     /// that exceed [`MAX_TEXT_LINES`] after wrapping.
-    pub fn with_width(width: usize, lines: &[String]) -> Result<Self> {
+    pub fn with_width(width: usize, lines: Vec<String>) -> Result<Self> {
         ensure!(width >= 1, "world text width must be at least 1");
         let width = width.min(MAX_SCREEN_WIDTH);
         let mut wrapped = Vec::with_capacity(lines.len());
-        for line in lines {
+        for line in &lines {
             ensure!(
                 !line.chars().any(char::is_control),
                 "world text line contains a control character"
@@ -282,12 +270,7 @@ fn wrap_text_line(line: &str, width: usize) -> Vec<String> {
             continue; // a break consumes the space it breaks on
         }
         if current_width + grapheme_width > width && !current.is_empty() {
-            if grapheme == " " {
-                out.push(std::mem::take(&mut current));
-                current_width = 0;
-                last_space = None;
-                continue;
-            } else {
+            if grapheme != " " {
                 if let Some((space_at, width_at_space)) = last_space.take() {
                     let tail = current[space_at + 1..].to_owned();
                     let tail_width = current_width - width_at_space - 1;
@@ -299,6 +282,11 @@ fn wrap_text_line(line: &str, width: usize) -> Vec<String> {
                     out.push(std::mem::take(&mut current));
                     current_width = 0;
                 }
+            } else {
+                out.push(std::mem::take(&mut current));
+                current_width = 0;
+                last_space = None;
+                continue;
             }
             last_space = None;
             if current_width + grapheme_width > width && !current.is_empty() {
@@ -371,7 +359,6 @@ impl ScreenSurface {
     /// A zero viewport dimension is treated as 1, so the returned grid
     /// always satisfies the same 1..=MAX dimension invariant as
     /// `from_cells` (a detached or resizing terminal can report 0).
-    #[must_use]
     pub fn fit(&self, width: usize, height: usize) -> Self {
         let width = width.min(usize::from(self.width)).max(1);
         let height = height.min(usize::from(self.height)).max(1);
@@ -379,17 +366,17 @@ impl ScreenSurface {
         for y in 0..height {
             let start = y * usize::from(self.width);
             let mut row = self.cells[start..start + width].to_vec();
-            if row.last().is_some_and(|cell| cell.columns == 2)
-                && let Some(last) = row.last_mut()
-            {
-                *last = ScreenCell {
-                    symbol: " ".to_owned(),
-                    fg: 0,
-                    bg: 0,
-                    bold: false,
-                    columns: 1,
-                    token: None,
-                };
+            if row.last().is_some_and(|cell| cell.columns == 2) {
+                if let Some(last) = row.last_mut() {
+                    *last = ScreenCell {
+                        symbol: " ".to_owned(),
+                        fg: 0,
+                        bg: 0,
+                        bold: false,
+                        columns: 1,
+                        token: None,
+                    };
+                }
             }
             cells.extend(row);
         }
@@ -403,9 +390,7 @@ impl ScreenSurface {
 }
 
 /// A versioned `scene/1` document: a bounded, flat list of named nodes
-/// with a closed shape set, positions and sizes.
-///
-/// Guest input is data
+/// with a closed shape set, positions and sizes. Guest input is data
 /// only: there are no mesh, material, script or URL fields — a renderer
 /// derives everything visual from the shape, position and size. The
 /// document shape is the struct shape, so a parsed scene round-trips
@@ -581,9 +566,7 @@ impl SceneSurface {
 }
 
 /// A versioned `audio/1` document: a bounded list of descriptive audio
-/// cues.
-///
-/// Guest input is data only: a cue names a sound and describes it
+/// cues. Guest input is data only: a cue names a sound and describes it
 /// (format, duration, repeat) — there are no embedded bytes, URL,
 /// script or gain fields, so a presenter resolves each cue id against
 /// the world's own assets and derives everything audible from the
@@ -757,16 +740,16 @@ impl AudioSurface {
         for (index, cue) in self.cues.iter().enumerate() {
             let mut details = format!("{}; {} ms", cue.format.as_str(), cue.duration_ms);
             if let Some(bus) = cue.bus {
-                let _ = write!(details, "; bus {}", bus.as_str());
+                details.push_str(&format!("; bus {}", bus.as_str()));
             }
             if let Some(gain) = cue.gain_percent {
-                let _ = write!(details, "; {gain}%");
+                details.push_str(&format!("; {gain}%"));
             }
             if let Some(bpm) = cue.tempo_bpm {
-                let _ = write!(details, "; {bpm} BPM");
+                details.push_str(&format!("; {bpm} BPM"));
             }
             if let Some([x, y, z]) = cue.spatial {
-                let _ = write!(details, "; at {x}, {y}, {z}");
+                details.push_str(&format!("; at {x}, {y}, {z}"));
             }
             if cue.repeat {
                 details.push_str("; repeats");
@@ -778,9 +761,7 @@ impl AudioSurface {
 }
 
 /// A versioned `widget/1` document: a bounded list of descriptive
-/// controls.
-///
-/// Guest input is data only: a control names a kind from a
+/// controls. Guest input is data only: a control names a kind from a
 /// closed set and, where it acts, the id of a world action — there are
 /// no URLs, scripts or embedded payloads, so a presenter resolves each
 /// action id against the world's own actions and derives everything
@@ -965,9 +946,7 @@ impl WidgetSurface {
 }
 
 /// A versioned `media/1` document: a bounded list of descriptive media
-/// items.
-///
-/// Guest input is data only: an item names a sort from a closed
+/// items. Guest input is data only: an item names a sort from a closed
 /// set and the id of a world media artifact — there are no embedded
 /// bytes, URLs, scripts or mime strings, so a presenter resolves each
 /// artifact id against the world's own media artifacts and derives
@@ -1236,8 +1215,6 @@ impl ScreenPatch {
     }
 }
 
-/// Screen format version that carries semantic tags on its cells.
-///
 /// Screen format version that carries semantic tags on its cells
 /// (#14731 slice 5, decision on #14731 2026-11-26): Screen v1 stays
 /// byte-for-byte and semantically unchanged, and semantic tags exist
@@ -1313,9 +1290,7 @@ fn validate_tag_set(tags: &[String]) -> Result<()> {
 }
 
 /// One Screen v2 cell: exactly the Screen v1 cell fields, plus the
-/// cell's semantic tags.
-///
-/// This is an explicit, separate representation
+/// cell's semantic tags. This is an explicit, separate representation
 /// — `ScreenCell` itself gains no field, so strict Screen v1 decoding
 /// (which denies unknown fields) and v1 behaviour are untouched, and a
 /// v1 decoder rejects a tagged cell instead of silently dropping its
@@ -1388,9 +1363,7 @@ impl TaggedScreenCell {
 }
 
 /// A Screen v2 surface: a validated screen whose cells carry semantic
-/// tags.
-///
-/// Construction goes through the same glyph/geometry validation
+/// tags. Construction goes through the same glyph/geometry validation
 /// as Screen v1 (via [`ScreenSurface::from_cells`] on the base cells),
 /// plus tag validation on every cell.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -1524,9 +1497,7 @@ pub enum ResolveCellError {
 }
 
 /// One tagged cell after fallback resolution: the rendering-path
-/// record a presenter consumes.
-///
-/// `dropped_tags` / `dropped_filters` are
+/// record a presenter consumes. `dropped_tags` / `dropped_filters` are
 /// the deterministic diagnostic (source order for filters, sorted
 /// order for tags); `symbol` is the cell's own glyph, carried at every
 /// rung so no rung renders blank for this cell.
@@ -1729,19 +1700,12 @@ pub fn parse_tagged_surface(data: &str) -> Result<Option<ScreenSurfaceV2>> {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StyleToken {
-    /// Emphasized text; rendered bold by the terminal projection.
     Emphasis,
-    /// De-emphasized text; rendered in the dim gray of the terminal projection.
     Muted,
-    /// A heading; rendered bold by the terminal projection.
     Heading,
-    /// Code or literal text; rendered cyan by the terminal projection.
     Code,
-    /// A warning; rendered bold yellow by the terminal projection.
     Warning,
-    /// A success indication; rendered green by the terminal projection.
     Success,
-    /// A link; rendered blue by the terminal projection.
     Link,
 }
 
@@ -1991,7 +1955,7 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
             );
             let text = TextSurface::with_width(
                 payload.width.unwrap_or(DEFAULT_TEXT_WIDTH),
-                &payload.lines,
+                payload.lines,
             )?;
             return Ok(Some(WorldSurface::Text(text)));
         }
@@ -2202,7 +2166,7 @@ mod tests {
     fn semantic_tokens_validate_and_project() {
         let mut doc = json!({"kind":"screen", "version":1, "width":1, "height":1,
             "rows":["x"], "tokens":[[{"x":0,"length":1,"token":"warning"}]]});
-        let screen = parsed_screen(&doc);
+        let screen = parsed_screen(doc.clone());
         assert_eq!(screen.cells[0].token, Some(StyleToken::Warning));
         assert_eq!(
             screen.render_ansi().unwrap(),
@@ -2227,11 +2191,11 @@ mod tests {
         cells: Vec<ScreenCell>,
     }
 
-    fn screen(value: &Value) -> Result<Option<WorldSurface>> {
+    fn screen(value: Value) -> Result<Option<WorldSurface>> {
         parse_surface(&value.to_string())
     }
 
-    fn parsed_screen(value: &Value) -> ScreenSurface {
+    fn parsed_screen(value: Value) -> ScreenSurface {
         match screen(value).unwrap() {
             Some(WorldSurface::Screen(screen)) => screen,
             _ => panic!("expected a screen surface"),
@@ -2703,7 +2667,7 @@ mod tests {
 
     #[test]
     fn ansi_diff_handles_wide_glyph_transitions_and_style_changes() {
-        let previous = parsed_screen(&json!({
+        let previous = parsed_screen(json!({
             "kind": "screen",
             "version": 1,
             "width": 6,
@@ -2711,7 +2675,7 @@ mod tests {
             "rows": ["界ab  "],
             "styles": [[{"x": 0, "length": 2, "fg": 1, "bg": 0, "bold": false}]]
         }));
-        let next = parsed_screen(&json!({
+        let next = parsed_screen(json!({
             "kind": "screen",
             "version": 1,
             "width": 6,
@@ -2767,14 +2731,14 @@ mod tests {
 
     #[test]
     fn text_wrapping_is_width_aware_bounded_and_grapheme_safe() {
-        let text = TextSurface::with_width(10, &["hello world again".to_owned()]).unwrap();
+        let text = TextSurface::with_width(10, vec!["hello world again".to_owned()]).unwrap();
         assert_eq!(text.lines, ["hello", "world", "again"]);
 
         // A single over-long word hard-wraps on grapheme boundaries, and a
         // wide grapheme is never split across lines.
-        let text = TextSurface::with_width(4, &["abcdefghij".to_owned()]).unwrap();
+        let text = TextSurface::with_width(4, vec!["abcdefghij".to_owned()]).unwrap();
         assert_eq!(text.lines, ["abcd", "efgh", "ij"]);
-        let text = TextSurface::with_width(3, &["ab界cd".to_owned()]).unwrap();
+        let text = TextSurface::with_width(3, vec!["ab界cd".to_owned()]).unwrap();
         assert!(
             text.lines
                 .iter()
@@ -2783,14 +2747,14 @@ mod tests {
         assert_eq!(text.lines.concat(), "ab界cd");
 
         // The default is 80 and any requested width is capped like a screen.
-        let text = TextSurface::with_width(10_000, &["x".repeat(200)]).unwrap();
+        let text = TextSurface::with_width(10_000, vec!["x".repeat(200)]).unwrap();
         assert_eq!(usize::from(text.width), MAX_SCREEN_WIDTH);
         assert!(
             text.lines
                 .iter()
                 .all(|line| UnicodeWidthStr::width(line.as_str()) <= MAX_SCREEN_WIDTH)
         );
-        assert!(TextSurface::with_width(0, &["x".to_owned()]).is_err());
+        assert!(TextSurface::with_width(0, vec!["x".to_owned()]).is_err());
     }
 
     #[test]
@@ -2798,14 +2762,14 @@ mod tests {
         // A grapheme wider than the requested width is never split: it takes
         // its own line, and that line is wider than the width by exactly the
         // grapheme's width (the documented one-grapheme exception).
-        let text = TextSurface::with_width(1, &["界".to_owned()]).unwrap();
+        let text = TextSurface::with_width(1, vec!["界".to_owned()]).unwrap();
         assert_eq!(usize::from(text.width), 1);
         assert_eq!(text.lines, ["界"]);
         assert_eq!(UnicodeWidthStr::width(text.lines[0].as_str()), 2);
 
         // The same grapheme at the width it needs fits exactly, with no
         // exception: the line is within the width.
-        let text = TextSurface::with_width(2, &["界".to_owned()]).unwrap();
+        let text = TextSurface::with_width(2, vec!["界".to_owned()]).unwrap();
         assert_eq!(text.lines, ["界"]);
         let widths: Vec<usize> = text
             .lines
@@ -2816,7 +2780,7 @@ mod tests {
 
         // Text around the wide grapheme still wraps normally, and only the
         // lone over-wide grapheme may exceed the width.
-        let text = TextSurface::with_width(1, &["a界b".to_owned()]).unwrap();
+        let text = TextSurface::with_width(1, vec!["a界b".to_owned()]).unwrap();
         assert_eq!(text.lines, ["a", "界", "b"]);
         let widths: Vec<usize> = text
             .lines
@@ -2879,7 +2843,7 @@ mod tests {
                 .as_object()
                 .unwrap()
                 .clone(),
-            ..valid_result
+            ..valid_result.clone()
         };
         assert!(form.validate_result(&invalid_result).is_err());
         let with_html = serde_json::json!({
@@ -3126,7 +3090,7 @@ mod tests {
             .is_err()
         );
         assert!(parse_surface(&scene(serde_json::json!([
-            {"id": "a", "label": "A", "shape": "box", "position": [1_000_001, 0, 0], "size": [1, 1, 1]}
+            {"id": "a", "label": "A", "shape": "box", "position": [1000001, 0, 0], "size": [1, 1, 1]}
         ])))
         .is_err());
         // Oversize document: the serialized cap is 65536 bytes
@@ -3279,7 +3243,7 @@ mod tests {
         );
         assert!(
             parse_surface(&audio(serde_json::json!([
-                {"id": "a", "label": "A", "format": "ogg", "duration_ms": 3_600_001, "repeat": false}
+                {"id": "a", "label": "A", "format": "ogg", "duration_ms": 3600001, "repeat": false}
             ])))
             .is_err()
         );
@@ -3439,7 +3403,7 @@ mod tests {
         assert!(
             parse_surface(&media(serde_json::json!([
                 {"id": "a", "label": "A", "sort": "video", "artifact": "artifact_a",
-                 "duration_ms": 86_400_001}
+                 "duration_ms": 86400001}
             ])))
             .is_err()
         );
@@ -3899,7 +3863,7 @@ mod tests {
 
     #[test]
     fn validates_and_normalizes_a_styled_unicode_grid() {
-        let parsed = screen(&json!({
+        let parsed = screen(json!({
             "kind": "screen",
             "version": 1,
             "width": 4,
@@ -3924,7 +3888,7 @@ mod tests {
 
     #[test]
     fn terminal_renderer_emits_only_presenter_owned_escape_codes() {
-        let parsed = screen(&json!({
+        let parsed = screen(json!({
             "kind": "screen",
             "version": 1,
             "width": 2,
@@ -3968,20 +3932,20 @@ mod tests {
             "rows": ["x"], "styles": [[]],
         });
         control["rows"][0] = json!("\u{001b}[2J");
-        assert!(screen(&control).is_err());
+        assert!(screen(control).is_err());
 
         let too_wide = json!({
             "kind": "screen", "version": 1, "width": 2, "height": 1,
             "rows": ["x"], "styles": [[]],
         });
-        assert!(screen(&too_wide).is_err());
+        assert!(screen(too_wide).is_err());
 
         let split_wide_glyph = json!({
             "kind": "screen", "version": 1, "width": 3, "height": 1,
             "rows": ["界x"],
             "styles": [[{"x": 0, "length": 1, "fg": 2, "bg": 0, "bold": false}]],
         });
-        assert!(screen(&split_wide_glyph).is_err());
+        assert!(screen(split_wide_glyph).is_err());
     }
 
     #[test]
@@ -3994,13 +3958,13 @@ mod tests {
                 {"x": 2, "length": 2, "fg": 3, "bg": 0, "bold": false}
             ]],
         });
-        assert!(screen(&overlap).is_err());
+        assert!(screen(overlap).is_err());
 
         let unsupported = json!({
             "kind": "screen", "version": 2, "width": 1, "height": 1,
             "rows": ["x"], "styles": [[]],
         });
-        assert!(screen(&unsupported).is_err());
+        assert!(screen(unsupported).is_err());
     }
 
     #[test]
@@ -4009,7 +3973,7 @@ mod tests {
             "kind": "screen", "version": 1, "width": MAX_SCREEN_WIDTH + 1,
             "height": 1, "rows": ["x"], "styles": [[]],
         });
-        assert!(screen(&too_large).is_err());
+        assert!(screen(too_large).is_err());
     }
 
     #[test]
@@ -4019,19 +3983,19 @@ mod tests {
             "kind": "screen", "version": 1, "width": 1,
             "height": MAX_SCREEN_HEIGHT + 1, "rows": ["x"], "styles": [[]],
         });
-        assert!(screen(&too_tall).is_err());
+        assert!(screen(too_tall).is_err());
 
         // Zero is below the 1..=MAX range on both axes.
         let zero_width = json!({
             "kind": "screen", "version": 1, "width": 0,
             "height": 1, "rows": ["x"], "styles": [[]],
         });
-        assert!(screen(&zero_width).is_err());
+        assert!(screen(zero_width).is_err());
         let zero_height = json!({
             "kind": "screen", "version": 1, "width": 1,
             "height": 0, "rows": [], "styles": [],
         });
-        assert!(screen(&zero_height).is_err());
+        assert!(screen(zero_height).is_err());
     }
 
     #[test]
@@ -4041,7 +4005,7 @@ mod tests {
             "kind": "screen", "version": 1, "width": 2, "height": 2,
             "rows": ["ab", "cd"], "styles": [[]],
         });
-        assert!(screen(&mismatched).is_err());
+        assert!(screen(mismatched).is_err());
 
         // A span must cover at least one column.
         let empty_span = json!({
@@ -4049,7 +4013,7 @@ mod tests {
             "rows": ["ab"],
             "styles": [[{"x": 0, "length": 0, "fg": 1, "bg": 0, "bold": false}]],
         });
-        assert!(screen(&empty_span).is_err());
+        assert!(screen(empty_span).is_err());
     }
 
     #[test]
@@ -4070,7 +4034,7 @@ mod tests {
             "width": MAX_SCREEN_WIDTH, "height": MAX_SCREEN_HEIGHT,
             "rows": rows, "styles": styles,
         });
-        assert!(screen(&flooded).is_err());
+        assert!(screen(flooded).is_err());
     }
 
     #[test]
@@ -4080,8 +4044,8 @@ mod tests {
             "rows": ["abcd", "wxyz"],
             "styles": [[{"x": 0, "length": 2, "fg": 3, "bg": 1, "bold": true}], []],
         });
-        let first = screen(&payload).unwrap().unwrap();
-        let second = screen(&payload).unwrap().unwrap();
+        let first = screen(payload.clone()).unwrap().unwrap();
+        let second = screen(payload).unwrap().unwrap();
         assert_eq!(first, second);
         let once = serde_json::to_string(&first).unwrap();
         assert_eq!(serde_json::to_string(&second).unwrap(), once);

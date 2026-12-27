@@ -54,7 +54,6 @@ pub enum OverloadSignal {
 
 /// Actions enabled at the current rung of the degradation ladder.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OverloadActions {
     /// Coalesce only replaceable ephemeral presence or presentation snapshots.
     pub coalesce_replaceable_presence: bool,
@@ -62,14 +61,6 @@ pub struct OverloadActions {
     pub bound_history: bool,
     /// Refuse new guest work before dispatch and report a retryable result.
     pub refuse_new_guest_work: bool,
-}
-
-impl OverloadActions {
-    /// Whether any degradation shedding action is currently active.
-    #[must_use]
-    pub const fn any_active(self) -> bool {
-        self.coalesce_replaceable_presence || self.bound_history || self.refuse_new_guest_work
-    }
 }
 
 impl OverloadLevel {
@@ -99,40 +90,10 @@ impl OverloadLevel {
             },
         }
     }
-
-    /// Whether the world and host are at the healthy rung.
-    #[must_use]
-    pub const fn is_healthy(self) -> bool {
-        matches!(self, Self::Healthy)
-    }
-
-    /// Whether any overload degradation rung is active.
-    #[must_use]
-    pub const fn is_degraded(self) -> bool {
-        !self.is_healthy()
-    }
-
-    /// Whether new guest work is currently being refused before dispatch.
-    #[must_use]
-    pub const fn is_refusing_new_work(self) -> bool {
-        matches!(self, Self::RefusingNewWork)
-    }
-
-    /// Canonical snake-case label matching the serialized representation.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Healthy => "healthy",
-            Self::Warning => "warning",
-            Self::Critical => "critical",
-            Self::RefusingNewWork => "refusing_new_work",
-        }
-    }
 }
 
 /// One deterministic decision from the current shared metrics snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OverloadReport {
     /// Version of the policy that produced this result.
     #[serde(default = "current_policy_version")]
@@ -156,28 +117,6 @@ impl Default for OverloadReport {
             actions: OverloadActions::default(),
             hotness_samples: 0,
         }
-    }
-}
-
-impl OverloadReport {
-    /// Whether this report reflects any degraded overload rung.
-    #[must_use]
-    pub const fn is_degraded(&self) -> bool {
-        self.level.is_degraded()
-    }
-
-    /// Whether a live host outbound backlog contributed to this report.
-    #[must_use]
-    pub fn has_host_backlog(&self) -> bool {
-        self.signals
-            .iter()
-            .any(|signal| matches!(signal, OverloadSignal::HostOutboundBacklog))
-    }
-
-    /// Count of contributing overload signals in this report.
-    #[must_use]
-    pub fn signal_count(&self) -> usize {
-        self.signals.len()
     }
 }
 
@@ -265,18 +204,6 @@ impl OverloadController {
     #[must_use]
     pub fn report(&self) -> OverloadReport {
         self.last.clone()
-    }
-
-    /// Whether the controller is currently in any degraded overload rung.
-    #[must_use]
-    pub const fn is_degraded(&self) -> bool {
-        self.level.is_degraded()
-    }
-
-    /// Whether the controller is currently refusing new guest work.
-    #[must_use]
-    pub const fn is_refusing_new_work(&self) -> bool {
-        self.level.is_refusing_new_work()
     }
 }
 
@@ -411,38 +338,6 @@ mod tests {
         assert_eq!(controller.actions(), report.actions);
         assert_eq!(controller.report_ref(), &report);
         assert_eq!(controller.report(), report);
-    }
-
-    #[test]
-    fn observability_predicates_track_levels_actions_and_backlog() {
-        let mut controller = OverloadController::default();
-        assert!(controller.level().is_healthy());
-        assert!(!controller.is_degraded());
-        assert!(!controller.is_refusing_new_work());
-        assert!(!controller.actions().any_active());
-        assert_eq!(controller.level().as_str(), "healthy");
-        assert!(!controller.report_ref().is_degraded());
-        assert!(!controller.report_ref().has_host_backlog());
-        assert_eq!(controller.report_ref().signal_count(), 0);
-
-        let warning = controller.observe(
-            &hotness(HotnessBand::Warning, 3),
-            &HostCapacitySnapshot::default(),
-        );
-        assert!(warning.is_degraded());
-        assert!(!warning.has_host_backlog());
-        assert_eq!(warning.signal_count(), 1);
-        assert_eq!(warning.level.as_str(), "warning");
-        assert!(warning.actions.any_active());
-        assert!(controller.is_degraded());
-        assert!(!controller.is_refusing_new_work());
-
-        let refusing = controller.observe(&hotness(HotnessBand::Critical, 8), &backlog());
-        assert!(refusing.is_degraded());
-        assert!(refusing.has_host_backlog());
-        assert_eq!(refusing.signal_count(), 2);
-        assert_eq!(refusing.level.as_str(), "refusing_new_work");
-        assert!(controller.is_refusing_new_work());
     }
 }
 
@@ -609,44 +504,5 @@ mod proptest_invariants {
                 serde_json::from_str(&encoded).expect("OverloadReport deserializes");
             prop_assert_eq!(decoded, report);
         }
-    }
-
-    #[test]
-    fn overload_serde_types_reject_unknown_fields() {
-        let actions = OverloadActions::default();
-        let mut actions_val = serde_json::to_value(actions).expect("serialize OverloadActions");
-        assert_eq!(
-            serde_json::from_value::<OverloadActions>(actions_val.clone())
-                .expect("roundtrip OverloadActions"),
-            actions
-        );
-        actions_val
-            .as_object_mut()
-            .expect("json object")
-            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
-        let err = serde_json::from_value::<OverloadActions>(actions_val)
-            .expect_err("OverloadActions must reject unknown fields");
-        assert!(
-            err.to_string().contains("unknown field"),
-            "unexpected error: {err}"
-        );
-
-        let report = OverloadReport::default();
-        let mut report_val = serde_json::to_value(&report).expect("serialize OverloadReport");
-        assert_eq!(
-            serde_json::from_value::<OverloadReport>(report_val.clone())
-                .expect("roundtrip OverloadReport"),
-            report
-        );
-        report_val
-            .as_object_mut()
-            .expect("json object")
-            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
-        let err = serde_json::from_value::<OverloadReport>(report_val)
-            .expect_err("OverloadReport must reject unknown fields");
-        assert!(
-            err.to_string().contains("unknown field"),
-            "unexpected error: {err}"
-        );
     }
 }

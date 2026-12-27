@@ -22,7 +22,7 @@ fn builtin_constants_and_roundtrips_match_spec() {
         TypedValue::text("hello-世界"),
         TypedValue::integer(i64::MIN),
         TypedValue::integer(i64::MAX),
-        TypedValue::tuple(&[TypedValue::integer(7), TypedValue::text("ok")]),
+        TypedValue::tuple(vec![TypedValue::integer(7), TypedValue::text("ok")]),
     ];
 
     for val in values {

@@ -46,10 +46,9 @@
 //! ## Facade modules
 //!
 //! The root crate contains platform services and re-exports modules from
-//! workspace members, including `id-cli`, `id-core`, `id-caps`, `id-events`,
-//! `id-store`, `id-sync`, `id-worlds`, `id-directory`, and `id-web`
-//! (feature-gated). The facade's `cli`, `commands`, and `repl` paths are
-//! provided by `id-cli`.
+//! workspace members, including `id-cli`, `id-core`, `id-caps`, `id-sync`,
+//! `id-worlds`, `id-directory`, and `id-web` (feature-gated). The facade's
+//! `cli`, `commands`, and `repl` paths are provided by `id-cli`.
 //!
 //! ## Signing contract — sign only what receipt would accept
 //!

@@ -136,7 +136,7 @@ impl PopulationPolicy {
 
 /// Why a key could not take a standing place.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "refusal", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "refusal", rename_all = "snake_case")]
 pub enum PopulationRefusal {
     /// The role already holds its cap of standing members.
     CapReached {
@@ -161,7 +161,6 @@ impl std::error::Error for PopulationRefusal {}
 
 /// Who stands in the world under each role.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct StandingPopulation {
     members: BTreeMap<String, BTreeSet<String>>,
 }
@@ -227,35 +226,6 @@ impl StandingPopulation {
         self.members.get(role).map_or(0, BTreeSet::len)
     }
 
-    /// Total standing memberships across all roles.
-    #[must_use]
-    pub fn total_members(&self) -> usize {
-        self.members.values().map(BTreeSet::len).sum()
-    }
-
-    /// Number of roles that currently have at least one standing member.
-    #[must_use]
-    pub fn role_count(&self) -> usize {
-        self.members.len()
-    }
-
-    /// Whether `key` currently holds a standing place under `role`.
-    #[must_use]
-    pub fn contains(&self, role: &str, key: &str) -> bool {
-        self.members
-            .get(role)
-            .is_some_and(|members| members.contains(key))
-    }
-
-    /// Remaining standing slots available under `role`, or `None` if the
-    /// role has no population cap. Saturates at zero when at or over cap.
-    #[must_use]
-    pub fn remaining_capacity(&self, policy: &PopulationPolicy, role: &str) -> Option<usize> {
-        let cap = policy.cap(role)?;
-        let cap_usize = usize::try_from(cap).unwrap_or(usize::MAX);
-        Some(cap_usize.saturating_sub(self.count(role)))
-    }
-
     /// Roles whose standing count is now above their cap, as after the
     /// owner lowers a cap. Existing members are not evicted; the role
     /// simply admits no one until it drops below the cap.
@@ -274,7 +244,6 @@ impl StandingPopulation {
 
 /// What a visitor sees when a role's event budget is spent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ExhaustionNotice {
     /// The role whose budget is spent.
     pub role: String,
@@ -301,22 +270,7 @@ pub enum Charge {
     Exhausted(ExhaustionNotice),
 }
 
-impl Charge {
-    /// Whether the event was permitted (`Unlimited` or `Charged`).
-    #[must_use]
-    pub const fn is_allowed(&self) -> bool {
-        !self.is_exhausted()
-    }
-
-    /// Whether the event was refused due to budget exhaustion.
-    #[must_use]
-    pub const fn is_exhausted(&self) -> bool {
-        matches!(self, Self::Exhausted(_))
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct WindowUse {
     window_start_secs: u64,
     used: u32,
@@ -324,7 +278,6 @@ struct WindowUse {
 
 /// Per-role surface-event counters over fixed windows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct EventMeter {
     windows: BTreeMap<String, WindowUse>,
 }
@@ -367,43 +320,6 @@ impl EventMeter {
         Charge::Charged {
             remaining: budget.events - slot.used,
         }
-    }
-
-    /// Remaining events `role` may still charge in its current aligned
-    /// window at `now_secs`, or `None` when `role` has no event budget.
-    #[must_use]
-    pub fn remaining(&self, policy: &PopulationPolicy, role: &str, now_secs: u64) -> Option<u32> {
-        let budget = policy.budget(role)?;
-        let window = budget.window_secs.max(1);
-        let start = now_secs - now_secs % window;
-        let used = self
-            .windows
-            .get(role)
-            .filter(|slot| slot.window_start_secs == start)
-            .map_or(0, |slot| slot.used);
-        Some(budget.events.saturating_sub(used))
-    }
-
-    /// Number of role window counters currently retained in memory.
-    #[must_use]
-    pub fn tracked_roles(&self) -> usize {
-        self.windows.len()
-    }
-
-    /// Evict window counters that are no longer active at `now_secs` or whose
-    /// role no longer carries an event budget in `policy`. Returns how many
-    /// entries were removed so long-lived hosts can bound meter memory.
-    pub fn prune_expired(&mut self, policy: &PopulationPolicy, now_secs: u64) -> usize {
-        let before = self.windows.len();
-        self.windows.retain(|role, slot| {
-            let Some(budget) = policy.budget(role) else {
-                return false;
-            };
-            let window = budget.window_secs.max(1);
-            let start = now_secs - now_secs % window;
-            slot.window_start_secs == start
-        });
-        before - self.windows.len()
     }
 
     /// The notices a visitor should see at `now_secs`: every role whose
@@ -622,108 +538,5 @@ mod tests {
             .to_string(),
             "role `visitor` is at its population cap of 1"
         );
-    }
-
-    #[test]
-    fn observability_helpers_and_meter_pruning() {
-        let pol = policy(Some(2), Some((3, 60)));
-        let mut pop = StandingPopulation::new();
-        assert_eq!(pop.total_members(), 0);
-        assert_eq!(pop.role_count(), 0);
-        assert_eq!(pop.remaining_capacity(&pol, "visitor"), Some(2));
-        assert_eq!(pop.remaining_capacity(&pol, "agent"), None);
-
-        pop.admit(&pol, "visitor", "k1").unwrap();
-        pop.admit(&pol, "agent", "a1").unwrap();
-        assert!(pop.contains("visitor", "k1"));
-        assert!(!pop.contains("visitor", "k2"));
-        assert_eq!(pop.total_members(), 2);
-        assert_eq!(pop.role_count(), 2);
-        assert_eq!(pop.remaining_capacity(&pol, "visitor"), Some(1));
-
-        let mut meter = EventMeter::new();
-        assert_eq!(meter.remaining(&pol, "visitor", 10), Some(3));
-        assert_eq!(meter.remaining(&pol, "agent", 10), None);
-        assert!(meter.charge(&pol, "visitor", 10).is_allowed());
-        assert_eq!(meter.remaining(&pol, "visitor", 15), Some(2));
-        assert_eq!(meter.tracked_roles(), 1);
-        assert_eq!(meter.prune_expired(&pol, 59), 0);
-        assert_eq!(meter.tracked_roles(), 1);
-
-        // Next window starts at 60: remaining resets and stale window prunes cleanly.
-        assert_eq!(meter.remaining(&pol, "visitor", 60), Some(3));
-        assert_eq!(meter.prune_expired(&pol, 60), 1);
-        assert_eq!(meter.tracked_roles(), 0);
-
-        // Removing a budget from policy also prunes its counter.
-        assert!(meter.charge(&pol, "visitor", 61).is_allowed());
-        assert_eq!(meter.prune_expired(&PopulationPolicy::default(), 62), 1);
-        assert_eq!(meter.tracked_roles(), 0);
-    }
-
-    #[test]
-    fn population_budget_state_and_notices_reject_unknown_fields() {
-        let refusal = PopulationRefusal::CapReached {
-            role: "visitor".to_owned(),
-            cap: 2,
-        };
-        let mut ref_val = serde_json::to_value(&refusal).unwrap();
-        assert_eq!(
-            serde_json::from_value::<PopulationRefusal>(ref_val.clone()).unwrap(),
-            refusal
-        );
-        ref_val
-            .as_object_mut()
-            .unwrap()
-            .insert("waived".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<PopulationRefusal>(ref_val).is_err());
-
-        let pop = StandingPopulation::new();
-        let mut pop_val = serde_json::to_value(&pop).unwrap();
-        assert_eq!(
-            serde_json::from_value::<StandingPopulation>(pop_val.clone()).unwrap(),
-            pop
-        );
-        pop_val
-            .as_object_mut()
-            .unwrap()
-            .insert("bypass_cap".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<StandingPopulation>(pop_val).is_err());
-
-        let notice = ExhaustionNotice {
-            role: "visitor".to_owned(),
-            used: 3,
-            limit: 3,
-            resets_at_secs: 60,
-        };
-        let mut notice_val = serde_json::to_value(&notice).unwrap();
-        assert_eq!(
-            serde_json::from_value::<ExhaustionNotice>(notice_val.clone()).unwrap(),
-            notice
-        );
-        notice_val
-            .as_object_mut()
-            .unwrap()
-            .insert("extra".to_owned(), serde_json::json!(1));
-        assert!(serde_json::from_value::<ExhaustionNotice>(notice_val).is_err());
-
-        let charge = Charge::Exhausted(notice);
-        let charge_val = serde_json::to_value(&charge).unwrap();
-        assert_eq!(
-            serde_json::from_value::<Charge>(charge_val).unwrap(),
-            charge
-        );
-
-        let meter = EventMeter::new();
-        let mut meter_val = serde_json::to_value(&meter).unwrap();
-        assert_eq!(
-            serde_json::from_value::<EventMeter>(meter_val.clone()).unwrap(),
-            meter
-        );
-        meter_val
-            .as_object_mut()
-            .unwrap()
-            .insert("unlimited_override".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<EventMeter>(meter_val).is_err());
     }
 }

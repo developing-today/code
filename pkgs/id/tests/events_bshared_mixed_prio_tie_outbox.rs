@@ -1,10 +1,4 @@
 //! Mixed priority and lexical tie-break OutboxHook oracle for `EventsAdmission::admit_batch_shared` (P-WR-02, issue #10192).
-//!
-//! ABI.md drift-audit note (Run 134, 2026-12-27T19:26:23Z, Refs #20792, Refs #20785).
-//! Audited against pkgs/id/examples/roc-world/ABI.md, pkgs/id/examples/roc-web-wasm/ABI.md,
-//! and Roc platform bindings (roc-world, roc-web-wasm, roc-stdio).
-//! Scope: pure safe Rust EventsAdmission::admit_batch_shared OutboxHook oracle test;
-//! zero unsafe, zero FFI exports, zero Roc host ABI shims, and zero drift at 785d2983.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 

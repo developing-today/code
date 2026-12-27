@@ -61,39 +61,6 @@ touch "$FIXTURE/pkgs/id/tests/alpha.rs"
 # 1. Consistent tree passes.
 expect_exit 0 "consistent tree passes"
 
-# The hosted-worker runner discovers only regular top-level test/*.test.ts
-# files (#32027). A registry glob must not hide other suites (#34294).
-cp -R "$FIXTURE" "$TMP/worker"
-FIXTURE="$TMP/worker"
-worker="$FIXTURE/pkgs/id/hosted-worker/test"
-mkdir -p "$worker/nested"
-python3 - "$FIXTURE" <<'PY'
-import json, pathlib, sys
-p = pathlib.Path(sys.argv[1]) / ".github/test-suite-registry.json"
-d = json.loads(p.read_text())
-d["suites"].append({
-    "id": "id.hosted-worker.package-tests",
-    "paths": ["pkgs/id/hosted-worker/test/*.test.ts"],
-    "invocation": "cd pkgs/id/hosted-worker && npm test",
-    "venue": {"workflow": ".github/workflows/id-check.yml", "job_step": "Run hosted-worker tests"},
-    "status": "mapped",
-})
-p.write_text(json.dumps(d))
-PY
-cat >>"$FIXTURE/.github/workflows/id-check.yml" <<'YAML'
-      - name: Run hosted-worker tests
-        run: cd pkgs/id/hosted-worker && npm test
-YAML
-expect_exit 1 "empty worker test glob dangles" "id.hosted-worker.package-tests"
-touch "$worker/one.test.ts" "$worker/new.test.ts"
-expect_exit 0 "new top-level worker tests are covered"
-touch "$worker/nested/deep.test.ts"
-expect_exit 1 "nested worker test stays unwired" "deep.test.ts"
-rm "$worker/nested/deep.test.ts"
-touch "$worker/other.test.mjs"
-expect_exit 1 "different worker suffix stays unwired" "other.test.mjs"
-FIXTURE="$TMP/repo"
-
 # 2. An unwired on-disk suite fails, naming the file.
 touch "$FIXTURE/pkgs/id/tests/stray.rs"
 mkdir -p "$FIXTURE/pkgs/id/crates/id-core/tests"

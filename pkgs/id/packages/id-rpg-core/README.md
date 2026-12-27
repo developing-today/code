@@ -1,7 +1,6 @@
 # id-rpg-core
 
-Pure Roc primitives (depending only on sibling `id-foundation` via
-`foundation: "../id-foundation/package.roc"`, with no host imports) for RPG gameplay systems: vitality and
+Zero-dependency pure Roc primitives for RPG gameplay systems: vitality and
 status effects, bounded inventory and equipment, scheduled NPCs with dialogue
 and vendor hooks, DAG-validated quest journals, and deterministic combat
 resolution.
@@ -34,8 +33,3 @@ Use `rpg: "../package.roc"` in a sibling consumer such as
 ```sh
 roc test tests/package.roc
 ```
-
-## Package export boundary and test entry list
-
-- **Exposed package modules (`package.roc`)**: `package [Health, Inventory, Npc, Quest, Combat] { foundation: "../id-foundation/package.roc" }` (all five modules import `foundation.Sat`; `Combat.roc` also imports `Health`).
-- **Test entry list (`tests/package.roc`)**: `package [Consumer] { rpg: "../package.roc" }`.

@@ -22,7 +22,7 @@ fn adapt_maps_satisfied_to_allow_and_non_ip_adverse_directly() {
     );
 
     let unsat = PredicateResult::Unsatisfied {
-        reason: "outside".to_owned(),
+        reason: "outside".to_string(),
     };
     assert_eq!(
         adapt(&unsat, FailureBehaviour::Deny, false),
@@ -32,7 +32,7 @@ fn adapt_maps_satisfied_to_allow_and_non_ip_adverse_directly() {
         }
     );
     let indet = PredicateResult::Indeterminate {
-        reason: "none".to_owned(),
+        reason: "none".to_string(),
     };
     assert_eq!(
         adapt(&indet, FailureBehaviour::Quarantine, false),
@@ -46,7 +46,7 @@ fn adapt_maps_satisfied_to_allow_and_non_ip_adverse_directly() {
 #[test]
 fn adapt_enforces_ip_only_downgrade_bar() {
     let unsat = PredicateResult::Unsatisfied {
-        reason: "bad ip".to_owned(),
+        reason: "bad ip".to_string(),
     };
     assert!(matches!(
         adapt(&unsat, FailureBehaviour::Deny, true),

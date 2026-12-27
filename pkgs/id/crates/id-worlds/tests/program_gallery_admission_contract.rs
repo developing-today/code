@@ -1,12 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-// ABI scope: Rust host-side integration test verifying `ProgramIdentity`,
-// `Admission`, and `TransparencyList` gallery admission rules in
-// `id-worlds`. Exercises host Rust types only and invokes no Wasm32
-// guest exports from `../../../examples/roc-world/ABI.md` (`plaza_*`),
-// `../../../examples/roc-web-wasm/ABI.md` (`web_*`), or
-// `../../../examples/roc-stdio/platform.roc`.
-
 use std::collections::BTreeMap;
 use std::str::FromStr;
 

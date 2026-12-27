@@ -13,9 +13,9 @@
 // Memory per flight is the bucket list and the keys of the ranges
 // it loads, not the sync set.
 
-import { RANGE_BUCKET_SHIFT, type RangeBucket } from "./bridge-store.ts";
+import { type RangeBucket, RANGE_BUCKET_SHIFT } from "./bridge-store.ts";
 import { hexToBytes } from "./ed25519.ts";
-import { KEY_LEN, keyBytes, type RangeEntry, type RangeParams, RangeParty, type SyncKey } from "./range.ts";
+import { KEY_LEN, keyBytes, RangeParty, type RangeEntry, type RangeParams, type SyncKey } from "./range.ts";
 
 /** What the index reads of a store. */
 export interface RangeIndexSource {
@@ -23,87 +23,6 @@ export interface RangeIndexSource {
   rangeBuckets(): RangeBucket[];
   /** The sync-set keys of one bucket. */
   bucketKeys(author: string, bucket: number): SyncKey[];
-  /** The buckets with entries whose author is within `from`..`to`
-   * (both inclusive, null for no bound), in key order (#30222). When a
-   * source has it, a flight reads only the buckets its compared
-   * ranges reach, not every bucket. */
-  rangeBucketsWithin?(from: string | null, to: string | null): RangeBucket[];
-  /** The count and fingerprint of every bucket together (#31302). When
-   * a source keeps it, the whole-range fingerprint costs one read. */
-  rangeTotal?(): { count: number; fp: readonly number[] };
-}
-
-/** The author a range bound names, padded with zero bytes: every key
- * at or past the bound has an author at or past it, and every key
- * below it an author at or below it. */
-function boundAuthor(bound: Uint8Array): string {
-  const author = new Uint8Array(32);
-  author.set(bound.subarray(0, 32));
-  let hex = "";
-  for (const b of author) hex += b.toString(16).padStart(2, "0");
-  return hex;
-}
-
-/** The author spans a flight's compared (non-skip) ranges reach,
- * merged and in order: a bucket outside them touches only skipped
- * ranges. */
-export function flightAuthorSpans(msg: readonly RangeEntry[]): { from: string | null; to: string | null }[] {
-  const spans: { from: string | null; to: string | null }[] = [];
-  let lower: Uint8Array | null = null;
-  for (const entry of msg) {
-    if (entry.mode.t !== "skip") {
-      const from = lower === null ? null : boundAuthor(lower);
-      const to = entry.upper === null ? null : boundAuthor(entry.upper);
-      const last = spans[spans.length - 1];
-      // Bounds increase, so a span only ever joins the one before it.
-      if (last !== undefined && (last.to === null || from === null || from <= last.to)) {
-        if (last.to !== null && (to === null || to > last.to)) last.to = to;
-      } else {
-        spans.push({ from, to });
-      }
-    }
-    lower = entry.upper;
-  }
-  return spans;
-}
-
-/** Shape summary of a store's range buckets for diagnostics and telemetry. */
-export interface RangeBucketSummary {
-  bucketCount: number;
-  totalKeys: number;
-  uniqueAuthors: number;
-  maxBucketCount: number;
-  minBucketCount: number;
-}
-
-/** Summarize bucket counts and author fan-out in one linear pass. */
-export function summarizeRangeBuckets(buckets: readonly RangeBucket[]): RangeBucketSummary {
-  if (buckets.length === 0) {
-    return {
-      bucketCount: 0,
-      totalKeys: 0,
-      uniqueAuthors: 0,
-      maxBucketCount: 0,
-      minBucketCount: 0,
-    };
-  }
-  const authors = new Set<string>();
-  let totalKeys = 0;
-  let maxBucketCount = 0;
-  let minBucketCount = Number.POSITIVE_INFINITY;
-  for (const b of buckets) {
-    authors.add(b.author);
-    totalKeys += b.count;
-    if (b.count > maxBucketCount) maxBucketCount = b.count;
-    if (b.count < minBucketCount) minBucketCount = b.count;
-  }
-  return {
-    bucketCount: buckets.length,
-    totalKeys,
-    uniqueAuthors: authors.size,
-    maxBucketCount,
-    minBucketCount,
-  };
 }
 
 /** A range of at most this many keys is loaded and answered whole. */
@@ -184,8 +103,6 @@ export class IndexedRangeParty {
 
   /** The whole key space as one fingerprint range. */
   fullRange(): RangeEntry {
-    const total = this.source.rangeTotal?.();
-    if (total !== undefined) return { upper: null, mode: { t: "fp", fp: fpBytes(total.fp), count: total.count } };
     const fp = new Uint8Array(16);
     let count = 0;
     for (const b of this.source.rangeBuckets()) {
@@ -198,22 +115,7 @@ export class IndexedRangeParty {
   /** Answers a flight as `RangeParty.respond` does, from the index.
    * The flight's bounds must already be checked. */
   respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): RangeEntry[] {
-    // #31302: a peer already in sync opens with one fingerprint over
-    // the whole key space; the kept total answers it with no bucket read.
-    const only = msg.length === 1 ? msg[0] : undefined;
-    if (only !== undefined && only.upper === null && only.mode.t === "fp" && this.source.rangeTotal) {
-      const total = this.source.rangeTotal();
-      const theirs = only.mode;
-      const fp = fpBytes(total.fp);
-      if (total.count === theirs.count && fp.every((v, i) => v === theirs.fp[i])) {
-        return [{ upper: null, mode: { t: "skip" } }];
-      }
-    }
-    const within = this.source.rangeBucketsWithin?.bind(this.source);
-    const buckets =
-      within === undefined
-        ? this.source.rangeBuckets()
-        : flightAuthorSpans(msg).flatMap((span) => within(span.from, span.to));
+    const buckets = this.source.rangeBuckets();
     const out: RangeEntry[] = [];
     const pushSkip = (upper: Uint8Array | null) => {
       const last = out[out.length - 1];
@@ -263,12 +165,6 @@ export class IndexedRangeParty {
     let next = 0;
     for (const entry of msg) {
       const upper = entry.upper;
-      if (entry.mode.t === "skip") {
-        // A skipped range is answered with a skip: no bucket is read.
-        pushSkip(upper);
-        lower = upper;
-        continue;
-      }
       // The buckets this range touches, in key order. Bounds increase,
       // so a bucket wholly below this range is below every later one.
       const units: Unit[] = [];
@@ -318,7 +214,9 @@ export class IndexedRangeParty {
         // lower bound, so the entry alone is its whole flight.
         pushAll(new RangeParty(keys).respond([entry], params, learned));
       };
-      if (entry.mode.t === "ids") {
+      if (entry.mode.t === "skip") {
+        pushSkip(upper);
+      } else if (entry.mode.t === "ids") {
         loadWhole();
       } else {
         const theirs = entry.mode;
@@ -360,10 +258,6 @@ export class IndexedRangeParty {
 export interface AsyncRangeIndexSource {
   readonly async: true;
   rangeBuckets(): Promise<RangeBucket[]>;
-  /** As `RangeIndexSource.rangeBucketsWithin` (#31321). */
-  rangeBucketsWithin?(from: string | null, to: string | null): Promise<RangeBucket[]>;
-  /** As `RangeIndexSource.rangeTotal` (#31321). */
-  rangeTotal?(): Promise<{ count: number; fp: readonly number[] }>;
   /** Keys of many buckets at once, keyed `author/bucket`. */
   bucketKeysMany(pairs: readonly { author: string; bucket: number }[]): Promise<Map<string, SyncKey[]>>;
 }
@@ -392,35 +286,12 @@ export class AsyncIndexedRangeParty {
   }
 
   async fullRange(): Promise<RangeEntry> {
-    if (this.source.rangeTotal) {
-      const total = await this.source.rangeTotal();
-      return { upper: null, mode: { t: "fp", fp: fpBytes(total.fp), count: total.count } };
-    }
     const buckets = await this.source.rangeBuckets();
     return new IndexedRangeParty({ rangeBuckets: () => buckets, bucketKeys: () => [] }, this.loadLimit).fullRange();
   }
 
   async respond(msg: RangeEntry[], params: RangeParams, learned: Set<string>): Promise<RangeEntry[]> {
-    // #31321: an in-sync open is answered from the kept total, and any
-    // other flight reads only the buckets of the spans it compares.
-    const only = msg.length === 1 ? msg[0] : undefined;
-    if (only !== undefined && only.upper === null && only.mode.t === "fp" && this.source.rangeTotal) {
-      const total = await this.source.rangeTotal();
-      const theirs = only.mode;
-      const fp = fpBytes(total.fp);
-      if (total.count === theirs.count && fp.every((v, i) => v === theirs.fp[i])) {
-        this.#lastStats = { passes: 0, bucketsTotal: 0, bucketsFetched: 0, cacheHits: 0, cacheMisses: 0 };
-        return [{ upper: null, mode: { t: "skip" } }];
-      }
-    }
-    const within = this.source.rangeBucketsWithin?.bind(this.source);
-    let buckets: RangeBucket[];
-    if (within === undefined) {
-      buckets = await this.source.rangeBuckets();
-    } else {
-      buckets = [];
-      for (const span of flightAuthorSpans(msg)) buckets.push(...(await within(span.from, span.to)));
-    }
+    const buckets = await this.source.rangeBuckets();
     const cache = new Map<string, SyncKey[]>();
     let bucketsFetched = 0;
     let cacheHits = 0;

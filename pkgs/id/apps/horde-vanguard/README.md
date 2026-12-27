@@ -67,17 +67,14 @@ Each wave lasts **12 ticks** (`max_waves = 10`, plus infinite **Endless** mode):
 | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
 | `w`/`a`/`s`/`d` or `h`/`j`/`k`/`l`         | Move 1 tile & advance 1 survival tick                                                                       |
 | `.` / `wait` / `x`                         | Hold position & advance 1 tick                                                                              |
-| `dash [dir]` / `space`                     | Dash 3 tiles with 2 ticks of i-frames (4-tick cd, 3 with `swift_dash`); a bad direction spends no tick     |
-| `step N`                                   | Auto-advance `1..50` ticks (stops early on draft, death, or victory; bad/out-of-range N spends no tick)   |
+| `dash [dir]` / `space`                     | Dash 3 tiles with 2 ticks of i-frames (4-tick cd, 3 with `swift_dash`)                                      |
+| `step N`                                   | Auto-advance `1..50` ticks (stops early on draft, death, or victory)                                        |
 | `pick 1` / `2` / `3` (or bare `1`/`2`/`3`) | Choose level-up or chest draft option                                                                       |
 | `char <vanguard\|arcanist\|bulwark>`       | Select character at tick 0                                                                                  |
 | `heat <0..20>`                             | Set ascension/heat multiplier at tick 0                                                                     |
 | `shop` / `buy <perk_id>`                   | Spend Meta-Shards on permanent perks (`might_core`, `vitality`, `swift_dash`, `lucky_star`, `shard_magnet`) |
-| `hint` / `tip`                             | One concrete next action for the current phase (draft pick, dash-out, loot/heart heading, boss range); costs 5 pts while a run is live, free after it ends so the final grade cannot move |
-| `pause` / `resume`                         | Freeze a live run (movement answers with `[resume]`); drafts already freeze time                            |
-| `next`                                     | At run end: Victory → Endless Wave 11+ (boss every 5 waves), Death → fresh run on seed+1 at **heat+1** (cap 20) |
 | `endless`                                  | Continue beyond Wave 10 after Victory                                                                       |
-| `reset` / `new <seed>`                     | Start a fresh run preserving character, heat, Meta-Shards, Run History & ghost markers (`reset` keeps the seed) |
+| `reset` / `new <seed>`                     | Start a fresh run preserving Meta-Shards, Run History & ghost markers                                       |
 
 ## Meta-Progression, Replay Overlay & Graph Records
 
@@ -93,27 +90,8 @@ Integrates:
 - `graph_records`: JSON array of ID-graph document operation lines for attempts and death ghosts
 - `meta`, `stats`, `history`, `evolutions`, `wave`, `kills`, `level`, `score`, `best_wave`, `best_kills`
 
-The view always shows the goal/score/wave-progress line with a live
-**Grade S/A/B/C/D/F** (score + kills/level/heat, +1000 for winning; also in
-`records` and on the VICTORY/GAME OVER footer), a `! DANGER:` banner
-(low HP, boss HP, winding charger, surround, enrage), and a declared
-`Buttons: [...]` row whose every bracket is a verbatim real command for the
-current state — other characters only at tick 0, the heat button advances
-heat, draft picks match the options dealt, and affordable unowned perks
-appear as `[buy <perk_id>]` — for the default-controls deck, text box, and
-Quake terminal alike. Text/terminal commands are case-insensitive, tab- and
-extra-space-tolerant, aliases canonicalise before the snapshot tape, and
-extra words / empty input answer with usage instead of silently no-oping
-(`tick` remains the host heartbeat no-op).
-
-Snapshots use strict canonical format `HV1:<init_seed>:<char_idx>:<heat>:<ops>`
-(ops: `I` hint, `P` pause, `U` resume; victory `next` canonicalizes to the
-legacy `E` token, death `next` to legacy `N<seed>` plus `H<heat>` for the
-heat escalation, so pre-existing snapshots — including old `N`-only and
-same-char/heat `C0,H0` tapes — restore exactly as before). Any malformed,
-truncated, out-of-range, leading-zero, unaffordable-buy, or otherwise
-tampered snapshot safely falls back to `init(0)`; the header must match the
-replayed tape, so state cannot be forged by editing the header.
+Snapshots use strict canonical format `HV1:<init_seed>:<char_idx>:<heat>:<ops>`.
+Any malformed, truncated, out-of-range, or tampered snapshot safely falls back to `init(0)`.
 
 ## Verified Seed-0 Run
 
@@ -148,11 +126,11 @@ DRAFT:
 
 ## Platforms & Manifest
 
-Declared in `app.toml` (`id = "horde-vanguard"`, `version = "0.1.0"`, `primary_genre = "bullet-heaven"`, `genres = ["bullet-heaven", "survivors-like", "action-roguelike"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/horde-vanguard`):
+Declared in `app.toml` (`id = "horde-vanguard"`, `version = "0.1.0"`, `[program] kind = "roc-world"`, `source = "program/"`, web adapter route `/horde-vanguard`):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/horde-vanguard-web.wasm"`
-- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` at `game/Game.roc:2406-2407`)
+- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` in `game/Game.roc`)
 - **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh` (delegating to `pkgs/id/scripts/build-midway.sh`)
 
 ## Verification
@@ -160,17 +138,6 @@ Declared in `app.toml` (`id = "horde-vanguard"`, `version = "0.1.0"`, `primary_g
 From the repository root inside the `pkgs/id` Nix development shell (with `roc` on `PATH`):
 
 ```sh
-roc test pkgs/id/apps/horde-vanguard/game/main.roc   # 53 inline expect checks in game/Game.roc
+roc test pkgs/id/apps/horde-vanguard/game/main.roc   # 37 inline expect checks in game/Game.roc
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app horde-vanguard
 ```
-
-## Host ABI & Platform Contracts
-
-- **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) (`wants` capability envelope protocol).
-- **Platform bindings**:
-  - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
-  - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/horde-vanguard-web.wasm"`).
-  - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` (via `id-midway-kit`) to the `roc-stdio` platform.
-- **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
-  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
-  - `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, while `game/Game.roc:2406-2407` returns the empty v1 `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` unconditionally (graph records are emitted passively in `records()` JSON as `graph_records`; manifest-vs-`wants` reconciliation is tracked under `#20792`).

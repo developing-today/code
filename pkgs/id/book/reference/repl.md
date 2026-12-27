@@ -23,13 +23,13 @@ Startup failures of this kind, and failures to open the store, exit with status 
 
 ## Modes
 
-The mode is detected at startup and printed in the banner as `id repl (<mode>)` using `ReplContext::mode_str()` in `crates/id-cli/src/commands/repl.rs`.
+The mode is detected at startup and printed in the banner as `id repl (<mode>)`.
 
-| Banner `<mode>`       | Internal variant | Condition                                                           | Where operations run                            |
-| --------------------- | ---------------- | ------------------------------------------------------------------- | ----------------------------------------------- |
-| `local`               | `Local`          | No serve is running for the data directory.                         | Directly against the local store.               |
-| `local-serve`         | `Remote`         | The serve lock `.iroh-serve.lock` is present in the data directory. | Proxied to the local `id serve` process.        |
-| `remote:<8-hex>`      | `RemoteNode`     | Started as `id repl <NODE_ID>` with a valid node ID.                | Against that remote node for the whole session. |
+| Mode         | Condition                                                           | Where operations run                            |
+| ------------ | ------------------------------------------------------------------- | ----------------------------------------------- |
+| `Local`      | No serve is running for the data directory.                         | Directly against the local store.               |
+| `Remote`     | The serve lock `.iroh-serve.lock` is present in the data directory. | Proxied to the local `id serve` process.        |
+| `RemoteNode` | Started as `id repl <NODE_ID>` with a valid node ID.                | Against that remote node for the whole session. |
 
 The session target is fixed at startup. In local-serve (`Remote`) mode, individual commands can additionally be aimed at another node with the `@NODE_ID` syntax described below.
 
@@ -116,7 +116,7 @@ In the REPL, `find` and `search` default to `--format union`. The clap `id find`
 
 ### Interactive match selection
 
-With multiple matches and no `--all`, `find` prompts before fetching (`search` only lists matches and never prompts):
+With multiple matches and no `--all`, `find` and `search` prompt before fetching:
 
 ```text
 select numbers (e.g. '1 3 5' or '1,2,3') or enter to cancel
@@ -175,7 +175,7 @@ error: content requires a name (e.g., put $(cmd) name.txt)
 - The delimiter may be quoted: `<<'EOF'` or `<<"EOF"`.
 - Trailing text after the delimiter is an error: `unexpected trailing text after heredoc delimiter`.
 - An empty delimiter is an error: `heredoc delimiter cannot be empty`.
-- Both Ctrl+C and Ctrl+D cancel the heredoc without running the command (`continue_heredoc` returns `Ok(None)` on `ReadlineError::Interrupted` and `ReadlineError::Eof`; Ctrl+C also prints `^C (heredoc cancelled)`).
+- Ctrl+C cancels the heredoc. Ctrl+D ends it with what was read.
 
 ### The pipe that does not exist (CLI-7, resolved)
 
@@ -227,7 +227,7 @@ Toy data: a node whose ID is written here as `NODE_ID`, and two small text files
 
 ```text
 $ id repl
-id repl (local)
+id repl (Local)
 > put notes.txt shopping-list
 > put $(printf 'milk\neggs\n') groceries.txt
 > list

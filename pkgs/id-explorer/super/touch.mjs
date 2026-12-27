@@ -59,18 +59,10 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
     steer(v.x,v.y)
     update()
   }
-  const fallbacks=new Map()
-  function clearFallback(el){
-    const stop=fallbacks.get(el)
-    if(!stop)return
-    fallbacks.delete(el)
-    stop()
-  }
   function release(){
     for(const [el,id] of owners){
       owners.delete(el)
-      clearFallback(el)
-      try{if(el.hasPointerCapture?.(id))el.releasePointerCapture?.(id)}catch{}
+      if(el.hasPointerCapture?.(id))el.releasePointerCapture(id)
     }
     use.classList.remove('active')
     leap.classList.remove('active')
@@ -108,33 +100,19 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
     el.onpointerdown=e=>{
       if(e.button!==0||!canPress()||owners.has(el))return
       e.preventDefault()
-      let captured=false
-      if(typeof el.setPointerCapture==='function'){
-        try{el.setPointerCapture(e.pointerId);captured=true}catch{}
-      }
+      el.setPointerCapture(e.pointerId)
       owners.set(el,e.pointerId)
-      if(!captured&&doc.defaultView?.addEventListener){
-        const end=ev=>{if(owners.get(el)===ev.pointerId)finish(ev)}
-        doc.defaultView.addEventListener('pointerup',end)
-        doc.defaultView.addEventListener('pointercancel',end)
-        fallbacks.set(el,()=>{
-          doc.defaultView.removeEventListener?.('pointerup',end)
-          doc.defaultView.removeEventListener?.('pointercancel',end)
-        })
-      }
       down(e)
     }
     if(drag)el.onpointermove=e=>{
       if(owners.get(el)===e.pointerId&&canPress())drag(e)
     }
-    const finish=e=>{
+    el.onpointerup=el.onlostpointercapture=el.onpointercancel=e=>{
       if(e.type==='lostpointercapture'&&e.target&&e.target!==el)return
       if(owners.get(el)!==e.pointerId)return
       owners.delete(el)
-      clearFallback(el)
       up(e,e.type==='pointerup'&&available())
     }
-    el.onpointerup=el.onlostpointercapture=el.onpointercancel=finish
   }
   function inside(el,e){
     const r=el.getBoundingClientRect()
@@ -186,17 +164,17 @@ export function touchControls({joy,log,jump,act,enabled,settings,doc=document}){
 
 // Coordinates are fractions of the free travel area, not screen pixels.
 // Leave thumb clearance below the stick even at its lowest setting.
-export function controlBox(id,value,w,h,{left=12,right=12,top=104,dock=0}={}){
+export function controlBox(id,value,w,h){
   const v=value&&typeof value==='object'?value:{}
   const vw=Number.isFinite(w)&&w>0?w:320
   const vh=Number.isFinite(h)&&h>0?h:568
   const min=id==='stick'?76:id==='act'?56:46
   const rawSize=Number.isFinite(v.size)?v.size:min
-  const bottom=(id==='stick'?32:16)+dock
-  const size=Math.max(1,Math.min(Math.max(min,rawSize),id==='stick'?190:124,vw-left-right,vh-top-bottom))
-  const dx=Math.max(0,vw-size-left-right),dy=Math.max(0,vh-size-bottom-top)
+  const size=Math.max(1,Math.min(Math.max(min,rawSize),id==='stick'?190:124,vw-24,vh-120))
+  const bottom=id==='stick'?32:16
+  const dx=Math.max(0,vw-size-24),dy=Math.max(0,vh-size-bottom-84)
   const clamp=n=>Number.isFinite(n)?Math.max(0,Math.min(1,n)):0
-  return {left:left+dx*clamp(v.x),top:top+dy*clamp(v.y),size,dx,dy}
+  return {left:12+dx*clamp(v.x),top:84+dy*clamp(v.y),size,dx,dy}
 }
 
 export function layoutControls(api,prefs){
@@ -205,25 +183,13 @@ export function layoutControls(api,prefs){
   const get=id=>document.getElementById(id)
   const slot=()=>['touchLayout',innerWidth>innerHeight?'wide':'tall',prefs.leftHanded?'left':'right',prefs.runMode].join('.')
   const visible=()=>ids.filter(id=>id!=='run'||prefs.runMode!=='edge')
-  let margins
-  function measure(){
-    const hud=get('hud')?.getBoundingClientRect()
-    const dock=get('hud-bottom')?.getBoundingClientRect()
-    margins={
-      left:Math.max(12,hud?.left||0),
-      right:Math.max(12,hud?innerWidth-hud.right:0),
-      top:Math.max(104,(hud?.bottom||0)+8,(hud?.top||0)+94),
-      dock:dock?innerHeight-dock.top:0,
-    }
-  }
   function place(el,id,v){
-    const b=controlBox(id,v,innerWidth,innerHeight,margins)
+    const b=controlBox(id,v,innerWidth,innerHeight)
     Object.assign(el.style,{position:'fixed',left:b.left+'px',top:b.top+'px',width:b.size+'px',height:b.size+'px'})
     el.style.setProperty(id==='act'?'--action':id==='stick'?'--pad':'--key',b.size+'px')
     return b
   }
   function apply(){
-    measure()
     const saved=api.local(slot(),null)
     for(const id of ids){
       const el=get(id),v=saved?.[id]
@@ -232,17 +198,7 @@ export function layoutControls(api,prefs){
     }
   }
   function reset(){api.save(slot(),null);apply()}
-  function resetAll(){
-    for(const orientation of ['wide','tall'])
-      for(const hand of ['left','right'])
-        for(const mode of ['edge','hold','toggle']){
-          const key=['touchLayout',orientation,hand,mode].join('.')
-          if(api.local(key,null))api.save(key,null)
-        }
-    apply()
-  }
   function edit(){
-    measure()
     const key=slot(),controls=visible(),dots={},draft={}
     const modal=document.createElement('dialog')
     modal.id='layout-editor'
@@ -255,15 +211,10 @@ export function layoutControls(api,prefs){
     let selected='stick'
     function button(label,fn){
       const el=document.createElement('button')
-      el.type='button'
       el.textContent=label;el.onclick=fn;bar.append(el)
       return el
     }
-    info.setAttribute('role','status')
-    const save=button('Save',()=>{
-      if(api.save(key,draft)===false){info.textContent='Unable to save';return}
-      modal.close()
-    })
+    const save=button('Save',()=>{api.save(key,draft);modal.close()})
     button('Reset',()=>{reset();modal.close()})
     button('Cancel',()=>modal.close())
     function render(){
@@ -272,83 +223,40 @@ export function layoutControls(api,prefs){
         Math.hypot(a.left+a.size/2-b.left-b.size/2,a.top+a.size/2-b.top-b.size/2)<(a.size+b.size)/2+2))
       for(const id of controls)dots[id].setAttribute('aria-pressed',String(selected===id))
       slider.min=selected==='stick'?76:selected==='act'?56:46
-      slider.max=controlBox(selected,{size:190},innerWidth,innerHeight,margins).size
+      slider.max=selected==='stick'?190:124
       slider.value=draft[selected].size
       info.textContent=save.disabled?'Separate controls':names[selected]+' · '+slider.value+' px'
     }
     slider.oninput=()=>{draft[selected].size=Number(slider.value);render()}
-    // Measure even controls currently hidden by the user's input preferences.
-    get('controls')?.classList.add('measuring')
-    let activeEnd=null
     for(const id of controls){
       const dot=dots[id]=document.createElement('button')
-      dot.type='button'
       dot.textContent=names[id];modal.append(dot)
       const r=get(id).getBoundingClientRect()
       const size=r.width||104
-      const b=controlBox(id,{x:0,y:0,size},innerWidth,innerHeight,margins)
+      const b=controlBox(id,{x:0,y:0,size},innerWidth,innerHeight)
       const unit=(n,max)=>Math.min(1,Math.max(0,n/Math.max(1,max)))
-      draft[id]={x:unit(r.left-b.left,b.dx),y:unit(r.width?r.top-b.top:b.dy,b.dy),size}
-      dot.setAttribute('aria-label',names[id]+', move with arrow keys')
-      dot.onkeydown=e=>{
-        const delta={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[e.key]
-        if(!delta)return
-        e.preventDefault()
-        selected=id
-        const v=draft[id],box=controlBox(id,v,innerWidth,innerHeight,margins)
-        const step=e.shiftKey?12:2
-        v.x=unit(v.x*box.dx+delta[0]*step,box.dx)
-        v.y=unit(v.y*box.dy+delta[1]*step,box.dy)
-        render()
-      }
+      draft[id]={x:unit(r.left-12,b.dx),y:unit(r.width?r.top-84:b.dy,b.dy),size}
       dot.onclick=()=>{selected=id;render()}
       dot.onpointerdown=e=>{
-        activeEnd?.()
         selected=id;render()
-        let captured=false
-        if(typeof dot.setPointerCapture==='function'){
-          try{dot.setPointerCapture(e.pointerId);captured=true}catch{}
-        }
+        dot.setPointerCapture(e.pointerId)
         const box=dot.getBoundingClientRect()
         const ox=e.clientX-box.left,oy=e.clientY-box.top
-        let dragging=true
-        const onMove=p=>{
-          if(!dragging||p.pointerId!==e.pointerId||(captured&&!dot.hasPointerCapture?.(p.pointerId)))return
-          const v=draft[id],bounds=controlBox(id,v,innerWidth,innerHeight,margins)
-          v.x=unit(p.clientX-ox-margins.left,bounds.dx)
-          v.y=unit(p.clientY-oy-margins.top,bounds.dy)
+        dot.onpointermove=p=>{
+          if(p.pointerId!==e.pointerId||!dot.hasPointerCapture(p.pointerId))return
+          const v=draft[id],bounds=controlBox(id,v,innerWidth,innerHeight)
+          v.x=unit(p.clientX-ox-12,bounds.dx)
+          v.y=unit(p.clientY-oy-84,bounds.dy)
           render()
-        }
-        const end=p=>{
-          if(!dragging)return
-          if(p&&p.pointerId!==undefined&&p.pointerId!==e.pointerId)return
-          dragging=false
-          if(activeEnd===end)activeEnd=null
-          dot.onpointermove=dot.onpointerup=dot.onpointercancel=dot.onlostpointercapture=null
-          if(!captured){
-            window.removeEventListener('pointermove',onMove)
-            window.removeEventListener('pointerup',end)
-            window.removeEventListener('pointercancel',end)
-          }
-          try{if(captured&&dot.hasPointerCapture?.(e.pointerId))dot.releasePointerCapture?.(e.pointerId)}catch{}
-        }
-        activeEnd=end
-        dot.onpointermove=onMove
-        dot.onpointerup=dot.onpointercancel=dot.onlostpointercapture=end
-        if(!captured){
-          window.addEventListener('pointermove',onMove)
-          window.addEventListener('pointerup',end)
-          window.addEventListener('pointercancel',end)
         }
       }
     }
-    get('controls')?.classList.remove('measuring')
     const cancel=()=>modal.close()
     window.addEventListener('resize',cancel)
-    modal.onclose=()=>{activeEnd?.();window.removeEventListener('resize',cancel);modal.remove();apply()}
+    modal.onclose=()=>{window.removeEventListener('resize',cancel);modal.remove();apply()}
     document.body.append(modal);modal.showModal();render()
   }
   window.addEventListener('resize',apply)
   apply()
-  return {apply,edit,reset,resetAll}
+  return {apply,edit,reset}
 }

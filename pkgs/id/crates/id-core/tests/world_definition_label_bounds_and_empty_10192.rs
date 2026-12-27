@@ -6,9 +6,6 @@ use id_core::world_definition::{
     CoreKind, SignedWorldDefinition, WorldDefinition, WorldDefinitionError,
 };
 
-/// Sets one label field of a definition under test.
-type LabelSetter = fn(&mut WorldDefinition, String);
-
 fn base_def() -> WorldDefinition {
     WorldDefinition {
         world_id: ContentId::new(HashProfile::RawBlake3_256, [0x10; 32]),
@@ -30,7 +27,7 @@ fn base_def() -> WorldDefinition {
 #[test]
 fn rejects_empty_values_for_every_label_field() {
     let key = SigningKey::from_bytes(&[0x12; 32]);
-    let cases: [(&'static str, LabelSetter); 4] = [
+    let cases: [(&'static str, fn(&mut WorldDefinition, String)); 4] = [
         ("signer_id", |d, v| d.signer_id = v),
         ("signer_key_id", |d, v| d.signer_key_id = v),
         ("coordinate_profile", |d, v| d.coordinate_profile = v),
@@ -67,7 +64,7 @@ fn accepts_256_byte_labels_and_rejects_257_byte_labels() {
         .verify()
         .unwrap();
 
-    let cases: [(&'static str, LabelSetter); 4] = [
+    let cases: [(&'static str, fn(&mut WorldDefinition, String)); 4] = [
         ("signer_id", |d, v| d.signer_id = v),
         ("signer_key_id", |d, v| d.signer_key_id = v),
         ("coordinate_profile", |d, v| d.coordinate_profile = v),

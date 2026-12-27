@@ -168,13 +168,9 @@ const SHA256_K = new Int32Array([
   0xc67178f2,
 ]);
 
-const HEX_LUT = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
-const TEXT_ENCODER = new TextEncoder();
-const TEXT_DECODER = new TextDecoder();
-
 function bytesToHex(bytes: Uint8Array): string {
   let out = "";
-  for (let i = 0; i < bytes.length; i++) out += HEX_LUT[bytes[i]];
+  for (let i = 0; i < bytes.length; i++) out += bytes[i].toString(16).padStart(2, "0");
   return out;
 }
 
@@ -444,18 +440,15 @@ function stagingReceiptBinding(
   ].join("|");
 }
 
-function importHmacKey(key: Uint8Array): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
+async function hmacSha256Hex(key: Uint8Array, message: string): Promise<string> {
+  const cryptoKey = await crypto.subtle.importKey(
     "raw",
     key as BufferSource,
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
   );
-}
-
-async function hmacSha256HexWithKey(cryptoKey: CryptoKey, message: string): Promise<string> {
-  const sig = await crypto.subtle.sign("HMAC", cryptoKey, TEXT_ENCODER.encode(message) as BufferSource);
+  const sig = await crypto.subtle.sign("HMAC", cryptoKey, new TextEncoder().encode(message) as BufferSource);
   return bytesToHex(new Uint8Array(sig));
 }
 
@@ -956,7 +949,7 @@ async function readJson(bucket: R2BucketLike, key: string): Promise<Record<strin
   const found = await bucket.get(key);
   if (!found) return null;
   try {
-    return JSON.parse(TEXT_DECODER.decode(await readAllBytes(found.body)));
+    return JSON.parse(new TextDecoder().decode(await readAllBytes(found.body)));
   } catch {
     return null;
   }
@@ -974,7 +967,6 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
   private primary: R2ListableBucket;
   private replicaBuckets: R2BucketLike[];
   private capabilityKey: Uint8Array;
-  private hmacKeyPromise?: Promise<CryptoKey>;
   private stagingTtlSeconds: number;
   private audit: DeleteAuditSink;
   private newId: () => string;
@@ -1001,7 +993,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     this.partition = opts.partition;
     this.primary = opts.bucket;
     this.replicaBuckets = (opts.replicas ?? []).map((r) => r.bucket);
-    this.capabilityKey = opts.capabilityKey.slice();
+    this.capabilityKey = opts.capabilityKey;
     this.stagingTtlSeconds = opts.stagingTtlSeconds ?? R2_STAGING_TTL_SECONDS;
     this.audit = opts.audit ?? (() => undefined);
     this.newId = opts.newId ?? (() => crypto.randomUUID().replaceAll("-", ""));
@@ -1057,13 +1049,6 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
     return this.primary.resumeMultipartUpload(key, uploadId);
   }
 
-  private getHmacKey(): Promise<CryptoKey> {
-    if (this.hmacKeyPromise === undefined) {
-      this.hmacKeyPromise = importHmacKey(this.capabilityKey);
-    }
-    return this.hmacKeyPromise;
-  }
-
   private async writeReceiptSidecar(
     stagingId: string,
     stagedAt: string,
@@ -1076,12 +1061,12 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       payload.sizeBytes = sizeBytes;
       payload.sha256 = sha256;
       payload.etag = etag;
-      payload.mac = await hmacSha256HexWithKey(
-        await this.getHmacKey(),
+      payload.mac = await hmacSha256Hex(
+        this.capabilityKey,
         stagingReceiptBinding(this.partition, stagingId, sha256, sizeBytes, etag),
       );
     }
-    await this.primary.put(receiptKey(this.partition, stagingId), TEXT_ENCODER.encode(JSON.stringify(payload)));
+    await this.primary.put(receiptKey(this.partition, stagingId), new TextEncoder().encode(JSON.stringify(payload)));
   }
 
   async putStaged(bytes: Uint8Array, opts?: { now?: string }): Promise<StagingReceipt> {
@@ -1192,7 +1177,7 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       tmpReceipt = receiptKey(this.partition, targetId);
       upload = await this.primary.createMultipartUpload(uploadKey, { customMetadata: { stagedAt } });
       if (!directTarget) {
-        await this.primary.put(tmpReceipt, TEXT_ENCODER.encode(JSON.stringify({ stagedAt })));
+        await this.primary.put(tmpReceipt, new TextEncoder().encode(JSON.stringify({ stagedAt })));
         wroteTmpReceipt = true;
       }
       return upload;
@@ -1269,10 +1254,8 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         try {
           finalEtag = await this.promoteTempStagedToCanonical(uploadKey, finalId, totalBytes, stagedAt);
         } finally {
-          await Promise.all([
-            this.primary.delete(uploadKey).catch(() => {}),
-            this.primary.delete(tmpReceipt).catch(() => {}),
-          ]);
+          await this.primary.delete(uploadKey).catch(() => {});
+          await this.primary.delete(tmpReceipt).catch(() => {});
         }
       }
       if (totalBytes > R2_OUTBOARD_CHUNK_BYTES) {
@@ -1606,8 +1589,8 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
         sidecar.etag.length > 0 &&
         typeof sidecar.mac === "string"
       ) {
-        const expectedMac = await hmacSha256HexWithKey(
-          await this.getHmacKey(),
+        const expectedMac = await hmacSha256Hex(
+          this.capabilityKey,
           stagingReceiptBinding(this.partition, stagingId, id, sidecar.sizeBytes, sidecar.etag),
         );
         if (timingSafeEqualStr(sidecar.mac, expectedMac)) {
@@ -1624,7 +1607,8 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
               }
               await this.primary.delete(sObKey).catch(() => {});
             }
-            await Promise.all([this.primary.delete(sKey), this.primary.delete(rKey)]);
+            await this.primary.delete(sKey);
+            await this.primary.delete(rKey);
             void (opts?.now ?? new Date().toISOString());
             return { contentId: id, sizeBytes: sidecar.sizeBytes, servedFromReplica: 0 };
           }
@@ -1736,7 +1720,8 @@ export class R2ObjectPlaneAdapter implements ObjectPlaneAdapter {
       const outboard = await outboardBuilder.build(this.capabilityKey, this.partition, id);
       if (outboard !== null) await this.primary.put(pubObKey, outboard);
     }
-    await Promise.all([this.primary.delete(sKey), this.primary.delete(rKey)]);
+    await this.primary.delete(sKey);
+    await this.primary.delete(rKey);
     await this.primary.delete(sObKey).catch(() => {});
     void (opts?.now ?? new Date().toISOString());
     return { contentId: id, sizeBytes: publishedSize, servedFromReplica: 0 };

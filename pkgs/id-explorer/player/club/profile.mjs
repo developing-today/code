@@ -1,4 +1,3 @@
-import {accountSuffix} from "./identity.mjs";
 // A guest's game name is local. A signed-in player can explicitly publish
 // a profile. Never copy an old local alias into the public record on sign-in.
 import {colorCSS,colorPolicy,defaultAlias,drawAvatar,personID,pickedColor,policyKey,shortID,trueColor,validHue,validName} from "./identity.mjs";
@@ -33,25 +32,11 @@ export function identity(host,id) {
   host.append(card);
   let profileKey="guest",avatar,entry,previous,people,active=true,epoch=0;
   const hosted=document.body.hasAttribute("data-launchpad");
-  const params=new URLSearchParams(location.search);
-  const fromSuper=(()=>{
-    if(params.get("return")==="super")return true;
-    if(window.parent!==window && params.get("cabinet")==="1")return true;
-    try{
-      const ref=new URL(document.referrer);
-      return window.parent!==window && ref.origin===location.origin && ref.pathname.startsWith("/try/super/");
-    }catch{return false;}
-  })();
   if(hosted){
-    const back=el("a",fromSuper?"← Super":"← Launchpad");
+    const back=el("a","← Launchpad");
     back.className="player-launchpad";
-    back.href=fromSuper?"/try/super/":"/try/store/";
-    if(fromSuper && window.parent!==window){
-      back.onclick=e=>{
-        e.preventDefault();
-        window.parent.postMessage({type:"id-cabinet-close"},location.origin);
-      };
-    }
+    back.href="/try/store/";
+    back.target="_blank";back.rel="noopener noreferrer";
     host.append(back);
   }
   const remote=()=>hosted && document.body.hasAttribute("data-people");
@@ -63,14 +48,12 @@ export function identity(host,id) {
       icon.className="id-swatch";
       drawAvatar(icon,profileKey,avatar,color,policy.palette);
       badge.style.color="inherit";
-      badge.replaceChildren(icon," "+entry.name+accountSuffix(profileKey));
+      badge.replaceChildren(icon," "+entry.name+" · #"+profileKey.slice(-8));
     }else{
       badge.style.color=colorCSS(color,policy.palette);
-      badge.textContent="✦ "+entry.name+(account?accountSuffix(profileKey):" · Local");
+      badge.textContent="✦ "+entry.name+(account?" · #"+profileKey.slice(-8):" · Local");
     }
   }
-  window.addEventListener("id-account-ids",paint);
-  window.addEventListener("id-streamer-mode",paint);
   function show(){
     alias.value=entry.name;
     while(tone.options.length>7)tone.remove(7);
@@ -87,7 +70,7 @@ export function identity(host,id) {
       : Number.isInteger(candidate?.code)?candidate.code:Math.floor(Math.random()*0x1000000);
     entry={name:defaultAlias(code),hue:null,code};
     if(row){
-      entry.name=people.resolveDisplayIdentity(row,{appId:"player"}).name||entry.name;
+      entry.name=row.alias||entry.name;
       entry.hue=row.hue;
     }else if(candidate&&validName(candidate.name)){
       entry.name=candidate.name;
@@ -95,16 +78,15 @@ export function identity(host,id) {
     }
     if(!account||row)write(profileKey,entry);
     show();
-    who.textContent=account?"Launchpad account":"Guest (not signed in)";
+    who.textContent=account?"Launchpad ID · "+shortID(account):"Guest on this device";
     previous=read(profileKey+"/"+id);
     latest.textContent=typeof previous?.summary==="string"?"Last result here · "+previous.summary:"";
     save.textContent=account&&remote()?"Save public profile":"Apply";
-    notice.textContent=account
-      ?(remote()?"Your profile and linked accounts follow this ID on Cloudflare.":"Signed in. Profile details sync when online.")
-      :"Sign in to sync your profile across devices.";
+    notice.textContent=account&&remote()?"Your public name and color follow this ID.":"Local name and color. Invited players can see your name.";
     if(hosted){
-      const link=el("a",account?"Profile & linked accounts":"Sign in with Launchpad");
-      link.href=account?"/try/community/?id="+account+(fromSuper?"&from=super":""):"/try/store/?signin=1";
+      const link=el("a",account?"Profile and colors":"Sign in with Launchpad");
+      link.href=account?"/try/community/?id="+account:"/try/store/?signin=1";
+      link.target="_blank";link.rel="noopener";
       if(account&&remote())link.onclick=async e=>{
         e.preventDefault();
         const {inspectPerson}=await import("../../community/people.mjs");
@@ -113,51 +95,27 @@ export function identity(host,id) {
       who.append(" · ",link);
     }
   }
-  entry={name:"Player",hue:null,code:0};
-  if(hosted){
-    badge.textContent="Checking profile…";
-    who.textContent="Checking your Launchpad profile…";
-    notice.textContent="";
-  }else{
-    use(null);
-  }
+  use(null);
   async function refresh(){
     const attempt=++epoch;
-    let account=null, signedOut=false;
+    let account=null;
     try {
       const res=await fetch("/try/player/profile",{cache:"no-store"});
-      if(res.status===401 || res.status===403){
-        signedOut=true;
-        if(attempt===epoch)use(null);
-        return;
-      }
-      if(!res.ok)throw Error("HTTP "+res.status);
+      if(!res.ok)throw Error();
       const data=await res.json();
       if(attempt!==epoch)return;
       account=personID(data.id)?data.id:null;
-      if(!account){
-        signedOut=true;
-        use(null);
-        return;
-      }
-      if(remote()){
+      if(account && remote()){
         people ??= await import("../../community/people.mjs");
         const info=await people.lookupPerson(account);
         if(attempt!==epoch)return;
-        if(info.viewer!==account){signedOut=true;use(null);return;}
+        if(info.viewer!==account){account=null;throw Error();}
         use(account,info.people[0]);
       }else use(account);
     }catch{
-      if(attempt===epoch && !signedOut){
-        if(profileKey!=="guest"){
-          notice.textContent="Profile check unavailable. Showing last verified profile; syncing resumes when online.";
-        }else if(account){
-          use(account);
-          notice.textContent="Profile check unavailable. Showing last verified profile; syncing resumes when online.";
-        }else{
-          use(null);
-          notice.textContent="Profile check unavailable. Playing with cached profile; syncing resumes when online.";
-        }
+      if(attempt===epoch){
+        use(account);
+        notice.textContent="Profile check unavailable. You can still play locally.";
       }
     }finally{if(attempt===epoch)active=true;}
   }
@@ -185,7 +143,7 @@ export function identity(host,id) {
       return;
     }
     entry={...entry,name,hue};
-    notice.textContent=write(profileKey,entry)?"Cached locally.":"Available until you leave this page.";
+    notice.textContent=write(profileKey,entry)?"Saved for every game in this browser.":"Available until you leave this page.";
     show();
   };
   window.addEventListener("id-profile-updated",e=>{
@@ -193,7 +151,7 @@ export function identity(host,id) {
   });
   window.addEventListener("id-color-policy",paint);
   window.addEventListener("storage",e=>{
-    if(e.key===policyKey || e.key==="id.showAccountIds" || e.key==="id.streamerMode")paint();
+    if(e.key===policyKey)paint();
     if(e.key===storageKey+profileKey && profileKey==="guest" && e.newValue) {
       const value=read(profileKey);
       if(value&&validName(value.name)){entry=value;show();}

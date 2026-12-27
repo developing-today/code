@@ -20,7 +20,7 @@ fn all_location_error_variants_format_informative_messages() {
     ];
     for err in cases {
         let msg = err.to_string();
-        assert_ne!(msg, "");
+        assert!(!msg.is_empty());
     }
     assert!(
         LocationError::UnsupportedLocatorKind {

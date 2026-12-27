@@ -35,13 +35,10 @@ browser's Draft field.
 | ----------------------------------------------- | ------------------------------------------------------------------------ |
 | Start a seeded game on the save and record kits | `python3 scripts/roc-kit.py new examples/trail-hunt --template game`     |
 | Start a calculator on the workspace kit         | `python3 scripts/roc-kit.py new examples/tally --template tool`          |
-| Start a board puzzle played by click or typing  | `python3 scripts/roc-kit.py new examples/glow-grid --template board`     |
-| Start a seated card game with hidden hands      | `python3 scripts/roc-kit.py new examples/rook-night --template table`    |
 | Rebuild the HTML after edits                    | `python3 scripts/roc-kit.py build examples/field-notes --replace`        |
 | Build the Linux terminal executable             | `python3 scripts/roc-kit.py build examples/field-notes --target stdio`   |
 | Build the ID world module                       | `python3 scripts/roc-kit.py build examples/field-notes --target program` |
 | Search beyond the seven portable packages       | `python3 scripts/roc-kit.py list --all --json Qr.to_svg`                 |
-| Find a shared `lib` helper such as `RocJson`    | `python3 scripts/roc-kit.py list lib.RocJson.get_strings_or`             |
 | Limit discovery to one named package            | `python3 scripts/roc-kit.py list --all --package id-sim-sdk DenseGrid`   |
 | Export a package and its local dependencies     | `python3 scripts/roc-kit.py bundle portable --package id-app-kit`        |
 
@@ -187,16 +184,16 @@ provider, omit `[capabilities]` or write `request = []` in it. The parser
 accepts both forms without adding requests. An interface declaration describes
 how the app can be opened; it is not authority to read files, make network
 requests, or use hardware. If a later feature needs a provider, declare the
-request and handle refusal separately. A manifest request is not a grant. After changing any packaged app manifest, regenerate and commit the generated roster with `python3 -I pkgs/id/scripts/app_roster.py --write`; check it with `python3 -I pkgs/id/scripts/app_roster.py --check`. Main CI catches a missing roster update after merge, while PR checks are advisory.
+request and handle refusal separately. A manifest request is not a grant.
 For the implemented guest-to-host `wants` JSON schema, duplicate-key rejection, `MAX_LOC_WATCHES`, and refusal event shape, see [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) (web layout capability routes emit `"error": "cap_denied"` alongside `"cap_denied": true` on denials).
 
 ### Top-level `app.toml` sections accepted by `AppManifest`
 
-`pkgs/id/crates/id-cli/src/app_manifest.rs` enforces `#[serde(deny_unknown_fields)]` on every manifest struct, so unknown or misspelled keys fail `parse_app_manifest` immediately. The table below lists every top-level section currently parsed by `AppManifest` (with adoption counts across the 379 checked-in `pkgs/id/apps/*/app.toml` manifests as of `36d894e0`):
+`pkgs/id/crates/id-cli/src/app_manifest.rs` enforces `#[serde(deny_unknown_fields)]` on every manifest struct, so unknown or misspelled keys fail `parse_app_manifest` immediately. The table below lists every top-level section currently parsed by `AppManifest` (with adoption counts across the 373 checked-in `pkgs/id/apps/*/app.toml` manifests as of `48b7aecf90`):
 
 | Section             | Key fields                                                                                                                                                                                             | Purpose & current packaged adoption                                                                                                                                                |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `[app]` (required)  | `id`, `name`, `version`, optional `description`, `purity`, `default_composition_mode`, `primary_genre`, `genres`                                                                                       | Identity (`id` must be kebab-case and match the folder name). Required in all 379 apps (all 379 currently declare genre fields).                                                   |
+| `[app]` (required)  | `id`, `name`, `version`, optional `description`, `purity`, `default_composition_mode`, `primary_genre`, `genres`                                                                                       | Identity (`id` must be kebab-case and match the folder name). Required in all 373 apps (all 373 currently declare genre fields).                                                   |
 | `[program]`         | `kind`, and exactly one of `source` or `module_hash`                                                                                                                                                   | Guest program binding (`source` relative path or 1–64 hex `module_hash`).                                                                                                          |
 | `[interfaces]`      | `[interfaces.cli]` (`commands`), `[interfaces.web]` (`mode`, `route`, optional `socket`, `context_menu`, `assets`, `pages`), `[interfaces.input]` (`native`, `web`, `tui`, `android` event allowlists) | Surface entry points; at least one of `cli`/`web` is required unless the app declares only `roc-world` with no web bundle. `[interfaces.input]` currently has 0 packaged adopters. |
 | `[capabilities]`    | `request`, optional `expr` (alias `requirements`)                                                                                                                                                      | Capability requests and bounded requirement expressions (`IDEA-0446` / `IDEA-0536`). Currently 0 packaged apps declare `[capabilities]`.                                           |
@@ -375,7 +372,7 @@ The app lives under `examples/tutorials/`, not `apps/`, on purpose: `apps/` is t
 
 ### Step 1: write the app once, as a pure package
 
-`core/main.roc` is a Roc `package`, not an app. It depends only on the shared module package `examples/roc-world/package.roc`, which exposes 14 modules — `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `RocList`, `RocNum`, `RocApart`, `Term`, `Ui`, `Line`, `Viewer`, and `Pointer` — with no platform attached. `core/App.roc` defines the model and exports two records of functions:
+`core/main.roc` is a Roc `package`, not an app. It depends only on the shared module package `examples/roc-world/package.roc`, which exposes ten modules — `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui`, `Line`, and `Viewer` — with no platform attached. `core/App.roc` defines the model and exports two records of functions:
 
 - `App.program`, the eight entry points every Plaza-style platform requires (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`; the table is in [Add a Roc guest app](add-a-guest.md)).
 - `App.stdio_program`, the three entry points `roc-stdio` requires: `init`, a two-argument `update` (no participant id on a single-user terminal), and an escape-free text `view`.

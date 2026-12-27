@@ -32,5 +32,3 @@ The server populates `status` (`TokenReviewStatus`) with the authentication outc
 
 - Kubernetes API Reference, _TokenReview (`authentication.k8s.io/v1`)_: https://kubernetes.io/docs/reference/kubernetes-api/definitions/token-review-v1-authentication/
 - Kubernetes Documentation, _Authenticating -- Webhook Token Authentication_: https://kubernetes.io/docs/reference/access-authn-authz/authentication/
-- Kubernetes API Reference, _TokenReview (`authentication.k8s.io/v1`)_: https://kubernetes.io/docs/reference/kubernetes-api/definitions/token-review-v1-authentication/
-- Kubernetes Documentation, _Authenticating -- Webhook Token Authentication_: https://kubernetes.io/docs/reference/access-authn-authz/authentication/

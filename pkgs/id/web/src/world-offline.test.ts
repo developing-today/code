@@ -773,18 +773,10 @@ describe("world page offline read model (#10927)", () => {
       selection: [{ id: "small", status: "granted" }],
       records: { small: contents },
     });
-    const expectSmall = (state: "ready" | "denied" | "missing") => {
-      const ready = state === "ready";
-      const label = ready ? "Available offline" : "Not available offline";
-      expect(Array.from(results.children, (row) => row.textContent)).toEqual([label, `small: ${state}`]);
-      const indicator = results.firstElementChild;
-      expect(indicator?.getAttribute("data-offline-readiness")).toBe(ready ? "ready" : "not-cached");
-      expect(indicator?.getAttribute("aria-label")).toBe(`Offline readiness: ${label}`);
-    };
     const first = await join(1);
     const allowed = first.sent("selected_records").at(-1)!;
     first.deliver(granted(allowed.requestId, 1));
-    expectSmall("ready");
+    expect(results.textContent).toBe("small: ready");
 
     q<HTMLInputElement>("[data-world-working-set-ids]").value = "small";
     q<HTMLInputElement>("[data-world-working-set-max-objects]").value = "1";
@@ -798,10 +790,10 @@ describe("world page offline read model (#10927)", () => {
       selection: [{ id: "small", status: "denied" }],
       records: {},
     });
-    expectSmall("denied");
+    expect(results.textContent).toBe("small: denied");
     expect(status.textContent).toContain("0 ready");
     first.deliver(granted(allowed.requestId, 1));
-    expectSmall("denied");
+    expect(results.textContent).toBe("small: denied");
     expect(status.textContent).not.toContain(contents);
 
     input.value = "";
@@ -813,12 +805,12 @@ describe("world page offline read model (#10927)", () => {
     // The explicit denied save replaces cached values with the empty plan.
     // A fresh read may grant access, but it cannot recreate local readiness.
     next.deliver(granted(retry.requestId, 2));
-    expectSmall("missing");
+    expect(results.textContent).toBe("small: missing");
     expect(status.textContent).toContain("0 ready");
     plan.click();
     const save = next.sent("selected_records").at(-1)!;
     next.deliver(granted(save.requestId, 2));
-    expectSmall("ready");
+    expect(results.textContent).toBe("small: ready");
     expect(results.textContent).not.toContain(contents);
   });
 

@@ -36,9 +36,9 @@ Zero is a valid score. Null means no eligible score. A host must also check lega
 
 ### Register a public game
 
-1. Stage the guest with `bash build-starter.sh` and check its digest against the staged `built/try/player/catalog.json`. Register the static module in `src/realms-release.ts`. Never dynamically execute submitted JavaScript or use graph uploads as official validators.
+1. Stage the guest and check its digest against `player/catalog.json`. Register the static module in `src/realms-release.ts`. Never dynamically execute submitted JavaScript or use graph uploads as official validators.
 2. Define legal actions, fixed participant projection, settings and events in `player/club/score-proof.mjs`. Reject extra fields recursively. Keep real identities, private drafts and raw service logs out of the public projection.
-3. Add the terminal rule to `player/club/app-services.mjs` with upper bounds, roles and completion invariants (`solo` for `roc-web-wasm` guests verified by `src/score-verifier.mjs`; Super native JS-reducer games such as `lanterns` and `rally` register separately in `superBoards` and verify via `JS_REDUCERS` in `src/runs.mjs`). Test an incomplete, restarted, assisted and terminal guest, a valid zero and a forged score.
+3. Add the terminal rule to `player/club/app-services.mjs` with upper bounds, roles and completion invariants. Test an incomplete, restarted, assisted and terminal guest, a valid zero and a forged score.
 4. Mount the shared scorebook with local storage and optional host transport. The live mode uses rotating challenges for contiguous batches. Missing a witness interval disqualifies live status. An offline run can still receive a signed simulation result. Server timing proves continuous participation by a session, never human play.
 5. Verify with `test/score-adapter.test.mjs`, `test/score-verifier.test.mjs` and the replay browser tests. Set `ID_BRICKS_WASM` to the released guest path for the reference integration test. Replay a run after replacing the installed binary.
 

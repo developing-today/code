@@ -69,7 +69,6 @@ export interface HolderDriverLimits {
 }
 
 export const DEFAULT_HOLDER_LIMITS: HolderDriverLimits = { bindings: 25, syncCalls: 50, shardCalls: 64 };
-export const DEFAULT_HOLDER_CONCURRENCY = 8;
 
 export interface HolderDriverState {
   v: 1;
@@ -97,13 +96,6 @@ export interface HolderSweepReport {
 const STATE_NAME = "blob_holder_backfill";
 const REPORT_NAME = "blob_holder_report";
 const SHARDS_PER_JURISDICTION = 256;
-
-function requirePositiveInt(name: string, value: number): number {
-  if (!Number.isSafeInteger(value) || value < 1) {
-    throw new RangeError(`${name} must be a positive safe integer (got ${String(value)})`);
-  }
-  return value;
-}
 
 function freshState(): HolderDriverState {
   return { v: 1, phase: "sync", after: "", failures: 0, passes: 0, epoch: null, recordIndex: 0, sweepIndex: 0 };
@@ -169,9 +161,8 @@ async function syncBinding(
   userStubFor: UserStubFor,
   bindingId: string,
   budget: number,
-  registry: TenancyRegistry = new TenancyRegistry(env.TENANCY_DB),
 ): Promise<{ spent: number; done: boolean }> {
-  const binding = await registry.binding(bindingId);
+  const binding = await new TenancyRegistry(env.TENANCY_DB).binding(bindingId);
   if (binding === null || binding.tenantJurisdiction === null || binding.tenantJurisdiction === undefined) {
     throw new Error("binding has no central tenant jurisdiction");
   }
@@ -209,13 +200,11 @@ async function syncBinding(
 export async function holderTick(
   env: HolderDriverEnv,
   userStubFor: UserStubFor,
-  opts: { now?: string; limits?: Partial<HolderDriverLimits>; concurrency?: number } = {},
+  opts: { now?: string; limits?: Partial<HolderDriverLimits> } = {},
 ): Promise<{ state: HolderDriverState; report: HolderSweepReport } | null> {
   if (env.BLOB_HOLDERS === undefined || env.TENANCY_DB === undefined) return null;
   const db = env.TENANCY_DB;
   const limits = { ...DEFAULT_HOLDER_LIMITS, ...opts.limits };
-  const concurrency = requirePositiveInt("concurrency", opts.concurrency ?? DEFAULT_HOLDER_CONCURRENCY);
-  const registry = new TenancyRegistry(db);
   const now = opts.now ?? new Date().toISOString();
   const jurisdictions = boundJurisdictions(env);
   const totalShards = jurisdictions.length * SHARDS_PER_JURISDICTION;
@@ -242,7 +231,7 @@ export async function holderTick(
         break;
       }
       try {
-        const { spent, done } = await syncBinding(env, userStubFor, bindingId, syncBudget, registry);
+        const { spent, done } = await syncBinding(env, userStubFor, bindingId, syncBudget);
         syncBudget -= spent;
         if (!done) {
           // Resume this binding next tick; sync is idempotent.
@@ -269,89 +258,46 @@ export async function holderTick(
   }
 
   if (state.phase === "record" && state.epoch !== null) {
-    const epoch = state.epoch;
     while (shardBudget > 0 && state.recordIndex < totalShards) {
-      const waveSize = Math.min(concurrency, shardBudget, totalShards - state.recordIndex);
-      const wave: Array<{ jurisdiction: Jurisdiction; shard: string }> = [];
-      for (let i = 0; i < waveSize; i++) {
-        wave.push(shardAt(jurisdictions, state.recordIndex + i));
+      const { jurisdiction, shard } = shardAt(jurisdictions, state.recordIndex);
+      shardBudget--;
+      try {
+        const res = await shardCall(env, jurisdiction, shard, "backfill", { epoch: state.epoch });
+        if (!res.ok) break;
+      } catch {
+        break;
       }
-      shardBudget -= wave.length;
-      const outcomes = await Promise.all(
-        wave.map(async ({ jurisdiction, shard }) => {
-          try {
-            const res = await shardCall(env, jurisdiction, shard, "backfill", { epoch });
-            return res.ok;
-          } catch {
-            return false;
-          }
-        }),
-      );
-      let halted = false;
-      for (const ok of outcomes) {
-        if (!ok) {
-          halted = true;
-          break;
-        }
-        state.recordIndex++;
-      }
-      if (halted) break;
+      state.recordIndex++;
     }
     if (state.recordIndex >= totalShards) state.phase = "done";
   }
 
   const report: HolderSweepReport = { at: now, shards: 0, marked: 0, due: 0, deleted: 0, live: 0, errors: 0 };
   const live = env.BLOB_HOLDER_GC === "live";
-  const promoteEnabled = live && state.phase === "done";
-  const callsPerShard = promoteEnabled ? 2 : 1;
   while (shardBudget > 0 && totalShards > 0 && report.shards < totalShards) {
-    if (promoteEnabled && shardBudget === 1) {
-      const { jurisdiction, shard } = shardAt(jurisdictions, state.sweepIndex % totalShards);
-      state.sweepIndex = (state.sweepIndex + 1) % totalShards;
-      report.shards++;
-      shardBudget--;
-      try {
+    const { jurisdiction, shard } = shardAt(jurisdictions, state.sweepIndex % totalShards);
+    state.sweepIndex = (state.sweepIndex + 1) % totalShards;
+    report.shards++;
+    try {
+      if (live && state.phase === "done") {
+        shardBudget--;
         // 409 until the ledger's own gate is met; that is expected.
         await shardCall(env, jurisdiction, shard, "promote", {});
-      } catch {
-        report.errors++;
+        if (shardBudget <= 0) break;
       }
-      break;
-    }
-    const waveSize = Math.min(concurrency, Math.floor(shardBudget / callsPerShard), totalShards - report.shards);
-    if (waveSize <= 0) break;
-    const wave: Array<{ jurisdiction: Jurisdiction; shard: string }> = [];
-    for (let i = 0; i < waveSize; i++) {
-      wave.push(shardAt(jurisdictions, state.sweepIndex % totalShards));
-      state.sweepIndex = (state.sweepIndex + 1) % totalShards;
-      report.shards++;
-    }
-    shardBudget -= wave.length * callsPerShard;
-    const outcomes = await Promise.all(
-      wave.map(async ({ jurisdiction, shard }) => {
-        try {
-          if (promoteEnabled) {
-            // 409 until the ledger's own gate is met; that is expected.
-            await shardCall(env, jurisdiction, shard, "promote", {});
-          }
-          const res = await shardCall(env, jurisdiction, shard, "sweep", {});
-          if (!res.ok) return { ok: false as const };
-          const s = (await res.json()) as { mode: string; marked: number; due: number; deleted: string[] };
-          return { ok: true as const, s };
-        } catch {
-          return { ok: false as const };
-        }
-      }),
-    );
-    for (const outcome of outcomes) {
-      if (!outcome.ok) {
+      shardBudget--;
+      const res = await shardCall(env, jurisdiction, shard, "sweep", {});
+      if (!res.ok) {
         report.errors++;
         continue;
       }
-      report.marked += outcome.s.marked;
-      report.due += outcome.s.due;
-      report.deleted += outcome.s.deleted.length;
-      if (outcome.s.mode === "live") report.live++;
+      const s = (await res.json()) as { mode: string; marked: number; due: number; deleted: string[] };
+      report.marked += s.marked;
+      report.due += s.due;
+      report.deleted += s.deleted.length;
+      if (s.mode === "live") report.live++;
+    } catch {
+      report.errors++;
     }
   }
 

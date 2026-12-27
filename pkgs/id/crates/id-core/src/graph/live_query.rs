@@ -353,7 +353,6 @@ impl SubQuerySpec {
         })
     }
 
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn from_wire(w: WireSubQuerySpec) -> Result<Self, FeedError> {
         let dec_p = |pos: Option<WireTermPattern>| -> Result<Option<TermPattern>, FeedError> {
             Ok(match pos {
@@ -403,7 +402,6 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn encode_cbor(&self) -> Result<Vec<u8>, FeedError> {
         let w = self.to_wire()?;
         let ep = |p: Option<&WireTermPattern>| match p {
@@ -445,12 +443,6 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
-    // The wire quad is destructured as [g, s, p, o] (graph, subject,
-    // predicate, object): the single letters are the quad notation the
-    // wire format and the rest of the graph code use, and each binding
-    // is consumed within a few lines.
-    #[allow(clippy::many_single_char_names)]
     pub fn decode_cbor(bytes: &[u8]) -> Result<Self, FeedError> {
         let Value::Array(items) = decode_canonical(bytes).map_err(|_| FeedError::Encoding)? else {
             return Err(FeedError::Encoding);
@@ -531,7 +523,6 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn encode_postcard(&self) -> Result<Vec<u8>, FeedError> {
         let mut out = vec![POSTCARD_SPEC_WIRE_VERSION];
         out.extend_from_slice(
@@ -545,7 +536,6 @@ impl SubQuerySpec {
     /// # Errors
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn decode_postcard(bytes: &[u8]) -> Result<Self, FeedError> {
         let (&tag, body) = bytes.split_first().ok_or(FeedError::Encoding)?;
         if tag != POSTCARD_SPEC_WIRE_VERSION {
@@ -812,7 +802,7 @@ impl QueryFeed {
 /// digest and its position in that record — the identity
 /// [`Snapshot::new`](query::Snapshot::new) dedups by, so a signed record's
 /// assertion slot is one store entry however often it is committed.
-const fn assertion_identity(assertion: &query::StoredAssertion) -> ([u8; 32], [u8; 32], u32) {
+fn assertion_identity(assertion: &query::StoredAssertion) -> ([u8; 32], [u8; 32], u32) {
     (
         *assertion.graph.as_bytes(),
         *assertion.record.content_id().digest(),
@@ -866,7 +856,7 @@ pub struct FeedDriver {
 impl FeedDriver {
     /// An empty committed set with no feeds.
     #[must_use]
-    pub const fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             assertions: Vec::new(),
             feeds: Vec::new(),
@@ -893,7 +883,7 @@ impl FeedDriver {
 
     /// How many feeds each commit refreshes.
     #[must_use]
-    pub const fn feed_count(&self) -> usize {
+    pub fn feed_count(&self) -> usize {
         self.feeds.len()
     }
 
@@ -935,7 +925,7 @@ impl FeedDriver {
         &mut self,
         host: &mut LiveSubHost,
         added: Vec<query::StoredAssertion>,
-        removed: &[query::StoredAssertion],
+        removed: Vec<query::StoredAssertion>,
     ) -> Vec<Result<FeedOutcome, FeedError>> {
         if !removed.is_empty() {
             let removed: BTreeSet<_> = removed.iter().map(assertion_identity).collect();
@@ -970,7 +960,7 @@ impl FeedDriver {
     /// changed (an authority generation moved, a graph became readable
     /// or unreadable) and the views must catch up.
     pub fn refresh_all(&mut self, host: &mut LiveSubHost) -> Vec<Result<FeedOutcome, FeedError>> {
-        self.commit(host, Vec::new(), &[])
+        self.commit(host, Vec::new(), Vec::new())
     }
 }
 
@@ -1043,7 +1033,7 @@ impl SyncFeedDriver {
     }
     /// Number of registered feeds.
     #[must_use]
-    pub const fn feed_count(&self) -> usize {
+    pub fn feed_count(&self) -> usize {
         self.feeds.len()
     }
     /// Registers `feed` (or refreshes an existing `vis_key`) against `source`.
@@ -1962,8 +1952,8 @@ mod tests {
         }
     }
 
-    /// Regression test (Wave 1 Challenger 2 FAIL-1): `OverlaySource` pagination with
-    /// `row_ceiling=1` must retract `e_rem` and `n_rem` without leaking dead join row ("a", "a").
+    /// Regression test (Wave 1 Challenger 2 FAIL-1): OverlaySource pagination with
+    /// row_ceiling=1 must retract [e_rem, n_rem] without leaking dead join row ("a", "a").
     #[test]
     fn refresh_delta_batch_overlay_pagination_retracts_cleanly() {
         let g1 = LogicalGraphId::new([1u8; 32]);
@@ -2250,7 +2240,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(ret.withdrawn, 2);
-        assert_eq!(f2.rows(), [] as [(std::vec::Vec<u8>, usize); 0]);
+        assert!(f2.rows().is_empty());
 
         // Cross-batch colliding add + other retract (W2-FAIL 3).
         let mut f3 = QueryFeed::new(&[2u8; 32], q2, 100);
@@ -2276,7 +2266,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(cross.withdrawn, 1);
-        assert_eq!(f3.rows(), [] as [(std::vec::Vec<u8>, usize); 0]);
+        assert!(f3.rows().is_empty());
 
         // Single-pattern colliding add and retract (W2-FAIL 2).
         let q1 = Query {
@@ -2316,7 +2306,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(removed.withdrawn, 2);
-        assert_eq!(f1.rows(), [] as [(std::vec::Vec<u8>, usize); 0]);
+        assert!(f1.rows().is_empty());
 
         // Single-pattern cross-graph colliding support where non-matching sibling is returned first (W2-FAIL 4).
         let qx = Query {

@@ -146,7 +146,6 @@ export function movement(p, api = {}) {
     if (air || fall || !chairAt(p, [o]) || !canSitFrom(p, o)) return
     seated = o; perch = null; vx = 0; vy = 0; coasting = false
     p.moving = false; p.emote = 'sit'
-    p.facing = o.facing || 's'
     p.seat = o.facing ? { x: o.x, y: o.y, facing: o.facing } : { x: o.x, y: o.y }
   }
   function stand() {
@@ -342,13 +341,8 @@ export function movement(p, api = {}) {
     p.moving = safeDt > 0 && travelled > safeDt
     if (p.moving && !airborne) stride = (stride + travelled / 84) % 1
     if (p.moving) {
-      const mag = Math.hypot(vx, vy)
-      const faceDir = mag > RUN_SPEED + 1 ? vx / mag : x
-      const vertDir = mag > RUN_SPEED + 1 ? vy / mag : y
+      const faceDir = Math.hypot(vx, vy) > RUN_SPEED + 1 ? vx / Math.hypot(vx, vy) : x
       if (Math.abs(faceDir) > .15) p.face = Math.sign(faceDir)
-      if (vertDir < -.35 && Math.abs(vertDir) >= Math.abs(faceDir)) p.facing = 'n'
-      else if (vertDir > .35 && Math.abs(vertDir) >= Math.abs(faceDir)) p.facing = 's'
-      else if (Math.abs(faceDir) > .15) p.facing = faceDir < 0 ? 'w' : 'e'
     }
     // Feet can land on a low tabletop, then walk off either edge. A
     // grounded approach still collides with the base, even at full sprint.
@@ -373,7 +367,6 @@ export function movement(p, api = {}) {
     stride: () => stride,
     speed: () => Math.hypot(vx, vy),
     sprinting: () => Math.hypot(vx, vy) > RUN_SPEED + 1,
-    resetMotion: () => { vx = 0; vy = 0; air = 0; fall = 0; perch = null; jumpRun = false; p.jump = 0; p.moving = false },
     rngSeed: () => rngSeed,
     simTimeSec: () => simTimeSec,
   }
@@ -413,7 +406,7 @@ export function createTapWalk(p){
   }
   return {set,cancel,steer,afterStep,target:()=>target}
 }
-const CATALOG_META_FIELDS = ['surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','tags','category','primaryGenre','image','screenshot']
+const CATALOG_META_FIELDS = ['surface','qualityScore','qualityTier','hasReplayOverlay','hasProgression','graphIntegrated','featured','verified','playable','degraded','cabinetIcon','genres','category','primaryGenre','image','screenshot']
 const CATEGORY_PRIMARY_GENRE = Object.freeze({
   game: 'arcade',
   tool: 'productivity',
@@ -421,24 +414,6 @@ const CATEGORY_PRIMARY_GENRE = Object.freeze({
   social: 'social',
   simulation: 'simulation',
   platform: 'platform',
-  'arcade-action': 'arcade',
-  'puzzle-logic': 'puzzle',
-  'tabletop-cards': 'tabletop',
-  simulations: 'simulation',
-  'strategy-roguelikes': 'strategy',
-  finance: 'calculator',
-  'home-everyday': 'everyday-tool',
-  'dev-electronics': 'dev-tool',
-  'notes-productivity': 'productivity',
-  'reference-tools': 'utility',
-  'viewers-media': 'utility',
-  platforms: 'platform',
-  'cartridge-machine': 'programming',
-  'cartridge-machines': 'programming',
-  'fixture-subset': 'simulation',
-  'examples-fixtures': 'simulation',
-  tools: 'productivity',
-  community: 'social',
 })
 const FALLBACK_GENRES = Object.freeze({
   rally: ['arcade', 'racing'],
@@ -479,18 +454,16 @@ function derivePrimaryGenre(o){
   const firstGenre=Array.isArray(o?.genres)&&typeof o.genres[0]==='string'?o.genres[0].trim().toLowerCase():''
   if(firstGenre)return firstGenre
   const cat=typeof o?.category==='string'?o.category.trim().toLowerCase():''
-  if(Object.hasOwn(CATEGORY_PRIMARY_GENRE,cat))return CATEGORY_PRIMARY_GENRE[cat]
-  const kind=typeof o?.kind==='string'?o.kind.trim().toLowerCase():''
-  return Object.hasOwn(CATEGORY_PRIMARY_GENRE,kind)?CATEGORY_PRIMARY_GENRE[kind]:'arcade'
+  return Object.hasOwn(CATEGORY_PRIMARY_GENRE,cat)?CATEGORY_PRIMARY_GENRE[cat]:'arcade'
 }
 export function catalog(listings){
   const first='rally driftline aurora-reach sky-courier asteroids comet-rally cave-copter bricks brass-darts artillery-wind checkers chess backgammon bridge battleship crank-castle burrow-bell dockyard-dash domino-topple falling-sand-lab garden freecell connect-four ant-colony-sim'.split(' ')
   const items=new Map([['rally',{id:'rally',title:'Rally',...fallbackMeta('rally')}]])
   for(const o of listings){
-    if(o.namespace==='id'&&!o.hidden&&o.id!=='rally'&&o.id!=='super'&&/^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|system|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/.test(o.launch)){
+    if(o.namespace==='id'&&!o.hidden&&o.id!=='rally'&&o.id!=='super'&&/^\/try\/(?:(?:player|reach|live|haven|realms|sprites|services|platforms|tables|crew|signal|flight|graph|peers)\/|#[a-z0-9-]+$|$)/.test(o.launch)){
       const item={id:o.id,title:o.title,launch:o.launch}
       for(const field of CATALOG_META_FIELDS) if(o[field]!==undefined) item[field]=o[field]
-      if(typeof item.primaryGenre!=='string'||!item.primaryGenre.trim()) item.primaryGenre=derivePrimaryGenre(o)
+      if(item.primaryGenre===undefined) item.primaryGenre=derivePrimaryGenre(o)
       items.set(o.id,item)
     }
   }

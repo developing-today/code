@@ -1,4 +1,9 @@
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    missing_docs
+)]
 
 use id_core::residency::{
     Decision, DenyReason, Evidence, EvidenceVerifier, Hop, Jurisdiction, Plane, Policy, ResourceId,
@@ -31,10 +36,7 @@ fn residency_evaluate_unscoped_allows_without_evidence() {
         valid: true,
         revoked: false,
     };
-    assert_eq!(
-        evaluate(&Scope::Unscoped, &[hop], 100, &verifier),
-        Decision::Allow
-    );
+    assert_eq!(evaluate(&Scope::Unscoped, &[hop], 100, &verifier), Decision::Allow);
     assert_eq!(Plane::ALL.len(), 4);
 }
 
@@ -80,10 +82,7 @@ fn residency_evaluate_scoped_enforces_evidence_and_expiry() {
         resource: ResourceId("store-eu".to_owned()),
         evidence: Some(&evidence),
     };
-    assert_eq!(
-        evaluate(&scope, &[valid_hop.clone()], 500, &verifier),
-        Decision::Allow
-    );
+    assert_eq!(evaluate(&scope, &[valid_hop.clone()], 500, &verifier), Decision::Allow);
     assert_eq!(
         evaluate(&scope, &[valid_hop], 1_001, &verifier),
         Decision::Deny(vec![DenyReason::Expired(Plane::Storage)])

@@ -13,9 +13,8 @@
 //!
 //! The workloads and the surface each one measures:
 //!
-//! - `guest_replay` — replaying N committed input events: `WorldCore::restore`
-//!   over a journal of N `Committed` input events (committed chat is applied
-//!   to core state directly and never replayed; #1403), then the restored
+//! - `guest_replay` — replaying N committed events: `WorldCore::restore`
+//!   over a journal of N `Committed` chat events, then the restored
 //!   `replay` events are pushed through a `WorldProgram` (an in-process
 //!   counting guest). The wasm sandbox replay path is environment-gated
 //!   (it needs the nix-built host), so this measures the host-side replay
@@ -95,9 +94,7 @@
 //!   tier being run — the 100x tier holds more concurrent active leases
 //!   than the 1,024 default; see #16266), and
 //!   `ID_BENCH_MW_GUEST_BURN_CONCURRENCY` (the guest burn bound; unset
-//!   keeps the auto-sized default; see #19350), and
-//!   `ID_BENCH_MW_JOURNAL_ACK_MODE` (`sync` default, `batched`, `async`;
-//!   see `src/bench_ack_mode.rs`, #557). After the
+//!   keeps the auto-sized default; see #19350). After the
 //!   timed load it also
 //!   prints one `profile many_worlds ...` line aggregating the world
 //!   actors' own metrics (journal-append and command latency histograms,
@@ -2111,12 +2108,6 @@ use load_workloads::{
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    if args
-        .get(1)
-        .is_some_and(|arg| arg == "--stress-mem-phase-worker")
-    {
-        return stress::run_stress_mem_phase_worker(&args[2..]);
-    }
     let quick = args.iter().any(|arg| arg == "--quick");
     let only = args
         .iter()

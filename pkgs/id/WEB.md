@@ -9,9 +9,7 @@ A browser-based UI for the `id` P2P file sharing CLI, featuring collaborative te
 nix develop
 
 # Build web assets
-just web
-# or:
-just web-assets
+just web-build
 
 # Build and run with web interface on port 3000
 just serve
@@ -77,12 +75,10 @@ The Nix dev shell provides all required tools:
 
 ```bash
 # Build for production (minified)
-just web
-# or:
-just web-assets
+just web-build
 
 # Watch mode for development
-just web-assets-dev
+just web-dev
 ```
 
 ### Project Structure
@@ -115,36 +111,24 @@ web/
                           # the directory itself is tracked with a .gitkeep)
 
 crates/id-web/src/
-├── lib.rs                # Crate root and public module exports
-├── routes.rs, routes/    # Router construction (Explorer, per-app, program-only) and file CRUD handlers
+├── lib.rs                # Router construction (Explorer, per-app, program-only)
+├── routes.rs, routes/    # Axum route handlers (file CRUD, tags, rename, copy)
 ├── security.rs           # Host allow-list, Origin check, token gate (every route)
-├── collab.rs, collab/    # WebSocket collaboration server
-├── collab_steps.rs       # Rust ProseMirror step validator
+├── collab.rs             # WebSocket collaboration server
 ├── tags_ws.rs            # WebSocket tag change broadcast
-├── world_ws.rs           # World session bridge WebSocket and HTTPS session fallback
-├── world_ws_profile.rs   # id.postcard.v1 profile negotiation and TLV enforcement for world_ws
-├── world_locks.rs        # World admission locks and subject tag HTTP routes (/api/world/{world}/locks*, /tags*)
+├── world_ws.rs           # World session bridge WebSocket
 ├── templates.rs          # HTML template rendering
 ├── assets.rs             # rust-embed static serving
 ├── content_mode.rs       # Content type detection
 ├── markdown.rs, markdown/ # Markdown rendering with syntax highlighting
 ├── home.rs               # Home page and feed
-├── default_home/, default_home_routes/ # Default home, hosting console, viewer, and app surface routes
 ├── explore.rs            # Script-free directory explorer (/explore)
-├── registry.rs           # Signed public registry read routes (/api/registry/*)
-├── gallery.rs            # Program gallery routes (/api/gallery/*)
+├── gallery.rs            # Program gallery routes
 ├── runs.rs               # POST /v1/runs: argv parity, SSE output, app loader
 ├── sessions.rs           # /v1/sessions: event log, input frames, replay, socket
 ├── presentation.rs       # App assets, offline bundles, single-file HTML
 ├── groups.rs             # Groups page
 ├── identity.rs           # Web client identity routes
-├── login_http.rs         # Optional keyless-custody CBOR login router (not in default router)
-├── admission.rs          # Admission checks
-├── idempotency.rs        # Idempotency key handling
-├── problem.rs            # RFC 9457 Problem Details responses
-├── remote_access.rs      # Remote access helpers
-├── sender_constrained.rs # Sender-constrained token helpers
-├── wss_https.rs          # WSS/HTTPS carrier helpers
 ├── seitan.rs             # Seitan admission (invite / admit)
 ├── transport_ad.rs       # Transport advertisement document
 └── app_interface.rs      # Per-app interface surface
@@ -155,23 +139,22 @@ e2e/
     ├── autosave.spec.ts               # 7 autosave tests
     ├── basic.spec.ts                  # 20 UI fundamental tests
     ├── editor-features.spec.ts        # 49 editor feature tests (syntax, lines, wrap, search, etc.)
-    ├── explorer-small-screen.spec.ts  # 1 small-screen explorer layout test
-    ├── file-batch.spec.ts             # 2 bulk file operation tests
+    ├── explorer-small-screen.spec.ts  # 1 small-screen file explorer test
+    ├── file-batch.spec.ts             # 2 batch file operation tests
     ├── file-create-ready.spec.ts      # 2 file creation readiness tests
     ├── file-operations.spec.ts        # 20 tag CRUD, rename, copy, delete, search, theme tests
     ├── hosting-persistence.spec.ts    # 1 hosting persistence test
     ├── navigation.spec.ts             # 17 settings, peers, SPA nav, browser history tests
-    ├── offline-drafts.spec.ts         # 1 offline draft persistence test
-    ├── offline-service-worker.spec.ts # 3 service worker offline-shell tests
-    ├── route-helpers.ts               # Shared Playwright route helpers
+    ├── offline-drafts.spec.ts         # 2 offline draft tests
+    ├── offline-service-worker.spec.ts # 3 offline service worker tests
     └── websocket.spec.ts              # 22 WS + collaboration tests
 ```
 
 ### Justfile Commands
 
 ```bash
-just web-assets          # Build web assets with Bun (alias: just web)
-just web-assets-dev      # Watch mode for development
+just web-build           # Build web assets with Bun
+just web-dev             # Watch mode for development
 just build               # Build Rust with embedded web UI
 just serve               # Build and run with web on port 3000
 just test-e2e            # Run Playwright tests (chromium + firefox)
@@ -296,14 +279,8 @@ Three DaisyUI terminal-inspired themes with `#000000` black backgrounds. Switch 
 
 ## API Routes
 
-The core router in `crates/id-web/src/routes.rs` (`create_router_inner`) registers
-46 direct paths (52 method bindings) and merges the world bridge (`world_routes_at`,
-18 paths / 22 method bindings), program gallery (8 paths), program registry (4 paths),
-and runs/sessions/presentation surface (9 paths) — 85 paths and 95 method bindings
-across the tables below, plus `default_home_routes()` (backup API, hosting console,
-viewers, and app surfaces). The separate program-only router (`create_program_router`,
-one listener pinned to one world) registers 21 paths with 25 method bindings
-(`/`, `/sw.js`, `/assets/{*path}`, plus the 18-path `world_routes_at` surface).
+The main router registers 54 paths with 58 method bindings; a second,
+program-only router (one listener pinned to one world) registers 10 more.
 
 ### Pages
 
@@ -311,6 +288,7 @@ one listener pinned to one world) registers 21 paths with 25 method bindings
 | ----------------------------------------- | --------- | ------------------------------------------------------- |
 | `/`                                       | GET       | Index / home: world list, tagged documents, global chat |
 | `/.well-known/id-transport-advertisement` | GET       | Transport advertisement document                        |
+| `/sw.js`                                  | GET       | Service worker script for offline support               |
 | `/files`                                  | GET       | File browser page                                       |
 | `/world`                                  | GET       | World page (the hosted world's adapter surface)         |
 | `/settings`                               | GET       | Settings page                                           |
@@ -335,8 +313,8 @@ one listener pinned to one world) registers 21 paths with 25 method bindings
 | `/api/blocks/remove`       | POST      | Remove a block                                            |
 | `/api/talk/threads`        | GET, POST | A group's thread lines / sign a step (#7849)              |
 | `/api/talk/threads/accept` | POST      | Accept a proposal (#7849)                                 |
-| `/api/talk/object`         | GET       | Talk-conversation lookup for `?object=<64-hex>` (#7849)   |
-| `/api/talk/discussions`    | GET, POST | Signed group discussions JSON API (16 KiB body limit)     |
+| `/api/talk/object`         | GET       | Fetch a talk object payload                               |
+| `/api/talk/discussions`    | GET, POST | List or create group discussions (16 KiB body limit)      |
 | `/api/save`                | POST      | Save file content                                         |
 | `/api/new`                 | POST      | Create new file                                           |
 | `/api/rename`              | POST      | Rename file (with optional archive)                       |
@@ -347,7 +325,7 @@ one listener pinned to one world) registers 21 paths with 25 method bindings
 | `/api/restore`             | POST      | Restore deleted file (404 if missing, 409 if not deleted) |
 | `/api/hard-delete`         | POST      | Permanently delete file                                   |
 | `/api/upload`              | POST      | Image upload (multipart, route-scoped body limit)         |
-| `/api/blobs/upload`        | POST      | Streaming blob upload (`DefaultBodyLimit::disable()`, O(1) RAM) |
+| `/api/blobs/upload`        | POST      | Streaming blob upload (body limit disabled)               |
 | `/api/images`              | GET       | Image listing, paged                                      |
 | `/api/tags`                | GET       | Get tags for a file                                       |
 | `/api/tags`                | POST      | Set a tag                                                 |
@@ -358,44 +336,21 @@ one listener pinned to one world) registers 21 paths with 25 method bindings
 | `/api/identity/name`       | POST      | Update the identity display name                          |
 | `/api/seitan/invite`       | POST      | Seitan admission: create an invite                        |
 | `/api/seitan/admit`        | POST      | Seitan admission: admit with an invite                    |
-| `/sw.js`                   | GET       | Offline-shell service worker (#13918), root scope         |
 | `/assets/{*path}`          | GET       | Static assets                                             |
-
-### Backup API (`IDBUNDLE/2`)
-
-Mounted by `crates/id-web/src/default_home_routes/persistence_backup/` (`verify` and `restore` cap raw `IDBUNDLE/2` HTTP uploads at 16 MiB):
-
-| Route                            | Method | Description                                                                            |
-| -------------------------------- | ------ | -------------------------------------------------------------------------------------- |
-| `/api/backup/create`             | POST   | Create a verified `IDBUNDLE/2` backup archive                                          |
-| `/api/backup/list`               | GET    | List stored backup archives                                                            |
-| `/api/backup/{backup_id}/download` | GET  | Download a stored `IDBUNDLE/2` backup archive                                          |
-| `/api/backup/{backup_id}`        | DELETE | Delete a stored backup archive                                                         |
-| `/api/backup/verify`             | POST   | Verify an uploaded `IDBUNDLE/2` archive (optional `?store=1` to persist in catalog)    |
-| `/api/backup/restore`            | POST   | Atomically restore an `IDBUNDLE/2` archive (optional `?no_auto_pin=1` host sovereignty) |
 
 ### World bridge
 
 | Route                  | Method    | Description                                              |
 | ---------------------- | --------- | -------------------------------------------------------- |
-| `/api/world/grant-page`                        | POST        | Map client baseline store to fixed-text grant page       |
-| `/api/world/invite`                            | POST        | Mint a world guest invite                                |
-| `/api/world/current-release`                   | GET         | Current world release metadata                           |
-| `/api/world/current-release/module`            | GET         | Current world release module bytes                       |
-| `/api/world/host-view`                         | GET         | Host view: snapshot, surface, and paged records          |
-| `/api/world/metrics`                           | GET         | World host metrics                                       |
-| `/api/world/directory`                         | GET, POST   | Directory read / signed directory write action           |
-| `/api/world/{world}/locks`                     | GET         | List world locks                                         |
-| `/api/world/{world}/locks/{verb}`              | PUT, DELETE | Set or clear a world lock for a verb                     |
-| `/api/world/{world}/locks/{verb}/test/{subject}` | GET       | Test whether a subject passes a world lock               |
-| `/api/world/{world}/tags/{subject}/{tag}`      | PUT, DELETE | Add or remove a world subject tag                        |
-| `/explore`                                     | GET         | Script-free HTML directory explorer (forms only)         |
-| `/explore/login`                               | POST        | Explorer login (admin token for the `id_explore` cookie) |
-| `/explore/act`                                 | POST        | Explorer directory action                                |
-| `/invite`                                      | GET         | Invite landing page                                      |
-| `/id/session/{id}`                             | POST, DELETE | HTTPS fallback carrier: batch client frames / close     |
-| `/id/session/{id}/stream`                      | GET         | HTTPS fallback carrier: SSE server-to-client frame stream |
-| `/ws/world`                                    | WS          | World session bridge (default socket path)               |
+| `/api/world/invite`    | POST      | Mint a world guest invite                                |
+| `/api/world/host-view` | GET       | Host view: snapshot, surface, and paged records          |
+| `/api/world/metrics`   | GET       | World host metrics                                       |
+| `/api/world/directory` | GET, POST | Directory read / signed directory write action           |
+| `/explore`             | GET       | Script-free HTML directory explorer (forms only)         |
+| `/explore/login`       | POST      | Explorer login (admin token for the `id_explore` cookie) |
+| `/explore/act`         | POST      | Explorer directory action                                |
+| `/invite`              | GET       | Invite landing page                                      |
+| `/ws/world`            | WS        | World session bridge (default socket path)               |
 
 ### Program gallery
 
@@ -411,20 +366,6 @@ Every gallery route answers 404 unless a gallery was wired in with
 | `/api/gallery/collections`                   | GET    | Operator-signed featured collections                                                                             |
 | `/api/gallery/collections/{operator}/{name}` | GET    | One collection                                                                                                   |
 | `/api/gallery/transparency`                  | GET    | Removals, refusals and reinstatements                                                                            |
-| `/api/gallery/tombstones`                    | GET    | Author-signed unpublish tombstones                                                                               |
-
-### Program registry
-
-Every registry route answers 404 unless the serving process wired signed
-registry lists in with `--registry-list` (optionally filtered with
-`--registry-key`).
-
-| Route                           | Method | Description                                            |
-| ------------------------------- | ------ | ------------------------------------------------------ |
-| `/api/registry/worlds`          | GET    | Browse and search worlds across loaded registry lists  |
-| `/api/registry/worlds/{world}`  | GET    | World detail with every loaded list's standing         |
-| `/api/registry/lists`           | GET    | Loaded signed registry lists and attribution order     |
-| `/api/registry/counters`        | GET    | Aggregate registry request counters                    |
 
 ### Runs
 
@@ -515,12 +456,12 @@ just test-unit
 
 ### E2E Tests
 
-Playwright tests run against both Chromium and Firefox (145 tests across 12 spec files × 2 browsers = 290 total):
+Playwright tests run against both Chromium and Firefox (138 tests × 2 browsers = 276 total):
 
 ```bash
-just test-e2e          # Both browsers (290 tests)
-just test-e2e-chromium # Chromium only (145 tests)
-just test-e2e-firefox  # Firefox only (145 tests)
+just test-e2e          # Both browsers (276 tests)
+just test-e2e-chromium # Chromium only (138 tests)
+just test-e2e-firefox  # Firefox only (138 tests)
 ```
 
 Tests cover: home page elements, file creation, editor features (syntax highlighting, line numbers, word wrap, find/replace, go-to-line, active line, tab indentation), navigation, themes, WebSocket connection/disconnect/reconnect, collaborative editing, multi-user scenarios, tag CRUD, file rename/copy/delete, search filtering.
@@ -537,7 +478,7 @@ Browser paths are configured via environment variables for nix compatibility:
 Ensure web assets are built before compiling Rust:
 
 ```bash
-just web-assets && cargo build --features web
+just web-build && cargo build --features web
 ```
 
 ### WebSocket connection failed

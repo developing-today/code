@@ -6,11 +6,11 @@ Pure multi-platform Roc app for ISO/IEC 18004 QR encoding/decoding (`packages/id
 
 From `app.toml`:
 
-- **App ID / Version / Route:** `qr` (`version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/qr`)
+- **App ID / Route:** `qr` at `/qr`
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `semantic`, `line_mode = true`
 - **WASM bundle:** `web/qr-web.wasm`
-- **Purity / Permissions:** `pure`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"` and includes 9 inline `expect` checks)
+- **Purity / Permissions:** `pure`, `permissions = []` (`wants` returns `"{}"`)
 
 ## Capabilities & Invariants
 
@@ -55,15 +55,3 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/qr/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/qr/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/qr/stdio/build.sh
 ```
-
-## Host ABI & Platform Contracts
-
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
-- **Platform bindings**:
-  - `program/main.roc` — binds `App.program` to the `roc-world` platform.
-  - `web/main.roc` — binds `App.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/qr-web.wasm"`).
-  - `stdio/main.roc` — binds `App.stdio_program` to the `roc-stdio` platform.
-- **Manifest & capability parity (`app.toml` vs `core/App.roc`)**:
-  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
-  - `purity = "pure"`, `permissions = []`.
-  - `wants` (`core/App.roc:134-135`) returns `"{}"` unconditionally (`wants = |_model| "{}"`; verified by `expect` at line 1338), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.

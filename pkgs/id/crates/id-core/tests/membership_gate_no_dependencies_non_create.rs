@@ -9,7 +9,7 @@ use p2panda_auth::Access;
 use p2panda_auth::group::{GroupAction, GroupMember};
 use p2panda_core::Hash;
 
-const fn key(n: u8) -> AuthId {
+fn key(n: u8) -> AuthId {
     AuthId::Key([n; 32])
 }
 
@@ -51,7 +51,7 @@ fn all_non_create_actions_without_dependencies_are_rejected() {
 
     for (idx, action) in actions.into_iter().enumerate() {
         let op = AuthOperation {
-            id: Hash::digest([30 + u8::try_from(idx).unwrap()]),
+            id: Hash::digest([30 + idx as u8]),
             author: key(1),
             authorization_actor: None,
             dependencies: vec![],

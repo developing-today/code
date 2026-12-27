@@ -30,15 +30,12 @@ import { CONSUMER_SCHEMA } from "./log-consumers.ts";
 import {
   D1_RANGE_INDEX_SCHEMA,
   EVENT_COUNT_READ,
-  RANGE_TOTAL_SCHEMA,
-  RANGE_TOTAL_SEED,
   EVENT_COUNT_SCHEMA,
   RANGE_REBUILD_AUTHORS,
   DEFAULT_WAITING_LIMITS,
   RANGE_BUCKET_SHIFT,
   type HeldEvent,
   type IngestOutcome,
-  type PullWindow,
   type RangeBucket,
   type WaitingLimits,
 } from "./bridge-store.ts";
@@ -370,8 +367,6 @@ export const D1_BRIDGE_SCHEMA: readonly string[] = [
   // has an exact (empty) index, so it is marked ready there, with any
   // stale buckets cleared in the same transaction.
   ...D1_RANGE_INDEX_SCHEMA,
-  // #31321: the whole index in one row, for an in-sync session's open.
-  ...RANGE_TOTAL_SCHEMA,
   `DELETE FROM bridge_range_buckets
     WHERE NOT EXISTS (SELECT 1 FROM bridge_range_index_state WHERE k = 'ready')
       AND NOT EXISTS (SELECT 1 FROM bridge_events) AND NOT EXISTS (SELECT 1 FROM bridge_proof_headers)
@@ -998,19 +993,12 @@ export class D1BridgeStore {
    * at most `maxEvents` of them. Frontiers are the resumption
    * mechanism: a caller that lost its state passes none and replays
    * from the start. */
-  async eventsFrom(
-    positions: ReadonlyMap<string, number>,
-    maxEvents: number,
-    window: PullWindow = {},
-  ): Promise<D1EventPage> {
+  async eventsFrom(positions: ReadonlyMap<string, number>, maxEvents: number): Promise<D1EventPage> {
     if (!Number.isSafeInteger(maxEvents) || maxEvents < 1) {
       throw new Error("maxEvents must be a positive integer");
     }
     const events: D1StoredEvent[] = [];
-    // #31335: only the caller's window, and whether any author lies
-    // past it, which the caller then pulls with the next window.
-    const tops = await this.syncTops(window.from, window.until);
-    const beyond = window.until === undefined ? false : await this.anyAuthorFrom(window.until);
+    const tops = await this.syncTops();
     // An author the caller already holds through its highest entry
     // has nothing to send: it is not read at all (#22870's sync note).
     const wanted: { author: string; from: number; estimate: number }[] = [];
@@ -1060,27 +1048,18 @@ export class D1BridgeStore {
         if (events.length === maxEvents) {
           // The page is full exactly at this author's end; anything a
           // later author holds beyond its frontier is still more.
-          return { events, more: beyond || anyBeyond(tops, positions, author) };
+          return { events, more: anyBeyond(tops, positions, author) };
         }
       }
     }
-    return { events, more: beyond };
-  }
-
-  /** Whether the store knows any author at or after `from`. */
-  private async anyAuthorFrom(from: string): Promise<boolean> {
-    const row = await this.db
-      .prepare(`SELECT 1 AS x FROM (${KNOWN_AUTHORS}) a WHERE a.author >= ? LIMIT 1`)
-      .bind(from)
-      .first();
-    return row !== null;
+    return { events, more: false };
   }
 
   /** Each author's highest sequence number across the sync set
    * (stored events, proof headers, waiting events), in author order.
    * One query, so a pull costs one read per author that has
    * something to send, not one per author it knows. */
-  private async syncTops(from?: string, until?: string): Promise<Map<string, number>> {
+  private async syncTops(): Promise<Map<string, number>> {
     // Per-author MAX on each table's (author, seq) index: a seek per
     // author, not a scan of every event. -1 marks an author with no
     // entry, which no frontier can be behind.
@@ -1090,9 +1069,9 @@ export class D1BridgeStore {
            COALESCE((SELECT MAX(seq) FROM bridge_events e WHERE e.author = a.author), -1),
            COALESCE((SELECT MAX(seq) FROM bridge_proof_headers p WHERE p.author = a.author), -1),
            COALESCE((SELECT MAX(seq) FROM bridge_waiting w WHERE w.author = a.author), -1)) AS top
-         FROM (${KNOWN_AUTHORS}) a WHERE a.author >= ? AND (? IS NULL OR a.author < ?) ORDER BY a.author`,
+         FROM (${KNOWN_AUTHORS}) a ORDER BY a.author`,
       )
-      .bind(from ?? "", until ?? null, until ?? null)
+      .bind()
       .all<{ author: unknown; top: unknown }>();
     return new Map(results.map((r) => [String(r.author), Number(r.top)]));
   }
@@ -1254,8 +1233,6 @@ export class D1BridgeStore {
     return {
       async: true,
       rangeBuckets: () => this.rangeBuckets(),
-      rangeBucketsWithin: (from, to) => this.rangeBucketsWithin(from, to),
-      rangeTotal: () => this.rangeTotal(),
       bucketKeysMany: (pairs) => this.bucketKeysMany(pairs),
     };
   }
@@ -1285,51 +1262,6 @@ export class D1BridgeStore {
       start = end;
     }
     await this.db.prepare("INSERT OR IGNORE INTO bridge_range_index_state (k) VALUES ('ready')").bind().run();
-  }
-
-  /** The count and fingerprint of the whole range index, from its kept
-   * row (#31321), seeded from the buckets first if it is missing. */
-  async rangeTotal(): Promise<{ count: number; fp: [number, number, number, number] }> {
-    const read = () =>
-      this.db
-        .prepare("SELECT count, fa, fb, fc, fd FROM bridge_range_total WHERE k = 1")
-        .bind()
-        .first<{ count: unknown; fa: unknown; fb: unknown; fc: unknown; fd: unknown }>();
-    let row = await read();
-    if (row === null) {
-      await this.db.prepare(RANGE_TOTAL_SEED).bind().run();
-      row = await read();
-    }
-    if (row === null) throw new Error("the range total could not be seeded");
-    return { count: Number(row.count), fp: [Number(row.fa), Number(row.fb), Number(row.fc), Number(row.fd)] };
-  }
-
-  /** The range index's buckets with entries whose author is within
-   * `from`..`to` (inclusive, null for no bound), in key order: what a
-   * flight's compared ranges reach (#31321). */
-  async rangeBucketsWithin(from: string | null, to: string | null): Promise<RangeBucket[]> {
-    const where = ["count != 0"];
-    const binds: string[] = [];
-    if (from !== null) {
-      where.push("author >= ?");
-      binds.push(from);
-    }
-    if (to !== null) {
-      where.push("author <= ?");
-      binds.push(to);
-    }
-    const { results } = await this.db
-      .prepare(
-        `SELECT author, bucket, count, fa, fb, fc, fd FROM bridge_range_buckets WHERE ${where.join(" AND ")} ORDER BY author, bucket`,
-      )
-      .bind(...binds)
-      .all<{ author: unknown; bucket: unknown; count: unknown; fa: unknown; fb: unknown; fc: unknown; fd: unknown }>();
-    return results.map((r) => ({
-      author: String(r.author),
-      bucket: Number(r.bucket),
-      count: Number(r.count),
-      fp: [Number(r.fa), Number(r.fb), Number(r.fc), Number(r.fd)],
-    }));
   }
 
   /** The range index's buckets with entries, in key order. */
@@ -1384,43 +1316,17 @@ export class D1BridgeStore {
 
   /** Open fork reports, sorted by (author, seq). No branch is
    * selected: each report names both signed event ids. */
-  async conflictReports(authors?: readonly string[]): Promise<D1ConflictReport[]> {
-    type Row = { author: unknown; seq: unknown; first_id: unknown; second_id: unknown };
-    let results: Row[];
-    if (authors === undefined) {
-      ({ results } = await this.db
-        .prepare("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq")
-        .bind()
-        .all<Row>());
-    } else {
-      // Given authors, only theirs (#30230), in sorted chunks under
-      // D1's 100 bound parameters, so the chunks stay in author order.
-      const unique = [...new Set(authors)].sort();
-      results = [];
-      for (let i = 0; i < unique.length; i += 99) {
-        const chunk = unique.slice(i, i + 99);
-        const page = await this.db
-          .prepare(
-            `SELECT author, seq, first_id, second_id FROM bridge_forks WHERE author IN (${chunk.map(() => "?").join(", ")}) ORDER BY author, seq`,
-          )
-          .bind(...chunk)
-          .all<Row>();
-        results.push(...page.results);
-      }
-    }
+  async conflictReports(): Promise<D1ConflictReport[]> {
+    const { results } = await this.db
+      .prepare("SELECT author, seq, first_id, second_id FROM bridge_forks ORDER BY author, seq")
+      .bind()
+      .all<{ author: unknown; seq: unknown; first_id: unknown; second_id: unknown }>();
     return results.map((row) => {
       const author = String(row.author);
       const seq = Number(row.seq);
       const event_ids = [String(row.first_id), String(row.second_id)].sort() as [string, string];
       return { id: `fork:${author}:${seq}:${event_ids[0]}:${event_ids[1]}`, author, seq, event_ids };
     });
-  }
-
-  /** Whether any author has an applied event, as one row (#30230). */
-  async hasAppliedChain(): Promise<boolean> {
-    return (
-      (await this.db.prepare("SELECT 1 AS x FROM bridge_chains WHERE next_seq > 0 LIMIT 1").bind().first()) !== null
-    );
   }
 
   /** Whether the author's chain is frozen by a recorded fork. */

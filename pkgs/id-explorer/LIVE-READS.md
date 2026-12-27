@@ -101,37 +101,10 @@ accepts these fields but cannot enforce ordering. Hosts without secure UUID
 generation continue to send legacy commands. Server time determines
 occupancy.
 
-`/try/community/presence.mjs` also exports standalone player presence
-helpers so launches outside the Store modal iframe report activity without
-double-counting:
-
-- `isEmbeddedInStore(env = globalThis)` returns `true` only when running
-  inside `/try/store/` (checking same-origin parent pathname, `#session` +
-  `#player` frame markers, and same-origin `document.referrer`) and returns
-  `false` for top-level `/try/player/?app=...`, Android WebView, Super
-  Arcade `/try/super/` cabinet iframes, and cross-origin embeds.
-- `shouldReportPlayerPresence(env = globalThis, { appId, edition = null,
-hasOverride = false } = {})` requires `http:`/`https:`, a hosted player
-  (`data-launchpad` body attribute or `IDLaunchpadAndroid/` user agent),
-  no `edition` or `hasOverride`, and `!isEmbeddedInStore(env)`.
-- `startPlayerPresence({ appId, env, fetchImpl, setIntervalImpl,
-clearIntervalImpl, intervalMs = 30_000, apiPath = "/try/store/api",
-profilePath = "/try/player/profile", edition = null,
-hasOverride = false, now, uuid } = {})` resolves `profilePath` and runs
-  a `presenceClient` lease (`shard: 1`, 30 s renewals, keepalive `leave` on
-  `stop()`) for signed-in `u-<64 hex>` accounts (rejecting the all-zero
-  `u-000...000` guest sentinel), sends a single keepalive
-  `{ op: "open", id: appId }` POST for signed-out guests, aborts without
-  guest-open fallback on profile HTTP/JSON errors, and clears the renewal
-  timer and closes locally on non-429 4xx responses or `{ applied: false }`
-  ping acknowledgements while retrying transient 5xx/429 errors.
-
 ## Verification on Fleet
 
-Run `node --test test/refresh.test.mjs test/presence.test.mjs test/player-presence.test.mjs`
-from `pkgs/id-explorer` (`test/player-presence.test.mjs` adds five named
-oracles covering `isEmbeddedInStore`, `shouldReportPlayerPresence`, and
-`startPlayerPresence`). The deterministic tests model request timing and
+Run `node --test test/refresh.test.mjs test/presence.test.mjs` from
+`pkgs/id-explorer`. The deterministic tests model request timing and
 reconnect distribution. They do not measure a public server. With project
 dependencies, Playwright and matching browser engines installed, run
 `node test/refresh-browser.mjs` with `ID_TEST_BROWSER` set to `chromium`,

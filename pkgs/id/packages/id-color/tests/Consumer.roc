@@ -1,4 +1,3 @@
-import color.PaletteScale
 import color.Contrast
 
 Consumer := {}.{}
@@ -188,5 +187,3 @@ expect {
         _ => Bool.False
     }
 }
-
-expect PaletteScale.ramp_step(PaletteScale.rgb(0, 20, 40), PaletteScale.rgb(20, 40, 60), 1, 3) == Ok({ r: 10, g: 30, b: 50 })

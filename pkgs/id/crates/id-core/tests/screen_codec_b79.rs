@@ -70,8 +70,5 @@ fn rejects_unsupported_version_and_trailing_bytes() {
 
     let mut bad = encode_patch(&patch).unwrap();
     bad.push(0xfe);
-    assert!(matches!(
-        decode_patch(&bad),
-        Err(ScreenCodecError::TrailingBytes)
-    ));
+    assert!(matches!(decode_patch(&bad), Err(ScreenCodecError::TrailingBytes)));
 }

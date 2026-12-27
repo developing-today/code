@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use id_core::ip_evidence::{IpEvidence, IpObservation, IpVerdict, Retention, retain};
 use id_core::residency::PrivacyClass;
 
-const fn obs() -> IpObservation {
+fn obs() -> IpObservation {
     IpObservation {
         socket_ip: IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9)),
         forwarded_for: None,

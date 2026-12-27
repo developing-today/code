@@ -10,16 +10,13 @@ Run with the account-wide API token in the environment (never in a
 file in this repo):
 
     export CLOUDFLARE_API_TOKEN=...   # vault name: cloudflare.api-token-account-wide
-    export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
-    export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
-    tofu init -backend-config=/tmp/backend-r2.hcl
+    tofu init
     tofu plan
     tofu apply
 
-Remote state is stored in Cloudflare R2 via `backend "s3" {}` in
-`versions.tf` (use `tofu init -backend=false` for offline validation).
-The registrar stays Porkbun; `infra/dns` remains the Porkbun root for
-the other domains and records the nameserver move for these two.
+State is local for now (gitignored). The registrar stays Porkbun;
+`infra/dns` remains the Porkbun root for the other domains and records
+the nameserver move for these two.
 
 ## Non-destructive import inventory (`import_inventory.py`)
 
@@ -52,50 +49,60 @@ Run the unit and property-based tests:
 python3 -I infra/cloudflare/test_import_inventory.py -v
 ```
 
-## Cloudflare R2 remote backend
+## Enabling the R2 remote backend safely
 
-`versions.tf` declares `backend "s3" {}` so OpenTofu stores state in
-Cloudflare R2 (`key = "infra/cloudflare/terraform.tfstate"`), and
-`imports.tf` holds the generated `cloudflare_zone_setting` import
-blocks.
+Do **not** switch `versions.tf` away from `backend "local" {}` until
+every live resource has been imported and verified clean. Follow this
+sequence so existing local state is untouched until import succeeds:
 
-To initialize against R2 locally:
-
-1. Copy `backend-r2.hcl.example` to a gitignored `backend-r2.hcl`
-   (or `/tmp/backend-r2.hcl`) and replace `<TFSTATE_BUCKET>` and
-   `<CLOUDFLARE_ACCOUNT_ID>`. Never put `access_key` or `secret_key` in
-   the file.
-2. Supply R2 S3 credentials via environment variables and initialize:
-
-   ```sh
-   export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
-   export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
-   tofu -chdir=infra/cloudflare init -backend-config=/tmp/backend-r2.hcl
-   ```
-
-3. Before applying, verify the plan safety guard reports zero
-   destructive actions:
+1. Back up any existing local `terraform.tfstate` outside the repo.
+2. Run `import_inventory.py` (or the `import-check` mode of
+   `.github/workflows/tofu-cloudflare.yml`) and review the generated
+   `imports.tf` and `import-report.json` until `ambiguous == 0`.
+3. Copy the reviewed `imports.tf` into `infra/cloudflare/` and run
+   `tofu plan -out=tfplan` locally (still on `backend "local" {}`).
+   Verify the plan safety guard reports zero destructive actions:
 
    ```sh
-   tofu -chdir=infra/cloudflare plan -out=tfplan
    tofu -chdir=infra/cloudflare show -json tfplan > /tmp/tfplan.json
    python3 -I .github/scripts/check-tofu-plan-safe.py --plan-json /tmp/tfplan.json
    rm -f /tmp/tfplan.json
    ```
 
-In [`.github/workflows/tofu-cloudflare.yml`](../../.github/workflows/tofu-cloudflare.yml), `use_remote_backend: true`
-initializes the R2 `s3` backend with `vars.CLOUDFLARE_TFSTATE_BUCKET`
-and R2 credentials from Fleet/BWS or repo secrets, while
-`use_remote_backend: false` writes a temporary `backend_override.tf`
-with `backend "local" {}` for non-remote dry runs.
+4. Apply the import-only plan and confirm `tofu plan -detailed-exitcode`
+   returns `0` (empty plan).
+5. Create a dedicated private R2 bucket for state (for example
+   `fleet-tofu-state`) and copy `backend-r2.hcl.example` to a
+   gitignored `backend-r2.hcl` (or `/tmp/backend-r2.hcl`), replacing
+   `<TFSTATE_BUCKET>` and `<CLOUDFLARE_ACCOUNT_ID>`. Never put
+   `access_key` or `secret_key` in the file.
+6. Temporarily create a gitignored `infra/cloudflare/backend_override.tf`
+   containing:
+
+   ```hcl
+   terraform {
+     backend "s3" {}
+   }
+   ```
+
+7. Migrate state without modifying live infrastructure:
+
+   ```sh
+   export AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID"
+   export AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY"
+   tofu -chdir=infra/cloudflare init -migrate-state -backend-config=/tmp/backend-r2.hcl
+   tofu -chdir=infra/cloudflare plan -detailed-exitcode
+   ```
+
+8. Once verified empty against R2, replace `backend "local" {}` in
+   `versions.tf` with `backend "s3" {}`, remove `backend_override.tf`,
+   set repository variable `CLOUDFLARE_TFSTATE_BUCKET`, and dispatch
+   `.github/workflows/tofu-cloudflare.yml` with `use_remote_backend: true`.
 
 ## GitHub Actions workflow (`.github/workflows/tofu-cloudflare.yml`)
 
-Triggered via `workflow_call` and `workflow_dispatch` only (never
-scheduled directly). Event-driven `push: [main]` delivery and its
-`7,37 * * * *` (every 30 min UTC) missed-event recovery fallback stay
-owned by [`.github/workflows/fleet-delivery.yml`](../../.github/workflows/fleet-delivery.yml) (see
-[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md), Surface 4, `#25896`).
+Triggered via `workflow_call` and `workflow_dispatch` only (`push`
+delivery stays owned by `fleet-delivery.yml`).
 
 - **Modes**: `validate` (no credentials required), `import-check`
   (read-only Cloudflare API snapshot + `import_inventory.py`), `plan`
@@ -105,7 +112,7 @@ owned by [`.github/workflows/fleet-delivery.yml`](../../.github/workflows/fleet-
 - **Production main-only guard**: `mode=apply` on `environment=production`
   refuses to run unless the checked-out `source_ref` SHA equals
   `origin/main` HEAD.
-- **Zero-destroy guard**: [`.github/scripts/check-tofu-plan-safe.py`](../../.github/scripts/check-tofu-plan-safe.py)
+- **Zero-destroy guard**: `.github/scripts/check-tofu-plan-safe.py`
   fails closed (exit `3`) if any `resource_changes[].change.actions`
   contains `"delete"` (including replace `["delete", "create"]` /
   `["create", "delete"]`). `allow_destroy=true` is honored only on an

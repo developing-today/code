@@ -196,7 +196,7 @@ export async function showScreens(item,poster,tags,guide) {
       stage.onpointerdown = e=>{
         if (!e.isPrimary || e.button !== 0) return;
         drag = {x:e.clientX,y:e.clientY};
-        try { stage.setPointerCapture?.(e.pointerId); } catch {}
+        stage.setPointerCapture(e.pointerId);
       };
       stage.onpointerup = e=>{
         if (!drag || !e.isPrimary) return;

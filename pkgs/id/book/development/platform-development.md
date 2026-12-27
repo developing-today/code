@@ -4,14 +4,6 @@ An ID platform is the execution environment a guest can rely on: the components 
 
 The first step in developing a platform is to describe its offer. A declaration makes that offer inspectable before a guest runs. It does not grant capabilities by itself; the host's manifest and policy still determine what a particular world grants.
 
-## ID/Roc app platforms vs cartridge machine profiles
-
-Issue `#32083` establishes a hard boundary between three distinct categories in schemas, declarations, and Launchpad UI:
-
-1. **ID/Roc app execution platform (`kind = "roc-app-platform"`, `roc_app_platform = true`)**: an environment such as `roc-world`, `roc-web-wasm`, `roc-html`, `roc-stdio`, `roc-gopher`, `roc-gemini`, `roc-telnet`, or `roc-ssh` that implements the general guest/presenter/host contract (`init`/`update`/`view` plus supported `records`/`wants`/`layout`/`snapshot`/`restore` and capabilities) and runs a measured strict majority (`runnable_count * 2 > eligible_count`) of ordinary eligible catalog apps with explicit numerator/denominator and grouped exclusion reasons. Promotion is gated **solely** through `#21467` (`id-platform-conformance`: [`pkgs/id/crates/id-caps/src/conformance_kit.rs`](../../crates/id-caps/src/conformance_kit.rs), [`pkgs/id/crates/id-caps/tests/platform_conformance_kit.rs`](../../crates/id-caps/tests/platform_conformance_kit.rs), and `scripts/platform_conformance_shortfall.py`).
-2. **Cartridge machine profile / VM emulator runtime (`kind = "cartridge-machine"`, `roc_app_platform = false`)**: the 18 fixed-capability machine declarations under `pkgs/id/platforms/fantasy-console/` and 20 Contract #3 browser/Node adapters under `pkgs/id-explorer/platforms/` (`chip8`, `superchip`, `xochip`, `wasm4`, `tic80`, `uxn`, `zmachine`, `glulx`, `pico8`, `microw8`, `pyxel`, `vircon32`, `liko12`, `zzt`, `makecode-arcade`, `lowres-nx`, `nes`, `gb`, `gbc`, `gba`). These run their own supported cartridge, story, or ROM formats rather than ordinary ~8.4 MiB Plaza ABI v1 Roc catalog apps, and are never auto-promoted without `#21467` conformance evidence.
-3. **Fixture / preview / clean-room subset (`kind = "fixture-subset"`, `roc_app_platform = false`)**: preserves upstream proper system names separately from honest guest API/ISA compatibility scope (`cartridge-runtime`, `clean-room-subset`, `homebrew-subset`, `fixture-preview`).
-
 ## Start with the declaration
 
 `id-caps::platform_declaration` implements the v1 platform declaration. A declaration names a platform, its signing identity, monotonically increasing epoch, contract version, issue and optional expiry times, the components it provides, and the catalog capabilities it offers. The signed record's digest is its content address.
@@ -203,14 +195,6 @@ also fails even without `--check`.
 A zero-difference result only covers declared roles in these artifacts.
 It does not prove accessible names, action identity, keyboard focus, or what
 assistive technology announces.
-
-### Role parity is not theme parity
-
-The role preview compares the semantic roles declared by web and native preview artifacts. A matching button role does not establish that the two button styles have the same colors, visible focus, or usable contrast. The preview neither applies the portable theme cascade nor measures those visual properties.
-
-The [portable theme decision](https://github.com/developing-today/code/blob/main/doc/2026-11-10_design_id5858.md) describes themes as token data, not executable style code. It specifies a per-token priority order: viewer accessibility, viewer preference, post, board, then platform default. A layer that does not supply a token leaves lower-priority values available. For example, if a board supplies both `surface` and `on-surface`, a viewer preference can replace only `surface`; a viewer accessibility override can still replace `on-surface`. Unrecognized custom tokens are not portable roles and should not be treated as a render failure.
-
-Record the role preview and the theme check separately. For the latter, identify the actual host, resolved token values and the winning layer; then check focus visibility and foreground/background contrast in that rendered host. A green role preview alone is not evidence that the theme cascade is implemented on that host.
 
 ## Test accessibility as an interaction
 

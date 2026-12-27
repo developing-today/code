@@ -7,12 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21553`, `#21455`, `#21460`, `#21458`, `#2051`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`b8e17472fa`, 2026-12-27):** Core `id-core::graph` modules tracked in Packet **A2-C** and deduped `#21458` have landed in `pkgs/id/`:
->
-> - **Packet A2-C (`IDEA-0366`, `#23192`, curated-board intake queues):** Signed, reversible board admission (`INTAKE_DOMAIN`, `INTAKE_CONTEXT`, `INTAKE_VERSION`, `MAX_URI_BYTES`, `INTAKE_PAYLOAD_PROFILE`, `IntakeAction`, `IntakeError`, `IntakeDecision`, `DecisionFields`, `IntakePolicy`, `grant_intake_role`, `revoke_intake_role`, `sign`, `verify`) has landed in `pkgs/id/crates/id-core/src/graph/board_intake.rs` (604 lines), backed by invariant oracle tests in `pkgs/id/crates/id-core/tests/board_intake.rs` (355 lines). Playable board posts with succession saves (`IDEA-0375`) remain open.
-> - **Deduped `#21458` / `#21460` (`IDEA-0486`, live-query graph app kinds):** The first slice defining the five graph-manipulating app kinds (`DeltaKind`, `SubscriptionSpec`, `WriteLevel`, `GraphAppKind`, `AppKindSpec`, `AppKindError`, `validate_subscription`) has landed in `pkgs/id/crates/id-core/src/graph/app_kinds.rs` (257 lines).
-> - **Remaining scope:** Packets **A2-A** (`IDEA-0490`), **A2-B** (`IDEA-0363`, `IDEA-0364`), **A2-D** (`IDEA-0365`, `IDEA-0374`), **A2-E** (`IDEA-0372`, `IDEA-0376`, `IDEA-0377`), and **A2-F** (`IDEA-0367`) remain open, and the corrupted trailing indented duplicate accounting table from the initial export has been removed.
-
 ## 1. Entry Accounting Table (14 Entries)
 
 | Entry ID    | Tier | Disposition                             | Target Packet / Existing Issue / Reason                                                                                         |

@@ -630,17 +630,7 @@ without credentials · 4 bind/serve failure.
 
 ## `actions` — live exec sessions in Actions runners
 
-For `start` and `once`, an explicit `--repo` pins the workflow host.
-The default workflow for `--target-repo developing-today/code` runs on
-`developing-today/fleet`. Other targets, a custom workflow name or an
-explicit workflow ref default to `dezren39/fleet`. A rejected dispatch
-ends the attempt on that host. There is no retry under another identity.
-
-Automatic reuse requires the same host, workflow, target checkout,
-workflow and target refs, broker, task context and log visibility.
-Use an explicit handle for a session recorded before scope tracking.
-
-`fleet actions exec start [--repo OWNER/REPO] --timeout S
+`fleet actions exec start --repo OWNER/REPO --timeout S
 [--max-lifespan S] [--ref R] [--target-repo OWNER/REPO]
 [--hide-logs] [--detach] [--broker-url URL] [--context TEXT]`
 
@@ -672,24 +662,6 @@ start path (same #13765 claim, same handoff — new sessions take
 construction), run one command, exit with its code (default
 command `--timeout` 600 s). The session stays open for the next
 `once` unless `--close`.
-
-For both `run` and `once`, the number of arguments after `--`
-determines how Fleet sends the command to the runner.
-
-- One argument is a Bash script. Quote it locally so the runner
-  expands variables and handles pipelines.
-- With two or more arguments, the first names the program. Fleet
-  quotes each word for the runner's shell, preserving spaces, empty
-  arguments and literal punctuation. To supply a script with data,
-  use `bash -c` and pass the data as positional arguments.
-
-```sh
-fleet actions exec run "$handle" -- 'printf "one\ntwo\n" | wc -l'
-fleet actions exec once -- printf '<%s>\n' 'two words' '' '$(printf literal)'
-fleet actions exec run "$handle" -- bash -c 'printf "%s\n" "$1"' probe "Ada's test"
-```
-
-Keep secrets out of both forms. The runner logs command text.
 
 `fleet actions exec attach <ref>` / `fleet actions exec watch
 <ref>` — stream the session's IO after handoff (watch also

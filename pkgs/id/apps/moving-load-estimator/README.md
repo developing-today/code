@@ -5,11 +5,7 @@ List what each room holds and get the volume of the move, the van or truck size 
 - `add bedroom medium 6` adds six medium boxes to the bedroom. Items are box sizes (`small`, `medium`, `large`, `wardrobe-box`), furniture by name (enter `items` for the list), or any piece written as its size in whole centimetres, such as `200x90x85` or `200x90x85cm`, from 1 to 300 a side. The count defaults to 1.
 - `remove bedroom medium 2` takes two away, and `remove bedroom` drops the room.
 - `room bedroom` lists one room line by line; `load` goes back to the whole move.
-- `units ft` shows cubic feet first, `units m` cubic metres. `clear` empties the list and keeps the units; `reset` clears the estimate and any game but keeps the units (and is paused mid-game so it cannot wipe an estimate - `quit` the game first). `example` keeps the chosen units. Commands, items, units and sizes are case-insensitive, and `example`, `help` and `reset` work across hosts.
-
-## Challenge
-
-`challenge` starts a six-round arcade game built from the estimator's own math: box volumes in hundredths of a cubic metre, tape rolls, 25% headroom, sofas in tenths of a cubic foot, truck loads, and the worked-example bedroom. The seed picks a variant that rotates the round order and shifts every quantity, and each new game advances the seed, so answers cannot be memorised from a previous run. Answer with a bare whole number or `answer <n>`; correct answers earn 100–350 points plus a streak bonus, wrong answers cost 50 points and one of three lives (with a DANGER warning on the last life), and `hint` costs 20 + 10 × round points once per round for the formula and an answer range - taken as debt against future winnings when the score cannot cover it, so a hint is never free. `next` advances after answering (points and hint prices rise each round), and after game over it starts a harder run with the quantities scaled up. Four or more wins out of six wins the game, graded S–F. The view always shows the goal/score line (wins, streak, lives and any debt) and a declared `Buttons:` row listing exact command strings that work in the current state - answer choices, `[hint]` and `[quit]` while a round is open, `[next]` once it is answered, `[challenge] [example] [items] [help] [reset]` when no game is running - so a whole game can be played by clicking. The calculator and the worked example are paused while a game runs so they cannot be used as an answer oracle, and the estimate is hidden; `quit` hands them back with the estimate intact. Snapshots carry a game in progress (validated against the states play can actually reach), while older snapshots - including first-pass challenge snapshots - restore exactly as before.
+- `units ft` shows cubic feet first, `units m` cubic metres. `clear` empties the list and keeps the units. `example`, `help` and `reset` work across hosts.
 
 ## Worked example
 
@@ -40,7 +36,7 @@ All arithmetic is in whole cubic centimetres. Cubic metres are shown to two deci
 
 ## Platforms and build
 
-`app.toml` declares `[app]` (`id = "moving-load-estimator"`, `name = "Moving Load Estimator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/moving-load-estimator"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/moving-load-estimator-web.wasm"`). In `core/App.roc:83`, `wants = |_model| "{}"` and 90 inline `expect` checks verify the volume math, vehicle classes, checklists, and the challenge game.
+`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` at route `/moving-load-estimator` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/moving-load-estimator-web.wasm"`.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -51,11 +47,3 @@ bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
-## Host ABI & Platform Contract
-
-`moving-load-estimator` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `[interfaces.web]` `mode = "adapter"` on route `/moving-load-estimator` (`wasm_bundle = "web/moving-load-estimator-web.wasm"`).
-
-- **`roc-world` native host (`program/main.roc` -> `App.program`):** exports the 10-function `RocStr` host ABI specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **`roc-web-wasm` browser host (`web/main.roc` -> `App.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **`roc-stdio` line host (`stdio/main.roc` -> `App.stdio_program`):** binds to the newline-delimited stdin/stdout host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **`wants` capability contract (`core/App.roc:83`):** returns `"{}"` (no host subscriptions or capability requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.

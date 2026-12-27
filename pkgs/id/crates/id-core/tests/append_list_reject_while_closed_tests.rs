@@ -48,9 +48,10 @@ fn reject_succeeds_while_closed_and_records_refused_state() {
         srv.own_state("r/list", &guest.verifying_key(), &h),
         Ok(Some(SubmissionState::Refused(pid)))
     );
-    assert_eq!(
-        srv.pending("r/list", &owner.verifying_key()).unwrap(),
-        [] as [&id_core::append_list::PendingSubmission; 0]
+    assert!(
+        srv.pending("r/list", &owner.verifying_key())
+            .unwrap()
+            .is_empty()
     );
 
     // After reopening, the previously refused object may be submitted again with a new id.

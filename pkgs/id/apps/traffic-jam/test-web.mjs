@@ -124,13 +124,13 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n]) {
     "Xl9",
     click(99, 99),
   ]) {
-    const before = game.records();
+    const before = game.snapshot();
     game.update(1, bad);
-    const afterBad = game.records();
-    assert.deepEqual(afterBad.rows, before.rows, `illegal command moved cars: ${bad}`);
-    assert.equal(afterBad.moves, before.moves, `illegal command spent a move: ${bad}`);
-    assert.equal(afterBad.fuel, before.fuel, `illegal command spent fuel: ${bad}`);
-    assert.notEqual(afterBad.notice, "", `illegal command gave no notice: ${bad}`);
+    assert.equal(
+      game.snapshot(),
+      before,
+      `illegal command changed state: ${bad}`,
+    );
   }
 
   const path = solve(initial.rows, initial.exit_row);
@@ -177,10 +177,9 @@ for (const seed of [0n, 1n, 2n, 3n, 4n, 5n, 6n, 7n]) {
   assert.equal(done.best[done.episode - 1], done.moves);
   assert.equal(done.app_result.outcome, "won");
   assert.match(game.view(), /X IS OUT/);
-  const after = game.records();
+  const after = game.snapshot();
   game.update(1, "Xl1");
-  assert.equal(game.records().moves, after.moves, "moves after the clear are refused");
-  assert.notEqual(game.records().notice, "", "refused move after clear explains itself");
+  assert.equal(game.snapshot(), after, "moves after the clear are refused");
   cleared += 1;
 }
 for (let i = 1; i < pars.length; i++) {

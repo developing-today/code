@@ -7,10 +7,8 @@ identity or reading evidence files; unaccounted arguments exit with status 2.
 
 import argparse
 import json
-import os
 from pathlib import Path
 import re
-import stat
 import subprocess
 import sys
 
@@ -113,7 +111,7 @@ def generate(root, selected, *, run=invoke):
     return {"schema": 1, **source, "packages": rows}
 
 
-def check(root, data, *, required=(), require_all=False):
+def check(root, data, *, required=()):
     if not isinstance(data, dict) or type(data.get("schema")) is not int or data["schema"] != 1:
         raise ValueError("unknown conformance record schema")
     if set(data) != {"schema", "revision", "roc", "packages"}:
@@ -142,13 +140,6 @@ def check(root, data, *, required=(), require_all=False):
             raise ValueError("only passing suites have aggregate test counts")
 
     statuses = {row["package"]: row["status"] for row in actual}
-    if require_all:
-        if not statuses:
-            raise ValueError("no packages in the conformance inventory")
-        gaps = [f"{name} ({status})" for name, status in statuses.items()
-                if status != "suite-passed"]
-        if gaps:
-            raise ValueError("missing passing witnesses: " + ", ".join(gaps))
     for name in required:
         if name not in statuses:
             raise ValueError(f"unknown required package: {name}")
@@ -156,7 +147,7 @@ def check(root, data, *, required=(), require_all=False):
             raise ValueError(f"{name}: required passing witness, recorded {statuses[name]}")
 
 
-def combine(root, records, *, required=(), require_all=False):
+def combine(root, records, *, required=()):
     """Union matching captures without rerunning their fixture suites."""
     combined = None
     for evidence in records:
@@ -175,7 +166,7 @@ def combine(root, records, *, required=(), require_all=False):
                 raise ValueError(f"{prior['package']}: conflicting recorded witness outcomes")
     if combined is None:
         raise ValueError("at least one conformance record is required")
-    check(root, combined, required=required, require_all=require_all)
+    check(root, combined, required=required)
     return combined
 
 
@@ -193,9 +184,9 @@ def markdown(record):
     return "\n".join(rows)
 
 
-def render_checked(root, record, *, required=(), require_all=False):
+def render_checked(root, record, *, required=()):
     """Render fresh recorded evidence without invoking consumer tests."""
-    check(root, record, required=required, require_all=require_all)
+    check(root, record, required=required)
     return markdown(record)
 
 
@@ -221,16 +212,7 @@ def reject_nonfinite_record_value(value):
 
 
 def read_record(path):
-    not_regular = f"{str(path)!r}: conformance JSON evidence must be a regular file"
-    if not stat.S_ISREG(path.stat().st_mode):
-        raise ValueError(not_regular)
-    # Nonblocking open plus a descriptor check prevents waiting on a special
-    # file substituted after stat on platforms that provide O_NONBLOCK.
-    def open_evidence(name, flags):
-        return os.open(name, flags | getattr(os, "O_NONBLOCK", 0))
-    with open(path, "rb", opener=open_evidence) as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise ValueError(not_regular)
+    with path.open("rb") as stream:
         raw = stream.read(MAX_RECORD_BYTES + 1)
     try:
         if len(raw) > MAX_RECORD_BYTES:
@@ -283,8 +265,6 @@ def parse_args(argv=None):
     for reader in (verify, render, join):
         reader.add_argument("--require-passed", action="append", default=[], metavar="PACKAGE",
                             help="Require a passing recorded witness (repeat for more packages)")
-        reader.add_argument("--require-all-passed", action="store_true",
-                            help="Require a passing recorded witness for every package in the inventory")
     args = parser.parse_args(argv)
     if args.action == "record" and args.package:
         for name in args.package:
@@ -309,17 +289,14 @@ def main(argv=None):
                 print(markdown(record))
             return record_status(record, selected)
         if args.action == "combine":
-            record = combine(ROOT, (read_record(path) for path in args.records), required=args.require_passed,
-                             require_all=args.require_all_passed)
+            record = combine(ROOT, (read_record(path) for path in args.records), required=args.require_passed)
             emit_json(record)
             return 0
         evidence = read_record(args.record)
         if args.action == "render":
-            print(render_checked(ROOT, evidence, required=args.require_passed,
-                                 require_all=args.require_all_passed))
+            print(render_checked(ROOT, evidence, required=args.require_passed))
             return 0
-        check(ROOT, evidence, required=args.require_passed,
-              require_all=args.require_all_passed)
+        check(ROOT, evidence, required=args.require_passed)
         print("Roc conformance evidence matches this revision and compiler.")
         return 0
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:

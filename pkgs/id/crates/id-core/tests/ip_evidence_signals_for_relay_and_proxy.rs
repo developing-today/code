@@ -4,7 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use id_core::ip_evidence::{ForwardTrust, IpObservation, IpVerdict, signals_for};
 
-const fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
+fn v4(a: u8, b: u8, c: u8, d: u8) -> IpAddr {
     IpAddr::V4(Ipv4Addr::new(a, b, c, d))
 }
 
@@ -33,10 +33,7 @@ fn relay_observation_yields_no_signals_even_with_trusted_proxy() {
         via_relay: true,
         observed_at: 500,
     };
-    assert_eq!(
-        signals_for(&obs, &trust, &lookup),
-        [] as [id_core::ip_evidence::IpVerdict; 0]
-    );
+    assert!(signals_for(&obs, &trust, &lookup).is_empty());
 }
 
 #[test]

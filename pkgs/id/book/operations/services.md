@@ -20,14 +20,6 @@ Serve runs until it is interrupted. The binary itself has no daemon mode and no 
 
 On the NixOS host configuration, `nixos/services/id-mail/default.nix` configures the primary `id` instance on port `3005` (`services.id.instances.primary.port = 3005`). A second demo node on laptop loopback port `3210` appears only in operator standing notes and is not configured in the repository; a fresh `id serve --web` defaults to port `3000`.
 
-## Choosing a self-hosted shape
-
-The [self-hosting decision](https://github.com/developing-today/code/issues/5975) names four intended support shapes: full system (worlds, chat and registry), worlds without chat, chat only, and registry only. These are support boundaries, not four installation recipes. Leave out a surface only when the remaining peers can still resolve the references they need and agree on identity, capabilities and a supported wire version.
-
-**Started is not interoperable.** A successful start proves the selected process can open its local state. A shared Rust library likewise does not prove compatibility with a peer. Before declaring a self-hosted shape interoperable, record the tested feature set and peer revisions, protocol version, negotiated capabilities, and matching [adapter conformance matrix](https://github.com/developing-today/code/issues/5814) result. A result for registry lookup alone does not certify world traffic, chat, another peer version or an untested direction. Mark those cells unverified until a matching test passes.
-
-The [conformance research chapter](../research/federation.md) distinguishes scripted peer fixtures from evidence involving real peer implementations.
-
 ## Data directory selection
 
 The global flags decide where a node lives, and they apply to every command, not only to `serve`:
@@ -122,7 +114,7 @@ id host export  /var/lib/id-primary/.id-worlds lobby /var/lib/id-primary/lobby.i
 - **Disk limit:** caps the bytes a world may hold on disk (journal, modules and other files, as `id host inspect` counts them). A world over its limit is not woken, by a client or by `id host start`, until the limit is raised or lifted with `off`. A live world is never paused for it.
 - **Jurisdiction and regions:** `id host jurisdiction` binds a world to a jurisdiction label, and `id host region` binds a region of a coordinator world to a shard world with the same jurisdiction. Both bindings are permanent: repeating one changes nothing, and a different label or shard is refused without changing the host file. Owner registration, handoffs and their recovery read owner jurisdictions from these bindings, never from the caller.
 - **CPU and memory limits:** come from the world's own execution profile, resolved beneath the host's ceilings; a request can only lower a bound. `id host inspect` prints them on its `run-limits` line, marked `(world request)` when the world asked for any. A guest call over its fuel or memory bound is refused and the world stays live.
-- **Egress:** outbound paths (`http.fetch`, `http.request` with host-resolved credential bindings via `--world-http-request-bindings`, #21545, and `ws.connect`/`net.connect` up to eight open sockets per world, #21547) are all bounded by the host's fetch allowlist (`--world-http-fetch-host`). A host-mode data root lists no hosts, so `id host inspect` prints `egress none` and a hosted world makes no outbound request. Where hosts are listed, `http.fetch` grants each world at most 10 fetches a minute, with 2 KiB URLs and 32 KiB responses, and both `http.fetch` and `http.request` refuse `https`-to-`http` redirect downgrades with `redirect_downgrade` (#22909, #32191).
+- **Egress:** a world's only outbound path is `http.fetch`, bounded by the host's fetch allowlist. A host-mode data root lists no hosts, so `id host inspect` prints `egress none` and a hosted world makes no outbound fetch. Where hosts are listed, each world gets at most 10 fetches a minute, with 2 KiB URLs and 32 KiB responses.
 - **Storage pressure:** `id host propose-archive <root> <asleep-bytes>` lists the asleep worlds whose archiving would bring asleep storage within that budget, least recently changed first. Pinned worlds are never proposed. It only proposes: automation never archives, so nothing changes until you run `id host archive`.
 - **Export:** the node writes the file itself, with the host key at `.id-worlds/host.key`. The path must be one the service may write, such as its state directory.
 - **Restart:** worlds recorded live are reopened after a restart, and a world that fails replay fails the start loudly.
@@ -165,8 +157,6 @@ Power events are ordinary host restarts (design §5); there is no recovery machi
 | `--topic <TOPIC>`         | see below            | Gossip topic.                                                                                                                                              |
 | `--topic-secret <SECRET>` | see below            | Gossip topic secret. The value is never printed in this book.                                                                                              |
 | `--no-default-topic`      | —                    | Ignore topic and secret from `defaults.json`; fall back to the hardcoded constants.                                                                        |
-| `--journal-gossip-store <PATH>` | off            | Open this `GraphJournalStore`, seed each named journal's maintenance records into a verified `GossipState`, serve `/id-journal-gossip/1` (`JournalGossipProtocol`), and persist admitted peer-sent witness handovers back into the store via its after-exchange hook (#32369, #32387). Requires `--journal-gossip-journal`. |
-| `--journal-gossip-journal <HEX>` | none          | 64-hex `raw-blake3-256` genesis ID of a journal to gossip over `/id-journal-gossip/1`. Repeatable. Requires `--journal-gossip-store`. |
 
 The topic defaults follow a two-step precedence (disagreement CLI-6, resolved in `crates/id-cli/src/cli/mod.rs`). Current `--help` states this directly: a stock `id serve` reads `topic` and `topic_secret` from the embedded `defaults.json` first, and falls back to the hardcoded constants `id-peer-discovery-v1` and `id-public-discovery-v1` only when `defaults.json` supplies no value or `--no-default-topic` is passed. The shipped `defaults.json` sets those same strings today, so if `defaults.json` changes, serve follows the file rather than the constants unless `--no-default-topic` is passed. The `--version` output reports which defaults source is in force, as a second line naming the file hash and mode (`append` or the built-in equivalent). The full configuration precedence is in [Configuration and environment](../reference/configuration.md).
 
@@ -188,24 +178,6 @@ With neither flag, writes from other nodes are not accepted beyond this machine'
 
 Without a gallery directory, the gallery routes answer 404. Operating the gallery (approval, removal, reinstatement) is in [Gallery, match-audit and walk](../reference/cli-gallery-walk.md).
 
-## Standalone protocol listeners
-
-Serve can expose unpacked multi-platform Roc apps (`app.toml` folders) over standalone HTML, Gopher, Gemini and Telnet listeners alongside the primary Iroh and web surfaces (`crates/id-cli/src/cli/mod.rs` `ServeArgs`, `crates/id-cli/src/commands/serve/protocols.rs`):
-
-| Flag                               | Default              | Effect                                                                                                                                                                                                                                   |
-| ---------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--apps-dir <DIR>`                 | `./apps`             | Directory containing unpacked multi-platform Roc apps (`app.toml` folders). The environment variable `ID_APPS_DIR` sets the same value.                                                                                                  |
-| `--html-port <PORT>`               | unset                | Serve standalone zero-WASM semantic HTML apps (`roc-html` via `id-platform-html`) on this port (`0` = OS-assigned ephemeral port), bound to `--bind`. The environment variable `ID_HTML_PORT` sets the same value.                         |
-| `--gopher-port <PORT>`             | unset                | Serve standalone RFC 1436 Gopher apps (`roc-gopher` via `id-platform-gopher`) on this port (`0` = OS-assigned ephemeral port), bound to `--bind`. The environment variable `ID_GOPHER_PORT` sets the same value.                         |
-| `--gemini-port <PORT>`             | unset                | Serve standalone TLS 1.2/1.3 Gemini apps (`roc-gemini` via `id-platform-gemini`) on this port (`0` = OS-assigned ephemeral port), bound to `--bind`. The environment variable `ID_GEMINI_PORT` sets the same value.                      |
-| `--telnet-port <PORT>`             | unset                | Serve standalone RFC 854/1073/1091 Telnet apps (`roc-telnet` via `id-worlds::world_telnet`) on this port (`0` = OS-assigned ephemeral port). The environment variable `ID_TELNET_PORT` sets the same value.                              |
-| `--telnet-bind <IP>`               | `--bind`             | Bind address override for the standalone Telnet listener. Non-loopback binds are refused under `#13929 Q4` unless `--telnet-allow-encrypted-overlay` is set. The environment variable `ID_TELNET_BIND` sets the same value.              |
-| `--telnet-allow-encrypted-overlay` | off                  | Explicitly permit non-loopback plaintext Telnet binds and peers when running inside an encrypted overlay tunnel (`#13929 Q4` opt-in override). The environment variable `ID_TELNET_ALLOW_ENCRYPTED_OVERLAY` sets the same flag.          |
-| `--telnet-line-mode`               | off                  | Run the standalone Telnet listener in escape-free NVT line mode (zero `0x1B` bytes). The environment variable `ID_TELNET_LINE_MODE` sets the same flag.                                                                                  |
-| `--telnet-app <APP>`               | unset                | Initial `roc-telnet` app ID selected for newly connected Telnet sessions. The environment variable `ID_TELNET_APP` sets the same value.                                                                                                  |
-
-See [Serve and standalone protocol listeners](../reference/cli-serve.md) for the full CLI reference.
-
 ## Server config and ephemeral mode
 
 | Flag                     | Default | Effect                                                                                                                                                                                                                                                                                                                                     |
@@ -217,12 +189,13 @@ An ephemeral node is the right shape for a throwaway test peer and the wrong sha
 
 ## Operator server-config and compile-cache environment
 
-Serve reads two compile-cache environment variables outside the flag parser (`ID_APPS_DIR` is bound directly to `--apps-dir` above):
+Serve reads three environment variables outside the flag parser:
 
 | Variable                           | Effect when set                                                                    |
 | ---------------------------------- | ---------------------------------------------------------------------------------- |
 | `ID_WORLD_COMPILE_CACHE_DIR`       | Directory for the shared compiled-world cache. Unset or empty disables that cache. |
 | `ID_WORLD_COMPILE_CACHE_LRU_BYTES` | Size limit for that cache. An unparsable value falls back to the default of 2 GiB. |
+| `ID_APPS_DIR`                      | Apps root for host app discovery. Unset falls back to the built-in apps root.      |
 
 For `--world-mail-command`, serve sets `ID_MAIL_TO`, `ID_MAIL_SUBJECT` and `ID_MAIL_BODY` in the child process environment. Those are outputs of serve, not settings an operator provides.
 

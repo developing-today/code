@@ -4,9 +4,6 @@ import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
 const file = new URL("./web/date-business-days-web.wasm", import.meta.url);
 const app = await WebWasmApp.instantiate(await readFile(file));
-// The button row the app adds ([example] [challenge] ...) is not part of a result.
-const resultLines = () =>
-  app.records().lines.filter((line) => !/^\[[a-z]+\]( \[[a-z]+\])*$/.test(line));
 const DAY = 86400000;
 const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const text = ms => new Date(ms).toISOString().slice(0, 10);
@@ -23,9 +20,9 @@ function step(start, n, back, holidays) {
   return t;
 }
 app.update(1, "example");
-assert.deepEqual(resultLines(), ["From: 2026-12-01 Tue", "To: 2026-12-15 Tue", "Days: 14", "Business days: 10"]);
+assert.deepEqual(app.records().lines, ["From: 2026-12-01 Tue", "To: 2026-12-15 Tue", "Days: 14", "Business days: 10"]);
 app.update(1, "add 2026-12-11 5 business");
-assert.equal(resultLines()[2], "Result: 2026-12-18 Fri");
+assert.equal(app.records().lines[2], "Result: 2026-12-18 Fri");
 const base = Date.UTC(2020, 0, 1);
 const pick = i => base + ((i * 2654435761) % 10957) * DAY;
 let tested = 0;
@@ -41,7 +38,7 @@ for (const holidayCount of [0, 3, 12]) {
   for (let i = 0; i < 300; i++) {
     const a = pick(i), b = pick(i * 31 + 7);
     app.update(1, `between ${text(a)} ${text(b)}`);
-    let lines = resultLines();
+    let lines = app.records().lines;
     const [lo, hi] = a <= b ? [a, b] : [b, a];
     const sign = a > b ? "-" : "";
     assert.equal(lines[0], "From: " + dated(a));
@@ -50,12 +47,12 @@ for (const holidayCount of [0, 3, 12]) {
     assert.equal(lines[3], "Business days: " + (count === 0 ? "0" : sign + count), `${text(a)} ${text(b)}`);
     const n = i % 40, back = i % 2 === 1;
     app.update(1, `${back ? "subtract" : "add"} ${text(a)} ${n} business`);
-    lines = resultLines();
+    lines = app.records().lines;
     assert.equal(lines[2], "Result: " + dated(step(a, n, back, holidays)), `${text(a)} ${n} ${back}`);
     const snap = app.snapshot();
     app.update(1, "reset");
     app.restore(snap);
-    assert.deepEqual(resultLines(), lines, snap);
+    assert.deepEqual(app.records().lines, lines, snap);
     tested++;
   }
 }

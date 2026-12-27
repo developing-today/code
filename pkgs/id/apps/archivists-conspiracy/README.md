@@ -16,15 +16,15 @@ Pure, zero-I/O, escape-free ASCII (`0x1B`-free, <= 78 cols) line-mode design sup
 
 `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 
-- `program/main.roc` + `program/build.sh` — `roc-world` platform entrypoint (`Game.program`).
+- `program/main.roc` — `roc-world` platform entrypoint (`Game.program`).
 - `web/main.roc` + `web/build.sh` — `roc-web-wasm` browser bundle entrypoint (`Game.program`).
-- `stdio/main.roc` + `stdio/build.sh` — `roc-stdio` native line-mode host entrypoint (`Game.stdio_program`, with `"records"` toggle).
+- `stdio/main.roc` — `roc-stdio` native line-mode host entrypoint (`Game.stdio_program`, with `"records"` toggle).
 
 ## Manifest & Capabilities
 
 `app.toml` declares app ID `archivists-conspiracy` (`name = "Archivist's Conspiracy"`, `version = "0.1.0"`, `primary_genre = "deduction"`, `genres = ["deduction", "mystery", "puzzle"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/archivists-conspiracy` (`mode = "adapter"`, `wasm_bundle = "web/archivists-conspiracy-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
 
-`game/Game.roc` emits the empty `wants` document `{}` (`wants = |_m| "{}"`).
+`game/Game.roc` emits the empty `wants` envelope `{"v":1,"subscribe":[],"requests":[]}`.
 
 ## Controls
 
@@ -42,8 +42,7 @@ Pure, zero-I/O, escape-free ASCII (`0x1B`-free, <= 78 cols) line-mode design sup
 | `clear <person>`                                | Remove a person's hypothesis row                                                    |
 | `undo`                                          | Revert last edit (`set`, `clear`, `restart`, or `load`) in active case              |
 | `hint`                                          | Non-spoiling contradiction hint (flags conflicting placed rows or next unread clue) |
-| `submit` / `check` / `accuse`                   | Verify complete grid; incomplete grids name the missing people, contradictions name the first contradicting clue ID |
-| `next`                                          | Advance to the next unsolved case; after all 3 are solved, open a fresh archive at seed + 1 (wrapping) |
+| `submit` / `check` / `accuse`                   | Verify complete grid; names the first contradicting clue ID                         |
 | `save` / `load <AC1:case:...:flag>`             | Pure per-case engine AC1 notebook checkpoint                                        |
 | `graph` / `records`                             | Toggle `id.archivists-conspiracy/v1:...` triples or raw JSON export                 |
 | `seed <0..999999>`                              | Re-open archive with a deterministic dossier seed                                   |
@@ -51,8 +50,6 @@ Pure, zero-I/O, escape-free ASCII (`0x1B`-free, <= 78 cols) line-mode design sup
 | `help` / `?` / `board` / `status`               | Toggle help or return to active deduction desk                                      |
 
 Short object aliases accepted: `clapper` (`BellClapper`), `stamp` (`SealStamp`).
-
-Every screen carries a live header (cases solved x/3, score, rows filled/required for the active case, clues inspected, attempts, hints) and a declared button row (`[Clues clues][Hint hint] [Submit submit][Undo undo] [Cases cases][Help help]`, 76 cols). Score is derived from existing state: +1000 per case solved, +10 per distinct clue inspected (re-reads cannot farm), −25 per hint, −50 per submit beyond one clean submit per case, floored at 0. Solving a case prompts `next` for the following case; solving all 3 shows a `CONSPIRACY SOLVED!` banner with a final grade (S ≥ 3000, A ≥ 2700, B ≥ 2200, else C), and `next` then starts the seed + 1 archive.
 
 ## Export & Save Schemas
 
@@ -69,7 +66,7 @@ Single-line JSON object containing:
 ### Canonical Snapshot / Restore
 
 `snapshot` emits `AC1:<seed>:<count>:<semicolon_separated_commands>`.
-`restore` validates the `AC1` header (splitting only the first 3 colons so `load AC1:case:...` commands round-trip losslessly), canonical decimal `seed < 1000000` and `count <= 2000`, replays every command from `init(seed)`, and checks `snapshot(replayed) == raw`. Any malformed or tampered input (including raw single-case `AC1:folio:...` tokens) falls back cleanly to `init(0)`.
+`restore` validates the `AC1` header (splitting only the first 3 colons so `load AC1:case:...` commands round-trip losslessly), canonical decimal `seed < 1000000` and `count <= 240`, replays every command from `init(seed)`, and checks `snapshot(replayed) == raw`. Any malformed or tampered input (including raw single-case `AC1:folio:...` tokens) falls back cleanly to `init(0)`.
 
 ## Verification
 
@@ -79,35 +76,5 @@ roc test pkgs/id/apps/archivists-conspiracy/game/main.roc
 roc check pkgs/id/apps/archivists-conspiracy/program/main.roc
 roc check pkgs/id/apps/archivists-conspiracy/web/main.roc
 roc check pkgs/id/apps/archivists-conspiracy/stdio/main.roc
-bash pkgs/id/apps/archivists-conspiracy/program/build.sh
-bash pkgs/id/apps/archivists-conspiracy/web/build.sh
-bash pkgs/id/apps/archivists-conspiracy/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app archivists-conspiracy
 ```
-
-- `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
-- `roc test pkgs/id/apps/archivists-conspiracy/game/main.roc` runs the 40 inline `expect` checks in `game/Game.roc`.
-## Host ABI & Platform Contracts
-
-- **World (`program/main.roc`)**: binds
-  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
-  (`Game.program`, 8-field record at `game/Game.roc:62-72`) targeting the
-  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
-  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
-- **Web (`web/main.roc`)**: binds
-  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
-  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
-  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
-- **Stdio (`stdio/main.roc`)**: binds
-  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
-  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio
-  platform (`roc_init`, `roc_update`, `roc_view`), driven by
-  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
-  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
-- **Capabilities (`wants`)**: `game/Game.roc:1602-1603` unconditionally returns
-  `"{}"` (zero live subscriptions or capability requests under
-  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md));
-  note the manifest-vs-code discrepancy that `app.toml` declares
-  `purity = "pure"` alongside `permissions = ["graph", "graph.read"]` even
-  though the guest emits no runtime `graph` requests (exporting triples via
-  `records` instead).

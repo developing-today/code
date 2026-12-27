@@ -69,7 +69,6 @@ pub const MAX_ADMISSION_LEASE_DURATION_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// authorizes replicas of `world_id` to admit new spectators from
 /// `issued_at_unix_ms` until `expires_at_unix_ms` (exclusive).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct AdmissionLease {
     /// Lease payload version; must equal [`ADMISSION_LEASE_VERSION`].
     pub version: u8,
@@ -86,16 +85,9 @@ pub struct AdmissionLease {
 
 impl AdmissionLease {
     /// Length of the signed admission window in milliseconds.
-    #[must_use]
-    pub const fn duration_ms(&self) -> u64 {
+    pub fn duration_ms(&self) -> u64 {
         self.expires_at_unix_ms
             .saturating_sub(self.issued_at_unix_ms)
-    }
-
-    /// Whether `now_unix_ms` falls inside `[issued_at_unix_ms, expires_at_unix_ms)`.
-    #[must_use]
-    pub const fn is_within_window(&self, now_unix_ms: u64) -> bool {
-        now_unix_ms >= self.issued_at_unix_ms && now_unix_ms < self.expires_at_unix_ms
     }
 }
 
@@ -104,7 +96,6 @@ impl AdmissionLease {
 /// and the replica checks before admitting a new spectator while the
 /// writer is unreachable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SignedAdmissionLease {
     /// The lease; every field is signed.
     pub lease: AdmissionLease,
@@ -128,9 +119,6 @@ impl SignedAdmissionLease {
         now_unix_ms: u64,
         duration_ms: u64,
     ) -> Option<Self> {
-        if world_id.trim().is_empty() || world_id.chars().any(char::is_control) {
-            return None;
-        }
         if duration_ms == 0 || duration_ms > MAX_ADMISSION_LEASE_DURATION_MS {
             return None;
         }
@@ -172,10 +160,7 @@ impl SignedAdmissionLease {
         if self.lease.source != pinned_source {
             return Err(AdmissionLeaseError::WrongSource);
         }
-        if world_id.trim().is_empty()
-            || world_id.chars().any(char::is_control)
-            || self.lease.world_id != world_id
-        {
+        if self.lease.world_id != world_id {
             return Err(AdmissionLeaseError::WrongWorld);
         }
         if self.lease.duration_ms() > MAX_ADMISSION_LEASE_DURATION_MS {
@@ -216,18 +201,9 @@ impl SignedAdmissionLease {
     }
 
     /// Milliseconds of admission window left at `now_unix_ms` (zero
-    /// before issuance or once expired), for operator staleness reporting.
+    /// once expired), for operator staleness reporting.
     pub fn remaining_ms(&self, now_unix_ms: u64) -> u64 {
-        if now_unix_ms < self.lease.issued_at_unix_ms {
-            return 0;
-        }
         self.lease.expires_at_unix_ms.saturating_sub(now_unix_ms)
-    }
-
-    /// Whether this lease's admission window has ended at `now_unix_ms`.
-    #[must_use]
-    pub const fn is_expired(&self, now_unix_ms: u64) -> bool {
-        now_unix_ms >= self.lease.expires_at_unix_ms
     }
 
     /// Domain-separated canonical encoding of every lease field: what
@@ -274,15 +250,6 @@ pub enum AdmissionLeaseError {
     /// is unreachable there is nothing to admit new spectators under.
     #[error("no admission lease held")]
     NoLease,
-}
-
-impl AdmissionLeaseError {
-    /// Whether obtaining a fresh lease on resync (or waiting for clock
-    /// alignment) can clear this refusal without reconfiguring the replica.
-    #[must_use]
-    pub const fn is_resync_recoverable(&self) -> bool {
-        matches!(self, Self::Expired | Self::NoLease | Self::NotYetValid)
-    }
 }
 
 /// The policy-B gate a served replica applies at spectator admission
@@ -340,48 +307,8 @@ impl ReplicaAdmissionGate {
 
     /// Whether `participant_id` counts as an existing participant
     /// (present at the verified cursor) rather than a new spectator.
-    #[must_use]
     pub fn is_existing(&self, participant_id: u64) -> bool {
         self.present_at_cursor.contains(&participant_id)
-    }
-
-    /// The world ID this gate enforces leases against.
-    #[must_use]
-    pub fn world_id(&self) -> &str {
-        &self.world_id
-    }
-
-    /// Whether the gate currently holds an admission lease.
-    #[must_use]
-    pub const fn has_lease(&self) -> bool {
-        self.lease.is_some()
-    }
-
-    /// Borrow the currently held admission lease, if any.
-    #[must_use]
-    pub const fn lease(&self) -> Option<&SignedAdmissionLease> {
-        self.lease.as_ref()
-    }
-
-    /// Number of existing participants captured at the verified cursor.
-    #[must_use]
-    pub fn existing_count(&self) -> usize {
-        self.present_at_cursor.len()
-    }
-
-    /// Milliseconds remaining on the held lease at `now_unix_ms`, or `0`
-    /// when no lease is held or the lease has expired.
-    #[must_use]
-    pub fn remaining_ms(&self, now_unix_ms: u64) -> u64 {
-        self.lease
-            .as_ref()
-            .map_or(0, |lease| lease.remaining_ms(now_unix_ms))
-    }
-
-    /// Replace the held admission lease after a resync without rebuilding
-    /// the gate's cursor presence set.
-    pub fn replace_lease(&mut self, lease: Option<SignedAdmissionLease>) {
-        self.lease = lease;
     }
 }
 
@@ -545,88 +472,6 @@ mod tests {
         assert_eq!(
             future.verify(source_of(&writer()), WORLD, ISSUED),
             Err(AdmissionLeaseError::UnsupportedVersion)
-        );
-    }
-
-    #[test]
-    fn test_blank_and_control_world_ids_are_refused() {
-        for bad_world in ["", "   ", "world\nid", "world\0id"] {
-            assert!(SignedAdmissionLease::issue(bad_world, &writer(), ISSUED, HOUR_MS).is_none());
-            let forged = sign(
-                AdmissionLease {
-                    version: ADMISSION_LEASE_VERSION,
-                    world_id: bad_world.to_owned(),
-                    source: source_of(&writer()),
-                    issued_at_unix_ms: ISSUED,
-                    expires_at_unix_ms: ISSUED + HOUR_MS,
-                },
-                &writer(),
-            );
-            assert_eq!(
-                forged.verify(source_of(&writer()), bad_world, ISSUED),
-                Err(AdmissionLeaseError::WrongWorld)
-            );
-        }
-    }
-
-    #[test]
-    fn test_remaining_ms_is_zero_before_issued_at() {
-        let lease = SignedAdmissionLease::issue(WORLD, &writer(), ISSUED, HOUR_MS).unwrap();
-        assert_eq!(lease.remaining_ms(ISSUED - 1), 0);
-        assert_eq!(lease.remaining_ms(0), 0);
-        assert_eq!(lease.remaining_ms(ISSUED), HOUR_MS);
-        assert_eq!(lease.remaining_ms(ISSUED + HOUR_MS), 0);
-    }
-
-    #[test]
-    fn test_admission_lease_json_roundtrip_and_rejects_unknown_fields() {
-        let signed = lease(HOUR_MS);
-        let mut value = serde_json::to_value(&signed.lease).unwrap();
-        let roundtrip: AdmissionLease = serde_json::from_value(value.clone()).unwrap();
-        assert_eq!(roundtrip, signed.lease);
-
-        value
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        let err = serde_json::from_value::<AdmissionLease>(value).unwrap_err();
-        assert!(
-            err.to_string().contains("unknown field"),
-            "unexpected error: {err}"
-        );
-    }
-
-    #[test]
-    fn test_signed_admission_lease_json_roundtrip_and_rejects_unknown_fields() {
-        let signed = lease(HOUR_MS);
-        let value = serde_json::to_value(&signed).unwrap();
-        let roundtrip: SignedAdmissionLease = serde_json::from_value(value.clone()).unwrap();
-        assert_eq!(roundtrip, signed);
-
-        let mut outer = value.clone();
-        outer
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        let err_outer = serde_json::from_value::<SignedAdmissionLease>(outer).unwrap_err();
-        assert!(
-            err_outer.to_string().contains("unknown field"),
-            "unexpected outer error: {err_outer}"
-        );
-
-        let mut nested = value;
-        nested
-            .as_object_mut()
-            .unwrap()
-            .get_mut("lease")
-            .unwrap()
-            .as_object_mut()
-            .unwrap()
-            .insert("scope".to_owned(), serde_json::json!("admin"));
-        let err_nested = serde_json::from_value::<SignedAdmissionLease>(nested).unwrap_err();
-        assert!(
-            err_nested.to_string().contains("unknown field"),
-            "unexpected nested error: {err_nested}"
         );
     }
 }

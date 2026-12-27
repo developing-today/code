@@ -8,15 +8,6 @@
 //! - `40` for temporary failures
 //! - `51` / `59` for not-found and bad-request errors
 //! - `60` for client-certificate-required routes.
-//!
-//! ## Submodules
-//!
-//! - [`curator`] (#18845 slice 2): the `gemini-viewer` curator that files
-//!   fetched Gemini pages and `=>` links under an `id_caps::creation_cap`
-//!   grant with travelling provenance and visible quota handling.
-//! - [`preflight`] (`IDEA-0452`/`IDEA-0539`, `IDEA-0579`): pre-connect
-//!   metadata transport (`/.id-preflight`, `/.id-preflight.json`) and
-//!   honest `roc-gemini` `PlatformDeclaration`.
 
 pub mod curator;
 pub mod preflight;
@@ -227,17 +218,10 @@ impl GeminiRegistry {
                 body: String::new(),
             };
         }
-        if line.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        if line.chars().any(char::is_control) {
             return GeminiResponse {
                 status: 59,
-                meta: "Bad Request: control or whitespace characters in URL".to_owned(),
-                body: String::new(),
-            };
-        }
-        if line.contains('#') {
-            return GeminiResponse {
-                status: 59,
-                meta: "Bad Request: URL fragments are not permitted".to_owned(),
+                meta: "Bad Request: control characters in URL".to_owned(),
                 body: String::new(),
             };
         }
@@ -248,21 +232,14 @@ impl GeminiRegistry {
                 body: String::new(),
             };
         };
-        let (authority, path_and_query) = match after_scheme.find(['/', '?']) {
-            Some(idx) if after_scheme.as_bytes()[idx] == b'/' => {
-                (&after_scheme[..idx], after_scheme[idx..].to_owned())
-            }
-            Some(idx) => (&after_scheme[..idx], format!("/{}", &after_scheme[idx..])),
+        let (authority, path_and_query) = match after_scheme.split_once('/') {
+            Some((h, rest)) => (h, format!("/{rest}")),
             None => (after_scheme, "/".to_owned()),
         };
-        if authority.contains('@') {
-            return GeminiResponse {
-                status: 59,
-                meta: "Bad Request: userinfo is not permitted in gemini:// URLs".to_owned(),
-                body: String::new(),
-            };
-        }
-        let clean_authority = authority.to_owned();
+        let clean_authority: String = authority
+            .chars()
+            .filter(|&c| !c.is_control() && !c.is_whitespace())
+            .collect();
         if clean_authority.is_empty() {
             return GeminiResponse {
                 status: 59,
@@ -1012,24 +989,5 @@ mod tests {
         assert!(plain.contains("# demo\n\n"));
         assert!(plain.contains("line1"));
         assert!(plain.contains("line2"));
-    }
-
-    #[test]
-    fn rejects_userinfo_fragments_whitespace_and_supports_root_query_without_slash() {
-        let reg = GeminiRegistry::new();
-
-        for bad in [
-            "gemini://user:pass@localhost/\r\n",
-            "gemini://localhost/#frag\r\n",
-            "gemini://local host/\r\n",
-        ] {
-            let resp = reg.dispatch_request(bad);
-            assert_eq!(resp.status, 59, "expected 59 for {bad:?}");
-            assert_eq!(resp.body, "");
-        }
-
-        let root_query = reg.dispatch_request("gemini://localhost?hello=world\r\n");
-        assert_eq!(root_query.status, 20);
-        assert!(root_query.body.contains("# id Gemini Platform"));
     }
 }

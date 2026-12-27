@@ -287,14 +287,14 @@ fn int_value(n: i64) -> Value {
     u64::try_from(n).map_or(Value::Int(n), Value::UInt)
 }
 
-const fn uint_at_most(value: &Value, max: u64, key: i64) -> Result<u64, TimeTagError> {
+fn uint_at_most(value: &Value, max: u64, key: i64) -> Result<u64, TimeTagError> {
     match value {
         Value::UInt(n) if *n <= max => Ok(*n),
         _ => Err(TimeTagError::InvalidValue { key }),
     }
 }
 
-const fn timescale_of(value: &Value) -> Result<Timescale, TimeTagError> {
+fn timescale_of(value: &Value) -> Result<Timescale, TimeTagError> {
     match value {
         Value::UInt(0) => Ok(Timescale::Utc),
         Value::UInt(1) => Ok(Timescale::Tai),
@@ -332,7 +332,7 @@ fn bound_value(bound: &Bound) -> Value {
 }
 
 /// The keys this module interprets; an extension may not reuse one.
-const fn is_known_key(key: i64) -> bool {
+fn is_known_key(key: i64) -> bool {
     matches!(
         key,
         -1 | -2 | -3 | -4 | -5 | -6 | -7 | -8 | -9 | -10 | -11 | -12 | -13 | -15 | -18
@@ -473,7 +473,6 @@ impl ExtendedTime {
     /// # Errors
     ///
     /// Any [`TimeTagError`] rule in the module docs.
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn from_value(value: &Value) -> Result<Self, TimeTagError> {
         let Value::Map(entries) = value else {
             return Err(TimeTagError::NotAMap);
@@ -546,7 +545,6 @@ impl ExtendedTime {
         Ok(())
     }
 
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn set_fraction(&mut self, key: i64, value: &Value) -> Result<(), TimeTagError> {
         if self.fraction.is_some() {
             return Err(TimeTagError::MultipleFractions);
@@ -646,7 +644,6 @@ impl ExtendedTime {
     }
 }
 
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn u8_of(value: &Value, key: i64) -> Result<u8, TimeTagError> {
     let n = uint_at_most(value, u64::from(u8::MAX), key)?;
     u8::try_from(n).map_err(|_| TimeTagError::InvalidValue { key })

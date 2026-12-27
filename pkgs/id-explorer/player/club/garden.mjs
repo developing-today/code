@@ -1200,7 +1200,7 @@ export async function mountGarden(host) {
     if(!e.isPrimary || e.button!==0) return;
     board.focus({preventScroll:true});
     pointer=e.pointerId;
-    try { board.setPointerCapture?.(pointer); } catch {}
+    board.setPointerCapture(pointer);
     drag(e,true);
   };
   board.onpointermove=e=>drag(e,false);

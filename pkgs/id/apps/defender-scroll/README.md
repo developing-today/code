@@ -26,32 +26,6 @@ Wrap-around side-scrolling planetary rescue shooter built for `roc-world`, `roc-
 
 `game/Game.roc` enforces `5` waves (`max_waves = 5`), at most `6` active laser bolts (`max_bolts = 6`), and `step N` batch sizes of `1–500` ticks (`max_step_batch = 500`), handling both `{"cap":"time.tick",...}` and `{"kind":"Tick"}` JSON host events identically to plain `"tick"`.
 
-`app.toml` declares `id = "defender-scroll"`, `name = "Defender Scroll"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/defender-scroll"`, `wasm_bundle = "web/defender-scroll-web.wasm"`), `default_surface = "text"`, `line_mode = false`, `purity = "impure"`, `permissions = ["time.tick"]`, and supported platforms `roc-world`, `roc-web-wasm`, and `roc-stdio`.
+`app.toml` declares app ID `defender-scroll` (`version = "0.1.0"`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/defender-scroll` (`mode = "adapter"`, `wasm_bundle = "web/defender-scroll-web.wasm"`), `default_surface = "text"`, `line_mode = false`, `purity = "impure"`, `permissions = ["time.tick"]`, and supported platforms `roc-world`, `roc-web-wasm`, and `roc-stdio`.
 
-Source layout: `game/` (`Game.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), `web/` (`main.roc`, `build.sh`), and `test-web.mjs`.
-
-## Build & Test
-
-`game/Game.roc` defines 32 inline `expect` tests. From `pkgs/id`, inside `nix develop`:
-
-```sh
-roc test apps/defender-scroll/game/main.roc
-bash apps/defender-scroll/program/build.sh
-bash apps/defender-scroll/web/build.sh
-node apps/defender-scroll/test-web.mjs
-bash apps/defender-scroll/stdio/build.sh
-```
-## Host ABI & Platform Contracts
-
-This app targets the `id` host ABI contracts and exposes three thin platform wrappers over `game/Game.roc`:
-
-- **Platform ABI Specs**:
-  - [`roc-world` ABI](../../examples/roc-world/ABI.md) — native host entry point in `program/main.roc` exporting `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
-  - [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) — browser WebAssembly entry point in `web/main.roc` exporting `Game.program`, built to `web/defender-scroll-web.wasm` and served via web adapter route `/defender-scroll`.
-  - [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) — host capability subscription envelope protocol governing `wants`.
-  - **`roc-stdio`** — CLI inspection/REPL entry point in `stdio/main.roc` exporting `Inspect.stdio_full(Game.program, "defender-scroll")`.
-- **Manifest & Surface Contract (`app.toml`)**:
-  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`
-  - `default_surface = "text"`, `line_mode = false`
-  - `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host Effect Subscriptions (`wants`)**: `game/Game.roc:864-870` returns `{"v":1,"subscribe":["time.tick:80"],"requests":[]}` while `m.phase == "in_progress"` and not paused, and `"{}"` when paused or finished, matching `purity = "impure"` / `permissions = ["time.tick"]` with zero runtime ABI drift.
+Source layout: `game/` (`Game.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), and `web/` (`main.roc`, `build.sh`).

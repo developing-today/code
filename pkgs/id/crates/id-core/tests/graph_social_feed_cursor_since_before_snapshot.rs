@@ -4,7 +4,7 @@ use id_core::graph::social::{FeedError, FeedLedger, FeedScope, SourcePosition};
 use id_core::graph::term::ObjectRef;
 use id_core::id_shape::{ContentId, HashProfile};
 
-const fn obj_ref(n: u8) -> ObjectRef {
+fn obj_ref(n: u8) -> ObjectRef {
     ObjectRef::Content(ContentId::new(HashProfile::RawBlake3_256, [n; 32]))
 }
 
@@ -13,7 +13,7 @@ fn src(auth: &str, seq: u64) -> SourcePosition {
         source_authority: auth.to_owned(),
         source_epoch: 1,
         source_sequence: seq,
-        source_object_id: obj_ref(u8::try_from(seq).unwrap()),
+        source_object_id: obj_ref(seq as u8),
     }
 }
 

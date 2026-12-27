@@ -173,21 +173,16 @@ id output|out [SOURCES]...
 
 Aliases: `output`, `out`.
 
-| Flag               | Argument       | Default  | Meaning                                                                                                                                   |
-| ------------------ | -------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `--document-store` | directory path | — (none) | Read one verified ProseMirror checkpoint from an authorized local graph collection (`collab.redb`). Requires `--document-key`; conflicts with `--stdin`, `--hash`, `--name-only` and `--no-relay`. |
-| `--document-key`   | hex public key | — (none) | Pinned 64-character lowercase hex public key of the note owner in this local collection. Requires `--document-store`.                     |
-| `--document-owner` | hex public key | — (none) | Exact signing public key for resolving a bound document name in the local graph collection. Requires `--document-store`.                  |
-| `--document-head`  | revision ID    | — (none) | Pin a specific signed revision. Without a pin, the document must have exactly one head. Requires `--document-store`.                      |
-| `--stdin`          | none (switch)  | off      | Read more sources from stdin, split on newline, tab or comma. Conflicts with `--document-store`.                                          |
-| `--hash`           | none (switch)  | off      | Treat all sources as hashes. Conflicts with `--name-only` and `--document-store`.                                                         |
-| `--name-only`      | none (switch)  | off      | Treat all sources as names only, skipping hash interpretation. Conflicts with `--hash` and `--document-store`.                            |
-| `--no-relay`       | none (switch)  | off      | Disable relay servers for a remote operation. Conflicts with `--document-store`.                                                          |
+| Flag          | Argument      | Default | Meaning                                                                                 |
+| ------------- | ------------- | ------- | --------------------------------------------------------------------------------------- |
+| `--stdin`     | none (switch) | off     | Read more sources from stdin, split on newline, tab or comma.                           |
+| `--hash`      | none (switch) | off     | Treat all sources as hashes. Conflicts with `--name-only`.                              |
+| `--name-only` | none (switch) | off     | Treat all sources as names only, skipping hash interpretation. Conflicts with `--hash`. |
+| `--no-relay`  | none (switch) | off     | Disable relay servers for a remote operation.                                           |
 
 Behaviour notes:
 
 - `cat` is `get` forced to stdout: sources resolve by the same name-then-hash rule, and the content is written to stdout. `cat` has no `--stdout` flag, because stdout is its only destination.
-- With `--document-store <DIR>` and `--document-key <KEY>`, `cat` reads one verified ProseMirror checkpoint directly from `<DIR>/collab.redb` (`pkgs/id/src/graph/document.rs`, #32506) and writes the exact UTF-8 ProseMirror JSON bytes to stdout with no added newline. Pass either a document descriptor ID or — together with `--document-owner <KEY>` — a signed document name. This mode runs before data-directory initialization and never falls back to the ordinary blob/file store on failure. Group-owned documents are refused locally pending membership checks (`group access requires a membership check`).
 
 Worked example (toy data):
 
@@ -196,7 +191,7 @@ $ id cat shopping.txt
 rice, lentils, tea
 ```
 
-Failure shapes: a missing source fails with `file not found` or `file not found on remote` (exit 1). In `--document-store` mode, passing zero or multiple sources fails with `provide exactly one document descriptor or signed name`, a non-canonical `--document-key` fails with `noncanonical note owner`, and an unresolved or multi-binding name under `--document-owner` fails with `missing or ambiguous signed document name` (all exit 1). `--hash` together with `--name-only`, `--document-store` without `--document-key` (or `--document-key`/`--document-owner`/`--document-head` without `--document-store`), or `--document-store` combined with `--stdin`, `--hash`, `--name-only` or `--no-relay` are clap errors (exit 2).
+Failure shapes: a missing source fails with `file not found` or `file not found on remote` (exit 1). `--hash` together with `--name-only` is a clap conflict (exit 2).
 
 ## `list`
 

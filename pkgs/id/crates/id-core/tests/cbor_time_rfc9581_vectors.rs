@@ -7,11 +7,6 @@
 //! The first four accepted vectors are RFC 9581's own examples
 //! (sections 3.5.4 and 3.7); its third uncertainty example uses a
 //! float, which the profile refuses, so it is a rejection here.
-//!
-//! ABI drift audit (`2026-12-26T07:31:48Z`): Rust-only RFC 9581 CBOR time vector test
-//! suite with no C FFI exports or Roc host shims; verified free of drift against
-//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
-//! and `pkgs/id/examples/roc-stdio/platform.roc`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
@@ -95,16 +90,13 @@ fn rfc_ixdtf_example_fields() {
     assert_eq!(decoded.seconds, 851_042_397);
     assert_eq!(
         decoded.time_zone,
-        Some((Criticality::Elective, "America/Los_Angeles".to_owned()))
+        Some((Criticality::Elective, "America/Los_Angeles".to_string()))
     );
     assert_eq!(
         decoded.suffix,
-        vec![("u-ca".to_owned(), Value::Text("hebrew".to_owned()))]
+        vec![("u-ca".to_string(), Value::Text("hebrew".to_string()))]
     );
-    assert_eq!(
-        decoded.suffix_critical,
-        [] as [(std::string::String, id_core::canonical_cbor::Value); 0]
-    );
+    assert!(decoded.suffix_critical.is_empty());
 }
 
 /// Timescale, fraction sign rule and elective extensions.
@@ -147,8 +139,8 @@ fn timescale_fraction_and_extensions() {
     assert_eq!(
         extended.extensions,
         vec![
-            (Value::Int(-99), Value::Text("x".to_owned())),
-            (Value::Text("note".to_owned()), Value::Bool(true)),
+            (Value::Int(-99), Value::Text("x".to_string())),
+            (Value::Text("note".to_string()), Value::Bool(true)),
         ]
     );
 }

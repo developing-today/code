@@ -343,7 +343,7 @@ function references(post, options, info) {
       catch { info.textContent = "Select the ID below to copy it."; }
     }),button("Discuss",()=>{
       if (!connected(options)) { info.textContent = "Reconnect to open the public discussion."; return; }
-      location.assign(discussionURL(id));
+      window.open(discussionURL(id),"_blank","noopener,noreferrer");
     }));
     row.append(tools,code);
     result.append(row);

@@ -238,7 +238,6 @@ fn content_ref(id: &ContentId) -> Value {
     ])
 }
 
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn content_from(value: &Value) -> Result<ContentId, LineageError> {
     let Value::Array(parts) = value else {
         return Err(LineageError::Malformed("content id is not an array"));
@@ -319,7 +318,6 @@ impl Derivative {
     ///
     /// [`LineageError::Malformed`] for anything but the exact layout
     /// [`Self::payload_bytes`] writes.
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn from_payload(bytes: &[u8]) -> Result<Self, LineageError> {
         let value =
             decode_canonical(bytes).map_err(|_| LineageError::Malformed("not canonical CBOR"))?;
@@ -735,14 +733,8 @@ mod tests {
             edges[0].from,
             schema_id(r.get("note.post", 1).unwrap()).unwrap()
         );
-        assert_eq!(
-            succession(&r, "doc.article").unwrap(),
-            [] as [crate::graph::schema_lineage::Succession; 0]
-        );
-        assert_eq!(
-            succession(&r, "nothing").unwrap(),
-            [] as [crate::graph::schema_lineage::Succession; 0]
-        );
+        assert!(succession(&r, "doc.article").unwrap().is_empty());
+        assert!(succession(&r, "nothing").unwrap().is_empty());
     }
 
     #[test]
@@ -850,18 +842,21 @@ mod tests {
             .collect();
         assert_eq!(notified, vec![1, 2]);
         assert_eq!(watches.fan_out(&submission, first)[0].seq, 0);
-        assert_eq!(
-            watches.fan_out(&submission, ledger.admit("k1", 9, 0)),
-            [] as [crate::graph::schema_lineage::Notification; 0]
+        assert!(
+            watches
+                .fan_out(&submission, ledger.admit("k1", 9, 0))
+                .is_empty()
         );
-        assert_eq!(
-            watches.fan_out(&submission, ledger.admit("k1", 10, 0)),
-            [] as [crate::graph::schema_lineage::Notification; 0]
+        assert!(
+            watches
+                .fan_out(&submission, ledger.admit("k1", 10, 0))
+                .is_empty()
         );
         ledger.advance_epoch(5);
-        assert_eq!(
-            watches.fan_out(&submission, ledger.admit("k2", 1, 4)),
-            [] as [crate::graph::schema_lineage::Notification; 0]
+        assert!(
+            watches
+                .fan_out(&submission, ledger.admit("k2", 1, 4))
+                .is_empty()
         );
 
         assert!(watches.unwatch(2, "note.post"));
@@ -896,10 +891,7 @@ mod tests {
 
         let again = pipeline.submit(&submission, "k1", 0).unwrap();
         assert_eq!(again.outcome, AdmitOutcome::Duplicate(0));
-        assert_eq!(
-            again.notifications,
-            [] as [crate::graph::schema_lineage::Notification; 0]
-        );
+        assert!(again.notifications.is_empty());
 
         let mut changed = submission.clone();
         changed
