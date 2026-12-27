@@ -156,6 +156,7 @@ impl SessionRecord {
             && signed.summary_hash().is_none() && self.host == hex::encode(signed.actor())
             && signed.authored_at() == self.closed_at && entry.received_at() == self.closed_at,
             "session commitment mismatch");
+        Ok(())
     }
 }
 

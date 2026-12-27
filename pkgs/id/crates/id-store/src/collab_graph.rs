@@ -3,7 +3,7 @@
 //! The host checks note access and the signed note revisions before entering
 //! this store. This database is intentionally separate from whole-node range
 //! sync. It stores exact PM bytes, signed author operations and the host's
-//! order index together. No cursor or roster is part of a document.
+//! order index together. The private session record alone holds its roster.
 use std::collections::BTreeSet;
 use std::path::Path;
 
