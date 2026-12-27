@@ -95,11 +95,22 @@ pub enum FederatedDeleteRefusal {
     /// The chain carries no evidence.
     EmptyChain,
     /// A record names a different object.
-    WrongObject { sequence: u64 },
+    WrongObject {
+        /// Sequence of the record that names a different object.
+        sequence: u64,
+    },
     /// The sequence has a gap, a repeat, or does not start at 1.
-    IncompleteChain { expected: u64, found: u64 },
+    IncompleteChain {
+        /// The sequence number the chain required at this position.
+        expected: u64,
+        /// The sequence number the record actually carried.
+        found: u64,
+    },
     /// A record's signature does not verify.
-    BadSignature { sequence: u64 },
+    BadSignature {
+        /// Sequence of the record whose signature does not verify.
+        sequence: u64,
+    },
     /// The last record is not a true delete.
     NotADelete,
     /// The delete was not signed by anyone this mode accepts.

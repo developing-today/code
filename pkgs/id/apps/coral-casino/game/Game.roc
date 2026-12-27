@@ -207,6 +207,7 @@ canon = |raw| {
     else if key == "double" { "d" }
     else if key == "auto" { "b" }
     else if key == "cpu" { "c" }
+    else if key == "advance" or key == "run" { "r" }
     else if key == "humans" or key == "players" { "u" }
     else if key == "level" or key == "difficulty" { "v" }
     else if key == "restart" { "reset" }
@@ -238,15 +239,22 @@ update = |m, _pid, raw| {
 
 update_key : Model, Str -> Model
 update_key = |m, key| {
-    known = key == "x" or key == "hit" or key == "deal" or key == "z" or key == "d" or key == "b" or key == "c" or key == "u" or key == "v"
+    known = key == "x" or key == "hit" or key == "deal" or key == "z" or key == "d" or key == "b" or key == "c" or key == "r" or key == "u" or key == "v"
     if !known { refuse(m, 1) }
     else if key == "u" or key == "v" {
         if m.path != "" { refuse(m, 6) }
         else if key == "u" { { ..m, humans: m.humans % 4 + 1, note: 0 } }
         else { { ..m, difficulty: m.difficulty % 3 + 1, note: 0 } }
     }
+    else if cpu(m) and key == "r" {
+        # Advance every CPU seat in a row until a human seat or the
+        # end. Each seat still goes through "c", so the tape replays
+        # exactly as if cpu had been pressed seat by seat.
+        List.fold(List.repeat("", 64), m, |acc, _v|
+            if cpu(acc) and !acc.done { update(acc, 1, "c") } else { acc })
+    }
     else if cpu(m) and key != "c" { refuse(m, 7) }
-    else if !cpu(m) and key == "c" { refuse(m, 8) }
+    else if !cpu(m) and (key == "c" or key == "r") { refuse(m, 8) }
     else if key == "deal" and m.live { refuse(m, 3) }
     else if (key == "hit" or key == "z" or key == "d") and !m.live { refuse(m, 4) }
     else if key == "d" and List.len(hand(m, m.seat)) != 2 { refuse(m, 5) }
@@ -275,7 +283,7 @@ note_text = |m|
     else if m.note == 4 { "No hand dealt yet - deal first." }
     else if m.note == 5 { "Double is only on your first two cards." }
     else if m.note == 6 { "Setup is locked once the match starts - reset to change it." }
-    else if m.note == 7 { "CPU seat ${m.seat.to_str()} to play - cpu advances it." }
+    else if m.note == 7 { "CPU seat ${m.seat.to_str()} to play - cpu advances it, advance runs CPU seats." }
     else if m.note == 8 { "cpu only advances bot seats - this seat is human." }
     else if m.note == 9 { "Match over - next for a new match, reset to replay." }
     else if m.note == 10 { "next opens after all six hands - finish this match first." }
@@ -286,7 +294,7 @@ note_text = |m|
 buttons : Model -> Str
 buttons = |m|
     if m.done { "Buttons: next reset" }
-    else if cpu(m) { "Buttons: cpu reset" }
+    else if cpu(m) { "Buttons: cpu advance reset" }
     else if !m.live {
         if m.path == "" { "Buttons: deal humans level auto reset" }
         else { "Buttons: deal auto reset" }
@@ -576,7 +584,7 @@ expect update(live_hand, 1, "deal").note == 3 and
     update(finish, 1, "hit").note == 9 and update(finish, 1, "hit").scores == finish.scores
 expect Str.contains(view(update(init(1), 1, "xyzzy")), "Unknown command") and
     Str.contains(view(live_hand), "Buttons: hit stand double auto reset") and
-    Str.contains(view({ ..live_hand, seat: 2 }), "Buttons: cpu reset") and
+    Str.contains(view({ ..live_hand, seat: 2 }), "Buttons: cpu advance reset") and
     Str.contains(view(finish), "Buttons: next reset") and
     Str.contains(view(finish), "RESULT:") and Str.contains(view(finish), "Grade")
 
@@ -618,3 +626,15 @@ expect win_game.done and win_game.rounds == 6 and outcome(win_game) == "p1" and
     grade(win_game) == "S" and Str.contains(view(win_game), "P1 wins")
 expect lose_game.done and lose_game.rounds == 6 and outcome(lose_game) == "p2" and
     grade(lose_game) == "F" and Str.contains(view(lose_game), "P2 wins")
+
+# CPU cascade: advance lands exactly where pressing cpu seat by
+# seat does, tape and snapshot included; on a human seat it refuses.
+expect {
+    dealt = { ..live_hand, seat: 2 }
+    advanced = update(dealt, 1, "advance")
+    stepped = List.fold(List.repeat("", 64), dealt, |acc, _v|
+        if cpu(acc) and !acc.done { update(acc, 1, "c") } else { acc })
+    cpu(dealt) and advanced == stepped and !cpu(advanced) and
+        restore(snapshot(advanced)) == advanced and
+        update(advanced, 1, "advance").note == 8
+}

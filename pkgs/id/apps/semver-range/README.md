@@ -65,7 +65,19 @@ out=$(mktemp -d)
 python3 scripts/roc-kit.py build apps/semver-range --target all --output "$out"
 ```
 
-Declared in `app.toml` (`id = "semver-range"`, `version = "0.1.0"`, `kind = "roc-world"`, web adapter route `/semver-range`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/semver-range-web.wasm"`, `purity = "pure"`, `permissions = []`), input is a line of text across all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc` returns `wants = |_model| "{}"` and includes 27 inline `expect` tests.
+Declared in `app.toml` (`id = "semver-range"`, `name = "SemVer Range Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/semver-range"`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/semver-range-web.wasm"`, `purity = "pure"`, `permissions = []`), input is a line of text across all 8 supported platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`); `core/App.roc` returns `wants = |_model| "{}"` and includes 27 inline `expect` tests.
+
+## Build & Test
+
+From `pkgs/id/apps/semver-range/` inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+node test-web.mjs
+```
 
 ## Host ABI & Platform Contracts
 

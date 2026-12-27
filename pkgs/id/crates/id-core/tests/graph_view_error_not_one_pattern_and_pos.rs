@@ -7,8 +7,8 @@ use id_core::graph::query::{Query, TermPattern, TriplePattern, Variable};
 use id_core::graph::term::Term;
 use id_core::graph::view::{GraphView, ViewError};
 
-fn exact(s: &str) -> Option<TermPattern> {
-    Some(TermPattern::Exact(Term::typed(1, s.as_bytes().to_vec())))
+fn exact(s: &str) -> TermPattern {
+    TermPattern::Exact(Term::typed(1, s.as_bytes().to_vec()))
 }
 
 #[test]
@@ -26,9 +26,9 @@ fn zero_or_two_patterns_and_hidden_positions_are_rejected() {
 
     let pat = TriplePattern {
         graph: None,
-        subject: exact("s"),
-        predicate: exact("p"),
-        object: exact("o"),
+        subject: Some(exact("s")),
+        predicate: Some(exact("p")),
+        object: Some(exact("o")),
     };
     let two_q = Query {
         patterns: vec![pat.clone(), pat],
@@ -45,8 +45,8 @@ fn zero_or_two_patterns_and_hidden_positions_are_rejected() {
         patterns: vec![TriplePattern {
             graph: None,
             subject: None,
-            predicate: exact("p"),
-            object: exact("o"),
+            predicate: Some(exact("p")),
+            object: Some(exact("o")),
         }],
         projection: vec![],
         limit: None,
@@ -61,9 +61,9 @@ fn zero_or_two_patterns_and_hidden_positions_are_rejected() {
     let hidden_pred = Query {
         patterns: vec![TriplePattern {
             graph: None,
-            subject: exact("s"),
+            subject: Some(exact("s")),
             predicate: Some(TermPattern::Var(unprojected)),
-            object: exact("o"),
+            object: Some(exact("o")),
         }],
         projection: vec![],
         limit: None,
@@ -77,8 +77,8 @@ fn zero_or_two_patterns_and_hidden_positions_are_rejected() {
     let no_obj = Query {
         patterns: vec![TriplePattern {
             graph: None,
-            subject: exact("s"),
-            predicate: exact("p"),
+            subject: Some(exact("s")),
+            predicate: Some(exact("p")),
             object: None,
         }],
         projection: vec![],

@@ -26,3 +26,12 @@ it runs, so run a copy rather than the file inside a checkout of mcpx.
 All seven are run against mcpx's test server on deno, bun and node before
 they ship (`TestSkillExamplesRun` in `internal/e2e`). Every one exits 2 with a
 usage line when called without arguments.
+## Related CI Schedules & Registry
+
+Nightly `pkgs/mcpx` test and E2E runs (covering `TestSkillExamplesRun` in
+`internal/e2e`) execute via
+[`.github/workflows/mcpx-test.yml`](../../../../../../../.github/workflows/mcpx-test.yml)
+(`17 7 * * *` daily 07:17 UTC + `workflow_dispatch`, 5–75 min per-job timeout).
+The canonical inventory of repository and fleet schedules is maintained in
+[`doc/fleet-schedule-registry.md`](../../../../../../../doc/fleet-schedule-registry.md)
+(`#17379`).

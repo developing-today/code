@@ -227,6 +227,21 @@ export function enqueueRehostSyncStmt(input: EnqueueSyncInput): Stmt {
   };
 }
 
+/**
+ * Mark a row dispatched (#32397): status -> running and stamp
+ * last_dispatched_at. The dispatcher pairs this with a dispatch
+ * record (src/dispatch.ts) carrying the generation it dispatched,
+ * so completion reconciles against that exact generation.
+ */
+export function markSyncRunningStmt(repo: string, nowIso: string = queueNow()): Stmt {
+  return {
+    sql: `UPDATE github_rehost_sync_queue
+          SET status = 'running', last_dispatched_at = ?, updated_at = ?
+          WHERE repo = ?`,
+    args: [tArg(nowIso), tArg(nowIso), tArg(repo)],
+  };
+}
+
 export function markSyncFailureStmt(repo: string, transition: RetryTransition, nowIso: string = queueNow()): Stmt {
   return {
     sql: `UPDATE github_rehost_sync_queue

@@ -66,6 +66,7 @@ impl LogicalObjectId {
     }
 
     /// Reads an identifier from its exact 32-byte representation.
+    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, NamespaceBindingError> {
         let bytes =
             <[u8; DIGEST_BYTES]>::try_from(bytes).map_err(|_| NamespaceBindingError::Invalid {
@@ -650,6 +651,7 @@ fn bytes_field<'a>(
     }
 }
 
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn bytes32_field(
     fields: &BTreeMap<&str, &Value>,
     name: &'static str,

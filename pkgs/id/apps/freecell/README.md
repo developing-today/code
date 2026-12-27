@@ -46,17 +46,22 @@ A snapshot holds the same table plus additive `level`, `hints_used`, `undos_used
 - **App ID / Route:** `freecell` (`name = "FreeCell"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/freecell"`)
 - **Supported platforms (8):** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/freecell-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 27 inline `expect` tests in `core/App.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` at `core/App.roc:143` and 27 inline `expect` tests in `core/App.roc`)
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test apps/freecell/core/main.roc
-bash apps/freecell/program/build.sh
-bash apps/freecell/web/build.sh
-bash apps/freecell/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/freecell/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/freecell/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/freecell/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/freecell/stdio/build.sh
 ```
 
 The layout follows the other card games here: the game lives in `core/App.roc`, and the `program/`, `web/` and `stdio/` adapters each wrap it.
+## Host ABI & Platform Contracts
+
+- **Core entrypoint & purity:** `core/App.roc` exports `App.program` and `App.stdio_program` with `wants = |_model| "{}"` (`core/App.roc:143`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/freecell-web.wasm`) bind `App.program`; `stdio/main.roc` (`roc-stdio`) binds `App.stdio_program`.
+- **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/freecell"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) share the same deterministic `semantic` surface (`line_mode = true`).

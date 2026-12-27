@@ -2372,7 +2372,8 @@ export function createLiko12Adapter(options = {}) {
   return Object.freeze({
     describe: () => descriptor,
     validate,
-    load(bytes, meta = {}) {
+    load(bytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const t0 = nowMs();
       if (!(bytes instanceof Uint8Array) && !(bytes instanceof ArrayBuffer)) {
         lastErrorCode = "invalid_input";

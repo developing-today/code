@@ -40,7 +40,7 @@ All arithmetic is in whole cubic centimetres. Cubic metres are shown to two deci
 
 ## Platforms and build
 
-`app.toml` declares `[app]` (`id = "moving-load-estimator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/moving-load-estimator"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/moving-load-estimator-web.wasm"`). In `core/App.roc`, `wants = |_model| "{}"` and 90 inline `expect` checks verify the volume math, vehicle classes, checklists, and the challenge game.
+`app.toml` declares `[app]` (`id = "moving-load-estimator"`, `name = "Moving Load Estimator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/moving-load-estimator"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/moving-load-estimator-web.wasm"`). In `core/App.roc:83`, `wants = |_model| "{}"` and 90 inline `expect` checks verify the volume math, vehicle classes, checklists, and the challenge game.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

@@ -44,14 +44,14 @@ Because `serde` uses a single-pass visitor with no static schema knowledge of al
 - **Bitwise-AND narrowing (`O(configs / 64)`):** Probes incoming keys with **zero heap allocation**, narrows candidate enum/flatten configurations via bitwise AND, and terminates early as soon as one configuration remains.
 - **Direct typed deserialization:** Once the exact configuration is resolved, Pass 2 streams values directly into the target memory offsets without an intermediate `serde_json::Value` or `Content` buffer.
 
-| Upstream `serde` / `serde_json` Issue | Root Failure in `serde` | How `facet-solver` Resolves It |
-| :--- | :--- | :--- |
-| `serde#2186` | `flatten` buffers into `Content`, losing type distinctions (`1` vs. `"1"`). | Probes keys only; deserializes values directly into the resolved typed destination. |
-| `serde#1600` | `flatten` + `deny_unknown_fields` fails to work together. | Schema enumerates every valid field set per configuration. |
-| `serde#1626` | `flatten` + `default` on enums breaks. | Solver tracks required vs. optional fields per configuration. |
-| `serde#1560` | Empty variant ambiguity falls back to "first match wins". | Explicit configuration enumeration with deterministic disambiguation. |
-| `serde_json#721` | `arbitrary_precision` + `flatten` loses numeric precision. | Eliminates `serde_json::Value` buffering. |
-| `serde_json#1155` | `u128` inside a flattened struct fails. | Direct deserialization into `u128` without `Content` intermediary. |
+| Upstream `serde` / `serde_json` Issue | Root Failure in `serde`                                                     | How `facet-solver` Resolves It                                                      |
+| :------------------------------------ | :-------------------------------------------------------------------------- | :---------------------------------------------------------------------------------- |
+| `serde#2186`                          | `flatten` buffers into `Content`, losing type distinctions (`1` vs. `"1"`). | Probes keys only; deserializes values directly into the resolved typed destination. |
+| `serde#1600`                          | `flatten` + `deny_unknown_fields` fails to work together.                   | Schema enumerates every valid field set per configuration.                          |
+| `serde#1626`                          | `flatten` + `default` on enums breaks.                                      | Solver tracks required vs. optional fields per configuration.                       |
+| `serde#1560`                          | Empty variant ambiguity falls back to "first match wins".                   | Explicit configuration enumeration with deterministic disambiguation.               |
+| `serde_json#721`                      | `arbitrary_precision` + `flatten` loses numeric precision.                  | Eliminates `serde_json::Value` buffering.                                           |
+| `serde_json#1155`                     | `u128` inside a flattened struct fails.                                     | Direct deserialization into `u128` without `Content` intermediary.                  |
 
 ## 3. Monorepo Ecosystem & Release Trajectory (2025–2026)
 
@@ -80,12 +80,12 @@ To keep performance claims honest, `facet` runs a continuous regression tracker 
 
 ## 6. Comparative Matrix: Rust Serialization, Reflection & Zero-Copy Crates (2026)
 
-| Crate | Primary Mechanism | Zero-Copy Wire Access | `flatten` / Schema Ergonomics | Serialization Speed | Best Role in `developing-today/code` |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`facet` (`0.50.0-rc.7`)** | Single `const SHAPE` reflection + `facet-solver` | No (in-place reflect / `#[facet(cow)]`) | **Best-in-class** (solves 6 `serde` `flatten` bugs; unified JSON/TOML/YAML/Zod/JSON Schema/CLI/diff) | Slower than `serde_json` (5–10x on some workloads); **29x faster** on `flatten` deser | Layered CLI/config (`facet-args`), schema export (`facet-json-schema`/`facet-zod`), and config diffing (`rediff`) once `0.50+` stabilizes |
-| **`serde` (`1.0`)** | Per-type proc-macro visitors | Limited (`#[serde(borrow)]`) | Weak on `flatten` + `deny_unknown_fields` / `u128` | Fast, mature baseline | Default ecosystem interop across `id`, `Fleet`, and `Launchpad` |
-| **`rkyv` (`0.8`)** | Archived layout + `bytecheck` (`rancor`) | **Yes** (validated zero-copy) | N/A (binary format) | Very fast | High-throughput snapshots, caches, and IPC payloads |
-| **`zerocopy` (`0.8.66`)** | Layout-checked safe transmute (`FromBytes`/`IntoBytes`) | **Yes** (strict aligned structs/slices) | N/A (fixed/DST binary headers) | **Fastest** (zero-cost cast) | Wire framing, packet headers, and FFI/ABI structs in `id`, `Fleet`, and `Roc` hosts |
+| Crate                       | Primary Mechanism                                       | Zero-Copy Wire Access                   | `flatten` / Schema Ergonomics                                                                        | Serialization Speed                                                                   | Best Role in `developing-today/code`                                                                                                      |
+| :-------------------------- | :------------------------------------------------------ | :-------------------------------------- | :--------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------- |
+| **`facet` (`0.50.0-rc.7`)** | Single `const SHAPE` reflection + `facet-solver`        | No (in-place reflect / `#[facet(cow)]`) | **Best-in-class** (solves 6 `serde` `flatten` bugs; unified JSON/TOML/YAML/Zod/JSON Schema/CLI/diff) | Slower than `serde_json` (5–10x on some workloads); **29x faster** on `flatten` deser | Layered CLI/config (`facet-args`), schema export (`facet-json-schema`/`facet-zod`), and config diffing (`rediff`) once `0.50+` stabilizes |
+| **`serde` (`1.0`)**         | Per-type proc-macro visitors                            | Limited (`#[serde(borrow)]`)            | Weak on `flatten` + `deny_unknown_fields` / `u128`                                                   | Fast, mature baseline                                                                 | Default ecosystem interop across `id`, `Fleet`, and `Launchpad`                                                                           |
+| **`rkyv` (`0.8`)**          | Archived layout + `bytecheck` (`rancor`)                | **Yes** (validated zero-copy)           | N/A (binary format)                                                                                  | Very fast                                                                             | High-throughput snapshots, caches, and IPC payloads                                                                                       |
+| **`zerocopy` (`0.8.66`)**   | Layout-checked safe transmute (`FromBytes`/`IntoBytes`) | **Yes** (strict aligned structs/slices) | N/A (fixed/DST binary headers)                                                                       | **Fastest** (zero-cost cast)                                                          | Wire framing, packet headers, and FFI/ABI structs in `id`, `Fleet`, and `Roc` hosts                                                       |
 
 ## 7. Concrete Relevance to `id`, `Fleet`, and `Launchpad`
 

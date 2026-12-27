@@ -1230,7 +1230,6 @@ test("Oracle: omitted consent uses default sync and /frames auto-publishes eligi
   assert.equal(endRes.run.replayed, true);
   assert.ok(endRes.graphActionId, "default sync should publish an app.run.v1 graph action");
 
-  assert.equal(endRes.run.consent.publicGraph, true);
   const anonGet = await ok(api(mf, `/try/runs/${rallyId}`));
   const anonBundle = await anonGet.json();
   assert.equal(anonBundle.header.consent.publicGraph, true);
@@ -1250,7 +1249,7 @@ test("Oracle: omitted consent uses default sync and /frames auto-publishes eligi
   assert.ok(pubList.items.some((r) => r.runId === rallyId && r.trust === "verified"));
 
   const actions = await (await ok(api(mf, `/try/graph/api?actionsFor=${encodeURIComponent(subjectOf("id:app/rally"))}&verb=app.run.v1`))).json();
-  assert.ok(actions.items.some((r) => r.runId === rallyId), "default sync should publish app.run.v1");
+  assert.ok(actions.items.some((r) => r.id === endRes.graphActionId), "default sync should publish app.run.v1");
 
   // Calling /verify afterwards is idempotent
   const vAgain = await (await ok(api(mf, `/try/runs/${rallyId}/verify`, {

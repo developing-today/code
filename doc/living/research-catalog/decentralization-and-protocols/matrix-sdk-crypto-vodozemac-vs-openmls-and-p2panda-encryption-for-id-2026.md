@@ -26,14 +26,14 @@ For `developing-today/code`, **no single stack wins every layer**: `id` should b
 
 ## 2. Comparative Architecture Matrix
 
-| Dimension | `matrix-sdk-crypto` + `vodozemac 0.11.2` | `OpenMLS 0.9.2` (`RFC 9420`) / `BeeKEM` | `p2panda-encryption` + `p2panda-auth` |
-| :--- | :--- | :--- | :--- |
-| **Topology & Ordering** | Federated homeservers (untrusted relay); eventual per-sender Megolm sessions | Centralized Delivery Service imposing total epoch order (`BeeKEM` explores DCGKA) | Fully decentralized P2P DAGs; tolerates offline forks and out-of-order delivery |
-| **Group Rekey Scaling** | $O(N)$ pairwise Olm to-device fan-out for Megolm session rotation | $O(\log N)$ `TreeKEM` commits; flat send-message cost as group grows | Decentralized group key agreement over causal DAGs; per-group or per-message ratchet |
-| **History & FS/PCS Modes** | Megolm sender-key ratchet + opt-in encrypted history sharing (`MSC4268`) | Strict epoch FS + PCS; late joiners cannot read pre-join epochs by default | Explicit dual modes: **Data Encryption** (PCS, late-joiner history) & **Message Encryption** (FS ratchet) |
-| **Sans-IO & Persistence** | Sans-IO `OlmMachine`; SQLite (native), IndexedDB (Wasm) | Pluggable `OpenMlsProvider` (crypto + storage); async futures **not cancel-safe** | Pure functions returning state transitions for atomic DB transactions |
-| **Portability** | Rust, Wasm (`matrix-sdk-crypto-wasm`), Node.js N-API (`arm64-musl`/`riscv64`), UniFFI | Pure Rust (`openmls_rust_crypto`), Swift/Kotlin via UniFFI, Wasm-capable | Pure Rust on Iroh/BLE/LoRa; experimental `p2panda-ffi` (UniFFI) & Tauri (Dash Chat) |
-| **Audit & Maturity** | Production (`0.11.2` / `0.19.1`); audited by Least Authority (2022) + active CVE cadence | Production-leaning (`0.9.2`); SRL Security Assurance Assessment (Mar 2026) | Pre-`1.0` (`p2panda` warns APIs not yet stable); NLNet-funded, Radically Open Security audit planned |
+| Dimension                  | `matrix-sdk-crypto` + `vodozemac 0.11.2`                                                 | `OpenMLS 0.9.2` (`RFC 9420`) / `BeeKEM`                                           | `p2panda-encryption` + `p2panda-auth`                                                                     |
+| :------------------------- | :--------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------- |
+| **Topology & Ordering**    | Federated homeservers (untrusted relay); eventual per-sender Megolm sessions             | Centralized Delivery Service imposing total epoch order (`BeeKEM` explores DCGKA) | Fully decentralized P2P DAGs; tolerates offline forks and out-of-order delivery                           |
+| **Group Rekey Scaling**    | $O(N)$ pairwise Olm to-device fan-out for Megolm session rotation                        | $O(\log N)$ `TreeKEM` commits; flat send-message cost as group grows              | Decentralized group key agreement over causal DAGs; per-group or per-message ratchet                      |
+| **History & FS/PCS Modes** | Megolm sender-key ratchet + opt-in encrypted history sharing (`MSC4268`)                 | Strict epoch FS + PCS; late joiners cannot read pre-join epochs by default        | Explicit dual modes: **Data Encryption** (PCS, late-joiner history) & **Message Encryption** (FS ratchet) |
+| **Sans-IO & Persistence**  | Sans-IO `OlmMachine`; SQLite (native), IndexedDB (Wasm)                                  | Pluggable `OpenMlsProvider` (crypto + storage); async futures **not cancel-safe** | Pure functions returning state transitions for atomic DB transactions                                     |
+| **Portability**            | Rust, Wasm (`matrix-sdk-crypto-wasm`), Node.js N-API (`arm64-musl`/`riscv64`), UniFFI    | Pure Rust (`openmls_rust_crypto`), Swift/Kotlin via UniFFI, Wasm-capable          | Pure Rust on Iroh/BLE/LoRa; experimental `p2panda-ffi` (UniFFI) & Tauri (Dash Chat)                       |
+| **Audit & Maturity**       | Production (`0.11.2` / `0.19.1`); audited by Least Authority (2022) + active CVE cadence | Production-leaning (`0.9.2`); SRL Security Assurance Assessment (Mar 2026)        | Pre-`1.0` (`p2panda` warns APIs not yet stable); NLNet-funded, Radically Open Security audit planned      |
 
 ## 3. History & Evolution
 
@@ -61,13 +61,13 @@ For `developing-today/code`, **no single stack wins every layer**: `id` should b
 
 ## 5. Benchmarks & Performance
 
-| Stack | Benchmark / Metric | Measured Result | Source |
-| :--- | :--- | :--- | :--- |
-| `vodozemac` | Throughput vs. legacy C++ `libolm` | `~5–6×` faster on typical hardware | [Matrix.org Vodozemac Audit](https://matrix.org/blog/2022/05/16/independent-public-audit-of-vodozemac-a-native-rust-reference-implementation-of-matrix-end-to-end-encryption/) |
-| `vodozemac` | Disabling `precomputed-tables` feature | `~40 KB` binary size reduction (Wasm/embedded) | [vodozemac Releases](https://github.com/matrix-org/vodozemac/releases) |
-| `OpenMLS` | Full MLS Mode: Add member (`10` -> `100` clients) | `1.5×`–`2.4×` cost increase; send-message cost flat across group sizes | [MDPI 2026 UAS MLS Benchmark](https://www.mdpi.com/2410-387x/10/2/20) |
-| `OpenMLS` | Key Management Mode: Export-Encrypt-Decrypt (`10` -> `100` clients) | `2.3×`–`3.5×` slowdown dominated by key export (`1.2×`–`1.8×` for 100 B -> 2,048 B) | [MDPI 2026 UAS MLS Benchmark](https://www.mdpi.com/2410-387x/10/2/20) |
-| `OpenMLS` vs. `MLSpp` | Full MLS Mode group updates & removals | `OpenMLS` comprehensively outperforms `MLSpp` on rekey scaling | [MDPI 2026 UAS MLS Benchmark](https://www.mdpi.com/2410-387x/10/2/20) |
+| Stack                 | Benchmark / Metric                                                  | Measured Result                                                                     | Source                                                                                                                                                                         |
+| :-------------------- | :------------------------------------------------------------------ | :---------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vodozemac`           | Throughput vs. legacy C++ `libolm`                                  | `~5–6×` faster on typical hardware                                                  | [Matrix.org Vodozemac Audit](https://matrix.org/blog/2022/05/16/independent-public-audit-of-vodozemac-a-native-rust-reference-implementation-of-matrix-end-to-end-encryption/) |
+| `vodozemac`           | Disabling `precomputed-tables` feature                              | `~40 KB` binary size reduction (Wasm/embedded)                                      | [vodozemac Releases](https://github.com/matrix-org/vodozemac/releases)                                                                                                         |
+| `OpenMLS`             | Full MLS Mode: Add member (`10` -> `100` clients)                   | `1.5×`–`2.4×` cost increase; send-message cost flat across group sizes              | [MDPI 2026 UAS MLS Benchmark](https://www.mdpi.com/2410-387x/10/2/20)                                                                                                          |
+| `OpenMLS`             | Key Management Mode: Export-Encrypt-Decrypt (`10` -> `100` clients) | `2.3×`–`3.5×` slowdown dominated by key export (`1.2×`–`1.8×` for 100 B -> 2,048 B) | [MDPI 2026 UAS MLS Benchmark](https://www.mdpi.com/2410-387x/10/2/20)                                                                                                          |
+| `OpenMLS` vs. `MLSpp` | Full MLS Mode group updates & removals                              | `OpenMLS` comprehensively outperforms `MLSpp` on rekey scaling                      | [MDPI 2026 UAS MLS Benchmark](https://www.mdpi.com/2410-387x/10/2/20)                                                                                                          |
 
 ## 6. Trade-Offs & Failure Modes
 

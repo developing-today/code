@@ -24,15 +24,15 @@ RFC 9876 replaces RFC 7252 Section 12.3 to:
 
 ## 2. Updated Registry Allocation Ranges (Section 4.1, Table 1)
 
-| Range | Registration Procedure | Conditions / Notes |
-| --- | --- | --- |
-| `0-255` | Expert Review | Single-byte scarce space; Section 4.1.3 checklist + scarcity review; temporary IDs exempt from RFC 7120 renewal |
-| `256-9999` | IETF Review with Expert Review, or IESG Approval with Expert Review | RFC 7120 early allocation applies with designated expert approval |
-| `10000-19999` | Expert Review | Section 4.1.3 review procedure |
-| `20000-32999` | First Come First Served (FCFS) | Allowed **only** if: no parameters, empty Content Coding, Media Type not yet used in this registry, and Media Type is registered (or approved) in IANA "Media Types" |
-| `33000-64997` | Expert Review | Section 4.1.3 review procedure |
-| `64998-64999` | Reserved for Documentation | Reserved by RFC 9876 Section 4.3 |
-| `65000-65535` | Experimental Use | No operational use; **MUST NOT** be used in operational deployments or vendor-specific assignments |
+| Range         | Registration Procedure                                              | Conditions / Notes                                                                                                                                                   |
+| ------------- | ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0-255`       | Expert Review                                                       | Single-byte scarce space; Section 4.1.3 checklist + scarcity review; temporary IDs exempt from RFC 7120 renewal                                                      |
+| `256-9999`    | IETF Review with Expert Review, or IESG Approval with Expert Review | RFC 7120 early allocation applies with designated expert approval                                                                                                    |
+| `10000-19999` | Expert Review                                                       | Section 4.1.3 review procedure                                                                                                                                       |
+| `20000-32999` | First Come First Served (FCFS)                                      | Allowed **only** if: no parameters, empty Content Coding, Media Type not yet used in this registry, and Media Type is registered (or approved) in IANA "Media Types" |
+| `33000-64997` | Expert Review                                                       | Section 4.1.3 review procedure                                                                                                                                       |
+| `64998-64999` | Reserved for Documentation                                          | Reserved by RFC 9876 Section 4.3                                                                                                                                     |
+| `65000-65535` | Experimental Use                                                    | No operational use; **MUST NOT** be used in operational deployments or vendor-specific assignments                                                                   |
 
 ## 3. Temporary Registrations and Media Type Column (Sections 4.1.1-4.1.2)
 

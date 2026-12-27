@@ -51,7 +51,7 @@ Snapshots are additive: new snapshots carry `debt`/`assists`/`pressure`/`runs`/`
 
 ## Manifest & Wants Contract (`app.toml`)
 
-- **App:** `id = "star-swarm"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "shooter"]`
+- **App:** `id = "star-swarm"`, `name = "Star Swarm"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "shooter"]`
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/star-swarm"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`, `roc-stdio`
 - **Surface & bundle:** `default_surface = "screen"`, `line_mode = false`, `wasm_bundle = "web/star-swarm-web.wasm"`
@@ -59,10 +59,14 @@ Snapshots are additive: new snapshots carry `debt`/`assists`/`pressure`/`runs`/`
 
 ## Verification
 
+`game/Game.roc` carries 64 inline `expect` tests (exercised via `roc test pkgs/id/apps/star-swarm/game/main.roc`) and `stdio/main.roc` carries 11 inline `expect` tests. Checked-in build scripts live at `program/build.sh`, `web/build.sh`, and `stdio/build.sh`.
+
 ```bash
 roc test pkgs/id/apps/star-swarm/game/main.roc
 roc test pkgs/id/apps/star-swarm/stdio/main.roc
 roc check pkgs/id/apps/star-swarm/program/main.roc
 roc check pkgs/id/apps/star-swarm/web/main.roc
+bash pkgs/id/apps/star-swarm/program/build.sh
 bash pkgs/id/apps/star-swarm/web/build.sh
+bash pkgs/id/apps/star-swarm/stdio/build.sh
 ```

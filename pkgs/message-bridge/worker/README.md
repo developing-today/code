@@ -280,7 +280,7 @@ ChatGPT's channel only.
 A Cloudflare Worker Cron Trigger (`17 8 * * *`, daily at 08:17 UTC) is
 declared in both `cloudflare.config.ts` (deployment source of truth) and
 `wrangler.jsonc` (local `wrangler dev` mirror) and tracked in
-`doc/fleet-schedule-registry.md` Surface 7 (`#14951`). On each tick,
+[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 7 (`#14951`); update that registry in the same pass whenever the cron expression, schedule, or backup target changes. On each tick,
 `src/index.js` (`scheduled`) calls `runBackup` in `src/backup.js`,
 exporting every SQLite table and `sqlite_sequence` high-water mark from
 `MessageStore` to the dedicated backup Drive (the 0x111dev grant, held
@@ -343,7 +343,7 @@ Claude's connector.
 
 ### From the repo
 
-`.github/workflows/message-bridge-deploy.yml` deploys on every push to
+[`.github/workflows/message-bridge-deploy.yml`](../../../.github/workflows/message-bridge-deploy.yml) deploys on every push to
 `main` that touches `pkgs/message-bridge/`, and by hand from the Actions
 tab. It runs the release-contract check, builds and tests the flake package, then runs
 `nix run .#message-bridge-deploy -- --code-only` with the
@@ -379,7 +379,8 @@ Setting or rotating the access token is a full checkout deploy; that path
 also stages and verifies before promotion.
 
 Tests: `node --test test/*.test.mjs` (also run by the flake package's
-checkPhase).
+checkPhase; no scheduled CI workflow runs this suite independently of
+deploy pushes).
 
 ## Any to any
 

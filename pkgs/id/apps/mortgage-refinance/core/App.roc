@@ -73,11 +73,21 @@ button_commands = |model| {
 ## 15-point info fee for a pick/hint/next/challenge can be covered
 ## (so undoing the opening challenge back to the calculator, whose
 ## base score is 0, is refused and its button withdrawn).
+## The command an undo would take back: the one played right after the
+## history that the top of `undo_stack` holds. After an undo this is not
+## the last word of `history`, which is then "undo" itself.
+undone_command : Model -> Str
+undone_command = |model| {
+    prefix = last_or_empty(model.undo_stack)
+    at = if prefix == "" { 0 } else { List.len(Str.split_on(prefix, ";")) }
+    List.get(model.history, at) ?? ""
+}
+
 undo_available : Model -> Bool
 undo_available = |model| {
-    if List.is_empty(model.undo_stack) or last_or_empty(model.history) == "quit" {
+    if List.is_empty(model.undo_stack) or undone_command(model) == "quit" {
         Bool.False
-    } else if undo_fee(last_or_empty(model.history)) {
+    } else if undo_fee(undone_command(model)) {
         replay_history(model.seed, last_or_empty(model.undo_stack)).score >= 15
     } else {
         Bool.True
@@ -204,11 +214,11 @@ apply : Model, List(Str) -> Model
 apply = |model, words| {
     canon = canonical_words(words)
     cmd = Str.join_with(canon, " ")
-    if cmd == "undo" and last_or_empty(model.history) == "quit" {
+    if cmd == "undo" and undone_command(model) == "quit" {
         { ..fail_notice(model, "Quitting a challenge cannot be undone; type challenge for a fresh run."), command: model.command }
     } else if cmd == "undo" and !(List.is_empty(model.undo_stack)) {
         base = replay_history(model.seed, last_or_empty(model.undo_stack))
-        fee = undo_fee(last_or_empty(model.history))
+        fee = undo_fee(undone_command(model))
         if fee and base.score < 15 {
             { ..fail_notice(model, "Undoing an information-revealing move costs 15 points and you cannot cover it; finish the level or type challenge for a fresh run."), command: model.command }
         } else {
@@ -349,7 +359,7 @@ clean_word = |word| {
 
 undo_cmd : Model, Model, Bool -> Model
 undo_cmd = |model, base, fee| {
-    undone = last_or_empty(model.history)
+    undone = undone_command(model)
     score = if fee { base.score - 15 } else { base.score }
     fee_text = if fee { " (-15 info fee)" } else { "" }
     message = if base.level == 0 {
@@ -435,11 +445,11 @@ replay_step = |acc, segment| {
     model = acc.model
     canon = canonical_words(Str.split_on(segment, " "))
     cmd = Str.join_with(canon, " ")
-    if cmd == "undo" and last_or_empty(model.history) == "quit" {
+    if cmd == "undo" and undone_command(model) == "quit" {
         { ..acc, model: { ..fail_notice(model, "Quitting a challenge cannot be undone; type challenge for a fresh run."), command: model.command } }
     } else if cmd == "undo" and !(List.is_empty(model.undo_stack)) {
         base = last_model(acc.stack, model)
-        fee = undo_fee(last_or_empty(model.history))
+        fee = undo_fee(undone_command(model))
         if fee and base.score < 15 {
             { ..acc, model: { ..fail_notice(model, "Undoing an information-revealing move costs 15 points and you cannot cover it; finish the level or type challenge for a fresh run."), command: model.command } }
         } else {
@@ -1133,7 +1143,7 @@ restore = |text| {
 
 valid_snapshot : List(Str) -> Bool
 valid_snapshot = |segments| {
-    folded = List.fold(segments, { index: 0, ok: Bool.True }, |acc, segment| {
+    folded = List.fold(segments, { index: 0.U64, ok: Bool.True }, |acc, segment| {
         ok = if acc.index == 0 {
             segment == "v2" or segment == "v3"
         } else if acc.index == 1 and List.get(segments, 0) == Ok("v3") {
@@ -1154,7 +1164,7 @@ command_segment = |segment| {
 ## Exactly `seed ` plus at least one digit, nothing else.
 seed_segment : Str -> Bool
 seed_segment = |segment| {
-    folded = List.fold(Str.to_utf8(segment), { index: 0, ok: Bool.True }, |acc, b| {
+    folded = List.fold(Str.to_utf8(segment), { index: 0.U64, ok: Bool.True }, |acc, b| {
         { index: acc.index + 1, ok: acc.ok and (acc.index < 5 or (b >= 48 and b <= 57)) }
     })
     Str.starts_with(segment, "seed ") and folded.index > 5 and folded.ok
@@ -1276,6 +1286,9 @@ expect run_cmds(["challenge", "hint", "pick 1"]).phase == 2 and run_cmds(["chall
 expect run_cmds(["challenge", "pick 2", "undo"]).score == 85 and run_cmds(["challenge", "pick 2", "undo"]).moves == 3 and run_cmds(["challenge", "pick 2", "undo"]).phase == 1
 expect !run_cmds(["challenge", "pick 2", "undo", "undo"]).ok and run_cmds(["challenge", "pick 2", "undo", "undo"]).level == 1 and run_cmds(["challenge", "pick 2", "undo", "undo"]).score == 85
 expect restore(snapshot(run_cmds(["challenge", "pick 2", "undo"]))) == run_cmds(["challenge", "pick 2", "undo"])
+# A second undo names the move it takes back, not the first undo.
+expect undone_command(run_cmds(["challenge", "pick 2", "undo"])) == "challenge" and undone_command(run_cmds(["challenge", "pick 2"])) == "pick 2"
+expect !List.contains(button_commands(run_cmds(["challenge", "pick 2", "undo"])), "undo")
 # Illegal moves explain themselves and cost nothing.
 expect !run_cmds(["pick 1"]).ok and !run_cmds(["hint"]).ok and !run_cmds(["next"]).ok and !run_cmds(["undo"]).ok
 expect !run_cmds(["challenge", "pick 9"]).ok and run_cmds(["challenge", "pick 9"]).moves == 3 and run_cmds(["challenge", "pick 9"]).score == 100

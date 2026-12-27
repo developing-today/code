@@ -15,10 +15,38 @@ import {
   oracleName,
   repoPath,
   runCli,
+  runPythonIsolated,
 } from "../helpers/env.mjs";
-import { loadSystemAdapter, loadSystemFixtures } from "../helpers/systems.mjs";
+import {
+  CHIP8_FAMILY_SYSTEMS,
+  loadSystemAdapter,
+  loadSystemFixtures,
+} from "../helpers/systems.mjs";
 
-const MERGED_FANTASY_ADAPTERS = Object.freeze([
+const activeTempDirs = new Set();
+process.on("exit", () => {
+  for (const dir of activeTempDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup on process exit.
+    }
+    activeTempDirs.delete(dir);
+  }
+});
+
+function makeTrackedTempDir(prefix) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
+  activeTempDirs.add(dir);
+  return dir;
+}
+
+function removeTrackedTempDir(dir) {
+  activeTempDirs.delete(dir);
+  rmSync(dir, { recursive: true, force: true });
+}
+
+const STANDALONE_ADAPTERS = Object.freeze([
   "wasm4",
   "tic80",
   "uxn",
@@ -29,6 +57,32 @@ const MERGED_FANTASY_ADAPTERS = Object.freeze([
   "vircon32",
   "zzt",
   "makecode-arcade",
+  "pyxel",
+  "liko12",
+  "lowres-nx",
+  "nes",
+  "gb",
+  "gbc",
+  "gba",
+]);
+
+const STANDALONE_ADAPTER_MODULES = Object.freeze([
+  "pkgs/id-explorer/platforms/adapters/gba.mjs",
+  "pkgs/id-explorer/platforms/adapters/gb.mjs",
+  "pkgs/id-explorer/platforms/adapters/glulx.mjs",
+  "pkgs/id-explorer/platforms/adapters/liko12.mjs",
+  "pkgs/id-explorer/platforms/adapters/lowres-nx.mjs",
+  "pkgs/id-explorer/platforms/adapters/makecode-arcade.mjs",
+  "pkgs/id-explorer/platforms/adapters/microw8.mjs",
+  "pkgs/id-explorer/platforms/adapters/nes.mjs",
+  "pkgs/id-explorer/platforms/adapters/pico8.mjs",
+  "pkgs/id-explorer/platforms/adapters/pyxel.mjs",
+  "pkgs/id-explorer/platforms/adapters/tic80.mjs",
+  "pkgs/id-explorer/platforms/adapters/uxn.mjs",
+  "pkgs/id-explorer/platforms/adapters/vircon32.mjs",
+  "pkgs/id-explorer/platforms/adapters/wasm4.mjs",
+  "pkgs/id-explorer/platforms/adapters/zmachine.mjs",
+  "pkgs/id-explorer/platforms/adapters/zzt.mjs",
 ]);
 
 function budgetClassForDescriptor(descriptor) {
@@ -40,7 +94,7 @@ function budgetClassForDescriptor(descriptor) {
 test(
   oracleName(
     "ORA-DIAG-PRIVACY",
-    "live adapter.getDiagnostics() across all 10 merged adapters flows cleanly into diagnostics-panel.mjs with zero privacy leaks and unknown remote phases",
+    "live adapter.getDiagnostics() across all 17 standalone adapters flows cleanly into diagnostics-panel.mjs with zero privacy leaks and unknown remote phases",
   ),
   async () => {
     const root = getRepoRoot();
@@ -54,7 +108,7 @@ test(
       renderDiagnosticsHtml,
     } = await importRepoModule("pkgs/id-explorer/platforms/diagnostics-panel.mjs");
 
-    for (const systemId of MERGED_FANTASY_ADAPTERS) {
+    for (const systemId of STANDALONE_ADAPTERS) {
       const { adapter, descriptor } = await loadSystemAdapter(root, systemId);
       const fixtures = loadSystemFixtures(root, systemId);
       const primary = fixtures.positive.find((f) => f.bytes instanceof Uint8Array);
@@ -131,7 +185,7 @@ test(
       readFileSync(repoPath("pkgs/id/benchmarks/vm/vm-result-v1.schema.json"), "utf8"),
     );
 
-    const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-t3-bench-chain-"));
+    const tmpDir = makeTrackedTempDir("e2e-t3-bench-chain-");
     try {
       const resultsPath = path.join(tmpDir, "bench-results.json");
       const benchRes = runCli(process.execPath, [
@@ -147,8 +201,7 @@ test(
       ]);
       assert.equal(benchRes.status, 0, `run_vm_bench.mjs failed: ${benchRes.stderr}`);
 
-      const regRes = runCli("python3", [
-        "-I",
+      const regRes = runPythonIsolated([
         repoPath("pkgs/id/benchmarks/vm/check_regression.py"),
         "--results",
         resultsPath,
@@ -175,14 +228,31 @@ test(
         assert.equal(r.workload.actualFinalDigest, r.workload.expectedFinalDigest);
         assert.equal(r.workload.ticksSkipped, 0);
         assert.equal(r.budget.passed, true);
+        assert.equal(
+          typeof r.target.buildId,
+          "string",
+          "benchmark result must include non-empty r.target.buildId",
+        );
+        assert.ok(r.target.buildId.length > 0, "r.target.buildId must be non-empty");
+        assert.equal(
+          typeof r.target.runtimeVersion,
+          "string",
+          "benchmark result must include non-empty r.target.runtimeVersion",
+        );
+        assert.ok(r.target.runtimeVersion.length > 0, "r.target.runtimeVersion must be non-empty");
+        assert.match(
+          String(r.target.guestHash ?? ""),
+          /^sha256:[0-9a-f]{64}$/,
+          `expected r.target.guestHash sha256:<64-hex>, got ${JSON.stringify(r.target.guestHash)}`,
+        );
 
         const snap = buildDiagnosticSnapshot({
-          buildId: suite.metadata?.gitSha ?? "local",
+          buildId: r.target.buildId,
           runtimeId: r.target.tier,
-          runtimeVersion: suite.metadata?.nodeVersion ?? process.version,
+          runtimeVersion: r.target.runtimeVersion,
           systemId: r.workload.systemId,
           profileId: r.workload.profileId,
-          guestHash: r.workload.fixtureHash,
+          guestHash: r.target.guestHash,
           budgetClass: r.budget.budgetClass,
           targetFrameMs: r.budget.targetFrameMs,
           frameMs: r.timings.warmFrameP95Ms,
@@ -194,6 +264,9 @@ test(
           inputLatencyMs: r.timings.inputToVisibleMs,
           remotePhases: r.remotePhases,
         });
+        assert.equal(snap.buildId, r.target.buildId);
+        assert.equal(snap.runtimeVersion, r.target.runtimeVersion);
+        assert.equal(snap.guestHash, r.target.guestHash);
         assert.equal(snap.privacy.sanitized, true);
         assert.equal(snap.privacy.strippedCount, 0);
         assert.equal(snap.remotePhases.state, "unknown");
@@ -201,12 +274,20 @@ test(
 
         const text = renderDiagnosticsText(snap);
         const html = renderDiagnosticsHtml(snap);
+        assert.ok(
+          text.includes(`Build ID: ${r.target.buildId}`),
+          `renderDiagnosticsText missing Build ID '${r.target.buildId}'`,
+        );
+        assert.ok(
+          text.includes(`Guest Hash: ${r.target.guestHash}`),
+          `renderDiagnosticsText missing Guest Hash '${r.target.guestHash}'`,
+        );
         assert.match(text, /Remote State: unknown/);
         assert.match(text, /Privacy Sanitized: yes \(stripped 0\)/);
         assert.match(html, /<section role="region" aria-label="VM Performance Diagnostics">/);
       }
     } finally {
-      rmSync(tmpDir, { recursive: true, force: true });
+      removeTrackedTempDir(tmpDir);
     }
   },
 );
@@ -214,27 +295,20 @@ test(
 test(
   oracleName(
     "ORA-PERF-31724",
-    "run_vm_bench.mjs --adapter executes real Contract #3 adapters (wasm4, tic80, uxn, pico8, microw8)",
+    "run_vm_bench.mjs --adapter executes all 16 standalone Contract #3 adapter modules",
   ),
   () => {
-    const adapterTargets = [
-      "pkgs/id-explorer/platforms/adapters/wasm4.mjs",
-      "pkgs/id-explorer/platforms/adapters/tic80.mjs",
-      "pkgs/id-explorer/platforms/adapters/uxn.mjs",
-      "pkgs/id-explorer/platforms/adapters/pico8.mjs",
-      "pkgs/id-explorer/platforms/adapters/microw8.mjs",
-    ];
     const failures = [];
 
-    for (const rel of adapterTargets) {
+    for (const rel of STANDALONE_ADAPTER_MODULES) {
       const res = runCli(process.execPath, [
         repoPath("pkgs/id/benchmarks/vm/run_vm_bench.mjs"),
         "--adapter",
         repoPath(rel),
         "--frames",
-        "10",
+        "35",
         "--reps",
-        "1",
+        "2",
       ]);
       if (res.status !== 0) {
         failures.push(`${rel}: exit=${res.status} (${(res.stderr || res.stdout).trim()})`);
@@ -243,13 +317,15 @@ test(
       const suite = JSON.parse(res.stdout);
       if (!suite?.results?.[0] || suite.results[0].status !== "ok") {
         failures.push(`${rel}: unexpected suite status ${JSON.stringify(suite?.results?.[0]?.status)}`);
+      } else if (suite.results[0].budget?.passed !== true) {
+        failures.push(`${rel}: budget failed (${JSON.stringify(suite.results[0].budget)})`);
       }
     }
 
     assert.deepEqual(
       failures,
       [],
-      `run_vm_bench.mjs --adapter Contract #3 bridge failures (M7 createAdapter/fixtureBytes export gap):\n${failures.join("\n")}`,
+      `run_vm_bench.mjs --adapter Contract #3 bridge failures:\n${failures.join("\n")}`,
     );
   },
 );
@@ -352,9 +428,9 @@ test(
     assert.equal(thresholds.frameBudgets.turn.fullFrameMs, 250.0);
     assert.equal(thresholds.frameBudgets.turn.guestP95Ms, 150.0);
 
-    // Cross-check every merged adapter's declared targetHz/stepMode against a valid budget class.
+    // Cross-check all 20 adapters' declared targetHz/stepMode against a valid budget class.
     const seenClasses = new Set();
-    for (const systemId of MERGED_FANTASY_ADAPTERS) {
+    for (const systemId of [...STANDALONE_ADAPTERS, ...CHIP8_FAMILY_SYSTEMS]) {
       const { descriptor } = await loadSystemAdapter(root, systemId);
       const cls = budgetClassForDescriptor(descriptor);
       seenClasses.add(cls);
@@ -374,7 +450,7 @@ test(
     assert.deepEqual(
       [...seenClasses].sort(),
       ["30hz", "60hz", "turn"],
-      "merged adapters must cover all three budget classes (60hz, 30hz, turn)",
+      "registered adapters must cover all three budget classes (60hz, 30hz, turn)",
     );
   },
 );

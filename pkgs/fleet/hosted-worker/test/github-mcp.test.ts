@@ -3,7 +3,10 @@
 //   - GitHub REST API v2022-11-28 contract (pagination Link headers, ETag/304,
 //     Retry-After / X-RateLimit-Reset headers, merge API sha guard).
 //   - IC-3 / #8887 safety invariants: soft rate-limits rotate & back off; hard
-//     refusals (401, marker-less 403, 404, 422) NEVER rotate credentials;
+//     refusals (401, marker-less 403, 422) NEVER rotate credentials; repo-
+//     scoped read 404s DO rotate (#32398: visibility is per-installation in
+//     the two-org production rotation) and an all-installations 404 on a
+//     list read is an error (repo_not_visible), never a silent empty page;
 //     protected labels and changed head SHAs refuse merges (409); ambiguous
 //     writes trigger post-write readback; workflow dispatch enforces allowlist
 //     and secret/shell input guards; log summaries redact secrets and cap bytes.
@@ -247,7 +250,7 @@ test("F23 oracle: Retry-After / X-RateLimit-Reset rotates away from cooling inst
   assert.equal(calls[0]?.installation, 222);
 });
 
-test("F23 oracle: hard refusals (401, marker-less 403, 404, 422) NEVER rotate credentials", async () => {
+test("F23 oracle: hard refusals (401, marker-less 403, 422) NEVER rotate credentials; read 404s rotate (#32398)", async () => {
   for (const status of [401, 403, 422]) {
     const { fetchFn, calls } = makeFakeFetch(() => jsonRes(status, { message: "Hard refusal" }));
     const gh = new AppRotationGitHubWriter(config, fetchFn, () => NOW_MS);
@@ -262,12 +265,17 @@ test("F23 oracle: hard refusals (401, marker-less 403, 404, 422) NEVER rotate cr
     assert.equal(calls[0]?.installation, 111);
   }
 
-  // 404 returns empty/null without rotating
+  // 404 rotates across installations (#32398): only when EVERY
+  // installation answers 404 is the item read null.
   const { fetchFn, calls } = makeFakeFetch(() => jsonRes(404, { message: "Not Found" }));
   const gh = new AppRotationGitHubWriter(config, fetchFn, () => NOW_MS);
   const pr = await gh.getPullRequest("o/r", 999);
   assert.equal(pr.data, null);
-  assert.equal(calls.length, 1, "404 must NOT rotate");
+  assert.deepEqual(
+    calls.map((c) => c.installation),
+    [111, 222],
+    "404 must rotate through every installation before answering null",
+  );
 
   // Hard 401/403/422 on writes also NEVER rotate
   for (const status of [401, 403, 422]) {
@@ -281,6 +289,84 @@ test("F23 oracle: hard refusals (401, marker-less 403, 404, 422) NEVER rotate cr
       },
     );
     assert.equal(wr.calls.length, 1, `write status ${status} must NOT rotate`);
+  }
+});
+
+test("#32398: a 404 from one installation is not the answer for a repo another installation can see", async () => {
+  // Installation 111 (org A) cannot see org B's repo; 222 can.
+  const { fetchFn, calls } = makeFakeFetch((inst, url) => {
+    if (inst === 111) return jsonRes(404, { message: "Not Found" });
+    if (url.includes("/branches?")) {
+      return jsonRes(200, [{ name: "main", commit: { sha: "f".repeat(40) }, protected: true }], {
+        "x-ratelimit-remaining": "4999",
+        "x-ratelimit-limit": "5000",
+      });
+    }
+    if (url.endsWith("/pulls/7")) {
+      return jsonRes(200, sampleRawPr({ number: 7, title: "Forks PR" }));
+    }
+    if (url.endsWith("/issues/3")) {
+      return jsonRes(200, { number: 3, html_url: "https://github.com/o2/r2/issues/3", title: "I3", body: "b" });
+    }
+    return jsonRes(404, { message: "Not Found" });
+  });
+  const gh = new AppRotationGitHubWriter(config, fetchFn, () => NOW_MS);
+
+  const branches = await gh.listBranches("o2/r2", { bypassCache: true });
+  assert.equal(branches.items.length, 1);
+  assert.equal(branches.items[0]?.name, "main");
+  assert.equal(branches.meta.source, "github_live");
+  assert.equal(branches.meta.rateLimit?.remaining, 4999);
+
+  const pr = await gh.getPullRequest("o2/r2", 7, { bypassCache: true });
+  assert.equal(pr.data?.title, "Forks PR");
+
+  // The uncached rotation getter (item source) rotates on 404 too.
+  const item = await gh.getItem("o2/r2", "issue", 3);
+  assert.equal(item?.title, "I3");
+
+  assert.ok(
+    calls.every((c, i) => i % 2 === 0 || c.installation === 222),
+    "each read retried on installation 222 after 111's 404",
+  );
+});
+
+test("#32398: an all-installations 404 on a list read is repo_not_visible, never a silent empty page", async () => {
+  const { fetchFn } = makeFakeFetch(() => jsonRes(404, { message: "Not Found" }));
+  const gh = new AppRotationGitHubWriter(config, fetchFn, () => NOW_MS);
+  for (const read of [
+    () => gh.listBranches("ghost/repo", { bypassCache: true }),
+    () => gh.listPullRequests("ghost/repo", { bypassCache: true }),
+    () => gh.listIssues("ghost/repo", { bypassCache: true }),
+  ]) {
+    await assert.rejects(read, (err: unknown) => {
+      assert.equal((err as { status?: number }).status, 404);
+      assert.equal((err as { code?: string }).code, "repo_not_visible");
+      return true;
+    });
+  }
+  // Item reads keep their null contract after the full rotation 404s.
+  const pr = await gh.getPullRequest("ghost/repo", 1, { bypassCache: true });
+  assert.equal(pr.data, null);
+  const item = await gh.getItem("ghost/repo", "issue", 1);
+  assert.equal(item, null);
+});
+
+test("#32398 live-proof regression: every GitHub call carries a User-Agent (GitHub 403s UA-less requests)", async () => {
+  // Oracle: GitHub's documented UA requirement, proven live
+  // 2026-12-26 — the deployed Worker's token exchanges all failed
+  // HTTP 403 "Request forbidden by administrative rules" because
+  // the Workers runtime fetch sends no User-Agent. The writer's
+  // fetch seam must set it on every call (exchange included: it
+  // goes through the same wrapped fetchFn).
+  const { fetchFn, calls } = makeFakeFetch(() =>
+    jsonRes(200, [{ name: "main", commit: { sha: "a".repeat(40) }, protected: true }]),
+  );
+  const gh = new AppRotationGitHubWriter(config, fetchFn, () => NOW_MS);
+  await gh.listBranches("o/r", { bypassCache: true });
+  assert.ok(calls.length >= 1);
+  for (const c of calls) {
+    assert.equal(c.headers.get("user-agent"), "fleet-hosted");
   }
 });
 

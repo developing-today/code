@@ -24,11 +24,11 @@ RFC 9881 specifies the conventions for using the Module-Lattice-Based Digital Si
 
 All three ML-DSA security parameter sets are registered under the NIST CSOR signature algorithms arc `2.16.840.1.101.3.4.3`:
 
-| Parameter Set | NIST Security Category | OID Name | OID Value | Matrix `(k, l)` & `eta` | Public Key (bytes) | Signature (bytes) | Seed (bytes) | Expanded Private Key (bytes) |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ML-DSA-44` | Level 2 | `id-ml-dsa-44` | `2.16.840.1.101.3.4.3.17` | `(4, 4), eta=2` | 1312 | 2420 | 32 | 2560 |
-| `ML-DSA-65` | Level 3 | `id-ml-dsa-65` | `2.16.840.1.101.3.4.3.18` | `(6, 5), eta=4` | 1952 | 3309 | 32 | 4032 |
-| `ML-DSA-87` | Level 5 | `id-ml-dsa-87` | `2.16.840.1.101.3.4.3.19` | `(8, 7), eta=2` | 2592 | 4627 | 32 | 4896 |
+| Parameter Set | NIST Security Category | OID Name       | OID Value                 | Matrix `(k, l)` & `eta` | Public Key (bytes) | Signature (bytes) | Seed (bytes) | Expanded Private Key (bytes) |
+| ------------- | ---------------------- | -------------- | ------------------------- | ----------------------- | ------------------ | ----------------- | ------------ | ---------------------------- |
+| `ML-DSA-44`   | Level 2                | `id-ml-dsa-44` | `2.16.840.1.101.3.4.3.17` | `(4, 4), eta=2`         | 1312               | 2420              | 32           | 2560                         |
+| `ML-DSA-65`   | Level 3                | `id-ml-dsa-65` | `2.16.840.1.101.3.4.3.18` | `(6, 5), eta=4`         | 1952               | 3309              | 32           | 4032                         |
+| `ML-DSA-87`   | Level 5                | `id-ml-dsa-87` | `2.16.840.1.101.3.4.3.19` | `(8, 7), eta=2`         | 2592               | 4627              | 32           | 4896                         |
 
 - **`AlgorithmIdentifier.parameters` Rule:** The `parameters` field in `AlgorithmIdentifier` MUST be omitted (absent, NOT ASN.1 `NULL`). Implementations MUST reject certificates or CRLs where `parameters` is present.
 

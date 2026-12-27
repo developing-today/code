@@ -1,0 +1,83 @@
+# Trusted namespace search
+
+`new NamespaceSearch(authority, trust)` connects the private account
+catalog to the pure ranker. `await search.resolve(query, reader)` takes a
+name and optional kind, signature and stable namespace ID. The host
+authenticates the reader. The result contains the winner, ranked rows
+and the ranking trace, including the admission policy ID. A missing
+eligible answer has a null winner. Changes to the observed index,
+policy, reader ceiling, weights or snapshot during verification cause a
+`stale` refusal. Retry using a fresh authoritative view.
+
+An explicit namespace bypasses global scoring, social lookup and weight
+selection. For an exact historical binding, pass an explicit namespace
+and a third argument `{ pin: { binding, target } }`. Both IDs must match
+the retained record. A withdrawn pin cannot float to a different object.
+The result distinguishes the current ownership era from the signing
+era in `bindingEra`. This service confers no permission to run, replace
+or publish the returned object.
+
+## Discovery and authority
+
+Provide a real `NamespaceSignals` instance as `signals` and, for
+recognized foreign roots, `MirrorSignals` as `mirrors`. The other host
+inputs are synchronous, trusted catalog projections. Keep them outside
+the request and the guest runtime.
+
+- `index(query, reader, pin)` returns at most 1,000 eligible discovery
+  rows containing `namespace`, the actual stored `path` and the signed
+  record ID in `binding`. The index must verify the exact association
+  between query name, path, type and binding. For example, the
+  canonical query name `qotd` may map to the operator's path `today`.
+  A local unpinned row must match the catalog head at that path. Only
+  the permanently reserved operator roots can supply canonical answers.
+- A foreign row adds `registration` and the current verified home
+  publication in `record` with `signed`, `receipt` and `chain`. The
+  host verifies the current foreign path head or the requested pin.
+  The bridge checks the registered home, publication signature,
+  countersignature, current owner and era. `current(registration, reader)`
+  must confirm live quorum recognition and home trust. The foreign
+  namespace remains read-only.
+- `eligible(namespace, reader)`, `ceiling(reader)` and the signal
+  providers enforce discovery, access and current eligibility. An
+  additional `exists(target, classification)` check can require local
+  availability. An expired registration or withdrawn root is ineligible.
+
+## Evidence for each object
+
+`evidence(scope, reader)` reads the host's independently verified
+publication, custody and release evidence. Bind every returned stamp
+to all scope fields. They are `namespace`, `home`, `era`, `bindingEra`,
+`name`, `path`, `binding`, `target`, `policy` and the object `id` being
+checked. The target is the exact root throughout traversal.
+
+| Stamp fields | Required host evidence |
+| --- | --- |
+| `status`, `classification`, `expires` | Verified and public, with an exclusive expiry in milliseconds |
+| `authority`, `provenance`, `custody`, `verifier` | Graph IDs of verified binding authority, publication evidence, durable custody and the tested verification path |
+| `file`, `bytes` | Graph descriptor and exact file bytes as a Uint8Array |
+| `complete`, `retained` | Both true, including authorization and retention for all required dependencies |
+| `dependencies`, `dynamic`, `effects` | Complete arrays of exact graph IDs, including empty arrays |
+| `executable` | Boolean, with `approved: true` and an exact `build` ID for every executable |
+| `kind`, `signature` | Verified type and exact signature of the root, or null for an absent signature |
+
+The bridge verifies graph descriptors and file bytes and walks the
+approved build, static dependencies, dynamic dependencies, effects and
+graph edges. A closure exceeding 512 objects, 4,096 listed edges or
+64 MiB of file bytes is ineligible. The host derives these facts from
+verified records. An upstream assertion or a guest-supplied evidence
+object is insufficient. Missing material must be verified and admitted
+by the publication service before search. Search never uploads anything.
+
+## Scoring
+
+`policy(reader)` returns the active admission policy ID. For global
+queries `weights(reader, kind)` supplies the published effective version
+and values, with null kind for generic lookup. `social(scope, reader)`
+may supply private scoped observations after admission. The scope
+includes kind and signature. Keep personalized traces reader-scoped.
+Optional `snapshot(reader)` pins the ranking mode and its state ID,
+as-of time and precision when applicable. The default mode is live.
+Only the host may provide pinned metric extensions. The final read
+rechecks policy, weights, binding authority and evidence expiry before
+releasing any result.

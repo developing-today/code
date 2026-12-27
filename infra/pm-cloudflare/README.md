@@ -54,9 +54,16 @@ when omitted any existing Worker secrets are left alone.
 
 ## Ownership boundary
 
-The laptop timer's `expose.py` manages only the named tunnel's ingress
-for its local console. This workflow remains the sole applier for the
-Access application and policy, DNS, Worker route and Worker settings.
+The laptop user timer
+[`pm-console-expose.timer`](../../pm-stack/systemd/pm-console-expose.timer)
+(`OnBootSec=5min`, `OnUnitActiveSec=15min`, `RandomizedDelaySec=60`,
+cataloged under Surface 2b of
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md))
+runs `expose.py` to manage only the named tunnel's ingress for its
+local console. [`pm-cloudflare-config.yml`](../../.github/workflows/pm-cloudflare-config.yml)
+runs only on `push` to `main` (validation/tests) and `workflow_dispatch`
+(no cron trigger), and remains the sole applier for the Access
+application and policy, DNS, Worker route and Worker settings.
 
 The app's Cloudflare screen says where the configuration was last
 applied from: the latest successful dispatched run of this

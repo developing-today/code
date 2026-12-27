@@ -375,7 +375,7 @@ mod tests {
                 &serde_json::json!({
                     "objects": page.iter().map(|(_, _, o)| o).collect::<Vec<_>>(),
                     "next": next,
-                    "watermarks": { "events": { "residency": "do", "watermark": self.objects.len() } },
+                    "watermarks": { "events": { "watermark": self.objects.len() } },
                 }),
             ))
         }

@@ -95,6 +95,9 @@ expect Duration.format(3661) == "1:01:01"
 - **BitMask** provides deterministic 64-bit capability and feature flag mask arithmetic.
 - **GridCoord** provides deterministic 2D bounded grid coordinate and row-major index math.
 - **ByteRange** provides deterministic half-open byte-range arithmetic.
+- **ChunkPlan** provides deterministic fixed-size chunking counts, half-open `[start, end)` chunk bounds, and offset-to-chunk lookups.
+- **FixedPoint** provides deterministic unsigned `scaled / scale` fixed-point arithmetic without floating-point drift.
+- **SpanWindow** provides deterministic half-open `[start, end)` unsigned span overlap, intersection, and clamping arithmetic.
 
 Run `roc test tests/package.roc` from this directory for the external consumer.
 
