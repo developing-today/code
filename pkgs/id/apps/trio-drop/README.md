@@ -83,8 +83,9 @@ Declared in `app.toml` (`id = "trio-drop"`, `name = "Trio Drop"`, `version = "0.
 
 - **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = false`, `wasm_bundle = "web/trio-drop-web.wasm"`
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` returns `{"v":1,"subscribe":["time.tick:100"],"requests":[]}`)
-- **Tests & build scripts:** 77 inline `expect` tests in `game/Game.roc`; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` (delegating to `pkgs/id/scripts/build-midway.sh`) are all checked in
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`; `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and `wants` returns `"{}"` when `model.phase != "play" or model.held == "pause"` and `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` during active play
+- **Living specifications:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`time.tick:100` subscription matching `purity = "impure"` and `permissions = ["time.tick"]`)
+- **Tests & build scripts:** 77 inline `expect` tests in `game/Game.roc`; `stdio/main.roc` wraps `Game.program` with `Inspect.stdio_resettable(Game.program)`; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` (delegating to `pkgs/id/scripts/build-midway.sh`) are all checked in
 
 ```sh
 # Unit tests (game/Game.roc via game/main.roc)
