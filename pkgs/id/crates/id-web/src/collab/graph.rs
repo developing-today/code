@@ -391,10 +391,18 @@ impl GraphDocument {
     /// Commit one author-signed batch. A retry returns the original receipt
     /// without another broadcast. The receipt is the acknowledgment boundary.
     pub fn accept(&self, signed: &SignedBatch) -> Result<Batch> {
+        self.accept_scoped(signed, |_| true)
+    }
+
+    // Bind the transport identity and authorization lifetime to the same
+    // durable boundary as the author's write permission, including retries.
+    fn accept_scoped(
+        &self, signed: &SignedBatch, transport: impl Fn(&Batch) -> bool,
+    ) -> Result<Batch> {
         let mut state = self.lock()?;
         let (batch, _, _) = signed.decode()?;
         let authorized = |b: &Batch| {
-            permitted_author(self.owner, b)
+            transport(b) && permitted_author(self.owner, b)
                 && self.host.authorize(&self.descriptor, Access::Write(&self.session, b))
         };
         let mut next = None;

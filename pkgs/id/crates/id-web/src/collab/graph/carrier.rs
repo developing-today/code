@@ -27,6 +27,8 @@ use super::directory::{Carrier, Target};
 use crate::IdentityStore;
 use crate::collab::{CollabMessage, MAX_STEPS_PER_MESSAGE};
 
+pub mod session;
+
 /// Register only on a node explicitly hosting graph collaboration.
 pub const ALPN: &[u8] = b"/id-collab/1";
 const IO_LIMIT: Duration = Duration::from_secs(5);
@@ -71,7 +73,7 @@ struct Guard {
     peer: [u8; 32],
     authorize: Box<Check>,
     closed: watch::Sender<bool>,
-    _connection: Option<Connection>,
+    connection: Option<Connection>,
 }
 
 impl Guard {
@@ -191,7 +193,7 @@ impl LiveCarrier {
             peer,
             authorize: Box::new(authorize),
             closed: watch::channel(false).0,
-            _connection: connection,
+            connection,
         });
         guard.check()?;
         Ok(Self {
