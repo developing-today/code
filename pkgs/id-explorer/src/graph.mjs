@@ -15,6 +15,7 @@ const INLINE = 4096, MAX_PACK = 8 << 20, MAX_OBJECTS = 250;
 const MAX_SPRITE = 1 << 20;
 const DEFAULT_CHUNK_BYTES = 256 * 1024;
 const MAX_CHUNK_BYTES = 8 << 20;
+const FLAT_LIMIT = MAX_CHUNK_BYTES / 2;
 const MAX_TREE_LEAF_BYTES = 1 << 20;
 const MAX_TREE_FANOUT = 32;
 const MAX_R2_CONCURRENCY = 4;
@@ -833,10 +834,10 @@ export async function putGraphChunkObject(db, bucket, source, {
 
 // Keep the existing pack promotion threshold. The legacy media multipart
 // writer is never a fallback for a failed graph object.
-async function promoteGraphObjects(db, bucket, blobs, actor, created) {
+async function promoteGraphObjects(db, bucket, blobs, actor, created, signal) {
   for (const [expectedHash, bytes] of blobs) {
-    if (bytes.length <= MAX_CHUNK_BYTES / 2) continue;
-    await putGraphChunkObject(db, bucket, bytes, { actor, created, expectedHash, maxBytes: bytes.length });
+    if (bytes.length <= FLAT_LIMIT) continue;
+    await putGraphChunkObject(db, bucket, bytes, { actor, created, expectedHash, maxBytes: bytes.length, signal });
     blobs.delete(expectedHash);
   }
 }
@@ -844,7 +845,8 @@ async function promoteGraphObjects(db, bucket, blobs, actor, created) {
 async function verifiedChunkStream(db, bucket, manifest, start, end, signal) {
   const row = await db.prepare("SELECT body FROM objects WHERE id=?").bind(manifest.id).first();
   const file = row && JSON.parse(row.body);
-  check(file && file.hash === manifest.root_hash && file.size === manifest.byte_len,
+  check(file && file.hash === manifest.root_hash && file.size === manifest.byte_len &&
+    file.sources?.[0] === "id:chunks/v1/" + manifest.tree_root,
     "Stored descriptor failed verification", 503);
   const chunks = readChunkedObject(chunkReader(db, bucket), manifest.id, file,
     { start, end: end + 1, maxBytes: file.size, signal });
@@ -867,9 +869,12 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
   check(db && bucket, "Public graph unavailable", 503);
   await init(db);
   id(targetIdOrHash);
+  // An explicit manifest ID selects its own representation. Raw IDs and
+  // ordinary descriptors prefer CDC, even if older media uploads coexist.
   const manifest = await db.prepare(
-    `SELECT * FROM blob_manifests WHERE id = ? OR root_hash = ? LIMIT 1`,
-  ).bind(targetIdOrHash, targetIdOrHash).first();
+    `SELECT * FROM blob_manifests WHERE id = ? OR root_hash = ?
+     ORDER BY (id = ?) DESC, (mode = 'cdc-v1') DESC LIMIT 1`,
+  ).bind(targetIdOrHash, targetIdOrHash, targetIdOrHash).first();
 
   if (manifest) {
     const totalSize = manifest.byte_len;
@@ -1058,11 +1063,13 @@ export async function getGraphBlobRange(db, bucket, targetIdOrHash, options = {}
   check(row, "Unknown graph object", 404);
   const obj = JSON.parse(row.body);
   check(obj.kind === "file", "Expected a file", 404);
-  if (row.size == null && obj.hash) {
+  if ((row.size == null || obj.size > FLAT_LIMIT) && obj.hash) {
     const byRoot = await db.prepare(
-      `SELECT * FROM blob_manifests WHERE root_hash = ? AND byte_len = ? LIMIT 1`,
+      `SELECT id,mode FROM blob_manifests WHERE root_hash = ? AND byte_len = ?
+       ORDER BY (mode = 'cdc-v1') DESC LIMIT 1`,
     ).bind(obj.hash, obj.size).first();
-    if (byRoot) return getGraphBlobRange(db, bucket, byRoot.id, options);
+    if (byRoot && (byRoot.mode === "cdc-v1" || row.size == null))
+      return getGraphBlobRange(db, bucket, byRoot.id, options);
   }
   if (Array.isArray(obj.sources) && obj.sources.some((s) => typeof s === "string" && s.startsWith("id:blob/v1/"))) {
     throw new Problem("Blob manifest unavailable", 404);
@@ -1183,13 +1190,14 @@ export async function putChunkedPack(db, bucket, itemsOrPack, options = {}) {
   }
 
   // Use one bounded JSON parameter per read. Both probes use existing hash
-  // indexes. Return positions only, even when multiple manifests share a root.
+  // indexes. Never dedupe a new large graph object against a legacy copy.
   const existingHashes = new Set();
   if (dedupeExisting && validatedBlobs.size > 0) {
     const lookup = db.prepare(
       `SELECT j.key AS slot FROM json_each(?) AS j
-       WHERE EXISTS (SELECT 1 FROM blobs b WHERE b.hash = j.value)
-          OR EXISTS (SELECT 1 FROM blob_manifests m WHERE m.root_hash = j.value)`,
+       WHERE EXISTS (SELECT 1 FROM blobs b WHERE b.hash = j.value AND b.size <= ${FLAT_LIMIT})
+          OR EXISTS (SELECT 1 FROM blob_manifests m WHERE m.root_hash = j.value
+                     AND (m.mode = 'cdc-v1' OR m.byte_len <= ${FLAT_LIMIT}))`,
     );
     let page = [];
     async function flush() {
@@ -1206,7 +1214,7 @@ export async function putChunkedPack(db, bucket, itemsOrPack, options = {}) {
 
   const newBlobs = new Map(validatedBlobs);
   for (const hash of existingHashes) newBlobs.delete(hash);
-  await promoteGraphObjects(db, bucket, newBlobs, actor, created);
+  await promoteGraphObjects(db, bucket, newBlobs, actor, created, options.signal);
 
   const stmts = [];
   let root = null;
@@ -1583,7 +1591,7 @@ async function publish(request,db,bucket,actor,url,committed) {
       batch.push(db.prepare("INSERT OR IGNORE INTO members(root,member) VALUES(?,?)").bind(root,oid));
     }
     blobs=graph.blobs;
-    await promoteGraphObjects(db, bucket, blobs, actor, created);
+    await promoteGraphObjects(db, bucket, blobs, actor, created, request.signal);
   } else {
     let msg;
     try { msg=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes)); }
@@ -1672,16 +1680,18 @@ async function download(db,bucket,root,full) {
     if (obj.kind!=="file" || graph.blobs.has(obj.hash)) continue;
     total+=obj.size;
     check(total<=MAX_PACK,"Full pack exceeds 8 MiB",413);
-    if (row.size == null) {
+    if (row.size == null || obj.size > FLAT_LIMIT) {
       const cdc = await db.prepare(
         "SELECT id FROM blob_manifests WHERE root_hash=? AND byte_len=? AND mode='cdc-v1' LIMIT 1",
       ).bind(obj.hash, obj.size).first();
-      check(cdc, "Only references are available for some files", 409);
-      const { stream } = await getGraphBlobRange(db, bucket, cdc.id);
-      graph.blobs.set(obj.hash, new Uint8Array(await new Response(stream).arrayBuffer()));
-    } else {
-      graph.blobs.set(obj.hash,await loadBlob(bucket,obj,row));
+      if (cdc) {
+        const { stream } = await getGraphBlobRange(db, bucket, cdc.id);
+        graph.blobs.set(obj.hash, new Uint8Array(await new Response(stream).arrayBuffer()));
+        continue;
+      }
     }
+    check(row.size === obj.size, "Only references are available for some files", 409);
+    graph.blobs.set(obj.hash,await loadBlob(bucket,obj,row));
   }
   return binary(pack(graph,true));
 }
@@ -3307,7 +3317,7 @@ async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
         length = undefined;
       }
     }
-    const res = await getGraphBlobRange(db, bucket, query, { rangeHeader, offset, length });
+    const res = await getGraphBlobRange(db, bucket, query, { rangeHeader, offset, length, signal: request?.signal });
     const respHeaders = {
       ...common,
       "content-type": res.contentType || "application/octet-stream",

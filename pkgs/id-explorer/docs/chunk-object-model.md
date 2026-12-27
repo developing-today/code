@@ -6,7 +6,10 @@ and sources contribute to descriptor IDs only. The existing flat ingestion
 path is unchanged. Pack ingestion uses this model where it already promoted
 oversized blobs. No new size policy is set. Legacy `id.blob/v1` media and
 multipart uploads retain their independent wire format. A failed chunked
-read never switches to that format.
+read never switches to that format. If multiple representations coexist,
+the explicit media ID selects the original media. Whole-content and large
+graph descriptor reads use the CDC copy whenever one exists. An earlier
+flat or multipart upload does not satisfy CDC ingestion.
 
 ## Tree
 
@@ -44,9 +47,10 @@ segmentation has no effect on cuts.
 
 A host supplies authorized storage and a byte budget. D1 indexes hold no
 independent authority over chunk hashes. Recompute both graph-file IDs and
-check the root's whole hash and length against the descriptor. Each chunk
-must match its complete declared length and BLAKE3 hash before any bytes are
-used, including for a subrange. Fragments remain private to one accumulator.
+check the root's whole hash and length against the descriptor. Each stored
+chunk must match its complete declared length, BLAKE3 hash and CDC boundary
+before any bytes are used, including for a subrange. Return a fresh buffer
+containing only the requested bytes. Fragments remain private to one accumulator.
 An interrupted or rejected accumulator is discarded. A full read also checks
 the concatenated bytes against the whole hash. During ingestion the store
 reads the staged tree and chunks back through that same verifier before

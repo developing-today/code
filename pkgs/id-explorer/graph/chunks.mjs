@@ -29,6 +29,21 @@ for (let i = 0; i < gear.length; i++) {
   gear[i] = seed;
 }
 
+function cut(length, fingerprint) {
+  return length === CDC.max || !(fingerprint & (length < CDC.avg ? 0x1ffff : 0x7fff));
+}
+
+// A valid digest alone cannot prove that the advertised chunker was used.
+// Reject early cuts and skipped cuts, allowing a short final tail only.
+function canonicalChunk(bytes, final) {
+  let fingerprint = 0;
+  for (let i = CDC.min - 1; i < bytes.length; i++) {
+    fingerprint = ((fingerprint << 1) + gear[bytes[i]]) >>> 0;
+    if (cut(i + 1, fingerprint)) return i + 1 === bytes.length;
+  }
+  return final;
+}
+
 export async function* contentChunks(parts, maxBytes) {
   requireValid(validSize(maxBytes), "byte budget");
   let buffer = new Uint8Array(CDC.max), length = 0, fingerprint = 0;
@@ -40,7 +55,7 @@ export async function* contentChunks(parts, maxBytes) {
       buffer[length++] = byte;
       if (length < CDC.min) continue;
       fingerprint = ((fingerprint << 1) + gear[byte]) >>> 0;
-      if (length < CDC.max && (fingerprint & (length < CDC.avg ? 0x1ffff : 0x7fff))) continue;
+      if (!cut(length, fingerprint)) continue;
       yield buffer.slice(0, length);
       length = fingerprint = 0;
     }
@@ -75,9 +90,11 @@ async function getNode(store, id, schema, limit) {
 // the receiving verifier. A failed write, dedupe hit on bad bytes or short
 // source cannot create a completion marker.
 export async function storeChunkedObject(parts, store, { maxBytes, expectedHash, signal }) {
+  signal?.throwIfAborted();
   const whole = createBlake3(), groups = [];
   let size = 0, count = 0, groupBytes = 0, chunks = [];
   async function flush() {
+    signal?.throwIfAborted();
     const id = await putNode(store, { schema: GROUP, chunks });
     groups.push([id, groupBytes, chunks.length]);
     chunks = [];
@@ -95,6 +112,7 @@ export async function storeChunkedObject(parts, store, { maxBytes, expectedHash,
     if (chunks.length === GROUP_SIZE) await flush();
   }
   if (chunks.length) await flush();
+  signal?.throwIfAborted();
   const hash = wholeHash(whole);
   requireValid(expectedHash === undefined || expectedHash === hash, "expected whole hash");
   const manifest = await putNode(store, { schema: MANIFEST, chunker: CDC, hash, size, count, groups });
@@ -111,12 +129,13 @@ export async function readChunkManifest(store, id, file, maxBytes) {
   requireValid(validSize(maxBytes) && file?.kind === "file" && file.size <= maxBytes &&
     descriptor(file) === id && file.sources.length === 1 && file.sources[0].startsWith(PREFIX), "descriptor");
   const rootId = file.sources[0].slice(PREFIX.length);
+  const { size: pinnedSize, hash: pinnedHash } = file;
   // An upper bound from the pinned size, including one short tail.
-  const maxGroups = Math.ceil(Math.ceil(file.size / CDC.min) / GROUP_SIZE);
+  const maxGroups = Math.ceil(Math.ceil(pinnedSize / CDC.min) / GROUP_SIZE);
   const root = await getNode(store, rootId, MANIFEST, 512 + maxGroups * 128);
   requireValid(Object.keys(root).join() === "schema,chunker,hash,size,count,groups" &&
-    JSON.stringify(root.chunker) === JSON.stringify(CDC) && root.hash === file.hash &&
-    root.size === file.size && validSize(root.count) && Array.isArray(root.groups) &&
+    JSON.stringify(root.chunker) === JSON.stringify(CDC) && root.hash === pinnedHash &&
+    root.size === pinnedSize && validSize(root.count) && Array.isArray(root.groups) &&
     root.groups.length === Math.ceil(root.count / GROUP_SIZE) && root.groups.length <= maxGroups, "root");
   let size = 0;
   for (const [i, group] of root.groups.entries()) {
@@ -178,10 +197,13 @@ export function chunkAccumulator(index, hash, size) {
 // Half-open ranges. Check each entire chunk before slicing or yielding.
 // Check a full read's digest before releasing the last verified chunk.
 export async function* readChunkedObject(store, id, file, { start = 0, end = file.size, maxBytes, signal }) {
+  signal?.throwIfAborted();
   const root = await readChunkManifest(store, id, file, maxBytes);
+  signal?.throwIfAborted();
   requireValid(validSize(start) && validSize(end) && start <= end && end <= root.size, "range");
   const whole = start === 0 && end === root.size ? createBlake3() : null;
   if (root.size === 0) requireValid(wholeHash(whole) === root.hash, "whole hash");
+  if (start === end) return;
   let offset = 0;
   for (const [i, [, size]] of root.groups.entries()) {
     if (offset >= end) break;
@@ -193,10 +215,15 @@ export async function* readChunkedObject(store, id, file, { start = 0, end = fil
       const next = offset + length;
       if (next > start) {
         signal?.throwIfAborted();
-        const bytes = verifyChunk(await store.getChunk(hash, length), hash, length);
+        const data = await store.getChunk(hash, length);
+        signal?.throwIfAborted();
+        const bytes = verifyChunk(data, hash, length);
+        requireValid(canonicalChunk(bytes, next === root.size), "CDC boundary");
         whole?.update(bytes);
         if (whole && next === root.size) requireValid(wholeHash(whole) === root.hash, "whole hash");
-        yield bytes.subarray(Math.max(0, start - offset), Math.min(length, end - offset));
+        // A view would expose unrequested bytes through .buffer, including
+        // over structured clone. Never lend the store's backing allocation.
+        yield new Uint8Array(bytes.subarray(Math.max(0, start - offset), Math.min(length, end - offset)));
       }
       offset = next;
     }
