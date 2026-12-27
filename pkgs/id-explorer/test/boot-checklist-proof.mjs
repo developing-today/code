@@ -47,7 +47,8 @@ test("Checklist starts from cold, partially held, warm and host-supplied objects
       for (const id of ids) url.searchParams.append("id", id);
       return fetch(url, { redirect: "error", credentials: "omit" });
     } };
-  const meter = createRunMeter({ ...variant, source: "owned-batch-proof" });
+  const meters = new Map(["cold", "warm", "unknown"].map(cache => [cache,
+    createRunMeter({ ...variant, cache, source: "owned-batch-proof" })]));
   const store = new Map(), receipts = [];
   let expected;
   async function boot(profile, objects, local) {
@@ -60,6 +61,7 @@ test("Checklist starts from cold, partially held, warm and host-supplied objects
     assert.ok(result.results[0].length > 0);
     expected ??= result.results;
     assert.deepEqual(result.results, expected);
+    const meter = meters.get(profile) ?? meters.get("unknown");
     assert.ok(meter.observe(result.metering, { ...transfer, startup }));
     receipts.push({ profile, ...transfer, fetchMs: meter.read().receipts.at(-1).fetchMs,
       verifyMs: result.metering.verificationMs, initMs: result.metering.initMs,
@@ -73,7 +75,7 @@ test("Checklist starts from cold, partially held, warm and host-supplied objects
   assert.deepEqual(requests, [items.map(i => i.object).sort(), [catalog.object]]);
   assert.deepEqual(receipts.map(r => r.requests), [1, 0, 1, 0]);
   assert.deepEqual(receipts.map(r => r.cacheHits), [0, 3, 2, 3]);
-  assert.equal(meter.read().receipts.length, 4);
+  assert.deepEqual([...meters.values()].map(m => m.read().receipts.length), [1, 1, 2]);
   assert.equal(receipts[0].bootPackBytes, published.bundle.bytes.length);
   assert.ok(receipts[2].bootPackBytes < receipts[0].bootPackBytes);
   for (const row of receipts) t.diagnostic(JSON.stringify(row));
