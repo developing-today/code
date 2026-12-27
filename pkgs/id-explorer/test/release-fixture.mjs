@@ -63,7 +63,7 @@ async function build({ app, source, wasm, admission }) {
   } };
 }
 
-async function setup(t, route = "reviewed", backing = false) {
+async function setup(t, route = "reviewed", backing = false, owned) {
   const db = catalogDb();
   t.after(db.close);
   const actor = await key(), admission = await key();
@@ -72,12 +72,12 @@ async function setup(t, route = "reviewed", backing = false) {
   const primary = await authority.primary(owner);
   const namespace = primary.genesis.id;
   const catalog = new Catalog(db.sql, []);
-  const wasm = file("id.roc.result/v1", buildSyntheticRocWasmBytes({}, { wants: "{}" }));
+  const wasm = file("id.roc.result/v1", owned?.bytes ?? buildSyntheticRocWasmBytes({}, { wants: "{}" }));
   const { id: app } = db.transactionSync(() => catalog.write({ id: owner }, {
     op: "publish", listing: { namespace: owner, name: "test", shards: 1 },
     filename: "app.wasm", bytes: wasm.bytes.buffer, sha256: sha(wasm.bytes),
   }));
-  const source = file("apps/" + app + "/web/main.roc", encode(
+  const source = file("apps/" + app + "/web/main.roc", owned?.source ?? encode(
     'app [program] { pf: platform "../../../examples/roc-web-wasm/platform.roc" }\n# <b>private</b>'), "text");
   const graph = new Map([[wasm.id, wasm], [source.id, source]]);
   const delegates = new NamespaceDelegates(authority, {
@@ -126,7 +126,7 @@ async function setup(t, route = "reviewed", backing = false) {
     },
   };
   const { object: demo } = await captureDemo({ bytes: wasm.bytes, ...status.packet }, host, {
-    seed: "13", actions: [{ op: "touch", participant: 2, text: "left" }],
+    seed: "13", actions: owned?.actions ?? [{ op: "touch", participant: 2, text: "left" }],
   });
   graph.set(demo.id, demo);
   const payload = { record: status.packet.record, artifact: wasm.id, demos: [demo.id],

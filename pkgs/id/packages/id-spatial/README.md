@@ -216,4 +216,5 @@ The package exports `GridLine`, `Visibility`, `FieldOfView`, `Fog`,
 - `RectBounds.roc` (10 `expect` assertions) — 2D integer AABB helpers (`Rect`; `make`, `right`, `bottom`, `area`, `is_empty`, `contains_point`, `intersects`, `intersection`, `inset`).
 
 The consumer package includes `ChunkGrid0629z` and `RectBounds0014z`.
-`SpatialGeometry2009z` and `VisibilityHit0400z` remain outside the test manifest.
+`SpatialGeometry2009z` and `VisibilityHit0400z` cover fog geometry,
+visibility prefixes, blockers and corner occlusion.
