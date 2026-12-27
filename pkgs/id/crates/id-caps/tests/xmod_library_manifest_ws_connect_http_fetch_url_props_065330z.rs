@@ -78,8 +78,9 @@ proptest! {
             host.clone()
         };
         let normalized = normalize_http_fetch_host(&input);
-        prop_assert_eq!(normalized.as_str(), host.to_ascii_lowercase().as_str());
-        prop_assert_eq!(normalize_http_fetch_host(&normalized), normalized);
+        let expected = host.to_ascii_lowercase();
+        prop_assert_eq!(normalized.as_str(), expected.as_str());
+        prop_assert_eq!(normalize_http_fetch_host(&normalized).as_str(), normalized.as_str());
         prop_assert!(!normalized.ends_with('.'));
     }
 
@@ -157,11 +158,11 @@ proptest! {
         prop_assert!(validate_http_fetch_url(&bad_scheme_url).is_err());
         prop_assert!(!http_fetch_entry_admits(&host, &bad_scheme_url));
 
-        prop_assert!(validate_http_fetch_entry(&format!("*.{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("https://{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{host}/path")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{user}@{host}")).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!(" {host}")).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("*.{}", host)).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("https://{}", host)).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("{}/path", host)).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!("{}@{}", user, host)).is_err());
+        prop_assert!(validate_http_fetch_entry(&format!(" {}", host)).is_err());
         prop_assert!(validate_http_fetch_entry("").is_err());
     }
 
@@ -333,7 +334,7 @@ proptest! {
         // Bare host without port must never admit a raw socket.
         prop_assert!(!net_entry_admits(&host, &target));
         let other_port = if port == 65535 { 1 } else { port + 1 };
-        prop_assert!(!net_entry_admits(&format!("{host}:{other_port}"), &target));
+        prop_assert!(!net_entry_admits(&format!("{}:{}", host, other_port), &target));
 
         // Invalid ports and unknown protocols fail closed.
         prop_assert_eq!(
@@ -441,11 +442,11 @@ proptest! {
             let manifest = parsed.map_err(|e| {
                 TestCaseError::fail(format!("expected valid manifest for ({kind:?}, {build_mode:?}): {e}"))
             })?;
-            prop_assert_eq!(manifest.name, name);
-            prop_assert_eq!(manifest.version, version);
+            prop_assert_eq!(manifest.name.as_str(), name.as_str());
+            prop_assert_eq!(manifest.version.as_str(), version.as_str());
             prop_assert_eq!(manifest.kind, kind);
             prop_assert_eq!(manifest.build_mode, build_mode);
-            prop_assert_eq!(manifest.hash, hash);
+            prop_assert_eq!(manifest.hash.as_str(), hash.as_str());
             prop_assert!(manifest.is_pure());
             prop_assert!(manifest.is_structurally_pure(&PROVIDER_REGISTRY));
             prop_assert_eq!(manifest.is_url_library(), kind == LibraryKind::UrlLibrary);
