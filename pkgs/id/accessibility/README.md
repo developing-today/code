@@ -53,3 +53,7 @@ no input expires), its monochrome framebuffer, and its stdio surface
 plus Screen JSON rendering (`apps/chip8/game/Game.roc` and
 `apps/chip8/stdio/main.roc`). A declaration that drifts from the
 app fails the gate.
+## Scheduled verification & fleet registry
+
+- **Workspace CI workflow:** [`.github/workflows/id-check.yml`](../../../.github/workflows/id-check.yml) runs on a daily `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch` (`10–360 min` per-job timeouts covering `pkgs/id` workspace verification).
+- **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).
