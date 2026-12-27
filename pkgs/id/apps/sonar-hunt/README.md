@@ -35,7 +35,8 @@ Declared in `app.toml` (`id = "sonar-hunt"`, `name = "Sonar Hunt"`, `version = "
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/sonar-hunt-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["players"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` returns `{"v":1,"subscribe":["players"],"requests":[]}` unconditionally, matching the `players` permission.
+- **Host capability subscription (`wants`):** `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and returns `{"v":1,"subscribe":["players"],"requests":[]}` unconditionally, matching the `players` permission.
+- **Living specifications & build:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `stdio/main.roc` wraps `Game.program` with `Inspect.stdio_full(Game.program, "sonar-hunt")`, and `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh`.
 
 `game/Game.roc` includes 49 inline `expect` tests, and `test-web.mjs` provides the browser adapter smoke test. Note: if `test-web.mjs` contains a JS port of game logic (rather than only driving the wasm adapter), it will diverge from the behavior above and needs a follow-up sync — it was not edited in this pass. From this app's directory inside the `pkgs/id` Nix development shell:
 
