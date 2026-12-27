@@ -39,9 +39,7 @@ PR [#13959](https://github.com/developing-today/code/pull/13959)).
   as a manual step.
 - **Service doors on the zone:** `dispatch.security.cab` (the PM
   dispatch gateway that Actions workflows post to — an
-  outside-probe workflow, `.github/workflows/dispatch-health-probe.yml`
-  (scheduled `*/30 * * * *` UTC + `workflow_dispatch`, 10 min timeout;
-  cataloged in `doc/fleet-schedule-registry.md`), watches
+  outside-probe workflow, `dispatch-health-probe.yml`, watches
   its public path and files an issue on failure),
   `pm.security.cab`, and `mail.security.cab`.
 

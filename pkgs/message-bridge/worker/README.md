@@ -64,10 +64,6 @@ instead: see "Adding it to Claude".
 | `POST /notes/ack`                      | Identity Bearer token: JSON `{"id"}`, `{"ids": [...]}` or `{"up_to_id": N}` acknowledges its own notes                                                                                                                                                                                             |
 | `POST /notes/work`                     | Identity Bearer token: JSON `{"id", "state", "task_id"?}` records the work-item lifecycle of one of its own notes: `acted` \| `queued` (needs `task_id`) \| `done`, forward only from `received`                                                                                                   |
 | `GET /<class>/<name>`                  | Public wake signal: one bare UUID, the same shape for registered and unregistered paths, rotating on a per-path jittered schedule                                                                                                                                                                  |
-| `POST /api/<token>/backup-export`      | Owner on-demand state backup: dumps the full `MessageStore` Durable Object to the backup Drive (`<stamp>.json` + `latest.json` under the migration exports folder, `src/backup.js`, `#14951`)                                                                                                      |
-| `GET /api/<token>/backup-latest`       | Owner read of the latest backup export's summary (`latest.json` in the backup Drive)                                                                                                                                                                                                               |
-| `POST /api/<token>/backup-import`      | Owner restore of a backup export from the backup Drive into the bound `MessageStore` namespace (used for scratch-namespace restore drills, `#14951`)                                                                                                                                               |
-| `GET /version`                         | Unauthenticated `{ok, service, version}` deployed commit stamp (`#15793`, verified by `message-bridge-deploy.yml` and `pm-console-edge` worker checks)                                                                                                                                             |
 | `GET /healthz`                         | `ok`, `configured`, `chatgpt_configured`, `version`, `token_fingerprint`; no data                                                                                                                                                                                                                  |
 | `POST /`, `POST /mcp`                  | The MCP server with an OAuth bearer token (channel from the approval); 401 with `resource_metadata` without one                                                                                                                                                                                    |
 | `/.well-known/oauth-*`                 | Protected-resource and authorization-server metadata (also under `/mcp` and as `openid-configuration`)                                                                                                                                                                                             |
@@ -275,50 +271,22 @@ link, or the owner cookie that opening the owner link sets
 posts must come from the bridge's own origin. The ChatGPT token approves
 ChatGPT's channel only.
 
-## Scheduled state backup
-
-A Cloudflare Worker Cron Trigger (`17 8 * * *`, daily at 08:17 UTC) is
-declared in both `cloudflare.config.ts` (deployment source of truth) and
-`wrangler.jsonc` (local `wrangler dev` mirror) and tracked in
-[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md) Surface 7 (`#14951`); update that registry in the same pass whenever the cron expression, schedule, or backup target changes. On each tick,
-`src/index.js` (`scheduled`) calls `runBackup` in `src/backup.js`,
-exporting every SQLite table and `sqlite_sequence` high-water mark from
-`MessageStore` to the dedicated backup Drive (the 0x111dev grant, held
-as the `GOOGLE_*` Worker secrets) as `<stamp>.json` alongside
-`latest.json`, under `R2 Migration (2026-12-21)` /
-`message-bridge-backup` / `exports`. The export originally landed in
-the `message-bridge-backup` R2 bucket; that leg was removed on
-2026-12-24 once a scheduled Drive cycle had been verified, and the
-bucket retired. Any failure
-throws into the Worker invocation log so missed backups fail loudly.
-`POST /api/<token>/backup-export`, `GET /api/<token>/backup-latest`, and
-`POST /api/<token>/backup-import` expose the same backup/restore path on
-demand.
-
 ## Deploying
 
 Deploys go through the `cf` versions flow, the same one `pkgs/pkarr-worker`
 uses. Each deploy uploads a new Worker version tagged `git-<sha12>` (the
 full SHA is in its message), checks it is deployable and still carries
-`ACCESS_TOKEN`, and stages it at 0% while the current version stays at
-100%. A version override must show that `/version` reports the exact merge
-SHA and `/healthz` reports the candidate version with the expected access
-token fingerprint. Only then does the deploy promote the candidate to
-100% and check the normal `/version` and `/healthz` routes. If the candidate
-or post-promotion checks fail, the previous version is restored when this
-release is still the active deployment. Older versions stay available, so
-rolling back deploys an older version id without an upload. Every deploy
-also keeps `PUBLIC_URL`'s host attached to the Worker as a Workers custom
+`ACCESS_TOKEN`, deploys it at 100%, then checks the deployment serves it
+and `/healthz` reports the token. Older versions stay, so rolling back is
+a deployment at an older version id with no upload. Every deploy also
+keeps `PUBLIC_URL`'s host attached to the Worker as a Workers custom
 domain (Cloudflare makes its DNS record and certificate) and waits for it
 to answer; the deploy checks themselves use the `workers.dev` address.
 
 `cloudflare.config.ts` is the deploy config; `wrangler.jsonc` drives
 `wrangler dev` and must stay in step (a test checks the main fields).
 
-Ordinary releases run from Actions. Use a full checkout deploy only when
-creating or rotating the connector secrets, or when bootstrapping the
-Worker for the first time; it uses the same staged commit and token gate.
-That path needs Bitwarden and sops access:
+From a checkout, with Bitwarden and sops access:
 
 ```bash
 nix run .#message-bridge-deploy -- --dry-run                 # build and check, upload nothing
@@ -343,9 +311,9 @@ Claude's connector.
 
 ### From the repo
 
-[`.github/workflows/message-bridge-deploy.yml`](../../../.github/workflows/message-bridge-deploy.yml) deploys on every push to
+`.github/workflows/message-bridge-deploy.yml` deploys on every push to
 `main` that touches `pkgs/message-bridge/`, and by hand from the Actions
-tab. It runs the release-contract check, builds and tests the flake package, then runs
+tab. It builds and tests the flake package, then runs
 `nix run .#message-bridge-deploy -- --code-only` with the
 `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets. A
 code-only version keeps the deployed `ACCESS_TOKEN`, so the connector URL
@@ -372,15 +340,12 @@ has gone live, which it then leaves alone) and the deploy fails, so the
 token can't change silently whatever the versions list showed. A full deploy from a
 checkout clears the condition. A manual
 run with a `rollback_version` deploys that existing version instead,
-checks the resulting `/version`, and records the serving commit in
-`pm-stack/platform/workers.json`.
+and fails if `/healthz` keeps answering from any other version.
 Without the two secrets the workflow builds, tests and skips the upload.
-Setting or rotating the access token is a full checkout deploy; that path
-also stages and verifies before promotion.
+Setting or rotating the access token is still a local full deploy.
 
 Tests: `node --test test/*.test.mjs` (also run by the flake package's
-checkPhase; no scheduled CI workflow runs this suite independently of
-deploy pushes).
+checkPhase).
 
 ## Any to any
 

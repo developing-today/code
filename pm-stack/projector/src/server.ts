@@ -619,7 +619,7 @@ async function routeRequest(req: Request, db: Client, env: ServerEnv, deps: Serv
   return jsonResponse(404, { error: "not_found" });
 }
 
-export function serve(db: Client, env: ServerEnv, port: number, deps: ServerDeps = {}): Bun.Server<unknown> {
+export function serve(db: Client, env: ServerEnv, port: number, deps: ServerDeps = {}): Bun.Server {
   // #9850 round 2 wiring: a background health-snapshot refresher and
   // the reconcile single-flight gate, so the request path never waits
   // on projection work. Explicit deps win (tests, embedders).
@@ -641,7 +641,8 @@ export function serve(db: Client, env: ServerEnv, port: number, deps: ServerDeps
     ...deps,
     healthSnapshot: deps.healthSnapshot ?? (() => snapshot),
     reconcileStatus:
-      deps.reconcileStatus ?? (() => (reconcileState ? { running: true, ...reconcileState } : { running: false })),
+      deps.reconcileStatus ??
+      (() => (reconcileState ? { running: true, ...reconcileState } : { running: false })),
     beginReconcile:
       deps.beginReconcile ??
       ((mode = "steady_state") => {

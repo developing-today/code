@@ -98,42 +98,64 @@ A new giant fork appearing anywhere is NOT auto-cloned: the sweep lists
 it under "pending Drew review" in `reconcile-*.md`. To approve one, add
 it to `force_include` (with a reason) in config.json and re-run reconcile.
 
-## 5. Worker releases and rollback
+## 5. Worker deploy / upgrade
 
-Changes under `infra/github-backup/worker/` on `main` trigger
-`developing-today-backup-deploy.yml`. The shared release workflow runs
-the Worker tests, uploads the merge commit with the required
-`DRAIN_BEARER` and `GITHUB_WEBHOOK_SECRET` bindings, verifies those
-bindings and the existing `GHB_EVENTS` namespace on the candidate,
-stages the candidate at 0%, and checks that the version-overridden
-`/version` response equals the merge SHA before promoting it. It then
-checks the normal `/version` route and records the deployed commit in
-`pm-stack/platform/workers.json`. This is the production release path;
-do not use the local `just deploy-developing-today-backup` command for
-routine releases.
+Deploys follow the shape of the repo's Cloudflare Worker deployment
+standard (`doc/2026-10-31T23-00-00Z_design_cloudflare_worker_deployment_standard.md`):
+a just recipe calls the nix flake app, secrets are gathered at deploy
+time (Bitwarden by name + SOPS account id), a version is uploaded
+first (tagged `git-<sha12>`), and going live is a separate deployment
+at 100% — so rollback is `--deploy-version <id>` at an old version.
 
-Verified production release: Actions run [46943529961](https://github.com/developing-today/code/actions/runs/46943529961)
-deployed `f16383638f51bf448b9236796ba765bd27651199`; live `/version` and
-the `workers.json` record both report that SHA.
+```sh
+just deploy-developing-today-backup     # from the repo root
+# equivalently: nix run .#developing-today-backup-deploy
+curl https://developing-today-backup.developing-today.workers.dev/health
+```
 
-To roll back, open Actions → `cf-worker versions release`, select
-`developing-today-backup`, choose `rollback`, and provide the full
-version UUID. The workflow verifies the selected version retains both
-secret bindings and the existing KV namespace before changing traffic.
-It does not create, delete, or migrate storage or edit Worker routes.
+The deploy script drives wrangler's versions commands rather than
+the standard's cf CLI: this Worker is a dependency-free plain-JS
+worker configured by `wrangler.toml`, while the cf flow is built
+around a TypeScript `cf/config` project (tool gap recorded on #3215).
+The deploy also (re)sets the Worker secrets `DRAIN_BEARER` and
+`GITHUB_WEBHOOK_SECRET` from Bitwarden by name; no secret is written
+to disk or printed.
 
-The release job reads repository Actions secrets `BACKUP_WORKER_BEARER`
-and `BACKUP_WEBHOOK_SECRET`, populated from the existing Bitwarden names
-`github-app.backup-worker-bearer` and
-`github-app.backup-webhook-secret`. It writes only the secret upload
-file to the runner's temporary directory with mode 0600 and removes it
-after the command completes. Cloudflare account and API credentials use
-the repository's existing Actions secret names.
+### Optional GitHub Actions release path
 
-The TypeScript `cloudflare.config.ts` remains the `cf` config for the
-same Worker; the existing `wrangler.toml` remains the source for this
-plain-JavaScript Worker. Keep the worker name, compatibility date, and
-KV namespace ID aligned in both configs.
+The manual `github-backup Worker release` workflow is an additional
+release path; it does not replace the operator command above. It has
+two separate actions: `upload` creates a version and prints its UUID,
+while `promote` requires that full UUID, verifies the version has both
+secret bindings and the existing `GHB_EVENTS` KV namespace, then creates
+a deployment at 100%. Upload does not change traffic. Promotion verifies
+the latest deployment and `/health` afterward. It does not create,
+delete, or migrate storage, and it does not edit Worker routes.
+
+Before enabling the workflow, configure the GitHub environment
+`developing-today-backup-production` in repository settings with at
+least one required reviewer and restrict deployments to `main`. Add:
+
+- Environment variable `CLOUDFLARE_ACCOUNT_ID`.
+- Environment secret `CLOUDFLARE_API_TOKEN`, using the Workers `Editor`
+  role scoped to this existing Worker. The workflow does not need
+  Workers Routes write permission or direct KV access.
+- Environment secrets `BACKUP_WORKER_BEARER` and
+  `BACKUP_WEBHOOK_SECRET`, populated from the existing Bitwarden entries
+  `github-app.backup-worker-bearer` and
+  `github-app.backup-webhook-secret`.
+
+Then use Actions → `github-backup Worker release`, select `main`, and
+run `upload`. Copy the resulting version UUID into a second manual run
+with operation `promote`. The environment approval is required for both
+operations. The workflow runs only on manual dispatch from `main`; it
+does not receive credentials on pull requests.
+
+The workflow pins `cf@1.0.0-rc.1`, Wrangler `4.163.0`, and Node.js
+`24.22.0`. The TypeScript `cloudflare.config.ts` is the `cf` config for
+the same Worker; the existing `wrangler.toml` remains in place for the
+operator tool and local Wrangler workflows. Keep the worker name,
+compatibility date, and KV namespace ID in those two configs aligned.
 
 First time only — the KV namespace the Worker binds:
 
@@ -201,17 +223,11 @@ remote object with a second `rclone copyto`, and compares its SHA-256 against
 the local bundle. The content-addressed key is under
 `github-backup/cold-bundles/<owner>/<repo>/<head>-<sha256>.bundle`, so a newer
 artifact does not replace an earlier one. A non-zero upload or read-back check
-is a failed run. This command handles one repository only; the former daily
-`github-backup-r2.timer` is retired in R2 -> Drive migration phase 2 and
-omitted from `systemd/install-units.sh`. The hosted publisher
-(`.github/workflows/github-backup-hosted-publisher.yml`, `bundle_target=drive`)
-owns the four verified Drive cold bundles; `github-backup-drive.timer`
-(daily `02:30` + `30m` randomized delay; see §14) is an explicit opt-in
-laptop fallback gated behind `services.github-backup.driveFallback = true`
-in `nixos/home/github-backup.nix` (off by default and not installed by
-`systemd/install-units.sh`). If running a scheduled
-bundle timer, a failed fleet repository makes the run fail; disable the
-timer until the cause is fixed and a full run succeeds. This does not provide a freshness/lag status record or automatic
+is a failed run. This command handles one repository only; the daily
+`github-backup-r2.timer` runs the four-fleet-repository uploader through the
+existing runtime-only Bitwarden/R2 credential path. A failed fleet repository makes
+the scheduled run fail; disable the timer until the cause is fixed and a full
+run succeeds. This does not provide a freshness/lag status record or automatic
 issue filing.
 
 ```sh
@@ -275,14 +291,7 @@ python3 $GB/bin/app_setup.py install-report  # App installations
 
 ## 12. Five-copy freshness probe (#8584)
 
-**Status:** retired on the laptop — `systemd/install-units.sh` explicitly
-omits `github-backup-freshness.timer` (do not install or re-enable it;
-the local probe expects the retired R2/D1 backups). Active hosted
-freshness verification and missed-run alerting run through
-`.github/workflows/github-backup-hosted-freshness.yml` and
-`.github/workflows/github-backup-hosted-watchdog.yml` (§14).
-
-Historically, `github-backup-freshness.timer` (daily `04:10:00` + `30m` randomized delay, after the copy
+`github-backup-freshness.timer` (daily 04:10 + delay, after the copy
 jobs) runs `bin/freshness_probe.py` via `systemd/run-freshness.sh`. The
 probe verifies all five #8584 copies — the Turso→D1 export (via the D1
 export meta record), the D1 copy (same record: the export succeeds
@@ -312,17 +321,13 @@ the `fleet-git-rehost` R2 bucket. Design and protocol notes:
 is in `docs/CLOUDFLARE-REHOST-EVALUATION.md`.
 
 ```sh
-# Publish all four fleet repos now (or wait for the 03:20 + 30m delay timer):
+# Publish all four fleet repos now (or wait for the 03:20 timer):
 $GB/systemd/run-rehost.sh
 # Publish one repo by hand (r2bak rclone remote must be configured):
 python3 $GB/bin/rehost_publish.py --repo developing-today/fleet
 
-# Worker code releases automatically from main when
-# infra/github-backup/rehost/worker/ changes. To roll back, dispatch
-# cf-worker-versions-release.yml on main with worker=fleet-git-rehost,
-# operation=rollback, and the existing Worker version id.
-# Local configuration validation only (no production deploy):
-$GB/rehost/worker/deploy.sh --dry-run
+# Deploy / redeploy the Worker (token fetched by vault name):
+$GB/rehost/worker/deploy.sh            # add --dry-run to validate only
 
 # Clone drill — HEAD must equal the source repo's head:
 git clone https://git.security.cab/developing-today/fleet /tmp/rehost-drill
@@ -335,22 +340,3 @@ a failed publish leaves the previous generation serving. The
 freshness probe (§12) stamps this copy only when the live
 advertisement's HEAD equals the local mirror HEAD for every fleet
 repo.
-
-## 14. Scheduled timers and hosted workflows
-
-All `github-backup` laptop user systemd timers (`infra/github-backup/systemd/*.timer`) and hosted GitHub Actions schedules are inventoried in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md):
-
-| Schedule                             | Surface             | Cadence / Trigger                                                        | Role                                                                                                                          |
-| ------------------------------------ | ------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| `github-backup-drain.timer`          | laptop user systemd | `OnCalendar=*:0/5`, `OnBootSec=3min`, `Persistent=true`                  | Drain webhook queue into local mirrors                                                                                        |
-| `github-backup-fetch.timer`          | laptop user systemd | `OnCalendar=daily`, `RandomizedDelaySec=30m`, `Persistent=true`          | Daily full mirror fetch                                                                                                       |
-| `github-backup-r2.timer`             | laptop user systemd | `OnCalendar=*-*-* 01:30:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Retired in R2 -> Drive migration phase 2 (`#8584`; omitted from `install-units.sh`; hosted publisher owns Drive bundles)       |
-| `github-backup-mirror.timer`         | laptop user systemd | `OnCalendar=*-*-* 02:15:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Daily plain Git mirror sync (`#8584`)                                                                                         |
-| `github-backup-drive.timer`          | laptop user systemd | `OnCalendar=*-*-* 02:30:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Opt-in laptop Drive fallback (`services.github-backup.driveFallback = true` in `nixos/home/github-backup.nix`; off by default) |
-| `github-backup-rehost.timer`         | laptop user systemd | `OnCalendar=*-*-* 03:20:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Daily Cloudflare rehost pack publish (`#8584`)                                                                                |
-| `github-backup-freshness.timer`      | laptop user systemd | `OnCalendar=*-*-* 04:10:00`, `RandomizedDelaySec=30m`, `Persistent=true` | Retired local five-copy probe (`#8584`; omitted from `install-units.sh`, expects retired R2/D1 backups)                       |
-| `github-backup-reconcile.timer`      | laptop user systemd | `OnCalendar=weekly`, `RandomizedDelaySec=2h`, `Persistent=true`          | Weekly estate plan & clone reconciliation                                                                                     |
-| `github-backup-hosted-publisher.yml` | GitHub Actions      | `17 4 * * *` (daily 04:17 UTC) + `workflow_dispatch`                     | Hosted mirror/Drive/rehost publish & live clone verification (`#15000`; `bundle_target` defaults to `drive`, `r2` retired)    |
-| `github-backup-tests.yml`            | GitHub Actions      | `47 4 * * *` (daily 04:47 UTC) + `workflow_dispatch`                     | Nightly `infra/github-backup` regression tests (`#17379`)                                                                     |
-| `github-backup-hosted-freshness.yml` | GitHub Actions      | `17 5 * * *` (daily 05:17 UTC) + `workflow_dispatch`                     | Hosted five-leg freshness probe & R2 heartbeat (`#15001`)                                                                     |
-| `github-backup-hosted-watchdog.yml`  | GitHub Actions      | `23 */6 * * *` (every 6h :23 UTC) + `workflow_dispatch`                  | Missed-run watchdog over the hosted freshness R2 heartbeat (`#15001`)                                                         |

@@ -148,13 +148,8 @@ inventory heading itself — at most three are deployable as-is.
   machines and the switch gear between them confirmed, to
   sanity-check LINSTOR/DRBD replication traffic —
   [#1097](https://github.com/developing-today/code/issues/1097)
-  (open, under hardware-inventory epic
-  [#1080](https://github.com/developing-today/code/issues/1080);
-  former network-fabric epic
-  [#1084](https://github.com/developing-today/code/issues/1084)
-  closed `2026-11-10` via PR `#7763`, `doc/network-topology.md`,
-  covering the online addressing/egress plan while physical
-  verification stays on `#1097`/`#1080`).
+  (open), under network-fabric epic
+  [#1084](https://github.com/developing-today/code/issues/1084).
   The register's dictated "at least 200 Gb ports" remains
   unverified — with a 100GbE-max fabric of record, that figure
   cannot be taken at face value.
@@ -190,21 +185,12 @@ The owning issue for completing the inventory and then
 integrating and racking is
 [#13920](https://github.com/developing-today/code/issues/13920)
 (open, filed under
-[#13905](https://github.com/developing-today/code/issues/13905),
-closed `2026-11-26`, because the census found the seed had no
-owning issue). The per-switch physical tickets are `#6073–#6075`.
-The recorded sequence puts switches 2 and 3 (`#6074`, `#6075`)
-before edge routing (`#6067`) and mesh Wi-Fi (`#6068`), then
-switch 1 (`#6073`), followed by interconnect (`#6077`). See the
-[#6073 sequence decision](https://github.com/developing-today/code/issues/6073#issuecomment-8012635938)
-and the [Issue map and dependency graph](../roadmap/issue-map.md).
-former fabric epic
-[#1084](https://github.com/developing-today/code/issues/1084)
-closed `2026-11-10` via PR `#7763` (online addressing/egress
-plan; physical follow-through continues on `#1080`/`#1097`), and
-the interconnect that depends natively on `#6073–#6075` is
+[#13905](https://github.com/developing-today/code/issues/13905)
+because the census found the seed had no owning issue). The
+per-switch physical tickets are #6073–#6075, the fabric epic is
+#1084, and the interconnect that depends on them is
 [#6077](https://github.com/developing-today/code/issues/6077)
-(open, labelled blocked; prose-gates `#1086` and `#1087`).
+(open, labelled blocked).
 
 One dating fact the book keeps visible: the switches research is
 dated 2026-04-02/03 — the newest fact in it is seven months older

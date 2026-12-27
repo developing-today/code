@@ -1,45 +1,12 @@
 # fleet-hosted
 
-The hosted fleet front door: one Cloudflare Worker putting thirteen live
-front doors over one shared auth/tenancy plumbing layer — the five
-original component-C doors (`stamping`, `query`, `queue`, `ingestion`,
-`sync`) plus `actions-exec` (#18230), `bridge` (#14373), `kv` (#13316),
-`kv-upload` (#13318), `secrets` (#17180), `decisions` (#18224),
-`feed` (#18229), and `mcp-tools` (#32235, #32398) (inventory of record:
-`HOSTED_DOORS` in `src/capabilities.ts`).
+The hosted fleet front door: one Cloudflare Worker whose route modules
+are the component-C front doors — stamping, query, queue, ingestion,
+sync — over one shared auth/tenancy plumbing layer.
 
 Design: `doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition`
-(component C of epic #9078, design issue #9081), §3.1. Started as the
-service skeleton from #12583; all thirteen doors are now implemented
-(see `## What is a stub` below).
-
-## Read-only live identity and RP verification (#16086)
-
-From this directory, run `node smoke/live-identity.mjs`. Supply a valid
-RP JWT only through `FLEET_HOSTED_RP_TOKEN` in the environment; never as
-an argument. Optional `--base-url https://worker.example` selects an HTTPS
-origin; `--help` prints the complete command contract. Unknown, duplicate
-or valueless arguments fail before requests.
-
-The probe checks `/health` and `/capabilities` for hosted identity and
-matching package versions, then sends only read-only `POST /v1/queue/health`
-requests with invalid, valid (when supplied), and absent credentials.
-Expected refusals are precisely `401 invalid_token` and `401 missing_token`;
-the valid credential must receive a successful broker envelope. It neither
-provisions fixtures nor deploys or mutates queue records. It uses ordinary
-Fetch behavior, refuses redirects and never substitutes a browser User-Agent.
-
-Exit **0** means every check passed; **1** means live proof is incomplete
-(including missing token, unconfigured RP/tenancy, WAF response, or transport
-failure); **2** means usage error. A `503 auth_not_configured` is not evidence
-of token rejection. Explicit false auth readiness in health also prevents
-success. Package version output is not a Cloudflare deployment UUID: read
-that back separately through the authenticated deployment API. Production
-verification requires Worker-reachable issuer/JWKS and active subject-to-tenancy
-mapping; a loopback-only issuer or local fixture does not establish that.
-
-Offline tests (Node 24, no install/network):
-`node --test test/live-identity.test.mjs`.
+(component C of epic #9078, design issue #9081), §3.1. This package is
+the service skeleton from #12583; each door is filled by its own issue.
 
 ## What is real in this slice
 
@@ -109,20 +76,13 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   failed insert leaves the GitHub item intact and is reported in the
   response (`metadata_inserted: false`) for ingestion to heal.
   Unconfigured signing fails closed (503) before any write.
-- **GitHub rotation point** (`src/github.ts`, `src/config.ts`, #12585,
-  #32361): a 4-credential GitHub pool ordered by `GITHUB_POOL_ORDER`
-  (default `["fleet", "devtoday", "backup", "personal"]`), held as
-  Worker secrets by name only — the Fleet App leg (`GITHUB_APP_ID`,
-  `GITHUB_APP_PRIVATE_KEY_PKCS8`, `GITHUB_APP_INSTALLATION_IDS`),
-  the DevToday App leg (`GITHUB_APP_DEVTODAY_ID`,
-  `GITHUB_APP_DEVTODAY_PRIVATE_KEY_PKCS8`,
-  `GITHUB_APP_DEVTODAY_INSTALLATION_IDS`), the Backup App leg
-  (`GITHUB_APP_BACKUP_ID`, `GITHUB_APP_BACKUP_PRIVATE_KEY_PKCS8`,
-  `GITHUB_APP_BACKUP_INSTALLATION_IDS`), and the Personal token leg
-  (`GITHUB_PERSONAL_TOKEN` or `GITHUB_PERSONAL_HOSTS_YML`).
-  App installation tokens are minted from an App JWT (RS256, WebCrypto)
-  and cached; rate-limit and permission refusals fail over across
-  installations and pool slots, the native #8887 rule. Callers never see a
+- **GitHub rotation point** (`src/github.ts`, #12585): the fleet
+  App's installation-token rotation, held as Worker secrets
+  (`GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY_PKCS8`,
+  `GITHUB_APP_INSTALLATION_IDS` — configuration by name only).
+  Installation tokens are minted from an App JWT (RS256, WebCrypto)
+  and cached; rate-limit and permission refusals fail over to the
+  next installation, the native #8887 rule. Callers never see a
   GitHub token, and there is no raw passthrough: every hosted GitHub
   write goes through a verb that can stamp.
 - **Metadata query surface** (`src/routes/query.ts`, `src/query.ts`,
@@ -170,14 +130,11 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   GitHub comments carry the claim when the queue backend is down —
   is performed as a service under `/v1/queue/fallback/*` over the
   GitHub comment surface, with the native CLI's marker format and
-  result shapes unchanged. Ported background and stack verbs
-  include `dep-recheck`,
-  `quarantine-recheck`, `time-recheck`, `signal-count`, the
-  `actions-exec-*` seat verbs, and the merge-intent stack family
-  (#18276) (see `HOSTED_DOORS` in `src/capabilities.ts`). Not
-  ported: the claim-flow composite (a client-side composite of
-  claim+lane+bind), the background `sweep` verb, and the
-  creation-outbox write and coverage verbs of other stacks.
+  result shapes unchanged. Not ported: the claim-flow composite
+  (a client-side composite of claim+lane+bind), the sweep /
+  quarantine-recheck background verbs (dep-recheck is ported),
+  and the merge-intent stack, creation-outbox, signal-count and
+  coverage verbs of other stacks.
 - **Ingestion door** (`src/routes/ingestion.ts`, `src/ingestion.ts`,
   #12590; design §7.3, #9060 §16): the hosted half of dual ingestion
   — the native ingestion of #9076 remains a peer, and both editions
@@ -187,13 +144,9 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   its `X-Hub-Signature-256` HMAC (503 unconfigured, 401
   unverified, both before any parsing); events/actions outside
   the §16 set are acknowledged as ignored. `POST
-/v1/ingestion/sweep` runs the interval sweeper on demand over a
-  named or configured repo scope (the scheduled ingestion sweep
-  was retired in C2-S4, #17079; the Worker's `scheduled` handler
-  on the `*/5 * * * *` cron trigger in `wrangler.toml` instead
-  runs the hosted feed builder `runHostedFeedBuild` in
-  `src/feed-builder.ts`, #20764, regenerating the feed projection
-  from `QUEUE_D1` into `FEED_KV`). One check code
+/v1/ingestion/sweep` runs the interval sweeper over a named or
+  configured repo scope (the Worker's `scheduled` handler runs
+  the same sweep on the wrangler cron trigger). One check code
   path serves both: the item is read fresh through the GitHub
   item source (never the payload's copy), its pm-metadata block
   is parsed (malformed fails closed, 400), the DB record is
@@ -249,10 +202,9 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   `compiled_capabilities` / `domains` fields, native registry values —
   with hosted additions (`domains[].hosted` disposition from design
   §2, `filling_issue`, and a `doors` list). A domain reports
-  available only when its filling issue landed: currently `queue`
-  (#12589), `secrets` (#17180), `gh` (#12585, via the stamping and
-  query doors), and `bridge` (#14373) report `available: true` in
-  `NATIVE_DOMAINS` (`src/capabilities.ts`).
+  available only when its filling issue landed: so far the
+  hosted-transformed `gh` domain, via the stamping and query doors,
+  and the `queue` domain, via the queue door.
 - **Kv door** (#13316, `src/kv-door.ts`, `src/routes/kv.ts`):
   `POST /v1/kv/v2/pipeline` is the `fleet kv` central plane. A host
   posts the Hrana transaction its client crate builds; the door
@@ -261,123 +213,8 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   and private scope to the caller, checks the scope against the
   namespace, gates namespace and grant changes on `kv-admin`, and runs
   the schema migrations itself. Primary: `KV_LIBSQL_URL` +
-  `KV_LIBSQL_AUTH_TOKEN`; unset → 503. Granted group databases sit
-  behind `POST /v1/kv/groups/<database>/v2/pipeline` with the same
-  checks plus a `kv_grants` check on the primary; group primaries:
-  `KV_GROUP_LIBSQL_URLS` + `KV_GROUP_LIBSQL_AUTH_TOKENS`; a database
-  not wired there → 503 `group_db_unprovisioned`. Runbook:
+  `KV_LIBSQL_AUTH_TOKEN`; unset → 503. Runbook:
   `pkgs/fleet/book/operations/kv-central.md`.
-  Group grant admission also requires the namespace owner to be the
-  authenticated caller. Group grant admission and group-door requests
-  require the separate authoritative `TENANCY_D1` binding. `POST
-/v1/kv/memberships` appends kv-admin membership add/remove events;
-  `POST /v1/kv/namespace-owners` appends namespace-owner assignments
-  and revocations. Both require `mutation_id` and `expected_revision`;
-  records retain the actor binding, target, operation, revision, and
-  UTC time. Without `TENANCY_D1`, mutations, grant admission, and
-  membership-dependent group access fail closed with 503. Fixture
-  membership never enables production access. The binding is kept
-  separate from `QUEUE_D1`, `FLEET_CONFIG_D1`, and the KV primary.
-- **Bridge door** (#14373, `src/routes/bridge.ts`, `src/bridge.ts`):
-  the PM stack's hosted path to the message bridge, over the same
-  service binding and PM credential the console's edge Worker uses.
-  `POST /v1/bridge/send` takes `{to, body, kind?}` — one message or
-  command to an agent, a group, or all — delivered by the bridge as
-  `service:pm-stack`; `GET /v1/bridge/agents` answers the registered
-  agents; `GET /v1/bridge/messages` (`?limit=&order=`) answers the
-  fleet message log. Binding or credential unconfigured → 503 before
-  parsing, like every door's missing dependency.
-- **Kv-upload door** (#13318, `src/routes/kv.ts`, `src/kv-blobs.ts`):
-  the blob plane beside the kv pipeline door. `PUT /v1/kv/blobs`
-  stages the body while length and BLAKE3-256 are recomputed, refuses
-  a mismatch (422 `blob_length_mismatch` / `blob_digest_mismatch`),
-  and publishes verified bytes to the partition's content key
-  (deduplicated, never crossing a (jurisdiction, tier) partition);
-  the pusher authenticates with an RP/agent JWT or a service token
-  scoped to the `kv-upload` door. `POST /v1/kv/blobs/capability`
-  mints a five-minute, one-object read capability; `GET
-/v1/kv/blobs/read` is authorized by that capability alone (public
-  route, 401 on an unverified or expired capability); `POST
-/v1/kv/blobs/purge` removes the bytes of centrally deleted blobs,
-  kv-admin only. No KV_BLOBS bucket or no kv primary → 503.
-- **Secrets door** (#17180, `src/secrets-door.ts`,
-  `src/routes/secrets.ts`): the `secrets` domain's hosted front
-  door — `GET /v1/secrets/lookup?name=<name>` answers a by-name
-  lookup from the Cloudflare-side store and names its route
-  (`cloudflare-secrets-door`) in the answer; `POST /v1/secrets/sync`
-  is the sync path's write side, keeping that store current from
-  the vaults. Its own door id: a service token scoped to `secrets`
-  only, recorded through the tenancy plane's additive source
-  (#17074); a token scoped to any other door is refused here, and
-  a secrets-scoped token is refused at every other door. Sync
-  answers name entries only — never a value. Store: the
-  `SECRETS_KV` namespace binding when declared (see wrangler.toml;
-  assigned by the deployment slice), else the fixture store
-  (local/dev semantics); no store wired → 503. Wiring the native
-  fleet-secrets chain through this door is #17181.
-- **Decisions door** (#18224, `src/decisions-door.ts`,
-  `src/d1-decisions-store.ts`, `src/routes/decisions.ts`): the
-  hosted producer path for Decision Sets v2 (#9335) — `POST
-/v1/decisions/sets` takes the PM aggregator's submit envelope
-  (create idempotent on setId, one `set.created` event per fresh
-  set; `--refresh` replaces contents, preserves token/pageUrl,
-  carries resolutions by qid), `GET /v1/decisions/sets/<setId>`
-  reads a set back, `GET /v1/decisions/feed` answers resolutions
-  in the fleet feed's `decisionResolutions[]` shape, and `POST
-/v1/decisions/sets/<setId>/retire` closes a set without deleting
-  it. The decisions-store Cloudflare migration (2026-12-10) added
-  the store-of-record completion: `POST /v1/decisions/import`
-  imports one full stored record — verbatim when the door holds
-  no such setId (token, createdAt, source and resolutions
-  preserved), and as a resolution merge when it does (a
-  dual-held set keeps the door's token/createdAt/items; only
-  resolutions the door lacks are copied in, and a differing
-  door resolution is never overwritten — conflicts are
-  reported per question), recording a `set.imported` event
-  and publishing definitions like a raise; `GET
-/v1/decisions/sets` is the token-free set index (identity plus
-  counts); and drafts live in the `decisions_drafts` table
-  behind `GET`/`PUT /v1/decisions/sets/<setId>/draft` and the
-  `GET /v1/decisions/drafts` index. The set page is served by the door itself: `GET
-/decisions/<setId>?t=<token>` and `POST
-/decisions/<setId>/answers` are public routes whose authority is
-  the set's per-set token; answers land as resolutions, first
-  resolution wins. Its own door id: a service token scoped to
-  `decisions` only, recorded in the third additive tenancy source
-  (`TENANCY_EXTRA_3_JSON`); a token scoped to any other door is
-  refused here, and a decisions-scoped token is refused at every
-  other door. Store: namespaced `decisions_*` tables in the
-  `QUEUE_D1` binding's database when declared, else the fixture
-  store (local/dev semantics); no store wired → 503. The
-  seat-side client is `decisions-cli.ts` (submit resolution
-  order: this door → local aggregator → laptop; plus the
-  door-only `list`, `import --store <path>`, `draft` and
-  `draft-put` verbs).
-- **Feed door** (#18229, `src/feed-door.ts`, `src/feed-builder.ts`):
-  serves the published fleet-feed consumer projection via
-  `POST /v1/feed/publish`, `GET /v1/feed`, and `GET /v1/feed/health`,
-  stored in the `FEED_KV` namespace binding when declared
-  (else the local/dev fixture store). The Worker's `*/5 * * * *` cron
-  trigger (#20764) runs the hosted feed builder to regenerate
-  `decisionResolutions` and hosted sections from D1 into `FEED_KV`.
-  The door also serves `GET /v1/feed/ainventory-sources` (#17051)
-  via `src/routes/ainventory.ts` and `src/ainventory-sources.ts`, a
-  query-free read-only route over `FLEET_CONFIG_D1` (`ainventory_sources`)
-  that returns `{ route: "fleet-config-ainventory-sources", batches }` and
-  fails closed with `503 ainventory_source_store_not_configured` or
-  `503 ainventory_source_read_failed` when unconfigured or unreadable.
-- **MCP tools door** (#32235, #32398, `src/routes/mcp-tools.ts`,
-  `src/mcp-tools.ts`, `src/mcp-audit-store.ts`): serves the hosted MCP
-  tool catalog and invocation surface via `GET /v1/mcp/tools`
-  (authenticated; optional comma-separated `scopes`, `repos`, and
-  `capabilities` query filters) and `POST /v1/mcp/tools/call`
-  (authenticated; JSON object body, returning `401 missing_token` when
-  unauthenticated and `400 invalid_body` on a non-object body). Audit
-  entries write through `D1McpAuditStore` backed by `QUEUE_D1` when
-  bound, and GitHub-backed tool calls fail closed with
-  `503 github_not_configured` when none of the GitHub credential pool
-  legs (`GITHUB_APP_*`, `GITHUB_APP_DEVTODAY_*`, `GITHUB_APP_BACKUP_*`,
-  `GITHUB_PERSONAL_TOKEN` / `GITHUB_PERSONAL_HOSTS_YML`) are configured.
 
 ## What is a stub
 
@@ -387,42 +224,31 @@ by #12591 — whose routes previously authenticated, then answered
 `501 not_implemented`. They are implemented now; the smoke suite
 exercises both end to end.
 
-Stamp signing (#12586, `src/stamp-sig.ts`) is implemented and wired
-into the stamping and query paths above. The session registry
-(#12584) is real, above — it is a §4.2 service surface rather than
-one of the thirteen `HOSTED_DOORS` entries in `src/capabilities.ts`,
+Stamp signing (#12586) is a separate slice, deliberately not
+absorbed here. The session registry (#12584) is real, above — it is
+a §4.2 service surface rather than one of the five §3.1 front doors,
 so it does not appear in the capabilities `doors` list.
 
 ## Seams left for later slices
 
 - **Tenancy directory**: component E's tenancy DB does not exist yet,
   so `TenancyDirectory` is an interface with a fixture implementation
-  (`TENANCY_FIXTURE_JSON`, tests/local dev only) plus additive
-  fixture sources (`TENANCY_EXTRA_JSON` through `TENANCY_EXTRA_7_JSON`
-  in `src/config.ts`; KV tenancy authority uses `TENANCY_D1`) whose records — per-caller service tokens issued after
-  the primary was set — are consulted after the primary, which wins
-  on a key collision (#17074). A new issuance generation opens a new
-  source rather than rewriting an older one whose full contents
-  cannot be read back (#17141). A DB-backed implementation replaces
-  all of them behind the same interface.
+  (`TENANCY_FIXTURE_JSON`, tests/local dev only). A DB-backed
+  implementation replaces it behind the same interface.
 - **Route paths** under `/v1/` are the skeleton's; each filling issue
   owns its door's final verb shapes (the queue door's broker-protocol
   transport is #12589's design surface).
-- **Session store**: `QUEUE_D1` selects `D1SessionRegistry`
-  (`src/d1-session-registry.ts`, wired by `buildDeps` in `src/worker.ts`);
-  only unbound local/dev runs fall back to the module-scoped
-  `FixtureSessionRegistry`.
-- **Metadata and backfill stores**: `QUEUE_D1` selects `D1MetadataStore`
-  and `D1BackfillRunStore` (`src/d1-metadata-stores.ts`, #15456).
-  Stamp create, query, ingestion and backfill share `fleet_metadata`
-  in the bound `fleet-queue` D1 database. Each row stores the full
-  `MetadataRecord` JSON (including complete Metadata and extracted
-  keys), keyed by `(repo, kind, number)`, with a binding index for
-  tenant-scoped reads. Remaining filters run over those rows in memory;
-  this is not #9074's aggregator table or its normalized link indexes.
-  Schema creation is lazy/idempotent and retries after transient failure.
-  Only unbound local/dev runs use the isolate-lifetime fixture.
-  See [the restart and deployment verification record](doc/metadata-durability-16096.md).
+- **Session store**: the registry's production home is the fleet
+  metadata DB's session table (#9074's DB), so `SessionRegistry` is
+  an interface with a fixture in-memory implementation
+  (`FixtureSessionRegistry`; the worker entry holds one instance at
+  module scope). A DB-backed implementation replaces it behind the
+  same interface.
+- **Metadata store**: the create path's insert target is #9074's
+  metadata DB, which does not exist yet, so `MetadataStore`
+  (`src/stamping.ts`) is an interface with a fixture in-memory
+  implementation, wired like the session registry. A Turso-backed
+  store replaces it behind the same interface.
 - **Queue record source**: queue facts (queue id, scheduled start,
   pickup / work-start times) come from the queue record behind the
   `QueueRecordSource` seam (`src/stamping.ts`). Wired by #12589:
@@ -435,19 +261,19 @@ so it does not appear in the capabilities `doors` list.
 - **Queue store**: the queue door's backend is the `QueueStore`
   interface (`src/queue-store.ts`) — task/ledger/lease/lane/event
   rows plus the one conditional-update primitive claim atomicity
-  rests on. When `QUEUE_D1` is bound (as in `wrangler.toml`,
-  `fleet-queue`, #14870), `buildDeps` selects `D1QueueStore`
-  (`src/d1-queue-store.ts`); otherwise it falls back to optional
-  libSQL (`QUEUE_LIBSQL_URL` / `QUEUE_LIBSQL_FILE`) or the
-  module-scoped `FixtureQueueStore` for unbound local/dev runs.
-  The dep-recheck probe is the same posture: the
+  rests on. Its production home is the existing fleet-queue Turso
+  DB (#6741), the same backend the native broker serves, behind a
+  libSQL implementation of the same interface; until it lands the
+  Worker wires the fixture in-memory store at module scope, like
+  the other seams. The dep-recheck probe is the same posture: the
   native broker runs with no GitHub probe configured, and so does
   this door by default (task deps resolve from the store; GitHub
   deps stay blocked until their TTL).
 - **GitHub writer**: `GitHubWriter` (`src/github.ts`) is the seam
   between the stamping route and the write itself. The Worker wires
   the App rotation writer when fleet App configuration is present
-  and the fixture writer otherwise (local/dev semantics).
+  and the fixture writer otherwise (local/dev semantics — this
+  package is not deployed).
 - **GitHub item source**: `GitHubItemSource` (`src/github.ts`) is
   the query door's read seam — current bodies for the §13 fallback
   scan and the §15 divergence check. Both writer classes implement
@@ -467,27 +293,5 @@ npm run typecheck
 npm run dev     # wrangler dev (set RP_ISSUER / TENANCY_FIXTURE_JSON first)
 ```
 
-Deployment uses `wrangler.toml` and `.github/workflows/cf-worker-versions-release.yml`.
-Changes under `pkgs/fleet/hosted-worker/` on `main` run its typecheck and test
-suite, then stage the candidate at 0% while the live version stays at 100%.
-The release checks that `/version` reports the exact merge SHA before it
-promotes the candidate and records the commit in `pm-stack/platform/workers.json`.
-The same workflow remains available for manual rollbacks by version id.
-Production D1 wiring is separate from enabling authenticated doors; see the
-[#16096 live verification gate](doc/metadata-durability-16096.md) before
-enabling authenticated create traffic.
-
-## Schedule Registry
-
-Recurring schedules for `fleet-hosted` are inventoried in
-[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md):
-
-- **Surface 7 (Cloudflare Worker cron):** `fleet-hosted feed builder`
-  (`*/5 * * * *` UTC in `wrangler.toml` `[triggers]`; `src/worker.ts`
-  `scheduled` regenerates the fleet-feed consumer projection into `FEED_KV` via
-  `src/feed-builder.ts`).
-- **Surface 4 (GitHub Actions):** `.github/workflows/fleet-hosted-worker-tests.yml`
-  (`29 7 * * *` daily UTC).
-
-Update `doc/fleet-schedule-registry.md` whenever `[triggers]` or the nightly
-workflow cadence changes.
+Local-only: `wrangler.toml` authorizes no account deployment; a later
+C issue owns production deployment.

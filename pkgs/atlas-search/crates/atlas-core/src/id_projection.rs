@@ -759,12 +759,11 @@ mod tests {
         // Ordering is reconstructible from the chain, not arrival
         // order: history storage order does not matter, the stated
         // range order governs publication.
+        assert_eq!(backfilled.claims[0].batch_id, first.predicate.batch.batch_id);
         assert_eq!(
-            backfilled.claims[0].batch_id,
-            first.predicate.batch.batch_id
-        );
-        assert_eq!(
-            backfilled.claims[1].prior_attestation.as_deref(),
+            backfilled.claims[1]
+                .prior_attestation
+                .as_deref(),
             Some(backfilled.claims[0].subject.as_str())
         );
     }
@@ -896,21 +895,17 @@ mod tests {
                 let mut predicate =
                     predicate(&format!("batch-{n}"), *outcome);
                 predicate.prior_attestation = prior.clone();
-                // A rejected batch seals with an empty subject list
-                // (#6045 §4 & #13766, FDR-0013); other outcomes carry
-                // their subject.
-                let subjects = if *outcome == BatchOutcome::Rejected {
-                    Vec::new()
-                } else {
+                let statement = BatchStatement::new(
                     vec![SubjectEntry {
                         uri: format!("shard-0:chunk-{n}"),
                         digest: DigestSet {
                             sha256: format!("{n:064x}"),
                         },
                         annotations: SubjectAnnotations { spans: vec![] },
-                    }]
-                };
-                let statement = BatchStatement::new(subjects, vec![], predicate);
+                    }],
+                    vec![],
+                    predicate,
+                );
                 prior = Some(statement.envelope_digest().unwrap());
                 statements.push(statement);
             }

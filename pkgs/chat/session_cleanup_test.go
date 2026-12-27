@@ -4,7 +4,7 @@ package main
 import (
 	"testing"
 
-	"charm.land/ssh"
+	"github.com/charmbracelet/ssh"
 )
 
 // fakeSession is a distinct ssh.Session identity per instance. The

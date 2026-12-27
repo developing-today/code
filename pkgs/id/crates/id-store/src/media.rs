@@ -409,25 +409,6 @@ impl MediaStream {
         }
     }
 
-    /// Tightens the cumulative byte ceiling for this stream to `max_bytes`.
-    ///
-    /// The ceiling can only tighten below [`MAX_MEDIA_BYTES`]; passing a larger
-    /// value clamps to the current ceiling (never above [`MAX_MEDIA_BYTES`]).
-    #[must_use]
-    pub const fn with_ceiling(mut self, max_bytes: u64) -> Self {
-        if max_bytes < self.ceiling {
-            self.ceiling = max_bytes;
-        }
-        self
-    }
-
-    /// The cumulative byte ceiling enforced while assembling frames, at most
-    /// [`MAX_MEDIA_BYTES`].
-    #[must_use]
-    pub const fn ceiling(&self) -> u64 {
-        self.ceiling
-    }
-
     /// Grants `frames` more frames of credit, reopening the window.
     pub fn grant_credit(&mut self, frames: usize) {
         self.credit = self.credit.saturating_add(frames);
@@ -435,7 +416,7 @@ impl MediaStream {
 
     /// The frames of credit remaining before the publisher must pause.
     #[must_use]
-    pub const fn credit(&self) -> usize {
+    pub fn credit(&self) -> usize {
         self.credit
     }
 
@@ -444,13 +425,6 @@ impl MediaStream {
     /// cumulative artifact ceiling is checked next, before any credit is
     /// consumed or the assembly buffer extended, so the bytes retained during
     /// assembly never exceed the ceiling the finished artifact is held to.
-    ///
-    /// No refusal ends the stream. A refused frame leaves the assembled
-    /// bytes, the credit window and the end state as they were, so after
-    /// [`MediaError::Oversize`] the caller still chooses between
-    /// [`MediaStream::finish_artifact`], which finalizes the admitted prefix,
-    /// and [`MediaStream::finish_discarded`], which releases the buffer, as
-    /// a disconnect does.
     ///
     /// # Errors
     ///
@@ -470,12 +444,7 @@ impl MediaStream {
                 max: MAX_STREAM_FRAME_BYTES,
             });
         }
-        let Some(assembled) = len_of(&self.buffered).checked_add(len_of(frame)) else {
-            return Err(StreamError::Media(MediaError::Oversize {
-                named: u64::MAX,
-                max: self.ceiling,
-            }));
-        };
+        let assembled = len_of(&self.buffered) + len_of(frame);
         if assembled > self.ceiling {
             return Err(StreamError::Media(MediaError::Oversize {
                 named: assembled,
@@ -485,7 +454,7 @@ impl MediaStream {
         if self.credit == 0 {
             return Err(StreamError::Backpressure);
         }
-        self.credit = self.credit.saturating_sub(1);
+        self.credit -= 1;
         self.buffered.extend_from_slice(frame);
         Ok(())
     }
@@ -545,7 +514,7 @@ impl MediaStream {
         if self.end.is_some() {
             return Err(StreamError::AlreadyEnded);
         }
-        self.buffered = Vec::new();
+        self.buffered.clear();
         self.end = Some(StreamEnd::Discarded(reason.to_owned()));
         Ok(())
     }
@@ -554,7 +523,7 @@ impl MediaStream {
     /// already ended.
     pub fn disconnect(&mut self) {
         if self.end.is_none() {
-            self.buffered = Vec::new();
+            self.buffered.clear();
             self.end = Some(StreamEnd::Discarded("disconnect".to_owned()));
         }
     }
@@ -771,243 +740,5 @@ mod tests {
         // The admitted prefix still finalizes into an artifact.
         let media = stream.finish_artifact().unwrap();
         assert!(media.verify_content(b"0123456789").is_ok());
-    }
-
-    #[test]
-    fn test_with_ceiling_defaults_to_256_mib_and_only_tightens() {
-        assert_eq!(MAX_MEDIA_BYTES, 256 * 1024 * 1024);
-        assert_eq!(MAX_MEDIA_BYTES, 4096 * (MAX_STREAM_FRAME_BYTES as u64));
-
-        let default_stream =
-            MediaStream::new(MediaSort::Video, "video/mp4", None, None, None, 0, 1);
-        assert_eq!(default_stream.ceiling(), MAX_MEDIA_BYTES);
-
-        // Passing a value above MAX_MEDIA_BYTES clamps at MAX_MEDIA_BYTES.
-        let clamped = MediaStream::new(MediaSort::Video, "video/mp4", None, None, None, 0, 1)
-            .with_ceiling(MAX_MEDIA_BYTES + 1);
-        assert_eq!(clamped.ceiling(), MAX_MEDIA_BYTES);
-
-        // Tightening works, and a subsequent wider call cannot loosen it back.
-        let tightened = MediaStream::new(MediaSort::Video, "video/mp4", None, None, None, 0, 1)
-            .with_ceiling(1024)
-            .with_ceiling(2048);
-        assert_eq!(tightened.ceiling(), 1024);
-    }
-
-    #[test]
-    fn test_repeated_credit_grants_cannot_bypass_cumulative_ceiling() {
-        let mut stream = MediaStream::new(MediaSort::Audio, "audio/ogg", None, None, None, 0, 1)
-            .with_ceiling(10);
-        assert!(stream.push_frame(b"01234").is_ok());
-        assert_eq!(stream.credit(), 0);
-        stream.grant_credit(100);
-        assert!(stream.push_frame(b"56789").is_ok());
-        assert_eq!(stream.buffered_bytes().len(), 10);
-        let credit_before = stream.credit();
-        assert_eq!(
-            stream.push_frame(b"!"),
-            Err(StreamError::Media(MediaError::Oversize {
-                named: 11,
-                max: 10,
-            }))
-        );
-        assert_eq!(stream.buffered_bytes().len(), 10);
-        assert_eq!(stream.credit(), credit_before);
-    }
-
-    #[test]
-    fn test_push_frame_check_precedence_and_discard_releases_heap_capacity() {
-        // 1. FrameTooLarge beats Oversize and Backpressure (credit == 0, ceiling == 10).
-        let mut stream = MediaStream::new(MediaSort::Video, "video/mp4", None, None, None, 0, 0)
-            .with_ceiling(10);
-        let huge_frame = vec![0u8; MAX_STREAM_FRAME_BYTES + 1];
-        assert_eq!(
-            stream.push_frame(&huge_frame),
-            Err(StreamError::FrameTooLarge {
-                size: MAX_STREAM_FRAME_BYTES + 1,
-                max: MAX_STREAM_FRAME_BYTES,
-            })
-        );
-
-        // 2. Oversize beats Backpressure (credit == 0, frame <= 64 KiB, assembled > ceiling).
-        assert_eq!(
-            stream.push_frame(b"0123456789x"),
-            Err(StreamError::Media(MediaError::Oversize {
-                named: 11,
-                max: 10,
-            }))
-        );
-
-        // 3. Admit bytes then discard -> heap capacity drops to 0 and subsequent ops return AlreadyEnded.
-        stream.grant_credit(2);
-        stream.push_frame(b"0123456789").unwrap();
-        assert!(stream.buffered.capacity() >= 10);
-        stream.finish_discarded("outside_ceiling").unwrap();
-        assert!(stream.buffered_bytes().is_empty());
-        assert_eq!(stream.buffered.capacity(), 0);
-        assert_eq!(
-            stream.end(),
-            Some(&StreamEnd::Discarded("outside_ceiling".to_owned()))
-        );
-        // 4. AlreadyEnded beats FrameTooLarge, Oversize, and Backpressure.
-        assert_eq!(
-            stream.push_frame(&huge_frame),
-            Err(StreamError::AlreadyEnded)
-        );
-        assert_eq!(stream.finish_artifact(), Err(StreamError::AlreadyEnded));
-
-        // 5. Disconnect also releases buffered heap capacity.
-        let mut disconnected =
-            MediaStream::new(MediaSort::Image, "image/png", None, None, None, 0, 2);
-        disconnected.push_frame(b"partial-image-bytes").unwrap();
-        assert!(disconnected.buffered.capacity() > 0);
-        disconnected.disconnect();
-        assert_eq!(disconnected.buffered.capacity(), 0);
-        assert_eq!(
-            disconnected.end(),
-            Some(&StreamEnd::Discarded("disconnect".to_owned()))
-        );
-    }
-}
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod proptests {
-    use super::*;
-    use proptest::prelude::*;
-
-    fn arb_sort() -> impl Strategy<Value = MediaSort> {
-        prop_oneof![
-            Just(MediaSort::Image),
-            Just(MediaSort::Audio),
-            Just(MediaSort::Video),
-        ]
-    }
-
-    fn media_type_for(sort: MediaSort, sub: &str) -> String {
-        format!("{}{}", sort.media_type_prefix(), sub)
-    }
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(64))]
-
-        #[test]
-        fn media_ref_for_bytes_check_and_verify_content_roundtrip(
-            sort in arb_sort(),
-            sub in "[a-z0-9.+-]{1,24}",
-            bytes in prop::collection::vec(any::<u8>(), 0..=256),
-            dims in prop::option::of((1_u32..=8192, 1_u32..=8192)),
-            dur in prop::option::of(0_u64..=3_600_000),
-            created_at in any::<u64>(),
-        ) {
-            let mime = media_type_for(sort, &sub);
-            let (w, h) = dims.map_or((None, None), |(w, h)| (Some(w), Some(h)));
-            let (width, height, duration_ms) = match sort {
-                MediaSort::Image => (w, h, None),
-                MediaSort::Audio => (None, None, dur),
-                MediaSort::Video => (w, h, dur),
-            };
-            let media = MediaRef::for_bytes(
-                sort,
-                &mime,
-                &bytes,
-                width,
-                height,
-                duration_ms,
-                created_at,
-            )
-            .unwrap();
-            prop_assert!(media.check().is_ok());
-            prop_assert!(media.verify_content(&bytes).is_ok());
-
-            let mut tampered = bytes.clone();
-            if let Some(first) = tampered.first_mut() {
-                *first ^= 0xff;
-            } else {
-                tampered.push(0x42);
-            }
-            prop_assert!(media.verify_content(&tampered).is_err());
-        }
-
-        #[test]
-        fn media_stream_credit_ceiling_and_finish_artifact(
-            frames in prop::collection::vec(prop::collection::vec(any::<u8>(), 0..=64), 0..=8),
-            credit_window in 0_usize..=10,
-            ceiling in 0_u64..=512,
-            created_at in any::<u64>(),
-        ) {
-            let mut stream = MediaStream::new(
-                MediaSort::Audio,
-                "audio/ogg",
-                None,
-                None,
-                Some(1_000),
-                created_at,
-                credit_window,
-            )
-            .with_ceiling(ceiling);
-            prop_assert!(stream.ceiling() <= MAX_MEDIA_BYTES);
-
-            let mut expected = Vec::new();
-            let mut remaining_credit = credit_window;
-            for frame in &frames {
-                let next_len = u64::try_from(expected.len().saturating_add(frame.len())).unwrap();
-                let res = stream.push_frame(frame);
-                if next_len > ceiling {
-                    prop_assert!(matches!(res, Err(StreamError::Media(MediaError::Oversize { .. }))), "expected Oversize");
-                    prop_assert_eq!(stream.buffered_bytes(), expected.as_slice());
-                    prop_assert_eq!(stream.credit(), remaining_credit);
-                } else if remaining_credit == 0 {
-                    prop_assert_eq!(res, Err(StreamError::Backpressure));
-                    prop_assert_eq!(stream.buffered_bytes(), expected.as_slice());
-                } else {
-                    prop_assert!(res.is_ok());
-                    remaining_credit -= 1;
-                    expected.extend_from_slice(frame);
-                    prop_assert_eq!(stream.buffered_bytes(), expected.as_slice());
-                    prop_assert_eq!(stream.credit(), remaining_credit);
-                }
-            }
-
-            let media = stream.finish_artifact().unwrap();
-            prop_assert!(stream.is_terminated());
-            prop_assert!(media.verify_content(&expected).is_ok());
-            prop_assert_eq!(stream.push_frame(&[1]), Err(StreamError::AlreadyEnded));
-            prop_assert_eq!(stream.finish_artifact(), Err(StreamError::AlreadyEnded));
-        }
-
-        #[test]
-        fn media_stream_discard_and_disconnect_drop_buffered_bytes(
-            payload in prop::collection::vec(any::<u8>(), 0..=128),
-            reason in "[a-z0-9_-]{1,32}",
-            use_disconnect in any::<bool>(),
-        ) {
-            let mut stream = MediaStream::new(
-                MediaSort::Image,
-                "image/png",
-                Some(16),
-                Some(16),
-                None,
-                42,
-                2,
-            );
-            stream.push_frame(&payload).unwrap();
-            if use_disconnect {
-                stream.disconnect();
-            } else {
-                stream.finish_discarded(&reason).unwrap();
-            }
-            prop_assert!(stream.is_terminated());
-            prop_assert!(stream.buffered_bytes().is_empty());
-            prop_assert_eq!(stream.push_frame(&[0]), Err(StreamError::AlreadyEnded));
-        }
-
-        #[test]
-        fn gc_eligible_respects_saturating_grace_period(
-            zero_ref_since_ms in any::<u64>(),
-            now_ms in any::<u64>(),
-        ) {
-            let eligible = gc_eligible(zero_ref_since_ms, now_ms);
-            prop_assert_eq!(eligible, now_ms >= zero_ref_since_ms.saturating_add(GC_GRACE_MS));
-        }
     }
 }
