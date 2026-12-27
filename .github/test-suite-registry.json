@@ -4140,6 +4140,19 @@
       "notes": "Independent typed-graph oracle for the #19702 chat-anchor amendment: canonical relations, disputed part selectors and talk candidates, roster visibility, and cursor-resume revalidation."
     },
     {
+      "id": "id.rust.id-events.writer-set-frontier.unit",
+      "paths": ["pkgs/id/crates/id-events/src/event_store/writer_set.rs"],
+      "invocation": "cargo test --manifest-path pkgs/id/Cargo.toml -p id-events --lib event_store::writer_set",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped",
+      "notes": "Pins writer-set group expansion to the signed causal frontier so later membership changes do not rewrite the set's admitted authors (#22049)."
+    },
+    {
       "id": "id.rust.e6-persistence.unit",
       "paths": [
         "pkgs/id/crates/id-events/src/event_store/persistence_tests.rs",
