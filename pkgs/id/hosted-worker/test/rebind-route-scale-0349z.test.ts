@@ -136,12 +136,26 @@ test("handleRebindRequest enforces 4096-byte cap on declared content-length and 
     assert.equal(res.status, 413);
   }
 
+  // A complete 4096-byte JSON body reaches schema validation.
+  const boundary = await handleRebindRequest(
+    makeReq("https://hosted.example/v1/internal/bindings/rebind", {
+      method: "POST",
+      headers: { "content-type": "application/json", "content-length": "4096" },
+      body: "{}".padEnd(4096),
+    }),
+    { REBIND_SERVICE_PUBLIC_KEY: VALID_KEY_HEX },
+  );
+  assert.equal(boundary.status, 400);
+  assert.equal((await boundary.json()).error, "invalid_rebind_record");
+
   // Streaming body without content-length exceeding 4096 bytes cancels reader and returns 413.
   let cancelled = false;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       controller.enqueue(new Uint8Array(2048).fill(0x61));
       controller.enqueue(new Uint8Array(2049).fill(0x62));
+      // Leave a byte unread. A drained and closed source cannot observe cancel().
+      controller.enqueue(new Uint8Array([0x63]));
       controller.close();
     },
     cancel() {
@@ -158,6 +172,7 @@ test("handleRebindRequest enforces 4096-byte cap on declared content-length and 
     REBIND_SERVICE_PUBLIC_KEY: VALID_KEY_HEX,
   });
   assert.equal(streamedRes.status, 413);
+  assert.equal((await streamedRes.json()).error, "body_too_large");
   assert.equal(cancelled, true);
 
   assert.equal(getRebindRouteStats().bodyTooLargeRejections, 4);
@@ -173,10 +188,11 @@ test("handleRebindRequest rejects non-object JSON and exact-schema mismatches an
     "42",
     JSON.stringify({ ...BASE_RECORD, extra_field: "x" }),
     JSON.stringify({ rebind_id: "only-one-key" }),
-    JSON.stringify({ ...BASE_RECORD, via: 123 }),
+    ...Object.keys(BASE_RECORD).map((key) => JSON.stringify({ ...BASE_RECORD, [key]: 123 })),
+    JSON.stringify({ ...BASE_RECORD, via: 123, binding_id: null }),
   ];
 
-  for (const raw of badBodies) {
+  for (const [i, raw] of badBodies.entries()) {
     const res = await handleRebindRequest(
       makeReq("https://hosted.example/v1/internal/bindings/rebind", {
         method: "POST",
@@ -186,10 +202,11 @@ test("handleRebindRequest rejects non-object JSON and exact-schema mismatches an
       { REBIND_SERVICE_PUBLIC_KEY: VALID_KEY_HEX },
     );
     assert.equal(res.status, 400);
+    // Count rejected requests once, including records with multiple invalid fields.
+    assert.equal(getRebindRouteStats().invalidBodyRejections, i + 1);
   }
 
-  // First 6 payloads increment invalidBodyRejections; non-string field throws FailClosed(400) directly.
-  assert.equal(getRebindRouteStats().invalidBodyRejections, 6);
+  assert.equal(getRebindRouteStats().reboundsApplied, 0);
 
   resetRebindRouteStats();
   assert.deepEqual(getRebindRouteStats(), {

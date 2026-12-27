@@ -1,0 +1,132 @@
+// Native acceptance only. Load the actual built entry point, leave binary
+// and control traffic entirely on the two browser WebSockets and bind each
+// browser to exactly one local identity for the lifetime of the test.
+import assert from "node:assert/strict";
+import { graphFixture, helper } from "./collab-graph-fixture.mjs";
+import { chromium, edit, mount, observe, surface, wait } from "./collab-graph-surface.mjs";
+
+async function exercise(browsers, peer) {
+  const requests = [];
+  const { http, origin } = await surface(requests);
+  // Optional Worker acceptance uses the authenticated front door for
+  // both upgrades. The iroh run always remains independent of it.
+  const hosted = !peer && process.env.ID_GRAPH_HOSTED === "1"
+    ? await (await import("../../hosted-worker/smoke/graph-session.mjs")).hostedReplica(origin)
+    : null;
+  const native = helper(process.env.ID_GRAPH_AUTHORITY, ["--serve"]);
+  const pages = [];
+  const joins = [[], []], ranges = [[], []], errors = [];
+  let stale = false, completed = false;
+  let race = false;
+  const arrivals = new Set();
+  const signed = Promise.withResolvers();
+  try {
+    const { saved, pm, opening, proof, authority } = await graphFixture();
+    const init = await native.request({ action: "init", saved, pm, opening, authority, peer, origin });
+    assert.deepEqual(init.opening, opening);
+    assert.equal(new Set(init.authors).size, 2);
+    for (const [sender, browser] of browsers.entries()) {
+      const page = await browser.newPage();
+      pages.push(page);
+      page.setDefaultTimeout(15_000);
+      observe(page, joins[sender], ranges[sender], errors);
+      await page.exposeFunction("connectReplica", async () => {
+        const pair = await native.request({ action: "connect", sender, stale });
+        return hosted ? hosted.issue(sender, pair) : pair;
+      });
+      await page.exposeFunction("signFrame", async frame => {
+        const reply = await native.request({ action: "sign", sender, frame });
+        // Hold the signed proposals until both independent nodes have
+        // prepared the same version. No client sees the winner in advance.
+        if (race && !arrivals.has(sender)) {
+          arrivals.add(sender);
+          if (arrivals.size === 2) signed.resolve();
+          await signed.promise;
+        }
+        return reply;
+      });
+      await page.exposeFunction("verifyFrame", (batch, frame, header) =>
+        native.request({ action: "verify", sender, batch, frame, header }));
+      await page.goto(origin);
+      await page.waitForFunction(() => typeof window.openIdGraph === "function");
+      await page.evaluate(mount, { saved, pm, opening, proof, author: init.authors[sender] });
+    }
+    const [a, b] = pages;
+    const converge = async (sequence, expected) => {
+      await Promise.all(pages.map(page => wait(page, sequence)));
+      const states = await Promise.all(pages.map(page => page.evaluate(() => ({
+        ...window.client.read(), text: window.original.textContent,
+      }))));
+      assert.deepEqual(states[0], states[1]);
+      if (typeof expected === "string") assert.equal(states[0].text, expected);
+      else assert.match(states[0].text, expected);
+      assert.equal(states[0].pm.content[0].content[0].text, states[0].text);
+      return states[0];
+    };
+    await edit(a, "a");
+    await converge(1, "drafta");
+    await edit(b, "b");
+    await converge(2, "draftab");
+    await b.evaluate(() => window.client.disconnect());
+    await wait(b, 2, "Offline");
+    await edit(b, "!");
+    await wait(b, 2, "Offline · Unsynced");
+    await edit(a, "c");
+    await wait(a, 3);
+    await edit(a, "d");
+    await wait(a, 4);
+    const rejoin = page => page.getByRole("button", { name: "Rejoin" }).click();
+    stale = true;
+    await rejoin(b);
+    await wait(b, 2, "Offline · Unsynced");
+    assert.deepEqual(joins[1], [[0, 0]]);
+    assert.deepEqual(ranges[1], []);
+    stale = false;
+    await rejoin(b);
+    await converge(5, "draftabcd!");
+    await a.evaluate(() => { window.loseEcho = true; });
+    await edit(a, "e");
+    await wait(b, 6);
+    await wait(a, 5, "Offline");
+    await rejoin(a);
+    await converge(6, "draftabcd!e");
+    race = true;
+    await Promise.all([edit(a, "x"), edit(b, "y")]);
+    const final = await converge(8, /^draftabcd!e(xy|yx)$/);
+    assert.equal(arrivals.size, 2);
+    assert.deepEqual(joins, [[[0, 0], [5, 6]], [[0, 0], [2, 4]]]);
+    assert.deepEqual(ranges, [[5], [2, 3]]);
+    const reopened = await native.request({ action: "restart" });
+    await Promise.all(pages.map(page => wait(page, 8, "Offline")));
+    assert.deepEqual(reopened.pm, final.pm);
+    assert.deepEqual(reopened.through, final.through);
+    assert.equal(reopened.version, final.version);
+    for (const page of pages) {
+      await page.evaluate(() => window.withdraw());
+      assert.equal(await page.locator("main").textContent(), "");
+    }
+    assert.deepEqual(errors, []);
+    assert.deepEqual(requests, []);
+    hosted?.check();
+    completed = true;
+    console.log("ID app editors converged", { carrier: peer ? "iroh" : "WS",
+      joins, ranges, staleRefused: true, concurrent: arrivals.size, reopened: reopened.version, revoked: true });
+  } finally {
+    for (const page of pages) await page.context().close();
+    hosted?.close();
+    http.closeAllConnections();
+    http.close();
+    await native.close().catch(e => { if (completed) throw e; });
+  }
+}
+
+assert.ok(process.env.ID_GRAPH_AUTHORITY, "set ID_GRAPH_AUTHORITY to the native example binary");
+const browsers = [];
+try {
+  for (let i = 0; i < 2; i++) browsers.push(await chromium.launch({
+    executablePath: process.env.CHROME_BIN || undefined, args: ["--no-proxy-server"],
+  }));
+  for (const peer of [false, true]) await exercise(browsers, peer);
+} finally {
+  await Promise.all(browsers.map(browser => browser.close()));
+}

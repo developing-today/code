@@ -618,3 +618,5 @@ fn owner_witness_commits_only_the_authorized_editor_frontier() -> Result<()> {
 }
 
 mod catchup;
+
+mod session;

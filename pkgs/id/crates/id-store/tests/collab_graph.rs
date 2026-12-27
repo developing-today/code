@@ -2,7 +2,7 @@
 use std::path::Path;
 
 use anyhow::{Context as _, Result, bail, ensure};
-use id_store::collab_graph::{Batch, Descriptor, DocumentLog, Session, snapshot_bytes, snapshot_id};
+use id_store::collab_graph::{Batch, Descriptor, DocumentConflict, DocumentLog, Session, snapshot_bytes, snapshot_id};
 use p2panda_core::SigningKey;
 use redb::{Database, ReadableTable as _, TableDefinition};
 use serde::Deserialize;
@@ -148,6 +148,38 @@ fn accepted_batches_reopen_at_the_exact_frontier_and_refusals_commit_nothing() -
         assert_eq!(snapshot.snapshot, format!("content/raw-blake3-256.{}", blake3::hash(&bytes)));
         assert_eq!(cold.snapshot(doc, &d.origin, "private")?.1, snapshot_bytes(base)?);
     }
+    Ok(())
+}
+
+#[test]
+fn rebase_only_a_concurrent_author_on_the_same_frontier() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("race.redb");
+    let (log, session, mut frame) = setup(&path)?;
+    let alice = SigningKey::from_bytes(&[1; 32]);
+    let bob = SigningKey::from_bytes(&[2; 32]);
+    let first = log.sign(&session, &alice, &graph("a"), &frame)?;
+    let fork = log.sign(&session, &alice, &graph("c"), &frame)?;
+    let rival = log.sign(&session, &bob, &graph("b"), &frame)?;
+    let winner = log.accept(&session, &first, |_| true, |_| Ok(()))?;
+    let check = |signed, allowed| {
+        log.accept(&session, signed, |_| allowed, |_| panic!("must not fold a conflict"))
+    };
+    assert_eq!(check(&first, true)?, winner);
+    assert!(!check(&rival, false).unwrap_err().is::<DocumentConflict>());
+    for (request, expected) in [(&rival, Some(0)), (&fork, None)] {
+        let error = check(request, true).unwrap_err();
+        assert_eq!(error.to_string(), "conflicting signed document operation");
+        assert_eq!(error.downcast_ref::<DocumentConflict>().unwrap().rebase_at, expected);
+    }
+    assert_eq!(log.batches(&session, "private")?, vec![(winner, first.clone())]);
+    frame[2] = 2;
+    let next = log.sign(&session, &bob, &graph("b"), &frame)?;
+    let accepted = log.accept(&session, &next, |_| true, |_| Ok(()))?;
+    assert_eq!((accepted.sequence, accepted.author_sequence), (1, 0));
+    // A stale competing header is now an author fork.
+    assert_eq!(check(&rival, true).unwrap_err()
+        .downcast_ref::<DocumentConflict>().unwrap().rebase_at, None);
     Ok(())
 }
 

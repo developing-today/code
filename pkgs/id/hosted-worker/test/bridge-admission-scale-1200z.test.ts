@@ -144,6 +144,7 @@ test("BridgeRevocationRegistry fails closed when empty or corrupt and validates 
       err instanceof FailClosed && err.status === 503 && err.code === "bridge_revocation_state_unavailable",
   );
 
+  rawStore.delete("bridge:b02:revocations:v1");
   const baseSnap: B02Snapshot = {
     bindingId: "binding-1200z",
     sequence: 2,
@@ -171,6 +172,11 @@ test("BridgeRevocationRegistry fails closed when empty or corrupt and validates 
 
   assert.throws(
     () => registry.install({ ...baseSnap, expiresAtMs: now }, "binding-1200z", now),
+    (err: unknown) =>
+      err instanceof FailClosed && err.status === 400 && err.code === "invalid_bridge_revocation_snapshot",
+  );
+  assert.throws(
+    () => registry.install({ ...baseSnap, issuedAtMs: now - 1, expiresAtMs: now }, "binding-1200z", now),
     (err: unknown) =>
       err instanceof FailClosed && err.status === 409 && err.code === "bridge_revocation_snapshot_stale",
   );
