@@ -27,7 +27,8 @@ proptest! {
         prop_assert_eq!(doc.check(), Ok(()));
         prop_assert_eq!(doc.verify_content(&bytes), Ok(()));
         prop_assert_eq!(doc.blob_hash(), iroh_blobs::Hash::new(&bytes));
-        prop_assert_eq!(doc.blob_hash().as_bytes(), doc.content.as_bytes());
+        let blob_hash = doc.blob_hash();
+        prop_assert_eq!(blob_hash.as_bytes(), doc.content.as_bytes());
     }
 
     #[test]
@@ -83,7 +84,10 @@ proptest! {
         suffix in proptest::string::string_regex("[a-z]{0,16}").unwrap(),
     ) {
         // ASCII 'e' + U+0301 COMBINING ACUTE ACCENT is NFD, never NFC.
-        let nfd = format!("{prefix}e\u{{0301}}{suffix}");
+        let mut nfd = prefix.clone();
+        nfd.push('e');
+        nfd.push('\u{0301}');
+        nfd.push_str(&suffix);
         prop_assert!(matches!(
             DocumentRef::for_bytes(&nfd, b"payload"),
             Err(DocumentError::MediaType(_))

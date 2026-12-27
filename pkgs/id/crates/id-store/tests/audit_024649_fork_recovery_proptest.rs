@@ -87,7 +87,7 @@ proptest! {
             Err(ReenrolmentError::NotRemoved)
         );
         prop_assert_eq!(recovery.step(), RecoveryStep::AwaitingRemoval);
-        prop_assert_eq!(recovery.reenrolment, None);
+        prop_assert_eq!(recovery.reenrolment.as_ref(), None);
         prop_assert_eq!(recovery.chain_state(), ChainState::FrozenAtFork { proof });
     }
 
@@ -111,14 +111,14 @@ proptest! {
             Err(ReenrolmentError::ForkedKey)
         );
         prop_assert_eq!(recovery.step(), RecoveryStep::AwaitingReenrolment);
-        prop_assert_eq!(recovery.reenrolment, None);
+        prop_assert_eq!(recovery.reenrolment.as_ref(), None);
 
         // Re-enrolling under a distinct key completes recovery.
         prop_assert_eq!(recovery.record_reenrolment(new_key.clone()), Ok(()));
         prop_assert_eq!(recovery.step(), RecoveryStep::Recovered);
         prop_assert_eq!(
-            recovery.reenrolment,
-            Some(Reenrolment {
+            recovery.reenrolment.as_ref(),
+            Some(&Reenrolment {
                 new_device_key_id: new_key.clone(),
             })
         );
@@ -133,8 +133,8 @@ proptest! {
             Err(ReenrolmentError::AlreadyRecovered)
         );
         prop_assert_eq!(
-            recovery.reenrolment,
-            Some(Reenrolment {
+            recovery.reenrolment.as_ref(),
+            Some(&Reenrolment {
                 new_device_key_id: new_key,
             })
         );
