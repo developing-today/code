@@ -40,45 +40,96 @@ panel = |model| { app_id, title, lines: lines(model), message: model.message, ok
 layout : Model, U64, U64 -> Str
 layout = |model, _w, _h| {
     text = Panel.with_help(panel(model), "Try an example")
-    "${text}\n${hs_buttons}"
+    "${text}\n${hs_buttons(model)}"
 }
 
 stdio_view : Model -> Str
-stdio_view = |model| Panel.text(panel(model))
+stdio_view = |model| "${Panel.text(panel(model))}\n${hs_buttons(model)}"
 
 records : Model -> Str
 records = |model| Panel.records(panel(model))
 
 update : Model, U64, Str -> Model
 update = |model, _pid, raw| {
-    dispatch = |m| Commands.dispatch(m, raw, 200, "Headers match without regard to case: ${header_names}. ${help} Challenge: play starts a status-code quiz; answer 1-4 (or bare 1-4), hint, undo, next, quit.", { reset: init, example, apply })
+    dispatch = |m| Commands.dispatch(m, raw, 200, "Headers match without regard to case: ${header_names}. ${help} Challenge: play starts a status-code quiz; answer 1-4 (or bare 1-4), hint (30 points), next, quit. Answers are final.", { reset: init, example, apply })
     words = List.keep_if(Str.split_on(lower(Str.trim(raw)), " "), |w| w != "")
-    command = List.first(words) ?? ""
+    command = hs_unbracket(List.first(words) ?? "")
     count = List.len(words)
     utility = command == "status" or command == "codes" or command == "header" or command == "example"
+    single = command == "play" or command == "next" or command == "hint" or command == "undo" or command == "quit" or command == "example" or command == "help" or command == "reset" or command == "1" or command == "2" or command == "3" or command == "4"
     if List.len(Str.to_utf8(raw)) > 200 or Str.contains(raw, "\n") {
         dispatch(model)
-    } else if command == "play" and count == 1 {
-        hs_start(model, 0)
-    } else if command == "next" and count == 1 {
+    } else if command == "hsq1" {
+        Commands.fail(model, "Snapshot text is not a command and cannot be played; type play to start a challenge.")
+    } else if words == ["try", "an", "example"] {
+        if model.game_state == 1 {
+            Commands.fail(model, "No lookups mid-challenge: answer, hint, or quit first.")
+        } else {
+            example(if model.game_state > 1 { hs_clear_game(model) } else { model })
+        }
+    } else if single and count != 1 {
+        Commands.fail(model, "\"${command}\" takes no extra words; type it on its own.")
+    } else if command == "play" {
+        if model.game_state == 1 {
+            Commands.fail(model, "A challenge is already running; play would wipe its score and lives. Answer, or quit first.")
+        } else {
+            hs_start(model, 0)
+        }
+    } else if command == "next" {
         hs_next(model)
-    } else if command == "hint" and count == 1 {
+    } else if command == "hint" {
         hs_hint(model)
-    } else if command == "undo" and count == 1 {
+    } else if command == "undo" {
         hs_undo(model)
-    } else if command == "quit" and count == 1 {
+    } else if command == "quit" {
         hs_quit(model)
+    } else if command == "help" {
+        if model.game_state == 1 {
+            { ..model, ok: Bool.True, message: "Goal: finish 6 rounds with 5+ correct before 3 wrong answers spend your lives. Answer 1-4; hint costs 30 points; answers are final; quit leaves the challenge." }
+        } else {
+            { ..model, ok: Bool.True, message: "Headers match without regard to case: ${header_names}. ${help} Challenge: play starts a status-code quiz; answer 1-4 (or bare 1-4), hint (30 points), next, quit. Answers are final." }
+        }
+    } else if command == "reset" {
+        if model.game_state == 1 {
+            Commands.fail(model, "Reset would wipe the running challenge; quit first if you really want to abandon it.")
+        } else {
+            init(0)
+        }
+    } else if command == "answer" and count != 2 {
+        Commands.fail(model, "Use answer <1-4> with no extra words, like answer 2.")
     } else if command == "answer" {
         hs_answer(model, hs_answer_number(words))
-    } else if count == 1 and (command == "1" or command == "2" or command == "3" or command == "4") {
+    } else if command == "1" or command == "2" or command == "3" or command == "4" {
         hs_answer(model, hs_digit(command))
     } else if model.game_state == 1 and utility {
-        Commands.fail(model, "No lookups mid-challenge: answer, hint, undo, or quit first.")
-    } else if model.game_state > 1 and utility {
-        dispatch(hs_clear_game(model))
+        Commands.fail(model, "No lookups mid-challenge: answer, hint, or quit first.")
+    } else if command == "example" {
+        example(if model.game_state > 1 { hs_clear_game(model) } else { model })
+    } else if command == "status" or command == "codes" or command == "header" {
+        apply(if model.game_state > 1 { hs_clear_game(model) } else { model }, hs_command_words(raw, command))
     } else {
         dispatch(model)
     }
+}
+
+## A button label typed with its brackets, like "[Play]" or "[2]", means
+## the same as the bare label.
+hs_unbracket : Str -> Str
+hs_unbracket = |text| {
+    bytes = Str.to_utf8(text)
+    if List.len(bytes) >= 3 and List.first(bytes) == Ok(91) and List.last(bytes) == Ok(93) {
+        Str.from_utf8_lossy(List.drop_last(List.drop_first(bytes, 1), 1))
+    } else {
+        text
+    }
+}
+
+## The typed words with the command word normalized (lowercase, brackets
+## stripped) and argument case preserved for header values.
+hs_command_words : Str, Str -> List(Str)
+hs_command_words = |raw, command| {
+    typed = List.keep_if(Str.split_on(Str.trim(raw), " "), |w| w != "")
+    List.concat([command], List.drop_first(typed, 1))
 }
 
 ## `kind` is 0 before any lookup, 1 for a status code, 2 for a header and 3
@@ -87,7 +138,7 @@ update = |model, _pid, raw| {
 ## Challenge fields are all zero/false while no quiz runs. `game_state` is
 ## 0 off, 1 playing, 2 won, 3 lost; `game_round` counts answers given in
 ## the current campaign (0-6). The `game_prev_*` fields hold the state
-## before the last answer so `undo` can take it back.
+## before the last answer, kept for snapshot compatibility; undo is off.
 Model : {
     kind : U64,
     code : U64,
@@ -188,6 +239,12 @@ apply = |model, words| {
             Ok(found) => settle({ ..model, kind: 2, code: 0, header: found.name, value })
             Err(_) => Commands.fail(model, "That header is not in this reference. Try one of: ${header_names}.")
         }
+    } else if command == "status" {
+        Commands.fail(model, "Use status <code> with exactly one code, like status 404.")
+    } else if command == "codes" {
+        Commands.fail(model, "Use codes <class> with exactly one class, like codes 4xx.")
+    } else if command == "header" {
+        Commands.fail(model, "Use header <name> or header <name>: <value>, like header ETag.")
     } else {
         Commands.fail(model, help)
     }
@@ -589,7 +646,7 @@ hs_restore_game = |text| {
     prev_message = Str.from_utf8_lossy(List.take_first(List.drop_first(payload, message_len), prev_len))
     utility = Str.from_utf8_lossy(List.drop_first(payload, message_len + prev_len))
     base = if utility == "" { init(0) } else { update(init(0), 1, utility) }
-    if List.len(tokens) != 22 or List.len(payload) < message_len + prev_len or (utility != "" and !base.ok) {
+    if List.len(tokens) != 22 or List.len(payload) < message_len + prev_len or (utility != "" and !base.ok) or !hs_snapshot_ok(tokens) {
         init(0)
     } else {
         {
@@ -619,16 +676,73 @@ hs_restore_game = |text| {
     }
 }
 
+## A restored challenge must be a state play can actually reach: bounded
+## fields, lives/correct/round in agreement, a score the answers and hints
+## could have produced, and a previous-answer record that matches. Anything
+## else (forged wins, inflated scores, impossible lives) restores as init.
+## Subtractions are guarded so tampered fields cannot underflow U64.
+hs_snapshot_ok : List(Str) -> Bool
+hs_snapshot_ok = |tokens| {
+    state = hs_num(tokens, 1)
+    campaign = hs_num(tokens, 2)
+    round = hs_num(tokens, 3)
+    score = hs_num(tokens, 4)
+    lives = hs_num(tokens, 5)
+    streak = hs_num(tokens, 6)
+    correct = hs_num(tokens, 7)
+    hints = hs_num(tokens, 8)
+    hint = hs_num(tokens, 9)
+    can_undo = hs_num(tokens, 10)
+    prev_state = hs_num(tokens, 11)
+    prev_round = hs_num(tokens, 12)
+    prev_score = hs_num(tokens, 13)
+    prev_lives = hs_num(tokens, 14)
+    prev_streak = hs_num(tokens, 15)
+    prev_correct = hs_num(tokens, 16)
+    prev_hints = hs_num(tokens, 17)
+    prev_hint = hs_num(tokens, 18)
+    ok_flag = hs_num(tokens, 19)
+    tier = if campaign > 2 { 2 } else { campaign }
+    wrong = if round >= correct { round - correct } else { 999 }
+    prev_wrong = if prev_round >= prev_correct { prev_round - prev_correct } else { 999 }
+    expected_lives = if wrong <= 3 { 3 - wrong } else { 999 }
+    prev_expected_lives = if prev_wrong <= 3 { 3 - prev_wrong } else { 999 }
+    earned = correct * (100 + 20 * tier)
+    min_score = if earned >= 30 * hints { earned - 30 * hints } else { 0 }
+    prev_earned = prev_correct * (100 + 20 * tier)
+    prev_min_score = if prev_earned >= 30 * prev_hints { prev_earned - 30 * prev_hints } else { 0 }
+    basic = state >= 1 and state <= 3 and campaign <= 9999 and round <= 6 and score <= 900 + 120 * tier and score >= min_score and lives <= 3 and streak <= correct and correct <= round and hints <= 6 and hint <= 1 and can_undo <= 1 and prev_state <= 1 and prev_round <= 6 and prev_score <= 900 + 120 * tier and prev_score >= prev_min_score and prev_lives <= 3 and prev_streak <= prev_correct and prev_correct <= prev_round and prev_hints <= 6 and prev_hint <= 1 and ok_flag <= 1
+    playing = state != 1 or (round < 6 and lives >= 1 and wrong < 3 and lives == expected_lives and hints <= round + 1 and (hint == 0 or hints >= 1))
+    won = state != 2 or (round == 6 and correct >= 5 and wrong <= 1 and lives == expected_lives and hint == 0)
+    lost = state != 3 or (hint == 0 and ((lives == 0 and wrong == 3 and round >= 3) or (round == 6 and correct < 5 and wrong <= 2 and lives == expected_lives)))
+    previous = (can_undo == 0 or (prev_state == 1 and round == prev_round + 1)) and (prev_state == 0 or (prev_round < 6 and prev_lives >= 1 and prev_wrong < 3 and prev_lives == prev_expected_lives))
+    basic and playing and won and lost and previous
+}
+
 ## ---- Challenge mode -------------------------------------------------------
 ## A deterministic status-code quiz over the reference table above: three
 ## campaigns of six rounds, each harder than the last. Three lives; a
 ## campaign is won by finishing all six rounds with at least five correct.
 ## Correct answers score 100 plus round, campaign and streak bonuses; a
-## hint costs 30 points (never below zero). Utility lookups are refused
+## hint costs 30 points and is refused until the score can pay it.
+## Answers are final (no undo). Utility lookups are refused
 ## mid-challenge so the reference cannot be used to cheat; after a win or
 ## loss a lookup clears the finished challenge and answers normally.
 
-hs_buttons = "[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] [Quit]"
+## State-appropriate buttons; every label dispatches exactly as typed.
+## Hint is only offered when it can actually be paid for.
+hs_buttons : Model -> Str
+hs_buttons = |model| if model.game_state == 1 {
+    if model.game_score >= 30 and !model.game_hint {
+        "Buttons: [1] [2] [3] [4] [Hint] [Quit]"
+    } else {
+        "Buttons: [1] [2] [3] [4] [Quit]"
+    }
+} else if model.game_state > 1 {
+    "Buttons: [Next] [Play] [Quit] [Example]"
+} else {
+    "Buttons: [Play] [Example] [Help]"
+}
 
 HsQuestion : { q : Str, options : List(Str), answer : U64, hint : Str, explain : Str }
 
@@ -660,7 +774,8 @@ hs_questions = [
 hs_question : U64, U64 -> HsQuestion
 hs_question = |campaign, round| {
     tier = if campaign > 2 { 2 } else { campaign }
-    match List.get(hs_questions, tier * 6 + round) {
+    slot = if campaign > 2 { (round + campaign) % 6 } else { round }
+    match List.get(hs_questions, tier * 6 + slot) {
         Ok(question) => question
         Err(_) => { q: "404 belongs to which class?", options: ["success", "redirection", "client error", "server error"], answer: 3, hint: "The first digit names the class.", explain: "4xx is client error." }
     }
@@ -709,14 +824,14 @@ hs_start = |model, campaign| {
     game_state: 1,
     game_campaign: campaign,
     game_lives: 3,
-    message: "Challenge campaign ${(campaign + 1).to_str()}: 6 rounds, 3 lives, 5+ correct wins. Answer 1-4; hint costs 30.",
+    message: "Goal: campaign ${(campaign + 1).to_str()}, 6 rounds, 3 lives, 5+ correct wins; 3 wrong answers lose. Answer 1-4 (answers are final); hint costs 30 points once you have earned them.",
 }
 
 hs_next : Model -> Model
 hs_next = |model| if model.game_state == 2 or model.game_state == 3 {
     hs_start(model, model.game_campaign + 1)
 } else if model.game_state == 1 {
-    Commands.fail(model, "Finish this campaign first: answer, hint, undo, or quit.")
+    Commands.fail(model, "Finish this campaign first: answer, hint, or quit.")
 } else {
     Commands.fail(model, "No finished challenge to advance from. Type play to start.")
 }
@@ -733,6 +848,8 @@ hs_hint = |model| if model.game_state != 1 {
     Commands.fail(model, "Hints need a running challenge. Type play to start one.")
 } else if model.game_hint {
     Commands.fail(model, "This round's hint is already shown; it is not charged twice.")
+} else if model.game_score < 30 {
+    Commands.fail(model, "A hint costs 30 points and your score is ${model.game_score.to_str()}; earn points with a correct answer first. Hints are never free.")
 } else {
     question = hs_question(model.game_campaign, model.game_round)
     {
@@ -740,29 +857,21 @@ hs_hint = |model| if model.game_state != 1 {
         ok: Bool.True,
         game_hint: Bool.True,
         game_hints: model.game_hints + 1,
-        game_score: if model.game_score >= 30 { model.game_score - 30 } else { 0 },
+        game_score: model.game_score - 30,
         message: "Hint (-30): ${question.hint}",
     }
 }
 
+## Answers are final: a verdict reveals the correct option, so taking an
+## answer back would refund lives, score and information already seen, and
+## could resurrect a finished campaign. The command stays recognized so
+## typing it explains itself instead of failing silently. The prev_* fields
+## remain in the snapshot format for compatibility but are never replayed.
 hs_undo : Model -> Model
-hs_undo = |model| if !model.game_can_undo {
-    Commands.fail(model, "Nothing to undo.")
+hs_undo = |model| if model.game_state == 0 {
+    Commands.fail(model, "Nothing to undo: no challenge is running. Type play to start one.")
 } else {
-    {
-        ..model,
-        ok: Bool.True,
-        message: "Undone: last answer taken back.",
-        game_state: model.game_prev_state,
-        game_round: model.game_prev_round,
-        game_score: model.game_prev_score,
-        game_lives: model.game_prev_lives,
-        game_streak: model.game_prev_streak,
-        game_correct: model.game_prev_correct,
-        game_hints: model.game_prev_hints,
-        game_hint: model.game_prev_hint,
-        game_can_undo: Bool.False,
-    }
+    Commands.fail(model, "Undo is off: answers are final because the verdict already revealed the correct option. Keep answering, or quit.")
 }
 
 hs_grade : U64, U64 -> Str
@@ -870,6 +979,7 @@ hs_game_lines = |model| if model.game_state == 1 {
         List.concat(
             [
                 "Challenge campaign ${(model.game_campaign + 1).to_str()} round ${(model.game_round + 1).to_str()}/6  Score ${model.game_score.to_str()}  Lives ${model.game_lives.to_str()}  Streak ${model.game_streak.to_str()}",
+                "Goal: 5+ correct in 6 rounds wins (now ${model.game_correct.to_str()}/6); 3 wrong answers spend all lives and lose. Hint costs 30; answers are final.",
                 "Q: ${question.q}",
                 hs_option_line(question, 1),
                 hs_option_line(question, 2),
@@ -878,14 +988,14 @@ hs_game_lines = |model| if model.game_state == 1 {
             ],
             if model.game_hint { ["Hint: ${question.hint}"] } else { [] },
         ),
-        List.concat(danger, [hs_buttons]),
+        List.concat(danger, [hs_buttons(model)]),
     )
 } else {
     outcome = if model.game_state == 2 { "Challenge won!" } else { "Challenge lost." }
     [
         "${outcome} Campaign ${(model.game_campaign + 1).to_str()}  Grade ${hs_grade(model.game_correct, model.game_hints)}  Score ${model.game_score.to_str()}  Correct ${model.game_correct.to_str()}/6  Lives ${model.game_lives.to_str()}",
         "Type next for a harder campaign, play to restart, quit for the reference.",
-        hs_buttons,
+        hs_buttons(model),
     ]
 }
 
@@ -956,10 +1066,10 @@ expect List.contains(lines(hs_run(init(0), ["play", "1", "1"])), "DANGER: last l
 expect List.contains(lines(hs_run(init(0), ["play", "3", "2", "2", "2", "3"])), "FINAL ROUND")
 # Finishing below five correct loses even with a life left.
 expect hs_run(init(0), ["play", "3", "2", "2", "2", "1", "1"]).game_state == 3 and hs_run(init(0), ["play", "3", "2", "2", "2", "1", "1"]).game_lives == 1
-# Hint costs 30 once per round; undo takes the last answer back.
+# Hint costs 30 once per round; answers are final, undo refunds nothing.
 expect hs_run(init(0), ["play", "3", "hint"]).game_score == 70 and hs_run(init(0), ["play", "3", "hint", "hint"]).game_score == 70
-expect hs_run(init(0), ["play", "3", "undo"]).game_score == 0 and hs_run(init(0), ["play", "3", "undo"]).game_round == 0
-expect hs_run(init(0), ["play", "1", "1", "1", "undo"]).game_state == 1 and hs_run(init(0), ["play", "1", "1", "1", "undo"]).game_lives == 1
+expect !hs_run(init(0), ["play", "3", "undo"]).ok and hs_run(init(0), ["play", "3", "undo"]).game_score == 100 and hs_run(init(0), ["play", "3", "undo"]).game_round == 1
+expect !hs_run(init(0), ["play", "1", "1", "1", "undo"]).ok and hs_run(init(0), ["play", "1", "1", "1", "undo"]).game_state == 3 and hs_run(init(0), ["play", "1", "1", "1", "undo"]).game_lives == 0
 expect !hs_run(init(0), ["play", "undo"]).ok
 # next is refused mid-game and escalates after a win or a loss.
 expect !hs_run(init(0), ["play", "next"]).ok and hs_run(init(0), ["play", "next"]).game_round == 0
@@ -972,10 +1082,44 @@ expect hs_run(init(0), ["play", "quit", "status 404"]).game_state == 0
 expect List.first(lines(hs_run(init(0), ["play", "quit", "status 404"]))) == Ok("404 Not Found, client error, retrying unchanged is pointless")
 expect List.first(lines(hs_run(init(0), ["play", "3", "2", "2", "2", "3", "2", "status 200"]))) == Ok("200 OK, success, nothing to retry")
 # Button row is in the view and in challenge lines; bare numbers answer.
-expect Str.contains(view(init(0)), "[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] [Quit]")
-expect List.contains(lines(hs_run(init(0), ["play"])), "[Play] [1] [2] [3] [4] [Hint] [Undo] [Next] [Quit]")
+expect Str.contains(view(init(0)), "Buttons: [Play] [Example] [Help]")
+expect List.contains(lines(hs_run(init(0), ["play"])), "Buttons: [1] [2] [3] [4] [Quit]") and List.contains(lines(hs_run(init(0), ["play", "3"])), "Buttons: [1] [2] [3] [4] [Hint] [Quit]")
 expect !hs_run(init(0), ["answer 2"]).ok and !hs_run(init(0), ["play", "answer 9"]).ok
 # Challenge snapshots round-trip mid-game; legacy snapshots restore game-off.
 expect restore(snapshot(hs_run(init(0), ["play", "3", "hint"]))) == hs_run(init(0), ["play", "3", "hint"])
 expect restore(snapshot(hs_run(init(0), ["status 404", "play", "1"]))) == hs_run(init(0), ["status 404", "play", "1"])
 expect restore("status 404").game_state == 0 and restore("codes 4xx").game_state == 0 and snapshot(hs_run(init(0), ["play", "quit"])) == ""
+
+# Second pass: every advertised button label dispatches exactly as typed,
+# in the state where it is advertised.
+expect hs_run(init(0), ["Try an example"]).kind == 1 and hs_run(init(0), ["Play"]).game_state == 1 and hs_run(init(0), ["Example"]).kind == 1 and hs_run(init(0), ["Help"]).ok
+expect List.all(["1", "2", "3", "4"], |label| hs_run(init(0), ["play", label]).ok and hs_run(init(0), ["play", label]).game_round == 1)
+expect hs_run(init(0), ["play", "3", "Hint"]).ok and hs_run(init(0), ["play", "Quit"]).game_state == 0
+expect List.contains(lines(hs_run(init(0), ["play", "3", "2", "2", "2", "3", "2"])), "Buttons: [Next] [Play] [Quit] [Example]")
+expect hs_run(init(0), ["play", "3", "2", "2", "2", "3", "2", "Next"]).game_campaign == 1 and hs_run(init(0), ["play", "1", "1", "1", "Play"]).game_state == 1 and hs_run(init(0), ["play", "1", "1", "1", "Quit"]).game_state == 0 and hs_run(init(0), ["play", "1", "1", "1", "Example"]).kind == 1
+# Capitalized and bracketed commands dispatch; extra words never act.
+expect List.first(lines(update(init(0), 1, "STATUS 404"))) == Ok("404 Not Found, client error, retrying unchanged is pointless")
+expect update(init(0), 1, "[status] 404").kind == 1 and hs_run(init(0), ["[Play]", "[3]"]).game_score == 100 and hs_run(init(0), ["play", "ANSWER 2"]).game_round == 1
+expect !update(example(init(0)), 1, "reset junk").ok and update(example(init(0)), 1, "reset junk").kind == 1
+expect !hs_run(init(0), ["play", "3", "hint junk"]).ok and hs_run(init(0), ["play", "3", "hint junk"]).game_score == 100
+expect !hs_run(init(0), ["play", "answer 2 junk"]).ok and hs_run(init(0), ["play", "answer 2 junk"]).game_round == 0
+expect !update(init(0), 1, "status 404 junk").ok and !update(init(0), 1, "example junk").ok and !update(init(0), 1, "help junk").ok
+# Hint is never free, and a running game cannot be wiped by play or reset.
+expect !hs_run(init(0), ["play", "hint"]).ok and !hs_run(init(0), ["play", "hint"]).game_hint and hs_run(init(0), ["play", "hint"]).game_hints == 0
+expect !hs_run(init(0), ["play", "1", "hint"]).ok and hs_run(init(0), ["play", "1", "hint"]).game_score == 0
+expect !hs_run(init(0), ["play", "3", "play"]).ok and hs_run(init(0), ["play", "3", "play"]).game_score == 100 and hs_run(init(0), ["play", "3", "play"]).game_round == 1
+expect !hs_run(init(0), ["play", "3", "reset"]).ok and hs_run(init(0), ["play", "3", "reset"]).game_state == 1 and hs_run(init(0), ["play", "3", "reset"]).game_score == 100
+expect update(example(init(0)), 1, "Reset") == init(0) and hs_run(init(0), ["play", "3", "help"]).game_round == 1
+# Goal line is present mid-challenge; snapshot text typed as a command is refused.
+expect Str.contains(Str.join_with(lines(hs_run(init(0), ["play"])), " "), "Goal: 5+ correct in 6 rounds wins (now 0/6)")
+expect !hs_run(init(0), ["hsq1 2 0 6 900 3 6 6 0 0 1 1 5 700 3 5 5 0 0 1 0 0|"]).ok and hs_run(init(0), ["hsq1 2 0 6 900 3 6 6 0 0 1 1 5 700 3 5 5 0 0 1 0 0|"]).game_state == 0
+# Forged or tampered snapshots restore as init; reachable ones still restore.
+expect restore("hsq1 2 0 6 9999 3 6 6 0 0 1 1 5 700 3 5 5 0 0 1 0 0|") == init(0)
+expect restore("hsq1 2 0 6 900 99 6 6 0 0 1 1 5 700 3 5 5 0 0 1 0 0|") == init(0)
+expect restore("hsq1 1 0 99 0 3 0 0 0 0 0 0 0 0 0 0 0 0 1 0 0|") == init(0)
+expect restore("hsq1 3 0 3 0 0 0 0 0 0 1 1 2 0 1 0 0 0 0 1 0 0|").game_state == 3
+expect restore(snapshot(hs_run(init(0), ["play", "3", "2", "2", "2", "3", "2"]))) == hs_run(init(0), ["play", "3", "2", "2", "2", "3", "2"])
+expect restore(snapshot(hs_run(init(0), ["play", "1", "1", "1"]))) == hs_run(init(0), ["play", "1", "1", "1"])
+# Campaigns past the third rotate the hardest set instead of replaying it identically.
+expect hs_run(init(0), ["play", "3", "2", "2", "2", "3", "2", "next", "2", "4", "2", "3", "2", "4", "next", "2", "1", "2", "3", "2", "3", "next"]).game_campaign == 3
+expect Str.contains(Str.join_with(lines(hs_run(init(0), ["play", "3", "2", "2", "2", "3", "2", "next", "2", "4", "2", "3", "2", "4", "next", "2", "1", "2", "3", "2", "3", "next"])), " "), "captive portal")

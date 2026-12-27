@@ -20,26 +20,66 @@ function compareLex(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function asTrimmedString(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function asSafeText(value) {
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  return "";
+}
+
+function firstNonEmptyString(list) {
+  if (!Array.isArray(list)) return "";
+  for (const item of list) {
+    const s = asTrimmedString(item);
+    if (s) return s;
+  }
+  return "";
+}
+
 function normalizeText(value) {
-  if (value === null || value === undefined) return "";
-  return String(value).normalize("NFC").toLowerCase().trim();
+  if (typeof value === "string") return value.normalize("NFC").toLowerCase().trim();
+  if (typeof value === "number" || typeof value === "boolean") {
+    return String(value).normalize("NFC").toLowerCase().trim();
+  }
+  return "";
+}
+
+function singularizeLabel(norm) {
+  if (!norm) return "";
+  if (norm.length >= 4 && norm.endsWith("ies")) {
+    return norm.slice(0, -3) + "y";
+  }
+  if (norm.length >= 4 && /(?:ch|sh|x|z)es$/.test(norm)) {
+    return norm.slice(0, -2);
+  }
+  if (norm.length >= 4 && norm.endsWith("s") && !norm.endsWith("ss")) {
+    return norm.slice(0, -1);
+  }
+  return norm;
+}
+
+function isDuplicateCategoryGenre(cat, genre) {
+  const normCat = normalizeText(cat);
+  const normGenre = normalizeText(genre);
+  if (!normCat || !normGenre) return false;
+  if (normCat === normGenre) return true;
+  return singularizeLabel(normCat) === singularizeLabel(normGenre);
 }
 
 function asStringList(value) {
   if (Array.isArray(value)) {
     const out = [];
     for (const item of value) {
-      if (item === null || item === undefined) continue;
-      const s = String(item).trim();
+      const s = asTrimmedString(item);
       if (s) out.push(s);
     }
     return out;
   }
-  if (typeof value === "string") {
-    const s = value.trim();
-    return s ? [s] : [];
-  }
-  return [];
+  const s = asTrimmedString(value);
+  return s ? [s] : [];
 }
 
 function resolveKeywords(listing, ctx) {
@@ -81,13 +121,10 @@ function resolveSessionRows(listing, ctx) {
 
 function resolveCategoryLabel(listing, ctx) {
   if (typeof ctx?.category === "function") {
-    const c = ctx.category(listing);
-    if (typeof c === "string" && c.trim()) return c.trim();
+    const c = asTrimmedString(ctx.category(listing));
+    if (c) return c;
   }
-  if (typeof listing?.category === "string" && listing.category.trim()) {
-    return listing.category.trim();
-  }
-  return "";
+  return asTrimmedString(listing?.category);
 }
 
 function isSafeIconPath(path) {
@@ -109,7 +146,7 @@ export function isSafeResultUrl(raw) {
   }
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
+    return (parsed.protocol === "https:" || parsed.protocol === "http:") && !parsed.username && !parsed.password;
   } catch {
     return false;
   }
@@ -117,6 +154,14 @@ export function isSafeResultUrl(raw) {
 
 export function isIdShortcut(value) {
   return ID_SHORTCUT_RE.test(String(value ?? "").trim());
+}
+
+function isHiddenListing(listing) {
+  return Boolean(
+    listing?.hidden ||
+    listing?.private ||
+    (typeof listing?.visibility === "string" && listing.visibility.trim().toLowerCase() === "private"),
+  );
 }
 
 /**
@@ -192,14 +237,15 @@ export function findPrefixTerms(sortedTerms, prefix, maxExpansions = MAX_PREFIX_
 }
 
 function extractListingFields(listing, ctx = {}) {
-  const id = String(listing?.id ?? "");
-  const title = String(listing?.title ?? "");
-  const name = String(listing?.name ?? "");
-  const upstreamName = String(listing?.upstreamName ?? "");
+  const id = asSafeText(listing?.id);
+  const title = asSafeText(listing?.title);
+  const name = asSafeText(listing?.name);
+  const upstreamName = asSafeText(listing?.upstreamName);
   const listingAliases = resolveAliases(listing, ctx);
   const resolvedCategory = resolveCategoryLabel(listing, ctx);
-  const rawCategory = typeof listing?.category === "string" ? listing.category.trim() : "";
-  const primaryGenre = String(listing?.primaryGenre ?? listing?.primary_genre ?? "").trim();
+  const rawCategory = asTrimmedString(listing?.category);
+  const primaryGenre =
+    asTrimmedString(listing?.primaryGenre) || asTrimmedString(listing?.primary_genre);
   const genres = [...new Set([primaryGenre, ...asStringList(listing?.genres)].filter(Boolean))];
   const tags = asStringList(listing?.tags);
   const topics = asStringList(listing?.topics);
@@ -208,13 +254,14 @@ function extractListingFields(listing, ctx = {}) {
   const platforms = asStringList(listing?.platforms);
   const required = asStringList(listing?.required);
   const optional = asStringList(listing?.optional);
-  const playStyle = String(listing?.playStyle ?? listing?.play_style ?? "").trim();
-  const era = String(listing?.era ?? "").trim();
-  const qualityTier = String(listing?.qualityTier ?? "").trim();
-  const description = String(listing?.description ?? "");
-  const audience = String(listing?.audience ?? "");
+  const playStyle =
+    asTrimmedString(listing?.playStyle) || asTrimmedString(listing?.play_style);
+  const era = asTrimmedString(listing?.era);
+  const qualityTier = asTrimmedString(listing?.qualityTier);
+  const description = asSafeText(listing?.description);
+  const audience = asSafeText(listing?.audience);
   const extraKeywords = resolveKeywords(listing, ctx);
-  const offline = typeof ctx?.offlineFile === "function" ? String(ctx.offlineFile(listing) || "") : "";
+  const offline = typeof ctx?.offlineFile === "function" ? asSafeText(ctx.offlineFile(listing)) : "";
   const touch = typeof ctx?.touchGame === "function" ? Boolean(ctx.touchGame(listing)) : false;
   const race = typeof ctx?.racing === "function" ? Boolean(ctx.racing(listing)) : false;
   const gameHost = typeof ctx?.isGameHost === "function" ? ctx.isGameHost(listing) : null;
@@ -383,6 +430,7 @@ function displayFacetLabel(kind, value, modeNames) {
  */
 export function buildIndex(listings, ctx = {}) {
   const list = Array.isArray(listings) ? listings : [];
+  const includeHidden = Boolean(ctx?.includeHidden);
   const docs = [];
   const entries = [];
   const byId = new Map();
@@ -395,7 +443,7 @@ export function buildIndex(listings, ctx = {}) {
   };
 
   const addFacet = (kind, rawValue) => {
-    const clean = String(rawValue ?? "").trim();
+    const clean = asTrimmedString(rawValue);
     if (!clean) return;
     const key = kind === "category" ? clean : clean.toLowerCase();
     const map = facetMaps[kind];
@@ -413,11 +461,32 @@ export function buildIndex(listings, ctx = {}) {
     }
   };
 
+  const explicitIds = new Set();
   for (let i = 0; i < list.length; i++) {
     const listing = list[i];
     if (!listing || typeof listing !== "object") continue;
+    const rawId = String(listing.id ?? "").trim();
+    if (rawId) explicitIds.add(rawId);
+  }
+
+  for (let i = 0; i < list.length; i++) {
+    const listing = list[i];
+    if (!listing || typeof listing !== "object") continue;
+    const hidden = isHiddenListing(listing);
+    if (!includeHidden && hidden) continue;
     const fields = extractListingFields(listing, ctx);
-    const id = fields.id || String(i);
+    const explicitId = fields.id.trim();
+    let id = explicitId;
+    if (explicitId) {
+      if (byId.has(explicitId)) continue;
+    } else {
+      let suffix = i;
+      id = `__anon_${suffix}`;
+      while (explicitIds.has(id) || byId.has(id)) {
+        suffix += 1;
+        id = `__anon_${suffix}`;
+      }
+    }
 
     docs.push({
       id,
@@ -432,6 +501,7 @@ export function buildIndex(listings, ctx = {}) {
     const entry = {
       id,
       listing,
+      resolvedCategory: fields.resolvedCategory || fields.rawCategory || "",
       normTitle: normalizeText(fields.title),
       normId: normalizeText(id),
       normName: normalizeText(fields.name),
@@ -444,7 +514,7 @@ export function buildIndex(listings, ctx = {}) {
     entries.push(entry);
     byId.set(id, entry);
 
-    if (!listing.hidden) {
+    if (!hidden) {
       const seenGenres = new Set(fields.genres.map((g) => g.toLowerCase()));
       for (const g of seenGenres) addFacet("genre", g);
 
@@ -562,6 +632,7 @@ export function search(index, query, opts = {}) {
   const uniqueTokens = [...new Set(rawTokens)];
   const lastToken = rawTokens.length ? rawTokens[rawTokens.length - 1] : "";
   const filterFn = typeof opts?.filter === "function" ? opts.filter : null;
+  const includeHidden = Boolean(opts?.includeHidden);
   const fieldTerms =
     words.length <= MAX_FIELD_CHECK_TERMS
       ? words
@@ -666,6 +737,7 @@ export function search(index, query, opts = {}) {
       for (const id of prefixHitDocIds) {
         const entry = index.byId.get(id);
         if (!entry) continue;
+        if (!includeHidden && isHiddenListing(entry.listing)) continue;
         if (filterFn && !filterFn(entry.listing)) continue;
         if ((matchedTokenSets.get(id)?.size ?? 0) >= uniqueTokens.length) {
           lastTokenHasQualifiedPrefixHit = true;
@@ -692,6 +764,7 @@ export function search(index, query, opts = {}) {
   const pinTiers = new Map();
   const checkSubstringWords = words.length > 0 && words.length <= MAX_SUBSTRING_WORDS;
   for (const entry of index.entries) {
+    if (!includeHidden && isHiddenListing(entry.listing)) continue;
     const isExactPin =
       entry.normId === normQuery ||
       entry.normTitle === normQuery ||
@@ -748,11 +821,13 @@ export function search(index, query, opts = {}) {
   for (const [id, score] of scores) {
     const entry = index.byId.get(id);
     if (!entry) continue;
+    if (!includeHidden && isHiddenListing(entry.listing)) continue;
     if (filterFn && !filterFn(entry.listing)) continue;
     results.push({
       id,
       score,
       listing: entry.listing,
+      ...(entry.resolvedCategory ? { resolvedCategory: entry.resolvedCategory } : {}),
       exactPin: pinTiers.get(id) ?? 0,
       matchedField: detectMatchedField(entry, normQuery, fieldTerms),
     });
@@ -772,11 +847,9 @@ export function search(index, query, opts = {}) {
     return compareLex(a.id, b.id);
   });
 
-  if (opts?.limit !== undefined && opts?.limit !== null) {
-    const limit = Number(opts.limit);
-    if (Number.isFinite(limit) && limit >= 0) {
-      return results.slice(0, Math.floor(limit));
-    }
+  const parsedLimit = parseOptionalLimit(opts?.limit);
+  if (parsedLimit !== null) {
+    return results.slice(0, parsedLimit);
   }
   return results;
 }
@@ -784,12 +857,20 @@ export function search(index, query, opts = {}) {
 /**
  * Autocomplete suggestions: returns matching Apps and Filter facets (genre, tag, topic, category, mode) with counts.
  */
-function resolveSuggestLimit(specific, shared, fallback = 6) {
-  const raw = specific !== undefined && specific !== null ? specific : shared;
-  if (raw === undefined || raw === null) return fallback;
+function parseOptionalLimit(raw) {
+  if (typeof raw !== "number" && typeof raw !== "string") return null;
+  if (typeof raw === "string" && raw.trim() === "") return null;
   const num = Number(raw);
-  if (!Number.isFinite(num)) return fallback;
+  if (!Number.isFinite(num)) return null;
   return Math.max(0, Math.floor(num));
+}
+
+function resolveSuggestLimit(specific, shared, fallback = 6) {
+  const specificLimit = parseOptionalLimit(specific);
+  if (specificLimit !== null) return specificLimit;
+  const sharedLimit = parseOptionalLimit(shared);
+  if (sharedLimit !== null) return sharedLimit;
+  return fallback;
 }
 
 export function suggest(index, prefix, opts = {}) {
@@ -800,7 +881,11 @@ export function suggest(index, prefix, opts = {}) {
   const appLimit = resolveSuggestLimit(opts?.appLimit, opts?.limit, 6);
   const filterLimit = resolveSuggestLimit(opts?.filterLimit, opts?.limit, 6);
 
-  const apps = search(index, raw, { limit: appLimit, filter: opts?.filter });
+  const apps = search(index, raw, {
+    limit: appLimit,
+    filter: opts?.filter,
+    includeHidden: Boolean(opts?.includeHidden),
+  });
   const normPrefix = normalizeText(raw);
   const matchedFilters = [];
 
@@ -859,6 +944,14 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
 
   if (local.length === 0 && semantic.length === 0) return [];
 
+  const lookupEntry = (id) => {
+    if (!lookup) return null;
+    if (lookup instanceof Map) return lookup.get(id) ?? null;
+    if (lookup.byId instanceof Map) return lookup.byId.get(id) ?? null;
+    if (typeof lookup === "function") return lookup(id) ?? null;
+    return null;
+  };
+
   const lookupListing = (id) => {
     if (!lookup) return null;
     if (lookup instanceof Map) {
@@ -868,8 +961,20 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
     if (lookup.byId instanceof Map) {
       return lookup.byId.get(id)?.listing ?? null;
     }
-    if (typeof lookup === "function") return lookup(id) ?? null;
+    if (typeof lookup === "function") {
+      const hit = lookup(id);
+      return hit?.listing ?? hit ?? null;
+    }
     return null;
+  };
+
+  const lookupResolvedCategory = (id) => {
+    const hit = lookupEntry(id);
+    if (!hit || typeof hit !== "object") return "";
+    return (
+      asTrimmedString(hit.resolvedCategory) ||
+      asTrimmedString(hit.listing?.resolvedCategory)
+    );
   };
 
   const merged = new Map();
@@ -884,6 +989,8 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
         id: item.id,
         score: 1 / (rrfK + rank),
         listing: item.listing ?? lookupListing(item.id),
+        resolvedCategory:
+          asTrimmedString(item.resolvedCategory) || lookupResolvedCategory(item.id),
         exactPin: item.exactPin ?? 0,
         matchedField: item.matchedField,
         localRank: rank,
@@ -899,16 +1006,31 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
     seenSemantic.add(item.id);
     const rank = j + 1;
     const contrib = 1 / (rrfK + rank);
+    const resolveSemanticListing = () => {
+      if (lookup) {
+        const canonical = lookupListing(item.id);
+        return canonical && !isHiddenListing(canonical) ? canonical : null;
+      }
+      return item.listing ?? null;
+    };
+    const resolveSemanticCategory = () =>
+      lookup ? lookupResolvedCategory(item.id) : asTrimmedString(item.resolvedCategory);
     const prev = merged.get(item.id);
     if (prev) {
       prev.score += contrib;
       if (rank < prev.semanticRank) prev.semanticRank = rank;
-      if (!prev.listing) prev.listing = item.listing ?? lookupListing(item.id);
+      if (!prev.listing) prev.listing = resolveSemanticListing();
+      if (!prev.resolvedCategory) {
+        prev.resolvedCategory = resolveSemanticCategory();
+      }
     } else {
       merged.set(item.id, {
         id: item.id,
         score: contrib,
-        listing: item.listing ?? lookupListing(item.id),
+        listing: resolveSemanticListing(),
+        // Trust boundary: authoritative local/lookup resolvedCategory always takes
+        // precedence over an untrusted semantic hit's resolvedCategory.
+        resolvedCategory: resolveSemanticCategory(),
         exactPin: 0,
         matchedField: "semantic",
         localRank: Infinity,
@@ -928,10 +1050,11 @@ export function fuse(localRanked, semanticRanked, k = DEFAULT_RRF_K, lookup = nu
     return compareLex(a.id, b.id);
   });
 
-  return out.map(({ id, score, listing, exactPin, matchedField }) => ({
+  return out.map(({ id, score, listing, resolvedCategory, exactPin, matchedField }) => ({
     id,
     score,
     listing,
+    ...(resolvedCategory ? { resolvedCategory } : {}),
     ...(exactPin ? { exactPin } : {}),
     ...(matchedField ? { matchedField } : {}),
   }));
@@ -1003,6 +1126,7 @@ export function createSearchCombobox({
   const CAPTURE_OPTS = { capture: true };
 
   let isOpen = false;
+  let userDismissed = false;
   let activeIndex = -1;
   let options = [];
   let optionNodes = [];
@@ -1084,12 +1208,14 @@ export function createSearchCombobox({
     }
   }
 
-  function close() {
+  function close({ dismissed = true } = {}) {
     cancelAtlas();
     clearBlurTimer();
     clearOutsidePointerPending();
+    if (dismissed) userDismissed = true;
     if (atlasStatus === "loading") {
       atlasStatus = "hidden";
+      atlasQuery = "";
     }
     isOpen = false;
     setActive(-1);
@@ -1101,6 +1227,7 @@ export function createSearchCombobox({
   function open() {
     clearBlurTimer();
     clearOutsidePointerPending();
+    userDismissed = false;
     isOpen = true;
     listbox.hidden = false;
     input.setAttribute("aria-expanded", "true");
@@ -1112,7 +1239,7 @@ export function createSearchCombobox({
       options = [];
       optionNodes = [];
       listbox.replaceChildren();
-      close();
+      close({ dismissed: false });
       announce("");
       return;
     }
@@ -1134,7 +1261,7 @@ export function createSearchCombobox({
       options = [];
       optionNodes = [];
       listbox.replaceChildren();
-      close();
+      close({ dismissed: false });
       announce("No suggestions");
       return;
     }
@@ -1174,6 +1301,12 @@ export function createSearchCombobox({
       for (const hit of validApps) {
         const listing = hit.listing;
         const opt = makeEl("div", null, "search-option search-option-app");
+        const safeTitle =
+          typeof listing.title === "string"
+            ? listing.title
+            : typeof listing.title === "number" && Number.isFinite(listing.title)
+              ? String(listing.title)
+              : "";
         if (isSafeIconPath(listing.cabinetIcon)) {
           const icon = makeEl("img", null, "search-option-icon");
           icon.src = listing.cabinetIcon;
@@ -1182,16 +1315,26 @@ export function createSearchCombobox({
           icon.height = 24;
           opt.append(icon);
         } else {
-          const badge = makeEl("span", (listing.title || "?").slice(0, 1).toUpperCase(), "search-option-monogram");
+          const monoChar = (safeTitle || "?").slice(0, 1).toUpperCase();
+          const badge = makeEl("span", monoChar, "search-option-monogram");
           badge.setAttribute("aria-hidden", "true");
           opt.append(badge);
         }
         const textWrap = makeEl("span", null, "search-option-text");
-        const titleEl = makeEl("strong", listing.title || "", "search-option-title");
+        const titleEl = makeEl("strong", safeTitle, "search-option-title");
         const metaParts = [];
-        if (listing.category) metaParts.push(displayFacetLabel("category", listing.category));
-        const primaryGenre = listing.primaryGenre || listing.genres?.[0];
-        if (primaryGenre) metaParts.push(displayFacetLabel("genre", primaryGenre));
+        const resolvedCat =
+          asTrimmedString(hit.resolvedCategory) || asTrimmedString(listing.category);
+        const catLabel = resolvedCat ? displayFacetLabel("category", resolvedCat) : "";
+        if (catLabel) metaParts.push(catLabel);
+        const primaryGenre =
+          asTrimmedString(listing.primaryGenre) ||
+          asTrimmedString(listing.primary_genre) ||
+          firstNonEmptyString(listing.genres);
+        const genreLabel = primaryGenre ? displayFacetLabel("genre", primaryGenre) : "";
+        if (genreLabel && !isDuplicateCategoryGenre(catLabel, genreLabel)) {
+          metaParts.push(genreLabel);
+        }
         const metaEl = makeEl("small", metaParts.join(" · "), "search-option-meta");
         textWrap.append(titleEl, metaEl);
         opt.append(textWrap);
@@ -1314,13 +1457,15 @@ export function createSearchCombobox({
 
   function handleInput() {
     clearBlurTimer();
+    userDismissed = false;
     const raw = String(input.value ?? "");
     const trimmed = raw.trim();
     lastRenderedQuery = trimmed;
     if (isIdShortcut(trimmed)) {
       cancelAtlas();
       atlasStatus = "hidden";
-      close();
+      atlasQuery = "";
+      close({ dismissed: false });
       return;
     }
     onQueryChange?.(trimmed);
@@ -1356,6 +1501,9 @@ export function createSearchCombobox({
         return;
       }
       if (!isOpen && trimmed && !isIdShortcut(trimmed)) {
+        userDismissed = false;
+        lastRenderedQuery = trimmed;
+        if (atlasQuery !== trimmed) scheduleAtlas(trimmed);
         renderDropdown(trimmed);
         if (isOpen && options.length > 0) {
           event.preventDefault();
@@ -1391,8 +1539,11 @@ export function createSearchCombobox({
   function handleFocus() {
     clearBlurTimer();
     clearOutsidePointerPending();
+    userDismissed = false;
     const trimmed = String(input.value ?? "").trim();
     if (trimmed && !isIdShortcut(trimmed) && !isOpen) {
+      lastRenderedQuery = trimmed;
+      if (atlasQuery !== trimmed) scheduleAtlas(trimmed);
       renderDropdown(trimmed);
     }
   }
@@ -1410,8 +1561,13 @@ export function createSearchCombobox({
 
   function handleListboxOptionDown(event) {
     if (!isOpen) return;
+    if (typeof event?.button === "number" && event.button !== 0) return;
     const target = event.target?.closest?.('[role="option"]');
-    if (!target) return;
+    if (!target) {
+      event.preventDefault();
+      clearBlurTimer();
+      return;
+    }
     const rawIdx = target.dataset?.optionIndex ?? target.getAttribute?.("data-option-index");
     const idx = Number(rawIdx);
     if (!Number.isInteger(idx) || idx < 0 || idx >= options.length) return;
@@ -1489,11 +1645,16 @@ export function createSearchCombobox({
 
   return {
     open,
-    close,
+    close: () => close(),
     refresh() {
       const trimmed = String(input.value ?? "").trim();
-      if (isOpen || (trimmed && trimmed === lastRenderedQuery && doc?.activeElement === input)) {
+      if (isOpen || (!userDismissed && trimmed && trimmed === lastRenderedQuery && doc?.activeElement === input)) {
         renderDropdown(trimmed);
+      } else {
+        options = [];
+        optionNodes = [];
+        listbox.replaceChildren();
+        close({ dismissed: userDismissed });
       }
     },
     isOpen: () => isOpen,

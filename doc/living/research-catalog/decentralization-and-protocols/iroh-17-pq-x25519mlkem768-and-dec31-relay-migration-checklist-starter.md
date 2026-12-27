@@ -23,15 +23,15 @@ Simultaneously, **`iroh v1.7.0`** (released December 10, 2026, paired with **`no
 
 Iroh establishes direct QUIC connections (`noq`) keyed by 32-byte `EndpointId`s, using HTTPS/WebSocket relays (`iroh-relay`) and pkarr DNS servers (`iroh-dns-server`) for initial hole-punching and fallback transport ([Iroh PQ Handshakes](https://www.iroh.computer/blog/iroh-post-quantum-handshakes), [iroh-relay on crates.io](https://crates.io/crates/iroh-relay)).
 
-| Milestone | Release Date | Key Transport, Crypto & Relay Changes | Operational Impact |
-| :--- | :--- | :--- | :--- |
-| `0.35.x` (Legacy) | 2025 | Pre-multipath architecture; legacy `X-Iroh-NodeId` relay header | **Public n0 relay support ends Dec 31, 2026** |
-| `1.0.0` | 2026-06-15 | Decoupled core QUIC multipath (`noq`) from `iroh-blobs`/`gossip`/`docs` | Stable 1.x wire baseline; `0.9x`/`rcX` relays ended Sep 30, 2026 |
-| `1.4.0`–`1.4.2` | Oct–Nov 2026 | `X-Iroh-Endpoint-Id` header, LAN-only address refresh, `RUSTSEC-2026-0346..0349`, `0385`, `0386` | Mandatory security baseline; deprecates `X-Iroh-NodeId` |
-| `1.5.0` | 2026-11-18 | `noq::SendStream::set_affinity` and path wait helpers | Improved mobile Wi-Fi/cellular handoff control |
-| `1.6.0` | 2026-12-02 | **Relay Protocol v3** (URL-bound handshake), IPv6 `/64` pkarr rate limits, non-stalling relay queue drops | Prevents single slow relay from stalling peer datagrams |
-| `1.7.0` | 2026-12-10 | Default **`X25519MLKEM768`** (`tls-ring-ml-kem`), `noq 1.7.0` close fix, 0-RTT `handshake_completed()` fix (`#4742`), `aws-lc-rs` precedence over `ring` | Zero-extra-RTT hybrid PQ default across native and Wasm |
-| `2.0` (Planned) | Upcoming | Post-quantum `EndpointId` (likely 32-byte hash of Ed25519 + ML-DSA) | Breaking identity change only; other planned 2.0 items moved to 3.0 |
+| Milestone         | Release Date | Key Transport, Crypto & Relay Changes                                                                                                                    | Operational Impact                                                  |
+| :---------------- | :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------ |
+| `0.35.x` (Legacy) | 2025         | Pre-multipath architecture; legacy `X-Iroh-NodeId` relay header                                                                                          | **Public n0 relay support ends Dec 31, 2026**                       |
+| `1.0.0`           | 2026-06-15   | Decoupled core QUIC multipath (`noq`) from `iroh-blobs`/`gossip`/`docs`                                                                                  | Stable 1.x wire baseline; `0.9x`/`rcX` relays ended Sep 30, 2026    |
+| `1.4.0`–`1.4.2`   | Oct–Nov 2026 | `X-Iroh-Endpoint-Id` header, LAN-only address refresh, `RUSTSEC-2026-0346..0349`, `0385`, `0386`                                                         | Mandatory security baseline; deprecates `X-Iroh-NodeId`             |
+| `1.5.0`           | 2026-11-18   | `noq::SendStream::set_affinity` and path wait helpers                                                                                                    | Improved mobile Wi-Fi/cellular handoff control                      |
+| `1.6.0`           | 2026-12-02   | **Relay Protocol v3** (URL-bound handshake), IPv6 `/64` pkarr rate limits, non-stalling relay queue drops                                                | Prevents single slow relay from stalling peer datagrams             |
+| `1.7.0`           | 2026-12-10   | Default **`X25519MLKEM768`** (`tls-ring-ml-kem`), `noq 1.7.0` close fix, 0-RTT `handshake_completed()` fix (`#4742`), `aws-lc-rs` precedence over `ring` | Zero-extra-RTT hybrid PQ default across native and Wasm             |
+| `2.0` (Planned)   | Upcoming     | Post-quantum `EndpointId` (likely 32-byte hash of Ed25519 + ML-DSA)                                                                                      | Breaking identity change only; other planned 2.0 items moved to 3.0 |
 
 ## 3. Mechanics, Protocols & State Models
 
@@ -69,11 +69,11 @@ Iroh establishes direct QUIC connections (`noq`) keyed by 32-byte `EndpointId`s,
 
 ## 5. Benchmarks & Performance
 
-| Metric | Classical `X25519` | Hybrid `X25519MLKEM768` (`v1.7.0`) | Source / Condition |
-| :--- | :--- | :--- | :--- |
-| Handshake payload overhead | Baseline (1 QUIC packet) | `+~1 KiB` each direction (2 QUIC packets) | [Iroh PQ Handshakes](https://www.iroh.computer/blog/iroh-post-quantum-handshakes), [Iroh 1.7.0 Blog](https://www.iroh.computer/blog/iroh-1-7-0) |
-| Simulated handshake latency (`100 ms` RTT) | `~107 ms` | `~134 ms` (`+27 ms`, 0 extra RTTs) | n0 simulation in [Iroh 1.7.0 Blog](https://www.iroh.computer/blog/iroh-1-7-0) |
-| Single dedicated relay restart window | — | `< 20 s` typical, up to `~1 min` max | [Iroh 1.7.0 Blog](https://www.iroh.computer/blog/iroh-1-7-0) |
+| Metric                                     | Classical `X25519`       | Hybrid `X25519MLKEM768` (`v1.7.0`)        | Source / Condition                                                                                                                              |
+| :----------------------------------------- | :----------------------- | :---------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Handshake payload overhead                 | Baseline (1 QUIC packet) | `+~1 KiB` each direction (2 QUIC packets) | [Iroh PQ Handshakes](https://www.iroh.computer/blog/iroh-post-quantum-handshakes), [Iroh 1.7.0 Blog](https://www.iroh.computer/blog/iroh-1-7-0) |
+| Simulated handshake latency (`100 ms` RTT) | `~107 ms`                | `~134 ms` (`+27 ms`, 0 extra RTTs)        | n0 simulation in [Iroh 1.7.0 Blog](https://www.iroh.computer/blog/iroh-1-7-0)                                                                   |
+| Single dedicated relay restart window      | —                        | `< 20 s` typical, up to `~1 min` max      | [Iroh 1.7.0 Blog](https://www.iroh.computer/blog/iroh-1-7-0)                                                                                    |
 
 ## 6. Trade-Offs & Failure Modes
 

@@ -41,7 +41,7 @@ Scans every scope in order. Human output: a first line `scopes source: {config|f
 - `0` — ok (including `chosen: none`).
 - `2` — usage (including `--threshold 0`).
 - `3` — transport down / credentials unresolved / no eligible scope class failures on the scan path.
-- `4` — an HTTP error status from GitHub or Turso.
+- `4` — an HTTP error status from GitHub or the jobs store (`d1-gateway`).
 
 ### Example
 
@@ -72,7 +72,7 @@ fleet dispatch-test submit --submodule NAME [--threshold N] [--repo owner/name] 
 
 The job id is generated client-side (time-based base36 + random hex suffix). The sequence order is load-bearing:
 
-1. Connect to GitHub and to the Turso jobs store; run the idempotent schema migration.
+1. Connect to GitHub and to the Cloudflare D1 jobs store (`fleet-dispatch-jobs` via `d1-gateway`); run the idempotent schema migration.
 2. INSERT the job row with `status='queued'`, `target_repo=NULL`, `target_ref=<ref>`, `script=<commands>`, `submodule=<name>`, `commands=<commands>`, `run_id/run_url/exit_code/output_tail=NULL`, `created_at`/`updated_at` = now (RFC 3339 UTC). (`script` mirrors `commands` so MVP-era readers still see the payload.)
 3. Pick the home: forced `--repo`, else the scan rule over discovered/pinned scopes. No eligible scope is a transport-class error (exit 3): "no eligible scope: no execution-home copy has active < {threshold} with the generic workflow present (job {id} remains queued in the store)".
 4. Dispatch sequence: (a) `UPDATE jobs SET target_repo=?` — (b) dispatch `POST /repos/{repo}/actions/workflows/fleet-dispatch-test.yml/dispatches` with `{"ref": <that repo's default_branch>, "inputs": {"job_id": id}}` — **the job id is the workflow's only input** — (c) only then `UPDATE jobs SET status='dispatched'`. Any failure stops the sequence: a failed dispatch leaves the row `queued` (with its target repo recorded).
@@ -85,7 +85,7 @@ Row lifecycle: `queued` (insert) → `dispatched` (client, after the workflow PO
 - `0` — ok, row dispatched.
 - `2` — usage (bad submodule, `--commands` with `--commands-file`, `--threshold 0`).
 - `3` — transport down / credentials unresolved / no eligible scope.
-- `4` — an HTTP error status from GitHub or Turso.
+- `4` — an HTTP error status from GitHub or the jobs store (`d1-gateway`).
 
 ### Example
 
@@ -106,7 +106,7 @@ fleet dispatch-test status <job-id>
 
 ### Behaviour
 
-Prints the stored row as pretty JSON with **all columns** (`id, created_at, name, target_repo, target_ref, submodule, commands, script, status, run_id, run_url, exit_code, output_tail, updated_at`), values typed from the Turso cells. This reads the store only — it never queries GitHub for live run state.
+Prints the stored row as pretty JSON with **all columns** (`id, created_at, name, target_repo, target_ref, submodule, commands, script, status, run_id, run_url, exit_code, output_tail, updated_at`), values typed from the Hrana/D1 response cells. This reads the store only — it never queries GitHub for live run state.
 
 ### Exit codes
 

@@ -135,7 +135,7 @@ fn golden_text_vectors_round_trip() {
         assert_eq!(id.to_text(), text, "format {id:?}");
         assert_eq!(format_id(&id), text);
         assert_eq!(Id::parse_text(text).unwrap(), id, "parse {text}");
-        assert_eq!(parse_id_text(text, &ParsePolicy::ALL).unwrap(), id);
+        assert_eq!(parse_id_text(text, ParsePolicy::ALL).unwrap(), id);
     }
 }
 
@@ -223,17 +223,17 @@ fn profile_policy_is_configured_dispatch() {
     let atlas = ContentId::of_bytes(HashProfile::AtlasChunkSha256Utf8, b"hello").unwrap();
     let raw_only = ParsePolicy::only(HashProfile::RawBlake3_256);
     assert_eq!(
-        Id::parse_bytes_with(&Id::Content(atlas).to_bytes(), &raw_only),
+        Id::parse_bytes_with(&Id::Content(atlas).to_bytes(), raw_only),
         Err(IdShapeError::UnsupportedProfile {
             profile: "atlas-chunk-sha256-utf8".to_owned(),
         })
     );
     assert_eq!(
-        parse_id_bytes(&Id::Content(atlas).to_bytes(), &ParsePolicy::ALL).unwrap(),
+        parse_id_bytes(&Id::Content(atlas).to_bytes(), ParsePolicy::ALL).unwrap(),
         Id::Content(atlas)
     );
-    assert!(Id::parse_text_with(&Id::Content(atlas).to_text(), &raw_only).is_err());
-    assert!(Id::parse_text_with(&Id::Content(atlas).to_text(), &ParsePolicy::ALL).is_ok());
+    assert!(Id::parse_text_with(&Id::Content(atlas).to_text(), raw_only).is_err());
+    assert!(Id::parse_text_with(&Id::Content(atlas).to_text(), ParsePolicy::ALL).is_ok());
 }
 
 // ---------- properties over generated inputs ----------

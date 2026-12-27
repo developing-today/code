@@ -67,23 +67,24 @@ There are no purchases or external services. The seeded sequence is
 reproducible from the snapshot, so treat a snapshot as the whole game
 state, not a secret.
 
-## Platforms and capabilities
+## Host ABI & Platform Contracts
 
-Declared in `app.toml` (`id = "velvet-twenty-one"`, `name = "Velvet Twenty-One"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`):
+Declared in [`app.toml`](app.toml) and verified against `game/Game.roc` and the platform adapters:
 
-- Program & web interface: `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/velvet-twenty-one"`
-- Supported platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- Surface & input: `default_surface = "text"`, `line_mode = true`
-- Web WASM bundle: `web/velvet-twenty-one-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+- **Identity & genres:** `id = "velvet-twenty-one"`, `name = "Velvet Twenty-One"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`
+- **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/velvet-twenty-one"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Surface & input:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/velvet-twenty-one-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_m| "{}"` at `game/Game.roc:394`; 33 inline `expect` checks)
+- **Adapter bindings:** `program/main.roc` and `web/main.roc` export `Game.program`; `stdio/main.roc` exports `Inspect.stdio(Game.program)` via `id-midway-kit`
 
 ## Tests and builds
 
-Run in the pinned ID build environment from `pkgs/id/apps/velvet-twenty-one/` (each build script delegates to `scripts/build-midway.sh`):
+From the repository root, through Fleet (each build script delegates to `scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc        # 33 expect checks in game/Game.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/velvet-twenty-one/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/velvet-twenty-one/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/velvet-twenty-one/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/velvet-twenty-one/stdio/build.sh
 ```

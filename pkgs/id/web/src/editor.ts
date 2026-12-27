@@ -698,7 +698,6 @@ export function initEditor(
   filename?: string,
 ): EditorInstance {
   console.log("[editor] initEditor called with mode:", mode, "collabVersion:", collabVersion);
-  console.log("[editor] initialDoc:", initialDoc ? JSON.stringify(initialDoc).slice(0, 300) : "undefined");
 
   // Generate a random client ID for this session
   const clientID = Math.floor(Math.random() * 0xffffffff);
@@ -713,9 +712,8 @@ export function initEditor(
     try {
       console.log("[editor] Parsing initialDoc with Node.fromJSON");
       doc = Node.fromJSON(editorSchema, initialDoc);
-      console.log("[editor] Parsed doc successfully, content:", doc.toString().slice(0, 200));
-    } catch (err) {
-      console.error("[editor] Failed to parse initial doc JSON, using empty doc:", err);
+    } catch {
+      console.error("[editor] Failed to parse initial doc JSON, using empty doc");
       doc = editorSchema.topNodeType.createAndFill() ?? editorSchema.node("doc");
     }
   } else {

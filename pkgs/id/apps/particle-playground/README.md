@@ -33,3 +33,15 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Platform bindings**:
+  - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
+  - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/particle-playground-web.wasm"`).
+  - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` to the `roc-stdio` platform.
+- **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`, `default_surface = "text"`, `line_mode = true`.
+  - `purity = "impure"`, `permissions = ["time.tick"]`.
+  - `wants` (`game/Game.roc:509-510`) calls `RocCap.beat_subscription(m.running and m.phase == "in_progress", 150)`, emitting `time.tick:150` when active and `"{}"` otherwise — matching `purity = "impure"` and `permissions = ["time.tick"]` with zero runtime ABI drift.

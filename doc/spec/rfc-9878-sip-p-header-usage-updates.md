@@ -30,14 +30,14 @@ RFC 9878 updates Section 5.7 of RFC 7315 and obsoletes RFC 7976. The key delta s
 
 ## 3. Authoritative Updated Usage Matrix for RFC 7315 Section 5.7 (Section 3)
 
-| SIP P-Header Field | Updated Allowed SIP Messages (RFC 9878 Section 3) | Key Change vs. Original RFC 7315 Section 5.7 |
-| --- | --- | --- |
-| `P-Associated-URI` | SIP `REGISTER` `2xx` responses only | Removed erroneous allowance in `REGISTER` requests |
-| `P-Called-Party-ID` | SIP `INVITE`, `OPTIONS`, `PUBLISH`, `REFER`, `SUBSCRIBE`, and `MESSAGE` requests | Removed allowance in SIP responses; added `REFER` (`PUBLISH` was intentional in RFC 7315) |
-| `P-Visited-Network-ID` | All SIP requests and associated non-`100` responses **except** `ACK`, `BYE`, `CANCEL`, `NOTIFY`, `PRACK`, `INFO`, and `UPDATE` | Explicitly excludes `NOTIFY`, `PRACK`, `INFO`, `UPDATE` and `100` (Trying) responses; adds non-`100` responses (delta vs. RFC 7976) |
-| `P-Access-Network-Info` | All SIP requests and associated non-`100` responses **except** `CANCEL` requests, `CANCEL` responses, and `ACK` requests triggered by non-`2xx` responses | Added non-`100` responses and `2xx`-triggered `ACK` requests |
-| `P-Charging-Vector` | All SIP requests and associated non-`100` responses **except** `CANCEL` requests, `CANCEL` responses, and `ACK` requests triggered by non-`2xx` responses | Added non-`100` responses; prohibited non-`2xx`-triggered `ACK` while allowing `2xx`-triggered `ACK` |
-| `P-Charging-Function-Addresses` | All SIP methods and associated non-`100` responses **except** `CANCEL` requests, `CANCEL` responses, and `ACK` requests | Added associated non-`100` responses |
+| SIP P-Header Field              | Updated Allowed SIP Messages (RFC 9878 Section 3)                                                                                                         | Key Change vs. Original RFC 7315 Section 5.7                                                                                        |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `P-Associated-URI`              | SIP `REGISTER` `2xx` responses only                                                                                                                       | Removed erroneous allowance in `REGISTER` requests                                                                                  |
+| `P-Called-Party-ID`             | SIP `INVITE`, `OPTIONS`, `PUBLISH`, `REFER`, `SUBSCRIBE`, and `MESSAGE` requests                                                                          | Removed allowance in SIP responses; added `REFER` (`PUBLISH` was intentional in RFC 7315)                                           |
+| `P-Visited-Network-ID`          | All SIP requests and associated non-`100` responses **except** `ACK`, `BYE`, `CANCEL`, `NOTIFY`, `PRACK`, `INFO`, and `UPDATE`                            | Explicitly excludes `NOTIFY`, `PRACK`, `INFO`, `UPDATE` and `100` (Trying) responses; adds non-`100` responses (delta vs. RFC 7976) |
+| `P-Access-Network-Info`         | All SIP requests and associated non-`100` responses **except** `CANCEL` requests, `CANCEL` responses, and `ACK` requests triggered by non-`2xx` responses | Added non-`100` responses and `2xx`-triggered `ACK` requests                                                                        |
+| `P-Charging-Vector`             | All SIP requests and associated non-`100` responses **except** `CANCEL` requests, `CANCEL` responses, and `ACK` requests triggered by non-`2xx` responses | Added non-`100` responses; prohibited non-`2xx`-triggered `ACK` while allowing `2xx`-triggered `ACK`                                |
+| `P-Charging-Function-Addresses` | All SIP methods and associated non-`100` responses **except** `CANCEL` requests, `CANCEL` responses, and `ACK` requests                                   | Added associated non-`100` responses                                                                                                |
 
 ## 4. Operational, Security, and IANA Considerations (Sections 4-6)
 

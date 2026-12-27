@@ -25,14 +25,16 @@ shows only neutral arithmetic on your own visible cup (how many of
 the bid face you hold, how many are needed in total) — never a
 verdict on whether challenging wins, and there is no auto-play.
 
-**C** advances a CPU in manual hosts. The view ends with a verbatim,
+**C** advances one CPU seat in manual hosts; **advance** runs
+every CPU seat in a row until a human is to bid or the match ends.
+Keys are case-insensitive and bracketed button labels work as typed. The view ends with a verbatim,
 state-aware `Buttons:` row whose labels are exact typed commands
 for the default-controls deck, text box and Quake terminal — e.g.
 `Buttons: [left] [right] [up] [down] [bid] [humans] [level] [reset] [help]`
-at the opening, `[cpu] …` on a CPU turn, `[challenge] …` at the
+at the opening, `[cpu] [advance] …` on a CPU turn, `[challenge] …` at the
 maximum bid, `[next] [reset] [help]` when the match is over. Word
 commands (`left`, `right`, `up`, `down`, `bid`, `reveal`,
-`challenge`, `cpu`, `humans`, `level`, `next`, `reset`, `help`)
+`challenge`, `cpu`, `advance`, `humans`, `level`, `next`, `reset`, `help`)
 work too. Illegal or unknown input changes nothing but an alert
 line explaining why. After the match, **N** / `[next]` escalates on
 a win (difficulty up to Hard, then human seats start a die down to
@@ -60,15 +62,20 @@ Declared in `app.toml` (`id = "summit-bluff"`, `name = "Summit Bluff"`, `version
 - Supported platforms (8): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/summit-bluff-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `{}`)
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`game/Game.roc:392` returns `wants = |_m| "{}"`)
 
 ## Tests and builds
 
-Run in the pinned ID build environment from `pkgs/id/apps/summit-bluff/` (each build script delegates to `scripts/build-midway.sh`):
+From the repository root (remote CI is the supported verification path; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc        # 52 expect checks in game/Game.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/summit-bluff/game/main.roc  # 53 expect checks in game/Game.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/summit-bluff/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/summit-bluff/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/summit-bluff/stdio/build.sh
 ```
+## Host ABI & Platform Contracts
+
+- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` with `wants = |_m| "{}"` (`game/Game.roc:392`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/summit-bluff-web.wasm`) bind `Game.program`; `stdio/main.roc` (`roc-stdio`) binds `Inspect.stdio(Game.program)` via `id-midway-kit`.
+- **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/summit-bluff"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) serve the same deterministic `text` surface (`line_mode = true`).

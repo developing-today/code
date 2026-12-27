@@ -28,6 +28,7 @@ Oracle: the G1 shared fixtures
 (`pkgs/id/tests/fixtures/hosted-second-version-g1.json`) plus the
 official BLAKE3 vectors; both workers' existing suites must pass
 unchanged against this package.
+
 ## Scheduled CI Verification
 
 Both downstream Worker suites run on nightly UTC schedules (plus
@@ -36,5 +37,5 @@ Both downstream Worker suites run on nightly UTC schedules (plus
 - `.github/workflows/id-hosted-worker-tests.yml` (`id hosted-worker tests`,
   #6095): daily at 07:17 UTC (`17 7 * * *`), exercising `pkgs/id/hosted-worker`.
 - `.github/workflows/fleet-hosted-worker-tests.yml` (`fleet hosted-worker
-  tests`): daily at 07:29 UTC (`29 7 * * *`), exercising
+tests`): daily at 07:29 UTC (`29 7 * * *`), exercising
   `pkgs/fleet/hosted-worker` and `conductor-hosted`.

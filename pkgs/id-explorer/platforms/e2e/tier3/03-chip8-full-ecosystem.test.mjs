@@ -32,6 +32,14 @@ test(
     const { parseConsoleRoute } = await importRepoModule(
       "pkgs/id-explorer/platforms/console-switcher.mjs",
     );
+    const { validateCartridgeManifest } = await importRepoModule(
+      "pkgs/id-explorer/platforms/cartridge-manifest.mjs",
+    );
+    const { defaultRegistry } = await importRepoModule(
+      "pkgs/id-explorer/platforms/system-registry.mjs",
+    );
+    const chip8System = defaultRegistry.get("chip8");
+    assert.ok(chip8System, "defaultRegistry must include chip8");
 
     const manifest = JSON.parse(
       readFileSync(repoPath("pkgs/id/apps/chip8/cartridges/manifest.json"), "utf8"),
@@ -42,6 +50,12 @@ test(
     assert.equal(entries.length, 40);
 
     for (const cart of entries) {
+      const manifestCheck = validateCartridgeManifest(cart, chip8System);
+      assert.equal(
+        manifestCheck.ok,
+        true,
+        `validateCartridgeManifest rejected archive entry ${cart.cartridgeId}: ${manifestCheck.errors?.join("; ")}`,
+      );
       const slug = extractCartridgeSlug(cart.cartridgeId);
       const link = buildChip8DeepLink(cart);
       assert.equal(
@@ -225,6 +239,21 @@ test(
         `unexpected systemId '${desc.systemId}' for CHIP-8 family profile '${profileId}'`,
       );
       assert.equal(desc.profileId, profileId);
+      assert.equal(
+        desc.runtimeKind,
+        "cartridge-machine",
+        `${profileId}: expected runtimeKind === "cartridge-machine"`,
+      );
+      assert.equal(
+        desc.rocAppPlatform,
+        false,
+        `${profileId}: expected rocAppPlatform === false`,
+      );
+      assert.equal(
+        desc.compatibility?.tier,
+        "cartridge-runtime",
+        `${profileId}: expected compatibility.tier === "cartridge-runtime"`,
+      );
       descriptors[profileId] = desc;
 
       const key = buildSaveKey(desc.systemId, desc.profileId, digest);

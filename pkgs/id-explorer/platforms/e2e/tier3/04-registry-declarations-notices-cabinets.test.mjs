@@ -13,7 +13,7 @@ import {
   importRepoModule,
   oracleName,
   repoPath,
-  runCli,
+  runPythonIsolated,
   sha256HexBytes,
 } from "../helpers/env.mjs";
 import {
@@ -24,7 +24,7 @@ import {
 test(
   oracleName(
     "ORA-REG-CONTRACT1",
-    "defaultRegistry registers all 20 systems and every declarationPath resolves to an existing platform TOML on disk",
+    "defaultRegistry registers all 20 systems and every declarationPath resolves to an existing cartridge-machine TOML on disk",
   ),
   async () => {
     const { defaultRegistry } = await importRepoModule(
@@ -47,7 +47,7 @@ test(
     assert.deepEqual(
       missingInRegistry,
       [],
-      `defaultRegistry missing ${missingInRegistry.length}/20 systems (M7 central registration pending): ${missingInRegistry.join(", ")}`,
+      `defaultRegistry missing ${missingInRegistry.length}/20 systems: ${missingInRegistry.join(", ")}`,
     );
     assert.deepEqual(
       missingToml,
@@ -60,7 +60,7 @@ test(
 test(
   oracleName(
     "ORA-REG-CAPS",
-    "every capability in capabilities.required and capabilities.optional across all fantasy-console/*.toml exists in id-caps catalog.rs",
+    "every capability in capabilities.required and capabilities.optional across all fantasy-console/*.toml exists in id-caps catalog.rs and honors #32083 cartridge-machine classification",
   ),
   () => {
     const script = [
@@ -70,6 +70,7 @@ test(
       "registered = set(re.findall(r'\"([^\"]+)\"\\s*=>\\s*\\{', cat_text))",
       "toml_dir = root / 'pkgs/id/platforms/fantasy-console'",
       "missing = {}",
+      "classification_violations = {}",
       "total_tomls = 0",
       "for p in sorted(toml_dir.glob('*.toml')):",
       "    if p.name == 'minimal-profile.toml': continue",
@@ -79,17 +80,38 @@ test(
       "    declared = list(caps.get('required', [])) + list(caps.get('optional', []))",
       "    unreg = sorted(set(c for c in declared if c not in registered))",
       "    if unreg: missing[p.name] = unreg",
-      "print(json.dumps({'total_tomls': total_tomls, 'missing': missing}, sort_keys=True))",
+      "    violations = []",
+      "    if data.get('kind') != 'cartridge-machine':",
+      "        violations.append(f'kind={data.get(\"kind\")!r}')",
+      "    if data.get('roc_app_platform') is not False:",
+      "        violations.append(f'roc_app_platform={data.get(\"roc_app_platform\")!r}')",
+      "    if 'conformance' in data:",
+      "        violations.append('unexpected [conformance] table')",
+      "    compat = data.get('compatibility')",
+      "    tier = compat.get('tier') if isinstance(compat, dict) else None",
+      "    if not isinstance(tier, str) or not tier.strip() or tier == 'id-roc-catalog':",
+      "        violations.append(f'invalid compatibility.tier={tier!r}')",
+      "    if violations: classification_violations[p.name] = violations",
+      "print(json.dumps({'total_tomls': total_tomls, 'missing': missing, 'classification_violations': classification_violations}, sort_keys=True))",
     ].join("\n");
 
-    const res = runCli("python3", ["-c", script, getRepoRoot()]);
+    const res = runPythonIsolated(["-c", script, getRepoRoot()]);
     assert.equal(res.status, 0, `TOML <-> catalog.rs check errored: ${res.stderr}`);
     const parsed = JSON.parse(res.stdout);
-    assert.ok(parsed.total_tomls >= 12, `expected >=12 platform TOMLs, found ${parsed.total_tomls}`);
+    assert.equal(
+      parsed.total_tomls,
+      18,
+      `expected exactly 18 cartridge-machine declaration TOMLs, found ${parsed.total_tomls}`,
+    );
     assert.deepEqual(
       parsed.missing,
       {},
       `Capability drift detected between fantasy-console/*.toml and id-caps catalog.rs: ${JSON.stringify(parsed.missing)}`,
+    );
+    assert.deepEqual(
+      parsed.classification_violations,
+      {},
+      `#32083 classification violations in fantasy-console/*.toml: ${JSON.stringify(parsed.classification_violations)}`,
     );
   },
 );
@@ -113,8 +135,7 @@ test(
       }
     }
 
-    const cliCheck = runCli("python3", [
-      "-I",
+    const cliCheck = runPythonIsolated([
       repoPath("pkgs/id/scripts/check_licenses.py"),
       "--check",
       "--notices-dir",
@@ -128,18 +149,14 @@ test(
       `Missing or invalid license notices across ALL_20_SYSTEMS (${missingNotices.length} gaps):\n${missingNotices.join("\n")}`,
     );
 
-    const unifiedCandidates = [
-      repoPath("pkgs/id-explorer/platforms/notices/THIRD_PARTY_NOTICES.md"),
-      repoPath("THIRD_PARTY_NOTICES.md"),
-    ];
-    const unifiedPath = unifiedCandidates.find((p) => existsSync(p));
-    assert.ok(
-      unifiedPath,
-      `Unified THIRD_PARTY_NOTICES.md not yet generated (M7 release gate pending); checked: ${unifiedCandidates.join(", ")}`,
+    const unifiedPath = repoPath("pkgs/id-explorer/platforms/notices/THIRD_PARTY_NOTICES.md");
+    assert.equal(
+      existsSync(unifiedPath),
+      true,
+      `Canonical unified THIRD_PARTY_NOTICES.md missing at ${unifiedPath}`,
     );
 
-    const freshness = runCli("python3", [
-      "-I",
+    const freshness = runPythonIsolated([
       repoPath("pkgs/id/scripts/check_licenses.py"),
       "--check",
       "--notices-dir",
@@ -166,7 +183,7 @@ test(
     const { validateCartridgeManifest } = await importRepoModule(
       "pkgs/id-explorer/platforms/cartridge-manifest.mjs",
     );
-    const { checkSpdxPolicy } = await importRepoModule(
+    const { checkSpdxPolicy, defaultRegistry } = await importRepoModule(
       "pkgs/id-explorer/platforms/system-registry.mjs",
     );
     const { parseConsoleRoute } = await importRepoModule(
@@ -177,7 +194,7 @@ test(
     const dirs = readdirSync(fixturesRoot)
       .sort()
       .filter((name) => statSync(path.join(fixturesRoot, name)).isDirectory());
-    assert.ok(dirs.length >= 10, `expected >=10 fixture directories, found ${dirs.length}`);
+    assert.equal(dirs.length, 17, `expected 17 fixture directories, found ${dirs.length}`);
 
     let checkedEntries = 0;
     for (const dirName of dirs) {
@@ -199,7 +216,12 @@ test(
 
       for (const entry of entries) {
         checkedEntries += 1;
-        const val = validateCartridgeManifest(entry, null);
+        const systemDesc = defaultRegistry.get(entry?.systemId);
+        assert.ok(
+          systemDesc,
+          `fixtures/${dirName}/manifest.json entry '${entry?.cartridgeId}' targets unregistered systemId '${entry?.systemId}'`,
+        );
+        const val = validateCartridgeManifest(entry, systemDesc);
         assert.equal(
           val.ok,
           true,
@@ -232,7 +254,7 @@ test(
         assert.equal(entry.sha256.startsWith(parsed.value.sha256Prefix), true);
       }
     }
-    assert.ok(checkedEntries >= 15, `expected >=15 verified manifest entries across fixtures/, checked ${checkedEntries}`);
+    assert.ok(checkedEntries >= 42, `expected >=42 verified manifest entries across fixtures/, checked ${checkedEntries}`);
   },
 );
 
@@ -317,6 +339,9 @@ test(
       "  'supported': app['platforms']['supported'],",
       "  'wasm_bundle': app['platforms']['wasm_bundle'],",
       "  'plat_name': plat['name'],",
+      "  'plat_kind': plat.get('kind'),",
+      "  'plat_roc_app_platform': plat.get('roc_app_platform'),",
+      "  'plat_compat_tier': plat.get('compatibility', {}).get('tier'),",
       "  'plat_caps': plat['capabilities']['required'],",
       "  'plat_width': plat['components']['display']['width'],",
       "  'plat_height': plat['components']['display']['height'],",
@@ -324,7 +349,7 @@ test(
       "}))",
     ].join("\n");
 
-    const res = runCli("python3", ["-c", script, getRepoRoot()]);
+    const res = runPythonIsolated(["-c", script, getRepoRoot()]);
     assert.equal(res.status, 0, `4-way CHIP-8 TOML parse failed: ${res.stderr}`);
     const data = JSON.parse(res.stdout);
 
@@ -335,6 +360,9 @@ test(
     assert.ok(data.supported.includes("roc-world"));
     assert.equal(data.wasm_bundle, "web/chip8-web.wasm");
     assert.equal(data.plat_name, "chip-8");
+    assert.equal(data.plat_kind, "cartridge-machine");
+    assert.equal(data.plat_roc_app_platform, false);
+    assert.equal(data.plat_compat_tier, "cartridge-runtime");
     assert.equal(data.plat_width, 64);
     assert.equal(data.plat_height, 32);
     assert.deepEqual(data.plat_caps.sort(), [
@@ -360,8 +388,7 @@ test(
     "#21467 platform_conformance_shortfall.py passes its unit test suite and enforces 6 suites, 2 negative probes, and non-mutating dry-run diff change notices",
   ),
   () => {
-    const unitRes = runCli("python3", [
-      "-B",
+    const unitRes = runPythonIsolated([
       "-m",
       "unittest",
       "discover",
@@ -399,7 +426,7 @@ test(
       "}))",
     ].join("\n");
 
-    const contractRes = runCli("python3", ["-B", "-c", probeScript, repoPath("scripts")]);
+    const contractRes = runPythonIsolated(["-c", probeScript, repoPath("scripts")]);
     assert.equal(contractRes.status, 0, `platform_conformance_shortfall probe failed: ${contractRes.stderr}`);
     const out = JSON.parse(contractRes.stdout);
 
@@ -421,10 +448,10 @@ test(
 test(
   oracleName(
     "ORA-CAB-SHELL",
-    "console-switcher buildSystemRoute(systemId) integrates with super/cabinet.mjs cabinetURL setting cabinet=1 and return=super",
+    "console-switcher buildSystemRoute and buildCartRoute integrate with super/cabinet.mjs cabinetURL preserving sha256, cabinet=1, and return=super",
   ),
   async () => {
-    const { buildSystemRoute } = await importRepoModule(
+    const { buildCartRoute, buildSystemRoute } = await importRepoModule(
       "pkgs/id-explorer/platforms/console-switcher.mjs",
     );
     const { cabinetURL } = await importRepoModule("pkgs/id-explorer/super/cabinet.mjs");
@@ -443,12 +470,21 @@ test(
       if (url.searchParams.get("cabinet") !== "1") {
         missingCabinetParam.push(`${systemId}: ${url.href}`);
       }
+
+      const cartRoute = buildCartRoute(systemId, "smoke-cart", "0123456789ab");
+      const cartUrl = cabinetURL({ id: systemId, launch: cartRoute }, origin);
+      assert.ok(cartUrl instanceof URL, `cabinetURL returned null for cart deep link ${cartRoute}`);
+      assert.equal(cartUrl.origin, origin);
+      assert.equal(cartUrl.pathname, `/try/system/${systemId}/cart/smoke-cart/`);
+      assert.equal(cartUrl.searchParams.get("sha256"), "0123456789ab");
+      assert.equal(cartUrl.searchParams.get("return"), "super");
+      assert.equal(cartUrl.searchParams.get("cabinet"), "1");
     }
 
     assert.deepEqual(
       missingCabinetParam,
       [],
-      `cabinetURL did not set cabinet=1 for /try/system/<id>/ routes (M7 cabinet.mjs integration pending):\n${missingCabinetParam.slice(0, 5).join("\n")} (${missingCabinetParam.length}/${ALL_20_SYSTEMS.length} systems)`,
+      `cabinetURL did not set cabinet=1 for /try/system/<id>/ routes:\n${missingCabinetParam.slice(0, 5).join("\n")} (${missingCabinetParam.length}/${ALL_20_SYSTEMS.length} systems)`,
     );
   },
 );

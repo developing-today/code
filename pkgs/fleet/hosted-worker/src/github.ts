@@ -28,7 +28,12 @@
 // wrangler.toml). Tests inject either, plus a fake fetch for the
 // rotation writer, so no test touches the network.
 
-import type { GitHubAppConfig } from "./config.ts";
+import {
+  DEFAULT_GITHUB_POOL_ORDER,
+  type GitHubAppConfig,
+  type GitHubAppSlug,
+  type GitHubCredentialPoolConfig,
+} from "./config.ts";
 import { FailClosed } from "./errors.ts";
 
 export interface GitHubCreateInput {
@@ -217,6 +222,10 @@ export const MAX_ETAG_CACHE_ENTRIES = 256;
 export const MAX_COOLDOWN_MS = 15 * 60 * 1000;
 export const MAX_WORKFLOW_INPUTS = 10;
 export const MAX_WORKFLOW_INPUT_VALUE_LEN = 256;
+export const DEFAULT_FILE_CONTENT_MAX_BYTES = 65_536;
+export const MAX_FILE_CONTENT_BYTES = 262_144;
+export const MAX_DISPATCH_POLL_MS = 30_000;
+export const DEFAULT_DISPATCH_POLL_INTERVAL_MS = 500;
 
 const REPO_NAME_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const SAFE_BRANCH_REF_RE = /^[A-Za-z0-9._/-]{1,128}$/;
@@ -251,6 +260,28 @@ export function validateGitRef(ref: string): void {
   ) {
     throw new FailClosed(400, "invalid_workflow_input", `unsafe workflow ref: ${ref}`);
   }
+}
+
+export function normalizeRepoPath(rawPath: string): string {
+  const trimmed = rawPath.trim().replace(/^\/+/, "");
+  if (!trimmed || trimmed.includes("\0") || trimmed.includes("\\")) {
+    throw new FailClosed(400, "invalid_path", "repository file path is invalid");
+  }
+  const segments = trimmed.split("/");
+  if (segments.some((s) => s === "" || s === "." || s === "..")) {
+    throw new FailClosed(400, "invalid_path", "repository file path must not contain empty or traversal segments");
+  }
+  return segments.join("/");
+}
+
+function decodeBase64Utf8(b64: string): string {
+  const cleaned = b64.replace(/\s+/g, "");
+  const bin = atob(cleaned);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 }
 
 export function validateWorkflowDispatch(input: GitHubDispatchWorkflowInput): void {
@@ -370,12 +401,21 @@ export interface GitHubPullRequestDiffSummary {
   files: GitHubDiffFile[];
 }
 
+export interface GitHubCredentialIdentity {
+  legKey: string;
+  kind: "github_app" | "personal";
+  appSlug?: GitHubAppSlug;
+  installationId?: number | null;
+  actor: string;
+}
+
 export interface GitHubReadMeta {
   source: "github_live" | "github_cache";
   stale: boolean;
   generatedAt: string;
   etag: string | null;
   rateLimit: GitHubRateLimit | null;
+  identity?: GitHubCredentialIdentity;
 }
 
 export interface GitHubReadResult<T> {
@@ -406,6 +446,174 @@ export interface GitHubListIssuesOpts extends GitHubListOpts {
   state?: "open" | "closed" | "all";
 }
 
+export interface GitHubListCommitsOpts extends GitHubListOpts {
+  sha?: string;
+  path?: string;
+}
+
+export interface GitHubFileContentOpts {
+  ref?: string;
+  maxBytes?: number;
+  bypassCache?: boolean;
+}
+
+export interface GitHubCommitSummary {
+  sha: string;
+  message: string;
+  authorName: string | null;
+  authorLogin: string | null;
+  authorDate: string | null;
+  htmlUrl: string | null;
+  parents: string[];
+}
+
+export interface GitHubCommitDetail extends GitHubCommitSummary {
+  stats: { additions: number; deletions: number; total: number } | null;
+  files: GitHubDiffFile[];
+  truncated: boolean;
+}
+
+export interface GitHubFileContent {
+  path: string;
+  ref: string | null;
+  sha: string;
+  size: number;
+  encoding: "utf-8" | "base64" | "none";
+  content: string;
+  truncated: boolean;
+}
+
+export interface GitHubIssueComment {
+  id: number;
+  body: string;
+  author: string | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  htmlUrl: string | null;
+}
+
+export interface GitHubPullRequestComment {
+  id: number;
+  body: string;
+  author: string | null;
+  path: string | null;
+  line: number | null;
+  side: string | null;
+  commitId: string | null;
+  inReplyToId: number | null;
+  createdAt: string | null;
+  updatedAt: string | null;
+  htmlUrl: string | null;
+}
+
+export interface GitHubPullRequestReview {
+  id: number;
+  state: string;
+  body: string;
+  author: string | null;
+  commitId: string | null;
+  submittedAt: string | null;
+  htmlUrl: string | null;
+}
+
+export interface GitHubCheckRun {
+  id: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  headSha: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  htmlUrl: string | null;
+  outputTitle: string | null;
+  outputSummary: string | null;
+}
+
+export interface GitHubCommitStatus {
+  context: string;
+  state: string;
+  description: string | null;
+  targetUrl: string | null;
+  updatedAt: string | null;
+}
+
+export interface GitHubChecksSummary {
+  ref: string;
+  combinedState: string | null;
+  totalCount: number;
+  checkRuns: GitHubCheckRun[];
+  statuses: GitHubCommitStatus[];
+}
+
+export interface GitHubIssueGraphRef {
+  number: number;
+  repo: string;
+  title: string | null;
+  state: string | null;
+  htmlUrl: string | null;
+}
+
+export interface GitHubIssueGraph {
+  number: number;
+  parent: GitHubIssueGraphRef | null;
+  subIssues: GitHubIssueGraphRef[];
+  blockedBy: GitHubIssueGraphRef[];
+  blocking: GitHubIssueGraphRef[];
+}
+
+export interface GitHubWorkflowRunArtifact {
+  id: number;
+  name: string;
+  sizeInBytes: number;
+  expired: boolean;
+  createdAt: string | null;
+  updatedAt: string | null;
+  expiresAt: string | null;
+  workflowRunId: number | null;
+  workflowRunHeadSha: string | null;
+}
+
+export interface GitHubCreateIssueInput {
+  title: string;
+  body?: string;
+  labels?: string[];
+}
+
+export interface GitHubUpdateIssueInput {
+  title?: string;
+  body?: string;
+  state?: "open" | "closed";
+  stateReason?: "completed" | "not_planned" | "reopened";
+  labels?: string[];
+}
+
+export interface GitHubIssueMutationResult extends GitHubItem {
+  identity?: GitHubCredentialIdentity;
+}
+
+export interface GitHubCommentResult {
+  url: string;
+  id?: number;
+  identity?: GitHubCredentialIdentity;
+}
+
+export interface GitHubCreatePullRequestReviewInput {
+  expectedHeadSha: string;
+  event: "APPROVE" | "REQUEST_CHANGES" | "COMMENT";
+  body?: string;
+}
+
+export interface GitHubPullRequestReviewResult {
+  id: number | null;
+  state: string;
+  body: string;
+  author: string | null;
+  commitId: string | null;
+  submittedAt: string | null;
+  htmlUrl: string | null;
+  identity?: GitHubCredentialIdentity;
+}
+
 export interface GitHubCreatePullRequestInput {
   title: string;
   body: string;
@@ -432,12 +640,17 @@ export interface GitHubMergeResult {
   message: string;
   readbackConfirmed: boolean;
   pr: GitHubPullRequestDetail;
+  identity?: GitHubCredentialIdentity;
 }
 
 export interface GitHubDispatchWorkflowInput {
   workflowId: string;
   ref: string;
   inputs?: Record<string, string>;
+  /** Optional bounded window (ms) to match the dispatched run + jobs. */
+  pollForRunMs?: number;
+  /** Optional poll interval (ms) while matching the dispatched run. */
+  pollIntervalMs?: number;
 }
 
 export interface GitHubDispatchWorkflowResult {
@@ -447,6 +660,10 @@ export interface GitHubDispatchWorkflowResult {
   ref: string;
   runId: number | null;
   runUrl: string | null;
+  jobIds?: number[];
+  headSha?: string | null;
+  matchStatus?: "matched" | "pending";
+  identity?: GitHubCredentialIdentity;
 }
 
 export interface GitHubWorkflowRun {
@@ -576,6 +793,17 @@ export class KvEtagCache implements GitHubEtagCache {
 
 export interface GitHubMcpSurface {
   listBranches(repo: string, opts?: GitHubListOpts): Promise<GitHubPaginatedResult<GitHubBranch>>;
+  listCommits(repo: string, opts?: GitHubListCommitsOpts): Promise<GitHubPaginatedResult<GitHubCommitSummary>>;
+  getCommit(
+    repo: string,
+    ref: string,
+    opts?: { bypassCache?: boolean },
+  ): Promise<GitHubReadResult<GitHubCommitDetail | null>>;
+  getFileContent(
+    repo: string,
+    path: string,
+    opts?: GitHubFileContentOpts,
+  ): Promise<GitHubReadResult<GitHubFileContent | null>>;
   listPullRequests(repo: string, opts?: GitHubListPullsOpts): Promise<GitHubPaginatedResult<GitHubPullRequestSummary>>;
   getPullRequest(
     repo: string,
@@ -587,15 +815,58 @@ export interface GitHubMcpSurface {
     number: number,
     opts?: { bypassCache?: boolean },
   ): Promise<GitHubReadResult<GitHubPullRequestDiffSummary | null>>;
+  listPullRequestComments(
+    repo: string,
+    number: number,
+    opts?: GitHubListOpts,
+  ): Promise<GitHubPaginatedResult<GitHubPullRequestComment>>;
+  listPullRequestReviews(
+    repo: string,
+    number: number,
+    opts?: GitHubListOpts,
+  ): Promise<GitHubPaginatedResult<GitHubPullRequestReview>>;
+  listCheckRuns(
+    repo: string,
+    ref: string,
+    opts?: GitHubListOpts,
+  ): Promise<GitHubReadResult<GitHubChecksSummary | null>>;
   listIssues(repo: string, opts?: GitHubListIssuesOpts): Promise<GitHubPaginatedResult<GitHubItem>>;
+  getIssue(
+    repo: string,
+    number: number,
+    opts?: { bypassCache?: boolean },
+  ): Promise<GitHubReadResult<GitHubItem | null>>;
+  listIssueCommentsMcp(
+    repo: string,
+    number: number,
+    opts?: GitHubListOpts,
+  ): Promise<GitHubPaginatedResult<GitHubIssueComment>>;
+  getIssueGraph(
+    repo: string,
+    number: number,
+    opts?: { bypassCache?: boolean },
+  ): Promise<GitHubReadResult<GitHubIssueGraph | null>>;
+  listWorkflowRunArtifacts(
+    repo: string,
+    runId: number,
+    opts?: GitHubListOpts,
+  ): Promise<GitHubPaginatedResult<GitHubWorkflowRunArtifact>>;
   getRateLimit(): Promise<GitHubRateLimit>;
+  createIssue(repo: string, input: GitHubCreateIssueInput): Promise<GitHubIssueMutationResult>;
+  updateIssue(repo: string, number: number, input: GitHubUpdateIssueInput): Promise<GitHubIssueMutationResult>;
+  postIssueCommentMcp(repo: string, number: number, body: string): Promise<GitHubCommentResult>;
   createPullRequest(repo: string, input: GitHubCreatePullRequestInput): Promise<GitHubPullRequestDetail>;
   updatePullRequest(
     repo: string,
     number: number,
     input: GitHubUpdatePullRequestInput,
   ): Promise<GitHubPullRequestDetail>;
-  postPullRequestComment(repo: string, number: number, body: string): Promise<{ url: string; id?: number }>;
+  postPullRequestComment(repo: string, number: number, body: string): Promise<GitHubCommentResult>;
+  createPullRequestReview(
+    repo: string,
+    number: number,
+    input: GitHubCreatePullRequestReviewInput,
+  ): Promise<GitHubPullRequestReviewResult>;
   mergePullRequest(repo: string, number: number, input: GitHubMergePullRequestInput): Promise<GitHubMergeResult>;
   dispatchWorkflow(repo: string, input: GitHubDispatchWorkflowInput): Promise<GitHubDispatchWorkflowResult>;
   getWorkflowRun(repo: string, runId: number): Promise<GitHubWorkflowRun | null>;
@@ -900,9 +1171,17 @@ export class FixtureGitHubWriter
   // --- Hosted MCP GitHub App surface (#32235: F23, F24, F25) ---
 
   private readonly branches = new Map<string, GitHubBranch[]>();
+  private readonly commits = new Map<string, GitHubCommitDetail[]>();
+  private readonly files = new Map<string, GitHubFileContent>();
   private readonly pullRequests = new Map<string, GitHubPullRequestDetail>();
   private readonly prDiffs = new Map<string, GitHubPullRequestDiffSummary>();
+  private readonly prComments = new Map<string, GitHubPullRequestComment[]>();
+  private readonly prReviews = new Map<string, GitHubPullRequestReview[]>();
+  private readonly issueCommentsMcp = new Map<string, GitHubIssueComment[]>();
+  private readonly checkSummaries = new Map<string, GitHubChecksSummary>();
+  private readonly issueGraphs = new Map<string, GitHubIssueGraph>();
   private readonly workflowRuns = new Map<string, GitHubWorkflowRun>();
+  private readonly workflowArtifacts = new Map<string, GitHubWorkflowRunArtifact[]>();
   private readonly workflowLogs = new Map<string, GitHubWorkflowRunLogsSummary>();
   readonly dispatchedWorkflows: { repo: string; input: GitHubDispatchWorkflowInput }[] = [];
   fixtureRateLimit: GitHubRateLimit = {
@@ -912,6 +1191,15 @@ export class FixtureGitHubWriter
     used: 500,
   };
   private workflowRunCounter = 1000;
+  private reviewCounter = 0;
+
+  private readonly fixtureIdentity: GitHubCredentialIdentity = {
+    legKey: "fixture",
+    kind: "github_app",
+    appSlug: "fleet",
+    installationId: 0,
+    actor: "fixture-app[bot]",
+  };
 
   seedBranch(repo: string, branch: GitHubBranch): void {
     const list = this.branches.get(repo) ?? [];
@@ -919,6 +1207,25 @@ export class FixtureGitHubWriter
     if (idx >= 0) list[idx] = { ...branch };
     else list.push({ ...branch });
     this.branches.set(repo, list);
+  }
+
+  seedCommit(repo: string, commit: GitHubCommitDetail): void {
+    const list = this.commits.get(repo) ?? [];
+    const idx = list.findIndex((c) => c.sha === commit.sha);
+    const copy: GitHubCommitDetail = {
+      ...commit,
+      parents: [...commit.parents],
+      stats: commit.stats ? { ...commit.stats } : null,
+      files: commit.files.map((f) => ({ ...f })),
+    };
+    if (idx >= 0) list[idx] = copy;
+    else list.push(copy);
+    this.commits.set(repo, list);
+  }
+
+  seedFileContent(repo: string, file: GitHubFileContent): void {
+    const key = `${repo}#${file.ref ?? ""}#${file.path}`;
+    this.files.set(key, { ...file });
   }
 
   seedPullRequest(repo: string, pr: GitHubPullRequestDetail): GitHubPullRequestDetail {
@@ -933,8 +1240,54 @@ export class FixtureGitHubWriter
     this.prDiffs.set(`${repo}#${diff.number}`, { ...diff, files: diff.files.map((f) => ({ ...f })) });
   }
 
+  seedPullRequestComment(repo: string, number: number, comment: GitHubPullRequestComment): void {
+    const key = `${repo}#${number}`;
+    const list = this.prComments.get(key) ?? [];
+    list.push({ ...comment });
+    this.prComments.set(key, list);
+  }
+
+  seedPullRequestReview(repo: string, number: number, review: GitHubPullRequestReview): void {
+    const key = `${repo}#${number}`;
+    const list = this.prReviews.get(key) ?? [];
+    list.push({ ...review });
+    this.prReviews.set(key, list);
+  }
+
+  seedIssueCommentMcp(repo: string, number: number, comment: GitHubIssueComment): void {
+    const key = `${repo}#${number}`;
+    const list = this.issueCommentsMcp.get(key) ?? [];
+    list.push({ ...comment });
+    this.issueCommentsMcp.set(key, list);
+  }
+
+  seedChecks(repo: string, summary: GitHubChecksSummary): void {
+    this.checkSummaries.set(`${repo}#${summary.ref}`, {
+      ...summary,
+      checkRuns: summary.checkRuns.map((r) => ({ ...r })),
+      statuses: summary.statuses.map((s) => ({ ...s })),
+    });
+  }
+
+  seedIssueGraph(repo: string, graph: GitHubIssueGraph): void {
+    this.issueGraphs.set(`${repo}#${graph.number}`, {
+      number: graph.number,
+      parent: graph.parent ? { ...graph.parent } : null,
+      subIssues: graph.subIssues.map((i) => ({ ...i })),
+      blockedBy: graph.blockedBy.map((i) => ({ ...i })),
+      blocking: graph.blocking.map((i) => ({ ...i })),
+    });
+  }
+
   seedWorkflowRun(repo: string, run: GitHubWorkflowRun): void {
     this.workflowRuns.set(`${repo}#${run.id}`, { ...run });
+  }
+
+  seedWorkflowArtifacts(repo: string, runId: number, artifacts: GitHubWorkflowRunArtifact[]): void {
+    this.workflowArtifacts.set(
+      `${repo}#${runId}`,
+      artifacts.map((a) => ({ ...a })),
+    );
   }
 
   seedWorkflowLogs(repo: string, summary: GitHubWorkflowRunLogsSummary): void {
@@ -948,6 +1301,7 @@ export class FixtureGitHubWriter
       generatedAt: new Date().toISOString(),
       etag: null,
       rateLimit: { ...this.fixtureRateLimit },
+      identity: { ...this.fixtureIdentity },
     };
   }
 
@@ -959,6 +1313,73 @@ export class FixtureGitHubWriter
     const start = (page - 1) * perPage;
     const slice = all.slice(start, start + perPage);
     return { items: slice, page, perPage, hasNext: start + perPage < all.length, meta: this.fixtureMeta() };
+  }
+
+  async listCommits(
+    repo: string,
+    opts: GitHubListCommitsOpts = {},
+  ): Promise<GitHubPaginatedResult<GitHubCommitSummary>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const all: GitHubCommitSummary[] = (this.commits.get(repo) ?? []).map((c) => {
+      const { stats: _s, files: _f, truncated: _t, ...summary } = c;
+      void _s;
+      void _f;
+      void _t;
+      return { ...summary, parents: [...summary.parents] };
+    });
+    const start = (page - 1) * perPage;
+    const slice = all.slice(start, start + perPage);
+    return { items: slice, page, perPage, hasNext: start + perPage < all.length, meta: this.fixtureMeta() };
+  }
+
+  async getCommit(
+    repo: string,
+    ref: string,
+    _opts: { bypassCache?: boolean } = {},
+  ): Promise<GitHubReadResult<GitHubCommitDetail | null>> {
+    void _opts;
+    validateRepoName(repo);
+    validateGitRef(ref);
+    const found = (this.commits.get(repo) ?? []).find((c) => c.sha === ref || c.sha.startsWith(ref));
+    return {
+      data: found
+        ? {
+            ...found,
+            parents: [...found.parents],
+            stats: found.stats ? { ...found.stats } : null,
+            files: found.files.map((f) => ({ ...f })),
+          }
+        : null,
+      meta: this.fixtureMeta(),
+    };
+  }
+
+  async getFileContent(
+    repo: string,
+    path: string,
+    opts: GitHubFileContentOpts = {},
+  ): Promise<GitHubReadResult<GitHubFileContent | null>> {
+    validateRepoName(repo);
+    const cleanPath = normalizeRepoPath(path);
+    if (opts.ref !== undefined) validateGitRef(opts.ref);
+    const maxBytes = Math.min(
+      MAX_FILE_CONTENT_BYTES,
+      Math.max(1, Math.floor(opts.maxBytes ?? DEFAULT_FILE_CONTENT_MAX_BYTES)),
+    );
+    const found = this.files.get(`${repo}#${opts.ref ?? ""}#${cleanPath}`) ?? this.files.get(`${repo}##${cleanPath}`);
+    if (!found) return { data: null, meta: this.fixtureMeta() };
+    const trunc = truncateUtf8(found.content, maxBytes);
+    return {
+      data: {
+        ...found,
+        ref: opts.ref ?? found.ref,
+        content: trunc.text,
+        truncated: found.truncated || trunc.truncated,
+      },
+      meta: this.fixtureMeta(),
+    };
   }
 
   async listPullRequests(
@@ -1008,6 +1429,55 @@ export class FixtureGitHubWriter
     return { data: diff ? { ...diff, files: diff.files.map((f) => ({ ...f })) } : null, meta: this.fixtureMeta() };
   }
 
+  async listPullRequestComments(
+    repo: string,
+    number: number,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<GitHubPullRequestComment>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const all = (this.prComments.get(`${repo}#${number}`) ?? []).map((c) => ({ ...c }));
+    const start = (page - 1) * perPage;
+    const slice = all.slice(start, start + perPage);
+    return { items: slice, page, perPage, hasNext: start + perPage < all.length, meta: this.fixtureMeta() };
+  }
+
+  async listPullRequestReviews(
+    repo: string,
+    number: number,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<GitHubPullRequestReview>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const all = (this.prReviews.get(`${repo}#${number}`) ?? []).map((r) => ({ ...r }));
+    const start = (page - 1) * perPage;
+    const slice = all.slice(start, start + perPage);
+    return { items: slice, page, perPage, hasNext: start + perPage < all.length, meta: this.fixtureMeta() };
+  }
+
+  async listCheckRuns(
+    repo: string,
+    ref: string,
+    _opts: GitHubListOpts = {},
+  ): Promise<GitHubReadResult<GitHubChecksSummary | null>> {
+    void _opts;
+    validateRepoName(repo);
+    validateGitRef(ref);
+    const found = this.checkSummaries.get(`${repo}#${ref}`);
+    return {
+      data: found
+        ? {
+            ...found,
+            checkRuns: found.checkRuns.map((r) => ({ ...r })),
+            statuses: found.statuses.map((s) => ({ ...s })),
+          }
+        : null,
+      meta: this.fixtureMeta(),
+    };
+  }
+
   async listIssues(repo: string, opts: GitHubListIssuesOpts = {}): Promise<GitHubPaginatedResult<GitHubItem>> {
     validateRepoName(repo);
     const state = opts.state ?? "open";
@@ -1022,8 +1492,151 @@ export class FixtureGitHubWriter
     return { items: slice, page, perPage, hasNext: start + perPage < all.length, meta: this.fixtureMeta() };
   }
 
+  async getIssue(
+    repo: string,
+    number: number,
+    _opts: { bypassCache?: boolean } = {},
+  ): Promise<GitHubReadResult<GitHubItem | null>> {
+    void _opts;
+    validateRepoName(repo);
+    const found = await this.getItem(repo, "issue", number);
+    return { data: found, meta: this.fixtureMeta() };
+  }
+
+  async listIssueCommentsMcp(
+    repo: string,
+    number: number,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<GitHubIssueComment>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const explicit = this.issueCommentsMcp.get(`${repo}#${number}`);
+    const all: GitHubIssueComment[] = explicit
+      ? explicit.map((c) => ({ ...c }))
+      : this.comments
+          .filter((c) => c.repo === repo && c.number === number)
+          .map((c, idx) => ({
+            id: idx + 1,
+            body: c.body,
+            author: this.fixtureIdentity.actor,
+            createdAt: null,
+            updatedAt: null,
+            htmlUrl: c.url,
+          }));
+    const start = (page - 1) * perPage;
+    const slice = all.slice(start, start + perPage);
+    return { items: slice, page, perPage, hasNext: start + perPage < all.length, meta: this.fixtureMeta() };
+  }
+
+  async getIssueGraph(
+    repo: string,
+    number: number,
+    _opts: { bypassCache?: boolean } = {},
+  ): Promise<GitHubReadResult<GitHubIssueGraph | null>> {
+    void _opts;
+    validateRepoName(repo);
+    const graph = this.issueGraphs.get(`${repo}#${number}`);
+    if (graph) {
+      return {
+        data: {
+          number: graph.number,
+          parent: graph.parent ? { ...graph.parent } : null,
+          subIssues: graph.subIssues.map((i) => ({ ...i })),
+          blockedBy: graph.blockedBy.map((i) => ({ ...i })),
+          blocking: graph.blocking.map((i) => ({ ...i })),
+        },
+        meta: this.fixtureMeta(),
+      };
+    }
+    const issue = await this.getItem(repo, "issue", number);
+    if (!issue) return { data: null, meta: this.fixtureMeta() };
+    return {
+      data: { number, parent: null, subIssues: [], blockedBy: [], blocking: [] },
+      meta: this.fixtureMeta(),
+    };
+  }
+
+  async listWorkflowRunArtifacts(
+    repo: string,
+    runId: number,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<GitHubWorkflowRunArtifact>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const all = (this.workflowArtifacts.get(`${repo}#${runId}`) ?? []).map((a) => ({ ...a }));
+    const start = (page - 1) * perPage;
+    const slice = all.slice(start, start + perPage);
+    return { items: slice, page, perPage, hasNext: start + perPage < all.length, meta: this.fixtureMeta() };
+  }
+
   async getRateLimit(): Promise<GitHubRateLimit> {
     return { ...this.fixtureRateLimit };
+  }
+
+  async createIssue(repo: string, input: GitHubCreateIssueInput): Promise<GitHubIssueMutationResult> {
+    validateRepoName(repo);
+    const created = await this.createItem({
+      repo,
+      kind: "issue",
+      title: input.title,
+      body: input.body ?? "",
+    });
+    const nowIso = new Date().toISOString();
+    const facts: Partial<GitHubItem> = {
+      title: input.title,
+      state: "open",
+      labels: input.labels ? [...input.labels] : [],
+      authorLogin: this.fixtureIdentity.actor,
+      createdAt: nowIso,
+    };
+    this.facts.set(this.factKey(repo, "issue", created.number), facts);
+    if (input.labels && input.labels.length > 0) {
+      await this.editIssueLabels(repo, created.number, input.labels, []);
+    }
+    const item = await this.getItem(repo, "issue", created.number);
+    return { ...item!, identity: { ...this.fixtureIdentity } };
+  }
+
+  async updateIssue(repo: string, number: number, input: GitHubUpdateIssueInput): Promise<GitHubIssueMutationResult> {
+    validateRepoName(repo);
+    const item = this.items.find((i) => i.repo === repo && i.kind === "issue" && i.number === number);
+    if (!item) throw new FailClosed(404, "issue_not_found", `issue ${repo}#${number} not found`);
+    const facts = this.facts.get(this.factKey(repo, "issue", number)) ?? {};
+    if (input.title !== undefined) {
+      item.title = input.title;
+      facts.title = input.title;
+    }
+    if (input.body !== undefined) {
+      item.body = input.body;
+    }
+    if (input.state !== undefined) {
+      facts.state = input.state;
+    }
+    if (input.labels !== undefined) {
+      facts.labels = [...input.labels];
+    }
+    this.facts.set(this.factKey(repo, "issue", number), facts);
+    return { ...this.toItem(item), identity: { ...this.fixtureIdentity } };
+  }
+
+  async postIssueCommentMcp(repo: string, number: number, body: string): Promise<GitHubCommentResult> {
+    validateRepoName(repo);
+    const res = await this.postIssueComment(repo, number, body);
+    const id = this.commentCounter;
+    const nowIso = new Date().toISOString();
+    const list = this.issueCommentsMcp.get(`${repo}#${number}`) ?? [];
+    list.push({
+      id,
+      body,
+      author: this.fixtureIdentity.actor,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      htmlUrl: res.url,
+    });
+    this.issueCommentsMcp.set(`${repo}#${number}`, list);
+    return { url: res.url, id, identity: { ...this.fixtureIdentity } };
   }
 
   async createPullRequest(repo: string, input: GitHubCreatePullRequestInput): Promise<GitHubPullRequestDetail> {
@@ -1076,10 +1689,46 @@ export class FixtureGitHubWriter
     return { ...pr, labels: [...pr.labels] };
   }
 
-  async postPullRequestComment(repo: string, number: number, body: string): Promise<{ url: string; id?: number }> {
+  async postPullRequestComment(repo: string, number: number, body: string): Promise<GitHubCommentResult> {
     validateRepoName(repo);
     const res = await this.postIssueComment(repo, number, body);
-    return { url: res.url, id: this.commentCounter };
+    return { url: res.url, id: this.commentCounter, identity: { ...this.fixtureIdentity } };
+  }
+
+  async createPullRequestReview(
+    repo: string,
+    number: number,
+    input: GitHubCreatePullRequestReviewInput,
+  ): Promise<GitHubPullRequestReviewResult> {
+    validateRepoName(repo);
+    if (!SHA_HEX_RE.test(input.expectedHeadSha)) {
+      throw new FailClosed(400, "invalid_head_sha", "expectedHeadSha must be a 40-char hex SHA");
+    }
+    const pr = this.pullRequests.get(`${repo}#${number}`);
+    if (!pr) throw new FailClosed(404, "pr_not_found", `pull request ${repo}#${number} not found`);
+    if (pr.headSha !== input.expectedHeadSha) {
+      throw new FailClosed(
+        409,
+        "head_sha_mismatch",
+        `PR ${repo}#${number} head SHA ${pr.headSha} does not match expected ${input.expectedHeadSha}`,
+      );
+    }
+    this.reviewCounter += 1;
+    const id = this.reviewCounter;
+    const state =
+      input.event === "APPROVE" ? "APPROVED" : input.event === "REQUEST_CHANGES" ? "CHANGES_REQUESTED" : "COMMENTED";
+    const nowIso = new Date().toISOString();
+    const review: GitHubPullRequestReview = {
+      id,
+      state,
+      body: input.body ?? "",
+      author: this.fixtureIdentity.actor,
+      commitId: input.expectedHeadSha,
+      submittedAt: nowIso,
+      htmlUrl: `https://github.com/${repo}/pull/${number}#pullrequestreview-${id}`,
+    };
+    this.seedPullRequestReview(repo, number, review);
+    return { ...review, identity: { ...this.fixtureIdentity } };
   }
 
   async mergePullRequest(repo: string, number: number, input: GitHubMergePullRequestInput): Promise<GitHubMergeResult> {
@@ -1114,6 +1763,7 @@ export class FixtureGitHubWriter
       message: "Pull Request successfully merged",
       readbackConfirmed: true,
       pr: { ...pr, labels: [...pr.labels] },
+      identity: { ...this.fixtureIdentity },
     };
   }
 
@@ -1127,13 +1777,14 @@ export class FixtureGitHubWriter
     this.workflowRunCounter += 1;
     const runId = this.workflowRunCounter;
     const runUrl = `https://github.com/${repo}/actions/runs/${runId}`;
+    const headSha = /^[0-9a-f]{40}$/i.test(input.ref) ? input.ref : null;
     this.workflowRuns.set(`${repo}#${runId}`, {
       id: runId,
       name: input.workflowId,
       status: "queued",
       conclusion: null,
-      headSha: /^[0-9a-f]{40}$/i.test(input.ref) ? input.ref : null,
-      headBranch: /^[0-9a-f]{40}$/i.test(input.ref) ? null : input.ref,
+      headSha,
+      headBranch: headSha ? null : input.ref,
       htmlUrl: runUrl,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -1146,6 +1797,10 @@ export class FixtureGitHubWriter
       ref: input.ref,
       runId,
       runUrl,
+      jobIds: [],
+      headSha,
+      matchStatus: "matched",
+      identity: { ...this.fixtureIdentity },
     };
   }
 
@@ -1181,6 +1836,12 @@ export interface AppRotationOptions {
 }
 
 const GITHUB_API = "https://api.github.com";
+/** GitHub 403s any request without a User-Agent ("Request forbidden
+ * by administrative rules"), and the Workers runtime's fetch sends
+ * none — the #32398 live proof's token exchanges all failed 403
+ * until this header was set on every GitHub call (the bridge door
+ * already sends the same value, src/bridge.ts). */
+const GITHUB_USER_AGENT = "fleet-hosted";
 /** App JWTs may live at most 10 minutes; mint at 9, backdate iat a
  * minute for clock drift (GitHub's documented practice). */
 const APP_JWT_TTL_SECONDS = 540;
@@ -1204,13 +1865,106 @@ interface InstallationTokenRefusal {
   refusalStatus: number;
 }
 
+interface AppCredentialLeg {
+  legKey: string;
+  kind: "github_app";
+  appSlug: GitHubAppSlug;
+  appId: string;
+  privateKeyPkcs8: Uint8Array;
+  installationId: number;
+  actor: string;
+}
+
+interface PersonalCredentialLeg {
+  legKey: string;
+  kind: "personal";
+  token: string;
+  actor: string;
+}
+
+type CredentialLeg = AppCredentialLeg | PersonalCredentialLeg;
+
+function isPoolConfig(config: GitHubAppConfig | GitHubCredentialPoolConfig): config is GitHubCredentialPoolConfig {
+  return "apps" in config && Array.isArray((config as GitHubCredentialPoolConfig).apps);
+}
+
+function normalizeToPool(config: GitHubAppConfig | GitHubCredentialPoolConfig): GitHubCredentialPoolConfig {
+  if (isPoolConfig(config)) return config;
+  return {
+    order: [...DEFAULT_GITHUB_POOL_ORDER],
+    apps: [{ slug: "fleet", ...config }],
+    personal: null,
+  };
+}
+
+function buildOrderedLegs(pool: GitHubCredentialPoolConfig): CredentialLeg[] {
+  const legsBySlot = new Map<string, CredentialLeg[]>();
+  for (const app of pool.apps) {
+    const list = legsBySlot.get(app.slug) ?? [];
+    for (const installationId of app.installationIds) {
+      list.push({
+        legKey: `app:${app.slug}:${installationId}`,
+        kind: "github_app",
+        appSlug: app.slug,
+        appId: app.appId,
+        privateKeyPkcs8: app.privateKeyPkcs8,
+        installationId,
+        actor: `app:${app.slug}[bot]`,
+      });
+    }
+    legsBySlot.set(app.slug, list);
+  }
+  if (pool.personal) {
+    legsBySlot.set("personal", [
+      {
+        legKey: "personal",
+        kind: "personal",
+        token: pool.personal.token,
+        actor: pool.personal.actor,
+      },
+    ]);
+  }
+  const ordered: CredentialLeg[] = [];
+  const seen = new Set<string>();
+  const slots = pool.order.length > 0 ? pool.order : [...DEFAULT_GITHUB_POOL_ORDER];
+  for (const slot of slots) {
+    if (seen.has(slot)) continue;
+    seen.add(slot);
+    const slotLegs = legsBySlot.get(slot);
+    if (slotLegs) ordered.push(...slotLegs);
+  }
+  for (const slot of DEFAULT_GITHUB_POOL_ORDER) {
+    if (seen.has(slot)) continue;
+    seen.add(slot);
+    const slotLegs = legsBySlot.get(slot);
+    if (slotLegs) ordered.push(...slotLegs);
+  }
+  return ordered;
+}
+
+function identityForLeg(leg: CredentialLeg): GitHubCredentialIdentity {
+  if (leg.kind === "personal") {
+    return {
+      legKey: leg.legKey,
+      kind: "personal",
+      actor: leg.actor,
+    };
+  }
+  return {
+    legKey: leg.legKey,
+    kind: "github_app",
+    appSlug: leg.appSlug,
+    installationId: leg.installationId,
+    actor: leg.actor,
+  };
+}
+
 /**
- * The hosted rotation point: creates issues/PRs with fleet App
- * installation tokens, failing over across the configured
- * installations on rate-limit / permission refusals (the native
- * rotation's rule). Construction takes the parsed App configuration
- * and an optional fetch (tests inject a fake; the Worker uses the
- * platform fetch).
+ * The hosted rotation point: performs GitHub calls across the ordered
+ * credential pool (`fleet` → `devtoday` → `backup` → `personal` last).
+ * Construction accepts either a legacy single-App `GitHubAppConfig` or
+ * a `GitHubCredentialPoolConfig`, plus an optional fetch (tests inject
+ * a fake; the Worker uses the platform fetch).
  */
 export class AppRotationGitHubWriter
   implements
@@ -1221,64 +1975,89 @@ export class AppRotationGitHubWriter
     GitHubProjectSurface,
     GitHubMcpSurface
 {
-  private readonly config: GitHubAppConfig;
+  private readonly legs: CredentialLeg[];
   private readonly fetchFn: FetchFn;
   private readonly now: () => number;
   private readonly cache: GitHubEtagCache;
   private readonly sleepFn: ((ms: number) => Promise<void>) | null;
   private readonly maxBackoffMs: number;
-  private appKey: Promise<CryptoKey> | null = null;
-  private readonly tokens = new Map<number, CachedToken>();
-  private readonly cooldowns = new Map<number, number>();
+  private readonly appKeys = new Map<string, Promise<CryptoKey>>();
+  private readonly tokens = new Map<string, CachedToken>();
+  private readonly cooldowns = new Map<string, number>();
   private lastRateLimit: GitHubRateLimit | null = null;
 
-  constructor(config: GitHubAppConfig, fetchFn?: FetchFn, now?: () => number, options: AppRotationOptions = {}) {
-    this.config = config;
-    this.fetchFn = fetchFn ?? ((url, init) => fetch(url, init));
+  constructor(
+    config: GitHubAppConfig | GitHubCredentialPoolConfig,
+    fetchFn?: FetchFn,
+    now?: () => number,
+    options: AppRotationOptions = {},
+  ) {
+    const pool = normalizeToPool(config);
+    this.legs = buildOrderedLegs(pool);
+    // Every GitHub call from this writer carries the User-Agent
+    // (see GITHUB_USER_AGENT): wrap the injected/default fetch once
+    // here so no call site can forget it.
+    const baseFetch = fetchFn ?? ((url, init) => fetch(url, init));
+    this.fetchFn = (url, init) => {
+      const headers = new Headers(init?.headers);
+      if (!headers.has("user-agent")) headers.set("user-agent", GITHUB_USER_AGENT);
+      return baseFetch(url, { ...init, headers });
+    };
     this.now = now ?? (() => Date.now());
     this.cache = options.cache ?? new MemoryEtagCache();
     this.sleepFn = options.sleepFn ?? null;
     this.maxBackoffMs = options.maxBackoffMs ?? 2000;
   }
 
-  private importAppKey(): Promise<CryptoKey> {
-    if (!this.appKey) {
-      this.appKey = crypto.subtle.importKey(
+  private importAppKey(leg: AppCredentialLeg): Promise<CryptoKey> {
+    const keyId = `${leg.appSlug}:${leg.appId}`;
+    let existing = this.appKeys.get(keyId);
+    if (!existing) {
+      existing = crypto.subtle.importKey(
         "pkcs8",
-        this.config.privateKeyPkcs8 as BufferSource,
+        leg.privateKeyPkcs8 as BufferSource,
         { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
         false,
         ["sign"],
       );
+      this.appKeys.set(keyId, existing);
     }
-    return this.appKey;
+    return existing;
   }
 
-  /** A short-lived App JWT (RS256) for the token exchange. */
-  async mintAppJwt(): Promise<string> {
+  /** A short-lived App JWT (RS256) for the token exchange. Defaults to
+   * the first configured App leg when called without arguments. */
+  async mintAppJwt(leg?: AppCredentialLeg): Promise<string> {
+    const target = leg ?? this.legs.find((l): l is AppCredentialLeg => l.kind === "github_app");
+    if (!target) {
+      throw new FailClosed(500, "github_app_not_configured", "no GitHub App leg configured for JWT minting");
+    }
     const nowSec = Math.floor(this.now() / 1000);
     const header = { alg: "RS256", typ: "JWT" };
     const payload = {
-      iss: this.config.appId,
+      iss: target.appId,
       iat: nowSec - APP_JWT_BACKDATE_SECONDS,
       exp: nowSec + APP_JWT_TTL_SECONDS,
     };
     const input = `${b64urlEncode(JSON.stringify(header))}.${b64urlEncode(JSON.stringify(payload))}`;
     const signature = await crypto.subtle.sign(
       "RSASSA-PKCS1-v1_5",
-      await this.importAppKey(),
+      await this.importAppKey(target),
       new TextEncoder().encode(input),
     );
     return `${input}.${b64urlEncode(new Uint8Array(signature))}`;
   }
 
-  private async installationToken(installationId: number): Promise<string | InstallationTokenRefusal> {
-    const cached = this.tokens.get(installationId);
+  private async legToken(leg: CredentialLeg, strictRateLimitOnly = false): Promise<string | InstallationTokenRefusal> {
+    if (leg.kind === "personal") {
+      return leg.token;
+    }
+    const cached = this.tokens.get(leg.legKey);
     if (cached && cached.expiresAtMs - this.now() > TOKEN_REFRESH_MARGIN_MS) {
       return cached.token;
     }
-    const jwt = await this.mintAppJwt();
-    const res = await this.fetchFn(`${GITHUB_API}/app/installations/${installationId}/access_tokens`, {
+    const jwt = await this.mintAppJwt(leg);
+    const res = await this.fetchFn(`${GITHUB_API}/app/installations/${leg.installationId}/access_tokens`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${jwt}`,
@@ -1288,13 +2067,16 @@ export class AppRotationGitHubWriter
     });
     if (res.status !== 201) {
       const bodyText = await res.text().catch(() => "");
-      if (this.isFailoverRefusal(res.status, res.headers, bodyText)) {
+      const canRotate = strictRateLimitOnly
+        ? this.isRateLimitRefusal(res.status, res.headers, bodyText)
+        : this.isFailoverRefusal(res.status, res.headers, bodyText);
+      if (canRotate) {
         return { refusalStatus: res.status };
       }
       throw new FailClosed(
-        502,
+        strictRateLimitOnly && (res.status === 401 || res.status === 403 || res.status === 422) ? res.status : 502,
         "github_token_exchange_failed",
-        `installation token exchange failed for installation ${installationId} (HTTP ${res.status})`,
+        `installation token exchange failed for ${leg.legKey} (HTTP ${res.status})`,
       );
     }
     let body: { token?: unknown; expires_at?: unknown };
@@ -1304,7 +2086,7 @@ export class AppRotationGitHubWriter
       throw new FailClosed(
         502,
         "github_token_exchange_failed",
-        `installation token exchange returned a malformed body for installation ${installationId}`,
+        `installation token exchange returned a malformed body for ${leg.legKey}`,
       );
     }
     const expiresAtMs = typeof body.expires_at === "string" ? Date.parse(body.expires_at) : Number.NaN;
@@ -1312,10 +2094,10 @@ export class AppRotationGitHubWriter
       throw new FailClosed(
         502,
         "github_token_exchange_failed",
-        `installation token exchange returned a malformed body for installation ${installationId}`,
+        `installation token exchange returned a malformed body for ${leg.legKey}`,
       );
     }
-    this.tokens.set(installationId, {
+    this.tokens.set(leg.legKey, {
       token: body.token,
       expiresAtMs,
     });
@@ -1324,7 +2106,8 @@ export class AppRotationGitHubWriter
 
   /** The native rotation's failover rule (#8887): rate-limit and
    * permission refusals move to the next token; other statuses are
-   * real failures and surface as-is. */
+   * real failures and surface as-is. Used only by legacy non-MCP paths;
+   * MCP paths use strict rate-limit-only rotation. */
   private isFailoverRefusal(status: number, headers: Headers, bodyText: string): boolean {
     if (status === 429) return true;
     if (status !== 403) return false;
@@ -1349,8 +2132,8 @@ export class AppRotationGitHubWriter
     }
 
     let lastStatus = 0;
-    for (const installationId of this.config.installationIds) {
-      const token = await this.installationToken(installationId);
+    for (const leg of this.legs) {
+      const token = await this.legToken(leg);
       if (typeof token !== "string") {
         lastStatus = token.refusalStatus;
         continue;
@@ -1400,8 +2183,8 @@ export class AppRotationGitHubWriter
   private async getThroughRotation(url: string): Promise<Response> {
     let lastStatus = 0;
     let lastNotFound: Response | null = null;
-    for (const installationId of this.config.installationIds) {
-      const token = await this.installationToken(installationId);
+    for (const leg of this.legs) {
+      const token = await this.legToken(leg);
       if (typeof token !== "string") {
         lastStatus = token.refusalStatus;
         continue;
@@ -1531,8 +2314,8 @@ export class AppRotationGitHubWriter
     errorCode: string,
   ): Promise<Response> {
     let lastStatus = 0;
-    for (const installationId of this.config.installationIds) {
-      const token = await this.installationToken(installationId);
+    for (const leg of this.legs) {
+      const token = await this.legToken(leg);
       if (typeof token !== "string") {
         lastStatus = token.refusalStatus;
         continue;
@@ -1652,8 +2435,8 @@ export class AppRotationGitHubWriter
     stage: string,
   ): Promise<Record<string, unknown>> {
     let lastStatus = 0;
-    for (const installationId of this.config.installationIds) {
-      const token = await this.installationToken(installationId);
+    for (const leg of this.legs) {
+      const token = await this.legToken(leg);
       if (typeof token !== "string") {
         lastStatus = token.refusalStatus;
         continue;
@@ -1921,23 +2704,23 @@ export class AppRotationGitHubWriter
     return lower.includes("rate limit") || lower.includes("secondary rate limit");
   }
 
-  private orderedInstallations(): number[] {
+  private orderedLegs(): CredentialLeg[] {
     const nowMs = this.now();
-    const ready: number[] = [];
-    const cooling: { id: number; until: number }[] = [];
-    for (const id of this.config.installationIds) {
-      const until = this.cooldowns.get(id) ?? 0;
-      if (until <= nowMs) ready.push(id);
-      else cooling.push({ id, until });
+    const ready: CredentialLeg[] = [];
+    const cooling: { leg: CredentialLeg; until: number }[] = [];
+    for (const leg of this.legs) {
+      const until = this.cooldowns.get(leg.legKey) ?? 0;
+      if (until <= nowMs) ready.push(leg);
+      else cooling.push({ leg, until });
     }
     cooling.sort((a, b) => a.until - b.until);
-    return [...ready, ...cooling.map((c) => c.id)];
+    return [...ready, ...cooling.map((c) => c.leg)];
   }
 
-  private recordCooldown(installationId: number, headers: Headers): number | null {
+  private recordCooldown(legKey: string, headers: Headers): number | null {
     const retryMs = parseRetryAfterMs(headers, this.now());
     if (retryMs !== null) {
-      this.cooldowns.set(installationId, this.now() + retryMs);
+      this.cooldowns.set(legKey, this.now() + retryMs);
     }
     return retryMs;
   }
@@ -1999,21 +2782,25 @@ export class AppRotationGitHubWriter
   ): Promise<{ status: number; bodyText: string; linkHeader: string | null; meta: GitHubReadMeta }> {
     const bypassCache = opts.bypassCache === true;
     const allowStaleFallback = opts.allowStaleFallback !== false;
-    const cached = bypassCache ? null : await this.cache.get(url);
 
     let lastStatus = 0;
     let sawRateLimit = false;
     let shortestRetryMs: number | null = null;
-    // #32398: a 404 from one installation is recorded, not returned —
-    // repository visibility is per-installation, so the rotation
-    // continues; only an all-installations 404 is the final answer.
+    let staleFallback: { cached: CachedHttpEntry; identity: GitHubCredentialIdentity } | null = null;
+    // #32398: a 404 from one leg is recorded, not returned —
+    // repository visibility is per-installation/credential, so the rotation
+    // continues; only an all-legs 404 is the final answer.
     let notFound: { status: number; bodyText: string; linkHeader: string | null; meta: GitHubReadMeta } | null = null;
 
-    for (const installationId of this.orderedInstallations()) {
-      const token = await this.installationToken(installationId);
+    for (const leg of this.orderedLegs()) {
+      const identity = identityForLeg(leg);
+      const cacheKey = `${leg.legKey}\n${url}`;
+      const legCached = bypassCache ? null : await this.cache.get(cacheKey);
+      const token = await this.legToken(leg, true);
       if (typeof token !== "string") {
         lastStatus = token.refusalStatus;
         if (token.refusalStatus === 429) sawRateLimit = true;
+        if (legCached && !staleFallback) staleFallback = { cached: legCached, identity };
         continue;
       }
       const headers: Record<string, string> = {
@@ -2021,23 +2808,24 @@ export class AppRotationGitHubWriter
         accept: "application/vnd.github+json",
         "x-github-api-version": "2022-11-28",
       };
-      if (cached?.etag && !bypassCache) {
-        headers["if-none-match"] = cached.etag;
+      if (legCached?.etag && !bypassCache) {
+        headers["if-none-match"] = legCached.etag;
       }
       const res = await this.fetchFn(url, { method: "GET", headers });
       const rl = this.recordRateLimit(res.headers);
 
-      if (res.status === 304 && cached) {
+      if (res.status === 304 && legCached) {
         return {
           status: 200,
-          bodyText: cached.bodyText,
-          linkHeader: cached.linkHeader,
+          bodyText: legCached.bodyText,
+          linkHeader: legCached.linkHeader,
           meta: {
             source: "github_cache",
             stale: false,
-            generatedAt: new Date(cached.cachedAtMs).toISOString(),
-            etag: cached.etag,
-            rateLimit: rl ?? cached.rateLimit ?? this.lastRateLimit,
+            generatedAt: new Date(legCached.cachedAtMs).toISOString(),
+            etag: legCached.etag,
+            rateLimit: rl ?? legCached.rateLimit ?? this.lastRateLimit,
+            identity,
           },
         };
       }
@@ -2046,7 +2834,7 @@ export class AppRotationGitHubWriter
         const etag = res.headers.get("etag");
         const linkHeader = res.headers.get("link");
         const nowMs = this.now();
-        await this.cache.set(url, {
+        await this.cache.set(cacheKey, {
           etag,
           status: 200,
           bodyText,
@@ -2064,6 +2852,7 @@ export class AppRotationGitHubWriter
             generatedAt: new Date(nowMs).toISOString(),
             etag,
             rateLimit: rl ?? this.lastRateLimit,
+            identity,
           },
         };
       }
@@ -2078,20 +2867,22 @@ export class AppRotationGitHubWriter
             generatedAt: new Date(this.now()).toISOString(),
             etag: null,
             rateLimit: rl ?? this.lastRateLimit,
+            identity,
           },
         };
         lastStatus = 404;
-        continue; // another installation may see this repo (#32398)
+        continue; // another leg may see this repo (#32398)
       }
       const bodyText = await res.text().catch(() => "");
       lastStatus = res.status;
-      // IC-3 / F23: MCP reads rotate ONLY on rate-limit refusals (429, or 403
-      // with rate-limit markers) and on repo-scoped 404s (#32398). Hard
-      // 401/403 (including "Resource not accessible by integration") and
-      // 422 fail closed without rotating.
+      // IC-3 / F23 / #32361: MCP reads rotate ONLY on rate-limit refusals (429,
+      // or 403 with rate-limit markers) and on repo-scoped 404s (#32398). Hard
+      // 401/403 (including "Resource not accessible by integration"), 405/409,
+      // and 422 fail closed without rotating.
       if (this.isRateLimitRefusal(res.status, res.headers, bodyText)) {
         sawRateLimit = true;
-        const retryMs = this.recordCooldown(installationId, res.headers);
+        if (legCached && !staleFallback) staleFallback = { cached: legCached, identity };
+        const retryMs = this.recordCooldown(leg.legKey, res.headers);
         if (retryMs !== null && (shortestRetryMs === null || retryMs < shortestRetryMs)) {
           shortestRetryMs = retryMs;
         }
@@ -2100,40 +2891,45 @@ export class AppRotationGitHubWriter
         }
         continue;
       }
+      const statusOut =
+        res.status === 401 || res.status === 403 || res.status === 405 || res.status === 409 || res.status === 422
+          ? res.status
+          : 502;
       throw new FailClosed(
-        res.status === 401 || res.status === 403 || res.status === 422 ? res.status : 502,
+        statusOut,
         "github_read_failed",
         `GitHub read failed (HTTP ${res.status}) and is not a rotation failover case`,
       );
     }
 
-    // #32398: every installation answered 404 (none rate-limited into
+    // #32398: every leg answered 404 (none rate-limited into
     // silence) — that IS a definitive answer, so it beats the stale
     // fallback; callers surface it (item reads as null, list reads
     // as repo_not_visible), never as live data.
     if (notFound && !sawRateLimit) return notFound;
-    if (allowStaleFallback && cached) {
+    if (allowStaleFallback && staleFallback) {
       return {
         status: 200,
-        bodyText: cached.bodyText,
-        linkHeader: cached.linkHeader,
+        bodyText: staleFallback.cached.bodyText,
+        linkHeader: staleFallback.cached.linkHeader,
         meta: {
           source: "github_cache",
           stale: true,
-          generatedAt: new Date(cached.cachedAtMs).toISOString(),
-          etag: cached.etag,
-          rateLimit: this.lastRateLimit ?? cached.rateLimit,
+          generatedAt: new Date(staleFallback.cached.cachedAtMs).toISOString(),
+          etag: staleFallback.cached.etag,
+          rateLimit: this.lastRateLimit ?? staleFallback.cached.rateLimit,
+          identity: staleFallback.identity,
         },
       };
     }
     if (sawRateLimit) {
       const hint = shortestRetryMs !== null ? ` (retry after ${Math.ceil(shortestRetryMs / 1000)}s)` : "";
-      throw new FailClosed(429, "github_rate_limited", `GitHub rate limit exhausted across installations${hint}`);
+      throw new FailClosed(429, "github_rate_limited", `GitHub rate limit exhausted across credentials${hint}`);
     }
     throw new FailClosed(
       502,
       "github_read_failed",
-      `GitHub read refused by every installation in the rotation (last HTTP ${lastStatus})`,
+      `GitHub read refused by every credential in the rotation (last HTTP ${lastStatus})`,
     );
   }
 
@@ -2143,12 +2939,13 @@ export class AppRotationGitHubWriter
     payload: unknown,
     errorCode: string,
     passThroughStatuses: readonly number[] = [404],
-  ): Promise<Response> {
+  ): Promise<{ res: Response; identity: GitHubCredentialIdentity }> {
     let lastStatus = 0;
     let sawRateLimit = false;
     let shortestRetryMs: number | null = null;
-    for (const installationId of this.orderedInstallations()) {
-      const token = await this.installationToken(installationId);
+    for (const leg of this.orderedLegs()) {
+      const identity = identityForLeg(leg);
+      const token = await this.legToken(leg, true);
       if (typeof token !== "string") {
         lastStatus = token.refusalStatus;
         if (token.refusalStatus === 429) sawRateLimit = true;
@@ -2166,16 +2963,17 @@ export class AppRotationGitHubWriter
       });
       this.recordRateLimit(res.headers);
       if ((res.status >= 200 && res.status < 300) || passThroughStatuses.includes(res.status)) {
-        return res;
+        return { res, identity };
       }
       const bodyText = await res.text().catch(() => "");
       lastStatus = res.status;
-      // IC-3 / F23: MCP writes rotate ONLY on rate-limit refusals (429, or 403
-      // with rate-limit markers). Hard 401/403 (including "Resource not
-      // accessible by integration") and 422 fail closed without rotating.
+      // IC-3 / F23 / #32361: MCP writes rotate ONLY on rate-limit refusals
+      // (429, or 403 with rate-limit markers). Hard 401/403 (including
+      // "Resource not accessible by integration"), 422, and branch-protection
+      // 405/409 fail closed without rotating.
       if (this.isRateLimitRefusal(res.status, res.headers, bodyText)) {
         sawRateLimit = true;
-        const retryMs = this.recordCooldown(installationId, res.headers);
+        const retryMs = this.recordCooldown(leg.legKey, res.headers);
         if (retryMs !== null && (shortestRetryMs === null || retryMs < shortestRetryMs)) {
           shortestRetryMs = retryMs;
         }
@@ -2184,7 +2982,10 @@ export class AppRotationGitHubWriter
         }
         continue;
       }
-      const statusOut = res.status === 401 || res.status === 403 || res.status === 422 ? res.status : 502;
+      const statusOut =
+        res.status === 401 || res.status === 403 || res.status === 405 || res.status === 409 || res.status === 422
+          ? res.status
+          : 502;
       throw new FailClosed(
         statusOut,
         errorCode,
@@ -2193,12 +2994,12 @@ export class AppRotationGitHubWriter
     }
     if (sawRateLimit) {
       const hint = shortestRetryMs !== null ? ` (retry after ${Math.ceil(shortestRetryMs / 1000)}s)` : "";
-      throw new FailClosed(429, "github_rate_limited", `GitHub rate limit exhausted across installations${hint}`);
+      throw new FailClosed(429, "github_rate_limited", `GitHub rate limit exhausted across credentials${hint}`);
     }
     throw new FailClosed(
       502,
       errorCode,
-      `GitHub write refused by every installation in the rotation (last HTTP ${lastStatus})`,
+      `GitHub write refused by every credential in the rotation (last HTTP ${lastStatus})`,
     );
   }
 
@@ -2413,9 +3214,630 @@ export class AppRotationGitHubWriter
     throw new FailClosed(502, "github_read_failed", "GitHub rate_limit returned a malformed body");
   }
 
+  async listCommits(
+    repo: string,
+    opts: GitHubListCommitsOpts = {},
+  ): Promise<GitHubPaginatedResult<GitHubCommitSummary>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const params = new URLSearchParams({ per_page: String(perPage), page: String(page) });
+    if (opts.sha !== undefined) {
+      validateGitRef(opts.sha);
+      params.set("sha", opts.sha);
+    }
+    if (opts.path !== undefined) {
+      params.set("path", normalizeRepoPath(opts.path));
+    }
+    const url = `${GITHUB_API}/repos/${repo}/commits?${params.toString()}`;
+    const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
+    if (res.status === 404) {
+      throw new FailClosed(
+        404,
+        "repo_not_visible",
+        `repository ${repo} is not visible to any configured GitHub credential (commits list 404 across the rotation)`,
+      );
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub commits returned invalid JSON");
+    }
+    if (!Array.isArray(raw)) {
+      throw new FailClosed(502, "github_read_failed", "GitHub commits returned a malformed body");
+    }
+    const items: GitHubCommitSummary[] = [];
+    for (const entry of raw) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const parsed = this.parseCommitSummary(entry as Record<string, unknown>);
+      if (parsed) items.push(parsed);
+    }
+    return { items, page, perPage, hasNext: nextLinkUrl(res.linkHeader) !== null, meta: res.meta };
+  }
+
+  private parseCommitSummary(raw: Record<string, unknown>): GitHubCommitSummary | null {
+    if (typeof raw["sha"] !== "string") return null;
+    const commit = (raw["commit"] ?? {}) as Record<string, unknown>;
+    const commitAuthor = (commit["author"] ?? {}) as Record<string, unknown>;
+    const ghAuthor = raw["author"] as Record<string, unknown> | null | undefined;
+    const parentsRaw = Array.isArray(raw["parents"]) ? raw["parents"] : [];
+    const parents: string[] = [];
+    for (const p of parentsRaw) {
+      if (typeof p === "object" && p !== null && typeof (p as Record<string, unknown>)["sha"] === "string") {
+        parents.push((p as Record<string, unknown>)["sha"] as string);
+      }
+    }
+    return {
+      sha: raw["sha"],
+      message: typeof commit["message"] === "string" ? commit["message"] : "",
+      authorName: typeof commitAuthor["name"] === "string" ? commitAuthor["name"] : null,
+      authorLogin: typeof ghAuthor?.["login"] === "string" ? (ghAuthor["login"] as string) : null,
+      authorDate: typeof commitAuthor["date"] === "string" ? commitAuthor["date"] : null,
+      htmlUrl: typeof raw["html_url"] === "string" ? raw["html_url"] : null,
+      parents,
+    };
+  }
+
+  async getCommit(
+    repo: string,
+    ref: string,
+    opts: { bypassCache?: boolean } = {},
+  ): Promise<GitHubReadResult<GitHubCommitDetail | null>> {
+    validateRepoName(repo);
+    validateGitRef(ref);
+    const url = `${GITHUB_API}/repos/${repo}/commits/${encodeURIComponent(ref)}`;
+    const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
+    if (res.status === 404) return { data: null, meta: res.meta };
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub commit returned invalid JSON");
+    }
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new FailClosed(502, "github_read_failed", "GitHub commit returned a malformed body");
+    }
+    const obj = raw as Record<string, unknown>;
+    const summary = this.parseCommitSummary(obj);
+    if (!summary) {
+      throw new FailClosed(502, "github_read_failed", "GitHub commit returned a malformed body");
+    }
+    const rawStats = obj["stats"] as Record<string, unknown> | undefined;
+    const stats =
+      rawStats && typeof rawStats["additions"] === "number" && typeof rawStats["deletions"] === "number"
+        ? {
+            additions: rawStats["additions"],
+            deletions: rawStats["deletions"],
+            total:
+              typeof rawStats["total"] === "number" ? rawStats["total"] : rawStats["additions"] + rawStats["deletions"],
+          }
+        : null;
+    const rawFiles = Array.isArray(obj["files"]) ? obj["files"] : [];
+    const files: GitHubDiffFile[] = [];
+    for (const entry of rawFiles.slice(0, MAX_DIFF_FILES)) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const f = entry as Record<string, unknown>;
+      if (typeof f["filename"] !== "string") continue;
+      const add = typeof f["additions"] === "number" ? f["additions"] : 0;
+      const del = typeof f["deletions"] === "number" ? f["deletions"] : 0;
+      files.push({
+        filename: f["filename"],
+        status: typeof f["status"] === "string" ? f["status"] : "modified",
+        additions: add,
+        deletions: del,
+        changes: typeof f["changes"] === "number" ? f["changes"] : add + del,
+      });
+    }
+    return {
+      data: { ...summary, stats, files, truncated: rawFiles.length > MAX_DIFF_FILES },
+      meta: res.meta,
+    };
+  }
+
+  async getFileContent(
+    repo: string,
+    path: string,
+    opts: GitHubFileContentOpts = {},
+  ): Promise<GitHubReadResult<GitHubFileContent | null>> {
+    validateRepoName(repo);
+    const cleanPath = normalizeRepoPath(path);
+    const encodedPath = cleanPath.split("/").map(encodeURIComponent).join("/");
+    let query = "";
+    if (opts.ref !== undefined) {
+      validateGitRef(opts.ref);
+      query = `?ref=${encodeURIComponent(opts.ref)}`;
+    }
+    const maxBytes = Math.min(
+      MAX_FILE_CONTENT_BYTES,
+      Math.max(1, Math.floor(opts.maxBytes ?? DEFAULT_FILE_CONTENT_MAX_BYTES)),
+    );
+    const url = `${GITHUB_API}/repos/${repo}/contents/${encodedPath}${query}`;
+    const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
+    if (res.status === 404) return { data: null, meta: res.meta };
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub contents returned invalid JSON");
+    }
+    if (Array.isArray(raw)) {
+      throw new FailClosed(400, "path_is_directory", `path ${cleanPath} is a directory, not a file`);
+    }
+    if (typeof raw !== "object" || raw === null) {
+      throw new FailClosed(502, "github_read_failed", "GitHub contents returned a malformed body");
+    }
+    const obj = raw as Record<string, unknown>;
+    if (obj["type"] === "dir") {
+      throw new FailClosed(400, "path_is_directory", `path ${cleanPath} is a directory, not a file`);
+    }
+    const sha = typeof obj["sha"] === "string" ? obj["sha"] : "";
+    const size = typeof obj["size"] === "number" ? obj["size"] : 0;
+    const rawEncoding = typeof obj["encoding"] === "string" ? obj["encoding"] : "none";
+    const rawContent = typeof obj["content"] === "string" ? obj["content"] : "";
+    let decoded = rawContent;
+    let encoding: GitHubFileContent["encoding"] = "none";
+    if (rawEncoding === "base64" && rawContent) {
+      try {
+        decoded = decodeBase64Utf8(rawContent);
+        encoding = "utf-8";
+      } catch {
+        decoded = rawContent;
+        encoding = "base64";
+      }
+    } else if (rawContent) {
+      encoding = "utf-8";
+    }
+    const trunc = truncateUtf8(decoded, maxBytes);
+    return {
+      data: {
+        path: typeof obj["path"] === "string" ? obj["path"] : cleanPath,
+        ref: opts.ref ?? null,
+        sha,
+        size,
+        encoding,
+        content: trunc.text,
+        truncated: trunc.truncated || (size > maxBytes && encoding === "none"),
+      },
+      meta: res.meta,
+    };
+  }
+
+  async getIssue(
+    repo: string,
+    number: number,
+    opts: { bypassCache?: boolean } = {},
+  ): Promise<GitHubReadResult<GitHubItem | null>> {
+    validateRepoName(repo);
+    const url = `${GITHUB_API}/repos/${repo}/issues/${number}`;
+    const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
+    if (res.status === 404) return { data: null, meta: res.meta };
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub issue returned invalid JSON");
+    }
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      throw new FailClosed(502, "github_read_failed", "GitHub issue returned a malformed body");
+    }
+    const item = this.toItem(repo, raw as Record<string, unknown>);
+    if (!item || item.kind !== "issue") return { data: null, meta: res.meta };
+    return { data: item, meta: res.meta };
+  }
+
+  async listIssueCommentsMcp(
+    repo: string,
+    number: number,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<GitHubIssueComment>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const url = `${GITHUB_API}/repos/${repo}/issues/${number}/comments?per_page=${perPage}&page=${page}`;
+    const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
+    if (res.status === 404) {
+      throw new FailClosed(404, "issue_not_found", `issue ${repo}#${number} not found`);
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub issue comments returned invalid JSON");
+    }
+    if (!Array.isArray(raw)) {
+      throw new FailClosed(502, "github_read_failed", "GitHub issue comments returned a malformed body");
+    }
+    const items: GitHubIssueComment[] = [];
+    for (const entry of raw) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const obj = entry as Record<string, unknown>;
+      if (typeof obj["id"] !== "number") continue;
+      const user = obj["user"] as Record<string, unknown> | null | undefined;
+      items.push({
+        id: obj["id"],
+        body: typeof obj["body"] === "string" ? obj["body"] : "",
+        author: typeof user?.["login"] === "string" ? (user["login"] as string) : null,
+        createdAt: typeof obj["created_at"] === "string" ? obj["created_at"] : null,
+        updatedAt: typeof obj["updated_at"] === "string" ? obj["updated_at"] : null,
+        htmlUrl: typeof obj["html_url"] === "string" ? obj["html_url"] : null,
+      });
+    }
+    return { items, page, perPage, hasNext: nextLinkUrl(res.linkHeader) !== null, meta: res.meta };
+  }
+
+  async listPullRequestComments(
+    repo: string,
+    number: number,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<GitHubPullRequestComment>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const url = `${GITHUB_API}/repos/${repo}/pulls/${number}/comments?per_page=${perPage}&page=${page}`;
+    const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
+    if (res.status === 404) {
+      throw new FailClosed(404, "pr_not_found", `pull request ${repo}#${number} not found`);
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub PR review comments returned invalid JSON");
+    }
+    if (!Array.isArray(raw)) {
+      throw new FailClosed(502, "github_read_failed", "GitHub PR review comments returned a malformed body");
+    }
+    const items: GitHubPullRequestComment[] = [];
+    for (const entry of raw) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const obj = entry as Record<string, unknown>;
+      if (typeof obj["id"] !== "number") continue;
+      const user = obj["user"] as Record<string, unknown> | null | undefined;
+      items.push({
+        id: obj["id"],
+        body: typeof obj["body"] === "string" ? obj["body"] : "",
+        author: typeof user?.["login"] === "string" ? (user["login"] as string) : null,
+        path: typeof obj["path"] === "string" ? obj["path"] : null,
+        line: typeof obj["line"] === "number" ? obj["line"] : null,
+        side: typeof obj["side"] === "string" ? obj["side"] : null,
+        commitId: typeof obj["commit_id"] === "string" ? obj["commit_id"] : null,
+        inReplyToId: typeof obj["in_reply_to_id"] === "number" ? obj["in_reply_to_id"] : null,
+        createdAt: typeof obj["created_at"] === "string" ? obj["created_at"] : null,
+        updatedAt: typeof obj["updated_at"] === "string" ? obj["updated_at"] : null,
+        htmlUrl: typeof obj["html_url"] === "string" ? obj["html_url"] : null,
+      });
+    }
+    return { items, page, perPage, hasNext: nextLinkUrl(res.linkHeader) !== null, meta: res.meta };
+  }
+
+  async listPullRequestReviews(
+    repo: string,
+    number: number,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<GitHubPullRequestReview>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const url = `${GITHUB_API}/repos/${repo}/pulls/${number}/reviews?per_page=${perPage}&page=${page}`;
+    const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
+    if (res.status === 404) {
+      throw new FailClosed(404, "pr_not_found", `pull request ${repo}#${number} not found`);
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(res.bodyText);
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub PR reviews returned invalid JSON");
+    }
+    if (!Array.isArray(raw)) {
+      throw new FailClosed(502, "github_read_failed", "GitHub PR reviews returned a malformed body");
+    }
+    const items: GitHubPullRequestReview[] = [];
+    for (const entry of raw) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const obj = entry as Record<string, unknown>;
+      if (typeof obj["id"] !== "number") continue;
+      const user = obj["user"] as Record<string, unknown> | null | undefined;
+      items.push({
+        id: obj["id"],
+        state: typeof obj["state"] === "string" ? obj["state"] : "COMMENTED",
+        body: typeof obj["body"] === "string" ? obj["body"] : "",
+        author: typeof user?.["login"] === "string" ? (user["login"] as string) : null,
+        commitId: typeof obj["commit_id"] === "string" ? obj["commit_id"] : null,
+        submittedAt: typeof obj["submitted_at"] === "string" ? obj["submitted_at"] : null,
+        htmlUrl: typeof obj["html_url"] === "string" ? obj["html_url"] : null,
+      });
+    }
+    return { items, page, perPage, hasNext: nextLinkUrl(res.linkHeader) !== null, meta: res.meta };
+  }
+
+  async listCheckRuns(
+    repo: string,
+    ref: string,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubReadResult<GitHubChecksSummary | null>> {
+    validateRepoName(repo);
+    validateGitRef(ref);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const encRef = encodeURIComponent(ref);
+    const checksRes = await this.getCachedThroughRotation(
+      `${GITHUB_API}/repos/${repo}/commits/${encRef}/check-runs?per_page=${perPage}&page=${page}`,
+      { bypassCache: opts.bypassCache },
+    );
+    if (checksRes.status === 404) return { data: null, meta: checksRes.meta };
+    let checksRaw: Record<string, unknown>;
+    try {
+      checksRaw = JSON.parse(checksRes.bodyText) as Record<string, unknown>;
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub check-runs returned invalid JSON");
+    }
+    const checkRuns: GitHubCheckRun[] = [];
+    const rawRuns = Array.isArray(checksRaw["check_runs"]) ? checksRaw["check_runs"] : [];
+    for (const entry of rawRuns) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const obj = entry as Record<string, unknown>;
+      if (typeof obj["id"] !== "number" || typeof obj["name"] !== "string") continue;
+      const output = obj["output"] as Record<string, unknown> | undefined;
+      checkRuns.push({
+        id: obj["id"],
+        name: obj["name"],
+        status: typeof obj["status"] === "string" ? obj["status"] : "unknown",
+        conclusion: typeof obj["conclusion"] === "string" ? obj["conclusion"] : null,
+        headSha: typeof obj["head_sha"] === "string" ? obj["head_sha"] : null,
+        startedAt: typeof obj["started_at"] === "string" ? obj["started_at"] : null,
+        completedAt: typeof obj["completed_at"] === "string" ? obj["completed_at"] : null,
+        htmlUrl: typeof obj["html_url"] === "string" ? obj["html_url"] : null,
+        outputTitle: typeof output?.["title"] === "string" ? (output["title"] as string) : null,
+        outputSummary: typeof output?.["summary"] === "string" ? (output["summary"] as string) : null,
+      });
+    }
+    let combinedState: string | null = null;
+    const statuses: GitHubCommitStatus[] = [];
+    const statusRes = await this.getCachedThroughRotation(
+      `${GITHUB_API}/repos/${repo}/commits/${encRef}/status?per_page=100`,
+      { bypassCache: opts.bypassCache },
+    );
+    if (statusRes.status === 200) {
+      try {
+        const statusRaw = JSON.parse(statusRes.bodyText) as Record<string, unknown>;
+        if (typeof statusRaw["state"] === "string") combinedState = statusRaw["state"];
+        const rawStatuses = Array.isArray(statusRaw["statuses"]) ? statusRaw["statuses"] : [];
+        for (const entry of rawStatuses) {
+          if (typeof entry !== "object" || entry === null) continue;
+          const s = entry as Record<string, unknown>;
+          if (typeof s["context"] !== "string" || typeof s["state"] !== "string") continue;
+          statuses.push({
+            context: s["context"],
+            state: s["state"],
+            description: typeof s["description"] === "string" ? s["description"] : null,
+            targetUrl: typeof s["target_url"] === "string" ? s["target_url"] : null,
+            updatedAt: typeof s["updated_at"] === "string" ? s["updated_at"] : null,
+          });
+        }
+      } catch {
+        // Ignore malformed optional combined status; check-runs remain authoritative.
+      }
+    }
+    const totalCount = typeof checksRaw["total_count"] === "number" ? checksRaw["total_count"] : checkRuns.length;
+    return {
+      data: { ref, combinedState, totalCount, checkRuns, statuses },
+      meta: checksRes.meta,
+    };
+  }
+
+  private parseIssueGraphRefs(defaultRepo: string, bodyText: string): GitHubIssueGraphRef[] {
+    let raw: unknown;
+    try {
+      raw = JSON.parse(bodyText);
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(raw)) return [];
+    const out: GitHubIssueGraphRef[] = [];
+    for (const entry of raw) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const obj = entry as Record<string, unknown>;
+      if (typeof obj["number"] !== "number") continue;
+      const repoObj = obj["repository"] as Record<string, unknown> | undefined;
+      const repo = typeof repoObj?.["full_name"] === "string" ? (repoObj["full_name"] as string) : defaultRepo;
+      out.push({
+        number: obj["number"],
+        repo,
+        title: typeof obj["title"] === "string" ? obj["title"] : null,
+        state: typeof obj["state"] === "string" ? obj["state"] : null,
+        htmlUrl: typeof obj["html_url"] === "string" ? obj["html_url"] : null,
+      });
+    }
+    return out;
+  }
+
+  private async readOptionalIssueGraphList(
+    defaultRepo: string,
+    url: string,
+    bypassCache: boolean,
+  ): Promise<GitHubIssueGraphRef[]> {
+    try {
+      const res = await this.getCachedThroughRotation(url, { bypassCache });
+      if (res.status !== 200) return [];
+      return this.parseIssueGraphRefs(defaultRepo, res.bodyText);
+    } catch (err) {
+      // Never swallow auth/rate-limit errors; only treat 404/422 (feature unavailable) as empty.
+      if (err instanceof FailClosed && (err.status === 404 || err.status === 422)) {
+        return [];
+      }
+      throw err;
+    }
+  }
+
+  async getIssueGraph(
+    repo: string,
+    number: number,
+    opts: { bypassCache?: boolean } = {},
+  ): Promise<GitHubReadResult<GitHubIssueGraph | null>> {
+    validateRepoName(repo);
+    const bypassCache = opts.bypassCache === true;
+    const issueRes = await this.getCachedThroughRotation(`${GITHUB_API}/repos/${repo}/issues/${number}`, {
+      bypassCache,
+    });
+    if (issueRes.status === 404) return { data: null, meta: issueRes.meta };
+    let parent: GitHubIssueGraphRef | null = null;
+    try {
+      const raw = JSON.parse(issueRes.bodyText) as Record<string, unknown>;
+      const parentUrl = raw["parent_issue_url"];
+      if (typeof parentUrl === "string") {
+        const m = /\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(parentUrl);
+        if (m) {
+          parent = {
+            number: Number(m[2]),
+            repo: m[1],
+            title: null,
+            state: null,
+            htmlUrl: null,
+          };
+        }
+      }
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub issue returned invalid JSON");
+    }
+    const [subIssues, blockedBy, blocking] = await Promise.all([
+      this.readOptionalIssueGraphList(
+        repo,
+        `${GITHUB_API}/repos/${repo}/issues/${number}/sub_issues?per_page=100`,
+        bypassCache,
+      ),
+      this.readOptionalIssueGraphList(
+        repo,
+        `${GITHUB_API}/repos/${repo}/issues/${number}/dependencies/blocked_by?per_page=100`,
+        bypassCache,
+      ),
+      this.readOptionalIssueGraphList(
+        repo,
+        `${GITHUB_API}/repos/${repo}/issues/${number}/dependencies/blocking?per_page=100`,
+        bypassCache,
+      ),
+    ]);
+    return {
+      data: { number, parent, subIssues, blockedBy, blocking },
+      meta: issueRes.meta,
+    };
+  }
+
+  async listWorkflowRunArtifacts(
+    repo: string,
+    runId: number,
+    opts: GitHubListOpts = {},
+  ): Promise<GitHubPaginatedResult<GitHubWorkflowRunArtifact>> {
+    validateRepoName(repo);
+    const page = Math.max(1, Math.floor(opts.page ?? 1));
+    const perPage = Math.max(1, Math.min(100, Math.floor(opts.perPage ?? opts.limit ?? 30)));
+    const url = `${GITHUB_API}/repos/${repo}/actions/runs/${runId}/artifacts?per_page=${perPage}&page=${page}`;
+    const res = await this.getCachedThroughRotation(url, { bypassCache: opts.bypassCache });
+    if (res.status === 404) {
+      throw new FailClosed(404, "workflow_run_not_found", `workflow run ${repo}#${runId} not found`);
+    }
+    let raw: Record<string, unknown>;
+    try {
+      raw = JSON.parse(res.bodyText) as Record<string, unknown>;
+    } catch {
+      throw new FailClosed(502, "github_read_failed", "GitHub artifacts returned invalid JSON");
+    }
+    const list = Array.isArray(raw["artifacts"]) ? raw["artifacts"] : [];
+    const items: GitHubWorkflowRunArtifact[] = [];
+    for (const entry of list) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const obj = entry as Record<string, unknown>;
+      if (typeof obj["id"] !== "number" || typeof obj["name"] !== "string") continue;
+      const wfRun = obj["workflow_run"] as Record<string, unknown> | undefined;
+      // Metadata only: never expose archive_download_url or download tokens.
+      items.push({
+        id: obj["id"],
+        name: obj["name"],
+        sizeInBytes: typeof obj["size_in_bytes"] === "number" ? obj["size_in_bytes"] : 0,
+        expired: obj["expired"] === true,
+        createdAt: typeof obj["created_at"] === "string" ? obj["created_at"] : null,
+        updatedAt: typeof obj["updated_at"] === "string" ? obj["updated_at"] : null,
+        expiresAt: typeof obj["expires_at"] === "string" ? obj["expires_at"] : null,
+        workflowRunId: typeof wfRun?.["id"] === "number" ? (wfRun["id"] as number) : runId,
+        workflowRunHeadSha: typeof wfRun?.["head_sha"] === "string" ? (wfRun["head_sha"] as string) : null,
+      });
+    }
+    return { items, page, perPage, hasNext: nextLinkUrl(res.linkHeader) !== null, meta: res.meta };
+  }
+
+  async createIssue(repo: string, input: GitHubCreateIssueInput): Promise<GitHubIssueMutationResult> {
+    validateRepoName(repo);
+    const payload: Record<string, unknown> = { title: input.title };
+    if (input.body !== undefined) payload["body"] = input.body;
+    if (input.labels !== undefined) payload["labels"] = input.labels;
+    const { res, identity } = await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/issues`,
+      payload,
+      "github_issue_create_failed",
+      [],
+    );
+    const raw = (await res.json()) as Record<string, unknown>;
+    const item = this.toItem(repo, raw);
+    if (!item) {
+      throw new FailClosed(502, "github_issue_create_failed", "GitHub issue create returned a malformed body");
+    }
+    return { ...item, identity };
+  }
+
+  async updateIssue(repo: string, number: number, input: GitHubUpdateIssueInput): Promise<GitHubIssueMutationResult> {
+    validateRepoName(repo);
+    const payload: Record<string, unknown> = {};
+    if (input.title !== undefined) payload["title"] = input.title;
+    if (input.body !== undefined) payload["body"] = input.body;
+    if (input.state !== undefined) payload["state"] = input.state;
+    if (input.stateReason !== undefined) payload["state_reason"] = input.stateReason;
+    if (input.labels !== undefined) payload["labels"] = input.labels;
+    const { res, identity } = await this.mutateMcpThroughRotation(
+      "PATCH",
+      `${GITHUB_API}/repos/${repo}/issues/${number}`,
+      payload,
+      "github_issue_update_failed",
+      [404],
+    );
+    if (res.status === 404) {
+      throw new FailClosed(404, "issue_not_found", `issue ${repo}#${number} not found`);
+    }
+    const raw = (await res.json()) as Record<string, unknown>;
+    const item = this.toItem(repo, raw);
+    if (!item) {
+      throw new FailClosed(502, "github_issue_update_failed", "GitHub issue update returned a malformed body");
+    }
+    return { ...item, identity };
+  }
+
+  async postIssueCommentMcp(repo: string, number: number, body: string): Promise<GitHubCommentResult> {
+    validateRepoName(repo);
+    const { res, identity } = await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/issues/${number}/comments`,
+      { body },
+      "github_comment_failed",
+      [404],
+    );
+    if (res.status === 404) {
+      throw new FailClosed(404, "issue_not_found", `issue ${repo}#${number} not found`);
+    }
+    const created = (await res.json()) as { html_url?: unknown; id?: unknown };
+    if (typeof created.html_url !== "string") {
+      throw new FailClosed(502, "github_comment_failed", "GitHub comment returned a malformed body");
+    }
+    return {
+      url: created.html_url,
+      ...(typeof created.id === "number" ? { id: created.id } : {}),
+      identity,
+    };
+  }
+
   async createPullRequest(repo: string, input: GitHubCreatePullRequestInput): Promise<GitHubPullRequestDetail> {
     validateRepoName(repo);
-    const res = await this.mutateMcpThroughRotation(
+    const { res } = await this.mutateMcpThroughRotation(
       "POST",
       `${GITHUB_API}/repos/${repo}/pulls`,
       {
@@ -2446,7 +3868,7 @@ export class AppRotationGitHubWriter
     if (input.title !== undefined) payload["title"] = input.title;
     if (input.body !== undefined) payload["body"] = input.body;
     if (input.state !== undefined) payload["state"] = input.state;
-    const res = await this.mutateMcpThroughRotation(
+    const { res } = await this.mutateMcpThroughRotation(
       "PATCH",
       `${GITHUB_API}/repos/${repo}/pulls/${number}`,
       payload,
@@ -2464,9 +3886,9 @@ export class AppRotationGitHubWriter
     return detail;
   }
 
-  async postPullRequestComment(repo: string, number: number, body: string): Promise<{ url: string; id?: number }> {
+  async postPullRequestComment(repo: string, number: number, body: string): Promise<GitHubCommentResult> {
     validateRepoName(repo);
-    const res = await this.mutateMcpThroughRotation(
+    const { res, identity } = await this.mutateMcpThroughRotation(
       "POST",
       `${GITHUB_API}/repos/${repo}/issues/${number}/comments`,
       { body },
@@ -2483,6 +3905,56 @@ export class AppRotationGitHubWriter
     return {
       url: created.html_url,
       ...(typeof created.id === "number" ? { id: created.id } : {}),
+      identity,
+    };
+  }
+
+  async createPullRequestReview(
+    repo: string,
+    number: number,
+    input: GitHubCreatePullRequestReviewInput,
+  ): Promise<GitHubPullRequestReviewResult> {
+    validateRepoName(repo);
+    if (!SHA_HEX_RE.test(input.expectedHeadSha)) {
+      throw new FailClosed(400, "invalid_head_sha", "expectedHeadSha must be a 40-char hex SHA");
+    }
+    const fresh = await this.getPullRequest(repo, number, { bypassCache: true });
+    if (!fresh.data) {
+      throw new FailClosed(404, "pr_not_found", `pull request ${repo}#${number} not found`);
+    }
+    if (fresh.data.headSha !== input.expectedHeadSha) {
+      throw new FailClosed(
+        409,
+        "head_sha_mismatch",
+        `PR ${repo}#${number} head SHA ${fresh.data.headSha} does not match expected ${input.expectedHeadSha}`,
+      );
+    }
+    const payload: Record<string, unknown> = {
+      commit_id: input.expectedHeadSha,
+      event: input.event,
+    };
+    if (input.body !== undefined) payload["body"] = input.body;
+    const { res, identity } = await this.mutateMcpThroughRotation(
+      "POST",
+      `${GITHUB_API}/repos/${repo}/pulls/${number}/reviews`,
+      payload,
+      "github_pr_review_failed",
+      [404],
+    );
+    if (res.status === 404) {
+      throw new FailClosed(404, "pr_not_found", `pull request ${repo}#${number} not found`);
+    }
+    const raw = (await res.json()) as Record<string, unknown>;
+    const user = raw["user"] as Record<string, unknown> | null | undefined;
+    return {
+      id: typeof raw["id"] === "number" ? raw["id"] : null,
+      state: typeof raw["state"] === "string" ? raw["state"] : input.event,
+      body: typeof raw["body"] === "string" ? raw["body"] : (input.body ?? ""),
+      author: typeof user?.["login"] === "string" ? (user["login"] as string) : null,
+      commitId: typeof raw["commit_id"] === "string" ? raw["commit_id"] : input.expectedHeadSha,
+      submittedAt: typeof raw["submitted_at"] === "string" ? raw["submitted_at"] : null,
+      htmlUrl: typeof raw["html_url"] === "string" ? raw["html_url"] : null,
+      identity,
     };
   }
 
@@ -2524,18 +3996,26 @@ export class AppRotationGitHubWriter
 
     let ambiguous = false;
     let mergeResponse: Response | null = null;
+    let mergeIdentity: GitHubCredentialIdentity | undefined;
     try {
-      mergeResponse = await this.mutateMcpThroughRotation(
+      const out = await this.mutateMcpThroughRotation(
         "PUT",
         `${GITHUB_API}/repos/${repo}/pulls/${number}/merge`,
         payload,
         "github_merge_failed",
         [404, 405, 409],
       );
+      mergeResponse = out.res;
+      mergeIdentity = out.identity;
     } catch (err) {
       if (
         err instanceof FailClosed &&
-        (err.status === 401 || err.status === 403 || err.status === 422 || err.status === 429)
+        (err.status === 401 ||
+          err.status === 403 ||
+          err.status === 405 ||
+          err.status === 409 ||
+          err.status === 422 ||
+          err.status === 429)
       ) {
         throw err;
       }
@@ -2551,6 +4031,7 @@ export class AppRotationGitHubWriter
           message: "Merge confirmed via post-write readback after ambiguous response",
           readbackConfirmed: true,
           pr: readback.data,
+          ...(readback.meta.identity ? { identity: readback.meta.identity } : {}),
         };
       }
       throw new FailClosed(
@@ -2584,14 +4065,100 @@ export class AppRotationGitHubWriter
       message: typeof body.message === "string" ? body.message : "Pull Request merge processed",
       readbackConfirmed: confirmed,
       pr: readback?.data ?? pr,
+      ...(mergeIdentity ? { identity: mergeIdentity } : {}),
     };
+  }
+
+  private async matchDispatchedWorkflowRun(
+    repo: string,
+    workflowId: string,
+    ref: string,
+    dispatchedAtMs: number,
+    pollMs: number,
+    intervalMs: number,
+  ): Promise<{ runId: number; runUrl: string | null; headSha: string | null; jobIds: number[] } | null> {
+    const windowStartMs = dispatchedAtMs - 5_000;
+    const createdAfter = new Date(windowStartMs).toISOString();
+    const isShaRef = SHA_HEX_RE.test(ref);
+    const deadline = this.now() + pollMs;
+    const runsUrl =
+      `${GITHUB_API}/repos/${repo}/actions/workflows/${encodeURIComponent(workflowId)}` +
+      `/runs?event=workflow_dispatch&created=${encodeURIComponent(`>=${createdAfter}`)}&per_page=10`;
+
+    for (;;) {
+      const runsRes = await this.getCachedThroughRotation(runsUrl, {
+        bypassCache: true,
+        allowStaleFallback: false,
+      });
+      if (runsRes.status === 200) {
+        try {
+          const parsed = JSON.parse(runsRes.bodyText) as { workflow_runs?: unknown[] };
+          const runs = Array.isArray(parsed.workflow_runs) ? parsed.workflow_runs : [];
+          for (const raw of runs) {
+            if (typeof raw !== "object" || raw === null) continue;
+            const r = raw as Record<string, unknown>;
+            if (typeof r["id"] !== "number") continue;
+            const ev = r["event"];
+            if (typeof ev === "string" && ev !== "workflow_dispatch") continue;
+            const headSha = typeof r["head_sha"] === "string" ? r["head_sha"] : null;
+            const headBranch = typeof r["head_branch"] === "string" ? r["head_branch"] : null;
+            if (isShaRef && headSha && headSha.toLowerCase() !== ref.toLowerCase()) continue;
+            if (!isShaRef && headBranch && headBranch !== ref) continue;
+            if (typeof r["created_at"] === "string") {
+              const createdMs = Date.parse(r["created_at"]);
+              if (Number.isFinite(createdMs) && createdMs < windowStartMs) continue;
+            }
+            const runId = r["id"];
+            const runUrl = typeof r["html_url"] === "string" ? r["html_url"] : null;
+            const jobIds = await this.fetchWorkflowRunJobIds(repo, runId);
+            return { runId, runUrl, headSha, jobIds };
+          }
+        } catch {
+          // Malformed poll response; do not fabricate IDs.
+        }
+      }
+      if (this.now() >= deadline) return null;
+      const waitMs = Math.min(intervalMs, Math.max(0, deadline - this.now()));
+      if (waitMs > 0) {
+        if (this.sleepFn) await this.sleepFn(waitMs);
+        else await new Promise((resolve) => setTimeout(resolve, waitMs));
+      } else {
+        return null;
+      }
+    }
+  }
+
+  private async fetchWorkflowRunJobIds(repo: string, runId: number): Promise<number[]> {
+    const jobsRes = await this.getCachedThroughRotation(
+      `${GITHUB_API}/repos/${repo}/actions/runs/${runId}/jobs?per_page=30`,
+      { bypassCache: true, allowStaleFallback: false },
+    );
+    if (jobsRes.status !== 200) return [];
+    try {
+      const parsed = JSON.parse(jobsRes.bodyText) as { jobs?: unknown[] };
+      const jobs = Array.isArray(parsed.jobs) ? parsed.jobs : [];
+      const ids: number[] = [];
+      for (const entry of jobs) {
+        if (
+          typeof entry === "object" &&
+          entry !== null &&
+          typeof (entry as Record<string, unknown>)["id"] === "number"
+        ) {
+          ids.push((entry as Record<string, unknown>)["id"] as number);
+        }
+      }
+      return ids;
+    } catch {
+      return [];
+    }
   }
 
   async dispatchWorkflow(repo: string, input: GitHubDispatchWorkflowInput): Promise<GitHubDispatchWorkflowResult> {
     validateRepoName(repo);
     validateWorkflowDispatch(input);
+    const dispatchedAtMs = this.now();
     const url = `${GITHUB_API}/repos/${repo}/actions/workflows/${encodeURIComponent(input.workflowId)}/dispatches`;
-    const res = await this.mutateMcpThroughRotation(
+    const { res, identity } = await this.mutateMcpThroughRotation(
       "POST",
       url,
       {
@@ -2604,6 +4171,38 @@ export class AppRotationGitHubWriter
     if (res.status === 404) {
       throw new FailClosed(404, "workflow_not_found", `workflow ${input.workflowId} not found in ${repo}`);
     }
+    const pollMs =
+      typeof input.pollForRunMs === "number" && Number.isFinite(input.pollForRunMs) && input.pollForRunMs > 0
+        ? Math.min(MAX_DISPATCH_POLL_MS, Math.floor(input.pollForRunMs))
+        : 0;
+    if (pollMs > 0) {
+      const intervalMs =
+        typeof input.pollIntervalMs === "number" && Number.isFinite(input.pollIntervalMs) && input.pollIntervalMs >= 0
+          ? Math.min(5_000, Math.floor(input.pollIntervalMs))
+          : DEFAULT_DISPATCH_POLL_INTERVAL_MS;
+      const matched = await this.matchDispatchedWorkflowRun(
+        repo,
+        input.workflowId,
+        input.ref,
+        dispatchedAtMs,
+        pollMs,
+        intervalMs,
+      );
+      if (matched) {
+        return {
+          dispatched: true,
+          repo,
+          workflowId: input.workflowId,
+          ref: input.ref,
+          runId: matched.runId,
+          runUrl: matched.runUrl,
+          jobIds: matched.jobIds,
+          headSha: matched.headSha,
+          matchStatus: "matched",
+          identity,
+        };
+      }
+    }
     return {
       dispatched: true,
       repo,
@@ -2611,6 +4210,10 @@ export class AppRotationGitHubWriter
       ref: input.ref,
       runId: null,
       runUrl: null,
+      jobIds: [],
+      headSha: null,
+      matchStatus: "pending",
+      identity,
     };
   }
 

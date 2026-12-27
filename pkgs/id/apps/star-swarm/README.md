@@ -51,7 +51,7 @@ Snapshots are additive: new snapshots carry `debt`/`assists`/`pressure`/`runs`/`
 
 ## Manifest & Wants Contract (`app.toml`)
 
-- **App:** `id = "star-swarm"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "shooter"]`
+- **App:** `id = "star-swarm"`, `name = "Star Swarm"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "shooter"]`
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/star-swarm"`
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`, `roc-stdio`
 - **Surface & bundle:** `default_surface = "screen"`, `line_mode = false`, `wasm_bundle = "web/star-swarm-web.wasm"`
@@ -59,10 +59,22 @@ Snapshots are additive: new snapshots carry `debt`/`assists`/`pressure`/`runs`/`
 
 ## Verification
 
+`game/Game.roc` carries 64 inline `expect` tests (exercised via `roc test pkgs/id/apps/star-swarm/game/main.roc`) and `stdio/main.roc` carries 11 inline `expect` tests. Checked-in build scripts live at `program/build.sh`, `web/build.sh`, and `stdio/build.sh`.
+
 ```bash
 roc test pkgs/id/apps/star-swarm/game/main.roc
 roc test pkgs/id/apps/star-swarm/stdio/main.roc
 roc check pkgs/id/apps/star-swarm/program/main.roc
 roc check pkgs/id/apps/star-swarm/web/main.roc
+bash pkgs/id/apps/star-swarm/program/build.sh
 bash pkgs/id/apps/star-swarm/web/build.sh
+bash pkgs/id/apps/star-swarm/stdio/build.sh
 ```
+## Host ABI & Platform Contract
+
+`star-swarm` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`, `roc-stdio`) with `default_surface = "screen"`, `line_mode = false`, `purity = "impure"`, `permissions = ["time.tick"]`, and `[interfaces.web]` `mode = "adapter"` on route `/star-swarm` (`wasm_bundle = "web/star-swarm-web.wasm"`).
+
+- **`roc-world` native host (`program/main.roc` -> `Game.program`):** exports the 10-function `RocStr` host ABI specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `Game.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` line host (`stdio/main.roc`):** wraps `Game.program` in a custom `{ game : Game.State, reply : Str }` state adapter for the newline-delimited host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`wants` capability contract (`game/Game.roc:2323-2341`):** emits `{"v":1,"subscribe":["time.tick:120"],"requests":[]}` while `model.phase == "playing"`, `!model.paused`, and `!model.show_help`, and `{"v":1,"subscribe":[],"requests":[]}` otherwise, matching `purity = "impure"` and `permissions = ["time.tick"]` in `app.toml`.

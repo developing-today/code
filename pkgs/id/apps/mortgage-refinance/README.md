@@ -23,12 +23,12 @@ Payments use the standard formula balance × r / (1 − (1 + r)^−n) with r the
 
 ## Platforms and build
 
-Declared in `app.toml` (`id = "mortgage-refinance"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/mortgage-refinance"`):
+Declared in `app.toml` (`id = "mortgage-refinance"`, `name = "Mortgage Refinance"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/mortgage-refinance"`):
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/mortgage-refinance-web.wasm"`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` defines `wants = |_model| "{}"`)
-- **Tests:** 134 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
+- **Tests:** 136 inline `expect` tests in `core/App.roc` (`roc test core/main.roc`)
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

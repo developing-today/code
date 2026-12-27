@@ -14,15 +14,32 @@ Workspace commands (powered by `id-utility-kit`): `preset save <name>`, `preset 
 
 ## Platforms & build
 
-Declared in `app.toml` (`id = "rent-affordability"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/rent-affordability"`):
+Declared in `app.toml` (`id = "rent-affordability"`, `name = "Rent Affordability"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/rent-affordability"`):
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/rent-affordability-web.wasm"`).
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`).
-- **Build & test:** From `pkgs/id/apps/rent-affordability/` inside `nix develop ./pkgs/id`:
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:87` returns `wants = |_model| "{}"`).
+- **Build & test:** All three build scripts (`program/build.sh`, `web/build.sh`, `stdio/build.sh`) are standalone build scripts. From the repository root inside `nix develop ./pkgs/id`:
 
 ```sh
-roc test core/main.roc  # 47 inline expect checks in core/App.roc
-bash program/build.sh   # outputs program/rent-affordability.wasm
-bash web/build.sh       # outputs web/rent-affordability-web.wasm
-bash stdio/build.sh     # outputs stdio/rent-affordability-stdio
+nix develop ./pkgs/id --command roc test pkgs/id/apps/rent-affordability/core/main.roc  # 47 inline expect checks in core/App.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/rent-affordability/program/build.sh   # outputs program/rent-affordability.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/rent-affordability/web/build.sh       # outputs web/rent-affordability-web.wasm
+nix develop ./pkgs/id --command bash pkgs/id/apps/rent-affordability/stdio/build.sh     # outputs stdio/rent-affordability-stdio
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).

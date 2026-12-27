@@ -67,6 +67,7 @@ Model : {
     collapses : U64,
     blocked_waves : U64,
     cave_ins : U64,
+    hints : U64,
     phase : Str,
     path : Str,
 }
@@ -233,6 +234,7 @@ init_stage = |stage_num, seed, cleared_mask| {
         collapses: 0,
         blocked_waves: 0,
         cave_ins: 0,
+        hints: 0,
         phase: "in_progress",
         path: "",
     }
@@ -583,15 +585,60 @@ step_move = |m, key| {
     }
 }
 
+# Text-box / terminal aliases normalize to the canonical command before
+# dispatch, so the replay path only ever records canonical bytes.
+normalize_key : Str -> Str
+normalize_key = |key|
+    if key == "W" or key == "north" { "w" }
+    else if key == "A" or key == "west" { "a" }
+    else if key == "S" or key == "south" { "s" }
+    else if key == "D" or key == "east" { "d" }
+    else if key == "X" or key == "wait" { "x" }
+    else if key == "B" or key == "brace" { "b" }
+    else if key == "U" or key == "undo" { "u" }
+    else if key == "N" or key == "next" { "n" }
+    else if key == "h" or key == "help" { "hint" }
+    else if key == "retry" { "reset" }
+    else { key }
+
+# A hint reveals brace/objective advice in the view. It is recorded as an
+# `h` path byte so snapshots replay it exactly (legacy F1/F2 saves without
+# `h` restore unchanged); each hint costs 25 score and forfeits Gold.
+apply_hint : Model -> Model
+apply_hint = |m|
+    if m.phase == "in_progress" and List.len(Str.to_utf8(m.path)) < max_path_bytes {
+        { ..m, hints: m.hints + 1, path: "${m.path}h" }
+    } else {
+        m
+    }
+
+# `next` always has a job once a stage ends: advance after a rescue, wrap
+# stage 5 into a new cycle with the fault schedule shifted by one, and
+# retry the same stage after a loss. Mid-stage it stays a no-op.
+next_stage : Model -> Model
+next_stage = |m|
+    if m.phase == "rescued" and m.stage < max_stage {
+        init_stage(m.stage + 1, m.shift, mark_stage_bit(m.cleared, m.stage))
+    } else if m.phase == "rescued" {
+        init_stage(1, m.shift + 1, mark_stage_bit(m.cleared, m.stage))
+    } else if m.phase == "crushed" or m.phase == "out_of_air" {
+        init_stage(m.stage, m.shift, m.cleared)
+    } else {
+        m
+    }
+
 update : Model, U64, Str -> Model
-update = |m, _pid, key| {
+update = |m, _pid, raw_key| {
+    key = normalize_key(raw_key)
     sel = parse_stage_select(key)
     if key == "reset" {
         init_stage(m.stage, m.shift, m.cleared)
     } else if sel > 0 {
         init_stage(sel, m.shift, m.cleared)
-    } else if (key == "n" or key == "next") and m.phase == "rescued" and m.stage < max_stage {
-        init_stage(m.stage + 1, m.shift, mark_stage_bit(m.cleared, m.stage))
+    } else if key == "n" {
+        next_stage(m)
+    } else if key == "hint" {
+        apply_hint(m)
     } else if key == "b" {
         place_brace(m)
     } else if key == "u" {
@@ -605,14 +652,20 @@ update = |m, _pid, key| {
 ## before any brace can reach their footprints, so integrity loss is an
 ## unavoidable tax and gating Gold on it made Gold unattainable on every
 ## stage; instead Gold requires par braces, all of them on quake hubs,
-## each proven by a blocked wave, and no cave-ins.
+## each proven by a blocked wave, no cave-ins, and no hints taken.
+hub_braces_of : Model -> U64
+hub_braces_of = |m| {
+    spec = stage_spec(m.stage)
+    List.fold(spec.hubs, 0, |acc, cell| if is_braced(m, cell) { acc + 1 } else { acc })
+}
+
 medal : Model -> Str
 medal = |m| {
     spec = stage_spec(m.stage)
-    hub_braces = List.fold(spec.hubs, 0, |acc, cell| if is_braced(m, cell) { acc + 1 } else { acc })
+    hub_braces = hub_braces_of(m)
     if m.phase != "rescued" {
         "none"
-    } else if m.braces_used <= spec.par_braces and hub_braces >= spec.par_braces and m.blocked_waves >= spec.par_braces and m.cave_ins == 0 {
+    } else if m.braces_used <= spec.par_braces and hub_braces >= spec.par_braces and m.blocked_waves >= spec.par_braces and m.cave_ins == 0 and m.hints == 0 {
         "Gold"
     } else if m.braces_used <= spec.par_braces + 1 and (hub_braces >= 1 or m.integrity >= 60) {
         "Silver"
@@ -631,7 +684,9 @@ score_of = |m| {
             "Bronze" => 25
             _ => 0
         }
-    100 * m.saved + m.blocked_waves * 25 + rescue_bonus + medal_bonus
+    base = 100 * m.saved + m.blocked_waves * 25 + rescue_bonus + medal_bonus
+    hint_cost = 25 * m.hints
+    if base > hint_cost { base - hint_cost } else { 0 }
 }
 
 tile : StageSpec, Model, Quake, Bool, List(U64), List(U64), U64 -> Str
@@ -682,25 +737,192 @@ grid_rows = |m| {
     ).lines
 }
 
+diff_u64 : U64, U64 -> U64
+diff_u64 = |a, b| if a >= b { a - b } else { b - a }
+
+first_unbraced_hub : Model -> U64
+first_unbraced_hub = |m| {
+    spec = stage_spec(m.stage)
+    List.fold(spec.hubs, grid_cells, |acc, cell|
+        if acc == grid_cells and !is_braced(m, cell) { cell } else { acc },
+    )
+}
+
+nearest_miner : Model -> U64
+nearest_miner = |m| {
+    spec = stage_spec(m.stage)
+    best = List.fold(
+        spec.miners,
+        { cell: grid_cells, dist: 999 },
+        |acc, cell| {
+            dist = diff_u64(cell % grid_w, m.pos % grid_w) + diff_u64(cell // grid_w, m.pos // grid_w)
+            if !is_dug(m, cell) and dist < acc.dist { { cell, dist } } else { acc }
+        },
+    )
+    best.cell
+}
+
+# Advice revealed once a hint is paid for: brace the next quake hub while
+# Gold is still in reach, otherwise head for the nearest miner / lift.
+suggestion : Model -> Str
+suggestion = |m| {
+    spec = stage_spec(m.stage)
+    q = next_quake(spec, m.shift, m.turns)
+    hub =
+        if !is_braced(m, q.epicenter) { q.epicenter }
+        else { first_unbraced_hub(m) }
+    miner = nearest_miner(m)
+    if m.braces > 0 and hub != grid_cells and hub_braces_of(m) < spec.par_braces {
+        hub_tag = coord_tag(hub)
+        pos_tag = coord_tag(m.pos)
+        "Hint: brace hub ${hub_tag} (stand there, press b before its quake); you at ${pos_tag}"
+    } else if m.saved < 3 and miner != grid_cells {
+        miner_tag = coord_tag(miner)
+        dx = diff_u64(miner % grid_w, m.pos % grid_w)
+        dy = diff_u64(miner // grid_w, m.pos // grid_w)
+        heading =
+            if dx >= dy and miner % grid_w > m.pos % grid_w { "east (d)" }
+            else if dx >= dy and miner % grid_w < m.pos % grid_w { "west (a)" }
+            else if miner // grid_w > m.pos // grid_w { "south (s)" }
+            else if miner // grid_w < m.pos // grid_w { "north (w)" }
+            else { "here" }
+        "Hint: nearest miner ${miner_tag}, head ${heading}; watch O/+ faults and the Q forecast"
+    } else {
+        "Hint: all crew aboard - return to H (c0r0); brace only if a quake wave blocks the way"
+    }
+}
+
+medal_pace : Model -> Str
+medal_pace = |m| {
+    spec = stage_spec(m.stage)
+    hub_braces = hub_braces_of(m)
+    gold_possible =
+        m.braces_used <= spec.par_braces
+        and m.cave_ins == 0
+        and m.hints == 0
+        and hub_braces + m.braces >= spec.par_braces
+        and m.blocked_waves + hub_braces + m.braces >= spec.par_braces
+    silver_possible =
+        m.braces_used <= spec.par_braces + 1
+        and (hub_braces >= 1 or m.integrity >= 60 or m.braces > 0)
+    if m.phase == "rescued" { medal(m) }
+    else if gold_possible { "Gold" }
+    else if silver_possible { "Silver" }
+    else { "Bronze" }
+}
+
+goal_line : Model -> Str
+goal_line = |m| {
+    spec = stage_spec(m.stage)
+    pace = medal_pace(m)
+    hub_braces = hub_braces_of(m)
+    "Goal: crew ${m.saved.to_str()}/3 -> H | Score ${score_of(m).to_str()} | Medal pace ${pace} (hub braces ${hub_braces.to_str()}/${spec.par_braces.to_str()}, blocked ${m.blocked_waves.to_str()}/${spec.par_braces.to_str()}, used ${m.braces_used.to_str()}/${spec.par_braces.to_str()}, hints ${m.hints.to_str()})"
+}
+
+# State-derived warnings; empty when nothing is about to hurt.
+danger_line : Model -> Str
+danger_line = |m| {
+    spec = stage_spec(m.stage)
+    q = next_quake(spec, m.shift, m.turns)
+    qin = quake_in(spec, m.turns)
+    epi_tag = coord_tag(q.epicenter)
+    preview =
+        if qin == 1 { resolve_quake(spec, m.braced, q) }
+        else { { collapsed: [], blocked: [] } }
+    parts0 : List(Str)
+    parts0 = []
+    parts1 =
+        if m.phase == "in_progress" and qin == 1 and is_braced(m, q.epicenter) {
+            List.append(parts0, "QUAKE NEXT at ${epi_tag} - brace will block the wave")
+        } else if m.phase == "in_progress" and qin == 1 {
+            List.append(parts0, "QUAKE NEXT at ${epi_tag} - unbraced hub, wave will collapse ~ tiles")
+        } else if m.phase == "in_progress" and qin == 2 and !is_braced(m, q.epicenter) {
+            List.append(parts0, "quake in 2 at ${epi_tag} - hub unbraced")
+        } else {
+            parts0
+        }
+    parts2 =
+        if m.phase == "in_progress" and List.contains(preview.collapsed, m.pos) {
+            List.append(parts1, "you are in the collapse path - move!")
+        } else {
+            parts1
+        }
+    parts3 =
+        if m.phase == "in_progress" and is_fault(spec, m.pos, m.shift, m.turns + 1) {
+            List.append(parts2, "fault boulder moves onto you next turn")
+        } else {
+            parts2
+        }
+    parts4 =
+        if m.phase == "in_progress" and m.integrity <= 30 {
+            List.append(parts3, "integrity low ${m.integrity.to_str()}%")
+        } else {
+            parts3
+        }
+    parts5 =
+        if m.phase == "in_progress" and m.air <= 12 {
+            List.append(parts4, "air low ${m.air.to_str()} - tank T adds +12")
+        } else {
+            parts4
+        }
+    joined = List.fold(parts5, "", |acc, part| if acc == "" { part } else { "${acc} | ${part}" })
+    if joined == "" { "" } else { "DANGER: ${joined}" }
+}
+
+# Why an action would fail right now, plus the valid command set. Derived
+# from state (not stored) so snapshot replay stays exact; unknown input
+# is a no-op and this line is the standing explanation.
+feedback_line : Model -> Str
+feedback_line = |m|
+    if m.phase == "rescued" and m.stage < max_stage {
+        "Stage clear - [next] advances, [reset] replays, 1-5 jumps. Unknown commands are ignored."
+    } else if m.phase == "rescued" {
+        "Campaign clear - [next] starts a new cycle (faults shifted), [reset] replays, 1-5 jumps. Unknown commands are ignored."
+    } else if m.phase == "crushed" or m.phase == "out_of_air" {
+        "Stage lost - [next] or [reset] retries this stage, 1-5 jumps. Unknown commands are ignored."
+    } else if List.len(Str.to_utf8(m.path)) >= max_path_bytes {
+        "Note: replay path full (${max_path_bytes.to_str()} bytes) - moves locked so the snapshot stays restorable; [reset] restarts. Unknown commands are ignored."
+    } else if m.pos == 0 {
+        "Note: b cannot brace the lift H - move onto a tile (ideally a quake hub) first. Unknown commands are ignored."
+    } else if is_braced(m, m.pos) {
+        "Note: already braced here - u undoes the last unlocked brace. Unknown commands are ignored."
+    } else if m.braces == 0 and List.len(m.undo_stack) == 0 {
+        "Note: no braces left and undo is locked/empty - play around the ~ forecast. Unknown commands are ignored."
+    } else {
+        "Commands: w a s d move/dig, x wait, b brace, u undo, hint advice (-25 score, forfeits Gold), next after rescue/retry, reset, 1-5 stage. Unknown commands are ignored."
+    }
+
+# Declared button row for the host controls deck; contextual per phase.
+button_row : Model -> Str
+button_row = |m|
+    if m.phase == "in_progress" {
+        "[w] [a] [s] [d] [x] [b] [u] [hint] [next] [reset]"
+    } else {
+        "[next] [reset] [1] [2] [3] [4] [5]"
+    }
+
 hint_line : Model -> Str
 hint_line = |m| {
     spec = stage_spec(m.stage)
     md = medal(m)
+    advice =
+        if m.hints > 0 { suggestion(m) }
+        else { "[hint] advice -25 score, forfeits Gold" }
     if m.phase == "rescued" and m.stage < max_stage {
         "S${m.stage.to_str()} rescued (${md}, ${m.integrity.to_str()}%)! N next stage | RESET replay"
     } else if m.phase == "rescued" {
-        "Campaign clear ${stages_cleared_count(m).to_str()}/5 (${md})! 1-5 stage | RESET replay"
+        "Campaign clear ${stages_cleared_count(m).to_str()}/5 (${md})! N new cycle (faults shifted) | 1-5 stage | RESET replay"
     } else if m.phase == "crushed" {
-        "Collapsed! Check O/+ and *~/= forecast. RESET to retry."
+        "Collapsed! Check O/+ and *~/= forecast. N/RESET retry stage."
     } else if m.phase == "out_of_air" {
-        "Out of air! Tanks T add +12 once. RESET to retry."
+        "Out of air! Tanks T add +12 once. N/RESET retry stage."
     } else if m.saved == 3 {
-        "S${m.stage.to_str()} ${spec.name}: All crew aboard — return to H!"
+        "S${m.stage.to_str()} ${spec.name}: All crew aboard — return to H! | ${advice}"
     } else {
         q = next_quake(spec, m.shift, m.turns)
         qin = quake_in(spec, m.turns)
         qwarn = if qin == 1 { "QUAKE NEXT" } else { "Q in ${qin.to_str()}" }
-        "S${m.stage.to_str()} ${spec.name} | ${qwarn}: ${dir_tag(q.dir)}@${coord_tag(q.epicenter)} mag${q.mag.to_str()}"
+        "S${m.stage.to_str()} ${spec.name} | ${qwarn}: ${dir_tag(q.dir)}@${coord_tag(q.epicenter)} mag${q.mag.to_str()} | ${advice}"
     }
 }
 
@@ -715,7 +937,9 @@ header_line = |m| {
 view : Model -> Str
 view = |m| {
     rows = List.fold(grid_rows(m), "", |acc, r| "${acc}\n${r}")
-    "${header_line(m)}${rows}\n${hint_line(m)}\nWASD dig  X wait  B brace  U undo  N next  1-5 stage  RESET\nO/+ fault  * epicenter  ~/= quake/braced  % vein  R rubble  B strut  T air  # wall"
+    danger = danger_line(m)
+    danger_part = if danger == "" { "" } else { "\n${danger}" }
+    "${header_line(m)}${rows}\n${goal_line(m)}${danger_part}\n${hint_line(m)}\n${feedback_line(m)}\n${button_row(m)}\nO/+ fault  * epicenter  ~/= quake/braced  % vein  R rubble  B strut  T air  # wall"
 }
 
 layout : Model, U64, U64 -> Str
@@ -727,16 +951,21 @@ layout = |m, width, _height|
         q = next_quake(spec, m.shift, m.turns)
         qin = quake_in(spec, m.turns)
         rows = grid_rows(m)
+        danger = danger_line(m)
+        danger_row = if danger == "" { "DANGER  none right now - watch the Q forecast" } else { danger }
+        hint_row =
+            if m.hints > 0 { suggestion(m) }
+            else { "HINT    [hint] advice -25 score, forfeits Gold" }
         side = [
-            "STAGE   ${m.stage.to_str()}/5 ${spec.name}",
-            "CREW    ${m.saved.to_str()}/3  AIR ${m.air.to_str()}  TURN ${m.turns.to_str()}",
-            "BRACES  ${m.braces.to_str()} left  used ${m.braces_used.to_str()} (par ${spec.par_braces.to_str()})",
-            "STRUCT  ${m.integrity.to_str()}%  blocked ${m.blocked_waves.to_str()}  caves ${m.collapses.to_str()}",
+            "STAGE   ${m.stage.to_str()}/5 ${spec.name}  CLEAR ${stages_cleared_count(m).to_str()}/5",
+            "CREW    ${m.saved.to_str()}/3 -> H  AIR ${m.air.to_str()}  TURN ${m.turns.to_str()}",
+            "BRACES  ${m.braces.to_str()} left  used ${m.braces_used.to_str()} (par ${spec.par_braces.to_str()})  hub ${hub_braces_of(m).to_str()}/${spec.par_braces.to_str()}",
+            "STRUCT  ${m.integrity.to_str()}%  blocked ${m.blocked_waves.to_str()}/${spec.par_braces.to_str()}  caves ${m.collapses.to_str()}",
             "QUAKE   in ${qin.to_str()}  ${dir_tag(q.dir)} @ ${coord_tag(q.epicenter)}  mag ${q.mag.to_str()}",
-            "MEDAL   ${medal(m)}  CLEAR ${stages_cleared_count(m).to_str()}/5",
-            "KEYS    WASD X=wait B=brace U=undo N=next 1-5",
-            "HAZARD  O/+ fault  * hub  ~ quake  = braced",
-            "TILES   @ you H lift M miner T +12 % vein R rub",
+            "SCORE   ${score_of(m).to_str()}  MEDAL pace ${medal_pace(m)} (now ${medal(m)})  hints ${m.hints.to_str()}",
+            "GOAL    rescue 3 miners, return to H; Gold = par hub braces proven, no cave-ins/hints",
+            danger_row,
+            hint_row,
         ]
         body = List.fold(
             List.repeat(0, 9),
@@ -747,7 +976,7 @@ layout = |m, width, _height|
                 { idx: acc.idx + 1, text: "${acc.text}\n${left}   | ${right}" }
             },
         ).text
-        "${header_line(m)}${body}\n${hint_line(m)}"
+        "${header_line(m)}${body}\n${hint_line(m)} | ${button_row(m)}"
     }
 
 wants : Model -> Str
@@ -761,7 +990,7 @@ records = |m| {
     sc = score_of(m)
     md = medal(m)
     cl = stages_cleared_count(m)
-    "{\"air\":${m.air.to_str()},\"saved\":${m.saved.to_str()},\"turns\":${m.turns.to_str()},\"stage\":${m.stage.to_str()},\"stages_cleared\":${cl.to_str()},\"braces\":${m.braces.to_str()},\"braces_used\":${m.braces_used.to_str()},\"par_braces\":${spec.par_braces.to_str()},\"integrity\":${m.integrity.to_str()},\"blocked\":${m.blocked_waves.to_str()},\"collapses\":${m.collapses.to_str()},\"medal\":\"${md}\",\"quake_in\":${qin.to_str()},\"quake_vec\":\"${dir_tag(q.dir)}@${coord_tag(q.epicenter)}\",\"app_result\":{\"app_id\":\"faultline\",\"result_kind\":\"completion\",\"players\":[\"guide\"],\"outcome\":\"${m.phase}\",\"score\":${sc.to_str()},\"summary\":\"${m.saved.to_str()}/3 miners, ${m.phase} (${md}, S${m.stage.to_str()})\"}}"
+    "{\"air\":${m.air.to_str()},\"saved\":${m.saved.to_str()},\"turns\":${m.turns.to_str()},\"stage\":${m.stage.to_str()},\"stages_cleared\":${cl.to_str()},\"braces\":${m.braces.to_str()},\"braces_used\":${m.braces_used.to_str()},\"par_braces\":${spec.par_braces.to_str()},\"integrity\":${m.integrity.to_str()},\"blocked\":${m.blocked_waves.to_str()},\"collapses\":${m.collapses.to_str()},\"hints\":${m.hints.to_str()},\"medal\":\"${md}\",\"quake_in\":${qin.to_str()},\"quake_vec\":\"${dir_tag(q.dir)}@${coord_tag(q.epicenter)}\",\"app_result\":{\"app_id\":\"faultline\",\"result_kind\":\"completion\",\"players\":[\"guide\"],\"outcome\":\"${m.phase}\",\"score\":${sc.to_str()},\"summary\":\"${m.saved.to_str()}/3 miners, ${m.phase} (${md}, S${m.stage.to_str()})\"}}"
 }
 
 pad2 : U64 -> Str
@@ -769,6 +998,8 @@ pad2 = |n| RocText.zero_pad(n, 2)
 
 # F1<shift:2><path> preserves classic stage-1 replay saves.
 # F2<stage:1><shift:2><cleared:2><path> encodes full multi-stage campaign state.
+# Path bytes are w/a/s/d/x/b/u plus h for a paid hint; legacy saves without
+# h restore exactly as before, and the 180-byte cap is unchanged.
 snapshot : Model -> Str
 snapshot = |m|
     if m.stage == 1 and m.cleared == 0 {
@@ -793,7 +1024,7 @@ parse_digits = |bytes|
 
 is_path_byte : U8 -> Bool
 is_path_byte = |b|
-    b == 119 or b == 97 or b == 115 or b == 100 or b == 120 or b == 98 or b == 117
+    b == 119 or b == 97 or b == 115 or b == 100 or b == 120 or b == 98 or b == 117 or b == 104
 
 restore : Str -> Model
 restore = |text| {
@@ -944,3 +1175,47 @@ expect {
     capped = run(init(0), List.concat(["s"], List.concat(List.fold(List.repeat(["b", "u"], 89), [], List.concat), ["b"])))
     List.len(Str.to_utf8(capped.path)) == max_path_bytes and update(capped, 1, "d") == capped and restore(snapshot(capped)) == capped
 }
+
+# Second pass: declared buttons, goal/score/medal pace, DANGER warnings,
+# paid hint, next-after-loss / new-cycle wrap, and input feedback.
+expect Str.contains(view(init(0)), "[w] [a] [s] [d] [x] [b] [u] [hint] [next] [reset]")
+expect Str.contains(view(home), "[next] [reset] [1] [2] [3] [4] [5]")
+expect Str.contains(view(init(0)), "Goal: crew 0/3 -> H") and Str.contains(view(init(0)), "Medal pace Gold")
+expect medal_pace(init(0)) == "Gold" and medal_pace(home) == "Bronze"
+expect Str.contains(layout(init(0), 100, 24), "SCORE") and Str.contains(layout(init(0), 100, 24), "[hint]")
+expect Str.contains(view(run(init(0), List.repeat("x", 5))), "DANGER: QUAKE NEXT")
+expect Str.contains(view(approach_hub), "brace will block the wave")
+fresh_state = init(0)
+low_integrity = { ..fresh_state, integrity: 20 }
+low_air = { ..fresh_state, air: 5 }
+expect Str.contains(view(low_integrity), "integrity low 20%")
+expect Str.contains(view(low_air), "air low 5")
+expect danger_line(init(0)) == ""
+
+hinted = update(init(0), 1, "hint")
+expect hinted.hints == 1 and hinted.path == "h" and snapshot(hinted) == "F100h"
+expect restore(snapshot(hinted)) == hinted and restore("F100h") == hinted
+expect Str.contains(view(hinted), "Hint: brace hub c5r3")
+expect medal_pace(hinted) == "Silver"
+expect medal({ ..gold_home, hints: 1 }) == "Silver"
+expect score_of({ ..home, hints: 1 }) == score_of(home) - 25
+expect update(home, 1, "hint") == home
+expect Str.contains(records(hinted), "\"hints\":1")
+
+crushed_state = run(init(0), ["s", "s", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x", "x"])
+expect crushed_state.phase == "crushed" and update(crushed_state, 1, "next") == init(0)
+expect update(run(init(0), List.repeat("x", 74)), 1, "n") == init(0)
+expect update(init(0), 1, "next") == init(0)
+stage5_fresh = update(init(0), 1, "5")
+rescued5 = { ..stage5_fresh, phase: "rescued" }
+new_cycle = update(rescued5, 1, "next")
+expect new_cycle.stage == 1 and new_cycle.cleared == 16 and new_cycle.shift == 1 and new_cycle.phase == "in_progress"
+expect restore(snapshot(new_cycle)) == new_cycle
+
+expect update(init(0), 1, "bogus") == init(0)
+expect Str.contains(view(init(0)), "Unknown commands are ignored")
+expect Str.contains(view(init(0)), "cannot brace the lift H")
+expect update(init(0), 1, "south") == update(init(0), 1, "s")
+expect update(init(0), 1, "S") == update(init(0), 1, "s")
+expect update(run(init(0), ["s"]), 1, "brace") == update(run(init(0), ["s"]), 1, "b")
+expect update(init(0), 1, "help") == hinted
