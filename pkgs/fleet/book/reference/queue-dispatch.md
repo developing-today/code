@@ -46,27 +46,10 @@ $ fleet queue dispatch --repo developing-today/code --command 'nix build .#fleet
 fp_d0a842c9bd33aa2999f5a12393397ab9
 ```
 
-## fleet queue session inspect
-
-```text
-usage: repo-queue session inspect HANDLE [--json]
-```
-
-| Argument/flag | Meaning                                                                              |
-| ------------- | ------------------------------------------------------------------------------------ |
-| `HANDLE`      | Required stored `fp_...` session handle; portable run references are not resolved.   |
-| `--json`      | Accepted for explicit machine-readable output (the inspect envelope is always JSON). |
-
-**Behaviour.** Reads the local session store and best-effort broker mirror, selecting the newer record by `updated_at` (broker wins ties). If the selected session has a `claim_handle`, reads the coordinator's claim-status endpoint and returns the full raw response. Output contains `session`, `coordinator`, and named nullable `local_read_error`, `session_read_error` (mirror), and `coordinator_read_error` fields. A missing session or absent claim handle is represented by null. This is strictly diagnostic: it does not refresh or expire sessions, resolve GitHub state, dispatch a granted claim, confirm/release/settle a claim, or write the local store/mirror. Malformed/unreadable local store data is reported rather than silently treated as empty.
-
-Help is available as `session inspect --help`; unknown flags, extra positionals, and a missing handle are usage errors before reads.
-
-Exit codes: 0 diagnostic returned · 2 usage error.
-
 ## fleet queue session status
 
 ```text
-usage: repo-queue session <inspect|status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--mine] [--json] [--registry PATH]
+usage: repo-queue session <status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--mine] [--json] [--registry PATH]
 ```
 
 | Flag                    | Argument                                                  | Default                           | Meaning                                                                                                   |
@@ -90,7 +73,7 @@ fp_d0a842c9bd33aa2999f5a12393397ab9: state=running surface="fleet-org" run=https
 ## fleet queue session result
 
 ```text
-usage: repo-queue session <inspect|status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--mine] [--json] [--registry PATH]
+usage: repo-queue session <status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--mine] [--json] [--registry PATH]
 ```
 
 | Flag                    | Argument                                                  | Default                           | Meaning                                                     |
@@ -115,7 +98,7 @@ not terminal yet — reconnect with the same handle
 ## fleet queue session list
 
 ```text
-usage: repo-queue session <inspect|status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--mine] [--json] [--registry PATH]
+usage: repo-queue session <status|result|list> [HANDLE|OWNER/REPO#RUN_ID] [--mine] [--json] [--registry PATH]
 ```
 
 | Flag         | Argument  | Default                           | Meaning                                                           |
@@ -162,12 +145,3 @@ $ fleet queue surfaces | head -30
   "surfaces": [ … ]
 }
 ```
-
-## Placement environment variables
-
-| Variable               | Default                                                   | Meaning                                                                                                                              |
-| ---------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `FLEET_PLACE_REGISTRY` | resolution order (see `surfaces`)                         | Explicit path to the placement registry JSON file (overridden by `--registry`).                                                      |
-| `FLEET_PLACE_REMOTE`   | broker mirror                                             | Set to `off` to disable the broker session mirror (`NullRemote` in `placement/remote.rs`, `#13146`) for local-only session behavior. |
-| `FLEET_PLACE_STATE`    | `$HOME/.local/state/fleet-place`                          | Override the local placement session state directory (`placement/store.rs`).                                                         |
-| `FLEET_PAPERWORK`      | `$HOME/git/code/infra/fleet-paperwork/fleet_paperwork.py` | Override the `fleet_paperwork.py` helper path invoked by placement GitHub operations (`placement/gh.rs`).                            |

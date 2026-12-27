@@ -8,7 +8,11 @@
 // SQLite (node:sqlite), the harness shape of test/gc-sweep.test.ts.
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
-import { gcRevocationConformanceCases, type Partition, type SliceHarness } from "../src/gc-revocation-conformance.ts";
+import {
+  gcRevocationConformanceCases,
+  type Partition,
+  type SliceHarness,
+} from "../src/gc-revocation-conformance.ts";
 import { ReferenceStore } from "../src/references.ts";
 import { ReferenceIndex } from "../src/reference-index.ts";
 import { GcSweeper } from "../src/gc-sweep.ts";
@@ -67,10 +71,7 @@ function asR2Bucket(backend: TestObjectBackend): R2ListableBucket {
       await backend.put(key, value instanceof Uint8Array ? value : new Uint8Array(value));
     },
     delete: (key: string) => backend.delete(key),
-    list: async ({ prefix }) => ({
-      objects: (await backend.list(prefix)).map((key) => ({ key })),
-      truncated: false,
-    }),
+    list: (prefix: string) => backend.list(prefix),
   };
 }
 

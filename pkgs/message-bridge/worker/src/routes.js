@@ -28,7 +28,7 @@
 //                                     fleet registry + note identities,
 //                                     each row marked by surface
 //   POST /api/<token>/backup-export   owner: dump the whole MessageStore
-//                                     to the backup Drive
+//                                     to the BRIDGE_BACKUP R2 bucket
 //                                     (backup.js; the cron's run, on
 //                                     demand)
 //   GET  /api/<token>/backup-latest   owner: the latest export's
@@ -120,8 +120,6 @@
 //   GET  /<class>/<name>              public wake signal (notes.js): one
 //                                     bare UUID, same shape registered
 //                                     or not, decoy-rotated per path
-//   GET  /version                     {ok, service, version}: the deployed
-//                                     commit (#15793), no data, no auth
 //   GET  /healthz                     {ok, configured, chatgpt_configured,
 //                                     version, token_fingerprint}, no data
 //   POST / and POST /mcp              the MCP server for a connector added
@@ -141,8 +139,7 @@ import { InputError, normalizeKind, normalizeRecipients } from "./messages.js";
 import { normalizeHook, showHook, wakeAll, WAKE_ADDRESS } from "./wake.js";
 import { handleNotes, handleSignal } from "./notes.js";
 import { notesOwnerFeed, pipelineFeed, unifiedAgents } from "./pipeline.js";
-import { driveConfigured, latestBackup, readBackup, runBackup } from "./backup.js";
-import { versionAnswer } from "./version.js";
+import { latestBackup, readBackup, runBackup } from "./backup.js";
 
 const MAX_FORM_BYTES = 64 * 1024;
 
@@ -287,21 +284,21 @@ async function handleApi(request, store, rest, url, delivered, env) {
   }
   // State backup (#14951; backup.js): the same run the cron trigger
   // makes, on demand; the latest export's summary; and the restore —
-  // import an export from the backup Drive into THIS namespace's
+  // import an export object from the bucket into THIS namespace's
   // store (the drill runs it on a scratch deployment, never here).
   if (what === "backup-export") {
     if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST" } });
-    if (!driveConfigured(env)) return json({ error: "backup is not configured (Drive backup grant missing)" }, 503);
+    if (!env?.BRIDGE_BACKUP) return json({ error: "backup is not configured (no BRIDGE_BACKUP R2 binding)" }, 503);
     return json(await runBackup(env, store), 201);
   }
   if (what === "backup-latest") {
     if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET" } });
-    if (!driveConfigured(env)) return json({ error: "backup is not configured (Drive backup grant missing)" }, 503);
+    if (!env?.BRIDGE_BACKUP) return json({ error: "backup is not configured (no BRIDGE_BACKUP R2 binding)" }, 503);
     return json((await latestBackup(env)) ?? { exported_at: null });
   }
   if (what === "backup-import") {
     if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST" } });
-    if (!driveConfigured(env)) return json({ error: "backup is not configured (Drive backup grant missing)" }, 503);
+    if (!env?.BRIDGE_BACKUP) return json({ error: "backup is not configured (no BRIDGE_BACKUP R2 binding)" }, 503);
     let data = {};
     try {
       const text = await readBody(request);
@@ -384,10 +381,6 @@ export function deliveredFor(env, store, waitUntil) {
  */
 export async function route(request, env, getStore, waitUntil = (p) => p) {
   const url = new URL(request.url);
-  if (url.pathname === "/version") {
-    if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405, headers: { allow: "GET" } });
-    return json(versionAnswer(env));
-  }
   if (url.pathname === "/healthz") {
     const configured = tokenConfigured(env);
     return json({

@@ -135,7 +135,7 @@ fn golden_text_vectors_round_trip() {
         assert_eq!(id.to_text(), text, "format {id:?}");
         assert_eq!(format_id(&id), text);
         assert_eq!(Id::parse_text(text).unwrap(), id, "parse {text}");
-        assert_eq!(parse_id_text(text, ParsePolicy::ALL).unwrap(), id);
+        assert_eq!(parse_id_text(text, &ParsePolicy::ALL).unwrap(), id);
     }
 }
 
@@ -168,7 +168,7 @@ fn unknown_version_and_profile_and_kind_are_classified() {
     assert_eq!(
         Id::parse_bytes(&bytes),
         Err(IdShapeError::UnsupportedProfile {
-            profile: "tag 0x09".to_owned(),
+            profile: "tag 0x09".to_string(),
         })
     );
     // Unknown profile token in text form.
@@ -177,7 +177,7 @@ fn unknown_version_and_profile_and_kind_are_classified() {
             "content/sha-256.e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         ),
         Err(IdShapeError::UnsupportedProfile {
-            profile: "sha-256".to_owned(),
+            profile: "sha-256".to_string(),
         })
     );
     // Unknown derived kind tag.
@@ -223,17 +223,17 @@ fn profile_policy_is_configured_dispatch() {
     let atlas = ContentId::of_bytes(HashProfile::AtlasChunkSha256Utf8, b"hello").unwrap();
     let raw_only = ParsePolicy::only(HashProfile::RawBlake3_256);
     assert_eq!(
-        Id::parse_bytes_with(&Id::Content(atlas).to_bytes(), raw_only),
+        Id::parse_bytes_with(&Id::Content(atlas).to_bytes(), &raw_only),
         Err(IdShapeError::UnsupportedProfile {
-            profile: "atlas-chunk-sha256-utf8".to_owned(),
+            profile: "atlas-chunk-sha256-utf8".to_string(),
         })
     );
     assert_eq!(
-        parse_id_bytes(&Id::Content(atlas).to_bytes(), ParsePolicy::ALL).unwrap(),
+        parse_id_bytes(&Id::Content(atlas).to_bytes(), &ParsePolicy::ALL).unwrap(),
         Id::Content(atlas)
     );
-    assert!(Id::parse_text_with(&Id::Content(atlas).to_text(), raw_only).is_err());
-    assert!(Id::parse_text_with(&Id::Content(atlas).to_text(), ParsePolicy::ALL).is_ok());
+    assert!(Id::parse_text_with(&Id::Content(atlas).to_text(), &raw_only).is_err());
+    assert!(Id::parse_text_with(&Id::Content(atlas).to_text(), &ParsePolicy::ALL).is_ok());
 }
 
 // ---------- properties over generated inputs ----------

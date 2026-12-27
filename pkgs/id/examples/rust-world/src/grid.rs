@@ -1,7 +1,6 @@
-//! Row-major grid helper mirroring `RocGrid.roc` for Plaza ABI v1 Rust
-//! guests (`../roc-world/ABI.md`): bounds-checked and total — a read
-//! outside the grid returns a caller-supplied fallback, a write outside
-//! it leaves the grid unchanged. Never traps.
+//! Row-major byte grid mirroring `RocGrid.roc`: bounds-checked and
+//! total — a read outside the grid returns a caller-supplied fallback,
+//! a write outside it returns the grid unchanged. Never traps.
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grid<T: Copy> {
@@ -49,8 +48,7 @@ impl<T: Copy> Grid<T> {
     }
 
     /// The four orthogonal neighbours that are inside the grid,
-    /// in clockwise order: up, right, down, left (note: `RocGrid.roc`
-    /// and `zig-sdk/src/grid.zig` emit up, down, left, right).
+    /// in RocGrid order: up, right, down, left.
     pub fn neighbors4(&self, x: usize, y: usize) -> Vec<(usize, usize)> {
         let mut out = Vec::with_capacity(4);
         if y > 0 && self.in_bounds(x, y - 1) {
