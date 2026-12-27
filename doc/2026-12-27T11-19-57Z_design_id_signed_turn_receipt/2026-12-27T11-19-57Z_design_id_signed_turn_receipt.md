@@ -29,3 +29,9 @@ Pointer taps remain valid package moves when they resolve to one cell; presses, 
 ## Rollout status — 2026-12-27
 
 The Roc package test run and pinned program WASM build passed on Fleet run `52096809729`. Focused Rust replay, Android remote, and full Nix verification are still pending a terminal run on this branch; the first focused Rust attempt stopped before tests at the separate `id-events` compile blocker tracked by #32700.
+
+---
+
+## 2026-12-27T12-00-51Z Update: final branch verification and PR
+
+The final branch's Roc source tests passed (183 tests) and the program WASM was rebuilt on Fleet run `52103068850`; SHA-256 is `d6de722070273756b1d80f2aac83040649c780355d72a4c24936dd29accfeaf6`. Draft PR #32813 is open. The focused Rust board test run `52102268585` stopped during compilation on unrelated E0308 errors in `src/graph/names.rs` and `src/graph/storage.rs`, before the board tests ran. Android `live_session` run `52104305245` and full Nix run `52104498547` remain in progress; neither is claimed green yet.
