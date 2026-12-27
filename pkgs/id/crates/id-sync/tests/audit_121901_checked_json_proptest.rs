@@ -71,7 +71,7 @@ proptest! {
         let share_err =
             from_slice_without_duplicate_keys::<ShareServingLimits>(dup_share.as_bytes())
                 .unwrap_err();
-        prop_assert!(format!("{share_err:#}").contains("max_objects_per_fetch"));
+        prop_assert!(format!("{share_err:#}").contains("max_objects_per_fetch"), "share error names the field");
 
         let owner_limits = OwnerAggregateLimits {
             max_objects_per_window,
@@ -94,7 +94,7 @@ proptest! {
         let owner_err =
             from_slice_without_duplicate_keys::<OwnerAggregateLimits>(dup_owner.as_bytes())
                 .unwrap_err();
-        prop_assert!(format!("{owner_err:#}").contains("window_ms"));
+        prop_assert!(format!("{owner_err:#}").contains("window_ms"), "owner error names the field");
     }
 
     /// `FetchPage` and `ServingRefusal` round-trip through unique-key JSON
@@ -132,7 +132,7 @@ proptest! {
         );
         let err = from_slice_without_duplicate_keys::<ServingRefusal>(nested_dup.as_bytes())
             .unwrap_err();
-        prop_assert!(format!("{err:#}").contains("retry_after_ms"));
+        prop_assert!(format!("{err:#}").contains("retry_after_ms"), "refusal error names the field");
     }
 
     /// Unknown fields, truncated JSON prefixes, and invalid UTF-8 bytes are
