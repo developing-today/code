@@ -3,8 +3,7 @@
 // parameters are ledger inputs. All receipts come from LedgerCore.
 import { issuanceTrace } from "./issuance-trace.mjs";
 import { cloudflareLedger } from "./ledger-core.mjs";
-import { provisionalWindow } from "./provisional-policy.mjs";
-import { reversalOps } from "./provisional-reversal.mjs";
+import { reversalOps, verifiedReturnTime } from "./provisional-reversal.mjs";
 import { PurchaseService } from "./purchase-service.mjs";
 import { registeredPolicy } from "./registered-unit.mjs";
 import { commitment, verifies } from "./signing.mjs";
@@ -88,8 +87,7 @@ export function purchaseHost(storage, { env, policy, methods, catalog, sign, obj
       const pending = sql("SELECT hold_id FROM purchase_returns WHERE purchase_id=? ORDER BY hold_id LIMIT 1",
         purchase_id)[0];
       if (plan.held.length || pending) {
-        check(projection.reversed(purchase_id, entry.recording) === true &&
-          provisionalWindow(policy, entry.method, entry.at, now()).reversible);
+        verifiedReturnTime(projection, entry, now());
         storage.transactionSync(() => {
           for (const { hold_id } of plan.held) {
             sql("INSERT OR IGNORE INTO purchase_returns VALUES(?,?)", hold_id, purchase_id);
@@ -116,8 +114,7 @@ export function purchaseHost(storage, { env, policy, methods, catalog, sign, obj
         }
         check(false);
       }
-      check(projection.reversed(purchase_id, entry.recording) === true &&
-        provisionalWindow(policy, entry.method, entry.at, now()).reversible);
+      verifiedReturnTime(projection, entry, now());
       const freezes = new Map();
       for (const { account } of plan.balances.slice(0, 64))
         freezes.set(account, (await ledger.account(account)).frozen_by);
@@ -130,8 +127,11 @@ export function purchaseHost(storage, { env, policy, methods, catalog, sign, obj
   }
 
   const service = new PurchaseService(storage, { registry: env.CURRENCY_REGISTRY, policy, methods,
-    catalog, authority, issue, issued, reverse, now });
+    catalog, authority, issue, issued, reverse, now,
+    recording: async (_, id) => (await ledger.verify(id)).recording });
   projection.confirmed = service.confirmed;
   projection.reversed = service.reversed;
+  projection.reversalTime = service.reversalTime;
+  projection.exchangeable = service.exchangeable;
   return Object.freeze({ service, projection, history });
 }

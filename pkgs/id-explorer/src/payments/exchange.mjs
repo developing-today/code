@@ -113,6 +113,8 @@ export class ExchangeSettlement {
         const service = ledger.env.PROVISIONAL_UNITS?.[unit];
         return isOwnerExchange(order, { funded: true }) && service?.policy?.id === record.policy_id &&
           policy.provisional_policy === record.policy_id && service.trace === trace &&
+          (service.exchangeable === undefined ? service.reversalTime === undefined :
+            service.exchangeable(record.purchase_id) === true) &&
           trace.unit === unit && trace.authority === policy.authority && trace.operator === policy.operator &&
           trace.count === tip.count && trace.tip === tip.tip && !ledger.env.APP_BINDINGS?.byKey(from);
       };

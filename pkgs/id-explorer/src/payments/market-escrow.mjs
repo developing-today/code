@@ -137,7 +137,8 @@ export function marketEscrow(storage, { env, actor, market, operator, sign, veri
       expires: agreement.expires, on_expiry: agreement.on_expiry, milestone: step?.milestone ?? null,
       evidence: step?.evidence ?? null, reason: step?.reason ?? null,
       ...(step?.reason === "purchase-reversal" && {
-        purchase_id: step.purchase_id, exposure: step.exposure, checkpoint: step.checkpoint }) };
+        purchase_id: step.purchase_id, exposure: step.exposure, checkpoint: step.checkpoint,
+        ...(step.reversal_at !== undefined && { reversal_at: step.reversal_at }) }) };
     const current = () => {
       try {
         return env.MARKET_ESCROW === api && orders.current(order) &&

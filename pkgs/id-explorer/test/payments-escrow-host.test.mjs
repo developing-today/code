@@ -18,7 +18,7 @@ async function fixture(t, { split = false, expiry = 2 * window, fallback = "refu
   let now = at;
   t.mock.method(Date, "now", () => now);
   const { buyer, owner, ledger, currency, host, begin, state, env, names, registry, object, resolve,
-    policy, actors, catalog } = await purchaseFixture(t);
+    policy, actors, catalog, restart: restartPurchase } = await purchaseFixture(t);
   const { purchase_id } = await begin();
   state.status = "Approved";
   assert.equal((await host.service.returned(purchase_id, buyer.id)).status, "issued");
@@ -94,7 +94,7 @@ async function fixture(t, { split = false, expiry = 2 * window, fallback = "refu
     return event("deliver", owner, proof, milestone);
   }
   return { market, escrow, contract, id, buyer, owner, event, deliver, restart, ledger, currency, state, host, purchase_id,
-    item, accepted, authorization, cases, advance: ms => { now += ms; } };
+    item, accepted, authorization, cases, restartPurchase, advance: ms => { now += ms; } };
 }
 
 test("escrow: verified delivery and signed confirmation publish one receipt and a revocable graph grant", async t => {
@@ -272,4 +272,45 @@ test("#32541 screening beats an in-flight release and the appeal controls only t
   assert.deepEqual(result.proof.entries.slice(-2).map(row => row.evidence), [decision.id, decision.id]);
   assert.equal((await ledger.account("escrow")).held, "0");
   assert.deepEqual(market.grants.ids(id), []);
+});
+
+test("#32915 a seven-day provider reversal survives a 28-day case without bypassing its hold", async t => {
+  const { host, restartPurchase, state, purchase_id, ledger, buyer, owner, id, item, escrow, cases, advance,
+    currency, restart, authorization } = await fixture(t);
+  const service = cases(), send = submitCase(service, id);
+  await send(buyer, "file", { ground: "incorrect-item", evidence: item.id });
+  await send(owner, "screen", { accepted: true, rationale: "Quantity incorrect" });
+  const origin = (await host.history()).trace.byPurchase(purchase_id);
+  const observed = Date.now();
+  state.status = "Chargedback";
+  await assert.rejects(host.service.refresh(purchase_id));
+  assert.equal(host.service.status(purchase_id, buyer.id).status, "reversing");
+  assert.equal(host.projection.reversalTime(purchase_id, origin.recording), observed);
+  assert.equal(host.projection.exchangeable(purchase_id), false);
+  assert.equal((await ledger.account("escrow")).held, "20");
+  advance(fortnight);
+  const evidence = await send(owner, "decide", { release: "8", refund: "12", rationale: "Short shipment" });
+  assert.equal((await escrow.settle(id)).proof.remaining, "20");
+  advance(fortnight);
+  await send(owner, "finalize");
+  const split = await escrow.settle(id);
+  assert.equal(split.proof.entries.at(-1).evidence, evidence.id);
+  assert.equal(split.proof.refunded, "12");
+  assert.equal(split.proof.released, "8");
+  const cold = restart();
+  await cold.escrow.attach(id, authorization);
+  cold.cases();
+  await cold.escrow.verifyPool(ledger.unit);
+  const restored = restartPurchase();
+  assert.equal(restored.projection.exchangeable(purchase_id), false);
+  const receipt = await restored.service.refresh(purchase_id);
+  assert.equal(receipt.status, "reversed");
+  assert.deepEqual(await restored.service.refresh(purchase_id), receipt);
+  const compensation = await ledger.verify(receipt.reversal_tx_id);
+  assert.equal(compensation.record.reversal_at, observed);
+  assert.equal(compensation.record.at, observed + 2 * fortnight);
+  assert.equal((await ledger.account("revoked")).available, "30");
+  for (const name of [owner.id, buyer.id, "fees"]) assert.equal((await ledger.account(name)).available, "0");
+  assert.equal((await currency.account("issuance")).available, "0");
+  assert.equal((await restored.history()).trace.plan(purchase_id).revoked, "30");
 });
