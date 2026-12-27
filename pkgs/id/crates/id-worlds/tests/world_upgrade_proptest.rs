@@ -28,7 +28,7 @@ proptest! {
         let Ok(decoded) = ProgramSnapshot::decode(&wire) else {
             return Err(TestCaseError::fail("v2 decode failed on freshly encoded bytes"));
         };
-        prop_assert_eq!(decoded, snapshot);
+        prop_assert_eq!(decoded.clone(), snapshot);
         prop_assert_eq!(decoded.format_version, SNAPSHOT_FORMAT_CURRENT);
         prop_assert_eq!(decoded.state, state);
     }
@@ -53,7 +53,7 @@ proptest! {
         let Ok(decoded) = ProgramSnapshot::decode(&wire) else {
             return Err(TestCaseError::fail("v1 decode failed on freshly encoded bytes"));
         };
-        prop_assert_eq!(decoded, snapshot);
+        prop_assert_eq!(decoded.clone(), snapshot);
         prop_assert_eq!(decoded.format_version, SNAPSHOT_FORMAT_V1);
         prop_assert_eq!(decoded.state, state);
     }
