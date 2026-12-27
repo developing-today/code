@@ -7097,7 +7097,16 @@ mod tests {
                 match tic_tac_toe_oracle(&owned) {
                     Ok(expected) => {
                         let state = replayed.unwrap();
-                        prop_assert_eq!(String::from_utf8(state).unwrap(), expected);
+                        let records = wasm_game_records(&state);
+                        prop_assert_eq!(records["board"].as_str(), Some(expected.as_str()));
+                        // These generated cases have at most four turns,
+                        // so neither side can have won yet. Pin the complete
+                        // canonical T2 snapshot as well as its decoded board:
+                        // zero scores/draws, round one, X starter, duo mode.
+                        prop_assert_eq!(
+                            String::from_utf8(state).unwrap(),
+                            format!("T2{expected}0001XD"),
+                        );
                     }
                     Err(()) => {
                         prop_assert!(replayed.is_err());
