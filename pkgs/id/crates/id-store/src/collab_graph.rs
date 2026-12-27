@@ -16,6 +16,7 @@ use serde_json::Value;
 mod author;
 mod chunks;
 mod wire;
+pub mod witness;
 pub use author::{Batch, Session, SignedBatch};
 
 const RECORDS: TableDefinition<'static, &'static str, &'static [u8]> =
@@ -269,7 +270,7 @@ impl DocumentLog {
     pub fn create(&self, d: &Descriptor, pm: &Value) -> Result<Snapshot> {
         ensure!(d.owner.kind != "group" || level(&d.classification)? < 2,
             "group document requires encrypted storage");
-        self.save(&d.id()?, &d.origin, &[], None, pm, Some(d))
+        self.save(&d.id()?, &d.origin, &[], None, pm, Some(d), |_, _, _, _| Ok(()))
     }
 
     /// Persist a signed revision. A save from a stale parent creates a
@@ -278,12 +279,13 @@ impl DocumentLog {
         &self, doc: &str, head: &str, parents: &[String], through: Option<Through>, pm: &Value,
     ) -> Result<Snapshot> {
         ensure!(!parents.is_empty(), "missing checkpoint parent");
-        self.save(doc, head, parents, through, pm, None)
+        self.save(doc, head, parents, through, pm, None, |_, _, _, _| Ok(()))
     }
 
     fn save(
         &self, doc: &str, head: &str, parents: &[String], through: Option<Through>,
         pm: &Value, create: Option<&Descriptor>,
+        attest: impl FnOnce(&mut Rows<'_>, &Descriptor, &Snapshot, &[u8]) -> Result<()>,
     ) -> Result<Snapshot> {
         ensure!(key(head) && parents.len() <= 32 && !parents.iter().any(|p| p == head)
             && parents.iter().collect::<BTreeSet<_>>().len() == parents.len(), "invalid revision");
@@ -310,19 +312,22 @@ impl DocumentLog {
                 "checkpoint is not descended from this session");
         }
         let snapshot = Snapshot {
-            schema: SNAPSHOT.into(), doc: doc.into(), classification: d.classification,
+            schema: SNAPSHOT.into(), doc: doc.into(), classification: d.classification.clone(),
             head: head.into(), parents: parents.to_vec(), through,
             snapshot: digest(&bytes), bytes: u64::try_from(bytes.len())?,
             manifest: chunks::store(&tx, &bytes)?,
         };
         if let Some(existing) = get::<Snapshot>(&rows, &position)? {
             ensure!(existing == snapshot, "revision already names different content");
-            return Ok(existing);
+        } else {
+            heads.retain(|id| !parents.contains(id));
+            heads.insert(head.into());
+            put(&mut rows, &position, &snapshot)?;
+            put(&mut rows, &revisions, &heads)?;
         }
-        heads.retain(|id| !parents.contains(id));
-        heads.insert(head.into());
-        put(&mut rows, &position, &snapshot)?;
-        put(&mut rows, &revisions, &heads)?;
+        // Also recheck the live grant and fold on a retry. A refusal rolls back
+        // the chunks, revision, head movement and witness together.
+        attest(&mut rows, &d, &snapshot, &bytes)?;
         drop(rows);
         tx.commit()?;
         Ok(snapshot)
