@@ -20,7 +20,9 @@ Pure, zero-I/O, escape-free line-mode design supporting all 8 platforms:
 
 `app.toml` declares app ID `ghost-armada` (`name = "Ghost Armada"`, `version = "0.1.0"`, `primary_genre = "tactics"`, `genres = ["tactics", "strategy", "id-graph", "replay-overlay"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/ghost-armada` (`mode = "adapter"`, `wasm_bundle = "web/ghost-armada-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = ["graph", "graph.read"]` across all 8 declared platforms.
 
-`game/Game.roc` emits the `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` and carries 48 inline `expect` checks.
+`game/Game.roc:1679` unconditionally emits `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and carries 48 inline `expect` checks. Note the code-level discrepancy that `app.toml` pairs `purity = "pure"` with `permissions = ["graph", "graph.read"]` even though `wants` emits zero runtime graph capability requests (graph triples are emitted passively inside `records` JSON).
+
+Build scripts (`program/build.sh`, `web/build.sh`, and `stdio/build.sh`) all delegate to `pkgs/id/scripts/build-midway.sh`.
 
 ## Arena & Mechanics
 
@@ -101,10 +103,29 @@ Emits a single valid JSON object including:
 ## Verification
 
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/ghost-armada/game/main.roc
-roc check pkgs/id/apps/ghost-armada/program/main.roc
-roc check pkgs/id/apps/ghost-armada/web/main.roc
-roc check pkgs/id/apps/ghost-armada/stdio/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/ghost-armada/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ghost-armada/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ghost-armada/web/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/ghost-armada/stdio/main.roc
+bash pkgs/id/apps/ghost-armada/program/build.sh
+bash pkgs/id/apps/ghost-armada/web/build.sh
+bash pkgs/id/apps/ghost-armada/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app ghost-armada
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
