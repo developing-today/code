@@ -122,6 +122,13 @@ roc test packages/id-runtime/tests/package.roc
 roc test packages/id-social/tests/package.roc
 roc test packages/id-sync/tests/package.roc
 roc test packages/id-utility-kit/tests/package.roc
+echo "=== App and simulation consumers (#34330) ==="
+roc test packages/id-app-kit/tests/package.roc
+roc test packages/id-directional-input/tests/package.roc
+roc test packages/id-economy/tests/package.roc
+roc test packages/id-replay-overlay/tests/package.roc
+roc test packages/id-scene/tests/package.roc
+roc test packages/id-sim-sdk/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py
