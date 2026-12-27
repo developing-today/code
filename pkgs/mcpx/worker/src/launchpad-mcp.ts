@@ -74,7 +74,7 @@ function project(row: unknown): LaunchpadCatalogEntry | undefined {
 }
 
 async function boundedCatalog(response: Response): Promise<unknown> {
-  if (!response.ok || response.redirected ||
+  if ((response.status >= 300 && response.status < 400) || !response.ok || response.redirected ||
       response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json" ||
       !response.body) throw new Error("unavailable");
   const length = response.headers.get("content-length");
@@ -128,10 +128,15 @@ export async function searchLaunchpadCatalog(
   try {
     const upstream = await fetchCatalog(CATALOG_URL, {
       method: "GET",
-      redirect: "error",
+      // workerd at compatibility_date 2025-09-15 throws TypeError on redirect: "error";
+      // use "manual" and explicitly fail closed on any 3xx redirect response.
+      redirect: "manual",
       headers: { accept: "application/json" },
       signal: controller.signal,
     });
+    if (upstream.status >= 300 && upstream.status < 400) {
+      return { ok: false, error: "catalog_unavailable" };
+    }
     const catalog = await boundedCatalog(upstream);
     if (!Array.isArray(catalog) || catalog.length > MAX_CATALOG_ENTRIES) {
       return { ok: false, error: "catalog_unavailable" };
