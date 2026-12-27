@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
+import { matchRunParent, measureRunStage, newRunSpan, runTraceParent } from "../player/run-trace.mjs";
 import { createRunMeter } from "../player/run-metering.mjs";
 import { captureDemo, demoMeterScope, verifyDemo } from "../player/isolation/release-demo.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
@@ -302,6 +303,7 @@ async function sqliteMeter(t) {
           try {
             const meter = runMeterStore({ storage: this.storage, scope, tags, now: () => at,
               allowed: role => roles.includes(role), ...options });
+            if (action === "span") return Response.json(meter.writer(args[0])(args[1]));
             return Response.json(meter[action](...args));
           } catch { return new Response(null, { status: 403 }); }
         }
@@ -378,4 +380,73 @@ test("SQLite collection rejects malformed batches atomically and keeps interrupt
   assert.equal(report.partial, 1);
   assert.equal(report.metrics.fuel.n, 0);
   assert.equal(report.outcomes.time, 1);
+});
+
+test("a measured failure, broken telemetry and untrusted trace headers cannot change execution", async () => {
+  const seen = [];
+  const a = newRunSpan(), b = newRunSpan(a);
+  assert.equal(a.traceId, b.traceId);
+  assert.equal(b.parentSpanId, a.spanId);
+  const header = runTraceParent(a);
+  assert.deepEqual(matchRunParent(header, a), a);
+  for (const invalid of [header.toUpperCase(), header + " baggage", runTraceParent(b), null])
+    assert.throws(() => matchRunParent(invalid, a));
+  const expected = new Error("private path");
+  await assert.rejects(measureRunStage({ stage: "demo", observe: row => seen.push(row), parent: b },
+    () => { throw expected; }), err => err === expected);
+  assert.equal(seen[0].outcome, "failed");
+  assert.equal(JSON.stringify(seen).includes(expected.message), false);
+  const value = {};
+  for (const broken of [{ observe() { throw expected; } }, { observe: async () => { throw expected; } },
+    { parent: {} }, { now() { throw expected; } }, { counters() { throw expected; } }]) {
+    let called = 0;
+    assert.equal(await measureRunStage({ ...broken, stage: "fetch" }, () => { ++called; return value; }), value);
+    assert.equal(called, 1);
+  }
+});
+
+test("workerd joins a browser trace to a server query, preserves access boundaries and reports stage costs", async t => {
+  const call = await sqliteMeter(t);
+  const secret = "private graph query argument";
+  const deployment = sha("release"), instance = sha("instance");
+  const origin = component => ({ component, deployment, instance, name: secret });
+  const pending = [];
+  const receive = component => input => {
+    pending.push(call("span", [origin(component), { ...input, component: "peer", raw: secret }],
+      { roles: ["write", "span"] }));
+  };
+  const cold = await measureRunStage({ stage: "startup", observe: receive("browser") }, async root => {
+    const parent = matchRunParent(runTraceParent(root), root);
+    return measureRunStage({ parent, stage: "fetch", observe: receive("server"),
+      counters: result => ({ requests: 1, transferredBytes: result.byteLength }) }, async remote =>
+      measureRunStage({ parent: remote, stage: "query", query: "get", observe: receive("graph") },
+        () => new TextEncoder().encode(secret)));
+  });
+  assert.equal(cold.length, secret.length);
+  assert.deepEqual(await Promise.all(pending), [true, true, true]);
+  const { spans } = await call("spans", [], { roles: ["receipts"] });
+  const [graph, server, browser] = spans;
+  assert.deepEqual(spans.map(s => s.component), ["graph", "server", "browser"]);
+  assert.equal(new Set(spans.map(r => r.traceId)).size, 1);
+  assert.equal(server.parentSpanId, browser.spanId);
+  assert.equal(graph.parentSpanId, server.spanId);
+  assert.equal(server.transferredBytes, cold.length);
+  assert.equal(JSON.stringify(spans).includes(secret), false);
+  const summary = await call("stages", [1500, { deployment, instance }], { roles: ["aggregate"] });
+  assert.equal(summary.n, 3);
+  assert.equal(summary.series[1].totals.transferredBytes, cold.length);
+  assert.equal(JSON.stringify(summary).includes(graph.traceId), false);
+  assert.equal(JSON.stringify(summary).includes(instance), false);
+  assert.equal((await call("stages", [1500, { instance: sha("other") }])).n, 0);
+  assert.equal((await call("stages", [1500, { query: "get" }])).n, 1);
+  assert.equal(await call("stages", [1500, { query: secret }]), "refused");
+  assert.equal(await call("spans", [], { roles: ["aggregate"] }), "refused");
+  assert.equal(await call("stages", [], { roles: ["receipts"] }), "refused");
+  const event = { trace: newRunSpan(), stage: "sync", outcome: "complete", elapsedMs: 0.125 };
+  assert.equal(await call("span", [origin("peer"), event], { roles: ["write"] }), false);
+  for (const change of [{ query: secret }, { stage: "secret" }, { elapsedMs: -1 }, { trace: {} }])
+    assert.equal(await call("span", [origin("peer"), { ...event, ...change }], { roles: ["write", "span"] }), false);
+  assert.equal((await call("stages", [])).lifetimeLoss.droppedSpans, 4);
+  assert.equal((await call("report", [])).n, 0);
+  assert.equal((await call("stages", [], { at: 6000 })).n, 0);
 });
