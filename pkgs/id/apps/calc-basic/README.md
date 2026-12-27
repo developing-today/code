@@ -34,7 +34,23 @@ Build outputs are gitignored.
 
 ## Manifest metadata
 
-`app.toml` declares `id = "calc-basic"` (`version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/calc-basic"`) and supports `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/calc-basic-web.wasm"`. `core/App.roc` emits `wants = |_model| "{}"` and contains 83 inline `expect` tests.
+[`app.toml`](app.toml) declares:
+
+- **App Identity (`[app]`)**: `id = "calc-basic"`, `name = "Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`
+- **Program Entry (`[program]`)**: `kind = "roc-world"`, `source = "program/"`
+- **Web Interface (`[interfaces.web]`)**: `mode = "adapter"`, `route = "/calc-basic"`
+- **Platforms (`[platforms]`)**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/calc-basic-web.wasm"`
+- **Purity & Permissions (`[platforms]`)**: `purity = "pure"`, `permissions = []`
+
+## Host ABI & Platform Contracts
+
+Calculator implements the [`roc-world` Host ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` Host ABI](../../examples/roc-web-wasm/ABI.md), and the [Wants Protocol](../../crates/id-caps/WANTS_PROTOCOL.md):
+
+- **Core Package (`core/main.roc`, `core/App.roc`)**: Exports `State` (`core/App.roc:66`), `program = { init, update, view, layout, records, wants, snapshot, restore }` (`core/App.roc:68-78`), and `stdio_program` (`core/App.roc:80-85`), with `83` inline `expect` tests (`core/App.roc:893-1114`).
+- **Wants Subscription (`core/App.roc:804-805`)**: `wants = |_model| "{}"`, matching `purity = "pure"` and `permissions = []` in [`app.toml`](app.toml).
+- **`roc-world` Adapter (`program/main.roc`, `program/build.sh`)**: Binds `program = App.program` against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc). `bash program/build.sh` runs a standalone `wasm32` build (`--wasm-memory=8454144`), `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate` to produce `program/calc-basic.wasm`.
+- **`roc-web-wasm` Adapter (`web/main.roc`, `web/build.sh`)**: Binds `program = App.program` against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc). `bash web/build.sh` runs the same `wasm32`/`wasm-opt`/`wasm-tools` pipeline plus `wasm_size_budget calc-basic calc-basic-web.wasm` ([`../../examples/wasm-size-budget.sh`](../../examples/wasm-size-budget.sh)) to produce `web/calc-basic-web.wasm`.
+- **`roc-stdio` Adapter (`stdio/main.roc`, `stdio/build.sh`)**: Binds `program = App.stdio_program` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc). `bash stdio/build.sh` compiles `stdio/calc-basic-stdio` (`--target=x64musl`).
 
 ## Challenge mode
 

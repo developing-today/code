@@ -219,6 +219,12 @@ impl fmt::Display for CborError {
 
 impl std::error::Error for CborError {}
 
+// The literals 24, 25, 26 and 27 below are the additional-information
+// values CBOR (RFC 8949 §3) assigns to "argument follows in 1/2/4/8
+// bytes"; they are protocol constants defined in decimal (matching the
+// `small < 24` comparison above them), not bit masks, so the decimal
+// spelling is the honest one here.
+#[allow(clippy::decimal_bitwise_operands)]
 fn encode_argument(major: u8, value: u64, out: &mut Vec<u8>) {
     let major = major << 5;
     // Shortest form: the first checked conversion that fits is the

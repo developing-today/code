@@ -205,7 +205,7 @@ fn curve_value(crv: &Curve) -> Value {
     }
 }
 
-fn find<'v>(entries: &'v [(Value, Value)], key: i64) -> Option<&'v Value> {
+fn find(entries: &[(Value, Value)], key: i64) -> Option<&Value> {
     let key = label(key);
     entries.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
 }
