@@ -165,19 +165,25 @@ proptest! {
 
         let resolved = resolve_charge_account(&world, &config, creator.as_deref(), caller.as_deref());
         if let Some(explicit) = &override_acct {
-            prop_assert_eq!(resolved.ok().as_deref(), Some(explicit.as_str()));
+            let ok_val = resolved.ok();
+            prop_assert_eq!(ok_val.as_deref(), Some(explicit.as_str()));
         } else if mode == ChargeMode::Creator {
             match &creator {
-                Some(c) => prop_assert_eq!(resolved.ok().as_deref(), Some(c.as_str())),
+                Some(c) => {
+                    let ok_val = resolved.ok();
+                    prop_assert_eq!(ok_val.as_deref(), Some(c.as_str()))
+                }
                 None => prop_assert!(matches!(
                     resolved,
                     Err(ChargeResolutionError::CreatorNotRecorded { world: ref w }) if w == &world
                 ), "expected CreatorNotRecorded for the world"),
             }
         } else if let Some(c) = &caller {
-            prop_assert_eq!(resolved.ok().as_deref(), Some(c.as_str()));
+            let ok_val = resolved.ok();
+            prop_assert_eq!(ok_val.as_deref(), Some(c.as_str()));
         } else {
-            prop_assert_eq!(resolved.ok().as_deref(), Some(world.as_str()));
+            let ok_val = resolved.ok();
+            prop_assert_eq!(ok_val.as_deref(), Some(world.as_str()));
         }
 
         // WorldAccountRegistry JSON round-trip and accessor consistency.
