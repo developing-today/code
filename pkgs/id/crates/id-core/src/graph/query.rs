@@ -634,6 +634,10 @@ impl Snapshot {
     }
 
     /// The graphs in this snapshot `policy` may read, ascending.
+    // Same name as the `TriplePatternSource` method below on purpose:
+    // this is the infallible inherent core, and the trait
+    // implementation is the fallible adapter that delegates to it.
+    #[allow(clippy::same_name_method)]
     pub(super) fn readable_graphs(&self, policy: &dyn GraphReadPolicy) -> Vec<[u8; 32]> {
         self.by_graph
             .keys()
@@ -681,6 +685,10 @@ impl Snapshot {
     /// digests. Equals [`Self::frontier`] byte-for-byte when `policy`
     /// may read every graph present in the snapshot, and is completely
     /// invariant to assertions in unreadable graphs.
+    // Same name as the `TriplePatternSource` method below on purpose:
+    // this is the infallible inherent core, and the trait
+    // implementation is the fallible adapter that delegates to it.
+    #[allow(clippy::same_name_method)]
     #[must_use]
     pub fn visible_frontier(&self, policy: &dyn GraphReadPolicy) -> Frontier {
         fold_frontiers(
