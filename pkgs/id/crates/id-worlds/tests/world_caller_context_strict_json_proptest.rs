@@ -103,8 +103,8 @@ proptest! {
             "typ": WORLD_CALLER_CONTEXT_TYPE,
         });
         let mut claims_map = Map::new();
-        claims_map.insert("iss".to_owned(), Value::String(issuer));
-        claims_map.insert("aud".to_owned(), Value::String(audience));
+        claims_map.insert("iss".to_owned(), Value::String(issuer.clone()));
+        claims_map.insert("aud".to_owned(), Value::String(audience.clone()));
         claims_map.insert("sub".to_owned(), Value::String(binding_id));
         claims_map.insert(
             "jurisdiction".to_owned(),
