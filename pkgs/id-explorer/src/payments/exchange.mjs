@@ -28,8 +28,10 @@ export function exchangeAccess(ledger, intent, ticket) {
     return;
   }
   exchangeVisible(ledger);
+  const reserved = /^fx-(give|take)-/;
+  check(!reserved.test(intent.submission_id) && !reserved.test(intent.idempotency_key));
   for (const op of intent.ops)
-    check(!/^fx-(give|take)-/.test(op?.hold_id) && !String(op?.conditions ?? "").startsWith("id.fx/v1/"));
+    check(!reserved.test(op?.hold_id) && !String(op?.conditions ?? "").startsWith("id.fx/v1/"));
 }
 
 async function propose(ledger, sign, caller, ops, nonce, valid_until, guard) {

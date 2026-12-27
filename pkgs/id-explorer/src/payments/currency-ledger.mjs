@@ -185,7 +185,7 @@ export class CurrencyLedger {
     // Invalid proofs get their own durable failure without allowing a
     // stranger to consume a signer's idempotency key.
     const failed = this.transaction(requestId);
-    if (failed) return failed;
+    if (failed && !ticket) return failed;
     const at = Date.now();
     let authenticated = false, reason, staged, admission, permitted;
     const spent = new Map();
