@@ -19,13 +19,13 @@ This `featured` utility includes `id-utility-kit` workspace support:
 
 Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. A host can save the canonical snapshot string, which restores strictly and falls back to the initial state on malformed input.
 
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
+From the repository root, through Fleet:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/fence-post-calc/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/fence-post-calc/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/fence-post-calc/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/fence-post-calc/stdio/build.sh
 ```
 
 ## Manifest metadata (`app.toml`)
@@ -34,7 +34,7 @@ bash stdio/build.sh
 - **Program & web interface:** `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/fence-post-calc"`)
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/fence-post-calc-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` returns `wants = |_model| "{}"`; 46 `expect` tests in `core/App.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:74`; 46 `expect` tests in `core/App.roc`)
 
 ## Challenge campaign
 

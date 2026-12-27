@@ -123,3 +123,11 @@ Lane SF: `next` climbs to the harder tower after a win (retries after timeout, s
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `game/Game.roc` exports the
+  8-field `program` record (`init`, `update`, `view`, `layout`, `records`,
+  `wants`, `snapshot`, `restore`) at line 73; `wants` (lines 947–953) emits
+  `{"v":1,"subscribe":["time.tick:1200"],"requests":[]}` while a run is
+  active and `"{}"` when idle, over, or paused, matching `purity = "impure"`
+  and `permissions = ["time.tick"]` in `app.toml` per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (verified by 98 inline `expect` tests in `game/Game.roc`).

@@ -1,0 +1,98 @@
+import { describe, expect, it, vi } from "vitest";
+import worker, { type Env } from "../src/index";
+import { MANAGED_RESOURCE, type PmManagedAuthorityBinding } from "../src/managed-mcp";
+
+const issuer = "https://mcpx.security.cab";
+const id = "mcpx_" + "a".repeat(32);
+const secret = "b".repeat(43);
+const token = "pmat_" + "c".repeat(43);
+const scope = "launchpad:catalog:read";
+function setup() {
+  const kv = { get: vi.fn(), put: vi.fn() };
+  const authority = {
+    exchange: vi.fn<PmManagedAuthorityBinding["exchange"]>(async () => ({
+      ok: true, accessToken: token, tokenType: "Bearer", expiresIn: 250, scopes: [scope],
+    })),
+    discover: vi.fn<PmManagedAuthorityBinding["discover"]>(async () => ({
+      ok: true, aliases: ["app_list"], tools: [
+        { alias:"app_list", tool:"launchpad.catalog.search", params:["query"] },
+        { alias:"not_this_pilot", tool:"fleet.repo.branches.list", params:["repo"] },
+      ],
+    })),
+    authorize: vi.fn<PmManagedAuthorityBinding["authorize"]>(async () => ({
+      ok: true, alias: "app_list", tool: "launchpad.catalog.search", args: { query: "maze", limit: 1 },
+    })),
+  };
+  const env = { PM_MANAGED_AUTHORITY: authority, OAUTH_KV: kv } as unknown as Env;
+  const post = (data: URLSearchParams, auth?: string) =>
+    worker.fetch(new Request(issuer + "/token", {
+      method:"POST", body:data, headers: auth ? { authorization:auth } : {},
+    }), env);
+  const mcp = (method: string, params = {}, auth = token, path = "/mcp", e = env) =>
+    worker.fetch(new Request(issuer + path, {
+      method:"POST", headers:{ authorization:"Bearer " + auth, "content-type":"application/json" },
+      body:JSON.stringify({jsonrpc:"2.0",id:1,method,params}),
+    }), e);
+  return { authority, env, mcp, post, kv };
+}
+describe("private PM-managed gateway pilot", () => {
+  it("exchanges Basic or post credentials only against the exact resource, never KV", async () => {
+    const { authority, kv, post, env } = setup();
+    const form = () => new URLSearchParams({grant_type:"client_credentials",resource:MANAGED_RESOURCE});
+    const response = await post(form(), "Basic " + btoa(id + ":" + secret));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({ access_token:token, token_type:"Bearer", expires_in:250, scope });
+    expect(authority.exchange).toHaveBeenLastCalledWith(id,secret,MANAGED_RESOURCE,[scope]);
+    const fields=form(); fields.set("client_id",id); fields.set("client_secret",secret);
+    expect((await post(fields)).status).toBe(200);
+    expect((await post(fields,"Basic " + btoa(id + ":" + secret))).status).toBe(400);
+    fields.set("resource","https://other.invalid/mcp");
+    expect((await post(fields)).status).toBe(400);
+    expect(authority.exchange).toHaveBeenCalledTimes(2);
+    expect(kv.get).not.toHaveBeenCalled();
+    const path = issuer + "/.well-known/oauth-authorization-server";
+    expect((await (await worker.fetch(new Request(path),env)).json() as {grant_types_supported:string[]}).grant_types_supported).toContain("client_credentials");
+    expect((await (await worker.fetch(new Request(path),{...env,PM_MANAGED_AUTHORITY:undefined})).json() as {grant_types_supported:string[]}).grant_types_supported).not.toContain("client_credentials");
+  });
+  it("lists only the pilot alias and does not advertise its fixed parameters", async () => {
+    const { mcp, authority } = setup();
+    const response = await mcp("tools/list");
+    expect(response.status).toBe(200);
+    const json = await response.json() as {result:{tools:{name:string;inputSchema:{properties:Record<string,unknown>}}[]}};
+    expect(json.result.tools.map(x=>x.name)).toEqual(["app_list"]);
+    expect(Object.keys(json.result.tools[0].inputSchema.properties)).toEqual(["query"]);
+    expect(authority.discover).toHaveBeenCalledWith(token,MANAGED_RESOURCE);
+  });
+  it("calls only the canonical provider after live authorization and validates parameters again", async () => {
+    const { mcp, authority } = setup();
+    const fetcher=vi.spyOn(globalThis,"fetch").mockResolvedValue(new Response(JSON.stringify([
+      {id:"simple-maze",title:"Simple Maze",description:"A maze",service:false},
+      {id:"private",title:"Other",service:false,private:true},
+    ]),{headers:{"content-type":"application/json"}}));
+    try {
+      const result = await mcp("tools/call",{name:"app_list",arguments:{query:"maze"}});
+      expect(result.status).toBe(200);
+      expect(await result.text()).toContain("simple-maze");
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      expect(authority.authorize).toHaveBeenCalledWith(token,MANAGED_RESOURCE,"app_list",{query:"maze"});
+      authority.authorize.mockResolvedValueOnce({ok:true,alias:"app_list",tool:"launchpad.catalog.search",args:{limit:900,url:"https://other.invalid"}});
+      expect(await (await mcp("tools/call",{name:"app_list"})).text()).toContain("invalid_args");
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      authority.authorize.mockResolvedValueOnce({ok:false,reason:"not_allowed"});
+      expect((await mcp("tools/call",{name:"launchpad.catalog.search"})).status).toBe(403);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally { fetcher.mockRestore(); }
+  });
+  it("fails closed on revoked/absent authority, malformed reserved tokens and upstream selectors", async () => {
+    const { authority, mcp, env, kv } = setup();
+    authority.discover.mockResolvedValueOnce({ok:false,reason:"invalid_token"});
+    expect((await mcp("tools/list")).status).toBe(401);
+    expect((await mcp("tools/list",{},token,"/mcp",{...env,PM_MANAGED_AUTHORITY:undefined})).status).toBe(401);
+    expect((await mcp("tools/list",{},"pmat_broken")).status).toBe(401);
+    expect((await mcp("tools/list",{},token,"/mcp?ns=*")).status).toBe(400);
+    authority.discover.mockRejectedValueOnce(new Error("unavailable"));
+    expect((await mcp("tools/list")).status).toBe(503);
+    expect(kv.get).not.toHaveBeenCalled();
+  });
+});
