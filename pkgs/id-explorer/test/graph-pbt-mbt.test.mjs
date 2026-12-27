@@ -2381,3 +2381,69 @@ test("RFC 9110 416 Accept-Ranges oracle (#28233) • all 10 416 branches emit ac
   }
 });
 
+
+test("CDC graph ingestion publishes only after readback and preserves pack identity", async t => {
+  // Oracle: canonical full pack and file digest; no completion row on a bad R2 write.
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const db = makeD1Adapter(sqlite), bucket = makeR2Mock();
+  const bytes = new Uint8Array((4 << 20) + 777);
+  bytes[bytes.length - 1] = 1;
+  const hash = digest(bytes);
+  const file = { kind: "file", format: "bytes", label: "large", hash, size: bytes.length, sources: [] };
+  const oid = descriptor(file);
+  const graph = { objects: new Map([[oid, file]]), blobs: new Map([[hash, bytes]]) };
+  bucket.setPutHook((key, data) => { if (key.startsWith("public/chunks/")) data[data.length - 1] ^= 1; });
+  await assert.rejects(putChunkedPack(db, bucket, graph), /chunk digest/);
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM blob_manifests").get().n, 0);
+  assert.equal(sqlite.prepare("SELECT count(*) n FROM objects WHERE hash=?").get(hash).n, 0);
+  bucket.store.clear();
+  bucket.setPutHook(null);
+
+  const origin = "https://id.test", api = origin + "/try/graph/api?";
+  const env = { GRAPH: db, GRAPH_BLOBS: bucket };
+  const body = pack(graph, true);
+  const sent = await graphResponse(new Request(api + "room=connections", {
+    method: "POST", headers: { origin, "content-type": "application/octet-stream", "content-length": String(body.length) }, body,
+  }), env, { id: "u-" + "1".repeat(64) }, () => true);
+  assert.ok(sent.ok, String(sent.status));
+  const root = (await sent.json()).id;
+  const get = q => graphResponse(new Request(api + q), env);
+  const meta = await (await get("id=" + oid)).json();
+  assert.equal(meta.manifest.mode, "cdc-v1");
+  assert.equal(meta.manifest.contentId, hash);
+  const stored = await (await get("id=" + meta.manifest.descriptor)).json();
+  assert.equal(stored.object.hash, hash);
+  assert.equal(stored.object.sources[0], "id:chunks/v1/" + meta.manifest.root);
+  assert.deepEqual(new Uint8Array(await (await get("pack=" + root + "&full=1")).arrayBuffer()), body);
+  const first = sqlite.prepare("SELECT r2_key FROM blob_chunks WHERE idx=0").get();
+  const value = bucket.store.get(first.r2_key);
+  value.bodyBytes[value.size - 1] ^= 1;
+  assert.equal((await get("blob=" + oid + "&offset=0&length=1")).status, 503);
+});
+
+test("legacy media and flat copies cannot mask a failing CDC range", async t => {
+  // Oracle: explicit legacy IDs retain their original media path. New graph
+  // reads by whole hash or descriptor require the verified CDC copy.
+  const sqlite = new DatabaseSync(":memory:");
+  t.after(() => sqlite.close());
+  const db = makeD1Adapter(sqlite), bucket = makeR2Mock();
+  const bytes = new Uint8Array((4 << 20) + 123);
+  bytes[0] = 93;
+  const hash = digest(bytes);
+  const legacy = await putLargeGraphBlob(db, bucket, bytes);
+  await bucket.put("public/v1/" + hash, bytes);
+  sqlite.prepare("INSERT INTO blobs(hash,size,data) VALUES(?,?,NULL)").run(hash, bytes.length);
+  const file = { kind: "file", format: "bytes", label: "alias", hash, size: bytes.length, sources: [] };
+  const oid = descriptor(file);
+  const graph = { objects: new Map([[oid, file]]), blobs: new Map([[hash, bytes]]) };
+  assert.equal((await putChunkedPack(db, bucket, graph)).dedupedBlobs, 0);
+  assert.equal((await putChunkedPack(db, bucket, graph)).dedupedBlobs, 1);
+  const read = ref => getGraphBlobRange(db, bucket, ref, { offset: 0, length: 1 });
+  const first = sqlite.prepare(`SELECT c.r2_key FROM blob_chunks c JOIN blob_manifests m
+    ON c.manifest_id = m.id WHERE m.mode = 'cdc-v1' AND c.idx = 0`).get();
+  bucket.store.get(first.r2_key).bodyBytes[111] ^= 1;
+  for (const ref of [hash, oid]) await assert.rejects(read(ref), /failed verification/);
+  const { stream } = await read(legacy.id);
+  assert.deepEqual(new Uint8Array(await new Response(stream).arrayBuffer()), bytes.slice(0, 1));
+});
