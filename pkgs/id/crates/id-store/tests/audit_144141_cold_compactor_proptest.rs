@@ -53,7 +53,7 @@ proptest! {
 
         let encoded = bloom.encode();
         let decoded = SubjectBloom::decode(&encoded).unwrap();
-        prop_assert_eq!(decoded, bloom);
+        prop_assert_eq!(&decoded, &bloom);
         for s in &subjects {
             prop_assert!(decoded.may_contain(s));
         }
