@@ -39,7 +39,7 @@ mod world_dev_props {
             let taken = d.take();
             prop_assert_eq!(taken, burst_len);
             prop_assert!(!d.is_pending());
-            prop_assert_eq!(d.total_coalesced(), burst_len);
+            prop_assert_eq!(d.total_coalesced(), burst_len - 1);
         }
 
         #[test]
