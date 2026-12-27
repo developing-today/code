@@ -446,6 +446,11 @@ impl SubQuerySpec {
     ///
     /// [`FeedError::Encoding`] or [`FeedError::Query`].
     #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
+    // The wire quad is destructured as [g, s, p, o] (graph, subject,
+    // predicate, object): the single letters are the quad notation the
+    // wire format and the rest of the graph code use, and each binding
+    // is consumed within a few lines.
+    #[allow(clippy::many_single_char_names)]
     pub fn decode_cbor(bytes: &[u8]) -> Result<Self, FeedError> {
         let Value::Array(items) = decode_canonical(bytes).map_err(|_| FeedError::Encoding)? else {
             return Err(FeedError::Encoding);
@@ -930,7 +935,7 @@ impl FeedDriver {
         &mut self,
         host: &mut LiveSubHost,
         added: Vec<query::StoredAssertion>,
-        removed: Vec<query::StoredAssertion>,
+        removed: &[query::StoredAssertion],
     ) -> Vec<Result<FeedOutcome, FeedError>> {
         if !removed.is_empty() {
             let removed: BTreeSet<_> = removed.iter().map(assertion_identity).collect();
@@ -965,7 +970,7 @@ impl FeedDriver {
     /// changed (an authority generation moved, a graph became readable
     /// or unreadable) and the views must catch up.
     pub fn refresh_all(&mut self, host: &mut LiveSubHost) -> Vec<Result<FeedOutcome, FeedError>> {
-        self.commit(host, Vec::new(), Vec::new())
+        self.commit(host, Vec::new(), &[])
     }
 }
 

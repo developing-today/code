@@ -12,7 +12,6 @@ nix develop
 just web
 # or:
 just web-assets
-just web-build
 
 # Build and run with web interface on port 3000
 just serve
@@ -78,12 +77,12 @@ The Nix dev shell provides all required tools:
 
 ```bash
 # Build for production (minified)
-# or: just web-assets
-just web-build
+just web
+# or:
+just web-assets
 
 # Watch mode for development
 just web-assets-dev
-just web-dev
 ```
 
 ### Project Structure
@@ -171,8 +170,8 @@ e2e/
 ### Justfile Commands
 
 ```bash
-just web-build           # Build web assets with Bun
-just web-dev             # Watch mode for development
+just web-assets          # Build web assets with Bun (alias: just web)
+just web-assets-dev      # Watch mode for development
 just build               # Build Rust with embedded web UI
 just serve               # Build and run with web on port 3000
 just test-e2e            # Run Playwright tests (chromium + firefox)
@@ -297,8 +296,14 @@ Three DaisyUI terminal-inspired themes with `#000000` black backgrounds. Switch 
 
 ## API Routes
 
-The main router registers 54 paths with 58 method bindings; a second,
-program-only router (one listener pinned to one world) registers 10 more.
+The core router in `crates/id-web/src/routes.rs` (`create_router_inner`) registers
+46 direct paths (52 method bindings) and merges the world bridge (`world_routes_at`,
+18 paths / 22 method bindings), program gallery (8 paths), program registry (4 paths),
+and runs/sessions/presentation surface (9 paths) — 85 paths and 95 method bindings
+across the tables below, plus `default_home_routes()` (backup API, hosting console,
+viewers, and app surfaces). The separate program-only router (`create_program_router`,
+one listener pinned to one world) registers 21 paths with 25 method bindings
+(`/`, `/sw.js`, `/assets/{*path}`, plus the 18-path `world_routes_at` surface).
 
 ### Pages
 
@@ -306,7 +311,6 @@ program-only router (one listener pinned to one world) registers 10 more.
 | ----------------------------------------- | --------- | ------------------------------------------------------- |
 | `/`                                       | GET       | Index / home: world list, tagged documents, global chat |
 | `/.well-known/id-transport-advertisement` | GET       | Transport advertisement document                        |
-| `/sw.js`                                  | GET       | Service worker script for offline support               |
 | `/files`                                  | GET       | File browser page                                       |
 | `/world`                                  | GET       | World page (the hosted world's adapter surface)         |
 | `/settings`                               | GET       | Settings page                                           |
@@ -331,12 +335,8 @@ program-only router (one listener pinned to one world) registers 10 more.
 | `/api/blocks/remove`       | POST      | Remove a block                                            |
 | `/api/talk/threads`        | GET, POST | A group's thread lines / sign a step (#7849)              |
 | `/api/talk/threads/accept` | POST      | Accept a proposal (#7849)                                 |
-| `/api/talk/object`         | GET       | Fetch a talk object                                       |
-| `/api/talk/discussions`    | GET, POST | List / create linked discussions (16 KiB body limit)      |
 | `/api/talk/object`         | GET       | Talk-conversation lookup for `?object=<64-hex>` (#7849)   |
 | `/api/talk/discussions`    | GET, POST | Signed group discussions JSON API (16 KiB body limit)     |
-| `/api/talk/object`         | GET       | Fetch a talk object payload                               |
-| `/api/talk/discussions`    | GET, POST | List or create group discussions (16 KiB body limit)      |
 | `/api/save`                | POST      | Save file content                                         |
 | `/api/new`                 | POST      | Create new file                                           |
 | `/api/rename`              | POST      | Rename file (with optional archive)                       |
@@ -537,7 +537,7 @@ Browser paths are configured via environment variables for nix compatibility:
 Ensure web assets are built before compiling Rust:
 
 ```bash
-just web-build && cargo build --features web
+just web-assets && cargo build --features web
 ```
 
 ### WebSocket connection failed

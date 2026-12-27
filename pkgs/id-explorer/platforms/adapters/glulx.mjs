@@ -1240,7 +1240,8 @@ export function createGlulxAdapter(systemDescriptor = GLULX_SYSTEM_DESCRIPTOR) {
         maxMemoryBytes: descriptor.limits.maxMemoryBytes,
         profileId: descriptor.profileId,
       }),
-    load(bytes, meta = {}) {
+    load(bytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const res = loadStory(bytes);
       if (res.ok) {
         loadedCartId =

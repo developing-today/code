@@ -132,7 +132,7 @@ where
                 FetchOutcome::BadGroup => SchedEvent::BadGroup { holder, range },
                 FetchOutcome::Unavailable => SchedEvent::Missing { holder, range },
             };
-            sched.apply(event);
+            sched.apply(&event);
         }
     }
     stats.complete = sched.is_complete();

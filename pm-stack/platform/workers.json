@@ -105,7 +105,7 @@
       "workflow": "mcpx-auto-release.yml",
       "address": "https://mcpx.security.cab",
       "next": "Main pushes under pkgs/mcpx/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback is through mcpx-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "464d46cda6c39512bf6a3af05f7f70a1fa2a32ca"
+      "lastDeployedCommit": "d8c03596d097349c77bd9904c14ae09be5cc11b9"
     },
     {
       "name": "github-ci",
@@ -118,7 +118,7 @@
       "workflow": "github-ci-worker-deploy.yml",
       "address": "https://github-ci.developing-today.workers.dev",
       "next": "Deployed from Actions, stood up, checked and rolled back the way the PM console is; listed here with its last deploy.",
-      "lastDeployedCommit": "464d46cda6c39512bf6a3af05f7f70a1fa2a32ca"
+      "lastDeployedCommit": "28a1dbf3b1f6ef8524015a596938a9977e9bf1ac"
     },
     {
       "name": "voice-line",
@@ -157,7 +157,7 @@
       "workflow": "desktop-commander-auto-release.yml",
       "address": "https://commander.security.cab",
       "next": "Main pushes under pkgs/desktop-commander/worker/ run typecheck/tests, upload the merge SHA with the existing per-version secrets, verify candidate bindings and OAUTH_KV at 0%, promote only after /version matches, and record the deployed commit. Manual deploy/rollback uses desktop-commander-auto-release.yml with explicit confirmation.",
-      "lastDeployedCommit": "48f18b1161a2254d2e363ec7699a345b190d6b41"
+      "lastDeployedCommit": "5d760482910470e2c0368eec41422428f47cb99c"
     },
     {
       "name": "fleet-hosted",
@@ -170,7 +170,7 @@
       "workflow": "fleet-hosted-deploy.yml",
       "address": "https://fleet-hosted.developing-today.workers.dev",
       "next": "Main pushes under pkgs/fleet/hosted-worker/ run typecheck/tests and the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains available. The queue door uses fleet-queue D1; other doors' production wiring (RP issuer, tenancy DB, GitHub App material) remains owned elsewhere and those doors fail closed until it lands.",
-      "lastDeployedCommit": "7d27953607403009c759b296edbf2378db87b602"
+      "lastDeployedCommit": "5d0a5ce70c4eed035d54944af39462011371ccfc"
     },
     {
       "name": "fleet-conductor-hosted",
@@ -261,7 +261,7 @@
       "workflow": "atlas-search-worker-deploy.yml",
       "address": "https://atlas-search.developing-today.workers.dev",
       "next": "Atlas programme-owned automatic releases use an Atlas-specific 0% version stage, exact /version commit gate, and promotion; the shared generic Worker workflow is not used.",
-      "lastDeployedCommit": "d5c53d2f629df1eee7b1707d5ea46df3d3c40c01"
+      "lastDeployedCommit": "ca3377e1be6e3976d7900becdb5f520d686b43d0"
     },
     {
       "name": "d1-gateway",
@@ -274,7 +274,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "9e01698de8d827edbb20eb604b0acf294ed78095"
+      "lastDeployedCommit": "5eaf0f2d2584c842a40adb054a459a204ef3f837"
     },
     {
       "name": "cold-store-rehydrator",
@@ -287,7 +287,7 @@
       "workflow": "cold-store-rehydrator-deploy.yml",
       "address": "https://cold-store-rehydrator.developing-today.workers.dev",
       "next": "Main pushes under pkgs/cold-store-reaper/worker/ run tests and bundle build, then use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. Manual version-id rollback remains in the shared workflow.",
-      "lastDeployedCommit": "e6cac0b39f470807d6f63528f23c380de7c81806"
+      "lastDeployedCommit": "5eaf0f2d2584c842a40adb054a459a204ef3f837"
     },
     {
       "name": "developing-today-backup",
@@ -313,7 +313,7 @@
       "workflow": "fleet-git-rehost-deploy.yml",
       "address": "https://git.security.cab",
       "next": "Main pushes under infra/github-backup/rehost/worker/ use the shared 0%-candidate exact-/version-SHA gate; successful releases record the deployed commit. The separate backup publisher continues to refresh R2 packs. Roll back via the shared workflow_dispatch.",
-      "lastDeployedCommit": "edcf8aeff6139c3ec632d8eee127fafe394cece1"
+      "lastDeployedCommit": "d2e262d24a5ae983e2ba350ce741fb963826ec6d"
     },
     {
       "name": "pkarr",

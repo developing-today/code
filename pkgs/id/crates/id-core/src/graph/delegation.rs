@@ -737,6 +737,12 @@ impl GrantV2 {
     /// Returns the same chain errors as the v1 authorization path when the
     /// parent link, namespace, permission set, scope, time window, or 3D
     /// area widens authority.
+    // One comparison below is deliberately cross-object: a child whose
+    // grantee is the parent's grantor closes a delegation cycle, so
+    // `self.grant.grantee_key` is compared against
+    // `parent.grant.grantor_key` (not against a sibling field of either
+    // grant alone). Verified against the chain checks in this function.
+    #[allow(clippy::suspicious_operation_groupings)]
     pub fn validate_child(
         &self,
         parent: &Self,

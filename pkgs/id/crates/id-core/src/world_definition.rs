@@ -352,6 +352,7 @@ impl SignedWorldDefinition {
 
     /// A valid signer-local signature does not establish global trust.
     #[must_use]
+    #[allow(clippy::unused_self)] // per-record accessor by design - see #30153
     pub const fn trusts_globally(&self) -> bool {
         false
     }
@@ -369,7 +370,7 @@ impl SignedWorldDefinition {
     /// Encode the complete signed record as canonical CBOR.
     pub fn encode(&self) -> Result<Vec<u8>, WorldDefinitionError> {
         self.definition.validate()?;
-        Ok(encode_canonical(&self.to_value()?)?)
+        Ok(encode_canonical(&self.to_value())?)
     }
 
     /// Decode a canonical signed record. Call [`Self::verify`] before trust.
@@ -378,7 +379,7 @@ impl SignedWorldDefinition {
         Self::from_value(&value)
     }
 
-    fn to_value(&self) -> Result<Value, WorldDefinitionError> {
+    fn to_value(&self) -> Value {
         let definition = &self.definition;
         let mut entries = vec![
             ("v", Value::UInt(RECORD_VERSION)),
@@ -410,7 +411,7 @@ impl SignedWorldDefinition {
         if let Some(key_history_ref) = &definition.key_history_ref {
             entries.push(("key_history_ref", content_id_value(key_history_ref)));
         }
-        Ok(map(entries))
+        map(entries)
     }
 
     fn from_value(value: &Value) -> Result<Self, WorldDefinitionError> {
@@ -435,11 +436,11 @@ impl SignedWorldDefinition {
             issued_at: fields.uint("issued_at")?,
             valid_from: fields
                 .optional("valid_from")
-                .map(|v| fields.uint_value(v, "valid_from"))
+                .map(|v| Fields::uint_value(v, "valid_from"))
                 .transpose()?,
             valid_until: fields
                 .optional("valid_until")
-                .map(|v| fields.uint_value(v, "valid_until"))
+                .map(|v| Fields::uint_value(v, "valid_until"))
                 .transpose()?,
             key_history_ref: fields
                 .optional("key_history_ref")
@@ -473,7 +474,7 @@ fn signature_preimage(
     signer_key: &[u8; 32],
     domain: &str,
 ) -> Result<Vec<u8>, WorldDefinitionError> {
-    let body = map_definition(definition)?;
+    let body = map_definition(definition);
     let encoded = encode_canonical(&body)?;
     let domain_bytes = domain.as_bytes();
     let domain_len =
@@ -492,7 +493,7 @@ fn signature_preimage(
     Ok(out)
 }
 
-fn map_definition(definition: &WorldDefinition) -> Result<Value, WorldDefinitionError> {
+fn map_definition(definition: &WorldDefinition) -> Value {
     let mut entries = vec![
         ("world_id", content_id_value(&definition.world_id)),
         ("signer_id", text(&definition.signer_id)),
@@ -519,7 +520,7 @@ fn map_definition(definition: &WorldDefinition) -> Result<Value, WorldDefinition
     if let Some(key_history_ref) = &definition.key_history_ref {
         entries.push(("key_history_ref", content_id_value(key_history_ref)));
     }
-    Ok(map(entries))
+    map(entries)
 }
 
 fn text(value: &str) -> Value {
@@ -611,14 +612,10 @@ impl<'a> Fields<'a> {
     }
 
     fn uint(&self, field: &'static str) -> Result<u64, WorldDefinitionError> {
-        self.uint_value(self.required(field)?, field)
+        Self::uint_value(self.required(field)?, field)
     }
 
-    const fn uint_value(
-        &self,
-        value: &Value,
-        field: &'static str,
-    ) -> Result<u64, WorldDefinitionError> {
+    const fn uint_value(value: &Value, field: &'static str) -> Result<u64, WorldDefinitionError> {
         match value {
             Value::UInt(value) => Ok(*value),
             _ => Err(WorldDefinitionError::Field {

@@ -37,7 +37,7 @@ Steps:
    sha256=<sum>
    ```
 
-**Automated cadence (#14999).** Publishing no longer waits for an operator to remember the script: `.github/workflows/fleet-static-release.yml` runs it from GitHub Actions on a daily schedule (05:41 UTC) plus `workflow_dispatch`, so the newest fetchable release tracks current main. A run first resolves its target revision (the dispatch input, else `origin/main`) and checks whether `fleet-static-<short>` already exists with both assets; if it does, the run ends without building. Otherwise it installs Nix the way `fleet-smoke` does and runs `publish-fleet.sh` for that revision, retrying once on failure — the script is idempotent, and the retry covers the transient cache rate limits of #14859. Publishing a release does not move the bootstrap pin; the pin still moves by hand (section 2).
+**Automated cadence (#14999).** Publishing no longer waits for an operator to remember the script: `.github/workflows/fleet-static-release.yml` runs it from GitHub Actions on a daily schedule (`41 5 * * *`, 05:41 UTC, 180-minute timeout; tracked in `doc/fleet-schedule-registry.md`) plus `workflow_dispatch`, so the newest fetchable release tracks current main. A run first resolves its target revision (the dispatch input, else `origin/main`) and checks whether `fleet-static-<short>` already exists with both assets; if it does, the run ends without building. Otherwise it installs Nix the way `fleet-smoke` does and runs `publish-fleet.sh` for that revision, retrying once on failure — the script is idempotent, and the retry covers the transient cache rate limits of #14859. Publishing a release does not move the bootstrap pin; the pin still moves by hand (section 2).
 
 ## 2. The bootstrap pin: `scripts/muse/bootstrap.sh`
 

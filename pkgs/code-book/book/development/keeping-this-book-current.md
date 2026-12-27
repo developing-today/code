@@ -53,7 +53,9 @@ Two mechanical gates keep the book honest, inherited from the house form:
 2. **The Nix build, with zero warnings.** The book builds as the
    `.#code-docs` package (see [Deploying this
    book](../operations/deploying-this-book.md)). The build-only workflow
-   `code-book-docs.yml` runs it on `main`. A chapter that breaks mdBook —
+   `.github/workflows/code-book-docs.yml` runs it on `main`, nightly on its
+   schedule (`17 7 * * *`, daily 07:17 UTC, 30-minute timeout; tracked in
+   `doc/fleet-schedule-registry.md`), and on manual `workflow_dispatch`. A chapter that breaks mdBook —
    a bad link target, a missing file, an unescaped placeholder that mdBook
    reads as a tag — fails the build by name rather than shipping broken.
 

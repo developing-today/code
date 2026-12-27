@@ -15,10 +15,10 @@ Packets authenticated with ISAAC Format carry a 32-bit pseudorandom `Auth Key` r
 
 ## 2. Assigned BFD Auth Types and Wire Formats (Sections 4 & 14.1)
 
-| Auth Type | Name | MCI Mode (`Opt. Mode = 1`) | LCI Mode (`Opt. Mode = 2`) |
-| --- | --- | --- | --- |
-| `7` | Optimized MD5 Meticulous Keyed ISAAC Authentication | MD5 Format, `Auth Len = 24` (16-byte digest) | ISAAC Format, `Auth Len = 16` |
-| `8` | Optimized SHA-1 Meticulous Keyed ISAAC Authentication | SHA-1 Format, `Auth Len = 28` (20-byte hash; note text states 16-byte in 4.3, total section 28 bytes) | ISAAC Format, `Auth Len = 16` |
+| Auth Type | Name                                                  | MCI Mode (`Opt. Mode = 1`)                                                                            | LCI Mode (`Opt. Mode = 2`)    |
+| --------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `7`       | Optimized MD5 Meticulous Keyed ISAAC Authentication   | MD5 Format, `Auth Len = 24` (16-byte digest)                                                          | ISAAC Format, `Auth Len = 16` |
+| `8`       | Optimized SHA-1 Meticulous Keyed ISAAC Authentication | SHA-1 Format, `Auth Len = 28` (20-byte hash; note text states 16-byte in 4.3, total section 28 bytes) | ISAAC Format, `Auth Len = 16` |
 
 ### 2.1 ISAAC Format (`Opt. Mode = 2`, 16 Bytes)
 
@@ -45,6 +45,7 @@ Packets authenticated with ISAAC Format carry a 32-bit pseudorandom `Auth Key` r
 ### 3.1 Directional State Variables
 
 Each BFD session maintains two independent ISAAC instances (transmit and receive) tracked by:
+
 - Transmit: `bfd.MetKeyIsaacXmitKeyKnown` (bool, init `false`), `bfd.MetKeyIsaacXmitAuthBase` (`uint32`), `bfd.MetKeyIsaacXmitAuthIndex` (`uint8`), `bfd.MetKeyIsaacXmitAuthSeed` (`uint32`), `bfd.MetKeyIsaacXmitAuthData` (opaque CSPRNG state).
 - Receive: `bfd.MetKeyIsaacRcvKeyKnown` (bool, init `false`), `bfd.MetKeyIsaacRcvAuthBase` (`uint32`), `bfd.MetKeyIsaacRcvAuthIndex` (`uint8`), `bfd.MetKeyIsaacRcvAuthSeed` (`uint32`), `bfd.MetKeyIsaacRcvAuthData` (opaque CSPRNG state).
 
@@ -61,6 +62,7 @@ All internal ISAAC state is zeroed, then the initialization buffer is filled wit
 (with the final partial copy truncated to fill the remaining buffer), followed by `randinit()` and `isaac()` generating 256-entry pages of 32-bit values.
 
 Reference test vector (Tables 1-2):
+
 - `Seed = 0x0bfd5eed`, `Y-Disc = 0x4002d15c`, `Secret Key = "RFC5880June"`, `Counter = 0..50`
 - First 8 `Auth Key` outputs (seq `0..7`): `9af65d83`, `44355d56`, `9334074e`, `b643ef59`, `74d659f1`, `8966dc56`, `a1f6f9bc`, `21895a46`.
 

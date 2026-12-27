@@ -72,8 +72,11 @@ direct-Turso INSERT fallback with no code change.
   the identity; readers use `received_at`).
 - Fleet-repo `push` → head_sha advance in `agent_repo_snapshots`
   (fleet-queue) + a `push` sink event.
-- Fleet-repo `pull_request` / `issues` → sink event +
-  `dirty:<repo>` watermark in `agent_watermarks` (fleet-queue).
+- Fleet-repo `pull_request` / `issues` / `issue_comment` / `sub_issues` /
+  `pull_request_review` / `pull_request_review_comment` / `check_run` /
+  `status` → sink event + `dirty:<repo>` watermark in `agent_watermarks`
+  (fleet-queue) + GitHub mirror upsert (`src/mirror.ts`; `#8580`, `#14170`,
+  `#32402`).
 
 ## Secrets (names only; set with `wrangler secret put`)
 
@@ -184,11 +187,17 @@ idempotent.
 
 ## GitHub mirror (#8580)
 
-Fleet-repo `issues` / `pull_request` / `issue_comment` deliveries also
-upsert the GitHub mirror in **fleet-queue** (`src/mirror.ts`; DDL in
-`mirror.sql`): `github_mirror_issues` (title, body hash, state, labels,
-assignees, comments count, latest agent-note pointer),
-`github_mirror_pull_requests` (+ merged, draft, head/base), and
+Fleet-repo `issues` / `pull_request` / `issue_comment` / `sub_issues` /
+`pull_request_review` / `pull_request_review_comment` / `check_run` /
+`status` deliveries also upsert the GitHub mirror in **fleet-queue**
+(`src/mirror.ts`; DDL in `mirror.sql`): `github_mirror_issues` (title,
+body hash, state, labels, assignees, comments count, latest agent-note
+pointer), `github_mirror_pull_requests` (+ merged, draft, head/base),
+`github_mirror_pr_comments` (issue and inline review comments; bodies
+stored as `NULL` for non-public repos, `#32402`, `#32234`),
+`github_mirror_pr_reviews` (review states, bodies, and commit IDs),
+`github_mirror_check_summaries` (head-SHA-bound `check_run` / `status`
+summaries; Actions logs and artifacts are never stored), and
 `github_mirror_meta` (per-repo staleness: `last_webhook_at` /
 `last_webhook_event` stamped here; `last_backfill_at` stamped by the
 backfill/repair sweep).

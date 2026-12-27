@@ -103,6 +103,7 @@ impl Policy {
     }
 
     /// Add allowed jurisdictions and resource identities for one plane.
+    #[must_use]
     pub fn allow(mut self, plane: Plane, jurisdictions: &[&str], resources: &[&str]) -> Self {
         let p = self.planes.entry(plane).or_default();
         p.jurisdictions
@@ -113,6 +114,7 @@ impl Policy {
     }
 
     /// Add an operator-approved evidence source for a plane.
+    #[must_use]
     pub fn trust_evidence_source(mut self, plane: Plane, source: &str) -> Self {
         self.planes
             .entry(plane)

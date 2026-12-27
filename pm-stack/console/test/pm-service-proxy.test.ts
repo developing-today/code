@@ -1,0 +1,214 @@
+import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { pmServiceProxyRoute } from "../edge/src/pm-service-proxy.ts";
+import { isKnownPagePath } from "../edge/src/route-manifest.ts";
+
+const host = "pm.security.cab";
+const origin = "https://" + host;
+
+// Oracle: same-origin proxy matches only the declared MCPX client, bootstrap
+// mint, and agent credential routes and methods; unrelated paths return null.
+test("pmServiceProxyRoute matches all allowed routes and methods", async () => {
+  const allowedCases: Array<[string, string]> = [
+    ["GET", "/settings/mcpx-clients"],
+    ["HEAD", "/settings/mcpx-clients"],
+    ["GET", "/api/mcpx/clients"],
+    ["POST", "/api/mcpx/clients"],
+    ["PATCH", "/api/mcpx/clients/client-1"],
+    ["DELETE", "/api/mcpx/clients/client-1"],
+    ["GET", "/api/mcpx/clients/client-1/audit"],
+    ["POST", "/api/mcpx/bootstrap/mint"],
+    ["GET", "/agent-credentials"],
+    ["HEAD", "/agent-credentials"],
+    ["GET", "/api/agent-credentials"],
+    ["POST", "/api/agent-credentials"],
+    ["DELETE", "/api/agent-credentials/cred-1"],
+    ["GET", "/api/agent-credentials/cred-1"],
+  ];
+
+  for (const [method, path] of allowedCases) {
+    const calls: Request[] = [];
+    const expected = new Response(method === "HEAD" ? null : JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        "content-security-policy": "default-src 'self'",
+        "set-cookie": "__Host-pm_session=rotated; Path=/; HttpOnly; Secure",
+      },
+    });
+    const req = new Request(origin + path, {
+      method,
+      headers: {
+        origin,
+        "x-pm-mcpx-admin": "1",
+        "content-type": "application/json",
+        accept: "application/json",
+        "user-agent": "PM-Android-TWA/1.0",
+        cookie: "CF_Authorization=cf-tok; __Host-pm_oauth_state=st1; __Host-pm_session=sess1; other=drop",
+        authorization: "Bearer should-be-stripped",
+        "cf-access-jwt-assertion": "jwt-should-be-stripped",
+        "cf-access-authenticated-user-email": "spoof@example.com",
+        "x-forwarded-for": "1.2.3.4",
+        "x-forwarded-host": "evil.example",
+      },
+      body: method === "POST" || method === "PATCH" || method === "DELETE" ? JSON.stringify({ a: 1 }) : undefined,
+    });
+
+    const res = await pmServiceProxyRoute(req, host, {
+      fetch: async (r) => {
+        calls.push(r);
+        return expected;
+      },
+    });
+
+    expect(res).toBe(expected);
+    expect(res?.status).toBe(200);
+    expect(res?.headers.get("content-security-policy")).toBe("default-src 'self'");
+    expect(res?.headers.get("cache-control")).toBe("no-store");
+    expect(res?.headers.get("set-cookie")).toContain("__Host-pm_session=rotated");
+    expect(calls.length).toBe(1);
+
+    const forwarded = calls[0];
+    expect(forwarded.url).toBe(origin + path);
+    expect(forwarded.method).toBe(method);
+    expect(forwarded.redirect).toBe("manual");
+
+    // Cookie allowlist
+    expect(forwarded.headers.get("cookie")).toBe("__Host-pm_oauth_state=st1; __Host-pm_session=sess1");
+
+    // Header allowlist
+    expect(forwarded.headers.get("content-type")).toBe("application/json");
+    expect(forwarded.headers.get("origin")).toBe(origin);
+    expect(forwarded.headers.get("x-pm-mcpx-admin")).toBe("1");
+    expect(forwarded.headers.get("accept")).toBe("application/json");
+    expect(forwarded.headers.get("user-agent")).toBe("PM-Android-TWA/1.0");
+
+    // Untrusted identity headers stripped
+    expect(forwarded.headers.has("authorization")).toBe(false);
+    expect(forwarded.headers.has("cf-access-jwt-assertion")).toBe(false);
+    expect(forwarded.headers.has("cf-access-authenticated-user-email")).toBe(false);
+    expect(forwarded.headers.has("x-forwarded-for")).toBe(false);
+    expect(forwarded.headers.has("x-forwarded-host")).toBe(false);
+
+    // Body forwarded for mutating methods
+    if (method === "POST" || method === "PATCH" || method === "DELETE") {
+      expect(await forwarded.text()).toBe(JSON.stringify({ a: 1 }));
+    }
+  }
+});
+
+// Oracle: non-matching paths fall through as null.
+test("pmServiceProxyRoute returns null for non-matching paths", async () => {
+  const service = {
+    fetch: async (): Promise<Response> => {
+      throw new Error("should not be called");
+    },
+  };
+  for (const path of [
+    "/console/",
+    "/board",
+    "/login",
+    "/settings/other",
+    "/settings/mcpx-clients/extra",
+    "/api/mcpx/other",
+    "/api/mcpx/bootstrap",
+    "/api/mcpx/bootstrap/mint/extra",
+    "/agent-credentials/extra",
+    "/api/other",
+  ]) {
+    expect(await pmServiceProxyRoute(new Request(origin + path), host, service)).toBeNull();
+  }
+});
+
+// Oracle: wrong protocol, wrong host, disallowed method, missing binding, or
+// upstream fetch failure all fail closed at the edge.
+test("pmServiceProxyRoute fails closed on host, protocol, method, and binding errors", async () => {
+  const failing = {
+    fetch: async (): Promise<Response> => {
+      throw new Error("boom");
+    },
+  };
+
+  // Wrong host / http protocol -> 404
+  expect(
+    (await pmServiceProxyRoute(new Request("https://evil.example/settings/mcpx-clients"), host, failing))?.status,
+  ).toBe(404);
+  expect(
+    (await pmServiceProxyRoute(new Request("http://pm.security.cab/settings/mcpx-clients"), host, failing))?.status,
+  ).toBe(404);
+  expect(
+    (
+      await pmServiceProxyRoute(
+        new Request("https://evil.example/api/mcpx/bootstrap/mint", { method: "POST" }),
+        host,
+        failing,
+      )
+    )?.status,
+  ).toBe(404);
+
+  // Disallowed methods -> 405
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/settings/mcpx-clients", { method: "POST" }), host, failing))
+      ?.status,
+  ).toBe(405);
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/agent-credentials", { method: "DELETE" }), host, failing))
+      ?.status,
+  ).toBe(405);
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/api/mcpx/bootstrap/mint", { method: "GET" }), host, failing))
+      ?.status,
+  ).toBe(405);
+  expect(
+    (await pmServiceProxyRoute(new Request(origin + "/api/agent-credentials", { method: "PATCH" }), host, failing))
+      ?.status,
+  ).toBe(405);
+
+  // Missing binding -> 503 { error: "pm_service_unavailable" }
+  const missingRes = await pmServiceProxyRoute(new Request(origin + "/api/mcpx/clients"), host);
+  expect(missingRes?.status).toBe(503);
+  expect(missingRes?.headers.get("cache-control")).toBe("no-store");
+  expect(await missingRes?.json()).toEqual({ error: "pm_service_unavailable" });
+
+  // Upstream throw -> 503 { error: "pm_service_unavailable" }
+  const throwRes = await pmServiceProxyRoute(new Request(origin + "/api/mcpx/clients"), host, failing);
+  expect(throwRes?.status).toBe(503);
+  expect(await throwRes?.json()).toEqual({ error: "pm_service_unavailable" });
+});
+
+// Oracle: redirects from pm-service pass through manually without edge chasing.
+test("pmServiceProxyRoute preserves redirect responses and query strings", async () => {
+  const redirectRes = new Response(null, {
+    status: 303,
+    headers: { location: "/login?next=%2Fsettings%2Fmcpx-clients", "cache-control": "no-store" },
+  });
+  let seenUrl = "";
+  const res = await pmServiceProxyRoute(new Request(origin + "/settings/mcpx-clients?tab=audit"), host, {
+    fetch: async (r) => {
+      seenUrl = r.url;
+      return redirectRes;
+    },
+  });
+  expect(seenUrl).toBe(origin + "/settings/mcpx-clients?tab=audit");
+  expect(res?.status).toBe(303);
+  expect(res?.headers.get("location")).toBe("/login?next=%2Fsettings%2Fmcpx-clients");
+});
+
+// Oracle: front-door manifest and Console More view include both routes.
+test("route-manifest and viewMore() expose /settings/mcpx-clients and /agent-credentials", () => {
+  expect(isKnownPagePath("/settings/mcpx-clients")).toBe(true);
+  expect(isKnownPagePath("/agent-credentials")).toBe(true);
+
+  const appJs = readFileSync(join(import.meta.dir, "../public/app.js"), "utf8");
+  const start = appJs.indexOf("function viewMore()");
+  const end = appJs.indexOf("// ---- appearance", start);
+  expect(start).toBeGreaterThan(-1);
+  expect(end).toBeGreaterThan(start);
+  const viewMoreSrc = appJs.slice(start, end);
+  expect(viewMoreSrc).toContain('href: "/settings/mcpx-clients"');
+  expect(viewMoreSrc).toContain("MCPX clients");
+  expect(viewMoreSrc).toContain('href: "/agent-credentials"');
+  expect(viewMoreSrc).toContain("Agent credentials");
+});

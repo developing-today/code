@@ -17,6 +17,11 @@ and caches the result **indefinitely** (no TTL/eviction in v1).
   check-and-fill runs inside the DO so a fan-out happens once.
   State machine: absent → embedded → complete; the embedding is
   persisted before the search runs.
+- `src/watermark_do.ts` (pure core in `src/watermark.ts`) — the
+  `WatermarkCoordinator` DO (#18630, `WATERMARK` binding): one
+  instance per deployment that monotonically records the highest
+  `versions.corpus_watermark` observed from search responses and
+  ignores/logs any regressed value.
 - `src/service.ts` — calls to `fleet serve search`
   (`POST /v1/embed`, `POST /v1/search`) via the
   `atlas-search.security.cab` tunnel hostname + Cloudflare
@@ -56,8 +61,13 @@ and caches the result **indefinitely** (no TTL/eviction in v1).
 - `src/freshness.ts` — the D1 hot-cache freshness evaluator
   (#13101; design #9134 §1): pure per-class watermark/TTL rules
   with fail-safe degradation, plus the tenant watermark read seam.
-  Not wired into a read path yet — the D1 store is #13100 and
-  read-path integration is follow-on 4 under #9134.
+  Pure evaluator; composed with the D1 store (#13100) by
+  `src/read_path.ts` (#13105), still unwired from `src/search.ts`.
+- `src/read_path.ts` — the D1 hot-cache read-path composition
+  (#13105, follow-on 4 of 6 under #9134): composes `src/hot_cache.ts`
+  and `src/freshness.ts` with fail-safe fallback and skip logging.
+  Implemented and unit-tested as a library module; not yet wired
+  into the live `src/search.ts` request path.
 
 ## Endpoints
 
@@ -93,6 +103,14 @@ query, result, meta}`.
   answering or caching. The laptop's mcpx connects
   to this endpoint as its `atlas` server (remote transport,
   bearer auth expanded from the daemon's environment).
+- `POST /v1/admin/retained/audit` `{object, version}`,
+  `GET /v1/admin/retained/compare?object=&from=&to=`,
+  `POST /v1/admin/retained/report`, and
+  `POST /v1/admin/retained/promote` `{class}` — gated (`GATE_TOKEN`);
+  retained-object audit, comparison, on-demand report, and
+  class-promotion routes (#9140 slices 5–7; see
+  `Retained objects` below). Return `503 retained_off` when
+  `RETAINED` is unbound.
 
 ## Deferred cache policy triggers (#6805)
 
@@ -113,9 +131,11 @@ plus get/put/touch/evict primitives. The tier is gated by
 wired into the request path at all: nothing in the Worker calls
 it outside tests, so the flag alone does not activate the cache —
 with the flag on and the binding present, the Worker still never
-touches D1 and the read path is unchanged. Freshness
-(#13101), admission/eviction (#13103), measurement (#13107),
-and read-path integration (#13105) are separate follow-ons. The
+touches D1 and the read path is unchanged. Freshness (`src/freshness.ts`, #13101), admission/eviction
+(`src/admission.ts`, #13103), measurement (`src/measurement.ts`,
+#13107), and the read-path composition (`src/read_path.ts`, #13105)
+are implemented and unit-tested as library modules, but remain
+unwired from `src/search.ts`. The
 `atlas-hot-cache` database is provisioned as
 `38a3e95d-163b-49f9-abf4-eeea4cf77cbb`; the same real id is committed
 in `wrangler.toml` and `cloudflare.config.ts`.

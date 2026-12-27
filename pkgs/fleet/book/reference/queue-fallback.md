@@ -225,7 +225,7 @@ $ fleet queue fallback unblock code 13165 --worker repo-worker-code --reason "bl
 
 ## Environment variables
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `FLEET_FALLBACK_WORKER` | unset | Fallback worker identity used when `--worker` is omitted on fallback verbs that accept it. |
-| `FLEET_QUEUE_GH_BIN` | `gh` | Override for the GitHub CLI binary invoked by the fallback runner (`GhRunner::system()`) on fallback creation, outbox, and replay paths. Empty or whitespace-only values are ignored and fall back to `gh`; commands execute directly without a shell. |
+| Variable                | Default | Meaning                                                                                                                                                                                                                                                |
+| ----------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `FLEET_FALLBACK_WORKER` | unset   | Fallback worker identity used when `--worker` is omitted on fallback verbs that accept it.                                                                                                                                                             |
+| `FLEET_QUEUE_GH_BIN`    | `gh`    | Override for the GitHub CLI binary invoked by the fallback runner (`GhRunner::system()`) on fallback creation, outbox, and replay paths. Empty or whitespace-only values are ignored and fall back to `gh`; commands execute directly without a shell. |
