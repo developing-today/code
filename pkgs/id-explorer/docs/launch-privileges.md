@@ -77,3 +77,36 @@ Without a wallet policy the adapter provides app-self access only. A
 caller-supplied ceiling, graph handle or permission channel cannot grant
 privileges in that mode. Checking a pinned demo never opens a wallet
 prompt or a live permission channel.
+
+## Editing additional request rules
+
+The private wallet host mounts the editor beside the standing grants.
+Create one wallet for the authenticated account and bind it to the
+session's abort signal.
+
+```js
+const wallet = await conditionWallet({ user, keys, signal, prompt, append, attributes })
+const panel = wallet.show(region)
+```
+
+Use the same wallet for connected releases. Saving or removing a rule
+invalidates that revision of the wallet and its connections. The editor
+remains available under the account session, while the standing grant
+controls retire. Open a new wallet before running another app. On
+logout abort the account signal to clear both views.
+
+Choose an operation and a decision. A shared prompt still requires a
+choice for each request. Leave an optional field blank to apply the rule
+across values, or enter exact IDs for the publisher, app or namespace.
+Path patterns can include or exclude a folder. The additional filters
+cover usage, purpose, UTC expiry, currency amounts and rates. Enter
+currency limits in integer minor units and provide the currency ID.
+Review the complete rule before saving. The editor preserves existing
+compound rules when adding or removing another rule.
+
+The [condition language](ride-conditions.md) defines matching,
+precedence and the treatment of missing metadata. A concurrent edit
+requires a reload. A failed write never displays a successful save.
+The Chromium proof in `test/condition-view-browser.mjs` exercises trusted
+touch, signed browser storage across reload, competing tabs and wallet
+replacement.
