@@ -351,3 +351,7 @@ export async function issuanceTrace(options) {
   traces.add(result);
   return result;
 }
+
+// Unbranded replay arithmetic for historical escrow audits. Only the
+// signed-prefix verifier above can produce a trace used for admission.
+export { replay as createIssuanceReplay };
