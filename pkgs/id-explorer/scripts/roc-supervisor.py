@@ -173,6 +173,8 @@ def confine(root, limits, log_fd, parent):
     os.setgroups([])
     os.setresgid(65534, 65534, 65534)
     os.setresuid(65534, 65534, 65534)
+    check(os.getresuid() == (65534,) * 3 and os.getresgid() == (65534,) * 3 and
+          not os.getgroups(), "privileges")
     # Explicitly clear capability sets even on a host with unusual securebits.
     caps = (c.c_uint * 2)(0x20080522, 0)  # _LINUX_CAPABILITY_VERSION_3
     check(libc.syscall(126, caps, (c.c_uint * 6)()) == 0, "privileges")  # capset
