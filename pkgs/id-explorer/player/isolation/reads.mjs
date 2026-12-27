@@ -1,0 +1,100 @@
+// Worker side of the private graph channel. Effects settle serially, so
+// only one policy check or fragment pull can be outstanding on this port.
+import { descriptor, digest } from "../../graph/pack.mjs";
+import { graphId, natural } from "../../graph/read-pull.mjs";
+import { createGraphStreamHost } from "../graph-stream.mjs";
+import { check, Refusal } from "./instrument.mjs";
+
+export const rangeArgs = args => graphId(args?.ref) && natural(args.start) && natural(args.end) &&
+  args.start <= args.end && Object.keys(args).length === 3;
+export const sameRequest = (a, b) => a.id === b.id && a.args.ref === b.args.ref &&
+  a.args.start === b.args.start && a.args.end === b.args.end;
+
+// A slice's digest is not the admitted object's hash. Pin the ordered
+// journal independently on the trusted host, then verify each body against
+// its pinned digest in the stream reader before delivering it.
+export const journalRef = events => digest(new TextEncoder().encode(JSON.stringify([
+  "id.graph.worker-journal/v1", events.map(e => [e.id, e.ref, e.binding, e.offset]),
+])));
+
+export function workerReads({ graph, admission, budget, replay, spend, debit, refund, progress }) {
+  if (replay?.some(e => e.binding)) check(journalRef(replay) === graph.replayRef, "replay");
+  const { port } = graph;
+  const handles = new Map();
+  const policy = digest(new TextEncoder().encode(JSON.stringify([
+    admission.publisher, admission.app, admission.buildSha256, graph.policy,
+  ]))).slice(-64);
+
+  function ask(object, fragment) {
+    return new Promise((resolve, reject) => {
+      port.onmessage = ({ data }) => {
+        port.onmessage = null;
+        if (data.error) reject(new Refusal(data.error));
+        else resolve(data);
+      };
+      port.postMessage({ object, fragment });
+    });
+  }
+  async function pinned(object) {
+    const { file } = await ask(object);
+    check(file?.kind === "file" && file.label === "id.chunked/v1" && graphId(file.hash) &&
+      natural(file.size) && descriptor(file) === object, "bad_content");
+    return file;
+  }
+
+  const stream = createGraphStreamHost({
+    budget, policy, replay: replay?.filter(entry => entry.binding),
+    authorize: async binding => (await pinned(binding.object)).hash === binding.content,
+    async pull(fragment) {
+      check(!replay, "replay");
+      // The stream's own window and reservation limits remain in force.
+      // Share the outer bandwidth and fuel budgets with scalar reads too.
+      debit(256 + fragment.count);
+      spend("bandwidthBytes", fragment.count);
+      progress();
+      const { frame } = await ask(fragment.object, fragment);
+      refund(fragment.count - frame.bytes.length);
+      return frame;
+    },
+  });
+
+  return {
+    async scalar(object) { await ask(object); },
+    async next(request) {
+      const { id, args: { ref: object, start, end } } = request;
+      try {
+        if (!handles.has(id)) {
+          const file = await pinned(object);
+          check(file.size <= budget.maxObjectBytes && end <= file.size, "bad_range");
+          handles.set(id, { request, read: stream.open({ object, file, start, end }) });
+        }
+        const handle = handles.get(id);
+        check(sameRequest(request, handle.request), "capability");
+        const event = await handle.read.next(id);
+        if (event.value.done) handles.delete(id);
+        return event;
+      } catch (error) {
+        if (error?.code === "interrupted") throw new Refusal("unavailable");
+        if (error instanceof Refusal) throw error;
+        if (["maxOpen", "inFlightBytes", "bandwidthBytes", "outputBytes", "effects", "replay"].includes(error?.code))
+          throw new Refusal(error.code);
+        throw new Refusal("bad_content");
+      }
+    },
+    reconcile(requests) {
+      for (const [id, { request, read }] of handles) {
+        if (requests.some(r => sameRequest(r, request))) continue;
+        read.close();
+        handles.delete(id);
+      }
+    },
+    finish() {
+      this.reconcile([]);
+      return stream.finish();
+    },
+    counters() {
+      const { pulls, retries, verifiedChunks, dataBytes, metadataBytes } = stream.metering();
+      return { pulls, retries, verifiedChunks, dataBytes, metadataBytes };
+    },
+  };
+}

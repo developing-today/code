@@ -2,7 +2,7 @@
 // Give the sandbox only observe, never the read handles. Discard the window
 // on sign-out. The collector has no shared user index or external exporter.
 const workerCounters = ["moduleBytes", "inputBytes", "outputBytes", "memoryBytes",
-  "bandwidthBytes", "effects", "fuel"];
+  "bandwidthBytes", "effects", "fuel", "pulls", "retries", "verifiedChunks", "dataBytes", "metadataBytes"];
 const transferCounters = ["requests", "transferredBytes", "dependencyReads", "dependencyBytes",
   "bootPackReads", "bootPackBytes", "syncs", "syncBytes", "cacheHits", "cacheBytes"];
 const durations = ["fetch", "verification", "init"];
@@ -12,6 +12,7 @@ const outcomes = new Set([
   "profile", "invalid_wasm", "imports", "abi", "start", "instrumentation", "artifact",
   "memory", "fuel", "inputBytes", "outputBytes", "bandwidthBytes", "outputBounds",
   "effects", "wants", "unavailable", "bad_range", "result_too_large", "bad_content", "guest",
+  "maxOpen", "inFlightBytes",
 ]);
 const incomplete = new Set(["worker", "time", "cancelled", "revoked", "disconnected"]);
 const hash = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
