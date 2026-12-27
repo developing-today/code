@@ -1,0 +1,196 @@
+// The trusted account service issues automatic primary claims. The graph
+// stores public copies only when the owner uses a public name.
+import { descriptor, digest } from "../graph/pack.mjs";
+import { validPersonID } from "./linked-ids.mjs";
+
+const utf8 = new TextEncoder();
+const hex = buffer => Array.from(new Uint8Array(buffer), b => b.toString(16).padStart(2, "0")).join("");
+const unhex = text => Uint8Array.from(text.match(/../g), byte => parseInt(byte, 16));
+const signedBytes = event => utf8.encode("id.namespace.receipt/v1\n" + JSON.stringify(event));
+const isHome = key => typeof key === "string" && /^[0-9a-f]{64}$/.test(key);
+export const stableId = /^content\/raw-blake3-256\.[0-9a-f]{64}$/;
+
+function graphRecord(value) {
+  const bytes = utf8.encode(JSON.stringify(value));
+  const file = { kind: "file", format: "record", label: value.schema, sources: [], hash: digest(bytes), size: bytes.length };
+  return { id: descriptor(file), file, bytes };
+}
+
+export function primaryGenesis(home, creator) {
+  if (!isHome(home) || !validPersonID(creator)) throw new Error("Invalid primary principal");
+  return graphRecord({ schema: "id.namespace.genesis/v1", home, creator, primary: true });
+}
+
+function primaryEvent(home, actor, timestamp) {
+  const namespace = primaryGenesis(home, actor).id;
+  return {
+    schema: "id.namespace.claim/v1", namespace, actor, authority: "account-registration",
+    raw: actor, normalized: actor, claimClass: "primary", timestamp, home,
+  };
+}
+
+// The trusted key comes from the account authority, independently of the
+// event and receipt. A valid signature alone never establishes a home.
+export async function verifyPrimaryClaim(claim, trustedHome) {
+  try {
+    const { event, receipt } = claim;
+    if (claim.schema !== "id.namespace.provenance/v1" || !isHome(trustedHome) || receipt.algorithm !== "Ed25519" || receipt.issuer !== trustedHome ||
+        typeof receipt.signature !== "string" || !/^[0-9a-f]{128}$/.test(receipt.signature) ||
+        !Number.isSafeInteger(event.timestamp) || event.timestamp < 0 ||
+        JSON.stringify(event) !== JSON.stringify(primaryEvent(trustedHome, event.actor, event.timestamp))) return false;
+    const key = await crypto.subtle.importKey("raw", unhex(trustedHome), "Ed25519", false, ["verify"]);
+    return await crypto.subtle.verify("Ed25519", key, unhex(receipt.signature), signedBytes(event));
+  } catch { return false; }
+}
+
+export class NamespaceAuthority {
+  constructor(storage) {
+    this.sql = (query, ...args) => storage.sql.exec(query, ...args).toArray();
+    this.sql(`CREATE TABLE IF NOT EXISTS namespace_signer(
+      slot INTEGER PRIMARY KEY CHECK(slot=1), home TEXT NOT NULL, secret BLOB NOT NULL)`);
+    this.sql(`CREATE TABLE IF NOT EXISTS primary_namespaces(
+      actor TEXT PRIMARY KEY, id TEXT UNIQUE NOT NULL, genesis BLOB NOT NULL,
+      claim_id TEXT UNIQUE NOT NULL, claim TEXT NOT NULL)`);
+    this.sql(`CREATE TRIGGER IF NOT EXISTS immutable_primary_update BEFORE UPDATE ON primary_namespaces
+      BEGIN SELECT RAISE(ABORT,'permanent primary namespace'); END`);
+    this.sql(`CREATE TRIGGER IF NOT EXISTS immutable_primary_delete BEFORE DELETE ON primary_namespaces
+      BEGIN SELECT RAISE(ABORT,'permanent primary namespace'); END`);
+  }
+
+  async #signer() {
+    const load = () => this.sql("SELECT home,secret FROM namespace_signer WHERE slot=1")[0];
+    let saved = load();
+    // The first immutable receipt pins the home across restarts. A partial
+    // restore must not silently start a second set of primary roots.
+    const first = this.sql("SELECT claim FROM primary_namespaces LIMIT 1")[0];
+    if (first && (!saved || JSON.parse(first.claim).event.home !== saved.home))
+      throw new Error("Restore the original namespace signer");
+    if (!saved) {
+      const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+      const home = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
+      const secret = await crypto.subtle.exportKey("pkcs8", pair.privateKey);
+      // Competing creations always re-read the winner after the await.
+      this.sql("INSERT OR IGNORE INTO namespace_signer VALUES(1,?,?)", home, secret);
+      saved = load();
+    }
+    const key = await crypto.subtle.importKey("pkcs8", saved.secret, "Ed25519", false, ["sign"]);
+    return { home: saved.home, key };
+  }
+
+  async primary(actor) {
+    if (!validPersonID(actor)) throw new Error("Invalid account");
+    const load = () => this.sql("SELECT * FROM primary_namespaces WHERE actor=?", actor)[0];
+    let record = load();
+    if (!record) {
+      const { home, key } = await this.#signer();
+      const event = primaryEvent(home, actor, Date.now());
+      const signature = hex(await crypto.subtle.sign("Ed25519", key, signedBytes(event)));
+      const receipt = { algorithm: "Ed25519", issuer: home, signature };
+      const claim = { schema: "id.namespace.provenance/v1", event, receipt };
+      // Detect a mismatched private key before inserting an immutable row.
+      if (!await verifyPrimaryClaim(claim, home) ||
+          this.sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home !== home)
+        throw new Error("Invalid namespace signer");
+      this.sql("INSERT OR IGNORE INTO primary_namespaces VALUES(?,?,?,?,?)",
+        actor, event.namespace, primaryGenesis(home, actor).bytes.buffer, graphRecord(claim).id, JSON.stringify(claim));
+      record = load();
+    }
+    const home = this.sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
+    if (!isHome(home)) throw new Error("Restore the original namespace signer");
+    const claim = JSON.parse(record.claim);
+    const genesis = primaryGenesis(home, actor), proof = graphRecord(claim);
+    if (claim.event.actor !== actor || record.id !== genesis.id || proof.id !== record.claim_id ||
+        digest(new Uint8Array(record.genesis)) !== genesis.file.hash || !await verifyPrimaryClaim(claim, home)) {
+      throw new Error("Invalid primary namespace evidence");
+    }
+    return { genesis, proof, claim };
+  }
+}
+
+export const NAMESPACE_TABLES = [
+  `CREATE TABLE IF NOT EXISTS graph_namespaces(
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL, home TEXT NOT NULL,
+    raw TEXT NOT NULL, normalized TEXT UNIQUE NOT NULL, claim_class TEXT NOT NULL,
+    claim_id TEXT NOT NULL, created INTEGER NOT NULL, visibility TEXT NOT NULL,
+    CHECK(claim_class!='primary' OR (normalized=owner AND raw=owner)))`,
+  "CREATE UNIQUE INDEX IF NOT EXISTS one_primary ON graph_namespaces(owner) WHERE claim_class='primary'",
+  `CREATE TRIGGER IF NOT EXISTS permanent_namespace BEFORE DELETE ON graph_namespaces
+    BEGIN SELECT RAISE(ABORT,'namespace IDs cannot be reused'); END`,
+  `CREATE TRIGGER IF NOT EXISTS stable_namespace BEFORE UPDATE ON graph_namespaces
+    WHEN OLD.id!=NEW.id OR OLD.home!=NEW.home OR OLD.claim_class='primary' OR NEW.claim_class='primary'
+    BEGIN SELECT RAISE(ABORT,'immutable namespace identity'); END`,
+];
+
+// Only authenticated account-service records may enter the trusted projection.
+// The imported graph's objects table has no authority to insert registry rows.
+export async function publishPrimary(db, authority, actor, requested, check) {
+  const { genesis, proof, claim: { event } } = await authority.primary(actor);
+  check(requested === actor || requested === genesis.id, "You can only move names under your own ID", 403);
+  const existing = await db.prepare("SELECT * FROM graph_namespaces WHERE id=?").bind(genesis.id).first();
+  if (existing) {
+    check(existing.owner === actor && existing.claim_class === "primary" && existing.home === event.home &&
+      existing.claim_id === proof.id && existing.visibility === "unlisted", "Inconsistent primary namespace", 503);
+    return { id: genesis.id, owner: actor, claimId: proof.id };
+  }
+  const batch = [];
+  for (const { id, file, bytes } of [genesis, proof]) {
+    batch.push(db.prepare(
+      "INSERT OR IGNORE INTO objects(id,body,hash,actor,created) VALUES(?,?,?,?,?)",
+    ).bind(id, JSON.stringify(file), file.hash, actor, event.timestamp));
+    batch.push(db.prepare("INSERT OR IGNORE INTO blobs(hash,size,data) VALUES(?,?,?)")
+      .bind(file.hash, bytes.length, bytes.buffer));
+  }
+  batch.push(db.prepare(
+    `INSERT INTO graph_namespaces(id,owner,home,raw,normalized,claim_class,claim_id,created,visibility)
+      VALUES(?,?,?,?,?,'primary',?,?,'unlisted') ON CONFLICT(id) DO NOTHING`,
+  ).bind(genesis.id, actor, event.home, event.raw, event.normalized, proof.id, event.timestamp));
+  // A legacy public-ID namespace is already owner-only. Preserve all
+  // historical sequence numbers rather than replaying old writes.
+  batch.push(db.prepare(`UPDATE graph_names SET namespace=?1 WHERE namespace=?2 AND EXISTS(
+    SELECT 1 FROM graph_namespaces WHERE id=?1 AND owner=?2 AND claim_class='primary' AND claim_id=?3)`)
+    .bind(genesis.id, actor, proof.id));
+  await db.batch(batch);
+  return { id: genesis.id, owner: actor, claimId: proof.id };
+}
+
+// A ledger unit is a separate DO. Its configured operator must use the
+// catalog's one primary root, even before that operator signs in. This
+// private DO request is never forwarded from a public Worker route.
+export const internalPrimary = "/internal/namespace/ledger-primary";
+
+export async function operatorClaim(request, env, authority) {
+  const url = new URL(request.url);
+  const unit = url.searchParams.get("unit"), key = url.searchParams.get("key");
+  const actor = url.searchParams.get("actor");
+  const policy = unit && Object.hasOwn(env.LEDGER_UNITS ?? {}, unit) && env.LEDGER_UNITS[unit];
+  if (request.method !== "POST" || url.origin !== "https://namespace.internal" ||
+      url.pathname !== internalPrimary || !validPersonID(actor) || !policy ||
+      actor !== "u-" + policy.operator || !isHome(key) || policy.authority !== key) {
+    return new Response(null, { status: 403 });
+  }
+  const { claim } = await authority.primary(actor);
+  return Response.json(claim, { headers: { "cache-control": "no-store" } });
+}
+
+export function operatorAuthority({ accountStore, unit, authorityKey }, path) {
+  const unitHash = digest(utf8.encode("id.ledger/unit/v1\n" + JSON.stringify(unit))).split(".").at(-1);
+  if (!accountStore || typeof unit !== "string" || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(unit) ||
+      !isHome(authorityKey) || !path.startsWith("ledger/" + unitHash + "/") ||
+      !/^ledger\/[a-f0-9]{64}\/[1-9][0-9]*$/.test(path)) return null;
+  return {
+    async primary(actor) {
+      const catalog = accountStore.get(accountStore.idFromName("catalog"));
+      const query = new URLSearchParams({ unit, actor, key: authorityKey });
+      const response = await catalog.fetch("https://namespace.internal" + internalPrimary + "?" + query, { method: "POST" });
+      if (!response.ok) throw new Error("Operator account authority unavailable");
+      // Trust comes from the private STORE binding, not from any caller-
+      // selected origin, signature or public graph entry.
+      const claim = await response.json();
+      const home = claim?.event?.home;
+      if (claim?.event?.actor !== actor || !await verifyPrimaryClaim(claim, home)) {
+        throw new Error("Invalid operator account receipt");
+      }
+      return { genesis: primaryGenesis(home, actor), proof: graphRecord(claim), claim };
+    },
+  };
+}

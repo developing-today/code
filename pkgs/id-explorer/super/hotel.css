@@ -230,14 +230,14 @@ small {
   -webkit-touch-callout: none;
 }
 #hud button,
-#controls #talk {
+#hud-bottom button {
   display: flex;
   gap: 7px;
   min-width: 44px;
   padding: 9px;
 }
 #hud svg,
-#controls #talk svg,
+#hud-bottom svg,
 #commands svg,
 #stick svg {
   fill: none;
@@ -1042,17 +1042,21 @@ body:has(#compose:not([hidden])) .goto-banner {
 }
 #layout-editor > div {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   max-width: 440px;
   margin: auto;
   background: var(--ink);
-  padding: 3px 6px;
+  padding: max(3px, env(safe-area-inset-top)) 6px 3px;
   gap: 3px;
   font-size: 12px;
 }
 #layout-editor input {
   grid-column: span 2;
   width: 100%;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  height: 36px;
   accent-color: var(--mint);
 }
 #layout-editor button {
@@ -1131,13 +1135,61 @@ body:has(#compose:not([hidden])) .goto-banner {
 #panel.game-view:not(.framed) .cabinet-tools {
   display: none;
 }
-#panel.game-view.framed.tools-open > header {
+/* Pin the title, menu and exit above a two-column action grid. A wrapped
+   row of actions must never cover the title or sit behind the score sheet. */
+#panel.game-view.framed:is(.tools-open, :has(.cabinet-scores)) > header {
   top: max(4px, env(safe-area-inset-top)) !important;
-  flex-direction: row;
-  flex-wrap: wrap;
-  justify-content: end;
+  right: max(6px, env(safe-area-inset-right));
+  width: min(360px, calc(100% - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height: calc(100dvh - 12px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: auto;
   background: #18132cf7;
+  border: 1px solid var(--id-border);
   border-radius: 14px;
+  box-shadow: 0 12px 32px #05031699;
+}
+#panel.game-view.framed.tools-open > header {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+}
+#panel.game-view.framed.tools-open > header img {
+  grid-area: 1 / 1;
+  justify-self: center;
+}
+#panel.game-view.framed.tools-open > header h2 {
+  grid-area: 1 / 2 / 2 / 5;
+  margin: 0;
+}
+#panel.game-view.framed.tools-open > header .cabinet-tools {
+  grid-area: 1 / 5;
+}
+#panel.game-view.framed.tools-open > header #exit {
+  grid-area: 1 / 6;
+}
+#panel.game-view.framed.tools-open > header > :is(button, a):not(:where(.cabinet-tools, #exit)) {
+  grid-column: span 3;
+  justify-content: center;
+  white-space: normal;
+  padding: 4px;
+  border-radius: 10px;
+  background: #302644;
+}
+#panel.game-view.framed:has(.cabinet-scores) > header {
+  display: flex;
+  flex-direction: row;
+  justify-content: end;
+  padding: 0;
+}
+#panel.game-view.framed:has(.cabinet-scores) > header > :not(.cabinet-tools, .cabinet-scores-toggle, #exit) {
+  display: none;
+}
+#panel.game-view.framed > header .cabinet-scores-toggle[aria-expanded="true"] {
+  margin-right: auto;
+  padding-inline: 12px;
+  color: var(--ink);
+  background: var(--mint);
 }
 #panel.game-view.framed.rail-left.tools-open > header {
   justify-content: start;
@@ -1149,11 +1201,12 @@ body:has(#compose:not([hidden])) .goto-banner {
   position: absolute;
   top: calc(56px + env(safe-area-inset-top));
   right: max(6px, env(safe-area-inset-right));
-  width: min(410px, 96vw);
+  width: min(410px, calc(100% - 12px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  overflow-wrap: anywhere;
   padding: 16px;
   border-radius: 18px;
   border: 1px solid #53456c;
-  max-height: 65dvh;
+  max-height: min(65dvh, calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
   overflow: auto;
   background: #141024;
   box-shadow: 0 12px 50px #0503169c;
@@ -1373,12 +1426,62 @@ html[data-id-theme][data-id-theme]
   outline-offset: -3px;
 }
 
-/* Chat button lives near the bottom by default (Settings can move it to the top). */
-#controls #talk {
-  align-self: flex-end;
-  gap: 7px;
-  min-width: 44px;
-  padding: 9px;
+/* Shortcuts remain reachable independently of the movement pad. */
+#hud-bottom {
+  position: fixed;
+  z-index: 3;
+  inset: auto max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  pointer-events: none;
+}
+#hud-bottom button {
+  pointer-events: auto;
+  height: 44px;
+  padding: 6px;
+  align-items: center;
+  justify-content: center;
+}
+#hud {
+  justify-content: flex-end;
+}
+body:has(#hud-bottom > button:not([hidden])) :is(#controls, #keys) {
+  margin-bottom: 54px;
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  body:has(#hud-bottom > button:not([hidden])) #hint {
+    margin-bottom: 54px;
+  }
+}
+body:has(#compose:not([hidden])) #hud-bottom,
+[data-layout-hidden] {
+  display: none !important;
+}
+#controls.measuring {
+  display: flex !important;
+  visibility: hidden;
+}
+#controls.measuring #stick {
+  display: grid !important;
+}
+#controls.measuring #commands button[data-layout-hidden]:not([hidden]) {
+  display: flex !important;
+}
+body:has(#layout-editor[open]) #panel {
+  visibility: hidden;
+}
+.control-prefs h3 {
+  margin: 8px 0 0;
+  border-bottom: 1px solid var(--id-border);
+  padding-bottom: 5px;
+  font-size: 15px;
+  color: var(--mint);
+}
+.control-prefs > button:first-child,
+#layout-editor > div button:first-of-type:not(:disabled) {
+  background: var(--mint);
+  color: var(--ink);
 }
 
 /* Scoped Third-Party Credits & License Notices inside Super dialog panel. */
