@@ -124,7 +124,7 @@ proptest! {
         prop_assert!(ticket.canonical_signing_bytes().starts_with(SHAPE2_TICKET_DOMAIN));
 
         let parsed_ep = ticket.verify(None).unwrap();
-        prop_assert_eq!(parsed_ep.to_string(), ticket.endpoint_ticket);
+        prop_assert_eq!(parsed_ep.to_string(), ticket.endpoint_ticket.clone());
 
         if expected_expiry > 0 {
             prop_assert!(ticket.verify(Some(expected_expiry - 1)).is_ok());
