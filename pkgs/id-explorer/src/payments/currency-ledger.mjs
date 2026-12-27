@@ -5,6 +5,7 @@ import { appPolicy } from "./app-policy.mjs";
 import { publishCheckpoint } from "./checkpoints.mjs";
 import { attest, receiptPolicy, statement, verification } from "./evidence.mjs";
 import { authorityKey, commitment, sign, verifyParties } from "./signing.mjs";
+import { prepareEntitlementRevocations } from "./entitlement-revocations.mjs";
 import { provisionalAdmission } from "./provisional-gate.mjs";
 import { emptyAccount, identifier, LedgerError, publicKey, requireLedger, stage } from "./stage.mjs";
 
@@ -218,6 +219,8 @@ export class CurrencyLedger {
       ...(staged?.instruments?.length && { instruments: staged.instruments }),
       ...(staged?.obligations?.length && { obligations: staged.obligations }) });
     const tx = { ...result.record, signature: result.signature, ops: intent.ops };
+    const writeRevocations = staged && permitted.plan?.entitlements.length ?
+      await prepareEntitlementRevocations(this, permitted.plan, tx, at) : null;
     const journal = [];
     let { count, tip } = this.tip();
     const append = async (state, id, detail) => {
@@ -239,7 +242,7 @@ export class CurrencyLedger {
       // Signing and scheduling yield. Pin the same active registry heads
       // inside the final write, including app proposals on direct transfers.
       if (staged && (!admission.current() || staged.addressesCurrent?.() === false)) return "app-binding-changed";
-      if (staged && !permitted()) return "payment-policy-changed";
+      if (staged && !permitted.current()) return "payment-policy-changed";
       if (staged) {
         for (const [id, row] of staged.accounts) this.save("account:" + id, row);
         for (const [id, row] of staged.holds) this.save("hold:" + id, row);
@@ -252,6 +255,7 @@ export class CurrencyLedger {
       }
       this.save("proposal:" + tx_id, proposal);
       this.sql.exec("INSERT INTO ledger_tx VALUES (?,?)", tx_id, JSON.stringify(tx));
+      writeRevocations?.();
       for (const event of journal)
         this.sql.exec("INSERT INTO ledger_log VALUES (?,?,?)", event.record.seq, event.hash, JSON.stringify(event));
       return true;

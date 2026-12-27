@@ -155,7 +155,7 @@ const extraFields = {
   refund: ["hold_id", "rationale"],
   release: ["hold_id", "rationale"],
   freeze: ["rationale"],
-  revocation: ["rationale", "freeze_id"],
+  revocation: ["rationale", "freeze_id", "purchase_id", "issuance"],
   reversal: ["reversal_of", "rationale"],
 };
 
