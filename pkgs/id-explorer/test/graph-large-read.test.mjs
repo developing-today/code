@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { storeChunkedObject } from "../graph/chunks.mjs";
-import { digest } from "../graph/pack.mjs";
+import { CDC, GROUP_SIZE, MANIFEST, storeChunkedObject } from "../graph/chunks.mjs";
+import { descriptor, digest } from "../graph/pack.mjs";
 import { createPullSource, pullResponse, webPull } from "../graph/read-pull.mjs";
 import { createGraphStreamHost, READ_WINDOW } from "../player/graph-stream.mjs";
 import { MAX_ANSWER } from "../player/graph-read.mjs";
@@ -68,6 +68,117 @@ async function consume(host, request) {
   }
   assert.fail("read did not finish");
 }
+
+// Sparse range oracle. Repeat a genuine CDC chunk and a single group by
+// reference. The opaque whole-file commitment is a stand-in, never used as
+// proof of a full download. No multi-gigabyte allocation or hash is needed.
+async function sparseTree() {
+  const { bytes, wide } = await fixture();
+  const chunk = bytes.slice(wide.offset, wide.offset + wide.length);
+  const nodes = new Map();
+  function node(record) {
+    const data = encode(record);
+    const id = descriptor({ kind: "file", format: "json", label: record.schema, hash: digest(data),
+      size: data.length, sources: [] });
+    nodes.set(id, data);
+    return { id, length: data.length };
+  }
+  const group = node({ schema: "id.chunk-group/v1", chunks: Array(GROUP_SIZE).fill([wide.hash, chunk.length]) });
+  const groups = Array(512).fill([group.id, GROUP_SIZE * chunk.length, GROUP_SIZE]);
+  const count = groups.length * GROUP_SIZE, size = count * chunk.length;
+  const hash = digest(encode(["sparse-range-fixture", size]));
+  const root = node({ schema: MANIFEST, chunker: CDC, hash, size, count, groups });
+  assert.ok(root.length > MAX_ANSWER && root.length < MAX_ANSWER * 2);
+  const file = { kind: "file", format: "bytes", label: "id.chunked/v1", hash, size,
+    sources: ["id:chunks/v1/" + root.id] };
+  const object = descriptor(file);
+  const store = {
+    getNode: id => nodes.get(id),
+    getFragment(id, offset, n) {
+      assert.equal(id, wide.hash);
+      return chunk.slice(offset, offset + n);
+    },
+  };
+  const source = createPullSource({
+    authorize: ref => ref === object, maxObjectBytes: size, lookup: () => ({ file, store }),
+  });
+  const host = (pull, limits = {}) => createGraphStreamHost({
+    budget: { ...budget, maxObjectBytes: size, ...limits }, policy,
+    authorize: binding => binding.object === object, pull,
+  });
+  const request = { object, file, start: size - 23, end: size };
+  return { root, group, request, source, host, count, expected: chunk.slice(-23) };
+}
+
+test("multi-frame manifest restarts once and resolves only the final group of a sparse tree", async t => {
+  const { root, group, request, source, host, count, expected } = await sparseTree();
+  const native = host(source), offsets = [], groups = [], chunks = new Set();
+  let lost = 0;
+  const web = host(webPull(endpoint, (url, init) => {
+    const params = new URL(url).searchParams, kind = params.get("kind");
+    const offset = Number(params.get("offset")), index = Number(params.get("index"));
+    assert.ok(Number(params.get("count")) <= MAX_ANSWER);
+    if (kind === "manifest") {
+      offsets.push(offset);
+      if (offset > 0 && lost === 0) {
+        lost = Number(params.get("count"));
+        throw new TypeError("interrupted root");
+      }
+    } else if (kind === "group") groups.push(index);
+    else chunks.add(index);
+    return pullResponse(new Request(url, init), source);
+  }));
+  const answer = await consume(web, request);
+  assert.deepEqual(answer.bytes, expected);
+  assert.deepEqual(answer.events, (await consume(native, request)).events);
+  assert.deepEqual(offsets, [0, MAX_ANSWER, 0, MAX_ANSWER]);
+  assert.deepEqual(groups, [511]);
+  assert.deepEqual([...chunks], [count - 1]);
+  const m = web.metering();
+  assert.equal(m.inFlightBytes, 0);
+  assert.equal(m.retries, 1);
+  assert.equal(m.metadataBytes, root.length + group.length + MAX_ANSWER);
+  assert.equal(m.bandwidthBytes, m.metadataBytes + m.dataBytes + lost);
+  assert.equal(m.verifiedChunks, 1);
+  assert.deepEqual(web.finish(), native.finish());
+  t.diagnostic("fragmented root " + JSON.stringify({ root: root.length, logicalBytes: request.file.size,
+    requested: expected.length, receivedMetadata: m.metadataBytes, receivedData: m.dataBytes }));
+});
+
+test("root tampering, oversized responses and incomplete metadata cannot release a chunk", async () => {
+  const { source, request, host } = await sparseTree();
+  for (const mode of ["digest", "offset", "hash", "length", "oversize", "short", "interrupted"]) {
+    let calls = 0;
+    const client = host(async q => {
+      assert.equal(q.kind, "manifest");
+      calls++;
+      const frame = await source(q);
+      if (mode === "length") frame.length = Number.MAX_SAFE_INTEGER;
+      if (mode === "oversize") frame.bytes = new Uint8Array(q.count + 1);
+      if (q.offset) {
+        if (mode === "digest") frame.bytes[0] ^= 1;
+        if (mode === "offset") frame.offset--;
+        if (mode === "hash") frame.hash = request.object;
+        if (mode === "short") frame.bytes = frame.bytes.slice(1);
+        if (mode === "interrupted") throw Object.assign(Error("lost"), { code: "interrupted" });
+      }
+      return frame;
+    });
+    const code = { oversize: "bad_frame", interrupted: "interrupted" }[mode] ?? "metadata";
+    await assert.rejects(client.open(request).next("first"), mode === "digest" ? /manifest digest/ : bad(code));
+    assert.equal(calls, mode === "interrupted" ? 4 : ["oversize", "length"].includes(mode) ? 1 : 2);
+    assert.equal(client.metering().inFlightBytes, 0);
+    assert.equal(client.metering().dataBytes, 0);
+    assert.deepEqual(client.finish(), []);
+  }
+  for (const [metric, limit] of [["inFlightBytes", READ_WINDOW], ["bandwidthBytes", MAX_ANSWER]]) {
+    const client = host(source, { [metric]: limit });
+    await assert.rejects(client.open(request).next("first"), bad(metric));
+    assert.equal(client.metering().pulls, 1);
+    assert.equal(client.metering().inFlightBytes, 0);
+    assert.deepEqual(client.finish(), []);
+  }
+});
 
 test("native JS and web fetch produce identical, app-paced, verified host events", async t => {
   const { bytes, request, host, source, positions } = await fixture();

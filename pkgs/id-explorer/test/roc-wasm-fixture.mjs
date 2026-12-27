@@ -216,7 +216,8 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
   ];
 
   // 4: web_free(ptr, len) -> ()
-  const fnFree = [...locals(0), OP.end];
+  // Sequential host events may reuse their input allocation after web_update.
+  const fnFree = [...locals(0), ...(fixture.reuseInput ? store32(24, localGet(0)) : []), OP.end];
 
   // 5: web_init(seed: i64 = 0) -> model (1)
   const fnInit = [

@@ -4,17 +4,18 @@ import { WebWasmApp, computeWasmSha256, parseTickIntervals } from "../../../id/e
 import { digest } from "../../graph/pack.mjs";
 import { MAX_ANSWER, createGraphReader, validGraphRequest } from "../graph-read.mjs";
 import { check, instrument, Refusal } from "./instrument.mjs";
+import { journalRef, rangeArgs, sameRequest, workerReads } from "./reads.mjs";
 
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const token = text => typeof text === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(text);
 
-export async function execute({ bytes, seed, admission, actions, budget, replay }, progress, send = fetch) {
+export async function execute({ bytes, seed, admission, actions, budget, replay, graph }, progress, send = fetch) {
   const used = { inputBytes: 0, outputBytes: 0, bandwidthBytes: 0, effects: 0, moduleBytes: bytes.length };
   const events = [], results = [], allowed = new Set(admission.allowed);
-  let ex, remaining = budget.fuel;
+  let ex, reads, remaining = budget.fuel;
   function counters() {
     const left = ex ? Math.max(0, Number(ex._id_fuel.value)) : remaining;
-    return { ...used, fuel: budget.fuel - left, memoryBytes: ex?.memory.buffer.byteLength ?? 0 };
+    return { ...used, ...reads?.counters(), fuel: budget.fuel - left, memoryBytes: ex?.memory.buffer.byteLength ?? 0 };
   }
   function spend(metric, amount) {
     check(Number.isSafeInteger(amount) && amount >= 0 && amount <= budget[metric] - used[metric], metric);
@@ -94,10 +95,11 @@ export async function execute({ bytes, seed, admission, actions, budget, replay 
     const ids = new Set();
     for (const request of requests) {
       check(request?.cap === "graph.get" && token(request.id) && !ids.has(request.id) &&
-        validGraphRequest(request.args) && allowed.has(request.args.ref) &&
+        (validGraphRequest(request.args) || (reads && rangeArgs(request.args))) && allowed.has(request.args.ref) &&
         Object.keys(request).every(k => ["cap", "id", "args"].includes(k)), "capability");
       ids.add(request.id);
     }
+    reads?.reconcile(requests);
     return requests;
   }
 
@@ -107,7 +109,18 @@ export async function execute({ bytes, seed, admission, actions, budget, replay 
     debit(256);
     progress(counters());
     const recorded = replay?.[events.length];
-    if (replay) check(recorded && recorded.id === id && recorded.ref === ref, "replay");
+    if (rangeArgs(request.args)) {
+      if (replay) check(recorded?.binding && recorded.id === id, "replay");
+      const event = await reads.next(request);
+      spend("outputBytes", event.value.size);
+      debit(event.value.size);
+      check(Date.now() < admission.expires, "revoked");
+      app.sendHostEvent(event);
+      events.push(null); // splice in the stream journal at its original position
+      return;
+    }
+    if (replay) check(recorded && !recorded.binding && recorded.id === id && recorded.ref === ref, "replay");
+    if (reads) await reads.scalar(ref);
     const data = replay ? recorded.bytes : await object(ref);
     check(data.length <= MAX_ANSWER, "result_too_large");
     spend("outputBytes", data.length); // retained private effect transcript
@@ -117,6 +130,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay 
       digest, upstreams: [], objects: { get: async key => key === ref ? data : null },
     });
     const value = await read({ ref });
+    if (reads) await reads.scalar(ref);
     check(Date.now() < admission.expires, "revoked");
     app.sendHostEvent({ cap: "result", id, ok: true, value });
     events.push({ id, ref, bytes: data });
@@ -124,6 +138,8 @@ export async function execute({ bytes, seed, admission, actions, budget, replay 
 
   try {
     check(await computeWasmSha256(bytes) === admission.buildSha256, "artifact");
+    if (graph) reads = workerReads({ graph, admission, budget, replay, spend, debit,
+      refund: bytes => { used.bandwidthBytes -= bytes; }, progress: () => progress(counters()) });
     const code = instrument(bytes, budget.pages);
     const { instance } = await WebAssembly.instantiate(code, {});
     ex = instance.exports;
@@ -151,7 +167,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay 
         case "effects": {
           // One settlement round. Re-check outstanding grants after each result.
           for (const request of pending) {
-            if (!wants(app).some(r => r.id === request.id && r.args.ref === request.args.ref)) continue;
+            if (!wants(app).some(r => sameRequest(r, request))) continue;
             await answer(app, request);
           }
           break;
@@ -161,10 +177,19 @@ export async function execute({ bytes, seed, admission, actions, budget, replay 
       pending = wants(app);
     }
     check(!replay || replay.length === events.length, "replay");
-    return { ok: true, results, events, counters: counters() };
+    if (reads) {
+      const journal = reads.finish();
+      let next = 0;
+      for (let i = 0; i < events.length; ++i) if (events[i] === null) events[i] = journal[next++];
+    }
+    const evidence = events.some(e => e.binding) ? { journalRef: journalRef(events) } : {};
+    return { ok: true, results, events, ...evidence, counters: counters() };
   } catch (error) {
     const reason = ex?._id_oom.value ? "memory" : ex && ex._id_fuel.value < 0n ? "fuel" :
       error instanceof Refusal ? error.code : "guest";
     return { ok: false, reason, counters: counters() };
+  } finally {
+    reads?.reconcile([]);
+    graph?.port.close();
   }
 }

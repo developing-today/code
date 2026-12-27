@@ -12,7 +12,7 @@ export function requireRead(ok, code = "bad_frame") {
 function validPull({ kind, object, index, offset, count }) {
   requireRead(graphId(object) && ["manifest", "group", "chunk"].includes(kind) &&
     natural(index) && natural(offset) && natural(count) && count > 0 && count <= MAX_ANSWER &&
-    (kind === "chunk" || offset === 0) && (kind !== "manifest" || index === 0), "bad_args");
+    (kind !== "manifest" || index === 0), "bad_args");
 }
 
 // Native JS hosts use this adapter directly. Every pull stands alone. A
@@ -24,24 +24,25 @@ export function createPullSource({ authorize, lookup, maxObjectBytes }) {
     signal?.throwIfAborted();
     requireRead(await authorize(object, signal) === true, "forbidden");
     const { file, store } = await lookup(object, signal);
-    let manifest;
-    const root = await readChunkManifest({
+    let nodeId, metadata;
+    const capture = {
       async getNode(id, limit) {
-        manifest = await store.getNode(id, limit);
-        return manifest;
+        nodeId = id;
+        metadata = await store.getNode(id, limit);
+        return metadata;
       },
-    }, object, file, maxObjectBytes);
+    };
+    const root = await readChunkManifest(capture, object, file, maxObjectBytes);
     signal?.throwIfAborted();
     let result;
-    if (kind === "manifest") {
-      requireRead(manifest.length <= count, "metadata");
-      result = { bytes: new Uint8Array(manifest) };
-    } else if (kind === "group") {
-      requireRead(index < root.groups.length, "bad_args");
-      const [id] = root.groups[index];
-      const bytes = await store.getNode(id, count);
-      requireRead(bytes instanceof Uint8Array && bytes.length <= count, "metadata");
-      result = { bytes: new Uint8Array(bytes) };
+    if (kind !== "chunk") {
+      if (kind === "group") {
+        requireRead(index < root.groups.length, "bad_args");
+        await readChunkGroup(capture, root, index);
+      }
+      requireRead(offset < metadata.length, "bad_args");
+      result = { index, offset, hash: nodeId, length: metadata.length,
+        bytes: new Uint8Array(metadata.subarray(offset, offset + count)) };
     } else {
       requireRead(index < root.count, "bad_args");
       const group = await readChunkGroup(store, root, Math.floor(index / GROUP_SIZE));
@@ -78,7 +79,7 @@ export async function pullResponse(request, source) {
       "content-type": "application/octet-stream", "cache-control": "no-store, no-transform",
       "content-length": String(frame.bytes.length), "x-content-type-options": "nosniff",
     };
-    if (query.kind === "chunk") for (const key of fields) headers["x-id-" + key] = String(frame[key]);
+    for (const key of fields) headers["x-id-" + key] = String(frame[key]);
     return new Response(frame.bytes, { headers });
   } catch (error) {
     const status = error.code === "forbidden" ? 403 : error.code === "bad_args" ? 400 : 503;
@@ -119,7 +120,6 @@ export function webPull(endpoint, send = fetch) {
         }
         requireRead(used === size, "interrupted");
       } finally { reader.releaseLock(); }
-      if (query.kind !== "chunk") return { bytes };
       const frame = { bytes };
       for (const key of fields) {
         const value = headers.get("x-id-" + key);

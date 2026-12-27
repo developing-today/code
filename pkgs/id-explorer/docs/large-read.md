@@ -1,7 +1,7 @@
 # Verified graph reads
 
-This is an internal protocol. It registers no public route or guest
-permission. The trusted host resolves an authorized, pinned chunked file
+This is an internal protocol. It registers no public route. The trusted
+host resolves an authorized, pinned chunked file
 descriptor and creates one `createGraphStreamHost` per run. A grant must
 cover the descriptor, the app and the viewer. The host supplies an opaque
 policy identifier specific to that authorization context. The host and
@@ -28,16 +28,25 @@ through `pullResponse`. Each stateless GET carries exactly five parameters.
 | object | Pinned graph descriptor ID |
 | kind | manifest, group or chunk |
 | index | Zero for the manifest, otherwise group or absolute chunk ordinal |
-| offset | Byte offset within this chunk, zero for metadata |
+| offset | Byte offset within the selected metadata node or chunk |
 | count | Maximum metadata bytes or exact fragment bytes, at most 44 KiB |
 
 The server derives the requested entry from the authenticated descriptor
 and two-level manifest. It never accepts a storage key from the caller.
-The entity body is uncompressed binary. A chunk response includes
-`x-id-index`, `x-id-offset`, `x-id-length` (whole chunk) and `x-id-hash`.
+The entity body is uncompressed binary. Every response includes
+`x-id-index`, `x-id-offset`, `x-id-length` (complete node or chunk) and
+`x-id-hash` (graph descriptor ID for metadata, raw hash for a chunk).
 The web adapter refuses redirects, content encodings, incorrect lengths
-and oversized responses. This version requires each metadata node to fit
-one frame. A larger root is refused, never silently truncated.
+and oversized responses.
+
+The first metadata fragment declares the complete node length. The host
+checks it against the pinned file or group size bound and remaining transfer
+budget. Before allocating the node, the host reserves any bytes beyond one
+frame against the shared in-flight limit. This reservation stays with that
+read until close. Subsequent fragments must agree on the exact ID, ordinal
+and length and start at the next expected offset. Only a fully reassembled
+node that verifies against the pinned graph ID and canonical encoding may
+select child entries. An interrupted node restarts once from offset zero.
 
 The client verifies only the manifest groups needed for this range. A
 private accumulator checks frame identity, continuity, length and whole
@@ -71,5 +80,36 @@ with the exact request binding and offset. Only delivered bytes are kept.
 Pass a trusted historical journal as `replay` to read without calling either
 source. Local policy still applies. Missing, extra, reordered, changed or
 corrupt answers fail playback. This does not certify a score. Production
-journal signing, native platform bindings and guest launch are separate
-integration work.
+journal signing and native platform bindings are separate integration work.
+
+## Isolated Roc worker
+
+The internal `runIsolated` harness accepts `graph.get` requests with exactly
+`{ ref, start, end }` in `args`. The ref must be a chunked file descriptor
+ID in the signed launch request and the active grant. Keep the same request
+ID and half-open range in `web_wants` to pull another verified frame on the
+next effects round. Remove it on `done` or to abandon a read. Changing a
+range closes the old handle. A completed request issued again starts over.
+Scalar `{ ref }` requests still use the one-event protocol.
+
+The trusted caller supplies `host.publicGraph` with a viewer-specific
+`policy`, a local `resolve(context, signal)` and a `pull` adapter. Resolve
+uses the admitted app, publisher, build hash, policy and exact object ID
+to check access, including on replay. It returns `{ visibility: "public",
+file }` for a permitted chunked file, or just the public visibility for a
+permitted scalar hash. Anything else fails closed. The adapter and viewer
+credentials never reach the guest. A per-run message port passes bounded
+fragments to the worker, which verifies and slices each chunk. No shared
+browser object cache participates. Closing or revoking a run aborts any
+outstanding pull.
+
+Ranges and scalar requests spend the same bandwidth, fuel, event, input
+and retained output budgets. In addition the host bounds open handles,
+in-flight payload and logical object size. Metering counts fragment pulls,
+retries, verified chunks and received metadata and data bytes separately.
+For offline replay, retain the successful result's `journalRef` privately
+on the trusted host. Supply it as `host.publicGraph.replayRef`, separately
+from `input.replay` containing the recorded events. The reference commits
+to the ordered bindings, offsets and frame hashes. Never trust a reference
+from an imported recording. The worker checks this commitment and the
+payload digests under the current local authority without calling `pull`.
