@@ -179,7 +179,7 @@ proptest! {
         let wrong_world_journal = build_journal("other-world", &[], &[], false);
         let wrong_res =
             builder.add_world("world-mismatch", Cursor::new(wrong_world_journal.as_bytes()), &records);
-        prop_assert!(matches!(wrong_res, Err(DashboardError::WrongWorld { .. })));
+        prop_assert!(matches!(wrong_res, Err(DashboardError::WrongWorld { .. })), "expected WrongWorld");
 
         let bad_ver_journal = format!(
             "{}\n",
@@ -191,7 +191,7 @@ proptest! {
         );
         let ver_res =
             builder.add_world("world-bad-ver", Cursor::new(bad_ver_journal.as_bytes()), &records);
-        prop_assert!(matches!(ver_res, Err(DashboardError::UnsupportedJournalVersion { .. })));
+        prop_assert!(matches!(ver_res, Err(DashboardError::UnsupportedJournalVersion { .. })), "expected UnsupportedJournalVersion");
 
         let finished = builder.finish(None);
         prop_assert_eq!(finished.worlds.len(), 1);
@@ -231,7 +231,7 @@ proptest! {
         prop_assert_eq!(decoded_rev, pointer);
 
         // Appending an unknown field or bad version tag must fail.
-        prop_assert!(GalleryPkarrPointer::decode(&format!("{encoded};extra=1")).is_err());
+        prop_assert!(GalleryPkarrPointer::decode(&format!("{encoded};extra=1")).is_err(), "expected decode failure for unknown field");
         prop_assert!(GalleryPkarrPointer::decode(&encoded.replacen("v=1", "v=2", 1)).is_err());
     }
 
