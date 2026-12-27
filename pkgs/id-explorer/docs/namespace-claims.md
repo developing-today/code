@@ -24,7 +24,7 @@ synchronously. Its snapshot has these fields.
 | `standing` | Explicitly `good`. |
 | `issued`, `expires` | Integer milliseconds since epoch. Issuance is inclusive and expiry exclusive. |
 | `classification`, `ceiling` | Trusted #30923 stamp and #31062 reader ceiling. |
-| `minAgeMs`, `minActivity` | Explicit server thresholds for established namespaces. |
+| `minAgeMs`, `minActivity` | Explicit integer thresholds. Age may be zero. Activity must be at least one. |
 | `gate` | One of `standard`, `verified`, `reserved`, `auction` or `blocked`. |
 | `verification` | Null or the service's verified evidence described below. |
 
@@ -35,6 +35,17 @@ HTTP request. Only the verified graph reference enters the decision.
 Activity counts come from committed, deduplicated events. A different
 spelling with the same skeleton is established only when **both** its
 age and activity meet the supplied thresholds.
+
+This check covers both named claims and primary public-ID namespaces.
+The first trusted activity event for a primary indexes the normalized
+public ID's skeleton using the same Unicode release as named claims.
+Age comes from the immutable primary assignment receipt, including
+for backfilled accounts. The activity source and index are committed
+together in the private account catalog. A source graph ID counts once
+per namespace. Distinct roots with a common skeleton never pool their
+activity. A dormant primary cannot qualify through age alone. The claim
+transaction receives only a collision boolean. No account inventory or
+activity list is published.
 
 - A standard claim requires good standing. Per-account quotas are off
   under Drew's December 26 ruling. The policy accepts no quota setting.

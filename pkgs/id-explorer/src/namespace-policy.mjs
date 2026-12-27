@@ -78,7 +78,8 @@ export function claimDecision(name, actor, evidence, established, now) {
   check(stamp.gate !== "reserved", "reserved");
   check(stamp.gate !== "auction", "auction");
   check(stamp.gate === "standard" || stamp.gate === "verified");
-  check(natural(stamp.minAgeMs) && natural(stamp.minActivity) && typeof established === "function");
+  check(natural(stamp.minAgeMs) && natural(stamp.minActivity) && stamp.minActivity >= 1 &&
+    typeof established === "function");
   const verification = proof(stamp.verification, stamp, now);
   const collision = established(stamp.minAgeMs, stamp.minActivity);
   check(typeof collision === "boolean");
