@@ -150,9 +150,16 @@ func TestInlineDaemonNeverAnswersStillTimesOut(t *testing.T) {
 	if err := a.Settings().SetRuntime("daemon.inlineStartTimeout", "800ms"); err != nil {
 		t.Fatal(err)
 	}
+	// The retry sleep must fit inside the start budget. If it waits the
+	// full interval, the outer context cancels before any timeout report.
+	if err := a.Settings().SetRuntime("daemon.inlineStartPoll", "30s"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	before := inlineTempDirs(t)
 	start := time.Now()
-	c, err := a.inlineDaemon(context.Background())
+	c, err := a.inlineDaemon(ctx)
 	if c != nil {
 		t.Fatalf("inlineDaemon(never answers) returned a client %v, want none", c)
 	}

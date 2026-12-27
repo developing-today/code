@@ -294,7 +294,9 @@ func (a *App) inlineDaemon(ctx context.Context) (*Client, error) {
 		return paths.Socket, nil
 	})
 	deadline := time.Now().Add(a.Settings().Duration("daemon.inlineStartTimeout"))
+	attempts := 0
 	for time.Now().Before(deadline) {
+		attempts++
 		if inlineDaemonPing(c, ctx) {
 			return c, nil
 		}
@@ -302,7 +304,7 @@ func (a *App) inlineDaemon(ctx context.Context) (*Client, error) {
 		case <-ctx.Done():
 			a.inlineStop()
 			return nil, ctx.Err()
-		case <-time.After(a.Settings().Duration("daemon.inlineStartPoll")):
+		case <-time.After(min(a.Settings().Duration("daemon.inlineStartPoll"), time.Until(deadline))):
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -310,7 +312,7 @@ func (a *App) inlineDaemon(ctx context.Context) (*Client, error) {
 		return nil, err
 	}
 	a.inlineStop()
-	return nil, fmt.Errorf("the in-process daemon did not answer")
+	return nil, fmt.Errorf("the in-process daemon did not answer (readiness attempts: %d)", attempts)
 }
 
 // inProcessTransport carries HTTP requests to a handler hosted in this

@@ -106,12 +106,12 @@ across the whole settings tree, test files included, rather
 than the registry the binary itself prints.
 
 Every setting carries an effect probe or a written exemption.
-The exemption count is pinned at **5** (`EffectExemptionPin`)
-and can only shrink: `daemon.inlineStartPoll`,
+The exemption count is pinned at **4** (`EffectExemptionPin`)
+and can only shrink:
 `daemon.tsnet.hostname`, `daemon.tsnetUpTimeout`,
 `http.streamBufferInit`, `embeddings.wasmPath` — each named,
-with its reason, in the registry and in the configuration
-chapter's table.
+with its reason, in the registry. The inline-start poll interval has a
+CLI probe that counts readiness attempts during a fixed startup budget.
 
 The schema names **246 `MCPX_*` environment variables** (some
 settings carry an alias); all 246 are in the book through the

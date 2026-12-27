@@ -61,7 +61,9 @@ change that adds the replacing probe.
 
 **inline start** — when no daemon is running, the CLI starts
 one itself and polls for readiness (the poll interval is
-`daemon.inlineStartPoll`) instead of failing.
+`daemon.inlineStartPoll`). After an unsuccessful ping the last retry wait
+is limited to the remaining start budget. If readiness times out, the CLI
+reports how many pings it attempted.
 
 **namespace** — the name a server's tools are grouped under:
 `mcpx types <namespace>` loads its signatures, and a script

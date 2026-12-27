@@ -196,6 +196,7 @@ var implementedEffectProbes = map[string]string{
 	"autostart.args":                     "TestAutostartArgsReplaceTheDaemonCommandLineFromTheEnvironment",
 	"autostart.logTail":                  "TestAutostartLogTailBoundsTheFailureExcerptFromTheEnvironment",
 	"daemon.watchConfig":                 "TestDaemonWatchConfigPicksUpAHandEditFromTheEnvironment",
+	"daemon.inlineStartPoll":             "TestDaemonInlineStartPollChangesReadinessAttempts",
 	"daemon.inlineStartTimeout":          "TestDaemonInlineStartTimeoutBoundsTheInProcessStartFromTheEnvironment",
 	"daemon.probeTimeout":                "TestDaemonProbeTimeoutDecidesWhetherASiblingDaemonIsReportedFromTheEnvironment",
 	"daemon.warmTimeout":                 "TestDaemonWarmTimeoutBoundsTheStartupWarm",
@@ -438,6 +439,7 @@ var effectProbeFuncs = map[string]func(*testing.T){
 	"TestAutostartArgsReplaceTheDaemonCommandLineFromTheEnvironment":                 TestAutostartArgsReplaceTheDaemonCommandLineFromTheEnvironment,
 	"TestAutostartLogTailBoundsTheFailureExcerptFromTheEnvironment":                  TestAutostartLogTailBoundsTheFailureExcerptFromTheEnvironment,
 	"TestDaemonWatchConfigPicksUpAHandEditFromTheEnvironment":                        TestDaemonWatchConfigPicksUpAHandEditFromTheEnvironment,
+	"TestDaemonInlineStartPollChangesReadinessAttempts":                              TestDaemonInlineStartPollChangesReadinessAttempts,
 	"TestDaemonInlineStartTimeoutBoundsTheInProcessStartFromTheEnvironment":          TestDaemonInlineStartTimeoutBoundsTheInProcessStartFromTheEnvironment,
 	"TestDaemonProbeTimeoutDecidesWhetherASiblingDaemonIsReportedFromTheEnvironment": TestDaemonProbeTimeoutDecidesWhetherASiblingDaemonIsReportedFromTheEnvironment,
 	"TestDaemonWarmTimeoutBoundsTheStartupWarm":                                      TestDaemonWarmTimeoutBoundsTheStartupWarm,
@@ -3488,6 +3490,33 @@ func TestAutostartPingTimeoutBoundsEachReadinessPing(t *testing.T) {
 	}
 	if failed, out := autostartFails(t, "MCPX_AUTOSTART_CONNECT_TIMEOUT=2s", "MCPX_AUTOSTART_PING_TIMEOUT=1ns"); !failed {
 		t.Errorf("autostart.pingTimeout=1ns should leave every ping unanswered:\n%s", out)
+	}
+}
+
+// TestDaemonInlineStartPollChangesReadinessAttempts drives the CLI's inline
+// path. A one-nanosecond per-ping budget keeps readiness false in both runs.
+// The oracle is the number of attempts the CLI reports at timeout. Only the
+// retry interval changes, and no timing measurement by the test is needed.
+func TestDaemonInlineStartPollChangesReadinessAttempts(t *testing.T) {
+	attempts := func(poll string) int {
+		t.Helper()
+		e := newEnv(t, oneServer)
+		e.setenv("MCPX_DAEMON_INLINE=always", "MCPX_AUTOSTART_PING_TIMEOUT=1ns",
+			"MCPX_DAEMON_INLINE_START_TIMEOUT=1s", "MCPX_DAEMON_INLINE_START_POLL="+poll)
+		out, err := e.try("ls")
+		_, tail, found := strings.Cut(out, "the in-process daemon did not answer (readiness attempts: ")
+		count, _, closed := strings.Cut(tail, ")")
+		n, parseErr := strconv.Atoi(count)
+		if err == nil || !found || !closed || parseErr != nil {
+			t.Fatalf("poll %s: want inline startup timeout with attempt count, got %q (err %v)", poll, out, err)
+		}
+		return n
+	}
+	if n := attempts("2s"); n != 1 {
+		t.Fatalf("poll longer than start budget made %d attempts, want only the initial ping", n)
+	}
+	if n := attempts("20ms"); n <= 1 {
+		t.Fatalf("short poll made %d attempts, want at least one retry", n)
 	}
 }
 
