@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { assembleBundle } from "../graph/bundle.mjs";
+import { descriptor, digest } from "../graph/pack.mjs";
+
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const scope = "a".repeat(64), bundle = "b".repeat(64);
+const policy = "c".repeat(64);
+const inputs = { sizes: [3, 20], ratios: [1, 0.5], bandwidth: 10, latencyMs: 4, parallel: 2,
+  load: 0.4, overheadMs: 0, coverage: 1, edgeHot: true, wasteBytes: 2, bundleBytes: 15,
+  bundleRatio: 0.5, assemblyMs: 1, name: "private-note" };
+const decision = { policy, inputs, strategy: "reusable", estimatedBytes: 15, actualBytes: 18, path: "private-note" };
+
+// Only the fixture supplies a clock and permissions over HTTP. No production
+// listener or route is installed. Recreate the reader on every invocation.
+async function fixture(t) {
+  const { outputFiles } = await build({
+    stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
+      import { transferMeter } from "./src/transfer-meter.mjs";
+      export class Meter {
+        constructor(ctx) { this.storage = ctx.storage; }
+        async fetch(request) {
+          const { action, permissions, value, scope, now, visible } = await request.json();
+          try {
+            const meter = transferMeter({
+              storage: this.storage, scope, now: () => now, capacity: 3, retentionMs: 2000,
+              allowed: (role, partition) => partition === "${scope}" && permissions.includes(role),
+              publicBundle: id => visible && id === "${bundle}",
+            });
+            if (action === "write") return Response.json(meter.observe(value));
+            return Response.json(meter.report(value));
+          } catch { return new Response(null, { status: 403 }); }
+        }
+      }
+      export default { fetch: (request, env) => env.LOG.get(env.LOG.idFromName("release")).fetch(request) };
+    ` }, bundle: true, write: false, format: "esm",
+  });
+  const options = { cf: {}, workers: [{
+    name: "transfer-test", modules: [{ type: "ESModule", path: "internal.mjs", contents: outputFiles[0].text }],
+    compatibilityDate: "2026-10-01", durableObjects: { LOG: { className: "Meter", useSQLite: true } },
+  }] };
+  const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+  t.after(() => mf.dispose());
+  return async (action, value, overrides = {}) => {
+    const body = { scope, now: 5000, visible: true, permissions: ["write", "aggregate", "decisions"],
+      action, value, ...overrides };
+    const response = await mf.dispatchFetch("https://meter.test/", { method: "POST", body: JSON.stringify(body) });
+    if (response.status === 403) return "refused";
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+}
+
+test("SQLite retains all seven observed series with redacted, separately authorized decisions", async t => {
+  const call = await fixture(t);
+  const bytes = new Uint8Array(32768).fill(42);
+  const file = { kind: "file", format: "bytes", label: "private-note", hash: digest(bytes), size: bytes.length, sources: [] };
+  const { privateKey } = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const before = performance.now();
+  const custom = await assembleBundle({ items: [{ object: descriptor(file), file, bytes }], scope: "private-note",
+    authorize: () => "scoped", signer: { actor: "test", role: "server", issued: 1, key: privateKey } });
+  const assemblyMs = performance.now() - before;
+  const { length: packed, codec } = custom.manifest.items[0];
+  assert.ok(await call("write", { load: 0.4, assembledBytes: bytes.length, assemblyMs,
+    compression: [{ type: "other", codec, packed, original: bytes.length, name: file.label }],
+    bandwidth: 12, latencyMs: 3, authorization: "private-note" }));
+  assert.ok(await call("write", { bundle, edgeHit: true, decision, wasteBytes: 2, reusableBytes: 16 }));
+  assert.ok(await call("write", { bundle, edgeHit: false, probes: 100, falseHits: 1, diffBytes: 5, objectBytes: 50 }));
+  const report = await call("read", { decisions: true });
+  assert.equal(report.n, 3);
+  assert.deepEqual(report.series, {
+    assembly: [[0.4, bytes.length, assemblyMs]], edge: [{ bundle, hits: 1, n: 2, rate: 0.5 }],
+    compression: [{ type: "other", codec, original: bytes.length, packed, ratio: packed / bytes.length }],
+    network: [[12, 3]], waste: [[2, 16, 0.125]], bloom: [[1, 100, 0.01]], diff: [[5, 50, 0.1]],
+  });
+  assert.equal(report.decisions[0].inputs.total, 23);
+  assert.equal(report.decisions[0].actualBytes, 18);
+  assert.equal(report.decisions[0].estimatedBytes, 15);
+  assert.equal(report.decisions[0].policy, policy);
+  assert.doesNotMatch(JSON.stringify(report), /private-note|authorization/);
+  const aggregate = await call("read", {}, { permissions: ["aggregate"], visible: false });
+  assert.equal(aggregate.decisions, undefined);
+  assert.deepEqual(aggregate.series.edge, []);
+  assert.equal(await call("read", { decisions: true }, { permissions: ["aggregate"] }), "refused");
+  assert.equal(await call("read", {}, { scope: "d".repeat(64) }), "refused");
+  assert.equal(await call("read", {}, { permissions: ["write"] }), "refused");
+});
+
+test("invalid data drops without bypassing access, and expiry and pressure stay observable", async t => {
+  const call = await fixture(t);
+  assert.equal(await call("write", { bandwidth: 1 }, { permissions: [] }), false);
+  for (const bad of [{}, { bundle, edgeHit: true }, { probes: 0, falseHits: 1 }, { diffBytes: 4 },
+    { decision: { ...decision, policy: "private-note" } }, { load: 2 }, { compression: [null] }]) {
+    assert.equal(await call("write", bad, { visible: false }), false);
+  }
+  for (let i = 0; i < 4; ++i) assert.equal(await call("write", { bandwidth: i }, { now: 5000 + i }), true);
+  const start = await call("read", { limit: 2 }, { now: 6000 });
+  assert.deepEqual(start.series.network, [[1, null], [2, null]]);
+  assert.equal(start.dropped, 7);
+  assert.equal(start.overwritten, 1);
+  assert.equal(start.more, true);
+  const last = await call("read", { after: start.after }, { now: 6000 });
+  assert.equal(last.more, false);
+  assert.deepEqual(last.series.network, [[3, null]]);
+  assert.equal(await call("read", { limit: 65 }), "refused");
+  assert.equal((await call("read", {}, { now: 7002 })).n, 1);
+  assert.equal((await call("read", {}, { now: 7003 })).n, 0);
+});
