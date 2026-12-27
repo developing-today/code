@@ -57,8 +57,12 @@ export async function prepareRocBuild(source, service) {
     if (id === host) {
       requireBuild(path === hostPath && file.format === "bytes", "host");
     } else {
+      // The owned apps share these pure package modules. Do not make
+      // examples/ a general source root or allow a second platform entry.
+      const world = /^examples\/roc-world\/(?:package|[A-Z][a-zA-Z0-9_]*)\.roc$/.test(path);
+      if (world) requireBuild(service.worldModules?.get(path) === id, "world-module");
       requireBuild(file.format === "text" && (id === platform ? path === platformPath :
-        /^(?:apps|packages)\/(?:[a-zA-Z0-9_-]+\/){1,12}[a-zA-Z0-9_-]+\.roc$/.test(path)), "source-path");
+        world || /^(?:apps|packages)\/(?:[a-zA-Z0-9_-]+\/){1,12}[a-zA-Z0-9_-]+\.roc$/.test(path)), "source-path");
       const text = decode.decode(bytes);
       requireBuild(text.trim() && !text.includes("\0"), "source-text");
       if (id === source) requireBuild(path === "apps/" + app + "/web/main.roc" &&

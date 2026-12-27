@@ -95,6 +95,26 @@ test("oracle: the entire authorized graph closure precedes cache lookup and comp
   assert.equal(lookups.length, 1);
 });
 
+test("oracle: Checklist shared Roc World sources must match exact service pins", async () => {
+  const { service, source, file, files } = await fixture();
+  const owned = path => readFile(new URL("../../id/" + path, import.meta.url));
+  const path = "examples/roc-world/package.roc";
+  const world = file(path, await owned(path));
+  const core = "apps/checklist/core/main.roc";
+  const id = file(core, await owned(core), [world]);
+  files.get(source).dependencies = [service.platform, id];
+  await assert.rejects(prepareRocBuild(source, service), /world-module/);
+  service.worldModules = new Map([[path, world]]);
+  const plan = await prepareRocBuild(source, service);
+  assert.ok(plan.recipe.inputs.some(input => input.id === world && input.path === path));
+  files.get(id).dependencies = [file(path, "package [Other] {}")];
+  await assert.rejects(prepareRocBuild(source, service), /world-module/);
+  for (const other of ["examples/roc-world/platform.roc", "examples/elsewhere/package.roc"]) {
+    files.get(id).dependencies = [file(other, "package [Other] {}")];
+    await assert.rejects(prepareRocBuild(source, service), /source-path/);
+  }
+});
+
 test("oracle: builder signature binds scoped evidence, limits, toolchain and exact output", async () => {
   const { source, service, files, dep, attest, wasm, cache } = await fixture();
   const accepted = await attest();
