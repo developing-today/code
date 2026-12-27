@@ -20,6 +20,12 @@ const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("
 const wasm = new URL("../graph/namespace-unicode/target/wasm32-unknown-unknown/release/id_namespace_unicode.wasm", import.meta.url);
 const evidenceID = digest(new TextEncoder().encode("verified project fixture"));
 
+const quotes = [1, 2].map(i => {
+  const bytes = new TextEncoder().encode("Today " + i);
+  const file = { kind: "file", format: "bytes", label: "text", sources: [], hash: digest(bytes), size: bytes.length };
+  return { file, bytes: [...bytes], id: descriptor(file) };
+});
+
 async function fixture(t, federationConfig = null) {
   const contents = await readFile(wasm);
   const { outputFiles } = await build({
@@ -31,12 +37,16 @@ async function fixture(t, federationConfig = null) {
       import { GlobalRegistry, registerLocal } from "./src/namespace-global.mjs";
       import { NamespaceFederation } from "./src/namespace-federation.mjs";
       import { NamespaceDelegates } from "./src/namespace-delegates.mjs";
+      import { NamespaceWeights } from "./src/namespace-weights.mjs";
+      import { NamespaceSearch } from "./src/namespace-search.mjs";
+      import { rankClaims } from "./src/namespace-collisions.mjs";
       import { NamespaceSignals } from "./src/namespace-signals.mjs";
       import { MirrorSignals } from "./src/namespace-mirror-signals.mjs";
       import { NamedClaims } from "./src/namespace-claims.mjs";
       import { digest } from "./graph/pack.mjs";
 
       const normalize = namespaceNormalizer(unicode);
+      const quotes = ${JSON.stringify(quotes)};
       const config = ${JSON.stringify(federationConfig)};
       export class CatalogFixture {
         constructor(state) {
@@ -74,6 +84,25 @@ async function fixture(t, federationConfig = null) {
                 normalize, registry, pin: home => home === config.remote,
                 rank: candidates => [...candidates].reverse(),
               });
+              if (op === "fed-ranked") {
+                const trust = { normalize, ceiling: () => "public", eligible: () => true, exists: () => false };
+                const local = new NamespaceSignals(authority, trust), foreign = new MirrorSignals(mirrors, registry, trust);
+                const facts = new Map();
+                for (const item of await mirrors.global(key, "public"))
+                  facts.set(item.namespace, await (item.mirror ? foreign : local).read(item.namespace, user.id));
+                const store = new NamespaceWeights(authority, { operator: config.operators[0], userKey: id => id.slice(2) });
+                const weights = await store.prepare(user.id, "namespace");
+                let result;
+                mirrors.rank = claims => {
+                  result = rankClaims(claims, {
+                    facts: id => facts.get(id), asOf: Date.now(), ceiling: "public", mode: "live",
+                    weights: weights(user.id, "namespace"), social: item => ({ own: item.owner === user.id }),
+                  });
+                  return result.ordered;
+                };
+                const ordered = await mirrors.global(key, "public");
+                return Response.json({ ids: ordered.map(item => item.namespace), trace: result.trace, ranked: result.ranked });
+              }
               if (op === "fed-facts") {
                 const facts = new MirrorSignals(mirrors, registry, {
                   normalize, ceiling: () => "public", eligible: id => id === key,
@@ -105,13 +134,39 @@ async function fixture(t, federationConfig = null) {
               const operator = authority.sql("SELECT actor FROM primary_namespaces ORDER BY rowid LIMIT 1")[0].actor;
               const registry = new CanonicalNamespaces(authority, {
                 operator, normalize, key: actor => actor === operator ? actor.slice(2) : null,
-                exists: (id, tier) => tier === "public" && [1, 2].some(i => id === digest(Uint8Array.of(i))),
+                exists: (id, tier) => tier === "public" && quotes.some(q => q.id === id),
               });
+              if (op === "canonical-search") {
+                const answer = await registry.resolve(key, "today", "public");
+                const store = new NamespaceWeights(authority, { operator: operator.slice(2), userKey: id => id.slice(2) });
+                const trust = {
+                  normalize, ceiling: () => "public", eligible: id => id === answer.namespace,
+                  exists: (id, tier) => tier === "public" && quotes.some(q => q.id === id),
+                };
+                const proof = index => digest(Uint8Array.of(index));
+                const search = new NamespaceSearch(authority, {
+                  ...trust, signals: new NamespaceSignals(authority, trust),
+                  index: () => [{ namespace: answer.namespace, path: "today", binding: answer.id }],
+                  weights: await store.prepare(user.id, "text"), policy: () => proof(20),
+                  evidence(scope) {
+                    const item = quotes.find(q => q.id === scope.id);
+                    if (!item || scope.name !== "qotd") return null;
+                    // Pinned fixture projections for custody and availability.
+                    return { ...scope, status: "verified", classification: "public", complete: true,
+                      retained: true, expires: Date.now() + 60000, file: item.file, bytes: Uint8Array.from(item.bytes),
+                      kind: "text", signature: null, executable: false, authority: answer.id, provenance: answer.id,
+                      custody: proof(21), verifier: proof(22), dependencies: [], effects: [], dynamic: [] };
+                  },
+                });
+                const result = await search.resolve({ name: "qotd", kind: "text" }, user.id);
+                const weights = await store.response(result.trace.weights).json();
+                return Response.json({ ...result, weights });
+              }
               if (op === "canonical-facts" || op === "canonical-audit") {
                 const facts = new NamespaceSignals(authority, {
                   normalize, operator: id => id === operator, ceiling: () => "internal",
                   eligible: id => id === key, exists: (id, tier) =>
-                    tier === "public" && [1, 2].some(i => id === digest(Uint8Array.of(i))),
+                    tier === "public" && quotes.some(q => q.id === id),
                 });
                 return Response.json(await (op === "canonical-audit" ?
                   facts.provenance(key, user.id) : facts.read(key, user.id)));
@@ -232,7 +287,7 @@ test("operator signs two canonical answers across workerd device sessions and re
   const publish = (keys, account, i) => signNamespaceAction(keys.privateKey, {
     schema: "id.namespace.action/v1", namespace, era, owner, actor: account.actor, grant: null,
     at: Date.now(), nonce: crypto.randomUUID(), operation: "publish", path: "today",
-    version: "", target: digest(Uint8Array.of(i)),
+    version: "", target: quotes[i - 1].id,
   });
   const first = await publish(a, operator, 1);
   assert.deepEqual(await send(user, first, "canonical-write"), { refused: "session" });
@@ -242,6 +297,12 @@ test("operator signs two canonical answers across workerd device sessions and re
   await restart();
   const resolved = await send(user, "ＱＯＴＤ", "canonical-read");
   const rows = await send(user, namespace, "canonical-log");
+  const ranked = await send(user, "qotd", "canonical-search");
+  assert.equal(ranked.trace.via, "server-canonical");
+  assert.equal(ranked.winner.target, current.target);
+  assert.equal(ranked.trace.mode, "live");
+  assert.equal(ranked.weights.kind, "text");
+  assert.ok(ranked.weights.values.own > ranked.weights.values.contact);
   const facts = await send(user, namespace, "canonical-facts");
   assert.equal(facts.canonical, true);
   assert.equal(facts.edits, 2);
@@ -297,6 +358,12 @@ test("two workerd homes keep collisions distinct and never make a withdrawn mirr
   assert.deepEqual(ranked.map(row => row.namespace), [foreign.id, native.id]);
   assert.equal(ranked[0].readOnly, true);
   assert.equal(ranked[0].owner, publisher.actor);
+  const collision = await local.send(owner, "delta", "fed-ranked");
+  assert.deepEqual(collision.ids, [native.id, foreign.id]);
+  assert.equal(collision.trace.via, "ranked");
+  assert.equal(collision.trace.target, native.id);
+  assert.ok(collision.ranked[0].contributions.find(x => x.signal === "own").points > 0);
+  assert.equal(collision.ranked[1].contributions.find(x => x.signal === "edits").value, null);
   const facts = await local.send(owner, foreign.id, "fed-facts");
   assert.equal(facts.registration, admitted.id);
   assert.equal(facts.mirror, true);
