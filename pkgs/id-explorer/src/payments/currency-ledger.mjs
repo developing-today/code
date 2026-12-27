@@ -213,7 +213,7 @@ export class CurrencyLedger {
     const { caller, idempotency_key: nonce, submission_id } = intent;
     // A contract has its own signature domain. An ordinary submission
     // must never claim an execution slot, including via the retry path.
-    const reserved = /^ctr-[0-9a-f]{64}$/;
+    const reserved = /^(ctr|cyc)-[0-9a-f]{64}$/;
     requireLedger(!reserved.test(nonce) && !reserved.test(submission_id), "reserved-contract-submission");
     const intentHash = commitment("intent", intent);
     const transactionId = commitment("transaction", { unit: this.unit, caller, nonce, intentHash });
