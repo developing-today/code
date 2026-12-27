@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -92,7 +92,13 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn world_journal_truncated_cbor_wire_refused() {
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(5)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(5)).unwrap(),
+    );
     let wire = env.canonical_bytes().unwrap();
     assert!(wire.len() > 12);
     let mut tampered = wire.clone();

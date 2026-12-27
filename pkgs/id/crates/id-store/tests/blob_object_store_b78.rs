@@ -30,11 +30,23 @@ fn open_reopen_and_pin_validation() {
     drop(store);
 
     let reopened = BlobObjectStore::open(&db_path).unwrap();
-    assert!(reopened.reachable_content_ids().unwrap().contains(&[0x42u8; 32]));
+    assert!(
+        reopened
+            .reachable_content_ids()
+            .unwrap()
+            .contains(&[0x42u8; 32])
+    );
 
     // Unpinning removes the content ID from reachable set.
-    reopened.unpin_content(&cid, "batch78-retention-pin").unwrap();
-    assert!(!reopened.reachable_content_ids().unwrap().contains(&[0x42u8; 32]));
+    reopened
+        .unpin_content(&cid, "batch78-retention-pin")
+        .unwrap();
+    assert!(
+        !reopened
+            .reachable_content_ids()
+            .unwrap()
+            .contains(&[0x42u8; 32])
+    );
 }
 
 #[test]

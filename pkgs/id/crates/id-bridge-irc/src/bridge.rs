@@ -619,7 +619,9 @@ impl Bridge {
             .get("msgid")
             .filter(|id| valid_message_id(id))
             .cloned()
-            .unwrap_or_else(|| self.derived_id(&channel, &nick, received_at, &text, action, notice));
+            .unwrap_or_else(|| {
+                self.derived_id(&channel, &nick, received_at, &text, action, notice)
+            });
         let source = SourceEvent::Bridge {
             network: self.operator.network.clone(),
             message_id: message_id.clone(),

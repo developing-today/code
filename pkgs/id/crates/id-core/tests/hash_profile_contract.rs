@@ -1,13 +1,6 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    missing_docs
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
-use id_core::hash_profile::{
-    COMPILED_VERIFIERS, DEFAULT_MAX_CONTENT_BYTES, ProfileDispatch,
-};
+use id_core::hash_profile::{COMPILED_VERIFIERS, DEFAULT_MAX_CONTENT_BYTES, ProfileDispatch};
 use id_core::id_shape::ParsePolicy;
 
 #[test]

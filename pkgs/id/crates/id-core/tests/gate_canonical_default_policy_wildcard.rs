@@ -22,7 +22,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn envelope(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn envelope(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -56,7 +62,9 @@ fn default_gate_policy_admits_arbitrary_domains_via_canonical_wire() {
     for dom in [DOMAIN, OTHER_DOMAIN, "id/custom-wildcard"] {
         let env = envelope(dom, "alice", &key(11), TENANT_A, b"wild".to_vec());
         let wire = env.canonical_bytes().unwrap();
-        let receipt = gate.admit_canonical(&wire, &ctx("alice", TENANT_A)).unwrap();
+        let receipt = gate
+            .admit_canonical(&wire, &ctx("alice", TENANT_A))
+            .unwrap();
         assert_eq!(receipt.signer_id(), "alice");
     }
 }

@@ -42,6 +42,23 @@ fn body_canonical_bytes_accepts_max_label_bytes_and_rejects_overflow() {
     over.domain = "d".repeat(MAX_LABEL_BYTES + 1);
     let err = over.canonical_bytes().unwrap_err();
     assert_eq!(err.class(), "malformed");
-    assert!(matches!(err, EnvelopeError::Field { field: "domain", .. }));
-    let _ = (BODY_VERSION, SIGNATURE_DOMAIN_PREFIX, Value::Null, IdShapeError::DigestMismatch, EnvelopeId::from_content_id, LogicalGraphId::new, ContentId::of_bytes, ProfileDispatch::default, Envelope::decode, signature_preimage);
+    assert!(matches!(
+        err,
+        EnvelopeError::Field {
+            field: "domain",
+            ..
+        }
+    ));
+    let _ = (
+        BODY_VERSION,
+        SIGNATURE_DOMAIN_PREFIX,
+        Value::Null,
+        IdShapeError::DigestMismatch,
+        EnvelopeId::from_content_id,
+        LogicalGraphId::new,
+        ContentId::of_bytes,
+        ProfileDispatch::default,
+        Envelope::decode,
+        signature_preimage,
+    );
 }

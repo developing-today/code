@@ -10,7 +10,11 @@ fn hex_encode_handles_empty_leading_zeros_and_all_byte_values() {
     let all: Vec<u8> = (0u8..=255u8).collect();
     let encoded = hex_encode(&all);
     assert_eq!(encoded.len(), 512);
-    assert!(encoded.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+    assert!(
+        encoded
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    );
     assert!(encoded.starts_with("00010203"));
     assert!(encoded.ends_with("fcfdfeff"));
 }

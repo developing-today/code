@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -102,15 +102,33 @@ fn world_journal_refuses_truncated_wire_envelopes_before_append() {
     let (mut journal, initial) = FileJournal::open(&jpath, "world-trunc").unwrap();
     let initial_len = initial.len();
     let admission = WorldJournalAdmission::durable(tmp.path(), gate_alice(), AllowReauth::new(1));
-    let original = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(21), TENANT_A, entry_payload(&sample_entry(7)));
+    let original = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(21),
+        TENANT_A,
+        entry_payload(&sample_entry(7)),
+    );
     let wire = original.canonical_bytes().unwrap();
 
     for cut in [0, 1, wire.len() / 3, wire.len() - 1] {
         let accepted = Envelope::decode(&wire[..cut])
             .ok()
-            .and_then(|e| admission.admit_append(&mut journal, op(&format!("wj-trunc-{cut}")), &e, &ctx("alice", TENANT_A)).ok())
+            .and_then(|e| {
+                admission
+                    .admit_append(
+                        &mut journal,
+                        op(&format!("wj-trunc-{cut}")),
+                        &e,
+                        &ctx("alice", TENANT_A),
+                    )
+                    .ok()
+            })
             .is_some();
-        assert!(!accepted, "truncated wire length {cut} must not be admitted");
+        assert!(
+            !accepted,
+            "truncated wire length {cut} must not be admitted"
+        );
     }
     drop(journal);
     let (_reopened, entries) = FileJournal::open(&jpath, "world-trunc").unwrap();

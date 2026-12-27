@@ -11,9 +11,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -124,16 +124,32 @@ fn operation_id_rebind_across_entries_and_signers_is_refused() {
 
     let e1 = serde_json::to_vec(&sample_entry(1)).unwrap();
     let e2 = serde_json::to_vec(&sample_entry(2)).unwrap();
-    let env_a1 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, e1.clone());
+    let env_a1 = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        e1.clone(),
+    );
     let env_a2 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, e2);
     let env_b1 = carrier(WORLD_JOURNAL_DOMAIN, "bob", &key(22), TENANT_A, e1);
 
     admission
-        .admit_append(&mut journal, op("op-fixed"), &env_a1, &ctx("alice", TENANT_A))
+        .admit_append(
+            &mut journal,
+            op("op-fixed"),
+            &env_a1,
+            &ctx("alice", TENANT_A),
+        )
         .unwrap();
 
     let err_diff_entry = admission
-        .admit_append(&mut journal, op("op-fixed"), &env_a2, &ctx("alice", TENANT_A))
+        .admit_append(
+            &mut journal,
+            op("op-fixed"),
+            &env_a2,
+            &ctx("alice", TENANT_A),
+        )
         .unwrap_err();
     assert_eq!(err_diff_entry.stage(), "replay");
 

@@ -701,15 +701,13 @@ mod gate_policy_budget_tests {
     fn policy_budget_cannot_exceed_the_hard_budget() {
         let policy = GatePolicy::default().with_max_payload_bytes(u64::MAX);
         assert_eq!(policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
-        let policy =
-            GatePolicy::default().with_max_payload_bytes(DEFAULT_MAX_CONTENT_BYTES + 1);
+        let policy = GatePolicy::default().with_max_payload_bytes(DEFAULT_MAX_CONTENT_BYTES + 1);
         assert_eq!(policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
     }
 
     #[test]
     fn policy_budget_at_or_below_the_hard_budget_is_kept() {
-        let policy =
-            GatePolicy::default().with_max_payload_bytes(DEFAULT_MAX_CONTENT_BYTES);
+        let policy = GatePolicy::default().with_max_payload_bytes(DEFAULT_MAX_CONTENT_BYTES);
         assert_eq!(policy.max_payload_bytes(), DEFAULT_MAX_CONTENT_BYTES);
         let policy = GatePolicy::default().with_max_payload_bytes(1024);
         assert_eq!(policy.max_payload_bytes(), 1024);

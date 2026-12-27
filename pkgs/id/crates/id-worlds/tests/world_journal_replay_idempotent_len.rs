@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -92,8 +92,12 @@ impl Reauthorizer for AllowReauth {
 
 struct CntPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CntPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "cnt" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "cnt"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -102,7 +106,9 @@ impl PrepareHook for CntPrep {
 
 struct CntOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for CntOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -125,12 +131,28 @@ fn world_journal_replay_skips_prepare_and_outbox_hooks() {
     pipeline.register_prepare(Arc::new(CntPrep(HookId::new("p1").unwrap(), p_cnt.clone())));
     pipeline.register_outbox(Arc::new(CntOut(HookId::new("o1").unwrap(), o_cnt.clone())));
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(3)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(3)).unwrap(),
+    );
 
-    let first = admission.admit_append(&mut journal, op("wj-rsh-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-    let second = admission.admit_append(&mut journal, op("wj-rsh-1"), &env, &ctx("alice", TENANT_A)).unwrap();
-    assert!(matches!(first, WorldJournalAdmissionOutcome::Committed { .. }));
-    assert!(matches!(second, WorldJournalAdmissionOutcome::AlreadyCommitted { .. }));
+    let first = admission
+        .admit_append(&mut journal, op("wj-rsh-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
+    let second = admission
+        .admit_append(&mut journal, op("wj-rsh-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
+    assert!(matches!(
+        first,
+        WorldJournalAdmissionOutcome::Committed { .. }
+    ));
+    assert!(matches!(
+        second,
+        WorldJournalAdmissionOutcome::AlreadyCommitted { .. }
+    ));
     assert_eq!(p_cnt.load(Ordering::SeqCst), 1);
     assert_eq!(o_cnt.load(Ordering::SeqCst), 1);
 }

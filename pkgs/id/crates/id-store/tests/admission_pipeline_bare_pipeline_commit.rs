@@ -13,9 +13,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
-    OperationId, OutboxEvent, OutboxHook, PipelineOutcome, PrepareDecision, PrepareHook,
-    PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
+    OutboxEvent, OutboxHook, PipelineOutcome, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer,
 };
 
 const RAW: HashProfile = HashProfile::RawBlake3_256;
@@ -86,7 +86,14 @@ fn bare_pipeline_with_no_hooks_commits_with_empty_annotations_and_outbox() {
     let c = ctx("alice");
     let env = carrier("alice", &alice, b"payload-1");
     let res = pipeline.run(op("op-bare"), &env, &c, |_c| Ok(()));
-    let PipelineOutcome::Committed { annotations, pending_outbox, follow_ups, policy_epoch, .. } = res.unwrap() else {
+    let PipelineOutcome::Committed {
+        annotations,
+        pending_outbox,
+        follow_ups,
+        policy_epoch,
+        ..
+    } = res.unwrap()
+    else {
         panic!("expected Committed outcome");
     };
     assert!(annotations.is_empty());

@@ -5,9 +5,7 @@
 use std::io::Cursor;
 
 use id_store::content_id::raw_content_id;
-use id_store::content_store::{
-    ContentStore, ContentStoreConfig, DEFAULT_MAX_OBJECT_BYTES,
-};
+use id_store::content_store::{ContentStore, ContentStoreConfig, DEFAULT_MAX_OBJECT_BYTES};
 use iroh_blobs::store::mem::MemStore;
 
 #[tokio::test]
@@ -35,7 +33,10 @@ async fn ingest_dedup_get_and_mismatch_rejection() {
     assert!(first.newly_stored);
 
     assert!(store.contains(&cid).await.unwrap());
-    assert_eq!(store.get(&cid).await.unwrap().as_deref(), Some(payload.as_slice()));
+    assert_eq!(
+        store.get(&cid).await.unwrap().as_deref(),
+        Some(payload.as_slice())
+    );
 
     // Second ingest of identical content deduplicates.
     let second = store

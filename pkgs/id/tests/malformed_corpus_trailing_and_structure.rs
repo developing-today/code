@@ -65,7 +65,10 @@ fn base_body_map(key: &SigningKey, payload: &[u8]) -> Vec<(Value, Value)> {
             Value::Text("key".into()),
             Value::Bytes(key.verifying_key().to_bytes().to_vec()),
         ),
-        (Value::Text("suite".into()), Value::Text(SUITE_ED25519.into())),
+        (
+            Value::Text("suite".into()),
+            Value::Text(SUITE_ED25519.into()),
+        ),
         (
             Value::Text("payload_id".into()),
             Value::Map(vec![
@@ -134,9 +137,19 @@ fn corpus_non_map_wrappers_and_non_text_keys_reject_with_field_error() {
     for (id, val) in top_level_values {
         let wire = encode_canonical(&val).unwrap();
         let err = gate.admit_canonical(&wire, &ctx("alice")).expect_err(id);
-        assert_eq!(err.class(), "malformed", "{id} (signed_envelope.rs:412-424)");
+        assert_eq!(
+            err.class(),
+            "malformed",
+            "{id} (signed_envelope.rs:412-424)"
+        );
         assert!(
-            matches!(err, AdmissionRejection::Malformed(EnvelopeError::Field { field: "envelope", .. })),
+            matches!(
+                err,
+                AdmissionRejection::Malformed(EnvelopeError::Field {
+                    field: "envelope",
+                    ..
+                })
+            ),
             "{id} expected Malformed(Field {{ field: \"envelope\" }}), got {err:?}"
         );
     }
@@ -151,7 +164,10 @@ fn corpus_unknown_critical_fields_reject_at_envelope_body_and_content_id() {
 
     // 1. Unknown critical field at envelope level.
     let env_unknown = encode_canonical(&Value::Map(vec![
-        (Value::Text("body".into()), Value::Map(base_body_map(&alice, &payload))),
+        (
+            Value::Text("body".into()),
+            Value::Map(base_body_map(&alice, &payload)),
+        ),
         (Value::Text("payload".into()), Value::Bytes(payload.clone())),
         (Value::Text("signature".into()), Value::Bytes(sig.clone())),
         (Value::Text("extra_envelope_key".into()), Value::Bool(true)),
@@ -185,12 +201,20 @@ fn corpus_unknown_critical_fields_reject_at_envelope_body_and_content_id() {
     .unwrap();
 
     for (id, wire, field_name) in [
-        ("envelope_unknown_critical", env_unknown, "extra_envelope_key"),
+        (
+            "envelope_unknown_critical",
+            env_unknown,
+            "extra_envelope_key",
+        ),
         ("body_unknown_critical", body_unknown, "extra_body_key"),
         ("payload_id_unknown_critical", pid_unknown, "extra_pid_key"),
     ] {
         let err = gate.admit_canonical(&wire, &ctx("alice")).expect_err(id);
-        assert_eq!(err.class(), "malformed", "{id} (signed_envelope.rs:425-430)");
+        assert_eq!(
+            err.class(),
+            "malformed",
+            "{id} (signed_envelope.rs:425-430)"
+        );
         assert_eq!(
             err,
             AdmissionRejection::Malformed(EnvelopeError::Cbor(CborError::UnknownCriticalField {
@@ -211,7 +235,10 @@ fn corpus_missing_required_fields_at_envelope_and_body_reject_at_stage_1() {
     // Missing each top-level envelope field.
     for omit in ["body", "payload", "signature"] {
         let mut env_entries = vec![
-            (Value::Text("body".into()), Value::Map(base_body_map(&alice, &payload))),
+            (
+                Value::Text("body".into()),
+                Value::Map(base_body_map(&alice, &payload)),
+            ),
             (Value::Text("payload".into()), Value::Bytes(payload.clone())),
             (Value::Text("signature".into()), Value::Bytes(sig.clone())),
         ];

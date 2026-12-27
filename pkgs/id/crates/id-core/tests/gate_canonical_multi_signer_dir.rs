@@ -22,7 +22,13 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn envelope(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
+fn envelope(
+    domain: &str,
+    signer: &str,
+    k: &SigningKey,
+    tenant: &str,
+    payload: Vec<u8>,
+) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -64,8 +70,11 @@ fn multi_signer_directory_isolates_signer_keys_via_canonical_wire() {
     let alice_env = envelope(DOMAIN, "alice", &key(11), TENANT_A, b"a".to_vec());
     let bob_env = envelope(DOMAIN, "bob", &key(22), TENANT_A, b"b".to_vec());
     assert!(
-        gate.admit_canonical(&alice_env.canonical_bytes().unwrap(), &ctx("alice", TENANT_A))
-            .is_ok()
+        gate.admit_canonical(
+            &alice_env.canonical_bytes().unwrap(),
+            &ctx("alice", TENANT_A)
+        )
+        .is_ok()
     );
     assert!(
         gate.admit_canonical(&bob_env.canonical_bytes().unwrap(), &ctx("bob", TENANT_A))

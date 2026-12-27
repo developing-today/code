@@ -2,7 +2,11 @@
 
 use super::*;
 
-pub(super) async fn send_json<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: &impl Serialize) -> bool {
+pub(super) async fn send_json<I: SessionIo>(
+    meter: &WorldMetrics,
+    io: &mut I,
+    frame: &impl Serialize,
+) -> bool {
     match serde_json::to_string(frame) {
         Ok(encoded) if encoded.len() <= MAX_FRAME_BYTES => {
             let bytes = encoded.len() as u64;
@@ -30,7 +34,11 @@ pub(super) async fn send_json<I: SessionIo>(meter: &WorldMetrics, io: &mut I, fr
 }
 
 /// Send one already-encoded binary frame, metered like [`send_json`].
-pub(super) async fn send_binary<I: SessionIo>(meter: &WorldMetrics, io: &mut I, frame: Vec<u8>) -> bool {
+pub(super) async fn send_binary<I: SessionIo>(
+    meter: &WorldMetrics,
+    io: &mut I,
+    frame: Vec<u8>,
+) -> bool {
     if frame.len() > MAX_FRAME_BYTES {
         return false;
     }
@@ -79,7 +87,11 @@ pub(super) async fn send_chat_refusal<I: SessionIo>(
     .await
 }
 
-pub(super) async fn send_error<I: SessionIo>(meter: &WorldMetrics, io: &mut I, message: &str) -> bool {
+pub(super) async fn send_error<I: SessionIo>(
+    meter: &WorldMetrics,
+    io: &mut I,
+    message: &str,
+) -> bool {
     send_error_with_code(meter, io, None, message).await
 }
 

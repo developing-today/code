@@ -3,8 +3,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
 
 use id_store::default_home_store::{
-    DEFAULT_HOME_SCHEMA_VERSION, DEFAULT_HOME_STORE_FILE_NAME, JournalOp, JournalRecord,
-    QotdQuote, ScopedHashRecord, StreamEntry,
+    DEFAULT_HOME_SCHEMA_VERSION, DEFAULT_HOME_STORE_FILE_NAME, JournalOp, JournalRecord, QotdQuote,
+    ScopedHashRecord, StreamEntry,
 };
 
 #[test]
@@ -54,7 +54,8 @@ fn record_structs_json_roundtrip() {
         outcome: None,
         app_result: None,
     };
-    let e_back: StreamEntry = serde_json::from_str(&serde_json::to_string(&entry).unwrap()).unwrap();
+    let e_back: StreamEntry =
+        serde_json::from_str(&serde_json::to_string(&entry).unwrap()).unwrap();
     assert_eq!(e_back, entry);
 
     let scoped = ScopedHashRecord {
@@ -73,6 +74,7 @@ fn record_structs_json_roundtrip() {
         payload_hash: [2u8; 32],
         op: JournalOp::AddQotd,
     };
-    let r_back: JournalRecord = serde_json::from_str(&serde_json::to_string(&rec).unwrap()).unwrap();
+    let r_back: JournalRecord =
+        serde_json::from_str(&serde_json::to_string(&rec).unwrap()).unwrap();
     assert_eq!(r_back, rec);
 }

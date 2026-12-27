@@ -2,7 +2,7 @@
 
 use ed25519_dalek::SigningKey;
 use id_caps::agent_delegation::{
-    AgentId, DELEGATION_DEPTH, DEFAULT_LIFETIME_SECS, Delegation, DelegationRefusal,
+    AgentId, DEFAULT_LIFETIME_SECS, DELEGATION_DEPTH, Delegation, DelegationRefusal,
     MAX_LIFETIME_SECS, MIN_LIFETIME_SECS, Role, RoleBinding, verify_join,
 };
 use id_caps::world_scopes::WorldScopes;
@@ -14,11 +14,21 @@ fn key_from_byte(seed: u8) -> SigningKey {
 #[test]
 fn role_lifetime_bounds_and_world_membership() {
     assert_eq!(
-        Role::new("worker", WorldScopes::JOIN, vec!["w1".to_owned()], MIN_LIFETIME_SECS - 1),
+        Role::new(
+            "worker",
+            WorldScopes::JOIN,
+            vec!["w1".to_owned()],
+            MIN_LIFETIME_SECS - 1
+        ),
         Err(DelegationRefusal::LifetimeOutOfBounds)
     );
     assert_eq!(
-        Role::new("worker", WorldScopes::JOIN, vec!["w1".to_owned()], MAX_LIFETIME_SECS + 1),
+        Role::new(
+            "worker",
+            WorldScopes::JOIN,
+            vec!["w1".to_owned()],
+            MAX_LIFETIME_SECS + 1
+        ),
         Err(DelegationRefusal::LifetimeOutOfBounds)
     );
     let role = Role::new(

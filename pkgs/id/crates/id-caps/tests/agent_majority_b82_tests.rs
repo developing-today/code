@@ -2,9 +2,9 @@
 
 use id_caps::agent_majority::{
     DEFAULT_SUMMARY_CADENCE_SECS, EVENT_OWNER_OVERRIDE, EVENT_PRESENCE_ENTER, EVENT_PROFILE_SET,
-    EVENT_VISITOR_ACT, EVENT_VISITOR_GRANT, EVENT_VISITOR_REVOKE, MAX_REASON_BYTES,
-    PresenceRoster, ProfileStore, ReviewProminence, VISITOR_ROLE, VisitorDefaults, Visitors,
-    WorldProfile, starter_visitor_role,
+    EVENT_VISITOR_ACT, EVENT_VISITOR_GRANT, EVENT_VISITOR_REVOKE, MAX_REASON_BYTES, PresenceRoster,
+    ProfileStore, ReviewProminence, VISITOR_ROLE, VisitorDefaults, Visitors, WorldProfile,
+    starter_visitor_role,
 };
 
 #[test]
@@ -27,7 +27,10 @@ fn constants_and_world_profile_presets() {
     let majority = WorldProfile::agent_majority();
     assert!(majority.agent_majority);
     assert!(majority.visitor_defaults.presence_emphasis);
-    assert_eq!(majority.visitor_defaults.review_prominence, ReviewProminence::Prominent);
+    assert_eq!(
+        majority.visitor_defaults.review_prominence,
+        ReviewProminence::Prominent
+    );
 }
 
 #[test]

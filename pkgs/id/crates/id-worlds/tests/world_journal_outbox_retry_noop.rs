@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -92,7 +92,9 @@ impl Reauthorizer for AllowReauth {
 
 struct OkOut(HookId, Arc<AtomicUsize>);
 impl OutboxHook for OkOut {
-    fn id(&self) -> &HookId { &self.0 }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
     fn deliver(&self, _event: &OutboxEvent) -> Result<(), String> {
         self.1.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -113,9 +115,17 @@ fn world_journal_retry_outbox_after_clean_delivery_is_noop() {
     );
     pipeline.register_outbox(Arc::new(OkOut(HookId::new("wj-ok").unwrap(), c.clone())));
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(3)).unwrap());
+    let env = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(3)).unwrap(),
+    );
 
-    let _ = admission.admit_append(&mut journal, op("wj-obn-1"), &env, &ctx("alice", TENANT_A)).unwrap();
+    let _ = admission
+        .admit_append(&mut journal, op("wj-obn-1"), &env, &ctx("alice", TENANT_A))
+        .unwrap();
     for _ in 0..3 {
         assert!(admission.pipeline().retry_outbox().unwrap().is_empty());
     }

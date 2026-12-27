@@ -757,9 +757,12 @@ long-label = عنوان عربي طويل { $value }
         // Oracle: the receiving catalog, not the catalog that originally
         // validated the overlay, owns every protected ID and variable policy.
         let original = catalog();
-        let overlay = original.validate_overlay(arabic_overlay()).expect("valid overlay");
+        let overlay = original
+            .validate_overlay(arabic_overlay())
+            .expect("valid overlay");
         let arguments = MessageArguments::from([(
-            "name".to_owned(), MessageArgument::Text("Nadia".to_owned()),
+            "name".to_owned(),
+            MessageArgument::Text("Nadia".to_owned()),
         )]);
         let mut protected = original.clone();
         protected.translatable_ids.remove("checklist-title");
@@ -775,7 +778,9 @@ long-label = عنوان عربي طويل { $value }
             Err(LocalizationError::InvalidOverlay(_))
         ));
         let mut fewer_variables = original.clone();
-        fewer_variables.variables_by_id.insert("checklist-title".to_owned(), BTreeSet::new());
+        fewer_variables
+            .variables_by_id
+            .insert("checklist-title".to_owned(), BTreeSet::new());
         assert!(matches!(
             fewer_variables.resolve("ar", Some(&overlay), "checklist-title", &arguments),
             Err(LocalizationError::UndeclaredVariable { .. })

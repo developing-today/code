@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -92,8 +92,12 @@ impl Reauthorizer for AllowReauth {
 
 struct CntPrep(HookId, Arc<AtomicUsize>);
 impl PrepareHook for CntPrep {
-    fn id(&self) -> &HookId { &self.0 }
-    fn namespace(&self) -> &str { "cnt" }
+    fn id(&self) -> &HookId {
+        &self.0
+    }
+    fn namespace(&self) -> &str {
+        "cnt"
+    }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.1.fetch_add(1, Ordering::SeqCst);
         PrepareDecision::Proceed
@@ -115,10 +119,28 @@ fn world_journal_rebind_refusal_short_circuits_prepare_hooks() {
     pipeline.register_prepare(Arc::new(CntPrep(HookId::new("wjp").unwrap(), pc.clone())));
     let admission = WorldJournalAdmission::new(pipeline);
 
-    let e1 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(8)).unwrap());
-    let e2 = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(9)).unwrap());
+    let e1 = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(8)).unwrap(),
+    );
+    let e2 = carrier(
+        WORLD_JOURNAL_DOMAIN,
+        "alice",
+        &key(11),
+        TENANT_A,
+        serde_json::to_vec(&sample_entry(9)).unwrap(),
+    );
 
-    let _ = admission.admit_append(&mut journal, op("wj-rbsc-1"), &e1, &ctx("alice", TENANT_A)).unwrap();
-    assert!(admission.admit_append(&mut journal, op("wj-rbsc-1"), &e2, &ctx("alice", TENANT_A)).is_err());
+    let _ = admission
+        .admit_append(&mut journal, op("wj-rbsc-1"), &e1, &ctx("alice", TENANT_A))
+        .unwrap();
+    assert!(
+        admission
+            .admit_append(&mut journal, op("wj-rbsc-1"), &e2, &ctx("alice", TENANT_A))
+            .is_err()
+    );
     assert_eq!(pc.load(Ordering::SeqCst), 1);
 }

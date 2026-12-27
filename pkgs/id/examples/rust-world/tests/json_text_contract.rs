@@ -1,6 +1,4 @@
-use plaza_sdk::json::{
-    MAX_DECODE_BYTES, MAX_DEPTH, Value, decode, encode, valid_number_lexeme,
-};
+use plaza_sdk::json::{MAX_DECODE_BYTES, MAX_DEPTH, Value, decode, encode, valid_number_lexeme};
 use plaza_sdk::text;
 
 #[test]

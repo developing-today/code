@@ -7,7 +7,13 @@ use id_store::admission::{
     Annotation, FileOutboxJournal, HookId, OperationId, OutboxEvent, OutboxJournal, PendingDelivery,
 };
 
-fn sample_pending(event_id: &str, hook: &str, op: &str, attempts: u32, err: &str) -> PendingDelivery {
+fn sample_pending(
+    event_id: &str,
+    hook: &str,
+    op: &str,
+    attempts: u32,
+    err: &str,
+) -> PendingDelivery {
     let payload = b"outbox-payload".to_vec();
     let payload_id = PayloadId::of(HashProfile::RawBlake3_256, &payload).unwrap();
     let envelope_id = EnvelopeId::from_content_id(
@@ -45,7 +51,10 @@ fn file_outbox_clear_absent_key_does_not_create_file_or_drop_other_entries() {
     let absent_hook = HookId::new("hook-absent").unwrap();
 
     journal.clear("ev-absent", &absent_hook);
-    assert!(!path.exists(), "clearing absent key on missing log must be a no-op");
+    assert!(
+        !path.exists(),
+        "clearing absent key on missing log must be a no-op"
+    );
 
     journal.record_pending(sample_pending("ev-keep", "hook-keep", "op-k", 1, "err"));
     journal.clear("ev-absent", &absent_hook);

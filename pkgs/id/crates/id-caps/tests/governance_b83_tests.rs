@@ -17,7 +17,10 @@ use id_caps::governance::GovernanceScopes;
 fn governance_scopes_bit_roundtrip_and_unknown_bits_refused() {
     let all = GovernanceScopes::all_recognized();
     assert_eq!(GovernanceScopes::from_bits(all.bits()), Some(all));
-    assert_eq!(GovernanceScopes::from_bits(0), Some(GovernanceScopes::EMPTY));
+    assert_eq!(
+        GovernanceScopes::from_bits(0),
+        Some(GovernanceScopes::EMPTY)
+    );
     assert_eq!(GovernanceScopes::from_bits(u16::MAX), None);
 }
 
