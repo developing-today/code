@@ -143,15 +143,18 @@ bash web/build.sh
 bash stdio/build.sh
 python3 -I ../../scripts/roc_app_census.py --check --app core-arena
 ```
+
 ## Manifest contract (`app.toml`)
 - **ID / Version / Genres**: `core-arena` (`0.1.0`) — *Core Arena* (`primary_genre = "programming"`, `genres = ["programming", "bot-wars", "cybersecurity"]`)
 - **Program entrypoint**: `kind = "roc-world"`, `source = "program/"`
 - **Web interface**: `mode = "adapter"`, `route = "/core-arena"`, `wasm_bundle = "web/core-arena-web.wasm"`
 - **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & mode**: `default_surface = "text"`, `line_mode = true`
-- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc` `wants` currently returns empty subscriptions and requests; graph overlay/record labels are serialized purely in `records`)
+- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (note: `game/Game.roc:1701` returns `wants = |_m| "{}"` with zero runtime host subscriptions or capability requests; graph overlay/record labels are serialized passively in `records` — note the manifest contract tension between `purity = "pure"` + non-empty `permissions` and empty `wants`)
 - **Snapshots**: `snapshot` / `restore` serialize and replay pipe-delimited `CA1|<seed>[|<cmd>...]` command logs (unchanged format; aliases/buttons/endless level replay from the raw logged lines; `records` JSON additively gains `endless_level`, `grade`, `hints_used`, `forfeits`; new tapes hold canonical commands, legacy tapes with bracketed/aliased/notice-only lines still restore byte-identically, and forged tapes containing `wipe`/`tick`/no-op commands are rejected)
+
 ## Build and test
+
 From `pkgs/id/apps/core-arena` inside `nix develop ./pkgs/id`:
 Note: `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are all checked in and delegate to `pkgs/id/scripts/build-midway.sh`.
 
