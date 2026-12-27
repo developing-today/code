@@ -208,7 +208,7 @@ proptest! {
         version in any::<u64>(),
     ) {
         let pointer = GalleryPkarrPointer {
-            author: encode_hex(&author_bytes),
+            author: author_hex_from_seed(author_bytes).1,
             name: name.clone(),
             version,
             content_hash: encode_hex(&hash_bytes),
@@ -244,7 +244,7 @@ proptest! {
         sep in prop_oneof![Just(';'), Just('=')],
     ) {
         let pointer = GalleryPkarrPointer {
-            author: encode_hex(&author_bytes),
+            author: author_hex_from_seed(author_bytes).1,
             name: format!("{prefix}{sep}{suffix}"),
             version: 1,
             content_hash: encode_hex(&hash_bytes),
