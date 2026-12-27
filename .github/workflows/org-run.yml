@@ -179,6 +179,8 @@ jobs:
     outputs:
       matrix: ${{ steps.resolve.outputs.matrix }}
     steps:
+      - name: Check out the workflow repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Resolve job list
         id: resolve
         env:
@@ -186,6 +188,7 @@ jobs:
           SINGLE_REPO: ${{ inputs.repo }}
           SINGLE_REF: ${{ inputs.ref }}
           SINGLE_COMMAND: ${{ inputs.command }}
+          CLONE_TOKEN: ${{ secrets.REPO_AUTOMATION_TOKEN }}
         run: |
           set -euo pipefail
 
@@ -301,22 +304,7 @@ jobs:
                 end
             ]' <<<"$legs") || fail "jobs validation failed (see the error above)"
 
-          # Reject abbreviated commit SHAs as refs (#15768): a hex
-          # ref shorter than 40 chars is not a branch or tag, so
-          # checkout turns it into a wildcard refspec
-          # (+refs/heads/<prefix>*) that matches nothing and the leg
-          # dies at fetch with a bare git exit 1. A full 40-char SHA
-          # is fine (checkout fetches it directly); anything shorter
-          # must fail here, in setup, with the reason stated.
-          bad_refs=$(jq -r '
-            [ .[] |
-              if .mode == "together" then
-                .checkouts[] | select(.ref | test("^[0-9a-fA-F]{7,39}$")) | "\(.repo)@\(.ref)"
-              else
-                select(.ref | test("^[0-9a-fA-F]{7,39}$")) | "\(.repo)@\(.ref)"
-              end
-            ] | join(", ")' <<<"$matrix")
-          [ -z "$bad_refs" ] || fail "ref looks like an abbreviated commit SHA: $bad_refs — pass the full 40-character SHA, or a branch or tag name"
+          MATRIX_JSON="$matrix" scripts/org-run/validate-hex-refs.sh || fail "hex ref validation failed"
 
           echo "resolved $count leg(s):"
           jq -r '.[] |
