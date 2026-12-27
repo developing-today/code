@@ -107,6 +107,19 @@ impl Budget {
         dag: &Dag, child: &Snapshot, signer: &str, authorized: &mut impl FnMut(&Batch) -> bool,
     ) -> Result<Vec<(MergeBatch, u64)>> {
         let Some(end) = &child.through else { return Ok(Vec::new()) };
+        if let Some(proof) = super::exchange::received(rows, child)? {
+            let mut result = Vec::new();
+            for (b, signed) in proof.operations {
+                self.batches = self.batches.checked_sub(1).context("merge history count")?;
+                self.bytes = self.bytes.checked_sub(signed.header.len() + signed.frame.len())
+                    .context("merge history bytes")?;
+                ensure!(b.author == signer && authorized(&b), "unauthorized proof batch");
+                result.push((MergeBatch {
+                    operation: b.operation, base_version: b.base_version, frame: signed.frame,
+                }, b.steps));
+            }
+            return Ok(result);
+        }
         let session = author::verify_through(rows, &child.doc, end, &child.classification)?;
         let [parent] = child.parents.as_slice() else {
             anyhow::bail!("ambiguous session checkpoint parent");

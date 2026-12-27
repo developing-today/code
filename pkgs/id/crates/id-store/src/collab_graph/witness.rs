@@ -22,6 +22,7 @@ use crate::note_checkpoints::{GroupRoles, NoteCheckpoints};
 use crate::notes::{AppliedNote, CREATE_KIND, NoteAccess, NoteOp, REVISE_KIND};
 
 pub mod divergence;
+pub mod exchange;
 pub mod merge;
 use merge::MergeReceipt;
 
@@ -314,7 +315,10 @@ impl DocumentLog {
                 continue;
             }
             let event = admitted(rows, d, &s, owner)?;
-            if let Some(through) = &s.through {
+            if let Some(proof) = exchange::received(rows, &s)? {
+                ensure!(proof.operations.iter().all(|(b, _)| b.author == signer),
+                    "ungranted author in offline proof");
+            } else if let Some(through) = &s.through {
                 let opening = author::verify_through(rows, &s.doc, through, &d.classification)?;
                 // Even a correctly signed owner's checkpoint cannot import a
                 // foreign author's edits into this owner-only collection. An
