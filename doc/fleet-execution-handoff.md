@@ -26,7 +26,11 @@ fleet queue dispatch --repo developing-today/code \
 
 The command runs from the target repository checkout. The standard Linux image is the public `ghcr.io/dezren39/fleet-build:full` image: it includes Nix and Go; enter a repository's Nix dev shell for Rust commands. A custom Linux image can be selected with `--container IMAGE`. Custom images must include `bash`, `git`, and `python3` when the shared cache is enabled.
 
-Only `workflow_dispatch` and `workflow_call` trigger the runner. No pull-request or main-branch CI check is a prerequisite.
+Only `workflow_dispatch` and `workflow_call` trigger the runner (it is
+on-demand rather than cron-scheduled; scheduled GitHub Actions workflows
+are tracked under Surface 4 of
+[fleet-schedule-registry.md](fleet-schedule-registry.md)). No
+pull-request or main-branch CI check is a prerequisite.
 
 ## Placement and runner preference
 
