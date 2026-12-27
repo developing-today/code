@@ -89,7 +89,7 @@ graph-native block content model already exists independently in
 (`BlockTree`, `BlockId`, `BlockKind`, `TombstoneSet`, `BlockAnchor`,
 `BlockMove`, `BLOCK_CONTENT_MEDIA_TYPE = "application/vnd.id.note-blocks+postcard"`,
 `MAX_BLOCK_DEPTH = 64`, `MAX_BLOCK_TREE_BYTES = 4_194_304`). `note_blocks.rs`
-is **not yet wired into `collab.rs`**.
+is **not yet wired into `collab.rs`**. Per-block byte bounds in `note_blocks.rs` also enforce `MAX_BLOCK_ID_BYTES = 64` and `MAX_BLOCK_TEXT_BYTES = 65_536`.
 
 Planned integration sequence:
 
