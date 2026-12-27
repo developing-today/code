@@ -274,7 +274,7 @@
       "workflow": "d1-gateway-deploy.yml",
       "address": "https://d1-gateway.developing-today.workers.dev",
       "next": "Deployed from Actions on every push to main that touches it; a manual run with a version id rolls back.",
-      "lastDeployedCommit": "f05bca584d8f0efe81aafe59b81566c08e2a5e69"
+      "lastDeployedCommit": "5eaf0f2d2584c842a40adb054a459a204ef3f837"
     },
     {
       "name": "cold-store-rehydrator",
