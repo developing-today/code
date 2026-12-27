@@ -16,10 +16,15 @@ function check(ok) {
 
 function fields(data, ...keys) {
   check(data && typeof data === "object" && [null, Object.prototype].includes(Object.getPrototypeOf(data)) &&
-    Reflect.ownKeys(data).length === keys.length && keys.every(key => Object.hasOwn(data, key)));
+    Reflect.ownKeys(data).length === keys.length);
+  for (const key of keys) {
+    const field = Object.getOwnPropertyDescriptor(data, key);
+    check(field?.enumerable && Object.hasOwn(field, "value"));
+  }
 }
 
 function policy(trust) {
+  check(trust.dormancyPolicy === undefined || typeof trust.dormancyPolicy === "function");
   const p = trust.dormancyPolicy === undefined ? defaults : trust.dormancyPolicy();
   fields(p, "unusedDays", "inactiveMonths", "noticeMonths");
   const { unusedDays, inactiveMonths, noticeMonths } = p;
@@ -65,8 +70,10 @@ export function initializeDormancy(sql) {
 function status(sql, root, trust, now, timers) {
   if (!root?.normalized || !["standard", "verified"].includes(root.claimClass) || root.freeze !== "none") return null;
   const { namespace, owner } = root;
-  if (validPersonID(owner) ? !activeAccount(sql, owner) :
-    !(owner.startsWith("group:") && graphId(owner.slice(6)) && trust.groupExists?.(owner) === true)) return null;
+  if (validPersonID(owner)) {
+    if (!activeAccount(sql, owner)) return null;
+  } else if (typeof owner !== "string" || !owner.startsWith("group:") || !graphId(owner.slice(6)) ||
+    trust.groupExists?.(owner) !== true) return null;
   const row = sql("SELECT created,claim_id,claim FROM named_namespace_claims WHERE id=?", namespace)[0];
   if (!row || !instant(row.created) || row.created > now) return null;
   // The authority verified this immutable receipt before insertion.
@@ -169,7 +176,8 @@ export function applyDormancy(ctx) {
     signed.event.era === era && signed.event.actor === to && signed.now <= at &&
     validPersonID(to) && to !== root.owner && activeAccount(sql, to) && canReadNamespace(root.classification, trust.ceiling(to)));
   fields(signed.event.data);
-  ctx.move(namespace, to, "reclaim");
+  const moved = ctx.move(namespace, to, "reclaim");
+  check(moved !== false && typeof moved?.then !== "function");
   const after = ctx.lookup(namespace);
   check(after.owner === to && graphId(after.era) && after.era !== era && after.claimClass === "standard");
   sql("INSERT INTO namespace_dormancy_approvals VALUES(?,?,?,?)", request, id, after.era, now);
