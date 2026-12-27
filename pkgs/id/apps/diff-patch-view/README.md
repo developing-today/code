@@ -14,7 +14,7 @@ Hunks are read by the line counts in their headers, so a removed line that start
 
 A hunk that ends before its header's counts, a line that does not fit them, an added or removed line outside any hunk, a malformed header or a paste with no hunks is reported with its line number, and the previous diff is kept. A diff can have up to 2000 lines of up to 400 bytes each; a view shows up to 40 lines. Commands are at most 160 bytes. `help`, `reset`, and `clear` work on every host (`reset` restarts the campaign and keeps the diff and pin; `clear` drops only the diff, keeping the pin and any finished score, and pauses mid-round, so `quit` first). It makes no network requests (`wants` returns `"{}"`).
 
-## Host & Manifest Contract
+## Manifest & Platforms
 
 From `app.toml`:
 
@@ -45,3 +45,20 @@ node pkgs/id/apps/diff-patch-view/test-web.mjs
 - `stdio/build.sh` outputs `stdio/diff-patch-view-stdio` (`--target=x64musl`).
 - All three `build.sh` scripts reject any CLI arguments (`exit 2`).
 - `test-web.mjs` loads `web/diff-patch-view-web.wasm` via `../../examples/roc-web-wasm/web/runtime.mjs` (`WebWasmApp`) and verifies the WASM app against a seeded unified-diff generator that independently counts files, hunks, and added/removed lines.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
