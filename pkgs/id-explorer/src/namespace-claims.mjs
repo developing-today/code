@@ -1,5 +1,6 @@
 // Internal account-catalog authority. Neither policy evidence, activity
 // sources nor read ceilings are accepted from a claimant.
+import { chargeClaim, initializeStanding } from "./namespace-standing.mjs";
 import { activeAccount, initializeControl, initializeNames, catalogRoot } from "./namespace-state.mjs";
 import { primaryActivity } from "./namespace-primary-activity.mjs";
 import { validPersonID } from "./linked-ids.mjs";
@@ -15,15 +16,17 @@ function check(ok, code = "evidence") {
 }
 
 export class NamedClaims {
-  constructor(authority, { normalize, evidence }) {
+  constructor(authority, { normalize, evidence, bulkPolicy }) {
     check(typeof normalize === "function" && typeof evidence === "function");
     this.authority = authority;
+    this.bulkPolicy = bulkPolicy;
     this.normalize = normalize;
     this.primaryActivity = primaryActivity(authority, normalize);
     this.evidence = evidence;
     const { sql } = authority;
     initializeNames(authority);
     initializeControl(sql);
+    initializeStanding(sql);
     if (!pending.has(authority)) pending.set(authority, new Map());
   }
 
@@ -128,6 +131,7 @@ export class NamedClaims {
         if (current.now < before.now || JSON.stringify(before.decision) !== JSON.stringify(current.decision))
           return null;
         check(claim.event.home === home && claim.event.authority === primary.genesis.id);
+        chargeClaim(sql, actor, current.now, this.bulkPolicy);
         check(sql(`INSERT INTO named_namespace_claims
           (id,actor,normalized,skeleton,created,classification,genesis,claim_id,claim)
           VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`,

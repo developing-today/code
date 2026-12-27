@@ -102,7 +102,8 @@ export function run({
 export function saveCandidates(candidates, env = process.env) {
   if (!candidates.length || env.GITHUB_REPOSITORY !== "developing-today/code" ||
       env.GITHUB_REF !== "refs/heads/main" || env.GITHUB_EVENT_NAME !== "push" || !env.RUNNER_TEMP) return;
-  const path = join(env.RUNNER_TEMP, "payment-failures-" + process.pid + ".jsonl");
+  const backend = candidates[0].backend === "ledger" ? "ledger" : "model";
+  const path = join(env.RUNNER_TEMP, "payment-failures-" + process.pid + "-" + backend + ".jsonl");
   const lines = candidates.map(row => JSON.stringify({ ...row, commit: env.GITHUB_SHA }));
   writeFileSync(path, lines.join("\n") + "\n", { flag: "wx" });
   return path;

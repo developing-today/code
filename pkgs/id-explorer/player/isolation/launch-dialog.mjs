@@ -22,6 +22,8 @@ export function launchDialog(surface) {
       return node;
     }
     add(dialog, "h2", model.reason === "first" ? "App permissions" :
+      model.reason === "expired" ? "Permission grant expired" :
+      model.reason === "withdrawn" ? "Previous access withdrawn" :
       model.reason === "changed" ? "Permissions changed" : "Review permissions again");
     add(dialog, "p", "App " + model.app + " · Publisher " + model.publisher);
     add(dialog, "small", "Verified build " + model.buildSha256);
@@ -60,7 +62,7 @@ export function launchDialog(surface) {
       toggles(retained, model.retained, true);
     }
     add(dialog, "p", model.noAdditional ? "This app cannot ask for additional access." :
-      "Additional access requires a separate decision. Declared for later requests " + model.laterCount + ".");
+      "Additional requests follow your permission rules. Declared for later requests " + model.laterCount + ".");
     const label = add(dialog, "label", "Allow access for ");
     const period = add(label, "select");
     const days = model.windowMs / day;

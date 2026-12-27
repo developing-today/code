@@ -93,6 +93,7 @@ async function makeMcpEnv(
   const deps: AuthDeps = {
     config,
     jwksFetcher: h.deps.jwksFetcher,
+    githubItems: gh,
     githubMcp: gh,
     queueStore,
     mcpAuditStore: auditStore,
@@ -120,6 +121,7 @@ const FULL_CALLER = {
     "fleet.repo.pulls.list",
     "fleet.repo.pulls.get",
     "fleet.repo.pulls.diff",
+    "fleet.repo.issues.get",
     "fleet.repo.issues.list",
     "fleet.queue.enqueue",
     "fleet.queue.readback",
@@ -251,6 +253,138 @@ test(
       assert.equal(res.status, 403, `tool ${tool} must be refused`);
       assert.equal(((await res.json()) as { error: string }).error, "forbidden_capability");
     }
+  }),
+);
+
+test(
+  "issue lookup is a repo-scoped read and distinguishes issues from pull requests",
+  withDb(async (d1) => {
+    const { deps, gh } = await makeMcpEnv(d1);
+    const tool = "fleet.repo.issues.get";
+    const caller = { ...FULL_CALLER, scopes: ["fleet:read"], capabilities: [tool] };
+    const issue = gh.seedItem({
+      repo: ALLOWED_REPO,
+      kind: "issue",
+      number: 91,
+      url: `https://github.com/${ALLOWED_REPO}/issues/91`,
+      title: "Fixture issue",
+      body: "Context from the issue body",
+      state: "open",
+      labels: ["needs-review"],
+    });
+    gh.seedItem({ ...issue, kind: "pr", number: 92 });
+    const counters = { reads: 0 };
+    const guardedDeps = {
+      ...deps,
+      githubItems: {
+        getItem: async (repo: string, kind: "issue" | "pr", number: number) => {
+          counters.reads++;
+          return gh.getItem(repo, kind, number);
+        },
+        listItems: (repo: string) => gh.listItems(repo),
+      },
+    };
+    const get = (repo: string, number: number, who = caller) =>
+      dispatch(callReq({ tool, args: { repo, number }, caller: who }), guardedDeps);
+
+    const denied = await get("other-org/private", 91);
+    assert.equal(denied.status, 403);
+    assert.equal((await get(ALLOWED_REPO, 91, { ...caller, scopes: ["fleet:test"] })).status, 403);
+    assert.equal((await get(ALLOWED_REPO, Number.MAX_SAFE_INTEGER + 1)).status, 400);
+    assert.equal(counters.reads, 0);
+
+    const lookup = await get(ALLOWED_REPO, 91);
+    assert.equal(lookup.status, 200);
+    const envelope = (await lookup.json()) as { source: string; data: { kind: string; body: string; labels: string[] } };
+    assert.equal(envelope.source, "github_live");
+    assert.equal(envelope.data.kind, "issue");
+    assert.equal(envelope.data.body, issue.body);
+    assert.deepEqual(envelope.data.labels, issue.labels);
+    for (const number of [92, 93]) {
+      const missing = await get(ALLOWED_REPO, number);
+      assert.equal(missing.status, 404);
+      assert.equal(((await missing.json()) as { error: string }).error, "issue_not_found");
+    }
+    assert.equal(counters.reads, 3);
+  }),
+);
+
+test(
+  "selects GitHub or the read-only Git mirror for authorized repository reads",
+  withDb(async (d1) => {
+    const { deps, gh } = await makeMcpEnv(d1);
+    const mirrorCalls: URL[] = [];
+    const pull = {
+      number: 101, title: "Replicated issue-free PR", state: "open",
+      head_ref: "feat/read", head_sha: "b".repeat(40), base_ref: "main",
+      html_url: `https://github.com/${ALLOWED_REPO}/pull/101`,
+    };
+    const mirrorRehost = new HttpRehostClient("https://git.security.cab", {
+      fetchFn: async (url) => {
+        const target = new URL(url);
+        mirrorCalls.push(target);
+        const meta = { ok: true, repo: ALLOWED_REPO, generated_at: "2026-12-26T03:00:00Z", stale: true };
+        if (target.pathname.endsWith("/refs")) {
+          return Response.json({
+            ...meta, generation_id: "test-generation",
+            refs: [{ name: "refs/heads/main", oid: "b".repeat(40), kind: "head" }],
+            next_cursor: "next-ref-page",
+          });
+        }
+        if (target.pathname.endsWith("/pulls")) {
+          return Response.json({ ...meta, source: "pulls_manifest", pulls: [pull], next_cursor: "next-pr-page" });
+        }
+        return Response.json({ ...meta, pull: { ...pull, number: Number(target.pathname.split("/").at(-1)) } });
+      },
+    });
+    const reader: AuthDeps = { ...deps, rehostClient: mirrorRehost };
+    const call = (tool: string, args: Record<string, unknown>, d = reader) =>
+      dispatch(callReq({ tool, args: { repo: ALLOWED_REPO, ...args }, caller: FULL_CALLER }), d);
+    const branches = "fleet.repo.branches.list";
+    const github = await call(branches, { source: "github" });
+    assert.equal(github.status, 200);
+    assert.equal((await github.json() as { source: string }).source, "github_live");
+    assert.equal(mirrorCalls.length, 0);
+
+    const offlineReader: AuthDeps = { ...reader, githubMcp: undefined };
+    const m = await call(branches, { source: "mirror", cursor: "ref-position" }, offlineReader);
+    assert.equal(m.status, 200);
+    const refs = await m.json() as {
+      source: string; stale: boolean; read_only_mode: boolean;
+      data: { branches: Array<{ protected: boolean | null }>; next_cursor: string };
+    };
+    assert.equal(refs.source, "rehost_mirror");
+    assert.equal(refs.stale, true);
+    assert.equal(refs.read_only_mode, true);
+    assert.equal(refs.data.branches[0]?.protected, null);
+    assert.equal(refs.data.next_cursor, "next-ref-page");
+    assert.equal(mirrorCalls[0]?.searchParams.get("cursor"), "ref-position");
+
+    const list = await call("fleet.repo.pulls.list", { source: "mirror", state: "open", cursor: "pull-position" }, offlineReader);
+    assert.equal(list.status, 200);
+    const listed = await list.json() as { data: { pulls: Array<{ number: number }>; next_cursor: string } };
+    assert.equal(listed.data.pulls[0]?.number, 101);
+    assert.equal(listed.data.next_cursor, "next-pr-page");
+    assert.equal(mirrorCalls[1]?.searchParams.get("cursor"), "pull-position");
+    const detail = await call("fleet.repo.pulls.get", { source: "mirror", number: 101 }, offlineReader);
+    assert.equal(detail.status, 200);
+    assert.equal((await detail.json() as { source: string }).source, "rehost_mirror");
+
+    const before = mirrorCalls.length;
+    for (const [args, status] of [
+      [{ source: "other" }, 400],
+      [{ source: "auto", cursor: "wrong-source" }, 400],
+      [{ source: "mirror", page: 2 }, 400],
+      [{ source: "mirror", repo: "other/account" }, 403],
+    ] as const) assert.equal((await call(branches, args)).status, status);
+    const failGh = (status: number) => ({
+      ...gh, listBranches: async () => { throw new FailClosed(status, "github_test_refusal", "refused"); },
+    }) as unknown as FixtureGitHubWriter;
+    assert.equal((await call(branches, { source: "github" }, { ...reader, githubMcp: failGh(429) })).status, 429);
+    assert.equal((await call(branches, { source: "auto" }, { ...reader, githubMcp: failGh(403) })).status, 403);
+    assert.equal((await call(branches, { source: "auto", page: 2 }, { ...reader, githubMcp: failGh(429) })).status, 429);
+    assert.equal((await call("fleet.pr.create", { source: "mirror", title: "do not write" })).status, 400);
+    assert.equal(mirrorCalls.length, before);
   }),
 );
 

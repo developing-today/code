@@ -112,12 +112,13 @@ async function infoRefs(request, env, owner, repo) {
   });
 }
 
-async function fetchSelectedPack(env, owner, repo, doc, selected) {
+async function fetchSelectedPack(env, owner, repo, doc, selected, parsed = null) {
   const pack = await env.REHOST.get(`${owner}/${repo}/${selected.key}`);
   if (pack) return pack;
-  // Clean fallback: if a delta pack object vanished, try the base/full pack or legacy doc.pack.
+  // Clean fallback: if a delta pack object vanished, try a covering full/base pack or legacy doc.pack.
   if (selected.kind === "delta") {
-    const fallback = selectPack(doc, { wants: [], haves: [] });
+    const wants = Array.isArray(parsed?.wants) ? parsed.wants : [];
+    const fallback = selectPack(doc, { wants, haves: [] });
     if (fallback && fallback.key !== selected.key) {
       return env.REHOST.get(`${owner}/${repo}/${fallback.key}`);
     }
@@ -208,7 +209,7 @@ async function uploadPack(request, env, owner, repo) {
   if (!selected) {
     return text("published pack is missing; the publisher needs a rerun\n", 500);
   }
-  const pack = await fetchSelectedPack(env, owner, repo, doc, selected);
+  const pack = await fetchSelectedPack(env, owner, repo, doc, selected, parsed);
   if (!pack) {
     return text("published pack is missing; the publisher needs a rerun\n", 500);
   }

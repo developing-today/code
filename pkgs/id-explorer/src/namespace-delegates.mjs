@@ -28,6 +28,10 @@ async function verifyActor(key, signed) {
 function decode(row) {
   check(row);
   const record = JSON.parse(row.record);
+  // Restores can recompute the outer ID. No unsigned fields may
+  // shadow signed content when we project a binding from the journal.
+  check(record && Object.keys(record).length === 3 &&
+    ["signed", "receipt", "chain"].every(key => Object.hasOwn(record, key)) && Array.isArray(record.chain));
   const { event } = record.signed;
   check(recordId(record) === row.id && event.namespace === row.namespace &&
     row.actor === event.actor && row.nonce === event.nonce && row.path === (event.path ?? null) &&
@@ -35,28 +39,38 @@ function decode(row) {
     row.revoked === (event.operation === "revoke" ? event.target : null) &&
     record.receipt.event.classification === row.classification &&
     record.receipt.event.action === actionId(record.signed) && record.receipt.event.chain === chainId(record.chain));
-  return { id: row.id, event: record.signed.event, ...record };
+  return { id: row.id, event, signed: record.signed, receipt: record.receipt, chain: record.chain };
+}
+
+export function initializeNamespaceActions(sql) {
+  initializeControl(sql);
+  sql(`CREATE TABLE IF NOT EXISTS namespace_actions(
+    seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, namespace TEXT NOT NULL, classification TEXT NOT NULL,
+    actor TEXT NOT NULL, nonce TEXT NOT NULL, record TEXT NOT NULL, path TEXT, rank TEXT,
+    revoked TEXT UNIQUE, UNIQUE(actor,nonce))`);
+  sql("CREATE INDEX IF NOT EXISTS namespace_bindings ON namespace_actions(namespace,path,rank,seq)");
+  for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS immutable_namespace_action_${op}
+    BEFORE ${op} ON namespace_actions BEGIN SELECT RAISE(ABORT,'immutable namespace action'); END`);
 }
 
 export class NamespaceDelegates {
   constructor(authority, trust) {
     this.authority = authority;
     this.trust = trust;
-    const { sql } = authority;
-    initializeControl(sql);
-    sql(`CREATE TABLE IF NOT EXISTS namespace_actions(
-      seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, namespace TEXT NOT NULL, classification TEXT NOT NULL,
-      actor TEXT NOT NULL, nonce TEXT NOT NULL, record TEXT NOT NULL, path TEXT, rank TEXT,
-      revoked TEXT UNIQUE, UNIQUE(actor,nonce))`);
-    sql("CREATE INDEX IF NOT EXISTS namespace_bindings ON namespace_actions(namespace,path,rank,seq)");
-    for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS immutable_namespace_action_${op}
-      BEFORE ${op} ON namespace_actions BEGIN SELECT RAISE(ABORT,'immutable namespace action'); END`);
+    initializeNamespaceActions(authority.sql);
   }
 
   #principal(namespace) {
     const { sql } = this.authority;
     const root = catalogRoot(sql, namespace);
     if (root) return root;
+    // A group assertion can never confer authority over a reserved root.
+    if (sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='namespace_canonical'").length)
+      check(!sql("SELECT 1 FROM namespace_canonical WHERE id=?", namespace).length);
+    // Pinning a foreign root never makes its path a local group, even
+    // after expiry or withdrawal of the mirror.
+    if (sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='namespace_mirrors'").length)
+      check(!sql("SELECT 1 FROM namespace_mirrors WHERE namespace=? LIMIT 1", namespace).length);
     const group = this.trust.group?.(namespace);
     check(group && group.namespace === namespace && typeof group.owner === "string" &&
       group.owner.startsWith("group:") && graphId(group.owner.slice(6)) && graphId(group.era));
@@ -167,3 +181,5 @@ export class NamespaceDelegates {
       .map(row => ({ ...decode(row), seq: row.seq }));
   }
 }
+
+export { actionId, chainId, recordId, verifyActor, decode };

@@ -1,6 +1,7 @@
 // The trusted account service issues automatic primary claims. The graph
 // stores public copies only when the owner uses a public name.
 import { descriptor, digest } from "../graph/pack.mjs";
+import { catalogRoot } from "./namespace-state.mjs";
 import { validPersonID } from "./linked-ids.mjs";
 
 const utf8 = new TextEncoder();
@@ -139,6 +140,46 @@ export class NamespaceAuthority {
       member, classification, key, timestamp: at, ...(disputed ? { underDispute: true } : {}) };
     if (!actionFields(event)) throw new Error("Invalid namespace authorization");
     return signClaim(home, signer, event);
+  }
+
+  // Private, domain-separated publication of this catalog's public
+  // state. Never give the registry, a mirror or a client the home key.
+  async signHomeState(current) {
+    const fields = ["schema", "registry", "home", "namespace", "proof", "owner", "era", "raw", "normalized",
+      "classification", "claimClass", "sequence", "previous", "issued", "expires", "active"];
+    const value = JSON.parse(JSON.stringify(current));
+    const graphId = id => typeof id === "string" && stableId.test(id);
+    const principal = id => validPersonID(id) ||
+      (typeof id === "string" && id.startsWith("group:") && graphId(id.slice(6)));
+    if (!value || Object.keys(value).length !== fields.length || !fields.every((key, i) => Object.keys(value)[i] === key) ||
+        value.schema !== "id.namespace.home/v1" || typeof value.active !== "boolean" ||
+        ![value.registry, value.namespace, value.proof, value.era].every(graphId) ||
+        !principal(value.owner) || value.classification !== "public" ||
+        !Number.isSafeInteger(value.sequence) || value.sequence < 1 ||
+        !(value.sequence === 1 ? value.previous === null && value.active : graphId(value.previous)) ||
+        !Number.isSafeInteger(value.issued) || !Number.isSafeInteger(value.expires) ||
+        value.expires - value.issued > 30 * 86400000) throw new Error("Invalid registry state");
+    const { home, key } = await this.#signer();
+    const check = () => {
+      const root = catalogRoot(this.sql, value.namespace);
+      const table = root?.claimClass === "primary" ? "primary_namespaces" : "named_namespace_claims";
+      const row = root && this.sql("SELECT claim_id,claim FROM " + table + " WHERE id=?", value.namespace)[0];
+      const event = row && JSON.parse(row.claim).event;
+      const now = Date.now();
+      if (!event || home !== value.home || event.home !== home || row.claim_id !== value.proof ||
+          event.namespace !== value.namespace || event.timestamp > value.issued || value.issued > now ||
+          value.expires <= now || root.classification !== "public" || root.claimClass !== value.claimClass ||
+          root.owner !== value.owner || root.era !== value.era ||
+          (value.active && (root.freeze === "full" || !root.raw)) ||
+          value.raw !== (root.raw ?? event.raw) || value.normalized !== (root.normalized ?? event.normalized) ||
+          this.sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home !== home)
+        throw new Error("Registry state changed");
+    };
+    check();
+    const signature = hex(await crypto.subtle.sign("Ed25519", key,
+      utf8.encode("id.namespace.home/v1\n" + JSON.stringify(value))));
+    check();
+    return signature;
   }
 
   async #prepare(actor) {
