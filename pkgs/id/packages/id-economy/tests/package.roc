@@ -1,1 +1,1 @@
-package [Consumer] { econ: "../package.roc" }
+package [Consumer, EconomyCurrency0225z] { econ: "../package.roc" }

@@ -27,4 +27,4 @@ roc test tests/package.roc
 ## Package export boundary and test entry list
 
 - **Exposed package modules (`package.roc`)**: `package [Identity, Chat, Group] { foundation: "../id-foundation/package.roc" }` (`Identity.roc`, `Chat.roc`, and `Group.roc` import `foundation.Ascii` and `foundation.JsonString`).
-- **Test entry list (`tests/package.roc`)**: `package [Consumer] { social: "../package.roc" }`. Additional test module `tests/SocialChatGroup0225z.roc` exists in `tests/` (importing `social.Chat` and `social.Group`) but is not yet listed in `tests/package.roc`.
+- [Consumer tests](tests/package.roc) include `SocialChatGroup0225z` for chat and group operations.

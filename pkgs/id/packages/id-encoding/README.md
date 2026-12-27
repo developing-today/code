@@ -17,4 +17,4 @@ Run the vectors with `roc test packages/id-encoding/package.roc`.
 ## Package export boundary and test entry list
 
 - **Exposed package modules (`package.roc`)**: `package [Base16, Base32, Base58, Base64, Radix] {}`.
-- **Test entry list (`tests/package.roc`)**: `package [Consumer] { encoding: "../package.roc" }`. Additional test modules `Base32Hex0526z.roc`, `Base64Base160716z.roc`, `EncodingBoundary1533z.roc`, and `RadixBase581820z.roc` exist in `tests/` but are not yet listed in `tests/package.roc`.
+- [Consumer tests](tests/package.roc) include `Base32Hex0526z`, `Base64Base160716z`, `EncodingBoundary1533z` and `RadixBase581820z`.

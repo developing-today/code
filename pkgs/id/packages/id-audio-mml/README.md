@@ -229,9 +229,4 @@ Run with the repository-pinned Roc compiler on Fleet:
 roc test pkgs/id/packages/id-audio-mml/tests/package.roc
 ```
 
-`tests/package.roc` currently exports `[Consumer, ArrangementConsumer]`
-(`tests/Consumer.roc` with 52 `expect` assertions and
-`tests/ArrangementConsumer.roc` with 35 `expect` assertions). One additional
-on-disk test module — `tests/TempoMap0110z.roc` (6 `expect` assertions) — is
-present under `tests/` but is not yet exported by `tests/package.roc`, so
-`roc test` does not execute it until it is wired into `tests/package.roc`.
+The test manifest runs `Consumer`, `ArrangementConsumer` and `TempoMap0110z`.
