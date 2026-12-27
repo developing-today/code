@@ -27,6 +27,22 @@ export function reversalOps(index, purchase_id, policy, freeze = () => undefined
   });
 }
 
+// A signed final disposition can occur after the method window expires.
+// Only a durable, issuance-bound provider observation can extend execution.
+// A legacy projection without this pin must finish within the live window.
+export function verifiedReturnTime(service, issued, now) {
+  requireTrace(issued?.policy_id === service.policy.id);
+  let at, confirmed = false;
+  try {
+    const { purchase_id, recording } = issued;
+    if (service.reversalTime !== undefined) at = service.reversalTime(purchase_id, recording);
+    confirmed = service.reversed(purchase_id, recording) === true;
+  } catch {}
+  requireTrace(confirmed && (service.reversalTime === undefined || Number.isSafeInteger(at)) &&
+    (at === undefined || at <= now) && provisionalWindow(service.policy, issued.method, issued.at, at ?? now).reversible);
+  return at;
+}
+
 export function reversalPlan(ledger, policy, intent, service) {
   const index = service.trace;
   const { purchase_id } = intent.ops[0], { count, tip } = ledger.tip();
@@ -34,12 +50,9 @@ export function reversalPlan(ledger, policy, intent, service) {
     index.trueUnit === service.policy.currency && index.count === count && index.tip === tip &&
     policy.operator === service.policy.owner);
   const issued = index.byPurchase(purchase_id);
-  requireTrace(issued?.policy_id === service.policy.id &&
-    provisionalWindow(service.policy, issued.method, issued.at, Date.now()).reversible);
-  let confirmed = false;
-  try { confirmed = service.reversed(purchase_id, issued.recording) === true; } catch {}
-  requireTrace(confirmed);
+  const reversal_at = verifiedReturnTime(service, issued, Date.now());
   const expected = reversalOps(index, purchase_id, policy, id => ledger.account(id).frozen_by);
   requireTrace(commitment("reversal-ops", expected) === commitment("reversal-ops", intent.ops));
-  return index.plan(purchase_id);
+  const plan = index.plan(purchase_id);
+  return reversal_at === undefined ? plan : Object.freeze({ ...plan, reversal_at });
 }

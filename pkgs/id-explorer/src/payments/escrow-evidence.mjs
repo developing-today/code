@@ -210,7 +210,7 @@ export class EscrowEvidence {
     check(epoch(at) && record.at <= at && terms.id === record.agreement);
     const held = [];
     for (const { name } of terms.milestones) {
-      const active = this.#open(terms, name);
+      const active = this.#open(terms, name, record.action);
       check(typeof active === "boolean");
       if (active) held.push(name);
     }

@@ -1,6 +1,8 @@
 // #32538. The graph preserves the settled facts. Receipt signatures and
 // contests are separate journal events, never edits to an old recording.
 import { descriptor, digest } from "../../graph/pack.mjs";
+import { bundleIntent, bundleParts } from "./bundle-terms.mjs";
+import { verifyContractProof } from "./contract-proof.mjs";
 import { graphId, receiptPolicy } from "./evidence.mjs";
 import { commitment, sign, verifies } from "./signing.mjs";
 import { amountOf, identifier, publicKey } from "./stage.mjs";
@@ -111,6 +113,35 @@ function postings(lines) {
   return result;
 }
 
+// Contingent bundles have a closed public part schema. Validate it again
+// on replay without the caller's private nonce, expiry or submission ID.
+// Each currency leg has three exact outputs, including the zero fee row.
+// Object transfers have no monetary posting or imputed price.
+function bundleLeg(op) {
+  const { kind, from, to, actor, contingent } = op;
+  const recipient = { mode: "direct", signer: to, principal: to };
+  return { kind, from, to, actor, recipient, contingent, ...(kind === "object-transfer" ?
+    { object: op.object, hash: op.hash, provenance: op.provenance } : { amount: op.amount, fee: op.fee }) };
+}
+
+function checkBundle(record) {
+  check(record.visibility === "public" && record.policy.class === "B" && graphId(record.bundle?.id));
+  const parts = bundleParts(record.legs.map(({ recipient, ...op }) => op));
+  const objects = [], outputs = [];
+  for (const op of parts) {
+    const { kind, from, to, amount, fee, object, hash, provenance } = op;
+    if (kind === "object-transfer") {
+      objects.push({ object, hash, provenance, from, to });
+    } else {
+      outputs.push({ kind, account: from, amount: "-" + amount, balance: "available" },
+        { kind, account: to, amount: String(BigInt(amount) - BigInt(fee)), balance: "available" },
+        { kind: "fee", account: "fees", amount: fee, balance: "available" });
+    }
+  }
+  check(same(record.legs, parts.map(bundleLeg)) && same(record.postings, outputs) &&
+    same(record.bundle, { id: record.bundle.id, objects }));
+}
+
 // A public purchase cannot promise one amount and issue another. Escrow
 // exchanges reserve from the holder and settle from held escrow. Historical
 // direct conversions and clawbacks still debit an available balance.
@@ -201,16 +232,27 @@ export async function createRecording({ tx, proposal, settlement, checkpoint, se
   // signature required by the conditions in force at the time of charge.
   if (result.proposal_hash !== undefined)
     check(result.proposal_hash === commitment("proposal", snapshot.proposal));
-  const required = new Set(ops.flatMap(op => op.kind === "transfer" ? [op.actor.signer, op.to] : [op.actor.signer]));
-  const payers = new Set(ops.filter(op => op.kind === "charge" && op.actor.mode === "delegated")
-    .map(op => op.actor.principal).filter(account => !required.has(account)));
-  check(Array.isArray(signatures) && signatures.length >= required.size &&
-    signatures.length <= required.size + payers.size);
-  for (const proof of signatures) {
-    check((required.delete(proof.signer) || payers.delete(proof.signer)) &&
-      await verifies(proof.signer, proof.signature, "intent", intent));
+  const bundled = ops.some(op => op.kind === "object-transfer" || Object.hasOwn(op, "contingent"));
+  const parts = bundled ? bundleIntent(intent).ops : null;
+  check(bundled ? result.bundle?.id === intent_hash && result.receipt?.class === "B" &&
+    same(result.outputs, postings(result.outputs)) :
+    !Object.hasOwn(result, "bundle"));
+  if (Object.hasOwn(result, "contract")) {
+    check(bundled && signatures === undefined && graphId(result.proposal_hash) &&
+      await verifyContractProof(snapshot.proposal, result.contract, at));
+  } else {
+    const required = new Set(ops.flatMap(op => bundled || op.kind === "transfer" ?
+      [op.actor.signer, op.to] : [op.actor.signer]));
+    const payers = new Set(ops.filter(op => op.kind === "charge" && op.actor.mode === "delegated")
+      .map(op => op.actor.principal).filter(account => !required.has(account)));
+    check(Array.isArray(signatures) && signatures.length >= required.size &&
+      signatures.length <= required.size + payers.size);
+    for (const proof of signatures) {
+      check((required.delete(proof.signer) || payers.delete(proof.signer)) &&
+        await verifies(proof.signer, proof.signature, "intent", intent));
+    }
+    check(required.size === 0);
   }
-  check(required.size === 0);
   // App evidence for a proposed transfer is distinct from both parties'
   // authorization. Never import an app proof into the intent signer set.
   const applications = new Set(ops.filter(op => op.proposal).map(op => op.proposal.key));
@@ -241,7 +283,9 @@ export async function createRecording({ tx, proposal, settlement, checkpoint, se
   const receipt = policyOf(result.receipt ?? receiptPolicy(ops, at, policy));
   const record = { ...subject, visibility: approved ? "withheld" : "public", approval: approved,
     policy: receipt, parties: receipt.parties,
-    legs: ops.map(op => leg(op, !approved, unit, result.receipt === undefined)),
+    ...(bundled && { bundle: result.bundle }),
+    ...(result.contract && { contract: result.contract }),
+    legs: bundled ? parts.map(bundleLeg) : ops.map(op => leg(op, !approved, unit, result.receipt === undefined)),
     postings: approved ? null : postings(result.outputs), settlement: settlementLink, checkpoint: anchor };
   shape(record);
   const proof = await sign(secret, "recording", record);
@@ -261,9 +305,21 @@ function keys(value, expected) {
 }
 
 function shape(record) {
+  const bundled = Object.hasOwn(record, "bundle");
   keys(record, ["schema", "kind", "unit", "tx_id", "operator", "authority", "at", "digest",
     "output_signature", "visibility", "approval", "policy", "parties", "legs", "postings",
-    "settlement", "checkpoint"]);
+    "settlement", "checkpoint", ...(bundled ? ["bundle"] : []),
+    ...(Object.hasOwn(record, "contract") ? ["contract"] : [])]);
+  if (Object.hasOwn(record, "contract")) {
+    const { id, order, attempt, position, epoch: version, action, actors, unbounded } = record.contract;
+    keys(record.contract, ["id", "order", "attempt", "position", "epoch", "action", "actors", "unbounded"]);
+    check(bundled && graphId(id) && graphId(order) && epoch(attempt) && attempt > 0 &&
+      epoch(position) && position < 64 && epoch(version) && version > 0 && typeof unbounded === "boolean" &&
+      ["execute", "continue", "resume"].includes(action) && Array.isArray(actors) &&
+      actors.length && actors.length <= 64 && actors.every(a => a.mode !== "app-self" && same(a, actorOf(a))) &&
+      new Set(actors.map(a => a.signer)).size === actors.length &&
+      new Set(actors.map(a => a.principal)).size === actors.length);
+  }
   check(record.schema === schema && record.kind === "transfer-recording" && identifier(record.unit) &&
     graphId(record.tx_id) && graphId(record.digest) && publicKey(record.authority) && publicKey(record.operator) &&
     epoch(record.at) && signatureHex(record.output_signature) && same(record.policy, policyOf(record.policy)) &&
@@ -279,8 +335,9 @@ function shape(record) {
     record.visibility === "withheld" && record.approval && record.postings === null);
   // Pre-policy projection vectors predate the signed receipt block. The
   // current shape is enforced again against that block during replay.
-  check(Array.isArray(record.legs) && record.legs.length > 0 && record.legs.length <= 64 &&
-    record.legs.every(item => same(item, leg(item, visible, record.unit, true))));
+  check(Array.isArray(record.legs) && record.legs.length > 0 && record.legs.length <= 64);
+  if (bundled) checkBundle(record);
+  else check(record.legs.every(item => same(item, leg(item, visible, record.unit, true))));
   const parties = [...new Set(record.legs.flatMap(item => [item.from, item.to]).filter(publicKey))];
   check(same(parties, record.parties));
   if (visible) checkPurchasePostings(record.legs, record.postings);
@@ -445,7 +502,13 @@ export async function verifyRecording(object, { unit, tx_id, authority, operator
         (!original.receipt || same(record.policy, original.receipt)) &&
         commitment("outputs", original) === record.digest &&
         await verifies(authority, current.signature, "outputs", original));
-      if (original.receipt) check(record.legs.every(item => same(item, leg(item, true, unit))));
+      if (Object.hasOwn(original, "contract") || Object.hasOwn(record, "contract"))
+        check(same(record.contract, original.contract));
+      if (Object.hasOwn(original, "bundle") || Object.hasOwn(record, "bundle")) {
+        check(original.receipt?.class === "B" && record.bundle?.id === original.intent_hash &&
+          same(record.bundle, original.bundle) &&
+          same(record.postings, original.outputs));
+      } else if (original.receipt) check(record.legs.every(item => same(item, leg(item, true, unit))));
       elements.outputs = "verified";
       elements.amounts = "broken";
       check(same(record.postings, postings(original.outputs)));
