@@ -16,9 +16,19 @@ function usageError(message) {
 }
 
 export function uploadedVersionId(output) {
-  const match = /Worker Version ID:\s*([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(String(output ?? ""));
-  if (!match) throw new Error("cf output omitted the Worker Version ID");
-  return match[1].toLowerCase();
+  const rows = String(output ?? "").trim().split(/\r?\n/);
+  if (rows.length !== 1 || rows[0] === "") throw new Error("cf upload receipt must contain exactly one JSON object");
+  const receipt = JSON.parse(rows[0]);
+  if (
+    receipt?.type !== "version-upload" ||
+    receipt.version !== 1 ||
+    receipt.worker_name !== "atlas-search" ||
+    receipt.worker_name_overridden !== false ||
+    !VERSION_ID.test(receipt.version_id ?? "")
+  ) {
+    throw new Error("cf upload receipt is not the exact Atlas Worker version");
+  }
+  return receipt.version_id.toLowerCase();
 }
 
 export function verifyVersion(payload, expectedId) {

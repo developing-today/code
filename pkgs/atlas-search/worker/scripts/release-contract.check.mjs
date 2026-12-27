@@ -15,7 +15,25 @@ function version(bindings = [
 }
 
 test("extracts the exact version id printed by cf", () => {
-  assert.equal(uploadedVersionId(`Uploaded atlas-search\nWorker Version ID: ${VERSION}\n`), VERSION);
+  const receipt = {
+    type: "version-upload",
+    version: 1,
+    worker_name: "atlas-search",
+    worker_name_overridden: false,
+    version_id: VERSION,
+  };
+  assert.equal(uploadedVersionId(JSON.stringify(receipt) + "\n"), VERSION);
+});
+
+test("rejects an upload receipt for another Worker or an overridden Worker name", () => {
+  assert.throws(
+    () => uploadedVersionId(JSON.stringify({ type: "version-upload", version: 1, worker_name: "pkarr", worker_name_overridden: false, version_id: VERSION })),
+    /exact Atlas Worker version/,
+  );
+  assert.throws(
+    () => uploadedVersionId(JSON.stringify({ type: "version-upload", version: 1, worker_name: "atlas-search", worker_name_overridden: true, version_id: VERSION })),
+    /exact Atlas Worker version/,
+  );
 });
 
 test("accepts a candidate only with required secret, DO, D1 and flag-off bindings", () => {
