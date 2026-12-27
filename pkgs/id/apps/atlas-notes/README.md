@@ -286,3 +286,16 @@ Scheduled and manual verification runs in the
 
 See [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
 for the repository-wide schedule inventory.
+
+## Host ABI & Platform Contract
+
+- Declares `[program] kind = "local-service"` (`source = "serve.py"`) with
+  `[platforms] supported = []` in `app.toml`, explicitly opting out of the
+  world-pane mux's legacy `roc-world` fallback.
+- Exposes direct CLI (34 commands) and direct HTTP (`route = "/atlas-notes"`,
+  `assets = ["web/index.html", "web/ui.js"]`) interfaces via the `id-atlas-notes`
+  local-service launcher rather than a Roc Wasm or stdio guest module.
+- Distinct from the Wasm guest contracts in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1)
+  and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
+  (Web Wasm ABI v1).

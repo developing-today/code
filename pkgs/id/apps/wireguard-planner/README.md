@@ -109,14 +109,14 @@ Per `app.toml` (`id = "wireguard-planner"`, `name = "WireGuard Peer & AllowedIPs
 `line_mode = true`, `wasm_bundle = "web/wireguard-planner-web.wasm"`, `[interfaces.web]`
 `mode = "adapter"`, `route = "/wireguard-planner"`) targets `roc-world`, `roc-web-wasm`,
 `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
-`roc-ssh` from the shared `core/App.roc` package (`wants = |_model| "{}"`):
+`roc-ssh` from the shared `core/App.roc` package (`wants = |_model| "{}"` at `core/App.roc:53`). From the repository root, through Fleet:
 
 ```sh
-roc test core/main.roc        # 40 in-source expect checks
-bash program/build.sh         # builds program/wireguard-planner.wasm (roc-world)
-bash web/build.sh             # builds web/wireguard-planner-web.wasm (roc-web-wasm)
-bash stdio/build.sh           # builds stdio/wireguard-planner-stdio (roc-stdio)
-node test-web.mjs             # Node.js differential oracle against web/wireguard-planner-web.wasm
+nix develop ./pkgs/id --command roc test pkgs/id/apps/wireguard-planner/core/main.roc        # 40 in-source expect checks
+nix develop ./pkgs/id --command bash pkgs/id/apps/wireguard-planner/program/build.sh         # builds program/wireguard-planner.wasm (roc-world)
+nix develop ./pkgs/id --command bash pkgs/id/apps/wireguard-planner/web/build.sh             # builds web/wireguard-planner-web.wasm (roc-web-wasm)
+nix develop ./pkgs/id --command bash pkgs/id/apps/wireguard-planner/stdio/build.sh           # builds stdio/wireguard-planner-stdio (roc-stdio)
+nix develop ./pkgs/id --command node pkgs/id/apps/wireguard-planner/test-web.mjs             # Node.js differential oracle against web/wireguard-planner-web.wasm
 ```
 
 ## Host ABI & Platform Contracts
