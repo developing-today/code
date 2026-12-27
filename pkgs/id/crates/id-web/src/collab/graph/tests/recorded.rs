@@ -172,3 +172,35 @@ fn invalid_history_and_authority_cannot_become_an_approximation() -> Result<()> 
     assert!(replay(&host, &evidence, pins, reader(), |_| false, |_| None).is_err());
     Ok(())
 }
+
+// Fleet exchanges only this synthetic recording. The trusted checkpoint
+// travels separately, just as the application retains the talk-page tip.
+#[test]
+fn independently_pinned_reader_checks_recorded_objects_only() -> Result<()> {
+    use id_core::id_shape::{ContentId, HashProfile};
+    use std::fs;
+    let (d, session) = opening()?;
+    let (bytes, head) = if let Some(path) = std::env::var_os("ID_GRAPH_AUDIT_READ") {
+        let hash: Hash = std::env::var("ID_GRAPH_AUDIT_HEAD")?.parse()?;
+        let hash = ContentId::new(HashProfile::RawBlake3_256, *hash.as_bytes());
+        (fs::read(path)?, Checkpoint { seq: 0, hash })
+    } else {
+        let source = record()?;
+        if let Some(path) = std::env::var_os("ID_GRAPH_AUDIT_WRITE") {
+            fs::write(&path, &source.bytes)?;
+            fs::write(PathBuf::from(path).with_extension("head"), id_core::hex::hex_encode(source.head.hash.digest()))?;
+        }
+        (source.bytes, source.head)
+    };
+    let dir = tempfile::tempdir()?;
+    let reader_store = DocumentLog::open(dir.path().join("reader.redb"))?;
+    // Independent fixture pins. No session batches or source database.
+    let start = reader_store.create(&d, &initial("rich"))?;
+    let pins = Pins { opening: &session, initial: &start, head, ceiling: "private" };
+    let recording = Recording::decode(&bytes)?;
+    let report = replay(&Auditor::new(), &recording, pins, reader(), |_| false, |_| None)?;
+    assert_eq!(report.report.class, Class::Deterministic);
+    assert_eq!(report.bytes, Some(expected("hello!AB?")?));
+    assert!(reader_store.batches(&session, "private")?.is_empty());
+    Ok(())
+}
