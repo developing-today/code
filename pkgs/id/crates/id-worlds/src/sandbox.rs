@@ -4662,7 +4662,7 @@ mod tests {
         r#"{"board":"---------","plays":0,"winner":"","x_wins":0,"o_wins":0,"draws":0,"#,
         r#""round":1,"mode":"duo","champion":"","points_x":0,"points_o":0,"#,
         r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
-        r#""level":1,"hint_cell":9,"danger":0,"app_result":{"app_id":"tic-tac-toe","#,
+        r#""level":1,"hint_cell":9,"danger":0,"signed_turn":{"version":1,"snapshot_valid":true,"next_mark":"X","accepted":false},"app_result":{"app_id":"tic-tac-toe","#,
         r#""result_kind":"match","players":["X","O"],"outcome":"in_progress","score":0,"#,
         r#""summary":"Round 1 in progress (0 plays); match X 0 - 0 O, draws 0, mode duo"}}"#,
     );
@@ -4670,7 +4670,7 @@ mod tests {
         r#"{"board":"X--------","plays":1,"winner":"","x_wins":0,"o_wins":0,"draws":0,"#,
         r#""round":1,"mode":"duo","champion":"","points_x":0,"points_o":0,"#,
         r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
-        r#""level":1,"hint_cell":9,"danger":0,"app_result":{"app_id":"tic-tac-toe","#,
+        r#""level":1,"hint_cell":9,"danger":0,"signed_turn":{"version":1,"snapshot_valid":true,"next_mark":"O","accepted":true},"app_result":{"app_id":"tic-tac-toe","#,
         r#""result_kind":"match","players":["X","O"],"outcome":"in_progress","score":0,"#,
         r#""summary":"Round 1 in progress (1 plays); match X 0 - 0 O, draws 0, mode duo"}}"#,
     );
@@ -4678,7 +4678,7 @@ mod tests {
         r#"{"board":"XXXOO----","plays":5,"winner":"X","x_wins":1,"o_wins":0,"draws":0,"#,
         r#""round":1,"mode":"duo","champion":"","points_x":100,"points_o":0,"#,
         r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
-        r#""level":1,"hint_cell":9,"danger":0,"app_result":{"app_id":"tic-tac-toe","#,
+        r#""level":1,"hint_cell":9,"danger":0,"signed_turn":{"version":1,"snapshot_valid":true,"next_mark":"O","accepted":true},"app_result":{"app_id":"tic-tac-toe","#,
         r#""result_kind":"match","players":["X","O"],"outcome":"X","score":1,"#,
         r#""summary":"X takes round 1; match X 1 - 0 O, draws 0"}}"#,
     );
