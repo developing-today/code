@@ -28,8 +28,10 @@ function actorOf(actor) {
 }
 
 // Select public fields explicitly. In particular, never copy a full op,
-// actor, hold condition, app path, payment method, nonce or funding detail.
-function leg(op, visible, unit) {
+// actor, hold condition, app path, method reference, nonce or funding detail.
+// The method slug names a window in a signed exchange policy. It carries
+// no provider confirmation, per-payment reference or clock.
+function leg(op, visible, unit, legacy = false) {
   const { kind, from, to, amount, fee } = op;
   check(kinds.has(kind) && account(from) && (kind === "freeze" ? to === undefined : account(to)));
   const item = { kind, from, actor: actorOf(op.actor) };
@@ -53,11 +55,32 @@ function leg(op, visible, unit) {
   if (kind === "purchase-issuance") {
     check(from === "issuance" && publicKey(to) && graphId(op.purchase_id));
     item.purchase_id = op.purchase_id;
+    if (!legacy || op.method !== undefined || op.policy_id !== undefined) {
+      check(identifier(op.method) && ![".", "..", "__proto__", "constructor", "prototype"].includes(op.method) &&
+        graphId(op.policy_id));
+      item.method = op.method;
+      item.policy_id = op.policy_id;
+    }
   }
   if (kind === "conversion") {
-    check(graphId(op.exchange_id) && identifier(op.target_unit) && op.target_unit !== unit);
+    check(publicKey(from) && graphId(op.exchange_id) && identifier(op.target_unit) && op.target_unit !== unit);
     item.exchange_id = op.exchange_id;
     item.target_unit = op.target_unit;
+  }
+  if (kind === "revocation" || kind === "conversion") {
+    const linked = op.purchase_id !== undefined || op.issuance !== undefined;
+    if (kind === "conversion") check(to === "revoked" || (legacy && !linked && publicKey(to)));
+    else check(to === "revoked" && (publicKey(from) || (from === "fees" && linked)));
+    if (linked || (kind === "conversion" && to === "revoked")) {
+      check(graphId(op.purchase_id) && graphId(op.issuance));
+      item.purchase_id = op.purchase_id;
+      item.issuance = op.issuance;
+    }
+  }
+  if (op.entitlement_id !== undefined) {
+    check((kind === "charge" || (kind === "revocation" && publicKey(from) && item.issuance)) &&
+      graphId(op.entitlement_id));
+    item.entitlement_id = op.entitlement_id;
   }
   for (const key of ["namespace", "reversal_of", "freeze_id", "order_id", "listing_id", "hold_id"]) {
     if (op[key] === undefined) continue;
@@ -81,10 +104,28 @@ function postings(lines) {
   return result;
 }
 
+// A public purchase cannot promise one amount and issue another. Each
+// purchase, conversion and clawback contributes two available postings.
+// An app key may resolve to its original public treasury account.
+function checkPurchasePostings(legs, lines) {
+  for (const kind of ["purchase-issuance", "conversion", "revocation"]) {
+    const selected = legs.filter(item => item.kind === kind);
+    if (!selected.some(item => item.purchase_id)) continue;
+    const movements = lines.filter(line => line.kind === kind);
+    check(movements.length === 2 * selected.length);
+    for (const [index, item] of selected.entries()) {
+      const debit = movements[2 * index], credit = movements[2 * index + 1];
+      check(debit.balance === "available" && credit.balance === "available" &&
+        debit.amount === "-" + item.amount && credit.amount === item.amount &&
+        credit.account === item.to && (publicKey(item.from) ? publicKey(debit.account) : debit.account === item.from));
+    }
+  }
+}
+
 function policyOf(policy) {
   const { class: type, parties, deadline } = policy;
   check(["A", "B", "C"].includes(type) && (type === "C" ? deadline === null : epoch(deadline)) &&
-    Array.isArray(parties) && parties.length > 0 && parties.length <= 128 &&
+    Array.isArray(parties) && (parties.length > 0 || type === "C") && parties.length <= 128 &&
     parties.every(publicKey) && new Set(parties).size === parties.length);
   return { class: type, parties, deadline };
 }
@@ -184,7 +225,8 @@ export async function createRecording({ tx, proposal, settlement, checkpoint, se
   const approved = await approvalOf(snapshot.approval, subject);
   const receipt = policyOf(result.receipt ?? receiptPolicy(ops, at, policy));
   const record = { ...subject, visibility: approved ? "withheld" : "public", approval: approved,
-    policy: receipt, parties: receipt.parties, legs: ops.map(op => leg(op, !approved, unit)),
+    policy: receipt, parties: receipt.parties,
+    legs: ops.map(op => leg(op, !approved, unit, result.receipt === undefined)),
     postings: approved ? null : postings(result.outputs), settlement: settlementLink, checkpoint: anchor };
   shape(record);
   const proof = await sign(secret, "recording", record);
@@ -220,10 +262,19 @@ function shape(record) {
   const visible = record.visibility === "public";
   check(visible ? record.approval === null && same(record.postings, postings(record.postings)) :
     record.visibility === "withheld" && record.approval && record.postings === null);
+  // Pre-policy projection vectors predate the signed receipt block. The
+  // current shape is enforced again against that block during replay.
   check(Array.isArray(record.legs) && record.legs.length > 0 && record.legs.length <= 64 &&
-    record.legs.every(item => same(item, leg(item, visible, record.unit))));
+    record.legs.every(item => same(item, leg(item, visible, record.unit, true))));
   const parties = [...new Set(record.legs.flatMap(item => [item.from, item.to]).filter(publicKey))];
   check(same(parties, record.parties));
+  if (visible) checkPurchasePostings(record.legs, record.postings);
+  const feeReversal = item => item.kind === "revocation" && item.from === "fees";
+  if (!parties.length) check(record.legs.every(feeReversal));
+  for (const item of record.legs.filter(feeReversal)) {
+    check(record.policy.class === "C" && item.actor.mode === "direct" &&
+      item.actor.signer === record.operator && identifier(item.actor.capability_id) && item.freeze_id === undefined);
+  }
 }
 
 async function verifyProof(event, subject, action, signer) {
@@ -379,6 +430,7 @@ export async function verifyRecording(object, { unit, tx_id, authority, operator
         (!original.receipt || same(record.policy, original.receipt)) &&
         commitment("outputs", original) === record.digest &&
         await verifies(authority, current.signature, "outputs", original));
+      if (original.receipt) check(record.legs.every(item => same(item, leg(item, true, unit))));
       elements.outputs = "verified";
       elements.amounts = "broken";
       check(same(record.postings, postings(original.outputs)));
