@@ -31,10 +31,15 @@ the selection and interrupts an active run or prompt before logging.
 
 Standing state lasts only for this wallet session. A new session prompts
 again. Signed receipts provide audit evidence and cannot authorize a guest
-on their own. Durable Meadowcap graph grants, namespace and path conditions,
-user ride-along rules and graph-backed usage accounting remain dependencies
-of #32570. Additional requests get separate decisions by
-default. A no-additional declaration blocks escalation under #32571.
+on their own. Durable Meadowcap graph grants, namespace and path enforcement
+and graph-backed usage accounting remain dependencies of #32570.
+
+Pass the authenticated wallet's optional [ride-along policy](ride-conditions.md)
+as `rideAlong` when creating the launch policy. The signed asked-for set stays
+in one launch diff. An additional request in the first wants list goes
+through the same gate as a later request. Each gets its own decision by
+default. A signed no-additional declaration blocks escalation beyond the
+starting set before the host looks up any user conditions.
 
 ## Private standing grants
 
