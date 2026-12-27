@@ -7,6 +7,8 @@ use id_grants::Operation::{Append, Read, Subscribe, Write};
 
 use super::*;
 
+mod access_history;
+
 pub(super) fn signer(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
 }
@@ -19,13 +21,7 @@ pub(super) fn group() -> Hash {
     Hash::digest(b"verified create")
 }
 
-pub(super) fn projection(changes: &[MemberOp]) -> Result<Projection> {
-    projection_with(changes, None)
-}
-
-pub(super) fn projection_with(
-    changes: &[MemberOp], scheme: Option<id_events::groups::Scheme>,
-) -> Result<Projection> {
+pub(super) fn events(changes: &[MemberOp]) -> Result<Vec<Event>> {
     let mut events = vec![Event {
         id: group(),
         group: None,
@@ -34,7 +30,7 @@ pub(super) fn projection_with(
         at: Some(1),
         body: Body::Create(Create {
             template: Template::Custom,
-            policy: Policy { scheme, ..Policy::default() },
+            policy: Policy::default(),
             members: vec![(key(2), Role::Write), (key(3), Role::Read), (key(4), Role::Pull)],
             admins_on_create: false,
         }),
@@ -52,7 +48,20 @@ pub(super) fn projection_with(
         });
         prior = id;
     }
-    fold(&events).map_err(|err| anyhow::anyhow!("group projection failed {err:?}"))
+    Ok(events)
+}
+
+pub(super) fn projection(changes: &[MemberOp]) -> Result<Projection> {
+    projection_with(changes, None)
+}
+
+pub(super) fn projection_with(
+    changes: &[MemberOp], scheme: Option<id_events::groups::Scheme>,
+) -> Result<Projection> {
+    let mut history = events(changes)?;
+    let Body::Create(create) = &mut history[0].body else { anyhow::bail!("missing group") };
+    create.policy.scheme = scheme;
+    fold(&history).map_err(|err| anyhow::anyhow!("group projection failed {err:?}"))
 }
 
 pub(super) fn setup() -> Result<(GroupAuthority, Session)> {

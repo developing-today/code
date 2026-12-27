@@ -14,6 +14,7 @@ use crate::talk_page::{
     verify_chain_to_head,
 };
 
+pub(super) mod access;
 pub(super) mod merge;
 
 const SCHEMA: &str = "id.collab.session/v1";
@@ -177,6 +178,8 @@ struct Head {
 }
 
 struct History {
+    access: Vec<access::AccessEvent>,
+    access_budget: usize,
     entries: Vec<ChangelogEntry>,
     selected: Option<ClosedSession>,
     head: Option<Checkpoint>,
@@ -186,6 +189,8 @@ fn history(
     rows: &impl ReadableTable<&'static str, &'static [u8]>,
     doc: &str, classification: &str, session: Option<&Session>,
 ) -> Result<History> {
+    let mut access = Vec::new();
+    let mut access_budget = access::MAX_HISTORY;
     let mut entries = Vec::new();
     let mut selected = None;
     let prefix = format!("{doc}/changelog/");
@@ -196,6 +201,13 @@ fn history(
         let (_, suffix) = rest.split_once('/').context("invalid session index")?;
         ensure!(seen.insert(suffix.to_owned()), "repeated document entry");
         let entry = ChangelogEntry::from_canonical_bytes(bytes.value())?;
+        if let Some(hash) = suffix.strip_prefix("access-") {
+            let event = access::read(rows, doc, classification, hash, name.value(), &entry, &mut access_budget)?;
+            access::check_order(&access, &event)?;
+            access.push(event);
+            entries.push(entry);
+            continue;
+        }
         if let Some(head) = suffix.strip_prefix("merge-") {
             merge::check(rows, doc, classification, head, name.value(), &entry)?;
             entries.push(entry);
@@ -221,7 +233,7 @@ fn history(
         ensure!(rows.get(record_key(wanted).as_str())?.is_some() == selected.is_some(),
             "missing session commitment");
     }
-    Ok(History { entries, selected, head })
+    Ok(History { entries, selected, head, access, access_budget })
 }
 
 fn store_entry(
@@ -316,7 +328,7 @@ impl DocumentLog {
     pub fn document_changelog(&self, doc: &str, ceiling: &str) -> Result<Vec<ChangelogEntry>> {
         let tx = self.db.begin_read()?;
         let rows = tx.open_table(RECORDS)?;
-        let d = descriptor(&rows, doc, ceiling)?;
+        let d = access::registered(&rows, doc, ceiling)?;
         Ok(history(&rows, doc, &d.classification, None)?.entries)
     }
 }

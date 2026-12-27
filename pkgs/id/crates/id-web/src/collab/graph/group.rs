@@ -262,5 +262,7 @@ impl GroupAuthority {
     }
 }
 
+pub mod history;
+
 #[cfg(test)]
 mod tests;
