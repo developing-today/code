@@ -205,10 +205,10 @@ func TestRocWireSerializationProperties(t *testing.T) {
 		call.args["required-key"] = requiredValue
 		presentFields := make([]bool, len(keys))
 		for j, key := range keys {
-			switch i {
-			case 0:
+			switch {
+			case i == 0:
 				// First schema/call proves all optional fields may be absent.
-			case 1:
+			case i == 1:
 				required = append(required, key)
 				presentFields[j] = true
 			default:

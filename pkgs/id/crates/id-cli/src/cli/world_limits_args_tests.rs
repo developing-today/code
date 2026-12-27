@@ -4,8 +4,9 @@
 use std::time::Duration;
 
 use anyhow::Result;
+use clap::Parser;
 
-use super::{Command, ServeArgs};
+use super::{Cli, Command, ServeArgs};
 use id_caps::world_limits::RuntimeLimits;
 
 const KIB: u64 = 1024;
@@ -14,7 +15,7 @@ const MIB: u64 = 1024 * KIB;
 fn parse(extra: &[&str]) -> Result<RuntimeLimits> {
     let mut argv = vec!["id", "serve", "--world", "--world-admin-token", "t"];
     argv.extend_from_slice(extra);
-    let cli = super::try_parse_on_big_stack(argv).unwrap();
+    let cli = Cli::try_parse_from(argv).unwrap();
     let Some(Command::Serve(args)) = cli.command else {
         panic!("expected serve");
     };
@@ -33,7 +34,7 @@ fn flag_defaults_match_the_built_in_limits() {
         limits.total_memory_bytes, defaults.total_memory_bytes,
         "--world-total-memory-mib default must match the built-in budget"
     );
-    #[cfg(feature = "sandbox-exec")]
+    #[cfg(feature = "sandbox")]
     {
         assert_eq!(limits.sandbox.fuel, defaults.sandbox.fuel);
         assert_eq!(limits.sandbox.memory_bytes, defaults.sandbox.memory_bytes);
@@ -65,7 +66,7 @@ fn flags_override_each_bound() {
     assert_eq!(limits.native.cpu_seconds, 3);
     assert_eq!(limits.native.call_deadline, Duration::from_millis(250));
     assert_eq!(limits.total_memory_bytes, 128 * MIB);
-    #[cfg(feature = "sandbox-exec")]
+    #[cfg(feature = "sandbox")]
     {
         assert_eq!(limits.sandbox.fuel, 5000);
         assert_eq!(

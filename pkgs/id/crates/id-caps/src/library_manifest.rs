@@ -105,14 +105,6 @@ pub struct PlatformRequirement {
     pub version_pin: Option<u32>,
 }
 
-impl PlatformRequirement {
-    /// Whether this requirement pins an exact catalog version.
-    #[must_use]
-    pub const fn is_pinned(&self) -> bool {
-        self.version_pin.is_some()
-    }
-}
-
 /// A `subtype` conformance declaration (`#5969` §4), carried structurally;
 /// conformance checking against the pinned interface is registry work,
 /// not this parser's.
@@ -134,17 +126,6 @@ pub struct AttachmentDecl {
     pub target: String,
     /// The attachment mode (`discover` by default, or `restrict`).
     pub mode: Option<String>,
-}
-
-/// A `migrate` state-migration declaration (`#12640`): version X's
-/// manifest names an older minor version whose live state X adopts
-/// when the upgrade lands at a tick boundary. Carried structurally;
-/// running the migration is registry work, not this parser's.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MigrationDecl {
-    /// The source version whose state this version migrates (e.g.
-    /// `1.0.0` for the manifest of `1.1.0`).
-    pub from: String,
 }
 
 /// A parsed, validated library manifest.
@@ -169,10 +150,6 @@ pub struct LibraryManifest {
     pub subtypes: Vec<SubtypeDecl>,
     /// Declared entity attachments (`#5969` §3).
     pub attachments: Vec<AttachmentDecl>,
-    /// Declared state migrations (`#12640`): the older minor versions
-    /// this version adopts state from. Empty means no migration is
-    /// declared, so a minor upgrade keeps the state inert.
-    pub migrations: Vec<MigrationDecl>,
     /// The external URL, for `url-library` manifests only (`#5969` §6).
     pub source_url: Option<String>,
 }
@@ -209,7 +186,6 @@ impl LibraryManifest {
         let mut requirements = Vec::new();
         let mut subtypes = Vec::new();
         let mut attachments = Vec::new();
-        let mut migrations = Vec::new();
         let mut source_url = None;
         let mut platform_seen = false;
 
@@ -229,17 +205,6 @@ impl LibraryManifest {
                 }
                 "subtype" => subtypes.push(parse_subtype(child)?),
                 "attach" => attachments.push(parse_attach(child)?),
-                "migrate" => {
-                    let decl = parse_migrate(&name, child)?;
-                    ensure!(
-                        !migrations
-                            .iter()
-                            .any(|prior: &MigrationDecl| prior.from == decl.from),
-                        "duplicate migrate from {:?} in library {name:?}",
-                        decl.from,
-                    );
-                    migrations.push(decl);
-                }
                 "source" => {
                     ensure!(
                         source_url.is_none(),
@@ -299,7 +264,6 @@ impl LibraryManifest {
             requirements,
             subtypes,
             attachments,
-            migrations,
             source_url,
         })
     }
@@ -311,55 +275,10 @@ impl LibraryManifest {
         self.requirements.is_empty()
     }
 
-    /// True when every declared platform requirement is structurally
-    /// [`PurityClass::Pure`](crate::world_caps::PurityClass::Pure) in `catalog`.
-    ///
-    /// Fail-closed: any requirement unknown to `catalog` resolves to
-    /// `PurityClass::Impure(ImpurityKind::Unknown)` and returns `false`.
-    #[must_use]
-    pub fn is_structurally_pure(&self, catalog: &crate::world_caps::ProviderRegistry) -> bool {
-        self.requirements
-            .iter()
-            .all(|req| catalog.purity_for_name(&req.name).is_pure())
-    }
-
     /// The declared requirement names as a set.
     #[must_use]
     pub fn requirement_names(&self) -> BTreeSet<&str> {
         self.requirements.iter().map(|r| r.name.as_str()).collect()
-    }
-
-    /// Whether this manifest declares a platform requirement on `name`.
-    #[must_use]
-    pub fn requires(&self, name: &str) -> bool {
-        self.requirements.iter().any(|req| req.name == name)
-    }
-
-    /// The pinned catalog version for `name`, if declared and pinned.
-    #[must_use]
-    pub fn pinned_version(&self, name: &str) -> Option<u32> {
-        self.requirements
-            .iter()
-            .find(|req| req.name == name)
-            .and_then(|req| req.version_pin)
-    }
-
-    /// Whether this manifest declares at least one state migration.
-    #[must_use]
-    pub fn has_migrations(&self) -> bool {
-        !self.migrations.is_empty()
-    }
-
-    /// Whether this manifest declares a state migration from `version`.
-    #[must_use]
-    pub fn migrates_from(&self, version: &str) -> bool {
-        self.migrations.iter().any(|decl| decl.from == version)
-    }
-
-    /// Whether this manifest is a `url-library` pointing at an external URL.
-    #[must_use]
-    pub const fn is_url_library(&self) -> bool {
-        matches!(self.kind, LibraryKind::UrlLibrary)
     }
 }
 
@@ -452,24 +371,6 @@ fn parse_attach(node: &Node) -> Result<AttachmentDecl> {
         target,
         mode: node.prop_string("mode").map(str::to_string),
     })
-}
-
-/// Parse a `migrate` node (`#12640`): a required `from` property
-/// naming the source version. The shape is validated here; the
-/// version itself is validated where the offer is built, which owns
-/// the version grammar.
-fn parse_migrate(library: &str, node: &Node) -> Result<MigrationDecl> {
-    let from = node
-        .prop_string("from")
-        .ok_or_else(|| {
-            anyhow::anyhow!("migrate node in library {library:?} requires a from property")
-        })?
-        .to_string();
-    ensure!(
-        !from.is_empty(),
-        "migrate from in library {library:?} must not be empty"
-    );
-    Ok(MigrationDecl { from })
 }
 
 /// One node of the KDL subset this profile uses.
@@ -824,10 +725,7 @@ library "pure-lib" version="0.1.0" {
 "#;
         let m = LibraryManifest::parse(text).unwrap();
         assert!(m.is_pure());
-        assert_eq!(
-            m.requirements,
-            [] as [crate::library_manifest::PlatformRequirement; 0]
-        );
+        assert!(m.requirements.is_empty());
     }
 
     #[test]
@@ -905,53 +803,6 @@ library "pure-lib" version="0.1.0" {
     }
 
     #[test]
-    fn migrate_declarations_parse() {
-        // Oracle: #12640 — a version declares the older minor versions
-        // it adopts state from; the manifest carries the declaration,
-        // the registry runs it later.
-        let text = GREETER.replace(
-            "license \"MIT\"",
-            "license \"MIT\"\n    migrate from=\"1.0.0\"\n    migrate from=\"1.0.5\"",
-        );
-        let m = LibraryManifest::parse(&text).unwrap();
-        assert_eq!(
-            m.migrations,
-            vec![
-                MigrationDecl {
-                    from: "1.0.0".to_string()
-                },
-                MigrationDecl {
-                    from: "1.0.5".to_string()
-                },
-            ]
-        );
-        let bare = LibraryManifest::parse(GREETER).unwrap();
-        assert_eq!(bare.migrations, []);
-    }
-
-    #[test]
-    fn migrate_without_from_is_refused() {
-        // Oracle: fail-closed — a migrate node naming no source
-        // version declares nothing, so it is refused, not ignored.
-        let text = GREETER.replace("license \"MIT\"", "license \"MIT\"\n    migrate");
-        let err = LibraryManifest::parse(&text).unwrap_err().to_string();
-        assert!(err.contains("from"), "{err}");
-    }
-
-    #[test]
-    fn duplicate_migrate_from_is_refused() {
-        // Oracle: one declaration per source version — a repeated
-        // from names no second migration, so it is refused.
-        let text = GREETER.replace(
-            "license \"MIT\"",
-            "license \"MIT\"\n    migrate from=\"1.0.0\"\n    migrate from=\"1.0.0\"",
-        );
-        let err = LibraryManifest::parse(&text).unwrap_err().to_string();
-        assert!(err.contains("duplicate migrate"), "{err}");
-        assert!(err.contains("1.0.0"), "{err}");
-    }
-
-    #[test]
     fn url_library_requires_source_url() {
         // Oracle: #5969 §6 — a url-library is a manifest pointing at an
         // external URL; without the URL there is nothing to pin.
@@ -974,34 +825,5 @@ library "remote" version="1.0.0" {
             m.source_url.as_deref(),
             Some("https://example.invalid/remote.kdl")
         );
-    }
-
-    #[test]
-    fn manifest_query_helpers_reflect_requirements_migrations_and_kind() {
-        let text = GREETER.replace(
-            "license \"MIT\"",
-            "license \"MIT\"\n    migrate from=\"1.0.0\"",
-        );
-        let manifest = LibraryManifest::parse(&text).unwrap();
-        assert!(!manifest.is_url_library());
-        assert!(manifest.has_migrations());
-        assert!(manifest.migrates_from("1.0.0"));
-        assert!(!manifest.migrates_from("0.9.0"));
-        // GREETER declares records.read unpinned (time.now carries the pin);
-        // the helpers reflect exactly the declared requirement set.
-        assert!(manifest.requires("records.read"));
-        assert_eq!(manifest.pinned_version("records.read"), None);
-        assert!(!manifest.requires("records.write"));
-
-        let pinned = PlatformRequirement {
-            name: "records.read".to_string(),
-            version_pin: Some(1),
-        };
-        assert!(pinned.is_pinned());
-        let unpinned = PlatformRequirement {
-            name: "records.read".to_string(),
-            version_pin: None,
-        };
-        assert!(!unpinned.is_pinned());
     }
 }

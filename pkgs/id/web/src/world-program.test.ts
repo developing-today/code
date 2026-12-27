@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { clickWorldJoin, TEST_RELEASE_IDENTITY } from "./world-test-connect";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -119,7 +118,7 @@ describe("program-only surface (#2146 phase 2)", () => {
 
     // Join sends the capability to the pinned world, nowhere else.
     q<HTMLInputElement>("[data-world-capability]").value = "guest-capability";
-    await clickWorldJoin(root);
+    q<HTMLButtonElement>("[data-world-join]").click();
     const session = FakeSocket.all.at(-1) as FakeSocket;
     expect(session.url).toMatch(/\/ws\/world$/);
     session.open();
@@ -127,13 +126,10 @@ describe("program-only surface (#2146 phase 2)", () => {
       {
         type: "join",
         capability: "guest-capability",
-        expected_module_hash: "ab".repeat(32),
-        expected_release_identity: TEST_RELEASE_IDENTITY,
         after: null,
         world: "arena",
         screen_patches: true,
         screen_msgpack: true,
-        screen_compress: true,
         device_input: { keys: 128, encoder: false, pointer: true, text_entry: "keyboard" },
       },
     ]);

@@ -12,7 +12,6 @@ import { join } from "node:path";
 
 interface HealthBody {
   status: string;
-  degraded?: boolean;
   version?: string;
   comments?: { pendingMessages: number; pendingGithub: number; total: number };
 }
@@ -88,7 +87,6 @@ beforeAll(async () => {
     env: {
       ...Bun.env,
       PM_AGG_PORT: String(port),
-      PM_AGG_FRESHNESS_PORT: String(port + 1000),
       PM_AGG_SOURCE: "live",
       PM_AGG_BUILD_VERSION: "test-build-1150",
       PM_AGG_FEED_FILE: feedFile,
@@ -131,10 +129,7 @@ describe("/api/health build version (#1150)", () => {
 
 describe("/api/health comment counts (#1145)", () => {
   test("the API body carries pending message/github counts from the store", () => {
-    // #14062: the status follows the degraded flag. This live-source
-    // server's probes reach nothing, so it is degraded and says so.
-    expect(health?.degraded).toBe(true);
-    expect(health?.status).toBe("degraded");
+    expect(health?.status).toBe("ok");
     expect(health?.comments).toEqual({ pendingMessages: 1, pendingGithub: 1, total: 4 });
   });
 });

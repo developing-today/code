@@ -347,7 +347,7 @@ fn push_int(buf: &mut Vec<u8>, v: i64) {
     match v.cmp(&0) {
         Ordering::Equal => buf.push(ZERO),
         Ordering::Greater => {
-            // v > 0 in this arm, so the cast to u64 is lossless.
+            // Safety: v > 0 so cast to u64 is lossless
             #[allow(clippy::cast_sign_loss)]
             let u = v as u64;
             let n = byte_len(u);
@@ -1175,7 +1175,7 @@ mod tests {
     #[test]
     fn test_decode_empty() {
         let vals = decode(&[]).unwrap();
-        assert_eq!(vals, [] as [crate::tuple::TupleValue; 0]);
+        assert!(vals.is_empty());
     }
 
     #[test]

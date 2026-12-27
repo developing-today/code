@@ -14,7 +14,7 @@
 //! (rules 2–4), which is [`Validity::Voided`].
 
 use p2panda_core::Hash;
-use redb::{ReadableDatabase, ReadableTable};
+use redb::ReadableDatabase;
 
 use super::{
     APPLIED, EventStore, FORKS, HASHES, PROOF_IDS, StoreError, lowest_proof, split_position,
@@ -98,7 +98,6 @@ mod tests {
             rotation: None,
             chat: None,
             anchor: None,
-            thread: None,
         }
     }
 

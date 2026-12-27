@@ -222,7 +222,7 @@ a new one; it needs that entry updated.
 cd pkgs/mcpx
 gofmt -l .
 go vet ./...
-go test ./... -count=1 -timeout 25m
+go test ./... -count=1
 MCPX=./bin/mcpx scripts/stress.sh      # concurrency, leaks, orphans
 MCPX=./bin/mcpx scripts/bench.sh       # latency, against lootbox
 (cd ../.. && nix build .#mcpx)         # unit suites in the sandbox
@@ -238,9 +238,7 @@ git diff origin/main...HEAD -- docs/ > /tmp/docs.diff
 go run ./tools/docs-history check --diff /tmp/docs.diff docs/story.md
 ```
 
-`README.md` is currently a symlink to `docs/story.md`; the docs-check
-invariant also accepts the non-empty regular-file front door of #17441,
-provided `docs/story.md` contains the DOC-01 contract. In the symlink form:
+`README.md` must stay a symlink to `docs/story.md`:
 
 ```bash
 test -L README.md && readlink README.md   # -> docs/story.md

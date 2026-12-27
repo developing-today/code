@@ -14,21 +14,6 @@
 //! at install time, not the compiled bytes — and neither are the
 //! compile limits, which bound a job without changing its output.
 //!
-//! Per-function compiles (design #5964 §2.2 step 6) share this store.
-//! Their key is the same provenance components plus the function's
-//! interface hash (the canonical descriptor: binding name, shape,
-//! state schema and granted capability set), carried in
-//! [`CacheKeyInput::interface_hash`]. Only a `Some` interface hash
-//! changes the derivation: it switches the domain tag to
-//! `id-compiled-function-cache-key-v1` and appends the hash as a sixth
-//! length-prefixed component. A whole-world input leaves it `None` and
-//! hashes exactly as it always has (a test pins the old derivation),
-//! and because the domain tags differ a function key can never equal a
-//! world key, so a function compile can neither warm nor poison a
-//! world build. Function entries are otherwise ordinary entries:
-//! the same scopes, determinism gate, LRU, invalidation and digest
-//! re-verification on every hit apply.
-//!
 //! Sharing scopes (§2.3): an entry is stored at `author` scope (the
 //! default for unpublished source) or `server` scope. `public` is
 //! stubbed at `server` behaviour until P3, as the P1 issue allows.
@@ -47,18 +32,14 @@
 //! beats every tier: [`WorldCache::invalidate_compiler`] and
 //! [`WorldCache::invalidate_platform`] hard-evict matching entries
 //! and drop any determinism proof that names the revoked component.
-//! Tier 2 (pinning, IDEA-0413): [`WorldCache::set_pinned`] takes the
-//! keys [`crate::world_cache_pins::PinLedger::lru_exempt`] reports. A
-//! pinned entry is never an LRU candidate and its bytes do not count
-//! against `lru_bytes`; pins are bounded by each pinner's own quota in
-//! the ledger instead. Invalidation still evicts a pinned entry.
+//! Tier 2 (pinning) is P3 and not implemented here.
 //!
 //! Metering is logged only (§7 P1): callers record the measured
 //! compiler cost of a miss (0 on a hit) through the `tracing` log;
 //! no charging, delay, or gating happens in this phase.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -98,22 +79,7 @@ pub struct CacheKeyInput {
     pub compiler_blake3: String,
     /// Compile target: `wasm32` or `x64musl`.
     pub target: String,
-    /// The function interface hash (design #5964 §2.2 step 6), set only
-    /// for a per-function compile. `Some` keys the entry by the canonical
-    /// interface descriptor too, under the function domain tag, so a
-    /// function key never equals a world key; `None` (a whole-world
-    /// build) leaves the key exactly as it was before functions existed.
-    pub interface_hash: Option<String>,
 }
-
-/// Domain tag of a whole-world key. Unchanged since P1, so every
-/// recorded world key still names its entry.
-const WORLD_KEY_DOMAIN: &[u8] = b"id-compiled-world-cache-key-v1\0";
-
-/// Domain tag of a per-function key (design #5964 §2.2 step 6). Distinct
-/// from [`WORLD_KEY_DOMAIN`], so a function key and a world key never
-/// share a preimage.
-const FUNCTION_KEY_DOMAIN: &[u8] = b"id-compiled-function-cache-key-v1\0";
 
 /// The DLL closure component of the key (§2.1, §3): BLAKE3 over the
 /// sorted content hashes of the linked DLL artifacts. No DLL linking
@@ -133,26 +99,12 @@ pub fn dll_closure_hash(artifact_hashes: &[String]) -> String {
     hasher.finalize().to_hex().to_string()
 }
 
-/// Derive the cache key from its components (§2.1).
-///
-/// The seed and the compile limits are deliberately not inputs. A
-/// whole-world input (`interface_hash` is `None`) hashes under the world
-/// domain tag exactly as before; a per-function input hashes under the
-/// function domain tag with its interface hash appended (design #5964
-/// §2.2 step 6), so the two key spaces never meet.
+/// Derive the cache key from its components (§2.1). The seed and the
+/// compile limits are deliberately not inputs.
 #[must_use]
 pub fn cache_key(input: &CacheKeyInput) -> String {
-    fn push(hasher: &mut blake3::Hasher, component: &str) {
-        let bytes = component.as_bytes();
-        hasher.update(&(bytes.len() as u64).to_le_bytes());
-        hasher.update(bytes);
-    }
     let mut hasher = blake3::Hasher::new();
-    hasher.update(if input.interface_hash.is_some() {
-        FUNCTION_KEY_DOMAIN
-    } else {
-        WORLD_KEY_DOMAIN
-    });
+    hasher.update(b"id-compiled-world-cache-key-v1\0");
     for component in [
         input.platform_tree_hash.as_str(),
         input.source_closure_hash.as_str(),
@@ -160,10 +112,9 @@ pub fn cache_key(input: &CacheKeyInput) -> String {
         input.compiler_blake3.as_str(),
         input.target.as_str(),
     ] {
-        push(&mut hasher, component);
-    }
-    if let Some(interface_hash) = &input.interface_hash {
-        push(&mut hasher, interface_hash);
+        let bytes = component.as_bytes();
+        hasher.update(&(bytes.len() as u64).to_le_bytes());
+        hasher.update(bytes);
     }
     hasher.finalize().to_hex().to_string()
 }
@@ -228,33 +179,6 @@ pub struct CacheStats {
     pub invalidations: u64,
 }
 
-impl CacheStats {
-    /// Total lookup attempts (`hits + misses`).
-    #[must_use]
-    pub const fn total_lookups(&self) -> u64 {
-        self.hits.saturating_add(self.misses)
-    }
-
-    /// Total entries removed across LRU pressure, corruption, and invalidation.
-    #[must_use]
-    pub const fn total_evictions(&self) -> u64 {
-        self.lru_evictions
-            .saturating_add(self.corrupt_evictions)
-            .saturating_add(self.invalidations)
-    }
-
-    /// Integer hit rate in basis points (`0..=10_000`), or `0` when no lookups occurred.
-    #[must_use]
-    pub fn hit_rate_bps(&self) -> u16 {
-        let total = self.total_lookups();
-        if total == 0 {
-            return 0;
-        }
-        let bps = u128::from(self.hits).saturating_mul(10_000) / u128::from(total);
-        u16::try_from(bps).unwrap_or(10_000)
-    }
-}
-
 /// What a lookup found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lookup {
@@ -282,8 +206,6 @@ pub enum StoreOutcome {
 #[derive(Debug, Default)]
 struct Index {
     entries: BTreeMap<String, CacheEntry>,
-    /// Keys held in tier 2: no LRU eviction, not counted in the budget.
-    pinned: BTreeSet<String>,
     proofs: BTreeSet<(String, String)>,
     stats: CacheStats,
     next_seq: u64,
@@ -300,15 +222,6 @@ impl Index {
     fn total_bytes(&self) -> u64 {
         self.entries
             .values()
-            .map(|entry| entry.artifact_bytes)
-            .sum()
-    }
-
-    /// The bytes tier 1's LRU budget governs: every entry not pinned.
-    fn unpinned_bytes(&self) -> u64 {
-        self.entries
-            .values()
-            .filter(|entry| !self.pinned.contains(&entry.key))
             .map(|entry| entry.artifact_bytes)
             .sum()
     }
@@ -334,9 +247,7 @@ impl WorldCache {
     /// Open (creating if needed) the cache rooted at `root` with the
     /// given tier-1 LRU budget in bytes. Existing entries and proofs
     /// are re-indexed from disk; unreadable metadata is skipped rather
-    /// than wedging the server on one corrupt file, and artifacts no
-    /// surviving entry references are swept so a skipped entry cannot
-    /// leak bytes outside the LRU budget (#16244).
+    /// than wedging the server on one corrupt file.
     ///
     /// # Errors
     ///
@@ -379,38 +290,6 @@ impl WorldCache {
                     .insert((compiler.to_owned(), platform.to_owned()));
             }
         }
-        // Orphan sweep (#16244): an entry that failed to parse above
-        // (e.g. a torn write from before `write_entry` became atomic)
-        // is never indexed, so its artifact would otherwise sit under
-        // `artifacts/` forever, invisible to `total_bytes` and the LRU
-        // budget. Remove every artifact file no indexed entry
-        // references. Best-effort and bounded to this one directory
-        // scan. Staged writes (`.{hash}.tmp`, see `store`) are also
-        // reclaimed (#16280): a staging file present at `open` belongs
-        // to a store that crashed before its rename — it can never
-        // become a completed artifact, and leaving it leaks bytes the
-        // LRU budget cannot see. Other dotfiles are left alone.
-        let referenced: BTreeSet<&str> = index
-            .entries
-            .values()
-            .map(|entry| entry.artifact_hash.as_str())
-            .collect();
-        let artifacts_dir = root.join("artifacts");
-        if let Ok(files) = std::fs::read_dir(&artifacts_dir) {
-            for file in files.flatten() {
-                let path = file.path();
-                let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                    continue;
-                };
-                let is_stale_staging = name.starts_with('.') && name.ends_with(".tmp");
-                if referenced.contains(name) || (name.starts_with('.') && !is_stale_staging) {
-                    continue;
-                }
-                if file.file_type().is_ok_and(|kind| kind.is_file()) {
-                    let _ = std::fs::remove_file(&path);
-                }
-            }
-        }
         Ok(Self {
             root,
             lru_bytes,
@@ -443,44 +322,6 @@ impl WorldCache {
     #[must_use]
     pub fn total_bytes(&self) -> u64 {
         self.index.lock().map_or(0, |index| index.total_bytes())
-    }
-
-    /// Remaining byte headroom before LRU eviction triggers.
-    #[must_use]
-    pub fn remaining_bytes(&self) -> u64 {
-        let unpinned = self.index.lock().map_or(0, |index| index.unpinned_bytes());
-        self.lru_bytes.saturating_sub(unpinned)
-    }
-
-    /// Sets the keys held in tier 2, from
-    /// [`crate::world_cache_pins::PinLedger::lru_exempt`]. A pinned
-    /// entry is skipped by LRU eviction and its bytes leave the LRU
-    /// budget; the next store evicts against the new set. Keys with no
-    /// entry are kept, so a pin can precede its first store.
-    pub fn set_pinned(&self, keys: BTreeSet<String>) {
-        if let Ok(mut index) = self.index.lock() {
-            index.pinned = keys;
-        }
-    }
-
-    /// The bytes held by pinned entries.
-    #[must_use]
-    pub fn pinned_bytes(&self) -> u64 {
-        self.index.lock().map_or(0, |index| {
-            index.total_bytes().saturating_sub(index.unpinned_bytes())
-        })
-    }
-
-    /// Number of determinism proofs currently recorded in the cache index.
-    #[must_use]
-    pub fn proof_count(&self) -> usize {
-        self.index.lock().map_or(0, |index| index.proofs.len())
-    }
-
-    /// Whether the cache currently indexes zero compiled entries.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entry_count() == 0
     }
 
     /// Whether a determinism proof (§2.2) is on record for this
@@ -516,38 +357,18 @@ impl WorldCache {
         if self.has_determinism_proof(compiler_blake3, platform_tree_hash) {
             return Ok(true);
         }
-        let dir = self.root.join("proofs");
-        let path = dir.join(format!("{compiler_blake3}--{platform_tree_hash}.json"));
+        let path = self
+            .root
+            .join("proofs")
+            .join(format!("{compiler_blake3}--{platform_tree_hash}.json"));
         let body = serde_json::json!({
             "compiler_blake3": compiler_blake3,
             "platform_tree_hash": platform_tree_hash,
             "artifact_hash": first_artifact_hash,
             "proved_at": now_seconds(),
         });
-        // Durable install (#16280): stage in a sibling temp file,
-        // sync it, rename over the final name, then sync the parent
-        // directory — the same idiom as `write_entry`. A bare write
-        // reported success for a proof a crash could still take away,
-        // and the pair was already in the in-memory index by then.
-        let mut staged = tempfile::NamedTempFile::new_in(&dir)
-            .with_context(|| format!("stage determinism proof in {}", dir.display()))?;
-        std::io::Write::write_all(&mut staged, body.to_string().as_bytes())
+        std::fs::write(&path, body.to_string())
             .with_context(|| format!("write determinism proof {}", path.display()))?;
-        staged
-            .as_file()
-            .sync_all()
-            .with_context(|| format!("sync determinism proof {}", path.display()))?;
-        staged
-            .persist(&path)
-            .map_err(|error| error.error)
-            .with_context(|| format!("install determinism proof {}", path.display()))?;
-        Self::sync_dir(&dir).with_context(|| {
-            format!(
-                "{}: sync after rename; the write at {} is not durable",
-                dir.display(),
-                path.display()
-            )
-        })?;
         if let Ok(mut index) = self.index.lock() {
             index.proofs.insert(pair);
         }
@@ -669,31 +490,11 @@ impl WorldCache {
         let existing_ok =
             std::fs::read(&artifact_path).is_ok_and(|bytes| artifact_hash(&bytes) == hash);
         if !existing_ok {
-            // Durable install (#16280): sync the staged bytes before
-            // the rename and the artifacts directory after it, so a
-            // `store` that returns `Stored` names an artifact that
-            // survives a crash — the entry metadata written below has
-            // been fully synced since #16244, and an entry pointing at
-            // a lost artifact degrades to miss + evict + recompile.
-            let artifacts_dir = self.root.join("artifacts");
-            let temp = artifacts_dir.join(format!(".{hash}.tmp"));
-            {
-                let mut file = std::fs::File::create(&temp)
-                    .with_context(|| format!("write cached artifact {}", temp.display()))?;
-                std::io::Write::write_all(&mut file, artifact)
-                    .with_context(|| format!("write cached artifact {}", temp.display()))?;
-                file.sync_all()
-                    .with_context(|| format!("sync cached artifact {}", temp.display()))?;
-            }
+            let temp = self.root.join("artifacts").join(format!(".{hash}.tmp"));
+            std::fs::write(&temp, artifact)
+                .with_context(|| format!("write cached artifact {}", temp.display()))?;
             std::fs::rename(&temp, &artifact_path)
                 .with_context(|| format!("install cached artifact {}", artifact_path.display()))?;
-            Self::sync_dir(&artifacts_dir).with_context(|| {
-                format!(
-                    "{}: sync after rename; the write at {} is not durable",
-                    artifacts_dir.display(),
-                    artifact_path.display()
-                )
-            })?;
         }
         let now = now_seconds();
         let mut entry = CacheEntry {
@@ -720,13 +521,11 @@ impl WorldCache {
             index.stats.stores += 1;
             let replaced = index.entries.insert(entry.key.clone(), entry.clone());
             let mut evicted = Vec::new();
-            while index.unpinned_bytes() > self.lru_bytes {
+            while index.total_bytes() > self.lru_bytes {
                 let victim = index
                     .entries
                     .values()
-                    .filter(|candidate| {
-                        candidate.key != entry.key && !index.pinned.contains(&candidate.key)
-                    })
+                    .filter(|candidate| candidate.key != entry.key)
                     .min_by(|left, right| {
                         left.last_used_seq
                             .cmp(&right.last_used_seq)
@@ -797,8 +596,6 @@ impl WorldCache {
                 .collect();
             let mut removed = Vec::new();
             for key in keys {
-                // Invalidation beats every tier: a pin does not keep it.
-                index.pinned.remove(&key);
                 if let Some(entry) = index.entries.remove(&key) {
                     index.stats.invalidations += 1;
                     removed.push(entry);
@@ -834,45 +631,13 @@ impl WorldCache {
         removed.len()
     }
 
-    /// Sync a directory so a rename inside it is itself durable.
-    fn sync_dir(dir: &Path) -> Result<()> {
-        std::fs::File::open(dir)
-            .and_then(|dir_file| dir_file.sync_all())
-            .with_context(|| format!("sync cache directory {}", dir.display()))
-    }
-
     fn write_entry(&self, entry: &CacheEntry) -> Result<()> {
-        let dir = self.root.join("entries");
-        let path = dir.join(format!("{}.json", entry.key));
+        let path = self
+            .root
+            .join("entries")
+            .join(format!("{}.json", entry.key));
         let text = serde_json::to_string(entry).context("serialize cache entry")?;
-        // Atomic install (#16244): stage the metadata in a sibling
-        // temp file and rename it over the final name, mirroring
-        // `program_registry::write_atomically`, so a crash mid-write
-        // can never leave a torn entry under its final name — a torn
-        // entry is skipped at `open`, orphaning its artifact outside
-        // the LRU budget. The parent directory is synced after the
-        // rename so the rename itself is durable.
-        let mut staged = tempfile::NamedTempFile::new_in(&dir)
-            .with_context(|| format!("stage cache entry in {}", dir.display()))?;
-        std::io::Write::write_all(&mut staged, text.as_bytes())
-            .with_context(|| format!("write cache entry {}", path.display()))?;
-        staged
-            .as_file()
-            .sync_all()
-            .with_context(|| format!("sync cache entry {}", path.display()))?;
-        staged
-            .persist(&path)
-            .map_err(|error| error.error)
-            .with_context(|| format!("install cache entry {}", path.display()))?;
-        std::fs::File::open(&dir)
-            .and_then(|dir_file| dir_file.sync_all())
-            .with_context(|| {
-                format!(
-                    "{}: sync after rename; the write at {} is not durable",
-                    dir.display(),
-                    path.display()
-                )
-            })
+        std::fs::write(&path, text).with_context(|| format!("write cache entry {}", path.display()))
     }
 
     fn remove_entry_files(&self, entry: &CacheEntry, drop_artifact_if_orphan: bool) {
@@ -941,7 +706,6 @@ mod tests {
             dll_closure_hash: dll_closure_hash(&[]),
             compiler_blake3: "compiler-a".to_owned(),
             target: "wasm32".to_owned(),
-            interface_hash: None,
         }
     }
 
@@ -979,72 +743,6 @@ mod tests {
         );
         // The seed is not a component at all: two inputs that differ
         // only by seed are the same input here by construction.
-    }
-
-    /// The P1 world-key derivation, reproduced verbatim from before the
-    /// function key existed: the oracle the world key must still match.
-    fn p1_world_key(input: &CacheKeyInput) -> String {
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(b"id-compiled-world-cache-key-v1\0");
-        for component in [
-            input.platform_tree_hash.as_str(),
-            input.source_closure_hash.as_str(),
-            input.dll_closure_hash.as_str(),
-            input.compiler_blake3.as_str(),
-            input.target.as_str(),
-        ] {
-            let bytes = component.as_bytes();
-            hasher.update(&(bytes.len() as u64).to_le_bytes());
-            hasher.update(bytes);
-        }
-        hasher.finalize().to_hex().to_string()
-    }
-
-    #[test]
-    fn world_keys_hash_exactly_as_before_the_function_key() {
-        // Oracle: design #5964 §2.2 step 6 — adding the interface
-        // component must not move any whole-world key: with no interface
-        // hash the key equals the P1 derivation, so every recorded world
-        // entry is still found under its key.
-        for source in ["source-a", "source-b", ""] {
-            let world = input(source);
-            assert_eq!(cache_key(&world), p1_world_key(&world));
-        }
-        let mut native = input("source-a");
-        native.target = "x64musl".to_owned();
-        native.dll_closure_hash = dll_closure_hash(&["lib".to_owned()]);
-        assert_eq!(cache_key(&native), p1_world_key(&native));
-    }
-
-    #[test]
-    fn function_keys_are_domain_separated_and_track_the_interface() {
-        // Oracle: design #5964 §2.2 step 6 — a function entry is keyed by
-        // (provenance triple, target, interface descriptor): the same
-        // provenance with an interface hash never shares a world key, and
-        // a different interface hash is a different key.
-        let world = input("source-a");
-        let mut function = world.clone();
-        function.interface_hash = Some("interface-a".to_owned());
-        let function_key = cache_key(&function);
-        assert_ne!(function_key, cache_key(&world), "function vs world key");
-        let mut other = function.clone();
-        other.interface_hash = Some("interface-b".to_owned());
-        assert_ne!(function_key, cache_key(&other), "interface is in the key");
-        // Even an empty interface hash is a function key, not a world key.
-        let mut empty = world.clone();
-        empty.interface_hash = Some(String::new());
-        assert_ne!(cache_key(&empty), cache_key(&world));
-        // And a function entry is an ordinary entry: stored and served by
-        // its own key only, never by the world key of the same sources.
-        let (_dir, cache) = cache(1 << 20);
-        cache
-            .store(&function, "alice", CacheScope::Author, b"module", "roc 1")
-            .unwrap();
-        assert_eq!(cache.lookup(&world, "alice").unwrap(), Lookup::Miss);
-        assert!(matches!(
-            cache.lookup(&function, "alice").unwrap(),
-            Lookup::Hit { .. }
-        ));
     }
 
     #[test]
@@ -1153,74 +851,6 @@ mod tests {
         assert_eq!(cache.lookup(&input("s"), "alice").unwrap(), Lookup::Miss);
         assert_eq!(cache.entry_count(), 0);
         assert_eq!(cache.stats().corrupt_evictions, 1);
-    }
-
-    #[test]
-    fn a_pinned_entry_is_not_evicted_and_leaves_the_lru_budget() {
-        let (_dir, cache) = cache(10);
-        cache
-            .store(
-                &input("pinned"),
-                "alice",
-                CacheScope::Author,
-                b"12345",
-                "roc 1",
-            )
-            .unwrap();
-        let key = cache_key(&input("pinned"));
-        cache.set_pinned(BTreeSet::from([key]));
-        assert_eq!(cache.pinned_bytes(), 5);
-        assert_eq!(cache.remaining_bytes(), 10, "pinned bytes leave the budget");
-        for name in ["one", "two", "three"] {
-            cache
-                .store(&input(name), "alice", CacheScope::Author, b"abcde", "roc 1")
-                .unwrap();
-        }
-        // The pin survives three stores' worth of pressure; tier 1 holds
-        // the two newest unpinned entries.
-        assert!(matches!(
-            cache.lookup(&input("pinned"), "alice").unwrap(),
-            Lookup::Hit { .. }
-        ));
-        assert_eq!(cache.lookup(&input("one"), "alice").unwrap(), Lookup::Miss);
-        assert_eq!(cache.total_bytes(), 15);
-        assert_eq!(cache.stats().lru_evictions, 1);
-
-        // Unpinned, it is an ordinary LRU candidate again.
-        cache.set_pinned(BTreeSet::new());
-        cache
-            .store(
-                &input("four"),
-                "alice",
-                CacheScope::Author,
-                b"fghij",
-                "roc 1",
-            )
-            .unwrap();
-        assert_eq!(cache.total_bytes(), 10);
-        assert_eq!(cache.pinned_bytes(), 0);
-    }
-
-    #[test]
-    fn invalidation_evicts_a_pinned_entry() {
-        let (_dir, cache) = cache(10);
-        cache
-            .store(
-                &input("pinned"),
-                "alice",
-                CacheScope::Author,
-                b"12345",
-                "roc 1",
-            )
-            .unwrap();
-        cache.set_pinned(BTreeSet::from([cache_key(&input("pinned"))]));
-        let compiler = input("pinned").compiler_blake3;
-        assert_eq!(cache.invalidate_compiler(&compiler), 1);
-        assert_eq!(
-            cache.lookup(&input("pinned"), "alice").unwrap(),
-            Lookup::Miss
-        );
-        assert_eq!(cache.pinned_bytes(), 0);
     }
 
     #[test]
@@ -1338,146 +968,6 @@ mod tests {
             cache.lookup(&input("s"), "bob").unwrap(),
             Lookup::Hit { .. }
         ));
-    }
-
-    #[test]
-    fn a_torn_entry_reopen_reclaims_its_orphaned_artifact() {
-        // Oracle: #16244 — a torn entry file is skipped at `open`, so
-        // its artifact must be reclaimed by the open sweep rather than
-        // leaking outside `total_bytes`/the LRU budget, while intact
-        // entries keep serving.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("cache");
-        let torn_hash = artifact_hash(b"torn-artifact");
-        let good_hash = artifact_hash(b"good-artifact");
-        {
-            let cache = WorldCache::open(root.clone(), 1 << 20).unwrap();
-            cache
-                .store(
-                    &input("torn"),
-                    "alice",
-                    CacheScope::Author,
-                    b"torn-artifact",
-                    "roc 1",
-                )
-                .unwrap();
-            cache
-                .store(
-                    &input("good"),
-                    "alice",
-                    CacheScope::Author,
-                    b"good-artifact",
-                    "roc 1",
-                )
-                .unwrap();
-            // Simulate the post-crash torn write: truncate the entry
-            // metadata to half length under its final name.
-            let torn_key = cache_key(&input("torn"));
-            let entry_path = root.join("entries").join(format!("{torn_key}.json"));
-            let text = std::fs::read_to_string(&entry_path).unwrap();
-            std::fs::write(&entry_path, &text[..text.len() / 2]).unwrap();
-        }
-        let cache = WorldCache::open(root.clone(), 1 << 20).unwrap();
-        assert_eq!(cache.entry_count(), 1);
-        assert_eq!(cache.lookup(&input("torn"), "alice").unwrap(), Lookup::Miss);
-        assert!(matches!(
-            cache.lookup(&input("good"), "alice").unwrap(),
-            Lookup::Hit { .. }
-        ));
-        // No invisible orphan: the torn entry's artifact is gone, the
-        // good entry's artifact remains, and the budget sees only it.
-        assert!(!root.join("artifacts").join(&torn_hash).exists());
-        assert!(root.join("artifacts").join(&good_hash).exists());
-        assert_eq!(cache.total_bytes(), b"good-artifact".len() as u64);
-    }
-
-    #[test]
-    fn storing_an_entry_leaves_no_staging_file_behind() {
-        // Oracle: #16244 — `write_entry` stages through a sibling temp
-        // file + rename, so after a store the entries directory holds
-        // exactly the entry's final `.json` name and nothing else.
-        let (dir, cache) = cache(1 << 20);
-        cache
-            .store(
-                &input("s"),
-                "alice",
-                CacheScope::Author,
-                b"artifact",
-                "roc 1",
-            )
-            .unwrap();
-        let names: Vec<String> = std::fs::read_dir(dir.path().join("cache/entries"))
-            .unwrap()
-            .map(|file| file.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(names, vec![format!("{}.json", cache_key(&input("s")))]);
-    }
-
-    #[test]
-    fn a_crashed_store_staging_file_is_reclaimed_on_reopen() {
-        // Oracle: #16280 — a store that crashes between the staging
-        // write and the rename leaves `.{hash}.tmp` behind; it can
-        // never become a completed artifact, so `open` reclaims it
-        // instead of leaking bytes outside `total_bytes`/the LRU
-        // budget, while the completed artifact keeps serving.
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("cache");
-        let good_hash = artifact_hash(b"artifact");
-        {
-            let cache = WorldCache::open(root.clone(), 1 << 20).unwrap();
-            cache
-                .store(
-                    &input("s"),
-                    "alice",
-                    CacheScope::Author,
-                    b"artifact",
-                    "roc 1",
-                )
-                .unwrap();
-            // Simulate the pre-rename crash: a staging file for an
-            // artifact whose install never completed.
-            std::fs::write(
-                root.join("artifacts").join(".deadbeef.tmp"),
-                b"partial-bytes",
-            )
-            .unwrap();
-        }
-        let cache = WorldCache::open(root.clone(), 1 << 20).unwrap();
-        assert!(!root.join("artifacts").join(".deadbeef.tmp").exists());
-        assert!(root.join("artifacts").join(&good_hash).exists());
-        assert_eq!(cache.entry_count(), 1);
-        assert_eq!(cache.total_bytes(), b"artifact".len() as u64);
-        // No invisible bytes: the artifacts directory holds exactly
-        // the one completed artifact.
-        let names: Vec<String> = std::fs::read_dir(root.join("artifacts"))
-            .unwrap()
-            .map(|file| file.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(names, vec![good_hash]);
-    }
-
-    #[test]
-    fn a_recorded_proof_survives_a_reopen_without_entries() {
-        // Oracle: #16280 — the determinism proof is installed with
-        // the same sync discipline as entries, so a recorded proof is
-        // still on record after a reopen even when no entry survives
-        // alongside it, and the proofs directory holds exactly the
-        // proof's final name (no staging file left behind).
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().join("cache");
-        {
-            let cache = WorldCache::open(root.clone(), 1 << 20).unwrap();
-            cache
-                .record_determinism_proof("compiler-a", "platform-a", "h", "h")
-                .unwrap();
-        }
-        let names: Vec<String> = std::fs::read_dir(root.join("proofs"))
-            .unwrap()
-            .map(|file| file.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(names, vec!["compiler-a--platform-a.json".to_owned()]);
-        let cache = WorldCache::open(root, 1 << 20).unwrap();
-        assert!(cache.has_determinism_proof("compiler-a", "platform-a"));
     }
 
     #[test]
@@ -1651,7 +1141,6 @@ mod tests {
             dll_closure_hash: dll_closure_hash(&[]),
             compiler_blake3: format!("compiler-{compiler}"),
             target: "wasm32".to_owned(),
-            interface_hash: None,
         }
     }
 
@@ -1813,31 +1302,5 @@ mod tests {
                 prop_assert_eq!(disk, referenced.values().sum::<u64>());
             }
         }
-    }
-
-    #[test]
-    fn cache_stats_and_headroom_observability_helpers() {
-        let empty = CacheStats::default();
-        assert_eq!(empty.total_lookups(), 0);
-        assert_eq!(empty.total_evictions(), 0);
-        assert_eq!(empty.hit_rate_bps(), 0);
-
-        let stats = CacheStats {
-            hits: 3,
-            misses: 1,
-            stores: 1,
-            lru_evictions: 2,
-            corrupt_evictions: 1,
-            invalidations: 4,
-        };
-        assert_eq!(stats.total_lookups(), 4);
-        assert_eq!(stats.total_evictions(), 7);
-        assert_eq!(stats.hit_rate_bps(), 7_500);
-
-        let dir = tempfile::tempdir().unwrap();
-        let cache = WorldCache::open(dir.path().to_path_buf(), 4096).unwrap();
-        assert!(cache.is_empty());
-        assert_eq!(cache.proof_count(), 0);
-        assert_eq!(cache.remaining_bytes(), 4096);
     }
 }

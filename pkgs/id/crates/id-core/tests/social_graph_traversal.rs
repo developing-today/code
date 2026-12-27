@@ -13,15 +13,15 @@
 use std::collections::{HashMap, HashSet};
 
 use id_core::graph::social::{
-    FeedError, FeedLedger, FeedScope, SocialObject, SocialObjectKind, SourcePosition, Traversal,
-    TraversalMark, TraversalProfile, traverse,
+    traverse, FeedError, FeedLedger, FeedScope, SocialObject, SocialObjectKind, SourcePosition,
+    Traversal, TraversalMark, TraversalProfile,
 };
 use id_core::graph::term::ObjectRef;
 use id_core::graph::version::ref_order_key;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
 
-const fn oid(n: u8) -> ObjectRef {
+fn oid(n: u8) -> ObjectRef {
     ObjectRef::Envelope(EnvelopeId::from_content_id(ContentId::new(
         HashProfile::RawBlake3_256,
         [n; 32],
@@ -38,7 +38,6 @@ fn obj(id: u8, kind: SocialObjectKind, parent: Option<u8>) -> SocialObject {
         content_ref: oid(100 + id),
         schema_version: 1,
         succeeds_ref: None,
-        target_ref: None,
     }
 }
 
@@ -78,7 +77,7 @@ fn model_traverse(
         }
     }
     for list in children.values_mut() {
-        list.sort_by_key(ref_order_key);
+        list.sort_by_key(|id| ref_order_key(id));
         list.dedup();
     }
 
@@ -324,10 +323,7 @@ fn missing_root_is_an_empty_complete_traversal() {
     let objects = vec![obj(1, SocialObjectKind::Topic, None)];
     let traversal = traverse(&objects, &oid(9), &TraversalProfile::default(), |_| true);
     assert!(traversal.complete);
-    assert_eq!(
-        traversal.entries,
-        [] as [id_core::graph::social::TraversalEntry; 0]
-    );
+    assert!(traversal.entries.is_empty());
 }
 
 fn scope() -> FeedScope {
@@ -415,10 +411,7 @@ fn since_and_before_page_the_pinned_snapshot() {
         .map(|entry| entry.entry_id.clone())
         .collect();
     assert_eq!(older, vec!["a1", "b1", "a2"]);
-    assert_eq!(
-        ledger.since(&head).unwrap(),
-        [] as [id_core::graph::social::FeedEntry; 0]
-    );
+    assert!(ledger.since(&head).unwrap().is_empty());
 }
 
 #[test]

@@ -45,30 +45,18 @@ Three designs handle a world that outgrows one host, and they disagree in method
 - `2026-11-08_design_id5787.md` (2026-11-08): Spill v2 — native spill pools, lease failover and multi-holder fencing. Its recommendation is stated in one line: honest v2 is failover plus read replicas plus a pool of eligible holders; it is not write scaling. At every instant a world still has exactly one holder and one epoch chain. Concurrent multi-writer spill is rejected in the record, with the reason: the append gate is the write bottleneck by design — every accepted mutation is serialized, epoch-checked and synced by the single append gate — so adding holders adds contenders, not throughput. If write scaling is ever proven necessary, the record states it arrives as world splitting under the region and shard designs, not as parallel holders of one journal.
 - `2026-11-12T19-35-00Z_feature_world_lease_handoff_actor_boundary` (2026-11-12): world lease handoff at the actor boundary, the feature record that puts the lease transfer at the world's actor edge.
 
-`id-worlds` now ships the spill v2 and lease-handoff library surface across
-`world/spill_pool.rs` (grantor-side eligibility and deterministic successor
-selection), `world/spill_gate.rs` (residency gate and `evaluate_spill`),
-`world/spill_controller.rs` (`WorldHandle::dispatch_spill_copy`, #7572),
-`world/handoff_operations.rs` (#3870), `world/native_handoff.rs`, and
-`world/actor/lease.rs`. The spill-admission gate requires a verified successor
-replay cursor at or beyond the current grant/handoff position; renewals do not
-move that ownership boundary. `evaluate_spill` still has no production callers
-outside tests, and end-to-end detection/grant/replay timings remain an
-acceptance gap on #7572. See the
-[replay-admission slice record](https://github.com/developing-today/code/blob/main/doc/2026-11-25T01-38-00Z_design_spill_replay_gate/2026-11-25T01-38-00Z_design_spill_replay_gate.md).
-
 ## The #6304 scale programme and its first measured limits
 
 The scale programme is #6304, under Phase 14 core topic #6281, with plan of record epic #6312 and v2 (growth policy and the degradation ladder) filed as #6305 behind it. Its v1 design record is `2026-11-23T07-53-00Z_design_scale_perf_stress_v1` (2026-11-23): how large worlds are generated, what is measured, and what the first measured limits are. The generator extends the existing bench harness instead of building a second one: deterministic (fixed seed; same seed and same tier produce the same worlds, byte for byte in event content), manifest-verified (expected event counts and final state hash per measured world, so a fast-but-wrong run cannot pass as a result), and run as profiles of the existing bench binary. Implementation issues: #13083 (generator), #13084 (join time), #13085 (frame cost), #13086 (memory), #13087 (the 10x run), #13088 (the 100x run).
 
 The tier table, from the record:
 
-| Axis                          | 1x     | 10x     | 100x      |
-| ----------------------------- | ------ | ------- | --------- |
-| Idle worlds                   | 1,000  | 10,000  | 100,000   |
-| Active worlds                 | 100    | 1,000   | 10,000    |
+| Axis | 1x | 10x | 100x |
+|---|---|---|---|
+| Idle worlds | 1,000 | 10,000 | 100,000 |
+| Active worlds | 100 | 1,000 | 10,000 |
 | Single-world history (events) | 10,000 | 100,000 | 1,000,000 |
-| Members on the hot world      | 32     | 320     | 3,200     |
+| Members on the hot world | 32 | 320 | 3,200 |
 
 A tier is a measurement target, not a promise; the record states that a run hitting a wall — out-of-memory, eviction storm, p99 blowup, fuel exhaustion — is a result, and the wall is recorded as that tier's measured limit.
 
@@ -91,6 +79,4 @@ Grounding:
 
 - Shipped: the waiting-pool total cap (record status "implemented", 2026-10-31; total default 8,192 events). Shipped: the bench harness and its committed baselines (`benches/world_bench.rs`, `benches/BASELINES.md`, `benches/baseline.txt`), the in-process adversarial refusal suite (`pkgs/id/tests/world_dos.rs`), and the codified limits listed above, each cited to its source location in the 2026-11-23 record.
 - Measured and closed as measurement issues: #13083 (the seeded stress generator; tiers quick, 1x, 10x, 100x, manifest with expected state hashes, restore-verified) and #13085 (frame cost against state size, flat at 958,616 fuel), per the investigation programme's state record of 2026-11-23. #13086 (memory) was in progress in that record; #13084 (join-time benches) was flag-held; #13087 (first 10x run) was open, blocked on #13084 and #13086; #13088 (100x feasibility) follows #13087. Those statuses are the investigation record's, dated 2026-11-23, and are not re-verified live for this chapter.
-- Shipped (spill v2 and handoff library modules): `id-worlds` implements the Spill v2 pool/gate/controller primitives (`world/spill_pool.rs`, `world/spill_gate.rs`, `world/spill_controller.rs`) and region-seam lease handoff (`world/handoff_operations.rs`, `world/native_handoff.rs`, `world/actor/lease.rs`), though `evaluate_spill` has no production callers yet and end-to-end timings remain open on #7572.
-- Shipped (hotness classification, sync budget observability, and M2 VM benchmark gate): `crates/id-worlds/src/world/hotness.rs` provides `HotnessBand`, `HotnessSignal`, `HotnessSample::from_snapshot`, `HotnessThresholds`, `HotnessReport`, and `evaluate`; `crates/id-sync/src/serving_limits.rs` exposes non-mutating headroom and window queries (`ShareServingLimits::v1_defaults`, `OwnerAggregateLimits`, `FetchPage`, `remaining_requests`, `remaining_budget`, `owner_remaining_budget`, `tracked_rate_windows`, `tracked_owner_windows`) alongside `crates/id-sync/src/receive_budget.rs` (`ReceiveBudget`, `ReceivePause`, `ReceiveHeadroomMetrics`, `can_accept`, `check`, `replenish`, `reset`); and the M2 VM benchmark harness, regression checker, alerting thresholds, diagnostics panel, and CI gate ship under `.github/workflows/vm-bench.yml` (nightly `schedule: "17 7 * * *"` at 07:17 UTC plus `workflow_dispatch`, `timeout-minutes: 15`, `permissions: contents: read`; tracked in `doc/fleet-schedule-registry.md` Surface 4), `pkgs/id/benchmarks/vm/` (`run_vm_bench.mjs`, `check_regression.py`, `baselines.json`, `alerting-thresholds.json`), and `pkgs/id-explorer/platforms/diagnostics-panel.mjs` (#31724).
-- Still design: the #5685 programme as a tiered CI system (the tiering record's own verified input is that the bench workflow is non-blocking and the adversarial suite is a unit-tier test file), deployed multi-host Spill v2 orchestration, hot-world sharding as a mechanism, the #6305 growth policy and degradation ladder, and any resolution of the 256-participant tension.
+- Still design: the #5685 programme as a tiered CI system (the tiering record's own verified input is that the bench workflow is non-blocking and the adversarial suite is a unit-tier test file), Spill v2 (a decision-ready proposal; the record states no protocol code is implemented in it), hot-world sharding as a mechanism, the #6305 growth policy and degradation ladder, and any resolution of the 256-participant tension.

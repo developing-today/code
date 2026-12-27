@@ -58,7 +58,9 @@ use super::term::{ObjectRef, Term, TermError};
 use crate::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical};
 use crate::hash_profile::ProfileDispatch;
 use crate::id_shape::{ContentId, HashProfile};
-use crate::signed_envelope::{Body, Envelope, EnvelopeError, EnvelopeId, PayloadId, SUITE_ED25519};
+use crate::signed_envelope::{
+    Body, Envelope, EnvelopeError, EnvelopeId, PayloadId, SUITE_ED25519,
+};
 
 /// The payload schema version this reader writes and accepts.
 pub const SCHEMA_VERSION: u64 = 1;
@@ -217,9 +219,7 @@ impl Audience {
 
 /// Which submitters the attribute's policy makes eligible for direct
 /// acceptance; everyone else eligible to submit waits in pending
-/// (design §6.2).
-///
-/// This is the definition's configured member/admin
+/// (design §6.2). This is the definition's configured member/admin
 /// policy, read by the admission slice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AdmissionRule {
@@ -260,9 +260,7 @@ impl AdmissionRule {
 
 /// The address of one attribute: the tenant it is administered in,
 /// the owner/group space that controls it, the object it is an
-/// attribute of, and its name on that object.
-///
-/// Two definitions with
+/// attribute of, and its name on that object. Two definitions with
 /// different scopes are different attributes; a policy edit never
 /// changes the scope.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -667,8 +665,6 @@ pub trait TenantAuthority {
     }
 }
 
-/// Checks an opened definition against the tenant authority.
-///
 /// Checks an opened definition against the tenant authority: its
 /// signer must be authorized in its tenant for the operation its
 /// revision implies (define for revision 1, edit for any later
@@ -700,8 +696,6 @@ pub fn authorize_definition(
     check_references(authority, definition)
 }
 
-/// Checks `next` as the policy edit replacing `current`.
-///
 /// Checks `next` as the policy edit replacing `current`: same scope,
 /// exactly the next revision, `current` named as the envelope
 /// predecessor, a signer the tenant authority authorizes for policy
@@ -751,11 +745,12 @@ fn check_references(
     definition: &AttributeDefinition,
 ) -> Result<(), AttributeError> {
     for reference in definition.references() {
-        if let Some(home) = authority.tenant_of_reference(&reference)
-            && home != definition.scope.tenant
-            && !authority.allows_shared_reference(&definition.scope.tenant, &home)
-        {
-            return Err(AttributeError::CrossTenantReference);
+        if let Some(home) = authority.tenant_of_reference(&reference) {
+            if home != definition.scope.tenant
+                && !authority.allows_shared_reference(&definition.scope.tenant, &home)
+            {
+                return Err(AttributeError::CrossTenantReference);
+            }
         }
     }
     Ok(())

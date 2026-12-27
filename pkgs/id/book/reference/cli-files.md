@@ -2,11 +2,11 @@
 
 Source: `pkgs/id/crates/id-cli/src/cli/mod.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
 
-This chapter covers the commands that store, retrieve and search for files: `put`, `put-hash`, `send`, `get`, `get-hash`, `cat`, `list` and `migrate-tags`, followed by the search family `find`, `search`, `show` and `peek`, and local store compaction (`compact`). The global flags accepted by every command are defined in [The id command line](cli.md). Tags attached to stored files are covered in [The tag family](cli-tags.md).
+This chapter covers the commands that store, retrieve and search for files: `put`, `put-hash`, `send`, `get`, `get-hash`, `cat`, `list` and `migrate-tags`, followed by the search family `find`, `search`, `show` and `peek`. The global flags accepted by every command are defined in [The id command line](cli.md). Tags attached to stored files are covered in [The tag family](cli-tags.md).
 
 ## The remote-node rule
 
-Every command in this chapter except `put-hash`, `send`, `migrate-tags` and `compact` accepts a remote target by position:
+Every command in this chapter except `put-hash`, `send` and `migrate-tags` accepts a remote target by position:
 
 ```
 id get 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef config.json
@@ -26,12 +26,12 @@ id in|add|store|import [FILES]...
 
 Aliases: `in`, `add`, `store`, `import`.
 
-| Flag                                 | Argument      | Default | Meaning                                                                                                               |
-| ------------------------------------ | ------------- | ------- | --------------------------------------------------------------------------------------------------------------------- |
-| `--content` (visible alias `--data`) | none (switch) | off     | Read the content from stdin instead of from file paths. Requires exactly one name argument. Conflicts with `--stdin`. |
-| `--stdin`                            | none (switch) | off     | Read more file paths from stdin, split on newline, tab or comma. Conflicts with `--content`.                          |
-| `--hash-only`                        | none (switch) | off     | Store the content without creating a named tag. The content is retrievable by hash only.                              |
-| `--no-relay`                         | none (switch) | off     | Disable relay servers for a remote operation.                                                                         |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `--content` (visible alias `--data`) | none (switch) | off | Read the content from stdin instead of from file paths. Requires exactly one name argument. Conflicts with `--stdin`. |
+| `--stdin` | none (switch) | off | Read more file paths from stdin, split on newline, tab or comma. Conflicts with `--content`. |
+| `--hash-only` | none (switch) | off | Store the content without creating a named tag. The content is retrievable by hash only. |
+| `--no-relay` | none (switch) | off | Disable relay servers for a remote operation. |
 
 Behaviour notes:
 
@@ -39,7 +39,6 @@ Behaviour notes:
 - With `--content`, the single positional argument is the stored name, not a path. Supplying zero or more than one name fails with `--content requires exactly one name argument`. The `--help` summary line for `--content` states the requirement ("Read content from stdin instead of file paths (requires exactly one name argument)"); an earlier summary line omitted it (discrepancy CLI-14, resolved). The requirement is also stated in the field documentation and enforced by the handler.
 - With no files and no stdin input, `put` fails with `no files provided`.
 - When several files are stored and some fail, the failures are collected into one aggregated error, `some puts failed:` followed by the individual failures, and the command exits 1.
-- Local file and stdin uploads stream through disk-backed temporary staging (`open_store_at`, `add_path_temp` with `ImportMode::TryReference`/`Copy`, and `add_reader_persistent` in `crates/id-cli/src/commands/put.rs`) instead of buffering entire files into RAM.
 
 Worked example (toy data):
 
@@ -62,15 +61,14 @@ Failure shapes: a missing input file is a handler error (exit 1); `--content` co
 id put-hash <SOURCE>
 ```
 
-| Flag   | Argument | Default | Meaning                                                         |
-| ------ | -------- | ------- | --------------------------------------------------------------- |
-| (none) | —        | —       | `put-hash` defines no flags of its own; the global flags apply. |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| (none) | — | — | `put-hash` defines no flags of its own; the global flags apply. |
 
 Behaviour notes:
 
 - `SOURCE` is a single file path, or `-` for stdin. The content is stored by hash only, with no named tag — the single-source form of `put --hash-only`.
 - `put-hash` takes no remote-node positional: its one argument is always the source.
-- Both file paths and stdin (`-`) stream through disk-backed staging (`open_store_at`, `add_path_temp`, `add_reader_persistent`) in bounded memory rather than buffering the full input in RAM.
 
 Worked example (toy data):
 
@@ -86,12 +84,12 @@ Failure shapes: a missing source file is a handler error (exit 1). A missing `SO
 id send <SOURCE_NODE> <NAME> --to <DEST_NODE> [--as <NAME>] [--replace] [--no-relay]
 ```
 
-| Flag         | Argument      | Default               | Meaning                                                                                                            |
-| ------------ | ------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `--to`       | `DEST_NODE`   | required (no default) | Destination server node ID (64 hex characters).                                                                    |
-| `--as`       | `NAME`        | the source name       | Name to register on the destination.                                                                               |
-| `--replace`  | none (switch) | off                   | Replace an existing, different destination file; the old destination file is archived under an archive name first. |
-| `--no-relay` | none (switch) | off                   | Disable relay servers for the connection to the source.                                                            |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `--to` | `DEST_NODE` | required (no default) | Destination server node ID (64 hex characters). |
+| `--as` | `NAME` | the source name | Name to register on the destination. |
+| `--replace` | none (switch) | off | Replace an existing, different destination file; the old destination file is archived under an archive name first. |
+| `--no-relay` | none (switch) | off | Disable relay servers for the connection to the source. |
 
 Behaviour notes:
 
@@ -115,13 +113,13 @@ id get --hash [SOURCES]...
 id get --name-only [SOURCES]...
 ```
 
-| Flag          | Argument      | Default | Meaning                                                                                                                     |
-| ------------- | ------------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `--stdin`     | none (switch) | off     | Read more sources from stdin, split on newline, tab or comma.                                                               |
-| `--hash`      | none (switch) | off     | Treat all sources as hashes. A source that matches no known hash fails. Conflicts with `--name-only`.                       |
-| `--name-only` | none (switch) | off     | Treat all sources as names only; hash interpretation is skipped even for 64-character hex strings. Conflicts with `--hash`. |
-| `--stdout`    | none (switch) | off     | Write all retrieved files to stdout, concatenated. Overrides the per-item output specifications.                            |
-| `--no-relay`  | none (switch) | off     | Disable relay servers for a remote operation.                                                                               |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `--stdin` | none (switch) | off | Read more sources from stdin, split on newline, tab or comma. |
+| `--hash` | none (switch) | off | Treat all sources as hashes. A source that matches no known hash fails. Conflicts with `--name-only`. |
+| `--name-only` | none (switch) | off | Treat all sources as names only; hash interpretation is skipped even for 64-character hex strings. Conflicts with `--hash`. |
+| `--stdout` | none (switch) | off | Write all retrieved files to stdout, concatenated. Overrides the per-item output specifications. |
+| `--no-relay` | none (switch) | off | Disable relay servers for a remote operation. |
 
 Behaviour notes:
 
@@ -147,9 +145,9 @@ Failure shapes: a name or hash with no stored content fails with `file not found
 id get-hash <HASH> <OUTPUT>
 ```
 
-| Flag   | Argument | Default | Meaning                                                         |
-| ------ | -------- | ------- | --------------------------------------------------------------- |
-| (none) | —        | —       | `get-hash` defines no flags of its own; the global flags apply. |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| (none) | — | — | `get-hash` defines no flags of its own; the global flags apply. |
 
 Behaviour notes:
 
@@ -173,21 +171,16 @@ id output|out [SOURCES]...
 
 Aliases: `output`, `out`.
 
-| Flag               | Argument       | Default  | Meaning                                                                                                                                   |
-| ------------------ | -------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `--document-store` | directory path | — (none) | Read one verified ProseMirror checkpoint from an authorized local graph collection (`collab.redb`). Requires `--document-key`; conflicts with `--stdin`, `--hash`, `--name-only` and `--no-relay`. |
-| `--document-key`   | hex public key | — (none) | Pinned 64-character lowercase hex public key of the note owner in this local collection. Requires `--document-store`.                     |
-| `--document-owner` | hex public key | — (none) | Exact signing public key for resolving a bound document name in the local graph collection. Requires `--document-store`.                  |
-| `--document-head`  | revision ID    | — (none) | Pin a specific signed revision. Without a pin, the document must have exactly one head. Requires `--document-store`.                      |
-| `--stdin`          | none (switch)  | off      | Read more sources from stdin, split on newline, tab or comma. Conflicts with `--document-store`.                                          |
-| `--hash`           | none (switch)  | off      | Treat all sources as hashes. Conflicts with `--name-only` and `--document-store`.                                                         |
-| `--name-only`      | none (switch)  | off      | Treat all sources as names only, skipping hash interpretation. Conflicts with `--hash` and `--document-store`.                            |
-| `--no-relay`       | none (switch)  | off      | Disable relay servers for a remote operation. Conflicts with `--document-store`.                                                          |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `--stdin` | none (switch) | off | Read more sources from stdin, split on newline, tab or comma. |
+| `--hash` | none (switch) | off | Treat all sources as hashes. Conflicts with `--name-only`. |
+| `--name-only` | none (switch) | off | Treat all sources as names only, skipping hash interpretation. Conflicts with `--hash`. |
+| `--no-relay` | none (switch) | off | Disable relay servers for a remote operation. |
 
 Behaviour notes:
 
 - `cat` is `get` forced to stdout: sources resolve by the same name-then-hash rule, and the content is written to stdout. `cat` has no `--stdout` flag, because stdout is its only destination.
-- With `--document-store <DIR>` and `--document-key <KEY>`, `cat` reads one verified ProseMirror checkpoint directly from `<DIR>/collab.redb` (`pkgs/id/src/graph/document.rs`, #32506) and writes the exact UTF-8 ProseMirror JSON bytes to stdout with no added newline. Pass either a document descriptor ID or — together with `--document-owner <KEY>` — a signed document name. This mode runs before data-directory initialization and never falls back to the ordinary blob/file store on failure. Group-owned documents are refused locally pending membership checks (`group access requires a membership check`).
 
 Worked example (toy data):
 
@@ -196,7 +189,7 @@ $ id cat shopping.txt
 rice, lentils, tea
 ```
 
-Failure shapes: a missing source fails with `file not found` or `file not found on remote` (exit 1). In `--document-store` mode, passing zero or multiple sources fails with `provide exactly one document descriptor or signed name`, a non-canonical `--document-key` fails with `noncanonical note owner`, and an unresolved or multi-binding name under `--document-owner` fails with `missing or ambiguous signed document name` (all exit 1). `--hash` together with `--name-only`, `--document-store` without `--document-key` (or `--document-key`/`--document-owner`/`--document-head` without `--document-store`), or `--document-store` combined with `--stdin`, `--hash`, `--name-only` or `--no-relay` are clap errors (exit 2).
+Failure shapes: a missing source fails with `file not found` or `file not found on remote` (exit 1). `--hash` together with `--name-only` is a clap conflict (exit 2).
 
 ## `list`
 
@@ -204,9 +197,9 @@ Failure shapes: a missing source fails with `file not found` or `file not found 
 id list [NODE]
 ```
 
-| Flag         | Argument      | Default | Meaning                                     |
-| ------------ | ------------- | ------- | ------------------------------------------- |
-| `--no-relay` | none (switch) | off     | Disable relay servers for a remote listing. |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `--no-relay` | none (switch) | off | Disable relay servers for a remote listing. |
 
 Behaviour notes:
 
@@ -233,9 +226,9 @@ id migrate
 
 Alias: `migrate`.
 
-| Flag   | Argument | Default | Meaning                                                                                    |
-| ------ | -------- | ------- | ------------------------------------------------------------------------------------------ |
-| (none) | —        | —       | `migrate-tags` takes no arguments and defines no flags of its own; the global flags apply. |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| (none) | — | — | `migrate-tags` takes no arguments and defines no flags of its own; the global flags apply. |
 
 Behaviour notes:
 
@@ -268,11 +261,11 @@ Failure shapes: a store that cannot be opened is a handler error (exit 1).
 
 `--format` exists on `find` and `search` only:
 
-| Value   | Meaning                            |
-| ------- | ---------------------------------- |
-| `tag`   | Each match printed with its query. |
-| `group` | Matches grouped by query.          |
-| `union` | Matches deduplicated by hash.      |
+| Value | Meaning |
+|---|---|
+| `tag` | Each match printed with its query. |
+| `group` | Matches grouped by query. |
+| `union` | Matches deduplicated by hash. |
 
 The clap default is `tag`. The REPL's `find` and `search` default to `union`, because the REPL hand parser enters with `union` as its default format. The same query therefore prints tag-grouped output from the command line and union-deduplicated output in the REPL. Each side's help now names the other's default (discrepancy CLI-11, resolved).
 
@@ -282,19 +275,19 @@ The clap default is `tag`. The REPL's `find` and `search` default to `union`, be
 id find <QUERIES>...
 ```
 
-| Flag                                                              | Argument                  | Default         | Meaning                                                        |
-| ----------------------------------------------------------------- | ------------------------- | --------------- | -------------------------------------------------------------- |
-| `--name`                                                          | none (switch)             | off             | Prefer name matches over hash matches.                         |
-| `--stdout`                                                        | none (switch)             | off             | Write the best match to stdout instead of to a file.           |
-| `--all` (visible aliases `--out`, `--export`, `--save`, `--full`) | none (switch)             | off             | Output all matches instead of only the best match.             |
-| `--dir`                                                           | `DIR`                     | none            | Output directory for `--all`; each match is saved by name.     |
-| `--format`                                                        | `tag`, `group` or `union` | `tag`           | Output format (see the `--format` table above).                |
-| `--first`                                                         | `N` (optional)            | bare flag = `1` | Return only the first N matches. Conflicts with `--last`.      |
-| `--last`                                                          | `N` (optional)            | bare flag = `1` | Return only the last N matches. Conflicts with `--first`.      |
-| `--count`                                                         | none (switch)             | off             | Print the count of matches instead of the matches.             |
-| `--exclude`                                                       | `PAT`                     | none            | Exclude matches whose name or hash contains `PAT`. Repeatable. |
-| `--node`                                                          | `NODE_ID`                 | none            | Remote node to search.                                         |
-| `--no-relay`                                                      | none (switch)             | off             | Disable relay servers for a remote search.                     |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `--name` | none (switch) | off | Prefer name matches over hash matches. |
+| `--stdout` | none (switch) | off | Write the best match to stdout instead of to a file. |
+| `--all` (visible aliases `--out`, `--export`, `--save`, `--full`) | none (switch) | off | Output all matches instead of only the best match. |
+| `--dir` | `DIR` | none | Output directory for `--all`; each match is saved by name. |
+| `--format` | `tag`, `group` or `union` | `tag` | Output format (see the `--format` table above). |
+| `--first` | `N` (optional) | bare flag = `1` | Return only the first N matches. Conflicts with `--last`. |
+| `--last` | `N` (optional) | bare flag = `1` | Return only the last N matches. Conflicts with `--first`. |
+| `--count` | none (switch) | off | Print the count of matches instead of the matches. |
+| `--exclude` | `PAT` | none | Exclude matches whose name or hash contains `PAT`. Repeatable. |
+| `--node` | `NODE_ID` | none | Remote node to search. |
+| `--no-relay` | none (switch) | off | Disable relay servers for a remote search. |
 
 Behaviour notes:
 
@@ -319,18 +312,18 @@ Failure shapes: no matches fails with `no matches found for: <queries>` (exit 1)
 id search <QUERIES>...
 ```
 
-| Flag                                                              | Argument                  | Default         | Meaning                                                        |
-| ----------------------------------------------------------------- | ------------------------- | --------------- | -------------------------------------------------------------- |
-| `--name`                                                          | none (switch)             | off             | Prefer name matches over hash matches.                         |
-| `--all` (visible aliases `--out`, `--export`, `--save`, `--full`) | none (switch)             | off             | Include all matches in the output.                             |
-| `--dir`                                                           | `DIR`                     | none            | Output directory for `--all`.                                  |
-| `--format`                                                        | `tag`, `group` or `union` | `tag`           | Output format (see the `--format` table above).                |
-| `--first`                                                         | `N` (optional)            | bare flag = `1` | Return only the first N matches. Conflicts with `--last`.      |
-| `--last`                                                          | `N` (optional)            | bare flag = `1` | Return only the last N matches. Conflicts with `--first`.      |
-| `--count`                                                         | none (switch)             | off             | Print the count of matches instead of the matches.             |
-| `--exclude`                                                       | `PAT`                     | none            | Exclude matches whose name or hash contains `PAT`. Repeatable. |
-| `--node`                                                          | `NODE_ID`                 | none            | Remote node to search.                                         |
-| `--no-relay`                                                      | none (switch)             | off             | Disable relay servers for a remote search.                     |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `--name` | none (switch) | off | Prefer name matches over hash matches. |
+| `--all` (visible aliases `--out`, `--export`, `--save`, `--full`) | none (switch) | off | Include all matches in the output. |
+| `--dir` | `DIR` | none | Output directory for `--all`. |
+| `--format` | `tag`, `group` or `union` | `tag` | Output format (see the `--format` table above). |
+| `--first` | `N` (optional) | bare flag = `1` | Return only the first N matches. Conflicts with `--last`. |
+| `--last` | `N` (optional) | bare flag = `1` | Return only the last N matches. Conflicts with `--first`. |
+| `--count` | none (switch) | off | Print the count of matches instead of the matches. |
+| `--exclude` | `PAT` | none | Exclude matches whose name or hash contains `PAT`. Repeatable. |
+| `--node` | `NODE_ID` | none | Remote node to search. |
+| `--no-relay` | none (switch) | off | Disable relay servers for a remote search. |
 
 Behaviour notes:
 
@@ -355,16 +348,16 @@ id view <QUERIES>...
 
 Alias: `view`.
 
-| Flag             | Argument       | Default         | Meaning                                                        |
-| ---------------- | -------------- | --------------- | -------------------------------------------------------------- |
-| `--name`         | none (switch)  | off             | Prefer name matches over hash matches.                         |
-| `--all`          | none (switch)  | off             | Output all matches instead of only the first.                  |
-| `-o`, `--output` | `FILE`         | stdout          | Write the matched content to `FILE` instead of stdout.         |
-| `--first`        | `N` (optional) | bare flag = `1` | Return only the first N matches. Conflicts with `--last`.      |
-| `--last`         | `N` (optional) | bare flag = `1` | Return only the last N matches. Conflicts with `--first`.      |
-| `--exclude`      | `PAT`          | none            | Exclude matches whose name or hash contains `PAT`. Repeatable. |
-| `--node`         | `NODE_ID`      | none            | Remote node to search.                                         |
-| `--no-relay`     | none (switch)  | off             | Disable relay servers for a remote search.                     |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `--name` | none (switch) | off | Prefer name matches over hash matches. |
+| `--all` | none (switch) | off | Output all matches instead of only the first. |
+| `-o`, `--output` | `FILE` | stdout | Write the matched content to `FILE` instead of stdout. |
+| `--first` | `N` (optional) | bare flag = `1` | Return only the first N matches. Conflicts with `--last`. |
+| `--last` | `N` (optional) | bare flag = `1` | Return only the last N matches. Conflicts with `--first`. |
+| `--exclude` | `PAT` | none | Exclude matches whose name or hash contains `PAT`. Repeatable. |
+| `--node` | `NODE_ID` | none | Remote node to search. |
+| `--no-relay` | none (switch) | off | Disable relay servers for a remote search. |
 
 Behaviour notes:
 
@@ -387,22 +380,22 @@ Failure shapes: no matches fails with `no matches found for: <queries>` (exit 1)
 id peek <QUERIES>...
 ```
 
-| Flag             | Argument       | Default         | Meaning                                                                      |
-| ---------------- | -------------- | --------------- | ---------------------------------------------------------------------------- |
-| `--name`         | none (switch)  | off             | Prefer name matches over hash matches.                                       |
-| `-n`, `--lines`  | `N`            | `5`             | Number of head and tail units to show. Zero is rejected by the value parser. |
-| `--head-only`    | none (switch)  | off             | Show only the head. Conflicts with `--tail-only`.                            |
-| `--tail-only`    | none (switch)  | off             | Show only the tail. Conflicts with `--head-only`.                            |
-| `--chars`        | none (switch)  | off             | Count by characters instead of lines. Conflicts with `--words`.              |
-| `--words`        | none (switch)  | off             | Count by words instead of lines. Conflicts with `--chars`.                   |
-| `-q`, `--quiet`  | none (switch)  | off             | Suppress the header banner; print content only.                              |
-| `-o`, `--output` | `FILE`         | stdout          | Write the preview to `FILE` instead of stdout.                               |
-| `--all`          | none (switch)  | off             | Peek all matches instead of only the first per query.                        |
-| `--first`        | `N` (optional) | bare flag = `1` | Return only the first N matches. Conflicts with `--last`.                    |
-| `--last`         | `N` (optional) | bare flag = `1` | Return only the last N matches. Conflicts with `--first`.                    |
-| `--exclude`      | `PAT`          | none            | Exclude matches whose name or hash contains `PAT`. Repeatable.               |
-| `--node`         | `NODE_ID`      | none            | Remote node to search.                                                       |
-| `--no-relay`     | none (switch)  | off             | Disable relay servers for a remote search.                                   |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `--name` | none (switch) | off | Prefer name matches over hash matches. |
+| `-n`, `--lines` | `N` | `5` | Number of head and tail units to show. Zero is rejected by the value parser. |
+| `--head-only` | none (switch) | off | Show only the head. Conflicts with `--tail-only`. |
+| `--tail-only` | none (switch) | off | Show only the tail. Conflicts with `--head-only`. |
+| `--chars` | none (switch) | off | Count by characters instead of lines. Conflicts with `--words`. |
+| `--words` | none (switch) | off | Count by words instead of lines. Conflicts with `--chars`. |
+| `-q`, `--quiet` | none (switch) | off | Suppress the header banner; print content only. |
+| `-o`, `--output` | `FILE` | stdout | Write the preview to `FILE` instead of stdout. |
+| `--all` | none (switch) | off | Peek all matches instead of only the first per query. |
+| `--first` | `N` (optional) | bare flag = `1` | Return only the first N matches. Conflicts with `--last`. |
+| `--last` | `N` (optional) | bare flag = `1` | Return only the last N matches. Conflicts with `--first`. |
+| `--exclude` | `PAT` | none | Exclude matches whose name or hash contains `PAT`. Repeatable. |
+| `--node` | `NODE_ID` | none | Remote node to search. |
+| `--no-relay` | none (switch) | off | Disable relay servers for a remote search. |
 
 Behaviour notes:
 
@@ -420,36 +413,6 @@ oats, honey
 ```
 
 Failure shapes: no matches fails with `no matches found for: <queries>` (exit 1). `--lines 0` is a value-parser error (exit 2). `--head-only` with `--tail-only`, `--chars` with `--words`, and `--first` with `--last` are clap conflicts (exit 2).
-
-## `compact`
-
-Run a one-shot retention pass over the local event store (`events.redb`), permanently reclaiming caller-declared live-class message bytes under a `CompactionPolicy` while preserving durable kinds, checkpoints, and each author's recent applied history (#2056, #5534). Compacted events keep their presence, applied verdict, and causal edges as residue in the `compacted` table. Source: `Command::Compact` in `pkgs/id/crates/id-cli/src/cli/mod.rs` and `pkgs/id/crates/id-cli/src/commands/compact.rs`.
-
-```
-id compact [--retain-recent <N>] [--redb] [--data-dir <DIR>] [--json]
-```
-
-| Flag              | Argument | Default | Meaning                                                                                                                |
-| ----------------- | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `--retain-recent` | `u32`    | `100`   | How many of each author's most recent applied events are always retained.                                              |
-| `--redb`          | switch   | off     | Compact all node `redb` store files in place using `redb::Database::compact()`.                                        |
-| `--data-dir`      | `DIR`    | `.`     | Node data directory to compact when `--redb` is set (defaults to `.`).                                                 |
-| `--json`          | switch   | off     | Print one JSON object (with `command` first, or a pretty-printed redb report with `--redb`) instead of a summary line. |
-
-Behaviour notes:
-
-- The node-wide default live class is `CHAT_MESSAGE_KIND`; retention is opt-in, so any kind not declared live by the policy is retained.
-- Default output prints `compact reclaimed=<N> retain_recent=<N> live_kind=<KIND>`.
-- With `--redb`, `id compact` compacts all `.redb` stores under `--data-dir` (default `.`) in place and prints `compact redb stores=<N> before=<BYTES> after=<BYTES> reclaimed=<BYTES>` (or pretty-printed JSON with `--json`).
-- Local-only: the store directory admits one opener, so `id compact` fails clearly (exit 1) if `id serve` currently holds the store lock rather than blocking on it.
-
-Worked example:
-
-```
-$ id compact
-$ id compact --retain-recent 50 --json
-$ id compact --redb --data-dir ./data --json
-```
 
 ## Exit behaviour for this chapter
 

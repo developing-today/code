@@ -124,9 +124,6 @@ ses_*/*.json
 **/ses_*/*.json
 .opencode/plugin/subtask2/logs/*.log
 .opencode/worktrees/
-# Lane worktrees inside the primary clone are other checkouts, never
-# strays for pm-git-sync's quarantine move to swallow (#32978).
-.worktrees/
 .iroh*
 .id-worlds/
 .identity.db
@@ -137,7 +134,6 @@ events.redb.tmp
 groups.jsonl
 test.*
 !pkgs/mcpx/scripts/test.sh
-!pkgs/bedside-and-away/external/test.mjs
 pkgs/roc/platforms/rust-basic-cli
 codedb.snapshot
 **/codedb.snapshot
@@ -207,17 +203,3 @@ pkgs/id/examples/zig-counter/zig-out/
 # dirty-tree refusal fire permanently (#5562). Root-anchored so only the
 # repo-root cache is ignored.
 /.cache/
-
-# Root screenshots are ad-hoc captures, not repo artefacts (#19281).
-/screenshot*.png
-
-# Machine-local convenience symlinks into the OpenCode worktree root. They
-# were committed by accident pointing at an absolute /home/user path, so on
-# any other host (and in CI, and in the flake source) they dangle. Tools that
-# recurse (statix, formatters) also followed them into the worktree tree.
-# Keep the convenience path locally, never in git.
-/worktrees
-/pkgs/id/worktrees
-
-# Developer-local Cargo overrides (see .cargo/config.toml, #27013)
-/.cargo/local.toml

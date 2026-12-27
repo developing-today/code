@@ -125,29 +125,12 @@ pub const SESSION_NONCE_BYTES: usize = 16;
 /// A position in a world's replicated journal: how many entries the chain
 /// has absorbed, and the rolling digest over their exact bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ReplicationCursor {
     /// Number of journal entries absorbed into the chain so far.
     pub ordinal: u64,
     /// Rolling BLAKE3 digest over the absorbed entry bytes, seeded by
     /// [`chain_base_cursor`].
     pub digest: [u8; 32],
-}
-
-impl ReplicationCursor {
-    /// Whether this cursor sits at the chain base (zero journal entries
-    /// absorbed so far).
-    #[must_use]
-    pub const fn is_base(&self) -> bool {
-        self.ordinal == 0
-    }
-
-    /// Number of journal entries by which `self` is ahead of `other`, or
-    /// `None` if `self` trails `other`.
-    #[must_use]
-    pub const fn entries_ahead_of(&self, other: &Self) -> Option<u64> {
-        self.ordinal.checked_sub(other.ordinal)
-    }
 }
 
 /// The chain base for one world's journal under one source and header
@@ -286,32 +269,9 @@ pub enum ReplicationKind {
     Terminal,
 }
 
-impl ReplicationKind {
-    /// Whether frames of this kind carry journal entries that advance the
-    /// replication cursor (`Snapshot` or `Tail`).
-    #[must_use]
-    pub const fn carries_journal_entries(self) -> bool {
-        matches!(self, Self::Snapshot | Self::Tail)
-    }
-
-    /// Whether frames of this kind carry sidecar chunks bound to an
-    /// already-reached cursor (`Directory` or `Module`).
-    #[must_use]
-    pub const fn is_sidecar_chunk(self) -> bool {
-        matches!(self, Self::Directory | Self::Module)
-    }
-
-    /// Whether this frame is the batch commit marker (`Terminal`).
-    #[must_use]
-    pub const fn is_terminal(self) -> bool {
-        matches!(self, Self::Terminal)
-    }
-}
-
 /// The unsigned replication envelope. Every field is bound by the
 /// signature in [`SignedReplicationEnvelope`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ReplicationEnvelope {
     /// Envelope contract version; must equal
     /// [`REPLICATION_ENVELOPE_VERSION`].
@@ -646,9 +606,6 @@ fn validate_payload_journal_header(envelope: &ReplicationEnvelope) -> Result<(),
                     &envelope.source,
                     envelope.header_version,
                 );
-            if starts_at_base && !entries.first().is_some_and(|entry| header_matches(entry)) {
-                return Err(ReplicationError::InvalidJournalHeader);
-            }
             for (idx, entry) in entries.iter().enumerate() {
                 if !is_created(entry) {
                     continue;
@@ -785,7 +742,6 @@ fn validate_envelope_local(envelope: &ReplicationEnvelope) -> Result<(), Replica
 /// replication stream actually carries (as the payload of the transport
 /// framing, see [`crate::frames`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SignedReplicationEnvelope {
     /// The envelope; every field is signed.
     pub envelope: ReplicationEnvelope,
@@ -1042,29 +998,6 @@ impl ReplicationTracker {
             session_nonce,
             header_version,
             cursor: chain_base_cursor(world_id, &pinned_source, header_version),
-            last_frame_digest: [0; 32],
-        })
-    }
-
-    /// Resume a tail-only session from a cursor recomputed from a
-    /// committed journal under this exact world/source/header. Callers
-    /// must not accept a cursor supplied by an untrusted peer.
-    pub(crate) fn resume_from_verified_cursor(
-        world_id: &str,
-        pinned_source: [u8; 32],
-        header_version: u32,
-        session_nonce: [u8; SESSION_NONCE_BYTES],
-        cursor: ReplicationCursor,
-    ) -> Result<Self, ReplicationError> {
-        if !(JOURNAL_VERSION..=MAX_JOURNAL_VERSION).contains(&header_version) {
-            return Err(ReplicationError::UnsupportedJournalVersion(header_version));
-        }
-        Ok(Self {
-            world_id: world_id.to_string(),
-            pinned_source,
-            session_nonce,
-            header_version,
-            cursor,
             last_frame_digest: [0; 32],
         })
     }
@@ -1515,7 +1448,7 @@ mod tests {
             .unwrap();
         let committed = receiver.accept(&terminal_bytes).unwrap();
         assert_eq!(committed.kind, ReplicationKind::Terminal);
-        assert_eq!(committed.payload, [] as [u8; 0]);
+        assert!(committed.payload.is_empty());
     }
 
     #[test]
@@ -2348,48 +2281,6 @@ mod tests {
         assert_eq!(receiver.cursor(), reached);
     }
 
-    #[test]
-    fn base_starting_tail_requires_matching_journal_header() {
-        let key = signing_key(1);
-        let source = source_of(&key);
-        let base = chain_base_cursor(WORLD, &source, 1);
-        let good = entry_payload();
-        let first_line_end = good.iter().position(|byte| *byte == b'\n').unwrap() + 1;
-
-        let headerless = good[first_line_end..].to_vec();
-        let foreign = journal_entry_line(&JournalEntry::Created {
-            world_id: "other-world".to_string(),
-            version: 1,
-        });
-        let wrong_version = journal_entry_line(&JournalEntry::Created {
-            world_id: WORLD.to_string(),
-            version: 2,
-        });
-
-        for payload in [headerless, foreign, wrong_version] {
-            let mut receiver = tracker(&key);
-            let frame = signed_tail_bypass(&key, base, [0; 32], payload);
-            assert_eq!(
-                receiver.accept(&frame),
-                Err(ReplicationError::InvalidJournalHeader)
-            );
-            assert_eq!(receiver.cursor(), base);
-        }
-
-        // Only a tail at the chain base carries entry zero. Once a valid
-        // snapshot has advanced the cursor, later tails may omit Created.
-        let mut receiver = tracker(&key);
-        let snapshot = signed_snapshot(&key, 1, [0; 32], good);
-        receiver.accept(&snapshot).unwrap();
-        let reached = receiver.cursor();
-        let mid_journal = journal_entry_line(&JournalEntry::CapsGranted {
-            granted: vec!["chat".to_string()],
-        });
-        let tail = signed_tail(&key, reached, frame_digest(&snapshot), mid_journal);
-        assert_eq!(receiver.accept(&tail).unwrap().kind, ReplicationKind::Tail);
-        assert!(receiver.cursor().ordinal > reached.ordinal);
-    }
-
     /// A payload mixing the version-1 entries with one entry that
     /// requires journal version 10 (a portal grant).
     fn over_version_payload() -> Vec<u8> {
@@ -2629,222 +2520,5 @@ mod tests {
         let env = ReplicationEnvelope::snapshot(WORLD, source, 2, NONCE, [0; 32], payload.clone())
             .unwrap();
         assert!(SignedReplicationEnvelope::sign(env, &key).is_none());
-    }
-
-    fn kind_strategy() -> impl Strategy<Value = ReplicationKind> {
-        proptest::sample::select(vec![
-            ReplicationKind::Snapshot,
-            ReplicationKind::Tail,
-            ReplicationKind::Directory,
-            ReplicationKind::Module,
-            ReplicationKind::Terminal,
-        ])
-    }
-
-    /// A payload shape: empty, a journal with or without its header (at
-    /// the frame's version or another), entries past the frame's version,
-    /// an unterminated line, or arbitrary bytes.
-    fn payload_for(shape: u8, header_version: u32, junk: &[u8]) -> Vec<u8> {
-        match shape {
-            0 => Vec::new(),
-            1 => entry_payload_with_version(header_version),
-            2 => entry_payload_with_version(header_version.wrapping_add(1)),
-            3 => journal_entry_line(&JournalEntry::CapsGranted {
-                granted: vec!["chat".to_string()],
-            }),
-            4 => over_version_payload(),
-            5 => b"{\"not\":\"terminated\"}".to_vec(),
-            _ => junk.to_vec(),
-        }
-    }
-
-    /// The receiver state the envelope claims to continue: same world,
-    /// pinned source, session, header version, chain cursor and frame
-    /// chain head. Every receiver-state rule `accept` applies is then
-    /// satisfied, so only envelope-local rules can refuse the frame.
-    fn receiver_for(envelope: &ReplicationEnvelope) -> ReplicationTracker {
-        ReplicationTracker {
-            world_id: envelope.world_id.clone(),
-            pinned_source: envelope.source,
-            session_nonce: envelope.session_nonce,
-            header_version: envelope.header_version,
-            cursor: envelope.cursor_before,
-            last_frame_digest: envelope.prev_frame_digest,
-        }
-    }
-
-    proptest! {
-        #![proptest_config(ProptestConfig::with_cases(256))]
-
-        /// #6487 / #6469: `sign` hands out a frame only for its own
-        /// source and only for an envelope every receiver in the state the
-        /// envelope continues accepts; and an envelope it refuses for its
-        /// own source is refused by that receiver with the same rule.
-        #[test]
-        fn signed_envelopes_are_frames_the_receiver_accepts(
-            kind in kind_strategy(),
-            envelope_version in prop_oneof![
-                Just(REPLICATION_ENVELOPE_VERSION),
-                any::<u8>(),
-            ],
-            header_version in prop_oneof![
-                Just(0u32),
-                JOURNAL_VERSION..=MAX_JOURNAL_VERSION,
-                Just(MAX_JOURNAL_VERSION + 1),
-            ],
-            payload_shape in 0u8..7,
-            junk in proptest::collection::vec(any::<u8>(), 0..24),
-            cursor_shape in 0u8..3,
-            other_cursor in (0u64..4, any::<[u8; 32]>()),
-            after_shape in 0u8..3,
-            digest_matches in prop_oneof![3 => Just(true), 1 => Just(false)],
-            prev_frame_digest in any::<[u8; 32]>(),
-            signer_is_source in prop_oneof![3 => Just(true), 1 => Just(false)],
-        ) {
-            let source_key = signing_key(1);
-            let key = if signer_is_source { signing_key(1) } else { signing_key(2) };
-            let source = source_of(&source_key);
-            let payload = payload_for(payload_shape, header_version, &junk);
-            let cursor_before = match cursor_shape {
-                0 => chain_base_cursor(WORLD, &source, header_version),
-                1 => chain_base_cursor(WORLD, &source, header_version.wrapping_add(1)),
-                _ => ReplicationCursor {
-                    ordinal: other_cursor.0,
-                    digest: other_cursor.1,
-                },
-            };
-            let chained = chain_payload(cursor_before, &payload).unwrap_or(cursor_before);
-            let cursor_after = match after_shape {
-                0 => chained,
-                1 => cursor_before,
-                _ => ReplicationCursor {
-                    ordinal: chained.ordinal + 1,
-                    digest: chained.digest,
-                },
-            };
-            let mut payload_digest_bytes = payload_digest(&payload);
-            if !digest_matches {
-                payload_digest_bytes[0] ^= 1;
-            }
-            let envelope = ReplicationEnvelope {
-                version: envelope_version,
-                world_id: WORLD.to_string(),
-                source,
-                header_version,
-                kind,
-                session_nonce: NONCE,
-                cursor_before,
-                cursor_after,
-                prev_frame_digest,
-                payload_digest: payload_digest_bytes,
-                payload,
-            };
-            let local = validate_envelope_local(&envelope);
-
-            match SignedReplicationEnvelope::sign(envelope.clone(), &key) {
-                Some(signed) => {
-                    prop_assert!(signer_is_source, "signed for a key that is not the source");
-                    prop_assert_eq!(&local, &Ok(()));
-                    prop_assert_eq!(signed.verify_signature(), Ok(()));
-                    let frame = signed
-                        .encode_frame()
-                        .map_err(|err| TestCaseError::fail(format!("encode: {err}")))?;
-                    let decoded = SignedReplicationEnvelope::decode_frame(&frame);
-                    prop_assert_eq!(decoded.as_ref(), Some(&signed));
-                    let mut receiver = receiver_for(&envelope);
-                    let accepted = receiver.accept(&frame).map_err(|err| {
-                        TestCaseError::fail(format!("receiver refused a signed frame: {err:?}"))
-                    })?;
-                    prop_assert_eq!(accepted.kind, kind);
-                    prop_assert_eq!(accepted.cursor_after, envelope.cursor_after);
-                    prop_assert_eq!(receiver.cursor(), envelope.cursor_after);
-                    prop_assert_eq!(receiver.last_frame_digest, frame_digest(&frame));
-                }
-                None if !signer_is_source => {}
-                None => {
-                    let rule = local.clone().err().ok_or_else(|| {
-                        TestCaseError::fail("refused an envelope every local rule accepts")
-                    })?;
-                    let frame = sign_bypass(envelope.clone(), &source_key);
-                    let mut receiver = receiver_for(&envelope);
-                    let before = (receiver.cursor(), receiver.last_frame_digest);
-                    prop_assert_eq!(receiver.accept(&frame).err(), Some(rule));
-                    prop_assert_eq!((receiver.cursor(), receiver.last_frame_digest), before);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn replication_cursor_and_kind_introspection_helpers() {
-        let key = signing_key(7);
-        let source = source_of(&key);
-        let base = chain_base_cursor(WORLD, &source, JOURNAL_VERSION);
-        assert!(base.is_base());
-        assert_eq!(base.entries_ahead_of(&base), Some(0));
-
-        let next = advance_cursor(base, b"{\"entry\":1}\n");
-        let after = advance_cursor(next, b"{\"entry\":2}\n");
-        assert!(!next.is_base());
-        assert_eq!(after.entries_ahead_of(&base), Some(2));
-        assert_eq!(after.entries_ahead_of(&next), Some(1));
-        assert_eq!(next.entries_ahead_of(&after), None);
-
-        assert!(ReplicationKind::Snapshot.carries_journal_entries());
-        assert!(ReplicationKind::Tail.carries_journal_entries());
-        assert!(!ReplicationKind::Directory.carries_journal_entries());
-        assert!(!ReplicationKind::Module.carries_journal_entries());
-        assert!(!ReplicationKind::Terminal.carries_journal_entries());
-
-        assert!(ReplicationKind::Directory.is_sidecar_chunk());
-        assert!(ReplicationKind::Module.is_sidecar_chunk());
-        assert!(!ReplicationKind::Snapshot.is_sidecar_chunk());
-        assert!(!ReplicationKind::Tail.is_sidecar_chunk());
-        assert!(!ReplicationKind::Terminal.is_sidecar_chunk());
-
-        assert!(ReplicationKind::Terminal.is_terminal());
-        assert!(!ReplicationKind::Tail.is_terminal());
-    }
-
-    #[test]
-    fn replication_serde_types_reject_unknown_fields() {
-        let key = signing_key(7);
-        let source = source_of(&key);
-        let base = chain_base_cursor(WORLD, &source, JOURNAL_VERSION);
-        let frame = signed_tail(&key, base, [0; 32], entry_payload());
-        let signed = SignedReplicationEnvelope::decode_frame(&frame).unwrap();
-
-        let mut cursor_val = serde_json::to_value(base).unwrap();
-        assert_eq!(
-            serde_json::from_value::<ReplicationCursor>(cursor_val.clone()).unwrap(),
-            base
-        );
-        cursor_val
-            .as_object_mut()
-            .unwrap()
-            .insert("unexpected".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<ReplicationCursor>(cursor_val).is_err());
-
-        let mut env_val = serde_json::to_value(&signed.envelope).unwrap();
-        assert_eq!(
-            serde_json::from_value::<ReplicationEnvelope>(env_val.clone()).unwrap(),
-            signed.envelope
-        );
-        env_val
-            .as_object_mut()
-            .unwrap()
-            .insert("shadow_source".to_owned(), serde_json::json!("spoof"));
-        assert!(serde_json::from_value::<ReplicationEnvelope>(env_val).is_err());
-
-        let mut signed_val = serde_json::to_value(&signed).unwrap();
-        assert_eq!(
-            serde_json::from_value::<SignedReplicationEnvelope>(signed_val.clone()).unwrap(),
-            signed
-        );
-        signed_val
-            .as_object_mut()
-            .unwrap()
-            .insert("unauthenticated_ext".to_owned(), serde_json::json!(1));
-        assert!(serde_json::from_value::<SignedReplicationEnvelope>(signed_val).is_err());
     }
 }

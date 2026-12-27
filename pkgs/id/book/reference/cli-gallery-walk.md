@@ -1,12 +1,12 @@
-# Gallery, registry, match-audit and walk
+# Gallery, match-audit and walk
 
-Source: `pkgs/id/crates/id-cli/src/cli/gallery.rs`, `pkgs/id/crates/id-cli/src/cli/registry.rs`, `pkgs/id/crates/id-cli/src/cli/match_audit.rs`, `pkgs/id/crates/id-cli/src/cli/walk.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/gallery.rs — provenance only; this chapter is complete without following it.
+Source: `pkgs/id/crates/id-cli/src/cli/gallery.rs`, `pkgs/id/crates/id-cli/src/cli/match_audit.rs`, `pkgs/id/crates/id-cli/src/cli/walk.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/crates/id-cli/src/cli/gallery.rs — provenance only; this chapter is complete without following it.
 
-Four command groups share this chapter. `id gallery` administers the program gallery directory that `id serve --gallery-dir` serves. `id registry` browses, searches and inspects worlds from local signed registry lists. `id match-audit` exports and verifies tic-tac-toe match logs. `id walk` is the walking skeleton: stored nodes, signed records at `id://` addresses, sync between two nodes, and conflict reports.
+Three unrelated command groups share this chapter. `id gallery` administers the program gallery directory that `id serve --gallery-dir` serves. `id match-audit` exports and verifies tic-tac-toe match logs. `id walk` is the walking skeleton: stored nodes, signed records at `id://` addresses, sync between two nodes, and conflict reports.
 
 Exit behaviour, all commands in this chapter unless a command states otherwise: success exits `0`; a handler error prints `Error: <message>` to stderr and exits `1`; a clap parse error (unknown subcommand or flag, missing required argument, conflicting flags, bad value) prints the error and usage to stderr and exits `2`.
 
-Feature gating differs per group. `id gallery`, `id registry` and `id walk` are not feature-gated: all three work in every build, including a `--no-default-features` build. `id match-audit` parses in every build but needs `sandbox-exec` at dispatch: without it, it fails with `this build has no sandbox-exec support`, exit `1` — the same discoverable-command pattern as `id world`, which needs `world-state` (disagreement CLI-10, resolved; see [World commands: joining and playing](cli-worlds.md)).
+Feature gating differs per group. `id gallery` and `id walk` are not feature-gated: both work in every build, including a `--no-default-features` build. `id match-audit` parses in every build but needs the `sandbox` cargo feature at dispatch: in a build without `sandbox` it fails with `this build has no sandbox support`, exit `1` — the same parse-everywhere, fail-at-dispatch pattern as `id world`, which parses without its feature and fails only at runtime (disagreement CLI-10, resolved; see [World commands: joining and playing](cli-worlds.md)).
 
 ## `gallery`
 
@@ -14,8 +14,8 @@ Feature gating differs per group. `id gallery`, `id registry` and `id walk` are 
 id gallery --dir <DIR> <SUBCOMMAND>
 ```
 
-| Flag    | Argument       | Default                         | Meaning                                                                                                                                                                                                              |
-| ------- | -------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
 | `--dir` | directory path | required (env `ID_GALLERY_DIR`) | The gallery directory: the one `serve --gallery-dir` serves (see [serve and publications](cli-serve.md)). It is a flag on the `gallery` parent, given before the subcommand. Environment fallback: `ID_GALLERY_DIR`. |
 
 Behaviour common to all gallery subcommands: the subcommands edit the directory on disk. A running server reads the directory when it starts, so restart the server to serve a change. Admission is this endpoint's policy only: a removed record keeps verifying, keeps its bundle file here, and stays listed on any other host. Every removal, refusal and reinstatement is appended to the public transparency list.
@@ -32,11 +32,11 @@ Stops listing a record here and writes the removal to the public transparency li
 id gallery --dir <DIR> remove <CONTENT_HASH> --reason <REASON> [--note <TEXT>]
 ```
 
-| Flag             | Argument                                 | Default             | Meaning                                                                                                                                                    |
-| ---------------- | ---------------------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<CONTENT_HASH>` | 64 hex characters                        | required positional | The record's content hash.                                                                                                                                 |
-| `--reason`       | `illegal_content\|malware\|spam\|policy` | required            | The reason class for the transparency entry. The parser also accepts the hyphen spelling `illegal-content`. Omitting `--reason` is a clap error, exit `2`. |
-| `--note`         | text                                     | — (none)            | A short public note for the transparency list.                                                                                                             |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `<CONTENT_HASH>` | 64 hex characters | required positional | The record's content hash. |
+| `--reason` | `illegal_content\|malware\|spam\|policy` | required | The reason class for the transparency entry. The parser also accepts the hyphen spelling `illegal-content`. Omitting `--reason` is a clap error, exit `2`. |
+| `--note` | text | — (none) | A short public note for the transparency list. |
 
 Example:
 
@@ -56,11 +56,11 @@ Refuses a record waiting for review, publicly. The refusal goes on the transpare
 id gallery --dir <DIR> refuse <CONTENT_HASH> --reason <REASON> [--note <TEXT>]
 ```
 
-| Flag             | Argument                                 | Default             | Meaning                                                                                                     |
-| ---------------- | ---------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `<CONTENT_HASH>` | 64 hex characters                        | required positional | The record's content hash.                                                                                  |
-| `--reason`       | `illegal_content\|malware\|spam\|policy` | required            | The reason class for the transparency entry. The parser also accepts the hyphen spelling `illegal-content`. |
-| `--note`         | text                                     | — (none)            | A short public note for the transparency list.                                                              |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `<CONTENT_HASH>` | 64 hex characters | required positional | The record's content hash. |
+| `--reason` | `illegal_content\|malware\|spam\|policy` | required | The reason class for the transparency entry. The parser also accepts the hyphen spelling `illegal-content`. |
+| `--note` | text | — (none) | A short public note for the transparency list. |
 
 Example:
 
@@ -80,10 +80,10 @@ Reverses a removal or refusal (an appeal upheld) and lists the record again. The
 id gallery --dir <DIR> reinstate <CONTENT_HASH> [--note <TEXT>]
 ```
 
-| Flag             | Argument          | Default             | Meaning                                        |
-| ---------------- | ----------------- | ------------------- | ---------------------------------------------- |
-| `<CONTENT_HASH>` | 64 hex characters | required positional | The record's content hash.                     |
-| `--note`         | text              | — (none)            | A short public note for the transparency list. |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `<CONTENT_HASH>` | 64 hex characters | required positional | The record's content hash. |
+| `--note` | text | — (none) | A short public note for the transparency list. |
 
 Example:
 
@@ -103,8 +103,8 @@ Lists a record waiting for review. Under the `reviewed` posture (see `gallery po
 id gallery --dir <DIR> approve <CONTENT_HASH>
 ```
 
-| Flag             | Argument          | Default             | Meaning                    |
-| ---------------- | ----------------- | ------------------- | -------------------------- |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
 | `<CONTENT_HASH>` | 64 hex characters | required positional | The record's content hash. |
 
 This subcommand takes no flags of its own.
@@ -126,8 +126,8 @@ Shows the records waiting for review.
 id gallery --dir <DIR> pending
 ```
 
-| Flag    | Argument       | Default                         | Meaning                                                         |
-| ------- | -------------- | ------------------------------- | --------------------------------------------------------------- |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
 | `--dir` | directory path | required (env `ID_GALLERY_DIR`) | The parent `gallery` flag; the only flag this subcommand takes. |
 
 Example:
@@ -146,8 +146,8 @@ Shows the transparency list: every removal, refusal and reinstatement, in order,
 id gallery --dir <DIR> transparency
 ```
 
-| Flag    | Argument       | Default                         | Meaning                                                         |
-| ------- | -------------- | ------------------------------- | --------------------------------------------------------------- |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
 | `--dir` | directory path | required (env `ID_GALLERY_DIR`) | The parent `gallery` flag; the only flag this subcommand takes. |
 
 Example:
@@ -166,8 +166,8 @@ Sets the admission posture.
 id gallery --dir <DIR> posture <open|reviewed>
 ```
 
-| Flag        | Argument         | Default             | Meaning                                                                                                                                                               |
-| ----------- | ---------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
 | `<POSTURE>` | `open\|reviewed` | required positional | `open`: every verified record is listed until it is removed. `reviewed`: a record is listed once the operator approves it. Any other value is a clap error, exit `2`. |
 
 Behaviour: the gallery's default posture, before any operator ruling is stored, is `open`. Switching posture changes what is listed at once, because a record's visibility is computed from the posture, the approvals and the transparency list.
@@ -188,10 +188,10 @@ States, or withdraws, the response time published for one reason class.
 id gallery --dir <DIR> response-hours <REASON> [HOURS]
 ```
 
-| Flag       | Argument                                 | Default             | Meaning                                                                                               |
-| ---------- | ---------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------- |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
 | `<REASON>` | `illegal_content\|malware\|spam\|policy` | required positional | The reason class the statement covers. The parser also accepts the hyphen spelling `illegal-content`. |
-| `[HOURS]`  | integer                                  | — (none)            | The published response time in hours. Omit it to withdraw the statement for that reason class.        |
+| `[HOURS]` | integer | — (none) | The published response time in hours. Omit it to withdraw the statement for that reason class. |
 
 Example — publish a 24-hour response statement for malware, then withdraw it:
 
@@ -210,11 +210,11 @@ Sets the operator's own tags for a program or an author. Tags are operator speec
 id gallery --dir <DIR> tag [TAGS]... [--program <HASH> | --author <KEY>]
 ```
 
-| Flag        | Argument          | Default                             | Meaning                                                                                                             |
-| ----------- | ----------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `[TAGS]...` | tag strings       | — (none)                            | The tags to set, in the portable form: lower-case letters, digits and `-`. Giving no tags clears the target's tags. |
-| `--program` | 64 hex characters | required unless `--author` is given | A program's content hash. Conflicts with `--author`.                                                                |
-| `--author`  | public key        | — (none)                            | An author's public key. Conflicts with `--program`.                                                                 |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `[TAGS]...` | tag strings | — (none) | The tags to set, in the portable form: lower-case letters, digits and `-`. Giving no tags clears the target's tags. |
+| `--program` | 64 hex characters | required unless `--author` is given | A program's content hash. Conflicts with `--author`. |
+| `--author` | public key | — (none) | An author's public key. Conflicts with `--program`. |
 
 Example — tag a toy program, then clear its tags:
 
@@ -227,35 +227,9 @@ $ id gallery --dir ./toy-gallery tag \
 
 Failures: giving neither `--program` nor `--author` is a clap error, exit `2` (the handler's form of the same refusal is `name a --program or an --author`). Giving both is a clap error, exit `2`. A malformed program hash fails with `invalid hash: expected 64 hex characters`, exit `1`.
 
-### `gallery tombstone`
-
-Verifies and applies a signed program tombstone JSON file (`SignedProgramTombstone`).
-
-```
-id gallery --dir <DIR> tombstone <FILE>
-```
-
-Reads at most `MAX_SIGNED_TOMBSTONE_FILE_BYTES`, rejects duplicate JSON keys via `id_core::json_unique::from_slice_without_duplicate_keys`, verifies the signature, and prints `{"updated": <bool>, "tombstone": <SignedProgramTombstone>}`.
-
-### `gallery tombstones`
-
-Prints the JSON array of all verified signed program tombstones held by this gallery.
-
-```
-id gallery --dir <DIR> tombstones
-```
-
-### `gallery sync-tombstones`
-
-Loads verified signed program tombstones from `<FROM_DIR>/operator/tombstones.jsonl` using this gallery's trusted tombstone keys and merges them into `<DIR>`. Fails loudly if `<FROM_DIR>` is not a directory. Prints `{"synced": <count>}`.
-
-```
-id gallery --dir <DIR> sync-tombstones <FROM_DIR>
-```
-
 ## `match-audit`
 
-Exports and verifies match-audit v0 logs for tic-tac-toe. The whole command needs the `sandbox-exec` cargo feature at dispatch; see the gating note at the top of this chapter.
+Exports and verifies match-audit v0 logs for tic-tac-toe. The whole command needs the `sandbox` cargo feature at dispatch; see the gating note at the top of this chapter.
 
 ### `match-audit export-tic-tac-toe`
 
@@ -265,8 +239,8 @@ Exports a reference tic-tac-toe transcript using synthetic demo keys, as a binar
 id match-audit export-tic-tac-toe --output <FILE>
 ```
 
-| Flag       | Argument  | Default  | Meaning                                                                      |
-| ---------- | --------- | -------- | ---------------------------------------------------------------------------- |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
 | `--output` | file path | required | Write the binary v0 log to this path. Omitting it is a clap error, exit `2`. |
 
 Example:
@@ -275,7 +249,7 @@ Example:
 $ id match-audit export-tic-tac-toe --output ./toy-match.log
 ```
 
-Failures: an unwritable output path fails the command, exit `1`. In a build without `sandbox-exec` the command fails at dispatch with `this build has no sandbox-exec support`, exit `1`.
+Failures: an unwritable output path fails the command, exit `1`. In a build without the `sandbox` feature the command fails at dispatch with `this build has no sandbox support`, exit `1`.
 
 ### `match-audit verify`
 
@@ -285,8 +259,8 @@ Verifies a v0 log against the pinned bundled tic-tac-toe program.
 id match-audit verify <LOG>
 ```
 
-| Flag    | Argument  | Default             | Meaning                                                        |
-| ------- | --------- | ------------------- | -------------------------------------------------------------- |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
 | `<LOG>` | file path | required positional | Binary match-audit v0 log, as written by `export-tic-tac-toe`. |
 
 Example:
@@ -295,7 +269,7 @@ Example:
 $ id match-audit verify ./toy-match.log
 ```
 
-Failures: a log that does not verify against the pinned program fails the command, exit `1`. A missing log file fails the command, exit `1`. In a build without `sandbox-exec` the command fails at dispatch with `this build has no sandbox-exec support`, exit `1`.
+Failures: a log that does not verify against the pinned program fails the command, exit `1`. A missing log file fails the command, exit `1`. In a build without the `sandbox` feature the command fails at dispatch with `this build has no sandbox support`, exit `1`.
 
 ## `walk`
 
@@ -313,10 +287,10 @@ Creates a walk node in a directory.
 id walk init <DIR> --name <NAME>
 ```
 
-| Flag     | Argument       | Default             | Meaning                                                                                                                                        |
-| -------- | -------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<DIR>`  | directory path | required positional | The node directory.                                                                                                                            |
-| `--name` | string         | required            | The node's name: the resolver name in the addresses it mints, and the source label on what it produces. Omitting it is a clap error, exit `2`. |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `<DIR>` | directory path | required positional | The node directory. |
+| `--name` | string | required | The node's name: the resolver name in the addresses it mints, and the source label on what it produces. Omitting it is a clap error, exit `2`. |
 
 Behaviour: re-running `init` on an existing node keeps its records. The recorded name must match the `--name` given.
 
@@ -336,12 +310,12 @@ Writes a signed record (a note) on a node, and prints the record's `id://` addre
 id walk write <DIR> --as <alice|bob> --text <TEXT> [--parent <HEX>]...
 ```
 
-| Flag       | Argument       | Default                  | Meaning                                                                                                                                                                          |
-| ---------- | -------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `<DIR>`    | directory path | required positional      | The node directory.                                                                                                                                                              |
-| `--as`     | `alice\|bob`   | required                 | The demo writer signing the record. Writers are demo keys derived from the name; `alice` and `bob` are the two demo writers. The flag is spelled `--as`.                         |
-| `--text`   | text           | required                 | The note's text.                                                                                                                                                                 |
-| `--parent` | hex event ID   | the node's current heads | A parent version the record follows; repeatable. Omitting it follows the node's current heads for the demo graph. Naming two or more parents resolves the conflict between them. |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `<DIR>` | directory path | required positional | The node directory. |
+| `--as` | `alice\|bob` | required | The demo writer signing the record. Writers are demo keys derived from the name; `alice` and `bob` are the two demo writers. The flag is spelled `--as`. |
+| `--text` | text | required | The note's text. |
+| `--parent` | hex event ID | the node's current heads | A parent version the record follows; repeatable. Omitting it follows the node's current heads for the demo graph. Naming two or more parents resolves the conflict between them. |
 
 Example — Alice writes a toy note, then Bob writes a follow-up:
 
@@ -362,9 +336,9 @@ Reads the record an `id://` address names, from a node's store. The address may 
 id walk read <DIR> <ADDRESS>
 ```
 
-| Flag        | Argument          | Default             | Meaning                                  |
-| ----------- | ----------------- | ------------------- | ---------------------------------------- |
-| `<DIR>`     | directory path    | required positional | The node directory.                      |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `<DIR>` | directory path | required positional | The node directory. |
 | `<ADDRESS>` | `id://...` string | required positional | The address, as printed by `walk write`. |
 
 Example:
@@ -385,8 +359,8 @@ Shows a node's heads and conflict reports for the demo graph.
 id walk reports <DIR>
 ```
 
-| Flag    | Argument       | Default             | Meaning                                                                 |
-| ------- | -------------- | ------------------- | ----------------------------------------------------------------------- |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
 | `<DIR>` | directory path | required positional | The node directory. This command takes no flags beyond this positional. |
 
 Example:
@@ -405,9 +379,9 @@ Serves a node: answers federation exchanges from its directory until interrupted
 id walk serve <DIR>
 ```
 
-| Flag    | Argument       | Default             | Meaning                                                                                                     |
-| ------- | -------------- | ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `<DIR>` | directory path | required positional | The node directory. This command takes no flags beyond this positional. It runs until interrupted (Ctrl+C). |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `<DIR>` | directory path | required positional | The node directory. This command takes no flags beyond this positional. | It runs until interrupted (Ctrl+C).
 
 Example:
 
@@ -425,10 +399,10 @@ Runs one exchange from a node to a serving peer, and persists what the node admi
 id walk sync <DIR> --peer <TOKEN>
 ```
 
-| Flag     | Argument       | Default             | Meaning                                                                                                                     |
-| -------- | -------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `<DIR>`  | directory path | required positional | The node directory.                                                                                                         |
-| `--peer` | peer token     | required            | The peer token printed by the peer's `walk serve`: `<endpoint-id>@<socket-address>`. Omitting it is a clap error, exit `2`. |
+| Flag | Argument | Default | Meaning |
+|---|---|---|---|
+| `<DIR>` | directory path | required positional | The node directory. |
+| `--peer` | peer token | required | The peer token printed by the peer's `walk serve`: `<endpoint-id>@<socket-address>`. Omitting it is a clap error, exit `2`. |
 
 Example — sync toy node B from the toy node A that is serving (the token is the invented one printed by that serve):
 
@@ -437,59 +411,3 @@ $ id walk sync ./toy-node-b --peer toy-endpoint-id@127.0.0.1:41001
 ```
 
 Failures: an unreachable peer fails the exchange, exit `1`. A malformed peer token fails the command, exit `1`. Sync is one exchange per invocation; run it again for a later state.
-
-## `registry`
-
-Browses, searches and shows worlds over local copies of signed registry lists (#18468), using the same `id_sync::registry_view` attribution and verification rules that `id serve --web --registry-list` serves under `/api/registry`.
-
-```
-id registry --list <PATH>... [--registry-key <HEX>...] [--json] <SUBCOMMAND>
-```
-
-| Flag             | Argument          | Default  | Meaning                                                                                                                                     |
-| ---------------- | ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--list`         | file or dir path  | required | Signed registry list file, or a directory of list files (sorted by filename). Repeatable; the order given is the attribution order on rows. |
-| `--registry-key` | 64 hex characters | — (any)  | Serve only lists signed by this registry key. Repeatable; omitting it accepts every list that verifies against its own embedded key.        |
-| `--json`         | flag (global)     | `false`  | Print the `RegistryView` as pretty-printed JSON instead of formatted text lines. Accepted before or after the subcommand.                   |
-
-Behaviour common to all `registry` subcommands: every list is verified before rendering (its own signature and shape, plus every entry's world-key signature). Failures: omitting `--list` is a clap error, exit `2`; a malformed `--registry-key` (not 64 hex characters), unreadable path, invalid/unverified list, or key mismatch fails with an error on stderr and exits `1`.
-
-### `registry browse`
-
-Lists every live, listed world sorted by name then `world_id`.
-
-```
-id registry --list <PATH>... browse [--occupancy <has_room|near_full|full>]
-```
-
-| Flag          | Argument                    | Default | Meaning                                                                                                                      |
-| ------------- | --------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `--occupancy` | `has_room\|near_full\|full` | — (all) | Filter rows by occupancy state. `parse_occupancy` trims, lowercases, and accepts hyphen spellings (`has-room`, `near-full`). |
-
-### `registry search`
-
-Finds listed worlds whose name or description matches a case-insensitive substring, optionally narrowed by an unsigned tag hint or occupancy.
-
-```
-id registry --list <PATH>... search [<Q>] [--tag <TAG>] [--occupancy <has_room|near_full|full>]
-```
-
-| Flag          | Argument                    | Default | Meaning                                                                                           |
-| ------------- | --------------------------- | ------- | ------------------------------------------------------------------------------------------------- |
-| `<Q>`         | text                        | `""`    | Case-insensitive substring matched against world name and description.                            |
-| `--tag`       | exact tag string            | —       | Filter by an exact tag (unsigned registry hint; reflects what a registry holds, not world truth). |
-| `--occupancy` | `has_room\|near_full\|full` | — (all) | Filter rows by occupancy state (`has-room` and `near-full` are also accepted).                    |
-
-### `registry detail`
-
-Shows one world by its full `world_id` in hex or a unique prefix, including every list's standing and policy.
-
-```
-id registry --list <PATH>... detail <WORLD>
-```
-
-| Flag      | Argument             | Default             | Meaning                                                   |
-| --------- | -------------------- | ------------------- | --------------------------------------------------------- |
-| `<WORLD>` | hex ID or hex prefix | required positional | The `world_id` in hex, or a unique prefix identifying it. |
-
-Failures: if `<WORLD>` matches zero worlds or multiple worlds ambiguously, `detail` prints an error to stderr and exits `1`.

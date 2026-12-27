@@ -112,7 +112,7 @@ fn typed(tag: u64, bytes: &[u8]) -> Term {
     Term::typed(tag, bytes.to_vec())
 }
 
-const fn envelope_ref(byte: u8) -> EnvelopeId {
+fn envelope_ref(byte: u8) -> EnvelopeId {
     EnvelopeId::from_content_id(ContentId::new(RAW, [byte; 32]))
 }
 
@@ -385,9 +385,7 @@ proptest! {
         graph in any::<[u8; 32]>(),
     ) {
         let triples: Vec<Triple> = terms
-            .as_chunks::<3>()
-            .0
-            .iter()
+            .chunks_exact(3)
             .map(|t| Triple::new(t[0].clone(), t[1].clone(), t[2].clone()))
             .collect();
         let record = GraphRecord::new(LogicalGraphId::new(graph), triples);

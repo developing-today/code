@@ -346,7 +346,6 @@ fn read_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>)> {
         }
     };
     let mut body: Vec<u8> = raw[header_end..].to_vec();
-    let mut completed_chunked = None;
     // Fill the body per its framing. `Connection: close` was sent,
     // so EOF terminates an unframed body; for a declared length or
     // a chunked stream, EOF first is truncation, not completion.
@@ -354,12 +353,7 @@ fn read_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>)> {
         match framing {
             Framing::Length(n) if body.len() >= n => break,
             Framing::Chunked => match parse_chunked(&body) {
-                // Reuse the decoded body: parsing again after the loop would
-                // rescan the full response and allocate the same output twice.
-                Ok(Some(decoded)) => {
-                    completed_chunked = Some(decoded);
-                    break;
-                }
+                Ok(Some(_)) => break,
                 Ok(None) => {}
                 Err(e) => return Err(e),
             },
@@ -390,9 +384,7 @@ fn read_response(stream: &mut TcpStream) -> Result<(u16, Vec<u8>)> {
         }
     }
     let body = match framing {
-        Framing::Chunked => completed_chunked.ok_or_else(|| {
-            transport_err("pm-dispatch chunked response completed without a decoded body")
-        })?,
+        Framing::Chunked => parse_chunked(&body)?.unwrap_or_default(),
         Framing::Length(n) => body[..n].to_vec(),
         Framing::Eof => body,
     };
@@ -631,7 +623,7 @@ starts the session, and assigns the task to it.
   --title <text>          default: the prompt's first line
   --model <provider/id>   model hint for the session
   --directory <path>      must be the repo's laptop primary or inside it
-  --priority <p>          integer 1..=999, or critical|high|normal|low
+  --priority <p>          integer 10-90, or critical|high|normal|low
   --issue / --no-issue    create the tracking issue (default: issue)
   --wait / --no-wait      wait for the launch to complete (default: wait)";
 
@@ -646,7 +638,7 @@ without launching a session.
   --prompt <text>         required (or --prompt-file)
   --prompt-file <path>    read the prompt from a file
   --kind <kind>           triage|small_fix|pr_shepherd|ci_investigation (default: triage)
-  --priority <p>          integer 1..=999, or critical|high|normal|low
+  --priority <p>          integer 10-90, or critical|high|normal|low
   --model <provider/id>   stored as the payload's model hint only
   --issue                 create a tracking issue first (default: no issue)
   --issue-number <n>      attach to this existing issue instead

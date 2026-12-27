@@ -23,67 +23,20 @@ Posture is wake-on-journal-head: no live session is held; resume
 joins with `after`, and a non-contiguous replay marks the shell
 diverged and discards folded presence until a fresh snapshot.
 
-The crate is transport-free — pure frame builders, a session fold,
-and the thin-device wire profile — so a device build pairs it with
-its own iroh (or paired-node) transport.
-
-## Modules
-
-- `src/lib.rs`: the F13.1 shell contract adapter (`HwShell`,
-  `HwUpdate`, `HwError`, `PresentedChoice`, `SelectableField`, and
-  `capability_statement()`).
-- `src/thin_profile.rs` (`pub mod thin_profile`, `S3.16`, #27689,
-  #28004): `WireProfile::Thin` postcard-v1 wire adapter and
-  single-room client state machine (`ThinError`, `ThinClient`,
-  `encode_thin_frame`, `decode_thin_frame`, plus `id_wire`
-  re-exports). All thin wire types, constants, validation, varint
-  helpers, and postcard-v1 encoding/decoding live in the
-  `#![no_std]` + `alloc` `id-wire` leaf crate (1 KiB
-  `THIN_MAX_FRAME_BYTES`, 768-byte `THIN_MAX_DISPLAY_STRIP_BYTES`,
-  9,600-byte `ESP32_MAX_FRAME_RAM_STRIP_BYTES`, 32
-  `THIN_MAX_PRESENCE_ITEMS`, and `FrameV1` TLV keys
-  `0x0020`–`0x0023`), shared by `id-hw-shell`, `id-sync`, and
-  `id-firmware` without pulling `tokio`, `iroh`, or `reqwest`. This
-  client wrapper itself uses `std` and is not yet wired to an
-  embedded radio, serial, or live iroh transport.
-
-## Tests
+The crate is transport-free — pure frame builders and a fold — so
+a device build pairs it with its own iroh (or paired-node)
+transport. Tests:
 
 - unit tests in `src/lib.rs`: the capability statement against
   the contract and the builders, the presence/head fold, resume
   divergence, and the confirm/refusal rules;
-- unit tests in `src/thin_profile.rs`: pinned golden hex vectors
-  matching `id_sync::thin_codec`, frame/RAM bounds, and client
-  state-machine transitions;
-- `tests/hw_shell_contract.rs`: contract check on `CONTRACT_NAME`,
-  `CONTRACT_VERSION`, `capability_statement()`, initial `HwShell`
-  state, and `join_frame()` / `resume_frame()` behavior;
-- `tests/hw_shell_contract_1142z.rs`: capability-statement frame and
-  exclusion pins (`join`/`form_result`, empty `providers_declared`,
-  the four named exclusions) and `HwError::is_exclusion()` checks;
-- `tests/hw_shell_parity_1530z.rs`: capability-statement exclusion
-  parity, `HwError` classification, and `ThinClient` initial-state
-  parity checks;
 - `tests/live_wake.rs`: the behavioral check against a
   self-hosted world (in-process host): wake → presence + journal
   head → presented choice → confirm → the program records the
-  result;
-- `tests/suite_session.rs` (#10931): pins the crate's
-  `capability_statement()` and `HwShell` frames to
-  `contract/shell-suite.v1.json` and the committed
-  `contract/sessions/hardware.jsonl` conformance session.
+  result.
 
 Run inside the pkgs/id dev shell:
 
 ```sh
 cargo test -p id-hw-shell
 ```
-
-## Nightly CI schedule
-
-`pkgs/id/crates/id-hw-shell` is a `pkgs/id` workspace member exercised by
-[`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
-on the nightly `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch`
-(`10–360 min` timeout per job). This schedule is inventoried in
-[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-under Surface 4.

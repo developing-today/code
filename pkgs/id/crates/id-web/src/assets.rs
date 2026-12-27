@@ -6,8 +6,6 @@
 // Allow same_name_method warning from rust-embed derive macro
 #![allow(clippy::same_name_method)]
 
-use std::borrow::Cow;
-
 use axum::{
     body::Body,
     http::{HeaderValue, Response, StatusCode, header},
@@ -54,87 +52,29 @@ pub fn static_handler(path: &str) -> Response<Body> {
                     .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
             );
 
-            response = response
-                .header(
-                    header::CACHE_CONTROL,
-                    HeaderValue::from_static(cache_control_for_path(path)),
-                )
-                .header(
-                    header::X_CONTENT_TYPE_OPTIONS,
-                    HeaderValue::from_static("nosniff"),
-                );
+            // Check if filename contains a hash (e.g., main.abc12345.js)
+            // Hashed files are immutable and can be cached forever
+            let is_hashed = is_hashed_filename(path);
 
-            match response.body(body_from_cow(content.data)) {
+            if is_hashed {
+                // Immutable cache for hashed files (1 year)
+                response = response.header(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("public, max-age=31536000, immutable"),
+                );
+            } else {
+                // Short cache for non-hashed files (no-cache forces revalidation)
+                response =
+                    response.header(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            }
+
+            match response.body(Body::from(content.data.into_owned())) {
                 Ok(resp) => resp,
                 Err(_) => internal_server_error(),
             }
         }
         None => not_found(),
     }
-}
-
-/// Path of the built service worker inside `web/dist` (#13918).
-pub const SERVICE_WORKER_ASSET: &str = "sw.js";
-
-/// Serve the offline-shell service worker at the site root (`/sw.js`).
-///
-/// The worker controls scope `/`, so it is served from the root with
-/// `Service-Worker-Allowed: /`, and with `no-cache` so the browser
-/// revalidates it on every navigation and finds a new build's worker
-/// (its bytes change per build: build-manifest.ts prefixes the shell
-/// manifest). Design: doc/2026-11-25_design_id_service_worker_offline_13918.md.
-/// Cache-Control header value for content-hashed immutable build artifacts (1 year).
-pub const IMMUTABLE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
-
-/// Cache-Control header value for unhashed assets requiring revalidation.
-pub const NO_CACHE_CONTROL: &str = "no-cache";
-
-/// Select the `Cache-Control` header value for a static asset path.
-#[must_use]
-pub fn cache_control_for_path(path: &str) -> &'static str {
-    if is_hashed_filename(path) {
-        IMMUTABLE_CACHE_CONTROL
-    } else {
-        NO_CACHE_CONTROL
-    }
-}
-
-/// Convert embedded asset bytes into an Axum `Body` without copying when
-/// backed by static `.rodata` slices (`Cow::Borrowed`).
-fn body_from_cow(data: Cow<'static, [u8]>) -> Body {
-    match data {
-        Cow::Borrowed(bytes) => Body::from(bytes),
-        Cow::Owned(bytes) => Body::from(bytes),
-    }
-}
-
-pub fn service_worker_handler() -> Response<Body> {
-    service_worker_response(Assets::get(SERVICE_WORKER_ASSET).map(|content| content.data))
-}
-
-/// Build the `/sw.js` response from the embedded bytes, or 404 when the
-/// web build did not emit a worker.
-fn service_worker_response(script: Option<Cow<'static, [u8]>>) -> Response<Body> {
-    let Some(script) = script else {
-        return not_found();
-    };
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("text/javascript; charset=utf-8"),
-        )
-        .header(
-            header::CACHE_CONTROL,
-            HeaderValue::from_static(NO_CACHE_CONTROL),
-        )
-        .header(
-            header::X_CONTENT_TYPE_OPTIONS,
-            HeaderValue::from_static("nosniff"),
-        )
-        .header("service-worker-allowed", HeaderValue::from_static("/"))
-        .body(body_from_cow(script))
-        .unwrap_or_else(|_| internal_server_error())
 }
 
 /// Check if a filename is a content-hashed build artifact.
@@ -233,34 +173,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_service_worker_response_headers() {
-        let resp = service_worker_response(Some(Cow::Borrowed(b"self.x=1;")));
-        assert_eq!(resp.status(), StatusCode::OK);
-        let headers = resp.headers();
-        assert_eq!(
-            headers[header::CONTENT_TYPE],
-            "text/javascript; charset=utf-8"
-        );
-        assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
-        assert_eq!(headers["service-worker-allowed"], "/");
-    }
-
-    #[test]
-    fn test_service_worker_response_missing_is_404() {
-        assert_eq!(
-            service_worker_response(None).status(),
-            StatusCode::NOT_FOUND
-        );
-    }
-
-    #[test]
-    fn test_service_worker_is_not_immutable_cached() {
-        // sw.js must never get the one-year immutable cache: a stale
-        // worker would pin users to an old shell (#13918).
-        assert!(!is_hashed_filename("sw.js"));
-    }
-
-    #[test]
     fn test_assets_embed_compiles() {
         // This test just verifies that the Assets struct compiles correctly
         // Actual asset availability depends on build-time bundling
@@ -341,19 +253,5 @@ mod tests {
         // Files without extension
         assert!(!is_hashed_filename("main"));
         assert!(!is_hashed_filename("main.bjbjbv7v")); // no final extension
-    }
-
-    #[test]
-    fn test_cache_control_for_path_and_nosniff_header() {
-        assert_eq!(
-            cache_control_for_path("assets/main.bjbjbv7v.js"),
-            IMMUTABLE_CACHE_CONTROL
-        );
-        assert_eq!(cache_control_for_path("sw.js"), NO_CACHE_CONTROL);
-        assert_eq!(cache_control_for_path("index.html"), NO_CACHE_CONTROL);
-
-        let resp = service_worker_response(Some(Cow::Owned(b"self.y=2;".to_vec())));
-        assert_eq!(resp.status(), StatusCode::OK);
-        assert_eq!(resp.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
     }
 }

@@ -42,11 +42,6 @@ mod term;
 #[allow(dead_code)]
 mod space_binding;
 
-// delegation.rs imports the v2 grant Area from cap_area.
-#[path = "../src/cap_area.rs"]
-#[allow(dead_code)]
-mod cap_area;
-
 #[path = "../src/graph/delegation.rs"]
 #[allow(dead_code)]
 mod delegation;
@@ -550,7 +545,7 @@ fn error_classes_are_stable() {
     for (error, class) in all {
         assert_eq!(error.class(), class);
         assert!(seen.insert(class));
-        assert_ne!(error.to_string(), "");
+        assert!(!error.to_string().is_empty());
     }
 }
 

@@ -147,13 +147,6 @@ impl LocalBounds {
             in_flight: self.in_flight.min(other.in_flight),
         }
     }
-
-    /// Whether all three local bounds are non-zero so at least one bounded
-    /// execution can be admitted.
-    #[must_use]
-    pub const fn is_permissive(self) -> bool {
-        self.max_bytes > 0 && self.per_minute > 0 && self.in_flight > 0
-    }
 }
 
 /// One local provider execution. Implementors hold the actual local
@@ -218,13 +211,6 @@ impl FileReadExecutor {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
-    }
-
-    /// Whether the local user has acknowledged journal durability disclosure
-    /// for bytes returned by this executor.
-    #[must_use]
-    pub const fn is_disclosure_acknowledged(&self) -> bool {
-        self.disclosure_acknowledged
     }
 
     /// Check a request path's shape: it must be non-empty, relative,
@@ -412,24 +398,6 @@ impl NotifyExecutor {
     #[must_use]
     pub fn surfaced_heads(&self) -> &[Option<u64>] {
         &self.surfaced
-    }
-
-    /// Number of notification hints surfaced so far.
-    #[must_use]
-    pub fn surfaced_count(&self) -> usize {
-        self.surfaced.len()
-    }
-
-    /// Most recently surfaced hint head, or `None` if no hints have been
-    /// surfaced yet.
-    #[must_use]
-    pub fn last_surfaced_head(&self) -> Option<Option<u64>> {
-        self.surfaced.last().copied()
-    }
-
-    /// Clear the buffer of surfaced hint heads after catch-up completes.
-    pub fn clear_surfaced(&mut self) {
-        self.surfaced.clear();
     }
 
     fn check_args(args: &Value) -> Result<Option<u64>, String> {
@@ -1340,15 +1308,13 @@ mod notify_tests {
             adapter.offer_frame("world-a"),
             Some(json!({"type": "provider_offer", "providers": ["client.notify"]}))
         );
-        let reply =
-            adapter.handle_request("world-a", &notify_request("n1", json!({"head": 9})), 1_000);
+        let reply = adapter.handle_request("world-a", &notify_request("n1", json!({"head": 9})), 1_000);
         assert_eq!(reply["ok"], true);
         assert_eq!(reply["result_hex"], json!(""));
         assert_eq!(adapter.audit_entries()[0].outcome, "executed");
         // A second world without the grant is still refused, never offered.
         assert_eq!(adapter.offer_frame("world-b"), None);
-        let reply =
-            adapter.handle_request("world-b", &notify_request("n2", json!({"head": 9})), 1_000);
+        let reply = adapter.handle_request("world-b", &notify_request("n2", json!({"head": 9})), 1_000);
         assert_eq!(reply["error"], REFUSAL_NOT_GRANTED);
     }
 
@@ -1383,8 +1349,7 @@ mod notify_tests {
         // projection plus the host view (slice 1's catch-up seam,
         // #10927); this test pins the decision that gates that run.
         let mut adapter = notified_adapter();
-        let reply =
-            adapter.handle_request("world-a", &notify_request("n1", json!({"head": 12})), 1_000);
+        let reply = adapter.handle_request("world-a", &notify_request("n1", json!({"head": 12})), 1_000);
         assert_eq!(reply["ok"], true);
         // A shell behind the hint must re-sync on return ...
         assert!(notify_needs_resync(Some(7), Some(12)));
@@ -1397,40 +1362,6 @@ mod notify_tests {
         assert!(notify_needs_resync(Some(13), None));
         // Both deliveries are audited as executions, with no content.
         assert_eq!(adapter.audit_entries().len(), 2);
-        assert!(
-            adapter
-                .audit_entries()
-                .iter()
-                .all(|entry| entry.outcome == "executed")
-        );
-    }
-
-    #[test]
-    fn bounds_file_read_and_notify_query_helpers_reflect_state() {
-        assert!(LocalBounds::DESIGN_DEFAULT.is_permissive());
-        assert!(LocalBounds::NOTIFY_DEFAULT.is_permissive());
-        let zero_rate = LocalBounds {
-            per_minute: 0,
-            ..LocalBounds::DESIGN_DEFAULT
-        };
-        assert!(!zero_rate.is_permissive());
-
-        let unacked = FileReadExecutor::new(std::env::temp_dir(), false).unwrap();
-        assert!(!unacked.is_disclosure_acknowledged());
-        let acked = FileReadExecutor::new(std::env::temp_dir(), true).unwrap();
-        assert!(acked.is_disclosure_acknowledged());
-
-        let mut notifier = NotifyExecutor::new();
-        assert_eq!(notifier.surfaced_count(), 0);
-        assert_eq!(notifier.last_surfaced_head(), None);
-
-        notifier.execute(&json!({"head": 14}), 1024).unwrap();
-        notifier.execute(&json!({}), 1024).unwrap();
-        assert_eq!(notifier.surfaced_count(), 2);
-        assert_eq!(notifier.last_surfaced_head(), Some(None));
-
-        notifier.clear_surfaced();
-        assert_eq!(notifier.surfaced_count(), 0);
-        assert_eq!(notifier.last_surfaced_head(), None);
+        assert!(adapter.audit_entries().iter().all(|entry| entry.outcome == "executed"));
     }
 }

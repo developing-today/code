@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { checkRouteRules, expandD1MediumPool, inspectD1PoolMigration, inspectRouteRules } from './check-opencode-route-rules.mjs';
+import { checkRouteRules, inspectRouteRules } from './check-opencode-route-rules.mjs';
 
 function configWith(targets = {}) {
   const tierTargets = {
@@ -173,35 +173,6 @@ test('unknown non-inverted window gates are rejected and excluded from coverage'
   assert.ok(result.issues.some((issue) => issue.includes('unknown model-route window "typo-window"')));
 });
 
-test('window class vocabulary and route window bindings (#9378 stage 2)', () => {
-  const config = configWith();
-  config.experimental.model_route_windows = {
-    peak: { daysOfWeek: ['mon'], start: '01:00', end: '04:00', timezone: 'UTC', class: 'peak' },
-    off: { daysOfWeek: ['mon'], start: '04:00', end: '06:00', timezone: 'UTC', class: 'off-peak' },
-    bad: { daysOfWeek: ['mon'], start: '00:00', end: '23:59', timezone: 'UTC', class: 'spicy' },
-  };
-  config.experimental.model_routes.bound = { targets: ['good/model#low'], windows: ['peak', 'off'] };
-  config.experimental.model_routes.badroute = { targets: ['good/model#low'], windows: ['nope'] };
-  config.experimental.model_routes.notalist = { targets: ['good/model#low'], windows: 'peak' };
-  const result = inspectRouteRules(config);
-  assert.ok(
-    result.issues.some((issue) => issue.includes('window "bad"') && issue.includes('unknown class')),
-    `bad class must flag: ${result.issues}`,
-  );
-  assert.ok(
-    result.issues.some((issue) => issue.includes('route "badroute"') && issue.includes('unknown model-route window "nope"')),
-    `unknown binding must flag: ${result.issues}`,
-  );
-  assert.ok(
-    result.issues.some((issue) => issue.includes('route "notalist"') && issue.includes('"windows" must be a list')),
-    `non-list binding must flag: ${result.issues}`,
-  );
-  assert.ok(
-    !result.issues.some((issue) => issue.includes('route "bound"')),
-    `valid binding must not flag: ${result.issues}`,
-  );
-});
-
 test('permanently closed window gates are rejected and excluded from coverage', () => {
   const config = configWith({ scout: [{ model: 'good/model#low', window: 'closed' }] });
   config.experimental.model_route_windows = {
@@ -231,8 +202,8 @@ test('repeated nested-route references expand once like the runtime', () => {
 });
 
 test('an emptied chain stage contributes nothing instead of failing the tier', () => {
-  // A legacy empty nested route is a no-op while the chain's other stages
-  // serve the tier; the canonical workhorse-primary stage is now removed.
+  // main's workhorse-primary is deliberately targets: [] while the
+  // chain's other stages serve the tier (Drew emptied it 2026-11-07).
   const config = configWith({
     workhorse: ['opencode-route/empty-stage#low', 'good/model#high'],
   });
@@ -257,46 +228,30 @@ test('canonical OpenCode config satisfies the route rules', () => {
   assert.deepEqual(checkRouteRules(source), []);
 });
 
-// --- class fallback layout (route-pool decision #14432, 2026-11-26) ---
+// --- class fallback layout (Drew 2026-11-13) ---
 import { CLASS_FALLBACKS, inspectFallbackLayout } from './check-opencode-route-rules.mjs';
 
 function configWithFallbacks(overrides = {}) {
   const config = configWith({
-    // Scout falls to background then workhorse; workhorse has no edge back
-    // to scout, so the class graph remains acyclic.
-    scout: ['good/model#low', 'opencode-route/background'],
-    workhorse: ['good/model#high', 'opencode-route/specialist'],
+    // Scout chain ruled by Drew 2026-11-14: background first, then workhorse
+    // (matches CLASS_FALLBACKS, .opencode/route-fallbacks.md, and the canonical config).
+    scout: ['good/model#low', 'opencode-route/background', 'opencode-route/workhorse'],
+    workhorse: ['good/model#high', 'opencode-route/scout', 'opencode-route/specialist'],
     summit: ['plan/model#high', 'opencode-route/specialist'],
     ...overrides,
   });
   const routes = config.experimental.model_routes;
   routes.small = { targets: ['good/model#low', 'opencode-route/speed'] };
   routes.speed = {
-    targets: ['good/model#high', 'opencode-route/workhorse-last-resort', 'opencode-route/specialist'],
+    targets: ['good/model#high', 'opencode-route/workhorse', 'opencode-route/summit', 'opencode-route/specialist'],
   };
   routes.background = { targets: ['good/model#low', 'opencode-route/workhorse'] };
-  routes['workhorse-last-resort'] = { targets: ['plan/model#low'] };
   return config;
 }
 
-test('class fallback layout passes with acyclic workhorse, scout and speed fallbacks', () => {
+test('class fallback layout passes and the workhorse<->scout pair is not a cycle', () => {
   const result = inspectRouteRules(configWithFallbacks());
   assert.deepEqual(result.issues, []);
-});
-
-test('declared class fallback graph is acyclic', () => {
-  const visiting = new Set();
-  const visited = new Set();
-  const visit = (route) => {
-    if (visiting.has(route)) throw new Error(`class fallback cycle reaches ${route}`);
-    if (visited.has(route)) return;
-    visiting.add(route);
-    for (const target of CLASS_FALLBACKS[route] ?? []) visit(target);
-    visiting.delete(route);
-    visited.add(route);
-  };
-  for (const route of Object.keys(CLASS_FALLBACKS)) visit(route);
-  assert.equal(visiting.size, 0, 'every fallback path returns from the cycle-check walk');
 });
 
 test('class fallback drift between config and the declared chain is flagged', () => {
@@ -343,7 +298,6 @@ test('fallback escalation walk fires when the chain loops without reaching speci
 function configWithDesignations() {
   const config = configWith();
   config.model_designations = {
-    model: { purposes: ['chat'] },
     'decision-bot': { purposes: ['decision'] },
     'embed-bot': { purposes: ['embed'] },
     'stt-bot': { purposes: ['transcribe'], capabilities: ['stt', 'audio-in'] },
@@ -597,181 +551,5 @@ test('a paid tail fails when either seat lacks an explicit weight', () => {
   assert.ok(
     issues.some((issue) => issue.includes('"free-model"') && issue.includes('mixed-pool')),
     `expected a split invariant issue for the unweighted tail: ${issues}`,
-  );
-});
-
-// --- tokenMetering declarations (code#13839) ---
-import { inspectProviderMeteringRules } from './check-opencode-route-rules.mjs';
-
-function configWithMetering() {
-  const config = configWithWallSplit();
-  config.provider['paid-free'].models['free-small'] = {};
-  config.provider['paid-free'].tokenMetering = {
-    groups: {
-      large: { dailyTokens: 1000000, marginTokens: 20000, models: ['free-model'] },
-      small: { dailyTokens: 10000000, models: ['free-small'] },
-    },
-  };
-  return config;
-}
-
-test('a well-formed tokenMetering declaration passes the metering rules and the full checker', () => {
-  const config = configWithMetering();
-  assert.deepEqual(inspectProviderMeteringRules(config), []);
-  assert.deepEqual(checkRouteRules(config), []);
-});
-
-test('tokenMetering without a groups object fails, naming the provider', () => {
-  const config = configWithMetering();
-  config.provider['paid-free'].tokenMetering = {};
-  const issues = inspectProviderMeteringRules(config);
-  assert.ok(
-    issues.some((issue) => issue.includes('"paid-free"') && issue.includes('"groups"')),
-    `expected a groups issue naming paid-free: ${issues}`,
-  );
-  assert.ok(checkRouteRules(config).some((issue) => issue.includes('tokenMetering')));
-});
-
-test('a non-positive dailyTokens fails, naming the group', () => {
-  const config = configWithMetering();
-  config.provider['paid-free'].tokenMetering.groups.large.dailyTokens = 0;
-  const issues = inspectProviderMeteringRules(config);
-  assert.ok(
-    issues.some((issue) => issue.includes('"large"') && issue.includes('dailyTokens')),
-    `expected a dailyTokens issue naming the large group: ${issues}`,
-  );
-});
-
-test('a marginTokens at or past dailyTokens fails', () => {
-  const config = configWithMetering();
-  config.provider['paid-free'].tokenMetering.groups.large.marginTokens = 1000000;
-  const issues = inspectProviderMeteringRules(config);
-  assert.ok(
-    issues.some((issue) => issue.includes('"large"') && issue.includes('marginTokens')),
-    `expected a marginTokens issue naming the large group: ${issues}`,
-  );
-});
-
-test('a model mapped to two groups fails, naming the model', () => {
-  const config = configWithMetering();
-  config.provider['paid-free'].tokenMetering.groups.small.models.push('free-model');
-  const issues = inspectProviderMeteringRules(config);
-  assert.ok(
-    issues.some((issue) => issue.includes('"free-model"') && issue.includes('exactly one')),
-    `expected a double-mapping issue naming free-model: ${issues}`,
-  );
-});
-
-test('an unmapped catalog model fails — it could never wall', () => {
-  const config = configWithMetering();
-  delete config.provider['paid-free'].tokenMetering.groups.small;
-  const issues = inspectProviderMeteringRules(config);
-  assert.ok(
-    issues.some((issue) => issue.includes('"free-small"') && issue.includes('unmapped')),
-    `expected an unmapped-model issue naming free-small: ${issues}`,
-  );
-});
-
-test('a mapped model outside the catalog fails, naming the model', () => {
-  const config = configWithMetering();
-  config.provider['paid-free'].tokenMetering.groups.small.models = ['not-a-model'];
-  config.provider['paid-free'].tokenMetering.groups.large.models.push('free-small');
-  const issues = inspectProviderMeteringRules(config);
-  assert.ok(
-    issues.some((issue) => issue.includes('"not-a-model"') && issue.includes('not in the provider')),
-    `expected an outside-catalog issue naming not-a-model: ${issues}`,
-  );
-});
-
-// --- D1 pool effort-tier migration (code#20066, D1-S4) ---
-
-function configWithD1Pool({ effort, targets } = {}) {
-  const route = { targets: targets ?? ['good/a#low', 'good/b#high'] };
-  if (effort) route.effort = effort;
-  return {
-    model: 'opencode-route/pool',
-    provider: {
-      good: {
-        models: {
-          a: { variants: { low: {}, medium: {}, high: {} } },
-          b: { variants: { low: {}, medium: {}, high: {} } },
-        },
-      },
-    },
-    experimental: { model_routes: { pool: route } },
-  };
-}
-
-function d1BaselineFor(config) {
-  const { tuples, issues } = expandD1MediumPool(config, 'pool');
-  assert.deepEqual(issues, []);
-  return { sha: 'test-baseline-sha', pools: { pool: tuples } };
-}
-
-test('d1: a selectable pool without an effort block fails tier coverage', () => {
-  const config = configWithD1Pool();
-  const { issues } = inspectD1PoolMigration(config, d1BaselineFor(config));
-  assert.ok(
-    issues.some((issue) => issue.includes('pool "pool" has no effort block')),
-    `expected a missing-tier-coverage issue: ${issues}`,
-  );
-});
-
-test('d1: inherited-medium overlays with default medium resolve low, medium, and high', () => {
-  const config = configWithD1Pool({
-    effort: { default: 'medium', tiers: { low: {}, high: {} } },
-  });
-  const { issues } = inspectD1PoolMigration(config, d1BaselineFor(config));
-  assert.deepEqual(issues, []);
-});
-
-test('d1: a member seated at two native rungs keeps both medium seats (code#21914)', () => {
-  const config = configWithD1Pool({ targets: ['good/a#low', 'good/a#high'] });
-  const { tuples, issues } = expandD1MediumPool(config, 'pool');
-  assert.deepEqual(issues, []);
-  assert.deepEqual(
-    tuples.map((tuple) => [tuple[1], tuple[2], tuple[4]]),
-    [
-      ['good', 'a', 'low'],
-      ['good', 'a', 'high'],
-    ],
-  );
-});
-
-test('d1: medium drift against the captured baseline is a hard failure', () => {
-  const baseline = d1BaselineFor(configWithD1Pool());
-  const drifted = configWithD1Pool({
-    targets: ['good/a#low', 'good/b#low'],
-    effort: { default: 'medium', tiers: { low: {}, high: {} } },
-  });
-  const { issues } = inspectD1PoolMigration(drifted, baseline);
-  assert.ok(
-    issues.some((issue) => issue.includes('medium drift against D1_MEDIUM_BASELINE')),
-    `expected a medium-drift issue: ${issues}`,
-  );
-});
-
-test('d1: operations on a composite pool tier fail closed — tiers must inherit medium', () => {
-  const config = configWithD1Pool({
-    effort: {
-      default: 'medium',
-      tiers: { low: { operations: [{ op: 'set', member: 'good/a', native: 'low', priority: 1, source: 'test' }] }, high: {} },
-    },
-  });
-  const { issues } = inspectD1PoolMigration(config, d1BaselineFor(config));
-  assert.ok(
-    issues.some((issue) => issue.includes('must inherit medium')),
-    `expected an inherited-medium issue: ${issues}`,
-  );
-});
-
-test('d1: a medium slot inside effort.tiers is rejected — medium is the target list', () => {
-  const config = configWithD1Pool({
-    effort: { default: 'medium', tiers: { low: {}, medium: {}, high: {} } },
-  });
-  const { issues } = inspectD1PoolMigration(config, d1BaselineFor(config));
-  assert.ok(
-    issues.some((issue) => issue.includes('unknown effort tier "medium"')),
-    `expected an unknown-tier issue: ${issues}`,
   );
 });

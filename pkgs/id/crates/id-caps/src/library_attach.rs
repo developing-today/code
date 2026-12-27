@@ -144,22 +144,16 @@ pub struct LibraryOffer {
 impl LibraryOffer {
     /// Build an offer from a parsed [`LibraryManifest`]: identity is
     /// the manifest hash, the footprint is its declared requirement
-    /// names, the version is parsed fail-closed, and the migration
-    /// flag is derived from the manifest's `migrate` declarations —
-    /// a version declares a migration by naming a source version, so
-    /// the flag is manifest data, never a caller assertion. A
-    /// `migrate from` that is not a parseable version fails the
-    /// build: the registry must never admit an offer whose migration
-    /// source it cannot name.
+    /// names, and the version is parsed fail-closed.
     ///
     /// # Errors
     ///
-    /// [`VersionParseError`] when the manifest's version string — or
-    /// one of its migration sources — is not parseable.
-    pub fn from_manifest(manifest: &LibraryManifest) -> Result<Self, VersionParseError> {
-        for migration in &manifest.migrations {
-            LibraryVersion::parse(&migration.from)?;
-        }
+    /// [`VersionParseError`] when the manifest's version string is
+    /// not parseable.
+    pub fn from_manifest(
+        manifest: &LibraryManifest,
+        declares_migration: bool,
+    ) -> Result<Self, VersionParseError> {
         Ok(Self {
             library_id: manifest.hash.clone(),
             version: LibraryVersion::parse(&manifest.version)?,
@@ -168,7 +162,7 @@ impl LibraryOffer {
                 .iter()
                 .map(|requirement| requirement.name.clone())
                 .collect(),
-            declares_migration: !manifest.migrations.is_empty(),
+            declares_migration,
         })
     }
 }
@@ -635,16 +629,6 @@ impl AttachmentRegistry {
     }
 
     fn apply_attach(&mut self, entity_id: &str, offer: &LibraryOffer) {
-        let Some(entity) = self.entities.get(entity_id) else {
-            return;
-        };
-        let still_permitted = offer
-            .requirements
-            .iter()
-            .all(|cap| entity.held_caps.contains(cap) && self.ceiling.contains(cap));
-        if !still_permitted {
-            return;
-        }
         let key = AttachKey {
             entity: entity_id.to_string(),
             library_id: offer.library_id.clone(),
@@ -730,7 +714,7 @@ impl AttachmentRegistry {
                 // Patch-only change: no state semantics.
                 return;
             }
-            if offer.version.minor > from.minor && offer.declares_migration {
+            if offer.declares_migration {
                 // The declared migration runs: the state carries
                 // over live under the new minor version.
                 if let Some(live) = self.live_state.get_mut(&from_key) {
@@ -1154,7 +1138,11 @@ mod tests {
             registry.get_state("entity-1", "lib-hash-1"),
             Some(b"save-data".as_slice())
         );
-        assert_eq!(registry.inert_entries("entity-1", "lib-hash-1", 1), []);
+        assert!(
+            registry
+                .inert_entries("entity-1", "lib-hash-1", 1)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1187,7 +1175,11 @@ mod tests {
             registry.drop_inert("owner-1", "entity-1", "lib-hash-1", 1),
             Ok(1)
         );
-        assert_eq!(registry.inert_entries("entity-1", "lib-hash-1", 1), []);
+        assert!(
+            registry
+                .inert_entries("entity-1", "lib-hash-1", 1)
+                .is_empty()
+        );
         // After the drop, a reattach revives nothing.
         let _ = attached(&mut registry, offer("1.0.0", &["chat.say"]));
         assert_eq!(registry.get_state("entity-1", "lib-hash-1"), None);
@@ -1234,7 +1226,11 @@ mod tests {
             registry.get_state("entity-1", "lib-hash-1"),
             Some(b"v1-state".as_slice())
         );
-        assert_eq!(registry.inert_entries("entity-1", "lib-hash-1", 1), []);
+        assert!(
+            registry
+                .inert_entries("entity-1", "lib-hash-1", 1)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1264,7 +1260,11 @@ mod tests {
             registry.get_state("entity-1", "lib-hash-1"),
             Some(b"v1-state".as_slice())
         );
-        assert_eq!(registry.inert_entries("entity-1", "lib-hash-1", 1), []);
+        assert!(
+            registry
+                .inert_entries("entity-1", "lib-hash-1", 1)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1305,49 +1305,12 @@ mod tests {
             }],
             subtypes: Vec::new(),
             attachments: Vec::new(),
-            migrations: Vec::new(),
             source_url: None,
         };
-        let offer = LibraryOffer::from_manifest(&manifest).expect("offer builds");
+        let offer = LibraryOffer::from_manifest(&manifest, false).expect("offer builds");
         assert_eq!(offer.library_id, "hash-of-chess-clock");
         assert_eq!(offer.version, LibraryVersion::parse("1.2.0").unwrap());
         assert_eq!(offer.requirements, caps(&["records.read"]));
-        assert!(!offer.declares_migration);
-    }
-
-    #[test]
-    fn offer_from_manifest_derives_migration_from_declarations() {
-        // Oracle: #12640 — declares_migration is manifest data: a
-        // manifest naming a migration source offers a migration, a
-        // bare manifest offers none, and an unparsable source fails
-        // the build instead of admitting a migration to nowhere.
-        let text = r#"
-library "clock" version="1.1.0" {
-    kind "source-library"
-    build-mode "compile-in"
-    hash "blake3:11"
-    license "MIT"
-    platform {
-        requires "records.read"
-    }
-    migrate from="1.0.0"
-}
-"#;
-        let manifest = LibraryManifest::parse(text).expect("manifest parses");
-        let offer = LibraryOffer::from_manifest(&manifest).expect("offer builds");
-        assert!(offer.declares_migration);
-
-        let bare = LibraryManifest::parse(&text.replace("    migrate from=\"1.0.0\"\n", ""))
-            .expect("bare manifest parses");
-        let bare_offer = LibraryOffer::from_manifest(&bare).expect("bare offer builds");
-        assert!(!bare_offer.declares_migration);
-
-        let bad = LibraryManifest::parse(&text.replace("1.0.0", "one-point-oh"))
-            .expect("bad-source manifest parses");
-        assert!(
-            LibraryOffer::from_manifest(&bad).is_err(),
-            "an unparsable migration source must fail the offer build"
-        );
     }
 
     #[test]
@@ -1366,47 +1329,5 @@ library "clock" version="1.1.0" {
                 "version {bad:?} must be refused"
             );
         }
-    }
-
-    #[test]
-    fn begin_tick_refuses_staged_attach_after_entity_caps_narrowed() {
-        let mut registry = registry();
-        registry
-            .attach(
-                "owner-1",
-                "entity-1",
-                offer("1.0.0", &["chat.say", "records.read"]),
-            )
-            .expect("attach stages while entity holds both caps");
-        // Narrow the entity's held capabilities before the tick boundary.
-        registry.register_entity(EntityRecord {
-            entity_id: "entity-1".to_string(),
-            class: "genre".to_string(),
-            owner: "owner-1".to_string(),
-            held_caps: caps(&["chat.say"]),
-        });
-        let snapshot = registry.begin_tick();
-        assert!(
-            !snapshot.is_attached("entity-1", "lib-hash-1"),
-            "staged attach must not activate after entity loses a required cap"
-        );
-        assert!(registry.attachment("entity-1", "lib-hash-1").is_none());
-    }
-
-    #[test]
-    fn minor_downgrade_never_carries_live_state_even_when_migration_declared() {
-        let mut registry = registry();
-        let _ = attached(&mut registry, offer("1.2.0", &["chat.say"]));
-        registry
-            .put_state("entity-1", "lib-hash-1", b"v1.2-state".to_vec())
-            .unwrap();
-        // Downgrading to 1.1.0 with declares_migration=true must not carry 1.2.0 state backward.
-        let _ = attached(&mut registry, offer_with_migration("1.1.0", &["chat.say"]));
-        assert_eq!(registry.get_state("entity-1", "lib-hash-1"), None);
-        let inert = registry.inert_entries("entity-1", "lib-hash-1", 1);
-        assert_eq!(inert.len(), 1);
-        assert_eq!(inert[0].reason, InertReason::MinorUpgradeNoMigration);
-        assert!(inert[0].flagged());
-        assert_eq!(inert[0].bytes, b"v1.2-state".to_vec());
     }
 }

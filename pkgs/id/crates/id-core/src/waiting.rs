@@ -41,9 +41,7 @@ pub type AuthorKey = [u8; 32];
 pub const DEFAULT_PER_AUTHOR: usize = 256;
 
 /// Waiting events allowed across all authors, unless a world sets its own:
-/// 32 authors' worth of the per-author cap.
-///
-/// The per-author cap shapes one
+/// 32 authors' worth of the per-author cap. The per-author cap shapes one
 /// author's share; this cap is the node's actual memory and disk bound,
 /// because author keys are free to mint.
 pub const DEFAULT_TOTAL: usize = 32 * DEFAULT_PER_AUTHOR;
@@ -84,7 +82,6 @@ impl WaitingLimits {
     /// The same caps with a different total: the most waiting events the pool
     /// may hold across all authors. A total of zero refuses every event that
     /// would wait.
-    #[must_use]
     pub const fn with_total(self, total: usize) -> Self {
         Self { total, ..self }
     }
@@ -479,7 +476,6 @@ where
     /// recognises duplicates and replays; recording each key here as well
     /// grew this pool by one set entry per event ever applied, in a pool no
     /// store caller ever read back.
-    #[allow(clippy::needless_pass_by_value)] // key: K matches `arrived`/`insert` calling convention - see #30153
     pub fn release(&mut self, key: K, now_ms: u64) -> Vec<E> {
         self.expire_due(now_ms);
         // The released key has been applied or decided: its handed-out
@@ -490,10 +486,10 @@ where
         if let Some(seq) = self.by_key.get(&key).copied() {
             self.remove(seq);
         }
-        if self.ready_keys.remove(&key)
-            && let Some(position) = self.ready.iter().position(|(ready, _)| *ready == key)
-        {
-            self.ready.remove(position);
+        if self.ready_keys.remove(&key) {
+            if let Some(position) = self.ready.iter().position(|(ready, _)| *ready == key) {
+                self.ready.remove(position);
+            }
         }
         let waiters = self.by_dep.remove(&key).unwrap_or_default();
         let mut released = Vec::new();
@@ -638,7 +634,7 @@ mod tests {
             pool.insert(author(1), 3, [10], "c", 0),
             Err(WaitRefusal::AuthorFull)
         );
-        assert_eq!(pool.expire(999), [] as [([u8; 32], &str); 0]);
+        assert!(pool.expire(999).is_empty());
         assert_eq!(pool.expire(1_000).len(), 2);
     }
 
@@ -673,10 +669,7 @@ mod tests {
     fn test_expiry_is_inclusive_at_max_age_and_exclusive_one_ms_before() {
         let mut pool = pool();
         pool.insert(author(1), 1, [9], "e1", 1_000).unwrap();
-        assert_eq!(
-            pool.expire(1_000 + WEEK_MS - 1),
-            [] as [([u8; 32], &str); 0]
-        );
+        assert!(pool.expire(1_000 + WEEK_MS - 1).is_empty());
         assert_eq!(pool.len(), 1);
         assert_eq!(pool.expire(1_000 + WEEK_MS), vec![(author(1), "e1")]);
         assert_eq!(pool.waiting_count(author(1)), 0);
@@ -688,7 +681,7 @@ mod tests {
     fn test_an_expired_event_is_not_released_by_its_dependency() {
         let mut pool = pool();
         pool.insert(author(1), 1, [9], "e1", 0).unwrap();
-        assert_eq!(pool.arrived(9, WEEK_MS), [] as [&str; 0]);
+        assert!(pool.arrived(9, WEEK_MS).is_empty());
         assert_eq!(pool.expire(WEEK_MS), vec![(author(1), "e1")]);
     }
 
@@ -718,13 +711,13 @@ mod tests {
     fn test_an_event_with_two_deps_waits_for_both() {
         let mut pool = pool();
         pool.insert(author(1), 1, [10, 11], "e", 0).unwrap();
-        assert_eq!(pool.arrived(10, 0), [] as [&str; 0]);
+        assert!(pool.arrived(10, 0).is_empty());
         assert_eq!(pool.waiting_count(author(1)), 1);
         assert_eq!(pool.arrived(11, 0), vec!["e"]);
         assert_eq!(pool.waiting_count(author(1)), 0);
 
         pool.insert(author(1), 2, [20, 21], "f", 0).unwrap();
-        assert_eq!(pool.arrived(21, 0), [] as [&str; 0]);
+        assert!(pool.arrived(21, 0).is_empty());
         assert_eq!(pool.arrived(20, 0), vec!["f"]);
     }
 
@@ -743,7 +736,7 @@ mod tests {
         assert_eq!(pool.take_ready(), vec!["ready"]);
         assert_eq!(pool.waiting_count(author(1)), 0);
         assert!(pool.is_empty());
-        assert_eq!(pool.take_ready(), [] as [&str; 0]);
+        assert!(pool.take_ready().is_empty());
     }
 
     #[test]
@@ -773,7 +766,7 @@ mod tests {
         let mut pool = pool();
         pool.arrived(10, 0);
         pool.insert(author(1), 1, [10, 11], "e", 0).unwrap();
-        assert_eq!(pool.take_ready(), [] as [&str; 0]);
+        assert!(pool.take_ready().is_empty());
         assert_eq!(pool.arrived(11, 0), vec!["e"]);
     }
 
@@ -787,7 +780,7 @@ mod tests {
 
         pool.arrived(1, 0);
         pool.insert(author(1), 1, [10], "again", 0).unwrap();
-        assert_eq!(pool.take_ready(), [] as [&str; 0]);
+        assert!(pool.take_ready().is_empty());
         assert!(pool.is_empty());
     }
 
@@ -820,9 +813,9 @@ mod tests {
     fn test_arrival_of_a_held_event_drops_the_held_copy_without_releasing_it() {
         let mut pool = pool();
         pool.insert(author(1), 1, [10], "held", 0).unwrap();
-        assert_eq!(pool.arrived(1, 0), [] as [&str; 0]);
+        assert!(pool.arrived(1, 0).is_empty());
         assert_eq!(pool.waiting_count(author(1)), 0);
-        assert_eq!(pool.arrived(10, 0), [] as [&str; 0]);
+        assert!(pool.arrived(10, 0).is_empty());
     }
 
     #[test]
@@ -833,15 +826,15 @@ mod tests {
         let mut pool = pool();
         pool.insert(author(1), 1, [10], "ready-after-dep", 0)
             .unwrap();
-        assert_eq!(pool.arrived(1, 0), [] as [&str; 0]);
+        assert!(pool.arrived(1, 0).is_empty());
         assert!(
             pool.take_ready().is_empty(),
             "a ready copy the pool has applied is not handed out again"
         );
 
         pool.insert(author(1), 2, [], "ready-at-once", 0).unwrap();
-        assert_eq!(pool.arrived(2, 0), [] as [&str; 0]);
-        assert_eq!(pool.take_ready(), [] as [&str; 0]);
+        assert!(pool.arrived(2, 0).is_empty());
+        assert!(pool.take_ready().is_empty());
     }
 
     #[test]
@@ -850,7 +843,7 @@ mod tests {
         pool.insert(author(1), 1, [], "a", 0).unwrap();
         pool.insert(author(1), 2, [], "b", 0).unwrap();
         pool.insert(author(1), 3, [], "c", 0).unwrap();
-        assert_eq!(pool.arrived(2, 0), [] as [&str; 0]);
+        assert!(pool.arrived(2, 0).is_empty());
         assert_eq!(
             pool.take_ready(),
             vec!["a", "c"],
@@ -891,7 +884,7 @@ mod tests {
         );
         assert!(pool.contains(&1));
         assert_eq!(pool.waiting_count(author(1)), 1);
-        assert_eq!(pool.expire(500 + WEEK_MS - 1), [] as [([u8; 32], &str); 0]);
+        assert!(pool.expire(500 + WEEK_MS - 1).is_empty());
         assert_eq!(pool.expire(500 + WEEK_MS), vec![(author(1), "parked")]);
     }
 
@@ -993,8 +986,8 @@ mod tests {
         pool.restore(author(1), 1, [10], "stale", 0).unwrap();
         assert!(!pool.contains(&1));
         assert!(pool.is_empty());
-        assert_eq!(pool.arrived(10, 0), [] as [&str; 0]);
-        assert_eq!(pool.take_ready(), [] as [&str; 0]);
+        assert!(pool.arrived(10, 0).is_empty());
+        assert!(pool.take_ready().is_empty());
         assert!(pool.is_empty());
     }
 
@@ -1013,7 +1006,7 @@ mod tests {
             pool.take_ready().is_empty(),
             "the ready event is taken once"
         );
-        assert_eq!(pool.arrived(10, 0), [] as [&str; 0]);
+        assert!(pool.arrived(10, 0).is_empty());
         assert!(pool.is_empty());
     }
 
@@ -1028,8 +1021,8 @@ mod tests {
             .unwrap();
         assert!(pool.contains(&7));
         assert_eq!(pool.waiting_count(author(1)), 1);
-        assert_eq!(pool.take_ready(), [] as [&str; 0]);
-        assert_eq!(pool.arrived(9, 0), [] as [&str; 0]);
+        assert!(pool.take_ready().is_empty());
+        assert!(pool.arrived(9, 0).is_empty());
         assert!(
             pool.contains(&7),
             "no arrival releases a held-for-good copy"
@@ -1050,7 +1043,7 @@ mod tests {
         // ...but the key was not recorded: an event depending on it still
         // waits, and the key itself is not treated as a duplicate (#1730).
         pool.insert(author, 11, [20], "b", 0).unwrap();
-        assert_eq!(pool.take_ready(), [] as [&str; 0]);
+        assert!(pool.take_ready().is_empty());
         assert_eq!(pool.len(), 1);
         pool.insert(author, 20, [], "c", 0).unwrap();
         assert_eq!(pool.take_ready(), vec!["c"]);
@@ -1061,7 +1054,7 @@ mod tests {
         let mut pool: WaitingPool<u32, &str> = WaitingPool::new(WaitingLimits::default());
         let author = [7u8; 32];
         pool.insert(author, 10, [20], "a", 0).unwrap();
-        assert_eq!(pool.release(10, 0), [] as [&str; 0]);
+        assert!(pool.release(10, 0).is_empty());
         assert!(pool.is_empty());
     }
 
@@ -1079,17 +1072,17 @@ mod tests {
         // both re-inserts are duplicates.
         pool.insert(author(1), 7, [], "a-again", 0).unwrap();
         pool.insert(author(1), 7, [9], "a-held", 0).unwrap();
-        assert_eq!(pool.take_ready(), [] as [&str; 0]);
+        assert!(pool.take_ready().is_empty());
         assert!(pool.is_empty(), "no second copy is held either");
         // Arrival closes the window; the arrived guard takes over.
-        assert_eq!(pool.arrived(7, 0), [] as [&str; 0]);
+        assert!(pool.arrived(7, 0).is_empty());
         pool.insert(author(1), 7, [], "a-third", 0).unwrap();
-        assert_eq!(pool.take_ready(), [] as [&str; 0]);
+        assert!(pool.take_ready().is_empty());
         // A released waiter's key is handed out the same way.
         pool.insert(author(1), 10, [20], "waiter", 0).unwrap();
         assert_eq!(pool.arrived(20, 0), vec!["waiter"]);
         pool.insert(author(1), 10, [], "waiter-again", 0).unwrap();
-        assert_eq!(pool.take_ready(), [] as [&str; 0]);
+        assert!(pool.take_ready().is_empty());
         // But the owner re-holding a handed-out event through
         // restore (the event store's settle path) is a decision
         // about the in-flight copy, not a duplicate arrival.
@@ -1103,7 +1096,7 @@ mod tests {
         pool.insert(author(1), 11, [], "dropped", 0).unwrap();
         assert_eq!(pool.take_ready(), vec!["dropped"]);
         pool.insert(author(1), 11, [], "dropped-again", 0).unwrap();
-        assert_eq!(pool.take_ready(), [] as [&str; 0]);
+        assert!(pool.take_ready().is_empty());
         pool.forget(&11);
         pool.insert(author(1), 11, [], "dropped-again", 0).unwrap();
         assert_eq!(pool.take_ready(), vec!["dropped-again"]);

@@ -1,4 +1,4 @@
-//! Benchmark-fixture driver for the #2261 swarm scheduler proof of concept.
+//! Benchmark-fixture driver for the #2261 swarm scheduler PoC.
 //!
 //! Drives [`id_core::swarm::Scheduler`] with fixture holders (no
 //! network): each holder has a per-request latency and a set of
@@ -101,7 +101,7 @@ fn drive(holders: Vec<(String, HeldRanges)>, mut fixtures: Vec<Fixture>) -> Run 
                 let dead = fx
                     .dies_after_deliveries
                     .is_some_and(|cap| fx.delivered_total >= cap);
-                if dead || !fx.actual[usize::try_from(g).unwrap()] {
+                if dead || !fx.actual[g as usize] {
                     // A holder that left, and a holder reporting a
                     // range it lacks, both surface to the scheduler
                     // as a range it cannot serve: the group requeues
@@ -126,7 +126,7 @@ fn drive(holders: Vec<(String, HeldRanges)>, mut fixtures: Vec<Fixture>) -> Run 
         }
         simulated_ms += wave_ms;
         for ev in events {
-            sched.apply(&ev);
+            sched.apply(ev);
         }
         assert!(waves < 10_000, "driver failed to converge");
     }
@@ -151,12 +151,12 @@ fn drive_endgame() -> Run {
     let mut sched = Scheduler::new(
         blob_size,
         vec![
-            ("h1".to_owned(), HeldRanges::Complete),
-            ("h2".to_owned(), HeldRanges::Complete),
+            ("h1".to_string(), HeldRanges::Complete),
+            ("h2".to_string(), HeldRanges::Complete),
         ],
     );
     let first = sched.assignments();
-    assert_ne!(first, [] as [id_core::swarm::Assignment; 0]);
+    assert!(!first.is_empty());
     let dup = sched.assignments(); // endgame: duplicates of in-flight
     let mut duplicated_bytes = 0u64;
     let mut delivered: Vec<u64> = Vec::new();
@@ -169,7 +169,7 @@ fn drive_endgame() -> Run {
                 } else {
                     delivered.push(g);
                 }
-                sched.apply(&SchedEvent::Verified {
+                sched.apply(SchedEvent::Verified {
                     holder: a.holder,
                     range: *r,
                 });
@@ -188,21 +188,18 @@ fn drive_endgame() -> Run {
 
 fn complete_fixture() -> Fixture {
     Fixture {
-        actual: vec![true; usize::try_from(GROUPS).unwrap()],
+        actual: vec![true; GROUPS as usize],
         dies_after_deliveries: None,
         delivered_total: 0,
     }
 }
 
 fn partial_fixture(first_half: bool) -> Fixture {
-    let mut actual = vec![false; usize::try_from(GROUPS).unwrap()];
+    let mut actual = vec![false; GROUPS as usize];
     let (lo, hi) = if first_half {
-        (0, usize::try_from(GROUPS).unwrap() / 2)
+        (0, GROUPS as usize / 2)
     } else {
-        (
-            usize::try_from(GROUPS).unwrap() / 2,
-            usize::try_from(GROUPS).unwrap(),
-        )
+        (GROUPS as usize / 2, GROUPS as usize)
     };
     actual[lo..hi].fill(true);
     Fixture {
@@ -219,7 +216,7 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
         (
             "1 holder, complete",
             drive(
-                vec![("h1".to_owned(), HeldRanges::Complete)],
+                vec![("h1".to_string(), HeldRanges::Complete)],
                 vec![complete_fixture()],
             ),
         ),
@@ -227,8 +224,8 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
             "2 holders, complete",
             drive(
                 vec![
-                    ("h1".to_owned(), HeldRanges::Complete),
-                    ("h2".to_owned(), HeldRanges::Complete),
+                    ("h1".to_string(), HeldRanges::Complete),
+                    ("h2".to_string(), HeldRanges::Complete),
                 ],
                 vec![complete_fixture(), complete_fixture()],
             ),
@@ -237,10 +234,10 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
             "4 holders, complete",
             drive(
                 vec![
-                    ("h1".to_owned(), HeldRanges::Complete),
-                    ("h2".to_owned(), HeldRanges::Complete),
-                    ("h3".to_owned(), HeldRanges::Complete),
-                    ("h4".to_owned(), HeldRanges::Complete),
+                    ("h1".to_string(), HeldRanges::Complete),
+                    ("h2".to_string(), HeldRanges::Complete),
+                    ("h3".to_string(), HeldRanges::Complete),
+                    ("h4".to_string(), HeldRanges::Complete),
                 ],
                 vec![
                     complete_fixture(),
@@ -254,8 +251,8 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
             "2 holders, disjoint 50% each",
             drive(
                 vec![
-                    ("h1".to_owned(), HeldRanges::Ranges(vec![(0, half)])),
-                    ("h2".to_owned(), HeldRanges::Ranges(vec![(half, blob)])),
+                    ("h1".to_string(), HeldRanges::Ranges(vec![(0, half)])),
+                    ("h2".to_string(), HeldRanges::Ranges(vec![(half, blob)])),
                 ],
                 vec![partial_fixture(true), partial_fixture(false)],
             ),
@@ -264,13 +261,13 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
             "2 holders, one leaves mid-transfer",
             drive(
                 vec![
-                    ("h1".to_owned(), HeldRanges::Complete),
-                    ("h2".to_owned(), HeldRanges::Complete),
+                    ("h1".to_string(), HeldRanges::Complete),
+                    ("h2".to_string(), HeldRanges::Complete),
                 ],
                 vec![
                     complete_fixture(),
                     Fixture {
-                        actual: vec![true; usize::try_from(GROUPS).unwrap()],
+                        actual: vec![true; GROUPS as usize],
                         dies_after_deliveries: Some(8),
                         delivered_total: 0,
                     },
@@ -281,8 +278,8 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
             "2 holders, optimistic (observe off)",
             drive(
                 vec![
-                    ("h1".to_owned(), HeldRanges::Unknown),
-                    ("h2".to_owned(), HeldRanges::Unknown),
+                    ("h1".to_string(), HeldRanges::Unknown),
+                    ("h2".to_string(), HeldRanges::Unknown),
                 ],
                 vec![partial_fixture(true), complete_fixture()],
             ),
@@ -296,9 +293,6 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
 /// (provenance), and four holders beat the single-source baseline
 /// on simulated wall time. The printed table is the #2261
 /// benchmark report.
-// The baseline ratio is a display value: simulated millisecond
-// counts are converted to f64 for the division, which is the point.
-#[allow(clippy::cast_precision_loss)] // display ratio of ms counts - see #30152
 #[test]
 fn swarm_bench_matrix() {
     let results = run_matrix();
@@ -312,7 +306,7 @@ fn swarm_bench_matrix() {
         let vs = if baseline > 0 && run.simulated_ms > 0 {
             format!("{:.2}x", baseline as f64 / run.simulated_ms as f64)
         } else {
-            "-".to_owned()
+            "-".to_string()
         };
         println!(
             "| {name} | {} | {} | {vs} | {} | {} |",

@@ -12,16 +12,10 @@
 //! different key: unknown words, a word count that is not a BIP39
 //! length, and a checksum mismatch are all errors, and the checksum is
 //! verified before any entropy byte is trusted.
-//!
-//! Every buffer that holds key bits is wiped when it goes out of scope,
-//! whichever way decoding ends: the reconstructed entropy is
-//! `Zeroizing` from the moment it is allocated, the bit accumulator
-//! zeroes itself on drop, and so do the lowercased word copies. Errors
-//! name a word by its position only, never by its text (#15629).
 
 use anyhow::{Result, bail};
 use sha2::{Digest, Sha256};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 /// The official BIP39 English wordlist, one word per line, in order.
 const WORDLIST_TEXT: &str = include_str!("seed_wordlist.txt");
@@ -49,9 +43,9 @@ pub fn encode(entropy: &[u8]) -> Result<String> {
     let digest = Sha256::digest(entropy);
     let mut bits = BitWriter::default();
     for byte in entropy {
-        bits.push(u32::from(*byte), 8);
+        bits.push(*byte as u32, 8);
     }
-    bits.push(u32::from(digest[0] >> (8 - checksum_bits)), checksum_bits);
+    bits.push((digest[0] >> (8 - checksum_bits)) as u32, checksum_bits);
     let word_count = bits.len() / 11;
     let mut phrase = String::new();
     for i in 0..word_count {
@@ -65,10 +59,8 @@ pub fn encode(entropy: &[u8]) -> Result<String> {
 
 /// Decode a seed phrase back to its entropy, verifying every word
 /// against the wordlist and the trailing checksum against SHA-256.
-///
 /// Input is normalized the way a person pastes: any whitespace runs
 /// separate words, and case is folded (the wordlist is lowercase).
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 pub fn decode(phrase: &str) -> Result<Zeroizing<Vec<u8>>> {
     let words = wordlist();
     let tokens: Vec<&str> = phrase.split_whitespace().collect();
@@ -83,28 +75,28 @@ pub fn decode(phrase: &str) -> Result<Zeroizing<Vec<u8>>> {
     }
     let mut bits = BitWriter::default();
     for (position, token) in tokens.iter().enumerate() {
-        let lowered = Zeroizing::new(token.to_lowercase());
+        let lowered = token.to_lowercase();
         let index = words.binary_search(&lowered.as_str()).map_err(|_| {
-            anyhow::anyhow!("seed phrase word {} is not in the wordlist", position + 1)
+            anyhow::anyhow!(
+                "seed phrase word {} is not in the wordlist: {token:?}",
+                position + 1
+            )
         })?;
-        // The wordlist has 2048 entries, so the index always fits.
-        bits.push(u32::try_from(index)?, 11);
+        bits.push(index as u32, 11);
     }
     let entropy_bits = total_bits * 32 / 33;
     let entropy_len = entropy_bits / 8;
-    // Zeroizing before it is filled, so the checksum refusal below wipes
-    // the reconstructed key bytes too, not only the success path.
-    let mut entropy = Zeroizing::new(vec![0u8; entropy_len]);
+    let mut entropy = vec![0u8; entropy_len];
     for (i, byte) in entropy.iter_mut().enumerate() {
         *byte = bits.byte(i);
     }
     let checksum_bits = total_bits - entropy_bits;
-    let expected = u32::from(Sha256::digest(&entropy[..])[0] >> (8 - checksum_bits));
+    let expected = (Sha256::digest(&entropy)[0] >> (8 - checksum_bits)) as u32;
     let actual = bits.bits(entropy_bits, checksum_bits);
     if actual != expected {
         bail!("seed phrase checksum mismatch: a word is wrong or out of order");
     }
-    Ok(entropy)
+    Ok(Zeroizing::new(entropy))
 }
 
 /// Encode the identity key (32 bytes) as its 24-word seed phrase.
@@ -142,12 +134,6 @@ impl Default for BitWriter {
     }
 }
 
-impl Drop for BitWriter {
-    fn drop(&mut self) {
-        self.bytes.zeroize();
-    }
-}
-
 impl BitWriter {
     fn push(&mut self, value: u32, count: usize) {
         for i in 0..count {
@@ -160,7 +146,7 @@ impl BitWriter {
         }
     }
 
-    const fn len(&self) -> usize {
+    fn len(&self) -> usize {
         self.len
     }
 
@@ -169,14 +155,11 @@ impl BitWriter {
         for i in 0..count {
             let pos = start + i;
             let bit = (self.bytes[pos / 8] >> (7 - (pos % 8))) & 1;
-            value = (value << 1) | u32::from(bit);
+            value = (value << 1) | bit as u32;
         }
         value
     }
 
-    // `bits(.., 8)` accumulates exactly 8 bits, so the value always
-    // fits in a u8; this accessor has no error channel to say otherwise.
-    #[allow(clippy::cast_possible_truncation)] // 8 accumulated bits always fit - see #30152
     fn byte(&self, index: usize) -> u8 {
         self.bits(index * 8, 8) as u8
     }
@@ -358,7 +341,7 @@ mod tests {
             }
 
             /// Oracle: a valid phrase carrying fewer than 32 bytes decodes
-            /// as entropy but is never an identity key — `decode_key` rejects
+            /// as entropy but is never an identity key — decode_key rejects
             /// every generated sub-key-length phrase.
             #[test]
             fn a_short_phrase_is_never_a_key(
@@ -371,32 +354,6 @@ mod tests {
                 prop_assert!(decode_key(&phrase).is_err());
             }
         }
-    }
-
-    #[test]
-    fn errors_never_echo_the_phrase() {
-        // A wrong last word: the refusal reads the same whatever the key,
-        // so it carries nothing of the phrase.
-        let mismatch = |key: [u8; 32]| {
-            let phrase = encode_key(&key).unwrap();
-            let mut words: Vec<&str> = phrase.split_whitespace().collect();
-            words[23] = if words[23] == "abandon" {
-                "ability"
-            } else {
-                "abandon"
-            };
-            decode_key(&words.join(" ")).unwrap_err().to_string()
-        };
-        let first = mismatch([0x5a; 32]);
-        assert!(first.contains("checksum mismatch"), "{first}");
-        assert_eq!(first, mismatch([0xc3; 32]));
-
-        let phrase = encode_key(&[0x5a; 32]).unwrap();
-        let mut words: Vec<&str> = phrase.split_whitespace().collect();
-        words[5] = "zebrafish";
-        let unknown = decode_key(&words.join(" ")).unwrap_err().to_string();
-        assert!(unknown.contains("word 6"), "{unknown}");
-        assert!(!unknown.contains("zebrafish"), "{unknown}");
     }
 
     #[test]

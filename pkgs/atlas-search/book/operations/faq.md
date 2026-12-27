@@ -14,7 +14,7 @@ Because the vector branch is an exact scan. The production vectors are stored as
 
 ### Why can't the Worker — or an MCP caller — see the secret tier?
 
-Because outbound, the Worker presents one service client (`cf-worker`, cap `personal`) with the `hosted-per-user` context and `personal` upper bound pinned in code. REST `/v1/search` always sends `personal`, while `/mcp` defaults to `personal` and can be narrowed per agent via `AGENT_POLICY` to `shareable` and/or a `corpora` allowlist (#8625, #16880) — never widened above `personal` — and the Worker verifies both `effective_ceiling` and `effective_corpora` before caching anything. No request field can ask for more, and the Worker holds no credential that could search higher — that absence is the design, not a missing permission. Higher ceilings exist only on the laptop service, under named client identities with their own caps; see [Sensitivity tiers and client ceilings](../concepts/sensitivity.md).
+Because that surface has exactly one identity and it is pinned at `personal`. The Worker presents the service's `cf-worker` client, whose cap is `personal`, sends ceiling `personal` and context `hosted-per-user` on every search, and verifies the reported effective ceiling before caching anything. No request field can ask for more, and the Worker holds no credential that could search higher — that absence is the design, not a missing permission. Higher ceilings exist only on the laptop service, under named client identities with their own caps; see [Sensitivity tiers and client ceilings](../concepts/sensitivity.md).
 
 ### Where do vectors live?
 
@@ -22,11 +22,11 @@ In the corpus stores, next to the chunks they describe — never in staging data
 
 ### Why did setting `HOT_CACHE_ENABLED` not change D1 behaviour?
 
-Because the D1 hot cache is not wired into the request path. The flag (only the literal `"true"` counts) plus the `HOT_CACHE` binding would construct the store — and then nothing would call it: the store's get / put / touch / evict primitives are exercised only by their own tests. The companion library modules — freshness evaluation (`src/freshness.ts`, #13101), admission and eviction (`src/admission.ts`, #13103), measurement (`src/measurement.ts`, #13107), and the read-path composition (`src/read_path.ts`, #13105) — are implemented and unit-tested in `pkgs/atlas-search/worker/src/`, but none of them is wired into the live `src/search.ts` request path yet. Hosted answers today are cached in the Durable Object cache, always. See [The service and the Worker](../concepts/service-and-worker.md).
+Because the D1 hot cache is not wired into the request path. The flag (only the literal `"true"` counts) plus the `HOT_CACHE` binding would construct the store — and then nothing would call it: the store's get / put / touch / evict primitives are exercised only by their own tests. Read-path integration is follow-on work (#13105), alongside freshness evaluation (#13101) and the eviction sweep (#13103). Hosted answers today are cached in the Durable Object cache, always. See [The service and the Worker](../concepts/service-and-worker.md).
 
 ### Is the corpus current?
 
-The November 23, 2026 read of the canonical laptop file counted **18,325 sessions, 122,115 messages and 107,439 chunks**. The dated October publish-source file still had **18,325 / 122,124 / 107,639** in a separate read that day. The serving generation and source watermark require a consumer-scoped check. See [Backup, restore and the census](backup-and-census.md).
+The corpus you can search is current as of its last publish — and the last **verified census is frozen at 2026-10-31: 18,325 sessions / 122,124 messages / 107,639 chunks** (#3125). The underlying store has since grown to a ~7.3 GB monolith with no verified recount, and ingestion is still manual and script-driven, so no newer count exists to quote and no consumer recounts on your behalf. A fresh census is an early programme deliverable; how one would be taken, and why the October numbers are the ones consumers still see, is in [Backup, restore and the census](backup-and-census.md). Treat any undated Atlas size claim — including one in an older chapter or design — as that October snapshot until a dated replacement exists.
 
 ### Can ID search Atlas today?
 
@@ -42,11 +42,11 @@ Because the service route failed or was disqualified, and the fallback is loud b
 
 ### A cached answer is wrong now. How do I clear it?
 
-Purge the one key. The Worker cache has no TTL on the unthreaded path the public routes take (#6805), so waiting does nothing there; `POST /v1/cache/purge` on the Worker (gated) with `{ "query": …, "k": … }` deletes exactly that entry, and the next search re-runs. Remember that `k` is part of the key — purge at the depth the answer was cached at. There is no bulk or prefix purge, by design. The inspect route (`GET /v1/cache/inspect`) proves an entry exists before you purge it; both routes are in [The Worker HTTP API](../reference/worker-api.md).
+Purge the one key. The Worker cache has no TTL (#6805), so waiting does nothing; `POST /v1/cache/purge` on the Worker (gated) with `{ "query": …, "k": … }` deletes exactly that entry, and the next search re-runs. Remember that `k` is part of the key — purge at the depth the answer was cached at. There is no bulk or prefix purge, by design. The inspect route (`GET /v1/cache/inspect`) proves an entry exists before you purge it; both routes are in [The Worker HTTP API](../reference/worker-api.md).
 
 ### Why are there two caches with opposite lifetimes?
 
-Because they protect different things. The service **temp store** holds one job's fused ranking — ceiling-gated snippets fetched for one client — so it is in memory, lives 10 minutes, and dies with the process: perishability is its security property. The Worker **Durable Object cache** holds whole hosted query answers so repeated agent queries never re-pay the multi-second laptop fan-out, so on the unthreaded path it persists indefinitely: retention is its cost property. (Entries filled under a threaded cache authorization are bounded instead — #10166; no public caller threads one yet.) They share the nickname "the Atlas cache" in older documents and nothing else — different machines, different stores, opposite reasons. [The service and the Worker](../concepts/service-and-worker.md) keeps them apart throughout.
+Because they protect different things. The service **temp store** holds one job's fused ranking — ceiling-gated snippets fetched for one client — so it is in memory, lives 10 minutes, and dies with the process: perishability is its security property. The Worker **Durable Object cache** holds whole hosted query answers so repeated agent queries never re-pay the multi-second laptop fan-out, so it persists indefinitely: retention is its cost property. They share the nickname "the Atlas cache" in older documents and nothing else — different machines, different stores, opposite reasons. [The service and the Worker](../concepts/service-and-worker.md) keeps them apart throughout.
 
 ### What happens to running searches when the service restarts?
 

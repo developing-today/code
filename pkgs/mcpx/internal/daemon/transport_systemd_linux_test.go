@@ -23,30 +23,30 @@ func TestTCPSystemd(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			closeOnCleanup(t, listener)
+			defer listener.Close()
 			f, err := listener.File()
 			if err != nil {
 				t.Fatal(err)
 			}
-			closeOnCleanup(t, f)
+			defer f.Close()
 			if mode == "file" {
 				f, err = os.Open(os.DevNull)
 				if err != nil {
 					t.Fatal(err)
 				}
-				closeOnCleanup(t, f)
+				defer f.Close()
 			}
 			if mode == "unix" {
 				other, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(t.TempDir(), "listener.sock"), Net: "unix"})
 				if err != nil {
 					t.Fatal(err)
 				}
-				closeOnCleanup(t, other)
+				defer other.Close()
 				f, err = other.File()
 				if err != nil {
 					t.Fatal(err)
 				}
-				closeOnCleanup(t, f)
+				defer f.Close()
 			}
 			cmd := exec.Command(os.Args[0], "-test.run=^TestTCPSystemdChild$")
 			for _, entry := range os.Environ() {
@@ -64,15 +64,6 @@ func TestTCPSystemd(t *testing.T) {
 			}
 		})
 	}
-}
-
-func closeOnCleanup(t *testing.T, closer interface{ Close() error }) {
-	t.Helper()
-	t.Cleanup(func() {
-		if err := closer.Close(); err != nil {
-			t.Errorf("close: %v", err)
-		}
-	})
 }
 
 func TestTCPSystemdChild(t *testing.T) {
@@ -116,7 +107,7 @@ func TestTCPSystemdChild(t *testing.T) {
 	switch mode {
 	case "bad-pid", "missing-pid", "bad-count", "missing-count", "file", "unix", "closed", "address", "port":
 		if err == nil {
-			closeOnCleanup(t, listener)
+			listener.Close()
 			t.Fatal("activation silently succeeded or fell back")
 		}
 		expected := map[string]string{"bad-pid": "LISTEN_PID", "missing-pid": "LISTEN_PID", "bad-count": "LISTEN_FDS", "missing-count": "LISTEN_FDS", "file": "inspect fd 3", "unix": "not a TCP listener", "closed": "inspect fd 3", "address": "does not match", "port": "does not match"}[mode]
@@ -132,7 +123,7 @@ func TestTCPSystemdChild(t *testing.T) {
 			return
 		}
 	default:
-		closeOnCleanup(t, listener)
+		defer listener.Close()
 		if mode == "absent" {
 			if listener.Addr().String() == target {
 				t.Fatal("adopted without activation")
@@ -163,12 +154,12 @@ func TestTCPSystemdChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	closeOnCleanup(t, client)
+	defer client.Close()
 	server, err := listener.Accept()
 	if err != nil {
 		t.Fatal(err)
 	}
-	closeOnCleanup(t, server)
+	defer server.Close()
 	if _, err := fmt.Fprintln(server, "ok"); err != nil {
 		t.Fatal(err)
 	}

@@ -2,7 +2,7 @@
   lib,
   buildGoModule,
   buildTag ? "sqlite",
-  vendorHash ? "sha256-TeOZCnt2azTDl/LnIxJmDFpK0Nd1cbQKv7PxknRFPKo=",
+  vendorHash ? "sha256-teRh+AXehLGDkgeqB/SWI9NiKTBXO7obMcQWlYc/eT0=",
 }:
 buildGoModule {
   pname = "charm-${buildTag}";

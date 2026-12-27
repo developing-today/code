@@ -7,7 +7,7 @@
 //! redb's own `CrashBackend` does (`src/db.rs` in redb 4.6.0). The caller must stop counting work
 //! once `cut()` is true, because the process it models is dead.
 
-use redb::{BackendError, StorageBackend};
+use redb::StorageBackend;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -232,22 +232,25 @@ fn tick(st: &mut State, kind: Kind, offset: u64, len: usize) -> bool {
 }
 
 impl StorageBackend for FaultFs {
-    fn len(&self) -> Result<u64, BackendError> {
+    fn len(&self) -> Result<u64, io::Error> {
         Ok(self.lock().live.len() as u64)
     }
 
-    fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), BackendError> {
+    fn read(&self, offset: u64, out: &mut [u8]) -> Result<(), io::Error> {
         let st = self.lock();
         let start = offset as usize;
         let end = start + out.len();
         if end > st.live.len() {
-            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "read past end").into());
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "read past end",
+            ));
         }
         out.copy_from_slice(&st.live[start..end]);
         Ok(())
     }
 
-    fn set_len(&self, len: u64) -> Result<(), BackendError> {
+    fn set_len(&self, len: u64) -> Result<(), io::Error> {
         let mut guard = self.lock();
         let st = &mut *guard;
         if st.cut {
@@ -263,7 +266,7 @@ impl StorageBackend for FaultFs {
         Ok(())
     }
 
-    fn sync_data(&self) -> Result<(), BackendError> {
+    fn sync_data(&self) -> Result<(), io::Error> {
         let mut guard = self.lock();
         let st = &mut *guard;
         if st.cut {
@@ -286,7 +289,7 @@ impl StorageBackend for FaultFs {
         Ok(())
     }
 
-    fn write(&self, offset: u64, data: &[u8]) -> Result<(), BackendError> {
+    fn write(&self, offset: u64, data: &[u8]) -> Result<(), io::Error> {
         let mut guard = self.lock();
         let st = &mut *guard;
         if st.cut {

@@ -20,24 +20,16 @@ what classifies a failover; the caller sees the final attempt's stdout,
 stderr, and exit code **byte-exact** as `gh` produced them. Attempts are
 silent by default; `FLEET_GH_TRACE=1` names each attempt's token _source_
 (never a value) on stderr. Tokens are never printed, logged, or written to
-a file; provider errors name source and stage only. The audit log (enabled
-by `FLEET_GH_AUDIT=1` or `FLEET_GH_TRACE=1`, path overridable via
-`FLEET_GH_AUDIT_FILE`, caller identity via `FLEET_GH_CALLER`) redacts
+a file; provider errors name source and stage only. The audit log redacts
 secret-carrying arguments (`gh secret set` bodies, `Authorization` headers)
 in its copy only.
-
-Leading cache flags (`--cache-addr <addr>`, repeatable, and `--no-cache`)
-are parsed and stripped by `fleet gh` first — before `--raw` or `gh` sees
-the arguments — while any later occurrence passes through to `gh`.
 
 **Raw mode** — `fleet gh --raw <args…>` or `FLEET_GH_RAW=1` — is the
 first-class bypass: the real `gh` execs directly with the caller's ambient
 credentials; no token is resolved or injected, and there is no rotation or
-failover. Raw issue comments still pass the content throttle
-(`gh_content_throttle`, #18375). Raw mode exists so callers that must pin
-one identity — and the `gh` → `fleet gh` PATH shim, whose escape hatch
-this is — never have to choose between the rotation and bypassing fleet
-entirely.
+failover. It exists so callers that must pin one identity — and the
+`gh` → `fleet gh` PATH shim, whose escape hatch this is — never have to
+choose between the rotation and bypassing fleet entirely.
 
 ## Token rotation: three Apps, then personal
 
@@ -103,12 +95,8 @@ attempt produced output, the caller gets the provider errors and exit 3.
 If the last failover has no successor, the caller is shown the real `gh`
 failure, not a summary.
 
-Three wrappers sit in front of the rotation:
+Two wrappers sit in front of the rotation:
 
-- **Sync verb rewrite.** Strictly-parsed typed sync verbs (`gh_sync::parse`,
-  #10973, step 2.2 of #9016) rewrite to canonical `gh` calls ahead of the
-  close guard, closure layer, and metadata create path, inheriting every
-  passthrough control and token rotation.
 - **Close guard.** `issue close` and `issue edit --add-label status:done`
   are refused (exit 2, never reaching the rotation) when the queue broker
   has a claimed or parked task bound to that repo#issue, unless the bound
@@ -141,14 +129,10 @@ The wire is newline-delimited JSON over TCP, protocol version 1 — a daemon
 that does not know a request's version answers `{ok:false, …}` rather than
 guessing. Bind: `--bind` beats `FLEET_GH_CACHE_BIND` beats the default
 **`127.0.0.1:4802`**; a bind without a port gets 4802. Every normal
-`fleet gh` call resolves through the cache chain in Drew's stated order
-(2026-11-30; #17141 item 3, landed by PR #17177): **localhost daemon →
-Cloudflare tier → laptop daemon → in-process**. The Cloudflare tier is
-the fleet-hosted Worker's gh door, configured by `[gh] cache_cf_url`; it
-sits ahead of the laptop daemon (the proxy's reach target at the same
-port) so a dark laptop no longer takes the chain straight to in-process.
-With no tier answering it resolves in-process over the _same_ cache
-implementation and says so on stderr ("resolving in-process").
+`fleet gh` call resolves through the localhost daemon first, then the
+laptop daemon (the proxy's reach target at the same port); with no daemon
+answering it resolves in-process over the _same_ cache implementation and
+says so on stderr ("resolving in-process").
 
 `fleet gh cache-status` probes the configured cache daemons and prints each
 one's snapshot — entry counts by kind, hit/miss counters, soonest expiry.
@@ -160,24 +144,16 @@ no daemon answered.
 **`fleet gh tiers`** probes _every_ rotation source and prints its core and
 GraphQL rate-limit headroom — labels and numbers only; token values never
 leave the provider. Exit 0 when every source answers, **3 when any source
-is down**. Source behaviour: `fleet gh tiers` accepts `--all` (probe every
-configured tier) and `--help`/`-h` (prints the verb's own usage and exits
-0); any other argument errors.
+is down**. Source behaviour: `fleet gh tiers --help` prints the verb's own
+usage and exits 0; any other argument errors.
 
 **`fleet gh closures [<item>]`** reads back the closure log. The policy
 layer behind it: `issue|pr close|reopen` through the rotation must carry a
 `--reason` from the taxonomy — `implemented`, `superseded`, `cancelled`,
 `started-incorrectly` — enforced with the policy error "Please give a
 reason. This is required by policy." The reason is written into the close
-comment; free text after it comes from `--reason-text`, and gh's native
-`--comment`/`-c` is accepted as an alias of `--reason-text` on a close
-(the two combine in argument order), while on a reopen `--comment`
-forwards to gh, which accepts it there. Every successful close or reopen
-appends one `fleet-closure/v1`
+comment, and every successful close or reopen appends one `fleet-closure/v1`
 JSON-line record to `closure-records.jsonl` in the fleet state directory
-(overridable via `FLEET_CLOSURE_LOG`, backed up with it); `closures` prints
-the log, optionally filtered to one
-item. Every record's `binding.run_id` is non-null (#19493): the inherited
-`FLEET_RUN_ID` when a Fleet execution supplies one, otherwise an ID minted
-for that closure operation. Source behaviour: the verb produces **no help output at all** — its
+(backed up with it); `closures` prints the log, optionally filtered to one
+item. Source behaviour: the verb produces **no help output at all** — its
 behaviour is documented only in source, and here.

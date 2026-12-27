@@ -28,7 +28,6 @@ There are three classes of invocation name:
 | `laptop-agent-broker` | domain `proxy`        | `serve`          |
 | `atlas-search`        | domain `search`       | —                |
 | `laptop-agent`        | domain `laptop-agent` | —                |
-| `pki`                 | domain `cert`         | —                |
 
 An argv0 that is none of {`fleet`, a variant name, an alias} is a usage
 error: the binary prints the expected names and exits 2. Aliases are how the
@@ -53,9 +52,9 @@ registry — every build knows every domain" on every variant, and why domain
 help never stubs — help is registry data and renders identically everywhere,
 with unavailable domains marked inline.
 
-The twenty-eight domains, in registry (help) order, are `queue`, `serve`, `proxy`, `dispatch`, `dispatch-test`, `secrets`,
-`gh`, `bridge`, `orgs`, `kv`, `deploy`, `id`, `opencode`, `openchamber`, `mcpx`, `mcp`, `remote`, `agent`, `shell`, `search`, `cert`,
-`laptop-agent`, `commander`, `http`, `ssh`, `laptop`, `host`, `actions`. Their purposes are tabulated in the
+The twelve domains, in registry (help) order, are `queue`, `serve`, `proxy`,
+`dispatch`, `dispatch-test`, `secrets`, `gh`, `bridge`, `agent`, `shell`,
+`search`, and `laptop-agent`. Their purposes are tabulated in the
 [introduction](../index.md#the-domain-map).
 
 Each domain declares a _primary capability_ — the capability its headline
@@ -64,16 +63,15 @@ availability keys on. One consequence worth knowing: on the serve build the
 search _client_, even though the `search-serve` capability exists in that
 build under the `serve` domain.
 
-## Capabilities: the 28
+## Capabilities: the 15
 
 A _capability_ is an atom of function that a build can include or omit.
-There are 28, in registry order:
+There are 15, in registry order:
 
 ```
 proxy-connect, proxy-serve, proxy-raw-splice, queue, queue-broker,
 secrets-broker, search, search-serve, dispatch, dispatch-test,
-laptop-agent, secrets, gh, bridge, agent, commander, laptop-http,
-laptop-ssh, laptop, cert, actions, orgs, kv, id, tools, mcp-serve, remote, deploy
+laptop-agent, secrets, gh, bridge, agent
 ```
 
 Notes:
@@ -82,8 +80,7 @@ Notes:
   not even a Cargo feature. `proxy-raw-splice` joins it in the runtime's
   always-present set.
 - There is no `shell` capability atom: the `shell` domain rides on the
-  `agent` capability. Likewise there is no `host` capability atom: the
-  `host` domain rides on the `laptop` capability.
+  `agent` capability.
 - A domain can require several capabilities. `serve` requires four
   (`queue-broker`, `secrets-broker`, `search-serve`, `proxy-serve`) — one per
   role — and the capability checked for a `serve` invocation is the one for
@@ -106,7 +103,7 @@ invocation profiles above.
 
 | Variant | Installed name  | Compiled capabilities                                                                                                                                                  |
 | ------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Full    | `fleet`         | all 28                                                                                                                                                                 |
+| Full    | `fleet`         | all 15                                                                                                                                                                 |
 | Serve   | `fleet-serve`   | `proxy-connect`, `proxy-serve`, `proxy-raw-splice`, `queue-broker`, `secrets-broker`, `search-serve`, `secrets` (7) — daemon roles plus proxy, no working-seat clients |
 | Connect | `fleet-connect` | `proxy-connect`, `proxy-raw-splice` (2)                                                                                                                                |
 

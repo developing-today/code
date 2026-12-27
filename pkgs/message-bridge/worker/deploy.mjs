@@ -7,11 +7,8 @@
 //   GET .../versions?deployable=true
 //                                  pre-check the new version is deployable
 //                                  and still has its ACCESS_TOKEN
-//   cf workers deployments create  keep the live version at 100% and add
-//                                  the candidate at 0%
-//   version override probes        require /version == the merge SHA and
-//                                  /healthz == this candidate and live token
-//   cf workers deployments create  promote the verified candidate to 100%
+//   cf workers deployments create  put that version at 100%
+//   then check the deployment serves it and /healthz says the token is set
 //   PUT .../workers/domains        keep PUBLIC_URL's host (bridge.security.cab)
 //                                  attached to the Worker as a custom domain
 //
@@ -59,12 +56,7 @@
 // message-bridge.chatgpt-token (MB_CHATGPT_TOKEN_SECRET), created the
 // same way. They reach cf through --secrets-file, a 0600 file on
 // /dev/shm (memory) that is removed as soon as the upload returns. To rotate it, edit or delete that secret and run a full
-// deploy. The backup Drive leg's grant (backup.js) is read from
-// Bitwarden under its own names — google.cold-store-reaper.client-id
-// / -client-secret and google.backup-0x111dev.refresh-token (the
-// MB_DRIVE_*_SECRET overrides) — never created here; when all three
-// are present they join the same secrets file, and when any is
-// missing the deploy logs it and ships without the Drive leg.
+// deploy.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -89,14 +81,11 @@ import {
   codeOnlyFingerprint,
   describeVersions,
   healthVersionProblem,
-  isStagedDeployment,
   isOwnDeployment,
   promoteOrRollBack,
   replacedOtherThan,
-  stagedDeploymentVersions,
   strayBeforeCodeOnly,
   uploadedVersionId,
-  verifyStagedCandidate,
 } from "./deploy-probe.mjs";
 import { tokenFingerprint } from "./src/auth.js";
 
@@ -125,9 +114,6 @@ const names = {
   cf: process.env.MB_CF_TOKEN_SECRET ?? "cloudflare.api-token-day-to-day",
   access: process.env.MB_ACCESS_TOKEN_SECRET ?? "message-bridge.access-token",
   chatgpt: process.env.MB_CHATGPT_TOKEN_SECRET ?? "message-bridge.chatgpt-token",
-  driveClientId: process.env.MB_DRIVE_CLIENT_ID_SECRET ?? "google.cold-store-reaper.client-id",
-  driveClientSecret: process.env.MB_DRIVE_CLIENT_SECRET_SECRET ?? "google.cold-store-reaper.client-secret",
-  driveRefreshToken: process.env.MB_DRIVE_REFRESH_TOKEN_SECRET ?? "google.backup-0x111dev.refresh-token",
 };
 const project = process.env.MB_BWS_PROJECT ?? "d370cd10-3d67-4b34-b61a-b4dc00753f97";
 
@@ -139,7 +125,6 @@ const configUrl = (name) =>
 // against workers.dev, which answers as soon as a version is live.
 const publicUrl = configUrl("PUBLIC_URL");
 const healthUrl = configUrl("WORKERS_DEV_URL") || publicUrl;
-const versionUrl = `${healthUrl}/version`;
 const customDomain = publicUrl && !publicUrl.endsWith(".workers.dev") ? new URL(publicUrl).hostname : null;
 
 let vault = null;
@@ -177,8 +162,7 @@ if (args.mode === "print-urls") {
   const chatgpt = tokenFromVault(names.chatgpt);
   console.log(`claude connector:  ${publicUrl}/mcp/${token}`);
   console.log(`chatgpt connector: ${chatgpt ? `${publicUrl}/mcp/${chatgpt}` : "(none yet; a full deploy creates it)"}`);
-  console.log(`owner link:        ${publicUrl}/p/${token} (sets the owner cookie, redirects to the console)`);
-  console.log(`console:           ${configUrl("CONSOLE_URL") || "https://pm.security.cab/console/#more/messages"}`);
+  console.log(`page:              ${publicUrl}/p/${token}`);
   console.log(`api:               ${publicUrl}/api/${token}/messages`);
   process.exit(0);
 }
@@ -208,7 +192,7 @@ if (args.mode === "deploy-version") {
   }
   const stage = stagePackage();
   try {
-    createDeployment(stage, [{ version_id: id, percentage: 100 }], { bypassChecks: args.allowSecretChange });
+    createDeployment(stage, id, { bypassChecks: args.allowSecretChange });
   } catch (err) {
     if (args.allowSecretChange) throw err;
     throw new Error(
@@ -225,9 +209,6 @@ if (args.mode === "deploy-version") {
 
 const stage = stagePackage();
 const sha = process.env.GITHUB_SHA || execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-// cloudflare.config.ts reads VERSION when cf builds the Worker. Stamp the
-// same commit this release gate will require, including local full deploys.
-env.GITHUB_SHA = sha;
 const tag = `git-${sha.slice(0, 12)}`;
 const via = args.mode === "code-only" ? CODE_ONLY_MARK.slice("via ".length) : "nix run .#message-bridge-deploy";
 // The run id makes this upload's message unique, so the version found
@@ -272,25 +253,7 @@ if (args.mode === "deploy") {
   secretsDir = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "message-bridge-secrets-"));
   chmodSync(secretsDir, 0o700);
   const secretsFile = join(secretsDir, "secrets.json");
-  const secrets = { ACCESS_TOKEN: token, CHATGPT_TOKEN: chatgptToken };
-  // The backup Drive grant (backup.js): the 0x111dev grant, read from
-  // Bitwarden under its own names and never created by this deploy.
-  // A full deploy replaces the version's secrets with this file, so
-  // the trio must ride along whenever it exists. Since the R2 backup
-  // leg was removed (2026-12-24) the Drive grant is the bridge's
-  // only backup path: refuse to deploy without it rather than ship
-  // a version whose backups all fail closed.
-  const driveSecrets = {
-    GOOGLE_CLIENT_ID: fromVault(names.driveClientId),
-    GOOGLE_CLIENT_SECRET: fromVault(names.driveClientSecret),
-    GOOGLE_REFRESH_TOKEN: fromVault(names.driveRefreshToken),
-  };
-  if (driveSecrets.GOOGLE_CLIENT_ID && driveSecrets.GOOGLE_CLIENT_SECRET && driveSecrets.GOOGLE_REFRESH_TOKEN) {
-    Object.assign(secrets, driveSecrets);
-  } else {
-    throw new Error("deploy: Drive backup grant incomplete in Bitwarden; refusing to deploy without the bridge's only backup path");
-  }
-  writeFileSync(secretsFile, JSON.stringify(secrets), {
+  writeFileSync(secretsFile, JSON.stringify({ ACCESS_TOKEN: token, CHATGPT_TOKEN: chatgptToken }), {
     mode: 0o600,
   });
   expectFingerprint = await tokenFingerprint(token);
@@ -358,56 +321,23 @@ if (exists) {
   }
 }
 if (exists) {
-  if (!previousId) throw new Error("could not tell which version is live; refusing to stage a candidate");
-  let staged = null;
-  try {
-    createDeployment(stage, stagedDeploymentVersions(previousId, version.id));
-    staged = await waitForStagedDeployment(previousId, version.id);
-    await verifyStagedVersion(version.id, sha, expectFingerprint);
-    const newest = (await deploymentsNewestFirst())[0];
-    if (!isStagedDeployment(newest, version.id, previousId, staged.id ?? null)) {
-      throw new Error("the staged deployment changed before promotion; leaving the current deployment untouched");
-    }
-  } catch (err) {
-    const newest = await deploymentsNewestFirst().then((rows) => rows[0]).catch(() => null);
-    if (isStagedDeployment(newest, version.id, previousId, staged?.id ?? null)) {
-      try {
-        createDeployment(stage, [{ version_id: previousId, percentage: 100 }], { bypassChecks: true });
-        err.message += `; staged candidate removed and previous version ${previousId} restored at 100%`;
-      } catch (rollbackErr) {
-        err.message += `; restoring previous version ${previousId} failed too (${rollbackErr.message}); inspect the active deployment`;
-      }
-    } else {
-      err.message += "; candidate was not promoted; a different or unreadable deployment is now active, so it was left untouched";
-    }
-    throw err;
-  }
   // Filled in once verification sees this run's deployment, so a later
   // deployment of the same version (someone else's) isn't mistaken for it.
   const own = { deploymentId: null };
   await promoteOrRollBack({
     newId: version.id,
     previousId,
-    promote: () => createDeployment(stage, [{ version_id: version.id, percentage: 100 }]),
-    verify: () => verifyLive(version.id, {
-      expectFingerprint,
-      requireVersion: true,
-      expectedCommit: sha,
-      replaced: previousId,
-      stagedId: staged.id ?? null,
-      own,
-    }),
+    promote: () => createDeployment(stage, version.id),
+    verify: () => verifyLive(version.id, { expectFingerprint, requireVersion: true, replaced: previousId, own }),
     stillNewest: async () => isOwnDeployment((await deploymentsNewestFirst())[0], version.id, own.deploymentId),
     rollback: (id) => {
       console.error(`verification failed; putting version ${id} back live`);
-      createDeployment(stage, [{ version_id: id, percentage: 100 }], { bypassChecks: true });
+      createDeployment(stage, id, { bypassChecks: true });
     },
   });
 } else {
   // cf deploy already put the bootstrap version live; nothing to go back to.
-  await verifyLive(version.id, { expectFingerprint, requireVersion: true, expectedCommit: sha });
-  const deployed = await readVersion();
-  if (deployed?.version !== sha) throw new Error(`bootstrap /version did not report merge commit ${sha}`);
+  await verifyLive(version.id, { expectFingerprint, requireVersion: true });
 }
 await ensureCustomDomain(version.id);
 console.log(`live: ${publicUrl} at version ${version.id} (${tag})`);
@@ -629,8 +559,8 @@ function hasSecret(detail, name) {
   return (detail?.resources?.bindings ?? []).some((b) => b.name === name && b.type === "secret_text");
 }
 
-function createDeployment(cwd, versions, { bypassChecks = false } = {}) {
-  console.log(`deploying ${versions.map((v) => `${v.version_id}@${v.percentage}%`).join(", ")}${bypassChecks ? " (bypassing deployment checks)" : ""}`);
+function createDeployment(cwd, id, { bypassChecks = false } = {}) {
+  console.log(`deploying version ${id} at 100%${bypassChecks ? " (allowing a secret change)" : ""}`);
   runCf(cwd, [
     "workers",
     "deployments",
@@ -640,7 +570,7 @@ function createDeployment(cwd, versions, { bypassChecks = false } = {}) {
     "--strategy",
     "percentage",
     "--versions",
-    JSON.stringify(versions),
+    JSON.stringify([{ version_id: id, percentage: 100 }]),
     ...(bypassChecks ? ["--bypass-deployment-checks"] : []),
   ]);
 }
@@ -651,14 +581,7 @@ function createDeployment(cwd, versions, { bypassChecks = false } = {}) {
 // showed, this compares the token itself. On any failure after a
 // promotion, promoteOrRollBack puts the previous live version (which had
 // the right token) back at once and the deploy fails.
-async function verifyLive(id, {
-  expectFingerprint = null,
-  requireVersion = false,
-  expectedCommit = null,
-  replaced = null,
-  stagedId = null,
-  own = null,
-} = {}) {
+async function verifyLive(id, { expectFingerprint = null, requireVersion = false, replaced = null, own = null } = {}) {
   // The deployments list can lag a just-created deployment by a few seconds.
   let newest;
   for (let attempt = 1; attempt <= 10 && !isOwnDeployment(newest, id); attempt++) {
@@ -673,7 +596,7 @@ async function verifyLive(id, {
   // promote; it only describes what this replaced if no other deployment
   // went live in between.
   if (replaced) {
-    const other = replacedOtherThan(await deploymentsNewestFirst(), id, replaced, stagedId);
+    const other = replacedOtherThan(await deploymentsNewestFirst(), id, replaced);
     if (other) {
       const err = new Error(
         `another deployment (version ${other}) went live between this deploy's checks and its promotion, ` +
@@ -705,59 +628,13 @@ async function verifyLive(id, {
         `run a full deploy from a checkout (nix run .#message-bridge-deploy)`,
     );
   }
-  if (expectedCommit) {
-    let answer = null;
-    for (let attempt = 1; attempt <= 10; attempt++) {
-      if (attempt > 1) await new Promise((r) => setTimeout(r, 3000));
-      answer = await readVersion();
-      if (answer?.version === expectedCommit) break;
-    }
-    if (answer?.version !== expectedCommit) {
-      throw new Error(`${versionUrl} did not report merge commit ${expectedCommit}; check the dashboard`);
-    }
-  }
 }
 
-async function readVersion(versionOverride = null) {
+async function readHealth() {
   try {
-    const headers = versionOverride
-      ? { "Cloudflare-Workers-Version-Overrides": `${WORKER}="${versionOverride}"` }
-      : undefined;
-    const res = await fetch(versionUrl, { cache: "no-store", headers });
+    const res = await fetch(`${healthUrl}/healthz`, { cache: "no-store" });
     return res.ok ? await res.json() : null;
   } catch {
     return null;
   }
-}
-
-async function readHealth(versionOverride = null) {
-  try {
-    const headers = versionOverride
-      ? { "Cloudflare-Workers-Version-Overrides": `${WORKER}="${versionOverride}"` }
-      : undefined;
-    const res = await fetch(`${healthUrl}/healthz`, { cache: "no-store", headers });
-    return res.ok ? await res.json() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function waitForStagedDeployment(previousId, candidateId) {
-  for (let attempt = 1; attempt <= 10; attempt++) {
-    if (attempt > 1) await new Promise((r) => setTimeout(r, 3000));
-    const newest = (await deploymentsNewestFirst())[0];
-    if (isStagedDeployment(newest, candidateId, previousId)) return newest;
-  }
-  throw new Error(`newest deployment did not keep ${previousId} at 100% and stage ${candidateId} at 0%`);
-}
-
-async function verifyStagedVersion(versionId, commit, fingerprint) {
-  let problem = "candidate endpoints were unreadable";
-  for (let attempt = 1; attempt <= 20; attempt++) {
-    if (attempt > 1) await new Promise((r) => setTimeout(r, 3000));
-    const [version, health] = await Promise.all([readVersion(versionId), readHealth(versionId)]);
-    problem = verifyStagedCandidate({ commit, versionId, fingerprint, version, health }) ?? "";
-    if (!problem) return;
-  }
-  throw new Error(`candidate ${versionId} failed its staged health gate: ${problem}; previous version remains at 100%`);
 }

@@ -27,12 +27,11 @@ use serde::{Deserialize, Serialize};
 use crate::boundary::{EnforcementPoint, ListVersionRef};
 
 /// Where a list's content came from (§5.1, decision D1 of #5878).
-///
 /// Either way the list is inert until an operator activates it for a
 /// boundary; the framework asserts no derivation is complete or
 /// legally sufficient.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", tag = "kind")]
 pub enum ListSource {
     /// Supplied by the operator who owns the boundary, with the
     /// derivation recorded (what external list it was derived from,
@@ -57,19 +56,17 @@ impl ListSource {
     #[must_use]
     pub fn shipped() -> Self {
         Self::ShippedStartingPoint {
-            label: Self::SHIPPED_LABEL.to_owned(),
+            label: Self::SHIPPED_LABEL.to_string(),
         }
     }
 }
 
-/// One entry of a sanctions list.
-///
-/// Entries match on list-native keys:
+/// One entry of a sanctions list. Entries match on list-native keys:
 /// a country entry carries its ISO 3166-1 alpha-2 code; entity and
 /// person entries carry the source list's own entry id plus the
 /// identifiers the source publishes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
+#[serde(rename_all = "snake_case", tag = "kind")]
 pub enum SanctionsEntry {
     /// A country, by ISO 3166-1 alpha-2 code (e.g. `"CU"`).
     Country {
@@ -109,7 +106,7 @@ impl SanctionsEntry {
     /// The names this entry publishes, for weak (name-only) matching.
     /// Country entries publish no names.
     #[must_use]
-    pub const fn names(&self) -> Option<&BTreeSet<String>> {
+    pub fn names(&self) -> Option<&BTreeSet<String>> {
         match self {
             Self::Country { .. } => None,
             Self::Entity { names, .. } | Self::Person { names, .. } => Some(names),
@@ -117,14 +114,11 @@ impl SanctionsEntry {
     }
 }
 
-/// One immutable version of a sanctions list (§5.1).
-///
-/// Any change — an
+/// One immutable version of a sanctions list (§5.1). Any change — an
 /// entry appearing, disappearing, or being corrected — is a new
 /// version; versions are never edited in place, so a decision taken
 /// under version *n* stays reproducible against version *n*.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ListVersion {
     /// The list, named by its supplier.
     pub id: String,
@@ -158,7 +152,7 @@ impl ListVersion {
     /// Whether this version is the one in force at `now`: at or
     /// after its effective date and not yet superseded.
     #[must_use]
-    pub const fn is_active_at(&self, now: u64) -> bool {
+    pub fn is_active_at(&self, now: u64) -> bool {
         if now < self.effective_from {
             return false;
         }
@@ -193,7 +187,6 @@ pub enum MatchBasis {
 
 /// A subject's match against one entry of the list being evaluated.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SubjectMatch {
     /// Match key of the entry that matched ([`SanctionsEntry::key`]).
     pub entry_key: String,
@@ -201,9 +194,7 @@ pub struct SubjectMatch {
     pub basis: MatchBasis,
 }
 
-/// Find a subject's matches in a list version.
-///
-/// Country entries match
+/// Find a subject's matches in a list version. Country entries match
 /// strongly when the subject's evidenced country code equals the
 /// entry's code; entity/person entries match strongly on a shared
 /// native id and weakly on a shared name. Evidence itself — what the
@@ -237,7 +228,7 @@ pub fn find_matches(
         };
         if let Some(basis) = basis {
             matches.push(SubjectMatch {
-                entry_key: entry.key().to_owned(),
+                entry_key: entry.key().to_string(),
                 basis,
             });
         }
@@ -246,12 +237,10 @@ pub fn find_matches(
 }
 
 /// A sanctions boundary: the declaration-side half of the model.
-///
 /// The list is reusable across boundaries; everything specific to
 /// one boundary — which interactions it covers, how a denied
 /// subject appeals — lives here, never on the list (#5878 D4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SanctionsBoundary {
     /// The list this boundary reads, by id. Evaluation refuses a
     /// [`ListVersion`] whose id differs, or that is not in force at
@@ -312,9 +301,7 @@ impl SanctionsBoundary {
 }
 
 /// Why a sanctions evaluation was refused before any decision was
-/// recorded (#8376).
-///
-/// Evaluation binds to the boundary's declared
+/// recorded (#8376). Evaluation binds to the boundary's declared
 /// list: a decision computed against another list, or against a
 /// version outside its effective window, would enforce the wrong
 /// operator policy — or clear a restriction incorrectly — under an
@@ -389,7 +376,6 @@ pub enum DecisionOutcome {
 /// version applied, so the decision is reproducible (§5.1); the
 /// decision log is a sequence of these.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SanctionsDecision {
     /// The exact list version applied.
     pub list: ListVersionRef,
@@ -474,8 +460,6 @@ pub fn evaluate(
     })
 }
 
-/// The removal side of a list change (§5.3).
-///
 /// The removal side of a list change (§5.3): a subject who matched
 /// under the previous version and does not match under the current
 /// one is cleared, and the clearing is itself a recorded decision
@@ -520,23 +504,23 @@ mod tests {
 
     fn list(version: u64, entries: Vec<SanctionsEntry>) -> ListVersion {
         ListVersion {
-            id: "operator-list".to_owned(),
+            id: "operator-list".to_string(),
             version,
             source: ListSource::OperatorSupplied {
-                derivation: "derived from the operator's chosen published list".to_owned(),
+                derivation: "derived from the operator's chosen published list".to_string(),
             },
             effective_from: 100,
             effective_to: None,
             entries,
-            signature: "sig".to_owned(),
+            signature: "sig".to_string(),
         }
     }
 
     fn boundary() -> SanctionsBoundary {
         SanctionsBoundary::new(
-            "operator-list".to_owned(),
+            "operator-list".to_string(),
             BTreeSet::from([EnforcementPoint::AccountCreation, EnforcementPoint::Login]),
-            "request review from the server operator".to_owned(),
+            "request review from the server operator".to_string(),
         )
         .unwrap()
     }
@@ -630,7 +614,7 @@ mod tests {
             1,
             vec![SanctionsEntry::Person {
                 native_id: "p-1".into(),
-                names: BTreeSet::from(["Alex Example".to_owned()]),
+                names: BTreeSet::from(["Alex Example".to_string()]),
                 date_of_birth: None,
             }],
         );
@@ -638,7 +622,7 @@ mod tests {
             &l,
             None,
             &BTreeSet::new(),
-            &BTreeSet::from(["Alex Example".to_owned()]),
+            &BTreeSet::from(["Alex Example".to_string()]),
         );
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].basis, MatchBasis::WeakNameOnly);
@@ -648,7 +632,7 @@ mod tests {
             EnforcementPoint::Login,
             None,
             &BTreeSet::new(),
-            &BTreeSet::from(["Alex Example".to_owned()]),
+            &BTreeSet::from(["Alex Example".to_string()]),
             false,
             100,
         )
@@ -664,7 +648,7 @@ mod tests {
         let v1 = list(1, vec![]);
         let v2 = list(2, vec![SanctionsEntry::Country { code: "CU".into() }]);
         let before = find_matches(&v1, Some("CU"), &BTreeSet::new(), &BTreeSet::new());
-        assert_eq!(before, [] as [crate::sanctions::SubjectMatch; 0]);
+        assert!(before.is_empty());
         let after = find_matches(&v2, Some("CU"), &BTreeSet::new(), &BTreeSet::new());
         let d = evaluate(
             &boundary(),
@@ -741,7 +725,7 @@ mod tests {
         // list B and a strong match from B returned Deny and recorded
         // B. The binding now refuses before any decision.
         let mut other = list(1, vec![SanctionsEntry::Country { code: "CU".into() }]);
-        other.id = "someone-elses-list".to_owned();
+        other.id = "someone-elses-list".to_string();
         assert_eq!(
             evaluate(
                 &boundary(),
@@ -754,8 +738,8 @@ mod tests {
                 100,
             ),
             Err(SanctionsEvaluationError::WrongList {
-                expected: "operator-list".to_owned(),
-                actual: "someone-elses-list".to_owned(),
+                expected: "operator-list".to_string(),
+                actual: "someone-elses-list".to_string(),
             })
         );
         // And the declared list, which carries no CU entry, allows
@@ -794,7 +778,7 @@ mod tests {
                 99,
             ),
             Err(SanctionsEvaluationError::ListNotActive {
-                id: "operator-list".to_owned(),
+                id: "operator-list".to_string(),
                 version: 1,
                 now: 99,
             })
@@ -822,7 +806,7 @@ mod tests {
         // unrelated or inactive list and recorded a Cleared decision
         // against it.
         let mut other = list(3, vec![]);
-        other.id = "unrelated-list".to_owned();
+        other.id = "unrelated-list".to_string();
         assert!(matches!(
             cleared_by_removal(
                 &boundary(),
@@ -878,7 +862,7 @@ mod tests {
                 added in prop::collection::vec(entry_strategy(), 1..6),
                 country in "[A-Z]{2}",
             ) {
-                let mut v2_entries = base;
+                let mut v2_entries = base.clone();
                 v2_entries.extend(added.iter().cloned());
                 v2_entries.push(SanctionsEntry::Country { code: country.clone() });
                 let v2 = list(2, v2_entries);
@@ -908,8 +892,8 @@ mod tests {
             ) {
                 let mut entries = entries;
                 entries.push(SanctionsEntry::Person {
-                    native_id: "p-weak".to_owned(),
-                    names: BTreeSet::from(["Alex Example".to_owned()]),
+                    native_id: "p-weak".to_string(),
+                    names: BTreeSet::from(["Alex Example".to_string()]),
                     date_of_birth: None,
                 });
                 let l = list(1, entries);
@@ -921,7 +905,7 @@ mod tests {
                     EnforcementPoint::Login,
                     None,
                     &BTreeSet::new(),
-                    &BTreeSet::from(["Alex Example".to_owned()]),
+                    &BTreeSet::from(["Alex Example".to_string()]),
                     has_access,
                     100,
                 )
@@ -929,21 +913,5 @@ mod tests {
                 prop_assert_eq!(d.outcome, DecisionOutcome::FlagForReview);
             }
         }
-    }
-
-    #[test]
-    fn sanctions_wire_types_reject_unknown_fields() {
-        let bad_source = r#"{"kind":"operator_supplied","derivation":"ofac","extra":true}"#;
-        assert!(serde_json::from_str::<ListSource>(bad_source).is_err());
-
-        let bad_entry = r#"{"kind":"country","code":"CU","bypass":true}"#;
-        assert!(serde_json::from_str::<SanctionsEntry>(bad_entry).is_err());
-
-        let bad_match = r#"{"entry_key":"CU","basis":"strong_identifier","extra":1}"#;
-        assert!(serde_json::from_str::<SubjectMatch>(bad_match).is_err());
-
-        let bad_boundary =
-            r#"{"list_id":"ofac","scope":["login"],"appeal_path":"/appeal","override":true}"#;
-        assert!(serde_json::from_str::<SanctionsBoundary>(bad_boundary).is_err());
     }
 }

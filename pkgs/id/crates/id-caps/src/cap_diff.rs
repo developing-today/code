@@ -31,11 +31,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::cap_class::{
-    CLASS_DEVICE_MICROPHONE, CLASS_DEVICE_MICROPHONE_CAPTURE, CLASS_FS_READ_ARBITRARY,
-    CLASS_FS_SANDBOX, CLASS_LAYOUT_BACKGROUND, CLASS_LAYOUT_PAGE, CLASS_LAYOUT_PAGES,
-    CLASS_NET_OUT, CLASS_NONE,
-};
+use crate::cap_class::{CLASS_FS_READ_ARBITRARY, CLASS_FS_SANDBOX, CLASS_NET_OUT, CLASS_NONE};
 use crate::world_caps::{ProviderRegistry, is_sensor_cap};
 
 /// The subsumption order of #5999 §3.1: `subsumes(covering, covered)`
@@ -50,12 +46,6 @@ use crate::world_caps::{ProviderRegistry, is_sensor_cap};
 ///   message sets before the comparison; the relation is stated for
 ///   completeness of the lattice);
 /// - `fs.sandbox ≼ fs.read.arbitrary`;
-/// - `device.microphone ≼ device.microphone.capture` (#13004 §5 —
-///   accepting raw audio out covers on-device transcription, never the
-///   reverse);
-/// - `cap.none ≼ layout.page ≼ layout.pages ≼ layout.background`
-///   (4-tier layout introspection ladder, including transitive
-///   `layout.page ≼ layout.background`);
 /// - `net.host.<name> ≼ net.out` for every per-host class.
 ///
 /// In particular `unknown` is subsumed by nothing but itself and
@@ -73,15 +63,10 @@ pub fn subsumes(covering: &str, covered: &str) -> bool {
         return true;
     }
     match (covered, covering) {
-        (CLASS_FS_SANDBOX, CLASS_FS_READ_ARBITRARY)
-        | (CLASS_DEVICE_MICROPHONE, CLASS_DEVICE_MICROPHONE_CAPTURE)
-        | (CLASS_LAYOUT_PAGE, CLASS_LAYOUT_PAGES | CLASS_LAYOUT_BACKGROUND)
-        | (CLASS_LAYOUT_PAGES, CLASS_LAYOUT_BACKGROUND) => true,
-        (narrow, CLASS_NET_OUT) => narrow.strip_prefix("net.host.").is_some_and(|host| {
-            !host.is_empty()
-                && !host.contains('*')
-                && !host.chars().any(|c| c.is_control() || c.is_whitespace())
-        }),
+        (CLASS_FS_SANDBOX, CLASS_FS_READ_ARBITRARY) => true,
+        (narrow, CLASS_NET_OUT) => {
+            narrow.len() > "net.host.".len() && narrow.starts_with("net.host.")
+        }
         _ => false,
     }
 }
@@ -166,30 +151,6 @@ impl CapDiff {
     pub const fn triggers(&self) -> bool {
         !self.new_classes.is_empty()
     }
-
-    /// Whether the comparison is silent (no uncovered classes).
-    #[must_use]
-    pub const fn is_silent(&self) -> bool {
-        self.new_classes.is_empty()
-    }
-
-    /// Number of uncovered capability classes in this diff.
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.new_classes.len()
-    }
-
-    /// Whether `class` appears among the uncovered classes.
-    #[must_use]
-    pub fn contains(&self, class: &str) -> bool {
-        self.new_classes.iter().any(|entry| entry == class)
-    }
-
-    /// Whether the diff contains the fail-closed `unknown` class.
-    #[must_use]
-    pub fn has_unknown(&self) -> bool {
-        self.contains(crate::cap_class::CLASS_UNKNOWN)
-    }
 }
 
 /// Compare `new` (a message set computed by [`message_set`]) against
@@ -226,12 +187,9 @@ pub fn uncomputable_diff() -> CapDiff {
 mod tests {
     use super::*;
     use crate::cap_class::{
-        CLASS_APP_IPC, CLASS_CHAT_READ, CLASS_CHAT_WRITE, CLASS_DEVICE_CLIPBOARD_READ,
-        CLASS_DEVICE_CLIPBOARD_WRITE, CLASS_DEVICE_FORM, CLASS_DEVICE_KEYBOARD,
-        CLASS_DEVICE_LOCATION, CLASS_DEVICE_NOTIFY, CLASS_DEVICE_SCREEN, CLASS_DEVICE_SPEAKER,
-        CLASS_EXEC_PYTHON, CLASS_FS_READ_SELECTED, CLASS_LAYOUT_INTEGRATE, CLASS_STREAM_WRITE,
-        CLASS_UNKNOWN, CLASS_WORLD_NOTIFY, CLASS_WORLD_PORTAL, CLASS_WORLD_PRESENCE,
-        CLASS_WORLD_RECORDS, CLASS_WORLD_SCHEDULE, CLASS_WORLD_STORAGE,
+        CLASS_CHAT_READ, CLASS_CHAT_WRITE, CLASS_DEVICE_KEYBOARD, CLASS_DEVICE_LOCATION,
+        CLASS_DEVICE_SCREEN, CLASS_UNKNOWN, CLASS_WORLD_PRESENCE, CLASS_WORLD_RECORDS,
+        CLASS_WORLD_SCHEDULE,
     };
     use crate::world_caps::PROVIDER_REGISTRY;
 
@@ -264,30 +222,6 @@ mod tests {
         assert!(subsumes(CLASS_NET_OUT, "net.host.example.com"));
         assert!(!subsumes("net.host.example.com", CLASS_NET_OUT));
         assert!(!subsumes(CLASS_NET_OUT, "net.host."));
-        // #13004 §5: raw audio out covers on-device transcription.
-        assert!(subsumes(
-            CLASS_DEVICE_MICROPHONE_CAPTURE,
-            CLASS_DEVICE_MICROPHONE
-        ));
-        assert!(!subsumes(
-            CLASS_DEVICE_MICROPHONE,
-            CLASS_DEVICE_MICROPHONE_CAPTURE
-        ));
-        // #13004 §7: every other pair among the new classes and their
-        // neighbours is incomparable, in both directions.
-        for (a, b) in [
-            (CLASS_WORLD_STORAGE, CLASS_WORLD_RECORDS),
-            (CLASS_WORLD_NOTIFY, CLASS_CHAT_WRITE),
-            (CLASS_DEVICE_FORM, CLASS_DEVICE_SCREEN),
-            (CLASS_DEVICE_SPEAKER, CLASS_DEVICE_SCREEN),
-            (CLASS_DEVICE_SPEAKER, CLASS_DEVICE_NOTIFY),
-            (CLASS_DEVICE_NOTIFY, CLASS_WORLD_NOTIFY),
-            (CLASS_FS_READ_SELECTED, CLASS_FS_READ_ARBITRARY),
-            (CLASS_FS_READ_SELECTED, CLASS_FS_SANDBOX),
-        ] {
-            assert!(!subsumes(a, b), "{a} must not cover {b}");
-            assert!(!subsumes(b, a), "{b} must not cover {a}");
-        }
         // Incomparable pairs: no collapse from a shared prefix.
         assert!(!subsumes(CLASS_CHAT_WRITE, CLASS_CHAT_READ));
         assert!(!subsumes(CLASS_CHAT_READ, CLASS_CHAT_WRITE));
@@ -359,9 +293,8 @@ mod tests {
     fn message_set_expands_star_as_the_ledger_would() {
         let set = message_set(&PROVIDER_REGISTRY, &names(&["*"]), &BTreeSet::new());
         // Every non-sensor catalog class is reached, including
-        // net.out via http.fetch and the #13004 classes. Since #13004
-        // assigned every registered name a class, `*` no longer
-        // reaches `unknown`.
+        // net.out via http.fetch and `unknown` via the names whose
+        // class assignment is still undesigned.
         for expected in [
             CLASS_CHAT_READ,
             CLASS_CHAT_WRITE,
@@ -371,111 +304,13 @@ mod tests {
             CLASS_DEVICE_SCREEN,
             CLASS_DEVICE_KEYBOARD,
             CLASS_NET_OUT,
-            CLASS_WORLD_STORAGE,
-            CLASS_WORLD_NOTIFY,
-            CLASS_DEVICE_FORM,
-            CLASS_DEVICE_SPEAKER,
-            CLASS_FS_READ_SELECTED,
-            CLASS_DEVICE_NOTIFY,
-            CLASS_FS_SANDBOX,
-            CLASS_LAYOUT_PAGES,
-            CLASS_LAYOUT_INTEGRATE,
-            CLASS_EXEC_PYTHON,
-            CLASS_APP_IPC,
-            CLASS_WORLD_PORTAL,
-            CLASS_STREAM_WRITE,
-            CLASS_DEVICE_CLIPBOARD_READ,
-            CLASS_DEVICE_CLIPBOARD_WRITE,
+            CLASS_UNKNOWN,
         ] {
             assert!(set.contains(expected), "{expected}");
         }
-        assert!(!set.contains(CLASS_UNKNOWN));
-        // layout.page is subsumed by layout.pages under maximalisation.
-        assert!(!set.contains(CLASS_LAYOUT_PAGE));
-        // Sensor caps are not reached by `*`: device.location, the
-        // two microphone classes, and Tier 3 layout.background need
+        // Sensor caps are not reached by `*`: device.location needs
         // an explicit entry, exactly as in the ledger.
         assert!(!set.contains(CLASS_DEVICE_LOCATION));
-        assert!(!set.contains(CLASS_DEVICE_MICROPHONE));
-        assert!(!set.contains(CLASS_DEVICE_MICROPHONE_CAPTURE));
-        assert!(!set.contains(CLASS_LAYOUT_BACKGROUND));
-    }
-
-    #[test]
-    fn layout_introspection_tier_subsumption_escalation_and_narrowing() {
-        // Reflexivity and chain: cap.none ≼ layout.page ≼ layout.pages ≼ layout.background.
-        assert!(subsumes(CLASS_LAYOUT_PAGE, CLASS_NONE));
-        assert!(subsumes(CLASS_LAYOUT_PAGES, CLASS_LAYOUT_PAGE));
-        assert!(subsumes(CLASS_LAYOUT_BACKGROUND, CLASS_LAYOUT_PAGES));
-        assert!(subsumes(CLASS_LAYOUT_BACKGROUND, CLASS_LAYOUT_PAGE));
-
-        // Never reversed.
-        assert!(!subsumes(CLASS_LAYOUT_PAGE, CLASS_LAYOUT_PAGES));
-        assert!(!subsumes(CLASS_LAYOUT_PAGE, CLASS_LAYOUT_BACKGROUND));
-        assert!(!subsumes(CLASS_LAYOUT_PAGES, CLASS_LAYOUT_BACKGROUND));
-
-        // New incomparable pairs stay incomparable in both directions.
-        for (a, b) in [
-            (CLASS_LAYOUT_INTEGRATE, CLASS_LAYOUT_PAGE),
-            (CLASS_LAYOUT_INTEGRATE, CLASS_LAYOUT_PAGES),
-            (CLASS_LAYOUT_INTEGRATE, CLASS_LAYOUT_BACKGROUND),
-            (CLASS_DEVICE_CLIPBOARD_READ, CLASS_DEVICE_CLIPBOARD_WRITE),
-            (CLASS_STREAM_WRITE, CLASS_CHAT_WRITE),
-            (CLASS_WORLD_PORTAL, CLASS_APP_IPC),
-        ] {
-            assert!(!subsumes(a, b), "{a} must not cover {b}");
-            assert!(!subsumes(b, a), "{b} must not cover {a}");
-        }
-
-        // Tier 0 (layout.self) is messageless.
-        let t0 = message_set(
-            &PROVIDER_REGISTRY,
-            &names(&["layout.self", "embed.slot"]),
-            &BTreeSet::new(),
-        );
-        assert!(t0.is_empty());
-
-        // Tier 1 -> Tier 2 -> Tier 3 escalations each trigger.
-        let t1 = message_set(
-            &PROVIDER_REGISTRY,
-            &names(&["layout.inspect.page"]),
-            &BTreeSet::new(),
-        );
-        let t2 = message_set(
-            &PROVIDER_REGISTRY,
-            &names(&["layout.inspect.page", "layout.inspect.pages"]),
-            &BTreeSet::new(),
-        );
-        let t3 = message_set(
-            &PROVIDER_REGISTRY,
-            &names(&[
-                "layout.inspect.page",
-                "layout.inspect.pages",
-                "layout.inspect.background",
-            ]),
-            &BTreeSet::new(),
-        );
-        assert_eq!(t1, classes(&[CLASS_LAYOUT_PAGE]));
-        assert_eq!(t2, classes(&[CLASS_LAYOUT_PAGES]));
-        assert_eq!(t3, classes(&[CLASS_LAYOUT_BACKGROUND]));
-
-        let up_1_2 = compare(&t1, &t2);
-        assert!(up_1_2.triggers());
-        assert_eq!(up_1_2.new_classes, [CLASS_LAYOUT_PAGES]);
-
-        let up_1_3 = compare(&t1, &t3);
-        assert!(up_1_3.triggers());
-        assert_eq!(up_1_3.new_classes, [CLASS_LAYOUT_BACKGROUND]);
-
-        let up_2_3 = compare(&t2, &t3);
-        assert!(up_2_3.triggers());
-        assert_eq!(up_2_3.new_classes, [CLASS_LAYOUT_BACKGROUND]);
-
-        // Narrowing from Tier 3 down to Tier 2, Tier 1, or Tier 0 is silent.
-        assert!(!compare(&t3, &t2).triggers());
-        assert!(!compare(&t3, &t1).triggers());
-        assert!(!compare(&t3, &t0).triggers());
-        assert!(!compare(&t2, &t1).triggers());
     }
 
     #[test]
@@ -487,56 +322,6 @@ mod tests {
         // (§3.2 rule 2); only chat.write is new.
         assert!(diff.triggers());
         assert_eq!(diff.new_classes, [CLASS_CHAT_WRITE]);
-    }
-
-    #[test]
-    fn microphone_capture_covers_transcription_never_the_reverse() {
-        // #13004 §5: adding speech.capture to a baseline that accepted
-        // transcription is the text → raw-audio escalation and must
-        // trigger; adding transcription under accepted capture is
-        // silent.
-        let set = message_set(
-            &PROVIDER_REGISTRY,
-            &names(&["speech.transcribe", "speech.capture"]),
-            &BTreeSet::new(),
-        );
-        assert_eq!(set, classes(&[CLASS_DEVICE_MICROPHONE_CAPTURE]));
-        let escalation = compare(
-            &classes(&[CLASS_DEVICE_MICROPHONE]),
-            &classes(&[CLASS_DEVICE_MICROPHONE_CAPTURE]),
-        );
-        assert!(escalation.triggers());
-        assert_eq!(escalation.new_classes, [CLASS_DEVICE_MICROPHONE_CAPTURE]);
-        let narrowing = compare(
-            &classes(&[CLASS_DEVICE_MICROPHONE_CAPTURE]),
-            &classes(&[CLASS_DEVICE_MICROPHONE]),
-        );
-        assert!(!narrowing.triggers());
-    }
-
-    #[test]
-    fn storage_writes_are_new_under_a_records_baseline() {
-        // #13004 §1: a baseline that accepted world.records (reads)
-        // does not silently gain write authority.
-        let baseline = message_set(
-            &PROVIDER_REGISTRY,
-            &names(&["records.read"]),
-            &BTreeSet::new(),
-        );
-        let reads = message_set(
-            &PROVIDER_REGISTRY,
-            &names(&["records.read", "kv.get", "blob.get"]),
-            &BTreeSet::new(),
-        );
-        assert!(!compare(&baseline, &reads).triggers());
-        let writes = message_set(
-            &PROVIDER_REGISTRY,
-            &names(&["records.read", "kv.set"]),
-            &BTreeSet::new(),
-        );
-        let diff = compare(&baseline, &writes);
-        assert!(diff.triggers());
-        assert_eq!(diff.new_classes, [CLASS_WORLD_STORAGE]);
     }
 
     #[test]
@@ -689,55 +474,6 @@ mod tests {
                     .collect();
                 prop_assert!(!compare(&b, &covered).triggers());
             }
-        }
-    }
-
-    #[test]
-    fn cap_diff_query_helpers_report_silence_counts_and_unknowns() {
-        let silent = compare(&classes(&[CLASS_CHAT_READ]), &classes(&[CLASS_CHAT_READ]));
-        assert!(silent.is_silent());
-        assert!(!silent.triggers());
-        assert_eq!(silent.len(), 0);
-        assert!(!silent.contains(CLASS_CHAT_READ));
-        assert!(!silent.has_unknown());
-
-        let changed = compare(
-            &classes(&[CLASS_CHAT_READ]),
-            &classes(&[CLASS_CHAT_READ, CLASS_CHAT_WRITE, CLASS_DEVICE_LOCATION]),
-        );
-        assert!(!changed.is_silent());
-        assert!(changed.triggers());
-        assert_eq!(changed.len(), 2);
-        assert!(changed.contains(CLASS_CHAT_WRITE));
-        assert!(changed.contains(CLASS_DEVICE_LOCATION));
-        assert!(!changed.has_unknown());
-
-        let uncomputable = uncomputable_diff();
-        assert!(uncomputable.triggers());
-        assert!(!uncomputable.is_silent());
-        assert_eq!(uncomputable.len(), 1);
-        assert!(uncomputable.has_unknown());
-    }
-
-    #[test]
-    fn net_out_does_not_subsume_malformed_whitespace_control_or_wildcard_hosts() {
-        assert!(subsumes(CLASS_NET_OUT, "net.host.api.example.com"));
-        for malformed in [
-            "net.host.",
-            "net.host. ",
-            "net.host.*",
-            "net.host.*.example.com",
-            "net.host.bad host",
-            "net.host.evil\n.example.com",
-            "net.host.evil\u{0085}.example.com",
-        ] {
-            assert!(
-                !subsumes(CLASS_NET_OUT, malformed),
-                "net.out must not subsume malformed host class {malformed:?}"
-            );
-            let baseline = classes(&[CLASS_NET_OUT]);
-            let new = classes(&[malformed]);
-            assert!(compare(&baseline, &new).triggers());
         }
     }
 }

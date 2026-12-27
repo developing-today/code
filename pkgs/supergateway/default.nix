@@ -35,7 +35,7 @@
 #     npmDepsHash from the build failure message.
 
 let
-  version = "4.3.1";
+  version = "4.2.2";
 in
 buildNpmPackage {
   pname = "supergateway";
@@ -43,11 +43,10 @@ buildNpmPackage {
 
   src = fetchurl {
     url = "https://registry.npmjs.org/supergateway/-/supergateway-${version}.tgz";
-    hash = "sha256-Y2DBmjjLLoMXdv8QI4xU3V/3crltvKPIzFZ7YmDeABA=";
+    hash = "sha256-rtCCok8PXvloHOLLPEu2ZIp2DkB8f9EjvPwR5hsPxao=";
   };
 
   postPatch = ''
-    cp ${./package.json} package.json
     cp ${./package-lock.json} package-lock.json
     chmod +w package.json package-lock.json
 
@@ -61,10 +60,7 @@ buildNpmPackage {
     '
   '';
 
-  # The lock's cross-spawn 7.1.2 bump needs npm's packument cache during
-  # the offline install; fetcher v2 records it alongside the tarballs.
-  npmDepsFetcherVersion = 2;
-  npmDepsHash = "sha256-i+fnZPtbcqkwfB3KaHQsEQ6CZS9CNsAHo97eImfF7l4=";
+  npmDepsHash = "sha256-ONHco8zwlWE0N1H8ibA/OLNECMmf1/d3tffxTkACa1c=";
 
   npmFlags = [
     "--ignore-scripts"

@@ -35,14 +35,6 @@ dispatch: a bounded pool, exclusive leases, no concurrent writers.
   first sight rather than orphaned.
 - State is SQLite at `~/.local/state/cargo-target-broker/broker.db`;
   every mutation runs under an flock. No daemon.
-- `exec` also watches sccache compiler clients. A client older than the
-  configured stall bound with negligible CPU is treated as wedged (the
-  observed failure shape in code#13367): the broker reports its pid/crate
-  and sends it SIGTERM so Cargo fails that compile instead of parking the
-  build indefinitely. Healthy compiles accrue CPU; young idle clients are
-  ignored. Default bound: 15 minutes old and at most 5 CPU seconds, polled
-  every 30 seconds. This is a local client-side guard; it does not diagnose
-  or alter the upstream sccache daemon.
 
 ## Use
 
@@ -71,13 +63,6 @@ instead of failing when the per-key cap is fully leased),
 while keeping the command's original working directory),
 `--cap-gib`, `--per-key`, `--ttl-secs`, `--pool-root`, `--state-dir`.
 
-The `exec` watchdog can be tuned with `CARGO_BROKER_SCCACHE_STALL_SECS`,
-`CARGO_BROKER_SCCACHE_MAX_CPU_SECS`, and
-`CARGO_BROKER_SCCACHE_POLL_SECS`. Set
-`CARGO_BROKER_NO_SCCACHE_WATCHDOG=1` to opt out. An explicitly empty
-`RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` also disables it when Cargo
-is intentionally run without sccache.
-
 ## Integration status
 
 Fully wired (2026-11-11, code#6797):
@@ -98,13 +83,3 @@ predate the claimant change (e.g. OpenChamber's own saved
 scheduled-task prompts) inherit only the repo `AGENTS.md`
 discipline, and ad-hoc interactive cargo runs are unrouted by
 definition.
-
-## Tests & CI
-
-```sh
-python3 -m unittest discover -s infra/cargo-target-broker/tests -v
-```
-
-CI runs this suite nightly in [`.github/workflows/cargo-target-broker-tests.yml`](../../.github/workflows/cargo-target-broker-tests.yml)
-(`23 7 * * *`, daily 07:23 UTC, plus `workflow_dispatch`; #11417), tracked in
-[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4).

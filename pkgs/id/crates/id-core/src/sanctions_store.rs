@@ -74,7 +74,6 @@ pub enum ListVersionState {
 /// What validation established about a version, recorded at
 /// validation time so the activation decision is auditable.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ValidationRecord {
     /// Hex of the supplier verifying key the signature checked
     /// against.
@@ -91,7 +90,6 @@ pub struct ValidationRecord {
 /// One version in the store: the immutable list content plus its
 /// lifecycle bookkeeping.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct StoredListVersion {
     /// The list content as supplied. Never edited after staging,
     /// except the store closing `effective_to` when a newer
@@ -262,19 +260,18 @@ pub fn sign_list(key: &SigningKey, version: &ListVersion) -> String {
     hex_encode(&key.sign(&canonical_list_bytes(version)).to_bytes())
 }
 
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn decode_signature(id: &str, version: u64, hex: &str) -> Result<Signature, ListStoreError> {
     let malformed = || ListStoreError::MalformedSignature {
-        id: id.to_owned(),
+        id: id.to_string(),
         version,
     };
     if hex.len() != 128 {
         return Err(malformed());
     }
     let mut bytes = [0u8; 64];
-    for (i, pair) in hex.as_bytes().as_chunks::<2>().0.iter().enumerate() {
-        let hi = char::from(pair[0]).to_digit(16).ok_or_else(malformed)?;
-        let lo = char::from(pair[1]).to_digit(16).ok_or_else(malformed)?;
+    for (i, pair) in hex.as_bytes().chunks_exact(2).enumerate() {
+        let hi = char::from(pair[0]).to_digit(16).ok_or_else(&malformed)?;
+        let lo = char::from(pair[1]).to_digit(16).ok_or_else(&malformed)?;
         bytes[i] = u8::try_from(hi * 16 + lo).map_err(|_| malformed())?;
     }
     Ok(Signature::from_bytes(&bytes))
@@ -284,7 +281,6 @@ fn decode_signature(id: &str, version: u64, hex: &str) -> Result<Signature, List
 /// number of lists; each list's versions are keyed by their
 /// monotone version number.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ListVersionStore {
     lists: BTreeMap<String, BTreeMap<u64, StoredListVersion>>,
 }
@@ -308,14 +304,14 @@ impl ListVersionStore {
                 version: version.version,
             });
         }
-        if let Some(&highest) = versions.keys().next_back()
-            && version.version <= highest
-        {
-            return Err(ListStoreError::NonMonotoneVersion {
-                id: version.id,
-                version: version.version,
-                highest,
-            });
+        if let Some(&highest) = versions.keys().next_back() {
+            if version.version <= highest {
+                return Err(ListStoreError::NonMonotoneVersion {
+                    id: version.id,
+                    version: version.version,
+                    highest,
+                });
+            }
         }
         versions.insert(
             version.version,
@@ -334,11 +330,6 @@ impl ListVersionStore {
     /// [`canonical_list_bytes`], then the entry-count delta
     /// against the previous version is recorded. A refusal
     /// leaves the version staged.
-    // The entry-count delta casts usize counts to i64: both counts are
-    // lengths of in-memory entry lists, so neither can approach
-    // i64::MAX and the subtraction cannot wrap.
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
-    #[allow(clippy::cast_possible_wrap)] // in-memory list lengths - see #30152
     pub fn validate(
         &mut self,
         id: &str,
@@ -353,7 +344,7 @@ impl ListVersionStore {
             let stored = self.stored_mut(id, version)?;
             if stored.state != ListVersionState::Staged {
                 return Err(ListStoreError::WrongState {
-                    id: id.to_owned(),
+                    id: id.to_string(),
                     version,
                     expected: ListVersionState::Staged,
                     actual: stored.state,
@@ -367,14 +358,14 @@ impl ListVersionStore {
                 let key = entry.key();
                 if key.is_empty() {
                     return Err(ListStoreError::Schema {
-                        id: id.to_owned(),
+                        id: id.to_string(),
                         version,
-                        problem: "entry with an empty match key".to_owned(),
+                        problem: "entry with an empty match key".to_string(),
                     });
                 }
-                if !keys.insert(key.to_owned()) {
+                if !keys.insert(key.to_string()) {
                     return Err(ListStoreError::Schema {
-                        id: id.to_owned(),
+                        id: id.to_string(),
                         version,
                         problem: format!("duplicate entry key {key}"),
                     });
@@ -389,14 +380,14 @@ impl ListVersionStore {
         let content = self
             .version(id, version)
             .ok_or_else(|| ListStoreError::UnknownVersion {
-                id: id.to_owned(),
+                id: id.to_string(),
                 version,
             })?
             .clone();
         supplier_key
             .verify_strict(&canonical_list_bytes(&content), &signature)
             .map_err(|_| ListStoreError::BadSignature {
-                id: id.to_owned(),
+                id: id.to_string(),
                 version,
             })?;
         let (previous_version, previous_count) = self
@@ -430,7 +421,7 @@ impl ListVersionStore {
         let stored = self.stored_mut(id, version)?;
         if stored.state != ListVersionState::Validated {
             return Err(ListStoreError::WrongState {
-                id: id.to_owned(),
+                id: id.to_string(),
                 version,
                 expected: ListVersionState::Validated,
                 actual: stored.state,
@@ -537,11 +528,11 @@ impl ListVersionStore {
         let versions = self
             .lists
             .get_mut(id)
-            .ok_or_else(|| ListStoreError::UnknownList { id: id.to_owned() })?;
+            .ok_or_else(|| ListStoreError::UnknownList { id: id.to_string() })?;
         versions
             .get_mut(&version)
             .ok_or_else(|| ListStoreError::UnknownVersion {
-                id: id.to_owned(),
+                id: id.to_string(),
                 version,
             })
     }
@@ -560,10 +551,10 @@ mod tests {
 
     fn signed_list(version: u64, effective_from: u64, entries: Vec<SanctionsEntry>) -> ListVersion {
         let mut list = ListVersion {
-            id: "operator-list".to_owned(),
+            id: "operator-list".to_string(),
             version,
             source: ListSource::OperatorSupplied {
-                derivation: "derived from the operator's chosen published list".to_owned(),
+                derivation: "derived from the operator's chosen published list".to_string(),
             },
             effective_from,
             effective_to: None,
@@ -576,15 +567,15 @@ mod tests {
 
     fn country(code: &str) -> SanctionsEntry {
         SanctionsEntry::Country {
-            code: code.to_owned(),
+            code: code.to_string(),
         }
     }
 
     fn boundary() -> SanctionsBoundary {
         SanctionsBoundary::new(
-            "operator-list".to_owned(),
+            "operator-list".to_string(),
             BTreeSet::from([EnforcementPoint::AccountCreation, EnforcementPoint::Login]),
-            "request review from the server operator".to_owned(),
+            "request review from the server operator".to_string(),
         )
         .unwrap()
     }
@@ -737,7 +728,7 @@ mod tests {
         assert_eq!(
             decision.list,
             ListVersionRef {
-                id: "operator-list".to_owned(),
+                id: "operator-list".to_string(),
                 version: 1
             }
         );
@@ -765,44 +756,5 @@ mod tests {
             1
         );
         std::fs::remove_dir_all(&dir).ok();
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_deny_unknown_fields_tests {
-    use super::*;
-
-    #[test]
-    fn sanctions_store_structs_reject_unknown_fields() {
-        let rec = ValidationRecord {
-            supplier_key: "aa".to_owned(),
-            entry_count_delta: 1,
-            previous_version: None,
-        };
-        let mut rec_val = serde_json::to_value(&rec).unwrap();
-        let rec_rt: ValidationRecord = serde_json::from_value(rec_val.clone()).unwrap();
-        assert_eq!(rec_rt, rec);
-        rec_val
-            .as_object_mut()
-            .unwrap()
-            .insert("override_signer".to_owned(), serde_json::json!(true));
-        let rec_err = serde_json::from_value::<ValidationRecord>(rec_val).unwrap_err();
-        assert!(rec_err.to_string().contains("unknown field"));
-
-        let stored_err =
-            serde_json::from_str::<StoredListVersion>(r#"{"injected":true}"#).unwrap_err();
-        assert!(stored_err.to_string().contains("unknown field"));
-
-        let empty_store = ListVersionStore::new();
-        let mut store_val = serde_json::to_value(&empty_store).unwrap();
-        let store_rt: ListVersionStore = serde_json::from_value(store_val.clone()).unwrap();
-        assert_eq!(store_rt, empty_store);
-        store_val
-            .as_object_mut()
-            .unwrap()
-            .insert("extra_lists".to_owned(), serde_json::json!({}));
-        let store_value_err = serde_json::from_value::<ListVersionStore>(store_val).unwrap_err();
-        assert!(store_value_err.to_string().contains("unknown field"));
     }
 }

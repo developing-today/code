@@ -63,11 +63,9 @@ fn harness() -> Harness {
         format!("pbkdf2-sha256$1000${}${}", b64url(salt), b64url(&hash))
     };
     let registry = ProviderConfig {
-        saml_sps: vec![],
         account: Account {
             account_id: "drew".to_string(),
             display_name: "Drew".to_string(),
-            email: None,
             roles: ["owner", "orchestrator", "agent", "read-only"]
                 .iter()
                 .map(|s| s.to_string())
@@ -80,7 +78,6 @@ fn harness() -> Harness {
         },
         allowlist: vec!["devtoday-local:drew".to_string()],
         clients: vec![Client {
-            binding_ids: Default::default(),
             client_id: CLIENT_ID.to_string(),
             name: "Test RP".to_string(),
             redirect_uris: vec![REDIRECT_URI.to_string()],
@@ -111,9 +108,6 @@ fn harness() -> Harness {
         oidc_cert_paths: vec![],
         signing_key_paths: vec![],
         oidc_active_kid: None,
-        saml_key_paths: vec![],
-        saml_cert_paths: vec![],
-        saml_active_kid: None,
     };
     let provider = build_app_with_flow(config, jwks_for(&pubkey), Some(flow));
     let verifier = Arc::new(TokenVerifier::new(ISSUER, jwks_for(&pubkey)));
@@ -207,28 +201,19 @@ async fn owner_tokens(provider: &axum::Router) -> (String, String) {
 
 fn mint(signer: &TokenSigner, roles: &[&str], exp_offset: i64, token_use: &str) -> String {
     let now = now_unix();
-    let claims = serde_json::json!({
-        "iss": ISSUER,
-        "sub": "drew",
-        "aud": CLIENT_ID,
-        "client_id": CLIENT_ID,
-        "iat": now,
-        "exp": now + exp_offset,
-        "scope": "openid",
-        "roles": roles,
-        "preferred_username": "devtoday-local:drew",
-        "token_use": token_use,
-        "jti": "consumer-fixture-jti",
-    });
-    // Access tokens carry the RFC 9068 `at+jwt` header type; ID
-    // tokens keep the generic `JWT` type.
-    if token_use == "access" {
-        signer
-            .sign_jwt_with_typ(&claims, "at+jwt")
-            .expect("mint token")
-    } else {
-        signer.sign_jwt(&claims).expect("mint token")
-    }
+    signer
+        .sign_jwt(&serde_json::json!({
+            "iss": ISSUER,
+            "sub": "drew",
+            "aud": CLIENT_ID,
+            "iat": now,
+            "exp": now + exp_offset,
+            "scope": "openid",
+            "roles": roles,
+            "preferred_username": "devtoday-local:drew",
+            "token_use": token_use,
+        }))
+        .expect("mint token")
 }
 
 async fn call(

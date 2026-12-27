@@ -11,18 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Docs } from "../src/docs.ts";
 import { fileStore } from "../src/file-store.ts";
-import {
-  changes,
-  dashboardTroubleSink,
-  NOTHING_SEEN,
-  Notifier,
-  type Seen,
-  SUSTAINED_MS,
-  TROUBLE_INTAKE_PATH,
-  type TroubleBatch,
-  troubleRef,
-} from "../src/notify.ts";
-import { contact, encrypt, endpointMark, MAX_PLAINTEXT, Push, RECORD_SIZE, validSubscription } from "../src/push.ts";
+import { changes, NOTHING_SEEN, Notifier, type Seen, SUSTAINED_MS } from "../src/notify.ts";
+import { contact, encrypt, endpointMark, Push, validSubscription } from "../src/push.ts";
 import { b64u, browser, raw } from "./support.ts";
 
 describe("the message a phone receives", () => {
@@ -39,16 +29,6 @@ describe("the message a phone receives", () => {
     const flipped = one.slice();
     flipped[flipped.length - 3] ^= 1;
     await expect(b.open(flipped)).rejects.toThrow(); // and not alterable on the way
-  });
-
-  test("plaintext is bounded to the advertised record size", async () => {
-    const b = await browser();
-    expect(MAX_PLAINTEXT).toBe(RECORD_SIZE - 17);
-    const atBound = await encrypt(b.subscription, new Uint8Array(MAX_PLAINTEXT).fill(0x61));
-    // Header (16 salt + 4 rs + 1 idlen + 65 key) + one full record.
-    expect(atBound.length).toBe(86 + RECORD_SIZE);
-    expect(new DataView(atBound.buffer, atBound.byteOffset).getUint32(16)).toBe(RECORD_SIZE);
-    await expect(encrypt(b.subscription, new Uint8Array(MAX_PLAINTEXT + 1))).rejects.toThrow(RangeError);
   });
 
   test("a send is signed for the push service it goes to, and reaches every device", async () => {
@@ -134,60 +114,6 @@ describe("the message a phone receives", () => {
     }
   });
 
-  // Oracle: RFC 8030 section 7.2. A push service takes a message of
-  // 4096 bytes and may refuse a longer one, so what is posted (as it is
-  // really sealed) is measured against that, and read back the way the
-  // phone reads it.
-  test("a message too long for one push is cut to fit, with its buttons kept; one that fits goes whole", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "pm-push-"));
-    try {
-      const a = await browser();
-      const posts: Uint8Array[] = [];
-      const push = new Push(
-        fileStore(join(dir, "push.json")),
-        "mailto:owner@example.com",
-        async (_url, init) => (posts.push(init.body), { status: 201 }),
-      );
-      await push.subscribe(a.subscription, "phone");
-      const actions = [{ action: "done", title: "I did it", kind: "hands.done", args: { ref: "o/r#2" } }];
-      const said = { title: "Something needs you", url: "/console/#needs/hands", tag: "hands-o/r#2" };
-      // One byte a character, two, four (a pair of code units), and one JSON writes as two.
-      for (const body of ["x".repeat(20_000), "é".repeat(9_000), "𝄞".repeat(5_000), '"'.repeat(8_000)]) {
-        expect(await push.send("needs", { ...said, body, actions })).toMatchObject({ sent: 1, failed: 0 });
-        const posted = posts.at(-1) as Uint8Array;
-        expect(posted.length).toBeLessThanOrEqual(4096);
-        // No shorter than it has to be.
-        expect(posted.length).toBeGreaterThan(4096 - 16);
-        const got = JSON.parse(await a.open(posted)) as { body: string };
-        expect(got).toMatchObject({ ...said, class: "needs", actions });
-        // The start of what was said, in whole characters, and marked as cut.
-        const kept = Array.from(got.body);
-        expect(kept.at(-1)).toBe("…");
-        expect(kept.slice(0, -1).join("")).toBe(
-          Array.from(body)
-            .slice(0, kept.length - 1)
-            .join(""),
-        );
-      }
-      // One that fits is not touched.
-      const whole = "y".repeat(3_000);
-      await push.send("needs", { ...said, body: whole, actions });
-      expect(JSON.parse(await a.open(posts.at(-1) as Uint8Array))).toEqual({
-        ...said,
-        body: whole,
-        actions,
-        class: "needs",
-      });
-      // Buttons that could not fit beside any words at all: it goes without them, said whole.
-      const many = Array.from({ length: 120 }, (_, i) => ({ action: `a${i}`, title: "x".repeat(40) }));
-      await push.send("needs", { ...said, body: "Short.", actions: many });
-      expect(posts.at(-1)?.length).toBeLessThanOrEqual(4096);
-      expect(JSON.parse(await a.open(posts.at(-1) as Uint8Array))).toEqual({ ...said, body: "Short.", class: "needs" });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
   test("a device that is gone is forgotten, a class switched off sends nothing, a failure is counted", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pm-push-"));
     try {
@@ -195,27 +121,14 @@ describe("the message a phone receives", () => {
       const b = await browser("web.push.apple.com");
       let answer: (url: string) => number = (url: string) => (url === a.subscription.endpoint ? 410 : 201);
       let posts = 0;
-      // What a push service answers has a body nobody reads, and each send has a deadline.
-      let letGo = 0;
-      const deadlines: (AbortSignal | undefined)[] = [];
-      const push = new Push(fileStore(join(dir, "push.json")), "mailto:o@example.com", async (url, init) => {
-        posts++;
-        deadlines.push(init.signal);
-        const answered = {
-          status: answer(url),
-          body: {
-            cancel: async () => {
-              letGo++;
-            },
-          },
-        };
-        return answered;
-      });
+      const push = new Push(
+        fileStore(join(dir, "push.json")),
+        "mailto:o@example.com",
+        async (url) => (posts++, { status: answer(url) }),
+      );
       await push.subscribe(a.subscription, "");
       await push.subscribe(b.subscription, "");
       expect(await push.send("needs", { title: "t", body: "b", url: "/" })).toEqual({ sent: 1, gone: 1, failed: 0 });
-      // Each was sent under a deadline that had not run out, and its answer's body let go of.
-      expect([deadlines.map((signal) => signal?.aborted), letGo]).toEqual([[false, false], 2]);
       expect((await push.status()).devices).toBe(1);
       expect(await push.setClass("needs", false)).toEqual({
         replies: true,
@@ -386,25 +299,6 @@ describe("when a notification is owed", () => {
     expect(changes(first.seen, state()).messages).toEqual([]); // and nothing is said twice
   });
 
-  test("the fleet's reply on a question is announced as its answer", () => {
-    const seen: Seen = changes(NOTHING_SEEN, state()).seen;
-    const out = changes(
-      seen,
-      state({
-        asks: [
-          { issue: 12601, intent: "question", replies: [reply("2026-11-22T08:00:00")] },
-          { issue: 12602, intent: "directive", replies: [reply("2026-11-22T08:00:00")] },
-          { issue: 12603, replies: [reply("2026-11-22T08:00:00")] },
-        ],
-      }),
-    );
-    expect(out.messages.map((m) => m.title)).toEqual([
-      "The fleet answered your question (#12601)",
-      "The fleet replied on #12602",
-      "The fleet replied on #12603",
-    ]);
-  });
-
   test("each new thing is announced once, with where to go", () => {
     const seen: Seen = changes(NOTHING_SEEN, state()).seen;
     const later = state({
@@ -428,40 +322,11 @@ describe("when a notification is owed", () => {
     const out = changes(seen, later);
     expect(out.messages.map((m) => [m.cls, m.title, m.body, m.url])).toEqual([
       ["replies", "The fleet replied on #12501", "Done. #12279 is first in the queue.", "/console/#ask"],
-      // What to do and on what; a session waiting on him has no item to name.
-      ["needs", "Something needs you", "Sign the form (o/r#2)", "/console/#needs/hands"],
+      ["needs", "Something needs you", "Sign the form", "/console/#needs/hands"],
       ["needs", "Something needs you", "Log into the main account", "/console/#needs/hands"],
       ["questions", "3 new questions for you", "363 open in all.", "/console/#needs/questions"],
       ["trouble", "A unit failed", "a.service", "/console/#more/services"],
     ]);
-    // What can be done about each from the notification itself: an
-    // action of the owner's, as the app would send it, or a screen.
-    expect(
-      out.messages.map((m) =>
-        (m.actions ?? []).map((a) => [a.title, a.kind ?? a.url, a.args ?? null, a.reply ?? false]),
-      ),
-    ).toEqual([
-      [
-        ["Reply", "ask.reply", { issue: 12501 }, true],
-        ["Close it", "ask.close", { issue: 12501 }, false],
-      ],
-      [
-        ["I did it", "hands.done", { ref: "o/r#2" }, false],
-        ["Open", "/console/#needs/hands", null, false],
-      ],
-      // Not an item with a label to take off: it can only be looked at.
-      [["Open", "/console/#needs/hands", null, false]],
-      [["Look at them", "/console/#needs/questions", null, false]],
-      [
-        ["Restart it", "unit.act", { unit: "a.service", action: "restart" }, false],
-        ["Look", "/console/#more/services", null, false],
-      ],
-    ]);
-    // A button that takes text says where to go where a device cannot take it.
-    expect(out.messages[0].actions?.[0].url).toBe("/console/#ask");
-    // Every button has a name of its own within its notification.
-    for (const m of out.messages)
-      expect(new Set((m.actions ?? []).map((a) => a.action)).size).toBe((m.actions ?? []).length);
     expect(changes(out.seen, later).messages).toEqual([]);
     // His own reply is not news to him; fewer questions is not news either,
     // but it lowers the mark, so the next new one is.
@@ -487,16 +352,7 @@ describe("when a notification is owed", () => {
     try {
       let now = state();
       const still = { ttlMs: 1e12, load: async () => "x" };
-      const sections = {
-        board: still,
-        prs: still,
-        priorities: still,
-        done: still,
-        agents: still,
-        more: still,
-        questions: still,
-        questionSets: still,
-      };
+      const sections = { board: still, prs: still, priorities: still, agents: still, more: still, questions: still };
       const live = (name: string) => ({ ttlMs: 1e12, load: async () => (now as Record<string, unknown>)[name] });
       const docs = new Docs({
         ...sections,
@@ -644,10 +500,8 @@ test("a list of units that has stopped being read cannot make one failed run loo
           "asks",
           "questionCount",
           "questions",
-          "questionSets",
           "prs",
           "priorities",
-          "done",
           "agents",
           "more",
         ].map((name) => [name, empty]),
@@ -696,234 +550,4 @@ test("a list of units that has stopped being read cannot make one failed run loo
   for (let i = 0; i < 10; i++) await pass(30_000);
   expect(sent).toEqual(["A unit keeps failing"]);
   expect(await notifier.pending()).toBe(false);
-});
-
-// ---------------------------------------------------------------------------
-// #14084 S3: trouble reaches the dashboard's one sender as candidates.
-// ---------------------------------------------------------------------------
-describe("trouble goes to the dashboard's sender", () => {
-  const T0 = 1_800_000_000_000;
-  const unitDocs = (units: { list: { unit: string; active: string; description?: string }[] }, at: { t: number }) =>
-    new Docs(
-      {
-        ...Object.fromEntries(
-          [
-            "board",
-            "sessions",
-            "census",
-            "asks",
-            "questionCount",
-            "questions",
-            "questionSets",
-            "prs",
-            "priorities",
-            "done",
-            "agents",
-            "more",
-          ].map((name) => [name, { ttlMs: 1_000, load: async () => null }]),
-        ),
-        services: { ttlMs: 1, load: async () => structuredClone(units.list) },
-      },
-      () => at.t,
-    );
-
-  test("a failed unit becomes a stable candidate, and its mending clears it", () => {
-    const primed: Seen = { ...NOTHING_SEEN, primed: true };
-    const failed = { services: [{ unit: "pm-aggregator.service", active: "failed", description: "the dashboard" }] };
-    const first = changes(primed, failed, T0);
-    expect(first.trouble.cleared).toEqual([]);
-    expect(first.trouble.candidates).toEqual([
-      {
-        class: "trouble",
-        objectRef: troubleRef.unit("pm-aggregator.service"),
-        stateFingerprint: "failed",
-        title: "A unit failed",
-        body: "pm-aggregator.service. the dashboard",
-        url: "/console/#more/services",
-        observedAt: new Date(T0).toISOString(),
-        breakthrough: true,
-      },
-    ]);
-    // The same pass a minute later, from the same starting point (a batch
-    // that was not accepted), names the same thing in the same state.
-    const again = changes(primed, failed, T0 + 60_000);
-    expect(again.trouble.candidates.map((c) => [c.objectRef, c.stateFingerprint])).toEqual([
-      [troubleRef.unit("pm-aggregator.service"), "failed"],
-    ]);
-    // Told once: the next pass from the accepted state says nothing more.
-    expect(changes(first.seen, failed, T0 + 60_000).trouble).toEqual({ candidates: [], cleared: [] });
-    const mended = changes(
-      first.seen,
-      { services: [{ unit: "pm-aggregator.service", active: "active" }] },
-      T0 + 120_000,
-    );
-    expect(mended.trouble).toEqual({ candidates: [], cleared: [troubleRef.unit("pm-aggregator.service")] });
-    // The first pass only takes stock: no candidates and no clears.
-    expect(changes(NOTHING_SEEN, failed, T0).trouble).toEqual({ candidates: [], cleared: [] });
-  });
-
-  test("tokens and Workers carry their own identities and clear when well", () => {
-    const primed: Seen = { ...NOTHING_SEEN, primed: true };
-    const tokens = [{ name: "turso.x", state: "soon", stores: ["queue"], expiresAt: "2026-12-10T00:00:00Z" }] as never;
-    const soon = changes(primed, { tokens, workers: [{ name: "pkarr", answering: false }] }, T0);
-    expect(soon.trouble.candidates.map((c) => [c.objectRef, c.stateFingerprint, c.breakthrough])).toEqual([
-      [troubleRef.token("turso.x", "soon"), "soon:2026-12-10T00:00:00Z", false],
-      [troubleRef.worker("pkarr"), "not-answering", true],
-    ]);
-    const well = changes(
-      soon.seen,
-      {
-        tokens: [{ name: "turso.x", state: "fine", stores: ["queue"], expiresAt: "2027-12-10T00:00:00Z" }] as never,
-        workers: [{ name: "pkarr", answering: true }],
-      },
-      T0 + 60_000,
-    );
-    expect(well.trouble).toEqual({
-      candidates: [],
-      cleared: [
-        troubleRef.token("turso.x", "soon"),
-        troubleRef.token("turso.x", "expired"),
-        troubleRef.worker("pkarr"),
-      ],
-    });
-  });
-
-  test("with a sink, trouble is submitted and never pushed here; other classes still are", async () => {
-    const at = { t: T0 };
-    const units = { list: [{ unit: "pm-aggregator.service", active: "active" }] };
-    const sent: string[] = [];
-    const push = {
-      status: async () => ({ devices: 1 }),
-      send: async (cls: string, m: { title: string }) => void sent.push(`${cls}:${m.title}`),
-    };
-    const batches: TroubleBatch[] = [];
-    const kept = { text: null as string | null };
-    const notifier = new Notifier(
-      unitDocs(units, at),
-      push as never,
-      { read: async () => kept.text, write: async (text) => void (kept.text = text) },
-      () => at.t,
-      undefined,
-      undefined,
-      { submit: async (batch) => void batches.push(structuredClone(batch)) },
-    );
-    await notifier.tick(); // takes stock
-    units.list[0].active = "failed";
-    at.t += 60_000;
-    expect(await notifier.tick()).toBe(1);
-    expect(sent).toEqual([]);
-    expect(batches.map((b) => b.candidates.map((c) => c.objectRef))).toEqual([
-      [troubleRef.unit("pm-aggregator.service")],
-    ]);
-    at.t += 60_000;
-    expect(await notifier.tick()).toBe(0); // told once
-    expect(batches).toHaveLength(1);
-  });
-
-  test("a batch not accepted leaves trouble unseen and is submitted again with the same identity", async () => {
-    const at = { t: T0 };
-    const units = { list: [{ unit: "pm-aggregator.service", active: "active" }] };
-    const push = { status: async () => ({ devices: 0 }), send: async () => void 0 };
-    const batches: TroubleBatch[] = [];
-    let accept = false;
-    const kept = { text: null as string | null };
-    const notifier = new Notifier(
-      unitDocs(units, at),
-      push as never,
-      { read: async () => kept.text, write: async (text) => void (kept.text = text) },
-      () => at.t,
-      undefined,
-      undefined,
-      {
-        submit: async (batch) => {
-          batches.push(structuredClone(batch));
-          if (!accept) throw new Error("dashboard intake answered 503");
-        },
-      },
-    );
-    // With no device here, the pass still runs because the dashboard has its own.
-    await notifier.tick();
-    units.list[0].active = "failed";
-    at.t += 60_000;
-    expect(await notifier.tick()).toBe(0);
-    expect(JSON.parse(kept.text ?? "{}").failing ?? {}).toEqual({}); // not written down as told
-    at.t += 60_000;
-    accept = true;
-    expect(await notifier.tick()).toBe(1);
-    at.t += 60_000;
-    expect(await notifier.tick()).toBe(0);
-    expect(batches.map((b) => b.candidates.map((c) => `${c.objectRef}|${c.stateFingerprint}`))).toEqual([
-      [`${troubleRef.unit("pm-aggregator.service")}|failed`],
-      [`${troubleRef.unit("pm-aggregator.service")}|failed`],
-    ]);
-    expect(JSON.parse(kept.text ?? "{}").failing["pm-aggregator.service"].told).toBe(true);
-  });
-
-  test("a timer unit's mending is its own item, so it is not held behind the failure", () => {
-    const primed: Seen = { ...NOTHING_SEEN, primed: true };
-    const sync = (active: string) => ({
-      services: [
-        { unit: "pm-git-sync.service", active },
-        { unit: "pm-git-sync.timer", active: "active" },
-      ],
-    });
-    let step = changes(primed, sync("failed"), T0);
-    step = changes(step.seen, sync("failed"), T0 + SUSTAINED_MS);
-    expect(step.trouble).toEqual({
-      candidates: [
-        expect.objectContaining({
-          objectRef: troubleRef.unit("pm-git-sync.service"),
-          stateFingerprint: "keeps-failing",
-        }),
-      ],
-      cleared: [troubleRef.unitMended("pm-git-sync.service")],
-    });
-    const mended = changes(step.seen, sync("inactive"), T0 + SUSTAINED_MS + 60_000);
-    expect(mended.trouble).toEqual({
-      candidates: [
-        expect.objectContaining({
-          objectRef: troubleRef.unitMended("pm-git-sync.service"),
-          stateFingerprint: "working-again",
-        }),
-      ],
-      cleared: [troubleRef.unit("pm-git-sync.service")],
-    });
-  });
-
-  test("the dashboard sink presents the bearer, splits large batches and forgets a refused bearer", async () => {
-    const calls: { url: string; auth: string; body: TroubleBatch }[] = [];
-    let status = 200;
-    let forgotten = 0;
-    const sink = dashboardTroubleSink({
-      url: "http://127.0.0.1:4870",
-      token: async () => "intake-bearer",
-      forget: () => void (forgotten += 1),
-      fetchImpl: (async (url: string, init: RequestInit) => {
-        calls.push({
-          url,
-          auth: (init.headers as Record<string, string>).Authorization,
-          body: JSON.parse(String(init.body)),
-        });
-        return new Response("{}", { status });
-      }) as never,
-    });
-    const candidate = (i: number) => ({
-      class: "trouble" as const,
-      objectRef: troubleRef.unit(`u${i}.service`),
-      stateFingerprint: "failed",
-      title: "A unit failed",
-      body: `u${i}.service`,
-      url: "/console/#more/services",
-      observedAt: new Date(T0).toISOString(),
-      breakthrough: true,
-    });
-    await sink.submit({ candidates: Array.from({ length: 51 }, (_, i) => candidate(i)), cleared: [] });
-    expect(calls.map((c) => [c.url, c.auth, c.body.candidates.length])).toEqual([
-      [`http://127.0.0.1:4870${TROUBLE_INTAKE_PATH}`, "Bearer intake-bearer", 50],
-      [`http://127.0.0.1:4870${TROUBLE_INTAKE_PATH}`, "Bearer intake-bearer", 1],
-    ]);
-    status = 401;
-    await expect(sink.submit({ candidates: [], cleared: [troubleRef.unit("u0.service")] })).rejects.toThrow("401");
-    expect(forgotten).toBe(1);
-  });
 });

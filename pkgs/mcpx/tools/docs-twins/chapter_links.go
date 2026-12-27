@@ -124,10 +124,9 @@ func (links chapterLinks) markdown(content, origin, output string) string {
 				out.WriteString(piece)
 			}
 			ticks := line[run[0]:run[1]]
-			switch span {
-			case ticks:
+			if span == ticks {
 				span = ""
-			case "":
+			} else if span == "" {
 				span = ticks
 			}
 			out.WriteString(ticks)

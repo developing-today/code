@@ -62,44 +62,9 @@
  * count. (Same-second deliveries share a timestamp and stay
  * arrival-ordered; the backfill sweep is the repair path for that
  * residual, as for every mirror field.)
- *
- * GitHub-side history (#14170 Q7, design §8): the upserts above
- * overwrite body_hash, the comments count, and (for issues) the
- * sub-issue parent projection in place, so the projector also
- * records what changed in github_issue_history — body_edited
- * (hashes only), comment_added / comment_removed /
- * comment_count_changed (counts only; the direction kinds only
- * when the delivery itself is an issue_comment action), and
- * parent_changed. The diff is computed in TS from a pre-upsert
- * read, applying the same acceptance rules the upsert SQL encodes
- * (deletionBlocks + the version guards, spelled in TS beside their
- * SQL twins). Capture is FAIL-OPEN: history rows are written in
- * their own batch AFTER the mirror batch lands, inside a catch —
- * a killed history write never fails the mirror upsert, and the
- * backfill sweep writes its own diff rows for changes whose
- * webhook was missed, so history degrades to "as observed", never
- * to fiction. First sights write no rows: a row's first observed
- * state is a defined start, not a change.
- *
- * Label history (#14170 Q5, design §7.2): the upserts also
- * overwrite the label set in place, so the projector records each
- * observed change in github_label_history — added / removed names
- * (diffed stored → incoming under the same acceptance rules) plus
- * the full set after the change, the webhook action, and the
- * sender. Unlike Q7, labels get a defined START row: the first
- * time a row's labels are observed (a first sight, or a row that
- * existed before Q5), one row carries the whole set as `added`
- * with removed = [] (action = the delivery's action, or
- * "backfill" from the sweep), written only when the item has no
- * label history yet — so a reader can replay any item's label
- * timeline from its first row. Same fail-open rule as Q7.
  */
 import { Turso, iArg, tArg, type TursoArg } from "./turso";
 import { queueNow, type SinkEnv } from "./sink";
-import { EVENT_INGEST_DDL } from "./refs";
-import { SYNC_QUEUE_DDL, enqueueRehostSyncStmt } from "./sync_queue";
-
-export const DEFAULT_META_STALE_AFTER_SECONDS = 3600;
 
 export const MIRROR_DDL: string[] = [
   `CREATE TABLE IF NOT EXISTS github_mirror_issues (
@@ -112,21 +77,14 @@ export const MIRROR_DDL: string[] = [
      latest_agent_note_id INTEGER, latest_agent_note_url TEXT,
      author TEXT, html_url TEXT,
      gh_created_at TEXT, gh_updated_at TEXT,
-     parent_number INTEGER,
      mirrored_at TEXT NOT NULL,
      PRIMARY KEY (repo, number))`,
   `CREATE TABLE IF NOT EXISTS github_mirror_pull_requests (
      repo TEXT NOT NULL, number INTEGER NOT NULL,
-     title TEXT, body TEXT, body_hash TEXT, state TEXT,
-     visibility TEXT,
+     title TEXT, body_hash TEXT, state TEXT,
      merged INTEGER NOT NULL DEFAULT 0,
      draft INTEGER NOT NULL DEFAULT 0,
      head_sha TEXT, head_ref TEXT, base_ref TEXT,
-     head_repo TEXT,
-     is_fork INTEGER NOT NULL DEFAULT 0,
-     merged_at TEXT,
-     mergeable TEXT,
-     source_provenance TEXT,
      labels TEXT NOT NULL DEFAULT '[]',
      assignees TEXT NOT NULL DEFAULT '[]',
      comments INTEGER NOT NULL DEFAULT 0,
@@ -139,11 +97,7 @@ export const MIRROR_DDL: string[] = [
   `CREATE TABLE IF NOT EXISTS github_mirror_meta (
      repo TEXT PRIMARY KEY,
      last_webhook_at TEXT, last_webhook_event TEXT,
-     last_backfill_at TEXT,
-     stale_after_seconds INTEGER NOT NULL DEFAULT 3600,
-     source_provenance TEXT,
-     last_sync_at TEXT,
-     last_generation_id TEXT)`,
+     last_backfill_at TEXT)`,
   `CREATE TABLE IF NOT EXISTS github_mirror_tombstones (
      repo TEXT NOT NULL, number INTEGER NOT NULL,
      gh_updated_at TEXT,
@@ -154,85 +108,6 @@ export const MIRROR_DDL: string[] = [
      comment_id INTEGER NOT NULL,
      mirrored_at TEXT NOT NULL,
      PRIMARY KEY (repo, number, comment_id))`,
-  `CREATE TABLE IF NOT EXISTS github_issue_history (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     repo TEXT NOT NULL, number INTEGER NOT NULL,
-     is_pr INTEGER NOT NULL DEFAULT 0,
-     kind TEXT NOT NULL,
-     detail TEXT NOT NULL DEFAULT '{}',
-     actor TEXT, gh_updated_at TEXT,
-     mirrored_at TEXT NOT NULL)`,
-  `CREATE INDEX IF NOT EXISTS github_issue_history_issue
-     ON github_issue_history(repo, number, id)`,
-  `CREATE TABLE IF NOT EXISTS github_label_history (
-     id INTEGER PRIMARY KEY AUTOINCREMENT,
-     repo TEXT NOT NULL, number INTEGER NOT NULL,
-     is_pr INTEGER NOT NULL DEFAULT 0,
-     added TEXT NOT NULL DEFAULT '[]',
-     removed TEXT NOT NULL DEFAULT '[]',
-     label_set TEXT NOT NULL,
-     action TEXT NOT NULL,
-     actor TEXT, gh_updated_at TEXT,
-     mirrored_at TEXT NOT NULL)`,
-  `CREATE INDEX IF NOT EXISTS github_label_history_issue
-     ON github_label_history(repo, number, id)`,
-  `CREATE TABLE IF NOT EXISTS github_mirror_pr_comments (
-     repo TEXT NOT NULL,
-     pr_number INTEGER NOT NULL,
-     comment_id INTEGER NOT NULL,
-     kind TEXT NOT NULL,
-     body TEXT,
-     author TEXT,
-     html_url TEXT,
-     path TEXT,
-     line INTEGER,
-     side TEXT,
-     commit_id TEXT,
-     in_reply_to_id INTEGER,
-     thread_id TEXT,
-     thread_resolved INTEGER,
-     gh_created_at TEXT,
-     gh_updated_at TEXT,
-     deleted_at TEXT,
-     mirrored_at TEXT NOT NULL,
-     PRIMARY KEY (repo, pr_number, kind, comment_id))`,
-  `CREATE INDEX IF NOT EXISTS github_mirror_pr_comments_pr
-     ON github_mirror_pr_comments(repo, pr_number, kind, gh_created_at, comment_id)`,
-  `CREATE TABLE IF NOT EXISTS github_mirror_pr_reviews (
-     repo TEXT NOT NULL,
-     pr_number INTEGER NOT NULL,
-     review_id INTEGER NOT NULL,
-     state TEXT,
-     body TEXT,
-     author TEXT,
-     commit_id TEXT,
-     html_url TEXT,
-     submitted_at TEXT,
-     dismissed_at TEXT,
-     mirrored_at TEXT NOT NULL,
-     PRIMARY KEY (repo, pr_number, review_id))`,
-  `CREATE INDEX IF NOT EXISTS github_mirror_pr_reviews_pr
-     ON github_mirror_pr_reviews(repo, pr_number, submitted_at, review_id)`,
-  `CREATE TABLE IF NOT EXISTS github_mirror_check_summaries (
-     repo TEXT NOT NULL,
-     head_sha TEXT NOT NULL,
-     check_id TEXT NOT NULL,
-     source TEXT NOT NULL,
-     name TEXT,
-     app_slug TEXT,
-     status TEXT,
-     conclusion TEXT,
-     summary TEXT,
-     details_url TEXT,
-     started_at TEXT,
-     completed_at TEXT,
-     gh_updated_at TEXT,
-     mirrored_at TEXT NOT NULL,
-     PRIMARY KEY (repo, head_sha, source, check_id))`,
-  `CREATE INDEX IF NOT EXISTS github_mirror_check_summaries_sha
-     ON github_mirror_check_summaries(repo, head_sha, source, name)`,
-  ...EVENT_INGEST_DDL,
-  ...SYNC_QUEUE_DDL,
 ];
 
 type Obj = Record<string, unknown>;
@@ -265,37 +140,6 @@ export function assigneesOf(obj: Obj): string[] {
   return one ? [one] : [];
 }
 
-export interface ParentInfo {
-  /**
-   * True when the object states its parent: the field is present
-   * and either null (no parent) or a parseable URL. An absent or
-   * unparseable field means the payload does not say — the stored
-   * projection must stand, never be cleared by silence.
-   */
-  known: boolean;
-  parent: number | null;
-  /** The parent's repo (owner/name) parsed from the URL, when named. */
-  parentRepo: string | null;
-}
-
-/**
- * The sub-issue parent of an issue object, from `parent_issue_url`
- * (the REST issue schema field; webhook issue objects and the
- * backfill's API objects carry the same shape). A parent can live
- * in another repo under the same owner, so the URL is parsed for
- * both repo and number; the projection column stores the number
- * (design §8.4) and history details carry the repo.
- */
-export function parentOf(obj: Obj): ParentInfo {
-  if (!("parent_issue_url" in obj)) return { known: false, parent: null, parentRepo: null };
-  const url = obj.parent_issue_url;
-  if (url === null) return { known: true, parent: null, parentRepo: null };
-  if (typeof url !== "string") return { known: false, parent: null, parentRepo: null };
-  const m = /\/repos\/([^/]+\/[^/]+)\/issues\/(\d+)$/.exec(url);
-  if (!m) return { known: false, parent: null, parentRepo: null };
-  return { known: true, parent: Number(m[2]), parentRepo: m[1] };
-}
-
 export interface IssueRow {
   repo: string;
   number: number | null;
@@ -309,21 +153,10 @@ export interface IssueRow {
   html_url: string | null;
   gh_created_at: string | null;
   gh_updated_at: string | null;
-  /**
-   * Sub-issue parent projection (#14170 Q7): parent_number is
-   * meaningful only when parent_known — an object that does not
-   * state a parent must not overwrite the stored projection.
-   * parent_repo is not a column; it rides parent_changed history
-   * details (a parent may live in another repo).
-   */
-  parent_number: number | null;
-  parent_known: boolean;
-  parent_repo: string | null;
 }
 
 export function buildIssueRow(payload: Obj, repo: string, bodyHash: string | null): IssueRow {
   const issue = (payload.issue ?? {}) as Obj;
-  const parent = parentOf(issue);
   return {
     repo,
     number: num(issue, "number"),
@@ -337,25 +170,15 @@ export function buildIssueRow(payload: Obj, repo: string, bodyHash: string | nul
     html_url: str(issue, "html_url"),
     gh_created_at: str(issue, "created_at"),
     gh_updated_at: str(issue, "updated_at"),
-    parent_number: parent.parent,
-    parent_known: parent.known,
-    parent_repo: parent.parentRepo,
   };
 }
 
 export interface PrRow extends IssueRow {
-  body: string | null;
-  visibility: string | null;
   merged: number;
   draft: number;
   head_sha: string | null;
   head_ref: string | null;
   base_ref: string | null;
-  head_repo: string | null;
-  is_fork: number;
-  merged_at: string | null;
-  mergeable: string | null;
-  source_provenance: string;
   /**
    * The version of the comments count, kept separate from the
    * snapshot version (gh_updated_at): the backfill sweep joins the
@@ -367,65 +190,17 @@ export interface PrRow extends IssueRow {
   comments_gh_updated_at: string | null;
 }
 
-/**
- * Determine repository visibility from a webhook payload.
- * Returns "public" | "private" | "internal" when determinable, else null.
- * Callers store body/summary text ONLY when visibility === "public".
- */
-export function visibilityOf(payload: Obj): string | null {
-  const repoObj = (payload.repository ?? {}) as Obj;
-  const vis = str(repoObj, "visibility");
-  if (vis === "public" || vis === "private" || vis === "internal") return vis;
-  if (typeof repoObj.private === "boolean") return repoObj.private ? "private" : "public";
-  return null;
-}
-
-/**
- * Determine whether a PR comes from a fork repository relative to `baseRepo`.
- * Note: a PR whose head repo equals `baseRepo` (even when `baseRepo` itself is
- * a fork repo like developing-today-forks/opencode) is a same-repo branch PR,
- * NOT a cross-repo fork PR. An omitted, deleted, or incomplete head repo
- * (`head.repo` absent/null or missing a non-empty `full_name`) is treated
- * conservatively as a fork (fail-closed).
- */
-function isCrossRepoForkPr(_head: Obj, baseRepo: string, headRepo: string | null): number {
-  if (headRepo === null || !headRepo.trim()) return 1;
-  return headRepo.toLowerCase() !== baseRepo.toLowerCase() ? 1 : 0;
-}
-
-function mergeableText(pr: Obj): string | null {
-  if (typeof pr.mergeable === "boolean") return pr.mergeable ? "true" : "false";
-  return str(pr, "mergeable");
-}
-
-export function buildPrRow(
-  payload: Obj,
-  repo: string,
-  bodyHash: string | null,
-  sourceProvenance = "webhook:pull_request",
-): PrRow {
+export function buildPrRow(payload: Obj, repo: string, bodyHash: string | null): PrRow {
   const pr = (payload.pull_request ?? {}) as Obj;
-  const head = (pr.head ?? {}) as Obj;
-  const headRepoObj = (head.repo ?? null) as Obj | null;
-  const headRepo = headRepoObj ? str(headRepoObj, "full_name") : null;
   const base = buildIssueRow({ issue: pr }, repo, bodyHash);
-  const visibility = visibilityOf(payload);
-  const body = visibility === "public" ? str(pr, "body") : null;
   return {
     ...base,
-    body,
-    visibility,
     comments_gh_updated_at: str(pr, "comments_updated_at") ?? base.gh_updated_at,
     merged: pr.merged === true || typeof pr.merged_at === "string" ? 1 : 0,
     draft: pr.draft === true ? 1 : 0,
-    head_sha: str(head, "sha"),
-    head_ref: str(head, "ref"),
+    head_sha: str((pr.head ?? {}) as Obj, "sha"),
+    head_ref: str((pr.head ?? {}) as Obj, "ref"),
     base_ref: str((pr.base ?? {}) as Obj, "ref"),
-    head_repo: headRepo,
-    is_fork: isCrossRepoForkPr(head, repo, headRepo),
-    merged_at: str(pr, "merged_at"),
-    mergeable: mergeableText(pr),
-    source_provenance: sourceProvenance,
   };
 }
 
@@ -486,82 +261,36 @@ interface Stmt {
 
 function metaStamp(repo: string, event: string, at: string): Stmt {
   return {
-    sql: `INSERT INTO github_mirror_meta (repo, last_webhook_at, last_webhook_event, stale_after_seconds, source_provenance)
-          VALUES (?, ?, ?, ?, ?)
+    sql: `INSERT INTO github_mirror_meta (repo, last_webhook_at, last_webhook_event)
+          VALUES (?, ?, ?)
           ON CONFLICT(repo) DO UPDATE SET last_webhook_at = excluded.last_webhook_at,
-            last_webhook_event = excluded.last_webhook_event,
-            stale_after_seconds = excluded.stale_after_seconds,
-            source_provenance = excluded.source_provenance`,
-    args: [tArg(repo), tArg(at), tArg(event), iArg(DEFAULT_META_STALE_AFTER_SECONDS), tArg(`webhook:${event}`)],
+            last_webhook_event = excluded.last_webhook_event`,
+    args: [tArg(repo), tArg(at), tArg(event)],
   };
-}
-
-/**
- * Staleness check matching IC-1 (`git.security.cab` contract):
- * stale when the newest observed timestamp (`last_sync_at`, `last_webhook_at`,
- * or `last_backfill_at`) is missing/unparseable or older than
- * `stale_after_seconds`.
- */
-export function isMirrorMetaStale(
-  meta: {
-    last_webhook_at?: string | null;
-    last_backfill_at?: string | null;
-    last_sync_at?: string | null;
-    stale_after_seconds?: number | null;
-  },
-  nowMs: number = Date.now(),
-): boolean {
-  const candidates = [meta.last_sync_at, meta.last_webhook_at, meta.last_backfill_at]
-    .filter((v): v is string => typeof v === "string" && v.length > 0)
-    .map((v) => Date.parse(v))
-    .filter((ms) => Number.isFinite(ms));
-  if (candidates.length === 0) return true;
-  const newestMs = Math.max(...candidates);
-  const staleAfter =
-    typeof meta.stale_after_seconds === "number" &&
-    Number.isFinite(meta.stale_after_seconds) &&
-    meta.stale_after_seconds > 0
-      ? meta.stale_after_seconds
-      : DEFAULT_META_STALE_AFTER_SECONDS;
-  return (nowMs - newestMs) / 1000 > staleAfter;
 }
 
 const MIRROR_TABLES = ["github_mirror_issues", "github_mirror_pull_requests"];
 
 /**
  * Idempotent column migration for databases created before
- * comments_gh_updated_at, parent_number, or Epic #32234 PR/meta columns
- * existed: CREATE TABLE IF NOT EXISTS cannot add a column to an existing
- * table, so probe pragma_table_info and ALTER only when a column is absent.
- * A null probe (no COUNT row) means the table state is unreadable — skip
- * and let the writes surface any real error rather than guessing.
+ * comments_gh_updated_at existed: CREATE TABLE IF NOT EXISTS cannot
+ * add a column to an existing table, so probe pragma_table_info and
+ * ALTER only when a column is absent. A null probe (no COUNT row)
+ * means the table state is unreadable — skip and let the writes
+ * surface any real error rather than guessing.
  */
 async function ensureMirrorColumns(q: Turso): Promise<void> {
-  const alters: [string, string][] = [
-    ...MIRROR_TABLES.map((t): [string, string] => [t, "comments_gh_updated_at TEXT"]),
-    ["github_mirror_issues", "parent_number INTEGER"],
-    ["github_mirror_pull_requests", "body TEXT"],
-    ["github_mirror_pull_requests", "visibility TEXT"],
-    ["github_mirror_pull_requests", "head_repo TEXT"],
-    ["github_mirror_pull_requests", "is_fork INTEGER NOT NULL DEFAULT 0"],
-    ["github_mirror_pull_requests", "merged_at TEXT"],
-    ["github_mirror_pull_requests", "mergeable TEXT"],
-    ["github_mirror_pull_requests", "source_provenance TEXT"],
-    ["github_mirror_meta", "stale_after_seconds INTEGER NOT NULL DEFAULT 3600"],
-    ["github_mirror_meta", "source_provenance TEXT"],
-    ["github_mirror_meta", "last_sync_at TEXT"],
-    ["github_mirror_meta", "last_generation_id TEXT"],
-  ];
-  const probeParts = alters.map(([table, colDef]) => {
-    const colName = colDef.split(" ")[0];
-    return `(SELECT COUNT(*) FROM pragma_table_info('${table}') WHERE name = '${colName}')`;
-  });
-  const present = await q.queryText(`SELECT ${probeParts.join("\n          + ")}`);
-  // Steady state: all migrated columns present; null = unreadable probe.
-  if (present === null || present === String(alters.length)) return;
-  for (const [table, column] of alters) {
+  const present = await q.queryText(
+    `SELECT (SELECT COUNT(*) FROM pragma_table_info('github_mirror_issues') WHERE name = 'comments_gh_updated_at')
+          + (SELECT COUNT(*) FROM pragma_table_info('github_mirror_pull_requests') WHERE name = 'comments_gh_updated_at')`,
+  );
+  // "2" = both columns present (the steady state); null = the probe
+  // returned no row, so the table state is unreadable — skip and let
+  // the writes surface any real error rather than guessing.
+  if (present === null || present === "2") return;
+  for (const table of MIRROR_TABLES) {
     try {
-      await q.execute(`ALTER TABLE ${table} ADD COLUMN ${column}`);
+      await q.execute(`ALTER TABLE ${table} ADD COLUMN comments_gh_updated_at TEXT`);
     } catch (e) {
       // One table may already carry the column (mixed state); only a
       // duplicate-column error is ignorable here.
@@ -603,417 +332,12 @@ const TOMBSTONE_GUARD_SQL = `NOT EXISTS (
                 AND (? IS NULL OR m.gh_updated_at IS NULL
                      OR m.gh_updated_at >= ?))`;
 
-function cellText(row: TursoArg[], i: number): string | null {
-  const c = row[i];
-  return !c || c.type === "null" ? null : "value" in c ? String(c.value) : null;
-}
-
-/**
- * The stored mirror row as the history diff reads it (#14170 Q7),
- * plus the deletion marker for the item: tombstoneVersion is null
- * when no marker row exists, and "" when a marker exists without a
- * recorded version — deletionBlocks' three-state spelling.
- */
-export interface StoredMirrorRow {
-  bodyHash: string | null;
-  comments: number;
-  commentsGhUpdatedAt: string | null;
-  ghUpdatedAt: string | null;
-  /** Issues table only; always null for PR rows. */
-  parentNumber: number | null;
-  tombstoneVersion: string | null;
-  /**
-   * The stored label set as JSON text (#14170 Q5). Optional so the
-   * Q7 callers that build a stored view by hand keep compiling;
-   * absent or null reads as "labels not known" and yields no label
-   * diff.
-   */
-  labels?: string | null;
-}
-
-/**
- * Read the stored row BEFORE an upsert lands (the upsert overwrites
- * exactly the values the history diff compares), in one pipeline
- * round-trip with the item's deletion marker. Callers ensure the
- * schema first: the read names parent_number, which pre-Q7
- * databases gain only via ensureMirrorColumns. A failed read fails
- * the event like any mirror read/write failure — only the history
- * WRITE is fail-open (writeHistoryFailOpen).
- */
-export async function readStoredMirrorRow(
-  q: Turso,
-  isPr: boolean,
-  repo: string,
-  number: number,
-): Promise<StoredMirrorRow | null> {
-  const table = isPr ? "github_mirror_pull_requests" : "github_mirror_issues";
-  const results = await q.batch([
-    {
-      sql: `SELECT body_hash, comments, comments_gh_updated_at, gh_updated_at,
-              ${isPr ? "NULL" : "parent_number"}, labels
-            FROM ${table} WHERE repo = ? AND number = ?`,
-      args: [tArg(repo), iArg(number)],
-    },
-    {
-      sql: `SELECT gh_updated_at FROM github_mirror_tombstones WHERE repo = ? AND number = ?`,
-      args: [tArg(repo), iArg(number)],
-    },
-  ]);
-  const row = results[0]?.response?.result?.rows?.[0];
-  if (!row) return null;
-  const tRow = results[1]?.response?.result?.rows?.[0];
-  return {
-    bodyHash: cellText(row, 0),
-    comments: Number(cellText(row, 1) ?? 0) || 0,
-    commentsGhUpdatedAt: cellText(row, 2),
-    ghUpdatedAt: cellText(row, 3),
-    parentNumber: cellText(row, 4) === null ? null : Number(cellText(row, 4)),
-    tombstoneVersion: !tRow ? null : (cellText(tRow, 0) ?? ""),
-    labels: cellText(row, 5),
-  };
-}
-
-/**
- * The TS spelling of the upserts' version guard (cf. deletionBlocks,
- * the other dual-spelled rule): an incoming version applies when it
- * is unknown, the stored version is unknown, or it is at least the
- * stored version.
- */
-function versionAccepts(incoming: string | null, stored: string | null): boolean {
-  return incoming === null || stored === null || incoming >= stored;
-}
-
-/** The history kinds Q7 writes (design §8; the rest are reserved). */
-export type HistoryKind =
-  | "body_edited"
-  | "comment_added"
-  | "comment_removed"
-  | "comment_count_changed"
-  | "parent_changed";
-
-export interface HistoryRow {
-  repo: string;
-  number: number;
-  isPr: boolean;
-  kind: HistoryKind;
-  detail: Obj;
-  /** Webhook sender login, or "backfill" for sweep-written rows. */
-  actor: string | null;
-  ghUpdatedAt: string | null;
-}
-
-export function historyInsertStmt(h: HistoryRow): Stmt {
-  return {
-    sql: `INSERT INTO github_issue_history
-            (repo, number, is_pr, kind, detail, actor, gh_updated_at, mirrored_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    args: [
-      tArg(h.repo),
-      iArg(h.number),
-      iArg(h.isPr ? 1 : 0),
-      tArg(h.kind),
-      tArg(JSON.stringify(h.detail)),
-      tArg(h.actor),
-      tArg(h.ghUpdatedAt),
-      tArg(queueNow()),
-    ],
-  };
-}
-
-/**
- * The history rows a snapshot upsert implies, or none when the
- * upsert itself would be refused (tombstone-blocked or version-
- * stale): history never records a change that did not land. The
- * count follows its own version guard, exactly as the upsert's
- * CASE does — an accepted snapshot can still leave the count (and
- * its history) untouched. The parent moves only when the incoming
- * object states one (parent_known).
- */
-export function snapshotHistory(
-  stored: StoredMirrorRow,
-  row: IssueRow,
-  countVersion: string | null,
-  isPr: boolean,
-  actor: string | null,
-): HistoryRow[] {
-  const number = row.number;
-  if (number === null) return [];
-  if (deletionBlocks(stored.tombstoneVersion, row.gh_updated_at)) return [];
-  if (!versionAccepts(row.gh_updated_at, stored.ghUpdatedAt)) return [];
-  const base = { repo: row.repo, number, isPr, actor, ghUpdatedAt: row.gh_updated_at };
-  const out: HistoryRow[] = [];
-  // Hashes only, never bodies (design §8.1); a first observed hash
-  // (stored null) is the row's defined start, not an edit.
-  if (stored.bodyHash !== null && row.body_hash !== null && stored.bodyHash !== row.body_hash) {
-    out.push({ ...base, kind: "body_edited", detail: { old_hash: stored.bodyHash, new_hash: row.body_hash } });
-  }
-  if (versionAccepts(countVersion, stored.commentsGhUpdatedAt) && stored.comments !== row.comments) {
-    out.push({ ...base, kind: "comment_count_changed", detail: { from: stored.comments, to: row.comments } });
-  }
-  if (!isPr && row.parent_known && stored.parentNumber !== row.parent_number) {
-    const detail: Obj = { from: stored.parentNumber, to: row.parent_number };
-    if (row.parent_number !== null && row.parent_repo !== null) detail.parent_repo = row.parent_repo;
-    out.push({ ...base, kind: "parent_changed", detail });
-  }
-  return out;
-}
-
-/**
- * The history row an issue_comment delivery implies. Counts only
- * (design §8.2): the direction kinds are used because the delivery
- * itself names the direction; any other action that moves the
- * count is comment_count_changed. A delivery that also moves the
- * agent-note pointer carries the note id in the same row's detail
- * (pointer moves always coincide with count moves: a new note is
- * +1, a deleted note is −1).
- */
-export function commentHistory(
-  stored: StoredMirrorRow,
-  touch: CommentTouch,
-  action: string | null,
-  actor: string | null,
-): HistoryRow[] {
-  const number = touch.number;
-  if (number === null) return [];
-  if (deletionBlocks(stored.tombstoneVersion, touch.ghUpdatedAt)) return [];
-  if (!versionAccepts(touch.ghUpdatedAt, stored.commentsGhUpdatedAt)) return [];
-  if (stored.comments === touch.comments) return [];
-  const kind: HistoryKind =
-    action === "created" ? "comment_added" : action === "deleted" ? "comment_removed" : "comment_count_changed";
-  const detail: Obj = { from: stored.comments, to: touch.comments };
-  const noteId = touch.agentNoteId ?? touch.deletedNoteId;
-  if (noteId !== null) detail.agent_note_id = noteId;
-  return [{ repo: touch.repo, number, isPr: touch.isPr, kind, detail, actor, ghUpdatedAt: touch.ghUpdatedAt }];
-}
-
-/** One github_label_history row (#14170 Q5, design §7.2). */
-export interface LabelHistoryRow {
-  repo: string;
-  number: number;
-  isPr: boolean;
-  /** Names added by this change, sorted. */
-  added: string[];
-  /** Names removed by this change, sorted. */
-  removed: string[];
-  /** The full set after the change, sorted (the mirror's own shape). */
-  labelSet: string[];
-  /** Webhook action (labeled | unlabeled | opened | edited | …) or "backfill". */
-  action: string;
-  /** Webhook sender login, or "backfill" for sweep-written rows. */
-  actor: string | null;
-  ghUpdatedAt: string | null;
-}
-
-/** Parse a stored label set; null when absent or not a JSON array of names. */
-export function parseLabelSet(json: string | null | undefined): string[] | null {
-  if (json === null || json === undefined) return null;
-  try {
-    const v: unknown = JSON.parse(json);
-    if (!Array.isArray(v) || !v.every((n) => typeof n === "string")) return null;
-    return [...(v as string[])].sort();
-  } catch {
-    return null;
-  }
-}
-
-/** The exact added / removed names between two label sets, each sorted. */
-export function labelDiff(before: string[], after: string[]): { added: string[]; removed: string[] } {
-  const b = new Set(before);
-  const a = new Set(after);
-  return {
-    added: [...a].filter((n) => !b.has(n)).sort(),
-    removed: [...b].filter((n) => !a.has(n)).sort(),
-  };
-}
-
-export function labelHistoryInsertStmt(h: LabelHistoryRow): Stmt {
-  return {
-    sql: `INSERT INTO github_label_history
-            (repo, number, is_pr, added, removed, label_set, action, actor, gh_updated_at, mirrored_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    args: [
-      tArg(h.repo),
-      iArg(h.number),
-      iArg(h.isPr ? 1 : 0),
-      tArg(JSON.stringify(h.added)),
-      tArg(JSON.stringify(h.removed)),
-      tArg(JSON.stringify(h.labelSet)),
-      tArg(h.action),
-      tArg(h.actor),
-      tArg(h.ghUpdatedAt),
-      tArg(queueNow()),
-    ],
-  };
-}
-
-/**
- * Whether the stored row's labels were ever observed: a row the
- * comment or sub_issues paths seeded minimal carries the column
- * default '[]' and no snapshot version, so its set is unknown, not
- * empty — diffing against it would record a fictional "added".
- */
-export function storedLabelsObserved(stored: StoredMirrorRow): boolean {
-  return stored.ghUpdatedAt !== null && parseLabelSet(stored.labels) !== null;
-}
-
-/**
- * The label-history row a snapshot upsert implies (#14170 Q5), or
- * none when the upsert itself would be refused (tombstone-blocked
- * or version-stale) or the set did not move. Labels ride the
- * snapshot version (gh_updated_at), so the same acceptance rules
- * as snapshotHistory apply. For labeled / unlabeled deliveries the
- * stored→incoming diff is the payload-named change whenever the
- * delivery is accepted in order; out-of-order deliveries degrade
- * to "as observed", like all mirror history.
- */
-export function snapshotLabelHistory(
-  stored: StoredMirrorRow,
-  row: IssueRow,
-  isPr: boolean,
-  action: string | null,
-  actor: string | null,
-): LabelHistoryRow[] {
-  const number = row.number;
-  if (number === null) return [];
-  if (!storedLabelsObserved(stored)) return [];
-  if (deletionBlocks(stored.tombstoneVersion, row.gh_updated_at)) return [];
-  if (!versionAccepts(row.gh_updated_at, stored.ghUpdatedAt)) return [];
-  const before = parseLabelSet(stored.labels) ?? [];
-  const after = parseLabelSet(row.labels) ?? [];
-  const { added, removed } = labelDiff(before, after);
-  if (added.length === 0 && removed.length === 0) return [];
-  return [
-    {
-      repo: row.repo,
-      number,
-      isPr,
-      added,
-      removed,
-      labelSet: after,
-      action: action ?? "snapshot",
-      actor,
-      ghUpdatedAt: row.gh_updated_at,
-    },
-  ];
-}
-
-/**
- * The label-history START row (#14170 Q5): the item's current
- * mirror set as `added`, removed = [], written only when the
- * mirror row exists with an observed snapshot (gh_updated_at set)
- * AND the item has no label history yet. Read from the mirror row
- * itself, so a first-sight upsert the tombstone guard refused
- * writes nothing (no row to read), and a redelivery writes no
- * second start. With number = null it seeds every unseeded,
- * observed row of the repo in one statement — the sweep's form.
- */
-export function labelStartStmt(
-  repo: string,
-  number: number | null,
-  isPr: boolean,
-  action: string,
-  actor: string | null,
-): Stmt {
-  const table = isPr ? "github_mirror_pull_requests" : "github_mirror_issues";
-  const one = number !== null;
-  return {
-    sql: `INSERT INTO github_label_history
-            (repo, number, is_pr, added, removed, label_set, action, actor, gh_updated_at, mirrored_at)
-          SELECT m.repo, m.number, ?, m.labels, '[]', m.labels, ?, ?, m.gh_updated_at, ?
-          FROM ${table} m
-          WHERE m.repo = ?${one ? " AND m.number = ?" : ""}
-            AND m.gh_updated_at IS NOT NULL
-            AND NOT EXISTS (
-              SELECT 1 FROM github_label_history h
-              WHERE h.repo = m.repo AND h.number = m.number AND h.is_pr = ?)`,
-    args: [
-      iArg(isPr ? 1 : 0),
-      tArg(action),
-      tArg(actor),
-      tArg(queueNow()),
-      tArg(repo),
-      ...(one ? [iArg(number)] : []),
-      iArg(isPr ? 1 : 0),
-    ],
-  };
-}
-
-/**
- * The label-history statements one snapshot event writes: the diff
- * row when the stored set was observed, else the start row (first
- * sight, a minimal seed, or a row from before Q5). Both are written
- * after the mirror batch lands, fail-open.
- */
-export function labelHistoryStmts(
-  stored: StoredMirrorRow | null,
-  row: IssueRow,
-  isPr: boolean,
-  action: string | null,
-  actor: string | null,
-): Stmt[] {
-  if (row.number === null) return [];
-  if (stored && storedLabelsObserved(stored)) {
-    return snapshotLabelHistory(stored, row, isPr, action, actor).map(labelHistoryInsertStmt);
-  }
-  return [labelStartStmt(row.repo, row.number, isPr, action ?? "snapshot", actor)];
-}
-
-/**
- * Write history rows FAIL-OPEN (design §10.3): their own batch,
- * after the mirror batch has landed, inside a catch. The mirror
- * never gates work and neither does its history — a killed history
- * write is logged and dropped, and the backfill sweep's diff rows
- * are the repair path.
- */
-export async function writeHistoryFailOpen(env: SinkEnv, rows: HistoryRow[], labelStmts: Stmt[] = []): Promise<void> {
-  const n = rows.length + labelStmts.length;
-  if (n === 0) return;
-  try {
-    const q = new Turso(env.TURSO_QUEUE_URL, env.TURSO_QUEUE_TOKEN);
-    await q.batch([...MIRROR_DDL.map((sql) => ({ sql })), ...rows.map(historyInsertStmt), ...labelStmts]);
-  } catch (e) {
-    console.error(`github mirror: history write failed open (${n} row(s) dropped): ${String(e)}`);
-  }
-}
-
-/** The webhook sender login, when the payload carries one. */
-function senderOf(payload: Obj): string | null {
-  return str((payload.sender ?? {}) as Obj, "login");
-}
-
 async function mirrorBatch(env: SinkEnv, event: string, repo: string, stmts: Stmt[]): Promise<void> {
   const q = new Turso(env.TURSO_QUEUE_URL, env.TURSO_QUEUE_TOKEN);
   const at = queueNow();
   await q.batch(MIRROR_DDL.map((sql) => ({ sql })));
   await ensureMirrorColumns(q);
   await q.batch([...stmts, metaStamp(repo, event, at)]);
-}
-
-/**
- * The Q7 event flow shared by the webhook paths that record
- * history: ensure the schema, read the stored row, let the caller
- * plan the mirror statements and the history rows from it (the
- * sub_issues path's statement choice itself depends on the stored
- * row), land the mirror batch, then write the history fail-open.
- * Same pipeline shape as mirrorBatch plus the one read — the DDL
- * batch and the column probe are shared, not repeated.
- */
-async function mirrorEvent(
-  env: SinkEnv,
-  event: string,
-  repo: string,
-  isPr: boolean,
-  number: number | null,
-  plan: (stored: StoredMirrorRow | null) => { stmts: Stmt[]; history: HistoryRow[]; labelHistory?: Stmt[] },
-): Promise<void> {
-  const q = new Turso(env.TURSO_QUEUE_URL, env.TURSO_QUEUE_TOKEN);
-  const at = queueNow();
-  await q.batch(MIRROR_DDL.map((sql) => ({ sql })));
-  await ensureMirrorColumns(q);
-  const stored = number !== null ? await readStoredMirrorRow(q, isPr, repo, number) : null;
-  const { stmts, history, labelHistory } = plan(stored);
-  await q.batch([...stmts, metaStamp(repo, event, at)]);
-  await writeHistoryFailOpen(env, history, labelHistory ?? []);
 }
 
 /**
@@ -1151,15 +475,13 @@ export function issueUpsertStmt(row: IssueRow): Stmt {
   return {
     sql: `INSERT INTO github_mirror_issues (repo, number, title, body_hash, state,
             labels, assignees, comments, comments_gh_updated_at, author,
-            html_url, gh_created_at, gh_updated_at, parent_number, mirrored_at)
-          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            html_url, gh_created_at, gh_updated_at, mirrored_at)
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           WHERE ${TOMBSTONE_GUARD_SQL}
           ON CONFLICT(repo, number) DO UPDATE SET
             title = excluded.title, body_hash = excluded.body_hash,
             state = excluded.state, labels = excluded.labels,
             assignees = excluded.assignees,
-            parent_number = CASE WHEN ? = 1 THEN ?
-              ELSE github_mirror_issues.parent_number END,
             comments = CASE
               WHEN excluded.gh_updated_at IS NULL
                    OR github_mirror_issues.comments_gh_updated_at IS NULL
@@ -1192,16 +514,11 @@ export function issueUpsertStmt(row: IssueRow): Stmt {
       tArg(row.html_url),
       tArg(row.gh_created_at),
       tArg(row.gh_updated_at),
-      iArg(row.parent_number),
       tArg(queueNow()),
       tArg(row.repo),
       iArg(row.number),
       tArg(row.gh_updated_at),
       tArg(row.gh_updated_at),
-      // The parent CASE binds: an object that does not state a
-      // parent (parent_known = 0) keeps the stored projection.
-      iArg(row.parent_known ? 1 : 0),
-      iArg(row.parent_number),
     ],
   };
 }
@@ -1241,15 +558,7 @@ export async function mirrorIssueEvent(env: SinkEnv, payload: Obj, repo: string)
     return;
   }
   const row = buildIssueRow(payload, repo, await bodyHashOf((payload.issue ?? {}) as Obj));
-  // Q7 history: the diff is computed from the stored row read
-  // inside mirrorEvent, before the upsert overwrites the compared
-  // values; the history write is fail-open (mirrorEvent).
-  await mirrorEvent(env, "issues", repo, false, row.number, (stored) => ({
-    stmts: [issueUpsertStmt(row)],
-    history: stored ? snapshotHistory(stored, row, row.gh_updated_at, false, senderOf(payload)) : [],
-    // Q5 label history: the diff row, or the item's start row.
-    labelHistory: labelHistoryStmts(stored, row, false, str(payload, "action"), senderOf(payload)),
-  }));
+  await mirrorBatch(env, "issues", repo, [issueUpsertStmt(row)]);
 }
 /** The PR snapshot upsert as a statement (shared by the webhook path and the sweep). */
 export function prUpsertStmt(row: PrRow): Stmt {
@@ -1257,19 +566,14 @@ export function prUpsertStmt(row: PrRow): Stmt {
     sql: `INSERT INTO github_mirror_pull_requests (repo, number, title, body_hash,
             state, merged, draft, head_sha, head_ref, base_ref, labels,
             assignees, comments, comments_gh_updated_at, author, html_url,
-            gh_created_at, gh_updated_at, mirrored_at,
-            head_repo, is_fork, merged_at, mergeable, source_provenance,
-            body, visibility)
-          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+            gh_created_at, gh_updated_at, mirrored_at)
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
           WHERE ${TOMBSTONE_GUARD_SQL}
           ON CONFLICT(repo, number) DO UPDATE SET
-            title = excluded.title, body = excluded.body, body_hash = excluded.body_hash,
-            state = excluded.state, visibility = excluded.visibility, merged = excluded.merged,
+            title = excluded.title, body_hash = excluded.body_hash,
+            state = excluded.state, merged = excluded.merged,
             draft = excluded.draft, head_sha = excluded.head_sha,
             head_ref = excluded.head_ref, base_ref = excluded.base_ref,
-            head_repo = excluded.head_repo, is_fork = excluded.is_fork,
-            merged_at = excluded.merged_at, mergeable = excluded.mergeable,
-            source_provenance = excluded.source_provenance,
             labels = excluded.labels, assignees = excluded.assignees,
             comments = CASE
               WHEN excluded.comments_gh_updated_at IS NULL
@@ -1310,13 +614,6 @@ export function prUpsertStmt(row: PrRow): Stmt {
       tArg(row.gh_created_at),
       tArg(row.gh_updated_at),
       tArg(queueNow()),
-      tArg(row.head_repo),
-      iArg(row.is_fork),
-      tArg(row.merged_at),
-      tArg(row.mergeable),
-      tArg(row.source_provenance),
-      tArg(row.body),
-      tArg(row.visibility),
       tArg(row.repo),
       iArg(row.number),
       tArg(row.gh_updated_at),
@@ -1328,21 +625,7 @@ export function prUpsertStmt(row: PrRow): Stmt {
 /** Upsert the PR mirror row from a `pull_request` webhook payload. */
 export async function mirrorPrEvent(env: SinkEnv, payload: Obj, repo: string): Promise<void> {
   const row = buildPrRow(payload, repo, await bodyHashOf((payload.pull_request ?? {}) as Obj));
-  const dirtyRefs: string[] = [];
-  if (row.number !== null) dirtyRefs.push(`refs/pull/${row.number}/head`);
-  if (row.head_ref && !row.is_fork) dirtyRefs.push(`refs/heads/${row.head_ref}`);
-  const syncStmt = enqueueRehostSyncStmt({
-    repo,
-    dirtyRefs,
-    sourceProvenance: `webhook:pull_request:${String(payload.action ?? "")}`,
-  });
-  // Q7 history, as in mirrorIssueEvent; a PR's count version is its
-  // own comments_gh_updated_at, and PRs carry no parent projection.
-  await mirrorEvent(env, "pull_request", repo, true, row.number, (stored) => ({
-    stmts: [prUpsertStmt(row), syncStmt],
-    history: stored ? snapshotHistory(stored, row, row.comments_gh_updated_at, true, senderOf(payload)) : [],
-    labelHistory: labelHistoryStmts(stored, row, true, str(payload, "action"), senderOf(payload)),
-  }));
+  await mirrorBatch(env, "pull_request", repo, [prUpsertStmt(row)]);
 }
 /**
  * Apply an `issue_comment` payload: refresh the comments count and, when
@@ -1461,546 +744,5 @@ export function commentTouchStmts(touch: CommentTouch): Stmt[] {
 
 export async function mirrorCommentEvent(env: SinkEnv, payload: Obj, repo: string): Promise<void> {
   const touch = buildCommentTouch(payload, repo);
-  const prComment = touch.isPr ? buildPrCommentRow(payload, repo, "issue") : null;
-  const isDeleted = payload.action === "deleted";
-  // Q7 history, as in mirrorIssueEvent: the count delta is diffed
-  // against the stored row before the touch lands. A row the mirror
-  // has never seen is seeded by the touch — a first sight, no row.
-  await mirrorEvent(env, "issue_comment", repo, touch.isPr, touch.number, (stored) => ({
-    stmts: [
-      ...commentTouchStmts(touch),
-      ...(prComment && prComment.pr_number !== null && prComment.comment_id !== null
-        ? isDeleted
-          ? prCommentDeleteStmts(
-              repo,
-              prComment.pr_number,
-              prComment.comment_id,
-              "issue",
-              prComment.gh_updated_at ?? queueNow(),
-            )
-          : [prCommentUpsertStmt(prComment)]
-        : []),
-    ],
-    history: stored ? commentHistory(stored, touch, str(payload, "action"), senderOf(payload)) : [],
-  }));
-}
-
-/**
- * Apply a `sub_issues` webhook delivery (#14170 Q7): the payload
- * names both ends of the link — sub_issue is the child, parent_issue
- * the parent — so the child's parent_number projection moves
- * directly, without waiting for a snapshot or the sweep. (Ordinary
- * issues snapshots also refresh the projection, via parent_issue_url
- * in the issue object.) Actions parent_issue_added / sub_issue_added
- * set the parent; parent_issue_removed / sub_issue_removed clear it;
- * anything else (a reprioritization changes order, not parentage) is
- * ignored beyond the meta stamp. The projection write is a normal
- * mirror write (fatal on failure, like every mirror write); the
- * parent_changed history row is fail-open like all history. A child
- * the mirror has never seen is seeded minimal with its parent — a
- * first sight, so no history row.
- */
-export async function mirrorSubIssueEvent(env: SinkEnv, payload: Obj, repo: string): Promise<void> {
-  const action = str(payload, "action");
-  const child = (payload.sub_issue ?? {}) as Obj;
-  const parent = (payload.parent_issue ?? {}) as Obj;
-  const childNumber = num(child, "number");
-  const added = action === "parent_issue_added" || action === "sub_issue_added";
-  const removed = action === "parent_issue_removed" || action === "sub_issue_removed";
-  if (childNumber === null || (!added && !removed)) {
-    await mirrorBatch(env, "sub_issues", repo, []);
-    return;
-  }
-  const newParent = added ? num(parent, "number") : null;
-  const childVersion = str(child, "updated_at");
-  const at = queueNow();
-  await mirrorEvent(env, "sub_issues", repo, false, childNumber, (stored) => {
-    if (stored === null) {
-      // First sight: seed the row minimal with its parent (the
-      // sweep fills the rest); the tombstone guard absorbs seeds
-      // for deleted issues. No history row — a first sight is a
-      // defined start, not a change.
-      return {
-        stmts: [
-          {
-            sql: `INSERT INTO github_mirror_issues (repo, number, parent_number, mirrored_at)
-                  SELECT ?, ?, ?, ?
-                  WHERE ${TOMBSTONE_GUARD_SQL}
-                  ON CONFLICT(repo, number) DO NOTHING`,
-            args: [
-              tArg(repo),
-              iArg(childNumber),
-              iArg(newParent),
-              tArg(at),
-              tArg(repo),
-              iArg(childNumber),
-              tArg(childVersion),
-              tArg(childVersion),
-            ],
-          },
-        ],
-        history: [],
-      };
-    }
-    return {
-      stmts: [
-        {
-          sql: `UPDATE github_mirror_issues SET parent_number = ?, mirrored_at = ?
-                WHERE repo = ? AND number = ? AND parent_number IS NOT ?
-                  AND ${TOMBSTONE_GUARD_SQL}`,
-          args: [
-            iArg(newParent),
-            tArg(at),
-            tArg(repo),
-            iArg(childNumber),
-            iArg(newParent),
-            tArg(repo),
-            iArg(childNumber),
-            tArg(childVersion),
-            tArg(childVersion),
-          ],
-        },
-      ],
-      history:
-        stored.parentNumber !== newParent && !deletionBlocks(stored.tombstoneVersion, childVersion)
-          ? [
-              {
-                repo,
-                number: childNumber,
-                isPr: false,
-                kind: "parent_changed" as const,
-                detail: { from: stored.parentNumber, to: newParent },
-                actor: senderOf(payload),
-                ghUpdatedAt: childVersion,
-              },
-            ]
-          : [],
-    };
-  });
-}
-
-// =========================================================================
-// PR Metadata Replication (#32402, #32234): comments, reviews, check runs
-// and commit statuses. Bodies and summaries are stored ONLY for public
-// repos (visibility === "public"); non-public repos store NULL.
-// Actions logs and artifacts are never stored here.
-// =========================================================================
-
-export type PrCommentKind = "issue" | "review";
-
-export interface PrCommentRow {
-  repo: string;
-  pr_number: number | null;
-  comment_id: number | null;
-  kind: PrCommentKind;
-  body: string | null;
-  author: string | null;
-  html_url: string | null;
-  path: string | null;
-  line: number | null;
-  side: string | null;
-  commit_id: string | null;
-  in_reply_to_id: number | null;
-  thread_id: string | null;
-  thread_resolved: number | null;
-  gh_created_at: string | null;
-  gh_updated_at: string | null;
-  deleted_at: string | null;
-}
-
-export function buildPrCommentRow(payload: Obj, repo: string, kind: PrCommentKind): PrCommentRow {
-  const comment = (payload.comment ?? {}) as Obj;
-  const parentObj = (kind === "issue" ? payload.issue : payload.pull_request) as Obj | undefined;
-  const prNumber = num((parentObj ?? {}) as Obj, "number");
-  const commentId = num(comment, "id");
-  const visibility = visibilityOf(payload);
-  const body = visibility === "public" ? str(comment, "body") : null;
-  const inReplyTo = kind === "review" ? num(comment, "in_reply_to_id") : null;
-  const rawThreadId = comment.thread_id ?? comment.pull_request_review_id;
-  const threadId =
-    kind === "review"
-      ? typeof rawThreadId === "string"
-        ? rawThreadId
-        : typeof rawThreadId === "number" && Number.isFinite(rawThreadId)
-          ? String(rawThreadId)
-          : inReplyTo !== null
-            ? String(inReplyTo)
-            : commentId !== null
-              ? String(commentId)
-              : null
-      : null;
-  const threadObj = (payload.thread ?? {}) as Obj;
-  const threadResolved =
-    typeof comment.thread_resolved === "boolean"
-      ? comment.thread_resolved
-        ? 1
-        : 0
-      : typeof threadObj.is_resolved === "boolean"
-        ? threadObj.is_resolved
-          ? 1
-          : 0
-        : null;
-  const rawLine = comment.line ?? comment.original_line;
-  const line = typeof rawLine === "number" && Number.isFinite(rawLine) ? Math.trunc(rawLine) : null;
-  return {
-    repo,
-    pr_number: prNumber,
-    comment_id: commentId,
-    kind,
-    body,
-    author: str((comment.user ?? {}) as Obj, "login"),
-    html_url: str(comment, "html_url"),
-    path: kind === "review" ? str(comment, "path") : null,
-    line: kind === "review" ? line : null,
-    side: kind === "review" ? str(comment, "side") : null,
-    commit_id: kind === "review" ? str(comment, "commit_id") : null,
-    in_reply_to_id: inReplyTo,
-    thread_id: threadId,
-    thread_resolved: kind === "review" ? threadResolved : null,
-    gh_created_at: str(comment, "created_at"),
-    gh_updated_at: str(comment, "updated_at") ?? str(comment, "created_at"),
-    deleted_at: null,
-  };
-}
-
-/**
- * Monotonic PR comment upsert: refuses to insert a previously deleted
- * comment (github_mirror_deleted_notes guard) and refuses to overwrite a
- * row that is already deleted or carries a strictly newer gh_updated_at.
- */
-export function prCommentUpsertStmt(row: PrCommentRow): Stmt {
-  return {
-    sql: `INSERT INTO github_mirror_pr_comments (
-            repo, pr_number, comment_id, kind, body, author, html_url,
-            path, line, side, commit_id, in_reply_to_id, thread_id,
-            thread_resolved, gh_created_at, gh_updated_at, deleted_at, mirrored_at)
-          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?
-          WHERE NOT EXISTS (
-            SELECT 1 FROM github_mirror_deleted_notes d
-            WHERE d.repo = ? AND d.number = ? AND d.comment_id = ?)
-          ON CONFLICT(repo, pr_number, kind, comment_id) DO UPDATE SET
-            body = excluded.body,
-            author = excluded.author,
-            html_url = excluded.html_url,
-            path = excluded.path,
-            line = excluded.line,
-            side = excluded.side,
-            commit_id = excluded.commit_id,
-            in_reply_to_id = excluded.in_reply_to_id,
-            thread_id = COALESCE(excluded.thread_id, github_mirror_pr_comments.thread_id),
-            thread_resolved = COALESCE(excluded.thread_resolved, github_mirror_pr_comments.thread_resolved),
-            gh_created_at = COALESCE(github_mirror_pr_comments.gh_created_at, excluded.gh_created_at),
-            gh_updated_at = excluded.gh_updated_at,
-            mirrored_at = excluded.mirrored_at
-          WHERE github_mirror_pr_comments.deleted_at IS NULL
-            AND (excluded.gh_updated_at IS NULL
-                 OR github_mirror_pr_comments.gh_updated_at IS NULL
-                 OR excluded.gh_updated_at >= github_mirror_pr_comments.gh_updated_at)`,
-    args: [
-      tArg(row.repo),
-      iArg(row.pr_number),
-      iArg(row.comment_id),
-      tArg(row.kind),
-      tArg(row.body),
-      tArg(row.author),
-      tArg(row.html_url),
-      tArg(row.path),
-      iArg(row.line),
-      tArg(row.side),
-      tArg(row.commit_id),
-      iArg(row.in_reply_to_id),
-      tArg(row.thread_id),
-      iArg(row.thread_resolved),
-      tArg(row.gh_created_at),
-      tArg(row.gh_updated_at),
-      tArg(queueNow()),
-      tArg(row.repo),
-      iArg(row.pr_number),
-      iArg(row.comment_id),
-    ],
-  };
-}
-
-/**
- * Monotonic PR comment delete: records the deletion marker in
- * github_mirror_deleted_notes FIRST, then sets deleted_at and clears body
- * so a delayed created/edited redelivery cannot resurrect the comment or
- * restore its body.
- */
-export function prCommentDeleteStmts(
-  repo: string,
-  prNumber: number,
-  commentId: number,
-  kind: PrCommentKind,
-  deletedAt: string,
-): Stmt[] {
-  const at = queueNow();
-  return [
-    {
-      sql: `INSERT INTO github_mirror_deleted_notes (repo, number, comment_id, mirrored_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(repo, number, comment_id) DO NOTHING`,
-      args: [tArg(repo), iArg(prNumber), iArg(commentId), tArg(at)],
-    },
-    {
-      sql: `INSERT INTO github_mirror_pr_comments (
-              repo, pr_number, comment_id, kind, body, deleted_at, mirrored_at)
-            VALUES (?, ?, ?, ?, NULL, ?, ?)
-            ON CONFLICT(repo, pr_number, kind, comment_id) DO UPDATE SET
-              body = NULL,
-              deleted_at = COALESCE(github_mirror_pr_comments.deleted_at, excluded.deleted_at),
-              mirrored_at = excluded.mirrored_at`,
-      args: [tArg(repo), iArg(prNumber), iArg(commentId), tArg(kind), tArg(deletedAt), tArg(at)],
-    },
-  ];
-}
-
-/** Apply a `pull_request_review_comment` webhook delivery. */
-export async function mirrorPrReviewCommentEvent(env: SinkEnv, payload: Obj, repo: string): Promise<void> {
-  const row = buildPrCommentRow(payload, repo, "review");
-  if (row.pr_number === null || row.comment_id === null) {
-    await mirrorBatch(env, "pull_request_review_comment", repo, []);
-    return;
-  }
-  const stmts =
-    payload.action === "deleted"
-      ? prCommentDeleteStmts(repo, row.pr_number, row.comment_id, "review", row.gh_updated_at ?? queueNow())
-      : [prCommentUpsertStmt(row)];
-  await mirrorBatch(env, "pull_request_review_comment", repo, stmts);
-}
-
-export interface PrReviewRow {
-  repo: string;
-  pr_number: number | null;
-  review_id: number | null;
-  state: string | null;
-  body: string | null;
-  author: string | null;
-  commit_id: string | null;
-  html_url: string | null;
-  submitted_at: string | null;
-  dismissed_at: string | null;
-}
-
-export function buildPrReviewRow(payload: Obj, repo: string): PrReviewRow {
-  const pr = (payload.pull_request ?? {}) as Obj;
-  const review = (payload.review ?? {}) as Obj;
-  const visibility = visibilityOf(payload);
-  const dismissed = payload.action === "dismissed";
-  const rawState = str(review, "state");
-  const state = dismissed ? "DISMISSED" : rawState ? rawState.toUpperCase() : null;
-  const body = visibility === "public" ? str(review, "body") : null;
-  return {
-    repo,
-    pr_number: num(pr, "number"),
-    review_id: num(review, "id"),
-    state,
-    body,
-    author: str((review.user ?? {}) as Obj, "login"),
-    commit_id: str(review, "commit_id"),
-    html_url: str(review, "html_url"),
-    submitted_at: str(review, "submitted_at"),
-    dismissed_at: dismissed ? (str(review, "dismissed_at") ?? queueNow()) : str(review, "dismissed_at"),
-  };
-}
-
-/**
- * Monotonic PR review upsert: once a review is dismissed (dismissed_at IS
- * NOT NULL), a delayed submitted/edited delivery cannot clear dismissed_at
- * or regress state away from DISMISSED.
- */
-export function prReviewUpsertStmt(row: PrReviewRow): Stmt {
-  return {
-    sql: `INSERT INTO github_mirror_pr_reviews (
-            repo, pr_number, review_id, state, body, author, commit_id,
-            html_url, submitted_at, dismissed_at, mirrored_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(repo, pr_number, review_id) DO UPDATE SET
-            state = CASE
-              WHEN github_mirror_pr_reviews.dismissed_at IS NOT NULL THEN 'DISMISSED'
-              ELSE excluded.state END,
-            body = excluded.body,
-            author = excluded.author,
-            commit_id = excluded.commit_id,
-            html_url = excluded.html_url,
-            submitted_at = COALESCE(github_mirror_pr_reviews.submitted_at, excluded.submitted_at),
-            dismissed_at = COALESCE(github_mirror_pr_reviews.dismissed_at, excluded.dismissed_at),
-            mirrored_at = excluded.mirrored_at`,
-    args: [
-      tArg(row.repo),
-      iArg(row.pr_number),
-      iArg(row.review_id),
-      tArg(row.state),
-      tArg(row.body),
-      tArg(row.author),
-      tArg(row.commit_id),
-      tArg(row.html_url),
-      tArg(row.submitted_at),
-      tArg(row.dismissed_at),
-      tArg(queueNow()),
-    ],
-  };
-}
-
-/** Apply a `pull_request_review` webhook delivery. */
-export async function mirrorPrReviewEvent(env: SinkEnv, payload: Obj, repo: string): Promise<void> {
-  const row = buildPrReviewRow(payload, repo);
-  if (row.pr_number === null || row.review_id === null) {
-    await mirrorBatch(env, "pull_request_review", repo, []);
-    return;
-  }
-  await mirrorBatch(env, "pull_request_review", repo, [prReviewUpsertStmt(row)]);
-}
-
-export type CheckSummarySource = "check_run" | "status";
-
-export interface CheckSummaryRow {
-  repo: string;
-  head_sha: string | null;
-  check_id: string | null;
-  source: CheckSummarySource;
-  name: string | null;
-  app_slug: string | null;
-  status: string | null;
-  conclusion: string | null;
-  summary: string | null;
-  details_url: string | null;
-  started_at: string | null;
-  completed_at: string | null;
-  gh_updated_at: string | null;
-}
-
-const MAX_CHECK_SUMMARY_BYTES = 4096;
-
-function clampSummary(raw: string | null): string | null {
-  if (raw === null) return null;
-  return raw.length > MAX_CHECK_SUMMARY_BYTES ? raw.slice(0, MAX_CHECK_SUMMARY_BYTES) : raw;
-}
-
-export function buildCheckRunSummaryRow(payload: Obj, repo: string): CheckSummaryRow {
-  const run = (payload.check_run ?? {}) as Obj;
-  const output = (run.output ?? {}) as Obj;
-  const app = (run.app ?? {}) as Obj;
-  const visibility = visibilityOf(payload);
-  const rawId = run.id;
-  const checkId =
-    typeof rawId === "number" && Number.isFinite(rawId)
-      ? String(rawId)
-      : typeof rawId === "string" && rawId
-        ? rawId
-        : null;
-  const completedAt = str(run, "completed_at");
-  const startedAt = str(run, "started_at");
-  return {
-    repo,
-    head_sha: str(run, "head_sha")?.toLowerCase() ?? null,
-    check_id: checkId,
-    source: "check_run",
-    name: str(run, "name"),
-    app_slug: str(app, "slug"),
-    status: str(run, "status"),
-    conclusion: str(run, "conclusion"),
-    summary: visibility === "public" ? clampSummary(str(output, "summary")) : null,
-    details_url: str(run, "details_url") ?? str(run, "html_url"),
-    started_at: startedAt,
-    completed_at: completedAt,
-    gh_updated_at: completedAt ?? startedAt,
-  };
-}
-
-export function buildStatusSummaryRow(payload: Obj, repo: string): CheckSummaryRow {
-  const visibility = visibilityOf(payload);
-  const rawState = str(payload, "state");
-  const context = str(payload, "context");
-  const rawId = payload.id;
-  const checkId =
-    context ??
-    (typeof rawId === "number" && Number.isFinite(rawId)
-      ? String(rawId)
-      : typeof rawId === "string" && rawId
-        ? rawId
-        : null);
-  const conclusion =
-    rawState === "success" ? "success" : rawState === "failure" ? "failure" : rawState === "error" ? "failure" : null;
-  const status = rawState === "pending" ? "in_progress" : rawState ? "completed" : null;
-  const updatedAt = str(payload, "updated_at") ?? str(payload, "created_at");
-  return {
-    repo,
-    head_sha: str(payload, "sha")?.toLowerCase() ?? null,
-    check_id: checkId,
-    source: "status",
-    name: context,
-    app_slug: null,
-    status,
-    conclusion,
-    summary: visibility === "public" ? clampSummary(str(payload, "description")) : null,
-    details_url: str(payload, "target_url"),
-    started_at: str(payload, "created_at"),
-    completed_at: status === "completed" ? updatedAt : null,
-    gh_updated_at: updatedAt,
-  };
-}
-
-/**
- * Monotonic head-SHA-bound check summary upsert. Refuses stale updates
- * whose gh_updated_at is older than the stored row.
- */
-export function checkSummaryUpsertStmt(row: CheckSummaryRow): Stmt {
-  return {
-    sql: `INSERT INTO github_mirror_check_summaries (
-            repo, head_sha, check_id, source, name, app_slug, status,
-            conclusion, summary, details_url, started_at, completed_at,
-            gh_updated_at, mirrored_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(repo, head_sha, source, check_id) DO UPDATE SET
-            name = excluded.name,
-            app_slug = excluded.app_slug,
-            status = excluded.status,
-            conclusion = excluded.conclusion,
-            summary = excluded.summary,
-            details_url = excluded.details_url,
-            started_at = COALESCE(github_mirror_check_summaries.started_at, excluded.started_at),
-            completed_at = COALESCE(excluded.completed_at, github_mirror_check_summaries.completed_at),
-            gh_updated_at = excluded.gh_updated_at,
-            mirrored_at = excluded.mirrored_at
-          WHERE excluded.gh_updated_at IS NULL
-             OR github_mirror_check_summaries.gh_updated_at IS NULL
-             OR excluded.gh_updated_at >= github_mirror_check_summaries.gh_updated_at`,
-    args: [
-      tArg(row.repo),
-      tArg(row.head_sha),
-      tArg(row.check_id),
-      tArg(row.source),
-      tArg(row.name),
-      tArg(row.app_slug),
-      tArg(row.status),
-      tArg(row.conclusion),
-      tArg(row.summary),
-      tArg(row.details_url),
-      tArg(row.started_at),
-      tArg(row.completed_at),
-      tArg(row.gh_updated_at),
-      tArg(queueNow()),
-    ],
-  };
-}
-
-/** Apply a `check_run` webhook delivery (metadata only; no logs/artifacts). */
-export async function mirrorCheckRunEvent(env: SinkEnv, payload: Obj, repo: string): Promise<void> {
-  const row = buildCheckRunSummaryRow(payload, repo);
-  if (!row.head_sha || !row.check_id) {
-    await mirrorBatch(env, "check_run", repo, []);
-    return;
-  }
-  await mirrorBatch(env, "check_run", repo, [checkSummaryUpsertStmt(row)]);
-}
-
-/** Apply a commit `status` webhook delivery (metadata only; no logs/artifacts). */
-export async function mirrorStatusEvent(env: SinkEnv, payload: Obj, repo: string): Promise<void> {
-  const row = buildStatusSummaryRow(payload, repo);
-  if (!row.head_sha || !row.check_id) {
-    await mirrorBatch(env, "status", repo, []);
-    return;
-  }
-  await mirrorBatch(env, "status", repo, [checkSummaryUpsertStmt(row)]);
+  await mirrorBatch(env, "issue_comment", repo, commentTouchStmts(touch));
 }

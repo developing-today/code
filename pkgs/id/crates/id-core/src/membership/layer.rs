@@ -23,7 +23,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use p2panda_auth::Access;
 use p2panda_auth::group::{GroupAction, GroupMember};
-use p2panda_auth::traits::AuthorizationActor;
 use p2panda_core::Hash;
 use thiserror::Error;
 
@@ -53,8 +52,6 @@ pub enum Role {
     Auth {
         /// The key that signed the event.
         author: [u8; 32],
-        /// A caller-verified authorization basis for delegated operations.
-        authorization_actor: Option<AuthorizationActor<AuthId>>,
         /// The group the event names, if any.
         group: Option<Hash>,
         /// The membership change.
@@ -114,12 +111,6 @@ pub enum MembershipError {
     #[error("internal invariant broken: {0}")]
     Internal(String),
 }
-
-/// One key member of a group: the member's key hash and the access it
-/// holds. The element type of the member lists
-/// [`Membership::members_at_position`] and
-/// [`Membership::members_at_position_shared`] return.
-pub type KeyMemberAccess = ([u8; 32], Access<()>);
 
 /// The membership state of one store: the causal index, the held events, and the auth graph.
 #[derive(Debug, Default)]
@@ -208,7 +199,6 @@ impl Membership {
         let CausalEvent { id, after, role } = event;
         let Role::Auth {
             author,
-            authorization_actor,
             group,
             action,
         } = role
@@ -235,7 +225,6 @@ impl Membership {
         let op = AuthOperation {
             id,
             author: AuthId::Key(author),
-            authorization_actor,
             dependencies,
             group_id: AuthId::Group(group),
             action,
@@ -293,7 +282,7 @@ impl Membership {
     /// and every later decision is rebuilt on the winner.
     fn rebuild_canonical(&mut self) -> Result<Vec<(Hash, Outcome)>, MembershipError> {
         let history = std::mem::take(&mut self.history);
-        let mut fresh = Self::new();
+        let mut fresh = Membership::new();
         fresh.rebuilding = true;
         // The replayed feeds return an event more than once (a decision releases the held events
         // waiting on it), so the latest outcome per event is kept. Positions are indexed by
@@ -304,11 +293,12 @@ impl Membership {
         let mut positions: HashMap<Hash, usize> = HashMap::new();
         for event in canonical_feed_order(&history) {
             for (id, outcome) in fresh.receive(event)? {
-                if let Some(slot) = positions.get(&id).copied() {
-                    latest[slot].1 = outcome;
-                } else {
-                    positions.insert(id, latest.len());
-                    latest.push((id, outcome));
+                match positions.get(&id).copied() {
+                    Some(slot) => latest[slot].1 = outcome,
+                    None => {
+                        positions.insert(id, latest.len());
+                        latest.push((id, outcome));
+                    }
                 }
             }
         }
@@ -430,15 +420,8 @@ impl Membership {
         if leaves {
             return self.access_at(&deps, op.group_id, op.author).is_some();
         }
-        match op.authorization_actor {
-            Some(AuthorizationActor::Verified) => true,
-            Some(AuthorizationActor::Member(actor)) => self
-                .access_at(&deps, op.group_id, actor)
-                .is_some_and(|access| access.is_manage()),
-            None => self
-                .access_at(&deps, op.group_id, op.author)
-                .is_some_and(|access| access.is_manage()),
-        }
+        self.access_at(&deps, op.group_id, op.author)
+            .is_some_and(|access| access.is_manage())
     }
 
     /// Whether `author` is a member of `group`, with any access, at the causal position that
@@ -532,7 +515,7 @@ impl Membership {
         &mut self,
         after: &[Hash],
         group: Hash,
-    ) -> Result<Vec<KeyMemberAccess>, MembershipError> {
+    ) -> Result<Vec<([u8; 32], Access<()>)>, MembershipError> {
         let heads: HashSet<Hash> = self.index.frontier(after, group)?.into_iter().collect();
         Ok(key_members_at(&self.state, heads, group))
     }
@@ -549,7 +532,7 @@ impl Membership {
         &self,
         after: &[Hash],
         group: Hash,
-    ) -> Result<Vec<KeyMemberAccess>, MembershipError> {
+    ) -> Result<Vec<([u8; 32], Access<()>)>, MembershipError> {
         let mut index = self.index.clone();
         let heads: HashSet<Hash> = index.frontier(after, group)?.into_iter().collect();
         Ok(key_members_at(&self.state, heads, group))
@@ -644,15 +627,20 @@ fn canonical_feed_order(events: &[CausalEvent]) -> Vec<CausalEvent> {
 
 /// The key members of `group` at the auth frontier `heads`, sorted by key. Group-valued
 /// members are skipped (one-level expansion, writer-set spec §D4).
-fn key_members_at(state: &GroupState, heads: HashSet<Hash>, group: Hash) -> Vec<KeyMemberAccess> {
-    let mut members: Vec<KeyMemberAccess> = Graph::members_at(state, heads, AuthId::Group(group))
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|(id, access)| match id {
-            AuthId::Key(key) => Some((key, access)),
-            AuthId::Group(_) => None,
-        })
-        .collect();
+fn key_members_at(
+    state: &GroupState,
+    heads: HashSet<Hash>,
+    group: Hash,
+) -> Vec<([u8; 32], Access<()>)> {
+    let mut members: Vec<([u8; 32], Access<()>)> =
+        Graph::members_at(state, heads, AuthId::Group(group))
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(id, access)| match id {
+                AuthId::Key(key) => Some((key, access)),
+                AuthId::Group(_) => None,
+            })
+            .collect();
     members.sort_unstable_by_key(|(key, _)| *key);
     members
 }
@@ -700,7 +688,6 @@ mod tests {
             after: after.iter().map(|a| id(*a)).collect(),
             role: Role::Auth {
                 author: key(author),
-                authorization_actor: None,
                 group: group.map(id),
                 action,
             },
@@ -946,7 +933,6 @@ mod tests {
             after: vec![],
             role: Role::Auth {
                 author: key(1),
-                authorization_actor: None,
                 group: Some(friendship),
                 action: GroupAction::Create { initial_members },
             },
@@ -957,10 +943,7 @@ mod tests {
             member_keys(&layer, 30),
             vec![AuthId::Key(key(1)), AuthId::Key(key(2))]
         );
-        assert_eq!(
-            layer.members(id(10)),
-            [] as [(crate::membership::AuthId, p2panda_auth::Access); 0]
-        );
+        assert!(layer.members(id(10)).is_empty());
     }
 
     #[test]
@@ -1012,7 +995,6 @@ mod tests {
                 after: vec![id(10)],
                 role: Role::Auth {
                     author: key(1),
-                    authorization_actor: None,
                     group: None,
                     action: remove(2),
                 },
@@ -1219,8 +1201,8 @@ mod tests {
         for event in chain.iter().cloned() {
             loser_first.receive(event).unwrap();
         }
-        loser_first.receive(loser_event).unwrap();
-        let refreshed = loser_first.receive(winner_event).unwrap();
+        loser_first.receive(loser_event.clone()).unwrap();
+        let refreshed = loser_first.receive(winner_event.clone()).unwrap();
 
         let expected_members = vec![(AuthId::Key(key(7)), Access::manage())];
         for layer in [&winner_first, &loser_first] {

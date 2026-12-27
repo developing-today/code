@@ -4,22 +4,19 @@ This chapter is the whole system on one page: the crates, the surfaces,
 how a file moves, how a world runs, and where data lives. Every other
 part of this book expands one section of this page.
 
-## The workspace: a facade plus 37 workspace members
+## The workspace: a facade plus 16 crates
 
-`pkgs/id/` is a Rust workspace of 38 packages: the root package `id`
-version `0.1.0` (the facade) and 37 `workspace.members` (32 crates under
-`pkgs/id/crates/`, `firmware`, and four `examples/flock-*` crates).
-Default members are 25 packages: the root plus 24 crates. Thirteen workspace
-members — `id-wire`, `id-pcap`, the three shell crates (`id-native-shell`,
-`id-hw-shell`, `id-tui-shell`), `id-android-remote`, `id-bevy-bridge`,
-`id-bevy-presenter`, `firmware`, and the four `examples/flock-*` crates —
-are not default members, so a plain `cargo build` in
-`pkgs/id/` never acquires the Bevy desktop, hardware, or flock dependencies. Three vendored
-crates — `vendor/p2panda-sync`, `vendor/p2panda-encryption`, and the
-`vendor/kdl` fork — are excluded from the workspace.
+`pkgs/id/` is a Rust workspace of 17 packages: the root package `id`
+version `0.1.0` (the facade) and 16 crates under `pkgs/id/crates/`.
+Default members are 15 packages: the root plus 14 crates. The two shell
+crates, `id-native-shell` and `id-hw-shell`, are workspace members but
+not default members, so a plain `cargo build` in `pkgs/id/` never
+acquires the Bevy desktop or hardware-shell dependencies. Two vendored
+crates, `vendor/p2panda-sync` and `vendor/p2panda-encryption`, are
+excluded from the workspace.
 
-The facade is not a re-export shim. [The facade crate root](../../src/lib.rs) declares
-first-party modules (among them `backup`, `currency`, `fileops`,
+The facade is not a re-export shim. `pkgs/id/src/` holds 26 modules of
+first-party code (among them `backup`, `currency`, `fileops`,
 `grant_service`, `hosted_binding`, `hosted_export`, `hosted_ingest`, and
 `structured_logging`) alongside the re-exports that make the split
 crates reachable as `id::<name>`. The shipped `id` binary is itself an
@@ -28,15 +25,15 @@ CLI types and command functions through `id::…`.
 
 Dependency direction runs one way, from leaves to surfaces:
 
-| Layer             | Crates                                                               | What each owns                                                                                                                                                                                                                                                                                                                                         |
-| ----------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Foundation        | `id-core`                                                            | The leaf modules everything depends on (19 workspace production dependents): content IDs, the graph record model, signed envelopes, discovery, the port contract vocabulary, and the constants `KEY_FILE = ".iroh-key"`, `CLIENT_KEY_FILE = ".iroh-key-client"`, `SERVE_LOCK = ".iroh-serve.lock"`                                                               |
-| Data              | `id-store`, `id-events`                                              | `id-store`: the blob store, tags, documents, search, and the signed event-header chain. `id-events`: the event store, the group projection, writer sets, and sync gating                                                                                                                                                                               |
-| Platform services | `id-caps`, `id-groups`, `id-sync`, `id-directory`                    | `id-caps`: the capability catalog, execution limits, and the world manifest. `id-groups`: group policy and enforcement, the blob gate, group encryption. `id-sync`: log sync, the meta protocol, FileOps, envelopes, and artifacts. `id-directory`: the home-server directory, invites, keysets, recovery, and seitan admission                        |
-| Worlds and web    | `id-worlds`, `id-web`                                                | `id-worlds`: the world runtime, sessions, the wasmtime sandbox, and cross-world authority (190 `src/` `.rs` files; `id-core` has 218 `src/` `.rs` files). `id-web`: the HTTP and WebSocket server, routes, templates, and markdown                                                                              |
-| Application       | `id-cli`                                                             | Argument parsing, command implementations, the REPL, and the server-config loader                                                                                                                                                                                                                                                                      |
-| Standalone        | `id-config`, `id-currency-registry`, `id-render`, `id-import-notion` | `id-config`: the versioned configuration contract (`id-client` production dependent; the facade names it only in dev-dependencies). `id-currency-registry`: the currency control-plane registry (facade only). `id-render`: the rendering pipeline compiler core (4 production dependents: `id-web`, `id-platform-html`, `id-platform-gopher`, and `id-platform-gemini`). `id-import-notion`: the Notion importer inventory primitives (no dependents) |
-| Shells            | `id-native-shell`, `id-hw-shell`, `id-tui-shell`                     | The Bevy native reference shell, the ESP32-class hardware shell spike, and the ratatui terminal shell. All three consume the facade with `default-features = false, features = ["world"]` (`id-tui-shell` also pulls optional `id-caps`, `id-core`, and `id-worlds` under default `world-mux`)                                                         |
+| Layer | Crates | What each owns |
+| --- | --- | --- |
+| Foundation | `id-core` | The leaf modules everything depends on (10 production dependents): content IDs, the graph record model, signed envelopes, discovery, the port contract vocabulary, and the constants `KEY_FILE = ".iroh-key"`, `CLIENT_KEY_FILE = ".iroh-key-client"`, `SERVE_LOCK = ".iroh-serve.lock"` |
+| Data | `id-store`, `id-events` | `id-store`: the blob store, tags, documents, search, and the signed event-header chain. `id-events`: the event store, the group projection, writer sets, and sync gating |
+| Platform services | `id-caps`, `id-groups`, `id-sync`, `id-directory` | `id-caps`: the capability catalog, execution limits, and the world manifest. `id-groups`: group policy and enforcement, the blob gate, group encryption. `id-sync`: log sync, the meta protocol, FileOps, envelopes, and artifacts. `id-directory`: the home-server directory, invites, keysets, recovery, and seitan admission |
+| Worlds and web | `id-worlds`, `id-web` | `id-worlds`: the world runtime, sessions, the wasmtime sandbox, and cross-world authority (75 `.rs` files, the largest crate). `id-web`: the HTTP and WebSocket server, routes, templates, and markdown |
+| Application | `id-cli` | Argument parsing, command implementations, the REPL, and the server-config loader |
+| Standalone | `id-config`, `id-currency-registry`, `id-render`, `id-import-notion` | `id-config`: the versioned configuration contract (no production dependents; the facade names it only in dev-dependencies). `id-currency-registry`: the currency control-plane registry (facade only). `id-render`: the rendering pipeline compiler core (no dependents). `id-import-notion`: the Notion importer inventory primitives (no dependents) |
+| Shells | `id-native-shell`, `id-hw-shell` | The Bevy native reference shell and the ESP32-class hardware shell spike. Both consume the facade with `default-features = false, features = ["world"]` |
 
 The split is recorded history, not a plan: the code was one crate and
 was divided in numbered steps of umbrella issue #3447 — `id-core` in
@@ -45,24 +42,12 @@ Phase 1, then `id-caps`, `id-store`, `id-events`, `id-sync`, `id-groups`,
 
 ## The surfaces
 
-Fourteen binaries exist in the workspace: six by Cargo's implicit
-`src/main.rs` rule (`id`, `id-native-shell`, `id-tui-shell`, `id-firmware`
-in `firmware/`, `id-flock-avian`, and `id-flock-comparison`), two declared
-by explicit `[[bin]]` sections in their `Cargo.toml` (`id-bevy-presenter`,
-`id-import-atproto`), and six `src/bin/*.rs` helper binaries (`id-discover`
-and `id-replay` in `id-cli`; `id-atlas-notes`, `id-graph-export`, and
-`id-graph-sign-names` in `id-core`; and `id-atlas-notes-access` in
-`id-directory`).
+Two binaries exist in the workspace, both by Cargo's implicit
+`src/main.rs` rule; no `[[bin]]` section exists in any workspace
+`Cargo.toml`.
 
-- **The CLI** (`id`, from the root package). 51 top-level commands and
-  257 leaf commands in the non-web profile (plus `login serve` with web
-  support; recounted from live Clap 2026-12-24, parser definitions in
-  `crates/id-cli/src/cli/`). The 2026-12-03 recount found 230 distinct
-  long flags by a balanced scan of every `#[arg(... long ...)]` field
-  in `crates/id-cli/src/cli/*.rs`, test modules excluded: an explicit
-  `long =` name wins, other fields are kebab-cased; visible aliases
-  and clap's automatic `--help` are not counted; that flag count has
-  not been re-derived since.
+- **The CLI** (`id`, from the root package). 32 top-level commands and
+  113 leaf commands with 188 distinct long flags (surveyed 2026-11-23).
   `id serve` is the only command that hosts: blobs, optionally a world,
   and optionally the web UI. Every other command is a client or a local
   operation. Running `id` with no subcommand starts the REPL.
@@ -77,32 +62,25 @@ and `id-replay` in `id-cli`; `id-atlas-notes`, `id-graph-export`, and
   `RemoteNode` (started as `id repl <NODE>`).
 - **The web UI** (`id-web`, behind the root crate's `web` feature).
   Served by `id serve --web` with bind default `127.0.0.1` and port
-  default `3000`. The main router holds 66 distinct paths and 70 method
-  bindings (surveyed 2026-11-30): file pages, a ProseMirror collaborative
-  editor, the world bridge surface, the program gallery, and five
-  WebSocket routes (collaborative editing, tag changes, the world
-  session bridge, the `/ws/stream` activity stream, and loopback run
-  sessions `/v1/sessions/{id}/socket`; see [WebSocket protocols](../reference/websockets.md)). A second, program-only router holds 14 paths and is
+  default `3000`. The main router holds 54 distinct paths and 58 method
+  bindings (surveyed 2026-11-23): file pages, a ProseMirror collaborative
+  editor, the world bridge surface, the program gallery, and three
+  WebSocket protocols (collaborative editing, tag changes, and the world
+  session bridge). A second, program-only router holds 10 paths and is
   what a publication mount serves.
-- **The hosted Worker** (`pkgs/id/hosted-worker`). A Cloudflare
+- **The hosted Worker scaffold** (`pkgs/id/hosted-worker`). A Cloudflare
   Worker front door forwards already-authenticated requests to one
-  `UserDO` Durable Object per bound user; the object exposes 41 method
-  routes across 37 paths (23 caller data-plane/bridge/log paths with 27
-  method routes over key-value data, blob references, custody, usage and
-  metering, export, the storage contract, event-log/consumer-group routes,
-  and the signed-object bridge, 3 Worker-internal operational paths, plus
-  11 internal `/v1/migration/*` paths with 11 method routes). Its local `wrangler.toml` authorizes no account-level deployment,
-  and under local `workerd` it fails closed with 503 `jurisdiction_unavailable`
-  for every fully valid request, by design; declarative production deployment
-  uses `wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml`
-  (#27686) with provisioned `TENANCY_DB` (migrations `0001`–`0005`,
-  `schema_version = 5`) and US/EU R2 buckets (`BLOBS_US`, `WORLD_BLOBS_US`,
-  `BLOBS_EU`, `WORLD_BLOBS_EU`). A second package, `pkgs/id/worker-poc`, is a
-  proof of concept that runs one example world in a Worker isolate; it is not
+  `UserDO` Durable Object per bound user; the object exposes 15 method
+  routes over key-value data, blob references, usage, export, and the
+  signed-object bridge. It is a local-only scaffold: its `wrangler.toml`
+  authorizes no account-level deployment, and under local `workerd` it
+  fails closed with 503 `jurisdiction_unavailable` for every fully valid
+  request, by design. A second package, `pkgs/id/worker-poc`, is a proof
+  of concept that runs one example world in a Worker isolate; it is not
   a production path.
 - **The native shell** (`id-native-shell`, Bevy). A desktop client for
   the F13.1 shell contract in `pkgs/id/contract/shell-contract.v1.json`
-  (contract `id-shell`, [current version and revision](../concepts/shells.md)). It connects to a world
+  (contract `id-shell`, version 1, revision 15). It connects to a world
   host, renders the host's view frames, and adds no frame kinds. Its
   argument parser is hand-rolled: it has no `--help` or `--version`, and
   an unknown flag is an error with exit code 2.
@@ -113,8 +91,8 @@ and `id-replay` in `id-cli`; `id-atlas-notes`, `id-graph-export`, and
   `join` and `form_result`.
 
 Agents reach worlds through one more surface, the MCP bridge: a library
-translator in `id-caps` (7 pinned MCP v1 tools) plus its policy point.
-The general MCP gateway has a stdio host; graph publication resolution and endpoint forwarding remain pending. See [The MCP bridge](../reference/mcp.md).
+translator in `id-caps` (8 pinned MCP v1 tools) plus its policy point.
+There is no MCP server binary; see [The MCP bridge](../reference/mcp.md).
 
 ## How a file moves
 
@@ -150,11 +128,11 @@ The general MCP gateway has a stdio host; graph publication resolution and endpo
    eight functions: `init`, `update`, `view`, `layout`, `records`,
    `wants`, `snapshot`, and `restore`.
 2. **Compile.** The program compiles to an import-free Wasm module under
-   Plaza ABI v1: the module may export `memory` plus 16 `plaza_*` export names
+   Plaza ABI v1: the module exports `memory` plus 14 `plaza_*` exports
    and imports nothing — no WASI, no filesystem, no network, no clock,
-   no randomness. Alongside the standalone example guests in `pkgs/id/examples/`,
-   379 packaged apps ship under `pkgs/id/apps/*/app.toml`, including the
-   packaged two-player tic-tac-toe in `pkgs/id/apps/tic-tac-toe/`.
+   no randomness. Nine Roc guest apps ship in the tree (surveyed
+   2026-11-23), including the packaged two-player tic-tac-toe in
+   `pkgs/id/apps/tic-tac-toe/`.
 3. **Host.** Only `id serve --world` hosts a world. Hosting requires
    `--world-admin-token`; the world name defaults to `lobby` and its
    files live in `.id-worlds/<NAME>/`. The host runs the guest in the
@@ -176,21 +154,21 @@ The general MCP gateway has a stdio host; graph publication resolution and endpo
    admin token and a display name; roles run from `spectator` to
    `builder` and `moderator`, invite expiry defaults to 7 days, and the
    maximum expiry is 30 days. Shells — terminal, browser, native,
-   hardware, tui, and android — speak the same session protocol to the
-   host over Iroh, WebSocket, SSH, or HTTPS/SSE.
+   hardware — speak the same session protocol to the host over Iroh,
+   WebSocket, or SSH.
 
 ## Where data lives
 
-| Data                                                   | Store                                                                                                                                                | Location                                                                                                                                                        |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| File bytes                                             | Iroh blobs `FsStore` (redb plus data files)                                                                                                          | `.iroh-store/` in the data directory; in-memory under `serve --ephemeral`                                                                                       |
-| File names and metadata tags                           | Tag store over Iroh docs namespace pairs (global, node-private, custom)                                                                              | Under `.iroh-store/docs/`; namespace registry at `.iroh-meta/registry.json`, registry version 1                                                                 |
-| Signed events (documents, claims, groups, writer sets) | Event store, redb file `events.redb`, format marker `id.events.store.v9`                                                                             | The `events/` directory in the data directory (the `--event-store` default)                                                                                     |
-| Group log                                              | Append-only JSONL                                                                                                                                    | `groups.jsonl` in the data directory (the `--groups-log` default)                                                                                               |
-| Directory accounts, groups, invites                    | Directory journal, one JSON entry per line, 17 entry kinds                                                                                           | `directory.jsonl` beside the server config that provisions it                                                                                                   |
-| World state                                            | Per-world journal plus content-addressed Wasm modules                                                                                                | `.id-worlds/<NAME>/` in the data directory                                                                                                                      |
-| Node and client keys                                   | Key files                                                                                                                                            | `.iroh-key` and `.iroh-key-client` in the data directory; keysets in `.id-keyset.jsonl` and `.id-keyset-client.jsonl`                                           |
-| Hosted user data                                       | One `UserDO` Durable Object per bound user (SQLite schema version 3) plus US/EU R2 buckets for blob bytes and `TENANCY_DB` D1 (`schema_version = 5`) | Deployed via `pkgs/id/hosted-worker/wrangler.deploy.toml` and `.github/workflows/id-hosted-worker-deploy.yml` (#27686); local `wrangler.toml` stays fail-closed |
+| Data | Store | Location |
+| --- | --- | --- |
+| File bytes | Iroh blobs `FsStore` (redb plus data files) | `.iroh-store/` in the data directory; in-memory under `serve --ephemeral` |
+| File names and metadata tags | Tag store over Iroh docs namespace pairs (global, node-private, custom) | Under `.iroh-store/docs/`; namespace registry at `.iroh-meta/registry.json`, registry version 1 |
+| Signed events (documents, claims, groups, writer sets) | Event store, redb file `events.redb`, format marker `id.events.store.v9` | The `events/` directory in the data directory (the `--event-store` default) |
+| Group log | Append-only JSONL | `groups.jsonl` in the data directory (the `--groups-log` default) |
+| Directory accounts, groups, invites | Directory journal, one JSON entry per line, 17 entry kinds | `directory.jsonl` beside the server config that provisions it |
+| World state | Per-world journal plus content-addressed Wasm modules | `.id-worlds/<NAME>/` in the data directory |
+| Node and client keys | Key files | `.iroh-key` and `.iroh-key-client` in the data directory; keysets in `.id-keyset.jsonl` and `.id-keyset-client.jsonl` |
+| Hosted user data | One `UserDO` Durable Object per bound user (SQLite schema version 3) plus an R2 bucket for blob bytes | In the hosted Worker scaffold only; no deployment exists |
 
 The full inventory is [Data stores and schemas](../reference/data-stores.md).
 
@@ -207,13 +185,13 @@ they name. The design part of this book describes that record as design.
 
 The two records disagree in named places, and the disagreements are data,
 not embarrassments to smooth over. The surveys recorded 56 of them: the
-README gives `list` an `ls` alias the parser does not have (CLI-1);
-the README's Cargo quick start misdescribed `--no-default-features` (CLI-2, fixed with DES-10);
+README gives `list` an `ls` alias the parser does not have (CLI-1); the
+README's Cargo quick start misdescribes `--no-default-features` (CLI-2);
 the hosted Worker README's route list describes a first slice the code
-has passed (WEB-9); the MCP v1 tool list once contained `presence.set`, a tool
-the bridge refused on every call (WEB-13, resolved by removing it in #22376); `README.original.md` is not an
+has passed (WEB-9); the MCP v1 tool list contains `presence.set`, a tool
+the bridge refuses on every call (WEB-13); `README.original.md` is not an
 original README at all but the earliest ID concept sketch, with an access
-model the capability system replaced (DES-8; it now carries a status header stating that). Where a chapter meets one,
+model the capability system replaced (DES-8). Where a chapter meets one,
 it states the source behaviour, names the disagreement by its survey
 number, and moves on. A claim this book could not pin against the source
 is marked unverified in the chapter where it appears; a claim with no

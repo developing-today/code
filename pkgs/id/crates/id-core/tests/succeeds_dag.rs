@@ -50,7 +50,7 @@ use version::{
     adapt_supersede, succeeds_predicate,
 };
 
-const fn vid(n: u8) -> ObjectRef {
+fn vid(n: u8) -> ObjectRef {
     ObjectRef::Envelope(EnvelopeId::from_content_id(ContentId::new(
         HashProfile::RawBlake3_256,
         [n; 32],
@@ -69,17 +69,14 @@ fn version(n: u8, name: &str) -> Version {
     }
 }
 
-const fn edge(from: u8, to: u8) -> SucceedsEdge {
+fn edge(from: u8, to: u8) -> SucceedsEdge {
     SucceedsEdge::new(vid(from), vid(to))
 }
 
 fn dag_with(versions: &[u8], name: &str) -> VersionDag {
     let mut dag = VersionDag::new();
     for n in versions {
-        assert_eq!(
-            dag.add_version(version(*n, name)).unwrap(),
-            [] as [version::Resolution; 0]
-        );
+        assert!(dag.add_version(version(*n, name)).unwrap().is_empty());
     }
     dag
 }
@@ -141,8 +138,8 @@ fn self_edge_cross_object_and_schema_mismatch_reject() {
         dag.admit(edge(1, 4)).unwrap_err().class(),
         "invalid_successor"
     );
-    assert_eq!(dag.edges(), [] as [version::SucceedsEdge; 0]);
-    assert_eq!(dag.pending(), []);
+    assert!(dag.edges().is_empty());
+    assert!(dag.pending().is_empty());
 }
 
 #[test]
@@ -186,7 +183,7 @@ fn incomplete_ancestry_stays_pending_until_the_version_arrives() {
     assert_eq!(resolved[0].outcome, Ok(Admission::Accepted));
     assert_eq!(resolved[1].edge, edge(9, 1));
     assert_eq!(resolved[1].outcome, Err(VersionError::LineageCycle));
-    assert_eq!(dag.pending(), []);
+    assert!(dag.pending().is_empty());
     assert_eq!(dag.heads(&object("doc")), vec![vid(9)]);
 }
 
@@ -226,10 +223,7 @@ fn branches_keep_every_head_and_only_an_owner_selection_picks_one() {
 #[test]
 fn a_version_id_cannot_change_its_object_or_schema() {
     let mut dag = dag_with(&[1], "doc");
-    assert_eq!(
-        dag.add_version(version(1, "doc")).unwrap(),
-        [] as [version::Resolution; 0]
-    );
+    assert!(dag.add_version(version(1, "doc")).unwrap().is_empty());
     assert_eq!(
         dag.add_version(version(1, "other")).unwrap_err().class(),
         "invalid_successor"

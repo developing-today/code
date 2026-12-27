@@ -129,7 +129,7 @@ impl OwnerInventory {
         input: &str,
         sensitivity: Sensitivity,
     ) -> Result<Vec<OwnerInventoryFinding>> {
-        if sensitivity == Sensitivity::Public {
+        if sensitivity == Sensitivity::Shareable {
             return Err(Error::fatal(
                 "owner inventory scan rejected: input is not internal tier",
             ));
@@ -188,7 +188,7 @@ mod tests {
         let inventory = OwnerInventory::from_json(SYNTHETIC_INVENTORY).unwrap();
         let input = "Deliver to 742 Juniper Example Road; call 1-555-010-2048. Exampleton owns ACCT-SYNTH-8842.";
         let findings = inventory
-            .scan_internal(input, Sensitivity::Sensitive)
+            .scan_internal(input, Sensitivity::SecretBearing)
             .unwrap();
         assert_eq!(findings.len(), 4, "all four synthetic classes should match");
         assert_eq!(
@@ -254,13 +254,13 @@ mod tests {
         .unwrap();
         assert!(
             inventory
-                .scan_internal("555-010", Sensitivity::Private)
+                .scan_internal("555-010", Sensitivity::LocalOnly)
                 .unwrap()
                 .is_empty()
         );
         assert!(
             inventory
-                .scan_internal("synthetic", Sensitivity::Public)
+                .scan_internal("synthetic", Sensitivity::Shareable)
                 .is_err()
         );
     }
@@ -277,7 +277,7 @@ mod tests {
             }).to_string();
             let inventory = OwnerInventory::from_json(&raw).unwrap();
             let input = format!("{surrounding} {value} {surrounding}");
-            let findings = inventory.scan_internal(&input, Sensitivity::Internal).unwrap();
+            let findings = inventory.scan_internal(&input, Sensitivity::Personal).unwrap();
             let serialized = serde_json::to_string(&findings).unwrap();
             prop_assert!(!serialized.contains(&value));
         }

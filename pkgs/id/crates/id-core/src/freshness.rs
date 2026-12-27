@@ -63,9 +63,7 @@ use crate::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical
 pub const TOKEN_SIGNING_DOMAIN: &[u8] = b"id/freshness-token/v1\0";
 
 /// The identity of a view: the hash of its canonical view definition
-/// (board/feed id + projection + policy revision, §6.1).
-///
-/// A policy
+/// (board/feed id + projection + policy revision, §6.1). A policy
 /// revision change therefore changes the view id, and a token minted
 /// under the old revision fails view verification — treated as no
 /// token, per §6.5.
@@ -87,9 +85,7 @@ impl ViewId {
 }
 
 /// The name of one input of a view: an append-list attribute path
-/// for a list input, a projection name for a relation input.
-///
-/// Names
+/// for a list input, a projection name for a relation input. Names
 /// are the view definition's own; the frontier orders them by name
 /// so the canonical encoding is stable.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -192,7 +188,7 @@ impl InputFrontier {
 /// The product order on two counters: less-or-equal iff both
 /// components are, greater-or-equal iff both are, incomparable when
 /// they move in opposite directions.
-const fn product_ordering(a: (u64, u64), b: (u64, u64)) -> Option<Ordering> {
+fn product_ordering(a: (u64, u64), b: (u64, u64)) -> Option<Ordering> {
     let le = a.0 <= b.0 && a.1 <= b.1;
     let ge = a.0 >= b.0 && a.1 >= b.1;
     match (le, ge) {
@@ -204,9 +200,7 @@ const fn product_ordering(a: (u64, u64), b: (u64, u64)) -> Option<Ordering> {
 }
 
 /// A view's input frontier: the vector of high-water marks of the
-/// view's inputs (§6.2).
-///
-/// Two frontiers for the same view are
+/// view's inputs (§6.2). Two frontiers for the same view are
 /// comparable component-wise; a frontier is **unchanged** iff every
 /// component equals the current one. A frontier is digest-sized per
 /// input — comparing it is a lookup of current heads, never a scan
@@ -277,7 +271,8 @@ impl Frontier {
             let other_mark = other.inputs.get(input)?;
             let component = mark.compare(other_mark)?;
             combined = match (combined, component) {
-                (Ordering::Equal, c) | (c, Ordering::Equal) => c,
+                (Ordering::Equal, c) => c,
+                (c, Ordering::Equal) => c,
                 (a, b) if a == b => a,
                 _ => return None,
             };
@@ -508,7 +503,7 @@ fn frontier_value(frontier: &Frontier) -> Value {
     )
 }
 
-const fn decode_u64(value: &Value, field: &'static str) -> Result<u64, DecodeError> {
+fn decode_u64(value: &Value, field: &'static str) -> Result<u64, DecodeError> {
     match value {
         Value::UInt(n) => Ok(*n),
         _ => Err(DecodeError::Malformed(field)),

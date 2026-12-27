@@ -19,9 +19,6 @@
 
 export interface OAuthEnv {
   OAUTH_KV: KVNamespace;
-  REGISTRATION_LIMITER?: {
-    limit(options: { key: string }): Promise<{ success: boolean }>;
-  };
   // Audience (AUD) of the Access application scoped to /authorize.
   ACCESS_AUD: string;
   // Access team domain hosting the JWKS, e.g.
@@ -38,12 +35,6 @@ const CODE_TTL_S = 600;
 const PENDING_TTL_S = 600;
 const ACCESS_TOKEN_TTL_S = 3600;
 const REFRESH_TOKEN_TTL_S = 30 * 24 * 3600;
-const MAX_REGISTRATION_BODY_BYTES = 8 * 1024;
-const MAX_REDIRECT_URIS = 8;
-const MAX_REDIRECT_URI_BYTES = 2048;
-const MAX_CLIENT_NAME_BYTES = 128;
-const MAX_METADATA_ARRAY_ITEMS = 4;
-const MAX_METADATA_ITEM_BYTES = 64;
 
 interface ClientRecord {
   client_name?: string;
@@ -189,59 +180,10 @@ function isRegistrableRedirectUri(value: string): boolean {
   return false;
 }
 
-async function readBoundedBody(request: Request, maxBytes: number): Promise<string | null> {
-  const declaredLength = request.headers.get("content-length");
-  if (declaredLength !== null && /^\d+$/.test(declaredLength) && Number(declaredLength) > maxBytes) return null;
-  if (!request.body) return "";
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let byteLength = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      byteLength += value.byteLength;
-      if (byteLength > maxBytes) {
-        await reader.cancel();
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const bytes = new Uint8Array(byteLength);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return null;
-  }
-}
-
 export async function registerClient(request: Request, env: OAuthEnv): Promise<Response> {
-  if (!env.REGISTRATION_LIMITER) {
-    return oauthError("temporarily_unavailable", "client registration is not available", 503);
-  }
-  const source = request.headers.get("cf-connecting-ip")?.trim();
-  const quota = await env.REGISTRATION_LIMITER.limit({ key: `oauth-register:${source || "unknown"}` });
-  if (!quota.success) {
-    return oauthError("rate_limited", "client registration limit exceeded", 429);
-  }
-
   let body: Record<string, unknown>;
   try {
-    const rawBody = await readBoundedBody(request, MAX_REGISTRATION_BODY_BYTES);
-    if (rawBody === null) {
-      return oauthError("invalid_client_metadata", "request body exceeds the registration size limit");
-    }
-    body = JSON.parse(rawBody) as Record<string, unknown>;
+    body = (await request.json()) as Record<string, unknown>;
   } catch {
     return oauthError("invalid_client_metadata", "request body must be a JSON object");
   }
@@ -253,34 +195,12 @@ export async function registerClient(request: Request, env: OAuthEnv): Promise<R
   if (
     !Array.isArray(redirectUris) ||
     redirectUris.length === 0 ||
-    redirectUris.length > MAX_REDIRECT_URIS ||
-    !redirectUris.every((u) => typeof u === "string" && encoder.encode(u).byteLength <= MAX_REDIRECT_URI_BYTES) ||
     !redirectUris.every((u) => typeof u === "string" && isRegistrableRedirectUri(u))
   ) {
     return oauthError(
       "invalid_redirect_uri",
       "redirect_uris must be a non-empty array of absolute https (or loopback http) URIs",
     );
-  }
-  for (const field of ["grant_types", "response_types"] as const) {
-    const value = body[field];
-    if (
-      value !== undefined &&
-      (!Array.isArray(value) ||
-        value.length > MAX_METADATA_ARRAY_ITEMS ||
-        !value.every((item) => typeof item === "string" && encoder.encode(item).byteLength <= MAX_METADATA_ITEM_BYTES))
-    ) {
-      return oauthError(
-        "invalid_client_metadata",
-        `${field} must contain at most ${MAX_METADATA_ARRAY_ITEMS} short strings`,
-      );
-    }
-  }
-  if (
-    body.client_name !== undefined &&
-    (typeof body.client_name !== "string" || encoder.encode(body.client_name).byteLength > MAX_CLIENT_NAME_BYTES)
-  ) {
-    return oauthError("invalid_client_metadata", `client_name must be at most ${MAX_CLIENT_NAME_BYTES} bytes`);
   }
   if (body.token_endpoint_auth_method !== undefined && body.token_endpoint_auth_method !== "none") {
     return oauthError("invalid_client_metadata", 'only token_endpoint_auth_method "none" (public client) is supported');
@@ -291,7 +211,7 @@ export async function registerClient(request: Request, env: OAuthEnv): Promise<R
   const responseTypes = Array.isArray(body.response_types)
     ? body.response_types.filter((g) => typeof g === "string")
     : ["code"];
-  const clientName = body.client_name as string | undefined;
+  const clientName = typeof body.client_name === "string" ? body.client_name : undefined;
 
   const clientId = randomHex(16);
   const record: ClientRecord = {

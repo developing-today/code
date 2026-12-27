@@ -36,7 +36,6 @@ use iroh_docs::{
 };
 use tokio::task::JoinHandle;
 
-use crate::program_publish_state::ProgramPublishFact;
 use crate::world::{
     MAX_RECORD_KEY_BYTES, MAX_RECORD_VALUE_BYTES, MAX_RECORDS, Records, WorldHandle,
 };
@@ -49,7 +48,7 @@ pub struct RecordsStore {
 }
 
 fn doc_key(key: &str) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(key.len().saturating_add(1));
+    let mut bytes = Vec::with_capacity(key.len() + 1);
     bytes.extend_from_slice(key.as_bytes());
     bytes.push(0);
     bytes
@@ -257,7 +256,7 @@ pub async fn read_records(doc: &Doc, blobs: &Store) -> Result<Records> {
             !key.chars().any(char::is_control),
             "record key {key:?} contains a control character"
         );
-        seen = seen.saturating_add(1);
+        seen += 1;
         ensure!(
             seen <= MAX_RECORDS,
             "records doc contains more than {MAX_RECORDS} records; the limit is {MAX_RECORDS}"
@@ -282,30 +281,6 @@ pub async fn read_records(doc: &Doc, blobs: &Store) -> Result<Records> {
         records.insert(key.to_owned(), value);
     }
     Ok(records)
-}
-
-/// Every program publish-state fact carried in `records` (#13742):
-/// the values under
-/// [`crate::program_publish_state::RECORD_KEY_PREFIX`], parsed and
-/// validated. This is the receipt-side companion of
-/// [`crate::program_publish_state::record_fact`]: a replicated records
-/// set yields its facts under the same checks the writer applied, so
-/// a peer reads exactly the states the owning world recorded — and a
-/// malformed or forged fact is an error here, not a guessed state.
-///
-/// # Errors
-///
-/// A value under the publish prefix is not a well-formed, valid fact.
-pub fn program_publish_facts(records: &Records) -> Result<Vec<ProgramPublishFact>> {
-    let mut facts = Vec::new();
-    for (key, value) in records {
-        if key.starts_with(crate::program_publish_state::RECORD_KEY_PREFIX) {
-            let fact = crate::program_publish_state::parse_fact(value)
-                .with_context(|| format!("publish-state record {key:?}"))?;
-            facts.push(fact);
-        }
-    }
-    Ok(facts)
 }
 
 /// Replicate a records doc from its read ticket into `docs` and return its
@@ -339,9 +314,7 @@ pub async fn replicate(
     // Readiness means the initial sync round is over, not that every announced
     // value has been fetched (a peer may still be connecting). Wait until each
     // announced entry's blob is local; an empty document settles quickly.
-    let deadline = std::time::Instant::now()
-        .checked_add(timeout)
-        .context("records replication timeout overflows Instant")?;
+    let deadline = std::time::Instant::now() + timeout;
     let settle_empty = std::time::Instant::now() + Duration::from_secs(2);
     loop {
         let entries = doc.get_many(Query::all().build()).await?;
@@ -349,7 +322,7 @@ pub async fn replicate(
         let mut announced = 0usize;
         let mut missing = false;
         while let Some(entry) = entries.try_next().await? {
-            announced = announced.saturating_add(1);
+            announced += 1;
             if !blobs.blobs().has(entry.content_hash()).await? {
                 missing = true;
             }
@@ -395,7 +368,6 @@ mod tests {
     };
     use iroh_blobs::{BlobsProtocol, store::mem::MemStore};
     use iroh_gossip::net::Gossip;
-    use proptest::prelude::*;
 
     use super::*;
     use crate::world::{
@@ -764,50 +736,5 @@ mod tests {
         let err = read_err(&store, &host.blobs).await;
         assert!(err.contains("4096"), "{err}");
         host.shutdown().await;
-    }
-
-    proptest! {
-        #[test]
-        fn prop_doc_key_and_record_key_round_trip(key in r"\PC{0,256}") {
-            let encoded = doc_key(&key);
-            prop_assert_eq!(encoded.len(), key.len() + 1);
-            prop_assert_eq!(encoded.last().copied(), Some(0_u8));
-            prop_assert_eq!(record_key(&encoded), Some(key.as_str()));
-        }
-
-        #[test]
-        fn prop_record_key_rejects_missing_terminator_and_invalid_utf8(
-            prefix in proptest::collection::vec(1_u8..=255_u8, 0..128),
-            bad_byte in 0x80_u8..=0xbf_u8,
-        ) {
-            prop_assert_eq!(record_key(&prefix), None);
-            let mut invalid_utf8 = vec![0xff_u8, bad_byte, 0_u8];
-            prop_assert_eq!(record_key(&invalid_utf8), None);
-            invalid_utf8.clear();
-            prop_assert_eq!(record_key(&invalid_utf8), None);
-        }
-
-        #[test]
-        fn prop_program_publish_facts_ignores_non_prefixed_keys_and_rejects_malformed_prefixed(
-            plain_keys in proptest::collection::vec("[a-z0-9_-]{1,24}", 0..8),
-            suffix in "[a-z0-9_-]{1,16}",
-            bad_num in any::<i64>(),
-        ) {
-            let mut records = Records::new();
-            for key in &plain_keys {
-                if !key.starts_with(crate::program_publish_state::RECORD_KEY_PREFIX) {
-                    records.insert(key.clone(), serde_json::json!(bad_num));
-                }
-            }
-            prop_assert!(program_publish_facts(&records).unwrap().is_empty());
-
-            let bad_key = format!(
-                "{}{}",
-                crate::program_publish_state::RECORD_KEY_PREFIX,
-                suffix
-            );
-            records.insert(bad_key, serde_json::json!(bad_num));
-            prop_assert!(program_publish_facts(&records).is_err());
-        }
     }
 }

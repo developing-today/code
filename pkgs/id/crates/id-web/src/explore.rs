@@ -666,7 +666,6 @@ mod tests {
         explore_routes().with_state(WorldWebState {
             hub: Some(hub),
             cookie_secure,
-            https_sessions: crate::world_ws::HeldHttpsSessions::default(),
         })
     }
 
@@ -688,7 +687,6 @@ mod tests {
         let app = explore_routes().with_state(WorldWebState {
             hub: Some(hub),
             cookie_secure: false,
-            https_sessions: crate::world_ws::HeldHttpsSessions::default(),
         });
         (app, bo)
     }

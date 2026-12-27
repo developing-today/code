@@ -10,20 +10,16 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-const ROC_EXAMPLE_BUILDS: [&str; 13] = [
+const ROC_EXAMPLE_BUILDS: [&str; 9] = [
     "examples/lounge/build.sh",
     "examples/roc-chat/build.sh",
     "examples/roc-counter/build.sh",
     "examples/roc-grid/build.sh",
     "examples/roc-mind-map/build.sh",
-    "examples/roc-burrow/build.sh",
     "examples/roc-screen/build.sh",
     "examples/roc-text-counter/build.sh",
     "examples/territory/build.sh",
     "apps/tic-tac-toe/program/build.sh",
-    "apps/space-invaders/program/build.sh",
-    "apps/checkers/program/build.sh",
-    "apps/loomdeep/program/build.sh",
 ];
 
 /// The Nix side of the pin: a literal version, or a value read from the file.
@@ -101,13 +97,10 @@ fn test_roc_examples_and_nix_package_share_the_compiler_pin() {
         "nix/roc.nix must derive its download tag from nix/roc-version"
     );
 
-    let build_midway = fs::read_to_string(root.join("scripts/build-midway.sh")).unwrap();
     for build_script in ROC_EXAMPLE_BUILDS {
         let script = fs::read_to_string(root.join(build_script)).unwrap();
-        let delegates_to_midway =
-            script.contains("scripts/build-midway.sh") && build_midway.contains("roc-toolchain.sh");
         assert!(
-            script.contains("roc-toolchain.sh") || delegates_to_midway,
+            script.contains("roc-toolchain.sh"),
             "{build_script} must check the shared Roc compiler pin"
         );
     }
