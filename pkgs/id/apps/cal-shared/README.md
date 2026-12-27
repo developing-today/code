@@ -70,3 +70,10 @@ This app implements the canonical host ABI contracts documented in
 - **Entrypoint bindings:** `program/main.roc` wires `App.program` for `roc-world`, `web/main.roc` wires `App.program` for `roc-web-wasm` (`web/cal-shared-web.wasm`), and `stdio/main.roc` wires `App.stdio_program` for `roc-stdio`.
 - **Manifest contract (`app.toml`):** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`.
 - **Capability subscription (`wants`):** `core/App.roc` defines `wants = |_model| "{}"` (lines 196–197), requesting no host capabilities and matching the pure manifest declaration.
+
+## Scheduled CI & Fleet Registry
+
+Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `10`–`360` min).

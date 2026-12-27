@@ -42,13 +42,13 @@ Cambria's reference TypeScript implementation (`inkandswitch/cambria-project`) i
 
 ### 3.1 Bidirectional Lens Combinators & Lossy Boundaries
 
-| Lens Operation | Forward ($V_1 \to V_2$) | Reverse ($V_2 \to V_1$) | Bijective? | Failure Mode / Data Loss Risk |
-| --- | --- | --- | --- | --- |
-| `rename` | Moves field `a` to `b` | Moves field `b` to `a` | Yes | Key collision if `b` already exists in concurrent CRDT edit |
-| `add` / `remove` | Inserts default value | Drops field on old view | Partial | Old client cannot see/edit field; underlying CRDT must preserve it |
-| `wrap` / `head` | Scalar `x` → `[x]` | `[x, y, ...]` → `x` | No (Lossy) | Reverse view hides elements `1..n`; overwriting scalar must not silently wipe tail |
-| `hoist` / `plunge` | Moves nested key up/down | Moves key back down/up | Conditional | Fails if intermediate container is null/missing in partial CRDT state |
-| `convertValue` | Maps enum/type (`"done"` → `true`) | Maps back (`true` → `"done"`) | Only if 1-to-1 | Many-to-one mappings (e.g., 3 states → boolean) lose state on round-trip |
+| Lens Operation     | Forward ($V_1 \to V_2$)            | Reverse ($V_2 \to V_1$)       | Bijective?     | Failure Mode / Data Loss Risk                                                      |
+| ------------------ | ---------------------------------- | ----------------------------- | -------------- | ---------------------------------------------------------------------------------- |
+| `rename`           | Moves field `a` to `b`             | Moves field `b` to `a`        | Yes            | Key collision if `b` already exists in concurrent CRDT edit                        |
+| `add` / `remove`   | Inserts default value              | Drops field on old view       | Partial        | Old client cannot see/edit field; underlying CRDT must preserve it                 |
+| `wrap` / `head`    | Scalar `x` → `[x]`                 | `[x, y, ...]` → `x`           | No (Lossy)     | Reverse view hides elements `1..n`; overwriting scalar must not silently wipe tail |
+| `hoist` / `plunge` | Moves nested key up/down           | Moves key back down/up        | Conditional    | Fails if intermediate container is null/missing in partial CRDT state              |
+| `convertValue`     | Maps enum/type (`"done"` → `true`) | Maps back (`true` → `"done"`) | Only if 1-to-1 | Many-to-one mappings (e.g., 3 states → boolean) lose state on round-trip           |
 
 ### 3.2 Documented Hard Limits in Cambria
 

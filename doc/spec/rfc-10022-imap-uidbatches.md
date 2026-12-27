@@ -37,15 +37,15 @@ message-batches = "UIDBATCHES" SP nz-number [SP nz-number ":" nz-number]
 
 ## 3. Batch Sizing and Range Constraints (Sections 3.1.3-3.1.7)
 
-| Rule | Normative Requirement | Error Response on Violation |
-| --- | --- | --- |
-| Minimum batch size | At least **500** messages per batch | `NO [TOOFEW]` |
-| Upper bound per batch | Server **MUST NOT** include more messages in a batch than requested | Server-enforced invariant |
-| Target fill ratio | Server **SHOULD** aim for at least **90%** of the requested batch size for non-final batches | Advisory quality target |
-| Final batch | Lowest UIDs hold the remainder and may terminate at UID `1` | N/A |
-| Boundary UIDs | Returned boundary UIDs **MAY** reference non-existent UIDs | Valid behavior |
-| Batch range order | `a:b` **MUST** be ordered lowest-to-highest (`a <= b`; e.g., `4:1` is invalid) | `BAD [CLIENTBUG]` |
-| Maximum span | `num_batches * batch_size` **MUST NOT** exceed **100,000** messages (servers MUST support at least 100,000) | `NO [TOOMANY]` |
+| Rule                  | Normative Requirement                                                                                       | Error Response on Violation |
+| --------------------- | ----------------------------------------------------------------------------------------------------------- | --------------------------- |
+| Minimum batch size    | At least **500** messages per batch                                                                         | `NO [TOOFEW]`               |
+| Upper bound per batch | Server **MUST NOT** include more messages in a batch than requested                                         | Server-enforced invariant   |
+| Target fill ratio     | Server **SHOULD** aim for at least **90%** of the requested batch size for non-final batches                | Advisory quality target     |
+| Final batch           | Lowest UIDs hold the remainder and may terminate at UID `1`                                                 | N/A                         |
+| Boundary UIDs         | Returned boundary UIDs **MAY** reference non-existent UIDs                                                  | Valid behavior              |
+| Batch range order     | `a:b` **MUST** be ordered lowest-to-highest (`a <= b`; e.g., `4:1` is invalid)                              | `BAD [CLIENTBUG]`           |
+| Maximum span          | `num_batches * batch_size` **MUST NOT** exceed **100,000** messages (servers MUST support at least 100,000) | `NO [TOOMANY]`              |
 
 ## 4. Client Re-issuance Rate Limiting (Sections 3.1.1, 6)
 

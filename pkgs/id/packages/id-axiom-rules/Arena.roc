@@ -1,3 +1,9 @@
+# ABI.md drift audit (20261227-041217, base a87d2fba0a55): verified zero ABI drift
+# against pkgs/id/examples/roc-world/ABI.md, pkgs/id/examples/roc-world/platform.roc,
+# pkgs/id/examples/roc-web-wasm/ABI.md, pkgs/id/examples/roc-web-wasm/platform.roc,
+# and pkgs/id/examples/roc-stdio/platform.roc. Pure Roc library module
+# (`Arena := {}.{ Object, Failure, enabled, won }`) importing `WordRules` with
+# no Roc `platform` header, FFI exports, or host ABI shims. Refs #20792, Refs #20785.
 import WordRules
 
 ## Evaluate positive traits and co-location wins for an Axiom Blocks turn.

@@ -8,6 +8,7 @@
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
 > **Status update (2026-12-27, `main` at `c5d3918d04`):** Three governance/moderation entries triaged at `84deec1545da` now have landed crate modules in `pkgs/id/`:
+>
 > - **`IDEA-0548` (`#21488`):** `pkgs/id/crates/id-caps/src/admission_lock.rs` (`LockExpr`, `LockRef`, `Verb`, `LockError`) and `pkgs/id/crates/id-caps/src/world_powers.rs` (`WorldPowers`, `power_to_change_tag`).
 > - **`IDEA-0554` (`#21495`):** `pkgs/id/crates/id-caps/src/parcel.rs` (`ParcelPolicy`, `ParcelRecord`, `ParcelMap`), `pkgs/id/crates/id-caps/src/constitution.rs` (`Charter`, `Authority`, `Power`, `Threshold`, `Proposal`, `Outcome`), and `pkgs/id/crates/id-caps/src/constitution_workflow.rs`.
 > - **`IDEA-0598` (`#21550`):** `pkgs/id/crates/id-core/src/graph/moderation_label.rs` (`Label`, `LabelFields`, `LabelAction`, signed `id.label/1` verification) and `pkgs/id/crates/id-core/src/graph/moderation_mute_list.rs`.

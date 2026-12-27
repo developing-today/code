@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The backup docs describe the current live D1 queue and its backup.
 
-Oracle: README, runbook, and schedule registry name D1 `fleet-queue` as
-the live source, D1 `fleet-queue-backup` as its backup, and the deleted
+Oracle: README and runbook name the Drive archive as the active backup, D1 as
+the live source, the old D1/Turso copies as historical, and the deleted
 Turso `fleet-queue` database as unavailable for rollback. The historical
 Turso runbook must identify its old instructions as superseded.
 
@@ -34,17 +34,17 @@ class DatabaseNameContractTests(unittest.TestCase):
         self.assertFalse("retained only for the documented rollback window" in readme)
         self.assertFalse("only for an intentional rollback" in readme)
 
-    def test_runbook_names_the_live_d1_source_and_active_export(self):
+    def test_runbook_names_live_d1_source_and_drive_backup(self):
         runbook = _normalized(
             ROOT / "infra" / "fleet-queue-backup" / "docs" / "RUNBOOK.md"
         )
         self.assertTrue("Live queue database:** D1 `fleet-queue`" in runbook)
-        self.assertTrue("Backup D1 database:** D1 `fleet-queue-backup`" in runbook)
-        self.assertTrue("fleet-queue-backup-export-d1.service" in runbook)
+        self.assertTrue("verified SQL archives on private Google Drive" in runbook)
+        self.assertTrue("no backup database is written" in runbook)
         self.assertTrue("fleet-queue-backup-export-d1.timer" in runbook)
         self.assertTrue("former live Turso `fleet-queue` database" in runbook)
         self.assertTrue("was deleted on 2026-12-24" in runbook)
-        self.assertTrue("restore into a fresh D1" in runbook)
+        self.assertTrue("fresh scratch SQLite database" in runbook)
         self.assertFalse(
             "Rollback is conditional on the queue itself being deliberately returned"
             in runbook

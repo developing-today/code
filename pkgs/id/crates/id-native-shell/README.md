@@ -80,7 +80,13 @@ cargo test -p id-native-shell    # unit + transcript + parity tests
     `tests/directory_contract.rs`, `tests/events_contract.rs`,
     `tests/form_contract.rs`, `tests/providers_contract.rs`,
     `tests/render_contract.rs`, `tests/scene_contract.rs`,
-    `tests/session_contract.rs`, `tests/widget_contract.rs`).
+    `tests/session_contract.rs`, `tests/widget_contract.rs`);
+  - frame-builder, bounds, agent-join, fallback-presentation, and
+    offline-working-set parity suites (`tests/native_shell_parity_1245z.rs`,
+    `tests/native_shell_parity_1443z.rs`,
+    `tests/native_shell_parity_1530z.rs`,
+    `tests/native_shell_parity_1737z.rs`,
+    `tests/native_shell_scene_and_form_1028z.rs`).
 
 ## Recorded shells v1 capability statements
 

@@ -1,0 +1,112 @@
+// Internal launch host only. The Wasm guest cannot access this private port.
+// The trusted worker waits at a host-effect boundary until each reply.
+import { createEscalation } from "./escalation.mjs";
+import { check, Refusal } from "./instrument.mjs";
+
+const denied = Object.freeze({ status: "deny" });
+
+export function permissionChannel(input, host, starting, signal) {
+  const { port1, port2 } = new MessageChannel();
+  const grants = new Map();
+  const session = crypto.randomUUID();
+  let gate, active, planned, busy = false, closed = false;
+  const policy = { ...host, signal, session, allowStanding: false };
+  const current = key => !closed && !signal.aborted && host.grants?.has(key) === true;
+  const live = item => item && current(item.key) && item.expires > host.now();
+  const allows = key => active?.key === key && live(active);
+
+  const overlaps = effect => {
+    const scope = effect.args?.scope;
+    return starting.includes(scope?.op === "graph.get" ? scope.ref : scope?.op);
+  };
+  const staged = new Map();
+
+  function install(result) {
+    if (result.status !== "grant") return result;
+    // Only the host gate can mint an entry. Neither effect.args nor a
+    // capability echoed in a later request can populate this table.
+    const grant = result.capability;
+    const key = grant.scope.op === "graph.get" ? grant.scope.ref : grant.scope.op;
+    if (!current(key) || grant.session !== session || grant.expires <= host.now()) return denied;
+    grants.set(key, { key, expires: grant.expires, remaining: grant.maxUses });
+    return result;
+  }
+
+  async function permission({ op, effect, effects, id }) {
+    gate ??= await createEscalation(input, policy);
+    if (closed || signal.aborted) return denied;
+    if (op === "collect") {
+      const result = staged.get(id);
+      staged.delete(id);
+      if (!result) return denied;
+      await policy.verifiedLaunch(input, policy);
+      return install(result);
+    }
+    staged.clear();
+    if (op === "present") {
+      const batch = planned;
+      planned = null;
+      check(batch?.length >= 2, "capability");
+      const answers = await gate.requestShared(batch);
+      // A callback may remove the next outstanding request. Stage each
+      // answer without usable authority until the worker rechecks wants.
+      if (!closed && !signal.aborted) batch.forEach(({ id }, i) => staged.set(id, answers[i]));
+      return { count: batch.length };
+    }
+    planned = null;
+    if (op === "plan") {
+      check(Array.isArray(effects) && effects.length >= 2 && effects.length <= 8, "capability");
+      const overlap = effects.findIndex(overlaps);
+      const count = gate.shareCount(overlap < 0 ? effects : effects.slice(0, overlap));
+      if (count >= 2) planned = effects.slice(0, count);
+      return { count };
+    }
+    // Do not overlay a launch grant with a differently bounded receipt.
+    check(op === "request", "capability");
+    return overlaps(effect) ? denied : install(await gate.request(effect));
+  }
+
+  async function use(op, key) {
+    check(op === "begin" || op === "deliver", "capability");
+    const item = grants.get(key);
+    check(live(item), "capability");
+    // Recheck the exact admission, library pins and live publication at
+    // both ends of a read, including reads served from a host cache.
+    await policy.verifiedLaunch(input, policy);
+    check(live(item), "capability");
+    if (op === "begin") {
+      check(!active && item.remaining > 0, "capability");
+      --item.remaining; // charge the attempt, even if the read fails
+      active = item;
+    } else {
+      check(active === item, "capability");
+      active = null;
+    }
+    return { expires: item.expires };
+  }
+
+  port1.onmessage = async ({ data }) => {
+    if (busy || closed || signal.aborted) return;
+    busy = true;
+    try {
+      const result = data.op === "begin" || data.op === "deliver" ?
+        await use(data.op, data.key) : await permission(data);
+      if (!closed && !signal.aborted) port1.postMessage(result);
+    } catch (error) {
+      if (!closed && !signal.aborted)
+        port1.postMessage({ error: error instanceof Refusal ? error.code : "capability" });
+    } finally { busy = false; }
+  };
+  return {
+    port: port2, allows,
+    close() {
+      closed = true;
+      gate?.close();
+      active = planned = null;
+      staged.clear();
+      grants.clear();
+      port1.close();
+      port2.close();
+    },
+  };
+}

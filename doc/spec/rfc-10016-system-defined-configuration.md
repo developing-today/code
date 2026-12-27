@@ -12,8 +12,7 @@
 
 ## 1. Purpose and Updates to RFC 8342
 
-RFC 10016 updates the Network Management Datastore Architecture (NMDA, RFC
-8342) by defining a read-only conventional configuration datastore named
+RFC 10016 updates the Network Management Datastore Architecture (NMDA, RFC 8342) by defining a read-only conventional configuration datastore named
 `<system>` that exposes device-supplied (`config true`) configuration
 regardless of whether it is currently in use in `<operational>`.
 
@@ -36,9 +35,9 @@ Key updates to RFC 8342 (Section 1.3):
 
 ## 2. Kinds of System Configuration (Section 2)
 
-| Kind | Lifecycle | Examples |
-| --- | --- | --- |
-| Always Present | Generated in `<system>` at device power-on regardless of hardware or feature state. | Always-existing loopback interface (`lo0`). |
+| Kind                  | Lifecycle                                                                                            | Examples                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Always Present        | Generated in `<system>` at device power-on regardless of hardware or feature state.                  | Always-existing loopback interface (`lo0`).                    |
 | Conditionally Present | Added to or removed from `<system>` dynamically as hardware, licenses, or features appear/disappear. | Interface card insertion/removal; licensed subsystem defaults. |
 
 `<system>` does not persist across reboots and contains only `config true`

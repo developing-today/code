@@ -98,7 +98,7 @@ level, streak, wins, losses and total as well as the grid, so editing the
 history to refund a hint or a loss is refused; legacy snapshots taken before
 the campaign fields existed still restore through the old grid-only digest.
 
-## Platforms and build
+## Host ABI & Platform Contracts
 
 Declared in `app.toml` and `game/Game.roc`:
 
@@ -106,17 +106,22 @@ Declared in `app.toml` and `game/Game.roc`:
 - **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/skyscrapers-puzzle"`)
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/skyscrapers-puzzle-web.wasm"`
-- **Purity, capabilities & tests:** `purity = "pure"`, `permissions = []` (`game/Game.roc` defines `wants = |_model| "{}"` and 33 inline `expect` checks)
+- **Source & WANTS contract:** `purity = "pure"`, `permissions = []`; `game/Game.roc` (33 inline `expect` checks) defines `wants = |_model| "{}"` at `game/Game.roc:790`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:**
+  - `program/main.roc` (`roc-world`): binds `Game.program`
+  - `web/main.roc` (`roc-web-wasm`, bundle `web/skyscrapers-puzzle-web.wasm`): binds `Game.program`
+  - `stdio/main.roc` (`roc-stdio`): binds `Game.stdio_program`
 
-Run these commands in the pinned ID build environment, starting in this app's
-directory:
+## Build and test
+
+From the repository root (remote CI is the supported verification path):
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/skyscrapers-puzzle/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/skyscrapers-puzzle/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/skyscrapers-puzzle/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/skyscrapers-puzzle/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/skyscrapers-puzzle/test-web.mjs
 ```
 
 Build outputs, verification, and adapter entrypoints:
