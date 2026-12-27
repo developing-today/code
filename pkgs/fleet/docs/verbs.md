@@ -24,9 +24,6 @@ Invocation is `fleet <domain> <verb> [args...]`. The executable aliases `repo-qu
 | `fleet init`           | Start this host's configured Fleet roles when they are not already running.                                                                                                                                                                                                                                                                        |
 | `fleet session bind`   | Validate and persist this worktree's session identity (`--session-id ID` or `--session-id=ID`; `--force` replaces a dead binding in place). Resolution: the explicit id, then `$FLEET_SESSION_ID`, then the OpenCode environment, then the `.fleet-session-id` marker at the worktree root — a marker is used only when the named session is live. |
 | `fleet version`        | Print the build, derived version, source revision, and enabled capabilities. `--version` and `-V` are supported.                                                                                                                                                                                                                                   |
-| `fleet pre-release`    | Mint `-dev.N+meta` prerelease tags only (spec §7.2); never mints clean tags or marks a release latest.                                                                                                                                                                                                                                             |
-| `fleet release`        | Validate evidence and atomically mint annotated unit+repo tags plus `refs/fleet/ledger` (`attempt`, `records`, `audit` subcommands; `--dry-run`, `--from`, `--format json`).                                                                                                                                                                       |
-| `fleet build`          | Compute the local derived build version (R-PRE-5) and enforce the dirty-tree gate (exit 3 unless `--dirty` or `--commit`). Does not compile locally.                                                                                                                                                                                               |
 | `fleet capabilities`   | Print the full registry and this binary's effective capability set as JSON.                                                                                                                                                                                                                                                                        |
 | `fleet help [DOMAIN]`  | Print all-domain help or the registry entry for one domain.                                                                                                                                                                                                                                                                                        |
 | `fleet git-credential` | Git credential helper over the gh token rotation: answers git's credential queries for github.com, skipping credentials that cannot see the target repo (code#16577).                                                                                                                                                                              |
@@ -630,17 +627,7 @@ without credentials · 4 bind/serve failure.
 
 ## `actions` — live exec sessions in Actions runners
 
-For `start` and `once`, an explicit `--repo` pins the workflow host.
-The default workflow for `--target-repo developing-today/code` runs on
-`developing-today/fleet`. Other targets, a custom workflow name or an
-explicit workflow ref default to `dezren39/fleet`. A rejected dispatch
-ends the attempt on that host. There is no retry under another identity.
-
-Automatic reuse requires the same host, workflow, target checkout,
-workflow and target refs, broker, task context and log visibility.
-Use an explicit handle for a session recorded before scope tracking.
-
-`fleet actions exec start [--repo OWNER/REPO] --timeout S
+`fleet actions exec start --repo OWNER/REPO --timeout S
 [--max-lifespan S] [--ref R] [--target-repo OWNER/REPO]
 [--hide-logs] [--detach] [--broker-url URL] [--context TEXT]`
 
@@ -672,24 +659,6 @@ start path (same #13765 claim, same handoff — new sessions take
 construction), run one command, exit with its code (default
 command `--timeout` 600 s). The session stays open for the next
 `once` unless `--close`.
-
-For both `run` and `once`, the number of arguments after `--`
-determines how Fleet sends the command to the runner.
-
-- One argument is a Bash script. Quote it locally so the runner
-  expands variables and handles pipelines.
-- With two or more arguments, the first names the program. Fleet
-  quotes each word for the runner's shell, preserving spaces, empty
-  arguments and literal punctuation. To supply a script with data,
-  use `bash -c` and pass the data as positional arguments.
-
-```sh
-fleet actions exec run "$handle" -- 'printf "one\ntwo\n" | wc -l'
-fleet actions exec once -- printf '<%s>\n' 'two words' '' '$(printf literal)'
-fleet actions exec run "$handle" -- bash -c 'printf "%s\n" "$1"' probe "Ada's test"
-```
-
-Keep secrets out of both forms. The runner logs command text.
 
 `fleet actions exec attach <ref>` / `fleet actions exec watch
 <ref>` — stream the session's IO after handoff (watch also
@@ -726,15 +695,6 @@ name `fleet-exec-put`): copies the file into the session outbox
 carries `FLEET_EXEC_R2_*` credentials, PUTs it to R2 under
 `fleet-exec/<handle>/` with a SigV4 signature. Credential values
 are never printed.
-
-## `deploy` — deployable-unit planning and registry checks
-
-| Command                                                                                                                                                                        | Purpose                                                                                                                                                 |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fleet deploy plan --sha SHA [--repo DIR] [--registry FILE] [--records FILE] [--base-sha SHA] [--units a,b,...] [--no-dependents] [--force] [--format json\|text] [--explain]` | Compute the deterministic `deploy-plan/v1` plan comparing each unit against its own `last_released.input_hash` (`fu-hash/1`) at immutable commit `SHA`. |
-| `fleet deploy registry check [--repo DIR] [--sha SHA] [--registry FILE] [--format json\|text]`                                                                                 | Validate `deploy/units.json` (`deploy-units/v1`) and verify snapshot coverage of tracked paths, `wrangler.*`, IaC files, workflows, and `services.nix`. |
-
-Arguments are parsed strictly before any filesystem read or `git` subprocess (`--opt=value` and `--opt value` are equivalent; unknown flags, duplicates, missing/empty values, non-immutable SHAs, and `--no-dependents` without `--units` exit 2). Exit codes: `0` ok, `2` usage error, `3` plan contains `blocked` or `promote_allowed: false` (plan still written to stdout), `4` invalid registry/records or registry coverage failure. Full build only.
 
 ## Exit and availability
 

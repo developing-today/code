@@ -1,1 +1,1 @@
-package [Consumer, ConvergenceModel] { sync: "../package.roc" }
+package [Consumer] { sync: "../package.roc" }

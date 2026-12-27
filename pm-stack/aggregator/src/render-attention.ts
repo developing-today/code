@@ -36,16 +36,6 @@ import {
 } from "./render-core.ts";
 import { sessionCard, tierItemCard } from "./render-quota.ts";
 
-// Direct shell and full renders can precede the first registry read.
-// A live source initially uses "fixtures" as its uninitialized marker.
-// Keep the chip once the route has primed the registry (#23795).
-function attentionFreshnessChips(detail?: ProvenanceDetail): string {
-  if (!detail) return "";
-  const keys: (keyof Provenance)[] = ["orchestration", "attention"];
-  if (detail.registry.state !== "fixtures") keys.push("registry");
-  return freshnessChips(detail, keys);
-}
-
 export interface AttentionAct {
   actionsByObject?: Map<string, DashAction[]>;
   identities?: AuthorIdentity[];
@@ -510,7 +500,7 @@ ${sections.header}${sections.queues}${sections.sessions}${questionsHtml}`,
     provenance,
     "/attention",
     act?.identities ? ACTION_SCRIPT + COMMENT_SCRIPT + BULK_SCRIPT : "",
-    attentionFreshnessChips(detail),
+    detail ? freshnessChips(detail, ["orchestration", "attention"]) : "",
   );
 }
 
@@ -650,7 +640,6 @@ export function attentionSections(
         identities: act.identities,
         commentsByObject: act.commentsByObject,
         commentOpts: act.commentOpts,
-        publishedTierDisabledReason: sectionDisabledReason,
       }
     : undefined;
 
@@ -688,16 +677,7 @@ export function attentionSections(
   for (const e of view.drew) {
     const objectRef = sessionObjectRef(e.sessionId);
     const cs = partition(objectRef, e.title ?? e.sessionId, act?.actionsByObject?.get(objectRef));
-    // The published contract submits to its own orch:/gh: identity, not
-    // session:. Partition it too, so Dismiss hides the matched queue
-    // card immediately and Restore targets the actual suppressor.
-    const item = e.publishedTierItem;
-    const publishedRef = item ? tierItemObjectRef(item) : undefined;
-    const publishedState =
-      item && publishedRef
-        ? partition(publishedRef, item.title, act?.actionsByObject?.get(publishedRef), item)
-        : undefined;
-    if (cs.suppressed || publishedState?.suppressed) continue;
+    if (cs.suppressed) continue;
     drewCardsList.push({
       html:
         bulkPickHtml(objectRef, e.title ?? e.sessionId, act) +
@@ -851,6 +831,6 @@ ${attentionFragment("sessions", skel("sessions"), refsQuery, { initial: true })}
     provenance,
     "/attention",
     ACTION_SCRIPT + COMMENT_SCRIPT + BULK_SCRIPT + FRAG_WATCHDOG_SCRIPT,
-    attentionFreshnessChips(detail),
+    detail ? freshnessChips(detail, ["orchestration", "attention"]) : "",
   );
 }

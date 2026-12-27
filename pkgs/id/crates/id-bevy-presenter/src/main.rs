@@ -25,15 +25,12 @@
 //! - `id-bevy-presenter companion-script SCRIPT` runs the deterministic
 //!   companion oracle (`A` approve, `X` action, `D` disconnect) and prints
 //!   whether the one public projection is visible and actions are accepted.
-//!   Approval expires locally after five minutes; expiry denies actions while
-//!   keeping the fixed public projection visible. The simulator is not
-//!   production authentication or network pairing.
 
 use std::io::{self, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ExitCode};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bevy::app::ScheduleRunnerPlugin;
 use bevy::prelude::{
@@ -268,16 +265,14 @@ fn run_companion_script(args: &[String]) -> ExitCode {
         return ExitCode::from(2);
     };
     let mut projection = CompanionProjection::default();
-    let started = Instant::now();
     let mut transitions = Vec::new();
     for step in script.chars() {
-        let now = started.elapsed();
         let action_accepted = match step {
             'A' => {
-                projection.approve_at(now);
+                projection.approve();
                 None
             }
-            'X' => Some(projection.action_at(now)),
+            'X' => Some(projection.action()),
             'D' => {
                 projection.disconnect();
                 None
@@ -291,7 +286,7 @@ fn run_companion_script(args: &[String]) -> ExitCode {
         };
         transitions.push(serde_json::json!({
             "step": step.to_string(),
-            "shared_projection": projection.shared_projection_at(now),
+            "shared_projection": projection.shared_projection(),
             "action_accepted": action_accepted,
         }));
     }

@@ -69,7 +69,7 @@ buildNpmPackage {
     '
   '';
 
-  npmDepsHash = "sha256-o9wganUR2/NLaCej+iWG0zZkk+nsgttQNDvWacPdAdI=";
+  npmDepsHash = "sha256-dzMAX0KIMzc/ZJTwXCmjrZHYQl4SqsQD2EOPqyRZX+s=";
 
   npmFlags = [
     "--ignore-scripts"

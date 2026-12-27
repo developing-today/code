@@ -55,10 +55,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use anyhow::Result;
 use anyhow::ensure;
+use distributed_topic_tracker::{AutoDiscoveryGossip, RecordPublisher, TopicId};
 use futures_lite::StreamExt;
 use iroh::{
     endpoint::{Connection, Endpoint},
@@ -68,6 +69,7 @@ use iroh_base::EndpointId;
 use iroh_blobs::{ALPN as BLOBS_ALPN, BlobsProtocol};
 use iroh_docs::protocol::Docs;
 use iroh_gossip::net::Gossip;
+use iroh_mdns_address_lookup::MdnsAddressLookup;
 use p2panda_core::Hash;
 #[cfg(all(feature = "world-state", feature = "sandbox-exec"))]
 use rand::RngExt as _;
@@ -89,7 +91,7 @@ use id_core::waiting::AuthorKey;
 use id_events::groups::{Key as GroupKey, Projection};
 use id_groups::groups::log::GroupLog;
 use id_groups::groups::warnings::{Evaluator, Observation, Warning};
-use id_store::store::{load_or_create_keypair, open_store_with_gc};
+use id_store::store::{load_or_create_keypair, open_store};
 use id_store::tags::TagStore;
 #[cfg(feature = "web")]
 use id_sync::forwarding_sink::ForwardingSink;
@@ -100,8 +102,6 @@ use id_sync::relay_gate::RelayGate;
 #[cfg(feature = "web")]
 use id_sync::relay_ingest::{CHAINED_RELAY_ALPN, ChainedRelayProtocol};
 
-mod blob_retention;
-pub(super) mod discovery_wiring;
 mod gossip;
 mod protocols;
 mod resources;
@@ -132,12 +132,12 @@ pub use worlds::{
 // `worlds` gates its world-hosting items behind `feature = "world-state"`; these
 // imports split the same way so the no-world build compiles (#13843).
 #[cfg(feature = "world-state")]
-pub use worlds::WORLDS_DIR;
-#[cfg(feature = "world-state")]
 use worlds::{
     OUTBOX_FLUSH_SECS, ServeWorlds, allowed_caps, mail_sink, partition_create_refused,
     resolve_compiler,
 };
+#[cfg(feature = "world-state")]
+pub use worlds::{WORLDS_DIR, world_dir};
 use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_path};
 
 /// Print a status line to stdout **without panicking** if stdout is gone.
@@ -147,7 +147,6 @@ use worlds::{ad_now, ad_transports, resolve_network_overrides, serve_groups_log_
 /// that closes the pipe after the first line, or a test harness): the status
 /// lines are informational. The lock file, not stdout, is how clients find
 /// the server.
-#[collapse_debuginfo(yes)]
 macro_rules! status {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
@@ -157,7 +156,6 @@ macro_rules! status {
 
 /// Like [`status!`], for stderr.
 #[cfg(any(feature = "web", feature = "world-state"))]
-#[collapse_debuginfo(yes)]
 macro_rules! status_err {
     ($($arg:tt)*) => {{
         use std::io::Write as _;
@@ -258,7 +256,7 @@ impl ServeInfo {
 ///
 /// # Example
 ///
-/// ```text
+/// ```rust,ignore
 /// if let Some(info) = get_serve_info().await {
 ///     println!("Serve running: {}", info.node_id);
 ///     // Connect to info.addrs...
@@ -500,11 +498,6 @@ pub struct ServeOptions {
     pub registry_lists: Vec<std::path::PathBuf>,
     /// When not empty, the only registry keys whose lists are served.
     pub registry_keys: Vec<String>,
-    /// The `GraphJournalStore` whose journals' maintenance records are
-    /// gossiped over Iroh (`IDEA-0686`).
-    pub journal_gossip_store: Option<PathBuf>,
-    /// The journals to gossip, as 64-hex genesis IDs.
-    pub journal_gossip_journals: Vec<String>,
     /// Host a multiplayer world (durable unless `ephemeral`).
     pub world: bool,
     /// Admin secret required to mint world guest capabilities.
@@ -653,59 +646,6 @@ async fn wait_for_shutdown_signal() -> Result<()> {
     Ok(())
 }
 
-/// Opens `path` and seeds journal gossip for each journal named in
-/// `journals` from the records the store holds (`IDEA-0686`). The
-/// protocol it returns writes every rotation a peer sends back into the
-/// store, through the store's verified apply.
-fn journal_gossip_protocol(
-    path: &Path,
-    journals: &[String],
-) -> Result<id_sync::journal_gossip_net::JournalGossipProtocol> {
-    use anyhow::Context as _;
-    use id_core::graph::journal_gossip::{GossipLimits, GossipLog};
-    let store = id_store::graph_journal_store::GraphJournalStore::open(path)
-        .with_context(|| format!("open the --journal-gossip-store {}", path.display()))?;
-    let mut log = GossipLog::new(GossipLimits::default());
-    let mut verifiers = Vec::with_capacity(journals.len());
-    for hex in journals {
-        let journal = crate::commands::graph_journal::parse_journal_id(hex)?;
-        let seed = store
-            .maintenance()
-            .seed_gossip(&journal, &mut log)
-            .with_context(|| format!("seed journal gossip for {hex}"))?;
-        info!(
-            "journal gossip: {hex} at witness epoch {}, {} records offered, {} skipped",
-            seed.verifier.chain().active_epoch,
-            seed.published,
-            seed.skipped
-        );
-        verifiers.push(seed.verifier);
-    }
-    let state = Arc::new(std::sync::Mutex::new(
-        id_sync::journal_gossip_net::GossipState::verified(log, verifiers),
-    ));
-    let store = Arc::new(store);
-    Ok(
-        id_sync::journal_gossip_net::JournalGossipProtocol::new(state).with_after_exchange(
-            move |state, _tally| {
-                for journal in state.journals() {
-                    let report = store
-                        .maintenance()
-                        .apply_gossiped_handovers(&journal, state.log());
-                    if report.applied > 0 || !report.failed.is_empty() {
-                        info!(
-                            "journal gossip: applied {} received rotations, {} refused: {:?}",
-                            report.applied,
-                            report.failed.len(),
-                            report.failed
-                        );
-                    }
-                }
-            },
-        ),
-    )
-}
-
 /// Starts `id serve` without an optional application protocol.
 pub async fn cmd_serve(opts: ServeOptions) -> Result<()> {
     cmd_serve_inner(opts, None::<(&'static [u8], NoOptionalProtocol)>).await
@@ -760,8 +700,6 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         gallery_accept_publish,
         registry_lists,
         registry_keys,
-        journal_gossip_store,
-        journal_gossip_journals,
         world,
         world_admin_token,
         world_module,
@@ -1020,49 +958,8 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // local CLI/REPL work with no setup), `--allow-node`, and `.iroh-allowed`.
     let access = build_access_policy(node_id, &allow_node, open_writes).await?;
 
-    #[cfg(feature = "world-state")]
-    let blob_cache_max_bytes = started_server_config
-        .as_ref()
-        .and_then(|started| started.config.storage().fetched_blob_cache_bytes);
-    #[cfg(not(feature = "world-state"))]
-    let blob_cache_max_bytes: Option<u64> = None;
-    #[cfg(feature = "web")]
-    let blob_lru = match (ephemeral, blob_cache_max_bytes) {
-        (false, Some(_)) => {
-            match blob_retention::BlobLru::open(Path::new(STORE_PATH).join("fetched-blob-lru.json"))
-            {
-                Ok(lru) => Some(lru),
-                Err(error) => {
-                    warn!(%error, "blob LRU: disabled; could not load its state");
-                    None
-                }
-            }
-        }
-        _ => None,
-    };
-    #[cfg(not(feature = "web"))]
-    let blob_lru: Option<blob_retention::BlobLru> = None;
-    #[cfg(feature = "web")]
-    let gc_store = Arc::new(OnceLock::new());
-    #[cfg(feature = "web")]
-    let gc_worlds = Arc::new(OnceLock::<Arc<crate::blob_gate::RefreshingWorlds>>::new());
-    #[cfg(feature = "web")]
-    let blob_gc = match (ephemeral, blob_cache_max_bytes, blob_lru.as_ref()) {
-        (false, Some(max_bytes), Some(lru)) => Some(blob_retention::gc_config(
-            max_bytes,
-            lru.clone(),
-            Arc::clone(&gc_store),
-            Arc::clone(&gc_worlds),
-        )),
-        _ => None,
-    };
-    #[cfg(not(feature = "web"))]
-    let blob_gc = None;
-
-    let store = open_store_with_gc(ephemeral, blob_gc).await?;
+    let store = open_store(ephemeral).await?;
     let store_handle = store.as_store();
-    #[cfg(feature = "web")]
-    let _ = gc_store.set(store_handle.clone());
 
     let resolved_defaults = resolve_config(
         &bootstrap,
@@ -1082,16 +979,21 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // The build's defaults.json can disable relays without --no-relay, so
     // everything downstream asks the resolved policy, not the flag.
     let relays_disabled = relay_policy == id_core::connectivity::RelayPolicy::Disabled;
-    let discovery_mode = discovery_wiring::resolve_discovery_mode(dht, no_mdns, gossip_enabled)?;
-    let dht_policy = discovery_mode.dht_policy.clone();
     let mut builder = id_core::connectivity::public_builder(relay_policy).secret_key(key.clone());
-    let relay_dht_guard = discovery_wiring::resolve_relay_and_dht_guard(
-        &dht_policy,
-        relays_disabled,
-        std::env::var_os("ID_PUBLIC_RELAY").as_deref(),
-        std::env::var_os("ID_DHT_BOOTSTRAP").as_deref(),
-    )?;
-    builder = discovery_wiring::apply_relay_and_dht_guard(builder, &dht_policy, &relay_dht_guard)?;
+    if !no_mdns {
+        builder = builder.address_lookup(MdnsAddressLookup::builder());
+    }
+    let dht_policy = id_sync::dht::DhtPolicy::from_server(dht);
+    #[cfg(feature = "dht")]
+    if dht_policy.is_on() {
+        builder = id_sync::dht::with_lookup(&dht_policy, builder, id_sync::dht::mainline());
+    }
+    #[cfg(not(feature = "dht"))]
+    if dht_policy.is_on() {
+        warn!(
+            "--dht was requested, but `id` was compiled without the optional `dht` feature; DHT lookup is not active"
+        );
+    }
     if iroh_port != 0 {
         builder = builder.bind_addr(std::net::SocketAddrV4::new(
             Ipv4Addr::UNSPECIFIED,
@@ -1099,11 +1001,6 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         ))?;
     }
     let endpoint = builder.bind().await?;
-    let mdns_handle = if discovery_mode.mdns_enabled {
-        Some(discovery_wiring::attach_mdns_lookup_with_pump(&endpoint, gossip_enabled).await?)
-    } else {
-        None
-    };
 
     // Do not announce readiness before the endpoint is reachable through
     // its home relay (#3028). The wait is bounded and non-fatal: a dead
@@ -1199,18 +1096,13 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // Without the store there is no document source to index, so blob reads stay
     // ungated this run — push-only, as before — and serve says so at startup.
     #[cfg(feature = "web")]
-    let mut blob_gate_reference_ready = false;
-    #[cfg(feature = "web")]
     let blob_gate: Option<Arc<crate::blob_gate::RefreshingWorlds>> = match &event_events {
         Some(events) => {
             // A failed first build has no previous fold to keep: the gate
             // starts empty — fail-closed, as before — and the refresh task
             // below retries on its cadence (#13821).
             let folded = match build_blob_gate(events, &store_handle, &groups_log).await {
-                Ok(folded) => {
-                    blob_gate_reference_ready = true;
-                    folded
-                }
+                Ok(folded) => folded,
                 Err(error) => {
                     tracing::error!(
                         "blob gate: initial build failed: {error:#}; \
@@ -1232,36 +1124,6 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         warn!(
             "blob gate (#173): inactive — the event store is only opened with the web UI, \
              so blob reads are not membership-checked this run"
-        );
-    }
-    #[cfg(feature = "web")]
-    if let Some(max_bytes) = blob_cache_max_bytes {
-        match (
-            blob_lru.as_ref(),
-            blob_gate.as_ref(),
-            blob_gate_reference_ready,
-            ephemeral,
-        ) {
-            (Some(_), Some(gate), true, false) => {
-                if gc_worlds.set(Arc::clone(gate)).is_err() {
-                    warn!("blob LRU: could not publish the initial blob-reference snapshot");
-                } else {
-                    status!(
-                        "blob cache LRU: enabled (untagged fetched-blob cap {max_bytes} bytes); Iroh tags are outside the cap, and world-referenced untagged blobs may be retained over it"
-                    );
-                }
-            }
-            (_, _, _, true) => status!("blob cache LRU: disabled for ephemeral storage"),
-            (None, _, _, _) => {
-                status!("blob cache LRU: disabled; its use-state file could not be loaded")
-            }
-            _ => warn!("blob cache LRU: disabled; a valid blob-reference index is unavailable"),
-        }
-    }
-    #[cfg(not(feature = "web"))]
-    if blob_cache_max_bytes.is_some() {
-        warn!(
-            "blob cache LRU: configured but disabled because this build has no blob-gate reference index"
         );
     }
 
@@ -1297,17 +1159,14 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     let blobs = match &blob_gate {
         Some(gate) => BlobsProtocol::new(
             &store_handle,
-            Some(
-                crate::blob_gate::blob_events_with_blocks_and_range_budgets_and_activity(
-                    Arc::clone(gate),
-                    crate::blob_gate::BlobPolicy::default(),
-                    access.clone(),
-                    None,
-                    local_readers,
-                    blob_range_budgets,
-                    blob_lru.as_ref().map(blob_retention::BlobLru::observer),
-                ),
-            ),
+            Some(crate::blob_gate::blob_events_with_blocks_and_range_budgets(
+                Arc::clone(gate),
+                crate::blob_gate::BlobPolicy::default(),
+                access.clone(),
+                None,
+                local_readers,
+                blob_range_budgets,
+            )),
         ),
         None => BlobsProtocol::new(
             &store_handle,
@@ -1664,10 +1523,6 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         );
         lists
     };
-    let journal_gossip = journal_gossip_store
-        .as_deref()
-        .map(|path| journal_gossip_protocol(path, &journal_gossip_journals))
-        .transpose()?;
     let router_builder = Router::builder(endpoint.clone())
         .accept(META_ALPN, meta)
         .accept(BLOBS_ALPN, blobs)
@@ -1675,12 +1530,6 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         .accept(iroh_docs::net::ALPN, docs.clone());
     let router_builder = match optional_protocol {
         Some((alpn, handler)) => router_builder.accept(alpn, handler),
-        None => router_builder,
-    };
-    let router_builder = match journal_gossip {
-        Some(protocol) => {
-            router_builder.accept(id_sync::journal_gossip_net::JOURNAL_GOSSIP_ALPN, protocol)
-        }
         None => router_builder,
     };
     #[cfg(feature = "web")]
@@ -1783,8 +1632,6 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         }
         None => router_builder,
     };
-    let (router_builder, _announcements) =
-        id_sync::dht::directory::install(router_builder, &key, dht_policy.is_on()).await?;
     let router = router_builder.spawn();
     info!("serve startup: router spawned (#190 breadcrumb)");
 
@@ -1838,9 +1685,29 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
         })
     });
 
-    let mdns_bridge = if gossip_enabled {
+    if gossip_enabled {
         let config = resolved_defaults;
+
+        let dtt_topic_id = TopicId::new(config.topic.clone());
+
+        // Convert iroh SecretKey to ed25519-dalek types for RecordPublisher
         let dalek_signing_key = ed25519_dalek::SigningKey::from_bytes(&key.to_bytes());
+
+        let record_publisher = RecordPublisher::new(
+            dtt_topic_id,
+            dalek_signing_key,
+            None,
+            config.topic_secret.clone(),
+            distributed_topic_tracker::Config::default(),
+        );
+
+        // Join gossip topic with auto-discovery (non-blocking)
+        let gossip_topic = gossip
+            .subscribe_and_join_with_auto_discovery_no_wait(record_publisher)
+            .await?;
+        let (sender, receiver) = gossip_topic.split().await?;
+
+        // Join bootstrap peers (both defaults and CLI-provided, already merged)
         let bootstrap_node_ids: Vec<EndpointId> = config
             .bootstrap
             .iter()
@@ -1851,19 +1718,10 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
                 })
             })
             .collect();
-        // Avoid leaking queries to DTT's hardcoded public Mainline seeds when
-        // an operator pinned ID_PUBLIC_RELAY (directory::install still uses dht_policy).
-        let (sender, receiver, backend) = discovery_wiring::subscribe_gossip_with_policy(
-            &gossip,
-            &config.topic,
-            &config.topic_secret,
-            dalek_signing_key,
-            bootstrap_node_ids,
-            &relay_dht_guard.gossip_dht_policy,
-        )
-        .await?;
-        let bridge = mdns_handle
-            .map(|mdns| discovery_wiring::spawn_mdns_gossip_bridge(mdns, node_id, sender.clone()));
+        if !bootstrap_node_ids.is_empty() {
+            info!("joining {} bootstrap peer(s)", bootstrap_node_ids.len());
+            sender.join_peers(bootstrap_node_ids, None).await?;
+        }
 
         // Spawn background gossip task
         let gossip_peer_discovery = peer_discovery.clone();
@@ -1888,17 +1746,8 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             .await;
         });
 
-        status!(
-            "peers: gossip enabled (topic: {}, backend: {:?}, mdns: {}, dht: {})",
-            config.topic,
-            backend,
-            discovery_mode.mdns_enabled,
-            dht_policy.is_on()
-        );
-        bridge
-    } else {
-        None
-    };
+        status!("peers: gossip enabled (topic: {})", config.topic);
+    }
 
     let serve_node_id = router.endpoint().id();
     let bound_addrs = router.endpoint().bound_sockets();
@@ -2007,14 +1856,6 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     }
     if !gossip_enabled {
         status!("peers: disabled");
-        status!(
-            "dht: {}",
-            if dht_policy.is_on() {
-                "enabled"
-            } else {
-                "disabled"
-            }
-        );
     }
     if no_mdns {
         status!("mdns: disabled");
@@ -2161,7 +2002,7 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
             )
             .await?;
             surface.default_home().set_native_app_executor(Arc::new(
-                protocols::ServeNativeAppExecutor::load(&apps_root),
+                protocols::ServeNativeAppExecutor::from_discovered(&app_discovery.apps),
             ));
             if let Some((gemini_addr, gemini_fp)) = protocol_listeners.gemini_tofu_pin() {
                 surface.default_home().seed_tofu_pin_if_absent(
@@ -2433,9 +2274,6 @@ async fn cmd_serve_inner<H: ProtocolHandler>(
     // normal shutdown path below lets `store.shutdown()` drain and
     // commit the pending batch first.
     wait_for_shutdown_signal().await?;
-    if let Some(bridge) = mdns_bridge {
-        bridge.shutdown();
-    }
     remove_serve_lock(serve_lock).await?;
     router.shutdown().await?;
     #[cfg(feature = "web")]
@@ -2578,7 +2416,8 @@ mod tests {
 
         // Oracle: a durable terminal tombstone removes the name from scoped
         // discovery while retaining the journal for audit/retention.
-        record_world_tombstone(&scoped.join("ours"), "ours", Some("eu"), 1_700_000_100).unwrap();
+        record_world_tombstone(&scoped.join("ours"), "ours", Some("eu"), 1_700_000_100)
+            .unwrap();
         assert!(!world_visible(root.path(), "ours", Some("eu")));
         assert!(visible_worlds(root.path(), Some("eu")).is_empty());
 
@@ -3183,90 +3022,6 @@ mod tests {
             } else {
                 assert_eq!(fired.len(), 1);
                 assert!(matches!(fired[0].1, Warning::Churn { readds: 4 }));
-            }
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn serve_group_warnings_isolate_churn_for_a_device_shared_by_two_groups() {
-        use id_events::groups::Role;
-
-        let dir = serve_test_dir("churn-two-groups");
-        let path = dir.join(GROUPS_FILE_NAME);
-        let group_a = group_log_with_members(&dir, 2);
-        let group_b = group_log_with_members(&dir, 3);
-        assert_ne!(group_a, group_b);
-        let author: GroupKey = [1; 32];
-        let device: GroupKey = [200; 32];
-        let mut log = GroupLog::open(&path).unwrap();
-        let mut watcher = GroupWarningWatcher::new();
-
-        for group in [group_a, group_b] {
-            log.device_add(author, group, device, Role::Read).unwrap();
-        }
-        assert!(evaluate_group_warnings(&mut watcher, &path, 1_000).is_empty());
-
-        for (i, group) in [group_a, group_b, group_a, group_b, group_a, group_b]
-            .into_iter()
-            .enumerate()
-        {
-            log.device_revoke(author, group, device).unwrap();
-            log.device_add(author, group, device, Role::Read).unwrap();
-            let fired = evaluate_group_warnings(&mut watcher, &path, 1_001 + i as u64);
-            assert!(fired.is_empty(), "re-adds leaked across groups: {fired:?}");
-        }
-
-        for (i, group) in [group_b, group_a].into_iter().enumerate() {
-            log.device_revoke(author, group, device).unwrap();
-            log.device_add(author, group, device, Role::Read).unwrap();
-            let fired = evaluate_group_warnings(&mut watcher, &path, 1_010 + i as u64);
-            assert_eq!(fired.len(), 1);
-            assert_eq!(fired[0].0, group);
-            assert!(matches!(fired[0].1, Warning::Churn { readds: 4 }));
-        }
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn serve_group_warnings_discard_readd_counts_when_log_shrinks() {
-        use id_events::groups::Role;
-
-        let dir = serve_test_dir("churn-restore");
-        let path = dir.join(GROUPS_FILE_NAME);
-        let group = group_log_with_members(&dir, 2);
-        let author: GroupKey = [1; 32];
-        let device: GroupKey = [200; 32];
-        let mut log = GroupLog::open(&path).unwrap();
-        let mut watcher = GroupWarningWatcher::new();
-
-        log.device_add(author, group, device, Role::Read).unwrap();
-        let restored_bytes = std::fs::read(&path).unwrap();
-        assert!(evaluate_group_warnings(&mut watcher, &path, 1_000).is_empty());
-
-        for _ in 0..3 {
-            log.device_revoke(author, group, device).unwrap();
-            log.device_add(author, group, device, Role::Read).unwrap();
-        }
-        assert!(evaluate_group_warnings(&mut watcher, &path, 1_001).is_empty());
-
-        drop(log);
-        std::fs::write(&path, restored_bytes).unwrap();
-        assert!(evaluate_group_warnings(&mut watcher, &path, 1_002).is_empty());
-
-        let mut log = GroupLog::open(&path).unwrap();
-        for cycle in 0..4_u64 {
-            log.device_revoke(author, group, device).unwrap();
-            log.device_add(author, group, device, Role::Read).unwrap();
-            let fired = evaluate_group_warnings(&mut watcher, &path, 1_003 + cycle);
-            if cycle < 3 {
-                assert!(
-                    fired.is_empty(),
-                    "discarded history counted after restore: {fired:?}"
-                );
-            } else {
-                assert_eq!(fired, vec![(group, Warning::Churn { readds: 4 })]);
             }
         }
         let _ = std::fs::remove_dir_all(&dir);

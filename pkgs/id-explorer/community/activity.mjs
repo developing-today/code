@@ -21,17 +21,10 @@ function el(tag, text, attrs = {}) {
 }
 
 function link(href, text) {
-  let external = false;
-  try {
-    const parsed = new URL(href, location.origin);
-    external = parsed.origin !== location.origin || !parsed.pathname.startsWith("/try/");
-  } catch {
-    external = !String(href || "").startsWith("/try/");
-  }
-  return el("a", text, external ? {href, target:"_blank", rel:"noopener noreferrer"} : {href});
+  return el("a", text, {href, target:"_blank", rel:"noopener noreferrer"});
 }
 
-function row(item, origin, showRoom, showSubject, profiles) {
+function row(item, origin, showRoom, showSubject) {
   const {room, id, actor, target} = item;
   if (typeof room !== "string" || !roomName.test(room) || !graphId.test(id) || typeof actor !== "string" ||
       !Number.isSafeInteger(item.created)) throw new Error("Invalid feed entry");
@@ -44,11 +37,7 @@ function row(item, origin, showRoom, showSubject, profiles) {
   filter.onclick = () => showRoom(room);
   const date = new Date(item.created);
   const by = actor.length > 22 ? actor.slice(0, 7) + "…" + actor.slice(-9) : actor;
-  // A bridged Explorer feed has no Launchpad viewer. Do not turn a
-  // public feed into a lookup against a different account or host.
-  const person = profiles && /^u-[0-9a-f]{64}$/.test(actor)
-    ? profiles.personBadge(actor, undefined) : el("bdi", /^u-[0-9a-f]{64}$/.test(actor)?"Member":by);
-  meta.append(filter, person, el("time", dates.format(date), {datetime:date.toISOString()}));
+  meta.append(filter, el("bdi", by, {title:actor}), el("time", dates.format(date), {datetime:date.toISOString()}));
   const tags = [item.category, item.replyTo && "Reply", item.image && "Image", item.quote && "Quote"].filter(Boolean);
   if (tags.length) meta.append(el("span", tags.join(" · ")));
   const open = link(origin + path);
@@ -112,7 +101,7 @@ function mount(button) {
   dialog.append(top, recents, el("h3", "Public activity"), form, subject, status, list, pager);
   document.body.append(dialog);
 
-  let pending, people;
+  let pending;
   // Retain only numeric cursors while paging. Back and Refresh read fresh data.
   let cursors, next;
   function clear() {
@@ -165,7 +154,7 @@ function mount(button) {
       });
       if (pending !== request || !dialog.open || !enabled()) return;
       if (mine && (response.status === 401 || response.status === 403)) {
-        status.replaceChildren(link("/try/store/?signin=1", "Sign in on Launchpad"), " then refresh to see your public activity.");
+        status.replaceChildren(link("/try/store/?signin=1", "Sign in on Launchpad ↗"), " then refresh to see your public activity.");
         return;
       }
       if (!response.ok) throw new Error("Unavailable feed");
@@ -173,10 +162,7 @@ function mount(button) {
       if (pending !== request || !dialog.open || !enabled()) return;
       if (!Array.isArray(page.items) || page.items.length > pageSize) throw new Error("Invalid feed");
       const origin = response.headers.get("X-ID-Public-Origin") === publicOrigin ? publicOrigin : "";
-      const profiles = launchpad && !origin && document.body.hasAttribute("data-people")
-        ? (people ??= await import("./people.mjs").catch(()=>null)) : null;
-      if (pending !== request || !dialog.open || !enabled()) return;
-      const rows = page.items.map(item => row(item, origin, showRoom, launchpad && showSubject, profiles));
+      const rows = page.items.map(item => row(item, origin, showRoom, launchpad && showSubject));
       list.replaceChildren(...rows);
       list.scrollTop = 0;
       cursors = pages;
@@ -185,7 +171,7 @@ function mount(button) {
       older.disabled = !Number.isSafeInteger(next) || next <= 0 ||
         (pages.length > 0 && next >= pages.at(-1));
       pager.hidden = newer.disabled && older.disabled;
-      status.textContent = rows.length ? "Page " + (pages.length + 1) + " · Newest first" :
+      status.textContent = rows.length ? "Page " + (pages.length + 1) + " · Newest first · Opens in a new tab" :
         !older.disabled ? "No matches in this range. Choose Older to keep looking." :
         pages.length ? "No older activity." : "No public activity here yet.";
       if (paging && rows.length) list.focus();
@@ -256,7 +242,6 @@ function mount(button) {
     dialog.close();
   });
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden && dialog.open && launchpad && enabled() && list.querySelector(".id-person")) people?.refreshPeople();
     if (document.hidden && dialog.open && feed.value === "mine") {
       clear();
       status.textContent = "Refresh to see the current account’s public activity.";

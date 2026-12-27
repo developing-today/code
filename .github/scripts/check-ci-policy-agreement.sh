@@ -58,12 +58,10 @@ REGISTRY=(
   "map-build.yml|map build|nightly"
   "mcpx-nixbuild.yml|mcpx nix build|nightly"
   "pmo-contract-conformance.yml|pmo-contract-conformance|nightly"
-  "fleet-delivery.yml|fleet-delivery|main,nightly,manual"
 )
 
 # Sanctioned push exceptions: workflows whose non-main push trigger is
-# sanctioned by name in ci-policy.md. The payment exception is checked
-# separately against its entire push block (#32587).
+# sanctioned by name in ci-policy.md. Exactly one entry:
 # rebuild-flake-lock.yml is not CI — it is the automation half of the
 # laptop repo-keeper handoff (#12520), and a push to rebuild/** is its
 # input mechanism (sanction recorded in ci-policy.md, 2026-12-01,
@@ -72,7 +70,6 @@ REGISTRY=(
 # non-main push still fails.
 SANCTIONED_PUSH_EXCEPTIONS=(
   "rebuild-flake-lock.yml"
-  "id-payment-fuzz.yml"
 )
 
 # Waivers: workflow-file|tier-leg|phase issue. Each waiver records a
@@ -872,14 +869,15 @@ if [ ! -f "$POLICY" ]; then
   exit 1
 fi
 
-# treefmt can change YAML quote style. Match only a complete path entry,
-# never a substring of a comment or a broader glob.
-has_path_entry() {
+# treefmt can change YAML quote style. Match only a complete path entry
+# in the roster guard, never a substring of a comment or a broader glob.
+has_roster_path() {
   grep -Fxq -e "      - '$2'" -e "      - \"$2\"" "$1"
 }
 
-# Automatic CI remains main-only except for the named id-docs roster guard
-# and deploy-list signal. Both pull_request triggers have exact path allowlists.
+# Automatic CI remains main-only except for the named id-docs roster guard:
+# its pull_request trigger is restricted by workflow path filters and enforced
+# again by scripts/docs-check/tests/test_workflows.py.
 for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
   [ -f "$wf" ] || continue
   if grep -Eq "^[\"']?on[\"']?:.*[{&*]" "$wf"; then
@@ -888,58 +886,8 @@ for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
   fi
   triggers="$(triggers_of "$wf")"
   if printf '%s\n' "$triggers" | grep -Eq '^(pull_request.*|merge_group)$'; then
-    allowed=0
-    if [ "$(basename "$wf")" = "id-docs.yml" ] && printf '%s\n' "$triggers" | grep -qx pull_request && ! printf '%s\n' "$triggers" | grep -Eq '^(pull_request_target|pull_request_review.*|merge_group)$' && has_path_entry "$wf" "pkgs/id/apps/**/app.toml" && has_path_entry "$wf" "pkgs/id/book/reference/app-roster.md"; then
-      allowed=1
-    fi
-    if [ "$(basename "$wf")" = "deploy-flake-checks.yml" ] && printf '%s\n' "$triggers" | grep -qx pull_request && ! printf '%s\n' "$triggers" | grep -Eq '^(pull_request_target|pull_request_review.*|merge_group)$' && has_path_entry "$wf" "pkgs/deploy/**" && has_path_entry "$wf" "lib/default.nix" && has_path_entry "$wf" "pkgs/pm-aggregator/package.nix" && has_path_entry "$wf" "pkgs/pm-projector/package.nix" && has_path_entry "$wf" ".github/workflows/deploy-flake-checks.yml"; then
-      allowed=1
-    fi
-    if [ "$allowed" -ne 1 ]; then
-      printf '::error::PR-derived trigger forbidden outside the path-limited id-docs and deploy-flake-checks exceptions: %q\n' "$wf"
-      fail=1
-    fi
-  fi
-  if [[ $(basename "$wf") == id-payment-fuzz.yml ]]; then
-    # Guard against wider filters and silently removing the gate.
-    actual="$(awk '/^  push:/ {p=1} /^  workflow_dispatch:/ {p=0} p {print}' "$wf")"
-    expected="$(
-      cat <<'PAYMENTS'
-  push:
-    branches: ["**"]
-    paths:
-      - "pkgs/id-explorer/src/payments/**"
-      - "pkgs/id-explorer/src/named-release.mjs"
-      - "pkgs/id-explorer/src/realms-release.ts"
-      - "pkgs/id-explorer/src/storage-allowances.mjs"
-      - "pkgs/id-explorer/src/storage-host.mjs"
-      - "pkgs/id-explorer/src/storage-usage.mjs"
-      - "pkgs/id-explorer/player/isolation/conditions.mjs"
-      - "pkgs/id-explorer/player/isolation/condition-wallet.mjs"
-      - "pkgs/id-explorer/player/isolation/payment-consent.mjs"
-      - "pkgs/id-explorer/player/isolation/purchase-view.mjs"
-      - "pkgs/id-explorer/player/isolation/storage-view.mjs"
-      - "pkgs/id-explorer/test/condition-wallet.test.mjs"
-      - "pkgs/id-explorer/test/contract-view-browser.mjs"
-      - "pkgs/id-explorer/test/named-release.test.mjs"
-      - "pkgs/id-explorer/test/phase-view-browser.mjs"
-      - "pkgs/id-explorer/test/purchase-view-browser.mjs"
-      - "pkgs/id-explorer/test/storage-allowances.test.mjs"
-      - "pkgs/id-explorer/test/storage-host.test.mjs"
-      - "pkgs/id-explorer/test/storage-usage.test.mjs"
-      - "pkgs/id-explorer/test/storage-view-browser.mjs"
-      - "pkgs/id-explorer/test/payment*.mjs"
-      - "pkgs/id-explorer/test/payments/**"
-      - "pkgs/id-explorer/test/payment-fuzz/**"
-      - ".github/workflows/id-payment-fuzz.yml"
-      - ".github/scripts/id-payment-*.sh"
-      - ".github/scripts/id-payment-scope.py"
-      - ".github/actions/id-payment-revision/action.yml"
-PAYMENTS
-    )"
-    if [[ $actual != "$expected" ]] || ! grep -qF 'id-payment-fuzz.yml' "$POLICY" ||
-      ! printf '%s\n' "$triggers" | grep -qx push; then
-      printf '::error::Expected the exact #32587 payment push trigger: %q\n' "$wf"
+    if [ "$(basename "$wf")" != "id-docs.yml" ] || ! printf '%s\n' "$triggers" | grep -qx pull_request || printf '%s\n' "$triggers" | grep -Eq '^(pull_request_target|pull_request_review.*|merge_group)$' || ! has_roster_path "$wf" "pkgs/id/apps/**/app.toml" || ! has_roster_path "$wf" "pkgs/id/book/reference/app-roster.md"; then
+      printf '::error::PR-derived trigger forbidden outside the path-limited id-docs roster guard: %q\n' "$wf"
       fail=1
     fi
   fi

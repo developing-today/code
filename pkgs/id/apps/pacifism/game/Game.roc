@@ -3,8 +3,6 @@ import lib.RocJson
 import lib.Screen
 import sprites.Sprites
 import studio.App
-import lib.RocText
-import rng.Rng
 
 # Pacifism / Shepard: deterministic fixed-point Geometry Wars Pacifism arena.
 #
@@ -19,10 +17,7 @@ import rng.Rng
 #   - Passing through the gate beam detonates nearby chasers, increments kills
 #     and multiplier, and scores points; touching a gate post or chaser kills
 #     the player (phase = "lost").
-#   - A quarter is won (phase = "won") by reaching its score goal before
-#     dying. Enter/next/rematch then starts the next quarter: new seed,
-#     higher goal, faster and more numerous chasers. "r"/restart replays
-#     the same quarter and seed; "shepard"/"m" toggles herding mode.
+#   - "shepard" toggles Shepard herding mode; "r" restarts cleanly.
 
 Gate : {
     p1x : I64,
@@ -44,8 +39,6 @@ Model : {
     gates : List(Gate),
     chasers : List(Chaser),
     mode : Str,
-    walls : Str,
-    curve : Str,
     phase : Str,
     score : U64,
     multiplier : U64,
@@ -54,9 +47,6 @@ Model : {
     skin_patch : Str,
     pilot : Try(Sprites.Asset, [Missing]),
     theme : Str,
-    paused : Bool,
-    level : U64,
-    notice : Str,
 }
 
 Game := {}.{
@@ -112,8 +102,6 @@ init = |seed| {
             { x: 1650, y: 1000 },
         ],
         mode: "pacifism",
-        walls: "classic",
-        curve: "legacy",
         phase: "playing",
         score: 0,
         multiplier: 1,
@@ -122,28 +110,8 @@ init = |seed| {
         skin_patch: "",
         pilot: Sprites.lookup("hero/pilot"),
         theme: "grove",
-        paused: Bool.False,
-        level: 1,
-        notice: "",
     }
 }
-
-# Quarter goal: the opening gate alone (2250) cannot clear quarter 1,
-# so a win always takes at least a second threaded beam. Each later
-# quarter asks for 2000 more. Level is clamped so a crafted checkpoint
-# cannot ask for an unreachable goal or a negative chaser bonus.
-clamp_level : U64 -> U64
-clamp_level = |level| if level < 1 { 1 } else if level > 9 { 9 } else { level }
-
-goal_score : U64 -> U64
-goal_score = |level| 3000 + (clamp_level(level) - 1) * 2000
-
-goal_left : Model -> U64
-goal_left = |model|
-    if model.score >= goal_score(model.level) { 0 } else { goal_score(model.level) - model.score }
-
-help_text : Str
-help_text = "Thread |, dodge o and *"
 
 # Cosmetic choices are stable names, independent of RNG and control events.
 # Resolve only on load or input. Only custom pilots carry an IDSP1 diff in the checkpoint.
@@ -161,34 +129,12 @@ restored_pilot = |fallback, name| match fallback {
 
 change_pilot : Model -> Model
 change_pilot = |model| match model.pilot {
-    Err(_) => { ..model, notice: "Pilot art unavailable" }
+    Err(_) => model
     Ok(current) => {
         choice = cycle(Sprites.variants(current), current.name)
-        { ..model, skin_patch: "", pilot: Ok(Sprites.skin(current, choice)), notice: "Pilot changed" }
+        { ..model, skin_patch: "", pilot: Ok(Sprites.skin(current, choice)) }
     }
 }
-
-cycle_theme : Model -> Model
-cycle_theme = |model| {
-    theme = cycle(Sprites.themes, model.theme)
-    { ..model, theme: theme, notice: "Palette ${theme}" }
-}
-
-toggle_mode : Model -> Model
-toggle_mode = |model|
-    if model.mode == "shepard" {
-        { ..model, mode: "pacifism", notice: "Pacifism: chasers hunt" }
-    } else {
-        { ..model, mode: "shepard", notice: "Shepard: chasers flee" }
-    }
-
-toggle_pause : Model -> Model
-toggle_pause = |model|
-    if model.paused {
-        { ..model, paused: Bool.False, notice: "Resumed" }
-    } else {
-        { ..model, paused: Bool.True, notice: "Paused - p resumes" }
-    }
 
 cycle : List(Str), Str -> Str
 cycle = |choices, current| {
@@ -196,54 +142,11 @@ cycle = |choices, current| {
     List.get(choices, next) ?? (List.first(choices) ?? current)
 }
 
-# One quarter at a given seed/level, keeping the player's settings.
-# Later quarters open with extra chasers parked on the far edge;
-# quarter 1 is exactly the legacy opening.
-start_run : Model, U64, U64 -> Model
-start_run = |model, seed, level| {
-    fresh = init(seed)
-    extras = List.fold_with_index(
-        List.repeat(0, clamp_level(level) - 1),
-        fresh.chasers,
-        |acc, _, i| List.append(acc, { x: 2600, y: 300 + i.to_i64_wrap() * 200 }),
-    )
-    {
-        ..fresh,
-        chasers: extras,
-        mode: model.mode,
-        walls: model.walls,
-        curve: model.curve,
-        skin_patch: model.skin_patch,
-        pilot: model.pilot,
-        theme: model.theme,
-        level: clamp_level(level),
-    }
-}
-
-# Replay this quarter: same seed, same level, same opening.
 restart : Model -> Model
-restart = |model| start_run(model, model.seed, model.level)
-
-# Next/rematch escalates instead of replaying: fresh seed, one quarter
-# up (higher goal, extra opening chaser, faster spawns and chasers in
-# tick). At the level cap the seed still rotates.
-next_run : Model -> Model
-next_run = |model| start_run(model, model.seed + 1, clamp_level(model.level) + 1)
-
-danger : Model -> Bool
-danger = |model|
-    model.phase == "playing" and List.any(model.chasers, |c| {
-        dx = c.x - model.px
-        dy = c.y - model.py
-        dx * dx + dy * dy <= 300 * 300
-    })
-
-# Lethal posts warn before they kill; safe walls need no warning.
-near_post : Model -> Bool
-near_post = |model|
-    model.phase == "playing" and model.walls == "classic" and List.any(model.gates, |g|
-        (abs_i64(model.px - g.p1x) <= 150 and abs_i64(model.py - g.p1y) <= 150)
-        or (abs_i64(model.px - g.p2x) <= 150 and abs_i64(model.py - g.p2y) <= 150))
+restart = |model| {
+    fresh = init(model.seed)
+    { ..fresh, skin_patch: model.skin_patch, pilot: model.pilot, theme: model.theme }
+}
 
 # The game only permits a custom drawing in its pilot slot. Refused edits
 # leave both the simulation and the previous appearance unchanged.
@@ -272,24 +175,11 @@ update = |model, pid, ev| {
         bytes = Str.to_utf8(ev)
         match RocJson.decode(Str.from_utf8_lossy(bytes)) {
             Ok(event) =>
-                if RocJson.get_string_or(event, "v", "") == "IDSP1" {
+                if string_field(event, "v") == "IDSP1" {
                     install_skin(model, Str.from_utf8_lossy(bytes))
-                } else if pid == 1 and start_action(event) {
-                    # A rule change always begins a run. Never change collision
-                    # behaviour under a pilot with points already on the board.
-                    rule = RocJson.get_string_or(event, "walls", "")
-                    curve = match RocJson.get(event, "curve") {
-                        Err(_) => "legacy"
-                        Ok(RocJson.String(name)) => name
-                        Ok(_) => ""
-                    }
-                    if (rule == "classic" or rule == "safe") and (curve == "legacy" or curve == "ramp-v1") {
-                        fresh = restart(model)
-                        { ..fresh, walls: rule, curve: curve }
-                    } else { model }
-                } else if pid == 0 and RocJson.get_string_or(event, "cap", "") == "time.tick" {
+                } else if pid == 0 and string_field(event, "cap") == "time.tick" {
                     tick(model)
-                } else if pid == 1 and RocJson.get_string_or(event, "cap", "") == "steer" {
+                } else if pid == 1 and string_field(event, "cap") == "steer" {
                     steer(model, i64_field(event, "dx", steer_limit + 1), i64_field(event, "dy", steer_limit + 1))
                 } else {
                     model
@@ -299,45 +189,19 @@ update = |model, pid, ev| {
     } else { handle_input(model, ev) }
 }
 
-# Every alias canonicalises to one action, in any common casing.
-# Exact words are handled here (so restart/next/pause also work while
-# paused or after the run ends); anything else is a key sequence.
-is_alias : Str, List(Str) -> Bool
-is_alias = |word, aliases| List.any(aliases, |alias| alias == word)
-
 handle_input : Model, Str -> Model
 handle_input = |model, ev| {
-    trimmed = RocText.trim(ev)
-    if is_alias(trimmed, ["h", "H", "help", "Help", "HELP", "hint", "Hint", "HINT", "?"]) {
-        { ..model, notice: help_text }
-    } else if is_alias(trimmed, ["m", "M", "mode", "Mode", "MODE", "toggle", "Toggle"]) {
-        toggle_mode(model)
-    } else if is_alias(trimmed, ["shepard", "Shepard", "SHEPARD", "herd", "Herd", "HERD"]) {
-        { ..model, mode: "shepard", notice: "Shepard: chasers flee" }
-    } else if is_alias(trimmed, ["pacifism", "Pacifism", "PACIFISM", "pacifist", "Pacifist"]) {
-        { ..model, mode: "pacifism", notice: "Pacifism: chasers hunt" }
-    } else if is_alias(trimmed, ["c", "C", "pilot", "Pilot", "PILOT", "skin", "Skin"]) {
+    trimmed = trim_ascii(ev)
+    if trimmed == "shepard" or trimmed == "SHEPARD" {
+        { ..model, mode: "shepard" }
+    } else if trimmed == "pacifism" or trimmed == "PACIFISM" {
+        { ..model, mode: "pacifism" }
+    } else if trimmed == "c" or trimmed == "C" {
         change_pilot(model)
-    } else if is_alias(trimmed, ["v", "V", "theme", "Theme", "THEME", "palette", "Palette", "PALETTE"]) {
-        cycle_theme(model)
-    } else if is_alias(trimmed, ["r", "R", "restart", "Restart", "RESTART", "reset", "Reset", "RESET", "replay", "Replay", "REPLAY"]) {
+    } else if trimmed == "v" or trimmed == "V" {
+        { ..model, theme: cycle(Sprites.themes, model.theme) }
+    } else if trimmed == "restart" or trimmed == "reset" {
         restart(model)
-    } else if is_alias(trimmed, ["n", "N", "next", "Next", "NEXT", "rematch", "Rematch", "REMATCH", "again", "Again", "AGAIN"]) {
-        next_run(model)
-    } else if is_alias(trimmed, ["enter", "Enter", "ENTER", "continue", "Continue", "CONTINUE"]) {
-        # Enter is the arcade continue button: it only advances a
-        # finished quarter, never skips one still being played.
-        if model.phase == "playing" { { ..model, notice: "Reach the goal, then Enter" } } else { next_run(model) }
-    } else if is_alias(trimmed, ["p", "P", "pause", "Pause", "PAUSE", "resume", "Resume", "RESUME"]) {
-        if model.phase == "playing" { toggle_pause(model) } else { { ..model, notice: "Run over - Enter or r" } }
-    } else if is_alias(trimmed, ["up", "Up", "UP", "north", "North", "NORTH"]) {
-        apply_key(model, Up)
-    } else if is_alias(trimmed, ["down", "Down", "DOWN", "south", "South", "SOUTH"]) {
-        apply_key(model, Down)
-    } else if is_alias(trimmed, ["left", "Left", "LEFT", "west", "West", "WEST"]) {
-        apply_key(model, Left)
-    } else if is_alias(trimmed, ["right", "Right", "RIGHT", "east", "East", "EAST"]) {
-        apply_key(model, Right)
     } else {
         List.fold(Key.parse(trimmed), model, apply_key)
     }
@@ -345,49 +209,19 @@ handle_input = |model, ev| {
 
 apply_key : Model, Key -> Model
 apply_key = |model, key|
-    if model.paused and model.phase == "playing" {
-        # Flight is frozen, but every button the paused footer shows
-        # (and the cosmetic keys) still works; movement stays a no-op.
+    if model.phase != "playing" {
         match key {
-            Char("p") | Char("P") => toggle_pause(model)
-            Char("r") | Char("R") => restart(model)
-            Char("n") | Char("N") => next_run(model)
-            Char("c") | Char("C") => change_pilot(model)
-            Char("v") | Char("V") => cycle_theme(model)
-            Char("m") | Char("M") => toggle_mode(model)
-            Char("h") | Char("H") => { ..model, notice: help_text }
+            Enter | Char("r") | Char("R") => restart(model)
             _ => model
         }
-    } else if model.phase != "playing" {
-        # Enter/next/rematch escalates to the next quarter; r replays.
-        match key {
-            Enter | Char("n") | Char("N") => next_run(model)
-            Char("r") | Char("R") => restart(model)
-            Char("c") | Char("C") => change_pilot(model)
-            Char("v") | Char("V") => cycle_theme(model)
-            Char("m") | Char("M") => toggle_mode(model)
-            Char("h") | Char("H") => { ..model, notice: help_text }
-            _ => { ..model, notice: "Run over - Enter or r" }
-        }
     } else {
-        # Keyboard flight resolves contact at once, like the stick:
-        # a gate scores and a post or chaser kills on the press,
-        # not up to a tick later. A plain move clears the last notice;
-        # contact replaces it when something happens.
         match key {
-            Up | Char("w") | Char("W") => contact({ ..model, notice: "", py: clamp_i64(model.py - step_size, 0, arena_h - step_size) })
-            Down | Char("s") | Char("S") => contact({ ..model, notice: "", py: clamp_i64(model.py + step_size, 0, arena_h - step_size) })
-            Left | Char("a") | Char("A") => contact({ ..model, notice: "", px: clamp_i64(model.px - step_size, 0, arena_w - step_size) })
-            Right | Char("d") | Char("D") => contact({ ..model, notice: "", px: clamp_i64(model.px + step_size, 0, arena_w - step_size) })
+            Up | Char("w") | Char("W") => { ..model, py: clamp_i64(model.py - step_size, 0, arena_h - step_size) }
+            Down | Char("s") | Char("S") => { ..model, py: clamp_i64(model.py + step_size, 0, arena_h - step_size) }
+            Left | Char("a") | Char("A") => { ..model, px: clamp_i64(model.px - step_size, 0, arena_w - step_size) }
+            Right | Char("d") | Char("D") => { ..model, px: clamp_i64(model.px + step_size, 0, arena_w - step_size) }
             Char("r") | Char("R") => restart(model)
-            Char("n") | Char("N") => next_run(model)
-            Char("p") | Char("P") => toggle_pause(model)
-            Char("c") | Char("C") => change_pilot(model)
-            Char("v") | Char("V") => cycle_theme(model)
-            Char("m") | Char("M") => toggle_mode(model)
-            Char("h") | Char("H") => { ..model, notice: help_text }
-            Enter => { ..model, notice: "Reach the goal, then Enter" }
-            _ => { ..model, notice: "No such button - press h" }
+            _ => model
         }
     }
 
@@ -396,7 +230,7 @@ apply_key = |model, key|
 # the same distance budget as a cardinal movement.
 steer : Model, I64, I64 -> Model
 steer = |model, dx, dy|
-    if model.phase != "playing" or model.paused or (dx == 0 and dy == 0) {
+    if model.phase != "playing" or (dx == 0 and dy == 0) {
         model
     } else if dx < 0 - steer_limit or dx > steer_limit or dy < 0 - steer_limit or dy > steer_limit {
         model
@@ -419,51 +253,30 @@ contact = |model| {
         or (abs_i64(model.px - g.p2x) <= post_hit_r and abs_i64(model.py - g.p2y) <= post_hit_r))
     hit_chaser = List.any(model.chasers, |c|
         abs_i64(model.px - c.x) <= chaser_hit_r and abs_i64(model.py - c.y) <= chaser_hit_r)
-    if hit_chaser {
-        { ..model, phase: "lost", notice: "Caught by a chaser!" }
-    } else if hit_post and model.walls == "classic" {
-        { ..model, phase: "lost", notice: "Hit a lethal post!" }
-    } else {
-        scored = resolve_gates(model)
-        # Hazards above outrank the goal: dying on the winning press
-        # is still a loss. A legacy endless save already past the
-        # goal clears its quarter on the next contact, not on load.
-        if scored.score >= goal_score(scored.level) {
-            { ..scored, phase: "won", notice: "Quarter clear!" }
-        } else {
-            scored
-        }
-    }
+    if hit_post or hit_chaser { { ..model, phase: "lost" } } else { resolve_gates(model) }
 }
 
 tick : Model -> Model
 tick = |model|
-    if model.phase != "playing" or model.paused {
+    if model.phase != "playing" {
         model
     } else {
         after_gates = contact(model)
-        if after_gates.phase != "playing" {
+        if after_gates.phase == "lost" {
             { ..after_gates, ticks: after_gates.ticks + 1 }
         } else {
+            moved_chasers = List.map(after_gates.chasers, |c| move_chaser(c, after_gates.px, after_gates.py, after_gates.mode))
+            r1 = xorshift(after_gates.rng)
             next_ticks = after_gates.ticks + 1
-            # Quarter escalation on top of the curve: +3 chase speed
-            # per quarter. Quarter 1 keeps the legacy speed exactly.
-            level = clamp_level(after_gates.level)
-            speed = chaser_speed(after_gates.curve, next_ticks) + (level - 1).to_i64_wrap() * 3
-            moved_chasers = List.map(after_gates.chasers, |c| move_chaser(c, after_gates.px, after_gates.py, after_gates.mode, speed))
-            r1 = Rng.step(after_gates.rng)
-            base_delay = spawn_delay(after_gates.curve, next_ticks)
-            delay = if level >= 4 { 2 } else if level >= 2 and base_delay > 3 { base_delay - 1 } else { base_delay }
             spawned =
-                if next_ticks % delay == 0 and List.len(moved_chasers) < 15 + level {
+                if next_ticks % 4 == 0 and List.len(moved_chasers) < 16 {
                     cx = ((r1 % 28) * 100 + 100).to_i64_wrap()
                     cy = if (r1 / 28) % 2 == 0 { 100 } else { arena_h - 100 }
                     List.append(moved_chasers, { x: cx, y: cy })
                 } else {
                     moved_chasers
                 }
-            notice = if List.len(spawned) > List.len(moved_chasers) { "New chaser inbound!" } else { after_gates.notice }
-            { ..after_gates, rng: r1, chasers: spawned, ticks: next_ticks, notice: notice }
+            { ..after_gates, rng: r1, chasers: spawned, ticks: next_ticks }
         }
     }
 
@@ -499,8 +312,8 @@ resolve_gates = |model|
                 mult_gain = if blasted > 0 { blasted } else { 1 }
                 new_mult = acc.multiplier + mult_gain
                 points = (blasted * 100 + 50) * new_mult
-                r1 = Rng.step(acc.rng)
-                r2 = Rng.step(r1)
+                r1 = xorshift(acc.rng)
+                r2 = xorshift(r1)
                 gx = 400 + ((r1 % 22) * 100).to_i64_wrap()
                 gy = 400 + ((r2 % 12) * 100).to_i64_wrap()
                 next_gate = { p1x: gx, p1y: gy - 200, p2x: gx, p2y: gy + 200 }
@@ -512,35 +325,15 @@ resolve_gates = |model|
                     kills: acc.kills + blasted,
                     multiplier: new_mult,
                     score: acc.score + points,
-                    notice: if blasted == 0 {
-                        "Gate +${points.to_str()}! no blast"
-                    } else {
-                        "Gate +${points.to_str()}! ${blasted.to_str()} blasted"
-                    },
                 }
             } else {
                 { ..acc, gates: List.append(acc.gates, g) }
             },
     )
 
-# A new run begins at 40% chase speed, reaches the old cadence after
-# ten seconds and the old top speed at eighteen seconds of game time.
-chaser_speed : Str, U64 -> I64
-chaser_speed = |curve, ticks| {
-    if curve == "ramp-v1" and ticks < 180 {
-        14 + ticks.to_i64_wrap() * 21 / 180
-    } else { 35 }
-}
-
-spawn_delay : Str, U64 -> U64
-spawn_delay = |curve, ticks| {
-    if curve != "ramp-v1" or ticks > 100 { 4 }
-    else if ticks <= 40 { 12 }
-    else { 8 }
-}
-
-move_chaser : Chaser, I64, I64, Str, I64 -> Chaser
-move_chaser = |c, px, py, mode, speed| {
+move_chaser : Chaser, I64, I64, Str -> Chaser
+move_chaser = |c, px, py, mode| {
+    speed = 35
     dx = px - c.x
     dy = py - c.y
     dir_sign =
@@ -565,6 +358,14 @@ clamp_i64 = |v, lo, hi| if v < lo { lo } else if v > hi { hi } else { v }
 abs_i64 : I64 -> I64
 abs_i64 = |v| if v < 0 { 0 - v } else { v }
 
+xorshift : U64 -> U64
+xorshift = |state| {
+    s = if state == 0 { 88172645463325252 } else { state }
+    a = U64.bitwise_xor(s, U64.shl_wrap(s, 13))
+    b = U64.bitwise_xor(a, U64.shr_zf_wrap(a, 7))
+    U64.bitwise_xor(b, U64.shl_wrap(b, 17))
+}
+
 # --- rendering -------------------------------------------------------------
 
 plain : { fg : U8, bg : U8, bold : Bool }
@@ -581,10 +382,8 @@ layout = |model, width, height| {
     below = !beside and height >= 40
     cols = if beside { 68 } else { 40 }
     rows = if below { 40 } else { 22 }
-    title = if model.mode == "shepard" { "SHEPARD" } else { "PACIFISM" }
-    hud = "Q${clamp_level(model.level).to_str()} ${title} ${model.score.to_str()}/${goal_score(model.level).to_str()} x${model.multiplier.to_str()} K${model.kills.to_str()}"
+    hud = "PACIFISM[${model.mode}] SCORE ${model.score.to_str()} x${model.multiplier.to_str()} K${model.kills.to_str()}"
     s0 = Screen.put_text(Screen.new(cols, rows), 0, 0, hud, { fg: 51, bg: 0, bold: Bool.True })
-    post_color = if model.walls == "safe" { 51 } else { 196 }
     s1 = List.fold(model.gates, s0, |scr, g| {
         p1x = (g.p1x / 100).to_u64_wrap()
         p1y = 1 + (g.p1y / 100).to_u64_wrap()
@@ -593,8 +392,8 @@ layout = |model, width, height| {
         cx = ((g.p1x + g.p2x) / 200).to_u64_wrap()
         cy = 1 + ((g.p1y + g.p2y) / 200).to_u64_wrap()
         with_beam = Screen.put_text(scr, cx, cy, "|", { fg: 226, bg: 0, bold: Bool.True })
-        with_p1 = Screen.put_text(with_beam, p1x, p1y, "o", { fg: post_color, bg: 0, bold: Bool.True })
-        Screen.put_text(with_p1, p2x, p2y, "o", { fg: post_color, bg: 0, bold: Bool.True })
+        with_p1 = Screen.put_text(with_beam, p1x, p1y, "o", { fg: 196, bg: 0, bold: Bool.True })
+        Screen.put_text(with_p1, p2x, p2y, "o", { fg: 196, bg: 0, bold: Bool.True })
     })
     s2 = List.fold(model.chasers, s1, |scr, c| {
         cx = (c.x / 100).to_u64_wrap()
@@ -604,15 +403,8 @@ layout = |model, width, height| {
     px_col = (model.px / 100).to_u64_wrap()
     py_row = 1 + (model.py / 100).to_u64_wrap()
     s3 = Screen.put_text(s2, px_col, py_row, "@", { fg: 46, bg: 0, bold: Bool.True })
-    foot = if model.phase == "won" { "QUARTER CLEAR! [Enter] next [Restart r]" }
-        else if model.phase == "lost" { "GAME OVER [Enter] rematch [Restart r]" }
-        else if model.paused { "PAUSED [Pause p] [Next n] [Restart r]" }
-        else if danger(model) { "DANGER! [^ w][< a][v s][> d] [Pause p]" }
-        else if near_post(model) { "Near post! [^ w][< a][v s][> d]" }
-        else if List.len(model.chasers) >= 12 { "SWARM ${List.len(model.chasers).to_str()} chasers! [Pause p] [Next n]" }
-        else if model.notice != "" { "${model.notice} [p] [n] [r]" }
-        else { "[^ w][< a][v s][> d] [Pause p] [Next n]" }
-    board = Screen.put_text(side_strip(s3, model), 0, 21, foot, plain)
+    foot = if model.phase == "lost" { "GAME OVER - PRESS R TO RESTART" } else { "WASD move | pass gate | avoid posts" }
+    board = Screen.put_text(s3, 0, 21, foot, plain)
     if beside {
         Screen.render_json(crew_panel(board, model, 40, 2))
     } else if below {
@@ -620,35 +412,6 @@ layout = |model, width, height| {
     } else {
         Screen.render_json(board)
     }
-}
-
-# The arena is 30 columns wide on a 40-column board, so columns 31-39
-# are free in every layout: live goal, every button, and the hint stay
-# on screen even when the footer is carrying a warning or a notice.
-side_strip : Screen, Model -> Screen
-side_strip = |board, model| {
-    warn = if danger(model) { "DANGER!" }
-        else if near_post(model) { "POST!" }
-        else if List.len(model.chasers) >= 12 { "SWARM!" }
-        else { "" }
-    s0 = Screen.put_text(board, 31, 1, "GOAL", plain)
-    s1 = Screen.put_text(s0, 31, 2, goal_score(model.level).to_str(), { fg: 226, bg: 0, bold: Bool.True })
-    s2 = Screen.put_text(s1, 31, 3, "LEFT", plain)
-    s3 = Screen.put_text(s2, 31, 4, goal_left(model).to_str(), { fg: 226, bg: 0, bold: Bool.True })
-    s4 = Screen.put_text(s3, 31, 5, "* x${List.len(model.chasers).to_str()}", plain)
-    s5 = Screen.put_text(s4, 31, 6, warn, { fg: 196, bg: 0, bold: Bool.True })
-    s6 = Screen.put_text(s5, 31, 7, "[wasd]", plain)
-    s7 = Screen.put_text(s6, 31, 8, "[p] pause", plain)
-    s8 = Screen.put_text(s7, 31, 9, "[n] next", plain)
-    s9 = Screen.put_text(s8, 31, 10, "[r] reset", plain)
-    s10 = Screen.put_text(s9, 31, 11, "[h] hint", plain)
-    s11 = Screen.put_text(s10, 31, 12, "[m] mode", plain)
-    s12 = Screen.put_text(s11, 31, 13, "[c] pilot", plain)
-    s13 = Screen.put_text(s12, 31, 14, "[v] theme", plain)
-    s14 = Screen.put_text(s13, 31, 16, "HINT", plain)
-    s15 = Screen.put_text(s14, 31, 17, "thread |", plain)
-    s16 = Screen.put_text(s15, 31, 18, "dodge o/*", plain)
-    Screen.put_text(s16, 31, 19, "hit goal", plain)
 }
 
 crew_panel : Screen, Model, U64, U64 -> Screen
@@ -669,10 +432,7 @@ crew_panel = |board, model, x, y| {
                 Screen.put_row(scr, y + 1 + i, x + 2, cells)
             })
             label = Screen.put_text(art, x + 2, y + 14, "[C] ${pilot.name}", { fg: 51, bg: 0, bold: Bool.True })
-            themed = Screen.put_text(label, x + 2, y + 15, "[V] palette / ${model.theme}", plain)
-            # y + 17 is the panel's bottom border; one free row only.
-            status = if model.notice != "" { model.notice } else { "Q${clamp_level(model.level).to_str()} goal ${model.score.to_str()}/${goal_score(model.level).to_str()}" }
-            Screen.put_text(themed, x + 2, y + 16, status, plain)
+            Screen.put_text(label, x + 2, y + 15, "[V] palette / ${model.theme}", plain)
         }
     }
 }
@@ -681,20 +441,9 @@ crew_panel = |board, model, x, y| {
 
 records : Model -> Str
 records = |model| {
-    outcome = if model.phase == "lost" { "game_over" } else if model.phase == "won" { "won" } else { "in_progress" }
-    rule_label = if model.walls == "safe" { " · Safe walls" } else { "" }
-    initial = [
-        { key: "action", value: RocJson.String("pacifism.start") },
-        { key: "walls", value: RocJson.String(model.walls) },
-    ]
-    run_initial = if model.curve == "ramp-v1" {
-        List.append(initial, { key: "curve", value: RocJson.String(model.curve) })
-    } else { initial }
+    outcome = if model.phase == "lost" { "game_over" } else { "in_progress" }
     encode_or_crash(
         RocJson.Object([
-            # Keep U64 seeds lossless even when a JavaScript host parses the JSON.
-            { key: "seed", value: RocJson.String(model.seed.to_str()) },
-            { key: "initial", value: RocJson.Object(run_initial) },
             { key: "arena_w", value: RocJson.Number(arena_w.to_str()) },
             { key: "arena_h", value: RocJson.Number(arena_h.to_str()) },
             { key: "px", value: RocJson.Number(model.px.to_str()) },
@@ -704,13 +453,7 @@ records = |model| {
             { key: "score", value: RocJson.Number(model.score.to_str()) },
             { key: "multiplier", value: RocJson.Number(model.multiplier.to_str()) },
             { key: "kills", value: RocJson.Number(model.kills.to_str()) },
-            { key: "level", value: RocJson.Number(clamp_level(model.level).to_str()) },
-            { key: "goal", value: RocJson.Number(goal_score(model.level).to_str()) },
-            { key: "goal_left", value: RocJson.Number(goal_left(model).to_str()) },
             { key: "ticks", value: RocJson.Number(model.ticks.to_str()) },
-            { key: "paused", value: RocJson.Bool(model.paused) },
-            { key: "danger", value: RocJson.Bool(danger(model)) },
-            { key: "near_post", value: RocJson.Bool(near_post(model)) },
             { key: "gates_count", value: RocJson.Number(List.len(model.gates).to_str()) },
             { key: "chasers_count", value: RocJson.Number(List.len(model.chasers).to_str()) },
             { key: "gates", value: RocJson.Array(List.map(model.gates, gate_json)) },
@@ -723,7 +466,7 @@ records = |model| {
                     { key: "players", value: RocJson.Array([RocJson.String("pilot")]) },
                     { key: "score", value: RocJson.Number(model.score.to_str()) },
                     { key: "outcome", value: RocJson.String(outcome) },
-                    { key: "summary", value: RocJson.String("Pacifism(${model.mode}) Q${clamp_level(model.level).to_str()} score ${model.score.to_str()}/${goal_score(model.level).to_str()} x${model.multiplier.to_str()} kills=${model.kills.to_str()}${rule_label}") },
+                    { key: "summary", value: RocJson.String("Pacifism(${model.mode}) score ${model.score.to_str()} x${model.multiplier.to_str()} kills=${model.kills.to_str()}") },
                 ]),
             },
         ]),
@@ -731,17 +474,11 @@ records = |model| {
 }
 
 wants : Model -> Str
-wants = |model| if model.paused or model.phase != "playing" {
-    "{}"
-} else {
-    "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
-}
+wants = |_model| "{\"v\":1,\"subscribe\":[\"time.tick:100\"],\"requests\":[]}"
 
 snapshot : Model -> Str
-snapshot = |model| {
-    # Classic is implicit in v1. Omitting the default keeps older checkpoints
-    # byte-identical under the player's canonical round-trip check.
-    fields = [
+snapshot = |model| encode_or_crash(
+    RocJson.Object([
         { key: "v", value: RocJson.Number("1") },
         { key: "seed", value: RocJson.Number(model.seed.to_str()) },
         { key: "rng", value: RocJson.Number(model.rng.to_str()) },
@@ -758,25 +495,8 @@ snapshot = |model| {
         { key: "pilot", value: RocJson.String(pilot_id(model)) },
         { key: "skin_patch", value: RocJson.String(model.skin_patch) },
         { key: "theme", value: RocJson.String(model.theme) },
-    ]
-    saved = if model.walls == "safe" {
-        List.append(fields, { key: "walls", value: RocJson.String(model.walls) })
-    } else { fields }
-    with_curve = if model.curve == "ramp-v1" {
-        List.append(saved, { key: "curve", value: RocJson.String(model.curve) })
-    } else { saved }
-    with_pause = if model.paused {
-        List.append(with_curve, { key: "paused", value: RocJson.Bool(Bool.True) })
-    } else { with_curve }
-    # Quarter 1 with no notice is the legacy checkpoint, byte-identical.
-    with_level = if clamp_level(model.level) > 1 {
-        List.append(with_pause, { key: "level", value: RocJson.Number(clamp_level(model.level).to_str()) })
-    } else { with_pause }
-    with_notice = if model.notice != "" {
-        List.append(with_level, { key: "notice", value: RocJson.String(model.notice) })
-    } else { with_level }
-    encode_or_crash(RocJson.Object(with_notice))
-}
+    ]),
+)
 
 gate_json : Gate -> RocJson
 gate_json = |g| RocJson.Array([
@@ -801,21 +521,18 @@ restore = |text|
                 init(0)
             } else {
                 fresh = init(0)
-                pilot_name = RocJson.get_string_or(doc, "pilot", "")
-                palette_name = RocJson.get_string_or(doc, "theme", "")
-                raw_mode = RocJson.get_string_or(doc, "mode", "")
+                pilot_name = string_field(doc, "pilot")
+                palette_name = string_field(doc, "theme")
+                raw_mode = string_field(doc, "mode")
                 mode = if raw_mode == "shepard" { "shepard" } else { "pacifism" }
-                raw_phase = RocJson.get_string_or(doc, "phase", "")
-                phase = if raw_phase == "lost" { "lost" } else if raw_phase == "won" { "won" } else { "playing" }
-                # Legacy checkpoints have neither field: quarter 1, no notice.
-                raw_notice = RocJson.get_string_or(doc, "notice", "")
-                notice = if Str.count_utf8_bytes(raw_notice) <= 32 { raw_notice } else { "" }
-                gates = List.fold(RocJson.get_array_or(doc, "gates", []), [], |acc, item|
+                raw_phase = string_field(doc, "phase")
+                phase = if raw_phase == "lost" { "lost" } else { "playing" }
+                gates = List.fold(array_field(doc, "gates"), [], |acc, item|
                     match parse_gate(item) {
                         Ok(g) => List.append(acc, g)
                         Err(_) => acc
                     })
-                chasers = List.fold(RocJson.get_array_or(doc, "chasers", []), [], |acc, item|
+                chasers = List.fold(array_field(doc, "chasers"), [], |acc, item|
                     match parse_chaser(item) {
                         Ok(c) => List.append(acc, c)
                         Err(_) => acc
@@ -829,8 +546,6 @@ restore = |text|
                     gates: gates,
                     chasers: chasers,
                     mode: mode,
-                    walls: if RocJson.get_string_or(doc, "walls", "") == "safe" { "safe" } else { "classic" },
-                    curve: if RocJson.get_string_or(doc, "curve", "") == "ramp-v1" { "ramp-v1" } else { "legacy" },
                     phase: phase,
                     score: u64_field(doc, "score", 0),
                     multiplier: u64_field(doc, "multiplier", 1),
@@ -838,11 +553,8 @@ restore = |text|
                     ticks: u64_field(doc, "ticks", 0),
                     pilot: restored_pilot(fresh.pilot, pilot_name),
                     theme: if List.any(Sprites.themes, |name| name == palette_name) { palette_name } else { fresh.theme },
-                    paused: RocJson.get_bool_or(doc, "paused", Bool.False),
-                    level: clamp_level(u64_field(doc, "level", 1)),
-                    notice: notice,
                 }
-                install_skin(restored, RocJson.get_string_or(doc, "skin_patch", ""))
+                install_skin(restored, string_field(doc, "skin_patch"))
             }
     }
 
@@ -886,6 +598,24 @@ encode_or_crash = |value|
         Err(_) => crash "pacifism attempted to encode an invalid JSON value"
     }
 
+field = |value, key|
+    match RocJson.get(value, key) {
+        Ok(found) => found
+        Err(_) => RocJson.Null
+    }
+
+string_field = |value, key|
+    match RocJson.as_string(field(value, key)) {
+        Ok(text) => text
+        Err(_) => ""
+    }
+
+array_field = |value, key|
+    match RocJson.as_array(field(value, key)) {
+        Ok(items) => items
+        Err(_) => []
+    }
+
 parse_u64 : RocJson, U64 -> U64
 parse_u64 = |val, fallback|
     match RocJson.as_number(val) {
@@ -911,10 +641,32 @@ parse_i64 = |val, fallback|
     }
 
 u64_field : RocJson, Str, U64 -> U64
-u64_field = |doc, key, fallback| parse_u64(RocJson.get_or_null(doc, key), fallback)
+u64_field = |doc, key, fallback| parse_u64(field(doc, key), fallback)
 
 i64_field : RocJson, Str, I64 -> I64
-i64_field = |doc, key, fallback| parse_i64(RocJson.get_or_null(doc, key), fallback)
+i64_field = |doc, key, fallback| parse_i64(field(doc, key), fallback)
+
+trim_ascii : Str -> Str
+trim_ascii = |text| {
+    bytes = Str.to_utf8(text)
+    trimmed = trim_end(trim_start(bytes))
+    match Str.from_utf8(trimmed) {
+        Ok(s) => s
+        Err(_) => ""
+    }
+}
+
+trim_start : List(U8) -> List(U8)
+trim_start = |bytes| match List.first(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_start(List.drop_first(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
+
+trim_end : List(U8) -> List(U8)
+trim_end = |bytes| match List.last(bytes) {
+    Ok(b) => if b == 32 or b == 9 or b == 10 or b == 13 { trim_end(List.drop_last(bytes, 1)) } else { bytes }
+    Err(_) => []
+}
 
 # --- tests -----------------------------------------------------------------
 
@@ -992,154 +744,4 @@ expect {
     and restore(snapshot(styled)) == styled
     and update(styled, 1, "r").pilot == styled.pilot
     and records(tick(styled)) == records(tick(p_gate))
-}
-
-# Oracle: replaying a run from its initial walls event preserves stock
-# movement, gate scoring and chaser damage while softening only the posts.
-## The app's replay action is not a host capability. Accept the old tag
-## only when no explicit new action is present.
-start_action = |event| match RocJson.get(event, "action") {
-    Ok(RocJson.String(action)) => action == "pacifism.start"
-    Ok(_) => Bool.False
-    Err(_) => RocJson.get_string_or(event, "cap", "") == "pacifism.start"
-}
-
-expect {
-    rule = "{\"action\":\"pacifism.start\",\"walls\":\"safe\"}"
-    base = init(888)
-    safe = update(base, 1, rule)
-    at_post = { ..safe, px: 1500, py: 800 }
-    at_chaser = { ..safe, px: 1700, py: 900 }
-    scored = tick({ ..safe, px: 1500 })
-    safe.walls == "safe" and safe.rng == base.rng
-    and contact(at_post).phase == "playing" and contact(at_post).score == 0
-    and contact(at_chaser).phase == "lost"
-    and scored.score == p_gate.score and scored.kills == p_gate.kills
-    and restore(snapshot(scored)) == scored
-    and update(scored, 1, "restart") == safe
-    and update(p_gate, 1, rule) == safe
-    and update(base, 1, "{\"action\":null,\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
-    and update(base, 1, "{\"action\":\"\",\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
-    and update(base, 0, rule) == base
-    and update(base, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == safe
-    and update(base, 1, "{\"action\":\"unknown\",\"cap\":\"pacifism.start\",\"walls\":\"safe\"}") == base
-    and update(scored, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"unknown\"}") == scored
-    and update(scored, 1, "{\"cap\":\"pacifism.start\",\"walls\":\"classic\"}") == base
-}
-
-# Replay profile stays with the checkpoint, not the current browser default.
-expect {
-    initial = init(888)
-    gentle = update(initial, 1, "{\"action\":\"pacifism.start\",\"walls\":\"safe\",\"curve\":\"ramp-v1\"}")
-    early = tick(gentle)
-    legacy_early = tick(initial)
-    lead = List.first(early.chasers) ?? { x: 0, y: 0 }
-    legacy_lead = List.first(legacy_early.chasers) ?? { x: 0, y: 0 }
-    gentle.curve == "ramp-v1" and gentle.walls == "safe"
-    and lead.x == 1686 and legacy_lead.x == 1665
-    and Str.contains(records(gentle), "ramp-v1")
-    and restore(snapshot(gentle)) == gentle
-    and update(gentle, 1, "restart") == gentle
-    and !Str.contains(snapshot(initial), "curve")
-}
-
-expect {
-    initial = init(888)
-    empty = { ..initial, gates: [], chasers: [] }
-    gentle = { ..empty, curve: "ramp-v1" }
-    early = tick({ ..gentle, ticks: 3 })
-    first = tick({ ..gentle, ticks: 11 })
-    late = tick({ ..gentle, ticks: 183 })
-    legacy_late = tick({ ..empty, ticks: 183 })
-    List.is_empty(early.chasers)
-    and List.len(first.chasers) == 1
-    and (tick(restore(snapshot(first)))) == tick(first)
-    and late.chasers == legacy_late.chasers and late.rng == legacy_late.rng
-    and chaser_speed("ramp-v1", 180) == chaser_speed("legacy", 180)
-}
-
-# Arcade pass: pause freezes the clock, next rotates the seed, keyboard
-# contact resolves on the press, restart keeps shepard mode.
-expect {
-    start = init(888)
-    paused = update(start, 1, "pause")
-    gated = List.fold(List.repeat("d", 5), start, |m, k| update(m, 1, k))
-    shepard = update(start, 1, "shepard")
-    paused.paused and tick(paused) == paused
-    and update(paused, 1, "d") == paused
-    and restore(snapshot(paused)) == paused
-    and !Str.contains(snapshot(start), "paused")
-    and gated.kills == 4 and gated.score == 2250 and gated.ticks == 0
-    and update(start, 1, "next").seed == 889
-    and update(shepard, 1, "restart").mode == "shepard"
-    and danger({ ..start, chasers: [{ x: 1100, y: 1000 }] })
-    and Str.contains(view(start), "[Pause p]")
-}
-
-# Arcade quarter: the opening gate alone cannot clear the goal, a
-# second score can, Enter/rematch escalates (goal, opening chasers,
-# chase speed, spawn delay), r replays the same quarter, and legacy
-# checkpoints without level/notice load as quarter 1.
-expect {
-    start = init(888)
-    gated = List.fold(List.repeat("d", 5), start, |m, k| update(m, 1, k))
-    won = List.fold(List.repeat("d", 5), { ..start, score: 1000 }, |m, k| update(m, 1, k))
-    rematch = update(start, 1, "Rematch")
-    quarter2 = update(won, 1, "enter")
-    replay = update(won, 1, "r")
-    legacy = restore("{\"v\":1,\"seed\":888,\"rng\":888,\"px\":1000,\"py\":1000,\"gates\":[],\"chasers\":[],\"mode\":\"pacifism\",\"phase\":\"playing\",\"score\":5000,\"multiplier\":1,\"kills\":0,\"ticks\":0,\"pilot\":\"hero/pilot\",\"skin_patch\":\"\",\"theme\":\"grove\"}")
-    fast = tick({ ..rematch, gates: [], chasers: [{ x: 1700, y: 900 }] })
-    lead = List.first(fast.chasers) ?? { x: 0, y: 0 }
-    spawn2 = tick({ ..rematch, gates: [], chasers: [], ticks: 2 })
-    gated.phase == "playing" and goal_left(gated) == 750 and Str.contains(gated.notice, "Gate +2250")
-    and won.phase == "won" and won.score == 3250 and goal_left(won) == 0
-    and Str.contains(view(won), "QUARTER CLEAR") and Str.contains(view(won), "[Enter]")
-    and Str.contains(records(won), "3000")
-    and rematch.seed == 889 and rematch.level == 2 and goal_score(rematch.level) == 5000
-    and List.len(rematch.chasers) == 5
-    and quarter2.level == 2 and quarter2.seed == 889 and quarter2.score == 0
-    and replay.level == 1 and replay.seed == 888 and replay.phase == "playing"
-    and update(rematch, 1, "restart").level == 2
-    and List.len(update(rematch, 1, "restart").chasers) == 5
-    and update(rematch, 1, "next").level == 3
-    and List.len(update(rematch, 1, "next").chasers) == 6
-    and lead.x == 1662
-    and spawn2.ticks == 3 and List.len(spawn2.chasers) == 1
-    and spawn2.notice == "New chaser inbound!"
-    and legacy.level == 1 and legacy.notice == "" and legacy.phase == "playing"
-    and legacy.score == 5000 and contact(legacy).phase == "won"
-    and !Str.contains(snapshot(start), "level") and !Str.contains(snapshot(start), "notice")
-    and restore(snapshot(rematch)) == rematch and restore(snapshot(won)) == won
-    and restore(snapshot(gated)) == gated
-}
-
-# Aliases canonicalise in any casing, paused buttons work, unknown
-# buttons and hazards explain themselves, and the view always shows
-# the live goal, the button strip, the hint, and warnings.
-expect {
-    start = init(888)
-    paused = update(start, 1, "PAUSE")
-    resumed = update(paused, 1, "Resume")
-    restarted = update(paused, 1, "r")
-    near = { ..start, px: 1400, py: 800 }
-    swarm = { ..start, chasers: List.repeat({ x: 2600, y: 100 }, 12) }
-    update(start, 1, "Shepard").mode == "shepard"
-    and update(start, 1, "HERD").mode == "shepard"
-    and update(update(start, 1, "m"), 1, "M").mode == "pacifism"
-    and update(start, 1, "UP").py == 900 and update(start, 1, "north").py == 900
-    and update(start, 1, "East").px == 1100
-    and pilot_id(update(start, 1, "Pilot")) != "hero/pilot"
-    and update(start, 1, "PALETTE").theme != "grove"
-    and paused.paused and !resumed.paused
-    and !restarted.paused and restarted.phase == "playing"
-    and update(start, 1, "help").notice == help_text
-    and update(start, 1, "x").notice == "No such button - press h"
-    and update(start, 1, "enter").notice == "Reach the goal, then Enter"
-    and contact({ ..start, px: 1500, py: 800 }).notice == "Hit a lethal post!"
-    and contact({ ..start, px: 1700, py: 900 }).notice == "Caught by a chaser!"
-    and near_post(near) and Str.contains(view(near), "Near post")
-    and Str.contains(view(swarm), "SWARM")
-    and Str.contains(view(start), "0/3000") and Str.contains(view(start), "[h] hint")
-    and Str.contains(view(start), "thread |") and Str.contains(view(start), "[r] reset")
-    and Str.contains(view({ ..start, chasers: [{ x: 1100, y: 1000 }] }), "DANGER")
 }

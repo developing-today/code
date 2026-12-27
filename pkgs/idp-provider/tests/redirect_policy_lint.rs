@@ -1,13 +1,7 @@
-use idp_provider::redirect_policy_lint::{
-    RedirectKind, RedirectRule, RedirectRuleSpec, lint_redirect,
-};
+use idp_provider::redirect_policy_lint::{lint_redirect, RedirectKind, RedirectRule, RedirectRuleSpec};
 
 fn r(name: &str, kind: RedirectKind, status: u16) -> RedirectRuleSpec {
-    RedirectRuleSpec {
-        name: name.into(),
-        kind,
-        status,
-    }
+    RedirectRuleSpec { name: name.into(), kind, status }
 }
 
 #[test]
@@ -20,11 +14,7 @@ fn mutating_api_307_and_308_pass() {
 fn mutating_api_301_and_302_are_flagged() {
     for st in [301, 302, 303] {
         let f = lint_redirect(&r("a", RedirectKind::MutatingApi, st));
-        assert!(
-            f.iter()
-                .any(|x| x.rule == RedirectRule::MutatingRedirectNot307Or308),
-            "status {st}"
-        );
+        assert!(f.iter().any(|x| x.rule == RedirectRule::MutatingRedirectNot307Or308), "status {st}");
     }
 }
 
@@ -37,10 +27,7 @@ fn form_post_303_passes() {
 fn form_post_non_303_is_flagged() {
     for st in [301, 302, 307, 308] {
         let f = lint_redirect(&r("f", RedirectKind::FormPost, st));
-        assert!(
-            f.iter().any(|x| x.rule == RedirectRule::FormRedirectNot303),
-            "status {st}"
-        );
+        assert!(f.iter().any(|x| x.rule == RedirectRule::FormRedirectNot303), "status {st}");
     }
 }
 

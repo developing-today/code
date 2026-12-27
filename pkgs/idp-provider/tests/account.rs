@@ -44,8 +44,6 @@ const RP_REDIRECT: &str = "http://127.0.0.1:8912/callback";
 const GOOGLE_SUB: &str = "drew-google-sub";
 const PENDING_SUB: &str = "pending-google-sub";
 const REJECT_SUB: &str = "reject-google-sub";
-const LINK_SUB: &str = "link-google-sub";
-const MISMATCH_SUB: &str = "mismatch-google-sub";
 const OWNER_CREDENTIAL: &str = "test-owner-credential";
 const ROLES: [&str; 4] = ["owner", "orchestrator", "agent", "read-only"];
 
@@ -223,11 +221,8 @@ async fn harness() -> Harness {
             format!("google:{GOOGLE_SUB}"),
             format!("google:{PENDING_SUB}"),
             format!("google:{REJECT_SUB}"),
-            format!("google:{LINK_SUB}"),
-            format!("google:{MISMATCH_SUB}"),
         ],
         clients: vec![Client {
-            binding_ids: Default::default(),
             client_id: CLIENT_ID.to_string(),
             name: "Test RP".to_string(),
             redirect_uris: vec![RP_REDIRECT.to_string()],
@@ -477,218 +472,6 @@ fn register_claim(h: &Harness, provider: &str, subject: &str, account: &str) {
 }
 
 // ---------------- tests ----------------
-
-#[tokio::test]
-async fn account_door_link_start_requires_an_established_session() {
-    let h = harness().await;
-    let response = h
-        .client
-        .post(format!("{}/account/doors/google/start", h.issuer))
-        .send()
-        .await
-        .expect("unauthenticated account door link start");
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    assert!(audit_has(&h, "account", "denied", "no_session", ""));
-}
-
-#[tokio::test]
-async fn account_door_link_flow_binds_new_identity_to_authenticated_account() {
-    let h = harness().await;
-    let cookie = local_session(&h).await;
-    set_mock_subject(&h, LINK_SUB);
-
-    let start = h
-        .client
-        .post(format!("{}/account/doors/google/start", h.issuer))
-        .header(header::COOKIE, &cookie)
-        .send()
-        .await
-        .expect("account door link start");
-    assert_eq!(start.status(), StatusCode::FOUND);
-
-    let upstream = h
-        .client
-        .get(location(&start))
-        .send()
-        .await
-        .expect("upstream authorize");
-    assert_eq!(upstream.status(), StatusCode::FOUND);
-
-    let callback = h
-        .client
-        .get(location(&upstream))
-        .header(header::COOKIE, &cookie)
-        .send()
-        .await
-        .expect("door callback");
-    assert!(callback.status().is_redirection());
-    let callback_location = location(&callback);
-    assert!(callback_location.contains("/account"));
-    assert!(
-        !callback_location.contains("code="),
-        "link flow cannot issue an RP code"
-    );
-    assert_eq!(
-        h.identities
-            .account_id_for("google", LINK_SUB)
-            .unwrap()
-            .as_deref(),
-        Some("drew"),
-        "the verified door identity links to the account that initiated the flow"
-    );
-    assert_eq!(
-        h.identities.status("google", LINK_SUB).unwrap().as_deref(),
-        Some("active")
-    );
-    assert!(audit_has(
-        &h,
-        "account/link",
-        "allowed",
-        "link",
-        &format!("google:{LINK_SUB}")
-    ));
-}
-
-#[tokio::test]
-async fn account_session_unlinks_only_its_own_door_and_keeps_one_active() {
-    let h = harness().await;
-    let anonymous = h
-        .client
-        .post(format!("{}/account/doors/google/unlink", h.issuer))
-        .form(&[("subject", LINK_SUB)])
-        .send()
-        .await
-        .expect("anonymous unlink request");
-    assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
-    let cookie = local_session(&h).await;
-    h.identities
-        .link("google", LINK_SUB, "drew", "test")
-        .expect("seed linked Google identity");
-
-    let response = h
-        .client
-        .post(format!("{}/account/doors/google/unlink", h.issuer))
-        .header(header::COOKIE, &cookie)
-        .form(&[("subject", LINK_SUB)])
-        .send()
-        .await
-        .expect("unlink linked Google identity");
-    assert_eq!(response.status(), StatusCode::OK);
-    let body: serde_json::Value = response.json().await.expect("unlink response");
-    assert_eq!(body["status"], "unlinked");
-    assert_eq!(
-        h.identities.status("google", LINK_SUB).unwrap().as_deref(),
-        Some("unlinked")
-    );
-    assert!(
-        h.identities
-            .status("devtoday-local", "drew")
-            .unwrap()
-            .is_some()
-    );
-    assert!(audit_has(
-        &h,
-        "account/unlink",
-        "allowed",
-        "identity_unlinked",
-        &format!("google:{LINK_SUB}")
-    ));
-
-    let last = h
-        .client
-        .post(format!("{}/account/doors/devtoday-local/unlink", h.issuer))
-        .header(header::COOKIE, &cookie)
-        .form(&[("subject", "drew")])
-        .send()
-        .await
-        .expect("attempt to unlink final sign-in door");
-    assert_eq!(last.status(), StatusCode::CONFLICT);
-    assert_eq!(
-        h.identities
-            .status("devtoday-local", "drew")
-            .unwrap()
-            .as_deref(),
-        Some("active")
-    );
-}
-
-#[tokio::test]
-async fn account_session_cannot_unlink_another_accounts_door() {
-    let h = harness().await;
-    let cookie = local_session(&h).await;
-    h.identities
-        .link("google", "other-account-sub", "other-account", "test")
-        .expect("seed another account identity");
-
-    let response = h
-        .client
-        .post(format!("{}/account/doors/google/unlink", h.issuer))
-        .header(header::COOKIE, &cookie)
-        .form(&[("subject", "other-account-sub")])
-        .send()
-        .await
-        .expect("attempt to unlink another account's door");
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    assert_eq!(
-        h.identities
-            .status("google", "other-account-sub")
-            .unwrap()
-            .as_deref(),
-        Some("active")
-    );
-}
-
-#[tokio::test]
-async fn account_door_link_callback_rejects_a_different_account_session() {
-    let h = harness().await;
-    let drew_cookie = local_session(&h).await;
-
-    // Another account's door login enrolls MISMATCH_SUB into a
-    // fresh read-only account and yields that account's session.
-    set_mock_subject(&h, MISMATCH_SUB);
-    let other_login = drive_door(&h).await;
-    assert_eq!(other_login.status(), StatusCode::FOUND);
-    let other_cookie = session_cookie(&other_login).expect("other account session");
-
-    set_mock_subject(&h, MISMATCH_SUB);
-    let start = h
-        .client
-        .post(format!("{}/account/doors/google/start", h.issuer))
-        .header(header::COOKIE, &drew_cookie)
-        .send()
-        .await
-        .expect("account door link start");
-    assert_eq!(start.status(), StatusCode::FOUND);
-    let upstream = h
-        .client
-        .get(location(&start))
-        .send()
-        .await
-        .expect("upstream authorize");
-    let callback = h
-        .client
-        .get(location(&upstream))
-        .header(header::COOKIE, &other_cookie)
-        .send()
-        .await
-        .expect("mismatched door callback");
-    assert_eq!(callback.status(), StatusCode::FORBIDDEN);
-    assert!(audit_has(
-        &h,
-        "account/link",
-        "denied",
-        "session_mismatch",
-        &format!("google:{MISMATCH_SUB}")
-    ));
-    assert_ne!(
-        h.identities
-            .account_id_for("google", MISMATCH_SUB)
-            .unwrap()
-            .as_deref(),
-        Some("drew"),
-        "a different account session cannot bind the identity to Drew"
-    );
-}
 
 #[tokio::test]
 async fn local_login_establishes_session_that_lists_pending_claims() {
@@ -1011,10 +794,6 @@ async fn account_page_exposes_session_scoped_link_history_client() {
     assert!(html.contains("fetch('/account/links'"));
     assert!(html.contains("cache: 'no-store'"));
     assert!(html.contains("cell.textContent = value == null"));
-    assert!(html.contains("<form method=\"post\" action=\"/account/doors/google/start\">"));
-    assert!(html.contains("<button type=\"submit\">Link Google</button>"));
-    assert!(html.contains("/unlink"));
-    assert!(html.contains("Unlink this sign-in door?"));
     assert!(!html.contains("innerHTML"));
 }
 

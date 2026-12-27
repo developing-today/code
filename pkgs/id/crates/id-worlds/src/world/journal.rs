@@ -134,7 +134,6 @@ pub enum TrustBasis {
 /// install event it admitted (#1069): the basis, and the publisher key
 /// when one verified.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TrustDecision {
     /// The basis on which the module was admitted.
     pub basis: TrustBasis,
@@ -148,7 +147,6 @@ pub struct TrustDecision {
 /// converts it back and re-verifies the move against the author's chain
 /// (see `WorldCore::restore`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct JournalSignedMove {
     /// Host world sequence of the committed input event.
     pub world_sequence: u64,
@@ -369,28 +367,6 @@ pub enum JournalEntry {
         participant_id: u64,
         scopes: id_caps::governance::GovernanceScopes,
         delegated_by: Option<u64>,
-    },
-    /// The world adopted a charter (#21495, the design's #6004 checklist):
-    /// the world admin's first charter, or a community amendment that
-    /// passed under the charter then in force. The charter is valid, the
-    /// version is newer than the last adoption's, and it takes effect at
-    /// `effective_at_ms`, replacing every earlier adoption that would only
-    /// take effect at or after it. Requires
-    /// [`JOURNAL_VERSION_CONSTITUTION`].
-    CharterAdopted {
-        /// The adopted charter.
-        charter: id_caps::constitution::Charter,
-        /// The adoption's version: 1 for the first, one more each time.
-        version: u64,
-        /// Unix milliseconds from which the charter is in force.
-        effective_at_ms: u64,
-        /// The signing key that recorded it, as lower-case hex. `None`
-        /// means the process admin.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        by: Option<String>,
-        /// Unix milliseconds of the adoption, from the world clock.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        at_ms: Option<u64>,
     },
     /// A builder-scoped participant installed a program. Journal-only: it is
     /// the audit record for the builder authority, written alongside the
@@ -1072,7 +1048,6 @@ pub enum JournalEntry {
 
 /// The bounded ordered event window carried across journal compaction.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct JournalAdminHistory {
     pub(crate) events: Vec<WorldEvent>,
     pub(crate) complete: bool,
@@ -1376,15 +1351,10 @@ pub const JOURNAL_VERSION_GOVERNANCE_GRANTS: u32 = 28;
 /// refuses, so it must refuse the journal at the header check instead.
 pub const JOURNAL_VERSION_ADMISSION_LOCKS: u32 = 29;
 
-/// Version 30 (#21495): the [`JournalEntry::CharterAdopted`] entry. A
-/// version-29 binary that skipped it would run the world under its old
-/// charter, so it must refuse the journal at the header check instead.
-pub const JOURNAL_VERSION_CONSTITUTION: u32 = 30;
-
 /// Newest journal version this binary can read. Journals with a higher
 /// header version are refused at the header check, before any entry is
 /// applied.
-pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_CONSTITUTION;
+pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_ADMISSION_LOCKS;
 
 /// The header version a journal must carry once it contains `entry`: version 2
 /// for execution-profile entries, version 3 for region-handoff entries,
@@ -1401,10 +1371,7 @@ pub const MAX_JOURNAL_VERSION: u32 = JOURNAL_VERSION_CONSTITUTION;
 /// carried-program-state entry requires version 22. An
 /// `http.fetch` capture entry requires version 23. A chat-refusal
 /// audit entry requires version 24. A safety-report or block audit
-/// entry requires version 25. An install-policy entry requires version 26,
-/// membership admission/expulsion entries require version 27, governance
-/// grant entries require version 28, admission-lock and tag entries require
-/// version 29, and charter adoption entries require version 30.
+/// entry requires version 25.
 ///
 /// Any entry that records a program-bundle install additionally requires
 /// [`JOURNAL_VERSION_PROGRAM_BUNDLE`].
@@ -1527,7 +1494,6 @@ fn entry_kind_version(entry: &JournalEntry) -> u32 {
         JournalEntry::InstallPolicySet { .. } => JOURNAL_VERSION_INSTALL_POLICY,
         JournalEntry::Expelled { .. } | JournalEntry::Admitted { .. } => JOURNAL_VERSION_MEMBERSHIP,
         JournalEntry::GovernanceGranted { .. } => JOURNAL_VERSION_GOVERNANCE_GRANTS,
-        JournalEntry::CharterAdopted { .. } => JOURNAL_VERSION_CONSTITUTION,
         JournalEntry::LockSet { .. }
         | JournalEntry::LockCleared { .. }
         | JournalEntry::TagAdded { .. }
@@ -1888,10 +1854,10 @@ impl JournalSnapshotSource {
     /// [`WorldJournal::replication_snapshot_source`] default); durable file
     /// journals override it with a pinned deferred source instead.
     pub(crate) fn from_bytes(snapshot: JournalSnapshot) -> Self {
-        let bytes: Arc<[u8]> = Arc::from(snapshot.bytes);
+        let bytes = Arc::new(snapshot.bytes);
         let byte_len = bytes.len() as u64;
         Self::from_opener(snapshot.header_version, byte_len, move || {
-            Ok(Box::new(Cursor::new(Arc::clone(&bytes))) as Box<dyn Read + Send>)
+            Ok(Box::new(Cursor::new((*bytes).clone())) as Box<dyn Read + Send>)
         })
     }
 
@@ -1985,234 +1951,5 @@ impl JournalSnapshotSource {
             "captured journal snapshot has an unterminated final entry"
         );
         Ok(oversized)
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod proptests {
-    use proptest::prelude::*;
-
-    use super::*;
-
-    fn arb_trust_basis() -> impl Strategy<Value = TrustBasis> {
-        prop_oneof![
-            Just(TrustBasis::SignatureVerified),
-            Just(TrustBasis::NoTrustList),
-            Just(TrustBasis::ServerCompiled),
-        ]
-    }
-
-    fn arb_ack_mode() -> impl Strategy<Value = JournalAckMode> {
-        prop_oneof![
-            Just(JournalAckMode::Sync),
-            Just(JournalAckMode::Batched),
-            Just(JournalAckMode::Async),
-        ]
-    }
-
-    proptest! {
-        #[test]
-        fn trust_decision_json_roundtrip(
-            basis in arb_trust_basis(),
-            publisher in prop::option::of("[0-9a-f]{0,64}"),
-        ) {
-            let decision = TrustDecision { basis, publisher };
-            let encoded = serde_json::to_string(&decision).unwrap();
-            let decoded: TrustDecision = serde_json::from_str(&encoded).unwrap();
-            prop_assert_eq!(decoded, decision);
-        }
-
-        #[test]
-        fn journal_ack_mode_json_roundtrip(mode in arb_ack_mode()) {
-            let encoded = serde_json::to_string(&mode).unwrap();
-            let decoded: JournalAckMode = serde_json::from_str(&encoded).unwrap();
-            prop_assert_eq!(decoded, mode);
-            prop_assert_eq!(JournalAckMode::default(), JournalAckMode::Sync);
-        }
-
-        #[test]
-        fn journal_signed_move_roundtrip_and_malformed_rejection(
-            world_sequence in any::<u64>(),
-            participant_id in any::<u64>(),
-            author in prop::array::uniform32(any::<u8>()),
-            author_seq in any::<u32>(),
-            digest_input in prop::collection::vec(any::<u8>(), 0..64),
-            bytes in prop::collection::vec(any::<u8>(), 0..128),
-        ) {
-            let record = signed::SignedMoveRecord {
-                world_sequence,
-                participant_id,
-                author,
-                author_seq,
-                event_id: p2panda_core::Hash::digest(&digest_input),
-                bytes,
-            };
-            let journaled = JournalSignedMove::from_record(&record);
-            let roundtripped = journaled.to_record().unwrap();
-            prop_assert_eq!(roundtripped, record);
-
-            // Odd-length or wrong-length author hex must fail.
-            let mut bad_author = journaled.clone();
-            bad_author.author = "deadbeef".to_owned();
-            prop_assert!(bad_author.to_record().is_err());
-
-            // Non-hex event id must fail.
-            let mut bad_event_id = journaled.clone();
-            bad_event_id.event_id = "not-a-valid-hash".to_owned();
-            prop_assert!(bad_event_id.to_record().is_err());
-
-            // Invalid payload hex must fail.
-            let mut bad_bytes = journaled;
-            bad_bytes.bytes = "zz".to_owned();
-            prop_assert!(bad_bytes.to_record().is_err());
-        }
-
-        #[test]
-        fn safety_and_block_entries_hash_deterministically_and_require_v25(
-            report_id in "[a-z0-9_-]{1,32}",
-            reporter in "[0-9a-f]{1,32}",
-            subject in "[a-z0-9:/_-]{1,32}",
-            doc_bytes in prop::collection::vec(any::<u8>(), 0..256),
-            filed_at_ms in any::<u64>(),
-            kind in "[a-z_]{1,24}",
-            value_bytes in prop::collection::vec(any::<u8>(), 0..256),
-            blocked in any::<bool>(),
-            at_ms in any::<u64>(),
-        ) {
-            let report_entry = JournalEntry::safety_report_filed(
-                &report_id,
-                &reporter,
-                &subject,
-                &doc_bytes,
-                filed_at_ms,
-            );
-            prop_assert_eq!(
-                journal_version_required_by(&report_entry),
-                JOURNAL_VERSION_SAFETY_RECORDS
-            );
-            if let JournalEntry::SafetyReportFiled { report_digest, .. } = &report_entry {
-                prop_assert_eq!(report_digest.len(), 64);
-                prop_assert!(report_digest.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
-            } else {
-                prop_assert!(false, "expected SafetyReportFiled variant");
-            }
-
-            let block_entry = JournalEntry::block_recorded(&kind, &value_bytes, blocked, at_ms);
-            prop_assert_eq!(
-                journal_version_required_by(&block_entry),
-                JOURNAL_VERSION_SAFETY_RECORDS
-            );
-            if let JournalEntry::BlockRecorded { value_digest, .. } = &block_entry {
-                prop_assert_eq!(value_digest.len(), 64);
-                prop_assert!(value_digest.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
-            } else {
-                prop_assert!(false, "expected BlockRecorded variant");
-            }
-        }
-
-        #[test]
-        fn admin_history_accessors_and_json_roundtrip(complete in any::<bool>()) {
-            let history = JournalAdminHistory::new(Vec::new(), complete);
-            prop_assert!(history.events().is_empty());
-            prop_assert_eq!(history.is_complete(), complete);
-            let encoded = serde_json::to_string(&history).unwrap();
-            let decoded: JournalAdminHistory = serde_json::from_str(&encoded).unwrap();
-            prop_assert_eq!(decoded, history.clone());
-            prop_assert!(history.into_events().is_empty());
-        }
-
-        #[test]
-        fn snapshot_source_roundtrip_and_unterminated_rejection(
-            header_version in 1_u32..=MAX_JOURNAL_VERSION,
-            lines in prop::collection::vec("[a-z0-9 {}\":,]{1,64}", 0..8),
-        ) {
-            let mut terminated = Vec::new();
-            for line in &lines {
-                terminated.extend_from_slice(line.as_bytes());
-                terminated.push(b'\n');
-            }
-            let expected = JournalSnapshot {
-                header_version,
-                bytes: terminated.clone(),
-            };
-            let source = JournalSnapshotSource::from_bytes(expected.clone());
-            prop_assert_eq!(source.read().unwrap(), expected);
-
-            let scan_source = JournalSnapshotSource::from_bytes(JournalSnapshot {
-                header_version,
-                bytes: terminated,
-            });
-            prop_assert_eq!(scan_source.first_oversized_entry().unwrap(), None);
-
-            if !lines.is_empty() {
-                let mut unterminated = lines[0].as_bytes().to_vec();
-                if unterminated.ends_with(b"\n") {
-                    unterminated.pop();
-                }
-                if !unterminated.is_empty() {
-                    let bad_read = JournalSnapshotSource::from_bytes(JournalSnapshot {
-                        header_version,
-                        bytes: unterminated.clone(),
-                    });
-                    prop_assert!(bad_read.read().is_err());
-
-                    let bad_scan = JournalSnapshotSource::from_bytes(JournalSnapshot {
-                        header_version,
-                        bytes: unterminated,
-                    });
-                    prop_assert!(bad_scan.first_oversized_entry().is_err());
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn journal_trust_and_signed_move_types_reject_unknown_fields() {
-        let decision = TrustDecision {
-            basis: TrustBasis::SignatureVerified,
-            publisher: Some("deadbeef".to_owned()),
-        };
-        let mut decision_val = serde_json::to_value(&decision).unwrap();
-        assert_eq!(
-            serde_json::from_value::<TrustDecision>(decision_val.clone()).unwrap(),
-            decision
-        );
-        decision_val
-            .as_object_mut()
-            .unwrap()
-            .insert("override_trust".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<TrustDecision>(decision_val).is_err());
-
-        let signed_move = JournalSignedMove {
-            world_sequence: 1,
-            participant_id: 2,
-            author: "00".repeat(32),
-            author_seq: 1,
-            event_id: "11".repeat(32),
-            bytes: "22".repeat(8),
-        };
-        let mut move_val = serde_json::to_value(&signed_move).unwrap();
-        assert_eq!(
-            serde_json::from_value::<JournalSignedMove>(move_val.clone()).unwrap(),
-            signed_move
-        );
-        move_val
-            .as_object_mut()
-            .unwrap()
-            .insert("spoofed_author".to_owned(), serde_json::json!("ff"));
-        assert!(serde_json::from_value::<JournalSignedMove>(move_val).is_err());
-
-        let history = JournalAdminHistory::new(Vec::new(), true);
-        let mut history_val = serde_json::to_value(&history).unwrap();
-        assert_eq!(
-            serde_json::from_value::<JournalAdminHistory>(history_val.clone()).unwrap(),
-            history
-        );
-        history_val
-            .as_object_mut()
-            .unwrap()
-            .insert("truncated_override".to_owned(), serde_json::json!(false));
-        assert!(serde_json::from_value::<JournalAdminHistory>(history_val).is_err());
     }
 }

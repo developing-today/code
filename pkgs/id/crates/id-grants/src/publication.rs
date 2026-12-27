@@ -31,7 +31,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     Delegation, Duration, Grant, GrantError, GrantId, GrantSet, Operation, Scope, Subject,
@@ -48,7 +48,7 @@ pub const UNLISTED_LABEL: &str = "anyone with the link";
 
 /// An unguessable public share identifier, not derived from any object
 /// or collection id (D1).
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ShareId(String);
 
@@ -65,37 +65,10 @@ impl ShareId {
         Self(out)
     }
 
-    /// Parses a canonical 64-character lowercase ASCII hex share identifier
-    /// produced by [`Self::mint`]. Rejects any other length, uppercase hex,
-    /// whitespace, control characters, or non-hex bytes.
-    #[must_use]
-    pub fn parse(s: &str) -> Option<Self> {
-        if s.len() != 64
-            || !s
-                .bytes()
-                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
-        {
-            return None;
-        }
-        Some(Self(s.to_owned()))
-    }
-
     /// The identifier as text, for links.
     #[must_use]
     pub const fn as_str(&self) -> &str {
         self.0.as_str()
-    }
-}
-
-impl<'de> Deserialize<'de> for ShareId {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        let raw = String::deserialize(deserializer)?;
-        Self::parse(&raw).ok_or_else(|| {
-            de::Error::custom("share identifier must be 64 lowercase ASCII hex characters")
-        })
     }
 }
 
@@ -308,14 +281,6 @@ impl Publications {
         share: ShareId,
         request: PublishRequest,
     ) -> Result<&PublicationRecord, PublishError> {
-        let valid_share = share.as_str().len() == 64
-            && share
-                .as_str()
-                .bytes()
-                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        if !valid_share {
-            return Err(PublishError::Grant(GrantError::EmptyName));
-        }
         if request.scope.is_empty() {
             return Err(PublishError::EmptyScope);
         }
@@ -413,12 +378,9 @@ impl Publications {
         grants: &GrantSet,
         now: u64,
     ) -> Option<&PublicationRecord> {
-        self.live.get(share).filter(|record| {
-            grants
-                .get(&record.grant)
-                .is_some_and(|grant| grant.issuer == self.owner && grant.subject == Subject::Public)
-                && grants.is_live(&record.grant, now)
-        })
+        self.live
+            .get(share)
+            .filter(|record| grants.is_live(&record.grant, now))
     }
 
     /// The owner's public listing (D2, #14782): one entry per live,
@@ -452,96 +414,5 @@ impl Publications {
     /// Returns whether a retired record was dropped.
     pub fn purge(&mut self, share: &ShareId) -> bool {
         self.retired.remove(share).is_some()
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    fn sample_request() -> PublishRequest {
-        PublishRequest {
-            scope: BTreeMap::from([(Scope::Object("doc-1".to_owned()), ClassLevel(0))]),
-            subscribe: false,
-            duration: Duration::Standing,
-            discovery: DiscoveryMode::Listed,
-            ceiling: ClassLevel(1),
-            owner_ceiling: ClassLevel(1),
-            title: "Notes".to_owned(),
-            description: "Public notes".to_owned(),
-            now: 1_800_000_000,
-        }
-    }
-
-    #[test]
-    fn publish_rejects_empty_uppercase_and_non_hex_share_ids() {
-        let mut grants = GrantSet::new();
-        let mut book = Publications::new("owner-a");
-        let minted = ShareId::mint([0xab; 32]);
-        let invalid_cases = [
-            "\"\"",
-            "\"   \"",
-            "\"not-64-hex\"",
-            &format!("\"{}\"", minted.as_str().to_uppercase()),
-        ];
-
-        for raw in invalid_cases {
-            // ShareId deserialization validates the canonical 64-hex form,
-            // so malformed share ids are rejected before publish is reached.
-            assert!(
-                serde_json::from_str::<ShareId>(raw).is_err(),
-                "invalid share id {raw} must fail deserialization"
-            );
-        }
-        // A canonically minted share id still parses and publishes.
-        let share: ShareId = serde_json::from_str(&format!("\"{}\"", minted.as_str())).unwrap();
-        assert!(book.publish(&mut grants, share, sample_request()).is_ok());
-    }
-
-    #[test]
-    fn resolve_and_listing_require_matching_owner_and_public_subject() {
-        let mut grants = GrantSet::new();
-        let mut book = Publications::new("owner-a");
-        let share = ShareId::mint([0x11; 32]);
-        let record = book
-            .publish(&mut grants, share.clone(), sample_request())
-            .unwrap()
-            .clone();
-
-        // A GrantSet whose grant under the same id belongs to a different owner
-        // must not resolve or list under owner-a's publication book.
-        let mut foreign_grants = GrantSet::new();
-        foreign_grants
-            .insert_root(Grant {
-                id: record.grant.clone(),
-                issuer: "owner-b".to_owned(),
-                subject: Subject::Public,
-                scopes: record.scope.clone(),
-                operations: record.operations.clone(),
-                duration: Duration::Standing,
-                delegation: Delegation::default(),
-                parent: None,
-            })
-            .unwrap();
-        assert_eq!(book.resolve(&share, &foreign_grants, 1_800_000_001), None);
-        assert_eq!(book.listing(&foreign_grants, 1_800_000_001), Vec::new());
-
-        // A GrantSet whose grant under the same id is non-public must not resolve.
-        let mut private_grants = GrantSet::new();
-        private_grants
-            .insert_root(Grant {
-                id: record.grant,
-                issuer: "owner-a".to_owned(),
-                subject: Subject::Identity("alice".to_owned()),
-                scopes: record.scope,
-                operations: record.operations,
-                duration: Duration::Standing,
-                delegation: Delegation::default(),
-                parent: None,
-            })
-            .unwrap();
-        assert_eq!(book.resolve(&share, &private_grants, 1_800_000_001), None);
-        assert_eq!(book.listing(&private_grants, 1_800_000_001), Vec::new());
     }
 }

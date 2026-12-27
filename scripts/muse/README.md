@@ -13,21 +13,6 @@ only an opaque claim code; the credentials are encrypted in the Worker and
 returned once over HTTPS. Never paste the credential values into the agent
 prompt.
 
-## Scheduled CI for the handoff Worker
-
-The handoff Worker test workflow ([`.github/workflows/muse-handoff-worker-tests.yml`](../../.github/workflows/muse-handoff-worker-tests.yml),
-inventoried in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 4) runs daily at 06:13 UTC
-(`13 6 * * *`) and on `workflow_dispatch` with a 10-minute timeout (no `push` or
-`pull_request` triggers). It asserts each file exists and runs the three hermetic
-`node:test` suites with Node 24:
-
-- `scripts/muse/handoff/worker/release-contract.test.mjs`
-- `scripts/muse/handoff/worker/version.test.mjs`
-- `scripts/muse/handoff/worker/workflow-guards.test.mjs`
-
-Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever the
-workflow schedule or entrypoint changes.
-
 The standalone legacy bootstrap still accepts a BWS token by hidden prompt or
 stdin. It also accepts `OP_SERVICE_ACCOUNT_TOKEN`, stores it in
 `~/.config/op/service-account-token` with mode 0600, and restores
@@ -123,9 +108,8 @@ It prints the tag and sha256; update `FLEET_URL`/`FLEET_SHA256` in
 a one-off run).
 
 Publishing is also automated (#14999):
-[`.github/workflows/fleet-static-release.yml`](../../.github/workflows/fleet-static-release.yml) (inventoried in
-[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 4) runs the same script from
-GitHub Actions on a daily schedule (`41 5 * * *`, 05:41 UTC) and on
+`.github/workflows/fleet-static-release.yml` runs the same script from
+GitHub Actions on a daily schedule (05:41 UTC) and on
 `workflow_dispatch`, skipping the build when the target revision's
 release already exists — so the newest fetchable release tracks
 current main without an operator remembering the manual step.
@@ -166,20 +150,16 @@ group. All value options accept `--option value` or `--option=value`,
 reject empty values and duplicates, and reject unknown arguments before
 any subprocess or write. For values beginning with `-`, use equals syntax.
 
-On drift, the keeper nonblockingly acquires the shared transition lock
-`$HOME/tools/.muse-binary-transition.lock` (override with
-`FLEET_BINARY_TRANSITION_LOCK_FILE`) before running either gate, and holds it
-through post-swap health. The secrets broker uses the same path when admitting
-both background and manual refreshes; while the keeper holds it, a refresh is
-refused before `refreshing` becomes true. If a refresh owns the lock, the
-keeper records `deferred-refresh` and leaves the target and prior binary
-untouched. The point-in-time health response remains useful for status, but
-the shared lock—not a stale `refreshing: false` answer—closes the admission
-race. Match and `--check-only` do not take the lock.
-
+The gate runs immediately before the backup and swap. It is a
+**point-in-time check, not a lock**: it does not coordinate a claim or make
+concurrent keepers race-free. The caller must externally synchronize both
+concurrent keepers and broker-refresh/work admission for the entire
+check/backup/swap/post-swap-health interval. A timer cadence alone, or a
+lock that refresh/admission paths do not also honor, is not sufficient.
+A stale "safe" answer does not by itself make a swap safe.
 After an allowed swap, the old binary is retained at `<target>.keeper-prev`;
 post-swap health failure restores it (exit 1). This change installs no
-live binary, service, or schedule changes.
+hooks, synchronization, live service changes or schedules.
 
 Every run appends one line to
 `~/.local/state/fleet/fleet-binary-keeper.log` (matches included), so
@@ -199,45 +179,14 @@ non-secret diagnostics back through the fleet bridge.
 
 ## Vendored seat scripts (#14127)
 
-`init.sh`, `init-ensure.sh`, and `nix-keeper-check.py` in this directory are the canonical,
+`init.sh` and `init-ensure.sh` in this directory are the canonical,
 tracked copies of the sandbox seat's installed `~/tools/` scripts,
 vendored from the seat itself (htch-runtime) so a fresh seat can be
 rebuilt from the repo. Run `check-seat-scripts.sh` to verify the
 installed copies match the tracked ones (sha256) and that the
 hard-won fix markers are still present: flock fd closed in spawned
 children, the broker proxy-env leg, the secrets-broker leg, and the
-gh -> fleet-gh shim leg and the Nix checker leg in `init-ensure.sh`.
-
-### Nix keeper durability (#12752)
-
-Install the tracked `nix-keeper-check.py` alongside `init-ensure.sh` in
-`~/tools/` (run as root, like the existing bootstrap). The ensure invokes
-it before its warm boot-marker return, under a separate flock. A missing
-checker or failed assertion emits a loud `FAILED` token without preventing
-later bootstrap work. This does not install a new timer or schedule.
-
-The checker delegates missing `/nix` and wrapper restoration to the existing
-seat-local `nix-ensure.sh` and `install-nix-wrapper.sh`. It then checks the
-whole nixbld traversal chain in ancestor-first order and the shim's read
-permission, using both Linux ACL xattrs and a child with nixbld credentials.
-Only a missing named-group entry plus confirmed functional denial permits
-an additive repair. Existing ACL entries and effective rights survive;
-the mask only gains the required nixbld bits. If widening would reactivate
-another principal's masked rights, repair is refused. Malformed ACLs, wrong existing permissions, symlinks,
-identity mismatches, and inconclusive probes are refused, not overwritten.
-
-Store checking opens SQLite read-only and compares `ValidPaths` with
-`~/.local/state/fleet/nix-validpaths.max`. A count more than 25% below the
-high-water mark emits `nix-store-collapse-FAILED`; the database is never
-repaired, restored, or pruned. This is a collapse tripwire, not proof that
-every output survives. After an intentional large GC, explicitly remove
-the watermark to re-seed it. Busy databases report a skipped check, not a
-healthy verdict. DB mtime predating boot alone is not rollback evidence.
-
-Focused fixtures: `python3 -I scripts/muse/test_nix_keeper.py`.
-Deployment and a firsthand post-recycle run proving ACL restoration remain
-necessary; these tracked assertions do not explain or fix the platform's
-original snapshot-scope rollback.
+gh -> fleet-gh shim leg in `init-ensure.sh`.
 
 The other names from the #14127 audit are not separate files:
 `felix-ensure.sh`, `fleet-routes-ensure.sh` and

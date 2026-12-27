@@ -1,4 +1,3 @@
-import {accountSuffix} from "../player/club/identity.mjs";
 // Public Launchpad only. This module runs before game modules. The document's
 // authenticated scope fixes the local namespace even if a sibling tab logs in.
 import { deviceID, ensureDeviceID, deviceResponse } from "../store/device-id.mjs";
@@ -253,7 +252,7 @@ function action(title,run) {
 function describe(status) {
   if (!indicator) return;
   const enabled=backupsEnabled();
-  const msg=switched ? "ID changed · Reload" : enabled ? status : "Cached locally";
+  const msg=switched ? "ID changed · Reload" : enabled ? status : "Local only";
   indicator.textContent="Private saves · "+msg;
   indicator.dataset.state=!enabled ? "off" : msg==="Synced" ? "ok" : "busy";
   message.textContent=msg;
@@ -346,7 +345,7 @@ function mount() {
   window.addEventListener("storage",e=>{ if (e.key===preference) preferenceChanged(); });
   describe("Checking…");
   localID().then(id=>{
-    caption.textContent=(deviceScope?"Device ID":"Launchpad ID")+accountSuffix(id);
+    caption.textContent=(deviceScope?"Device ID":"Launchpad ID")+" · "+id.slice(-8);
     if (backupsEnabled()) refresh();
   }).catch(()=>{
     caption.textContent="Keep this app installed. Your device ID is unavailable.";

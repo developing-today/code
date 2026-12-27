@@ -7,11 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#2251`, `#2030`, `#2062`, `#2032`, `#2033`, `#2292`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27 at `5573de5ddb`)**: Core control-plane and refundable-grant portions of Packets **E2-C** and **E2-F** have landed on `main` in `pkgs/id/crates/id-currency-registry/` since the `1fa949378b` triage snapshot:
->
-> - **Packet E2-C (`IDEA-0389`)**: Currency control-plane registry, monotonic ledger-range allocator, deterministic account factory, and storage backends are implemented in `pkgs/id/crates/id-currency-registry/src/lib.rs` (`LEDGER_ID_MAX`, `CURRENCY_RANGE_START`, `SYSTEM_RANGE_END`, `LedgerKind`), `pkgs/id/crates/id-currency-registry/src/registry.rs` (`CurrencyStatus`, `SupplyPolicy`, `CurrencyRecord`, `IssuerRole`, `AccountKind`, `Registry::register_currency`, `grant_minter`, `freeze_currency`, `sunset_currency`), `pkgs/id/crates/id-currency-registry/src/allocator.rs` (`Allocator`, `allocate`, `reserve_specific`), `pkgs/id/crates/id-currency-registry/src/factory.rs` (`ACCOUNT_DOMAIN_SEP`, `derive_account_id`, `Factory::ensure_account`, `ensure_currency_accounts`, `TransferClass`), `pkgs/id/crates/id-currency-registry/src/store.rs` (`Store`, `InMemoryStore`), and `pkgs/id/crates/id-currency-registry/src/postgres.rs` (`PostgresStore`); gateway abuse controls (`IDEA-0390`) remain open.
-> - **Packet E2-F (`IDEA-0403`)**: Pending-hold refundable grants and clawback transfer specs are implemented in `pkgs/id/crates/id-currency-registry/src/grants.rs` (`GRANT_TRANSFER_CODE`, `CLAWBACK_TRANSFER_CODE`, `GrantState`, `Grant`, `GrantStore`, `InMemoryGrantStore`, `PendingTransferSpec`, `ClawbackTransferSpec`, `PendingLedger`, `StubLedger`, `GrantConfig`); offline escrow-rights allowances (`IDEA-0394`), provisional/settled payment receipts (`IDEA-0402`), and Packets **E2-A**, **E2-B**, **E2-D**, and **E2-E** remain open.
-
 ## 1. Entry Accounting Table (18 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                            |

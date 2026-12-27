@@ -1,28 +1,14 @@
 //! Minimal, capability-free Wasm runner for world state transitions.
 //!
-//! The guest ABI follows `examples/roc-world/ABI.md` (Plaza ABI v1, 16
-//! allowlisted `plaza_*` exports plus linear `memory`):
-//! - Required core exports: `memory`, `plaza_alloc(i32) -> i32`,
-//!   `plaza_free(i32, i32)`, `plaza_init(i64) -> i32`,
-//!   `plaza_update(i32, i32, i32, i32) -> i32` (model, participant, ptr, len),
-//!   `plaza_view(i32) -> i32`, and `plaza_out_len() -> i32`.
-//! - Optional version/profile getters (validated before `plaza_init`):
-//!   `plaza_abi_version() -> i32` (must return `1` when present; absent is
-//!   admitted as legacy v1) and the paired `plaza_compiler_dialect_version()
-//!   -> i32` + `plaza_state_codec_version() -> i32` getters (both or neither;
-//!   both must return `1`).
-//! - Optional projections and persistence: `plaza_layout(i32, i64, i64) ->
-//!   i32` (falls back to `plaza_view`), `plaza_records(i32) -> i32`,
-//!   `plaza_wants(i32) -> i32` (omitted by `platform-pure.roc`), paired
-//!   `plaza_snapshot(i32) -> i32` + `plaza_restore(i32, i32) -> i32` (both or
-//!   neither), and crash diagnostics `plaza_error_ptr() -> i32` +
-//!   `plaza_error_len() -> i32` (up to 4096 bytes).
-//!
-//! Each world owns one persistent Wasmtime instance; the model pointer stays
-//! inside its guest linear memory. The guest receives no imports: no WASI,
-//! filesystem, sockets, clocks, or random source. This byte ABI is
-//! deliberately separate from Roc's internal ABI; a versioned Roc platform
-//! adapter must compile to this boundary.
+//! The guest ABI follows the Roc/Zig adapter: `plaza_init(i64) -> i32`,
+//! `plaza_update(i32, i32, i32, i32) -> i32` (model, participant, event),
+//! `plaza_records(i32) -> i32`, `plaza_view(i32) -> i32`,
+//! `plaza_out_len() -> i32`, plus `memory`, `plaza_alloc(i32) -> i32`, and
+//! `plaza_free(i32, i32)`. Each world owns one persistent Wasmtime instance;
+//! the model pointer stays inside its guest linear memory.
+//! The guest receives no imports: no WASI, filesystem, sockets, clocks, or
+//! random source. This byte ABI is deliberately separate from Roc's internal
+//! ABI; a versioned Roc platform adapter must compile to this boundary.
 
 use std::path::{Path, PathBuf};
 
@@ -107,9 +93,7 @@ pub enum GuestProfileRefusal {
 /// One kind of guest invocation, as counted by [`CallMetrics`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GuestCall {
-    /// Module start and ABI/profile negotiation plus `plaza_init` for a new world.
-    /// A hibernation wake records start/profile setup under the carried context
-    /// and restores the model without rerunning `plaza_init`.
+    /// Module start function, ABI/profile negotiation and `plaza_init`, run once at instantiation.
     Init,
     /// `plaza_update`, including the input allocation and free around it.
     Update,
@@ -211,21 +195,6 @@ impl CallMetrics {
         stats.fuel_max = stats.fuel_max.max(fuel);
         stats.fuel_last = fuel;
     }
-
-    /// Merge an earlier lifetime's totals before recording wake-time calls.
-    fn include_prior(&mut self, prior: Self) {
-        for call in GuestCall::ALL {
-            let previous = prior.get(call);
-            let current = &mut self.stats[call.index()];
-            let current_calls = current.calls;
-            current.calls = current.calls.saturating_add(previous.calls);
-            current.fuel_total = current.fuel_total.saturating_add(previous.fuel_total);
-            current.fuel_max = current.fuel_max.max(previous.fuel_max);
-            if current_calls == 0 {
-                current.fuel_last = previous.fuel_last;
-            }
-        }
-    }
 }
 
 /// How many compiled guest modules [`compiled_module`] keeps. Unit
@@ -244,34 +213,14 @@ static COMPILED_MODULES: std::sync::Mutex<Vec<((RuntimeProfile, [u8; 32]), Engin
     std::sync::Mutex::new(Vec::new());
 
 /// Engine and compilation-cache identity. Profiles are explicit: existing
-/// callers keep legacy semantics. Only `StrictV1` is replay-certified.
+/// callers keep legacy semantics; this does not certify StrictV1 replay.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RuntimeProfile {
-    /// Existing on-demand sandbox configuration (not replay-certified).
+    /// Existing on-demand sandbox configuration (not certified StrictV1).
     #[default]
     LegacyV1,
     /// Bounded, CoW-initialized hub pool. Hosts must opt in explicitly.
     PooledHubV1,
-    /// Replay-certified engine (IDEA-0616): on top of the legacy
-    /// determinism pins it refuses relaxed SIMD and threads outright
-    /// and initializes memory by copy rather than copy-on-write, so a
-    /// certified compute phase cannot depend on any of them.
-    StrictV1,
-}
-
-/// The determinism settings a [`RuntimeProfile::StrictV1`] engine
-/// pins, in the shape a replay record states them (`id-pcap`'s
-/// runtime profile carries the same four fields).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StrictPins {
-    /// NaN canonicalization is on.
-    pub nan_canonicalization: bool,
-    /// Relaxed SIMD is enabled.
-    pub relaxed_simd: bool,
-    /// Memory initialization is copy-on-write.
-    pub memory_init_cow: bool,
-    /// Wasm threads are enabled.
-    pub wasm_threads: bool,
 }
 
 impl RuntimeProfile {
@@ -280,29 +229,13 @@ impl RuntimeProfile {
         match self {
             Self::LegacyV1 => "legacy-v1",
             Self::PooledHubV1 => "pooled-hub-v1",
-            Self::StrictV1 => "strict-v1",
         }
     }
 
-    /// The settings this profile pins for certified replay, or `None`
-    /// for a profile that is not replay-certified.
-    pub const fn strict_pins(self) -> Option<StrictPins> {
-        match self {
-            Self::StrictV1 => Some(StrictPins {
-                nan_canonicalization: true,
-                relaxed_simd: false,
-                memory_init_cow: false,
-                wasm_threads: false,
-            }),
-            Self::LegacyV1 | Self::PooledHubV1 => None,
-        }
-    }
-
-    const fn cache_salt(self) -> &'static str {
+    fn cache_salt(self) -> &'static str {
         match self {
             Self::LegacyV1 => MODULE_CACHE_SALT,
             Self::PooledHubV1 => "cfg3-pooled-hub-v1",
-            Self::StrictV1 => "cfg3-strict-v1",
         }
     }
 }
@@ -311,18 +244,15 @@ const POOLED_HUB_SLOTS: u32 = 128;
 const POOLED_HUB_MEMORY_BYTES: usize = 16 * 1024 * 1024;
 
 fn profile_engine(profile: RuntimeProfile) -> Result<Engine> {
+    if profile == RuntimeProfile::LegacyV1 {
+        return sandbox_engine();
+    }
     // Share the allocator across ALL modules; a pool per module would
     // multiply the host's slot budget. Initialization failure is stable.
     static POOLED: std::sync::OnceLock<std::result::Result<Engine, String>> =
         std::sync::OnceLock::new();
-    static STRICT: std::sync::OnceLock<std::result::Result<Engine, String>> =
-        std::sync::OnceLock::new();
-    let (cell, slots) = match profile {
-        RuntimeProfile::LegacyV1 => return sandbox_engine(),
-        RuntimeProfile::PooledHubV1 => (&POOLED, POOLED_HUB_SLOTS),
-        RuntimeProfile::StrictV1 => (&STRICT, 0),
-    };
-    cell.get_or_init(|| new_sandbox_engine(profile, slots).map_err(|e| e.to_string()))
+    POOLED
+        .get_or_init(|| new_sandbox_engine(profile, POOLED_HUB_SLOTS).map_err(|e| e.to_string()))
         .clone()
         .map_err(anyhow::Error::msg)
 }
@@ -369,14 +299,6 @@ fn new_sandbox_engine(profile: RuntimeProfile, slots: u32) -> Result<Engine> {
     // unchanged.
     config.cranelift_nan_canonicalization(true);
     config.relaxed_simd_deterministic(true);
-    if let Some(pins) = profile.strict_pins() {
-        config.cranelift_nan_canonicalization(pins.nan_canonicalization);
-        config.wasm_relaxed_simd(pins.relaxed_simd);
-        config.memory_init_cow(pins.memory_init_cow);
-        // `pins.wasm_threads` is false by construction: this crate builds
-        // wasmtime without its `threads` feature, so shared memory never
-        // validates. The strict refusal test pins that.
-    }
     config.max_wasm_stack(512 * 1024);
     config.wasm_multi_memory(false);
     config.wasm_memory64(false);
@@ -428,30 +350,6 @@ fn tick_quanta(engine: &Engine) {
 /// A store's guest call, as its quantum boundaries see it: the burn
 /// permit the call holds, if it holds one (#15577).
 type GuestTurn = std::sync::Arc<std::sync::Mutex<Option<crate::guest_burn::GuestBurnPermit>>>;
-
-/// Accounting identity for the Wasm start and ABI setup that execute while
-/// creating a store for a hibernation wake.
-struct GuestInitAccounting {
-    budget: std::sync::Arc<crate::guest_burn::GuestBurnBudget>,
-    key: String,
-    account: String,
-}
-
-fn acquire_init_permit(turn: &GuestTurn, accounting: GuestInitAccounting, fuel_limit: u64) {
-    let acquire = || {
-        accounting
-            .budget
-            .acquire_charged(&accounting.key, &accounting.account, fuel_limit)
-    };
-    let permit = if tokio::runtime::Handle::try_current()
-        .is_ok_and(|handle| handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread)
-    {
-        tokio::task::block_in_place(acquire)
-    } else {
-        acquire()
-    };
-    *lock_turn(turn) = Some(permit);
-}
 
 fn lock_turn(
     turn: &std::sync::Mutex<Option<crate::guest_burn::GuestBurnPermit>>,
@@ -509,16 +407,12 @@ fn compiled_module(
     let mut kept = COMPILED_MODULES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // Two first compiles of the same bytes can race past the lookup
-    // above. The one that inserts second takes the entry already kept,
-    // so every caller of one key shares one compiled module.
-    if let Some((_, kept_engine, kept_module)) = kept.iter().find(|(hash, ..)| *hash == key) {
-        return Ok((kept_engine.clone(), kept_module.clone()));
+    if !kept.iter().any(|(hash, ..)| *hash == key) {
+        if kept.len() >= COMPILED_MODULES_KEPT {
+            kept.remove(0);
+        }
+        kept.push((key, engine.clone(), module.clone()));
     }
-    if kept.len() >= COMPILED_MODULES_KEPT {
-        kept.remove(0);
-    }
-    kept.push((key, engine.clone(), module.clone()));
     Ok((engine, module))
 }
 
@@ -892,29 +786,8 @@ impl Sandbox {
             .map_err(|e| anyhow::anyhow!("prepare import-free pooled guest: {e}"))
     }
 
-    /// Create an isolated, long-lived guest instance for a new world.
+    /// Create an isolated, long-lived guest instance for one world.
     pub fn instantiate(&self, seed: u64) -> Result<WorldInstance> {
-        self.instantiate_with_mode(seed, true, None)
-    }
-
-    /// Create a fresh store for a snapshot restore without running the
-    /// guest's initial-state constructor again. Start/ABI setup uses the
-    /// carried burn/account identity; `plaza_restore` runs later under the
-    /// restored per-world context.
-    fn instantiate_for_restore(
-        &self,
-        seed: u64,
-        init_accounting: GuestInitAccounting,
-    ) -> Result<WorldInstance> {
-        self.instantiate_with_mode(seed, false, Some(init_accounting))
-    }
-
-    fn instantiate_with_mode(
-        &self,
-        seed: u64,
-        initialize: bool,
-        init_accounting: Option<GuestInitAccounting>,
-    ) -> Result<WorldInstance> {
         let state = StoreLimitsBuilder::new()
             .memory_size(self.limits.memory_bytes)
             .table_elements(10_000)
@@ -930,10 +803,6 @@ impl Sandbox {
             .map_err(|e| anyhow::anyhow!("set guest fuel: {e}"))?;
         let turn = GuestTurn::default();
         arm_quanta(&mut store, std::sync::Arc::clone(&turn), self.limits.fuel);
-        let has_init_permit = init_accounting.is_some();
-        if let Some(accounting) = init_accounting {
-            acquire_init_permit(&turn, accounting, self.limits.fuel);
-        }
 
         let instance = match &self.pooled_pre {
             Some(prepared) => prepared.instantiate(&mut store),
@@ -1063,25 +932,14 @@ impl Sandbox {
             None
         };
 
-        let model = if initialize {
-            init.call(&mut store, seed.cast_signed()).map_err(|e| {
-                anyhow::anyhow!("guest `plaza_init` failed (trap or fuel exhausted): {e}")
-            })?
-        } else {
-            // A snapshot restore replaces the model. Running `plaza_init`
-            // would execute guest code outside the carried world accounting
-            // context and could reset non-model state before restore.
-            0
-        };
-        // Start and ABI/profile negotiation always run in the fresh store;
-        // new worlds additionally run `plaza_init`. Restore-only setup uses
-        // its carried burn permit and records fuel without rerunning init.
+        let model = init.call(&mut store, seed.cast_signed()).map_err(|e| {
+            anyhow::anyhow!("guest `plaza_init` failed (trap or fuel exhausted): {e}")
+        })?;
+        // One budget covers the start function, ABI/profile getters and
+        // `plaza_init`: all ran on the fuel set above, without a refill.
         let mut metrics = CallMetrics::default();
-        let init_fuel = fuel_spent(&store, self.limits.fuel);
-        if !has_init_permit && (initialize || init_fuel > 0) {
-            metrics.record(GuestCall::Init, init_fuel);
-        }
-        let mut world = WorldInstance {
+        metrics.record(GuestCall::Init, fuel_spent(&store, self.limits.fuel));
+        Ok(WorldInstance {
             runner: self.clone(),
             seed,
             limits: self.limits,
@@ -1113,16 +971,7 @@ impl Sandbox {
             error_len,
             model,
             poisoned: false,
-        };
-        if has_init_permit {
-            if initialize || init_fuel > 0 {
-                world.settle(GuestCall::Init);
-            } else if let Some(permit) = lock_turn(&world.active_permit).take() {
-                // No start or ABI code ran, so there is no call to count.
-                permit.settle(0);
-            }
-        }
-        Ok(world)
+        })
     }
 }
 
@@ -1258,212 +1107,6 @@ impl std::fmt::Debug for WorldInstance {
             .finish_non_exhaustive()
     }
 }
-
-/// Why a live guest could not be hibernated. The refused instance is kept
-/// inside [`HibernationRefusal`] so the caller can continue serving it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum HibernationRefusalReason {
-    /// Only the explicitly pooled profile releases a reusable slot.
-    NotPooledHub,
-    /// Failed guests cannot safely yield their current state.
-    Poisoned,
-    /// The guest did not export both `plaza_snapshot` and `plaza_restore`.
-    NoSnapshotRestore,
-    /// A guest call still owns its turn permit.
-    GuestCallInProgress,
-    /// Snapshot execution failed; the original instance is returned.
-    SnapshotFailed(String),
-}
-
-impl std::fmt::Display for HibernationRefusalReason {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotPooledHub => f.write_str("hibernation requires PooledHubV1"),
-            Self::Poisoned => f.write_str("poisoned guest cannot be hibernated"),
-            Self::NoSnapshotRestore => {
-                f.write_str("guest must export both plaza_snapshot and plaza_restore")
-            }
-            Self::GuestCallInProgress => f.write_str("guest call is still in progress"),
-            Self::SnapshotFailed(reason) => write!(f, "guest snapshot failed: {reason}"),
-        }
-    }
-}
-
-/// A hibernation refusal that retains the original instance for the caller's
-/// recovery path. A snapshot trap can leave that instance poisoned.
-#[must_use = "recover the retained instance with into_world"]
-pub struct HibernationRefusal {
-    world: WorldInstance,
-    reason: HibernationRefusalReason,
-}
-
-impl std::fmt::Debug for HibernationRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HibernationRefusal")
-            .field("reason", &self.reason)
-            .finish_non_exhaustive()
-    }
-}
-
-impl HibernationRefusal {
-    /// The refusal reason.
-    pub const fn reason(&self) -> &HibernationRefusalReason {
-        &self.reason
-    }
-
-    /// Recover the retained instance. When `reason()` is `SnapshotFailed`,
-    /// its poisoned state requires the normal journal/recovery path.
-    pub fn into_world(self) -> WorldInstance {
-        self.world
-    }
-}
-
-impl std::fmt::Display for HibernationRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.reason)
-    }
-}
-
-impl std::error::Error for HibernationRefusal {}
-
-/// Guest and accounting state with no live Wasmtime `Store` or linear memory.
-/// It is an in-memory turn-boundary value, not a durable journal checkpoint.
-#[must_use = "a hibernated world must be retained to wake it later"]
-pub struct HibernatedWorld {
-    runner: Sandbox,
-    seed: u64,
-    snapshot: Vec<u8>,
-    metrics: CallMetrics,
-    fuel_rate: Option<id_caps::account_quota::FuelRateBudget>,
-    #[cfg(test)]
-    fuel_now: Option<std::time::Instant>,
-    burn_budget: std::sync::Arc<crate::guest_burn::GuestBurnBudget>,
-    charge_key: String,
-    charge_config: crate::account_charge::WorldChargeConfig,
-    account_registry: Option<std::sync::Arc<crate::account_charge::WorldAccountRegistry>>,
-    creator_account: Option<String>,
-    caller_account: Option<String>,
-}
-
-impl std::fmt::Debug for HibernatedWorld {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HibernatedWorld")
-            .field("profile", &self.runner.runtime_profile())
-            .field("snapshot_bytes", &self.snapshot.len())
-            .finish_non_exhaustive()
-    }
-}
-
-impl HibernatedWorld {
-    /// Current guest snapshot size, for bounded-memory accounting.
-    pub fn snapshot_bytes(&self) -> usize {
-        self.snapshot.len()
-    }
-
-    /// Rebuild this guest in a fresh pooled slot and restore its state.
-    ///
-    /// On a full pool or guest restore error, the failure returns the
-    /// hibernated value so the caller can retry without losing the snapshot.
-    pub fn wake(mut self) -> std::result::Result<WorldInstance, HibernationWakeFailure> {
-        let charge_config = self
-            .account_registry
-            .as_deref()
-            .and_then(|registry| registry.config_for(&self.charge_key))
-            .cloned()
-            .unwrap_or_else(|| self.charge_config.clone());
-        let account = match crate::account_charge::resolve_charge_account(
-            &self.charge_key,
-            &charge_config,
-            self.creator_account.as_deref(),
-            self.caller_account.as_deref(),
-        ) {
-            Ok(account) => account,
-            Err(error) => {
-                return Err(HibernationWakeFailure {
-                    hibernated: self,
-                    reason: error.to_string(),
-                });
-            }
-        };
-        let init_accounting = GuestInitAccounting {
-            budget: std::sync::Arc::clone(&self.burn_budget),
-            key: self.charge_key.clone(),
-            account,
-        };
-        let mut world = match self
-            .runner
-            .instantiate_for_restore(self.seed, init_accounting)
-        {
-            Ok(world) => world,
-            Err(error) => {
-                return Err(HibernationWakeFailure {
-                    hibernated: self,
-                    reason: error.to_string(),
-                });
-            }
-        };
-        // Keep setup fuel from this wake and all prior guest-call totals.
-        // Snapshot restore runs below under the carried world context.
-        world.metrics.include_prior(self.metrics);
-        world.fuel_rate = self.fuel_rate.clone();
-        #[cfg(test)]
-        {
-            world.fuel_now = self.fuel_now;
-        }
-        world.burn_budget = std::sync::Arc::clone(&self.burn_budget);
-        world.charge_key.clone_from(&self.charge_key);
-        world.charge_config.clone_from(&self.charge_config);
-        world.account_registry.clone_from(&self.account_registry);
-        world.creator_account.clone_from(&self.creator_account);
-        world.caller_account.clone_from(&self.caller_account);
-
-        if let Err(error) = world.restore(&self.snapshot) {
-            let snapshot = std::mem::take(&mut self.snapshot);
-            return Err(HibernationWakeFailure {
-                hibernated: world.into_hibernated(snapshot),
-                reason: error.to_string(),
-            });
-        }
-        Ok(world)
-    }
-}
-
-/// A failed wake retains the snapshot payload so the caller can retry or
-/// report the failure without losing the hibernated world.
-#[must_use = "retry or report the preserved hibernated world"]
-pub struct HibernationWakeFailure {
-    hibernated: HibernatedWorld,
-    reason: String,
-}
-
-impl std::fmt::Debug for HibernationWakeFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("HibernationWakeFailure")
-            .field("reason", &self.reason)
-            .field("hibernated", &self.hibernated)
-            .finish()
-    }
-}
-
-impl HibernationWakeFailure {
-    /// Why the active pooled slot could not be reacquired/restored.
-    pub fn reason(&self) -> &str {
-        &self.reason
-    }
-
-    /// Recover the snapshot for a later retry.
-    pub fn into_hibernated(self) -> HibernatedWorld {
-        self.hibernated
-    }
-}
-
-impl std::fmt::Display for HibernationWakeFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "could not wake pooled guest: {}", self.reason)
-    }
-}
-
-impl std::error::Error for HibernationWakeFailure {}
 
 /// Fuel the store has spent since it was last set to `limit`. A call that
 /// exhausted its fuel leaves the store at zero, which reads as the full limit.
@@ -1639,10 +1282,6 @@ impl WorldInstance {
             );
             // Held where the call's quantum boundaries can yield it.
             *lock_turn(&instance.active_permit) = Some(permit);
-            // The engine ticks while this store is idle or waiting for admission.
-            // A stale deadline would yield the fresh permit at guest entry and
-            // classify even a tiny update as a long call before it ran.
-            instance.store.set_epoch_deadline(1);
             call(instance)
         };
         let result = if tokio::runtime::Handle::try_current().is_ok_and(|handle| {
@@ -1903,76 +1542,6 @@ impl WorldInstance {
             )
         })?;
         self.read_output(output_ptr)
-    }
-
-    /// Snapshot this instance and release its pooled Wasmtime store at a
-    /// turn boundary. Refusal returns the still-owned live instance.
-    ///
-    /// This is an in-memory capacity operation, not a journal checkpoint.
-    /// The caller must use it only for guests with an established snapshot /
-    /// restore contract; a second probe instance is deliberately not allocated
-    /// because a full pool must still be able to release one of its slots.
-    pub fn try_hibernate(mut self) -> std::result::Result<HibernatedWorld, HibernationRefusal> {
-        let refusal = |world, reason| HibernationRefusal { world, reason };
-        if self.runner.runtime_profile() != RuntimeProfile::PooledHubV1 {
-            return Err(refusal(self, HibernationRefusalReason::NotPooledHub));
-        }
-        if self.poisoned {
-            return Err(refusal(self, HibernationRefusalReason::Poisoned));
-        }
-        if lock_turn(&self.active_permit).is_some() {
-            return Err(refusal(self, HibernationRefusalReason::GuestCallInProgress));
-        }
-        if self.snapshot.is_none() || self.restore.is_none() {
-            return Err(refusal(self, HibernationRefusalReason::NoSnapshotRestore));
-        }
-        let snapshot = match WorldInstance::snapshot(&mut self) {
-            Ok(Some(snapshot)) => snapshot,
-            Ok(None) => return Err(refusal(self, HibernationRefusalReason::NoSnapshotRestore)),
-            Err(error) => {
-                return Err(refusal(
-                    self,
-                    HibernationRefusalReason::SnapshotFailed(error.to_string()),
-                ));
-            }
-        };
-        if lock_turn(&self.active_permit).is_some() {
-            return Err(refusal(self, HibernationRefusalReason::GuestCallInProgress));
-        }
-        Ok(self.into_hibernated(snapshot))
-    }
-
-    fn into_hibernated(self, snapshot: Vec<u8>) -> HibernatedWorld {
-        let WorldInstance {
-            runner,
-            seed,
-            metrics,
-            fuel_rate,
-            #[cfg(test)]
-            fuel_now,
-            burn_budget,
-            charge_key,
-            charge_config,
-            account_registry,
-            creator_account,
-            caller_account,
-            ..
-        } = self;
-        HibernatedWorld {
-            runner,
-            seed,
-            snapshot,
-            metrics,
-            fuel_rate,
-            #[cfg(test)]
-            fuel_now,
-            burn_budget,
-            charge_key,
-            charge_config,
-            account_registry,
-            creator_account,
-            caller_account,
-        }
     }
 
     /// The guest's serialized model, or `None` if it exports no
@@ -2374,89 +1943,6 @@ mod tests {
         Sandbox::compile(&wasm, limits)
     }
 
-    fn hibernated_guest_with_account(
-        wat: &str,
-        key: &str,
-        account: &str,
-    ) -> (
-        HibernatedWorld,
-        std::sync::Arc<crate::guest_burn::GuestBurnBudget>,
-    ) {
-        let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 1).unwrap();
-        let wasm = wat::parse_str(wat).unwrap();
-        let module = Module::new(&engine, &wasm).unwrap();
-        let runner = Sandbox {
-            pooled_pre: Some(Sandbox::prepare_pooled(&engine, &module).unwrap()),
-            module,
-            engine,
-            limits: SandboxLimits::default(),
-            profile: RuntimeProfile::PooledHubV1,
-        };
-        let budget = std::sync::Arc::new(crate::guest_burn::GuestBurnBudget::new(2));
-        let mut registry = crate::account_charge::WorldAccountRegistry::new();
-        registry.insert(
-            key,
-            crate::account_charge::WorldChargeConfig {
-                account: Some(account.to_owned()),
-                ..Default::default()
-            },
-        );
-        (
-            HibernatedWorld {
-                runner,
-                seed: 7,
-                snapshot: vec![0; 4],
-                metrics: CallMetrics::default(),
-                fuel_rate: None,
-                #[cfg(test)]
-                fuel_now: None,
-                burn_budget: std::sync::Arc::clone(&budget),
-                charge_key: key.to_owned(),
-                charge_config: Default::default(),
-                account_registry: Some(std::sync::Arc::new(registry)),
-                creator_account: None,
-                caller_account: None,
-            },
-            budget,
-        )
-    }
-
-    // Oracle: a permit is admitted under the saved world/account identity
-    // before Wasm start or ABI setup executes. Both traps return the snapshot.
-    #[test]
-    fn hibernation_wake_installs_saved_accounting_before_start_and_abi() {
-        let start_trap = JOURNAL_GUEST.replacen(
-            "(module",
-            r#"(module
-          (func $start unreachable)
-          (start $start)"#,
-            1,
-        );
-        let (hibernated, start_budget) =
-            hibernated_guest_with_account(&start_trap, "start-world", "start-account");
-        let start_failure = hibernated.wake().unwrap_err();
-        let start_counts = start_budget.snapshot();
-        assert_eq!(start_counts.keys["start-world"].admitted, 1);
-        assert_eq!(start_counts.accounts["start-account"].admitted, 1);
-        assert_eq!(start_failure.into_hibernated().snapshot_bytes(), 4);
-
-        let abi_trap = JOURNAL_GUEST.replacen(
-            "(module",
-            r#"(module
-          (func $start nop)
-          (start $start)
-          (func (export "plaza_abi_version") (result i32) unreachable)"#,
-            1,
-        );
-        let (hibernated, abi_budget) =
-            hibernated_guest_with_account(&abi_trap, "abi-world", "abi-account");
-        let abi_failure = hibernated.wake().unwrap_err();
-        let abi_counts = abi_budget.snapshot();
-        assert_eq!(abi_counts.keys["abi-world"].admitted, 1);
-        assert_eq!(abi_counts.accounts["abi-account"].admitted, 1);
-        assert_eq!(abi_failure.into_hibernated().snapshot_bytes(), 4);
-    }
-
     // Oracle for ABI negotiation tests: roc-world/ABI.md version policy.
     // Add an export to a complete legacy-v1 guest without a binary fixture.
     fn abi_guest(export: &str) -> String {
@@ -2847,78 +2333,6 @@ mod tests {
     }
 
     #[test]
-    fn strict_profile_has_its_own_engine_and_caches() {
-        // Oracle (IDEA-0616): StrictV1 compiles under its own engine and
-        // cache salt, so no legacy or pooled code is ever reused for a
-        // certified phase.
-        let wasm = wat::parse_str(ECHO).unwrap();
-        let legacy = Sandbox::compile(&wasm, SandboxLimits::default()).unwrap();
-        let strict = Sandbox::compile_with_profile(
-            &wasm,
-            SandboxLimits::default(),
-            RuntimeProfile::StrictV1,
-        )
-        .unwrap();
-        let again = Sandbox::compile_with_profile(
-            &wasm,
-            SandboxLimits::default(),
-            RuntimeProfile::StrictV1,
-        )
-        .unwrap();
-        assert!(!Module::same(&legacy.module, &strict.module));
-        assert!(Module::same(&strict.module, &again.module));
-        assert_eq!(strict.runtime_profile().runtime_profile_id(), "strict-v1");
-        assert_ne!(
-            module_cache_key_for_profile(&wasm, RuntimeProfile::StrictV1),
-            module_cache_key_for_profile(&wasm, RuntimeProfile::LegacyV1)
-        );
-        assert_eq!(RuntimeProfile::LegacyV1.strict_pins(), None);
-        let pins = RuntimeProfile::StrictV1.strict_pins().unwrap();
-        assert!(pins.nan_canonicalization);
-        assert!(!pins.relaxed_simd && !pins.memory_init_cow && !pins.wasm_threads);
-    }
-
-    #[test]
-    fn strict_profile_refuses_relaxed_simd_and_threads() {
-        // Oracle: the legacy engine runs relaxed SIMD deterministically;
-        // the strict engine does not accept it at all, and refuses shared
-        // memory, so a certified module cannot depend on either.
-        let relaxed = wat::parse_str(
-            r#"(module (func (export "f") (param v128 v128 v128) (result v128)
-                 (f32x4.relaxed_madd (local.get 0) (local.get 1) (local.get 2))))"#,
-        )
-        .unwrap();
-        let shared = wat::parse_str("(module (memory 1 1 shared))").unwrap();
-        let legacy = sandbox_engine().unwrap();
-        let strict = profile_engine(RuntimeProfile::StrictV1).unwrap();
-        assert!(Module::new(&legacy, &relaxed).is_ok());
-        assert!(Module::new(&strict, &relaxed).is_err());
-        assert!(Module::new(&strict, &shared).is_err());
-    }
-
-    #[test]
-    fn strict_profile_keeps_the_canonical_nan_and_the_legacy_output() {
-        // Oracle: a strict run of the NaN guest observes only the
-        // canonical NaN, byte for byte what the legacy engine gives.
-        let wasm = wat::parse_str(NAN_GUEST).unwrap();
-        let mut strict = Sandbox::compile_with_profile(
-            &wasm,
-            SandboxLimits::default(),
-            RuntimeProfile::StrictV1,
-        )
-        .unwrap()
-        .instantiate(1)
-        .unwrap();
-        let mut legacy = Sandbox::compile(&wasm, SandboxLimits::default())
-            .unwrap()
-            .instantiate(1)
-            .unwrap();
-        let view = strict.view().unwrap();
-        assert_eq!(view, 0x7fc0_0000_u32.to_le_bytes());
-        assert_eq!(view, legacy.view().unwrap());
-    }
-
-    #[test]
     fn pooled_slots_are_bounded_released_and_reset() {
         // Oracle: two resident core instances exhaust a two-slot pool;
         // dropping one releases admission and its bytes do not survive.
@@ -2950,135 +2364,6 @@ mod tests {
             .unwrap();
         assert_eq!(tail, [0; 32]);
         drop(second);
-    }
-
-    #[test]
-    fn pooled_hibernation_releases_slot_then_wakes_with_byte_identical_view() {
-        let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 1).unwrap();
-        let wasm = wat::parse_str(JOURNAL_GUEST).unwrap();
-        let module = Module::new(&engine, &wasm).unwrap();
-        let runner = Sandbox {
-            pooled_pre: Some(Sandbox::prepare_pooled(&engine, &module).unwrap()),
-            module,
-            engine,
-            limits: SandboxLimits::default(),
-            profile: RuntimeProfile::PooledHubV1,
-        };
-
-        let mut live = runner.instantiate(7).unwrap();
-        let burn_budget = std::sync::Arc::new(crate::guest_burn::GuestBurnBudget::new(2));
-        live.set_burn_budget(std::sync::Arc::clone(&burn_budget));
-        live.set_charge_key("world-hibernate".to_owned());
-        live.set_charge_config(crate::account_charge::WorldChargeConfig {
-            account: Some("owner-account".to_owned()),
-            ..Default::default()
-        });
-        let mut account_registry = crate::account_charge::WorldAccountRegistry::new();
-        account_registry.insert(
-            "world-hibernate",
-            crate::account_charge::WorldChargeConfig {
-                account: Some("registry-account".to_owned()),
-                ..Default::default()
-            },
-        );
-        live.set_account_registry(std::sync::Arc::new(account_registry));
-        live.set_creator_account(Some("creator-account".to_owned()));
-        live.caller_account = Some("caller-account".to_owned());
-        live.set_fuel_rate_budget(id_caps::account_quota::FuelRateBudget::new(20_000_000));
-        live.update(1, &[7]).unwrap();
-        let expected_view = live.view().unwrap();
-        let initial_init_metrics = live.metrics().get(GuestCall::Init);
-        assert!(initial_init_metrics.fuel_total > 0);
-        let hibernated = live.try_hibernate().unwrap();
-        assert_eq!(hibernated.snapshot_bytes(), 4);
-
-        // Oracle: the one resident Wasmtime slot is available while this
-        // guest is asleep, and wake cannot lose the snapshot if the slot is
-        // temporarily occupied.
-        let mut occupant = runner.instantiate(9).unwrap();
-        assert_eq!(occupant.view().unwrap(), vec![0; 4]);
-        let failure = hibernated.wake().unwrap_err();
-        let hibernated = failure.into_hibernated();
-        drop(occupant);
-
-        let mut resumed = hibernated.wake().unwrap();
-        assert_eq!(resumed.view().unwrap(), expected_view);
-        assert_eq!(resumed.metrics().get(GuestCall::Update).calls, 1);
-        assert_eq!(resumed.metrics().get(GuestCall::Snapshot).calls, 1);
-        assert_eq!(resumed.metrics().get(GuestCall::Restore).calls, 1);
-        let init_metrics = resumed.metrics().get(GuestCall::Init);
-        assert_eq!(init_metrics.calls, initial_init_metrics.calls);
-        assert_eq!(init_metrics.fuel_total, initial_init_metrics.fuel_total);
-        assert_eq!(init_metrics.fuel_last, initial_init_metrics.fuel_last);
-        assert!(std::sync::Arc::ptr_eq(resumed.burn_budget(), &burn_budget));
-        assert_eq!(resumed.charge_key, "world-hibernate");
-        assert_eq!(
-            resumed.charge_config.account.as_deref(),
-            Some("owner-account")
-        );
-        assert_eq!(
-            resumed
-                .account_registry
-                .as_deref()
-                .unwrap()
-                .account_for("world-hibernate"),
-            Some("registry-account")
-        );
-        assert_eq!(resumed.creator_account.as_deref(), Some("creator-account"));
-        assert_eq!(resumed.caller_account.as_deref(), Some("caller-account"));
-        assert_eq!(
-            resumed.fuel_rate_budget().unwrap().total_charged(),
-            10_000_000
-        );
-        let burn_snapshot = burn_budget.snapshot();
-        assert_eq!(
-            burn_snapshot.keys.get("world-hibernate").unwrap().admitted,
-            7,
-            "setup, restore and turns must use the carried world burn key"
-        );
-        assert_eq!(
-            burn_snapshot
-                .accounts
-                .get("registry-account")
-                .unwrap()
-                .admitted,
-            7,
-            "setup, restore and turns must use the carried account registry"
-        );
-    }
-
-    #[test]
-    fn hibernation_refusal_returns_the_live_legacy_or_unsnapshotable_world() {
-        let mut legacy = compile(ECHO, SandboxLimits::default())
-            .unwrap()
-            .instantiate(7)
-            .unwrap();
-        let refusal = legacy.try_hibernate().unwrap_err();
-        assert_eq!(refusal.reason(), &HibernationRefusalReason::NotPooledHub);
-        legacy = refusal.into_world();
-        assert_eq!(legacy.view().unwrap(), b"hello");
-
-        let engine = new_sandbox_engine(RuntimeProfile::PooledHubV1, 1).unwrap();
-        let wasm = wat::parse_str(ECHO).unwrap();
-        let module = Module::new(&engine, &wasm).unwrap();
-        let runner = Sandbox {
-            pooled_pre: Some(Sandbox::prepare_pooled(&engine, &module).unwrap()),
-            module,
-            engine,
-            limits: SandboxLimits::default(),
-            profile: RuntimeProfile::PooledHubV1,
-        };
-        let mut pooled = runner.instantiate(9).unwrap();
-        let refusal = pooled.try_hibernate().unwrap_err();
-        assert_eq!(
-            refusal.reason(),
-            &HibernationRefusalReason::NoSnapshotRestore
-        );
-        pooled = refusal.into_world();
-        assert_eq!(pooled.view().unwrap(), b"hello");
-        assert!(runner.instantiate(11).is_err());
-        drop(pooled);
-        assert!(runner.instantiate(11).is_ok());
     }
 
     #[test]
@@ -3163,15 +2448,9 @@ mod tests {
 
         let mut first = pooled.instantiate(7).unwrap();
         let second = clone.instantiate(9).unwrap();
-        first
-            .memory
-            .write(&mut first.store, 60_000, &[0xa5; 32])
-            .unwrap();
+        first.memory.write(&mut first.store, 60_000, &[0xa5; 32]).unwrap();
         let mut tail = [0xff; 32];
-        second
-            .memory
-            .read(&second.store, 60_000, &mut tail)
-            .unwrap();
+        second.memory.read(&second.store, 60_000, &mut tail).unwrap();
         assert_eq!(tail, [0; 32]);
     }
 
@@ -3565,38 +2844,6 @@ mod tests {
         assert_eq!(snapshot.keys["spinner"].settled_fuel, SPIN_FUEL);
         assert_eq!(snapshot.keys["spinner"].admitted, 1);
         assert_eq!(snapshot.keys["victim"].admitted, 1);
-    }
-
-    #[test]
-    fn idle_epochs_do_not_consume_the_next_guest_turn() {
-        // Drive epochs manually so no wall-clock tick can land inside ECHO.
-        let mut config = Config::new();
-        config.consume_fuel(true).epoch_interruption(true);
-        let engine = Engine::new(&config).unwrap();
-        let runner = Sandbox {
-            module: Module::new(&engine, wat::parse_str(ECHO).unwrap()).unwrap(),
-            engine,
-            pooled_pre: None,
-            limits: SandboxLimits::default(),
-            profile: RuntimeProfile::LegacyV1,
-        };
-        let budget = std::sync::Arc::new(crate::guest_burn::GuestBurnBudget::new(1));
-        let mut world = runner.instantiate(1).unwrap();
-        world.set_charge_key("idle".to_owned());
-        world.set_burn_budget(std::sync::Arc::clone(&budget));
-
-        runner.engine.increment_epoch();
-        world.update(7, b"light").unwrap();
-        runner.engine.increment_epoch();
-        assert_eq!(world.view().unwrap(), b"hello");
-
-        let snapshot = budget.snapshot();
-        let key = &snapshot.keys["idle"];
-        assert_eq!(key.admitted, 2);
-        assert_eq!(key.turn_checks, 0, "{snapshot:?}");
-        assert!(!key.long_call, "{snapshot:?}");
-        assert!(key.settled_fuel > 0);
-        assert_eq!(snapshot.in_flight, 0);
     }
 
     #[test]
@@ -4185,8 +3432,8 @@ mod tests {
         let documented = abi_documented_signatures();
         assert_eq!(
             documented.len(),
-            16,
-            "ABI.md should document 16 plaza_* exports, parsed: {documented:?}"
+            14,
+            "ABI.md should document 14 plaza_* exports, parsed: {documented:?}"
         );
         for (label, wasm) in CONFORMANCE_MODULES {
             let runner = Sandbox::compile(wasm, SandboxLimits::default()).unwrap();
@@ -4212,32 +3459,10 @@ mod tests {
                     })
                     .collect()
             };
-            // ABI.md documents the profile getters
-            // (`plaza_compiler_dialect_version` / `plaza_state_codec_version`)
-            // as an optional pair: "legacy modules may omit both profile
-            // getters". The host enforces the same rule (an incomplete pair
-            // is a GuestProfileRefusal), so a module may omit both — but
-            // never exactly one — and any getter that is present must match
-            // the documented signature checked below. Every other documented
-            // export is required. (#13843: all four checked-in conformance
-            // modules omit the pair, as ABI.md permits.)
-            const PROFILE_GETTERS: [&str; 2] = [
-                "plaza_compiler_dialect_version",
-                "plaza_state_codec_version",
-            ];
             for (name, params, results) in &documented {
-                let Some(func) = instance.get_func(&mut store, name) else {
-                    if PROFILE_GETTERS.contains(&name.as_str()) {
-                        for getter in PROFILE_GETTERS {
-                            assert!(
-                                instance.get_func(&mut store, getter).is_none(),
-                                "{label}: profile getter `{getter}` is present but `{name}` is missing: the documented profile getters are an optional pair, never a single"
-                            );
-                        }
-                        continue;
-                    }
-                    panic!("{label}: documented export `{name}` is missing");
-                };
+                let func = instance
+                    .get_func(&mut store, name)
+                    .unwrap_or_else(|| panic!("{label}: documented export `{name}` is missing"));
                 let ty = func.ty(&mut store);
                 assert_eq!(
                     type_names(ty.params().collect()),
@@ -4657,32 +3882,6 @@ mod tests {
         assert_eq!(world.records().unwrap().unwrap(), br#"{"count":2}"#);
     }
 
-    // Exact wire records for the first round of a duo match (Game.roc).
-    const TIC_EMPTY: &str = concat!(
-        r#"{"board":"---------","plays":0,"winner":"","x_wins":0,"o_wins":0,"draws":0,"#,
-        r#""round":1,"mode":"duo","champion":"","points_x":0,"points_o":0,"#,
-        r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
-        r#""level":1,"hint_cell":9,"danger":0,"app_result":{"app_id":"tic-tac-toe","#,
-        r#""result_kind":"match","players":["X","O"],"outcome":"in_progress","score":0,"#,
-        r#""summary":"Round 1 in progress (0 plays); match X 0 - 0 O, draws 0, mode duo"}}"#,
-    );
-    const TIC_OPENING: &str = concat!(
-        r#"{"board":"X--------","plays":1,"winner":"","x_wins":0,"o_wins":0,"draws":0,"#,
-        r#""round":1,"mode":"duo","champion":"","points_x":0,"points_o":0,"#,
-        r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
-        r#""level":1,"hint_cell":9,"danger":0,"app_result":{"app_id":"tic-tac-toe","#,
-        r#""result_kind":"match","players":["X","O"],"outcome":"in_progress","score":0,"#,
-        r#""summary":"Round 1 in progress (1 plays); match X 0 - 0 O, draws 0, mode duo"}}"#,
-    );
-    const TIC_WON: &str = concat!(
-        r#"{"board":"XXXOO----","plays":5,"winner":"X","x_wins":1,"o_wins":0,"draws":0,"#,
-        r#""round":1,"mode":"duo","champion":"","points_x":100,"points_o":0,"#,
-        r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
-        r#""level":1,"hint_cell":9,"danger":0,"app_result":{"app_id":"tic-tac-toe","#,
-        r#""result_kind":"match","players":["X","O"],"outcome":"X","score":1,"#,
-        r#""summary":"X takes round 1; match X 1 - 0 O, draws 0"}}"#,
-    );
-
     #[test]
     fn checked_in_tic_tac_toe_plays_a_full_game() {
         let wasm = include_bytes!("../../../apps/tic-tac-toe/program/tic-tac-toe.wasm");
@@ -4691,13 +3890,19 @@ mod tests {
         let records = |world: &mut WorldInstance| {
             String::from_utf8(world.records().unwrap().unwrap()).unwrap()
         };
-        assert_eq!(records(&mut world), TIC_EMPTY);
+        assert_eq!(
+            records(&mut world),
+            r#"{"board":"---------","plays":0,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (0 plays)"}}"#
+        );
 
         // X plays 0, O plays 3, X 1, O 4, X 2 — top row for X.
         for (participant, cell) in [(1u64, "0"), (2, "3"), (1, "1"), (2, "4"), (1, "2")] {
             world.update(participant, cell.as_bytes()).unwrap();
         }
-        assert_eq!(records(&mut world), TIC_WON);
+        assert_eq!(
+            records(&mut world),
+            r#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#
+        );
         assert!(
             String::from_utf8(world.view().unwrap())
                 .unwrap()
@@ -4706,7 +3911,10 @@ mod tests {
 
         // Once the game is won, further moves change nothing.
         world.update(2, b"5").unwrap();
-        assert_eq!(records(&mut world), TIC_WON);
+        assert_eq!(
+            records(&mut world),
+            r#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#
+        );
 
         // Occupied cells, off-board cells, and non-digits are all ignored.
         let mut world = runner.instantiate(7).unwrap();
@@ -4714,7 +3922,10 @@ mod tests {
         world.update(2, b"0").unwrap();
         world.update(2, b"9").unwrap();
         world.update(2, b"banana").unwrap();
-        assert_eq!(records(&mut world), TIC_OPENING);
+        assert_eq!(
+            records(&mut world),
+            r#"{"board":"X--------","plays":1,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (1 plays)"}}"#
+        );
     }
 
     #[test]
@@ -4751,37 +3962,30 @@ mod tests {
                 .contains("count=0")
         );
 
-        // Tic-tac-toe: the T2 snapshot carries the board and match score.
+        // Tic-tac-toe: the board alone carries the ply count and the winner.
         let wasm = include_bytes!("../../../apps/tic-tac-toe/program/tic-tac-toe.wasm");
         let runner = Sandbox::compile(wasm, SandboxLimits::default()).unwrap();
         let mut live = runner.instantiate(7).unwrap();
         for (participant, cell) in [(1u64, "0"), (2, "3"), (1, "1"), (2, "4"), (1, "2")] {
             live.update(participant, cell.as_bytes()).unwrap();
         }
-        let snapshot = live.snapshot().unwrap().unwrap();
-        assert_eq!(snapshot, b"T2XXXOO----1001XD");
+        assert_eq!(live.snapshot().unwrap().unwrap(), b"XXXOO----");
         let mut restored = runner.instantiate(7).unwrap();
-        restored.restore(&snapshot).unwrap();
+        restored.restore(b"XXXOO----").unwrap();
         assert_eq!(restored.records().unwrap(), live.records().unwrap());
         restored.update(2, b"5").unwrap();
         assert_eq!(
             restored.records().unwrap().unwrap(),
-            TIC_WON.as_bytes(),
+            br#"{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#,
             "the restored game is still won"
         );
-        assert_eq!(
-            live.snapshot_via_trait().as_deref(),
-            Some("T2XXXOO----1001XD")
-        );
-
-        // A pre-match board must migrate to the same single-win duo state.
-        let mut legacy = runner.instantiate(7).unwrap();
-        legacy.restore(b"XXXOO----").unwrap();
-        assert_eq!(legacy.records().unwrap(), live.records().unwrap());
-        assert_eq!(legacy.snapshot().unwrap().unwrap(), snapshot);
+        assert_eq!(live.snapshot_via_trait(), Some("XXXOO----".to_owned()));
         let mut bad = runner.instantiate(7).unwrap();
         bad.restore(b"short").unwrap();
-        assert_eq!(bad.records().unwrap().unwrap(), TIC_EMPTY.as_bytes());
+        assert_eq!(
+            bad.records().unwrap().unwrap(),
+            br#"{"board":"---------","plays":0,"winner":"","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"in_progress","summary":"In progress (0 plays)"}}"#
+        );
     }
 
     #[test]
@@ -5510,15 +4714,14 @@ mod tests {
 
     #[test]
     fn bytes_per_frame_baseline_for_checked_in_examples() {
-        // F11.9 baseline: the full-screen frame size each of the eight
-        // checked-in examples produces at rest (seed 7), at the two reference
-        // viewports. These
+        // F11.9 baseline: the full-screen frame size each checked-in example
+        // produces at rest (seed 7), at the two reference viewports. These
         // numbers are the baseline Phase 12 delta frames (F12.11) must beat;
         // the committed table lives in
         // doc/2026-10-27T00-00-00Z_baseline_bytes_per_frame.md.
         // Rerun with:
         //   cd pkgs/id && cargo test --lib bytes_per_frame_baseline -- --nocapture
-        const EXAMPLES: &[(&str, &[u8])] = &[
+        const EXAMPLES: [(&str, &[u8]); 7] = [
             (
                 "lounge",
                 include_bytes!("../../../examples/lounge/lounge.wasm"),
@@ -5540,10 +4743,6 @@ mod tests {
                 include_bytes!("../../../examples/roc-screen/roc-screen.wasm"),
             ),
             (
-                "roc-text-counter",
-                include_bytes!("../../../examples/roc-text-counter/text-counter.wasm"),
-            ),
-            (
                 "territory",
                 include_bytes!("../../../examples/territory/territory.wasm"),
             ),
@@ -5552,11 +4751,6 @@ mod tests {
                 include_bytes!("../../../apps/tic-tac-toe/program/tic-tac-toe.wasm"),
             ),
         ];
-        assert_eq!(
-            EXAMPLES.len(),
-            8,
-            "baseline must measure all eight checked-in examples"
-        );
         println!("| example | plaza_layout | bytes @ 80x24 | bytes @ 200x60 |");
         for (name, wasm) in EXAMPLES {
             let runner = Sandbox::compile(wasm, SandboxLimits::default()).unwrap();
@@ -6525,56 +5719,56 @@ mod tests {
         ("tic-tac-toe", GuestCall::Update, 100_000), // baseline 7839
         ("tic-tac-toe", GuestCall::View, 100_000), // baseline 5329
         ("tic-tac-toe", GuestCall::Layout, 100_000), // baseline 6265
-        ("tic-tac-toe", GuestCall::Records, 1_000_000), // baseline 773719 — match, assists and series (#31741)
-        ("tic-tac-toe", GuestCall::Wants, 100_000),     // baseline 1664
-        ("tic-tac-toe", GuestCall::Snapshot, 100_000),  // baseline 769
-        ("tic-tac-toe", GuestCall::Restore, 100_000),   // baseline 14204
-        ("roc-screen", GuestCall::Init, 100_000),       // baseline 1573
-        ("roc-screen", GuestCall::Update, 100_000),     // baseline 13141
-        ("roc-screen", GuestCall::View, 200_000),       // baseline 123675
-        ("roc-screen", GuestCall::Layout, 500_000),     // baseline 378384
-        ("roc-screen", GuestCall::Records, 100_000),    // baseline 3217
-        ("roc-screen", GuestCall::Wants, 100_000),      // baseline 904
-        ("roc-screen", GuestCall::Snapshot, 100_000),   // baseline 1061
-        ("roc-screen", GuestCall::Restore, 100_000),    // baseline 4129
-        ("roc-grid", GuestCall::Init, 100_000),         // baseline 1585
-        ("roc-grid", GuestCall::Update, 100_000),       // baseline 6150
-        ("roc-grid", GuestCall::View, 500_000),         // baseline 391196
-        ("roc-grid", GuestCall::Layout, 500_000),       // baseline 389763
-        ("roc-grid", GuestCall::Records, 100_000),      // baseline 2232
-        ("roc-grid", GuestCall::Wants, 100_000),        // baseline 1082
-        ("roc-grid", GuestCall::Snapshot, 100_000),     // baseline 1341
-        ("roc-grid", GuestCall::Restore, 100_000),      // baseline 4953
-        ("roc-chat", GuestCall::Init, 100_000),         // baseline 1271
-        ("roc-chat", GuestCall::Update, 200_000),       // baseline 89763
-        ("roc-chat", GuestCall::View, 100_000),         // baseline 5997
-        ("roc-chat", GuestCall::Layout, 100_000),       // baseline 6949
-        ("roc-chat", GuestCall::Records, 100_000),      // baseline 23438
-        ("roc-chat", GuestCall::Wants, 100_000),        // baseline 42766
-        ("roc-chat", GuestCall::Snapshot, 100_000),     // baseline 4767
-        ("roc-chat", GuestCall::Restore, 100_000),      // baseline 7884
-        ("lounge", GuestCall::Init, 100_000),           // baseline 1271
-        ("lounge", GuestCall::Update, 100_000),         // baseline 69255
-        ("lounge", GuestCall::View, 100_000),           // baseline 5550
-        ("lounge", GuestCall::Layout, 100_000),         // baseline 6502
-        ("lounge", GuestCall::Records, 100_000),        // baseline 71278
-        ("lounge", GuestCall::Wants, 300_000),          // baseline 194873
-        ("lounge", GuestCall::Snapshot, 100_000),       // baseline 70261
-        ("lounge", GuestCall::Restore, 100_000),        // baseline 33299
-        ("territory", GuestCall::Init, 100_000),        // baseline 1593
-        ("territory", GuestCall::Update, 100_000),      // baseline 68643
-        ("territory", GuestCall::View, 1_500_000),      // baseline 1134256
-        ("territory", GuestCall::Layout, 1_500_000),    // baseline 1133740
-        ("territory", GuestCall::Records, 100_000),     // baseline 58449
-        ("territory", GuestCall::Wants, 100_000),       // baseline 3375
-        ("territory", GuestCall::Snapshot, 100_000),    // baseline 10713
-        ("territory", GuestCall::Restore, 100_000),     // baseline 23335
-        ("territory-full", GuestCall::Init, 100_000),   // baseline 1593
+        ("tic-tac-toe", GuestCall::Records, 500_000), // baseline 335783 — #18751 app_result output (verdict 7371951482)
+        ("tic-tac-toe", GuestCall::Wants, 100_000),   // baseline 1664
+        ("tic-tac-toe", GuestCall::Snapshot, 100_000), // baseline 769
+        ("tic-tac-toe", GuestCall::Restore, 100_000), // baseline 14204
+        ("roc-screen", GuestCall::Init, 100_000),     // baseline 1573
+        ("roc-screen", GuestCall::Update, 100_000),   // baseline 13141
+        ("roc-screen", GuestCall::View, 200_000),     // baseline 123675
+        ("roc-screen", GuestCall::Layout, 500_000),   // baseline 378384
+        ("roc-screen", GuestCall::Records, 100_000),  // baseline 3217
+        ("roc-screen", GuestCall::Wants, 100_000),    // baseline 904
+        ("roc-screen", GuestCall::Snapshot, 100_000), // baseline 1061
+        ("roc-screen", GuestCall::Restore, 100_000),  // baseline 4129
+        ("roc-grid", GuestCall::Init, 100_000),       // baseline 1585
+        ("roc-grid", GuestCall::Update, 100_000),     // baseline 6150
+        ("roc-grid", GuestCall::View, 500_000),       // baseline 391196
+        ("roc-grid", GuestCall::Layout, 500_000),     // baseline 389763
+        ("roc-grid", GuestCall::Records, 100_000),    // baseline 2232
+        ("roc-grid", GuestCall::Wants, 100_000),      // baseline 1082
+        ("roc-grid", GuestCall::Snapshot, 100_000),   // baseline 1341
+        ("roc-grid", GuestCall::Restore, 100_000),    // baseline 4953
+        ("roc-chat", GuestCall::Init, 100_000),       // baseline 1271
+        ("roc-chat", GuestCall::Update, 200_000),     // baseline 89763
+        ("roc-chat", GuestCall::View, 100_000),       // baseline 5997
+        ("roc-chat", GuestCall::Layout, 100_000),     // baseline 6949
+        ("roc-chat", GuestCall::Records, 100_000),    // baseline 23438
+        ("roc-chat", GuestCall::Wants, 100_000),      // baseline 42766
+        ("roc-chat", GuestCall::Snapshot, 100_000),   // baseline 4767
+        ("roc-chat", GuestCall::Restore, 100_000),    // baseline 7884
+        ("lounge", GuestCall::Init, 100_000),         // baseline 1271
+        ("lounge", GuestCall::Update, 100_000),       // baseline 69255
+        ("lounge", GuestCall::View, 100_000),         // baseline 5550
+        ("lounge", GuestCall::Layout, 100_000),       // baseline 6502
+        ("lounge", GuestCall::Records, 100_000),      // baseline 71278
+        ("lounge", GuestCall::Wants, 300_000),        // baseline 194873
+        ("lounge", GuestCall::Snapshot, 100_000),     // baseline 70261
+        ("lounge", GuestCall::Restore, 100_000),      // baseline 33299
+        ("territory", GuestCall::Init, 100_000),      // baseline 1593
+        ("territory", GuestCall::Update, 100_000),    // baseline 68643
+        ("territory", GuestCall::View, 1_500_000),    // baseline 1134256
+        ("territory", GuestCall::Layout, 1_500_000),  // baseline 1133740
+        ("territory", GuestCall::Records, 100_000),   // baseline 58449
+        ("territory", GuestCall::Wants, 100_000),     // baseline 3375
+        ("territory", GuestCall::Snapshot, 100_000),  // baseline 10713
+        ("territory", GuestCall::Restore, 100_000),   // baseline 23335
+        ("territory-full", GuestCall::Init, 100_000), // baseline 1593
         ("territory-full", GuestCall::Update, 1_100_000), // baseline 831551
         ("territory-full", GuestCall::View, 2_100_000), // baseline 1611425
         ("territory-full", GuestCall::Layout, 2_100_000), // baseline 1612121
         ("territory-full", GuestCall::Records, 600_000), // baseline 436803
-        ("territory-full", GuestCall::Wants, 100_000),  // baseline 3375
+        ("territory-full", GuestCall::Wants, 100_000), // baseline 3375
         ("territory-full", GuestCall::Snapshot, 100_000), // baseline 12801
         ("territory-full", GuestCall::Restore, 100_000), // baseline 32317
         ("roc-text-counter", GuestCall::Init, 100_000), // baseline 1203
@@ -6647,71 +5841,6 @@ mod tests {
         assert_eq!(rows[10], "free=127 [hjkl/space]   ");
         assert_eq!(rows[1], "|a...............|      ");
         assert_eq!(rows[12], " ".repeat(24));
-    }
-
-    #[test]
-    #[ignore = "run as independent processes by run_visible_state_pilot.py"]
-    fn visible_state_pilot_one_process() {
-        use sha2::{Digest, Sha256};
-        use std::time::Instant;
-
-        fn hex_sha256(bytes: &[u8]) -> String {
-            Sha256::digest(bytes)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect()
-        }
-
-        let claims = match std::env::var("ID_VISIBLE_SHAPE").as_deref() {
-            Ok("small") => 1,
-            Ok("large") => 14,
-            other => panic!("declare one visible-state shape, got {other:?}"),
-        };
-        let steps = match std::env::var("ID_VISIBLE_HISTORY").as_deref() {
-            Ok("short") => 2,
-            Ok("long") => 128,
-            other => panic!("declare one visible-state history, got {other:?}"),
-        };
-
-        let wasm = include_bytes!("../../../examples/territory/territory.wasm");
-        let runner = Sandbox::compile(wasm, SandboxLimits::default()).unwrap();
-        let mut live = runner.instantiate(7).unwrap();
-        // Both shapes use the same eight seats and one setup update per
-        // seat; only the number of claims in that setup update changes.
-        crowd_territory(&mut live, 8, claims);
-        // Unmapped keystrokes are events but leave Territory's model
-        // unchanged. Replay a longer tail without changing the endpoint.
-        for _ in 0..steps {
-            live.update(1, b"?").unwrap();
-        }
-
-        let mut samples = Vec::new();
-        for _ in 0..5 {
-            let start = Instant::now();
-            let view = live.view().unwrap();
-            let view_ns = u64::try_from(start.elapsed().as_nanos()).unwrap();
-            let view_fuel = live.last_fuel(GuestCall::View);
-            let start = Instant::now();
-            let layout = live.layout_at(80, 24).unwrap();
-            let layout_ns = u64::try_from(start.elapsed().as_nanos()).unwrap();
-            let layout_fuel = live.last_fuel(GuestCall::Layout);
-            assert!(view_fuel > 0 && layout_fuel > 0);
-            assert!(!view.is_empty() && !layout.is_empty());
-            samples.push(serde_json::json!({
-                "view_sha256": hex_sha256(&view),
-                "layout_sha256": hex_sha256(&layout),
-                "view_fuel": view_fuel,
-                "layout_fuel": layout_fuel,
-                "view_ns": view_ns,
-                "layout_ns": layout_ns,
-            }));
-        }
-        let receipt = serde_json::json!({
-            "id": format!("rust-test-{}", std::process::id()),
-            "guest_sha256": hex_sha256(wasm),
-            "samples": samples,
-        });
-        println!("ID_VISIBLE_PROCESS {receipt}");
     }
 
     #[test]

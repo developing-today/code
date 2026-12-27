@@ -117,11 +117,9 @@ pub struct A11yNode {
     /// Accessibility role (#5849 §6).
     pub role: String,
     /// Accessible name: the element's `label` or `title`
-    /// attribute when it carries one, else text content, else empty.
-    /// Buttons, links and headings also use text inside phrasing wrappers.
+    /// attribute when it carries one, else its direct text
+    /// content, else empty.
     pub name: String,
-    /// Authored semantic heading level; unset on all other nodes.
-    pub heading_level: Option<u8>,
     /// Child elements, in source order (text is name source,
     /// not a tree node).
     pub children: Vec<A11yNode>,
@@ -318,14 +316,7 @@ fn lower_element(
         lower_assertion(el, prop, platform, report);
     }
 
-    let base_role = vocabulary::lookup(&el.name).map_or("", |spec| spec.role);
-    let role = if el.name == "preference" {
-        vocabulary::preference_role(source.attr("kind")).unwrap_or(base_role)
-    } else if el.name == "cell" {
-        vocabulary::cell_role(source.attr("kind")).unwrap_or(base_role)
-    } else {
-        base_role
-    };
+    let role = vocabulary::lookup(&el.name).map_or("", |spec| spec.role);
 
     let mut children = Vec::new();
     for child in &el.children {
@@ -340,15 +331,6 @@ fn lower_element(
             ComposedNode::Text(text) => NativeNode::Text(text.clone()),
             ComposedNode::RawHtml(raw) => NativeNode::RawHtml(raw.content.clone()),
         });
-    }
-
-    if el.name == "embed-slot" && children.is_empty() {
-        children.push(NativeNode::Text(
-            source
-                .attr("fallback")
-                .unwrap_or("Interactive content unavailable")
-                .to_string(),
-        ));
     }
 
     Ok(NativeElement {
@@ -369,11 +351,7 @@ fn resolve_control(
     platform: &str,
     report: &mut NativeReport,
 ) -> String {
-    let variant = match el.name.as_str() {
-        "split" => source.attr("dir").or_else(|| source.attr("direction")),
-        _ => source.attr("kind"),
-    };
-    if let Some(control) = native_table::variant_control(&el.name, variant, platform) {
+    if let Some(control) = native_table::variant_control(&el.name, source.attr("kind"), platform) {
         return control.to_string();
     }
     if let Some(row) = native_table::control_row(&el.name) {
@@ -465,34 +443,6 @@ fn platform_default(
     }
 }
 
-// Only selected name-from-content elements borrow wording from transparent phrasing
-// wrappers. Never use raw regions or other controls as naming fragments.
-fn collect_name_text<'a>(nodes: &'a [NativeNode], include_phrasing: bool, out: &mut Vec<&'a str>) {
-    for node in nodes {
-        match node {
-            NativeNode::Text(text) => out.push(text),
-            NativeNode::Element(el)
-                if include_phrasing
-                    && matches!(el.kind.as_str(), "text" | "strong" | "emphasis" | "code") =>
-            {
-                collect_name_text(&el.children, true, out);
-            }
-            _ => {}
-        }
-    }
-}
-
-pub(crate) fn semantic_heading_level(kind: &str, source: Option<&Element>) -> Option<u8> {
-    if kind != "heading" {
-        return None;
-    }
-    source?
-        .attr("level")?
-        .parse::<u8>()
-        .ok()
-        .filter(|level| (1..=6).contains(level))
-}
-
 /// Builds the accessibility tree from the lowered tree and the
 /// validated IR (for accessible names).
 fn a11y_tree(el: &NativeElement, source_by_path: &BTreeMap<String, &Element>) -> A11yNode {
@@ -505,20 +455,12 @@ fn a11y_tree(el: &NativeElement, source_by_path: &BTreeMap<String, &Element>) ->
             if let Some(title) = source.attr("title") {
                 return title.to_string();
             }
-            if el.kind == "embed-slot" {
-                return source
-                    .attr("app")
-                    .unwrap_or("Interactive content")
-                    .to_string();
-            }
-            if el.kind == "image" {
-                // The authored alternative names the image. Empty alt
-                // remains empty; an image URL is not a spoken fallback.
-                return source.attr("alt").unwrap_or_default().to_owned();
-            }
             let mut texts: Vec<&str> = Vec::new();
-            let name_from_content = matches!(el.kind.as_str(), "button" | "link" | "heading");
-            collect_name_text(&el.children, name_from_content, &mut texts);
+            for child in &el.children {
+                if let NativeNode::Text(text) = child {
+                    texts.push(text);
+                }
+            }
             texts.join(" ")
         });
     let mut children = Vec::new();
@@ -532,7 +474,6 @@ fn a11y_tree(el: &NativeElement, source_by_path: &BTreeMap<String, &Element>) ->
         kind: el.kind.clone(),
         role: el.role.clone(),
         name,
-        heading_level: semantic_heading_level(&el.kind, source_by_path.get(&el.path).copied()),
         children,
     }
 }

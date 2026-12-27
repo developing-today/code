@@ -11,7 +11,6 @@ on:
     paths:
       - "pkgs/cold-store-reaper/worker/**"
       - ".github/workflows/cold-store-rehydrator-deploy.yml"
-  workflow_dispatch: {}
 
 permissions:
   contents: write

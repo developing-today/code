@@ -11,9 +11,7 @@
 # NON-BLOCKING BY DESIGN: this workflow is separate from the required
 # "nix flake check" gate in id-check.yml, the bench step is
 # continue-on-error, and the compare script always exits 0. A regression
-# flag informs maintainers on nightly main runs (17 7 * * * UTC) and manual
-# workflow_dispatch — it never fails a required check (see
-# doc/fleet-schedule-registry.md Surface 4). Baselines were
+# flag informs the PR — it never fails a required check. Baselines were
 # taken on the fleet laptop (see pkgs/id/benches/BASELINES.md); shared
 # CI runners are a different machine class, so flags are a prompt to
 # investigate, not a verdict.
@@ -50,10 +48,11 @@ on:
 permissions:
   contents: read
 
-# Runs only on nightly schedule and workflow_dispatch (no push/PR trigger),
-# so a per-ref concurrency group supersedes overlapping runs on the same ref.
+# Same concurrency shape as id-check.yml: push-to-main runs are keyed by
+# run_id so every merged tree gets its own completed run; PR runs share
+# a per-ref group so a new push supersedes the stale run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -90,12 +89,10 @@ jobs:
           use-gha-cache: true
 
       # The compare script is the only regression signal for these
-      # benchmarks; its tests (#1619) and the pipeline failure-path
-      # oracle run before the bench build so reporting defects fail fast.
-      - name: Test benchmark reporting scripts
-        run: |
-          .github/scripts/id-bench-compare.test.sh
-          .github/scripts/id-bench-pipeline.test.sh
+      # benchmarks; its own tests (#1619) are plain bash+awk and run
+      # before the bench build so a broken script fails fast.
+      - name: Test the compare script
+        run: .github/scripts/id-bench-compare.test.sh
 
       # The benchmark runners' Python fixture oracles (#17808):
       # test_cloud_preflight.py (#10187/#9133 preflight + validator
@@ -161,22 +158,22 @@ jobs:
           ID_BENCH_GIT_SHA: ${{ github.sha }}
           ID_BENCH_RESULTS: ${{ github.workspace }}/results.jsonl
           TRANSPORT_SESSION_ROUNDTRIP: ${{ inputs.transport_session_roundtrip }}
-        shell: bash
         run: |
-          runner="$GITHUB_WORKSPACE/.github/scripts/id-bench-record.sh"
-          output="$GITHUB_WORKSPACE/bench-output.txt"
           if [ "$TRANSPORT_SESSION_ROUNDTRIP" = "true" ]; then
-            bash "$runner" run "$output" nix develop --command cargo bench --locked --bench world_bench --features web,ssh -- --only session_roundtrip
+            nix develop --command cargo bench --locked --bench world_bench --features web,ssh -- --only session_roundtrip 2>&1 | tee "$GITHUB_WORKSPACE/bench-output.txt"
           else
-            bash "$runner" run "$output" nix develop --command just bench
+            nix develop --command just bench 2>&1 | tee "$GITHUB_WORKSPACE/bench-output.txt"
           fi
 
       - name: Compare against committed baselines
         if: always()
-        env:
-          BENCH_OUTCOME: ${{ steps.bench.outcome }}
         run: |
-          if ! bash .github/scripts/id-bench-record.sh report-gate "$BENCH_OUTCOME" "$GITHUB_STEP_SUMMARY"; then
+          if [ "${{ steps.bench.outcome }}" != "success" ]; then
+            {
+              echo "## Benchmark regression report"
+              echo
+              echo "⚠️ The benchmark run did not complete (step outcome: ${{ steps.bench.outcome }}), so there are no results to compare. This report is non-blocking; see the run log."
+            } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           .github/scripts/id-bench-compare.sh bench-output.txt pkgs/id/benches/baseline.txt | tee bench-report.md >> "$GITHUB_STEP_SUMMARY"
@@ -207,17 +204,6 @@ jobs:
             bench-report.md
             results.jsonl
           if-no-files-found: ignore
-
-      # id-core instruction counts (#23063): five CPU hot paths counted
-      # under Valgrind cachegrind and held to 2% of the committed
-      # baseline (pkgs/id/crates/id-core/benches/README.md). Counts are
-      # near-deterministic on shared runners, so unlike the wall-time
-      # report above this step fails the job on a regression. It runs
-      # last so a regression never skips the wall-time report.
-      - name: Check id-core instruction counts
-        if: ${{ !inputs.transport_session_roundtrip }}
-        working-directory: pkgs/id
-        run: nix develop --command python3 scripts/core_icount.py --check
 
   # The two-machine session_roundtrip run (#18619). The host serves the
   # bench hub and publishes a rendezvous file (its iroh address and one

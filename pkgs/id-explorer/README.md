@@ -42,24 +42,6 @@ after 30 minutes or when empty. Reusing an empty room link starts a fresh sessio
 Peer runs end on disconnect. Only the solo best score is saved locally.
 
 See the [live template and native host guide](../id/book/development/app-development.md).
-
-## Development
-
-Run the package's node test suites (`test/*.test.mjs`, `super/*.test.mjs`,
-and `player/run-trail.test.mjs`) with:
-
-```sh
-npm test
-```
-
-That runs `node --test test/*.test.mjs super/*.test.mjs player/run-trail.test.mjs`
-from this directory (use `npm run test:super` for the focused SuperWorld and
-cabinet-cache subset); it exits non-zero when any suite fails. Install the package dependencies first
-(`npm install` or `bun install`) — several suites import the declared
-dependencies. The live suites are included but skip their Wasm cases
-unless `LIVE_WASM` is set, as described below; the browser checks below
-need extra setup and are not part of `npm test`.
-
 After staging the apps, run the compiled course and room checks with
 `LIVE_WASM=built/try/live/driftline.wasm node --test test/live-*.test.mjs`.
 With local Wrangler and Playwright, run
@@ -187,29 +169,12 @@ default page has 25 items, up to 50 with `limit`. IDs include the entire
 | `?room=forum&thread=ID`                          | The specified room's `parent` post and a page of immediate replies in `items`            |
 | `?room=chat&after=SEQ`                           | Newer events in ascending order, starting after the given sequence                       |
 | `?id=ID`                                         | Single descriptor or collection card                                                     |
-| `?blob=FILE_ID`                                  | Verified content download by file descriptor ID or content ID                            |
-| `?name=OWNER/PATH`, `&version=1.2`               | The object a name points at now, or at a version. Says which rule chose it               |
-| `?name=OWNER/PATH&history=1`                     | Every binding of a name, newest first                                                    |
-| `?names=ID`                                      | Names that point at this object now                                                      |
+| `?blob=FILE_ID`                                  | Verified content download using the file descriptor ID                                   |
 | `?hash=CONTENT_ID`                               | File descriptors naming the same bytes                                                   |
 | `?node=ID&direction=both`                        | Adjacent links, optionally just `in` or `out`. Symmetric links appear in both directions |
 | `?subject=ID`                                    | Typed properties, including properties of links                                          |
 | `?member=ID`                                     | Collections containing the object                                                        |
 | `?pack=ROOT&full=0`                              | Canonical references. Use `full=1` to require all source bytes                           |
-
-### Names and app reads
-
-A name is `<your public ID>/<path>`, for example `u-…/art/hero`. POST
-`?names=1` with `{"name", "target", "version"}` to point it at an object that
-is already in the graph. The version is optional and has up to three numbers.
-The highest version wins, then the newest binding. Nothing is overwritten, so
-old versions and past targets stay readable. Only the owner can move a name.
-
-An app that declares the `graph.get` permission can request `{"ref"}` or
-`{"name", "version"}`. The player checks the bytes against their hash, keeps
-them in the browser and records the answer in the run. A replay uses that
-record and never asks again. Answers are limited to 44 KiB for now. See the
-[plan](../../doc/2026-12-26T10-30-00Z_design_graph_native_apps/2026-12-26T10-30-00Z_design_graph_native_apps.md).
 
 ### Publishing and operations
 
@@ -283,10 +248,9 @@ storage from the online edition.
 
 ### Browsing and publishing
 
-Open [Launchpad](https://id-launchpad.developing-today.workers.dev/try/store/)
-to browse without signing in. If you already use the Access-protected
-Explorer, its **App store** opens a separate catalog. Search by title,
-namespace, capability or alias. Select a release or use the arrow keys and Enter. **Library** keeps guest saves on this device. Signed-in saves sync to your ID
+Open [Launchpad](https://id-explorer.developing-today.workers.dev/try/store/)
+from **App store** in Explorer. Search by title, namespace, capability or
+alias. Select a release or use the arrow keys and Enter. **Library** keeps guest saves on this device. Signed-in saves sync to your ID
 in this store. They are private to the account. A browser-only save from an
 earlier version stays local until you choose **Sync this save**. Guest saves
 stay separate. The library follows the publisher's listing even if a default
@@ -299,20 +263,6 @@ or [Forums](https://id-launchpad.developing-today.workers.dev/try/player/?app=fo
 Read without signing in. Choose **Change room** to open another public room.
 A private group has a separate membership and composer. **On this device**
 opens the local workspace. Local entries are never posted automatically.
-
-The **All apps** counter in `/try/store/` shows all visible runtime listings
-(`entries().length`), not `src/packaged.json` alone. As of `2026-12-25` (repo
-`58d62640d5`), `/try/store/api` serves **409** visible listings (`0` hidden):
-**380** from `src/packaged.json` (`379` `pkgs/id/apps/*/app.toml` manifests +
-`notes-wall`), **13** web-native/bundled app seeds (`crew-calls`, `driftline`,
-`flight`, `garden`, `graph`, `peers`, `powder-gates`, `signal-loom`,
-`skyline-roll`, `summit-circuit`, `super`, `table-workshop`, `windward`), and
-**16** platform seeds (`web-wasm` + 15 in `platforms/listings.mjs`).
-`discoverCatalog()` in `src/store.mjs` adds the `super-backroom-pool` fixture
-when `includeFixtures = true` (the default; **410** total, or **409** with
-`{ includeFixtures: false }`).
-Earlier snapshots showing `All apps · 377` reflected a smaller pre-expansion
-seed set combined with the same formula.
 
 ### Where your work goes
 
@@ -800,15 +750,11 @@ minutes in `src/index.ts`.
 ## Deploy
 
 Image and Worker releases run through GitHub Actions
-([`.github/workflows/id-explorer-deploy.yml`](../../.github/workflows/id-explorer-deploy.yml)): the image is built in
+(`.github/workflows/id-explorer-deploy.yml`): the image is built in
 Actions (no sandbox/laptop builds) and pushed to the account
 registry, then the Worker is released with `deploy.mjs`. The
-workflow runs on pushes to `main` touching this package or the listed
-starter paths, on published GitHub releases (`release: [published]`),
-and on manual `workflow_dispatch`. Neither `wrangler.jsonc` (`id-explorer`)
-nor `wrangler.launchpad.jsonc` (`id-launchpad`) declares any Cloudflare
-Cron Triggers (no Surface 7 cron rows in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)).
-For other pkgs/id updates,
+workflow runs on changes to this package and on manual dispatch;
+the listed starter paths also trigger a release. For other pkgs/id updates,
 dispatch the workflow to pick up a newer `id`.
 
 Before deploying by hand, build the starter bundle on a Linux Fleet
@@ -823,8 +769,8 @@ node ../id/examples/roc-web-wasm/test/portions.mjs
 node deploy.mjs --dry-run
 ```
 
-For the optional end-to-end test (`playwright-core` `1.66.1` is already
-declared in `package.json` `devDependencies` and installed by `npm install`), run
+For the optional end-to-end test, install the Playwright version used by
+`pkgs/id/e2e` with `npm install --no-save playwright-core@1.63.0`, then run
 `nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/browser.mjs'`. Run `node test/store-browser.mjs` in the same environment for the two Launchpad viewport sizes. `node test/realms-browser.mjs` exercises Loomdeep with an isolated synthetic-user store and prints the exact checkout SHA and covered-app denominator; it never writes production data. That acceptance currently covers Loomdeep only, not the full packaged catalog.
 It drives the compiled apps with a simulated static binding at phone and
 desktop widths, with no account or production traffic.
@@ -851,19 +797,14 @@ written to disk.
   (absolute entrypoint, explicit PATH, bash + coreutils).
 - `src/index.ts` — the Worker and the `IdExplorerContainer`
   Durable Object class.
-- `wrangler.jsonc` — `id-explorer` Worker + container + Durable Object wiring.
-- `wrangler.launchpad.jsonc` — `id-launchpad` Worker (`src/realms-release.ts`,
-  `PublicLaunchpad` + `SuperWorld` Durable Objects, `GRAPH` D1, `GRAPH_BLOBS`
-  - `PACKAGES` R2; also deployed by `.github/workflows/id-explorer-deploy.yml`
-    and tracked in `pm-stack/platform/workers.json`).
+- `wrangler.jsonc` — Worker + container + Durable Object wiring.
 - `deploy.mjs` / `deploy.sh` — the release verbs (strict command
   line, #3352 pattern from pkgs/cf-container-hello).
 
 ## Target architecture — hosted multi-tenant explorer (Drew, 2026-12-07)
 
 This deployment is **phase 1**: a single-tenant container running a
-stock `id` node, gated by Cloudflare Access (the earlier `?token=` flow
-was removed on 2026-12-08; see Deployment record below). Drew's product spec for the service
+stock `id` node, token-gated. Drew's product spec for the service
 this becomes (recorded 2026-12-07; the follow-up design issue under
 the ID programme epic carries the spec in full):
 
@@ -990,12 +931,3 @@ Run from `pkgs/id-explorer` after installing Worker dependencies. Use the browse
 - `node test/reach-load.mjs --players 4096 --shared` drives 128 sectors, checks six exact four-sector snapshots per player, then sends staggered movement for 30 seconds and waits for every view to agree. Use `--watchers` instead for the one-socket-per-sector comparison. Both exercises also cover crowd limits and seat recovery.
 - After staging, run `node ../id/apps/aurora-reach/test-rescue.mjs > ../../fleet-output/routes.txt` with an existing output directory and built guest. Run `node test/surf-pilot.mjs` for the live steering oracle. Follow with `node reach-portable.mjs`, `node test/surf-browser.mjs` and `node test/rescue-browser.mjs` to play both campaigns on phone and desktop in `ID-Wake-Rush.html`. Run `node test/reach-portable.mjs --relay` for live file-to-file Free Sail.
 - After `bash build-starter.sh`, run `node --experimental-transform-types test/reach-browser.mjs` for mobile and desktop against the Worker. Add `--relay` to also test crew invitations. Run `node --experimental-transform-types test/reach-relay.mjs --relay` for a three-peer chain and a new member after host loss. The opt-in relay tests contact the configured public Iroh relays.
-
-### Scheduled CI coverage
-
-Two scheduled GitHub Actions workflows exercise `pkgs/id-explorer` and are tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4):
-
-- [`.github/workflows/vm-bench.yml`](../../.github/workflows/vm-bench.yml) runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (`timeout-minutes: 15`, Node 22 and Python 3.12). It runs `node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id-explorer/platforms/diagnostics-panel.test.mjs`, `python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py`, deterministic VM benchmarks via `pkgs/id/benchmarks/vm/run_vm_bench.mjs`, and regression checks via `pkgs/id/benchmarks/vm/check_regression.py`.
-- [`.github/workflows/id-docs.yml`](../../.github/workflows/id-docs.yml) runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, and on `pull_request` / `push` (`main`) when watched files change (including `pkgs/id-explorer/catalog.py`, `pkgs/id-explorer/services/**/index.html`, `pkgs/id-explorer/src/app-metadata.json`, and `pkgs/id-explorer/store/cabinet-icons/**/*.svg`). It builds the `.#id-docs` flake output ([`pkgs/id/docs.nix`](../id/docs.nix)) without deploying GitHub Pages.
-
-Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.

@@ -8,11 +8,6 @@ const key="id.sky-courier.v1";
 if (globalThis.idSaveStorage) {
   $("save-help").textContent = "Your solo voyage saves locally with private cloud backup on by default. Dock supplies stay separate.";
 }
-if (new URLSearchParams(location.search).get("cabinet")==="1") {
-  document.body.dataset.cabinet="1";
-  const saves=$("id-save-status");
-  if (saves) $("save-help").after(saves);
-}
 const ports=["Fern","Ember","Halo"];
 const names=["Food","Ore","Prism"];
 const pets=["Pip","Mica","Nova"];
@@ -100,9 +95,9 @@ function save() {
     if (broken || saveStorage().getItem(key)!==lastSave) throw new Error();
     lastSave=serialized();
     saveStorage().setItem(key,lastSave);
-    message.textContent="Cached locally; syncs to Cloudflare when signed in on Launchpad.";
+    message.textContent="Saved in this browser.";
   } catch {
-    message.textContent="Local cache unavailable or changed in another tab. Save a file to keep this voyage.";
+    message.textContent="Local save unavailable or changed in another tab. Save a file to keep this voyage.";
     $("report").textContent+=" Save a file to keep this voyage.";
   }
 }

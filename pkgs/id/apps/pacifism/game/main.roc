@@ -3,5 +3,4 @@ package [Game] {
     lib: "../../../examples/roc-world/package.roc",
     studio: "../../sprite-studio/core/main.roc",
     sprites: "../../../packages/id-sprites/package.roc",
-    rng: "../../../packages/id-rng/package.roc",
 }

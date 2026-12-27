@@ -1,5 +1,0 @@
-package [App] {
-    kit: "../../../packages/id-app-kit/package.roc",
-    graph: "../../../packages/id-graph/package.roc",
-    hash: "../../../packages/id-hash/package.roc",
-}

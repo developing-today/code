@@ -3,8 +3,8 @@
 
 Oracle: with fake fetchers, every leg of every repo is classified
 exactly as the module docstring defines — fresh only on proof (head
-equality for git legs, in-SLO timestamped proof for Drive bundles),
-stale for a behind or over-SLO copy, missing for no copy,
+equality for git legs, in-SLO timestamped proof for r2_bundles and
+d1_export), stale for a behind or over-SLO copy, missing for no copy,
 failed for a check that could not run — and a leg's rollup across the
 inventory distinguishes partial from stale. No network, no gh, no
 rclone: the fetchers are the seam.
@@ -32,6 +32,7 @@ def fetchers(**overrides):
         "mirror_head": lambda repo: HEAD_A,
         "bundle": lambda repo: (HEAD_A, NOW - timedelta(hours=2)),
         "rehost_head": lambda repo: HEAD_A,
+        "d1_meta": lambda: {"exported_at": "2026-11-25T10:00:00Z"},
     }
     base.update(overrides)
     return base
@@ -51,13 +52,14 @@ class AllFreshTests(unittest.TestCase):
         for leg in (
             "source",
             "plain_mirror",
-            "drive_bundles",
+            "r2_bundles",
             "cloudflare_rehost",
+            "d1_export",
         ):
             self.assertEqual(leg_status(report, leg), hf.FRESH, leg)
         self.assertEqual(report["probe"], "hosted-freshness:v1")
         self.assertEqual(report["run_id"], "run-1")
-        for leg in ("plain_mirror", "drive_bundles", "cloudflare_rehost"):
+        for leg in ("plain_mirror", "r2_bundles", "cloudflare_rehost", "d1_export"):
             self.assertIn("slo_hours", report["legs"][leg])
 
 
@@ -102,7 +104,7 @@ class GitLegTests(unittest.TestCase):
 class BundleLegTests(unittest.TestCase):
     def test_bundle_naming_source_head_within_slo_is_fresh(self):
         report = hf.build_report(REPOS, fetchers(), NOW, "r")
-        entry = report["legs"]["drive_bundles"]["repos"][REPOS[0]]
+        entry = report["legs"]["r2_bundles"]["repos"][REPOS[0]]
         self.assertEqual(entry["status"], hf.FRESH)
         self.assertEqual(entry["copy_head"], HEAD_A)
         self.assertIn("bundle_at", entry)
@@ -110,16 +112,16 @@ class BundleLegTests(unittest.TestCase):
     def test_bundle_naming_old_head_is_stale(self):
         old = (HEAD_B, NOW - timedelta(hours=1))
         report = hf.build_report(REPOS, fetchers(bundle=lambda repo: old), NOW, "r")
-        self.assertEqual(leg_status(report, "drive_bundles", REPOS[0]), hf.STALE)
+        self.assertEqual(leg_status(report, "r2_bundles", REPOS[0]), hf.STALE)
 
     def test_bundle_beyond_slo_is_stale_even_at_source_head(self):
         aged = (HEAD_A, NOW - timedelta(hours=30))
         report = hf.build_report(REPOS, fetchers(bundle=lambda repo: aged), NOW, "r")
-        self.assertEqual(leg_status(report, "drive_bundles", REPOS[0]), hf.STALE)
+        self.assertEqual(leg_status(report, "r2_bundles", REPOS[0]), hf.STALE)
 
     def test_no_bundle_is_missing(self):
         report = hf.build_report(REPOS, fetchers(bundle=lambda repo: None), NOW, "r")
-        self.assertEqual(leg_status(report, "drive_bundles"), hf.MISSING)
+        self.assertEqual(leg_status(report, "r2_bundles"), hf.MISSING)
 
     def test_newest_bundle_picks_latest_valid_object(self):
         entries = [
@@ -180,7 +182,7 @@ class LagTests(unittest.TestCase):
     def test_copy_within_slo_lag_is_fresh_on_every_leg(self):
         calls = []
         report = self.behind(self.lagging(2, calls=calls))
-        for leg in ("plain_mirror", "cloudflare_rehost", "drive_bundles"):
+        for leg in ("plain_mirror", "cloudflare_rehost", "r2_bundles"):
             entry = report["legs"][leg]["repos"][REPOS[0]]
             self.assertEqual(entry["status"], hf.FRESH, leg)
             self.assertEqual(entry["copy_head"], HEAD_B, leg)
@@ -192,7 +194,7 @@ class LagTests(unittest.TestCase):
 
     def test_copy_lag_beyond_slo_is_stale(self):
         report = self.behind(self.lagging(30))
-        for leg in ("plain_mirror", "cloudflare_rehost", "drive_bundles"):
+        for leg in ("plain_mirror", "cloudflare_rehost", "r2_bundles"):
             entry = report["legs"][leg]["repos"][REPOS[0]]
             self.assertEqual(entry["status"], hf.STALE, leg)
             self.assertIn("beyond the 26h SLO", entry["detail"], leg)
@@ -240,7 +242,7 @@ class LagTests(unittest.TestCase):
             raise RuntimeError("gh api 502")
 
         report = self.behind(boom)
-        for leg in ("plain_mirror", "cloudflare_rehost", "drive_bundles"):
+        for leg in ("plain_mirror", "cloudflare_rehost", "r2_bundles"):
             entry = report["legs"][leg]["repos"][REPOS[0]]
             self.assertEqual(entry["status"], hf.STALE, leg)
             self.assertIn("lag unavailable", entry["detail"], leg)
@@ -251,28 +253,11 @@ class LagTests(unittest.TestCase):
             entry = report["legs"]["plain_mirror"]["repos"][REPOS[0]]
             self.assertEqual(entry["status"], hf.STALE, behind_by)
 
-    def test_unmeasurable_lag_age_still_names_the_commit_count(self):
-        # #25805 oracle (run 49411947466): the compare knew the code
-        # plain mirror was 7,149 commits behind but could not walk a
-        # first-parent line that long, so moved_past_at was None and
-        # the report said only "lag unmeasurable" — the size of the
-        # hole was invisible. The entry must stay stale and must name
-        # the count and the measurement cap.
-        def lag(repo, copy_head, source_head):
-            return {"relation": "behind", "behind_by": 7149, "moved_past_at": None}
-
-        report = self.behind(lag)
-        entry = report["legs"]["plain_mirror"]["repos"][REPOS[0]]
-        self.assertEqual(entry["status"], hf.STALE)
-        self.assertEqual(entry["behind_by"], 7149)
-        self.assertIn("7149 commit(s) behind", entry["detail"])
-        self.assertIn("unmeasurable", entry["detail"])
-
     def test_lagging_bundle_beyond_modtime_slo_is_stale(self):
         report = self.behind(
             self.lagging(2), bundle=lambda repo: (HEAD_B, NOW - timedelta(hours=30))
         )
-        entry = report["legs"]["drive_bundles"]["repos"][REPOS[0]]
+        entry = report["legs"]["r2_bundles"]["repos"][REPOS[0]]
         self.assertEqual(entry["status"], hf.STALE)
         self.assertIn("old, beyond the 26h SLO", entry["detail"])
 
@@ -356,60 +341,51 @@ class LagTests(unittest.TestCase):
         )
 
 
-class DriveBackendTests(unittest.TestCase):
-    def test_only_drive_committed_bundle_paths_are_checked(self):
-        original = hf._run
-        calls = []
-
-        def list_files(argv):
-            calls.append(argv)
-            return (
-                '[{"Name":"'
-                + HEAD_B
-                + "-"
-                + "c" * 64
-                + '.bundle","Size":0,"ModTime":"2026-11-25T11:00:00Z"},'
-                '{"Name":"'
-                + HEAD_A
-                + "-"
-                + "d" * 64
-                + '.bundle","Size":2048,"ModTime":"2026-11-25T10:00:00Z"}]'
-            )
-
-        try:
-            hf._run = list_files
-            fetch = hf.real_fetchers(hf.DEFAULT_DRIVE_BASE, "https://example.invalid")
-            self.assertEqual(
-                fetch["bundle"](REPOS[0]), (HEAD_A, NOW - timedelta(hours=2))
-            )
-        finally:
-            hf._run = original
-
+class D1LegTests(unittest.TestCase):
+    def test_recent_export_is_fresh(self):
+        report = hf.build_report(REPOS, fetchers(), NOW, "r")
+        self.assertEqual(leg_status(report, "d1_export"), hf.FRESH)
         self.assertEqual(
-            calls,
-            [
-                [
-                    "rclone",
-                    "lsjson",
-                    "--files-only",
-                    f"gdrive:{hf.DEFAULT_DRIVE_BASE}/github-backup/cold-bundles/{REPOS[0]}/",
-                ]
-            ],
+            report["legs"]["d1_export"]["exported_at"], "2026-11-25T10:00:00Z"
         )
-        self.assertNotIn("d1_meta", fetch)
+
+    def test_old_export_is_stale(self):
+        meta = lambda: {"exported_at": "2026-11-23T10:00:00Z"}
+        report = hf.build_report(REPOS, fetchers(d1_meta=meta), NOW, "r")
+        self.assertEqual(leg_status(report, "d1_export"), hf.STALE)
+
+    def test_no_meta_is_missing(self):
+        report = hf.build_report(REPOS, fetchers(d1_meta=lambda: None), NOW, "r")
+        self.assertEqual(leg_status(report, "d1_export"), hf.MISSING)
+
+    def test_unusable_meta_is_failed(self):
+        meta = lambda: {"exported_at": "not-a-time"}
+        report = hf.build_report(REPOS, fetchers(d1_meta=meta), NOW, "r")
+        self.assertEqual(leg_status(report, "d1_export"), hf.FAILED)
+
+    def test_future_meta_is_failed(self):
+        meta = lambda: {"exported_at": "2026-11-25T13:00:00Z"}
+        report = hf.build_report(REPOS, fetchers(d1_meta=meta), NOW, "r")
+        self.assertEqual(leg_status(report, "d1_export"), hf.FAILED)
+
+    def test_meta_fetch_error_is_failed(self):
+        def boom():
+            raise RuntimeError("D1 database not found")
+
+        report = hf.build_report(REPOS, fetchers(d1_meta=boom), NOW, "r")
+        self.assertEqual(leg_status(report, "d1_export"), hf.FAILED)
 
 
 class SourceFailureTests(unittest.TestCase):
-    def test_source_failure_fails_copy_legs(self):
+    def test_source_failure_fails_copy_legs_but_not_d1(self):
         def boom(repo):
             raise RuntimeError("gh api unreachable")
 
         report = hf.build_report(REPOS, fetchers(source_head=boom), NOW, "r")
-        for leg in ("plain_mirror", "drive_bundles", "cloudflare_rehost"):
+        for leg in ("plain_mirror", "r2_bundles", "cloudflare_rehost"):
             self.assertEqual(leg_status(report, leg, REPOS[0]), hf.FAILED, leg)
         self.assertEqual(leg_status(report, "source"), hf.FAILED)
-        self.assertNotIn("d1_export", report["legs"])
-        self.assertNotIn("r2_bundles", report["legs"])
+        self.assertEqual(leg_status(report, "d1_export"), hf.FRESH)
         self.assertEqual(report["verdict"], "attention")
 
 

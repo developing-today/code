@@ -13,14 +13,8 @@ function field(label, opts) {
   return el("input",null,{"aria-label":label, placeholder:label, autocomplete:"off", ...opts});
 }
 
-function isCrossOrigin(href) {
-  try { return new URL(href, location.href).origin !== location.origin; }
-  catch { return false; }
-}
-
 function link(text, href) {
-  const attrs = isCrossOrigin(href) ? { href, target: "_blank", rel: "noopener noreferrer" } : { href };
-  return el("a", text, attrs);
+  return el("a",text,{href,target:"_blank",rel:"noopener noreferrer"});
 }
 
 function action(text, fn) {
@@ -51,8 +45,8 @@ export function linkTools(app, forum) {
     if (!connected()) return;
     try {
       const href = discussionURL(input.value,forum);
-      status.replaceChildren(link("Go to discussion",href));
-      location.assign(href);
+      status.replaceChildren(link("Go to discussion ↗",href));
+      window.open(href,"_blank","noopener,noreferrer");
     } catch (error) { status.textContent = error.message; }
   };
   return box;
@@ -247,22 +241,21 @@ export function targetInfo(target,forum) {
   return box;
 }
 
-export function preview(source,conversationURL,contentURL,byline) {
+export function preview(source,conversationURL,contentURL) {
   const block = el("blockquote",null,{class:"source"});
   const pack = source.room === "connections";
   const href = pack ? contentURL({id:source.id,object:{kind:"pack"}}) : conversationURL(source.room,source.id,undefined,source.target);
-  block.append(link("From #"+source.room+(isCrossOrigin(href)?" ↗":""),href),
-    byline?.(source.actor) ?? el("bdi","Member"));
+  block.append(link("From #"+source.room+" · "+source.actor.slice(-10)+" ↗",href));
   if (source.text) block.append(el("div",Array.from(source.text).slice(0,360).join(""),{dir:"auto"}));
   else block.append(el("div",source.object?.label || "Open original for full content"));
   if (source.target) block.append(targetLink(source.target,"On "+source.target));
   return block;
 }
 
-export function enrich(row,item,conversationURL,contentURL,viewerOptions,byline) {
+export function enrich(row,item,conversationURL,contentURL,viewerOptions) {
   if (item.category) row.append(el("span","#"+item.category,{class:"tag"}));
   if (item.target) row.append(targetLink(item.target,"On "+item.target));
-  if (item.quoted) row.append(preview(item.quoted,conversationURL,contentURL,byline));
+  if (item.quoted) row.append(preview(item.quoted,conversationURL,contentURL));
   if (typeof item.image === "string" && graphId.test(item.image) && connected()) {
     const figure = el("figure");
     const href = "/try/graph/api?image="+encodeURIComponent(item.image);

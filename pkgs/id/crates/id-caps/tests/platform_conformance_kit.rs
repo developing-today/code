@@ -550,7 +550,7 @@ fn purity_level_provider_bijection_and_fail_closed_probe() {
         *counts.entry(level).or_default() += 1;
     }
 
-    assert_eq!(names.len(), 92);
+    assert_eq!(names.len(), 60);
     assert_eq!(counts.get(&PurityLevel::L1Pure).copied().unwrap_or(0), 14);
     assert_eq!(
         counts
@@ -564,14 +564,14 @@ fn purity_level_provider_bijection_and_fail_closed_probe() {
             .get(&PurityLevel::L3JournalPure)
             .copied()
             .unwrap_or(0),
-        30
+        10
     );
     assert_eq!(
         counts
             .get(&PurityLevel::L4GraphContained)
             .copied()
             .unwrap_or(0),
-        28
+        24
     );
     assert_eq!(
         counts
@@ -592,25 +592,17 @@ fn purity_level_provider_bijection_and_fail_closed_probe() {
     assert_eq!(
         unscoped,
         BTreeSet::from([
-            "AudioOut",
-            "audio.beep",
-            "audio.tone",
             "client.file.read",
             "client.notify",
             "exec.python",
             "http.request",
             "loc.position",
             "loc.watch",
-            "net.close",
             "net.connect",
-            "net.send",
-            "netplay.rollback",
             "speech.capture",
             "speech.synthesize",
             "speech.transcribe",
-            "ws.close",
             "ws.connect",
-            "ws.send",
         ])
     );
 

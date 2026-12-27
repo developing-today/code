@@ -39,32 +39,17 @@ can reach the gate naming no current catalog entry.
   `#5956` §5 worked example — and `standard-negative-not-requested`),
   plus the transitive-closure row
   (`transitive-negative-not-on-platform`).
-- **Scratch-filesystem / host-read negatives** — specified in §4 as
-  "make executable when the provider exists". No filesystem provider
-  exists in the current catalog, so `fs.read` (`scratch-fs-negative`)
-  and `fs.host_read` (`host-read-negative`) name no catalog entry and
-  the gate refuses them as `unknown_requirement`. When those providers
-  land, their oracles move to `not_on_platform` against the
-  standard-only surface; until then the fixtures pin the current,
-  specific refusal — never a generic compile failure.
-- **Outbound-network negative** — `net.connect` (`net-negative`) is
-  registered in the catalog but absent from `standard_surface`, so the
-  gate refuses it as `not_on_platform`.
+- **Scratch-filesystem / host-read / outbound-network negatives** —
+  specified in §4 as "make executable when the provider exists". No
+  file or network provider exists in the current catalog, so today
+  these requirements name no catalog entry and the gate refuses them
+  as `unknown_requirement` (`scratch-fs-negative`,
+  `host-read-negative`, `net-negative`). When the providers land, the
+  oracles move to `not_on_platform` against the standard-only surface;
+  until then the fixtures pin the current, specific refusal — never a
+  generic compile failure.
 - **URL provenance** (`#5956` §4) — `url-declared-only-refused` /
   `url-declared-only-allowed` pin the declared-not-checked rule and
   the checked-requirements policy.
 - **Declaration mismatch** (`#5956` §3 check 3) —
   `declaration-mismatch` pins discovered-used ⊄ declared.
-- **Capability-certification policy** — `uncertified-empty-used-set`
-  pins `uncertified_used_set`: an uncertified empty `discovered_used`
-  set is not treated as certified empty and is refused.
-## Host ABI & Platform Contract
-
-- Enforces package-import capability admission upstream of guest instantiation
-  for the capability protocol documented in
-  [`../roc-world/ABI.md`](../roc-world/ABI.md) and complements the Roc-compile
-  negative fixtures in
-  [`../roc-cap-demo/roc-cap-demo-test.sh`](../roc-cap-demo/roc-cap-demo-test.sh).
-- Exercises the Rust `id-caps` manifest-parse, transitive-resolution, and
-  import-gate pipeline directly without invoking `plaza_*` Wasm exports or the
-  browser host contract in [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md).

@@ -4,9 +4,6 @@
 export const chatPath = "/try/graph/live";
 export const chatInternal = "/internal/chat-stream";
 const maxReaders = 2048;
-const maxReadersPerBucket = 8;
-const bucketHeader = "x-chat-bucket";
-const bucketPattern = /^[a-f0-9]{24}$/;
 const reject = status => new Response(null, {status, headers:{"Cache-Control":"no-store"}});
 const channelId = (store, room) => store.idFromName("public-chat:v1:" + room);
 const endpoint = room => "https://chat.internal" + chatInternal + "?room=" + room;
@@ -27,10 +24,7 @@ export function routeChat(request, store) {
   if (!room) return reject(400);
   // Rebuild the upgrade. Never forward cookies, actor IDs or caller
   // supplied headers to a public notification channel.
-  const headers = { Upgrade: "websocket" };
-  const bucket = request.headers.get(bucketHeader);
-  if (bucket && bucketPattern.test(bucket)) headers[bucketHeader] = bucket;
-  return store.get(channelId(store,room)).fetch(endpoint(room),{headers});
+  return store.get(channelId(store,room)).fetch(endpoint(room),{headers:{Upgrade:"websocket"}});
 }
 
 // Called by the catalog only after the event and its attachments committed.
@@ -65,23 +59,9 @@ export function serveChat(state, store, request) {
     return new Response(null,{status:204});
   }
   if (request.method !== "GET" || !upgraded(request)) return reject(400);
-  const sockets = state.getWebSockets();
-  if (sockets.length >= maxReaders) return reject(503);
-  const bucket = request.headers.get(bucketHeader);
-  if (bucket && bucketPattern.test(bucket)) {
-    let sameBucket = 0;
-    for (const ws of sockets) {
-      try {
-        if (ws?.deserializeAttachment?.()?.b === bucket) sameBucket++;
-      } catch { /* Ignore unreadable attachment. */ }
-    }
-    if (sameBucket >= maxReadersPerBucket) return reject(429);
-  }
+  if (state.getWebSockets().length >= maxReaders) return reject(503);
   const [client,server] = Object.values(new WebSocketPair());
   state.acceptWebSocket(server);
-  if (bucket && bucketPattern.test(bucket) && typeof server.serializeAttachment === "function") {
-    server.serializeAttachment({ b: bucket });
-  }
   server.send('{"type":"ready"}');
   return new Response(null,{status:101,webSocket:client});
 }
