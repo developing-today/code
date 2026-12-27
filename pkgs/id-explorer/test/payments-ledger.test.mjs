@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { CurrencyLedger } from "../src/payments/currency-ledger.mjs";
+import { publishCheckpoint } from "../src/payments/checkpoints.mjs";
 import { cloudflareLedger } from "../src/payments/ledger-core.mjs";
 import { hex } from "../src/payments/signing.mjs";
 import { stage } from "../src/payments/stage.mjs";
@@ -22,6 +23,7 @@ test("#32536 CloudflareLedger conformance with SQLite Durable Objects and D1 gra
   const { outputFiles } = await build({
     stdin: {
       contents: `
+        export { PublicLaunchpad } from "./src/public.ts";
         export { CurrencyLedger } from "./src/payments/currency-ledger.mjs";
         import { graphResponse } from "./src/graph.mjs";
         export default {
@@ -47,7 +49,10 @@ test("#32536 CloudflareLedger conformance with SQLite Durable Objects and D1 gra
         modules: [{ type: "ESModule", path: "internal.mjs", contents: outputFiles[0].text }],
         compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
         bindings: { LEDGER_UNITS: units, LEDGER_SIGNER: key },
-        durableObjects: { LEDGER: { className: "CurrencyLedger", useSQLite: true } },
+        durableObjects: {
+          LEDGER: { className: "CurrencyLedger", useSQLite: true },
+          STORE: { className: "PublicLaunchpad", useSQLite: true },
+        },
         d1Databases: { GRAPH: "ledger-checkpoints" }, r2Buckets: ["GRAPH_BLOBS"],
       }] };
       mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
@@ -113,6 +118,9 @@ test("oracle: injected journal failure rolls back all projections and retry surv
   assert.ok(alarm);
   assert.equal(object.load("pending").record.count, 3);
   assert.equal(object.load("published"), null);
+  const pending = object.load("pending");
+  pending.record.tip = "tampered";
+  await assert.rejects(publishCheckpoint(env, "test", pending), /Untrusted ledger checkpoint/);
 });
 
 test("oracle: seeded ordered settlement agrees with an independent integer balance model", () => {

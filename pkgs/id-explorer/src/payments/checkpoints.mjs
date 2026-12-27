@@ -1,14 +1,18 @@
 import { descriptor, digest } from "../../graph/pack.mjs";
 import { bindName } from "../graph-names.mjs";
 import { putChunkedPack, resolveGraphShard } from "../graph.mjs";
-import { commitment } from "./signing.mjs";
+import { commitment, verifies } from "./signing.mjs";
 
 // Only this signed commitment leaves the sequencer. Never include a wallet,
 // capability, private intent, signing secret, order or payment-method detail.
-export async function publishCheckpoint(env, checkpoint) {
-  const { record } = checkpoint;
+export async function publishCheckpoint(env, unit, checkpoint) {
+  const { record, signature } = checkpoint;
+  const trusted = env.LEDGER_UNITS?.[unit];
+  if (!trusted || record.unit !== unit || record.operator !== trusted.operator ||
+      record.authority !== trusted.authority || !await verifies(trusted.authority, signature, "checkpoint", record))
+    throw Error("Untrusted ledger checkpoint");
   const { db } = resolveGraphShard(env, "names", { write: true });
-  const bytes = new TextEncoder().encode(JSON.stringify(checkpoint));
+  const bytes = new TextEncoder().encode(JSON.stringify({ record, signature }));
   const hash = digest(bytes);
   const file = { kind: "file", format: "record", label: "id.ledger/checkpoint/v1", hash,
     size: bytes.length, sources: [] };
@@ -21,6 +25,7 @@ export async function publishCheckpoint(env, checkpoint) {
   const path = commitment("unit", record.unit).split(".").at(-1);
   const name = actor + "/ledger/" + path + "/" + record.count;
   return bindName(db, { name, target }, actor, record.at, {
+    accountStore: env.STORE, unit, authorityKey: record.authority,
     check(ok, reason) { if (!ok) throw Error(reason); },
     exists: async id => Boolean(await db.prepare("SELECT 1 FROM objects WHERE id=?").bind(id).first()),
   });

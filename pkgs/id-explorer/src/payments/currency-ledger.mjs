@@ -189,7 +189,7 @@ export class CurrencyLedger {
           escrow: this.account("escrow").held, previous: published?.binding.target ?? null });
         this.save("pending", pending);
       }
-      const binding = await publishCheckpoint(this.env, pending);
+      const binding = await publishCheckpoint(this.env, this.unit, pending);
       published = { ...pending, binding };
       this.storage.transactionSync(() => {
         this.save("published", published);
