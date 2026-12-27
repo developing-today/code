@@ -82,6 +82,8 @@ import {
   searchLaunchpadCatalog,
 } from "./launchpad-mcp";
 
+import { handleManagedMcp, managedBearer } from "./managed-mcp";
+
 export interface Env extends OAuthEnv, FleetHostedEnv {
   BRIDGE_BASE: string;
   ACCESS_CLIENT_ID: string;
@@ -251,7 +253,7 @@ export default {
       return protectedResourceMetadata();
     }
     if (path === "/.well-known/oauth-authorization-server") {
-      return authorizationServerMetadata();
+      return authorizationServerMetadata(env.PM_MANAGED_AUTHORITY !== undefined);
     }
     if (path === "/register") {
       if (request.method !== "POST") return json({ error: "method not allowed" }, 405);
@@ -288,6 +290,8 @@ export default {
       return json({ error: "not found" }, 404);
     }
 
+    const managed = managedBearer(request);
+    if (managed !== undefined) return handleManagedMcp(request, managed, env.PM_MANAGED_AUTHORITY);
     const auth = await authenticateAccessToken(request, env);
     if (!auth.ok) {
       const headers: Record<string, string> = { "content-type": "application/json" };

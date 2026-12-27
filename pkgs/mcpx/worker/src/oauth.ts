@@ -19,7 +19,10 @@ import { LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL } from "./launchpad-mcp
 // tokens and refresh tokens are stored under the SHA-256 of the
 // presented value, never in the clear.
 
+import { exchangeManagedClient, readManagedEnabledTokenForm, type PmManagedAuthorityBinding } from "./managed-mcp";
+
 export interface OAuthEnv {
+  PM_MANAGED_AUTHORITY?: PmManagedAuthorityBinding;
   OAUTH_KV: KVNamespace;
   // Audience (AUD) of the Access application scoped to /authorize.
   ACCESS_AUD: string;
@@ -431,7 +434,7 @@ export function protectedResourceMetadata(): Response {
   });
 }
 
-export function authorizationServerMetadata(): Response {
+export function authorizationServerMetadata(hasManaged = false): Response {
   return json({
     issuer: ISSUER,
     authorization_endpoint: `${ISSUER}/authorize`,
@@ -440,9 +443,9 @@ export function authorizationServerMetadata(): Response {
     revocation_endpoint: `${ISSUER}/revoke`,
     revocation_endpoint_auth_methods_supported: ["none"],
     response_types_supported: ["code"],
-    grant_types_supported: ["authorization_code", "refresh_token"],
+    grant_types_supported: hasManaged ? ["authorization_code", "refresh_token", "client_credentials"] : ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: ["none"],
+    token_endpoint_auth_methods_supported: hasManaged ? ["none", "client_secret_basic", "client_secret_post"] : ["none"],
     scopes_supported: [...SCOPES_SUPPORTED],
     resource: RESOURCE,
     service_documentation: "https://github.com/developing-today/code/issues/32235",
@@ -936,13 +939,15 @@ async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Prom
 }
 
 export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
-  let form: FormData;
+  let form: FormData | null;
   try {
-    form = await request.formData();
+    form = env.PM_MANAGED_AUTHORITY ? await readManagedEnabledTokenForm(request) : await request.formData();
   } catch {
-    return oauthError("invalid_request", "request body must be application/x-www-form-urlencoded");
+    form = null;
   }
+  if (form === null) return oauthError("invalid_request", "request body must be application/x-www-form-urlencoded");
   const grantType = form.get("grant_type");
+  if (grantType === "client_credentials") return exchangeManagedClient(request, form, env.PM_MANAGED_AUTHORITY);
 
   if (grantType === "authorization_code") {
     const code = form.get("code");
