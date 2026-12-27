@@ -277,6 +277,19 @@ Different legal map encodings may have different source bytes. Use the
 provided frame verbatim for length and payload comparisons. The expected
 `pmJson` is the decoded string's UTF-8 bytes, excluding the fixture's
 surrounding quotes. These are unsigned decoder and fold fixtures.
+
+From `pkgs/id/web` on Fleet or repository CI, run the following checks.
+The first uses an isolated Python environment with `jsonschema` 4.25.1 to
+validate decoded records against Draft 2020-12. The editor tests use the
+locked MessagePack decoder and both ProseMirror schemas. They compare the
+recovered document with the corpus and the exact saved bytes.
+
+```sh
+uv run src/test-fixtures/test_collab_graph_schema.py
+bun install --frozen-lockfile
+bun run test src/collab-graph.test.ts src/prosemirror-step-corpus.test.ts src/collab-step-budget.test.ts
+```
+
 A full integration run must additionally verify these outcomes.
 
 | Path | Required observation |
