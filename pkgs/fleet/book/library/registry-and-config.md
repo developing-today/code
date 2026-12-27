@@ -17,7 +17,7 @@ For the crate map, see [The crates](crates.md).
 I/O — and is compiled into **every** variant, including the size-gated
 connect build, so `--help` is always complete. It owns four things.
 
-### The 28 capabilities
+### The 24 capabilities
 
 `enum Capability`, with stable string ids in `Capability::ALL`, in
 registry order:
@@ -26,8 +26,7 @@ registry order:
 proxy-connect, proxy-serve, proxy-raw-splice, queue, queue-broker,
 secrets-broker, search, search-serve, dispatch, dispatch-test,
 laptop-agent, secrets, gh, bridge, agent, commander, laptop-http,
-laptop-ssh, laptop, cert, actions, orgs, kv, id, tools, mcp-serve, remote,
-deploy
+laptop-ssh, laptop, cert, actions, orgs, kv, id
 ```
 
 `CapabilitySet` is a `BTreeSet<Capability>`, built with
@@ -35,11 +34,11 @@ deploy
 `serve_capabilities()` and `connect_capabilities()` for the three
 variant sets below.
 
-### The 28 domains
+### The 22 domains
 
 `pub const DOMAINS: &[Domain]` — the full registry in help order:
 `queue`, `serve`, `proxy`, `dispatch`, `dispatch-test`, `secrets`,
-`gh`, `bridge`, `orgs`, `kv`, `deploy`, `id`, `opencode`, `openchamber`, `mcpx`, `mcp`, `remote`, `agent`, `shell`, `search`, `cert`,
+`gh`, `bridge`, `orgs`, `kv`, `id`, `agent`, `shell`, `search`, `cert`,
 `laptop-agent`, `commander`, `http`, `ssh`, `laptop`, `host`, `actions`.
 
 `struct Domain` is the unit that help lists, stubs name, and config
@@ -61,9 +60,7 @@ role exists under `serve`. And `shell`'s capability list is `["agent"]`
 — there is no `shell` capability atom; shell rides on the agent
 capability. The same holds for `host`: its capability list is
 `["laptop"]` — there is no `host` capability atom; host rides on the
-laptop capability. The pass-1 tool domains `opencode`, `openchamber`
-and `mcpx` (#10390) share the `tools` atom, which also gates the
-`endpoint`/`raw` verbs of `id`.
+laptop capability.
 
 `pub fn domain(name)` looks a domain up by name (a linear find over
 `DOMAINS`).
@@ -75,7 +72,7 @@ whose names double as invocation profiles:
 
 | Variant   | Installed name  | Compiled capabilities                                                                                                                                                  |
 | --------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Full`    | `fleet`         | All 28                                                                                                                                                                 |
+| `Full`    | `fleet`         | All 24                                                                                                                                                                 |
 | `Serve`   | `fleet-serve`   | `proxy-connect`, `proxy-serve`, `proxy-raw-splice`, `queue-broker`, `secrets-broker`, `search-serve`, `secrets` (7) — daemon roles plus proxy, no working-seat clients |
 | `Connect` | `fleet-connect` | `proxy-connect`, `proxy-raw-splice` (2)                                                                                                                                |
 
@@ -104,7 +101,6 @@ give the multicall names; anything not listed is not a multicall name:
 | `laptop-agent-broker` | `proxy`          | `serve`          |
 | `atlas-search`        | `search`         | —                |
 | `laptop-agent`        | `laptop-agent`   | —                |
-| `pki`                 | `cert`           | —                |
 
 An alias route constructs the surface with **no profile** (aliases do
 not narrow), prepends the implied argument, and dispatches straight to
@@ -188,9 +184,7 @@ file (`$FLEET_CONFIG`, else `${XDG_CONFIG_HOME:-~/.config}/fleet/fleet.toml`),
 then compiled-in defaults. The crate owns the `[domains]`
 enable/disable table (`domain_enabled(name)` — the per-host shaping and
 incident lever behind `DisabledByConfig`), the `[proxy]`, `[secrets]`,
-`[queue-broker]`, `[secrets-broker]`, `[dispatch]`, `[dispatch-test]`,
-`[search]`, `[gh]` (#10742), `[bridge]`, `[opencode]`, `[openchamber]`,
-`[id]`, `[mcpx]` (#10390) and `[host]` (#5687, #6770) sections, and the
+`[queue-broker]`, `[secrets-broker]` and `[dispatch]` sections, and the
 fleet's constants: ports (4799 laptop-agent, 4800 secrets-broker, 4801
 queue-broker, 4802 gh cache, 4879 pm-dispatch, 3130 egress proxy) and
 role sockets (environment beats `[<role>] socket` in the file beats the
@@ -269,11 +263,11 @@ embedding or wrapping the binary:
 
 ## Example: reading the registry and the config
 
-This example uses the live API surfaces in
-`crates/fleet-registry/src/lib.rs` (`fleet_registry::DOMAINS`,
-`Capability::ALL`, `Capability::id`) and
-`crates/fleet-config/src/lib.rs` (`fleet_config::Config::load`,
-`Config::domain_enabled`):
+This example is illustrative — it follows the researched API shapes
+(`fleet_registry::DOMAINS`, `Capability::ALL`,
+`fleet_config::Config::load`) but the exact signatures were not all
+verified against source in this pass, and two spots are marked for the
+coordinator rather than presented as checked signatures.
 
 ```rust
 // List every registered domain with its primary capability, then ask

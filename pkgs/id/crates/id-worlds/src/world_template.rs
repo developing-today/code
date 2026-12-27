@@ -938,8 +938,6 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
-                http_fetch_sources: &[],
-                level: None,
             };
             export(payload.to_vec(), spec, &alice()).expect("fixture bundle signs")
         }
@@ -1240,11 +1238,6 @@ mod tests {
                 lineage: Vec::new(),
                 licence: None,
                 bundle_signature: "cd".repeat(64),
-                release_manifest: None,
-                release_proof_signature: None,
-                module_signature: None,
-                publisher_trust: None,
-                capability_audit: None,
                 policy: InstallPolicy::Pinned,
             })
         }
