@@ -22,18 +22,18 @@ Each command accepts up to 4,096 UTF-8 bytes. Query parameters and headers are e
 
 ## Hosts and checks
 
-Each host uses the same pure Roc program and requests no permissions.
+Each host uses the same pure Roc program and requests no permissions. From the repository root, through Fleet:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/http-request-craft/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/http-request-craft/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/http-request-craft/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/http-request-craft/stdio/build.sh
 ```
 
 ## Manifest metadata
 
-`app.toml` declares `[app]` (`id = "http-request-craft"`, `name = "HTTP Request Craft"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/http-request-craft"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/http-request-craft-web.wasm"`). In `core/App.roc`, `wants = |_model| "{}"` and 56 inline `expect` checks verify request composition, RFC 9110 validation, code generation, and full winning/losing challenge campaigns.
+`app.toml` declares `[app]` (`id = "http-request-craft"`, `name = "HTTP Request Craft"`, `version = "0.1.0"`, `primary_genre = "dev-tool"`, `genres = ["dev-tool", "productivity"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/http-request-craft"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/http-request-craft-web.wasm"`). At `core/App.roc:110`, `wants = |_model| "{}"` and 56 inline `expect` checks verify request composition, RFC 9110 validation, code generation, and full winning/losing challenge campaigns.
 
 ## Challenge mode
 
