@@ -233,6 +233,19 @@ export async function pageEnvelopeId(page: PageEnvelope): Promise<string> {
   return digestId(envelopeValue(page));
 }
 
+// Python's canonical paging oracle compares Unicode code points. JavaScript's
+// string operators compare UTF-16 code units, which differs for astral IDs.
+function compareRecommendationIds(left: string, right: string): number {
+  let offset = 0;
+  while (offset < left.length && offset < right.length) {
+    const leftPoint = left.codePointAt(offset)!;
+    const rightPoint = right.codePointAt(offset)!;
+    if (leftPoint !== rightPoint) return leftPoint - rightPoint;
+    offset += leftPoint > 0xffff ? 2 : 1;
+  }
+  return left.length - right.length;
+}
+
 /**
  * Pin the parent snapshot: materialize the total order once (score DESC,
  * then immutable recommendation ID ASC) over candidates at or before the
@@ -243,7 +256,7 @@ export async function createSnapshot(parent: ParentEnvelope): Promise<Recommenda
   const ordered = body.candidate_set
     .filter((c) => c.arrival_sequence <= body.cutoff_sequence)
     .map((c) => ({ id: c.id, score_micros: c.score_micros, arrival_sequence: c.arrival_sequence }))
-    .sort((a, b) => b.score_micros - a.score_micros || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    .sort((a, b) => b.score_micros - a.score_micros || compareRecommendationIds(a.id, b.id));
   return {
     parent,
     parent_snapshot_id: await parentSnapshotId(parent),

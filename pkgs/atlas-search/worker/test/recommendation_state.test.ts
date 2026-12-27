@@ -67,6 +67,24 @@ describe("recommendation snapshot paging (oracle: recommendation-page-fixture)",
     expect(snapshot.ordered.map((c) => c.id)).not.toContain("rec-aa");
   });
 
+  it("orders tied Unicode IDs by code point as in the Python paging oracle", async () => {
+    const ids = ["rec-\u{10000}a", "rec-\u{10000}", "rec-\uE000"];
+    const parent = {
+      ...PARENT,
+      body: {
+        ...PARENT.body,
+        candidate_set: ids.map((id) => ({ id, score_micros: 900, arrival_sequence: 1 })),
+      },
+    };
+    const snapshot = await createSnapshot(parent);
+    const page = await makePage(snapshot, 0, PAGE_0_SIGNATURE_HEX);
+    // Python sorted(ids) puts the private-use BMP code point before U+10000.
+    expect(snapshot.ordered.map((entry) => entry.id)).toEqual([
+      "rec-\uE000", "rec-\u{10000}", "rec-\u{10000}a",
+    ]);
+    expect(page.envelope.body.entries.map((entry) => entry.id)).toEqual(["rec-\uE000", "rec-\u{10000}"]);
+  });
+
   it("page 0 reproduces the exact fixture envelope id, order and done=false", async () => {
     const snapshot = await fixtureSnapshot();
     const { envelope, envelope_id } = await makePage(snapshot, 0, PAGE_0_SIGNATURE_HEX);
