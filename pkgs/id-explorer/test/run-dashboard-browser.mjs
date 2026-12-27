@@ -44,6 +44,10 @@ const dir = process.env.ID_OWNED_PLAYER;
 const app = dir ? "checklist" : "abi-fixture";
 const bytes = dir ? await readFile(join(dir, "apps/checklist-web.wasm")) :
   Buffer.from(buildSyntheticRocWasmBytes({}, { wants: "{}" }));
+// The web app's own Roc files in this checkout. No shared framework,
+// toolchain, private file names or source text crosses the browser bridge.
+const sourceLengths = dir ? await Promise.all(["web/main.roc", "core/main.roc", "core/App.roc"]
+  .map(async name => (await readFile(join("../id/apps/checklist", name))).byteLength)) : undefined;
 const buildSha256 = createHash("sha256").update(bytes).digest("hex");
 if (dir) {
   const catalog = JSON.parse(await readFile(join(dir, "catalog.json"), "utf8"));
@@ -56,6 +60,7 @@ const worker = await bundle({ entryPoints: ["player/isolation/worker.mjs"] });
 const host = await bundle({ stdin: { resolveDir: process.cwd(), contents: [
   'export { measureRunStage, newRunSpan, runTraceParent } from "./player/run-trace.mjs";',
   'export { createRunMeter } from "./player/run-metering.mjs";',
+  'export { measureReleaseSizes } from "./player/release-sizes.mjs";',
   'export { showRunDashboard } from "./player/run-dashboard.mjs";',
   'export { runIsolated } from "./player/isolation/sandbox.mjs";',
   'export { captureDemo, verifyDemo, demoMeterScope } from "./player/isolation/release-demo.mjs";',
@@ -88,7 +93,7 @@ try {
     return route.fulfill({ contentType: "text/javascript", body: url.pathname === "/host.mjs" ? host : worker });
   });
   await page.goto("https://metrics.test/");
-  const proof = await page.evaluate(async ({ app, buildSha256, root }) => {
+  const proof = await page.evaluate(async ({ app, buildSha256, root, sourceLengths }) => {
     const observations = [], receipts = [], frames = [];
     const { newRunSpan, measureRunStage, runTraceParent, showRunDashboard, createRunMeter, runIsolated, demoMeterScope, captureDemo, verifyDemo } =
       await import("./host.mjs");
@@ -162,11 +167,13 @@ try {
     short.observe({ ...receipt, outcome: "<img src=x>private" });
     short.frame(-9);
     const region = document.querySelector("main");
+    const { measureReleaseSizes } = await import("./host.mjs");
+    const sizes = await measureReleaseSizes({ appId: app, buildSha256, bytes: body, sourceLengths });
     const lease = new AbortController();
     const variants = [{ variantHash: scope.variantHash, cold: cold.report, warm: warm.report },
       { variantHash: control.variantHash, cold: known.report, unknown: short.report }];
     const show = (variants, signal) => showRunDashboard(region, {
-      appId: app, buildSha256, source, variants, signal, windowMs: 600_000,
+      appId: app, buildSha256, sizes, source, variants, signal, windowMs: 600_000,
     });
     const clear = show(variants, lease.signal);
     window.addSample = () => known.observe(receipt, { requests: 0 });
@@ -182,9 +189,9 @@ try {
     };
     window.reopen = () => show(variants, lease.signal);
     window.fromStore = report => show([{ ...variants[0], cold: () => report }, variants[1]], lease.signal);
-    return { observations, receipts, frames, scope, control, passes: captured.metering.length + checked.metering.length,
+    return { observations, receipts, frames, scope, control, sizes, passes: captured.metering.length + checked.metering.length,
       cold: cold.report().n, warm: warm.report().n, frameCount: cold.report().metrics.frameMs.n };
-  }, { app, buildSha256, root });
+  }, { app, buildSha256, root, sourceLengths });
   // Feed the same signed worker receipts and actual server reads into a
   // separate workerd actor and read them back from brand-new handles.
   const tags = { ...proof.scope, source: "owned-dashboard", cache: "cold" };
@@ -236,6 +243,11 @@ try {
   const rank = label => row("Stage timings (ms)", label);
   const count = n => n.toLocaleString("en-US");
   assert.equal(downloads, 1);
+  assert.deepEqual(await row("Release sizes", "Compiled Wasm"), [count(bytes.length)]);
+  assert.ok(proof.sizes.gzipBytes > 0);
+  assert.deepEqual(await row("Release sizes", "Gzip of Wasm"), [count(proof.sizes.gzipBytes)]);
+  assert.deepEqual(await row("Release sizes", dir ? "App source (3 files)" : "App source"),
+    [dir ? count(sourceLengths.reduce((a, b) => a + b, 0)) : "Missing"]);
   assert.deepEqual([proof.passes, proof.cold, proof.warm], [6, 3, 4]);
   assert.ok(proof.frameCount > 0);
   assert.deepEqual(await region.locator("code").allTextContents(), [buildSha256, proof.scope.variantHash]);

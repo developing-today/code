@@ -82,6 +82,8 @@ export async function showSourceListing(region, query, host) {
     ["Admission", route],
     ["Compiled artifact", release.artifact],
     ["Build SHA-256", release.buildSha256],
+    ["Expected download", release.compiledBytes.toLocaleString("en-US") +
+      " bytes for the app before compression. Excludes boot packs, additional assets, source, demos and metadata."],
   ]) {
     const dd = element("dd");
     dd.append(element("bdi", value));
