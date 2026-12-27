@@ -22,7 +22,7 @@ cover is for trusted pass-and-play, not cryptographic secrecy.
 
 ## Platforms and build
 
-`app.toml` (`id = "harbor-auction"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/harbor-auction`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/harbor-auction-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 39 inline `expect` tests).
+`app.toml` (`id = "harbor-auction"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "strategy"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/harbor-auction`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/harbor-auction-web.wasm"` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 39 inline `expect` tests).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -79,5 +79,5 @@ legacy snapshots restore exactly as before.
 ### Capabilities & Wants Contract
 
 - **Manifest declaration (`app.toml`)**: `purity = "pure"`, `permissions = []`.
-- **Runtime `wants` (`game/Game.roc:409-410`)**: `wants = |_m| "{}"` emits an empty capability request object on every state.
+- **Runtime `wants` (`game/Game.roc:409-410`)**: `wants = |_m| "{}"` emits an empty capability request object on every state, conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
 - **Audit status**: Pure manifest declaration and empty `wants` contract match across `app.toml` and Roc bindings with zero runtime ABI drift observed.
