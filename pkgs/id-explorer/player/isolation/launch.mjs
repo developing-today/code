@@ -5,6 +5,9 @@ import { check } from "./instrument.mjs";
 import { admit, defaultBudget, runIsolated } from "./sandbox.mjs";
 import { permissionChannel } from "./permission-channel.mjs";
 
+const policies = new WeakSet();
+export const isLaunchPolicy = value => policies.has(value);
+
 const utf8 = new TextEncoder();
 const DAY = 86_400_000;
 export const DEFAULT_WINDOW_MS = 30 * DAY;
@@ -261,5 +264,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, now = Date.now,
         ({ publisher, app, selected: [...selected], expires, uses, lastUsed, id,
           noAdditional: declared.noAdditional, expiresInMs: expires === null ? null : expires - at }));
   }
-  return Object.freeze({ open, list, revoke, subscribe });
+  const policy = Object.freeze({ open, list, revoke, subscribe });
+  policies.add(policy);
+  return policy;
 }

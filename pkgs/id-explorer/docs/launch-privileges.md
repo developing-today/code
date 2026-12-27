@@ -57,3 +57,18 @@ A trusted click calls `policy.revoke(publisher, app, decisionId)`. A stale
 row cannot revoke a replacement grant. Authority is withdrawn and any
 running guest is interrupted before the signed revocation is stored. A
 storage failure leaves the grant withdrawn and displays a local warning.
+
+## Connected runs
+
+Give the trusted connected release the authenticated wallet's
+`launchPolicy` when establishing the connection. Supply `grants` as a
+host ceiling. Each run, including a warm cache hit, enters the policy
+before guest startup. The wallet and connection must belong to the same
+principal. Disconnect and discard both handles when changing principals.
+Release withdrawal aborts an open prompt. Disconnecting cannot undo a
+decision already signed, but the worker still needs live authorization.
+
+Without a wallet policy the adapter provides app-self access only. A
+caller-supplied ceiling, graph handle or permission channel cannot grant
+privileges in that mode. Checking a pinned demo never opens a wallet
+prompt or a live permission channel.
