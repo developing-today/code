@@ -169,7 +169,7 @@ update = |model, pid, ev| {
     trimmed = RocText.trim(ev)
     updated = update_game(model, pid, ev)
     accepted = move_of(trimmed) <= 8 and model.mode == "duo" and updated.mode == "duo" and updated.board != model.board and updated.plays == model.plays + 1
-    { ..updated, last_turn_accepted: accepted }
+    { ..updated, restore_valid: model.restore_valid, last_turn_accepted: accepted }
 }
 
 update_game : Model, U64, Str -> Model
@@ -1214,6 +1214,7 @@ expect {
     hinted = update(fresh, 1, "Hint")
     autoed = update(fresh, 1, "Auto")
     reset = update(moved, 1, "Reset")
+    recovered_after_invalid = update(malformed_legacy, 1, "0")
     Str.contains(records(fresh), "\"version\":1")
     and Str.contains(records(fresh), "\"snapshot_valid\":true")
     and Str.contains(records(fresh), "\"next_mark\":\"X\"")
@@ -1221,6 +1222,7 @@ expect {
     and Str.contains(records(moved), "\"next_mark\":\"O\"")
     and Str.contains(records(tapped), "\"accepted\":true")
     and Str.contains(records(malformed_legacy), "\"snapshot_valid\":false")
+    and Str.contains(records(recovered_after_invalid), "\"snapshot_valid\":false")
     and Str.contains(records(valid_legacy), "\"snapshot_valid\":true")
     and snapshot(valid_legacy) == "T2X--------0001XD"
     and !hinted.last_turn_accepted
