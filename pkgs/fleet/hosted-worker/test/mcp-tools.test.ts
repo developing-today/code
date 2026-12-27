@@ -93,6 +93,7 @@ async function makeMcpEnv(
   const deps: AuthDeps = {
     config,
     jwksFetcher: h.deps.jwksFetcher,
+    githubItems: gh,
     githubMcp: gh,
     queueStore,
     mcpAuditStore: auditStore,
@@ -120,6 +121,7 @@ const FULL_CALLER = {
     "fleet.repo.pulls.list",
     "fleet.repo.pulls.get",
     "fleet.repo.pulls.diff",
+    "fleet.repo.issues.get",
     "fleet.repo.issues.list",
     "fleet.queue.enqueue",
     "fleet.queue.readback",
@@ -251,6 +253,59 @@ test(
       assert.equal(res.status, 403, `tool ${tool} must be refused`);
       assert.equal(((await res.json()) as { error: string }).error, "forbidden_capability");
     }
+  }),
+);
+
+test(
+  "issue lookup is a repo-scoped read and distinguishes issues from pull requests",
+  withDb(async (d1) => {
+    const { deps, gh } = await makeMcpEnv(d1);
+    const tool = "fleet.repo.issues.get";
+    const caller = { ...FULL_CALLER, scopes: ["fleet:read"], capabilities: [tool] };
+    const issue = gh.seedItem({
+      repo: ALLOWED_REPO,
+      kind: "issue",
+      number: 91,
+      url: `https://github.com/${ALLOWED_REPO}/issues/91`,
+      title: "Fixture issue",
+      body: "Context from the issue body",
+      state: "open",
+      labels: ["needs-review"],
+    });
+    gh.seedItem({ ...issue, kind: "pr", number: 92 });
+    const counters = { reads: 0 };
+    const guardedDeps = {
+      ...deps,
+      githubItems: {
+        getItem: async (repo: string, kind: "issue" | "pr", number: number) => {
+          counters.reads++;
+          return gh.getItem(repo, kind, number);
+        },
+        listItems: (repo: string) => gh.listItems(repo),
+      },
+    };
+    const get = (repo: string, number: number, who = caller) =>
+      dispatch(callReq({ tool, args: { repo, number }, caller: who }), guardedDeps);
+
+    const denied = await get("other-org/private", 91);
+    assert.equal(denied.status, 403);
+    assert.equal((await get(ALLOWED_REPO, 91, { ...caller, scopes: ["fleet:test"] })).status, 403);
+    assert.equal((await get(ALLOWED_REPO, Number.MAX_SAFE_INTEGER + 1)).status, 400);
+    assert.equal(counters.reads, 0);
+
+    const lookup = await get(ALLOWED_REPO, 91);
+    assert.equal(lookup.status, 200);
+    const envelope = (await lookup.json()) as { source: string; data: { kind: string; body: string; labels: string[] } };
+    assert.equal(envelope.source, "github_live");
+    assert.equal(envelope.data.kind, "issue");
+    assert.equal(envelope.data.body, issue.body);
+    assert.deepEqual(envelope.data.labels, issue.labels);
+    for (const number of [92, 93]) {
+      const missing = await get(ALLOWED_REPO, number);
+      assert.equal(missing.status, 404);
+      assert.equal(((await missing.json()) as { error: string }).error, "issue_not_found");
+    }
+    assert.equal(counters.reads, 3);
   }),
 );
 
