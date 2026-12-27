@@ -901,7 +901,18 @@ pub fn format_id(id: &Id) -> String {
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
-    crate::hex::hex_encode(bytes)
+    // Table-driven, one allocation — the same encoding as
+    // `crate::hex::hex_encode`, spelled out here because this file is
+    // also included standalone by integration-test crates (via
+    // `#[path = "../src/id_shape.rs"]`), where `crate::hex` does not
+    // resolve.
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
+    }
+    encoded
 }
 
 fn hex_decode(text: &str, what: &str) -> Result<Vec<u8>, IdShapeError> {
