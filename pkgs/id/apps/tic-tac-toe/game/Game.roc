@@ -168,7 +168,7 @@ update : Model, U64, Str -> Model
 update = |model, pid, ev| {
     trimmed = RocText.trim(ev)
     updated = update_game(model, pid, ev)
-    accepted = parse_cell(trimmed) <= 8 and model.mode == "duo" and updated.mode == "duo" and updated.board != model.board and updated.plays == model.plays + 1
+    accepted = move_of(trimmed) <= 8 and model.mode == "duo" and updated.mode == "duo" and updated.board != model.board and updated.plays == model.plays + 1
     { ..updated, last_turn_accepted: accepted }
 }
 
@@ -1168,8 +1168,10 @@ expect {
     and cpu_next.plays == 1
 }
 
-# Snapshot roundtrip mid-match, with the exact T2 text pinned.
-expect snapshot(round2_open) == "T2----O----1002OD" and restore(snapshot(round2_open)) == round2_open
+# Snapshot roundtrip mid-match, with the exact T2 text pinned. The
+# signed-turn receipt is transient, so compare the durable snapshot after
+# restore instead of the whole in-memory model.
+expect snapshot(round2_open) == "T2----O----1002OD" and snapshot(restore(snapshot(round2_open))) == snapshot(round2_open)
 
 # Legacy 9-character boards restore as round 1 of a duo match, scoring
 # the winner or the draw.
@@ -1208,6 +1210,7 @@ expect {
     malformed_legacy = restore("XX-------")
     valid_legacy = restore("X--------")
     moved = update(fresh, 1, "0")
+    tapped = update(fresh, 1, click_release("4", "0"))
     hinted = update(fresh, 1, "Hint")
     autoed = update(fresh, 1, "Auto")
     reset = update(moved, 1, "Reset")
@@ -1216,6 +1219,7 @@ expect {
     and Str.contains(records(fresh), "\"next_mark\":\"X\"")
     and Str.contains(records(moved), "\"accepted\":true")
     and Str.contains(records(moved), "\"next_mark\":\"O\"")
+    and Str.contains(records(tapped), "\"accepted\":true")
     and Str.contains(records(malformed_legacy), "\"snapshot_valid\":false")
     and Str.contains(records(valid_legacy), "\"snapshot_valid\":true")
     and snapshot(valid_legacy) == "T2X--------0001XD"
