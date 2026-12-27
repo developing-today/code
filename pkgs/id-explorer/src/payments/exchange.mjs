@@ -16,6 +16,13 @@ const storedKey = (id, side) => "exchange:" + holdId(id, side);
 const validSide = side => side === "give" || side === "take";
 
 export function exchangeVisible(ledger) {
+  // The per-currency projection can lag a durable batch decision after
+  // a crash. No client, payment or checkpoint may observe half a cycle.
+  const cycle = ledger.load("cycle:pending");
+  if (cycle) {
+    const service = ledger.env.CYCLE;
+    check(service && (!service.decision(cycle.id) || service.complete(cycle.id)));
+  }
   const lock = ledger.load("exchange:pending");
   if (!lock) return;
   const service = ledger.env.EXCHANGE;
@@ -100,6 +107,7 @@ export class ExchangeSettlement {
         check(previous.prepared && !previous.completed);
         return certify(previous.prepared);
       }
+      exchangeVisible(ledger);
       const lock = ledger.load("exchange:pending");
       check(!lock || this.#decisions.complete(lock.order));
       const policy = registeredPolicy(ledger.env, unit, true);
