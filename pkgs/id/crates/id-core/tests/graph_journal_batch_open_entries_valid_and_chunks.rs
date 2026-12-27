@@ -15,9 +15,10 @@ fn open_entries_batch_matches_single_open_entry_across_chunk_sizes() {
     let journal_id = EnvelopeId::from_content_id(raw_content_id(b"genesis-batch"));
     let dispatch = ProfileDispatch::default();
 
-    assert_eq!(
-        open_entries_batch(Vec::new(), &dispatch).unwrap(),
-        [] as [id_core::graph::journal::OpenedJournalEntry; 0]
+    assert!(
+        open_entries_batch(Vec::new(), &dispatch)
+            .unwrap()
+            .is_empty()
     );
 
     let mut prev = journal_id;

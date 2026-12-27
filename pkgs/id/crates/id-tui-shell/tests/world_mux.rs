@@ -713,26 +713,13 @@ async fn text_mode_emits_zero_esc_or_c1_and_handles_all_line_commands() {
 }
 
 #[test]
-fn app_catalog_discovers_repo_apps_and_rejects_symlink_escapes_and_oversized_wasm() {
-    // Lanes add apps every few hours, so pin the floor counted on
-    // 2026-12-17 instead of an exact total that each new app breaks.
+fn app_catalog_discovers_all_182_apps_and_rejects_symlink_escapes_and_oversized_wasm() {
     let catalog = AppCatalog::discover(repo_apps_root());
+    assert_eq!(catalog.len(), 182, "expected all 182 repo apps");
     let pure_count = catalog.entries().iter().filter(|e| e.is_pure).count();
     let impure_count = catalog.entries().iter().filter(|e| !e.is_pure).count();
-    assert_eq!(pure_count + impure_count, catalog.len());
-    assert!(
-        catalog.len() >= 260,
-        "expected at least 260 repo apps, found {}",
-        catalog.len()
-    );
-    assert!(
-        pure_count >= 197,
-        "expected at least 197 pure apps, found {pure_count}"
-    );
-    assert!(
-        impure_count >= 63,
-        "expected at least 63 impure apps, found {impure_count}"
-    );
+    assert_eq!(pure_count, 127);
+    assert_eq!(impure_count, 55);
 
     let ttt = catalog.get("tic-tac-toe").unwrap();
     assert!(ttt.wasm_path.is_some());
@@ -1662,117 +1649,6 @@ async fn inactive_tab_viewport_catalog_refresh_and_sidebar_purity_badge() {
         (100, 30),
         "inactive tab send collapsed viewport: {tab2_vp:?}"
     );
-
-    session.mux.shutdown_all().await;
-    assert_eq!(session.mux.open_world_count(), 0);
-}
-
-#[tokio::test]
-async fn input_fault_is_contained_faulted_and_restart_recovers() {
-    // Design #21484, slice 1 (issue #21732), Verified-when items 1-2:
-    // a world fault on the input path is contained — the pane goes
-    // Faulted, the host call returns Ok, siblings are untouched —
-    // and an explicit restart reopens the world and remounts it.
-    let mut catalog = built_in_catalog();
-    catalog.register_bytes("trap-narrow", "Trap Narrow", TRAP_NARROW_WASM, true);
-    let mut session =
-        DefaultViewMuxSession::new(DefaultViewState::new(), WorldPaneMux::new(catalog));
-    session.mux.set_explorer_open(false);
-
-    let s_narrow = session
-        .mux
-        .launch_app("trap-narrow", Some("main"), (120, 36))
-        .await
-        .unwrap();
-    assert!(session.mux.session(&s_narrow).unwrap().last_error.is_none());
-
-    // Auto-split launch narrows trap-narrow below its 50-column trap.
-    let action = session
-        .handle_line_async("launch tic-tac-toe")
-        .await
-        .unwrap();
-    assert_eq!(action, DefaultViewAction::Redraw);
-    let s_ttt = session.mux.focused_session_id().unwrap().to_owned();
-
-    // The faulting keypress is contained: Ok from the host call, the
-    // pane is Faulted with a host-drawn placeholder, and the fault
-    // is recorded on that pane only.
-    session
-        .mux
-        .send_input_str(&s_narrow, "x", (80, 24))
-        .await
-        .unwrap();
-    let narrow = session.mux.session(&s_narrow).unwrap();
-    assert_eq!(narrow.status, SessionStatus::Faulted);
-    assert!(narrow.last_error.is_some());
-    assert_eq!(narrow.restart_count, 0);
-    assert!(
-        narrow.last_lines.join("\n").contains("Trap Narrow"),
-        "placeholder must name the part: {:?}",
-        narrow.last_lines
-    );
-    assert!(
-        narrow.last_lines.join("\n").contains("faulted"),
-        "placeholder must carry the fault: {:?}",
-        narrow.last_lines
-    );
-
-    // Further input to the faulted pane is dropped, still Ok.
-    session
-        .mux
-        .send_input_str(&s_narrow, "y", (80, 24))
-        .await
-        .unwrap();
-    assert_eq!(
-        session.mux.session(&s_narrow).unwrap().status,
-        SessionStatus::Faulted
-    );
-
-    // The sibling is untouched and still advances on its own input.
-    session
-        .mux
-        .send_input_str(&s_ttt, "0", (80, 24))
-        .await
-        .unwrap();
-    assert_eq!(
-        session.mux.session(&s_ttt).unwrap().last_lines.join("\n"),
-        "X--------  plays=1 next=O"
-    );
-    assert_eq!(
-        session.mux.session(&s_ttt).unwrap().status,
-        SessionStatus::Foreground
-    );
-
-    // Restarting a pane that is not faulted is an error.
-    assert!(
-        session
-            .mux
-            .restart_faulted_pane(&s_ttt, (80, 24))
-            .await
-            .is_err()
-    );
-
-    // Widen back, then restart the faulted pane through the hub:
-    // it remounts live, restart_count counts the fault restart.
-    session
-        .mux
-        .switch_preset("single", (120, 36))
-        .await
-        .unwrap();
-    assert_eq!(
-        session.mux.session(&s_narrow).unwrap().status,
-        SessionStatus::Faulted,
-        "layout changes must not resurrect a faulted pane"
-    );
-    session
-        .mux
-        .restart_faulted_pane(&s_narrow, (120, 36))
-        .await
-        .unwrap();
-    let narrow = session.mux.session(&s_narrow).unwrap();
-    assert_ne!(narrow.status, SessionStatus::Faulted);
-    assert_eq!(narrow.restart_count, 1);
-    assert!(narrow.last_error.is_none());
 
     session.mux.shutdown_all().await;
     assert_eq!(session.mux.open_world_count(), 0);

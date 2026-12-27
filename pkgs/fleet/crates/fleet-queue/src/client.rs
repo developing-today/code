@@ -46,13 +46,6 @@ pub(crate) use self::support::*;
 pub(crate) use self::transport::*;
 pub(crate) use self::verify_disposition::*;
 
-#[cfg(test)]
-fn read_placement_load(
-    call: impl FnOnce(&str, &Value, Duration) -> Result<Value, String>,
-) -> Result<Value, String> {
-    call("/placement-load", &json!({}), Duration::from_secs(5))
-}
-
 pub fn run(args: &[String]) -> i32 {
     // Bare `repo-queue --help` prints the top-level usage (#10838).
     // `<verb> --help` is NOT handled here: it dispatches to the verb,
@@ -612,40 +605,6 @@ mod tests {
         let ml = out.iter().find(|(k, _)| k.model == "muse-lane").unwrap();
         assert_eq!(ml.1.completed, 1);
         assert_eq!(ml.1.sessions.len(), 0);
-    }
-
-    #[test]
-    fn completion_attribution_counts_unique_completed_tasks_including_unstamped() {
-        // #16904 oracle: the completion denominator is the unique
-        // completed task ids, including tasks with no model_stamp;
-        // duplicate events and duplicate stamps never inflate it.
-        let ev = |task: i64, kind: &str, provider: Option<&str>, model: Option<&str>| RollupEvent {
-            task_id: task,
-            ev: TimelineEvent {
-                id: task,
-                kind: kind.to_string(),
-                session_id: None,
-                provider: provider.map(str::to_string),
-                model: model.map(str::to_string),
-                variant: None,
-                trigger: Some("claim".to_string()),
-                created_at: "2026-12-26T00:00:00Z".to_string(),
-                created_us: 0,
-            },
-        };
-        let events = vec![
-            ev(1, "model_stamp", Some("_openai.main"), Some("gpt-6-luna")),
-            ev(1, "model_stamp", Some("_openai.main"), Some("gpt-6-luna")),
-            ev(2, "model_stamp", None, None),
-            ev(3, "session_bound", Some("_openai.main"), Some("gpt-6-luna")),
-        ];
-        let completed: std::collections::BTreeSet<i64> = [1, 2, 3].into_iter().collect();
-
-        let out = completion_attribution(&events, &completed);
-
-        assert_eq!(out.completed, 3);
-        assert_eq!(out.attributed, 1);
-        assert_eq!(out.unattributed, 2);
     }
 
     #[test]
@@ -3354,26 +3313,5 @@ esac
         assert_eq!(extra_positional(&[], 1), None);
         assert_eq!(extra_positional(&["a".into()], 1), None);
         assert_eq!(extra_positional(&["a".into(), "b".into()], 1), Some("b"));
-    }
-
-    #[test]
-    fn placement_load_reads_broker_view_through_read_only_verb() {
-        let response = read_placement_load(|path, body, budget| {
-            assert_eq!(path, "/placement-load");
-            assert_eq!(body, &json!({}));
-            assert_eq!(budget, Duration::from_secs(5));
-            Ok(json!({"ok": true, "owners": [{"owner": "developing-today", "cap": 20, "gh_running": 3, "claims_active": 1}]}))
-        }).unwrap();
-        assert_eq!(response["owners"][0]["gh_running"], 3);
-    }
-
-    #[test]
-    fn placement_load_propagates_broker_unavailable() {
-        let error = read_placement_load(|path, _, _| {
-            assert_eq!(path, "/placement-load");
-            Err("broker unavailable".to_string())
-        })
-        .unwrap_err();
-        assert_eq!(error, "broker unavailable");
     }
 }

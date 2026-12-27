@@ -1,19 +1,10 @@
 """Focus checks for the opt-in Roc compiler and Wasm provenance receipt."""
-import argparse
 import json
-import os
-from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
 from pathlib import Path
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-
-SCRIPT_DIR = str(Path(__file__).resolve().parent)
-if SCRIPT_DIR not in sys.path:
-    sys.path.insert(0, SCRIPT_DIR)
 
 import roc_wasm_provenance as tool
 
@@ -49,60 +40,7 @@ class Provenance(unittest.TestCase):
             data = tool.build(self.compiler, PIN, self.source, self.bundle)
             self.assertEqual(data["compiler"], {"version": PIN, "entrypoint_sha256": tool.digest(self.compiler)})
             self.assertEqual(data["artifact"]["sha256"], tool.digest(self.bundle / tool.ARTIFACT))
-            self.assertEqual(data["schema"], 2)
-            self.assertEqual(data["source"],
-                             {"name": "main.roc", "sha256": tool.digest(self.source)})
             tool.check(self.compiler, PIN, self.bundle)
-
-    def test_schema1_receipt_without_source_still_checks(self):
-        with self.mock():
-            tool.build(self.compiler, PIN, self.source, self.bundle)
-            path = self.bundle / tool.RECEIPT
-            data = json.loads(path.read_text())
-            data["schema"] = 1
-            del data["source"]
-            path.write_text(json.dumps(data))
-            self.assertEqual(tool.check(self.compiler, PIN, self.bundle), data)
-
-    def test_malformed_source_receipt_is_rejected(self):
-        with self.mock():
-            tool.build(self.compiler, PIN, self.source, self.bundle)
-            path = self.bundle / tool.RECEIPT
-            raw = path.read_text()
-            for mutate in (
-                lambda d: d["source"].update(sha256="not-a-hash"),
-                lambda d: d["source"].update(name="../main.roc"),
-                lambda d: d["source"].update(name="main.txt"),
-                lambda d: d.update(source=None),
-            ):
-                data = json.loads(raw)
-                mutate(data)
-                path.write_text(json.dumps(data))
-                with self.assertRaisesRegex(ValueError, "invalid source"):
-                    tool.check(self.compiler, PIN, self.bundle)
-
-    def test_check_source_verifies_recorded_entry(self):
-        with self.mock():
-            tool.build(self.compiler, PIN, self.source, self.bundle)
-            tool.check(self.compiler, PIN, self.bundle, source=self.source)
-            self.source.write_text("# changed after build")
-            with self.assertRaisesRegex(ValueError, "source entry name or SHA-256"):
-                tool.check(self.compiler, PIN, self.bundle, source=self.source)
-
-    def test_check_source_rejects_wrong_name_and_schema1(self):
-        with self.mock():
-            tool.build(self.compiler, PIN, self.source, self.bundle)
-            twin = self.root / "other.roc"
-            twin.write_text("# fixture")
-            with self.assertRaisesRegex(ValueError, "source entry name or SHA-256"):
-                tool.check(self.compiler, PIN, self.bundle, source=twin)
-            path = self.bundle / tool.RECEIPT
-            data = json.loads(path.read_text())
-            data["schema"] = 1
-            del data["source"]
-            path.write_text(json.dumps(data))
-            with self.assertRaisesRegex(ValueError, "does not record a source"):
-                tool.check(self.compiler, PIN, self.bundle, source=self.source)
 
     def test_same_version_different_binary_is_rejected(self):
         with self.mock():
@@ -135,7 +73,7 @@ class Provenance(unittest.TestCase):
             tool.build(self.compiler, PIN, self.source, self.bundle)
             path = self.bundle / tool.RECEIPT
             raw = path.read_text()
-            for fragment in ('"schema": 2', '"version": "pinned"', '"name": "module.wasm"'):
+            for fragment in ('"schema": 1', '"version": "pinned"', '"name": "module.wasm"'):
                 with self.subTest(fragment=fragment):
                     run.reset_mock()
                     self.assertIn(fragment, raw)
@@ -183,102 +121,12 @@ class Provenance(unittest.TestCase):
             tool.build(self.compiler, PIN, self.source, self.bundle)
         self.assertEqual(preserve.read_text(), "keep")
 
-    def test_memory_option_accepts_only_the_declared_bounds(self):
-        self.assertEqual(tool.memory_value("1"), 1)
-        self.assertEqual(tool.memory_value("4294967296"), 4294967296)
-        for text in ("0", "-1", "4294967297", "1_000", "+100", " 100 ", "١٠٠", "01"):
-            with self.subTest(text=text):
-                with self.assertRaisesRegex(argparse.ArgumentTypeError, "Wasm memory must be in"):
-                    tool.memory_value(text)
-
-    def test_build_forwards_only_explicit_memory(self):
-        with self.mock() as run:
-            tool.build(self.compiler, PIN, self.source, self.bundle)
-            baseline_args = run.call_args.args[0]
-            self.assertEqual(baseline_args[5:], [])
-            explicit = self.root / "explicit-bundle"
-            tool.build(self.compiler, PIN, self.source, explicit, memory=65536)
-            explicit_args = run.call_args.args[0]
-            self.assertEqual(explicit_args[5:], ["--wasm-memory=65536"])
-            self.assertTrue((explicit / tool.RECEIPT).is_file())
-
     def test_wrong_pin_never_builds(self):
         with self.mock() as run:
             with self.assertRaisesRegex(ValueError, "does not match pin"):
                 tool.build(self.compiler, "different", self.source, self.bundle)
             self.assertEqual(run.call_count, 1)
         self.assertFalse(self.bundle.exists())
-
-    def test_cli_selects_explicit_then_environment_then_path(self):
-        path_roc = self.compiler
-        env_roc = self.root / "env-roc"
-        explicit_roc = self.root / "explicit-roc"
-        explicit_link = self.root / "selected-roc"
-        for candidate in (path_roc, env_roc, explicit_roc):
-            candidate.write_text(candidate.name)
-            candidate.chmod(0o700)
-        explicit_link.symlink_to(explicit_roc.name)
-
-        for env, arguments, chosen in (
-            ({"ROC": env_roc.name}, ["--roc", str(explicit_link)], explicit_roc),
-            ({"ROC": env_roc.name}, [], env_roc),
-            ({}, [], path_roc),
-        ):
-            with self.subTest(chosen=chosen), \
-                 patch.dict(os.environ, {"PATH": str(self.root), **env}, clear=True), \
-                 patch.object(tool, "check") as check, redirect_stdout(StringIO()):
-                result = tool.main([*arguments, "check", str(self.bundle)])
-                self.assertEqual(result, 0)
-                self.assertEqual(check.call_count, 1)
-                compiler, pin, bundle = check.call_args.args
-                self.assertEqual(compiler, chosen.resolve())
-                self.assertTrue(pin)
-                self.assertEqual(bundle, self.bundle)
-
-    def test_cli_json_emits_only_a_successfully_verified_receipt(self):
-        (self.root / "nix").mkdir()
-        (self.root / "nix" / "roc-version").write_text(PIN + "\n")
-        args = ["check", str(self.bundle), "--json"]
-        with self.mock(), patch.object(tool, "ROOT", self.root), \
-             patch.object(tool, "executable", return_value=self.compiler):
-            receipt = tool.build(self.compiler, PIN, self.source, self.bundle)
-            with redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
-                self.assertEqual(tool.main(args), 0)
-            self.assertEqual(output.getvalue().count("\n"), 1)
-            self.assertEqual(json.loads(output.getvalue()), receipt)
-            self.assertEqual(errors.getvalue(), "")
-            (self.bundle / tool.ARTIFACT).write_bytes(WASM + b"changed")
-            with redirect_stdout(StringIO()) as output, redirect_stderr(StringIO()) as errors:
-                self.assertEqual(tool.main(args), 1)
-            self.assertEqual(output.getvalue(), "")
-            self.assertIn("Wasm artifact SHA-256", errors.getvalue())
-
-    def test_cli_does_not_fall_back_from_missing_explicit_compiler(self):
-        self.compiler.chmod(0o700)
-        errors = StringIO()
-        with patch.dict(os.environ, {"PATH": str(self.root), "ROC": "roc"}, clear=True), \
-             patch.object(tool, "check") as check, redirect_stderr(errors):
-            result = tool.main(["--roc", "missing-roc", "check", str(self.bundle)])
-            self.assertEqual(result, 1)
-            self.assertIn("Roc compiler not found: missing-roc", errors.getvalue())
-            check.assert_not_called()
-
-    def test_cli_3352_rejects_empty_paths_before_tool_lookup(self):
-        for bad in (
-            ["check", ""],
-            ["check", "  "],
-            ["build", "", "bundle"],
-            ["build", "main.roc", ""],
-            ["build", "main.roc", "bundle", "--wasm-memory", "1_000"],
-            ["build", "main.roc", "bundle", "--wasm-memory", "+100"],
-            ["build", "main.roc", "bundle", "--wasm-memory", " 100 "],
-            ["build", "main.roc", "bundle", "--wasm-memory", "١٠٠"],
-        ):
-            with self.subTest(bad=bad), patch("roc_wasm_provenance.executable") as exe, \
-                 redirect_stderr(StringIO()), self.assertRaises(SystemExit) as raised:
-                tool.main(bad)
-            self.assertEqual(raised.exception.code, 2)
-            exe.assert_not_called()
 
 
 if __name__ == "__main__":

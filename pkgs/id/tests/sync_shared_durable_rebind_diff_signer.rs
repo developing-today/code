@@ -1,13 +1,7 @@
 //! Durable FileOperationLedger cross-signer rebind refusal oracle for SyncAdmission::admit_shared
 //! (P-ING-02, issue #10192).
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    dead_code,
-    unused_imports
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
 
 mod common;
 
@@ -140,10 +134,7 @@ impl Reauthorizer for AllowReauth {
 
 #[test]
 fn durable_ledger_refuses_cross_signer_rebind_after_restart() {
-    let dir = std::env::temp_dir().join(format!(
-        "id-b22-id-sync-shared-durable-rebind-diff-signer-10192-v1-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("id-b22-id-sync-shared-durable-rebind-diff-signer-10192-v1-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let ledger_dir = dir.join("ledger");
@@ -167,14 +158,13 @@ fn durable_ledger_refuses_cross_signer_rebind_after_restart() {
         );
         let admission = SyncAdmission::new(pipeline, revocations.clone());
         let res = admission
-            .admit_shared(
-                &shared,
-                op("op-durable-rebind"),
-                &env,
-                &context("alice", TENANT_A),
-                1000,
-            )
-            .unwrap();
+        .admit_shared(
+            &shared,
+            op("op-durable-rebind"),
+            &env,
+            &context("alice", TENANT_A),
+            1000,
+        ).unwrap();
         assert!(matches!(res, SyncAdmissionOutcome::Committed { .. }));
     }
 
@@ -193,8 +183,7 @@ fn durable_ledger_refuses_cross_signer_rebind_after_restart() {
             &bob_env,
             &context("bob", TENANT_A),
             2000,
-        )
-        .unwrap_err();
+        ).unwrap_err();
     assert_eq!(err.stage(), "replay");
 
     let replay = admission2
@@ -204,12 +193,8 @@ fn durable_ledger_refuses_cross_signer_rebind_after_restart() {
             &env,
             &context("alice", TENANT_A),
             2000,
-        )
-        .unwrap();
-    assert!(matches!(
-        replay,
-        SyncAdmissionOutcome::AlreadyCommitted { .. }
-    ));
+        ).unwrap();
+    assert!(matches!(replay, SyncAdmissionOutcome::AlreadyCommitted { .. }));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

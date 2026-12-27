@@ -1,5 +1,4 @@
 import { isSendFileResponse } from "./file-op-responses";
-import { fetchWorldRequest, WorldRequestTimeoutError } from "./world-http";
 
 type Action = { kind: "tag"; key: string; value: string } | { kind: "send"; dest: string };
 type Receipt = { ok: boolean; message: string };
@@ -28,7 +27,7 @@ function failure(status: number): Receipt {
 export async function submitFileAction(name: string, action: Action): Promise<Receipt> {
   const tagging = action.kind === "tag";
   try {
-    const response = await fetchWorldRequest(fetch, tagging ? "/api/tags" : "/api/files/send", {
+    const response = await fetch(tagging ? "/api/tags" : "/api/files/send", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(
@@ -51,14 +50,8 @@ export async function submitFileAction(name: string, action: Action): Promise<Re
       return { ok: true, message: `${outcome} · ${result.hash}` };
     }
     return { ok: false, message: "No matching receipt. Check before retrying." };
-  } catch (error) {
-    return {
-      ok: false,
-      message:
-        error instanceof WorldRequestTimeoutError
-          ? "Request timed out. Check before retrying."
-          : "Connection lost. Check before retrying.",
-    };
+  } catch {
+    return { ok: false, message: "Connection lost. Check before retrying." };
   }
 }
 
@@ -120,10 +113,9 @@ export function bindFileBatch(refreshTags: () => void) {
 
   const run = async (kind: Action["kind"]) => {
     if (busy || !list.isConnected || !selected.size) return;
-    const action: Action =
-      kind === "tag"
-        ? { kind, key: key.value.trim(), value: value.value.trim() }
-        : { kind, dest: dest.value.trim().toLowerCase() };
+    const action: Action = kind === "tag"
+      ? { kind, key: key.value.trim(), value: value.value.trim() }
+      : { kind, dest: dest.value.trim().toLowerCase() };
     if (action.kind === "tag" && !action.key) {
       status.textContent = "Enter a tag key.";
       key.focus();

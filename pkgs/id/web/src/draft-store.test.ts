@@ -19,7 +19,6 @@ import {
   isQuotaExceededError,
   parseDraft,
   restoreOfflineDraftState,
-  showDraftQuotaNotice,
   type RecordStorePort,
 } from "./draft-store";
 
@@ -203,64 +202,10 @@ describe("DraftStore quota eviction (#26291)", () => {
     };
     const store = new DraftStore(failing);
     await port.commitBatch("seed:1", [
-      {
-        namespace: DRAFT_NAMESPACE,
-        id: "keep.md",
-        value: JSON.stringify({ name: "keep.md", baseHash: "h", doc: DOC, updatedAt: 1 }),
-      },
+      { namespace: DRAFT_NAMESPACE, id: "keep.md", value: JSON.stringify({ name: "keep.md", baseHash: "h", doc: DOC, updatedAt: 1 }) },
     ]);
     await expect(store.saveDraft("x.md", "h", DOC, 2)).rejects.toThrow("adapter exploded");
     expect(await store.loadDraft("keep.md")).not.toBeNull();
-  });
-
-  it("breaks updatedAt ties deterministically by draft name during quota eviction", async () => {
-    const oneDraftBytes = JSON.stringify({ name: "alpha.md", baseHash: "h", doc: BIG_DOC, updatedAt: 100 }).length;
-    const port = new QuotaPort(oneDraftBytes * 2 + 12);
-    const notices: string[][] = [];
-    const store = new DraftStore(port, { onQuotaEviction: (names) => notices.push(names) });
-    await store.saveDraft("zeta.md", "h", BIG_DOC, 100);
-    await store.saveDraft("alpha.md", "h", BIG_DOC, 100);
-
-    await store.saveDraft("current.md", "h", BIG_DOC, 200);
-    expect(await store.loadDraft("alpha.md")).toBeNull();
-    expect(await store.loadDraft("zeta.md")).not.toBeNull();
-    expect(notices).toEqual([["alpha.md"]]);
-  });
-
-  it("evicts multiple oldest drafts when freeing one draft is not enough", async () => {
-    const smallBytes = JSON.stringify({ name: "a.md", baseHash: "h", doc: DOC, updatedAt: 10 }).length;
-    const bigBytes = JSON.stringify({ name: "big.md", baseHash: "h", doc: BIG_DOC, updatedAt: 30 }).length;
-    const port = new QuotaPort(bigBytes + smallBytes - 1);
-    const notices: string[][] = [];
-    const store = new DraftStore(port, { onQuotaEviction: (names) => notices.push(names) });
-    await store.saveDraft("first.md", "h", DOC, 10);
-    await store.saveDraft("second.md", "h", DOC, 20);
-
-    const saved = await store.saveDraft("big.md", "h", BIG_DOC, 30);
-    expect(saved.name).toBe("big.md");
-    expect(await store.loadDraft("first.md")).toBeNull();
-    expect(await store.loadDraft("second.md")).toBeNull();
-    expect(notices).toEqual([["first.md", "second.md"]]);
-  });
-
-  it("announces removals even if the latest draft cannot be saved", async () => {
-    const port = new QuotaPort(JSON.stringify({ name: "old.md", baseHash: "h", doc: DOC, updatedAt: 1 }).length + 10);
-    const callback = vi.fn((names: string[], saved: boolean) => showDraftQuotaNotice(document, names.length, saved));
-    const store = new DraftStore(port, { onQuotaEviction: callback });
-    await store.saveDraft("old.md", "h", DOC, 1);
-    await expect(store.saveDraft("new.md", "h", BIG_DOC, 2)).rejects.toMatchObject({ name: "QuotaExceededError" });
-    expect(callback).toHaveBeenCalledExactlyOnceWith(["old.md"], false);
-    const notice = document.querySelector("[data-id-draft-quota-notice]");
-    expect(notice?.getAttribute("role")).toBe("status");
-    expect(notice?.textContent).toBe(
-      "This browser removed 1 older local draft. Your latest draft could not be saved on this device.",
-    );
-    showDraftQuotaNotice(document, 2, true);
-    expect(document.querySelectorAll("[data-id-draft-quota-notice]")).toHaveLength(1);
-    expect(notice?.textContent).toBe(
-      "This browser removed 2 older local drafts. Your latest draft was saved on this device.",
-    );
-    notice?.remove();
   });
 
   it("recognises quota errors by name, legacy code, and message", () => {
@@ -280,9 +225,6 @@ describe("parseDraft", () => {
     expect(parseDraft("42")).toBeNull();
     expect(parseDraft(JSON.stringify({ name: "x" }))).toBeNull();
     expect(parseDraft(JSON.stringify({ name: "x", baseHash: "h", updatedAt: 1 }))).toBeNull();
-    expect(parseDraft(JSON.stringify([]))).toBeNull();
-    expect(parseDraft(JSON.stringify({ name: "x", baseHash: "h", doc: DOC, updatedAt: -1 }))).toBeNull();
-    expect(parseDraft(JSON.stringify({ name: "x", baseHash: "h", doc: DOC, updatedAt: null }))).toBeNull();
   });
 });
 

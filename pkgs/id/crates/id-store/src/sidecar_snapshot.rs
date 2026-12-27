@@ -353,11 +353,7 @@ fn signature_preimage(domain: &str, canonical_record: &[u8]) -> Result<Vec<u8>, 
         problem: "is too long",
     })?;
     let mut preimage = Vec::with_capacity(
-        SIGNATURE_DOMAIN_PREFIX
-            .len()
-            .saturating_add(4)
-            .saturating_add(domain.len())
-            .saturating_add(canonical_record.len()),
+        SIGNATURE_DOMAIN_PREFIX.len() + 4 + domain.len() + canonical_record.len(),
     );
     preimage.extend_from_slice(SIGNATURE_DOMAIN_PREFIX);
     preimage.extend_from_slice(&domain_len.to_be_bytes());
@@ -487,10 +483,7 @@ impl SidecarBodyV1 {
             suite: SUITE_ED25519.to_owned(),
             payload_profile,
             payload_id: *PayloadId::of(payload_profile, payload)?.content_id(),
-            payload_length: u64::try_from(payload.len()).map_err(|_error| SidecarError::Field {
-                field: "payload_length",
-                problem: "exceeds u64",
-            })?,
+            payload_length: payload.len() as u64,
         })
     }
 
@@ -727,11 +720,7 @@ impl SidecarEnvelopeV1 {
     /// [`SidecarError`], classed by [`SidecarError::class`].
     pub fn verify(&self, dispatch: &ProfileDispatch) -> Result<(), SidecarError> {
         check_suite(&self.body.suite)?;
-        let actual =
-            u64::try_from(self.raw_payload_bytes.len()).map_err(|_error| SidecarError::Field {
-                field: "payload_length",
-                problem: "exceeds u64",
-            })?;
+        let actual = self.raw_payload_bytes.len() as u64;
         if actual != self.body.payload_length {
             return Err(SidecarError::PayloadLength {
                 declared: self.body.payload_length,
@@ -750,10 +739,7 @@ impl SidecarEnvelopeV1 {
 }
 
 fn check_payload(body: &SidecarBodyV1, payload: &[u8]) -> Result<(), SidecarError> {
-    let actual = u64::try_from(payload.len()).map_err(|_error| SidecarError::Field {
-        field: "payload_length",
-        problem: "exceeds u64",
-    })?;
+    let actual = payload.len() as u64;
     if actual != body.payload_length {
         return Err(SidecarError::PayloadLength {
             declared: body.payload_length,
@@ -895,13 +881,7 @@ impl SidecarHeadV1 {
         {
             return Err(SidecarError::ScopeMismatch);
         }
-        let expected = self
-            .generation
-            .checked_add(1)
-            .ok_or(SidecarError::GenerationMismatch {
-                expected: self.generation,
-                actual: next.body.generation,
-            })?;
+        let expected = self.generation + 1;
         if next.body.generation != expected {
             return Err(SidecarError::GenerationMismatch {
                 expected,

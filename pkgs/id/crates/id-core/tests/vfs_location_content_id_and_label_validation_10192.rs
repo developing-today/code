@@ -22,7 +22,7 @@ fn base_fields() -> Map<String, Value> {
 fn accepts_both_content_id_profiles_and_rejects_malformed_content_ids() {
     let ok = project(&json!({"schema_version": 1, "fields": base_fields()}));
     assert!(ok.projectable);
-    assert_eq!(ok.reports, [] as [id_core::vfs_location::Report; 0]);
+    assert!(ok.reports.is_empty());
 
     let bad_cids = [
         "content/raw-blake3-256.ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
@@ -56,12 +56,7 @@ fn label_bounds_and_control_characters_enforced_on_core_and_optional_fields() {
     assert_eq!(view.occurrence_ref.as_deref(), Some("occ-1"));
     assert_eq!(view.source_version_ref.as_deref(), Some("ver-1"));
 
-    for bad in [
-        "   ",
-        "bad\u{0007}bell",
-        "bad\u{007f}del",
-        too_long.as_str(),
-    ] {
+    for bad in ["   ", "bad\u{0007}bell", "bad\u{007f}del", too_long.as_str()] {
         let mut f = base_fields();
         f.insert("tenant_scope".to_owned(), json!(bad));
         let proj = project(&json!({"schema_version": 1, "fields": f}));

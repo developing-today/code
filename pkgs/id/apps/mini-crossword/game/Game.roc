@@ -1,22 +1,14 @@
-import lib.RocJson
 import kit.Commands
 import kit.Panel
-import graph.RunGraph
-import sim.SimSnapshot
-import lib.RocList
 
 ## Mini Crossword: fill a five-by-five grid from its across and down clues.
 ##
-## 16 curated 5x5 puzzles (puzzles 1..8 preserved verbatim for test-web.mjs, plus
-## 8 new verified grids 9..16). Supports across/down/type/go/turn/check/check-word/
-## hint/reveal/erase/puzzle/next, strike/reveal/hint budgets with a real fail
-## state, escalating rounds on next-after-solve, anti-farming (undo never
-## refunds costs, assisted restarts are tainted, counted grids don't recount),
-## clean-solve streak tracking, canonical app_result
-## ("completion"), id.run/v1 + RunGraph + auto_saved persistence, safe byte-walk
-## legacy MC1 snapshot decoding (fixing the Roc nightly wasm32 Str.split_on bug),
-## and lossless v2 JSON snapshots (integrity-tagged; legacy untagged/MC1 still
-## restore, sanitized) with ZERO answer leakage.
+## Cells are row-major indices 0 to 24; commands use 1-based rows and
+## columns. A cell holds 35 (#) for a block, 0 when empty, or an uppercase
+## letter. A mark is 0 for none, 1 for a letter that a check found wrong,
+## or 2 for a revealed letter, which can no longer change. The seed picks a
+## puzzle from the bank. The puzzle is solved when every cell matches the
+## answer key. The key never appears in the view or the records.
 Game := {}.{
     State : Model
 
@@ -30,7 +22,7 @@ Game := {}.{
         snapshot : Model -> Str,
         restore : Str -> Model,
     }
-    program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })
+    program = { init, update, view, layout, records, wants, snapshot, restore }
 
     stdio_program : {
         init : U64 -> Model,
@@ -44,23 +36,6 @@ Game := {}.{
     }
 }
 
-# Integrity tag over every snapshot field: hand-edited streak/score/board
-# values no longer restore. (Legacy snapshots without a tag still restore,
-# but sanitized - see restore_v2_json.)
-integrity_of : Model -> Str
-integrity_of = |m| {
-    way = if m.across { "a" } else { "d" }
-    prev_way = if m.prev_across { "a" } else { "d" }
-    f_prev = if m.has_prev { "1" } else { "0" }
-    f_counted = if m.solved_counted { "1" } else { "0" }
-    f_failed = if m.failed { "1" } else { "0" }
-    f_tainted = if m.tainted { "1" } else { "0" }
-    flags = "${f_prev}${f_counted}${f_failed}${f_tainted}"
-    canonical = "mc-v2|${(m.puzzle + 1).to_str()}|${cells_str(m.cells)}|${marks_str(m.marks)}|${m.cursor.to_str()}|${way}|${m.checks.to_str()}|${m.reveals.to_str()}|${m.hints.to_str()}|${flags}|${cells_str(m.prev_cells)}|${marks_str(m.prev_marks)}|${m.prev_cursor.to_str()}|${prev_way}|${m.prev_checks.to_str()}|${m.prev_reveals.to_str()}|${m.prev_hints.to_str()}|${m.streak.to_str()}|${m.total_solved.to_str()}|${m.seed.to_str()}|${m.round.to_str()}|${m.strikes.to_str()}|${m.solved_mask.to_str()}"
-    SimSnapshot.hex_u64(SimSnapshot.fnv1a64(Str.to_utf8(canonical)))
-}
-
-
 Clue : { number : U64, across : Bool, text : Str }
 Puzzle : { rows : List(Str), clues : List(Clue) }
 Entry : { number : U64, across : Bool, start : U64, len : U64 }
@@ -73,33 +48,15 @@ Model : {
     across : Bool,
     checks : U64,
     reveals : U64,
-    hints : U64,
-    has_prev : Bool,
-    prev_cells : List(U8),
-    prev_marks : List(U8),
-    prev_cursor : U64,
-    prev_across : Bool,
-    prev_checks : U64,
-    prev_reveals : U64,
-    prev_hints : U64,
-    streak : U64,
-    total_solved : U64,
-    solved_counted : Bool,
-    round : U64,
-    strikes : U64,
-    failed : Bool,
-    tainted : Bool,
-    solved_mask : U64,
-    seed : U64,
     message : Str,
     ok : Bool,
 }
 
 title = "Mini Crossword"
 app_id = "mini-crossword"
-help = "GOAL: fill every square correctly. DANGER: wrong letters found by check add strikes, and busting the strike/reveal budget fails the grid. Enter across 1 WORD or down 2 WORD to fill an answer (a/d work too), or go 2 1, turn (flip) and type WORD. Arrows up/down/left/right move the cursor. check checks every letter, check-word across 1 checks one entry, hint suggests a clue (-50 pts, capped), reveal 2 3 shows one letter (reveal alone: cursor square, capped), erase/clear 2 3 clears one (alone: cursor square), undo takes back the last move (never refunds checks, reveals, hints or strikes), restart/again/reset replays this grid keeping your round and streak (an assisted retry earns no clean streak), surrender gives up the grid, and next/rematch or puzzle 1 to 16 starts another grid (next after a solve raises the round: tighter budgets, bigger bonus). Buttons: [Hint] [Check] [Undo] [Reveal] [Erase] [Up] [Down] [Left] [Right] [Turn] [Next] [Restart] [Surrender]."
+help = "Enter across 1 WORD or down 2 WORD to fill an answer, or go 2 1, turn and type WORD to type from a square. check checks every letter, check 2 3 one letter, reveal 2 3 shows one, and erase 2 3 clears one. A dot in an answer clears that square. next or puzzle 1 to 8 starts another grid."
 
-## ---- puzzle bank (1..8 verbatim, 9..16 new verified grids) -----------------
+## ---- puzzle bank -----------------------------------------------------------
 
 a : U64, Str -> Clue
 a = |number, text| { number, across: Bool.True, text }
@@ -109,7 +66,6 @@ d = |number, text| { number, across: Bool.False, text }
 
 bank : List(Puzzle)
 bank = [
-    # 1..8 preserved verbatim
     {
         rows: ["#CRAB", "WHITE", "AISLE", "SMEAR", "HENS#"],
         clues: [
@@ -178,91 +134,21 @@ bank = [
             d(1, "Sink or river valley"), d(2, "Grown old"), d(3, "Hair product"), d(4, "Bat's home"), d(5, "Have a meal"),
         ],
     },
-    # 9..16 new verified 5x5 grids
-    {
-        rows: ["#TED#", "AWARD", "CIGAR", "ENEMY", "#ERA#"],
-        clues: [
-            a(1, "Talks series, or a bear's name"), a(4, "Trophy or prize"), a(6, "Rolled tobacco smoke"),
-            a(7, "Foe or rival"), a(8, "Historic period"),
-            d(1, "Sturdy parcel string"), d(2, "Keen and enthusiastic"), d(3, "Stage play genre"),
-            d(4, "Top playing card"), d(5, "Not wet"),
-        ],
-    },
-    {
-        rows: ["#FAB#", "ALOUD", "CURIO", "TITLE", "#DAD#"],
-        clues: [
-            a(1, "Marvelous, in slang"), a(4, "Spoken out so others hear"), a(6, "Unusual collectible"),
-            a(7, "Book cover name"), a(8, "Father"),
-            d(1, "Flowing liquid or gas"), d(2, "Main artery from the heart"), d(3, "Construct a house"),
-            d(4, "Stage performance, or law"), d(5, "Female deer"),
-        ],
-    },
-    {
-        rows: ["#SPY#", "AWAIT", "DETER", "DAILY", "#ROD#"],
-        clues: [
-            a(1, "Secret agent"), a(4, "Look forward to"), a(6, "Discourage from acting"),
-            a(7, "Happening every morning"), a(8, "Fishing pole"),
-            d(1, "Promise solemnly"), d(2, "Backyard stone terrace"), d(3, "Traffic triangle sign"),
-            d(4, "Sum two numbers"), d(5, "Make an effort"),
-        ],
-    },
-    {
-        rows: ["##SAD", "#SPUR", "POUTY", "EURO#", "APT##"],
-        clues: [
-            a(1, "Feeling blue or downcast"), a(4, "Rider's boot-heel spike"), a(5, "Sulking with a pushed-out lower lip"),
-            a(6, "Currency used in France and Spain"), a(7, "Fitting or well-suited"),
-            d(1, "Sudden burst of speed"), d(2, "Motor car, for short"), d(3, "Not damp or wet"),
-            d(4, "Warm bowl of broth and veggies"), d(5, "Tiny green vegetable in a pod"),
-        ],
-    },
-    {
-        rows: ["##FAN", "#FIRE", "HABIT", "IDEA#", "PER##"],
-        clues: [
-            a(1, "Cooling blade device, or ardent supporter"), a(4, "Crackling campfire blaze"), a(5, "Regular daily routine"),
-            a(6, "Light-bulb thought"), a(7, "For each, as in miles ___ hour"),
-            d(1, "Dietary roughage, or optical strand"), d(2, "Solo opera song"), d(3, "Mesh used to catch butterflies"),
-            d(4, "Lose brightness gradually"), d(5, "Side of the pelvis, or stylishly trendy"),
-        ],
-    },
-    {
-        rows: ["##PAT", "#CLUE", "ARENA", "GOAT#", "OPT##"],
-        clues: [
-            a(1, "Gentle tap on the back"), a(4, "Hint for a detective or solver"), a(5, "Indoor stadium for concerts or hockey"),
-            a(6, "Bearded mountain climber on a farm"), a(7, "Choose or decide"),
-            d(1, "Folded fabric crease"), d(2, "Mom's or dad's sister"), d(3, "Hot steeped leaf drink"),
-            d(4, "Harvested field of wheat or corn"), d(5, "In the past"),
-        ],
-    },
-    {
-        rows: ["#SLAG", "ATOLL", "COCOA", "HOUND", "ELSE#"],
-        clues: [
-            a(1, "Smelting furnace byproduct"), a(5, "Ring-shaped coral island"), a(6, "Warm winter chocolate drink"),
-            a(7, "Scent-tracking hunting dog"), a(8, "Otherwise"),
-            d(1, "Backless bar seat"), d(2, "Central point in geometry"), d(3, "By oneself"),
-            d(4, "Pleased and cheerful"), d(5, "Dull persistent pain"),
-        ],
-    },
-    {
-        rows: ["#CAMP", "ARMOR", "CABLE", "INLAY", "DEER#"],
-        clues: [
-            a(1, "Pitch tents in the woods"), a(5, "Knight's protective suit"), a(6, "Heavy braided wire"),
-            a(7, "Decorative flush woodwork"), a(8, "Antlered forest grazer"),
-            d(1, "Tall construction lifter, or wading bird"), d(2, "Stroll at a relaxed pace"),
-            d(3, "Flat grinding back tooth"), d(4, "Animal hunted for food"), d(5, "Sour chemical with low pH"),
-        ],
-    },
 ]
 
 puzzle_count : U64
-puzzle_count = 16
+puzzle_count = 8
 
 block : U8
 block = 35
 
 ## ---- small helpers -----------------------------------------------------------
 
+indices : U64 -> List(U64)
+indices = |n| List.map_with_index(List.repeat(0, n), |_z, i| i)
+
 squares : List(U64)
-squares = RocList.indices(25)
+squares = indices(25)
 
 at8 : List(U8), U64 -> U8
 at8 = |items, i| List.get(items, i) ?? 0
@@ -296,13 +182,16 @@ open = |key, i| i < 25 and at8(key, i) != block and at8(key, i) != 0
 step_of : Bool -> U64
 step_of = |across| if across { 1 } else { 5 }
 
+## True when cell `i` is in the same row (across) or still on the grid (down)
+## as an entry that starts at `start`.
 in_line : U64, U64, Bool -> Bool
 in_line = |start, i, across| if across { i < 25 and i / 5 == start / 5 } else { i < 25 }
 
+## The open cells from `start` onward in one direction, up to a block or the edge.
 run_from : List(U8), U64, Bool -> List(U64)
 run_from = |key, start, across| {
     step = step_of(across)
-    List.fold_until(RocList.indices(5), [], |acc, k| {
+    List.fold_until(indices(5), [], |acc, k| {
         i = start + k * step
         if in_line(start, i, across) and open(key, i) { Continue(List.append(acc, i)) } else { Break(acc) }
     })
@@ -322,6 +211,8 @@ starts = |key, i, across|
 
 Numbering : { n : U64, out : List(Entry) }
 
+## Entries in standard crossword numbering: reading order, one number for
+## each square that starts an across or a down entry.
 entries : List(U8) -> List(Entry)
 entries = |key| {
     numbered = List.fold(squares, { n: 0, out: [] }, |acc, i| {
@@ -340,7 +231,7 @@ entries = |key| {
 }
 
 entry_cells : Entry -> List(U64)
-entry_cells = |e| List.map(RocList.indices(e.len), |k| e.start + k * step_of(e.across))
+entry_cells = |e| List.map(indices(e.len), |k| e.start + k * step_of(e.across))
 
 clue_text : Puzzle, Entry -> Str
 clue_text = |puzzle, e| match List.find_first(puzzle.clues, |c| c.number == e.number and c.across == e.across) {
@@ -353,13 +244,8 @@ direction = |across| if across { "Across" } else { "Down" }
 
 ## ---- state -------------------------------------------------------------------
 
-Session : { streak : U64, total_solved : U64, seed : U64, round : U64, solved_mask : U64, tainted : Bool }
-
 fresh : U64 -> Model
-fresh = |p| fresh_session(p, { streak: 0, total_solved: 0, seed: p, round: 1, solved_mask: 0, tainted: Bool.False }, "")
-
-fresh_session : U64, Session, Str -> Model
-fresh_session = |p, session, note| {
+fresh = |p| {
     key = key_of(p)
     first = List.find_first(squares, |i| open(key, i)) ?? 0
     {
@@ -370,31 +256,13 @@ fresh_session = |p, session, note| {
         across: Bool.True,
         checks: 0,
         reveals: 0,
-        hints: 0,
-        has_prev: Bool.False,
-        prev_cells: List.repeat(0, 25),
-        prev_marks: List.repeat(0, 25),
-        prev_cursor: 0,
-        prev_across: Bool.True,
-        prev_checks: 0,
-        prev_reveals: 0,
-        prev_hints: 0,
-        streak: session.streak,
-        total_solved: session.total_solved,
-        solved_counted: Bool.False,
-        round: session.round,
-        strikes: 0,
-        failed: Bool.False,
-        tainted: session.tainted,
-        solved_mask: session.solved_mask,
-        seed: session.seed,
-        message: "${note}Puzzle ${(p + 1).to_str()} of ${puzzle_count.to_str()} (round ${session.round.to_str()}). ${help}",
+        message: "Puzzle ${(p + 1).to_str()} of 8. ${help}",
         ok: Bool.True,
     }
 }
 
 init : U64 -> Model
-init = |seed| fresh_session(seed % puzzle_count, { streak: 0, total_solved: 0, seed, round: 1, solved_mask: 0, tainted: Bool.False }, "")
+init = |seed| fresh(seed % puzzle_count)
 
 solved : Model -> Bool
 solved = |m| m.cells == key_of(m.puzzle)
@@ -405,36 +273,6 @@ filled_count = |m| List.count_if(m.cells, |c| c != 0 and c != block)
 open_count : Model -> U64
 open_count = |m| List.count_if(key_of(m.puzzle), |c| c != block)
 
-strike_limit : Model -> U64
-strike_limit = |m| if m.round >= 7 { 6 } else { 13 - m.round }
-
-reveal_cap : Model -> U64
-reveal_cap = |m| if m.round >= 4 { 2 } else { 6 - m.round }
-
-hint_cap : Model -> U64
-hint_cap = |m| if m.round >= 5 { 1 } else if m.round >= 3 { 2 } else { 3 }
-
-bit_of : U64 -> U64
-bit_of = |p| List.get([1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768], p) ?? 0
-
-mask_has : U64, U64 -> Bool
-mask_has = |mask, p| (mask / bit_of(p)) % 2 == 1
-
-attempted : Model -> Bool
-attempted = |m| filled_count(m) > 0 or m.checks > 0 or m.reveals > 0 or m.hints > 0 or m.strikes > 0
-
-# Session carried to another grid (same_puzzle keeps the assisted taint, so a
-# restart after checks/reveals/hints can never earn a clean streak or grade).
-session_of : Model, Bool -> Session
-session_of = |m, same_puzzle| {
-    streak: m.streak,
-    total_solved: m.total_solved,
-    seed: m.seed,
-    round: m.round,
-    solved_mask: if !same_puzzle and m.solved_mask == 65535 { 0 } else { m.solved_mask },
-    tainted: same_puzzle and (m.tainted or m.checks > 0 or m.reveals > 0 or m.hints > 0 or m.strikes > 0),
-}
-
 fail : Model, Str -> Model
 fail = |m, text| { ..m, ok: Bool.False, message: text }
 
@@ -443,60 +281,18 @@ place = |i| "row ${(i / 5 + 1).to_str()}, column ${(i % 5 + 1).to_str()}"
 
 solved_message : Model -> Str
 solved_message = |m|
-    if !m.tainted and m.checks == 0 and m.reveals == 0 and m.hints == 0 { "Solved! A clean solve with no checks or reveals. Enter next for another grid." }
-    else if m.hints == 0 { "Solved with ${m.checks.to_str()} letters checked and ${m.reveals.to_str()} revealed. Enter next for another grid." }
-    else { "Solved with ${m.checks.to_str()} letters checked, ${m.reveals.to_str()} revealed and ${m.hints.to_str()} hints. Enter next for another grid." }
+    if m.checks == 0 and m.reveals == 0 { "Solved! A clean solve with no checks or reveals. Enter next for another grid." }
+    else { "Solved with ${m.checks.to_str()} letters checked and ${m.reveals.to_str()} revealed. Enter next for another grid." }
 
+## After a change: announce a solve, or keep the given message.
 settle : Model, Str -> Model
-settle = |m, text|
-    if solved(m) {
-        if m.solved_counted {
-            { ..m, ok: Bool.True, message: solved_message(m) }
-        } else if mask_has(m.solved_mask, m.puzzle) {
-            { ..m, solved_counted: Bool.True, ok: Bool.True, message: "${solved_message(m)} (Already counted this tour: no extra streak.)" }
-        } else {
-            next_streak = if !m.tainted and m.reveals == 0 and m.hints == 0 { m.streak + 1 } else { 0 }
-            {
-                ..m,
-                streak: next_streak,
-                total_solved: m.total_solved + 1,
-                solved_counted: Bool.True,
-                solved_mask: m.solved_mask + bit_of(m.puzzle),
-                ok: Bool.True,
-                message: solved_message(m),
-            }
-        }
-    } else if filled_count(m) == open_count(m) {
-        { ..m, ok: Bool.True, message: "${text} Grid full but not correct yet: check (wrong letters add strikes) or erase a square." }
-    } else {
-        { ..m, ok: Bool.True, message: text }
-    }
-
-score_of : Model -> U64
-score_of = |m|
-    if solved(m) {
-        base = 1000 + m.streak * 100 + (if m.round > 1 { (m.round - 1) * 250 } else { 0 })
-        penalty = m.checks * 25 + m.reveals * 100 + m.hints * 50 + m.strikes * 25
-        if base > penalty { base - penalty } else { 0 }
-    } else {
-        base = filled_count(m) * 20
-        penalty = m.checks * 5 + m.reveals * 20 + m.hints * 50 + m.strikes * 25
-        if base > penalty { base - penalty } else { 0 }
-    }
-
-grade_of : Model -> Str
-grade_of = |m|
-    if !solved(m) { "-" }
-    else if !m.tainted and m.checks == 0 and m.reveals == 0 and m.hints == 0 { "A+" }
-    else if !m.tainted and m.reveals == 0 and m.hints <= 1 { "A" }
-    else if m.reveals <= 2 { "B" }
-    else if m.reveals <= 5 { "C" }
-    else { "D" }
+settle = |m, text| if solved(m) { { ..m, ok: Bool.True, message: solved_message(m) } } else { { ..m, ok: Bool.True, message: text } }
 
 ## ---- writing letters -----------------------------------------------------------
 
 Letters : { ok : Bool, bytes : List(U8) }
 
+## Letters A to Z in either case, or a dot that clears the square.
 letters_of : Str -> Letters
 letters_of = |word| {
     raw = Str.to_utf8(word)
@@ -507,8 +303,10 @@ letters_of = |word| {
 
 Write : { cells : List(U8), marks : List(U8), bad : U64 }
 
+## Writes letters into squares. A revealed square keeps its letter; any
+## other letter there makes `bad` that square.
 write : Model, List(U64), List(U8) -> Write
-write = |m, spots, letters| List.fold(RocList.indices(List.len(spots)), { cells: m.cells, marks: m.marks, bad: 99 }, |acc, k| {
+write = |m, spots, letters| List.fold(indices(List.len(spots)), { cells: m.cells, marks: m.marks, bad: 99 }, |acc, k| {
     pos = List.get(spots, k) ?? 0
     ch = at8(letters, k)
     old = at8(acc.cells, pos)
@@ -552,6 +350,7 @@ fill_entry = |m, across, num_word, word| {
     }
 }
 
+## The square at a 1-based row and column, or 99.
 square_at : List(Str) -> U64
 square_at = |pair| {
     row = number_of(List.get(pair, 0) ?? "")
@@ -559,6 +358,7 @@ square_at = |pair| {
     if row >= 1 and row <= 5 and col >= 1 and col <= 5 { (row - 1) * 5 + col - 1 } else { 99 }
 }
 
+## The square named by two words, when it is open.
 open_square : Model, List(Str) -> U64
 open_square = |m, pair| {
     pos = square_at(pair)
@@ -583,15 +383,6 @@ type_letters = |m, word| {
     }
 }
 
-# A check that busts the strike budget fails (loses) the grid on the spot.
-danger : Model, Str -> Model
-danger = |m, text|
-    if m.strikes >= strike_limit(m) and !solved(m) {
-        { ..m, failed: Bool.True, streak: 0, ok: Bool.True, message: "${text} DANGER: strike limit ${strike_limit(m).to_str()} reached, grid FAILED. Press [Restart] to retry or [Next] for another." }
-    } else {
-        { ..m, ok: Bool.True, message: text }
-    }
-
 check_all : Model -> Model
 check_all = |m| {
     key = key_of(m.puzzle)
@@ -601,64 +392,10 @@ check_all = |m| {
     else {
         marks = List.map_with_index(m.marks, |mark, i| if mark == 2 { 2 } else if List.any(wrong, |w| w == i) { 1 } else { 0 })
         total = List.len(spots)
-        text = if List.is_empty(wrong) { "Checked ${total.to_str()} letters: all correct." } else { "Checked ${total.to_str()} letters: ${List.len(wrong).to_str()} wrong, marked with ! (+${List.len(wrong).to_str()} strikes, ${(m.strikes + List.len(wrong)).to_str()}/${strike_limit(m).to_str()})." }
-        danger({ ..m, marks, checks: m.checks + total, strikes: m.strikes + List.len(wrong) }, text)
+        text = if List.is_empty(wrong) { "Checked ${total.to_str()} letters: all correct." } else { "Checked ${total.to_str()} letters: ${List.len(wrong).to_str()} wrong, marked with !." }
+        { ..m, marks, checks: m.checks + total, ok: Bool.True, message: text }
     }
 }
-
-check_word : Model, Bool, Str -> Model
-check_word = |m, across, num_word| {
-    key = key_of(m.puzzle)
-    num = number_of(num_word)
-    match List.find_first(entries(key), |e| e.number == num and e.across == across) {
-        Err(_) => fail(m, "There is no ${num_word} ${direction(across)} in this grid.")
-        Ok(e) => {
-            cells_in = entry_cells(e)
-            spots = List.keep_if(cells_in, |i| at8(m.cells, i) != 0 and at8(m.marks, i) != 2)
-            if List.is_empty(spots) {
-                fail(m, "Fill some letters in ${num.to_str()} ${direction(across)} first.")
-            } else {
-                wrong = List.keep_if(spots, |i| at8(m.cells, i) != at8(key, i))
-                marks = List.map_with_index(m.marks, |mark, i|
-                    if mark == 2 { 2 }
-                    else if List.any(spots, |s| s == i) {
-                        if List.any(wrong, |w| w == i) { 1 } else { 0 }
-                    } else { mark })
-                total = List.len(spots)
-                text =
-                    if List.is_empty(wrong) {
-                        "Checked ${num.to_str()} ${direction(across)} (${total.to_str()} letters): all correct."
-                    } else {
-                        "Checked ${num.to_str()} ${direction(across)}: ${List.len(wrong).to_str()} wrong, marked with ! (+${List.len(wrong).to_str()} strikes, ${(m.strikes + List.len(wrong)).to_str()}/${strike_limit(m).to_str()})."
-                    }
-                danger({ ..m, marks, checks: m.checks + total, strikes: m.strikes + List.len(wrong) }, text)
-            }
-        }
-    }
-}
-
-hint_next : Model -> Model
-hint_next = |m|
-    if solved(m) {
-        { ..m, ok: Bool.True, message: "This grid is already solved. Enter next for another." }
-    } else if m.hints >= hint_cap(m) {
-        fail(m, "Hint budget spent (${hint_cap(m).to_str()}/${hint_cap(m).to_str()}): no more hints this grid. Check, reveal carefully, or restart.")
-    } else {
-        key = key_of(m.puzzle)
-        puzzle = puzzle_at(m.puzzle)
-        unsolved_entries = List.keep_if(entries(key), |e|
-            List.any(entry_cells(e), |i| at8(m.cells, i) != at8(key, i)))
-        # Rotate through unsolved entries so repeat hints are not the same clue.
-        pick = if List.is_empty(unsolved_entries) { 0 } else { m.hints % List.len(unsolved_entries) }
-        unsolved = List.get(unsolved_entries, pick)
-        match unsolved {
-            Err(_) => { ..m, ok: Bool.True, message: "All entries look complete!" }
-            Ok(e) => {
-                msg = "Hint (-50 pts): try ${e.number.to_str()} ${direction(e.across)} (${e.len.to_str()} letters) — ${clue_text(puzzle, e)}"
-                { ..m, cursor: e.start, across: e.across, hints: m.hints + 1, ok: Bool.True, message: msg }
-            }
-        }
-    }
 
 check_one : Model, U64 -> Model
 check_one = |m, pos| {
@@ -666,25 +403,18 @@ check_one = |m, pos| {
     if at8(m.cells, pos) == 0 { fail(m, "The square at ${place(pos)} is empty.") }
     else if at8(m.marks, pos) == 2 { fail(m, "The square at ${place(pos)} was revealed.") }
     else if at8(m.cells, pos) == at8(key, pos) { { ..m, marks: put8(m.marks, pos, 0), checks: m.checks + 1, ok: Bool.True, message: "The letter at ${place(pos)} is right." } }
-    else { danger({ ..m, marks: put8(m.marks, pos, 1), checks: m.checks + 1, strikes: m.strikes + 1 }, "The letter at ${place(pos)} is wrong, marked with ! (+1 strike, ${(m.strikes + 1).to_str()}/${strike_limit(m).to_str()}).") }
+    else { { ..m, marks: put8(m.marks, pos, 1), checks: m.checks + 1, ok: Bool.True, message: "The letter at ${place(pos)} is wrong, marked with !." } }
 }
 
 reveal_one : Model, U64 -> Model
 reveal_one = |m, pos| {
     key = key_of(m.puzzle)
     if at8(m.marks, pos) == 2 { fail(m, "The square at ${place(pos)} is already revealed.") }
-    else if m.reveals >= reveal_cap(m) {
-        { ..m, failed: Bool.True, streak: 0, ok: Bool.False, message: "DANGER: reveal budget bust (${reveal_cap(m).to_str()}/${reveal_cap(m).to_str()}), grid FAILED and that letter stays hidden. Press [Restart] to retry or [Next] for another." }
-    } else {
+    else {
         shown = { ..m, cells: put8(m.cells, pos, at8(key, pos)), marks: put8(m.marks, pos, 2), reveals: m.reveals + 1 }
         settle(shown, "Revealed the letter at ${place(pos)}.")
     }
 }
-
-erase_one : Model, U64 -> Model
-erase_one = |m, pos|
-    if at8(m.cells, pos) == 0 { fail(m, "The square at ${place(pos)} is already empty: nothing to erase.") }
-    else { commit(m, [pos], [0], pos, m.across, "Cleared the square at ${place(pos)}.") }
 
 ## ---- commands ----------------------------------------------------------------
 
@@ -693,129 +423,25 @@ update = |m, _pid, raw| match Commands.read(raw, 200) {
     TooLong => fail(m, "Use at most 200 UTF-8 bytes. Enter help for the commands.")
     Multiline => fail(m, Commands.multiline_message)
     Help => { ..m, ok: Bool.True, message: help }
-    Reset => fresh_session(m.puzzle, session_of(m, Bool.True), "")
-    Example => fill_entry(fresh_session(0, session_of(m, Bool.False), ""), Bool.True, "1", "crab")
+    Reset => init(0)
+    Example => fill_entry(fresh(0), Bool.True, "1", "crab")
     Submit(words) => apply(m, words)
 }
 
 editing : List(Str)
-editing = ["across", "a", "down", "d", "type", "erase", "clear", "check", "check-word", "checkword", "reveal", "hint"]
+editing = ["across", "a", "down", "d", "type", "erase", "check", "reveal"]
 
-step_pos : U64, Str -> U64
-step_pos = |pos, verb|
-    if verb == "up" { if pos >= 5 { pos - 5 } else { 99 } }
-    else if verb == "down" { if pos < 20 { pos + 5 } else { 99 } }
-    else if verb == "left" { if pos % 5 > 0 { pos - 1 } else { 99 } }
-    else if pos % 5 < 4 { pos + 1 } else { 99 }
-
-search_cursor : Model, U64, Str, U64 -> U64
-search_cursor = |m, pos, verb, left|
-    if left == 0 { 99 }
-    else {
-        next_pos = step_pos(pos, verb)
-        if next_pos == 99 { 99 }
-        else if open(key_of(m.puzzle), next_pos) { next_pos }
-        else { search_cursor(m, next_pos, verb, left - 1) }
-    }
-
-undo_model : Model -> Model
-undo_model = |m|
-    if !m.has_prev {
-        fail(m, "Nothing to undo yet. Make a move first.")
-    } else {
-        swapped = {
-            ..m,
-            cells: m.prev_cells,
-            marks: m.prev_marks,
-            cursor: m.prev_cursor,
-            across: m.prev_across,
-            # Counters never refund: undoing a check/reveal/hint keeps its cost
-            # (and its streak/grade damage), so memorize-then-undo cannot farm.
-            checks: if m.checks > m.prev_checks { m.checks } else { m.prev_checks },
-            reveals: if m.reveals > m.prev_reveals { m.reveals } else { m.prev_reveals },
-            hints: if m.hints > m.prev_hints { m.hints } else { m.prev_hints },
-            prev_cells: m.cells,
-            prev_marks: m.marks,
-            prev_cursor: m.cursor,
-            prev_across: m.across,
-            prev_checks: m.checks,
-            prev_reveals: m.reveals,
-            prev_hints: m.hints,
-        }
-        settle(swapped, "Undid the last move. Undo again to redo it.")
-    }
-
-# Wrapper records the pre-move board for one-level undo (undo again redoes).
-# Cursor-only moves, navigation to another puzzle, and failed commands do
-# not replace the undo point.
 apply : Model, List(Str) -> Model
 apply = |m, words| {
-    result = apply_inner(m, words)
-    changed = result.puzzle == m.puzzle and
-        (result.cells != m.cells or result.marks != m.marks or result.checks != m.checks or
-            result.reveals != m.reveals or result.hints != m.hints or result.strikes != m.strikes or
-            result.failed != m.failed)
-    if changed and result.ok {
-        {
-            ..result,
-            has_prev: Bool.True,
-            prev_cells: m.cells,
-            prev_marks: m.marks,
-            prev_cursor: m.cursor,
-            prev_across: m.across,
-            prev_checks: m.checks,
-            prev_reveals: m.reveals,
-            prev_hints: m.hints,
-        }
-    } else {
-        result
-    }
-}
-
-apply_inner : Model, List(Str) -> Model
-apply_inner = |m, words| {
     verb = lower_text(Commands.arg(words, 0))
     rest = List.drop_first(words, 1)
     count = List.len(rest)
-    if m.failed and !(verb == "next" or verb == "rematch" or verb == "puzzle" or verb == "restart" or verb == "again") {
-        fail(m, "This grid FAILED. Press [Restart] to retry it or [Next] for another grid.")
-    } else if (verb == "next" or verb == "rematch") and count == 0 {
-        base = session_of(m, Bool.False)
-        # Escalation: next after a solve raises the round (tighter budgets,
-        # bigger bonus); abandoning an attempted grid breaks the streak.
-        session = if solved(m) { { ..base, round: m.round + 1 } } else if attempted(m) and !m.failed { { ..base, streak: 0 } } else { base }
-        note = if solved(m) { "Round ${(m.round + 1).to_str()}: tighter budgets, bigger bonus. " } else if attempted(m) and !m.failed { "Streak reset for leaving an unfinished grid. " } else { "" }
-        fresh_session((m.puzzle + 1) % puzzle_count, session, note)
+    if verb == "next" and count == 0 {
+        fresh((m.puzzle + 1) % puzzle_count)
     } else if verb == "puzzle" and count == 1 {
         p = number_of(Commands.arg(words, 1))
-        if p >= 1 and p <= puzzle_count {
-            if p - 1 == m.puzzle {
-                fresh_session(m.puzzle, session_of(m, Bool.True), "")
-            } else {
-                base = session_of(m, Bool.False)
-                session = if attempted(m) and !solved(m) and !m.failed { { ..base, streak: 0 } } else { base }
-                note = if attempted(m) and !solved(m) and !m.failed { "Streak reset for leaving an unfinished grid. " } else { "" }
-                fresh_session(p - 1, session, note)
-            }
-        } else {
-            fail(m, "Choose a puzzle from 1 to ${puzzle_count.to_str()}.")
-        }
-    } else if (verb == "restart" or verb == "again") and count == 0 {
-        session = session_of(m, Bool.True)
-        note = if session.tainted { "Assisted retry: no clean streak or top grade on this grid. " } else { "" }
-        fresh_session(m.puzzle, session, note)
-    } else if (verb == "surrender" or verb == "give-up") and count == 0 {
-        if solved(m) { fail(m, "This grid is solved. Enter next for another.") }
-        else { { ..m, failed: Bool.True, streak: 0, ok: Bool.True, message: "Surrendered: grid FAILED (answers stay hidden). Press [Restart] to retry or [Next] for another." } }
-    } else if verb == "undo" and count == 0 {
-        undo_model(m)
-    } else if verb == "hint" and count == 0 {
-        hint_next(m)
-    } else if (verb == "up" or verb == "down" or verb == "left" or verb == "right") and count == 0 {
-        pos = search_cursor(m, m.cursor, verb, 4)
-        if pos == 99 { fail(m, "No open square that way from ${place(m.cursor)}.") }
-        else { { ..m, cursor: pos, ok: Bool.True, message: "Cursor at ${place(pos)}, typing ${lower_text(direction(m.across))}." } }
-    } else if (verb == "turn" or verb == "flip") and count == 0 {
+        if p >= 1 and p <= puzzle_count { fresh(p - 1) } else { fail(m, "Choose a puzzle from 1 to 8.") }
+    } else if verb == "turn" and count == 0 {
         flipped = !m.across
         { ..m, across: flipped, ok: Bool.True, message: "Typing ${lower_text(direction(flipped))} from ${place(m.cursor)}." }
     } else if verb == "go" and count == 2 {
@@ -829,33 +455,20 @@ apply_inner = |m, words| {
         fill_entry(m, Bool.False, Commands.arg(words, 1), Commands.arg(words, 2))
     } else if verb == "type" and count == 1 {
         type_letters(m, Commands.arg(words, 1))
-    } else if verb == "reveal" and count == 0 {
-        reveal_one(m, m.cursor)
-    } else if (verb == "erase" or verb == "clear") and count == 0 {
-        erase_one(m, m.cursor)
     } else if verb == "check" and count == 0 {
         check_all(m)
-    } else if (verb == "check-word" or verb == "checkword") and count == 2 {
-        dir_w = lower_text(Commands.arg(words, 1))
-        if dir_w == "across" or dir_w == "a" {
-            check_word(m, Bool.True, Commands.arg(words, 2))
-        } else if dir_w == "down" or dir_w == "d" {
-            check_word(m, Bool.False, Commands.arg(words, 2))
-        } else {
-            fail(m, "Use check-word across <num> or check-word down <num>.")
-        }
-    } else if (verb == "check" or verb == "reveal" or verb == "erase" or verb == "clear") and count == 2 {
+    } else if (verb == "check" or verb == "reveal" or verb == "erase") and count == 2 {
         pos = open_square(m, rest)
         if pos == 99 { fail(m, bad_square) }
         else if verb == "check" { check_one(m, pos) }
         else if verb == "reveal" { reveal_one(m, pos) }
-        else { erase_one(m, pos) }
+        else { commit(m, [pos], [0], pos, m.across, "Cleared the square at ${place(pos)}.") }
     } else {
-        fail(m, "Not a command here: \"${Commands.arg(words, 0)}\" (check the spelling and argument count). ${help}")
+        fail(m, "Unknown command. ${help}")
     }
 }
 
-## ---- view & records (ZERO answer leakage!) -----------------------------------
+## ---- view --------------------------------------------------------------------
 
 cell_text : Model, U64 -> Str
 cell_text = |m, i| {
@@ -868,7 +481,7 @@ cell_text = |m, i| {
 
 grid_lines : Model -> List(Str)
 grid_lines = |m| {
-    rows = List.map(RocList.indices(5), |r| Str.trim("${(r + 1).to_str()} ${Str.join_with(List.map(RocList.indices(5), |c| cell_text(m, r * 5 + c)), "")}"))
+    rows = List.map(indices(5), |r| Str.trim("${(r + 1).to_str()} ${Str.join_with(List.map(indices(5), |c| cell_text(m, r * 5 + c)), "")}"))
     List.prepend(rows, "  1  2  3  4  5")
 }
 
@@ -881,21 +494,9 @@ clue_lines = |m, across| {
 
 lines : Model -> List(Str)
 lines = |m| {
-    head = "Puzzle ${(m.puzzle + 1).to_str()} of ${puzzle_count.to_str()} (round ${m.round.to_str()}), cursor at ${place(m.cursor)} typing ${lower_text(direction(m.across))}"
-    goal = "GOAL: fill every square correctly. DANGER: strikes ${m.strikes.to_str()}/${strike_limit(m).to_str()}, reveals ${m.reveals.to_str()}/${reveal_cap(m).to_str()}, hints ${m.hints.to_str()}/${hint_cap(m).to_str()} - bust a budget and the grid fails."
-    tally = "Filled ${filled_count(m).to_str()} of ${open_count(m).to_str()}. Checked ${m.checks.to_str()}, revealed ${m.reveals.to_str()}/${reveal_cap(m).to_str()}, strikes ${m.strikes.to_str()}/${strike_limit(m).to_str()}."
-    score_line =
-        if m.failed {
-            "*** GRID FAILED - Score ${score_of(m).to_str()} pts - press [Restart] or [Next] ***"
-        } else if solved(m) {
-            "*** SOLVED! Grade ${grade_of(m)} - Score ${score_of(m).to_str()} pts - press [Next] ***"
-        } else {
-            "Score ${score_of(m).to_str()} pts | Streak ${m.streak.to_str()} | Solved ${m.total_solved.to_str()} | Hints ${m.hints.to_str()}/${hint_cap(m).to_str()} (-50 each)"
-        }
-    List.concat(
-        List.append(List.concat(List.concat(List.concat([head, goal], grid_lines(m)), clue_lines(m, Bool.True)), clue_lines(m, Bool.False)), tally),
-        [score_line, "Buttons: [Hint] [Check] [Undo] [Reveal] [Erase] [Up] [Down] [Left] [Right] [Turn] [Next] [Restart] [Surrender]"],
-    )
+    head = "Puzzle ${(m.puzzle + 1).to_str()} of 8, cursor at ${place(m.cursor)} typing ${lower_text(direction(m.across))}"
+    tally = "Filled ${filled_count(m).to_str()} of ${open_count(m).to_str()}. Checked ${m.checks.to_str()}, revealed ${m.reveals.to_str()}."
+    List.append(List.concat(List.concat(List.prepend(grid_lines(m), head), clue_lines(m, Bool.True)), clue_lines(m, Bool.False)), tally)
 }
 
 wants : Model -> Str
@@ -913,377 +514,77 @@ layout = |m, _w, _h| Panel.with_help(panel(m), "Try an example")
 stdio_view : Model -> Str
 stdio_view = |m| Panel.text(panel(m))
 
-state_hash_hex : Model -> Str
-state_hash_hex = |m| {
-    ch = SimSnapshot.fnv1a64(m.cells)
-    mh = SimSnapshot.fnv1a64(m.marks)
-    SimSnapshot.hex_u64(SimSnapshot.checksum_u64s([ch, mh, m.puzzle, m.checks, m.reveals, m.hints, m.streak, m.total_solved, m.round, m.strikes, m.solved_mask]))
-}
-
-graph_proposal_json : Model -> Str
-graph_proposal_json = |m| {
-    run_id = "mc-s${m.seed.to_str()}-p${(m.puzzle + 1).to_str()}"
-    if solved(m) and m.reveals == 0 and m.hints == 0 {
-        match RunGraph.plan_leaderboard_entry({
-            app_id: "mini-crossword",
-            run_id: run_id,
-            player_id: "solver",
-            cohort: "grid-${(m.puzzle + 1).to_str()}",
-            score: score_of(m),
-            metric: "clean_solve",
-            provenance: "self_reported",
-            next_tick_assisted: Bool.False,
-        }) {
-            Ok(plan) => plan
-            Err(_) => ""
-        }
-    } else {
-        match RunGraph.plan_run_header({
-            run_id: run_id,
-            app_id: "mini-crossword",
-            build_sha256: "mc-v2",
-            seed: m.seed,
-            cohort: "grid-${(m.puzzle + 1).to_str()}",
-            offline: Bool.True,
-            started_at: m.total_solved,
-        }) {
-            Ok(plan) => plan
-            Err(_) => ""
-        }
-    }
-}
-
 records : Model -> Str
-records = |m| {
-    p = panel(m)
-    is_solved = solved(m)
-    sc = score_of(m)
-    res_outcome = if m.failed { "failed" } else if is_solved { "solved" } else { "in_progress" }
-    eligible = is_solved and !m.tainted and m.reveals == 0 and m.hints == 0
-    encode_or_crash(
-        RocJson.Object([
-            { key: "app_id", value: RocJson.String(p.app_id) },
-            { key: "title", value: RocJson.String(p.title) },
-            { key: "lines", value: RocJson.from_strings(p.lines) },
-            { key: "message", value: RocJson.String(p.message) },
-            { key: "ok", value: RocJson.Bool(p.ok) },
-            { key: "run_schema", value: RocJson.String("id.run/v1") },
-            { key: "seed", value: RocJson.Number(m.seed.to_str()) },
-            { key: "puzzle_index", value: RocJson.Number((m.puzzle + 1).to_str()) },
-            { key: "puzzle_count", value: RocJson.Number(puzzle_count.to_str()) },
-            { key: "solved", value: RocJson.Bool(is_solved) },
-            { key: "filled", value: RocJson.Number(filled_count(m).to_str()) },
-            { key: "open", value: RocJson.Number(open_count(m).to_str()) },
-            { key: "checks", value: RocJson.Number(m.checks.to_str()) },
-            { key: "reveals", value: RocJson.Number(m.reveals.to_str()) },
-            { key: "hints", value: RocJson.Number(m.hints.to_str()) },
-            { key: "score", value: RocJson.Number(sc.to_str()) },
-            { key: "grade", value: RocJson.String(grade_of(m)) },
-            { key: "round", value: RocJson.Number(m.round.to_str()) },
-            { key: "strikes", value: RocJson.Number(m.strikes.to_str()) },
-            { key: "strike_limit", value: RocJson.Number(strike_limit(m).to_str()) },
-            { key: "reveal_cap", value: RocJson.Number(reveal_cap(m).to_str()) },
-            { key: "hint_cap", value: RocJson.Number(hint_cap(m).to_str()) },
-            { key: "failed", value: RocJson.Bool(m.failed) },
-            { key: "streak", value: RocJson.Number(m.streak.to_str()) },
-            { key: "total_solved", value: RocJson.Number(m.total_solved.to_str()) },
-            { key: "persistence_hint", value: RocJson.String("auto_saved") },
-            { key: "autosave_milestone", value: RocJson.Bool(is_solved) },
-            { key: "state_hash", value: RocJson.String(state_hash_hex(m)) },
-            { key: "graph_proposal", value: RocJson.String(graph_proposal_json(m)) },
-            {
-                key: "app_result",
-                value: RocJson.Object([
-                    { key: "app_id", value: RocJson.String("mini-crossword") },
-                    { key: "result_kind", value: RocJson.String("completion") },
-                    { key: "players", value: RocJson.Array([RocJson.String("solver")]) },
-                    { key: "score", value: RocJson.Number(sc.to_str()) },
-                    { key: "outcome", value: RocJson.String(res_outcome) },
-                    { key: "leaderboard_eligible", value: RocJson.Bool(eligible) },
-                    { key: "summary", value: RocJson.String("grid ${(m.puzzle + 1).to_str()}/${puzzle_count.to_str()} round ${m.round.to_str()} ${res_outcome} (streak ${m.streak.to_str()}, strikes ${m.strikes.to_str()}/${strike_limit(m).to_str()})") },
-                ]),
-            },
-        ]),
-    )
-}
+records = |m| Panel.records(panel(m))
 
-## ---- snapshot / restore (v2 JSON + safe byte-walk MC1 parser) ---------------
+## ---- snapshot ----------------------------------------------------------------
 
-cells_str : List(U8) -> Str
-cells_str = |cells| Str.from_utf8_lossy(List.map(cells, |c| if c == 0 { 46 } else { c }))
-
-marks_str : List(U8) -> Str
-marks_str = |marks| Str.from_utf8_lossy(List.map(marks, |k| k + 48))
-
-snapshot_mc1 : Model -> Str
-snapshot_mc1 = |m| {
-    way = if m.across { "a" } else { "d" }
-    "MC1|${(m.puzzle + 1).to_str()}|${cells_str(m.cells)}|${marks_str(m.marks)}|${m.cursor.to_str()}|${way}|${m.checks.to_str()}|${m.reveals.to_str()}"
-}
-
+## MC1|puzzle|cells|marks|cursor|direction|checks|reveals, with # for a
+## block and . for an empty square.
 snapshot : Model -> Str
-snapshot = |m| encode_or_crash(
-    RocJson.Object([
-        { key: "v", value: RocJson.Number("2") },
-        { key: "puzzle", value: RocJson.Number((m.puzzle + 1).to_str()) },
-        { key: "cells", value: RocJson.String(cells_str(m.cells)) },
-        { key: "marks", value: RocJson.String(marks_str(m.marks)) },
-        { key: "cursor", value: RocJson.Number(m.cursor.to_str()) },
-        { key: "across", value: RocJson.Bool(m.across) },
-        { key: "checks", value: RocJson.Number(m.checks.to_str()) },
-        { key: "reveals", value: RocJson.Number(m.reveals.to_str()) },
-        { key: "hints", value: RocJson.Number(m.hints.to_str()) },
-        { key: "has_prev", value: RocJson.Bool(m.has_prev) },
-        { key: "prev_cells", value: RocJson.String(cells_str(m.prev_cells)) },
-        { key: "prev_marks", value: RocJson.String(marks_str(m.prev_marks)) },
-        { key: "prev_cursor", value: RocJson.Number(m.prev_cursor.to_str()) },
-        { key: "prev_across", value: RocJson.Bool(m.prev_across) },
-        { key: "prev_checks", value: RocJson.Number(m.prev_checks.to_str()) },
-        { key: "prev_reveals", value: RocJson.Number(m.prev_reveals.to_str()) },
-        { key: "prev_hints", value: RocJson.Number(m.prev_hints.to_str()) },
-        { key: "streak", value: RocJson.Number(m.streak.to_str()) },
-        { key: "total_solved", value: RocJson.Number(m.total_solved.to_str()) },
-        { key: "solved_counted", value: RocJson.Bool(m.solved_counted) },
-        { key: "round", value: RocJson.Number(m.round.to_str()) },
-        { key: "strikes", value: RocJson.Number(m.strikes.to_str()) },
-        { key: "failed", value: RocJson.Bool(m.failed) },
-        { key: "tainted", value: RocJson.Bool(m.tainted) },
-        { key: "solved_mask", value: RocJson.Number(m.solved_mask.to_str()) },
-        { key: "seed", value: RocJson.Number(m.seed.to_str()) },
-        { key: "integrity", value: RocJson.String(integrity_of(m)) },
-    ]),
-)
+snapshot = |m| {
+    cells = Str.from_utf8_lossy(List.map(m.cells, |c| if c == 0 { 46 } else { c }))
+    marks = Str.from_utf8_lossy(List.map(m.marks, |k| k + 48))
+    way = if m.across { "a" } else { "d" }
+    "MC1|${(m.puzzle + 1).to_str()}|${cells}|${marks}|${m.cursor.to_str()}|${way}|${m.checks.to_str()}|${m.reveals.to_str()}"
+}
 
-squares_ok_for : List(U8), List(U8), List(U8) -> Bool
-squares_ok_for = |cells, marks, key| List.all(squares, |i| {
-    c = at8(cells, i)
-    k = at8(key, i)
-    mark = at8(marks, i)
-    shape = if k == block { c == block and mark == 0 } else { c == 0 or (c >= 65 and c <= 90) }
-    marked = if mark == 1 { c != 0 and c != k } else if mark == 2 { c == k } else { mark == 0 }
-    shape and marked
-})
+part : List(Str), U64 -> Str
+part = |parts, i| List.get(parts, i) ?? ""
 
+## Every square agrees with the key's blocks, a wrong mark sits on a wrong
+## letter, a revealed square holds the key's letter, and the reveal count
+## matches the revealed squares.
 consistent : Model -> Bool
 consistent = |m| {
     key = key_of(m.puzzle)
-    prev_ok =
-        if m.has_prev {
-            List.len(m.prev_cells) == 25 and List.len(m.prev_marks) == 25 and
-                squares_ok_for(m.prev_cells, m.prev_marks, key) and open(key, m.prev_cursor) and
-                m.prev_reveals == List.count_if(m.prev_marks, |k| k == 2) and m.prev_checks <= 10000
-        } else {
-            m.prev_cells == List.repeat(0, 25) and m.prev_marks == List.repeat(0, 25)
-        }
-    List.len(m.cells) == 25 and List.len(m.marks) == 25 and squares_ok_for(m.cells, m.marks, key) and open(key, m.cursor) and
-        m.reveals == List.count_if(m.marks, |k| k == 2) and m.checks <= 10000 and prev_ok and
-        m.round >= 1 and m.round <= 99 and m.strikes <= 100 and m.hints <= 100 and m.solved_mask <= 65535 and
-        !(m.failed and solved(m))
+    squares_ok = List.all(squares, |i| {
+        c = at8(m.cells, i)
+        k = at8(key, i)
+        mark = at8(m.marks, i)
+        shape = if k == block { c == block and mark == 0 } else { c == 0 or (c >= 65 and c <= 90) }
+        marked = if mark == 1 { c != 0 and c != k } else if mark == 2 { c == k } else { mark == 0 }
+        shape and marked
+    })
+    List.len(m.cells) == 25 and List.len(m.marks) == 25 and squares_ok and open(key, m.cursor) and
+        m.reveals == List.count_if(m.marks, |k| k == 2) and m.checks <= 10000
 }
-
-## Safe single-pass List(U8) byte-walk splitter (avoids Roc nightly wasm32
-## List.get >= 2 corruption on Str.split_on output!).
-split_pipe_bytes : List(U8) -> List(List(U8))
-split_pipe_bytes = |bytes| {
-    done = List.fold(bytes, { parts: [], cur: [] }, |acc, b|
-        if b == 124 {
-            { parts: List.append(acc.parts, acc.cur), cur: [] }
-        } else {
-            { ..acc, cur: List.append(acc.cur, b) }
-        })
-    List.append(done.parts, done.cur)
-}
-
-bytes_u64 : List(U8) -> Try(U64, {})
-bytes_u64 = |bs|
-    if List.is_empty(bs) or (List.len(bs) > 1 and (List.first(bs) ?? 0) == 48) {
-        Err({})
-    } else {
-        match Str.from_utf8(bs) {
-            Ok(s) =>
-                match U64.from_str(s) {
-                    Ok(n) => Ok(n)
-                    Err(_) => Err({})
-                }
-            Err(_) => Err({})
-        }
-    }
-
-restore_mc1_bytes : List(U8) -> Model
-restore_mc1_bytes = |raw_bytes|
-    if List.len(raw_bytes) > 120 {
-        init(0)
-    } else {
-        parts = split_pipe_bytes(raw_bytes)
-        match parts {
-            [tag_b, p_b, cells_b, marks_b, cur_b, way_b, chk_b, rev_b] => {
-                tag_ok = tag_b == [77, 67, 49] # "MC1"
-                way_a = way_b == [97] # "a"
-                way_d = way_b == [100] # "d"
-                if !tag_ok or (!way_a and !way_d) or List.len(cells_b) != 25 or List.len(marks_b) != 25 {
-                    init(0)
-                } else {
-                    match (bytes_u64(p_b), bytes_u64(cur_b), bytes_u64(chk_b), bytes_u64(rev_b)) {
-                        (Ok(p), Ok(cursor), Ok(checks), Ok(reveals)) =>
-                            if p < 1 or p > puzzle_count {
-                                init(0)
-                            } else {
-                                cells = List.map(cells_b, |c| if c == 46 { 0 } else { c })
-                                marks = List.map(marks_b, |c| if c >= 48 and c <= 50 { c - 48 } else { 9 })
-                                candidate = {
-                                    puzzle: p - 1,
-                                    cells,
-                                    marks,
-                                    cursor,
-                                    across: way_a,
-                                    checks,
-                                    reveals,
-                                    hints: 0,
-                                    has_prev: Bool.False,
-                                    prev_cells: List.repeat(0, 25),
-                                    prev_marks: List.repeat(0, 25),
-                                    prev_cursor: 0,
-                                    prev_across: Bool.True,
-                                    prev_checks: 0,
-                                    prev_reveals: 0,
-                                    prev_hints: 0,
-                                    streak: 0,
-                                    total_solved: 0,
-                                    # A restored solved board earns nothing new.
-                                    solved_counted: cells == key_of(p - 1),
-                                    round: 1,
-                                    strikes: 0,
-                                    failed: Bool.False,
-                                    tainted: reveals > 0,
-                                    solved_mask: 0,
-                                    seed: 0,
-                                    message: "Restored puzzle ${p.to_str()} of ${puzzle_count.to_str()}.",
-                                    ok: Bool.True,
-                                }
-                                if consistent(candidate) and Str.to_utf8(snapshot_mc1(candidate)) == raw_bytes {
-                                    settle(candidate, candidate.message)
-                                } else {
-                                    init(0)
-                                }
-                            }
-                        _ => init(0)
-                    }
-                }
-            }
-            _ => init(0)
-        }
-    }
-
-restore_v2_json : RocJson -> Model
-restore_v2_json = |doc|
-    if u64_field(doc, "v") != 2 {
-        init(0)
-    } else {
-        p = u64_field(doc, "puzzle")
-        if p < 1 or p > puzzle_count {
-            init(0)
-        } else {
-            cells_b = Str.to_utf8(RocJson.get_string_or(doc, "cells", ""))
-            marks_b = Str.to_utf8(RocJson.get_string_or(doc, "marks", ""))
-            if List.len(cells_b) != 25 or List.len(marks_b) != 25 {
-                init(0)
-            } else {
-                cells = List.map(cells_b, |c| if c == 46 { 0 } else { c })
-                marks = List.map(marks_b, |c| if c >= 48 and c <= 50 { c - 48 } else { 9 })
-                prev_cells_b = Str.to_utf8(RocJson.get_string_or(doc, "prev_cells", ""))
-                prev_marks_b = Str.to_utf8(RocJson.get_string_or(doc, "prev_marks", ""))
-                prev_cells = if List.len(prev_cells_b) == 25 { List.map(prev_cells_b, |c| if c == 46 { 0 } else { c }) } else { List.repeat(0, 25) }
-                prev_marks = if List.len(prev_marks_b) == 25 { List.map(prev_marks_b, |c| if c >= 48 and c <= 50 { c - 48 } else { 9 }) } else { List.repeat(0, 25) }
-                tag = RocJson.get_string_or(doc, "integrity", "")
-                round_raw = u64_field(doc, "round")
-                reveals_raw = u64_field(doc, "reveals")
-                hints_raw = u64_field(doc, "hints")
-                streak_raw = u64_field(doc, "streak")
-                total_raw = u64_field(doc, "total_solved")
-                candidate = {
-                    puzzle: p - 1,
-                    cells,
-                    marks,
-                    cursor: u64_field(doc, "cursor"),
-                    across: RocJson.get_bool_or(doc, "across", Bool.False),
-                    checks: u64_field(doc, "checks"),
-                    reveals: reveals_raw,
-                    hints: hints_raw,
-                    has_prev: RocJson.get_bool_or(doc, "has_prev", Bool.False),
-                    prev_cells,
-                    prev_marks,
-                    prev_cursor: u64_field(doc, "prev_cursor"),
-                    prev_across: RocJson.get_bool_or(doc, "prev_across", Bool.True),
-                    prev_checks: u64_field(doc, "prev_checks"),
-                    prev_reveals: u64_field(doc, "prev_reveals"),
-                    prev_hints: u64_field(doc, "prev_hints"),
-                    # Untagged (legacy/forged) stats are capped, never trusted raw.
-                    streak: if tag == "" and streak_raw > 16 { 16 } else { streak_raw },
-                    total_solved: if tag == "" and total_raw > 256 { 256 } else { total_raw },
-                    solved_counted: RocJson.get_bool_or(doc, "solved_counted", Bool.False) or (tag == "" and cells == key_of(p - 1)),
-                    round: if round_raw == 0 { 1 } else { round_raw },
-                    strikes: u64_field(doc, "strikes"),
-                    failed: RocJson.get_bool_or(doc, "failed", Bool.False),
-                    tainted: RocJson.get_bool_or(doc, "tainted", reveals_raw > 0 or hints_raw > 0),
-                    solved_mask: u64_field(doc, "solved_mask"),
-                    seed: u64_field(doc, "seed"),
-                    message: "Restored puzzle ${p.to_str()} of ${puzzle_count.to_str()}.",
-                    ok: Bool.True,
-                }
-                if consistent(candidate) and (tag == "" or tag == integrity_of(candidate)) {
-                    settle(candidate, candidate.message)
-                } else {
-                    init(0)
-                }
-            }
-        }
-    }
 
 restore : Str -> Model
 restore = |text| {
-    # Single Str.to_utf8 call — never reuse `text` after Str.to_utf8 on wasm32!
-    raw_bytes = Str.to_utf8(text)
-    if List.len(raw_bytes) > 2048 {
+    parts = Str.split_on(text, "|")
+    p = number_of(part(parts, 1))
+    if List.len(parts) != 8 or part(parts, 0) != "MC1" or p < 1 or p > puzzle_count or Str.count_utf8_bytes(text) > 120 {
         init(0)
     } else {
-        first_b = List.first(raw_bytes) ?? 0
-        if first_b == 123 {
-            # '{' -> v2 JSON snapshot
-            match Str.from_utf8(raw_bytes) {
-                Err(_) => init(0)
-                Ok(json_str) =>
-                    match RocJson.decode(json_str) {
-                        Ok(doc) => restore_v2_json(doc)
-                        Err(_) => init(0)
-                    }
-            }
+        cells = List.map(Str.to_utf8(part(parts, 2)), |c| if c == 46 { 0 } else { c })
+        marks = List.map(Str.to_utf8(part(parts, 3)), |c| if c >= 48 and c <= 50 { c - 48 } else { 9 })
+        way = part(parts, 5)
+        candidate = {
+            puzzle: p - 1,
+            cells,
+            marks,
+            cursor: number_of(part(parts, 4)),
+            across: way == "a",
+            checks: number_of(part(parts, 6)),
+            reveals: number_of(part(parts, 7)),
+            message: "Restored puzzle ${p.to_str()} of 8.",
+            ok: Bool.True,
+        }
+        if (way == "a" or way == "d") and consistent(candidate) and snapshot(candidate) == text {
+            settle(candidate, candidate.message)
         } else {
-            restore_mc1_bytes(raw_bytes)
+            init(0)
         }
     }
 }
-
-## ---- JSON helpers ------------------------------------------------------------
-
-encode_or_crash : RocJson -> Str
-encode_or_crash = |val|
-    match RocJson.encode(val) {
-        Ok(s) => s
-        Err(_) => crash "mini-crossword attempted to encode an invalid JSON value"
-    }
-
-u64_field : RocJson, Str -> U64
-u64_field = |val, key|
-    match RocJson.as_number(RocJson.get_or_null(val, key)) {
-        Ok(s) => U64.from_str(s) ?? 0
-        Err(_) => 0
-    }
 
 ## ---- tests -------------------------------------------------------------------
 
 answer : List(U8), Entry -> Str
 answer = |key, e| Str.from_utf8_lossy(List.map(entry_cells(e), |i| at8(key, i)))
 
+## Fills one direction's answers from the key, one command each.
 solve_by : U64, Bool -> Model
 solve_by = |p, across| {
     key = key_of(p)
@@ -1296,9 +597,10 @@ play : Model, List(Str) -> Model
 play = |m, cmds| List.fold(cmds, m, |acc, cmd| update(acc, 1, cmd))
 
 every_puzzle : List(U64)
-every_puzzle = RocList.indices(16)
+every_puzzle = indices(8)
 
-# Every one of all 16 grids numbers ten entries, each with a clue, and solves cleanly.
+# Every grid numbers ten entries, each with a clue, and every answer is a
+# real word of two or more letters.
 expect List.all(every_puzzle, |p| {
     found = entries(key_of(p))
     List.len(found) == 10 and List.len(puzzle_at(p).clues) == 10 and
@@ -1306,26 +608,22 @@ expect List.all(every_puzzle, |p| {
 })
 expect List.all(every_puzzle, |p| List.all(puzzle_at(p).clues, |c| List.any(entries(key_of(p)), |e| e.number == c.number and e.across == c.across)))
 expect List.all(every_puzzle, |p| List.len(key_of(p)) == 25)
-
+# Answering every across clue, or every down clue, solves each grid cleanly.
 expect List.all(every_puzzle, |p| {
     by_across = solve_by(p, Bool.True)
     by_down = solve_by(p, Bool.False)
     solved(by_across) and solved(by_down) and by_across.cells == by_down.cells and
         Str.starts_with(by_across.message, "Solved! A clean solve")
 })
-
-# ZERO answer leakage in records or snapshot across ALL 16 grids!
+# The key never shows before it is entered.
 expect List.all(every_puzzle, |p| {
     key = key_of(p)
     shown = records(fresh(p))
-    snap = snapshot(fresh(p))
-    List.all(entries(key), |e| !Str.contains(shown, answer(key, e)) and !Str.contains(snap, answer(key, e)))
+    List.all(entries(key), |e| !Str.contains(shown, answer(key, e)))
 })
-
-expect init(17).puzzle == 1 and init(0) == fresh(0) and init(15).puzzle == 15
+expect init(9).puzzle == 1 and init(0) == fresh(0) and init(7).puzzle == 7
 expect lines(fresh(0)) == [
-    "Puzzle 1 of 16 (round 1), cursor at row 1, column 2 typing across",
-    "GOAL: fill every square correctly. DANGER: strikes 0/12, reveals 0/5, hints 0/3 - bust a budget and the grid fails.",
+    "Puzzle 1 of 8, cursor at row 1, column 2 typing across",
     "  1  2  3  4  5",
     "1 #  _  _  _  _",
     "2 _  _  _  _  _",
@@ -1344,32 +642,30 @@ expect lines(fresh(0)) == [
     "3. Book of maps (5)",
     "4. Pub pint, often (4)",
     "5. Clean with soap and water (4)",
-    "Filled 0 of 23. Checked 0, revealed 0/5, strikes 0/12.",
-    "Score 0 pts | Streak 0 | Solved 0 | Hints 0/3 (-50 each)",
-    "Buttons: [Hint] [Check] [Undo] [Reveal] [Erase] [Up] [Down] [Left] [Right] [Turn] [Next] [Restart] [Surrender]",
+    "Filled 0 of 23. Checked 0, revealed 0.",
 ]
 expect {
     shown = update(fresh(3), 1, "example")
-    shown.message == "Entered CRAB at 1 Across." and List.get(lines(shown), 3) == Ok("1 #  C  R  A  B") and shown.puzzle == 0
+    shown.message == "Entered CRAB at 1 Across." and List.get(lines(shown), 2) == Ok("1 #  C  R  A  B") and shown.puzzle == 0
 }
 expect List.map(entries(key_of(7)), |e| e.number) == [1, 1, 2, 3, 4, 4, 5, 5, 6, 7]
 expect List.get(clue_lines(fresh(7), Bool.False), 1) == Ok("1. Sink or river valley (5)")
-
+# Typing from the cursor, turning and moving.
 expect {
     typed = play(fresh(0), ["go 2 1", "type white"])
     typed.cursor == 9 and typed.message == "Typed 5 letters across from row 2, column 1." and
-        List.get(lines(typed), 4) == Ok("2 W  H  I  T  E")
+        List.get(lines(typed), 3) == Ok("2 W  H  I  T  E")
 }
 expect {
     down = play(fresh(0), ["go 1 2", "turn", "type chi"])
     down.cursor == 16 and !down.across and down.message == "Typed 3 letters down from row 1, column 2." and
-        List.get(lines(down), 5) == Ok("3 _  I  _  _  _")
+        List.get(lines(down), 4) == Ok("3 _  I  _  _  _")
 }
 expect play(fresh(0), ["go 1 5", "turn", "type beer"]).cursor == 19
 expect play(fresh(0), ["go 5 4", "type s"]).cursor == 23
-
+# Checks mark wrong letters and count; a correct entry clears the mark.
 wrong = play(fresh(0), ["across 1 crag", "check"])
-expect wrong.message == "Checked 4 letters: 1 wrong, marked with ! (+1 strikes, 1/12)." and wrong.checks == 4 and wrong.strikes == 1 and List.get(lines(wrong), 3) == Ok("1 #  C  R  A  G!")
+expect wrong.message == "Checked 4 letters: 1 wrong, marked with !." and wrong.checks == 4 and List.get(lines(wrong), 2) == Ok("1 #  C  R  A  G!")
 expect {
     again = play(wrong, ["check 1 5", "check 1 2"])
     again.checks == 6 and again.message == "The letter at row 1, column 2 is right." and at8(again.marks, 4) == 1
@@ -1380,9 +676,9 @@ expect {
 }
 expect play(fresh(0), ["across 1 c.ab"]).cells == play(fresh(0), ["across 1 crab", "erase 1 3"]).cells
 expect filled_count(play(fresh(0), ["across 1 c.ab"])) == 3
-
+# A revealed letter is fixed; solving with help says so.
 shown_c = play(fresh(0), ["reveal 1 2"])
-expect List.get(lines(shown_c), 3) == Ok("1 #  C* _  _  _") and shown_c.reveals == 1 and shown_c.message == "Revealed the letter at row 1, column 2."
+expect List.get(lines(shown_c), 2) == Ok("1 #  C* _  _  _") and shown_c.reveals == 1 and shown_c.message == "Revealed the letter at row 1, column 2."
 expect {
     refused = update(shown_c, 1, "across 1 drab")
     !refused.ok and refused.message == "The square at row 1, column 2 was revealed as C and can't change." and refused.cells == shown_c.cells
@@ -1397,10 +693,10 @@ expect {
         update(done, 1, "go 2 2").ok and restore(snapshot(done)).message == done.message
 }
 expect solved(play(fresh(5), ["reveal 1 2", "reveal 1 3", "reveal 1 4", "across 4 grand", "across 6 audio", "across 7 pilot", "across 8 ten"]))
-
+# Malformed and impossible commands are typed errors that change nothing.
 started = play(fresh(0), ["across 5 white"])
 expect {
-    bad = ["across 2 abc", "across 1 crabs", "across 1 cr4b", "go 1 1", "go 6 1", "go 1", "puzzle 17", "puzzle 0",
+    bad = ["across 2 abc", "across 1 crabs", "across 1 cr4b", "go 1 1", "go 6 1", "go 1", "puzzle 9", "puzzle 0",
         "type crabsx", "check 5 5", "reveal 0 2", "erase 1 1", "turn now", "next please", "down 9 abc", "fly", "across 1"]
     List.all(bad, |cmd| {
         after = update(started, 1, cmd)
@@ -1413,11 +709,11 @@ expect update(started, 1, "type crabsx").message == "Only 5 squares remain acros
 expect update(fresh(0), 1, "check").message == "Fill some letters first." and update(fresh(0), 1, "check 1 2").message == "The square at row 1, column 2 is empty."
 expect !update(fresh(0), 1, Str.from_utf8_lossy(List.repeat(97, 201))).ok and !update(fresh(0), 1, "across 1\ncrab").ok
 expect update(started, 1, "help").message == help and update(started, 1, "reset") == init(0) and update(started, 1, "puzzle 4").puzzle == 3
-
-# Snapshots (v2 JSON + legacy MC1 byte-walk parser) & anti-tamper
+# Snapshots hold the whole board and restore exactly.
+expect snapshot(fresh(0)) == "MC1|1|#.......................#|0000000000000000000000000|1|a|0|0"
 expect List.all([fresh(2), wrong, shown_c, started, play(fresh(7), ["go 3 1", "turn", "type eat", "check", "reveal 1 3"])], |m| snapshot(restore(snapshot(m))) == snapshot(m))
 expect restore(snapshot(wrong)).checks == 4 and restore(snapshot(wrong)).marks == wrong.marks and restore(snapshot(shown_c)).reveals == 1
-expect restore("bad") == init(0) and restore("") == init(0) and restore("MC1|17|#.......................#|0000000000000000000000000|1|a|0|0") == init(0)
+expect restore("bad") == init(0) and restore("") == init(0) and restore("MC1|9|#.......................#|0000000000000000000000000|1|a|0|0") == init(0)
 expect {
     tampered = [
         "MC1|1|..........................|0000000000000000000000000|1|a|0|0",
@@ -1433,28 +729,7 @@ expect {
     List.all(tampered, |t| restore(t) == init(0))
 }
 expect restore("MC1|1|#C......................#|0200000000000000000000000|1|a|0|1").reveals == 1
-
-# Hint (no answer leak!), check-word, streak, canonical app_result & RunGraph
-expect {
-    hinted = update(fresh(0), 1, "hint")
-    hinted.ok and Str.starts_with(hinted.message, "Hint (-50 pts): try 1 Across") and hinted.hints == 1 and !Str.contains(hinted.message, "CRAB")
-}
-expect {
-    cw = play(fresh(0), ["across 1 crag", "check-word across 1"])
-    cw.ok and cw.checks == 4 and at8(cw.marks, 4) == 1
-}
-expect {
-    clean1 = solve_by(0, Bool.True)
-    next_g = update(clean1, 1, "next")
-    rec = records(clean1)
-    clean1.streak == 1 and clean1.total_solved == 1 and next_g.streak == 1 and
-        Str.contains(rec, "\"result_kind\":\"completion\"") and
-        Str.contains(rec, "\"persistence_hint\":\"auto_saved\"") and
-        Str.contains(rec, "\"run_schema\":\"id.run/v1\"") and
-        Str.contains(rec, "id.leaderboard/v1")
-}
-
-# Full walkthrough restoring after every step
+# A full game, restoring after every command, finishes the same way.
 expect {
     steps = ["go 2 1", "type whale", "check", "across 5 white", "turn", "go 1 2", "type chime", "reveal 3 1",
         "across 6 aisle", "across 7 smear", "down 4 beer", "across 8 hens", "down 3 atlas", "down 2 risen"]
@@ -1463,171 +738,4 @@ expect {
         { m: next_m, ok: acc.ok and next_m.ok and snapshot(restore(snapshot(next_m))) == snapshot(next_m) }
     })
     walked.ok and solved(walked.m) and walked.m.checks == 5 and walked.m.reveals == 1
-}
-
-# Independent oracle for Puzzles 12-14 exact grids/Down answers and canonical app_result key
-expect {
-    down_ans = |p, num| {
-        key = key_of(p)
-        match List.find_first(entries(key), |e| !e.across and e.number == num) {
-            Ok(e) => answer(key, e)
-            Err(_) => ""
-        }
-    }
-    solved_p = solve_by(11, Bool.True)
-    List.get(puzzle_at(11).rows, 1) == Ok("#SPUR") and
-        List.get(puzzle_at(12).rows, 1) == Ok("#FIRE") and
-        List.get(puzzle_at(13).rows, 1) == Ok("#CLUE") and
-        down_ans(11, 1) == "SPURT" and down_ans(11, 2) == "AUTO" and
-        down_ans(12, 1) == "FIBER" and down_ans(12, 2) == "ARIA" and
-        down_ans(13, 1) == "PLEAT" and down_ans(13, 2) == "AUNT" and
-        Str.contains(records(solved_p), "\"app_result\":{")
-}
-
-# Arcade pass: hint cost, undo/redo, arrow + button aliases, restart, legacy restore.
-expect {
-    hinted = play(fresh(0), ["across 1 crab", "hint"])
-    undone = update(hinted, 1, "undo")
-    redone = update(undone, 1, "undo")
-    hinted.hints == 1 and score_of(hinted) < score_of(play(fresh(0), ["across 1 crab"])) and
-        undone.hints == 1 and filled_count(undone) == 4 and redone.hints == 1 and
-        !update(fresh(0), 1, "undo").ok
-}
-expect {
-    moved = play(fresh(0), ["Right", "Down"])
-    revealed = update(fresh(0), 1, "Reveal")
-    erased = play(fresh(0), ["across 1 crab", "go 1 2", "Erase"])
-    moved.cursor == 7 and revealed.reveals == 1 and filled_count(erased) == 3
-}
-expect {
-    clean = solve_by(0, Bool.True)
-    second = play(clean, ["next", "across 1 raft"])
-    restarted = update(second, 1, "restart")
-    grade_of(clean) == "A+" and score_of(clean) > 1000 and
-        Str.contains(view(clean), "*** SOLVED!") and Str.contains(view(clean), "[Next]") and
-        restarted.puzzle == 1 and restarted.streak == 1 and filled_count(restarted) == 0 and
-        update(second, 1, "reset").puzzle == 1
-}
-expect {
-    legacy = "{\"v\":2,\"puzzle\":1,\"cells\":\"#.......................#\",\"marks\":\"0000000000000000000000000\",\"cursor\":1,\"across\":true,\"checks\":0,\"reveals\":0,\"streak\":0,\"total_solved\":0,\"solved_counted\":false,\"seed\":0}"
-    restored = restore(legacy)
-    restored.puzzle == 0 and restored.hints == 0 and !restored.has_prev and
-        snapshot(restore(snapshot(restored))) == snapshot(restored)
-}
-expect {
-    hinted = play(fresh(0), ["across 1 crab", "hint"])
-    restored = restore(snapshot(hinted))
-    snapshot(restored) == snapshot(hinted) and restored.hints == 1 and
-        update(restored, 1, "undo").hints == 1
-}
-
-# Second pass: budgets, lose paths, escalation, anti-farming, buttons/aliases.
-expect {
-    # Win to completion, then Next escalates to round 2 with tighter budgets.
-    won = solve_by(0, Bool.True)
-    round2 = update(won, 1, "Next")
-    won.streak == 1 and won.total_solved == 1 and round2.round == 2 and round2.puzzle == 1 and
-        reveal_cap(round2) == 4 and strike_limit(round2) == 11 and
-        Str.contains(round2.message, "Round 2") and
-        Str.contains(view(round2), "Buttons: [Hint] [Check] [Undo] [Reveal] [Erase] [Up] [Down] [Left] [Right] [Turn] [Next] [Restart] [Surrender]")
-}
-expect {
-    # Lose by busting the reveal budget: the 6th reveal fails, letter hidden.
-    spent = play(fresh(0), ["reveal 1 2", "reveal 1 3", "reveal 1 4", "reveal 1 5", "reveal 2 1"])
-    bust = update(spent, 1, "reveal 2 2")
-    spent.reveals == 5 and !spent.failed and bust.failed and !bust.ok and bust.reveals == 5 and
-        at8(bust.cells, 6) == 0 and Str.contains(bust.message, "FAILED") and
-        !update(bust, 1, "across 5 white").ok and !update(bust, 1, "undo").ok and
-        update(bust, 1, "restart").tainted and update(bust, 1, "next").puzzle == 1
-}
-expect {
-    # Lose by strikes: re-checking one wrong letter busts the strike budget.
-    struck = play(fresh(0), List.concat(["across 1 crag"], List.repeat("check", 12)))
-    struck.failed and struck.strikes == 12 and struck.streak == 0 and
-        Str.contains(view(struck), "*** GRID FAILED") and
-        Str.contains(records(struck), "\"outcome\":\"failed\"")
-}
-expect {
-    # Surrender loses without leaking answers; restart preserves round/setup.
-    gave = play(solve_by(0, Bool.True), ["next", "across 1 raft", "Surrender"])
-    retry = update(gave, 1, "Restart")
-    gave.failed and gave.streak == 0 and retry.round == 2 and retry.puzzle == 1 and
-        filled_count(retry) == 0 and !retry.failed
-}
-expect {
-    # Undo never refunds check/reveal/hint costs (memorize-then-undo farming).
-    revealed = play(fresh(0), ["reveal 1 2", "undo"])
-    checked = play(fresh(0), ["across 1 crag", "check", "undo"])
-    revealed.reveals == 1 and filled_count(revealed) == 0 and
-        checked.checks == 4 and checked.strikes == 1
-}
-expect {
-    # Restart after assistance is tainted: solving earns no clean streak/grade.
-    assisted = play(fresh(0), ["reveal 1 2", "restart"])
-    key = key_of(0)
-    done = List.fold(List.keep_if(entries(key), |e| e.across), assisted, |m, e| update(m, 1, "across ${e.number.to_str()} ${answer(key, e)}"))
-    assisted.tainted and solved(done) and done.streak == 0 and grade_of(done) == "B"
-}
-expect {
-    # Re-solving an already-counted grid farms no extra streak or total.
-    once = solve_by(0, Bool.True)
-    twice = play(once, List.concat(["puzzle 1"], List.map(List.keep_if(entries(key_of(0)), |e| e.across), |e| "across ${e.number.to_str()} ${answer(key_of(0), e)}")))
-    solved(twice) and twice.streak == 1 and twice.total_solved == 1 and
-        Str.contains(twice.message, "Already counted")
-}
-expect {
-    # Hint cap + rotation: the 4th hint is refused, repeat hints move on.
-    hinted = play(fresh(0), ["hint", "hint", "hint"])
-    refused = update(hinted, 1, "hint")
-    hinted.hints == 3 and !refused.ok and refused.hints == 3 and
-        Str.contains(refused.message, "Hint budget spent")
-}
-expect {
-    # Every button label works exactly as typed (case-insensitive), plus aliases.
-    base = play(fresh(0), ["across 1 crab", "go 1 2"])
-    update(base, 1, "Hint").hints == 1 and update(base, 1, "Check").checks == 4 and
-        filled_count(update(base, 1, "Undo")) == 0 and update(fresh(0), 1, "Reveal").reveals == 1 and
-        filled_count(update(base, 1, "Erase")) == 3 and update(base, 1, "Right").cursor == 2 and
-        update(base, 1, "Down").cursor == 6 and update(play(base, ["Right"]), 1, "Left").cursor == 1 and
-        update(play(base, ["Down"]), 1, "Up").cursor == 1 and !update(base, 1, "Turn").across and
-        update(base, 1, "Next").puzzle == 1 and filled_count(update(base, 1, "Restart")) == 0 and
-        update(base, 1, "Surrender").failed and
-        filled_count(play(fresh(0), ["a 1 crab", "d 2 risen"])) == 8 and
-        !update(fresh(0), 1, "flip").across and filled_count(play(base, ["clear"])) == 3 and
-        update(play(fresh(0), ["across 1 crag"]), 1, "checkword across 1").strikes == 1 and
-        update(solve_by(0, Bool.True), 1, "rematch").round == 2
-}
-expect {
-    # Invalid input is always a named rejection, never silent, state untouched.
-    base = play(fresh(0), ["across 1 crab"])
-    bad = ["hint now", "reveal 1", "puzzle two", "across x crab", "go a b", "check-word sideways 1", "erase 3 3", "surrender now", "next next"]
-    List.all(bad, |cmd| {
-        after = update(base, 1, cmd)
-        !after.ok and after.cells == base.cells and after.hints == base.hints and after.message != base.message
-    }) and Str.contains(update(base, 1, "bogus").message, "Not a command here")
-}
-expect {
-    # A full-but-wrong grid says so instead of sitting silent.
-    key = key_of(0)
-    wrong_full = List.fold(List.keep_if(entries(key), |e| e.across), fresh(0), |m, e|
-        if e.number == 1 { update(m, 1, "across 1 crag") } else { update(m, 1, "across ${e.number.to_str()} ${answer(key, e)}") })
-    !solved(wrong_full) and filled_count(wrong_full) == open_count(wrong_full) and
-        Str.contains(wrong_full.message, "Grid full but not correct yet")
-}
-expect {
-    # Snapshot forgery: bad integrity tag rejected; untagged stats capped and
-    # a restored solved board grants no streak/total.
-    forged_tag = "{\"v\":2,\"puzzle\":1,\"cells\":\"#.......................#\",\"marks\":\"0000000000000000000000000\",\"cursor\":1,\"across\":true,\"checks\":0,\"reveals\":0,\"streak\":99,\"total_solved\":99,\"solved_counted\":false,\"seed\":0,\"integrity\":\"deadbeef\"}"
-    forged_solved = "{\"v\":2,\"puzzle\":1,\"cells\":\"#CRABWHITEAISLESMEARHENS#\",\"marks\":\"0000000000000000000000000\",\"cursor\":1,\"across\":true,\"checks\":0,\"reveals\":0,\"streak\":99,\"total_solved\":99,\"solved_counted\":false,\"seed\":0}"
-    restored = restore(forged_solved)
-    restore(forged_tag) == init(0) and solved(restored) and restored.streak == 16 and
-        restored.total_solved == 99 and restored.solved_counted
-}
-expect {
-    # Abandoning an attempted grid breaks the streak; failed state round-trips.
-    clean = solve_by(0, Bool.True)
-    abandoned = play(clean, ["next", "across 1 raft", "next"])
-    failed = update(fresh(0), 1, "surrender")
-    abandoned.streak == 0 and abandoned.round == 2 and
-        snapshot(restore(snapshot(failed))) == snapshot(failed) and restore(snapshot(failed)).failed
 }

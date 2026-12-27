@@ -23,7 +23,7 @@ fn blob_object_cbor_roundtrip_and_verify_bytes() {
         media_type: "application/octet-stream".to_owned(),
         encryption: BlobEncryptionProfile::KeyedTenantAead { key_epoch: 3 },
         residency_scope: BlobResidencyScope::Scoped {
-            jurisdictions: std::iter::once("eu-west".to_owned()).collect::<BTreeSet<_>>(),
+            jurisdictions: ["eu-west".to_owned()].into_iter().collect::<BTreeSet<_>>(),
         },
         metadata: Some(BlobMetadata {
             width: Some(640),
@@ -116,9 +116,6 @@ fn sign_and_open_blob_object_reject_wrong_domain_and_subject_mismatch() {
     let wrong_subject_env = Envelope::sign(wrong_subject_body, payload, &key).unwrap();
     assert!(matches!(
         open_blob_object(wrong_subject_env, &ProfileDispatch::default()),
-        Err(BlobObjectError::InvalidField {
-            field: "body.subject",
-            ..
-        })
+        Err(BlobObjectError::InvalidField { field: "body.subject", .. })
     ));
 }

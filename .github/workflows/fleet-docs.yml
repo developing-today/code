@@ -18,24 +18,9 @@ name: fleet docs
 on:
   push:
     branches: [main]
-    paths:
-      - ".github/workflows/fleet-docs.yml"
-      - "flake.nix"
-      - "flake.lock"
-      - "lib/default.nix"
-      - "scripts/docs-check/**"
-      - "pkgs/fleet/book/**"
-      - "pkgs/fleet/book.toml"
-      - "pkgs/fleet/docs.nix"
   schedule:
     - cron: "17 7 * * *"
   workflow_dispatch:
-
-# Let active builds finish. Only the latest pending main push per book is
-# needed; manual and nightly runs are independent (no pull_request or Pages deploy).
-concurrency:
-  group: docs-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
-  cancel-in-progress: false
 
 permissions:
   contents: read

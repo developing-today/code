@@ -6,9 +6,9 @@ use id_core::typed_value::{CodecProfile, TypeId, TypedValue, ValueError};
 fn decode_strict_recurses_into_nested_tuples_for_critical_types() {
     let profile = CodecProfile::new(&["ext/critical-leaf/v1"]);
 
-    let nested_bad = TypedValue::tuple(&[
+    let nested_bad = TypedValue::tuple(vec![
         TypedValue::text("outer"),
-        TypedValue::tuple(&[
+        TypedValue::tuple(vec![
             TypedValue::integer(1),
             TypedValue::opaque(TypeId::registered("ext/critical-leaf/v1"), vec![0xaa]),
         ]),
@@ -20,9 +20,9 @@ fn decode_strict_recurses_into_nested_tuples_for_critical_types() {
         }
     );
 
-    let nested_ok = TypedValue::tuple(&[
+    let nested_ok = TypedValue::tuple(vec![
         TypedValue::text("outer"),
-        TypedValue::tuple(&[
+        TypedValue::tuple(vec![
             TypedValue::opaque(TypeId::code(77), vec![0xbb]),
             TypedValue::opaque(TypeId::registered("ext/optional-leaf/v1"), vec![0xcc]),
         ]),

@@ -7,14 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#3231`, `#3232`, `#9106`, `#2039`, `#21527`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`2026-12-27`, verified at `d041323358`)**: Multiple items triaged above as unlanded have since landed in `pkgs/id/`:
->
-> - **`IDEA-0285` & `IDEA-0306` (Packet P3-B)**: Content-on-removal keep-by-default visibility landed in `pkgs/id/crates/id-store/src/removal_visibility.rs` (224 lines; `RemovalVisibility`, `HideDirective`, `Visibility`, `#22342`), and group re-add churn / status warnings landed in `pkgs/id/crates/id-groups/src/groups/churn.rs` (241 lines; `GroupStatus`, `readd_times`, `#22363`), wired into `pkgs/id/crates/id-cli/src/commands/group.rs` and `pkgs/id/crates/id-web/src/groups.rs`.
-> - **`IDEA-0291` (Packet P3-C)**: Host-local capability use-count enforcement (zero protocol state) landed in `pkgs/id/crates/id-store/src/use_count_bounds.rs` (504 lines; `CapabilityGrant`, `LocalUsePolicy`, `UseDecision`, `HostUseEnforcer`, `#22349`).
-> - **`IDEA-0301`, `IDEA-0319`, & `IDEA-0333` (Packet P3-D)**: Manager-approved fork quarantine landed in `pkgs/id/crates/id-core/src/fork_quarantine.rs` (267 lines; `Quarantine`, `Outcome`, `QuarantineError`, `#22966`), and separated content/authorization history reads with privacy-aware responses landed in `pkgs/id/crates/id-core/src/history_read.rs` (335 lines; `RetainedRange`, `HistoryRefusal`, `HistoryCursor`, `HistoryGate`, `#22966`).
-> - **`IDEA-0325` & `IDEA-0341` (Packet P3-E)**: Interrupted-effect authority recovery and TUF-style explicit channel rollback decisions landed in `pkgs/id/crates/id-core/src/effect_recovery.rs` (733 lines; `EffectRequest`, `ProviderContract`, `CurrentGrant`, `EffectState`, `#22971`).
-> - **Still open**: Packet P3-A (`IDEA-0016`, `IDEA-0017`, `IDEA-0339`), remaining P3-B/P3-C/P3-D items (`IDEA-0295`, `IDEA-0304`, `IDEA-0305`, `IDEA-0307`, `IDEA-0343`), and Packet P3-F (`IDEA-0310` match attestation).
-
 ## 1. Entry Accounting Table (17 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                                       |

@@ -201,16 +201,3 @@ monthly observation for the pool.
   dispatcher still needs to invoke `placement-record` before seating and
   capture refusal stderr into the dispatcher log, where
   `placement-audit --log` counts it.
-
-## Scheduled CI verification
-
-- **Nightly workflow**: `.github/workflows/placement-build.yml` (`placement build`,
-  job `basic: go build + test (placement)`, `timeout-minutes: 15`) runs on a
-  daily schedule at `07:23 UTC` (`cron: "23 7 * * *"`) and via
-  `workflow_dispatch`, with no `push` or `pull_request` triggers (main tier
-  only per `.github/ci-policy.md`).
-- **Scope**: verifies `go mod tidy` cleanliness, builds (`go build ./...`),
-  vets (`go vet ./...`), and runs the standalone `pkgs/fleet/placement` Go
-  module test suite (`#17785`, `#2732`).
-- **Canonical schedule record**: tracked under Surface 4 in
-  [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

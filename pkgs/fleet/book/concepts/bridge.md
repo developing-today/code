@@ -155,21 +155,16 @@ owner token resolves (the laptop seat's shape), the fleet token is
 it is never written anywhere. (Construction and label named, no values —
 that is the whole public shape of the derivation.)
 
-**Bootstrap enrolment (`exchange`).** A seat provisioned via
-`fleet bridge exchange --agent A --bootstrap TOKEN` (#14370) trades a
-single-use owner-minted bootstrap token for per-agent credentials and
-writes them into `fleet-secrets` without printing values:
-`bridge.<agent>-fleet-token` (preferred by settings over the shared
-fleet token) and, when the mint carried a notes identity,
-`bridge.<agent>-token` (sent as a Bearer header for the `notes` surface,
-not in the URL path). A refused exchange stores nothing.
+## Notes and the public wake signal — the next bridge surface (in flight)
 
-## Notes and the public wake signal
-
-Alongside the fleet mailbox verbs above, the bridge also ships a smaller
-`class/name` notes surface (#13895), exposed in `fleet-bridge` under
-`fleet bridge notes` and unified with fleet mailboxes in the owner's
-`fleet bridge pipeline` and `fleet bridge directory` views.
+Everything above this section is the bridge as built and shipped: the
+mailbox system the `fleet bridge` verbs drive today. A second, smaller
+surface is being built on the same service — recorded as the design of
+record in developing-today/code#13895 (filed 2026-11-23) and **in
+flight, not landed**, as of 2026-11-23: no part of it is in
+`pkgs/message-bridge` on `main` yet. This section documents the design
+as recorded, so the book is ready for it; it will be revised against
+the code when the build lands.
 
 **Addressing: `class/name` identities.** A note's recipient is an
 identity written `class/name` (for example `muse/archer`). An
@@ -207,12 +202,14 @@ inbox with the identity token, act on the notes, then acknowledge
 them (the acceptance proof ends with the inbox empty after
 acknowledgement).
 
-**The shipped client surface.** `fleet bridge notes` exposes `send`,
-`inbox`, `ack`, `get`, and `watch` directly (`fleet-bridge/src/lib.rs`):
-`notes get CLASS/NAME` reads the public wake signal without a token
-(rotating every 10–40 minutes on its own), and `notes watch [--wait SECS]
-[--interval SECS]` polls the signal (default interval 15 s, max wait
-86400 s) and fetches the authenticated inbox only when the UUID changes.
-See [Bridge reference](../reference/bridge.md) for the full flag and
-exit-code contract (`0` ok, `2` usage, `3` transport/credentials, `4`
-bridge HTTP error).
+**The client side, as designed.** A small standalone `bridge` helper
+provides `send`, `inbox` and `ack` against these endpoints without
+hand-written HTTP calls, and the first consumer is a Muse hook for
+Archer: it polls only the public `muse/archer` signal, compares one
+UUID to its last-seen value, and wakes only when it changes; on
+waking, Archer fetches and acknowledges the inbox and surfaces or
+acts on the notes in the main chat. The recorded end state for the
+client surface is a `fleet` subcommand family — the follow-up issue
+linked from #13895's record and from the fleet book programme
+(#13900) — at which point this section's verbs move into the
+reference chapter alongside the mailbox verbs above.

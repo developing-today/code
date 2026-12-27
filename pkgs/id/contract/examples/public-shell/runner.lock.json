@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "contract": {
     "version": 1,
-    "revision": 30,
-    "digest": "blake3:10f683d906c09611102b5e507cfee7512a7767192c3218f232012bd553da3069"
+    "revision": 28,
+    "digest": "blake3:f9f177eb5532e21b897114af3d42c0faa68453acbcaa16bc7d590abc2c565acf"
   },
   "runtime_dependencies": []
 }

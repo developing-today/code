@@ -7,11 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21555`, `#2146`, `#7569`, `#1794`, `#5800`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`295cb6898d`, 2026-12-27):** The `id-platform-html` website-equivalents serving leg tracked by deduped `#21555` (`IDEA-0605`) has landed in `pkgs/id/`:
->
-> - **Deduped `#21555` (`IDEA-0605`, semantic HTML5 platform & public-anonymous website serving):** `pkgs/id/crates/id-platform-html/src/lib.rs` (748 lines; `site_equivalents`, `to_render_doc`, `render_view_to_html`, `HtmlAppDriver`, `HtmlPlatformState`, `html_platform_router`, `serve_html`) and `pkgs/id/crates/id-platform-html/src/site_equivalents.rs` (417 lines; `MetadataError`, `SiteMetadata`, `effective_og_type`, `render_head`, `GuestAction`, `AnonymousError`, `AnonymousAccess`, `spectator`, `allows_read_route`, `authorize`).
-> - **Remaining scope:** Packets **P4-A** through **P4-E** (`IDEA-0289`–`IDEA-0335`) remain open, and the corrupted trailing indented duplicate accounting table from the initial export has been removed.
-
 ## 1. Entry Accounting Table (16 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                          |

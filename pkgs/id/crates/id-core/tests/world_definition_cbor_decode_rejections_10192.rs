@@ -24,10 +24,7 @@ fn signed_cbor_entries() -> Vec<(Value, Value)> {
         valid_until: None,
         key_history_ref: None,
     };
-    let bytes = SignedWorldDefinition::sign(def, &key)
-        .unwrap()
-        .encode()
-        .unwrap();
+    let bytes = SignedWorldDefinition::sign(def, &key).unwrap().encode().unwrap();
     let Value::Map(entries) = decode_canonical(&bytes).unwrap() else {
         panic!("expected CBOR map");
     };
@@ -81,8 +78,5 @@ fn rejects_non_map_root_and_wrong_domain_fails_verify() {
     }
     let decoded = SignedWorldDefinition::decode(&encode_sorted_map(wrong_domain)).unwrap();
     assert_eq!(decoded.domain(), "other-domain-v1");
-    assert_eq!(
-        decoded.verify().unwrap_err(),
-        WorldDefinitionError::BadSignature
-    );
+    assert_eq!(decoded.verify().unwrap_err(), WorldDefinitionError::BadSignature);
 }

@@ -66,17 +66,10 @@ export function parseDraft(raw: string | undefined): DraftRecord | null {
   } catch {
     return null;
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
   if (typeof record.name !== "string" || typeof record.baseHash !== "string") return null;
-  if (
-    typeof record.updatedAt !== "number" ||
-    !Number.isFinite(record.updatedAt) ||
-    record.updatedAt < 0 ||
-    !("doc" in record)
-  ) {
-    return null;
-  }
+  if (typeof record.updatedAt !== "number" || !("doc" in record)) return null;
   return {
     name: record.name,
     baseHash: record.baseHash,
@@ -154,33 +147,10 @@ export function isQuotaExceededError(error: unknown): boolean {
 export interface DraftStoreOptions {
   /**
    * Non-blocking notice that quota eviction dropped older drafts to
-   * make room for a save (#26291). Called once if drafts were removed,
-   * in eviction order, even if the newest draft still could not be saved.
+   * make room for a save (#26291). Called once per rescued save with
+   * the evicted draft names, oldest first.
    */
-  onQuotaEviction?: (evictedNames: string[], latestSaved: boolean) => void;
-}
-
-/** Tell the editor what happened without exposing document names or contents. */
-export function showDraftQuotaNotice(doc: Document, evictedCount: number, latestSaved: boolean): void {
-  if (evictedCount < 1 || !doc.body) return;
-  let notice = doc.querySelector<HTMLElement>("[data-id-draft-quota-notice]");
-  if (!notice) {
-    notice = doc.createElement("p");
-    notice.dataset.idDraftQuotaNotice = "";
-    notice.setAttribute("role", "status");
-    notice.setAttribute("aria-live", "polite");
-    notice.className = "alert alert-warning";
-    doc.body.prepend(notice);
-  }
-  const removed =
-    evictedCount === 1
-      ? "This browser removed 1 older local draft."
-      : "This browser removed " + evictedCount + " older local drafts.";
-  notice.textContent =
-    removed +
-    (latestSaved
-      ? " Your latest draft was saved on this device."
-      : " Your latest draft could not be saved on this device.");
+  onQuotaEviction?: (evictedNames: string[]) => void;
 }
 
 export class DraftStore {
@@ -194,9 +164,9 @@ export class DraftStore {
   }
 
   /** Open the production store: the IndexedDB adapter, `drafts` namespace. */
-  static async open(options: DraftStoreOptions = {}): Promise<DraftStore> {
+  static async open(): Promise<DraftStore> {
     const store = await IndexedDbStore.open(DRAFT_DB_NAME, [DRAFT_NAMESPACE]);
-    return new DraftStore(store, options);
+    return new DraftStore(store);
   }
 
   private opId(kind: string, name: string, at: number): string {
@@ -235,31 +205,20 @@ export class DraftStore {
   ): Promise<DraftRecord> {
     const victims = (await this.listDrafts())
       .filter((draft) => draft.name !== name)
-      .sort((a, b) => a.updatedAt - b.updatedAt || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      .sort((a, b) => a.updatedAt - b.updatedAt);
     const evicted: string[] = [];
-    let latestSaved = false;
-    try {
-      for (const victim of victims) {
-        await this.clearDraft(victim.name, now);
-        evicted.push(victim.name);
-        try {
-          await this.port.commitBatch(this.opId("save", name, now), [write]);
-          latestSaved = true;
-          return record;
-        } catch (error) {
-          if (!isQuotaExceededError(error)) throw error;
-        }
-      }
-      throw originalError;
-    } finally {
-      if (evicted.length > 0) {
-        try {
-          this.options.onQuotaEviction?.(evicted, latestSaved);
-        } catch {
-          // A presentation failure cannot change the storage outcome.
-        }
+    for (const victim of victims) {
+      await this.clearDraft(victim.name, now);
+      evicted.push(victim.name);
+      try {
+        await this.port.commitBatch(this.opId("save", name, now), [write]);
+        this.options.onQuotaEviction?.(evicted);
+        return record;
+      } catch (error) {
+        if (!isQuotaExceededError(error)) throw error;
       }
     }
+    throw originalError;
   }
 
   /** Read the draft for `name`; null when absent or malformed. */

@@ -91,10 +91,6 @@ describe("agent credentials issuance UI (#18169, H4 slice of #14262)", () => {
     // The secret-once contract is stated on the page itself.
     expect(html).toContain("exactly once");
     expect(html).toContain("never stored");
-    // Mobile viewport and compact back-navigation.
-    expect(html).toContain('<meta name="viewport" content="width=device-width,initial-scale=1">');
-    expect(html).toContain('href="/console/#more"');
-    expect(html).toContain('href="/settings/mcpx-clients"');
     // The page must never persist the secret client-side.
     expect(html).not.toContain("localStorage");
     expect(html).not.toContain("sessionStorage");

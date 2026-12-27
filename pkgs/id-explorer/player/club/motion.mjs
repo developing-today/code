@@ -312,8 +312,7 @@ export function createMotion(id) {
     const last=previous.items.find(p=>p.kind==="actor" && p.value===item.value);
     if (!last || samePlace(item,last)) return;
     const {x,y,w,h}=item;
-    const logicalW=Number(this.dataset?.logicalWidth)||480,logicalH=Number(this.dataset?.logicalHeight)||288;
-    const sx=this.width/logicalW,sy=this.height/logicalH;
+    const sx=this.width/480,sy=this.height/288;
     let patch=patches.get(item.value);
     if (!patch) {
       patch=document.createElement("canvas");

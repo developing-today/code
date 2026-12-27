@@ -16,9 +16,9 @@ use std::sync::{Arc, Mutex};
 use common::ingest::MemStorage;
 use ed25519_dalek::SigningKey;
 use id::admission::{
-    AdmissionPipeline, Annotation, FileOperationLedger, FileOutboxJournal, HookId,
-    MemoryOperationLedger, MemoryOutboxJournal, OperationId, OutboxEvent, OutboxHook,
-    PrepareDecision, PrepareHook, PrepareInput, Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
+    OperationId, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
+    Reauthorizer, FileOperationLedger, FileOutboxJournal,
 };
 use id::admission_gate::{
     AdmissionContext, AdmissionGate, AdmissionReceipt, AdmissionRejection, GatePolicy,
@@ -136,16 +136,7 @@ fn durable_operation_id_rebind_by_different_signer_is_refused_after_restart() {
             gate_two_signers(),
             Arc::new(AlwaysAllow),
         );
-        let outcome = admission
-            .admit_with_body(
-                &mut store,
-                op("op-rebind"),
-                &env_a,
-                Some(body_bytes),
-                &ctx("alice"),
-                1_000,
-            )
-            .unwrap();
+        let outcome = admission.admit_with_body(&mut store, op("op-rebind"), &env_a, Some(body_bytes), &ctx("alice"), 1_000).unwrap();
         assert!(matches!(outcome, EventsAdmissionOutcome::Committed { .. }));
     }
 
@@ -154,15 +145,6 @@ fn durable_operation_id_rebind_by_different_signer_is_refused_after_restart() {
         gate_two_signers(),
         Arc::new(AlwaysAllow),
     );
-    let err = admission
-        .admit_with_body(
-            &mut store,
-            op("op-rebind"),
-            &env_b,
-            Some(body_bytes),
-            &ctx("bob"),
-            1_000,
-        )
-        .unwrap_err();
+    let err = admission.admit_with_body(&mut store, op("op-rebind"), &env_b, Some(body_bytes), &ctx("bob"), 1_000).unwrap_err();
     assert_eq!(err.stage(), "replay");
 }

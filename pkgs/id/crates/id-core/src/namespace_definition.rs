@@ -1,5 +1,3 @@
-//! Local namespace registry record and the two-core constraint.
-//!
 //! Local namespace registry record and the two-core constraint (slice
 //! A9116-registry-record, issue #10243; parent #9116; design
 //! `part-a-addressing/versioned-design.md` section A-9116.1, statements
@@ -87,9 +85,7 @@ use crate::array_address::ArrayAddress;
 use crate::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical};
 use crate::id_shape::{ContentId, IdShape};
 
-/// The record version this module reads and writes.
-///
-/// Version 2 added
+/// The record version this module reads and writes. Version 2 added
 /// the required `store_profile` field (#18871); version-1 records are
 /// not silently upgraded — under the reader contract below they are
 /// unresolved for this reader, exactly like any other version it does
@@ -98,9 +94,7 @@ pub const RECORD_VERSION: u64 = 2;
 
 /// The store profiles a namespace may bind, by the `resource_id` of
 /// the profile declared in `id-store`'s port adapter (`redb`,
-/// `turso-libsql-http`) plus the browser store (`indexeddb`).
-///
-/// A
+/// `turso-libsql-http`) plus the browser store (`indexeddb`). A
 /// definition naming anything else is refused: there is no silent
 /// default engine (#18871).
 pub const KNOWN_STORE_PROFILES: &[&str] = &["indexeddb", "redb", "turso-libsql-http"];
@@ -571,11 +565,6 @@ impl NamespaceDefinition {
         }
     }
 
-    /// Hands `address` on only when it is on this namespace's core.
-    ///
-    /// # Errors
-    ///
-    /// [`NamespaceError::CoreMismatch`] for an address on the other core.
     pub fn admit(&self, address: CoreAddress) -> Result<CoreAddress, NamespaceError> {
         if address.core() == self.core {
             Ok(address)
@@ -739,14 +728,14 @@ impl NamespaceDefinition {
                 (Value::Text(name), Value::UInt(version)) if name.as_str() == "v" => Some(*version),
                 _ => None,
             });
-            if let Some(version) = version
-                && version != RECORD_VERSION
-            {
-                return Ok(RecordRead::Unresolved(UnresolvedRecord {
-                    namespace: extract_namespace(&value),
-                    reason: UnresolvedReason::RecordVersion { version },
-                    raw: bytes.to_vec(),
-                }));
+            if let Some(version) = version {
+                if version != RECORD_VERSION {
+                    return Ok(RecordRead::Unresolved(UnresolvedRecord {
+                        namespace: extract_namespace(&value),
+                        reason: UnresolvedReason::RecordVersion { version },
+                        raw: bytes.to_vec(),
+                    }));
+                }
             }
         }
         let definition = Self::from_value(&value)?;
@@ -761,7 +750,7 @@ impl NamespaceDefinition {
         }
         if !handler_supported(&definition.handler, definition.schema_version) {
             return Ok(RecordRead::Unresolved(UnresolvedRecord {
-                namespace: Some(definition.namespace),
+                namespace: Some(definition.namespace.clone()),
                 reason: UnresolvedReason::UnknownHandler,
                 raw: bytes.to_vec(),
             }));
@@ -777,10 +766,10 @@ fn extract_namespace(value: &Value) -> Option<NamespaceId> {
         return None;
     };
     for (key, field) in entries {
-        if let (Value::Text(name), Value::Text(namespace)) = (key, field)
-            && name.as_str() == "namespace"
-        {
-            return NamespaceId::new(namespace.clone()).ok();
+        if let (Value::Text(name), Value::Text(namespace)) = (key, field) {
+            if name.as_str() == "namespace" {
+                return NamespaceId::new(namespace.clone()).ok();
+            }
         }
     }
     None
@@ -822,7 +811,7 @@ impl UnresolvedRecord {
     /// The namespace the record names, when its map carries a
     /// well-formed one.
     #[must_use]
-    pub const fn namespace(&self) -> Option<&NamespaceId> {
+    pub fn namespace(&self) -> Option<&NamespaceId> {
         self.namespace.as_ref()
     }
 
@@ -851,9 +840,7 @@ pub enum RecordRead {
 }
 
 /// One row of a registry listing: a definition this reader
-/// resolves, or a record it holds unresolved.
-///
-/// A listing is where
+/// resolves, or a record it holds unresolved. A listing is where
 /// an unresolved record is *present* — resolution is where it is
 /// (for now) absent, and neither surface calls it corrupt.
 #[derive(Debug, Clone, PartialEq, Eq)]

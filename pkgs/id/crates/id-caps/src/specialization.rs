@@ -47,18 +47,6 @@ pub enum EquivalenceMode {
 }
 
 impl EquivalenceMode {
-    /// Whether this mode asserts identical core rules across all platforms.
-    #[must_use]
-    pub const fn is_identical_rules(self) -> bool {
-        matches!(self, Self::IdenticalRules)
-    }
-
-    /// Whether this mode allows platform-divergent core rules.
-    #[must_use]
-    pub const fn is_platform_divergent(self) -> bool {
-        matches!(self, Self::PlatformDivergent)
-    }
-
     /// Stable kebab-case wire name.
     #[must_use]
     pub const fn wire_name(self) -> &'static str {
@@ -161,18 +149,6 @@ impl DivergenceSeverity {
     pub const fn requires_blocking_interstitial(self) -> bool {
         matches!(self, Self::RulesDivergent)
     }
-
-    /// Whether this divergence is purely cosmetic.
-    #[must_use]
-    pub const fn is_cosmetic(self) -> bool {
-        matches!(self, Self::CosmeticOnly)
-    }
-
-    /// Whether this divergence alters shared core rules across platforms.
-    #[must_use]
-    pub const fn is_rules_divergent(self) -> bool {
-        matches!(self, Self::RulesDivergent)
-    }
 }
 
 /// One declared platform specialization entry (`[[specializations.entries]]`).
@@ -199,20 +175,6 @@ pub struct SpecializationEntry {
     /// Optional structured parameters describing specialization tuning.
     #[serde(default)]
     pub params: BTreeMap<String, ParamVal>,
-}
-
-impl SpecializationEntry {
-    /// Whether activating this entry requires a blocking client interstitial.
-    #[must_use]
-    pub const fn requires_interstitial(&self) -> bool {
-        self.divergence.requires_blocking_interstitial()
-    }
-
-    /// Whether this entry targets `platform` (exact canonical match).
-    #[must_use]
-    pub fn targets_platform(&self, platform: &str) -> bool {
-        self.platform == platform
-    }
 }
 
 /// Complete specialization declaration manifest (`[specializations]`).
@@ -284,35 +246,6 @@ impl SpecializationManifest {
     #[must_use]
     pub fn digest_hex(&self) -> String {
         to_hex(&self.digest())
-    }
-
-    /// Total number of declared specialization entries.
-    #[must_use]
-    pub fn entry_count(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// All specialization entries targeting `platform`, in manifest order.
-    #[must_use]
-    pub fn entries_for_platform(&self, platform: &str) -> Vec<&SpecializationEntry> {
-        self.entries
-            .iter()
-            .filter(|entry| entry.targets_platform(platform))
-            .collect()
-    }
-
-    /// Highest [`DivergenceSeverity`] declared across all entries, if any.
-    #[must_use]
-    pub fn max_divergence(&self) -> Option<DivergenceSeverity> {
-        self.entries.iter().map(|entry| entry.divergence).max()
-    }
-
-    /// Whether any entry in this manifest requires a blocking interstitial.
-    #[must_use]
-    pub fn has_blocking_divergence(&self) -> bool {
-        self.entries
-            .iter()
-            .any(SpecializationEntry::requires_interstitial)
     }
 }
 
@@ -432,7 +365,6 @@ impl std::error::Error for SpecializationError {}
 
 /// A specialization that activates on the evaluating client's platform.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ActiveSpecialization {
     /// Entry id.
     pub id: String,
@@ -449,7 +381,6 @@ pub struct ActiveSpecialization {
 /// A specialization targeting a *different* platform, disclosed to the client
 /// for parity transparency.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct OtherPlatformSpecialization {
     /// Entry id.
     pub id: String,
@@ -468,7 +399,6 @@ pub struct OtherPlatformSpecialization {
 /// Deterministic pre-flight parity evaluation of a [`SpecializationManifest`]
 /// for a specific client platform and offered capability set.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SpecializationPreflight {
     /// Platform name evaluated.
     pub client_platform: String,
@@ -550,20 +480,10 @@ fn parity_line_text(value: &str) -> Cow<'_, str> {
     fn separator(character: char) -> bool {
         character.is_control() || matches!(character, '\u{2028}' | '\u{2029}')
     }
-    fn directional_format(character: char) -> bool {
-        matches!(
-            character,
-            '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-        )
-    }
-    if value.chars().any(|c| separator(c) || directional_format(c)) {
-        Cow::Owned(
-            value
-                .chars()
-                .filter(|&c| !directional_format(c))
-                .map(|c| if separator(c) { ' ' } else { c })
-                .collect(),
-        )
+    if value.chars().any(separator) {
+        Cow::Owned(value.chars().map(|character| {
+            if separator(character) { ' ' } else { character }
+        }).collect())
     } else {
         Cow::Borrowed(value)
     }
@@ -771,7 +691,6 @@ pub fn evaluate_specializations(
 /// Recorded specialization parity snapshot for one platform at one
 /// [`PlatformDeclaration`] epoch (`IDEA-0652`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PlatformParitySnapshot {
     /// Platform identifier evaluated.
     pub platform: String,
@@ -824,7 +743,7 @@ pub enum ParityDriftSeverity {
 /// Individual parity-drift finding between two [`PlatformParitySnapshot`]s
 /// (`IDEA-0652`).
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ParityDriftFinding {
     /// Snapshots belong to different platforms (fail-closed blocking).
     PlatformMismatch {
@@ -978,7 +897,6 @@ impl ParityDriftFinding {
 
 /// Deterministic parity-drift report comparing two platform snapshots (`IDEA-0652`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ParityDriftReport {
     /// Platform name evaluated.
     pub platform: String,
@@ -1030,12 +948,7 @@ impl ParityDriftReport {
             self.findings.len()
         );
         for finding in &self.findings {
-            let _ = writeln!(
-                out,
-                "  - [{:?}] {}",
-                finding.severity(),
-                drift_finding_text(finding)
-            );
+            let _ = writeln!(out, "  - [{:?}] {}", finding.severity(), drift_finding_text(finding));
         }
         out
     }
@@ -1045,129 +958,35 @@ fn drift_finding_text(finding: &ParityDriftFinding) -> String {
     use ParityDriftFinding as Finding;
 
     fn names(capabilities: &BTreeSet<String>) -> String {
-        capabilities
-            .iter()
-            .map(|capability| parity_line_text(capability))
-            .collect::<Vec<_>>()
-            .join(", ")
+        capabilities.iter().map(|capability| parity_line_text(capability)).collect::<Vec<_>>().join(", ")
     }
 
     match finding {
-        Finding::PlatformMismatch {
-            baseline_platform,
-            candidate_platform,
-        } => format!(
-            "Platform changed from {} to {}.",
-            parity_line_text(baseline_platform),
-            parity_line_text(candidate_platform)
-        ),
-        Finding::EpochRegression {
-            baseline_epoch,
-            candidate_epoch,
-        } => {
-            format!("Declaration epoch moved backward from {baseline_epoch} to {candidate_epoch}.")
-        }
-        Finding::SameEpochDeclarationEquivocation {
-            epoch,
-            baseline_digest,
-            candidate_digest,
-        } => format!(
-            "Epoch {epoch} names two declaration digests: {} and {}.",
-            parity_line_text(baseline_digest),
-            parity_line_text(candidate_digest)
-        ),
-        Finding::ManifestDigestChanged {
-            baseline_digest,
-            candidate_digest,
-        } => format!(
-            "Manifest digest changed from {} to {}.",
-            to_hex(baseline_digest),
-            to_hex(candidate_digest)
-        ),
-        Finding::ActiveCapabilityDropped {
-            entry_id,
-            dropped_capabilities,
-            broke_passing_preflight,
-        } => format!(
-            "{} now lacks {}.{}",
-            parity_line_text(entry_id),
-            names(dropped_capabilities),
-            if *broke_passing_preflight {
-                " Preflight no longer passes."
-            } else {
-                ""
-            }
-        ),
-        Finding::ActiveCapabilityRestored {
-            entry_id,
-            restored_capabilities,
-        } => format!(
-            "{} regained {}.",
-            parity_line_text(entry_id),
-            names(restored_capabilities)
-        ),
-        Finding::SpecializationRemoved {
-            entry_id,
-            was_active_here,
-            previous_divergence,
-        } => format!(
-            "Removed {} ({} here, {}).",
-            parity_line_text(entry_id),
-            if *was_active_here {
-                "active"
-            } else {
-                "inactive"
-            },
-            previous_divergence.wire_name()
-        ),
-        Finding::SpecializationAdded {
-            entry_id,
-            active_here,
-            divergence,
-        } => format!(
-            "Added {} ({} here, {}).",
-            parity_line_text(entry_id),
-            if *active_here { "active" } else { "inactive" },
-            divergence.wire_name()
-        ),
-        Finding::DivergenceSeverityEscalated {
-            entry_id,
-            before,
-            after,
-        } => format!(
-            "{} divergence increased from {} to {}.",
-            parity_line_text(entry_id),
-            before.wire_name(),
-            after.wire_name()
-        ),
-        Finding::DivergenceSeverityReduced {
-            entry_id,
-            before,
-            after,
-        } => format!(
-            "{} divergence decreased from {} to {}.",
-            parity_line_text(entry_id),
-            before.wire_name(),
-            after.wire_name()
-        ),
-        Finding::OtherPlatformBehaviorChanged {
-            entry_id,
-            platform,
-            before,
-            after,
-        } => format!(
-            "{} on {} changed from \"{}\" to \"{}\".",
-            parity_line_text(entry_id),
-            parity_line_text(platform),
-            parity_line_text(before),
-            parity_line_text(after)
-        ),
-        Finding::IdenticalCoreRulesLost => {
-            "Core rules are no longer declared identical.".to_owned()
-        }
-        Finding::BlockingInterstitialIntroduced => {
-            "Joining now requires a blocking confirmation step.".to_owned()
-        }
+        Finding::PlatformMismatch { baseline_platform, candidate_platform } =>
+            format!("Platform changed from {} to {}.", parity_line_text(baseline_platform), parity_line_text(candidate_platform)),
+        Finding::EpochRegression { baseline_epoch, candidate_epoch } =>
+            format!("Declaration epoch moved backward from {baseline_epoch} to {candidate_epoch}."),
+        Finding::SameEpochDeclarationEquivocation { epoch, baseline_digest, candidate_digest } =>
+            format!("Epoch {epoch} names two declaration digests: {} and {}.", parity_line_text(baseline_digest), parity_line_text(candidate_digest)),
+        Finding::ManifestDigestChanged { baseline_digest, candidate_digest } =>
+            format!("Manifest digest changed from {} to {}.", to_hex(baseline_digest), to_hex(candidate_digest)),
+        Finding::ActiveCapabilityDropped { entry_id, dropped_capabilities, broke_passing_preflight } =>
+            format!("{} now lacks {}.{}", parity_line_text(entry_id), names(dropped_capabilities),
+                if *broke_passing_preflight { " Preflight no longer passes." } else { "" }),
+        Finding::ActiveCapabilityRestored { entry_id, restored_capabilities } =>
+            format!("{} regained {}.", parity_line_text(entry_id), names(restored_capabilities)),
+        Finding::SpecializationRemoved { entry_id, was_active_here, previous_divergence } =>
+            format!("Removed {} ({} here, {}).", parity_line_text(entry_id), if *was_active_here { "active" } else { "inactive" }, previous_divergence.wire_name()),
+        Finding::SpecializationAdded { entry_id, active_here, divergence } =>
+            format!("Added {} ({} here, {}).", parity_line_text(entry_id), if *active_here { "active" } else { "inactive" }, divergence.wire_name()),
+        Finding::DivergenceSeverityEscalated { entry_id, before, after } =>
+            format!("{} divergence increased from {} to {}.", parity_line_text(entry_id), before.wire_name(), after.wire_name()),
+        Finding::DivergenceSeverityReduced { entry_id, before, after } =>
+            format!("{} divergence decreased from {} to {}.", parity_line_text(entry_id), before.wire_name(), after.wire_name()),
+        Finding::OtherPlatformBehaviorChanged { entry_id, platform, before, after } =>
+            format!("{} on {} changed from \"{}\" to \"{}\".", parity_line_text(entry_id), parity_line_text(platform), parity_line_text(before), parity_line_text(after)),
+        Finding::IdenticalCoreRulesLost => "Core rules are no longer declared identical.".to_owned(),
+        Finding::BlockingInterstitialIntroduced => "Joining now requires a blocking confirmation step.".to_owned(),
     }
 }
 
@@ -1542,24 +1361,6 @@ params = { scope = "per-world", max_files = 16, atomic = true, formats = ["md", 
     }
 
     #[test]
-    fn parity_card_preserves_natural_rtl_text_without_embedded_controls() {
-        let mut manifest = parse_specializations_toml(SAMPLE_TOML).unwrap();
-        manifest.entries[0].summary = "العربية\u{061c}\nRésumé".to_owned();
-        manifest.entries[0].other_platform_behavior = "\u{2068}العربية\u{2069} inline".to_owned();
-        let original = manifest.canonical_bytes();
-        let offered = BTreeSet::from(["fs.sandbox.write".to_owned()]);
-        let active = evaluate_specializations(&manifest, "roc-world", &offered);
-        let other = evaluate_specializations(&manifest, "roc-web-wasm", &offered);
-        assert!(active.passes() && other.passes());
-        let active_card = active.render_parity_card("ملاحظات\u{200f}");
-        assert!(active_card.contains("world ملاحظات —"));
-        assert!(active_card.contains("العربية Résumé"));
-        let other_card = other.render_parity_card("Notes");
-        assert!(other_card.contains("Here: العربية inline"));
-        assert_eq!(manifest.canonical_bytes(), original);
-    }
-
-    #[test]
     fn missing_specialization_capability_blocks_only_the_selected_host() {
         let manifest = parse_specializations_toml(SAMPLE_TOML).unwrap();
         validate_specializations(&manifest, None, &PROVIDER_REGISTRY).unwrap();
@@ -1610,19 +1411,11 @@ params = { scope = "per-world", max_files = 16, atomic = true, formats = ["md", 
         let reversed = evaluate_specializations(&reordered, "roc-world", &offered);
         assert_eq!(first, reversed);
         assert_eq!(
-            first
-                .active_here
-                .iter()
-                .map(|row| row.id.as_str())
-                .collect::<Vec<_>>(),
+            first.active_here.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
             ["a-local", "z-local"],
         );
         assert_eq!(
-            first
-                .other_platforms
-                .iter()
-                .map(|row| row.id.as_str())
-                .collect::<Vec<_>>(),
+            first.other_platforms.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
             ["b-web", "y-web"],
         );
         assert_eq!(
@@ -1855,14 +1648,11 @@ requires_capabilities = ["fs.sandbox.write"]
             ],
         };
         let summary = report.render_summary();
-        assert_eq!(
-            summary.lines().collect::<Vec<_>>(),
-            [
-                "[term profile] parity drift epoch 3 -> 4 (severity: Blocking, findings: 2)",
-                "  - [Blocking] seating now lacks Focus, Input. Preflight no longer passes.",
-                "  - [Warning] captions on web changed from \"station bell\" to \"جرس المحطة\".",
-            ]
-        );
+        assert_eq!(summary.lines().collect::<Vec<_>>(), [
+            "[term profile] parity drift epoch 3 -> 4 (severity: Blocking, findings: 2)",
+            "  - [Blocking] seating now lacks Focus, Input. Preflight no longer passes.",
+            "  - [Warning] captions on web changed from \"station bell\" to \"جرس المحطة\".",
+        ]);
     }
 
     #[test]
@@ -1871,177 +1661,6 @@ requires_capabilities = ["fs.sandbox.write"]
             baseline_digest: [0xaa; 32],
             candidate_digest: [0xbb; 32],
         });
-        assert_eq!(
-            line,
-            format!(
-                "Manifest digest changed from {} to {}.",
-                "aa".repeat(32),
-                "bb".repeat(32)
-            )
-        );
-    }
-
-    #[test]
-    fn specialization_manifest_and_severity_query_helpers_work() {
-        assert!(EquivalenceMode::IdenticalRules.is_identical_rules());
-        assert!(!EquivalenceMode::IdenticalRules.is_platform_divergent());
-        assert!(EquivalenceMode::PlatformDivergent.is_platform_divergent());
-
-        assert!(DivergenceSeverity::CosmeticOnly.is_cosmetic());
-        assert!(!DivergenceSeverity::CosmeticOnly.is_rules_divergent());
-        assert!(DivergenceSeverity::RulesDivergent.is_rules_divergent());
-
-        let manifest = SpecializationManifest {
-            schema_version: SPECIALIZATION_SCHEMA_VERSION,
-            portable_core: PORTABLE_CORE_SEMANTIC_V1.to_owned(),
-            default_equivalence: EquivalenceMode::PlatformDivergent,
-            entries: vec![
-                SpecializationEntry {
-                    id: "kitty-gfx".to_owned(),
-                    platform: "roc-world".to_owned(),
-                    kind: SpecializationKind::KittyGraphics,
-                    divergence: DivergenceSeverity::CosmeticOnly,
-                    summary: "Crisp sprites".to_owned(),
-                    affects_other_platforms: false,
-                    other_platform_behavior: "ASCII glyphs".to_owned(),
-                    requires_capabilities: vec![],
-                    params: BTreeMap::new(),
-                },
-                SpecializationEntry {
-                    id: "local-save".to_owned(),
-                    platform: "roc-world".to_owned(),
-                    kind: SpecializationKind::LocalFsAccess,
-                    divergence: DivergenceSeverity::RulesDivergent,
-                    summary: "Offline save slot".to_owned(),
-                    affects_other_platforms: true,
-                    other_platform_behavior: "Session-only state".to_owned(),
-                    requires_capabilities: vec![],
-                    params: BTreeMap::new(),
-                },
-            ],
-        };
-
-        assert_eq!(manifest.entry_count(), 2);
-        assert_eq!(manifest.entries_for_platform("roc-world").len(), 2);
-        assert!(manifest.entries_for_platform("roc-web-wasm").is_empty());
-        assert_eq!(
-            manifest.max_divergence(),
-            Some(DivergenceSeverity::RulesDivergent)
-        );
-        assert!(manifest.has_blocking_divergence());
-    }
-
-    #[test]
-    fn specialization_preflight_and_drift_types_reject_unknown_fields() {
-        let active = ActiveSpecialization {
-            id: "spec-1".to_owned(),
-            kind: SpecializationKind::RawCss,
-            divergence: DivergenceSeverity::CosmeticOnly,
-            summary: "ok".to_owned(),
-            missing_capabilities: BTreeSet::new(),
-        };
-        let mut active_val = serde_json::to_value(&active).unwrap();
-        assert_eq!(
-            serde_json::from_value::<ActiveSpecialization>(active_val.clone()).unwrap(),
-            active
-        );
-        active_val
-            .as_object_mut()
-            .unwrap()
-            .insert("unexpected".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<ActiveSpecialization>(active_val).is_err());
-
-        let other = OtherPlatformSpecialization {
-            id: "spec-2".to_owned(),
-            platform: "roc-web-wasm".to_owned(),
-            kind: SpecializationKind::RawCss,
-            divergence: DivergenceSeverity::CosmeticOnly,
-            other_platform_behavior: "fallback".to_owned(),
-            affects_other_platforms: false,
-        };
-        let mut other_val = serde_json::to_value(&other).unwrap();
-        assert_eq!(
-            serde_json::from_value::<OtherPlatformSpecialization>(other_val.clone()).unwrap(),
-            other
-        );
-        other_val
-            .as_object_mut()
-            .unwrap()
-            .insert("unexpected".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<OtherPlatformSpecialization>(other_val).is_err());
-
-        let preflight = SpecializationPreflight {
-            client_platform: "roc-world".to_owned(),
-            highest_divergence: DivergenceSeverity::CosmeticOnly,
-            identical_core_rules: true,
-            requires_blocking_interstitial: false,
-            active_here: vec![active],
-            other_platforms: vec![other],
-            missing_capabilities: BTreeSet::new(),
-            manifest_digest: [7; 32],
-        };
-        let mut pf_val = serde_json::to_value(&preflight).unwrap();
-        assert_eq!(
-            serde_json::from_value::<SpecializationPreflight>(pf_val.clone()).unwrap(),
-            preflight
-        );
-        pf_val
-            .as_object_mut()
-            .unwrap()
-            .insert("waive_interstitial".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<SpecializationPreflight>(pf_val).is_err());
-
-        let snap = PlatformParitySnapshot {
-            platform: "roc-world".to_owned(),
-            declaration_epoch: 1,
-            declaration_digest: "aa".repeat(32),
-            manifest_digest: [7; 32],
-            preflight,
-        };
-        let mut snap_val = serde_json::to_value(&snap).unwrap();
-        assert_eq!(
-            serde_json::from_value::<PlatformParitySnapshot>(snap_val.clone()).unwrap(),
-            snap
-        );
-        snap_val
-            .as_object_mut()
-            .unwrap()
-            .insert("extra".to_owned(), serde_json::json!(1));
-        assert!(serde_json::from_value::<PlatformParitySnapshot>(snap_val).is_err());
-
-        let finding = ParityDriftFinding::EpochRegression {
-            baseline_epoch: 2,
-            candidate_epoch: 1,
-        };
-        let mut finding_val = serde_json::to_value(&finding).unwrap();
-        assert_eq!(
-            serde_json::from_value::<ParityDriftFinding>(finding_val.clone()).unwrap(),
-            finding
-        );
-        finding_val
-            .as_object_mut()
-            .unwrap()
-            .insert("suppressed".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<ParityDriftFinding>(finding_val).is_err());
-
-        let report = ParityDriftReport {
-            platform: "roc-world".to_owned(),
-            baseline_epoch: 2,
-            candidate_epoch: 1,
-            baseline_manifest_digest: [7; 32],
-            candidate_manifest_digest: [7; 32],
-            highest_severity: ParityDriftSeverity::Blocking,
-            findings: vec![finding],
-        };
-        let mut report_val = serde_json::to_value(&report).unwrap();
-        assert_eq!(
-            serde_json::from_value::<ParityDriftReport>(report_val.clone()).unwrap(),
-            report
-        );
-        report_val
-            .as_object_mut()
-            .unwrap()
-            .insert("override_gate".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<ParityDriftReport>(report_val).is_err());
+        assert_eq!(line, format!("Manifest digest changed from {} to {}.", "aa".repeat(32), "bb".repeat(32)));
     }
 }

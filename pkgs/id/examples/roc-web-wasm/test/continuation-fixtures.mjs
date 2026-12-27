@@ -1,7 +1,4 @@
-// Common Roc inputs and clock oracle for both continuation experiments,
-// exercising Plaza ABI v1 (`../../roc-world/ABI.md`: `plaza_*` export
-// aliasing, `plaza_init`, `participant == 0` ticks via `plaza_update`,
-// and `plaza_wants` schedule intervals).
+// Common Roc inputs and clock oracle for both continuation experiments.
 import assert from "node:assert/strict";
 import { WebWasmApp, parseTickIntervals } from "../web/runtime.mjs";
 

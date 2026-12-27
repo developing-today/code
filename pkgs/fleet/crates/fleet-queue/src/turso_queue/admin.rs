@@ -9,8 +9,14 @@ use super::*;
 
 mod health_lease_recovery;
 pub(crate) use health_lease_recovery::*;
-mod small_helpers;
-pub(crate) use small_helpers::{blocked_deps_snapshot, follow_on_key};
+
+fn blocked_deps_snapshot(row: &Value) -> Arg {
+    match row.get("blocked_deps") {
+        None | Some(Value::Null) => Arg::Null,
+        Some(Value::String(raw)) => Arg::Text(raw.clone()),
+        Some(value) => Arg::Text(value.to_string()),
+    }
+}
 
 pub(crate) fn verb_block(t: &TursoBackend, req: &Value) -> Value {
     let task_id = req_i64(req, "task_id").unwrap_or(0);
@@ -492,10 +498,6 @@ pub(crate) fn quarantine_recheck_verdict(row: &Value) -> QuarantineRecheck {
     // #10714 defence in depth: a lane block owns the row. Its
     // last_error may be a fossil of a repaired #5444 quarantine.
     if lane_blocked(row) {
-        return QuarantineRecheck::NotApplicable;
-    }
-    // Revalidation cannot certify an external event (e.g. the #22556 drain report).
-    if row.pointer("/ready_condition/kind").and_then(Value::as_str) == Some("external") {
         return QuarantineRecheck::NotApplicable;
     }
     let recorded = row.get("last_error").and_then(|v| v.as_str()).unwrap_or("");
@@ -1574,6 +1576,17 @@ pub(crate) fn task_issue(payload: &Value, dedupe_key: &str) -> Option<i64> {
         })
 }
 
+/// The follow-on fix key for a triage key: same family shape with
+/// the family swapped triage -> fix. None for keys with no fix
+/// counterpart (maintenance, pr families).
+pub(crate) fn follow_on_key(triage_key: &str) -> Option<String> {
+    if triage_key.contains(":triage:") && triage_key.contains(":issue:") {
+        Some(triage_key.replacen(":triage:", ":fix:", 1))
+    } else {
+        None
+    }
+}
+
 pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
     let task_id = req_i64(req, "task_id").unwrap_or(0);
     let worker = req_str(req, "worker").unwrap_or("").to_string();
@@ -1834,21 +1847,7 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
-            // A triage completion that already recorded a verified
-            // follow_up names the live successor, so no fix-family
-            // clone may be made from the triage key: the clone
-            // (fleet failures 28147/28159/28470/28479) carries the
-            // triage packet's scope and can only fail "fix-class
-            // completion requires merged PR evidence".
-            let follow_up_recorded = disposition
-                .as_ref()
-                .map(|d| d.follow_up.is_some())
-                .unwrap_or(false);
-            match if follow_up_recorded {
-                None
-            } else {
-                follow_on_key(&triage_key)
-            } {
+            match follow_on_key(&triage_key) {
                 Some(fix_key) => {
                     // #20632: a dispatch-suffixed key
                     // (`<fix key>:dispatch:<suffix>`) is the same
@@ -2029,11 +2028,7 @@ pub(crate) fn verb_complete(t: &TursoBackend, req: &Value) -> Value {
                         Some(task_id),
                         "triage_follow_on_skipped",
                         &json!({
-                            "reason": if follow_up_recorded {
-                                "disposition records a follow_up successor"
-                            } else {
-                                "dedupe key has no fix-family counterpart"
-                            },
+                            "reason": "dedupe key has no fix-family counterpart",
                             "dedupe_key": triage_key,
                         }),
                     )?;

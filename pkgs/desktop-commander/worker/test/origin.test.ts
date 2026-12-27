@@ -151,7 +151,6 @@ async function fixture() {
     ACCESS_TEAM_DOMAIN: "team.example.com",
     VERSION: "origin-test-version",
     OAUTH_KV: kv as unknown as KVNamespace,
-    REGISTRATION_LIMITER: { limit: async () => ({ success: true }) },
   };
   return { env, get, put, del, upstream };
 }

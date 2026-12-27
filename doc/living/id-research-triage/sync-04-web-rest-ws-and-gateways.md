@@ -7,13 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21533`, `#21543`, `#21544`, `#21546`, `#17070`, `#9087`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`b8e17472fa`, 2026-12-27):** Core `id-web` sender-constrained auth/remote-access proofs and `id-core` GraphQL static guard slices tracked in this triage file have landed in `pkgs/id/`:
->
-> - **Packet Y4-C (`IDEA-0467`, `#21451` first slice):** The pre-execution static guard for GraphQL documents (`LIST_FACTOR`, `GqlField`, `GqlFragment`, `OperationKind`, `GqlDocument`, `GraphqlCaps`, `FieldPolicy`, `GuardReport`, `GuardError`, `guard`) has landed in `pkgs/id/crates/id-core/src/graph/graphql_guard.rs` (312 lines). Full `graphql-transport-ws` server wiring and per-protocol latency budgets (`IDEA-0454`) remain open.
-> - **Deduped `#21533` (`IDEA-0575`, sender-constrained HTTP/REST/WS capability proofs):** The pure DPoP proof core (`MAX_PROOF_AGE_SECS`, `MAX_PROOF_SKEW_SECS`, `DPOP_PROOF_DOMAIN`, `ProofClaims`, `ProofError`, `jwk_thumbprint`, `access_token_hash`, `ReplayCache`, `verify_dpop_proof`, `SenderConstraint`) has landed in `pkgs/id/crates/id-web/src/sender_constrained.rs` (621 lines).
-> - **Deduped `#21543` (`IDEA-0588`, credentialed remote access):** Signed remote access policy and proof verification for `/v1/runs` and `/v1/sessions/*` (`PROOF_DOMAIN`, `REMOTE_PROOF_HEADER`, `RemoteScope`, `PolicyKey`, `RemoteAccessPolicy`, `RemoteProof`, `canonical_message`) have landed in `pkgs/id/crates/id-web/src/remote_access.rs` (1,352 lines).
-> - **Remaining scope:** Packets **Y4-A** (`IDEA-0193`, `IDEA-0212`) and **Y4-B** (`IDEA-0209`) remain open, and the corrupted trailing indented duplicate accounting table from the initial export has been removed.
-
 ## 1. Entry Accounting Table (11 Entries)
 
 | Entry ID    | Tier | Disposition                                                               | Target Packet / Existing Issue / Reason                                                                                                                                |

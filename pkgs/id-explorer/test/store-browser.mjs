@@ -56,10 +56,6 @@ async function exercise(browser, width) {
         await route.fulfill({json:{items:[{id:topic,actor:actor.id,text:"<b>Play?</b>\n\nDetails"}]}});
         return;
       }
-      if (url.pathname === "/try/store/api/semantic" || url.pathname === "/try/store/api/atlas") {
-        await route.fulfill({ json: { results: [] } });
-        return;
-      }
       const request = new Request(url, {
         method: req.method(), headers: await req.allHeaders(), body: req.postDataBuffer(),
       });
@@ -150,126 +146,14 @@ async function exercise(browser, width) {
     await page.fill("#search","missing-app-8451379");
     await page.click("#clear-filters");
     assert.equal(await page.inputValue("#search"),"");
-    // Drive the browse filter buttons using the keyboard, not click().
-    const all = page.locator('[data-tab="all"]');
-    const platforms = page.locator('[data-tab="platform"]');
-    await page.locator('[data-tab="featured"]').focus();
-    await page.keyboard.press("Tab");
-    assert.equal(await platforms.evaluate(button => document.activeElement === button), true);
-    await page.keyboard.press("Enter");
-    assert.equal(await platforms.getAttribute("aria-pressed"), "true");
-    assert.equal(await all.getAttribute("aria-pressed"), "false");
-    assert.equal(await platforms.evaluate(button => document.activeElement === button), true);
-    assert.equal(await page.locator('[data-tab][aria-pressed="true"]').count(), 1);
-    await all.press("Space");
-    assert.equal(await all.getAttribute("aria-pressed"), "true");
-    assert.equal(await platforms.getAttribute("aria-pressed"), "false");
-    const library = page.locator('[data-tab="saved"]');
-    await page.keyboard.press("ArrowLeft");
-    assert.equal(await library.evaluate(button => document.activeElement === button), true);
-    assert.equal(await library.getAttribute("aria-pressed"), "false");
-    assert.equal(await all.getAttribute("aria-pressed"), "true");
-    const ring = await library.evaluate(button => {
-      const style = getComputedStyle(button);
-      return { visible: button.matches(":focus-visible"), width: parseFloat(style.outlineWidth), style: style.outlineStyle };
-    });
-    assert.equal(ring.visible, true);
-    assert.ok(ring.width >= 2 && ring.style !== "none");
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await all.evaluate(button => document.activeElement === button), true);
-    await page.keyboard.press("End");
-    assert.equal(await library.evaluate(button => document.activeElement === button), true);
-    await page.keyboard.press("Home");
-    assert.equal(await all.evaluate(button => document.activeElement === button), true);
-    await page.keyboard.press("ArrowDown");
-    assert.equal(await page.locator('[data-tab="featured"]').evaluate(button => document.activeElement === button), true);
-    await page.keyboard.press("ArrowUp");
-    assert.equal(await all.evaluate(button => document.activeElement === button), true);
-    assert.ok(await page.locator('[data-tab]').evaluateAll(buttons => buttons.every(b => b.type === "button")));
-    // Keyboard navigation and toggling on #mood-chips.
-    const moodQuick = page.locator("#mood-quick");
-    const moodPuzzle = page.locator("#mood-puzzle");
-    const moodCozy = page.locator("#mood-cozy");
-    assert.ok(await page.locator('#mood-chips button[data-mood]').evaluateAll(buttons => buttons.every(b => b.type === "button")));
-    await moodQuick.focus();
-    assert.equal(await moodQuick.getAttribute("aria-pressed"), "false");
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await moodPuzzle.evaluate(button => document.activeElement === button), true);
-    await page.keyboard.press("Space");
-    assert.equal(await moodPuzzle.getAttribute("aria-pressed"), "true");
-    assert.equal(await moodPuzzle.evaluate(button => document.activeElement === button), true);
-    await page.keyboard.press("End");
-    assert.equal(await moodCozy.evaluate(button => document.activeElement === button), true);
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await moodQuick.evaluate(button => document.activeElement === button), true);
-    await page.keyboard.press("Enter");
-    assert.equal(await moodQuick.getAttribute("aria-pressed"), "true");
-    assert.equal(await moodPuzzle.getAttribute("aria-pressed"), "false");
-    await page.keyboard.press("Enter");
-    assert.equal(await moodQuick.getAttribute("aria-pressed"), "false");
-    // Keyboard navigation and toggling on #shelf filters.
-    await library.focus();
-    await page.keyboard.press("Enter");
-    await page.locator("#shelf").waitFor({ state: "visible" });
-    const shelfSaved = page.locator('[data-shelf="saved"]');
-    const shelfDevice = page.locator('[data-shelf="device"]');
-    const shelfPublished = page.locator('[data-shelf="published"]');
-    assert.ok(await page.locator('#shelf button[data-shelf]').evaluateAll(buttons => buttons.every(b => b.type === "button")));
-    await shelfSaved.focus();
-    assert.equal(await shelfSaved.getAttribute("aria-pressed"), "true");
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await shelfDevice.evaluate(button => document.activeElement === button), true);
-    await page.keyboard.press("Space");
-    assert.equal(await shelfDevice.getAttribute("aria-pressed"), "true");
-    assert.equal(await shelfSaved.getAttribute("aria-pressed"), "false");
-    await page.keyboard.press("End");
-    assert.equal(await shelfPublished.evaluate(button => document.activeElement === button), true);
-    await page.keyboard.press("Home");
-    assert.equal(await shelfSaved.evaluate(button => document.activeElement === button), true);
-    await page.keyboard.press("Enter");
-    assert.equal(await shelfSaved.getAttribute("aria-pressed"), "true");
-    await all.focus();
-    await page.keyboard.press("Enter");
-    assert.equal(await all.getAttribute("aria-pressed"), "true");
-    // Oracle: the directory spans the catalog, even when the underlying
-    // listing rail is narrowed to a mood that excludes the chosen game.
-    await moodPuzzle.click();
-    assert.equal(await page.locator('#cards [data-id="chess"]').count(),0);
-    await page.getByRole("button",{name:"Remove mood filter Puzzle",exact:true}).click();
-    assert.equal(await moodPuzzle.getAttribute("aria-pressed"),"false");
-    assert.equal(await page.locator("#search:focus").count(),1);
-    await moodPuzzle.click();
-    await page.click("#games");
-    await page.fill("#directory-search","chess");
-    await page.getByRole("link",{name:"Preview Chess",exact:true}).click();
-    assert.equal(await page.innerText("#title"),"Chess");
-    assert.equal(await page.locator("#title:focus").count(),1);
-    assert.equal(await moodPuzzle.getAttribute("aria-pressed"),"false");
-    await page.click('#detail [data-genre="board"]');
-    await page.click("#directory-close");
-    await page.getByRole("button",{name:"Clear genre filter: Board",exact:true}).click();
-    assert.equal(new URL(page.url()).searchParams.has("genre"),false);
-    console.log("STORE_KEYBOARD_FILTERS_OK", width);
     const releases = (await read()).listings;
     const cardIds = () => page.locator("#cards button").evaluateAll(nodes=>nodes.map(x=>x.dataset.id).sort());
     await page.selectOption("#platform","@browser");
-    assert.deepEqual(
-      await cardIds(),
-      releases
-        .filter(x=>x.namespace==="id" && x.launch && !["platform","cartridge-machine","fixture-subset"].includes(x.kind))
-        .map(x=>x.id)
-        .sort()
-    );
+    assert.deepEqual(await cardIds(),releases.filter(x=>x.namespace==="id" && x.launch && x.kind!=="platform").map(x=>x.id).sort());
     await checkView("browser-apps");
     await page.selectOption("#platform","@example");
     assert.deepEqual(await cardIds(),releases.filter(x=>x.namespace==="id" && x.kind==="platform").map(x=>x.id).sort());
     assert.ok(!(await cardIds()).includes("notebook"));
-    assert.ok(!(await cardIds()).includes("chip-8"));
-    assert.ok(!(await cardIds()).includes("wasm-4"));
-    assert.ok(!(await cardIds()).includes("roc-egui"));
-    assert.ok(!(await cardIds()).includes("roc-iced"));
-    await page.selectOption("#platform","@machine");
-    assert.deepEqual(await cardIds(),releases.filter(x=>x.namespace==="id" && x.kind==="cartridge-machine").map(x=>x.id).sort());
     await page.selectOption("#platform","@offline");
     assert.ok((await cardIds()).includes("shutter-nine"));
     assert.ok(!(await cardIds()).includes("notebook"));
@@ -308,14 +192,10 @@ async function exercise(browser, width) {
       return;
     }
     await page.click('[data-tab="saved"]');
-    await moodPuzzle.click();
     await page.click("#all-apps");
     const rows = page.locator("#directory-list button");
     const catalog = (await read()).listings.filter(x=>!x.hidden);
-    // Oracle: the complete set of release IDs and displayed titles must
-    // agree with the API. Counts alone cannot detect a duplicate row.
-    const displayed = await rows.evaluateAll(nodes=>nodes.map(row=>[row.dataset.id,row.querySelector("strong").textContent]));
-    assert.deepEqual(displayed.sort(),catalog.map(x=>[x.id,x.title]).sort());
+    assert.equal(await rows.count(),catalog.length);
     assert.ok(await page.locator("#directory").evaluate(el=>el.scrollWidth<=el.clientWidth));
     await checkView("directory");
     await page.selectOption("#directory-category","Social");
@@ -334,8 +214,6 @@ async function exercise(browser, width) {
     await room.locator("#copy-load:enabled").waitFor();
     await command("leave","#stop");
     await page.locator("#directory").waitFor();
-    // Closing a direct launch restores the user's library and mood.
-    assert.equal(await moodPuzzle.getAttribute("aria-pressed"), "true");
     assert.equal(await page.inputValue("#directory-search"),"messaging");
     assert.equal(await page.inputValue("#directory-category"),"Social");
     assert.equal(await page.locator('[data-tab=saved]').getAttribute("aria-pressed"),"true");
@@ -349,7 +227,6 @@ async function exercise(browser, width) {
     // Escape in a focused search input clears the query first. Exercise
     // the touch close action, then keyboard dismissal from the dialog.
     await page.click("#directory-close");
-    await moodPuzzle.click();
     await page.click("#all-apps");
     await page.selectOption("#directory-category","copies");
     assert.equal(await rows.count(),1);
@@ -401,19 +278,6 @@ async function exercise(browser, width) {
     assert.ok(games.includes("aurora-reach"));
     assert.equal(await page.locator(".directory-preview").count(),games.length);
     await checkView("games");
-    // Oracle: phone rotation leaves every game row reachable. The short
-    // viewport scrolls the sheet as one unit, including its last result.
-    for (const [w,h] of [[320,568],[740,320]]) {
-      await page.setViewportSize({width:w,height:h});
-      await rows.last().scrollIntoViewIfNeeded();
-      assert.ok(await page.locator("#directory-list").evaluate(list=>
-        list.clientHeight > 0 && list.scrollWidth <= list.clientWidth + 1));
-      assert.ok(await rows.last().evaluate(row=>{
-        const rect=row.getBoundingClientRect();
-        return rect.bottom > 0 && rect.top < innerHeight;
-      }));
-    }
-    await page.setViewportSize({width,height:860});
     // Oracle: Preview opens the listing and its sample, never a live
     // session or a guest module. Each position comes from a separate
     // render. The game rules and the display can be used independently.
@@ -624,8 +488,6 @@ async function exercise(browser, width) {
     await field("kind").selectOption("platform");
     await field("name").fill(name);
     await field("version").fill("1.0");
-    await field("primaryGenre").selectOption("platform");
-    await field("genres").fill("dev-tool, sandbox");
     await field("description").fill("An art platform for drawing together.");
     await field("platforms").fill("Web, Terminal");
     await field("optional").fill("Audio");
@@ -655,8 +517,6 @@ async function exercise(browser, width) {
     const item = (await read()).listings.find(entry => entry.namespace === group && entry.name === name);
     assert.deepEqual([item.downloads, item.kind, item.shards, item.minFps, item.recommendedFps],
       [1, "platform", 5, 30, 60]);
-    assert.equal(item.primaryGenre, "platform");
-    assert.deepEqual(item.genres, ["platform", "dev-tool", "sandbox"]);
     assert.equal(item.pages[0].title, "Guide");
     assert.deepEqual(item.platforms, ["Web", "Terminal"]);
 

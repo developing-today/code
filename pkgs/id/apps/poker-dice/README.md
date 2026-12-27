@@ -1,15 +1,9 @@
 # Poker Dice
 
-Four seats each play eight hands. A hand starts with a roll of five
-dice. Hold any dice and re-roll the rest, at most twice, then stand.
-The dice are scored as a poker hand, and the highest total after eight
-rounds wins. Tied leaders draw.
-
-**Goal:** finish with the highest total. **Danger:** the CPU table
-sharpens in the run-in (round 5 on), the final round scores double so
-no lead is safe, and Hint/Auto assists are limited to three per match.
-The view warns when a seat can no longer catch the leader, and the
-finished match is graded S/A/B/C/D on the winning total.
+Up to four seats each play eight hands. A hand starts with a roll of five
+dice. Hold any dice and re-roll the rest, at most twice, then stand. The
+dice are scored as a poker hand, and the highest total after eight rounds
+wins. Tied leaders draw.
 
 | Hand            | Points | Example   |
 | --------------- | ------ | --------- |
@@ -22,83 +16,51 @@ finished match is graded S/A/B/C/D on the winning total.
 | One Pair        | 2      | 6 6 1 2 3 |
 | Bust            | 0      | 1 2 3 4 6 |
 
-Points double in the final round. A straight is 1 to 5 or 2 to 6.
-The hand is dice pips, not cards, so there are no suits and no
-tiebreaks within a hand.
+A straight is 1 to 5 or 2 to 6. The hand is dice pips, not cards, so
+there are no suits and no tiebreaks within a hand.
 
 ## Controls
 
-The view ends with a state-aware `Buttons: [...]` row. Every label
-works verbatim as a command (for example `Advance CPU` and
-`Next match`), so button decks, the text box and a terminal all drive
-the same game, and the whole core loop is playable by buttons alone.
-Buttons that could only warn in the current phase — Roll with all
-dice held or no re-rolls left, Hint/Auto once the assists are spent —
-are not offered.
+The same keys work on the web, program and stdio surfaces. Stdio takes
+one key per line.
 
-| Key / word | Action |
-| ---------- | ------ |
-| `x` / `roll` / `throw` / `reroll` | Roll all five dice, then re-roll the unheld dice |
-| `a` / `left`, `d` / `right` | Pick the previous / next die |
-| `z` / `hold` | Hold or release the picked die |
-| `1`–`5` | Hold or release that die directly |
-| `f` / `stand` / `pass` / `bank` | Stand and score the hand |
-| `hint` / `tip` | Spend an assist: hold the suggested dice (or be told to stand) |
-| `b` / `auto` | Spend an assist: play one decision for the current human |
-| `advance` / `Advance CPU` | Play every CPU seat in a row |
-| `c` / `step` | Play one decision for a CPU seat |
-| `u` / `humans` | Before the first roll, cycle 1–4 human seats (default 1) |
-| `v` / `level` | Before the first roll, cycle the CPU level (default Normal) |
-| `next` / `Next match` | After the match, same table, fresh dice |
-| `rematch` | After the match, fresh dice with the CPU level raised (capped at Hard) |
-| `reset` / `restart` | Abandon the match: same table, fresh dice |
+| Key   | Action                                             |
+| ----- | -------------------------------------------------- |
+| **X** | Roll all five dice, then re-roll the dice not held |
+| **A** | Move to the previous die                           |
+| **D** | Move to the next die                               |
+| **Z** | Hold or release the selected die                   |
+| **F** | Stand and score the hand                           |
+| **B** | Play one decision for the current human            |
+| **C** | Advance a computer seat                            |
+| **U** | Before the first roll, cycle 1 to 4 human seats    |
+| **V** | Before the first roll, cycle Easy, Normal and Hard |
+| reset | Restart with the same seed                         |
 
-Capitalised button labels and single keys (`X`, `F`, …) work too.
-A known command in the wrong phase, and any unknown typed command,
-warns in the notice line and changes nothing else; host ticks stay
-silent. Every roll and stand reports the hand, its points and the
-running total or re-rolls left.
+Seats after the humans are the computer table. Easy computers stand on
+their first roll. Normal computers keep every repeated face, or the
+highest die when nothing repeats, and stand on a straight or better.
+Hard computers also chase a straight when they hold four of its faces.
 
-The view shows the standings, a leader line, and a goal line: the
-score to catch, the points needed, the best total still reachable,
-and a DANGER warning when catching the leader is impossible or only
-a perfect run can tie. The finished match banners the winner (or
-draw), a you-win / CPU-takes-it suffix in a one-human game, and the
-grade.
+## Seeds and snapshots
 
-Seats after the humans are the computer table, at the level set
-before the first roll; it plays sharper from round 5 on. In a
-four-human hotseat game there is no CPU.
+The game is pure. Dice come from a Park-Miller stream seeded by the host
+seed, and held dice never draw from it, so the same seed and keys give
+the same game everywhere.
 
-## Snapshots
-
-The game is pure and deterministic: the same seed and commands give
-the same game everywhere. Snapshots restore exactly, including the
-assists left; snapshots from the previous format still restore, with
-the assists spent. A malformed or forged snapshot that does not
-correspond to reachable play falls back to a fresh game. The notice
-line is not stored: after a restore it resets to the last roll or
-stand report, while dice, holds, scores, turn and assists are
-preserved.
-
-## Manifest & Platforms
-
-Declared in `app.toml` and `game/Game.roc`:
-
-- **Identity & genres**: `id = "poker-dice"`, `name = "Poker Dice"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`
-- **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/poker-dice"`), `wasm_bundle = "web/poker-dice-web.wasm"`
-- **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`)
-- **Purity, permissions & wants**: `purity = "pure"`, `permissions = []`; `game/Game.roc` returns `wants = |_m| "{}"`
-- **Entrypoints**: `program/main.roc` (`Game.program`), `web/main.roc` (`Game.program`), and `stdio/main.roc` (`midway.Inspect.stdio(Game.program)` via `id-midway-kit`), with `program/build.sh`, `stdio/build.sh`, and `web/build.sh`
+A snapshot is `P1`, the seed plus 10000000000 in eleven digits, the
+number of humans, the difficulty, two digits for the hold mask plus 10,
+the selected die, and then the tape. The tape keeps two digits per
+decision: 10 to 40 for a roll with that hold mask plus 10, and 42 to
+stand. Restore replays the tape from the seed, recomputing every die and
+score, and refuses anything that does not round-trip exactly.
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop` (41 inline `expect` checks cover
-the rules, assists, button-only win/lose play and snapshot replay;
-`wants` returns `{}`):
+From `pkgs/id`, inside `nix develop`:
 
 ```sh
-roc test apps/poker-dice/game/main.roc
+roc test apps/poker-dice/program/main.roc
 bash apps/poker-dice/program/build.sh
 bash apps/poker-dice/stdio/build.sh
 bash apps/poker-dice/web/build.sh

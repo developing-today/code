@@ -36,7 +36,11 @@ export function renderBrowserTicketJoinDisclosure(doc: Document): HTMLElement {
   heading.textContent = "Ticket join compatibility";
   region.append(heading);
 
-  for (const standalone of [preflight.nativeTransport, preflight.browserTransport, preflight.performanceDisclosure]) {
+  for (const standalone of [
+    preflight.nativeTransport,
+    preflight.browserTransport,
+    preflight.performanceDisclosure,
+  ]) {
     const paragraph = doc.createElement("p");
     paragraph.textContent = standalone;
     region.append(paragraph);

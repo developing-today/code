@@ -10,7 +10,6 @@ import { graphId, readContext, conversationURL, normalizeTarget } from "./discus
 export { conversationURL };
 import { addLinks, attachments, enrich, filters as makeFilters, linkTools, preview, targetInfo } from "./linked.mjs";
 import { hasOverride } from "./target.mjs";
-import { getSharedAudio } from "./audio.mjs";
 
 // Standalone discussion embeds may ship only the community modules.
 // Only the hosted Launchpad opts into the shared player profile layer.
@@ -20,85 +19,6 @@ const people = typeof document !== "undefined" && document.body?.hasAttribute("d
 const api = "/try/graph/api";
 const validRoom = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const rooms = new Map([["irc","chat"],["chat","chat"],["phpbb","forum"],["forums","forum"]]);
-
-const forumSections=new Map([
-  ["-","General discussion"],["games","Games & high scores"],["help","Help & troubleshooting"],
-  ["ideas","Ideas & feedback"],["showcase","Projects & creations"],
-]);
-const publicLobbies=new Map([["forum","Forums"],["chat","Live chat"]]);
-const sectionName=name=>forumSections.get(name)??"#"+name;
-export function directoryLink(room,forum,section){
-  if(typeof room!=="string"||!validRoom.test(room)||room==="connections"||room==="sprites")throw new Error("Invalid public room");
-  const params=new URLSearchParams({app:forum?"phpbb":"irc",room});
-  if(section){
-    if(!forum||!/^(-|[a-z0-9][a-z0-9_-]{0,31})$/.test(section))throw new Error("Invalid forum section");
-    params.set("section",section);
-  }
-  return "/try/player/?"+params;
-}
-
-// Fetch only on the standalone public surface, using the same destination
-// guard as the message reader. Keep the default choices usable on failure.
-function directory({room,forum,sections,guard,signal}){
-  const box=element("nav",null,{class:"discussion-directory","aria-label":sections?"Forum sections":"Public room directory"});
-  const rows=element("div");
-  const note=element("small","",{role:"status"});
-  const more=button("Show more",()=>load(cursor));
-  const defaults=sections?forumSections:publicLobbies;
-  const entries=new Map();
-  let cursor=null,revision=0;
-  function entry(name,counts){
-    const title=sections?sectionName(name):publicLobbies.get(name)??"#"+name;
-    let link=entries.get(name);
-    if(!link){
-      const href=sections?directoryLink(room,true,name):directoryLink(name,publicLobbies.has(name)?name==="forum":forum);
-      link=element("a",null,{href});
-      link.append(element("strong",title),element("small"));
-      rows.append(link);
-      entries.set(name,link);
-    }
-    const n=sections?counts?.topics:counts?.posts;
-    const unit=sections?"topic":"post";
-    link.lastChild.textContent=Number.isSafeInteger(n)?n.toLocaleString()+" "+unit+(n===1?"":"s"):"";
-  }
-  async function load(after){
-    if(!guard()||signal.aborted)return;
-    const current=++revision;
-    more.disabled=true;
-    note.textContent="Loading…";
-    const query=new URLSearchParams({directory:sections?"sections":"rooms"});
-    if(sections)query.set("room",room);
-    if(after)query.set("after",after);
-    try{
-      const response=await fetch(api+"?"+query,{signal,cache:"no-store",redirect:"error",credentials:"omit",referrerPolicy:"no-referrer"});
-      const page=await readJson(response);
-      if(signal.aborted||!guard()||revision!==current)return;
-      if(!response.ok||!Array.isArray(page.items))throw new Error();
-      if(!after){
-        entries.clear();rows.replaceChildren();
-        for(const name of defaults.keys())entry(name);
-      }
-      for(const row of page.items)entry(row.name,row);
-      cursor=page.next;
-      if(!cursor)for(const name of defaults.keys()){
-        if(!entries.get(name).lastChild.textContent)entry(name,{topics:0,posts:0});
-      }
-      more.textContent="Show more";
-      more.hidden=!cursor;
-      note.textContent="";
-    }catch{
-      if(signal.aborted||revision!==current)return;
-      note.textContent="Directory unavailable. You can still open a room.";
-      more.textContent="Retry";
-      more.hidden=false;
-    }finally{if(revision===current)more.disabled=false;}
-  }
-  for(const name of defaults.keys())entry(name);
-  more.hidden=true;
-  box.append(rows,note,more);
-  load();
-  return {box,reload:()=>load()};
-}
 
 export function defaultRoom(url, fallback, online = true) {
   if (!online || !["http:", "https:"].includes(url.protocol) || hasOverride(url.searchParams)) return null;
@@ -138,12 +58,11 @@ function button(label, action) {
 }
 
 function short(id) {
-  if(/^u-[a-f0-9]{64}$/.test(id))return "Member";
   return id.length > 22 ? id.slice(0,7) + "…" + id.slice(-9) : id;
 }
 
 
-export async function roomRequest(guard, signal, room, filters, post) {
+async function roomRequest(guard, signal, room, filters, post) {
   if (!guard()) {
     throw new Error("Public room disconnected.");
   }
@@ -156,7 +75,6 @@ export async function roomRequest(guard, signal, room, filters, post) {
   signal.throwIfAborted();
   if (!response.ok) {
     const error = new Error(data.error || "Unable to reach the public room.");
-    error.status = response.status;
     error.retryAfterMs = retryAfter(response);
     error.accountChanged = post && (response.status===401 || response.status===409);
     throw error;
@@ -187,87 +105,6 @@ export async function readMessage(item, send = fetch) {
 export function postText(room, title, body, replyTo) {
   if (room !== "forum" || replyTo || !title.trim() || !body.trim()) return body;
   return title.trim()+"\n\n"+body;
-}
-
-// Chronological ordering inside Conversation: root topic first, then direct
-// replies oldest-first so a conversation reads naturally top-to-bottom.
-export function orderThreadItems(items, parent = null, isThread = false) {
-  const list = Array.isArray(items) ? [...items] : [];
-  if (!isThread) return parent ? [parent, ...list] : list;
-  const parentId = parent?.id ?? null;
-  const filtered = parentId ? list.filter(item => item && item.id !== parentId) : list.filter(Boolean);
-  filtered.sort((a, b) => {
-    const timeA = Number(a.created ?? 0);
-    const timeB = Number(b.created ?? 0);
-    if (Number.isFinite(timeA) && Number.isFinite(timeB) && timeA !== timeB) return timeA - timeB;
-    const seqA = Number(a.seq ?? 0);
-    const seqB = Number(b.seq ?? 0);
-    if (Number.isFinite(seqA) && Number.isFinite(seqB) && seqA !== seqB) return seqA - seqB;
-    return String(a.id ?? "").localeCompare(String(b.id ?? ""));
-  });
-  return parent ? [parent, ...filtered] : filtered;
-}
-
-// Flatten a reply graph with depth metadata while preventing infinite recursion
-// on cyclic replyTo references via a load-once seenIds set.
-export function collectNestedReplies(items, rootId = null, seenIds = new Set(), maxDepth = 4) {
-  const list = Array.isArray(items) ? items.filter(Boolean) : [];
-  const byParent = new Map();
-  const byId = new Map();
-  for (const item of list) {
-    byId.set(item.id, item);
-    const key = item.replyTo ?? null;
-    if (!byParent.has(key)) byParent.set(key, []);
-    byParent.get(key).push(item);
-  }
-  for (const group of byParent.values()) {
-    group.sort((a, b) => (Number(a.created ?? 0) - Number(b.created ?? 0)) || (Number(a.seq ?? 0) - Number(b.seq ?? 0)));
-  }
-  const out = [];
-  function walk(parentId, depth, path) {
-    const children = byParent.get(parentId) ?? [];
-    for (const child of children) {
-      if (path.has(child.id) || seenIds.has(child.id)) {
-        out.push({ item: child, depth: Math.min(depth, maxDepth), cycle: true, refId: child.id });
-        continue;
-      }
-      seenIds.add(child.id);
-      out.push({ item: child, depth: Math.min(depth, maxDepth), cycle: false, refId: null });
-      const nextPath = new Set(path);
-      nextPath.add(child.id);
-      walk(child.id, depth + 1, nextPath);
-    }
-  }
-  if (rootId != null) {
-    seenIds.add(rootId);
-    walk(rootId, 1, new Set([rootId]));
-  }
-  for (const item of list) {
-    if (!seenIds.has(item.id)) {
-      if (item.replyTo && byId.has(item.replyTo) && item.replyTo !== rootId) continue;
-      seenIds.add(item.id);
-      out.push({ item, depth: rootId != null ? 1 : 0, cycle: false, refId: null });
-      walk(item.id, (rootId != null ? 2 : 1), new Set([item.id]));
-    }
-  }
-  // Break any disconnected replyTo cycles safely so every item renders once.
-  for (const item of list) {
-    if (!seenIds.has(item.id)) {
-      seenIds.add(item.id);
-      out.push({ item, depth: rootId != null ? 1 : 0, cycle: false, refId: null });
-      walk(item.id, (rootId != null ? 2 : 1), new Set([item.id]));
-    }
-  }
-  return out;
-}
-
-export function formatReplyPreviewText(text, maxLen = 120) {
-  if (typeof text !== "string") return "";
-  const split = text.indexOf("\n\n");
-  const body = split > 0 && split <= 120 && !text.slice(0, split).includes("\n") ? text.slice(split + 2) : text;
-  const compact = body.replace(/\s+/g, " ").trim();
-  const chars = Array.from(compact);
-  return chars.length > maxLen ? chars.slice(0, maxLen).join("") + "…" : compact;
 }
 
 // Only exact, standalone starting deals may become playable. Reconstruct
@@ -318,18 +155,10 @@ function mount(room,embed) {
     const local = element("details",null,{id:"local-workspace"});
     document.getElementById("status").before(host,local);
     local.append(element("summary","On this device"),
-      element("p","This workspace caches drafts in this browser profile. Published posts and synced account data are stored on Cloudflare."));
+      element("p","This workspace stays in this browser profile. Nothing typed here is posted to the public room."));
     for (const id of ["autosave","status","surface","controls","restart"]) {
       const node=document.getElementById(id);
       if (node) local.append(node);
-    }
-    // The standalone reader owns the first screen. Keep the local player
-    // and its controls together behind the device workspace disclosure.
-    if(room!=="connections"){
-      const header=document.querySelector("main > header");
-      const card=document.getElementById("player-card");
-      if(header)local.append(header);
-      if(card)local.append(card);
     }
     host.dataset.primary = "true";
   }
@@ -370,9 +199,6 @@ function mount(room,embed) {
     try { ({target,quote} = readContext(params,room)); }
     catch (error) { contextError = error.message; }
   }
-  const boards=primary && forum && !target && !quote && !contextError && room!=="links";
-  const section=boards ? params.get("section") : null;
-  if(section)try{directoryLink(room,true,section);}catch(error){contextError=error.message;}
   const subject = target && targetInfo(target,forum);
   const quotation = element("section",null,{class:"quotation"});
   const extra = attachments(viewerOptions);
@@ -380,16 +206,14 @@ function mount(room,embed) {
   let contextLoaded = false;
   let thread = room !== "connections" && (primary || embed) ? initial : null;
   let topics = forum;
-  let index,sectionBar;
-  const refresh = button("Refresh", () => {index?.reload();load();});
+  const refresh = button("Refresh", () => load());
   const home = button(forum ? "Topics" : "All messages", () => changeView(null,forum));
   const activity = button("All posts", () => changeView(null,false));
   const heading = element("h3", null, {class:"context"});
   let drafts, needsImage = false, imageHash;
   // Never mix drafts for two linked objects or two different quoted posts.
   function openDrafts(source = quote) {
-    const scope=section?[room,"section",section]:target || source ? [room,target,source] : room;
-    return roomDrafts(viewer,scope,forum);
+    return roomDrafts(viewer,target || source ? [room,target,source] : room,forum);
   }
   const older = button("Older posts", () => load(next));
   if (room !== "connections") {
@@ -402,39 +226,36 @@ function mount(room,embed) {
       const error=element("p","",{role:"alert"});
       const actions=element("div",null,{class:"tools delivery"});
       actions.append(button("Cancel",()=>dialog.close()),element("button","Open room",{type:"submit"}));
-      const browsing=new AbortController();
-      const rooms=directory({room,forum,guard,signal:browsing.signal});
-      form.append(element("strong","Browse public rooms"),rooms.box,
-        element("strong","Open or start a room by name"),name,
+      form.append(element("strong","Open a public room"),name,
         element("p","Use lowercase letters, numbers, dashes or underscores. Anyone with the room name can read its posts."),
         error,actions);
       form.onsubmit=event=>{
         event.preventDefault();
         const value=name.value.trim().toLowerCase();
-        if (!validRoom.test(value) || value==="connections" || value==="sprites") {
+        if (!validRoom.test(value) || value==="connections") {
           error.textContent="Choose another name starting with a letter or number.";
           return;
         }
         if (busy) return;
         const url=new URL(location.href);
         url.searchParams.set("room",value);
-        for (const key of ["thread","quote","target","section"]) url.searchParams.delete(key);
+        for (const key of ["thread","quote","target"]) url.searchParams.delete(key);
         location.assign(url);
       };
       dialog.append(form);
-      dialog.onclose=()=>{browsing.abort();dialog.remove();};
+      dialog.onclose=()=>dialog.remove();
       root.append(dialog);
       dialog.showModal();
-      rooms.box.querySelector("a")?.focus();
+      name.select();
     }));
     for (const [name, app, destination] of [["Chat","irc","chat"],["Forums","phpbb","forum"]]) {
-      if (room !== destination) links.append(element("a",name,{href:"/try/player/?app="+app}));
+      if (room !== destination) links.append(element("a",name,{href:"/try/player/?app="+app,target:"_blank",rel:"noopener"}));
     }
-    links.append(element("a","Connections",{href:"/try/graph/"}));
+    links.append(element("a","Connections",{href:"/try/graph/",target:"_blank",rel:"noopener"}));
     panel.append(summary,links);
     links.classList.add("destinations");
   }
-  const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/?signin=1"});
+  const login = element("a", "Sign in at Launchpad to post", {href:"/try/store/?signin=1",target:"_blank",rel:"noopener"});
   login.className="login";
   if (android) {
     login.target = "_self";
@@ -488,7 +309,7 @@ function mount(room,embed) {
   const discard = button("Discard", () => {
     if (!busy && confirm("Discard this unsent draft?")) {
       title.value = input.value = "";
-      extra.restore(null,replyTo || section);
+      extra.restore(null,replyTo);
       needsImage = false;
       edited();
       input.focus();
@@ -500,7 +321,7 @@ function mount(room,embed) {
   login.hidden = composer.hidden = older.hidden = true;
   const tools = element("div", null, {class:"tools navigation"});
   tools.append(home,activity,refresh,element("a","Recent activity",{
-    href:"/try/store/#activity/room/"+room,
+    href:"/try/store/#activity/room/"+room,target:"_blank",rel:"noopener noreferrer",
   }),login);
   if (!summary.isConnected) panel.append(summary);
   const guidance=element("p",room === "connections" ? "Open a collection to review its ID before importing." :
@@ -513,8 +334,6 @@ function mount(room,embed) {
     const selected = {room};
     if (target) selected.target = target;
     if (thread) selected.thread = thread;
-    else if(section==="-")return null;
-    else if(section)selected.category=section;
     else if (filter.values.category) selected.category = filter.values.category;
     return selected;
   };
@@ -545,140 +364,6 @@ function mount(room,embed) {
     heading.after(home,older,feed,status,login,composer,guidance,routes);
     if (subject) heading.before(subject);
     tools.hidden=true;
-  }
-  // The standalone public reader keeps its own scrolling region. Embedded
-  // discussions and offline workspaces retain their host's document flow.
-  const reader=primary && room!=="connections";
-  let peopleButton, closeOptions;
-  if (reader) {
-    panel.classList.add("room-reader");
-    const tabs=element("nav",null,{class:"room-tabs","aria-label":"Community"});
-    const back=element("a","‹ Home",{href:"/try/store/"});
-    tabs.append(back);
-    for(const [label,id] of [["Chat","irc"],["Forums","phpbb"]]){
-      const tab=element("a",label,{href:"/try/player/?app="+id});
-      if(forum===(id==="phpbb"))tab.setAttribute("aria-current","page");
-      tabs.append(tab);
-    }
-    root.insertBefore(tabs,panel);
-    summary.firstChild.textContent="#"+room+" · Public";
-    const destinations=panel.querySelector(".destinations");
-    const change=destinations.querySelector("button");
-    change.textContent="Rooms";
-    change.setAttribute("aria-label","Change room");
-    const nav=element("nav",null,{class:"room-nav","aria-label":"Room controls"});
-    const options=element("section",null,{class:"room-options",id:"room-options","aria-label":"Room tools"});
-    const toggle=button("Tools",()=>showOptions(options.hidden));
-    toggle.setAttribute("aria-controls",options.id);
-    function showOptions(open) {
-      options.hidden=!open;
-      toggle.setAttribute("aria-expanded",String(open));
-    }
-    closeOptions=()=>showOptions(false);
-    closeOptions();
-    options.addEventListener("keydown",event=>{
-      if (event.key==="Escape") {
-        closeOptions();
-        toggle.focus();
-      }
-    });
-    peopleButton=button("People",()=>{
-      if (viewer && peopleEnabled()) people.inspectPerson(viewer,viewer,null,true);
-    });
-    peopleButton.title="Friends and messages";
-    peopleButton.setAttribute("aria-label","People, friends and messages");
-    peopleButton.hidden=true;
-    const feed=chat ? panel.querySelector(".chat-window") : element("div",null,{class:"topic-window"});
-    if (!chat) {
-      list.tabIndex=0;
-      feed.append(list);
-      destinations.append(tools.querySelector("a"));
-    }
-    const routes=panel.querySelector(".chat-routes") || destinations;
-    const linkBox=panel.querySelector(":scope > .link-tools");
-    nav.append(home,...(forum ? [activity] : []),change,refresh,toggle);
-    if (chat) nav.prepend(peopleButton);
-    else options.append(peopleButton);
-    options.append(routes,filter.box,saved,guidance);
-    if (linkBox && linkBox!==filter.box) options.prepend(linkBox);
-    const body=element("div",null,{class:"room-body"});
-    const page=element("div",null,{class:"room-feed"});
-    if (subject) page.append(subject);
-    if(boards&&!contextError){
-      if(section){
-        sectionBar=element("nav",null,{class:"current-section","aria-label":"Current section"});
-        sectionBar.append(element("a","‹ Sections",{href:directoryLink(room,true)}),element("strong",sectionName(section)));
-        // The current section owns new topic placement. Replies inherit it
-        // from their parent on the server. Avoid competing category inputs.
-        filter.box.querySelector('[aria-label="Filter by category"]').hidden=true;
-      }else{
-        sectionBar=element("details",null,{class:"forum-index"});
-        index=directory({room,forum,sections:true,guard,signal});
-        sectionBar.append(element("summary","Forum sections"),index.box);
-        sectionBar.open=!thread;
-      }
-      page.append(sectionBar);
-    }
-    page.append(heading,feed,older);
-    if (chat) page.prepend(older);
-    const footer=element("div",null,{class:"room-footer"});
-    footer.append(status,login,composer);
-    if(boards){
-      const compose=button("+ New topic",()=>{
-        const open=footer.classList.toggle("writing");
-        compose.textContent=open?"Hide editor":"+ New topic";
-        compose.setAttribute("aria-expanded",String(open));
-        if(open) title.focus();
-      });
-      compose.className="write-topic";
-      compose.setAttribute("aria-expanded","false");
-      footer.insertBefore(compose,composer);
-    }
-    body.append(nav,options,page,footer);
-    panel.replaceChildren(summary,body);
-    input.rows=1;
-    extra.box.classList.add("reader-attachment");
-    discard.className="reader-discard";
-    const response=element("div",null,{class:"reader-response"});
-    response.append(reply,cancel);
-    const line=element("div",null,{class:"reader-line"});
-    line.append(extra.box,input,row);
-    composer.prepend(quotation,response,title,line);
-    composer.append(discard);
-    // The Android keyboard can resize only the visual viewport. Keep the
-    // focused draft visible without dragging the page back to its header.
-    const viewport=window.visualViewport;
-    let frame=0;
-    function fit() {
-      if (frame) return;
-      frame=requestAnimationFrame(()=>{
-        frame=0;
-        const top=panel.getBoundingClientRect().top;
-        const offset=viewport?.offsetTop || 0;
-        const visible=viewport?.height || innerHeight;
-        // Ignore upward document scrolling so local groups and workspace
-        // beneath the reader remain reachable.
-        const space=visible-Math.max(0,top+scrollY)-6;
-        panel.style.setProperty("--reader-height",Math.floor(space)+"px");
-        panel.classList.toggle("short-room",space<440);
-        if (root.activeElement===input && !document.hidden && panel.open) {
-          const bottom=input.getBoundingClientRect().bottom;
-          if (bottom>offset+visible) input.scrollIntoView({block:"nearest"});
-        }
-      });
-    }
-    const resize=new ResizeObserver(fit);
-    resize.observe(summary);
-    const parent=host.parentElement;
-    for (const node of parent?.children ?? []) {
-      if (node===host) break;
-      resize.observe(node);
-    }
-    window.addEventListener("resize",fit,{signal});
-    viewport?.addEventListener("resize",fit,{signal});
-    input.addEventListener("focus",fit,{signal});
-    signal.addEventListener("abort",()=>resize.disconnect(),{once:true});
-    fit();
   }
   let viewer, next, replyTo, pending, busy = false, browsingHistory = false;
   const byline = id => /^u-[0-9a-f]{64}$/.test(id) && peopleEnabled() ? people.personBadge(id,viewer) : null;
@@ -740,29 +425,10 @@ function mount(room,embed) {
     }
     home.hidden = !forum && thread === null;
     activity.hidden = !forum;
-    panel.classList.toggle("topic-list",boards && !thread);
-    const topicsActive = !thread && topics;
-    const activityActive = !thread && !topics;
-    home.setAttribute("aria-pressed",String(topicsActive));
-    activity.setAttribute("aria-pressed",String(activityActive));
-    if (topicsActive) home.setAttribute("aria-current","true");
-    else home.removeAttribute("aria-current");
-    if (activityActive) activity.setAttribute("aria-current","true");
-    else activity.removeAttribute("aria-current");
-    const roomBtn = root.querySelector('.room-nav button[aria-label="Change room"]');
-    if (roomBtn) {
-      if (thread !== null) roomBtn.removeAttribute("aria-current");
-      else if (!forum) roomBtn.setAttribute("aria-current","true");
-    }
-    if(sectionBar){
-      sectionBar.hidden=!!thread||(!section&&!topics);
-      if (!section && !thread && topics && !sectionBar.dataset.visited) {
-        sectionBar.open=true;
-        sectionBar.dataset.visited="true";
-      }
-    }
-    heading.textContent = thread !== null ? "Conversation" : boards && topics && !section ? "Latest topics" : "";
-    list.setAttribute("aria-label", chat ? "Messages, oldest first" : thread !== null ? "Original post and replies, oldest first" : topics ? "Newest topics first" : "Newest posts first");
+    home.setAttribute("aria-pressed",String(!thread && topics));
+    activity.setAttribute("aria-pressed",String(!thread && !topics));
+    heading.textContent = thread !== null ? "Conversation" : "";
+    list.setAttribute("aria-label", chat ? "Messages, oldest first" : thread !== null ? "Original post and direct replies" : topics ? "Newest topics first" : "Newest posts first");
     older.textContent = chat ? "Earlier messages" : thread !== null ? "Older replies" : topics ? "Older topics" : "Older posts";
   }
   describeView();
@@ -772,8 +438,6 @@ function mount(room,embed) {
   function describeDraft(note) {
     const text = draftText(replyTo);
     const bytes = new TextEncoder().encode(text).length;
-    // A collapsed attachment must still identify what will go public.
-    if (reader) extra.box.classList.toggle("has-fields",extra.dirty || needsImage);
     discard.hidden = !title.value && !input.value && !extra.dirty && !needsImage;
     if (needsImage) note = "Image missing. Reattach it or choose Remove image before posting.";
     else if (extra.snapshot().file) note += " · Images must be reattached after reload.";
@@ -784,7 +448,7 @@ function mount(room,embed) {
     if (!drafts) return;
     const live=extra.snapshot();
     const note=drafts.write(replyTo,input.value,title.value,pending?.nonce,{
-      category:pending?.category??live.category,needsImage:!!(needsImage || live.file || live.image),imageHash,
+      category:live.category,needsImage:!!(needsImage || live.file || live.image),imageHash,
       live:live.file || live.image ? live : undefined,
     });
     describeDraft(note);
@@ -840,7 +504,7 @@ function mount(room,embed) {
       const draft = drafts?.read(item?.id);
       input.value = draft?.text ?? "";
       title.value = draft?.title ?? "";
-      extra.restore(draft?.live ?? {category:draft?.category},item || section);
+      extra.restore(draft?.live ?? {category:draft?.category},item);
       needsImage = !!draft?.needsImage && !draft.live;
       imageHash = draft?.imageHash;
       if (needsImage) extra.box.open=true;
@@ -857,19 +521,12 @@ function mount(room,embed) {
     quotation.hidden = !!item;
     cancel.hidden = !item;
     title.hidden = !forum || !!item;
-    input.rows=reader || chat ? 1 : forum && !item ? 3 : 2;
+    input.rows=chat ? 1 : forum && !item ? 3 : 2;
     input.placeholder = item ? "Write a public reply…" : forum ? "Start a public discussion…" : "Write a public message…";
     send.textContent = item ? "Reply publicly" : forum ? "Post public topic" : chat ? "Send" : "Post publicly";
     reply.replaceChildren();
     if (item) reply.append("Replying to ", byline(item.actor) ?? short(item.actor), " · " + item.id.slice(-9));
-    if (item && focus) {
-      closeOptions?.();
-      input.focus({preventScroll:reader});
-      if (reader) {
-        const node=root.getElementById(item.id);
-        if (node) node.scrollIntoView({block:"nearest"});
-      }
-    }
+    if (item && focus) input.focus();
   }
 
   function forgetAccount() {
@@ -884,7 +541,6 @@ function mount(room,embed) {
 
   function changeView(target, showTopics = topics) {
     if (busy) return;
-    closeOptions?.();
     thread = target;
     topics = showTopics;
     describeView();
@@ -900,7 +556,7 @@ function mount(room,embed) {
   setReply();
 
   function message(item, text) {
-    const section = element("div",null,{class:"post-body"});
+    const section = element("div");
     const split = text.indexOf("\n\n");
     if (forum && !item.replyTo && split > 0 && split <= 120 && !text.slice(0,split).includes("\n")) {
       section.append(element("h3",text.slice(0,split),{dir:"auto"}));
@@ -908,16 +564,9 @@ function mount(room,embed) {
     }
     section.append(element("p",text,{dir:"auto"}));
     startingDeal(text,location.origin).then(link=>{
-      if (link) {
-        const attrs = { href: link.href, class: "challenge" };
-        try {
-          if (new URL(link.href, location.href).origin !== location.origin) {
-            attrs.target = "_blank";
-            attrs.rel = "noopener noreferrer";
-          }
-        } catch {}
-        section.append(element("a","Play " + link.name + " · same deal",attrs));
-      }
+      if (link) section.append(element("a","Play " + link.name + " · same deal",{
+        href:link.href, class:"challenge", target:"_blank", rel:"noopener noreferrer",
+      }));
     }).catch(()=>{}); // The message remains readable if Midway is unavailable.
     return section;
   }
@@ -947,12 +596,11 @@ function mount(room,embed) {
     }
   }
   function refreshViewer() {
-    for (const row of list.children) syncViewer.get(row)?.();
+    for (const row of list.children) syncViewer.get(row)();
     // Quoted posts can survive an account change, too. Release any
     // previous viewer's nickname before the next profile read.
     for (const badge of panel.querySelectorAll(".source .id-person")) {
-      const actor=people?.badgeOwner(badge);
-      badge.replaceWith(actor && byline(actor) || "Member");
+      badge.replaceWith(byline(badge.title) ?? short(badge.title));
     }
   }
   function card(item) {
@@ -960,7 +608,7 @@ function mount(room,embed) {
     messagesForRow.set(row, item);
     const stamp = element("div", null, {class:"stamp"});
     const date = new Date(item.created);
-    const author = element("strong");
+    const author = element("strong", null, {title:item.actor});
     stamp.append(author,
       element("time", chat ? date.toLocaleTimeString(undefined,{hour:"numeric",minute:"2-digit"}) : date.toLocaleString(), {datetime:date.toISOString(),title:date.toLocaleString()}),
       element("small", item.id.slice(-9), {title:item.id}));
@@ -1028,79 +676,21 @@ function mount(room,embed) {
       const actions = element("div",null,{class:"tools actions"});
       respond = button("Reply", () => setReply(item));
       actions.append(respond);
-      const inCurrentThread = thread !== null && (thread === item.id || !item.hasReplies);
-      if (!inCurrentThread && (forum || item.hasReplies)) {
+      if (thread !== item.id && (forum || item.hasReplies)) {
         actions.append(button(item.hasReplies ? "View replies" : "Open thread",()=>changeView(item.id)));
       }
-      actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum,item.target)}));
+      actions.append(element("a","Post link",{href:conversationURL(room,item.id,forum,item.target),target:"_blank",rel:"noopener noreferrer"}));
       row.append(actions);
-    }
-    if (forum && thread === null && item.hasReplies) {
-      const previewBox = element("details", null, {class:"thread-preview"});
-      const previewList = element("ol", null, {class:"thread-preview-list"});
-      const previewNote = element("small", "", {role:"status"});
-      let previewLoaded = false, previewLoading = false;
-      previewBox.append(element("summary", "Preview replies"), previewNote, previewList);
-      previewBox.ontoggle = async () => {
-        if (!previewBox.open || previewLoaded || previewLoading) return;
-        previewLoading = true;
-        previewNote.textContent = "Loading replies…";
-        try {
-          const replyPage = await request(room, {thread: item.id, limit: 12});
-          const seenIds = new Set([item.id]);
-          const nested = collectNestedReplies(replyPage.items, item.id, seenIds, 3);
-          const nodes = nested.map(({item: child, depth, cycle, refId}) => {
-            const li = element("li", null, {class:"thread-preview-item"});
-            li.style.setProperty("--depth", String(depth));
-            if (cycle) {
-              li.append(element("span", "↩ Already shown above (" + short(refId) + ")", {class:"cycle-anchor"}));
-            } else {
-              const snippet = formatReplyPreviewText(child.text || "");
-              li.append(element("strong", child.actor === viewer ? "You" : short(child.actor)), " · ", snippet || "(attachment)");
-            }
-            return li;
-          });
-          previewList.replaceChildren(...nodes);
-          previewNote.textContent = nodes.length ? "" : "No replies yet.";
-          previewLoaded = true;
-        } catch (err) {
-          previewNote.textContent = err.message;
-        } finally {
-          previewLoading = false;
-        }
-      };
-      row.append(previewBox);
-    }
-    if (reader && forum && topics && thread===null && !item.replyTo) {
-      row.classList.add("topic-summary");
-      const title=row.querySelector(".post-body > h3");
-      const excerpt=row.querySelector(".post-body > p")?.textContent.trim();
-      const subject=title?.textContent || excerpt?.split("\n")[0]?.slice(0,96) ||
-        (item.image ? "Picture" : item.object?.label || "Discussion");
-      const open=button(subject,()=>changeView(item.id));
-      open.className="topic-open";
-      open.dir="auto";
-      const heading=element("h3");
-      heading.append(open);
-      title?.remove();
-      if (!title && subject===excerpt) row.querySelector(".post-body > p").hidden=true;
-      const group=element("a",sectionName(item.category||"-"),{class:"topic-section",href:directoryLink(room,true,item.category||"-")});
-      row.querySelector(":scope > .tag")?.remove();
-      row.prepend(group,heading);
-      const actions=row.querySelector(":scope > .actions");
-      actions.before(stamp);
     }
     const related = element("div",null,{class:"tools related"});
     addLinks(related,item.id);
     const objects=objectTools(item,{guard,signal});
-    if (reader) {
-      const actions=row.querySelector(":scope > .actions");
+    if (chat) {
+      const actions=row.querySelector(".actions");
       const more=element("details",null,{class:"chat-more"});
       const bar=element("div",null,{class:"tools"});
-      bar.append(...Array.from(actions.children).filter(el=>el!==respond && (chat || el.tagName==="A")));
+      bar.append(...Array.from(actions.children).filter(el=>el!==respond));
       more.append(element("summary","More"),bar,related,objects);
-      const preview=row.querySelector(":scope > .thread-preview");
-      if(preview)more.append(preview);
       actions.append(more);
     } else row.append(related,objects);
     let person;
@@ -1172,7 +762,6 @@ function mount(room,embed) {
           throw new Error("Reattach the missing image or choose Remove image.");
         }
         const fields = {viewer,...await extra.fields()};
-        if(!replyTo&&section&&section!=="-")fields.category=section;
         // Keep the original delivery identity only when the same picture
         // is supplied again. No filename, bytes or image ID touch storage.
         if (fields.imageData || fields.image) {
@@ -1187,36 +776,14 @@ function mount(room,embed) {
         pending = postDraft(room, text, replyTo, pending, fields);
         status.textContent = "Publishing…";
         persist();
-        const queueKey = "id.launchpad.outbox.v1";
-        try {
-          await request(room, null, pending);
-        } catch (sendError) {
-          if (!sendError?.status && !pending.imageData && !pending.image) {
-            const queued = JSON.parse(localStorage.getItem(queueKey) || "[]");
-            if (!Array.isArray(queued)) throw Error("Could not read queued posts. Keep your draft and retry online.");
-            const items = queued.filter(x => !(x?.kind === "public" && x.room === room && x.viewer === pending.viewer && x.payload?.nonce === pending.nonce));
-            if (items.length >= 20) throw Error("Offline queue full. Keep your draft and retry online.");
-            items.push({ kind: "public", room, viewer: pending.viewer ?? null, payload: pending, queuedAt: Date.now() });
-            localStorage.setItem(queueKey, JSON.stringify(items));
-            pending = undefined;
-            drafts?.select();
-            input.value = title.value = "";
-            extra.restore(null,section);
-            needsImage = false;
-            imageHash = undefined;
-            persist();
-            status.textContent = "Offline — queued post to retry automatically when online.";
-            return;
-          }
-          throw sendError;
-        }
+        await request(room, null, pending);
         if (chat && !Object.keys(filter.values).length && (!thread || replyTo===thread))
           cursor=list.lastElementChild?.dataset.seq;
         filter.clear();
         pending = undefined;
         drafts?.select();
         input.value = title.value = "";
-        extra.restore(null,section);
+        extra.restore();
         needsImage=false;
         imageHash=undefined;
         persist();
@@ -1234,50 +801,10 @@ function mount(room,embed) {
         setReply(null,false);
         posted = true;
       }
-      if (viewer && (typeof navigator !== "object" || navigator.onLine !== false)) {
-        try {
-          const allQueued = JSON.parse(localStorage.getItem("id.launchpad.outbox.v1") || "[]");
-          if (Array.isArray(allQueued)) {
-            const matching = allQueued.filter(x => x?.kind === "public" && x.room === room && x.viewer === viewer);
-            if (matching.length) {
-              const dropped = new Set();
-              for (const entry of matching) {
-                try {
-                  await request(room, null, entry.payload);
-                  dropped.add(entry);
-                  posted = true;
-                } catch (flushErr) {
-                  if (flushErr?.status && flushErr.status >= 400 && flushErr.status < 500 && flushErr.status !== 401 && flushErr.status !== 408 && flushErr.status !== 429 && !flushErr?.accountChanged) dropped.add(entry);
-                  else break;
-                }
-              }
-              if (dropped.size) {
-                const droppedKeys = new Set([...dropped].map(x =>
-                  x?.payload?.nonce ? `n:${x.room}:${x.viewer}:${x.payload.nonce}` : `j:${JSON.stringify(x)}`
-                ));
-                const latest = JSON.parse(localStorage.getItem("id.launchpad.outbox.v1") || "[]");
-                if (!Array.isArray(latest)) throw Error("Invalid offline queue.");
-                const base = latest;
-                localStorage.setItem("id.launchpad.outbox.v1", JSON.stringify(
-                  base.filter(x => {
-                    const key = x?.payload?.nonce ? `n:${x.room}:${x.viewer}:${x.payload.nonce}` : `j:${JSON.stringify(x)}`;
-                    return !droppedKeys.has(key);
-                  }),
-                ));
-              }
-            }
-          }
-        } catch {}
-      }
-      if (posted) index?.reload();
       if (!incremental) status.textContent = chat ? "Loading messages…" : "Reading posts…";
       const filters = thread ? {thread} : topics ? {topics:1} : {};
       if (target) filters.target = target;
-      if (!thread) {
-        Object.assign(filters,filter.values);
-        if(section==="-")filters.unfiled=1;
-        else if(section)filters.category=section;
-      }
+      if (!thread) Object.assign(filters,filter.values);
       filter.box.hidden = !!thread;
       if (before != null) filters.before = before;
       if (cursor) filters.after = cursor;
@@ -1307,7 +834,6 @@ function mount(room,embed) {
       }
       if (changed) refreshViewer();
       nameHint.hidden = !viewer || !peopleEnabled();
-      if (peopleButton) peopleButton.hidden=nameHint.hidden;
       // An alias can change without a new message. Revalidate active
       // labels without replacing posts, expanding drafts or moving focus.
       if ((changed || incremental) && peopleEnabled()) people.refreshPeople();
@@ -1317,8 +843,6 @@ function mount(room,embed) {
       if (chat) {
         if (cursor && !page.items.length && !changed && !posted) return;
         const rows=page.items.map(card);
-        if (posted) getSharedAudio().play("send");
-        else if (cursor && page.items.some(item=>item.actor!==viewer)) getSharedAudio().play("message");
         if (cursor) {
           const pruned=timeline.append(rows,thread,posted);
           if (pruned) next=pruned;
@@ -1329,7 +853,7 @@ function mount(room,embed) {
           if (before!=null) timeline.previous(rows,thread);
           else {
             timeline.install(rows,page.parent && card(page.parent));
-            if (page.parent && !replyTo && !posted) setReply(page.parent,false);
+            if (page.parent && !replyTo) setReply(page.parent,false);
           }
           next=page.next;
         }
@@ -1338,43 +862,7 @@ function mount(room,embed) {
           list.childElementCount ? "" : viewer ? "Send the first message." : "No messages yet.");
         return;
       }
-      const inThread = thread !== null;
-      const ordered = inThread
-        ? orderThreadItems(page.items, before == null ? page.parent : null, true)
-        : page.items;
-      let rows;
-      if (inThread) {
-        const rootId = page.parent?.id ?? thread;
-        const seenIds = new Set();
-        const nested = collectNestedReplies(
-          before == null && page.parent ? ordered.slice(1) : ordered,
-          rootId,
-          seenIds,
-          4,
-        );
-        rows = [];
-        if (before == null && page.parent) {
-          rows.push(card(page.parent));
-          if (!replyTo && !posted) setReply(page.parent,false);
-        }
-        for (const {item: entry, depth, cycle, refId} of nested) {
-          if (cycle) {
-            const anchor = element("li", null, {class:"thread-reply-nested"});
-            anchor.style.setProperty("--depth", String(depth));
-            anchor.append(element("span", "↩ Already shown above (" + short(refId) + ")", {class:"cycle-anchor"}));
-            rows.push(anchor);
-          } else {
-            const node = card(entry);
-            node.classList.add("thread-reply-nested");
-            node.style.setProperty("--depth", String(depth));
-            rows.push(node);
-          }
-        }
-      } else {
-        rows = ordered.map(card);
-      }
-      if (posted) getSharedAudio().play("send");
-      else if (cursor && page.items.some(item=>item.actor!==viewer)) getSharedAudio().play("message");
+      const rows = page.items.map(card);
       if (cursor) {
         if (!rows.length && !changed) return;
         // Include no gaps if more than a page arrived while away. The
@@ -1383,32 +871,23 @@ function mount(room,embed) {
           status.textContent = [notice, "New messages available. Refresh to see the latest."].filter(Boolean).join(" ");
           return;
         }
-        if (inThread) {
-          list.append(...rows);
-        } else {
-          list.prepend(...rows.reverse());
-          while (list.childElementCount > 25) {
-            list.lastElementChild.remove();
-            next = Number(list.lastElementChild.dataset.seq);
-          }
-          list.scrollTop = 0;
+        list.prepend(...rows.reverse());
+        while (list.childElementCount > 25) {
+          list.lastElementChild.remove();
+          next = Number(list.lastElementChild.dataset.seq);
         }
         older.hidden = next == null;
+        list.scrollTop = 0;
         status.textContent = notice;
         return;
       }
       if (before == null) {
-        if (!inThread && page.parent) {
+        if (page.parent) {
           rows.unshift(card(page.parent));
-          if (!replyTo && !posted) setReply(page.parent,false);
+          if (!replyTo) setReply(page.parent,false);
         }
         list.replaceChildren(...rows);
         list.scrollTop = 0;
-      } else if (inThread) {
-        const anchor = list.firstElementChild?.id === (page.parent?.id ?? thread)
-          ? list.firstElementChild : null;
-        if (anchor) anchor.after(...rows);
-        else list.prepend(...rows);
       } else list.append(...rows);
       browsingHistory = before != null;
       next = page.next;
@@ -1421,7 +900,6 @@ function mount(room,embed) {
         forgetAccount();
         viewer=null;
         nameHint.hidden=true;
-        if (peopleButton) peopleButton.hidden=true;
         login.hidden=false;
         composer.hidden=true;
         refreshViewer();
@@ -1464,14 +942,6 @@ function mount(room,embed) {
     }
   }
   window.addEventListener("focus",resume,{signal});
-  window.addEventListener("online",()=>{
-    if (!panel.open) return;
-    // A foreground reload replaces the log with only the newest page.
-    // Resume from the last visible sequence instead, including when a
-    // foreground request is still holding the reader lock.
-    if (chat && contextLoaded) invalidate();
-    else if (!busy) load();
-  },{signal});
   document.addEventListener("visibilitychange",resume,{signal});
   // Recheck the publisher when coming back to an unfinished message.
   // A page restored by the browser must not flash the previous user's text.
@@ -1550,8 +1020,6 @@ export function pageConnected() {
 if (typeof document !== "undefined" && document.querySelector('script[src="/try/community/panel.mjs"]')) {
   const room = defaultRoom(new URL(location.href), document.body.dataset.graphRoom);
   if (room) {
-    if (primaryRoom(new URL(location.href)) && window===window.top && document.body.dataset.privateSaves==="device")
-      await import("/try/store/device-id.mjs").then(m=>m.openDeviceSession()).catch(()=>false);
     startFollowing({guard:pageConnected});
     mount(room);
   }
