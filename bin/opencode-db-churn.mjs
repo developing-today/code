@@ -46,7 +46,6 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 export const VALUE_OPTIONS = ['--repo', '--ledger'];
 export const FLAG_OPTIONS = ['--append', '--json', '--help'];
@@ -238,12 +237,7 @@ async function main(argv, env = process.env) {
   return 0;
 }
 
-// Realpath argv[1] (#23926): symlink invocation must not vacuously pass.
-const isMain = (() => {
-  try {
-    return process.argv[1] !== undefined && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
-  } catch { return false; }
-})();
+const isMain = process.argv[1] !== undefined && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
 if (isMain) {
   main(process.argv.slice(2)).then(
     (code) => process.exit(code ?? 0),

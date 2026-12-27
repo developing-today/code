@@ -166,8 +166,7 @@ const present = <T>(r: Read<T> | undefined): r is Present<T> => r !== undefined 
 
 function isStale<T>(r: Read<T> | undefined, boundMs: number, nowMs: number): boolean {
   if (!present(r)) return false;
-  // Clock uncertainty cannot establish freshness (MOB-02 D4).
-  if (!Number.isFinite(nowMs) || r.freshness_hint === "stale") return true;
+  if (r.freshness_hint === "stale") return true;
   const observed = Date.parse(r.observed_at);
   return !Number.isFinite(observed) || observed < nowMs - boundMs;
 }

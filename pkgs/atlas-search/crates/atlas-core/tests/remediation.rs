@@ -13,16 +13,12 @@ use std::path::{Path, PathBuf};
 use atlas_core::error::Result;
 use atlas_core::filters::Sensitivity;
 use atlas_core::remediation::{
-    DestinationChunk, InventoryReport, MappingStatus, POST_PURGE_FORMAT, PostPurgeObservation,
-    PurgeDryRunPlan, PurgeProgress, PurgeSafeguards, SourceChunk, build_purge_dry_run_plan,
-    build_report, inventory, read_destination, read_progress, read_run, read_source,
-    validate_purge_dry_run_plan, validate_resume, verify_post_purge,
-    with_revalidated_purge_candidates, write_progress, write_run,
+    DestinationChunk, InventoryReport, MappingStatus, SourceChunk, build_report, inventory,
+    read_destination, read_run, read_source, validate_resume, write_run,
 };
 use atlas_core::shards::LocalShardTransport;
 use atlas_core::turso::PipelineTransport;
 use atlas_core::types::{DEFAULT_VEC_TABLE, Row, Stmt, Value};
-use proptest::prelude::*;
 use sha2::{Digest, Sha256};
 
 fn content_hash(label: &str) -> String {
@@ -61,7 +57,7 @@ fn mapping_verifies_matching_content_and_reports_each_failure_kind() {
         d(3, "zzz", true),
         d(9, "extra", true),
     ];
-    let r = build_report("monolith", "secret", Sensitivity::Sensitive, &src, &dst)
+    let r = build_report("monolith", "secret", Sensitivity::SecretBearing, &src, &dst)
         .expect("valid fixture hashes");
 
     assert_eq!(r.counts.source, 4);
@@ -90,7 +86,7 @@ fn mapping_verifies_matching_content_and_reports_each_failure_kind() {
 fn complete_mapping_is_the_only_state_that_permits_a_visibility_switch() {
     let src = vec![s(1, "a"), s(2, "b")];
     let dst = vec![d(1, "a", true), d(2, "b", true)];
-    let r = build_report("monolith", "secret", Sensitivity::Sensitive, &src, &dst)
+    let r = build_report("monolith", "secret", Sensitivity::SecretBearing, &src, &dst)
         .expect("valid fixture hashes");
     assert!(r.destination_complete());
     assert!(r.unverified_source_ids.is_empty());
@@ -100,7 +96,7 @@ fn complete_mapping_is_the_only_state_that_permits_a_visibility_switch() {
     let r2 = build_report(
         "monolith",
         "secret",
-        Sensitivity::Sensitive,
+        Sensitivity::SecretBearing,
         &src,
         &dst_extra,
     )
@@ -109,186 +105,24 @@ fn complete_mapping_is_the_only_state_that_permits_a_visibility_switch() {
     assert_eq!(r2.destination_only_ids, vec![3]);
 }
 
-proptest::proptest! {
-    #[test]
-    fn purge_dry_run_plan_exists_exactly_when_every_source_copy_is_verified(
-        destination_has_vector in proptest::collection::vec(proptest::bool::ANY, 0..24)
-    ) {
-        let src: Vec<_> = destination_has_vector
-            .iter()
-            .enumerate()
-            .map(|(index, _)| s(index as i64 + 1, &format!("source-{index}")))
-            .collect();
-        let dst: Vec<_> = destination_has_vector
-            .iter()
-            .enumerate()
-            .map(|(index, has_vector)| d(index as i64 + 1, &format!("source-{index}"), *has_vector))
-            .collect();
-        let report = build_report(
-            "monolith",
-            "secret",
-            Sensitivity::Sensitive,
-            &src,
-            &dst,
-        ).expect("generated hashes are valid");
-
-        let plan = build_purge_dry_run_plan(&report);
-        let all_verified = destination_has_vector.iter().all(|has_vector| *has_vector);
-        prop_assert_eq!(plan.is_ok(), all_verified);
-        if let Ok(plan) = plan {
-            prop_assert_eq!(plan.candidate_source_ids, (1..=destination_has_vector.len() as i64).collect::<Vec<_>>());
-            prop_assert_eq!(plan.inventory_run_id, report.run_id);
-            prop_assert_eq!(plan.destination_fingerprint, report.destination_fingerprint);
-        }
-    }
-}
-
-#[test]
-fn dry_run_plan_rejects_inconsistent_or_non_secret_inventory_reports() {
-    let src = vec![s(1, "a")];
-    let dst = vec![d(1, "a", true)];
-    let mut inconsistent = build_report("monolith", "secret", Sensitivity::Sensitive, &src, &dst)
-        .expect("valid fixture hashes");
-    inconsistent.mappings[0].status = MappingStatus::MissingDestination;
-    assert!(build_purge_dry_run_plan(&inconsistent).is_err());
-
-    let personal = build_report(
-        "monolith",
-        "personal-tier",
-        Sensitivity::Internal,
-        &src,
-        &dst,
-    )
-    .expect("valid fixture hashes");
-    assert!(build_purge_dry_run_plan(&personal).is_err());
-}
-
-#[test]
-fn purge_candidates_require_a_fresh_inventory_identical_to_the_dry_run() {
-    // Oracle: a plan is reusable only when rebuilding it from the fresh
-    // source/destination inventory yields the exact same plan and candidate ids.
-    let source = vec![s(1, "a"), s(2, "b")];
-    let destination = vec![d(1, "a", true), d(2, "b", true)];
-    let report = build_report(
-        "monolith",
-        "secret",
-        Sensitivity::Sensitive,
-        &source,
-        &destination,
-    )
-    .expect("valid fixture hashes");
-    let plan = build_purge_dry_run_plan(&report).expect("complete dry-run plan");
-
-    assert_eq!(
-        validate_purge_dry_run_plan(&plan, &report).expect("unchanged inventory"),
-        vec![1, 2]
-    );
-
-    let changed_source = build_report(
-        "monolith",
-        "secret",
-        Sensitivity::Sensitive,
-        &[s(1, "changed"), s(2, "b")],
-        &destination,
-    )
-    .expect("valid changed source fixture");
-    assert!(
-        validate_purge_dry_run_plan(&plan, &changed_source).is_err(),
-        "source drift must invalidate the candidate list"
-    );
-
-    let changed_destination = build_report(
-        "monolith",
-        "secret",
-        Sensitivity::Sensitive,
-        &source,
-        &[d(1, "a", true), d(2, "b", true), d(3, "extra", true)],
-    )
-    .expect("valid changed destination fixture");
-    assert!(
-        validate_purge_dry_run_plan(&plan, &changed_destination).is_err(),
-        "destination drift must invalidate the candidate list"
-    );
-
-    let mut changed_candidates = plan.clone();
-    changed_candidates.candidate_source_ids.reverse();
-    assert!(
-        validate_purge_dry_run_plan(&changed_candidates, &report).is_err(),
-        "candidate-list edits must invalidate the dry-run plan"
-    );
-}
-
-#[test]
-fn mutation_boundary_rechecks_all_safeguards_and_fresh_inventory_before_apply() {
-    // Oracle: the hand-built source/destination fixture yields the exact
-    // candidate ids; the apply callback is reachable only after all four
-    // prerequisite checks and a fresh inventory identical to the plan.
-    let source = vec![s(1, "a"), s(2, "b")];
-    let destination = vec![d(1, "a", true), d(2, "b", true)];
-    let report = build_report(
-        "monolith",
-        "secret",
-        Sensitivity::Sensitive,
-        &source,
-        &destination,
-    )
-    .expect("valid fixture hashes");
-    let plan = build_purge_dry_run_plan(&report).expect("complete dry-run plan");
-    let safeguards = PurgeSafeguards::from_verified_issue_acceptance(&[5670, 12406, 14131, 14132])
-        .expect("all safeguard acceptance evidence is verified");
-
-    let mut applied = false;
-    let result = with_revalidated_purge_candidates(
-        &plan,
-        safeguards,
-        || Ok(report.clone()),
-        |candidate_ids| {
-            applied = true;
-            Ok(candidate_ids.to_vec())
-        },
-    )
-    .expect("verified boundary");
-    assert!(applied);
-    assert_eq!(result, vec![1, 2]);
-
-    assert!(PurgeSafeguards::from_verified_issue_acceptance(&[5670, 12406, 14131]).is_err());
-
-    let changed_destination = build_report(
-        "monolith",
-        "secret",
-        Sensitivity::Sensitive,
-        &source,
-        &[d(1, "a", true), d(2, "b", true), d(3, "extra", true)],
-    )
-    .expect("valid changed fixture hashes");
-    applied = false;
-    assert!(
-        with_revalidated_purge_candidates(
-            &plan,
-            safeguards,
-            || Ok(changed_destination),
-            |_| {
-                applied = true;
-                Ok(())
-            },
-        )
-        .is_err()
-    );
-    assert!(!applied, "fresh destination drift must refuse before apply");
-}
-
 #[test]
 fn run_id_is_stable_for_identical_inputs_and_changes_with_the_destination() {
     let src = vec![s(1, "a"), s(2, "b")];
     let dst = vec![d(1, "a", true), d(2, "b", true)];
-    let a = build_report("monolith", "secret", Sensitivity::Sensitive, &src, &dst)
+    let a = build_report("monolith", "secret", Sensitivity::SecretBearing, &src, &dst)
         .expect("valid fixture hashes");
-    let b = build_report("monolith", "secret", Sensitivity::Sensitive, &src, &dst)
+    let b = build_report("monolith", "secret", Sensitivity::SecretBearing, &src, &dst)
         .expect("valid fixture hashes");
     assert_eq!(a.run_id, b.run_id);
 
-    let c = build_report("monolith", "secret-2", Sensitivity::Sensitive, &src, &dst)
-        .expect("valid fixture hashes");
+    let c = build_report(
+        "monolith",
+        "secret-2",
+        Sensitivity::SecretBearing,
+        &src,
+        &dst,
+    )
+    .expect("valid fixture hashes");
     assert_ne!(a.run_id, c.run_id);
 }
 
@@ -297,7 +131,7 @@ fn run_record_round_trips_and_refuses_a_foreign_format() {
     let r = build_report(
         "monolith",
         "secret",
-        Sensitivity::Sensitive,
+        Sensitivity::SecretBearing,
         &[s(1, "a")],
         &[d(1, "a", true)],
     )
@@ -419,7 +253,7 @@ fn transport_inventory_reads_only_labelled_source_rows_and_never_text() {
         &dst,
         "monolith",
         "atlas-core-secret-main-01",
-        Sensitivity::Sensitive,
+        Sensitivity::SecretBearing,
         DEFAULT_VEC_TABLE,
     )
     .expect("inventory");
@@ -456,7 +290,7 @@ fn destination_vector_must_match_source_vector_bytes() {
         &destination,
         "fixture://monolith",
         "fixture://secret",
-        Sensitivity::Sensitive,
+        Sensitivity::SecretBearing,
         DEFAULT_VEC_TABLE,
     )
     .expect("inventory");
@@ -507,7 +341,7 @@ fn missing_or_malformed_statement_results_fail_closed() {
     };
 
     for transport in [&no_results, &missing_rows, &malformed_empty_sentinel] {
-        assert!(read_source(transport, Sensitivity::Sensitive).is_err());
+        assert!(read_source(transport, Sensitivity::SecretBearing).is_err());
         assert!(read_destination(transport, DEFAULT_VEC_TABLE).is_err());
     }
 
@@ -520,7 +354,7 @@ fn missing_or_malformed_statement_results_fail_closed() {
         ])]],
     };
     assert!(
-        read_source(&valid_empty, Sensitivity::Sensitive)
+        read_source(&valid_empty, Sensitivity::SecretBearing)
             .expect("counted empty source")
             .is_empty()
     );
@@ -543,7 +377,7 @@ fn invalid_content_hashes_are_rejected_without_echoing_the_value() {
     let source = StaticTransport {
         results: vec![vec![source_row]],
     };
-    let source_error = read_source(&source, Sensitivity::Sensitive)
+    let source_error = read_source(&source, Sensitivity::SecretBearing)
         .expect_err("invalid source hash must fail closed")
         .to_string();
     assert!(!source_error.contains(invalid_hash));
@@ -565,7 +399,7 @@ fn invalid_content_hashes_are_rejected_without_echoing_the_value() {
     let direct_error = build_report(
         "monolith",
         "secret",
-        Sensitivity::Sensitive,
+        Sensitivity::SecretBearing,
         &[SourceChunk {
             id: 7,
             content_hash: invalid_hash.to_string(),
@@ -594,7 +428,7 @@ fn resume_keeps_endpoint_and_source_identity_stable_but_rejects_destination_drif
     let old = build_report(
         "turso://monolith/atlas",
         "turso://secret/atlas-core-secret-main-01",
-        Sensitivity::Sensitive,
+        Sensitivity::SecretBearing,
         &source,
         &[d(9, "source-hash", false)],
     )
@@ -602,7 +436,7 @@ fn resume_keeps_endpoint_and_source_identity_stable_but_rejects_destination_drif
     let repaired = build_report(
         "turso://monolith/atlas",
         "turso://secret/atlas-core-secret-main-01",
-        Sensitivity::Sensitive,
+        Sensitivity::SecretBearing,
         &source,
         &[d(9, "source-hash", true)],
     )
@@ -617,7 +451,7 @@ fn resume_keeps_endpoint_and_source_identity_stable_but_rejects_destination_drif
     let other_endpoint = build_report(
         "turso://other-monolith/atlas",
         "turso://secret/atlas-core-secret-main-01",
-        Sensitivity::Sensitive,
+        Sensitivity::SecretBearing,
         &source,
         &[d(9, "source-hash", false)],
     )
@@ -634,7 +468,7 @@ fn write_run_refuses_to_replace_an_existing_file() {
     let report = build_report(
         "turso://monolith/atlas",
         "turso://secret/atlas-core-secret-main-01",
-        Sensitivity::Sensitive,
+        Sensitivity::SecretBearing,
         &[s(1, "hash")],
         &[d(1, "hash", true)],
     )
@@ -654,7 +488,7 @@ fn write_run_creates_private_report_files() {
     let report = build_report(
         "turso://monolith/atlas",
         "turso://secret/atlas-core-secret-main-01",
-        Sensitivity::Sensitive,
+        Sensitivity::SecretBearing,
         &[s(1, "hash")],
         &[d(1, "hash", true)],
     )
@@ -689,7 +523,7 @@ fn maps_by_content_hash_and_classifies_incomplete_secret_destinations() {
     let report = build_report(
         "monolith",
         "atlas-core-secret-main-01",
-        Sensitivity::Sensitive,
+        Sensitivity::SecretBearing,
         &source,
         &destination,
     )
@@ -714,225 +548,4 @@ fn maps_by_content_hash_and_classifies_incomplete_secret_destinations() {
             MappingStatus::MissingDestination,
         ]
     );
-}
-
-// ------------------------------------------- purge progress + post-run ---
-//
-// Oracles named per the testing doctrine:
-// * progress partitioning is an invariant over generated batch sizes
-//   (property test): applying the emitted batches in order must touch every
-//   candidate exactly once and never repeat one;
-// * post-run verification is checked against the hand-built fixture, where
-//   the expected accept/reject answer is known by construction.
-
-fn seeded_report(count: usize) -> (InventoryReport, PurgeDryRunPlan) {
-    let src: Vec<_> = (1..=count as i64)
-        .map(|index| s(index, &format!("source-{index}")))
-        .collect();
-    let dst: Vec<_> = (1..=count as i64)
-        .map(|index| d(index, &format!("source-{index}"), true))
-        .collect();
-    let report = build_report(
-        "monolith",
-        "atlas-core-secret-main-01",
-        Sensitivity::Sensitive,
-        &src,
-        &dst,
-    )
-    .expect("valid fixture hashes");
-    let plan = build_purge_dry_run_plan(&report).expect("complete dry-run plan");
-    (report, plan)
-}
-
-fn full_progress(plan: &PurgeDryRunPlan) -> PurgeProgress {
-    let mut progress = PurgeProgress::new(plan).expect("progress seeded from a valid plan");
-    progress
-        .record_applied(plan, &plan.candidate_source_ids)
-        .expect("applying every candidate in one step is the exact next prefix");
-    progress
-}
-
-#[test]
-fn post_purge_record_accepts_a_clean_run() {
-    let (report, plan) = seeded_report(3);
-    let progress = full_progress(&plan);
-    let observed = PostPurgeObservation {
-        remaining_source_rows: 0,
-        destination: vec![
-            d(1, "source-1", true),
-            d(2, "source-2", true),
-            d(3, "source-3", true),
-        ],
-    };
-    let record = verify_post_purge(&report, &progress, &observed).expect("clean purge verifies");
-    assert_eq!(record.format, POST_PURGE_FORMAT);
-    assert_eq!(record.inventory_run_id, report.run_id);
-    assert_eq!(record.applied, 3);
-    assert_eq!(record.remaining_source_rows, 0);
-    assert!(record.destination_intact);
-    assert_eq!(
-        record.destination_fingerprint,
-        report.destination_fingerprint
-    );
-}
-
-#[test]
-fn post_purge_record_rejects_residual_source_rows() {
-    let (report, plan) = seeded_report(2);
-    let progress = full_progress(&plan);
-    let clean_destination = vec![d(1, "source-1", true), d(2, "source-2", true)];
-    for residual in [1_u64, 5] {
-        let observed = PostPurgeObservation {
-            remaining_source_rows: residual,
-            destination: clean_destination.clone(),
-        };
-        assert!(
-            verify_post_purge(&report, &progress, &observed).is_err(),
-            "any residual source row must fail the absence predicate"
-        );
-    }
-}
-
-#[test]
-fn post_purge_record_rejects_a_destination_that_lost_a_copy() {
-    let (report, plan) = seeded_report(3);
-    let progress = full_progress(&plan);
-
-    let lost_content = PostPurgeObservation {
-        remaining_source_rows: 0,
-        destination: vec![d(1, "source-1", true), d(3, "source-3", true)],
-    };
-    assert!(
-        verify_post_purge(&report, &progress, &lost_content).is_err(),
-        "a destination that no longer holds a verified copy must fail"
-    );
-
-    let lost_vector = PostPurgeObservation {
-        remaining_source_rows: 0,
-        destination: vec![
-            d(1, "source-1", true),
-            d(2, "source-2", false),
-            d(3, "source-3", true),
-        ],
-    };
-    assert!(
-        verify_post_purge(&report, &progress, &lost_vector).is_err(),
-        "a destination that lost a vector must fail referential integrity"
-    );
-}
-
-#[test]
-fn post_purge_record_rejects_incomplete_or_foreign_progress() {
-    let (report, plan) = seeded_report(2);
-    let observed = PostPurgeObservation {
-        remaining_source_rows: 0,
-        destination: vec![d(1, "source-1", true), d(2, "source-2", true)],
-    };
-
-    let mut partial = PurgeProgress::new(&plan).expect("progress");
-    partial
-        .record_applied(&plan, &[1])
-        .expect("first candidate");
-    assert!(
-        verify_post_purge(&report, &partial, &observed).is_err(),
-        "an incomplete purge run must not produce a post-run record"
-    );
-
-    let other = PurgeProgress::new(&plan).expect("progress");
-    assert!(
-        verify_post_purge(&report, &other, &observed).is_err(),
-        "a run that applied nothing must not produce a post-run record"
-    );
-}
-
-#[test]
-fn record_applied_rejects_unknown_duplicate_and_out_of_order_ids() {
-    let (_report, plan) = seeded_report(3);
-    let mut progress = PurgeProgress::new(&plan).expect("progress");
-
-    assert!(
-        progress.record_applied(&plan, &[99]).is_err(),
-        "a candidate id that is not in the plan must be refused"
-    );
-    assert!(
-        progress.record_applied(&plan, &[1, 2, 2]).is_err(),
-        "a repeated id within one batch must be refused"
-    );
-    assert!(
-        progress.record_applied(&plan, &[2]).is_err(),
-        "skipping the next candidate must be refused on resume"
-    );
-    assert!(
-        progress.record_applied(&plan, &[]).is_err(),
-        "an empty batch must be refused"
-    );
-
-    progress
-        .record_applied(&plan, &[1, 2])
-        .expect("exact prefix");
-    assert!(
-        progress.record_applied(&plan, &[1]).is_err(),
-        "re-applying an already-applied id must be refused, not double counted"
-    );
-    assert_eq!(progress.next_batch(8), vec![3]);
-    progress
-        .record_applied(&plan, &[3])
-        .expect("final candidate");
-    assert!(progress.is_complete());
-    assert!(progress.next_batch(8).is_empty());
-}
-
-#[test]
-fn progress_round_trips_so_an_interrupted_run_can_resume() {
-    let (_report, plan) = seeded_report(4);
-    let mut progress = PurgeProgress::new(&plan).expect("progress");
-    let path = temp_path("progress");
-    write_progress(&path, &progress).expect("write initial progress");
-    assert_eq!(
-        read_progress(&path).expect("read initial progress"),
-        progress
-    );
-
-    progress
-        .record_applied(&plan, &[1, 2])
-        .expect("first batch");
-    write_progress(&path, &progress).expect("atomically replace progress");
-    let resumed = read_progress(&path).expect("read updated progress");
-    assert_eq!(resumed, progress);
-    assert_eq!(resumed.next_batch(2), vec![3, 4]);
-
-    let mut foreign = resumed.clone();
-    foreign.format = "atlas-remediation-purge-progress/v0".to_string();
-    let foreign_path = temp_path("foreign-progress");
-    std::fs::write(
-        &foreign_path,
-        serde_json::to_vec(&foreign).expect("serialize foreign record"),
-    )
-    .expect("write foreign record");
-    assert!(
-        read_progress(&foreign_path).is_err(),
-        "a foreign progress format must be refused"
-    );
-    let _ = std::fs::remove_file(&path);
-    let _ = std::fs::remove_file(&foreign_path);
-}
-
-proptest::proptest! {
-    #[test]
-    fn emitted_batches_partition_the_candidate_set_exactly(
-        count in 1usize..24,
-        batch_size in 1usize..8,
-    ) {
-        let (_report, plan) = seeded_report(count);
-        let mut progress = PurgeProgress::new(&plan).expect("progress");
-        let mut applied = Vec::new();
-        while !progress.is_complete() {
-            let batch = progress.next_batch(batch_size);
-            prop_assert!(!batch.is_empty(), "a live run always has a next batch");
-            progress.record_applied(&plan, &batch).expect("the next batch is the exact prefix");
-            applied.extend(batch);
-        }
-        prop_assert_eq!(applied, plan.candidate_source_ids.clone());
-        prop_assert_eq!(progress.applied_source_ids.len(), count);
-    }
 }

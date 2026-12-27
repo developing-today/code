@@ -25,7 +25,7 @@ pub struct DurableWriteError {
 impl DurableWriteError {
     /// The failure stage, allowing callers to reconcile post-rename state.
     #[must_use]
-    pub const fn stage(&self) -> WriteStage {
+    pub fn stage(&self) -> WriteStage {
         self.stage
     }
 }
@@ -65,14 +65,14 @@ pub fn write_durable_with_parent_sync(
     let dir = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+        .unwrap_or(Path::new("."));
     sync_parent(dir).map_err(|source| DurableWriteError {
         stage: WriteStage::AfterRename,
         source,
     })
 }
 
-const fn before_rename(source: io::Error) -> DurableWriteError {
+fn before_rename(source: io::Error) -> DurableWriteError {
     DurableWriteError {
         stage: WriteStage::BeforeRename,
         source,

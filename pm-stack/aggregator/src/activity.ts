@@ -35,7 +35,6 @@
 // describes exactly what that bounded source can and cannot represent.
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { esc } from "./esc.ts";
 import { type EventsStore, MAX_SOURCE_LINK_LENGTH } from "./events.ts";
 import type { TierItem } from "./model.ts";
 import { isIsoDate, isNonNegative } from "./validate.ts";
@@ -652,7 +651,6 @@ export class IngestionStore {
     const failedIds: string[] = [];
     const rejectedLinkIds: string[] = [];
     let dirty = false;
-    const touchedCheckpoints = new Set<SourceCheckpoint>();
     // A replay batch may contain thousands of deliveries; build each persisted
     // seen list's lookup index once instead of rescanning it for every delivery.
     // A singleton stays on the scan path without allocating an unused index.
@@ -683,7 +681,7 @@ export class IngestionStore {
       if (seenCounts ? seenCounts.has(d.sourceId) : seen.includes(d.sourceId)) {
         duplicates++;
         cp.duplicates++;
-        touchedCheckpoints.add(cp);
+        cp.updatedAt = new Date().toISOString();
         dirty = true;
         continue;
       }
@@ -739,16 +737,11 @@ export class IngestionStore {
       cp.deliveries++;
       cp.lastSourceId = d.sourceId;
       if (!cp.lastEventAt || Date.parse(d.at) >= Date.parse(cp.lastEventAt)) cp.lastEventAt = d.at;
-      touchedCheckpoints.add(cp);
+      cp.updatedAt = new Date().toISOString();
       ingested++;
       dirty = true;
     }
-    if (dirty) {
-      // Checkpoints persist once per batch, so format their shared timestamp once too.
-      const updatedAt = new Date().toISOString();
-      for (const cp of touchedCheckpoints) cp.updatedAt = updatedAt;
-      await this.persist();
-    }
+    if (dirty) await this.persist();
     return { ingested, duplicates, failed, failedIds, rejectedLinkIds };
   }
 
@@ -894,6 +887,14 @@ export function createWatchdogGapSyncQueue(): (
 }
 
 // -- rendering ---------------------------------------------------------------
+
+function esc(s: unknown): string {
+  return String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
 /** Render gap records for the /events page: a gap is a hole in the
  *  history, stated as one — never smoothed into apparent coverage. */

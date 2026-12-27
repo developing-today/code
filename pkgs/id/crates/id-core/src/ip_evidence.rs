@@ -36,9 +36,7 @@ use crate::residency::PrivacyClass;
 
 /// Upper bound on any raw-IP retention window (design §4.1: retention
 /// is bounded and auditable; §4's default is connection lifetime plus
-/// a bounded window).
-///
-/// One day is the framework ceiling, not a
+/// a bounded window). One day is the framework ceiling, not a
 /// recommendation.
 pub const MAX_RAW_RETENTION_SECS: u64 = 24 * 60 * 60;
 
@@ -85,9 +83,7 @@ pub struct IpObservation {
 
 /// A verdict derived from one observation path: the country/region a
 /// lookup assigns the address, and whether it falls inside the
-/// boundary a declaration cares about.
-///
-/// Either may be absent when the
+/// boundary a declaration cares about. Either may be absent when the
 /// lookup cannot say.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IpVerdict {
@@ -127,16 +123,14 @@ pub enum IpEvidence {
 
 impl IpEvidence {
     /// Whether this evidence is a usable verdict.
-    pub const fn is_known(&self) -> bool {
-        matches!(self, Self::Known(_))
+    pub fn is_known(&self) -> bool {
+        matches!(self, IpEvidence::Known(_))
     }
 }
 
 /// The signals one observation yields under a trust configuration:
 /// the socket-peer's verdict always (unless relayed), plus the
-/// forwarded verdict only when the peer is a trusted proxy.
-///
-/// The
+/// forwarded verdict only when the peer is a trusted proxy. The
 /// lookup is caller-supplied — this layer decides *which* addresses
 /// may speak, never what a lookup says about them.
 pub fn signals_for(
@@ -148,10 +142,10 @@ pub fn signals_for(
         return Vec::new();
     }
     let mut signals = vec![lookup(observation.socket_ip)];
-    if let Some(forwarded) = observation.forwarded_for
-        && trust.trusts(&observation.socket_ip)
-    {
-        signals.push(lookup(forwarded));
+    if let Some(forwarded) = observation.forwarded_for {
+        if trust.trusts(&observation.socket_ip) {
+            signals.push(lookup(forwarded));
+        }
     }
     signals
 }
@@ -234,7 +228,7 @@ fn verdict_only(evidence: IpEvidence) -> IpEvidence {
             }),
             None => IpEvidence::Unknown(IpUnknownReason::LookupEmpty),
         },
-        unknown @ IpEvidence::Unknown(_) => unknown,
+        unknown => unknown,
     }
 }
 
@@ -333,9 +327,7 @@ pub enum AccessKind {
 }
 
 /// What a declaration chooses to do when IP evidence contradicts it
-/// (design §4.3): `warn` or a reversible `step-up`.
-///
-/// There is
+/// (design §4.3): `warn` or a reversible `step-up`. There is
 /// deliberately no deny/quarantine choice — IP alone cannot choose
 /// one, so the type does not offer one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -355,9 +347,7 @@ pub enum IpPostureError {
     MissingContradictionChoice,
 }
 
-/// The outcome of judging IP evidence beside a declaration.
-///
-/// Note what
+/// The outcome of judging IP evidence beside a declaration. Note what
 /// is absent: no variant denies or quarantines. `NotSatisfied` is the
 /// evidence failing to *grant* new access under a scoped policy
 /// (acceptance, #7784) — a property of the policy's evidence
@@ -395,7 +385,7 @@ pub enum IpOutcome {
 ///   never satisfies an evidence requirement.
 /// - IP evidence unknown: new access under a scoped policy is not
 ///   satisfied by it; existing access is untouched.
-pub const fn judge(
+pub fn judge(
     declaration_admits: Option<bool>,
     declaration_boundary: Option<bool>,
     evidence: &IpEvidence,
@@ -443,7 +433,7 @@ mod tests {
 
     fn verdict(country: &str, inside: bool) -> IpVerdict {
         IpVerdict {
-            country: Some(country.to_owned()),
+            country: Some(country.to_string()),
             region: None,
             inside_boundary: Some(inside),
         }
@@ -483,7 +473,7 @@ mod tests {
         // now both signals speak, they disagree, and the result is
         // unknown — not the header's claim and not the socket's.
         let mut trust = ForwardTrust::default();
-        trust.trusted_proxies.insert("192.0.2.1".to_owned());
+        trust.trusted_proxies.insert("192.0.2.1".to_string());
         let o = obs(ip(192, 0, 2, 1), Some(ip(10, 1, 2, 3)), false);
         let evidence = resolve_evidence(Some(&o), &trust, &lookup);
         assert_eq!(
@@ -495,7 +485,7 @@ mod tests {
     #[test]
     fn trusted_forwarded_for_that_agrees_is_the_verdict() {
         let mut trust = ForwardTrust::default();
-        trust.trusted_proxies.insert("192.0.2.1".to_owned());
+        trust.trusted_proxies.insert("192.0.2.1".to_string());
         let o = obs(ip(192, 0, 2, 1), Some(ip(198, 51, 100, 7)), false);
         let evidence = resolve_evidence(Some(&o), &trust, &lookup);
         assert_eq!(evidence, IpEvidence::Known(verdict("DE", false)));
@@ -742,7 +732,7 @@ mod tests {
         // the boundary verdict alone, never country/region.
         let o = obs(ip(192, 0, 2, 1), None, false);
         let mut v = verdict("DE", false);
-        v.region = Some("Bavaria".to_owned());
+        v.region = Some("Bavaria".to_string());
         let r = retain(IpEvidence::Known(v.clone()), Some(&o), true, None).unwrap();
         assert_eq!(r.privacy_class, PrivacyClass::VerdictOnly);
         let IpEvidence::Known(stripped) = &r.evidence else {
@@ -800,8 +790,8 @@ mod tests {
         // policy as if the boundary had been judged.
         let o = obs(ip(192, 0, 2, 1), None, false);
         let geo_only = IpVerdict {
-            country: Some("DE".to_owned()),
-            region: Some("Bavaria".to_owned()),
+            country: Some("DE".to_string()),
+            region: Some("Bavaria".to_string()),
             inside_boundary: None,
         };
         let r = retain(IpEvidence::Known(geo_only), Some(&o), true, None).unwrap();
@@ -843,7 +833,7 @@ mod tests {
         let mut trust = ForwardTrust::default();
         trust
             .trusted_proxies
-            .insert("2001:0db8:0000:0000:0000:0000:0000:0001".to_owned());
+            .insert("2001:0db8:0000:0000:0000:0000:0000:0001".to_string());
         let socket: IpAddr = "2001:db8::1".parse().unwrap();
         assert!(trust.trusts(&socket));
         // The forwarded signal now joins and, disagreeing, makes the

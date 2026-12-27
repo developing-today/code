@@ -3,10 +3,6 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
 source ../roc-toolchain.sh
-# ABI reference: builds `./main.roc` against `../roc-world/platform.roc`
-# (via `../roc-world/build-host.sh`) as an import-free Wasm32 module
-# implementing `../roc-world/ABI.md` (16 `plaza_*` exports + linear
-# `memory`, `plaza_abi_version() -> 1`).
 
 if [ -z "${WASM_TOOLS:-}" ]; then
   if command -v wasm-tools >/dev/null 2>&1; then
@@ -34,7 +30,7 @@ if [ -z "${WASM_OPT:-}" ]; then
   fi
 fi
 
-(cd ../roc-world && bash ./build-host.sh >/dev/null)
+(cd ../roc-world && ./build-host.sh >/dev/null)
 "$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=burrow.wasm
 
 # Same size discipline as roc-grid: optimize, strip DWARF, keep the name section

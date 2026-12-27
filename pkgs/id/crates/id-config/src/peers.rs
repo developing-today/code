@@ -64,24 +64,6 @@ impl PeerClass {
             Self::Unknown => "unknown",
         }
     }
-
-    /// Returns `true` when this peer has no configured trust (`PeerClass::Unknown`).
-    #[must_use]
-    pub const fn is_unknown(self) -> bool {
-        matches!(self, Self::Unknown)
-    }
-
-    /// Returns `true` when this peer class may accept inbound peer-originated data.
-    #[must_use]
-    pub const fn allows_inbound(self) -> bool {
-        matches!(self, Self::FullyTrusted | Self::AcceptSignedFrom)
-    }
-
-    /// Returns `true` when this peer class may send outbound data.
-    #[must_use]
-    pub const fn allows_outbound(self) -> bool {
-        matches!(self, Self::FullyTrusted | Self::SendOnly)
-    }
 }
 
 /// An operation a peer entry may grant (record §3.2, the #9141 matrix
@@ -117,12 +99,6 @@ impl PeerOperation {
             Self::Relay => "relay",
         }
     }
-
-    /// Returns `true` when this operation is [`PeerOperation::Relay`].
-    #[must_use]
-    pub const fn is_relay(self) -> bool {
-        matches!(self, Self::Relay)
-    }
 }
 
 /// A per-operation override on one peer (record §3.3). Only the adapter
@@ -139,14 +115,6 @@ pub struct OperationOverride {
     /// within `1 ..= PER_PEER_TIMEOUT_MS_LIMIT`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
-}
-
-impl OperationOverride {
-    /// Returns `true` when neither an adapter nor a timeout override is set.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.adapter.is_none() && self.timeout_ms.is_none()
-    }
 }
 
 /// One peer relationship (record §3.2).
@@ -173,12 +141,10 @@ pub struct PeerEntry {
     /// Monotonic per-peer policy version (#9141 §2). Required.
     pub policy_version: u64,
     /// RFC 3339 instant the policy comes into force, if bounded.
-    /// Fractional seconds are preserved exactly, with no precision limit.
     #[serde(default)]
     pub valid_from: Option<String>,
     /// RFC 3339 instant the policy stops being in force, if bounded. Must
-    /// be after `valid_from` when both are set. Fractional seconds are
-    /// preserved exactly, with no precision limit.
+    /// be after `valid_from` when both are set.
     #[serde(default)]
     pub expires_at: Option<String>,
     /// Per-peer timeout in milliseconds (record §7.2), within
@@ -197,35 +163,6 @@ pub struct PeerEntry {
 }
 
 impl PeerEntry {
-    /// Returns `true` when `operation` is granted by this peer entry.
-    #[must_use]
-    pub fn grants(&self, operation: PeerOperation) -> bool {
-        self.operations.contains(&operation)
-    }
-
-    /// Returns `true` when either `valid_from` or `expires_at` bounds this peer policy.
-    #[must_use]
-    pub const fn has_validity_window(&self) -> bool {
-        self.valid_from.is_some() || self.expires_at.is_some()
-    }
-
-    /// Number of per-operation overrides configured on this peer entry.
-    #[must_use]
-    pub fn override_count(&self) -> usize {
-        self.overrides.len()
-    }
-
-    /// Effective timeout in milliseconds for `operation`, falling back from the
-    /// per-operation override to the per-peer timeout to `fanout_default_ms`.
-    #[must_use]
-    pub fn effective_timeout_ms(&self, operation: PeerOperation, fanout_default_ms: u64) -> u64 {
-        self.overrides
-            .get(&operation)
-            .and_then(|over| over.timeout_ms)
-            .or(self.timeout_ms)
-            .unwrap_or(fanout_default_ms)
-    }
-
     /// Check this entry on its own: identity, scope, class consistency,
     /// validity window and timeout.
     fn validate(&self) -> Result<(), ConfigError> {
@@ -337,11 +274,7 @@ impl PeerEntry {
         }
     }
 
-    fn instant(
-        &self,
-        field: &'static str,
-        text: Option<&str>,
-    ) -> Result<Option<PeerInstant>, ConfigError> {
+    fn instant(&self, field: &'static str, text: Option<&str>) -> Result<Option<i64>, ConfigError> {
         text.map(|text| {
             parse_rfc3339(text).ok_or_else(|| ConfigError::InvalidPeerInstant {
                 peer_id: self.peer_id.clone(),
@@ -384,31 +317,10 @@ pub(crate) fn resolved(peers: &[PeerEntry]) -> Vec<PeerEntry> {
     out
 }
 
-/// Exact decimal instant. The fraction contains only digits, with trailing
-/// zeroes removed, so lexicographic ordering agrees with numeric ordering.
-/// Seconds are floor seconds, including for instants before the Unix epoch.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct PeerInstant {
-    seconds: i128,
-    fraction: String,
-}
-
-impl PeerInstant {
-    pub(crate) fn from_unix_nanos(nanos: i128) -> Self {
-        Self {
-            seconds: nanos.div_euclid(1_000_000_000),
-            fraction: format!("{:09}", nanos.rem_euclid(1_000_000_000))
-                .trim_end_matches('0')
-                .to_owned(),
-        }
-    }
-}
-
-/// An exact RFC 3339 date-time
+/// Seconds since the Unix epoch for an RFC 3339 date-time
 /// (`YYYY-MM-DDTHH:MM:SS[.fraction](Z|+HH:MM|-HH:MM)`), or `None` if the
-/// text is not one. Arbitrarily long fractions are compared as decimal
-/// digits: they are never truncated or rounded to floating point.
-pub(crate) fn parse_rfc3339(text: &str) -> Option<PeerInstant> {
+/// text is not one. The fraction is checked and dropped.
+fn parse_rfc3339(text: &str) -> Option<i64> {
     let bytes = text.as_bytes();
     if bytes.len() < 20 || !text.is_ascii() {
         return None;
@@ -434,13 +346,11 @@ pub(crate) fn parse_rfc3339(text: &str) -> Option<PeerInstant> {
         return None;
     }
     let mut rest = &text[19..];
-    let mut fraction_digits = String::new();
     if let Some(fraction) = rest.strip_prefix('.') {
         let digits = fraction.bytes().take_while(u8::is_ascii_digit).count();
         if digits == 0 {
             return None;
         }
-        fraction_digits = fraction[..digits].trim_end_matches('0').to_owned();
         rest = &fraction[digits..];
     }
     let offset = match rest {
@@ -469,10 +379,7 @@ pub(crate) fn parse_rfc3339(text: &str) -> Option<PeerInstant> {
         }
     };
     let days = days_from_civil(year, month, day);
-    Some(PeerInstant {
-        seconds: i128::from(days * 86_400 + hour * 3600 + minute * 60 + second - offset),
-        fraction: fraction_digits,
-    })
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second - offset)
 }
 
 const fn is_leap_year(year: i64) -> bool {
@@ -502,33 +409,21 @@ const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{PeerInstant, parse_rfc3339};
-
-    fn nanos(value: i128) -> Option<PeerInstant> {
-        Some(PeerInstant::from_unix_nanos(value))
-    }
+    use super::parse_rfc3339;
 
     #[test]
     fn rfc3339_instants() {
-        // Oracle: known Unix epoch values, including the exact fractional part.
-        assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), nanos(0));
-        assert_eq!(
-            parse_rfc3339("2000-03-01T00:00:00Z"),
-            nanos(951_868_800_000_000_000)
-        );
+        assert_eq!(parse_rfc3339("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_rfc3339("2000-03-01T00:00:00Z"), Some(951_868_800));
         assert_eq!(
             parse_rfc3339("2026-11-25T06:00:00.123Z"),
-            nanos(1_795_586_400_123_000_000)
+            Some(1_795_586_400)
         );
         assert_eq!(
             parse_rfc3339("2026-11-25T07:30:00+01:30"),
             parse_rfc3339("2026-11-25T06:00:00Z")
         );
-        assert_eq!(
-            parse_rfc3339("2024-02-29T00:00:00Z"),
-            nanos(1_709_164_800_000_000_000)
-        );
-        assert_eq!(parse_rfc3339("1969-12-31T23:59:59.9Z"), nanos(-100_000_000));
+        assert_eq!(parse_rfc3339("2024-02-29T00:00:00Z"), Some(1_709_164_800));
         for bad in [
             "",
             "2026-11-25",
@@ -544,59 +439,5 @@ mod tests {
         ] {
             assert_eq!(parse_rfc3339(bad), None, "{bad:?}");
         }
-    }
-
-    #[test]
-    fn peer_policy_observability_helpers() {
-        use super::{OperationOverride, PeerClass, PeerEntry, PeerOperation};
-        use std::collections::BTreeMap;
-
-        assert!(PeerClass::Unknown.is_unknown());
-        assert!(!PeerClass::Unknown.allows_inbound());
-        assert!(!PeerClass::Unknown.allows_outbound());
-        assert!(PeerClass::FullyTrusted.allows_inbound());
-        assert!(PeerClass::FullyTrusted.allows_outbound());
-        assert!(!PeerClass::SendOnly.allows_inbound());
-        assert!(PeerClass::SendOnly.allows_outbound());
-        assert!(PeerClass::AcceptSignedFrom.allows_inbound());
-        assert!(!PeerClass::AcceptSignedFrom.allows_outbound());
-
-        assert!(PeerOperation::Relay.is_relay());
-        assert!(!PeerOperation::SyncSend.is_relay());
-
-        assert!(OperationOverride::default().is_empty());
-        let custom_override = OperationOverride {
-            adapter: None,
-            timeout_ms: Some(1500),
-        };
-        assert!(!custom_override.is_empty());
-
-        let mut overrides = BTreeMap::new();
-        overrides.insert(PeerOperation::QueryOut, custom_override);
-        let entry = PeerEntry {
-            peer_id: "peer-1".to_owned(),
-            class: PeerClass::FullyTrusted,
-            operations: vec![PeerOperation::SyncSend, PeerOperation::QueryOut],
-            relay_granted: false,
-            scope: None,
-            policy_version: 1,
-            valid_from: Some("2026-01-01T00:00:00Z".to_owned()),
-            expires_at: None,
-            timeout_ms: Some(3000),
-            priority: Some(1),
-            overrides,
-        };
-        assert!(entry.grants(PeerOperation::SyncSend));
-        assert!(!entry.grants(PeerOperation::Relay));
-        assert!(entry.has_validity_window());
-        assert_eq!(entry.override_count(), 1);
-        assert_eq!(
-            entry.effective_timeout_ms(PeerOperation::QueryOut, 5000),
-            1500
-        );
-        assert_eq!(
-            entry.effective_timeout_ms(PeerOperation::SyncSend, 5000),
-            3000
-        );
     }
 }

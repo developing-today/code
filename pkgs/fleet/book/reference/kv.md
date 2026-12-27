@@ -30,7 +30,7 @@ placement (see `namespace` below).
   cache) and writes by compare-and-swap against the head it read, or
   against `--expect VERSION`. A moved head is a typed `conflict`
   (exit 1) whose proposed value central keeps. The central store is
-  `FLEET_KV_URL` with a bearer token in the file named by
+  `FLEET_KV_URL` with a bearer <redacted> in the file named by
   `FLEET_KV_TOKEN_FILE`; without them `--global` and `sync` exit 69
   with `central_not_configured`, before the local store is opened.
 
@@ -176,29 +176,6 @@ policy epoch, and refuses to change shared to private or back
 (`namespace_scope_change`). `--global-flag` marks NS as global (a
 designation only). Hosts see a change after their next
 `fleet kv sync`.
-
-## fleet kv grant
-
-```
-fleet kv grant list GROUP
-fleet kv grant revoke GROUP DB NS
-```
-
-Operator verbs over a group's central grants; they need the central
-store and an admin credential (the hosted door's kv-admin role) and
-never open a local store. `list` prints one line per grant row:
-`GROUP<TAB>DB<TAB>NS<TAB>OPS<TAB>EPOCH`, where OPS is a
-comma-separated subset of `read,write,delete`. A group with no grant
-rows is refused with `unknown_group` (fail-closed: no grant, no group
-database). `revoke` removes GROUP's grant for NS in DB and prints
-`revoked group=GROUP database=DB namespace=NS`; an ungranted
-namespace refuses `namespace_not_granted`, and revoking the group's
-last grant dissolves the group. Grant admission is unavailable until
-the hosted tenancy directory can prove current group membership for the
-authenticated binding ID and verify namespace ownership. The raw
-`grants.upsert` statement is refused by the hosted door with
-`kv_membership_unavailable`, even for `kv-admin`; admin role alone is
-not membership proof. (#19892)
 
 ## fleet kv blob
 
