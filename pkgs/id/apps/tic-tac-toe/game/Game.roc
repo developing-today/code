@@ -72,6 +72,12 @@ Model : {
     penalty_o : U64,
     series_x : U64,
     series_o : U64,
+    ## Package-owned receipt for the most recent restore/update. These
+    ## fields are deliberately absent from T2/T3 snapshots: they report
+    ## whether the signed-turn host may trust this transition, not game
+    ## progress that should survive a restore.
+    restore_valid : Bool,
+    last_turn_accepted : Bool,
 }
 
 Game := {}.{
@@ -111,6 +117,8 @@ build = |board, plays, winner, x_wins, o_wins, draws, round, starter, mode, cham
     penalty_o: penalty_o,
     series_x: series_x,
     series_o: series_o,
+    restore_valid: Bool.True,
+    last_turn_accepted: Bool.False,
 }
 
 init : U64 -> Model
@@ -153,9 +161,19 @@ cap9 = |n| if n > 9 9 else n
 min_u64 : U64, U64 -> U64
 min_u64 = |a, b| if a < b a else b
 
+## The signed-game host uses this package-owned receipt to distinguish a
+## single accepted duo move from hints, controls, CPU turns, and no-ops.
+## Ordinary UI commands still use the same update interface and behavior.
 update : Model, U64, Str -> Model
-update = |model, _pid, ev| {
+update = |model, pid, ev| {
     trimmed = RocText.trim(ev)
+    updated = update_game(model, pid, trimmed)
+    accepted = move_of(trimmed) <= 8 and model.mode == "duo" and updated.mode == "duo" and updated.board != model.board and updated.plays == model.plays + 1
+    { ..updated, restore_valid: model.restore_valid, last_turn_accepted: accepted }
+}
+
+update_game : Model, U64, Str -> Model
+update_game = |model, _pid, trimmed| {
     word = lower_ascii(trimmed)
     if is_reset(word) {
         # Fresh match, keeping the cpu/duo setup and the series record
@@ -668,6 +686,15 @@ records = |model| encode_or_crash(
         { key: "hint_cell", value: RocJson.Number(hint_cell_or_none(model).to_str()) },
         { key: "danger", value: RocJson.Number(danger_flag(model).to_str()) },
         {
+            key: "signed_turn",
+            value: RocJson.Object([
+                { key: "version", value: RocJson.Number("1") },
+                { key: "snapshot_valid", value: RocJson.Bool(model.restore_valid) },
+                { key: "next_mark", value: RocJson.String(turn_mark(model)) },
+                { key: "accepted", value: RocJson.Bool(model.last_turn_accepted) },
+            ]),
+        },
+        {
             key: "app_result",
             value: RocJson.Object([
                 { key: "app_id", value: RocJson.String("tic-tac-toe") },
@@ -730,14 +757,17 @@ restore = |text| {
     } else if len == 24 {
         restore_t3(text, bytes)
     } else {
-        init(0)
+        invalid_restore
     }
 }
+
+invalid_restore : Model
+invalid_restore = { ..init(0), restore_valid: Bool.False }
 
 restore_legacy : List(U8) -> Model
 restore_legacy = |cells|
     if !board_ok(cells, "X") or !winner_reachable(cells, "X") {
-        init(0)
+        invalid_restore
     } else {
         win = winner_of(cells)
         marks = count_mark(cells, x_mark) + count_mark(cells, o_mark)
@@ -753,7 +783,7 @@ restore_t2 = |text, bytes| {
     if prefix_ok {
         restore_match(text, bytes, digit_at(bytes, 13), digit_at(bytes, 14), cell_at(bytes, 15), cell_at(bytes, 16), 0, 0, 0, 0)
     } else {
-        init(0)
+        invalid_restore
     }
 }
 
@@ -765,7 +795,7 @@ restore_t3 = |text, bytes| {
     if prefix_ok {
         restore_match(text, bytes, two_digit_at(bytes, 13), two_digit_at(bytes, 15), cell_at(bytes, 17), cell_at(bytes, 18), penalty_x, penalty_o, digit_at(bytes, 22), digit_at(bytes, 23))
     } else {
-        init(0)
+        invalid_restore
     }
 }
 
@@ -804,9 +834,9 @@ restore_match = |text, bytes, draws, round, starter_byte, mode_byte, penalty_x, 
     if shape_ok and digits_ok and match_ok and board_ok(cells, starter) and winner_reachable(cells, starter) {
         champion = if x_wins == 3 "X" else if o_wins == 3 "O" else ""
         restored = build(bytes_to_str(cells, "---------"), marks, win, x_wins, o_wins, draws, round, starter, mode, champion, "", penalty_x, penalty_o, series_x, series_o)
-        if snapshot(restored) == text restored else init(0)
+        if snapshot(restored) == text restored else invalid_restore
     } else {
-        init(0)
+        invalid_restore
     }
 }
 
@@ -1061,7 +1091,11 @@ win_seq = List.fold(["0", "3", "1", "4", "2"], init(0), |m, mv| update(m, 1, mv)
 expect win_seq.winner == "X" and win_seq.plays == 5 and win_seq.board == "XXXOO----" and win_seq.x_wins == 1 and win_seq.champion == ""
 expect update(win_seq, 1, "5").plays == 5
 expect update(win_seq, 1, "reset").board == "---------" and update(win_seq, 1, "reset").x_wins == 0 and update(win_seq, 1, "reset").series_x == 1 and Str.contains(view(update(win_seq, 1, "reset")), "concedes the match to X")
-expect restore("<<<malformed-not-json-snapshot>>>") == init(0)
+expect {
+    fresh = init(0)
+    malformed = restore("<<<malformed-not-json-snapshot>>>")
+    !malformed.restore_valid and snapshot(malformed) == snapshot(fresh)
+}
 expect Str.contains(records(win_seq), "\"result_kind\":\"match\"")
 expect Str.contains(records(win_seq), "\"outcome\":\"X\"")
 expect view(win_seq) == "XXXOO----  plays=5 winner=X\nx | x | x\nO | O | -\n- | - | -\nMATCH X 1 - 0 O  draws 0  round 1  first to 3  mode duo  series X 0 - 0 O\nGOAL first to 3  POINTS X 100 - 0 O  GRADE X - O -  LEVEL 1\nRound to X — N for next round\nButtons: [Next] [Reset]"
@@ -1134,8 +1168,10 @@ expect {
     and cpu_next.plays == 1
 }
 
-# Snapshot roundtrip mid-match, with the exact T2 text pinned.
-expect snapshot(round2_open) == "T2----O----1002OD" and restore(snapshot(round2_open)) == round2_open
+# Snapshot roundtrip mid-match, with the exact T2 text pinned. The
+# signed-turn receipt is transient, so compare the durable snapshot after
+# restore instead of the whole in-memory model.
+expect snapshot(round2_open) == "T2----O----1002OD" and snapshot(restore(snapshot(round2_open))) == snapshot(round2_open)
 
 # Legacy 9-character boards restore as round 1 of a duo match, scoring
 # the winner or the draw.
@@ -1159,7 +1195,50 @@ expect {
 # Impossible boards and match states restore to a fresh match: both
 # sides holding a line, mark counts no starter could produce, both
 # scores at 3, and scores that do not account for the finished rounds.
-expect restore("XXXOOO---") == init(0) and restore("XX-------") == init(0) and restore("T2OOOXX----3306OD") == init(0) and restore("T2---------1001XD") == init(0)
+expect {
+    fresh_snapshot = snapshot(init(0))
+    invalid_legacy_both_win = restore("XXXOOO---")
+    invalid_legacy_parity = restore("XX-------")
+    invalid_t2_board = restore("T2OOOXX----3306OD")
+    invalid_t2_rounds = restore("T2---------1001XD")
+    !invalid_legacy_both_win.restore_valid
+    and snapshot(invalid_legacy_both_win) == fresh_snapshot
+    and !invalid_legacy_parity.restore_valid
+    and snapshot(invalid_legacy_parity) == fresh_snapshot
+    and !invalid_t2_board.restore_valid
+    and snapshot(invalid_t2_board) == fresh_snapshot
+    and !invalid_t2_rounds.restore_valid
+    and snapshot(invalid_t2_rounds) == fresh_snapshot
+}
+
+# The signed-turn record is an explicit package-owned oracle: malformed
+# restore fallback is distinguishable from valid initial state, and only
+# a single accepted duo cell move consumes a signed turn.
+expect {
+    fresh = init(0)
+    malformed_legacy = restore("XX-------")
+    valid_legacy = restore("X--------")
+    moved = update(fresh, 1, "0")
+    tapped = update(fresh, 1, click_release("4", "0"))
+    hinted = update(fresh, 1, "Hint")
+    autoed = update(fresh, 1, "Auto")
+    reset = update(moved, 1, "Reset")
+    recovered_after_invalid = update(malformed_legacy, 1, "0")
+    Str.contains(records(fresh), "\"version\":1")
+    and Str.contains(records(fresh), "\"snapshot_valid\":true")
+    and Str.contains(records(fresh), "\"next_mark\":\"X\"")
+    and Str.contains(records(moved), "\"accepted\":true")
+    and Str.contains(records(moved), "\"next_mark\":\"O\"")
+    and Str.contains(records(tapped), "\"accepted\":true")
+    and Str.contains(records(malformed_legacy), "\"snapshot_valid\":false")
+    and snapshot(malformed_legacy) == snapshot(fresh)
+    and Str.contains(records(recovered_after_invalid), "\"snapshot_valid\":false")
+    and Str.contains(records(valid_legacy), "\"snapshot_valid\":true")
+    and snapshot(valid_legacy) == "T2X--------0001XD"
+    and !hinted.last_turn_accepted
+    and !autoed.last_turn_accepted
+    and !reset.last_turn_accepted
+}
 
 ## Pointer clicks (#18751): the click release on a board cell plays it, the
 ## press before it and any click off the board leave the game unchanged.
@@ -1434,4 +1513,22 @@ expect {
 # T3 encoding of a legacy state. Legacy T2 snapshots (including a
 # legacy champion) still round-trip byte-identically, and a long
 # draw-heavy match (10 draws, round 11) survives via T3.
-expect restore("T2---------1002XD") == init(0) and restore("T2XXXOO-O--1001XD") == init(0) and restore("T2---------3004OD") == init(0) and restore("T3---------000001XDP9000") == init(0) and restore("T3---------000001XDP0000") == init(0) and snapshot(restore("T2----O----1002OD")) == "T2----O----1002OD" and snapshot(restore("T2XXXOO----3003XD")) == "T2XXXOO----3003XD" and restore("T3---------001011XDP0000").round == 11 and restore("T3---------001011XDP0000").draws == 10 and snapshot(restore("T3---------001011XDP0000")) == "T3---------001011XDP0000"
+expect {
+    fresh_snapshot = snapshot(init(0))
+    wrong_round = restore("T2---------1002XD")
+    unreachable_winner = restore("T2XXXOO-O--1001XD")
+    impossible_score = restore("T2---------3004OD")
+    over_cap_penalty = restore("T3---------000001XDP9000")
+    noncanonical_t3 = restore("T3---------000001XDP0000")
+    long_draws = restore("T3---------001011XDP0000")
+    !wrong_round.restore_valid and snapshot(wrong_round) == fresh_snapshot
+    and !unreachable_winner.restore_valid and snapshot(unreachable_winner) == fresh_snapshot
+    and !impossible_score.restore_valid and snapshot(impossible_score) == fresh_snapshot
+    and !over_cap_penalty.restore_valid and snapshot(over_cap_penalty) == fresh_snapshot
+    and !noncanonical_t3.restore_valid and snapshot(noncanonical_t3) == fresh_snapshot
+    and snapshot(restore("T2----O----1002OD")) == "T2----O----1002OD"
+    and snapshot(restore("T2XXXOO----3003XD")) == "T2XXXOO----3003XD"
+    and long_draws.round == 11
+    and long_draws.draws == 10
+    and snapshot(long_draws) == "T3---------001011XDP0000"
+}
