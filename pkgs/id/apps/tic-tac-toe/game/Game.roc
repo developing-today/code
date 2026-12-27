@@ -167,14 +167,13 @@ min_u64 = |a, b| if a < b a else b
 update : Model, U64, Str -> Model
 update = |model, pid, ev| {
     trimmed = RocText.trim(ev)
-    updated = update_game(model, pid, ev)
+    updated = update_game(model, pid, trimmed)
     accepted = move_of(trimmed) <= 8 and model.mode == "duo" and updated.mode == "duo" and updated.board != model.board and updated.plays == model.plays + 1
     { ..updated, restore_valid: model.restore_valid, last_turn_accepted: accepted }
 }
 
 update_game : Model, U64, Str -> Model
-update_game = |model, _pid, ev| {
-    trimmed = RocText.trim(ev)
+update_game = |model, _pid, trimmed| {
     word = lower_ascii(trimmed)
     if is_reset(word) {
         # Fresh match, keeping the cpu/duo setup and the series record
@@ -758,17 +757,17 @@ restore = |text| {
     } else if len == 24 {
         restore_t3(text, bytes)
     } else {
-        invalid_restore(0)
+        invalid_restore
     }
 }
 
-invalid_restore : U64 -> Model
-invalid_restore = |_unused| { ..init(0), restore_valid: Bool.False }
+invalid_restore : Model
+invalid_restore = { ..init(0), restore_valid: Bool.False }
 
 restore_legacy : List(U8) -> Model
 restore_legacy = |cells|
     if !board_ok(cells, "X") or !winner_reachable(cells, "X") {
-        invalid_restore(0)
+        invalid_restore
     } else {
         win = winner_of(cells)
         marks = count_mark(cells, x_mark) + count_mark(cells, o_mark)
@@ -784,7 +783,7 @@ restore_t2 = |text, bytes| {
     if prefix_ok {
         restore_match(text, bytes, digit_at(bytes, 13), digit_at(bytes, 14), cell_at(bytes, 15), cell_at(bytes, 16), 0, 0, 0, 0)
     } else {
-        invalid_restore(0)
+        invalid_restore
     }
 }
 
@@ -796,7 +795,7 @@ restore_t3 = |text, bytes| {
     if prefix_ok {
         restore_match(text, bytes, two_digit_at(bytes, 13), two_digit_at(bytes, 15), cell_at(bytes, 17), cell_at(bytes, 18), penalty_x, penalty_o, digit_at(bytes, 22), digit_at(bytes, 23))
     } else {
-        invalid_restore(0)
+        invalid_restore
     }
 }
 
@@ -835,9 +834,9 @@ restore_match = |text, bytes, draws, round, starter_byte, mode_byte, penalty_x, 
     if shape_ok and digits_ok and match_ok and board_ok(cells, starter) and winner_reachable(cells, starter) {
         champion = if x_wins == 3 "X" else if o_wins == 3 "O" else ""
         restored = build(bytes_to_str(cells, "---------"), marks, win, x_wins, o_wins, draws, round, starter, mode, champion, "", penalty_x, penalty_o, series_x, series_o)
-        if snapshot(restored) == text restored else invalid_restore(0)
+        if snapshot(restored) == text restored else invalid_restore
     } else {
-        invalid_restore(0)
+        invalid_restore
     }
 }
 
