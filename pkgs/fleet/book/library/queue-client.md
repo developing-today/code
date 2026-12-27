@@ -5,7 +5,7 @@ and a secrets broker — and Cargo features are the walls between them.
 This chapter is about embedding the **client** surface: what the
 `client` feature turns on, how a verb call travels to the broker (the
 `call()` path), the argument-parsing helpers every verb is built on, the
-fallback module's feature gate, the three transport routes, and how token
+fallback module's feature gate, the two transport routes, and how token
 files are handled on each side.
 
 For the crate's place in the workspace, see [The crates](crates.md).
@@ -18,19 +18,17 @@ the operator's view.
 
 `fleet-queue`'s features, and the modules each one gates in `lib.rs`:
 
-| Feature          | Dependencies it adds                                                                                                               | Modules it gates                                |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
-| `client`         | `fleet-config`, `ureq`, `fleet-cert`, `rustls`, `rustls-pki-types`, `rusqlite`                                                     | `client`, `fallback`, `needs_user`, `placement` |
-| `queue-broker`   | `client`, plus `ring`, `chunked_transfer`, `ureq`, `fleet-config`, `libc`, `rusqlite`, `rustls`, `rustls-pki-types`, `x509-parser` | `queue_broker`, `turso_queue`                   |
-| `secrets-broker` | `chunked_transfer`, `fleet-cert`, `fleet-config`, `libc`, `ring`, `ureq`, `rustls`, `rustls-pki-types`, `x509-parser`              | `secrets_broker`                                |
+| Feature          | Dependencies it adds                                                   | Modules it gates                                |
+| ---------------- | ---------------------------------------------------------------------- | ----------------------------------------------- |
+| `client`         | `fleet-config`, `ureq`                                                 | `client`, `fallback`, `needs_drew`, `placement` |
+| `queue-broker`   | `client`, plus `tiny_http`, `ureq`, `fleet-config`, `libc`, `rusqlite` | `queue_broker`, `turso_queue`, `validate`       |
+| `secrets-broker` | `tiny_http`, `fleet-config`, `libc`                                    | `secrets_broker`                                |
 
-Either broker also gates `uds_http`, `bind_guard`, and internal `tcp_http` (`tiny_http` is a dev-dependency only, used by `turso_queue/hrana_double.rs`); `broker_tls`
-is gated on any of the three features; `disposition` and `validate`
-are each gated on `client` **or** `queue-broker` (the completion gate
-is needed on both sides, and the validation rules are shared by both
-surfaces). Unconditional modules include `backoff`, `bin_args`,
-`creation_outbox`, `lane_share`, `live_overlay`, `log`,
-`merge_intent`, `token_file`, `work` and `person_wait`.
+Either broker also gates `uds_http`; `disposition` is gated on
+`client` **or** `queue-broker` (the completion gate is needed on both
+sides). Unconditional modules include `backoff`, `bin_args`,
+`creation_outbox`, `log`, `merge_intent`, `token_file`, `work` and
+`person_wait`.
 
 Two consequences an embedder must internalise:
 
@@ -63,7 +61,7 @@ pub fn run(args: &[String]) -> i32   // fleet_queue::client::run
 
 `args` is the argument vector _after_ the domain name (`fleet queue
 <args…>` / `repo-queue <args…>`), and the return is the process exit
-code. Inside, `run` is one match over 45 verb names — the same 45 names
+code. Inside, `run` is one match over 40 verb names — the same 40 names
 the registry lists as the queue domain's subcommands — dispatching to a
 `cmd_<verb>` handler in the client modules (`commands_lifecycle.rs` for
 lifecycle verbs, `commands_query.rs` for query verbs, `fallback_stack.rs`
@@ -176,11 +174,8 @@ an embedder outside the crate uses `client::run`, not the helpers.
 ## Transport routes
 
 The client never touches the database and never fetches from Bitwarden.
-It POSTs JSON to the queue broker — which speaks Hrana/libSQL via
-`TursoBackend` to Cloudflare D1 `fleet-queue` through `d1-gateway` at
-`https://d1-gateway.developing-today.workers.dev/db/fleet-queue` — or to
-the peer `fleet-hosted` Worker door bound to the same D1 database via
-`QUEUE_D1`. Route selection, in order:
+It POSTs JSON to the queue broker, which is the only process that talks
+to the Turso store. Route selection, in order:
 
 ### 1. The direct route (on-laptop)
 
@@ -219,26 +214,7 @@ sibling `fleet` binary (`fleet proxy serve`) always wins; the Python
 `~/tools/laptop-agent-broker.py` is the fallback for standalone rollback
 builds — waits up to about 5 seconds for the socket, and retries once.
 
-### 3. The hosted-door route (the last leg)
-
-For seats with no tailnet route to the laptop broker, the fleet-hosted
-Worker is a peer front door onto the same queue (`POST /v1/queue/<verb>`,
-Bearer service token). It is selected only when explicitly configured —
-`REPO_QUEUE_HOSTED_URL`, else the file `~/.config/repo-queue/hosted-url`
-(the env value wins) — and only as the last leg: the direct and
-session-proxy transports keep priority where they answer (#17074). The
-door token is resolved by name from the secrets plane
-(`fleet.hosted-queue-token`); `REPO_QUEUE_HOSTED_TOKEN` is the env
-override. The door serves 60 verbs — the `HOSTED_QUEUE_VERBS` mirror of
-the Worker's queue routes; `resume-update` and `resolution-backfill`
-joined the served set with the #18274 door port — while native-only routes, including the `/claim-flow`
-composite and the sweep — are refused by name
-rather than sent to a door that would 404. The door answers every verb
-outcome at HTTP 200 with the broker envelope as the body, `{ok: false}`
-envelopes included; a 401 (a rejected token) or another ≥ 400 dies with
-exit `3`, exactly as the direct legs treat them.
-
-Broker-unavailable on any route is exit `3`, or the fallback switch
+Broker-unavailable on either route is exit `3`, or the fallback switch
 (exit `6`) for the work verbs.
 
 ## Token file handling
@@ -253,13 +229,12 @@ broker.)
 Which file, on which route (names and paths only — values are never
 read by the client code that names them, and never printed):
 
-| Side                          | Source                                                                                                                           |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Session-proxy envelope        | Names the file `<home>/tools/queue-broker-token`; the proxy reads it on the laptop, per request                                  |
-| Direct route, client token    | `REPO_QUEUE_TOKEN_FILE`, else `~/.config/queue-broker/token`                                                                     |
-| Broker's own token            | `QUEUE_BROKER_TOKEN_FILE`, default `~/.config/queue-broker/token` — compared against the request's `X-Agent-Token` header        |
-| Broker's Hrana/D1 credential  | `QUEUE_BROKER_TURSO_TOKEN_FILE`, else resolved through the secrets broker by the legacy secret name `turso.fleet-queue-rw-token` |
-| Hosted-door route, door token | Resolved by name (`fleet.hosted-queue-token`) through the secrets plane; `REPO_QUEUE_HOSTED_TOKEN` is the env override           |
+| Side                       | Source                                                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Session-proxy envelope     | Names the file `<home>/tools/queue-broker-token`; the proxy reads it on the laptop, per request                           |
+| Direct route, client token | `REPO_QUEUE_TOKEN_FILE`, else `~/.config/queue-broker/token`                                                              |
+| Broker's own token         | `QUEUE_BROKER_TOKEN_FILE`, default `~/.config/queue-broker/token` — compared against the request's `X-Agent-Token` header |
+| Broker's Turso credential  | `QUEUE_BROKER_TURSO_TOKEN_FILE`, else resolved through the secrets broker by the secret name `turso.fleet-queue-rw-token` |
 
 The broker side mirrors the client's strictness: its pre-body gate
 refuses from headers alone — wrong or missing token gets

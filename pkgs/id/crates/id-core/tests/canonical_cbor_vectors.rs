@@ -27,7 +27,7 @@ fn unhex(text: &str) -> Vec<u8> {
 }
 
 fn text(value: &str) -> Value {
-    Value::Text(value.to_owned())
+    Value::Text(value.to_string())
 }
 
 fn fixture_value(value: &serde_json::Value) -> Value {
@@ -86,10 +86,7 @@ fn golden_vectors() -> Vec<(String, Value, String)> {
         .iter()
         .map(|case| {
             (
-                case["name"]
-                    .as_str()
-                    .expect("fixture vector name")
-                    .to_owned(),
+                case["name"].as_str().expect("fixture vector name").to_owned(),
                 fixture_value(&case["value"]),
                 case["encoded_hex"]
                     .as_str()
@@ -103,11 +100,7 @@ fn golden_vectors() -> Vec<(String, Value, String)> {
 #[test]
 fn golden_vectors_encode_and_decode_byte_exactly() {
     let vectors = golden_vectors();
-    assert_eq!(
-        vectors.len(),
-        27,
-        "shared canonical CBOR fixture retains every vector"
-    );
+    assert_eq!(vectors.len(), 27, "shared canonical CBOR fixture retains every vector");
     for (name, value, want_hex) in vectors {
         let encoded = encode_canonical(&value).unwrap();
         assert_eq!(hex(&encoded), want_hex, "encode {name}");
@@ -246,40 +239,6 @@ fn encoder_applies_the_decoders_depth_limit() {
 }
 
 #[test]
-fn non_text_record_keys_reject_whatever_the_spec() {
-    // #21556: an integer-keyed entry can never be matched against a
-    // critical-field name, so it rejects instead of being skipped,
-    // both when the spec names critical fields and when it names none.
-    let record = Value::Map(vec![
-        (Value::UInt(0), text("hidden")),
-        (text("subject"), text("content:abc")),
-    ]);
-    let with_critical = RecordSpec {
-        known_fields: &["subject"],
-        critical_fields: &["subject", "future_proof"],
-    };
-    let without_critical = RecordSpec {
-        known_fields: &["subject"],
-        critical_fields: &[],
-    };
-    for spec in [&with_critical, &without_critical] {
-        assert_eq!(
-            validate_record(&record, spec).unwrap_err(),
-            CborError::NonTextRecordKey
-        );
-    }
-    let negative = Value::Map(vec![(Value::Int(-1), text("hidden"))]);
-    assert_eq!(
-        validate_record(&negative, &without_critical).unwrap_err(),
-        CborError::NonTextRecordKey
-    );
-    // The same record round-trips through the canonical codec: the
-    // codec admits integer map keys, only the record reader refuses.
-    let bytes = encode_canonical(&record).unwrap();
-    assert_eq!(decode_canonical(&bytes).unwrap(), record);
-}
-
-#[test]
 fn unknown_critical_fields_reject_and_others_tolerate() {
     let record = Value::Map(vec![
         (text("subject"), text("content:abc")),
@@ -295,7 +254,7 @@ fn unknown_critical_fields_reject_and_others_tolerate() {
     assert_eq!(
         validate_record(&record, &strict).unwrap_err(),
         CborError::UnknownCriticalField {
-            field: "future_proof".to_owned(),
+            field: "future_proof".to_string(),
         }
     );
     // A reader that knows the critical field accepts the record;

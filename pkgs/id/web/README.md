@@ -44,16 +44,13 @@ defaults to `raw`.
 
 - `version`: u64 - Document version number
 - `doc`: JSON object - ProseMirror document JSON
-- `mode`: String - Document editing mode (`rich`, `markdown`, `plain`, `raw`, `media`, or `binary`)
-- `steps`: Array of JSON objects - ProseMirror steps (at most `MAX_STEPS_PER_MESSAGE = 1,000` per message)
-- `clientID`: u64 - Unique numeric client identifier for Steps/Update/Cursor/CursorRemove (`AuthOk.client_id` is a `String`)
+- `steps`: Array of JSON objects - ProseMirror steps
+- `clientID`: u64 - Unique client identifier
 - `clientIDs`: Array of u64 - Client IDs corresponding to steps
-- `head`: u32 - Cursor head position in `Cursor` (`Checkpointed.head` is a hex `String` of the new note head)
-- `anchor`: u32 - Selection anchor position (equals head for cursor, differs for selection)
-- `name`: String (optional) - Display name for cursor tooltip or authenticated session
+- `head`: u64 - Cursor head position
+- `anchor`: u64 - Selection anchor position (equals head for cursor, differs for selection)
+- `name`: String (optional) - Display name for cursor tooltip
 - `idleSecs`: u64 (optional) - Seconds cursor has been idle, only sent on initial load
-- `token`: String - Authentication bearer token (`Auth` required; `AuthOk` optional refreshed token)
-- `text`: String - Explicit note body text sent in `Checkpoint` (note sessions only)
 
 ### Connection Flow
 
@@ -167,10 +164,6 @@ bun run build
 
 # Watch mode
 bun run dev
-
-# Type-check and unit tests (see package.json)
-bun run typecheck
-bun run test
 ```
 
 Built assets are embedded in the Rust binary via `rust-embed`.
@@ -180,35 +173,26 @@ Built assets are embedded in the Rust binary via `rust-embed`.
 ```
 web/
 ├── src/
-│   ├── main.ts                  # Entry point, SPA navigation, file operations (rename, copy)
-│   ├── input.css                # TailwindCSS v4 + DaisyUI entry point (themes, CRT effects, all styles)
-│   ├── editor-compat.css        # Editor compatibility stylesheet
-│   ├── editor.ts                # ProseMirror setup, schema, menu (with editor-chrome.ts, editor-tag-load.ts)
-│   ├── collab.ts                # WebSocket client, MessagePack protocol (with collab-step-budget.ts, collab-graph*.ts)
-│   ├── cursors.ts               # Cursor/selection plugin with fade (with cursor-utils.ts)
-│   ├── theme.ts                 # Theme switching
-│   ├── search-panel.ts          # Find & replace panel (Ctrl+F / Ctrl+H)
-│   ├── highlight.ts             # Syntax highlighting via Shiki
-│   ├── goto-line.ts             # Go-to-line dialog (Ctrl+G)
-│   ├── indent.ts                # Tab indentation (2-space)
-│   ├── active-line.ts           # Active line highlight plugin
-│   ├── wrap.ts                  # Word wrap toggle (Alt+Z)
-│   ├── auto-save.ts             # Auto-save, save-filename.ts, save-shortcut.ts, draft-store.ts
-│   ├── documents.ts             # Document list, file-browser.ts, file-batch.ts, file-op-responses.ts, download-menu.ts
-│   ├── image-browser.ts         # Image browser, image-node-view.ts, image-upload.ts
-│   ├── identity-session.ts      # Identity session, identity-refresh.ts, settings-identity.ts, capability-grants.ts
-│   ├── home.ts                  # Home page (world list, tagged documents, global chat, header-subtitle.ts)
-│   ├── navigation.ts            # SPA navigation, asset-reload.ts, server-opener.ts, server-switch.ts, tags-response.ts
-│   ├── sw.ts                    # Service worker, sw-policy.ts, offline-working-set.ts
-│   ├── world.ts                 # World surface (bridge client, shell-contract.ts, screen-codec.ts, phaser-scene-adapter.ts)
-│   ├── world-*.ts               # World helpers (documents-list, form, http, keyboard, seed, snapshot-store, surface, test-connect, ticket, ticket-preflight, viewport)
-│   ├── repl-panel.ts            # In-browser shell-contract REPL panel (lazy-loaded on #shell-repl)
-│   ├── input/                   # Input handling helpers
-│   ├── test-fixtures/           # ProseMirror step corpus generator and fixtures
-│   └── *.test.ts                # Unit tests alongside the modules they cover
-├── scripts/                     # Build manifest and verification scripts (build-manifest.ts, collab-graph-{browser,client}.mjs, layout/thumbnail checks)
-├── dist/                        # Built output (contents git-ignored; the directory itself is tracked with a .gitkeep)
-├── bun.nix                      # Offline npm dependency fetching for nix sandbox
+│   ├── main.ts         # Entry point, SPA navigation, file operations (rename, copy)
+│   ├── input.css       # TailwindCSS v4 + DaisyUI entry point (themes, CRT effects, all styles)
+│   ├── editor.ts       # ProseMirror setup, schema, menu
+│   ├── collab.ts       # WebSocket client, MessagePack protocol
+│   ├── cursors.ts      # Cursor/selection plugin with fade
+│   ├── theme.ts        # Theme switching
+│   ├── search-panel.ts # Find & replace panel (Ctrl+F / Ctrl+H)
+│   ├── highlight.ts    # Syntax highlighting via Shiki
+│   ├── cursor-utils.ts # Cursor opacity, color, tooltip clustering
+│   ├── goto-line.ts    # Go-to-line dialog (Ctrl+G)
+│   ├── indent.ts       # Tab indentation (2-space)
+│   ├── active-line.ts  # Active line highlight plugin
+│   ├── wrap.ts         # Word wrap toggle (Alt+Z)
+│   ├── home.ts         # Home page (world list, tagged documents, global chat)
+│   ├── navigation.ts   # SPA navigation
+│   ├── world.ts        # World surface (bridge client, forms, records)
+│   ├── world-*.ts      # World helpers (http, keyboard, seed, surface)
+│   └── *.test.ts       # Unit tests alongside the modules they cover
+├── dist/               # Built output (contents git-ignored; the directory itself is tracked with a .gitkeep)
+├── bun.nix             # Offline npm dependency fetching for nix sandbox
 └── package.json
 ```
 
@@ -326,7 +310,7 @@ The `/ws/tags` endpoint provides real-time tag change notifications. Clients rec
 | `del_all`  | All tags were removed from a subject        |
 | `transfer` | Tags were moved from one subject to another |
 
-The `value` field is omitted from `set` and `del` events when the tag has no value (key-only tags). The `ns` field indicates the namespace (`global` for the default namespace).
+The `value` field is omitted from `Set` events when the tag has no value (key-only tags). The `ns` field indicates the namespace (`global` for the default namespace).
 
 ### Tags REST API
 
@@ -363,21 +347,10 @@ Query syntax: `key:` (key only), `:value` (value only), `key:value` (pair), `"li
 { "subject": "readme.md", "key": "author", "value": "Jane" }
 ```
 
-Optional fields: `value_b64` (standard base64 for binary values; mutually exclusive with `value`) and `ns` (namespace, default `global`).
-
 #### DELETE /api/tags
 
 ```json
 { "subject": "readme.md", "key": "author", "all": false }
 ```
 
-Set `"all": true` to delete all tags for the subject, or `"all_values": true` to delete every tag with this `subject` and `key` regardless of value. Optional fields: `value` or `value_b64` (mutually exclusive, to match a specific tag value) and `ns` (namespace, default `global`).
-
-## Scheduled CI coverage
-
-Scheduled GitHub Actions workflows covering `pkgs/id/web` and repository contract guards are tracked in `doc/fleet-schedule-registry.md` (Surface 4):
-
-- `.github/workflows/id-docs.yml` runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, on `pull_request` (for watched app/roster paths), and on `push` (`main`) when watched files change (including `pkgs/id/web/src/world.ts`, `pkgs/id/contract/shell-contract.v1.json`, `pkgs/id/book/**`, and `pkgs/id/docs.nix`). It builds `.#id-docs` without deploying GitHub Pages (site deployment is handled by `mcpx-docs`).
-- `.github/workflows/scripts-test.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix) to execute repository guard suites under `scripts/tests/`.
-
-Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.
+Set `"all": true` to delete all tags for the subject.

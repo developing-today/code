@@ -5,26 +5,6 @@ export interface OpenCodeServerAuth {
   password: string;
 }
 
-/** The managed-store keeper is compatibility maintenance only: a server
- * response is authoritative even when it reports an HTTP or schema error.
- * Only a request that fails before receiving an HTTP response permits the
- * compatibility path. */
-export function shouldRunOpenDesignRenewal(serverQuota: QuotaProviderResult | null): boolean {
-  return serverQuota === null;
-}
-
-function serverQuotaError(providerId: string, error: string): QuotaProviderResult {
-  return {
-    providerId,
-    providerName: providerId === "opendesign" ? "Open Design" : providerId,
-    ok: false,
-    configured: true,
-    usage: null,
-    fetchedAt: Date.now(),
-    error,
-  };
-}
-
 export interface OpenCodeProviderQuotaOptions {
   baseUrl: string;
   auth: OpenCodeServerAuth;
@@ -37,9 +17,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 /**
  * Ask OpenCode to answer one provider quota request with its own credential.
- * A null result means the request failed before receiving an HTTP response;
- * only that transport failure allows the caller to use its compatibility
- * source. HTTP and schema errors remain authoritative error results.
+ * A null result means the server/route/credential is not available, allowing
+ * the caller to retain its existing source during a staged rollout. A valid
+ * provider response, including an upstream error result, is authoritative.
  */
 export async function fetchOpenCodeProviderQuota(
   options: OpenCodeProviderQuotaOptions,
@@ -58,15 +38,13 @@ export async function fetchOpenCodeProviderQuota(
   } catch {
     return null;
   }
-  if (!response.ok) {
-    return serverQuotaError(options.providerId, `OpenCode provider quota returned HTTP ${response.status}`);
-  }
+  if (!response.ok) return null;
 
   let body: unknown;
   try {
     body = await response.json();
   } catch {
-    return serverQuotaError(options.providerId, "OpenCode provider quota returned invalid JSON");
+    return null;
   }
   const data = isRecord(body) && isRecord(body.data) ? body.data : null;
   if (
@@ -77,15 +55,9 @@ export async function fetchOpenCodeProviderQuota(
     typeof data.configured !== "boolean" ||
     typeof data.fetchedAt !== "number" ||
     !(data.usage === null || isRecord(data.usage)) ||
-    (data.error !== undefined && data.error !== null && typeof data.error !== "string")
+    (data.error !== undefined && typeof data.error !== "string")
   ) {
-    return serverQuotaError(options.providerId, "OpenCode provider quota returned an invalid response");
-  }
-  // The server schema uses null for no error; our internal result uses an
-  // optional string. Normalize at the boundary rather than leaking null.
-  if (data.error === null) {
-    const { error: _error, ...result } = data;
-    return result as unknown as QuotaProviderResult;
+    return null;
   }
   return data as unknown as QuotaProviderResult;
 }

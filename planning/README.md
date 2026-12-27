@@ -84,19 +84,3 @@ Run `bun run scripts/check-epic-conformance.ts` from `pm-stack/aggregator/` to a
 ## Related repositories
 
 `mcpx` is consumed by `dezren39/nix` (the macOS flake), `developing-today-forks/opencode` and `developing-today-forks/openchamber`. This repo is the primary source for `mcpx`. Changes to it land here first.
-
-## Schedule Registry
-
-- [`.github/workflows/program-tending.yml`](../.github/workflows/program-tending.yml)
-  (**Surface 4**, `0 13 * * *` / daily `13:00 UTC` + `workflow_dispatch`,
-  `30 min` timeout, `#1352`, `#17379`) runs daily scheduled tending across the
-  planning layer (epics, roadmaps, projects, and stalled PRs).
-- [`.github/workflows/pm-console-nightly.yml`](../.github/workflows/pm-console-nightly.yml)
-  (**Surface 4**, `17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`,
-  `20 min` timeout, `#14297`) reads [`roadmaps/`](roadmaps/) during nightly
-  console type-checks and tests to catch cross-cutting breaks before the next
-  deploy.
-
-Both workflows are tracked in
-[`doc/fleet-schedule-registry.md`](../doc/fleet-schedule-registry.md); update
-the registry whenever their schedules or planning coverage change.

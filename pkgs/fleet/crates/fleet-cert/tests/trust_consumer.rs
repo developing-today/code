@@ -55,8 +55,6 @@ impl Drop for TempDir {
 fn root_set(tmp: &TempDir, tag: &str, algorithms: Vec<AlgorithmId>, generation: u32) -> PathBuf {
     let dir = tmp.path().join(tag);
     let request = RootCreateRequest {
-        set_name: None,
-        base_domain: None,
         organization: "Test Org LLC".into(),
         country: "US".into(),
         algorithms,

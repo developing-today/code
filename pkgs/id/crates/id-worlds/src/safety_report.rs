@@ -670,49 +670,19 @@ impl ReportLog {
 }
 
 fn append_line(path: &Path, fact: &ReportFact) -> Result<(), ReportError> {
-    append_line_with_parent_sync(path, fact, |dir| std::fs::File::open(dir)?.sync_all())
-}
-
-/// [`append_line`] with the parent-directory sync step supplied by the
-/// caller, so a test can inject the post-create sync failure that must be
-/// reported as [`ReportError::Storage`] instead of acknowledged as
-/// durable. Appends to an existing file are durable once the file data is
-/// synced, but a freshly created report log is a new directory entry:
-/// without a parent sync after creation, a crash can lose the whole log
-/// even though `file` reported success — and [`ReportLog::load`] treats
-/// the missing file as an empty log, so the report would disappear. The
-/// creation path therefore syncs the parent and propagates a failure,
-/// which also keeps the in-memory log unchanged (`file` pushes only
-/// after this returns).
-fn append_line_with_parent_sync(
-    path: &Path,
-    fact: &ReportFact,
-    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
-) -> Result<(), ReportError> {
     let dir = path
         .parent()
         .ok_or_else(|| ReportError::Storage(format!("{} has no parent", path.display())))?;
     std::fs::create_dir_all(dir).map_err(|e| storage(dir, &e))?;
     let mut line = serde_json::to_vec(fact).map_err(|e| ReportError::Storage(e.to_string()))?;
     line.push(b'\n');
-    let created = !path.exists();
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
         .map_err(|e| storage(path, &e))?;
     std::io::Write::write_all(&mut file, &line).map_err(|e| storage(path, &e))?;
-    file.sync_all().map_err(|e| storage(path, &e))?;
-    if created {
-        sync_parent(dir).map_err(|e| {
-            ReportError::Storage(format!(
-                "{}: {e} (after create; the new file at {} is not durable)",
-                dir.display(),
-                path.display()
-            ))
-        })?;
-    }
-    Ok(())
+    file.sync_all().map_err(|e| storage(path, &e))
 }
 
 fn storage(path: &Path, error: &std::io::Error) -> ReportError {
@@ -748,8 +718,6 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
-                http_fetch_sources: &[],
-                level: None,
             },
             &author(),
         )
@@ -1123,239 +1091,5 @@ mod tests {
             assert_eq!(reason.as_str().parse::<ReportReason>().unwrap(), reason);
         }
         assert!("takedown".parse::<ReportReason>().is_err());
-    }
-
-    fn report_fact(world: &str, sequence: u64) -> ReportFact {
-        let signed = report(
-            ReportTarget::HostedWorld {
-                world_id: world.to_owned(),
-            },
-            ReportReason::Spam,
-        );
-        let id = signed.id();
-        ReportFact {
-            sequence,
-            id,
-            received_at_ms: NOW,
-            signed,
-        }
-    }
-
-    // Oracle (#16702): creating reports.jsonl is a new directory entry
-    // and needs a parent-directory sync after the file sync; appending to
-    // an existing log does not (the file-data sync already covers it).
-    #[test]
-    fn append_line_syncs_the_parent_only_when_it_creates_the_log() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(REPORTS_FILE);
-        let fact = report_fact("quiz-hall", 1);
-
-        let syncs = std::cell::Cell::new(0_u32);
-        append_line_with_parent_sync(&path, &fact, |synced_dir| {
-            assert_eq!(synced_dir, dir.path());
-            assert!(path.exists(), "sync ran before the file was created");
-            syncs.set(syncs.get() + 1);
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
-
-        append_line_with_parent_sync(&path, &report_fact("chat-den", 2), |_| {
-            syncs.set(syncs.get() + 1);
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(syncs.get(), 1, "append to an existing log must not re-sync");
-
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text.lines().count(), 2);
-    }
-
-    // Oracle (#16702): a parent-directory sync failure on first creation
-    // is returned to the caller as a storage error, not acknowledged as a
-    // durable filing — and `file` pushes to the in-memory log only after
-    // the append returns, so a failed append leaves it unchanged.
-    #[test]
-    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(REPORTS_FILE);
-        let fact = report_fact("quiz-hall", 1);
-        let error = append_line_with_parent_sync(&path, &fact, |_| {
-            Err(std::io::Error::other("injected directory sync failure"))
-        })
-        .unwrap_err();
-        assert!(
-            matches!(&error, ReportError::Storage(message) if message.contains("not durable")),
-            "creation sync failure must propagate, got {error:?}"
-        );
-    }
-
-    mod proptests {
-        use proptest::prelude::*;
-
-        use super::*;
-
-        fn arb_reason() -> impl Strategy<Value = ReportReason> {
-            prop_oneof![
-                Just(ReportReason::Spam),
-                Just(ReportReason::Abuse),
-                Just(ReportReason::Impersonation),
-                Just(ReportReason::Other),
-            ]
-        }
-
-        fn arb_world_id() -> impl Strategy<Value = String> {
-            "[a-z0-9][a-z0-9_-]{0,31}"
-        }
-
-        fn arb_detail() -> impl Strategy<Value = String> {
-            "[a-zA-Z0-9 .,!?_-]{0,120}"
-        }
-
-        proptest! {
-            #[test]
-            fn report_reason_display_from_str_and_serde_round_trip(reason in arb_reason()) {
-                let wire = reason.as_str();
-                prop_assert_eq!(reason.to_string(), wire);
-                prop_assert_eq!(wire.parse::<ReportReason>().unwrap(), reason);
-                let json = serde_json::to_string(&reason).unwrap();
-                let decoded: ReportReason = serde_json::from_str(&json).unwrap();
-                prop_assert_eq!(decoded, reason);
-            }
-
-            #[test]
-            fn report_reason_rejects_unknown_strings(bad in ".*") {
-                prop_assume!(!matches!(
-                    bad.as_str(),
-                    "spam" | "abuse" | "impersonation" | "other"
-                ));
-                prop_assert!(bad.parse::<ReportReason>().is_err());
-            }
-
-            #[test]
-            fn signed_report_round_trips_and_detects_tampering(
-                seed in any::<[u8; 32]>(),
-                world_id in arb_world_id(),
-                reason in arb_reason(),
-                detail in arb_detail(),
-                filed_at_ms in any::<u64>(),
-                flip_index in 0_usize..128,
-            ) {
-                let key = SigningKey::from_bytes(&seed);
-                let signed = SignedReport::sign(
-                    ReportTarget::HostedWorld {
-                        world_id: world_id.clone(),
-                    },
-                    reason,
-                    &detail,
-                    filed_at_ms,
-                    &key,
-                )
-                .unwrap();
-
-                // Signature verification succeeds and recovers the exact fields.
-                let verified = signed.verify().unwrap();
-                prop_assert_eq!(verified.reason, reason);
-                prop_assert_eq!(verified.detail, detail);
-                prop_assert_eq!(verified.filed_at_ms, filed_at_ms);
-                prop_assert_eq!(
-                    verified.target,
-                    ReportTarget::HostedWorld { world_id }
-                );
-
-                // JSON round-trip preserves SignedReport and its deterministic BLAKE3 id.
-                let encoded = serde_json::to_string(&signed).unwrap();
-                let decoded: SignedReport = serde_json::from_str(&encoded).unwrap();
-                prop_assert_eq!(&decoded, &signed);
-                prop_assert_eq!(decoded.id(), signed.id());
-
-                // Flipping any hex character in the signature invalidates verification.
-                let mut sig_bytes = signed.signature.clone().into_bytes();
-                let idx = flip_index % sig_bytes.len();
-                sig_bytes[idx] = if sig_bytes[idx] == b'0' { b'1' } else { b'0' };
-                let tampered = SignedReport {
-                    report: signed.report,
-                    signature: String::from_utf8(sig_bytes).unwrap(),
-                };
-                prop_assert!(tampered.verify().is_err());
-            }
-
-            #[test]
-            fn intake_enforces_exact_future_skew_boundary(
-                seed in any::<[u8; 32]>(),
-                world_id in arb_world_id(),
-                reason in arb_reason(),
-                now_ms in any::<u64>(),
-                delta in 0_u64..=(MAX_FUTURE_SKEW_MS.saturating_mul(2)),
-            ) {
-                let mut scope = HostedScope::new();
-                scope.host(&world_id, &Records::new()).unwrap();
-                let key = SigningKey::from_bytes(&seed);
-                let filed_at_ms = now_ms.saturating_add(delta);
-                let signed = SignedReport::sign(
-                    ReportTarget::HostedWorld { world_id },
-                    reason,
-                    "",
-                    filed_at_ms,
-                    &key,
-                )
-                .unwrap();
-                let ceiling = now_ms.saturating_add(MAX_FUTURE_SKEW_MS);
-                let outcome = intake(&signed, &scope, now_ms);
-                if filed_at_ms <= ceiling {
-                    prop_assert!(outcome.is_ok());
-                } else {
-                    prop_assert!(matches!(outcome, Err(ReportError::FromTheFuture { .. })), "expected FromTheFuture");
-                }
-            }
-
-            #[test]
-            fn report_log_file_is_idempotent_and_rejects_unhosted_worlds(
-                seed in any::<[u8; 32]>(),
-                hosted_world in "[a-z]{3,12}",
-                other_world in "[a-z]{3,12}",
-                reason in arb_reason(),
-                now_ms in 1_000_000_u64..10_000_000_000,
-            ) {
-                prop_assume!(hosted_world != other_world);
-                let mut scope = HostedScope::new();
-                scope.host(&hosted_world, &Records::new()).unwrap();
-                let key = SigningKey::from_bytes(&seed);
-
-                let in_scope = SignedReport::sign(
-                    ReportTarget::HostedWorld {
-                        world_id: hosted_world,
-                    },
-                    reason,
-                    "detail",
-                    now_ms,
-                    &key,
-                )
-                .unwrap();
-
-                let mut log = ReportLog::new();
-                let first = log.file(in_scope.clone(), &scope, now_ms, None).unwrap();
-                let duplicate = log.file(in_scope, &scope, now_ms.saturating_add(50), None).unwrap();
-                prop_assert_eq!(first, duplicate);
-                prop_assert_eq!(log.len(), 1);
-
-                // Out-of-scope report is rejected and leaves log length unchanged.
-                let out_of_scope = SignedReport::sign(
-                    ReportTarget::HostedWorld {
-                        world_id: other_world,
-                    },
-                    reason,
-                    "",
-                    now_ms,
-                    &key,
-                )
-                .unwrap();
-                prop_assert!(matches!(
-                    log.file(out_of_scope, &scope, now_ms, None),
-                    Err(ReportError::OutOfScope(_))
-                ));
-                prop_assert_eq!(log.len(), 1);
-            }
-        }
     }
 }

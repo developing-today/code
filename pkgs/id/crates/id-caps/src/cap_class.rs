@@ -38,11 +38,7 @@ use crate::world_caps::{ProviderManifest, ProviderRegistry};
 ///
 /// Version 2 (#13004): eight classes added for the post-#5999
 /// registrations.
-///
-/// Version 3: ten classes added for Tier 1-3 layout introspection,
-/// layout integration, Python sandbox execution, app IPC, cross-world
-/// portals, global stream writes, and device clipboard read/write.
-pub const CAP_CLASS_TABLE_VERSION: u32 = 3;
+pub const CAP_CLASS_TABLE_VERSION: u32 = 2;
 
 /// Messageless: reading a clock, a random number, platform data types,
 /// or the world's own metadata discloses nothing a person would decide
@@ -93,40 +89,6 @@ pub const CLASS_FS_READ_SELECTED: &str = "fs.read.selected";
 /// "Show notifications on this device." — `client.notify` (#13004 §6).
 /// Incomparable with [`CLASS_WORLD_NOTIFY`].
 pub const CLASS_DEVICE_NOTIFY: &str = "device.notify";
-/// "See the layout, sizes, and app names of other panes on your current page."
-/// — Tier 1 layout introspection (`layout.inspect.page`). Subsumed by
-/// [`CLASS_LAYOUT_PAGES`] and [`CLASS_LAYOUT_BACKGROUND`].
-pub const CLASS_LAYOUT_PAGE: &str = "layout.page";
-/// Tier 2 layout introspection (`layout.inspect.pages`).
-///
-/// "See all of your open and saved layout pages, including pages that do not
-/// contain this app." Subsumes [`CLASS_LAYOUT_PAGE`] and is subsumed by
-/// [`CLASS_LAYOUT_BACKGROUND`].
-pub const CLASS_LAYOUT_PAGES: &str = "layout.pages";
-/// "See metadata and activity of backgrounded, hidden, and escalated apps
-/// across your workspace." — Tier 3 layout introspection
-/// (`layout.inspect.background`), sensor-like and excluded from `*`.
-pub const CLASS_LAYOUT_BACKGROUND: &str = "layout.background";
-/// "Integrate directly with another app and combine permissions across both
-/// apps." — `layout.integrate`. Incomparable with layout inspection classes.
-pub const CLASS_LAYOUT_INTEGRATE: &str = "layout.integrate";
-/// "Run Python code in a sandboxed interpreter." — `exec.python`.
-pub const CLASS_EXEC_PYTHON: &str = "exec.python";
-/// "Communicate directly with other apps and components in your workspace." —
-/// `ipc.call` and `ipc.subscribe`.
-pub const CLASS_APP_IPC: &str = "app.ipc";
-/// "Send messages across portals to other mutually granted worlds." —
-/// `portal.send`.
-pub const CLASS_WORLD_PORTAL: &str = "world.portal";
-/// "Post items, replies, or app results to the global stream." —
-/// `stream.post`. Incomparable with [`CLASS_CHAT_WRITE`].
-pub const CLASS_STREAM_WRITE: &str = "stream.write";
-/// "Read text from your clipboard." — `clipboard.read`. Incomparable with
-/// [`CLASS_DEVICE_CLIPBOARD_WRITE`].
-pub const CLASS_DEVICE_CLIPBOARD_READ: &str = "device.clipboard.read";
-/// "Write text to your clipboard." — `clipboard.write`. Incomparable with
-/// [`CLASS_DEVICE_CLIPBOARD_READ`].
-pub const CLASS_DEVICE_CLIPBOARD_WRITE: &str = "device.clipboard.write";
 /// Reserved (#5999 §2.3): sandboxed file read+write, a slot held ahead
 /// of the provider that needs it (#5958 S12).
 pub const CLASS_FS_SANDBOX: &str = "fs.sandbox";
@@ -159,24 +121,6 @@ impl CapClass {
     #[must_use]
     pub const fn disclosing(&self) -> bool {
         self.message.is_some()
-    }
-
-    /// True when this class is the messageless [`CLASS_NONE`] slot.
-    #[must_use]
-    pub fn is_none(&self) -> bool {
-        self.id == CLASS_NONE
-    }
-
-    /// True when this class is the fail-closed [`CLASS_UNKNOWN`] slot.
-    #[must_use]
-    pub fn is_unknown(&self) -> bool {
-        self.id == CLASS_UNKNOWN
-    }
-
-    /// True when this class is a reserved §2.3 slot.
-    #[must_use]
-    pub const fn is_reserved(&self) -> bool {
-        self.reserved
     }
 }
 
@@ -279,62 +223,6 @@ pub const CAP_CLASSES: &[CapClass] = &[
         reserved: false,
     },
     CapClass {
-        id: CLASS_LAYOUT_PAGE,
-        message: Some("See the layout, sizes, and app names of other panes on your current page."),
-        reserved: false,
-    },
-    CapClass {
-        id: CLASS_LAYOUT_PAGES,
-        message: Some(
-            "See all of your open and saved layout pages, including pages that do not contain this app.",
-        ),
-        reserved: false,
-    },
-    CapClass {
-        id: CLASS_LAYOUT_BACKGROUND,
-        message: Some(
-            "See metadata and activity of backgrounded, hidden, and escalated apps across your workspace.",
-        ),
-        reserved: false,
-    },
-    CapClass {
-        id: CLASS_LAYOUT_INTEGRATE,
-        message: Some(
-            "Integrate directly with another app and combine permissions across both apps.",
-        ),
-        reserved: false,
-    },
-    CapClass {
-        id: CLASS_EXEC_PYTHON,
-        message: Some("Run Python code in a sandboxed interpreter."),
-        reserved: false,
-    },
-    CapClass {
-        id: CLASS_APP_IPC,
-        message: Some("Communicate directly with other apps and components in your workspace."),
-        reserved: false,
-    },
-    CapClass {
-        id: CLASS_WORLD_PORTAL,
-        message: Some("Send messages across portals to other mutually granted worlds."),
-        reserved: false,
-    },
-    CapClass {
-        id: CLASS_STREAM_WRITE,
-        message: Some("Post items, replies, or app results to the global stream."),
-        reserved: false,
-    },
-    CapClass {
-        id: CLASS_DEVICE_CLIPBOARD_READ,
-        message: Some("Read text from your clipboard."),
-        reserved: false,
-    },
-    CapClass {
-        id: CLASS_DEVICE_CLIPBOARD_WRITE,
-        message: Some("Write text to your clipboard."),
-        reserved: false,
-    },
-    CapClass {
         id: CLASS_FS_SANDBOX,
         message: Some("Read and write files in this world's own storage."),
         reserved: true,
@@ -366,12 +254,6 @@ pub fn cap_class(id: &str) -> Option<&'static CapClass> {
 #[must_use]
 pub fn resolve_cap_class(id: &str) -> &'static CapClass {
     cap_class(id).unwrap_or(&UNKNOWN_CAP_CLASS)
-}
-
-/// True when `id` is registered in the shipped [`CAP_CLASSES`] table.
-#[must_use]
-pub fn is_known_cap_class(id: &str) -> bool {
-    cap_class(id).is_some()
 }
 
 impl ProviderManifest {
@@ -426,16 +308,6 @@ mod tests {
                 CLASS_DEVICE_SPEAKER,
                 CLASS_FS_READ_SELECTED,
                 CLASS_DEVICE_NOTIFY,
-                CLASS_LAYOUT_PAGE,
-                CLASS_LAYOUT_PAGES,
-                CLASS_LAYOUT_BACKGROUND,
-                CLASS_LAYOUT_INTEGRATE,
-                CLASS_EXEC_PYTHON,
-                CLASS_APP_IPC,
-                CLASS_WORLD_PORTAL,
-                CLASS_STREAM_WRITE,
-                CLASS_DEVICE_CLIPBOARD_READ,
-                CLASS_DEVICE_CLIPBOARD_WRITE,
                 CLASS_FS_SANDBOX,
                 CLASS_FS_READ_ARBITRARY,
                 CLASS_NET_OUT,
@@ -452,14 +324,14 @@ mod tests {
             reserved,
             [CLASS_FS_SANDBOX, CLASS_FS_READ_ARBITRARY, CLASS_NET_OUT]
         );
-        assert_eq!(CAP_CLASS_TABLE_VERSION, 3);
+        assert_eq!(CAP_CLASS_TABLE_VERSION, 2);
     }
 
     #[test]
     fn section_22_assignments_hold_for_every_member() {
         // #5999 §2.2's member lists, name by name, plus http.fetch in
         // §2.3's reserved net.out slot (it is the arbitrary-network-out
-        // provider the slot exists for), plus the #13004 (v2) and multi-platform (v3) assignments.
+        // provider the slot exists for), plus the #13004 assignments.
         let expected: &[(&str, &str)] = &[
             ("time.now", CLASS_NONE),
             ("time.tick", CLASS_NONE),
@@ -496,66 +368,8 @@ mod tests {
             ("speech.transcribe", CLASS_DEVICE_MICROPHONE),
             ("speech.capture", CLASS_DEVICE_MICROPHONE_CAPTURE),
             ("speech.synthesize", CLASS_DEVICE_SPEAKER),
-            ("AudioOut", CLASS_DEVICE_SPEAKER),
             ("client.file.read", CLASS_FS_READ_SELECTED),
             ("client.notify", CLASS_DEVICE_NOTIFY),
-            // Multi-platform, layout introspection & composition assignments (table version 3).
-            ("Term", CLASS_NONE),
-            ("Ui", CLASS_NONE),
-            ("Line", CLASS_NONE),
-            ("LayoutPure", CLASS_NONE),
-            ("Qr", CLASS_NONE),
-            ("Pdf", CLASS_NONE),
-            ("layout.self", CLASS_NONE),
-            ("embed.slot", CLASS_NONE),
-            ("layout.inspect.page", CLASS_LAYOUT_PAGE),
-            ("layout.inspect.pages", CLASS_LAYOUT_PAGES),
-            ("layout.inspect.background", CLASS_LAYOUT_BACKGROUND),
-            ("net.connect", CLASS_NET_OUT),
-            ("net.send", CLASS_NET_OUT),
-            ("net.close", CLASS_NET_OUT),
-            ("http.request", CLASS_NET_OUT),
-            ("ws.connect", CLASS_NET_OUT),
-            ("ws.send", CLASS_NET_OUT),
-            ("ws.close", CLASS_NET_OUT),
-            ("exec.python", CLASS_EXEC_PYTHON),
-            ("ipc.call", CLASS_APP_IPC),
-            ("ipc.subscribe", CLASS_APP_IPC),
-            ("layout.integrate", CLASS_LAYOUT_INTEGRATE),
-            ("portal.send", CLASS_WORLD_PORTAL),
-            ("stream.post", CLASS_STREAM_WRITE),
-            ("clipboard.read", CLASS_DEVICE_CLIPBOARD_READ),
-            ("clipboard.write", CLASS_DEVICE_CLIPBOARD_WRITE),
-            ("fs.sandbox.read", CLASS_FS_SANDBOX),
-            ("fs.sandbox.write", CLASS_FS_SANDBOX),
-            // Fantasy-console and retro-hardware host capabilities (table version 3).
-            ("display.framebuffer", CLASS_DEVICE_SCREEN),
-            ("input.gamepad", CLASS_DEVICE_KEYBOARD),
-            ("input.keypad", CLASS_DEVICE_KEYBOARD),
-            ("input.pointer", CLASS_DEVICE_KEYBOARD),
-            ("input.keyboard", CLASS_DEVICE_KEYBOARD),
-            ("audio.tone", CLASS_DEVICE_SPEAKER),
-            ("audio.beep", CLASS_DEVICE_SPEAKER),
-            ("storage.disk", CLASS_WORLD_STORAGE),
-            ("program.cartridge", CLASS_NONE),
-            ("timer.delay", CLASS_NONE),
-            ("timer.sound", CLASS_NONE),
-            ("netplay.rollback", CLASS_NET_OUT),
-            ("display.text-stream", CLASS_DEVICE_SCREEN),
-            ("display.tile-text", CLASS_DEVICE_SCREEN),
-            ("input.controller", CLASS_DEVICE_KEYBOARD),
-            ("input.keyboard-text", CLASS_DEVICE_KEYBOARD),
-            ("program.bundle", CLASS_NONE),
-            ("program.gba", CLASS_NONE),
-            ("program.rom", CLASS_NONE),
-            ("program.story", CLASS_NONE),
-            ("program.world", CLASS_NONE),
-            ("step.frame", CLASS_NONE),
-            ("step.instruction", CLASS_NONE),
-            ("step.turn", CLASS_NONE),
-            ("storage.memory-card", CLASS_WORLD_STORAGE),
-            ("storage.snapshot", CLASS_WORLD_STORAGE),
-            ("storage.sram", CLASS_WORLD_STORAGE),
         ];
         for (name, class) in expected {
             let manifest = PROVIDER_REGISTRY.get(name).expect(name);
@@ -567,38 +381,19 @@ mod tests {
 
     #[test]
     fn reserved_fs_classes_have_no_members_yet() {
-        // fs.read.arbitrary remains unclaimed until an arbitrary-FS design lands.
+        // The fs.* slots are held ahead of any provider (#5999 §2.3):
+        // no registered name may claim one until its design lands.
         for entry in CATALOG_ENTRIES {
+            assert_ne!(entry.class, CLASS_FS_SANDBOX, "{}", entry.name);
             assert_ne!(entry.class, CLASS_FS_READ_ARBITRARY, "{}", entry.name);
         }
-        // fs.sandbox holds the sandboxed read/write providers.
-        let fs_sandbox: Vec<&str> = CATALOG_ENTRIES
-            .iter()
-            .filter(|entry| entry.class == CLASS_FS_SANDBOX)
-            .map(|entry| entry.name)
-            .collect();
-        assert_eq!(fs_sandbox, ["fs.sandbox.read", "fs.sandbox.write"]);
-        // net.out holds http.fetch, http.request, the three raw socket and
-        // three WebSocket providers, and netplay.rollback.
+        // net.out's only member is http.fetch.
         let net_out: Vec<&str> = CATALOG_ENTRIES
             .iter()
             .filter(|entry| entry.class == CLASS_NET_OUT)
             .map(|entry| entry.name)
             .collect();
-        assert_eq!(
-            net_out,
-            [
-                "http.fetch",
-                "net.connect",
-                "net.send",
-                "net.close",
-                "http.request",
-                "ws.connect",
-                "ws.send",
-                "ws.close",
-                "netplay.rollback"
-            ]
-        );
+        assert_eq!(net_out, ["http.fetch"]);
     }
 
     #[test]
@@ -651,27 +446,5 @@ mod tests {
         for class in CAP_CLASSES {
             assert_eq!(class.disclosing(), class.id != CLASS_NONE, "{}", class.id);
         }
-    }
-
-    #[test]
-    fn cap_class_predicates_and_known_lookup() {
-        let none = resolve_cap_class(CLASS_NONE);
-        assert!(none.is_none());
-        assert!(!none.is_unknown());
-        assert!(!none.is_reserved());
-
-        let unknown = resolve_cap_class("future.unregistered.class");
-        assert!(unknown.is_unknown());
-        assert!(!unknown.is_none());
-        assert!(!unknown.is_reserved());
-
-        let net_out = resolve_cap_class(CLASS_NET_OUT);
-        assert!(net_out.is_reserved());
-        assert!(!net_out.is_unknown());
-        assert!(!net_out.is_none());
-
-        assert!(is_known_cap_class(CLASS_CHAT_READ));
-        assert!(is_known_cap_class(CLASS_UNKNOWN));
-        assert!(!is_known_cap_class("future.unregistered.class"));
     }
 }

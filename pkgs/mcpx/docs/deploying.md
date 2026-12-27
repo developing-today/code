@@ -18,18 +18,14 @@ the other three from the site.
 The workflow is `.github/workflows/mcpx-docs.yml`. It has three
 jobs:
 
-1. **build** (`timeout-minutes: 30`) — `nix build .#mcpx-docs`,
-   on every push to main, the daily `17 7 * * *` UTC schedule,
-   and every manual dispatch (`workflow_dispatch`). Nothing
-   deploys from this job; it is the same build the deploy job
-   repeats with the deploy `siteUrl`.
-2. **deploy** (`timeout-minutes: 30`) — main only, on `push` and
-   `workflow_dispatch` (not on the nightly `schedule` run).
-   Builds all four books and stages them into one site tree,
-   then uploads a single Pages artifact.
-3. **publish** (`timeout-minutes: 10`) — a separate job (also
-   main `push` and `workflow_dispatch` only) that runs
-   `deploy-pages` against the uploaded artifact. It is separate on purpose (#10956):
+1. **build** — `nix build .#mcpx-docs`, on every push to main
+   and every manual dispatch. Nothing deploys from this job;
+   it is the same build the deploy job repeats with the
+   deploy `siteUrl`.
+2. **deploy** — main only. Builds all four books and stages them
+   into one site tree, then uploads a single Pages artifact.
+3. **publish** — a separate job that runs `deploy-pages` against
+   the uploaded artifact. It is separate on purpose (#10956):
    when publish ran in the same job, it could fetch the artifact
    metadata before the upload had propagated and fail with
    "Found 0 artifact(s)". Deploys are serialised and never
@@ -59,13 +55,9 @@ writable before adding the subdirectories (#13225).
 
 Each sibling book also has a build-only workflow of its own
 (`fleet-docs.yml`, `atlas-docs.yml`, `id-docs.yml`) that builds
-it on pushes to main, on the daily `17 7 * * *` UTC schedule,
-and via `workflow_dispatch` (`id-docs.yml` also runs on
-`pull_request` for roster/app paths). Those workflows never
-deploy — deploying is this workflow's job alone, precisely so
-no second deploy can replace the shared site with a partial one.
-All scheduled docs workflows are inventoried in
-`doc/fleet-schedule-registry.md`.
+it on every push to main. Those workflows never deploy — deploying
+is this workflow's job alone, precisely so no second deploy can
+replace the shared site with a partial one.
 
 ## What the mcpx build itself does
 

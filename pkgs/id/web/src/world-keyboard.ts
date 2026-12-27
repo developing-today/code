@@ -1,9 +1,6 @@
 /** Terminal-compatible input encoding for world applications. */
 
-export type KeyEventLike = Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey">;
-export type KeyboardEncodingProfile = "legacy" | "kitty";
-
-const textEncoder = new TextEncoder();
+type KeyEventLike = Pick<KeyboardEvent, "key" | "ctrlKey" | "altKey" | "metaKey" | "shiftKey">;
 
 /**
  * A special (non-printable) key, described by the forms it can take.
@@ -75,21 +72,21 @@ export function terminalBytesForKey(event: KeyEventLike): Uint8Array | null {
   const special = Object.hasOwn(specialKeys, event.key) ? specialKeys[event.key] : undefined;
   if (special) {
     const modified = event.ctrlKey || event.altKey || event.shiftKey;
-    if (!modified) return textEncoder.encode(special.plain);
+    if (!modified) return new TextEncoder().encode(special.plain);
     const mod = modifierParameter(event);
     // Tab's CSI form exists only with Shift (backtab); a Tab modified only by
     // Ctrl and/or Alt has no CSI form and falls through to the ESC prefix.
     const hasCsiForm =
       special.csiTilde !== undefined || (special.csiLetter !== undefined && !(event.key === "Tab" && !event.shiftKey));
     if (hasCsiForm && special.csiTilde !== undefined) {
-      return textEncoder.encode(`\x1b[${special.csiTilde};${mod}~`);
+      return new TextEncoder().encode(`\x1b[${special.csiTilde};${mod}~`);
     }
     if (hasCsiForm && special.csiLetter !== undefined) {
       // Plain Shift+Tab keeps its traditional form, with no parameter.
-      if (event.key === "Tab" && mod === 2) return textEncoder.encode("\x1b[Z");
-      return textEncoder.encode(`\x1b[1;${mod}${special.csiLetter}`);
+      if (event.key === "Tab" && mod === 2) return new TextEncoder().encode("\x1b[Z");
+      return new TextEncoder().encode(`\x1b[1;${mod}${special.csiLetter}`);
     }
-    const plain = textEncoder.encode(special.plain);
+    const plain = new TextEncoder().encode(special.plain);
     const withEscape = new Uint8Array(plain.length + 1);
     withEscape[0] = 0x1b;
     withEscape.set(plain, 1);
@@ -106,7 +103,7 @@ export function terminalBytesForKey(event: KeyEventLike): Uint8Array | null {
   const printable =
     key.length === 1 || codePoints.length === 1 || (codePoints.length > 1 && /[^\p{L}\p{N}]/u.test(key));
   if (!printable || key.length === 0) return null;
-  const text = textEncoder.encode(key);
+  const text = new TextEncoder().encode(key);
   if (!event.altKey || event.ctrlKey) return text;
   const withEscape = new Uint8Array(text.length + 1);
   withEscape[0] = 0x1b;
@@ -249,14 +246,15 @@ export function richTerminalBytesForKey(event: KeyEventLike): Uint8Array | null 
 
   if (Object.hasOwn(Object.prototype, event.key)) return null;
 
+  const encode = (text: string) => new TextEncoder().encode(text);
   const mod = modifierParameter(event);
 
   const special = Object.hasOwn(richSpecialKeys, event.key) ? richSpecialKeys[event.key] : undefined;
   if (special) {
-    if (mod === 1) return textEncoder.encode(special.plain);
-    if (special.csiU !== undefined) return textEncoder.encode(`\x1b[${special.csiU};${mod}u`);
-    if (special.csiTilde !== undefined) return textEncoder.encode(`\x1b[${special.csiTilde};${mod}~`);
-    return textEncoder.encode(`\x1b[1;${mod}${special.csiLetter}`);
+    if (mod === 1) return encode(special.plain);
+    if (special.csiU !== undefined) return encode(`\x1b[${special.csiU};${mod}u`);
+    if (special.csiTilde !== undefined) return encode(`\x1b[${special.csiTilde};${mod}~`);
+    return encode(`\x1b[1;${mod}${special.csiLetter}`);
   }
 
   const key = event.key;
@@ -267,15 +265,15 @@ export function richTerminalBytesForKey(event: KeyEventLike): Uint8Array | null 
 
   // AltGr (Ctrl+Alt printable) and unmodified / Shift-only text stay
   // plain UTF-8; Shift is already consumed into the scalar.
-  if (!event.ctrlKey && !event.altKey) return textEncoder.encode(key);
-  if (event.ctrlKey && event.altKey) return textEncoder.encode(key);
+  if (!event.ctrlKey && !event.altKey) return encode(key);
+  if (event.ctrlKey && event.altKey) return encode(key);
 
   // Multi-scalar values (combining sequences, ZWJ emoji) have no
   // single CSI-u codepoint: keep every scalar on the text path
   // instead of silently dropping all but the first (Codex review,
   // PR #7734). The modifier is not recoverable for such input, which
   // is exactly the design §4.4 rule: text, not a fabricated key.
-  if (codePoints.length !== 1) return textEncoder.encode(key);
+  if (codePoints.length !== 1) return encode(key);
 
   // Unshift only when Shift actually produced this scalar. A scalar
   // that exists without Shift (e.g. AZERTY "&", shiftKey false) is
@@ -283,16 +281,5 @@ export function richTerminalBytesForKey(event: KeyEventLike): Uint8Array | null 
   // the decoder deliver a different key (Ctrl+"&" -> Ctrl+7).
   const codePoint = (event.shiftKey ? unshiftedScalar(key) : key).codePointAt(0);
   if (codePoint === undefined) return null;
-  return textEncoder.encode(`\x1b[${codePoint};${mod}u`);
-}
-
-/** Dispatch a browser key event through the requested keyboard encoding profile. */
-export function encodeWorldKey(event: KeyEventLike, profile: KeyboardEncodingProfile = "legacy"): Uint8Array | null {
-  return profile === "kitty" ? richTerminalBytesForKey(event) : terminalBytesForKey(event);
-}
-
-/** Return true when `key` is a recognized non-printable special key under `profile`. */
-export function isSupportedSpecialKey(key: string, profile: KeyboardEncodingProfile = "legacy"): boolean {
-  if (Object.hasOwn(Object.prototype, key)) return false;
-  return profile === "kitty" ? Object.hasOwn(richSpecialKeys, key) : Object.hasOwn(specialKeys, key);
+  return encode(`\x1b[${codePoint};${mod}u`);
 }

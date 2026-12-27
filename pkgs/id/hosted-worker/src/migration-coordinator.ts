@@ -29,7 +29,7 @@ import {
   type Jurisdiction,
   type ObjectNamespaceLike,
 } from "./routing.ts";
-import { HDR_BINDING, HDR_CSE, HDR_JURISDICTION, HDR_ROUTED, blobObjectKey, checkStoredBlob } from "./user-do.ts";
+import { HDR_BINDING, HDR_CSE, HDR_JURISDICTION, HDR_ROUTED, blobObjectKey } from "./user-do.ts";
 
 /** What the coordinator needs from the world; production wiring is
  * `workerMigrationPorts`, tests pass fakes. */
@@ -47,52 +47,8 @@ export interface MigrationPorts {
   ): Promise<Response>;
   /** Copy one blob's bytes between the jurisdictions' buckets.
    * Idempotent: copying a blob already there is fine. */
-  /** Copy one blob's bytes to the target bucket, verified against
-   * its hash and size on both sides (#5523). */
-  copyBlob(
-    bindingId: string,
-    hash: string,
-    size: number,
-    cse: boolean,
-    from: Jurisdiction,
-    to: Jurisdiction,
-  ): Promise<void>;
+  copyBlob(bindingId: string, hash: string, cse: boolean, from: Jurisdiction, to: Jurisdiction): Promise<void>;
   now(): number;
-}
-
-/** Recommended bounded parallelism for R2 cross-jurisdiction blob copies. */
-export const DEFAULT_BLOB_COPY_CONCURRENCY = 4;
-
-/** Upper bound on concurrent blob copies per coordinator invocation. */
-export const MAX_BLOB_COPY_CONCURRENCY = 32;
-
-function validateRunLeaseInputs(run: { owner: string; leaseTtlMs: number }): void {
-  if (typeof run.owner !== "string" || run.owner.trim() === "") {
-    throw new FailClosed(400, "invalid_lease_owner", "migration lease owner must be a non-empty string");
-  }
-  if (!Number.isSafeInteger(run.leaseTtlMs) || run.leaseTtlMs <= 0) {
-    throw new FailClosed(400, "invalid_lease_ttl", "migration leaseTtlMs must be a positive safe integer");
-  }
-}
-
-function resolveBlobCopyConcurrency(value: number | undefined): number {
-  if (value === undefined) return DEFAULT_BLOB_COPY_CONCURRENCY;
-  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_BLOB_COPY_CONCURRENCY) {
-    throw new FailClosed(
-      400,
-      "invalid_blob_copy_concurrency",
-      `blobCopyConcurrency must be a safe integer between 1 and ${MAX_BLOB_COPY_CONCURRENCY}`,
-    );
-  }
-  return value;
-}
-
-/** Lightweight observability event emitted during a migration run. */
-export interface MigrationProgressEvent {
-  phase: "begin" | "freeze" | "snapshot" | "copy_blob" | "import" | "verify" | "switch" | "activate_seal" | "complete";
-  completed?: number;
-  total?: number;
-  hash?: string;
 }
 
 export interface MigrationRun {
@@ -102,105 +58,10 @@ export interface MigrationRun {
   /** This coordinator's lease owner name. */
   owner: string;
   leaseTtlMs: number;
-  /** Optional bounded concurrency for cross-jurisdiction blob copies
-   * (`1..=MAX_BLOB_COPY_CONCURRENCY`). Defaults to `1` for strict serial order. */
-  blobCopyConcurrency?: number;
-  /** Optional interval (ms) at which to renew the directory lease while
-   * copying large blob batches so long transfers do not lose their lease. */
-  leaseRenewIntervalMs?: number;
-  /** Optional observability callback; errors thrown by the callback are ignored. */
-  onProgress?: (event: MigrationProgressEvent) => void;
 }
 
 /** Most phase steps one run takes; the happy path needs six. */
 const MAX_STEPS = 16;
-
-function emitProgress(run: Pick<MigrationRun, "onProgress">, event: MigrationProgressEvent): void {
-  if (!run.onProgress) return;
-  try {
-    run.onProgress(event);
-  } catch {
-    // Observability hooks must never abort a migration.
-  }
-}
-
-function validateRunConfig(run: MigrationRun): { concurrency: number; renewIntervalMs: number | null } {
-  if (!Number.isFinite(run.leaseTtlMs) || run.leaseTtlMs <= 0) {
-    throw new FailClosed(400, "invalid_migration_config", "leaseTtlMs must be a positive finite number");
-  }
-  const concurrency = run.blobCopyConcurrency ?? 1;
-  if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > MAX_BLOB_COPY_CONCURRENCY) {
-    throw new FailClosed(
-      400,
-      "invalid_migration_config",
-      `blobCopyConcurrency must be an integer in 1..=${MAX_BLOB_COPY_CONCURRENCY}`,
-    );
-  }
-  if (
-    run.leaseRenewIntervalMs !== undefined &&
-    (!Number.isFinite(run.leaseRenewIntervalMs) || run.leaseRenewIntervalMs <= 0)
-  ) {
-    throw new FailClosed(400, "invalid_migration_config", "leaseRenewIntervalMs must be a positive finite number");
-  }
-  return { concurrency, renewIntervalMs: run.leaseRenewIntervalMs ?? null };
-}
-
-async function copyBlobsBounded(
-  ports: MigrationPorts,
-  run: MigrationRun,
-  bindingId: string,
-  from: Jurisdiction,
-  to: Jurisdiction,
-  cse: boolean,
-  blobs: readonly Readonly<Record<string, unknown>>[],
-  concurrency: number,
-  renewIntervalMs: number | null,
-  setLease: (lease: MigrationLease) => void,
-): Promise<void> {
-  if (blobs.length === 0) return;
-  let nextIndex = 0;
-  let completed = 0;
-  let firstError: unknown = null;
-  let lastRenewedAt = ports.now();
-  let renewInFlight: Promise<void> | null = null;
-
-  const maybeRenewLease = async () => {
-    if (renewIntervalMs === null) return;
-    if (ports.now() - lastRenewedAt < renewIntervalMs) return;
-    if (!renewInFlight) {
-      renewInFlight = (async () => {
-        const refreshed = await ports.directory.acquireLease(run.subjectKey, run.owner, ports.now(), run.leaseTtlMs);
-        setLease(refreshed);
-        lastRenewedAt = ports.now();
-      })().finally(() => {
-        renewInFlight = null;
-      });
-    }
-    await renewInFlight;
-  };
-
-  const workerCount = Math.min(concurrency, blobs.length);
-  const workers = Array.from({ length: workerCount }, async () => {
-    while (firstError === null) {
-      const idx = nextIndex++;
-      if (idx >= blobs.length) return;
-      const row = blobs[idx];
-      const hash = String(row.hash);
-      try {
-        await maybeRenewLease();
-        if (firstError !== null) return;
-        await ports.copyBlob(bindingId, hash, Number(row.size), cse, from, to);
-        completed++;
-        emitProgress(run, { phase: "copy_blob", completed, total: blobs.length, hash });
-      } catch (error) {
-        if (firstError === null) firstError = error;
-        return;
-      }
-    }
-  });
-  await Promise.all(workers);
-  if (firstError !== null) throw firstError;
-}
 
 async function expectOk(response: Response, step: string, tolerate: string[] = []): Promise<Record<string, unknown>> {
   const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
@@ -225,7 +86,6 @@ async function current(ports: MigrationPorts, subjectKey: string): Promise<Hoste
  * from the directory's phase.
  */
 export async function driveMigration(ports: MigrationPorts, run: MigrationRun): Promise<HostedAccountRecord> {
-  const config = validateRunConfig(run);
   const target = parseJurisdiction(run.targetJurisdiction);
   let lease = await ports.directory.acquireLease(run.subjectKey, run.owner, ports.now(), run.leaseTtlMs);
 
@@ -236,16 +96,7 @@ export async function driveMigration(ports: MigrationPorts, run: MigrationRun): 
   // no-op when another coordinator has already taken the lease over
   // (owner/token no longer match), so this cannot free a live lease.
   try {
-    return await driveMigrationLoop(
-      ports,
-      run,
-      target,
-      config,
-      () => lease,
-      (next) => {
-        lease = next;
-      },
-    );
+    return await driveMigrationLoop(ports, run, target, () => lease, (next) => { lease = next; });
   } catch (error) {
     await ports.directory.releaseLease(run.subjectKey, lease).catch(() => {});
     throw error;
@@ -256,15 +107,11 @@ async function driveMigrationLoop(
   ports: MigrationPorts,
   run: MigrationRun,
   target: Jurisdiction,
-  config: { concurrency: number; renewIntervalMs: number | null },
   getLease: () => MigrationLease,
   setLease: (lease: MigrationLease) => void,
 ): Promise<HostedAccountRecord> {
   let lease = getLease();
-  const step = async (
-    record: HostedAccountRecord,
-    event: Parameters<PersistentHostedAccountDirectory["transition"]>[1],
-  ) => {
+  const step = async (record: HostedAccountRecord, event: Parameters<PersistentHostedAccountDirectory["transition"]>[1]) => {
     lease = await ports.directory.acquireLease(run.subjectKey, run.owner, ports.now(), run.leaseTtlMs);
     setLease(lease);
     return ports.directory.transition(record, event, { lease, nowMs: ports.now() });
@@ -300,23 +147,9 @@ async function driveMigrationLoop(
           await ports.control(record, record.jurisdiction, "POST", "/v1/migration/snapshot", epoch),
           "source snapshot",
         )) as unknown as MigrationSnapshot;
-        emitProgress(run, { phase: "snapshot", total: snapshot.tables.blobs.length });
-        await copyBlobsBounded(
-          ports,
-          run,
-          record.bindingId,
-          record.jurisdiction,
-          other,
-          snapshot.client_side_encryption,
-          snapshot.tables.blobs,
-          config.concurrency,
-          config.renewIntervalMs,
-          (next) => {
-            lease = next;
-            setLease(next);
-          },
-        );
-        emitProgress(run, { phase: "import" });
+        for (const row of snapshot.tables.blobs) {
+          await ports.copyBlob(record.bindingId, String(row.hash), snapshot.client_side_encryption, record.jurisdiction, other);
+        }
         const imported = await ports.control(
           record,
           other,
@@ -331,28 +164,14 @@ async function driveMigrationLoop(
           // and import again.
           await expectOk(await ports.control(record, other, "POST", "/v1/migration/discard", epoch), "target discard");
           await expectOk(
-            await ports.control(
-              record,
-              other,
-              "POST",
-              "/v1/migration/import",
-              snapshot,
-              snapshot.client_side_encryption,
-            ),
+            await ports.control(record, other, "POST", "/v1/migration/import", snapshot, snapshot.client_side_encryption),
             "target import",
           );
         }
-        const status = await expectOk(
-          await ports.control(record, other, "GET", "/v1/migration/target"),
-          "target status",
-        );
+        const status = await expectOk(await ports.control(record, other, "GET", "/v1/migration/target"), "target status");
         const staged = status.staged as StagedTarget | null;
         if (staged === null || staged.migration_id !== run.migrationId || staged.digest !== snapshot.digest) {
-          throw new FailClosed(
-            409,
-            "migration_step_failed",
-            "target check failed: the staged data does not match the source",
-          );
+          throw new FailClosed(409, "migration_step_failed", "target check failed: the staged data does not match the source");
         }
         await step(record, { type: "snapshot-verified", migrationId: run.migrationId });
         break;
@@ -385,20 +204,12 @@ export async function abortMigration(
   ports: MigrationPorts,
   run: Omit<MigrationRun, "targetJurisdiction">,
 ): Promise<HostedAccountRecord> {
-  validateRunLeaseInputs(run);
-  let lease: MigrationLease = await ports.directory.acquireLease(
-    run.subjectKey,
-    run.owner,
-    ports.now(),
-    run.leaseTtlMs,
-  );
+  let lease: MigrationLease = await ports.directory.acquireLease(run.subjectKey, run.owner, ports.now(), run.leaseTtlMs);
   // #15828: like driveMigration, a refused or failed abort (e.g. the
   // after-switch refusal below) must release the lease it just took,
   // or it poisons the account for the full TTL.
   try {
-    return await abortMigrationBody(ports, run, lease, (next) => {
-      lease = next;
-    });
+    return await abortMigrationBody(ports, run, lease, (next) => { lease = next; });
   } catch (error) {
     await ports.directory.releaseLease(run.subjectKey, lease).catch(() => {});
     throw error;
@@ -414,11 +225,7 @@ async function abortMigrationBody(
   let lease: MigrationLease = initialLease;
   let record = await current(ports, run.subjectKey);
   if (record.phase === "switched") {
-    throw new FailClosed(
-      409,
-      "directory_transition_refused",
-      "cannot abort after the switch; finish the migration instead",
-    );
+    throw new FailClosed(409, "directory_transition_refused", "cannot abort after the switch; finish the migration instead");
   }
   if (record.phase !== "stable") {
     if (record.migrationId !== run.migrationId) {
@@ -480,30 +287,15 @@ export function workerMigrationPorts(
         }),
       );
     },
-    async copyBlob(bindingId, hash, size, cse, from, to) {
+    async copyBlob(bindingId, hash, cse, from, to) {
       const key = blobObjectKey(bindingId, hash, cse);
       const destination = blobsBindingFor(env, to);
-      // An existing key is skipped only once its bytes verify; a
-      // wrong object under the key is replaced from the source.
-      if ((await checkStoredBlob(destination, key, hash, size)).ok) return;
-      const source = await checkStoredBlob(blobsBindingFor(env, from), key, hash, size);
-      if (!source.ok) {
-        throw new FailClosed(
-          409,
-          "migration_step_failed",
-          source.problem === "missing"
-            ? `blob copy failed: ${hash} is missing from the source bucket`
-            : `blob copy failed: ${hash} in the source bucket does not match its hash or size`,
-        );
+      if ((await destination.head(key)) !== null) return;
+      const object = await blobsBindingFor(env, from).get(key);
+      if (!object) {
+        throw new FailClosed(409, "migration_step_failed", `blob copy failed: ${hash} is missing from the source bucket`);
       }
-      await destination.put(key, source.bytes);
-      if (!(await checkStoredBlob(destination, key, hash, size)).ok) {
-        throw new FailClosed(
-          503,
-          "migration_step_failed",
-          `blob copy failed: ${hash} did not verify in the target bucket after the write`,
-        );
-      }
+      await destination.put(key, new Uint8Array(await new Response(object.body).arrayBuffer()));
     },
     now: () => Date.now(),
   };

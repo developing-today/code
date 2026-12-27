@@ -3,23 +3,17 @@
 // navigation model for the bar and the Pages dropdown, and captions /
 // scoped headers on every aggregator table.
 import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PAGES } from "../src/pages.ts";
 import { navLinks, pageDropdown, renderAa } from "../src/render.ts";
 import { FIXTURE_AA } from "../src/sources/fixtures.ts";
 import { addConsoleShortcut } from "../src/console-gate.ts";
 
-// The render layer is split across render.ts + render-*.ts (#13051); scan
-// the whole module set — the same code the single render.ts used to hold.
 const renderSource =
   readFileSync(join(import.meta.dir, "..", "src", "ui.css"), "utf8") +
   "\n" +
-  readdirSync(join(import.meta.dir, "..", "src"))
-    .filter((f) => f.startsWith("render") && f.endsWith(".ts"))
-    .sort()
-    .map((f) => readFileSync(join(import.meta.dir, "..", "src", f), "utf8"))
-    .join("\n");
+  readFileSync(join(import.meta.dir, "..", "src", "render.ts"), "utf8");
 
 describe("light theme (#1215)", () => {
   const light = renderSource.slice(
@@ -42,15 +36,9 @@ describe("light theme (#1215)", () => {
   });
 
   test("the dark palette is unchanged as the default", () => {
-    // Phase C (#6153) moved the palette behind variables: the default
-    // :root still carries the historic dark values, body reads them, and
-    // dark is the DaisyUI default theme.
-    expect(renderSource).toContain("--bg: #0e1117;");
-    expect(renderSource).toContain("--text: #e6edf3;");
     expect(renderSource).toContain(
-      "body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }",
+      "body { margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif; background: #0e1117; color: #e6edf3; }",
     );
-    expect(renderSource).toContain("themes: dark --default, light;");
   });
 });
 

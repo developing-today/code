@@ -1,5 +1,3 @@
-//! Addressable live streams.
-//!
 //! Addressable live streams: the signed stream descriptor, chained
 //! signed chunk records and the finite lifecycle state machine (slice
 //! A9123-stream-records, issue #10246; parent #9123; design
@@ -363,7 +361,7 @@ impl StreamDescriptor {
         })?;
         let final_ref = fields
             .optional("final_ref")
-            .map(content_id_from_value)
+            .map(|value| content_id_from_value(value))
             .transpose()?;
         if state == StreamState::Completed && final_ref.is_none() {
             return Err(StreamError::malformed(
@@ -517,7 +515,6 @@ impl ChunkRecord {
     /// # Errors
     ///
     /// As [`ChunkRecord::decode`].
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn from_value(value: &Value) -> Result<Self, StreamError> {
         let fields = Fields::new(
             value,
@@ -586,7 +583,6 @@ impl ChunkRecord {
     ///
     /// [`StreamError::BadSignature`] when the key or signature does
     /// not verify; [`StreamError`] when the body cannot be encoded.
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn verify_signature(&self) -> Result<(), StreamError> {
         let key = VerifyingKey::from_bytes(&self.signer).map_err(|_| StreamError::BadSignature)?;
         let signature = Signature::from_bytes(&self.signature);
@@ -668,7 +664,7 @@ impl TerminalRecord {
         stream_id: StreamId,
         final_ref: Option<ContentId>,
     ) -> Result<Self, StreamError> {
-        check_final_ref(kind, final_ref.as_ref())?;
+        check_final_ref(kind, &final_ref)?;
         Ok(Self {
             kind,
             stream_id,
@@ -697,7 +693,7 @@ impl TerminalRecord {
     /// [`StreamError::FinalRefMismatch`] on a final-reference shape
     /// the kind forbids.
     pub fn body_value(&self) -> Result<Value, StreamError> {
-        check_final_ref(self.kind, self.final_ref.as_ref())?;
+        check_final_ref(self.kind, &self.final_ref)?;
         let mut entries = vec![
             ("v", Value::UInt(STREAM_FORMAT_VERSION)),
             ("kind", text(self.kind.token())),
@@ -747,7 +743,6 @@ impl TerminalRecord {
     /// # Errors
     ///
     /// As [`TerminalRecord::decode`].
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn from_value(value: &Value) -> Result<Self, StreamError> {
         let fields = Fields::new(
             value,
@@ -769,12 +764,12 @@ impl TerminalRecord {
             )?),
             final_ref: fields
                 .optional("final_ref")
-                .map(content_id_from_value)
+                .map(|value| content_id_from_value(value))
                 .transpose()?,
             signer: fields.digest("signer")?,
             signature,
         };
-        check_final_ref(record.kind, record.final_ref.as_ref())?;
+        check_final_ref(record.kind, &record.final_ref)?;
         Ok(record)
     }
 
@@ -807,7 +802,6 @@ impl TerminalRecord {
     /// # Errors
     ///
     /// [`StreamError::BadSignature`] when verification fails.
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     pub fn verify_signature(&self) -> Result<(), StreamError> {
         let key = VerifyingKey::from_bytes(&self.signer).map_err(|_| StreamError::BadSignature)?;
         let signature = Signature::from_bytes(&self.signature);
@@ -920,7 +914,7 @@ impl StreamLifecycle {
 
     /// Resolves the stream for a reader.
     #[must_use]
-    pub const fn resolve(&self) -> Resolution {
+    pub fn resolve(&self) -> Resolution {
         match (self.descriptor.state, self.descriptor.final_ref) {
             (StreamState::Completed, Some(final_id)) => Resolution::Completed { final_id },
             (state, _) => Resolution::Live { state },
@@ -1107,7 +1101,7 @@ impl StreamLifecycle {
         if record.stream_id != self.descriptor.stream_id {
             return Err(StreamError::StreamMismatch);
         }
-        check_final_ref(record.kind, record.final_ref.as_ref())?;
+        check_final_ref(record.kind, &record.final_ref)?;
         if !self.is_authorized(&record.signer) {
             return Err(StreamError::UnauthorizedSigner);
         }
@@ -1265,10 +1259,7 @@ fn check_scope(scope: &[u8]) -> Result<(), StreamError> {
     Ok(())
 }
 
-const fn check_final_ref(
-    kind: TerminalKind,
-    final_ref: Option<&ContentId>,
-) -> Result<(), StreamError> {
+fn check_final_ref(kind: TerminalKind, final_ref: &Option<ContentId>) -> Result<(), StreamError> {
     match (kind, final_ref) {
         (TerminalKind::Completed, Some(_))
         | (TerminalKind::Aborted | TerminalKind::Expired, None) => Ok(()),
@@ -1305,7 +1296,6 @@ fn content_id_value(id: &ContentId) -> Value {
     ])
 }
 
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn content_id_from_value(value: &Value) -> Result<ContentId, StreamError> {
     let Value::Array(parts) = value else {
         return Err(StreamError::malformed("content ID must be an array"));
@@ -1379,7 +1369,6 @@ impl<'a> Fields<'a> {
         }
     }
 
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
     fn digest(&self, field: &str) -> Result<[u8; DIGEST_BYTES], StreamError> {
         self.bytes(field)?
             .try_into()

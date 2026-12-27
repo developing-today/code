@@ -340,11 +340,11 @@ fn serve_discovery_ceiling(clients: &[server::ClientConfig]) -> atlas_core::shar
         }
     }
     let mut ceiling =
-        atlas_core::shards::TierCeiling::from_sensitivity(atlas_core::Sensitivity::Public);
+        atlas_core::shards::TierCeiling::from_sensitivity(atlas_core::Sensitivity::Shareable);
     for c in clients {
         let cap = atlas_core::shards::TierCeiling::from_sensitivity(
             atlas_core::Sensitivity::from_name(c.ceiling_cap.name())
-                .unwrap_or(atlas_core::Sensitivity::Internal),
+                .unwrap_or(atlas_core::Sensitivity::Personal),
         );
         if height(cap.0) > height(ceiling.0) {
             ceiling = cap;
@@ -471,7 +471,7 @@ mod parity_regression_tests {
         assert_eq!(settings.clients.len(), 1);
         assert_eq!(
             settings.clients[0].ceiling_cap,
-            ProtoSensitivity::Private,
+            ProtoSensitivity::LocalOnly,
             "private must map to local-only exactly like Atlas"
         );
         let path = write_config(
@@ -481,7 +481,7 @@ mod parity_regression_tests {
         );
         let settings =
             server::load_service_settings(&path, server::ServeOverrides::default()).unwrap();
-        assert_eq!(settings.clients[0].ceiling_cap, ProtoSensitivity::Internal);
+        assert_eq!(settings.clients[0].ceiling_cap, ProtoSensitivity::Personal);
     }
 
     #[test]
@@ -525,8 +525,8 @@ mod parity_regression_tests {
             "orphan.json",
             &format!(r#"{{"source_registry": "/tmp/catalog.db", "clients": [{client}]}}"#),
         );
-        let err =
-            server::load_service_settings(&orphan, server::ServeOverrides::default()).unwrap_err();
+        let err = server::load_service_settings(&orphan, server::ServeOverrides::default())
+            .unwrap_err();
         assert!(
             err.contains("source_registry requires shards"),
             "got: {err}"
@@ -538,8 +538,8 @@ mod parity_regression_tests {
                 r#"{{"shards": "dir:/tmp/shards", "source_registry": "  ", "clients": [{client}]}}"#
             ),
         );
-        let err =
-            server::load_service_settings(&empty, server::ServeOverrides::default()).unwrap_err();
+        let err = server::load_service_settings(&empty, server::ServeOverrides::default())
+            .unwrap_err();
         assert!(
             err.contains("source_registry path must not be empty"),
             "got: {err}"
@@ -621,7 +621,7 @@ mod parity_regression_tests {
         ) -> Result<Vec<ChunkOccurrence>, atlas_core::Error> {
             // Emulate the shard fan-out's ceiling gate: the secret-tier
             // locator is visible only to a secret-bearing caller.
-            if caller_ceiling >= atlas_core::Sensitivity::Sensitive {
+            if caller_ceiling >= atlas_core::Sensitivity::SecretBearing {
                 Ok(vec![secret_occurrence()])
             } else {
                 Ok(Vec::new())
@@ -632,7 +632,11 @@ mod parity_regression_tests {
     struct FixedEmbedder;
 
     impl atlas_core::QueryEmbedder for FixedEmbedder {
-        fn embed_query(&self, _text: &str, _trunc: usize) -> Result<Vec<f32>, atlas_core::Error> {
+        fn embed_query(
+            &self,
+            _text: &str,
+            _trunc: usize,
+        ) -> Result<Vec<f32>, atlas_core::Error> {
             Err(atlas_core::Error::fatal("no embedder in test"))
         }
     }
@@ -653,16 +657,15 @@ mod parity_regression_tests {
         // secret-tier provenance; a secret caller sees it.
         use crate::server::SearchEngine;
         let engine = engine();
-        let personal = engine
-            .chunk(7, 0, ProtoSensitivity::Internal, None)
-            .unwrap();
+        let personal = engine.chunk(7, 0, ProtoSensitivity::Personal).unwrap();
         let leaked = personal
             .get("occurrences")
             .and_then(|v| v.as_array())
             .map(|arr| {
                 arr.iter().any(|o| {
                     o.get("tier").and_then(|t| t.as_str()) == Some(Tier::Secret.name())
-                        || o.get("source").and_then(|s| s.as_str()) == Some("repo@commit:path")
+                        || o.get("source").and_then(|s| s.as_str())
+                            == Some("repo@commit:path")
                 })
             })
             .unwrap_or(false);
@@ -671,14 +674,15 @@ mod parity_regression_tests {
             "personal caller must not receive secret-tier occurrence provenance: {personal}"
         );
         let secret = engine
-            .chunk(7, 0, ProtoSensitivity::Sensitive, None)
+            .chunk(7, 0, ProtoSensitivity::SecretBearing)
             .unwrap();
         let seen = secret
             .get("occurrences")
             .and_then(|v| v.as_array())
             .map(|arr| {
-                arr.iter()
-                    .any(|o| o.get("source").and_then(|s| s.as_str()) == Some("repo@commit:path"))
+                arr.iter().any(|o| {
+                    o.get("source").and_then(|s| s.as_str()) == Some("repo@commit:path")
+                })
             })
             .unwrap_or(false);
         assert!(
