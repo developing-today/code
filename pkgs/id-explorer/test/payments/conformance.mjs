@@ -117,6 +117,7 @@ export async function conformance(t, create) {
     const forbidden = { ...pay, actor: { ...direct(app), principal: alice.id } };
     assert.equal((await submit("app-impersonation", [forbidden], [app, bob])).reason, "wrong-principal");
     assert.equal((await submit("late", [pay], [alice, bob], { valid_until: 1 })).reason, "expired");
+    assert.equal((await submit("late", [pay], [alice, bob])).reason, "idempotency-conflict");
     assert.equal((await submit("missing", [pay], [alice])).reason, "transfer-consent");
     assert.equal((await submit("fake", [issue(bob, alice, "100")], [bob])).reason, "issuer-only");
     assert.equal((await submit("theft", [{ ...pay, from: carol.id }], [alice, bob])).reason, "wrong-principal");

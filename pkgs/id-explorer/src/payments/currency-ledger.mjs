@@ -1,6 +1,6 @@
 import { BoundedBodyError, readBoundedJson } from "../bounded-body.mjs";
 import { publishCheckpoint } from "./checkpoints.mjs";
-import { authorityKey, authorize, commitment, sign } from "./signing.mjs";
+import { authorityKey, commitment, sign, verifyParties } from "./signing.mjs";
 import { emptyAccount, identifier, LedgerError, publicKey, requireLedger, stage } from "./stage.mjs";
 
 const statements = [
@@ -115,12 +115,13 @@ export class CurrencyLedger {
     let authenticated = false, reason, staged;
     const spent = new Map();
     try {
-      const usage = await authorize(proposal, this.policy, at);
+      const usage = await verifyParties(proposal, this.policy, at);
       if (original?.intent_hash === intentHash) return original;
       requireLedger(!retry, "idempotency-conflict");
       requireLedger(!this.read("SELECT 1 FROM ledger_submission WHERE submission=?", submission_id),
         "submission-conflict");
       authenticated = true;
+      requireLedger(at < intent.valid_until, "expired");
       for (const [id, { amount, cap }] of usage) {
         const n = BigInt(this.load("spent:" + id) ?? 0) + amount;
         requireLedger(n <= cap, "cumulative-cap");

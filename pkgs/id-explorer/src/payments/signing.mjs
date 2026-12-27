@@ -104,11 +104,12 @@ const extraFields = {
   reversal: ["reversal_of", "rationale"],
 };
 
-export async function authorize(proposal, policy, now) {
+export async function verifyParties(proposal, policy, now) {
   fields(proposal, ["intent", "signatures", "chains"]);
   const { intent, signatures, chains = [] } = proposal;
   fields(intent, ["unit", "submission_id", "caller", "idempotency_key", "valid_until", "ops"]);
-  requireLedger(Number.isSafeInteger(intent.valid_until) && now < intent.valid_until, "expired");
+  // Authenticate the caller before an expired intent can consume a nonce.
+  requireLedger(Number.isSafeInteger(intent.valid_until), "bad-expiry");
   requireLedger(Array.isArray(signatures) && signatures.length <= 128 &&
     Array.isArray(chains) && chains.length <= 64, "bad-proof");
   const signed = new Set(), use = new Map(), needed = new Set();
