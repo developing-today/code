@@ -4682,6 +4682,14 @@ mod tests {
         r#""result_kind":"match","players":["X","O"],"outcome":"X","score":1,"#,
         r#""summary":"X takes round 1; match X 1 - 0 O, draws 0"}}"#,
     );
+    const TIC_WON_AFTER_IGNORED_TURN: &str = concat!(
+        r#"{"board":"XXXOO----","plays":5,"winner":"X","x_wins":1,"o_wins":0,"draws":0,"#,
+        r#""round":1,"mode":"duo","champion":"","points_x":100,"points_o":0,"#,
+        r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
+        r#""level":1,"hint_cell":9,"danger":0,"signed_turn":{"version":1,"snapshot_valid":true,"next_mark":"O","accepted":false},"app_result":{"app_id":"tic-tac-toe","#,
+        r#""result_kind":"match","players":["X","O"],"outcome":"X","score":1,"#,
+        r#""summary":"X takes round 1; match X 1 - 0 O, draws 0"}}"#,
+    );
 
     #[test]
     fn checked_in_tic_tac_toe_plays_a_full_game() {
@@ -4706,7 +4714,7 @@ mod tests {
 
         // Once the game is won, further moves change nothing.
         world.update(2, b"5").unwrap();
-        assert_eq!(records(&mut world), TIC_WON);
+        assert_eq!(records(&mut world), TIC_WON_AFTER_IGNORED_TURN);
 
         // Occupied cells, off-board cells, and non-digits are all ignored.
         let mut world = runner.instantiate(7).unwrap();
@@ -4762,11 +4770,26 @@ mod tests {
         assert_eq!(snapshot, b"T2XXXOO----1001XD");
         let mut restored = runner.instantiate(7).unwrap();
         restored.restore(&snapshot).unwrap();
-        assert_eq!(restored.records().unwrap(), live.records().unwrap());
+        let without_signed_turn = |records: Vec<u8>| {
+            let mut records: serde_json::Value = serde_json::from_slice(&records).unwrap();
+            records.as_object_mut().unwrap().remove("signed_turn");
+            records
+        };
+        let live_records = live.records().unwrap().unwrap();
+        let restored_records = restored.records().unwrap().unwrap();
+        assert_eq!(
+            without_signed_turn(restored_records.clone()),
+            without_signed_turn(live_records.clone()),
+            "restoring preserves the snapshot-backed match records"
+        );
+        let live_receipt: serde_json::Value = serde_json::from_slice(&live_records).unwrap();
+        let restored_receipt: serde_json::Value = serde_json::from_slice(&restored_records).unwrap();
+        assert_eq!(live_receipt["signed_turn"]["accepted"], true);
+        assert_eq!(restored_receipt["signed_turn"]["accepted"], false);
         restored.update(2, b"5").unwrap();
         assert_eq!(
             restored.records().unwrap().unwrap(),
-            TIC_WON.as_bytes(),
+            TIC_WON_AFTER_IGNORED_TURN.as_bytes(),
             "the restored game is still won"
         );
         assert_eq!(
@@ -4777,7 +4800,13 @@ mod tests {
         // A pre-match board must migrate to the same single-win duo state.
         let mut legacy = runner.instantiate(7).unwrap();
         legacy.restore(b"XXXOO----").unwrap();
-        assert_eq!(legacy.records().unwrap(), live.records().unwrap());
+        let legacy_records = legacy.records().unwrap().unwrap();
+        assert_eq!(
+            without_signed_turn(legacy_records.clone()),
+            without_signed_turn(live_records)
+        );
+        let legacy_receipt: serde_json::Value = serde_json::from_slice(&legacy_records).unwrap();
+        assert_eq!(legacy_receipt["signed_turn"]["accepted"], false);
         assert_eq!(legacy.snapshot().unwrap().unwrap(), snapshot);
         let mut bad = runner.instantiate(7).unwrap();
         bad.restore(b"short").unwrap();
