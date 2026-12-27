@@ -131,6 +131,54 @@ function ring(capacity, retentionMs) {
   };
 }
 
+// Shared with the host's SQLite Durable Object. Never store the input
+// object. Only the checked fields below may cross the collection boundary.
+export function runObservation({ appId, buildSha256, variantHash, source }, receipt, measurements = {}) {
+  const { elapsedMs, outcome, partial } = receipt;
+  requireValid(receipt.source === source && outcomes.has(outcome) && milliseconds(elapsedMs) &&
+    partial === incomplete.has(outcome));
+  const row = { elapsedMs, outcome, partial };
+  copyCounters(row, receipt, workerCounters);
+  copyCounters(row, measurements, transferCounters);
+  if (measurements.demoPass !== undefined) {
+    requireValid(demoPasses.includes(measurements.demoPass) && measurements.appId === appId &&
+      measurements.buildSha256 === buildSha256 && measurements.variantHash === variantHash);
+    row.demoPass = measurements.demoPass;
+  }
+  for (const key of workerTimings) {
+    if (receipt[key] === undefined) continue;
+    requireValid(milliseconds(receipt[key]));
+    row[key] = receipt[key];
+  }
+  // Explicit host startup spans take precedence when supplied.
+  if (measurements.startup !== undefined) Object.assign(row, startupMetrics(measurements.startup));
+  if (measurements.trace !== undefined) copyTrace(row, measurements.trace);
+  return row;
+}
+
+export function runReport({ receipts, frames, ...window }) {
+  const summary = summarize(receipts);
+  if (receipts.some(row => row.demoPass)) {
+    summary.demo = Object.fromEntries(demoPasses.map(pass =>
+      [pass, summarize(receipts.filter(row => row.demoPass === pass))]));
+  }
+  const intervals = frames.map(row => row.frameMs);
+  summary.metrics.frameMs = distribution(intervals);
+  const fps = intervals.length ? 1000 * intervals.length / intervals.reduce((sum, ms) => sum + ms, 0) : null;
+  return { ...window, ...summary, fps };
+}
+
+export function runScope({ appId, buildSha256, variantHash, cache, source }) {
+  requireValid(tag(appId) && hash(buildSha256) && hash(variantHash) && tag(source) &&
+    ["cold", "warm", "unknown"].includes(cache));
+  return Object.freeze({ appId, buildSha256, variantHash, cache, source });
+}
+
+export function runFrame(frameMs) {
+  requireValid(milliseconds(frameMs) && frameMs > 0 && Number.isFinite(1000 / frameMs));
+  return { frameMs };
+}
+
 /**
  * Trusted tags come from admission, the pinned dependency/settings variant,
  * the measured cache state and the host budget. Observe receives exactly the
@@ -139,14 +187,12 @@ function ring(capacity, retentionMs) {
  * Receipt timestamps are host ingestion times in epoch ms. Read windows
  * exclude the lower bound and include the upper bound.
  */
-export function createRunMeter({ appId, buildSha256, variantHash, cache, source },
+export function createRunMeter(input,
   { now = Date.now, retentionMs = 900_000, capacity = 512, frameCapacity = 4096 } = {}) {
-  requireValid(tag(appId) && hash(buildSha256) && hash(variantHash) && tag(source) &&
-    ["cold", "warm", "unknown"].includes(cache));
+  const tags = runScope(input);
   requireValid(count(capacity) && capacity > 0 && capacity <= 4096 &&
     count(frameCapacity) && frameCapacity > 0 && frameCapacity <= 65536 &&
     count(retentionMs) && retentionMs > 0 && retentionMs <= 86_400_000 && typeof now === "function");
-  const tags = Object.freeze({ appId, buildSha256, variantHash, cache, source });
   const runs = ring(capacity, retentionMs), frames = ring(frameCapacity, retentionMs);
   let last = 0, droppedRuns = 0, droppedFrames = 0;
   function clock() {
@@ -157,25 +203,7 @@ export function createRunMeter({ appId, buildSha256, variantHash, cache, source 
   }
   function observe(receipt, measurements = {}) {
     try {
-      const { elapsedMs, outcome, partial } = receipt;
-      requireValid(receipt.source === source && outcomes.has(outcome) && milliseconds(elapsedMs) &&
-        partial === incomplete.has(outcome));
-      const row = { elapsedMs, outcome, partial };
-      copyCounters(row, receipt, workerCounters);
-      copyCounters(row, measurements, transferCounters);
-      if (measurements.demoPass !== undefined) {
-        requireValid(demoPasses.includes(measurements.demoPass) && measurements.appId === appId &&
-          measurements.buildSha256 === buildSha256 && measurements.variantHash === variantHash);
-        row.demoPass = measurements.demoPass;
-      }
-      for (const key of workerTimings) {
-        if (receipt[key] === undefined) continue;
-        requireValid(milliseconds(receipt[key]));
-        row[key] = receipt[key];
-      }
-      // Explicit host startup spans take precedence when supplied.
-      if (measurements.startup !== undefined) Object.assign(row, startupMetrics(measurements.startup));
-      if (measurements.trace !== undefined) copyTrace(row, measurements.trace);
+      const row = runObservation(tags, receipt, measurements);
       runs.push({ ...row, at: clock() });
       return true;
     } catch {
@@ -185,8 +213,7 @@ export function createRunMeter({ appId, buildSha256, variantHash, cache, source 
   }
   function frame(frameMs) {
     try {
-      requireValid(milliseconds(frameMs) && frameMs > 0 && Number.isFinite(1000 / frameMs));
-      frames.push({ frameMs, at: clock() });
+      frames.push({ ...runFrame(frameMs), at: clock() });
       return true;
     } catch {
       ++droppedFrames;
@@ -204,16 +231,7 @@ export function createRunMeter({ appId, buildSha256, variantHash, cache, source 
     };
   }
   function report(windowMs = retentionMs) {
-    const { receipts, frames, ...window } = read(windowMs);
-    const summary = summarize(receipts);
-    if (receipts.some(row => row.demoPass)) {
-      summary.demo = Object.fromEntries(demoPasses.map(pass =>
-        [pass, summarize(receipts.filter(row => row.demoPass === pass))]));
-    }
-    const intervals = frames.map(row => row.frameMs);
-    summary.metrics.frameMs = distribution(intervals);
-    const fps = intervals.length ? 1000 * intervals.length / intervals.reduce((sum, ms) => sum + ms, 0) : null;
-    return { ...window, ...summary, fps };
+    return runReport(read(windowMs));
   }
   return Object.freeze({ observe, frame, read, report });
 }
