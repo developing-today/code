@@ -31,6 +31,22 @@ pub mod session;
 
 /// Register only on a node explicitly hosting graph collaboration.
 pub const ALPN: &[u8] = b"/id-collab/1";
+/// Explicit opt-in only. The ID relay contract names this operator service.
+pub const OPERATOR_RELAY: &str = "https://relay.security.cab";
+
+/// Build a single pinned relay route. Reject a direct-capable, offline or
+/// differently homed endpoint instead of silently choosing another path.
+pub fn operator_address(node: &Endpoint, peer: [u8; 32]) -> Result<EndpointAddr> {
+    let relay = connectivity::validate_relay_url(OPERATOR_RELAY)?;
+    let address = node.addr();
+    ensure!(
+        node.bound_sockets().is_empty() && address.ip_addrs().next().is_none()
+            && address.relay_urls().eq([&relay]) && node.id().as_bytes() != &peer,
+        "expected a distinct peer and the operator relay alone"
+    );
+    Ok(EndpointAddr::new(iroh::EndpointId::from_bytes(&peer)?).with_relay_url(relay))
+}
+
 const IO_LIMIT: Duration = Duration::from_secs(5);
 const IDLE_LIMIT: Duration = Duration::from_secs(30 * 60);
 
@@ -257,14 +273,23 @@ impl LiveCarrier {
         target: &Target,
         authorize: impl Fn([u8; 32]) -> bool + Send + Sync + 'static,
     ) -> Result<Self> {
-        let pin = scope(target)?;
-        let peer = target.host;
         ensure!(
-            address.id.as_bytes() == &peer && address.id != endpoint.id()
-                && (1..=64).contains(&address.addrs.len())
-                && address.addrs.iter().all(|a| matches!(a, TransportAddr::Ip(_))) && authorize(peer),
+            (1..=64).contains(&address.addrs.len())
+                && address.addrs.iter().all(|a| matches!(a, TransportAddr::Ip(_))),
             "unapproved peer address"
         );
+        Self::dial(endpoint, address, target, authorize).await
+    }
+
+    // Call only after validating the transport independently of the hint.
+    async fn dial(
+        endpoint: &Endpoint, address: EndpointAddr, target: &Target,
+        authorize: impl Fn([u8; 32]) -> bool + Send + Sync + 'static,
+    ) -> Result<Self> {
+        let pin = scope(target)?;
+        let peer = target.host;
+        ensure!(address.id.as_bytes() == &peer && address.id != endpoint.id()
+            && authorize(peer), "unapproved peer address");
         let connection = connectivity::connect(endpoint, address, ALPN).await?;
         ensure!(connection.remote_id().as_bytes() == &peer && authorize(peer), "unexpected peer");
         let (tx, rx) = timeout(IO_LIMIT, async {
