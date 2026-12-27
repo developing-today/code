@@ -95,6 +95,18 @@ test("oracle: the entire authorized graph closure precedes cache lookup and comp
   assert.equal(lookups.length, 1);
 });
 
+test("oracle: staging the platform does not authorize another platform declaration", async () => {
+  for (const entry of [
+    'app [program] { pf: platform "../other.roc" }',
+    '# pf: platform "../../../examples/roc-web-wasm/platform.roc"\napp [program] {}',
+    'app [program] { pf: platform "../../../examples/roc-web-wasm/platform.roc", alt: platform "x.roc" }',
+  ]) {
+    const { service, file } = await fixture();
+    const source = file("apps/checklist/web/main.roc", entry, [service.platform]);
+    await assert.rejects(prepareRocBuild(source, service), /roc-entry/);
+  }
+});
+
 test("oracle: Checklist shared Roc World sources must match exact service pins", async () => {
   const { service, source, file, files } = await fixture();
   const owned = path => readFile(new URL("../../id/" + path, import.meta.url));
