@@ -330,7 +330,7 @@ struct SignedTurnReceipt {
 
 #[cfg(feature = "sandbox-exec")]
 fn signed_turn_receipt(
-    instance: &mut crate::sandbox::Sandbox,
+    instance: &mut crate::sandbox::WorldInstance,
 ) -> Result<Option<SignedTurnReceipt>> {
     let Some(bytes) = instance.records()? else {
         return Ok(None);
