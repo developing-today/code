@@ -111,7 +111,28 @@ function insert(catalog, rows) {
 }
 
 export function preparePageIndex(catalog, visible) {
-  if (indexed(catalog)) return;
+  if (catalog.one("SELECT 1 FROM sqlite_master WHERE type='table' AND name='catalog_index_features'")) {
+    if (catalog.one("SELECT 1 FROM catalog_index_features WHERE feature='publisher'")) return;
+  } else {
+    catalog.rows("CREATE TABLE catalog_index_features(feature TEXT PRIMARY KEY)");
+  }
+  if (!indexed(catalog)) {
+    buildIndex(catalog, visible);
+  } else {
+    // Older private indexes predate publisher search. Copy only the
+    // visible 'all' postings. A write before this first read may already
+    // have contributed a publisher posting, so rebuild its tally once.
+    catalog.rows(`INSERT OR IGNORE INTO catalog_hits(term,id,apps,versions,variants)
+      SELECT 'publisher:'||r.namespace,h.id,h.apps,h.versions,h.variants
+      FROM catalog_hits h JOIN releases r ON r.id=h.id WHERE h.term='all'`);
+    catalog.rows(`INSERT OR REPLACE INTO catalog_tallies
+      SELECT term,count(*),sum(apps),sum(versions),sum(variants)
+      FROM catalog_hits WHERE term GLOB 'publisher:*' GROUP BY term`);
+  }
+  catalog.rows("INSERT INTO catalog_index_features(feature) VALUES('publisher')");
+}
+
+function buildIndex(catalog, visible) {
   // The private host initializes this in transactionSync before writes. Legacy installations
   // had at most 256 publisher rows. Migrate in bounded manifest batches.
   catalog.rows(`CREATE TABLE catalog_hits (term TEXT NOT NULL, id TEXT NOT NULL,
