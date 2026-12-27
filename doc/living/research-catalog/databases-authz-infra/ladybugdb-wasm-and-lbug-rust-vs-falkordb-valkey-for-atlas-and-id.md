@@ -33,15 +33,15 @@ Following KuzuDB's archival, **LadybugDB** emerged as the primary community-main
 
 ## 2. Mechanics, Protocols & State Models
 
-| Dimension | LadybugDB (`lbug` / `@ladybugdb/wasm-core`) | FalkorDB (`libfalkordb` on Valkey 9.2+) |
-| :--- | :--- | :--- |
-| **Execution Tier** | In-process embedded library (native C++/Rust FFI or browser Wasm) | In-process Valkey server module (`--loadmodule libfalkordb.so`) |
-| **Storage Engine** | Disk-backed columnar tables + CSR adjacency lists + WAL | In-memory GraphBLAS sparse matrices + Valkey RDB/AOF persistence |
-| **Query Language** | Cypher + UDFs (`disk_size_info()`, `show_indexes()`) | OpenCypher via RESP commands (`GRAPH.QUERY`) |
-| **Hybrid Retrieval** | Native property graph + vector index + full-text search (FTS) | Property graph + vector index + full-text search (GraphRAG) |
-| **Multi-Tenancy** | File-per-workspace / per-user local DB files | Many isolated named graphs inside a single Valkey instance |
-| **Transactions** | Serializable ACID transactions | Valkey command-level execution with module thread-pool dispatch |
-| **License** | **MIT** (permissive) | Dual-licensed **AGPLv3** or **SSPLv1** |
+| Dimension            | LadybugDB (`lbug` / `@ladybugdb/wasm-core`)                       | FalkorDB (`libfalkordb` on Valkey 9.2+)                          |
+| :------------------- | :---------------------------------------------------------------- | :--------------------------------------------------------------- |
+| **Execution Tier**   | In-process embedded library (native C++/Rust FFI or browser Wasm) | In-process Valkey server module (`--loadmodule libfalkordb.so`)  |
+| **Storage Engine**   | Disk-backed columnar tables + CSR adjacency lists + WAL           | In-memory GraphBLAS sparse matrices + Valkey RDB/AOF persistence |
+| **Query Language**   | Cypher + UDFs (`disk_size_info()`, `show_indexes()`)              | OpenCypher via RESP commands (`GRAPH.QUERY`)                     |
+| **Hybrid Retrieval** | Native property graph + vector index + full-text search (FTS)     | Property graph + vector index + full-text search (GraphRAG)      |
+| **Multi-Tenancy**    | File-per-workspace / per-user local DB files                      | Many isolated named graphs inside a single Valkey instance       |
+| **Transactions**     | Serializable ACID transactions                                    | Valkey command-level execution with module thread-pool dispatch  |
+| **License**          | **MIT** (permissive)                                              | Dual-licensed **AGPLv3** or **SSPLv1**                           |
 
 ### Indexing & Memory Trade-Offs
 
@@ -69,13 +69,14 @@ Following KuzuDB's archival, **LadybugDB** emerged as the primary community-main
 ### Nix & Android NDK Cross-Compilation
 
 Because `lbug` wraps a ~539K SLoC C++ engine (`cmake` build), integrating it into a pure-Rust workspace introduces C++ toolchain coupling:
+
 - **Linux `x86_64` & macOS `aarch64`**: Straightforward inside a Nix flake using `pkgs.cmake` + prebuilt/cached derivation outputs (upstream already maintains Nix packaging).
 - **Android (`aarch64-linux-android`, NDK `r29`, 16 KB page alignment)**: Requires passing `-Wl,-z,max-page-size=16384` through CMake's `CMAKE_SHARED_LINKER_FLAGS` / `cc-rs` and verifying libc++ static vs. shared linkage so the resulting `.so` satisfies Google Play's 16 KB page-size mandate without ballooning APK size.
 - **FalkorDB**: Strictly server-side (`x86_64`/`aarch64` Linux/macOS Valkey hosts); zero Wasm or Android client applicability.
 
 ## 5. Failure Modes & Operational Gotchas
 
-1. **AGPLv3 / SSPLv1 Compliance Boundary (FalkorDB)**: FalkorDB is dual-licensed under **SSPLv1 or AGPLv3** ([FalkorDB GitHub](https://github.com/falkordb/falkordb)). Running an unmodified `libfalkordb.so` as a backend storage server behind an internal API generally avoids AGPL source-disclosure triggers for *unmodified* binaries, but any patch to `libfalkordb` exposed over a network service triggers AGPLv3 source disclosure, and commercial multi-tenant DBaaS offerings must carefully audit SSPLv1/AGPLv3 obligations.
+1. **AGPLv3 / SSPLv1 Compliance Boundary (FalkorDB)**: FalkorDB is dual-licensed under **SSPLv1 or AGPLv3** ([FalkorDB GitHub](https://github.com/falkordb/falkordb)). Running an unmodified `libfalkordb.so` as a backend storage server behind an internal API generally avoids AGPL source-disclosure triggers for _unmodified_ binaries, but any patch to `libfalkordb` exposed over a network service triggers AGPLv3 source disclosure, and commercial multi-tenant DBaaS offerings must carefully audit SSPLv1/AGPLv3 obligations.
 2. **Redis-to-Valkey Persistence Incompatibility**: FalkorDB explicitly warns that `./data` directories written by older Redis-based FalkorDB images cannot be reused directly by Valkey-based FalkorDB images without running the Redis-to-Valkey migration procedure ([FalkorDB GitHub](https://github.com/falkordb/falkordb)).
 3. **Wasm Serialization Overhead & Main-Thread Stalls**: Using `@ladybugdb/wasm-core` Async mode protects UI responsiveness at the cost of structured-clone serialization across the Web Worker boundary; switching to Sync mode in a browser UI risks freezing the main thread on large Cypher traversals ([Ladybug-Wasm GitHub](https://github.com/LadybugDB/ladybug-wasm)).
 4. **C++ Build Latency in Rust CI**: Rebuilding `lbug`'s bundled C++ core from source on every CI run slows Rust iteration unless `lbug` is isolated in a cached Nix derivation or feature-gated behind an optional workspace crate.

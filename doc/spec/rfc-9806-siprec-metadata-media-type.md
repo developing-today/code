@@ -17,22 +17,22 @@ RFC 9806 resolves Erratum 7987 and closes the registration gap:
 
 ## 2. IANA Media Type Registration
 
-| Registration Field | Value |
-| --- | --- |
-| Type name | `application` |
-| Subtype name | `rs-metadata+xml` |
-| Required parameters | N/A |
-| Optional parameters | N/A |
-| Encoding considerations | Same as `application/xml` per RFC 7303 |
-| Security considerations | N/A (inherits RFC 7866 security considerations) |
-| Interoperability considerations | Replaces `application/rs-metadata` previously printed in RFC 7866 |
-| Published specification | RFC 7865, RFC 9806 |
-| Applications | Session Recording Clients (SRCs) and Session Recording Servers (SRSs) |
-| Fragment identifier / Magic / Extensions / Mac type | N/A |
-| Intended usage | `COMMON` |
-| Restrictions on usage | None |
-| Author / Contact | IETF SIPCORE Working Group (`sipcore@ietf.org`) |
-| Change controller | IETF |
+| Registration Field                                  | Value                                                                 |
+| --------------------------------------------------- | --------------------------------------------------------------------- |
+| Type name                                           | `application`                                                         |
+| Subtype name                                        | `rs-metadata+xml`                                                     |
+| Required parameters                                 | N/A                                                                   |
+| Optional parameters                                 | N/A                                                                   |
+| Encoding considerations                             | Same as `application/xml` per RFC 7303                                |
+| Security considerations                             | N/A (inherits RFC 7866 security considerations)                       |
+| Interoperability considerations                     | Replaces `application/rs-metadata` previously printed in RFC 7866     |
+| Published specification                             | RFC 7865, RFC 9806                                                    |
+| Applications                                        | Session Recording Clients (SRCs) and Session Recording Servers (SRSs) |
+| Fragment identifier / Magic / Extensions / Mac type | N/A                                                                   |
+| Intended usage                                      | `COMMON`                                                              |
+| Restrictions on usage                               | None                                                                  |
+| Author / Contact                                    | IETF SIPCORE Working Group (`sipcore@ietf.org`)                       |
+| Change controller                                   | IETF                                                                  |
 
 ## 3. Security Considerations
 

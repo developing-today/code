@@ -229,7 +229,20 @@ export const TIC80_SYSTEM_DESCRIPTOR = deepFreeze({
   cabinetRoute: "/try/system/tic80/",
 });
 
+const NativeUint8Array = Uint8Array;
+const NativeBuffer = typeof Buffer !== "undefined" ? Buffer : null;
+const NativeBufferFrom = NativeBuffer ? NativeBuffer.from.bind(NativeBuffer) : null;
+const NativeBufferToString = NativeBuffer ? NativeBuffer.prototype.toString : null;
+const STRICT_BASE64_RE =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/][AQgw]==)?$/;
+
 function bytesToBase64(bytes) {
+  if (NativeBufferFrom && NativeBufferToString) {
+    return NativeBufferToString.call(
+      NativeBufferFrom(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      "base64"
+    );
+  }
   let binary = "";
   const step = 0x8000;
   for (let i = 0; i < bytes.length; i += step) {
@@ -239,8 +252,21 @@ function bytesToBase64(bytes) {
 }
 
 function base64ToBytes(b64) {
+  if (typeof b64 !== "string" || (b64.length & 3) !== 0) {
+    throw new Error("non-canonical base64");
+  }
+  if (NativeBufferFrom && NativeBufferToString) {
+    const buf = NativeBufferFrom(b64, "base64");
+    if (NativeBufferToString.call(buf, "base64") !== b64) {
+      throw new Error("non-canonical base64");
+    }
+    return new NativeUint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  if (!STRICT_BASE64_RE.test(b64)) {
+    throw new Error("non-canonical base64");
+  }
   const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
+  const out = new NativeUint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
   return out;
 }

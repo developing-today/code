@@ -10,26 +10,30 @@ All arithmetic is exact fixed-point integer arithmetic (zero floats), rounded on
 
 Saves use `Workspace.encode_lines` (`ws1`); `restore` also accepts plain single-line commands. `records` emits `id.workspace/v1` graph proposals (`Graph.workspace_proposal`) and `id.backup/v2` manifests (`Backup.manifest_json`).
 
-## Hosts and checks
-
-Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. `stdio` supports `records`, `snapshot`, `restore <text>`, `view`, and `quit`/`exit` with zero ANSI ESC bytes.
-
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
-
-```sh
-roc test core/main.roc  # 28 inline expect checks in core/App.roc
-bash program/build.sh   # outputs program/grade-gpa-calc.wasm
-bash web/build.sh       # outputs web/grade-gpa-calc-web.wasm
-bash stdio/build.sh     # outputs stdio/grade-gpa-calc-stdio
-node test-web.mjs
-```
-
-## Manifest metadata
+## Host ABI & Platform Contracts
 
 Declared in `app.toml` (`id = "grade-gpa-calc"`, `name = "Grade & GPA Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/grade-gpa-calc"`):
 
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/grade-gpa-calc-web.wasm"`).
-- **Purity & wants:** `purity = "pure"`, `permissions = []` (`core/App.roc:39` returns `wants = |_model| "{}"`).
+- **Source & WANTS contract:** `purity = "pure"`, `permissions = []`; `core/App.roc` (28 inline `expect` checks) defines `wants = |_model| "{}"` at `core/App.roc:39`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:**
+  - `program/main.roc` (`roc-world`): binds `App.program`
+  - `web/main.roc` (`roc-web-wasm`, bundle `web/grade-gpa-calc-web.wasm`): binds `App.program`
+  - `stdio/main.roc` (`roc-stdio`): binds `Inspect.stdio_full(...)` via `id-midway-kit` (pairing `App.program` handlers with `App.stdio_program.view` for `"grade-gpa-calc"`)
+
+## Hosts and checks
+
+Use `example` to try it and `reset` to start over. Each host uses the same pure Roc program and requests no permissions. `stdio` supports `records`, `snapshot`, `restore <text>`, `view`, and `quit`/`exit` with zero ANSI ESC bytes.
+
+From the repository root (remote CI is the supported verification path; `core/App.roc` contains 28 inline `expect` checks):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/grade-gpa-calc/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/grade-gpa-calc/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/grade-gpa-calc/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/grade-gpa-calc/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/grade-gpa-calc/test-web.mjs
+```
 
 ## Challenge campaign
 

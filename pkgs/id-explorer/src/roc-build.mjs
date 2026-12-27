@@ -35,6 +35,11 @@ export async function prepareRocBuild(source, service) {
   requireBuild(token(app) && token(publisher) && graphId(scope) && graphId(source), "source-identity");
   requireBuild(hash(isolate) && hash(builder) && hash(compiler) && graphId(platform) && graphId(host) &&
     new Set([source, platform, host]).size === 3, "isolation-required");
+  // A Catalog UUID is a stable release identity, not a source path.
+  // Only the service may pin a different existing application directory.
+  const { sourceRoot = app } = service;
+  requireBuild(typeof sourceRoot === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(sourceRoot), "roc-entry");
+  const entry = "apps/" + sourceRoot + "/web/main.roc";
   const budget = limits(service.budget);
   const pending = new Set([source, platform, host]);
   const objects = new Map(), blobs = new Map(), paths = new Set(), libraries = new Set();
@@ -66,7 +71,7 @@ export async function prepareRocBuild(source, service) {
       const text = decode.decode(bytes);
       requireBuild(text.trim() && !text.includes("\0"), "source-text");
       if (id === source) {
-        requireBuild(path === "apps/" + app + "/web/main.roc", "roc-entry");
+        requireBuild(path === entry, "roc-entry");
         // Restrict the initial web profile to the owned platform binding.
         // A comment, a package string or merely staging the platform cannot
         // cause an unrelated entry to receive a platform attestation.
@@ -99,7 +104,8 @@ export async function prepareRocBuild(source, service) {
   inputs.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   const recipe = {
     schema: "id.roc.recipe/v1", app, publisher, scope, source, inputs, platform, host, abi, compiler,
-    options: ["build", "--no-cache", "--jobs=1", "apps/" + app + "/web/main.roc", "--target=wasm32", "--wasm-memory=8454144",
+    ...(sourceRoot === app ? {} : { sourceRoot }),
+    options: ["build", "--no-cache", "--jobs=1", entry, "--target=wasm32", "--wasm-memory=8454144",
       "--output=/scratch/result.wasm"],
     isolation: { isolate, builder, network: false, hostAccess: false, budget },
   };

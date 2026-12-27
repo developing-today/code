@@ -8,6 +8,14 @@ import { identifier, publicKey, requireLedger } from "./stage.mjs";
 export const graphId = value => typeof value === "string" && /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(value);
 export const instrument = kind => ["freeze", "reversal", "revocation"].includes(kind);
 
+// Machine-generated settlement slots share the ledger_nonce table with
+// evidence. A receipt or escalation cannot reserve a future settlement.
+export function evidenceNonce(nonce) {
+  requireLedger(identifier(nonce) &&
+    !/^(ctr|cyc|purchase|reverse|marketesc)-[0-9a-f]{64}$/.test(nonce) &&
+    !/^fx-(give|take)-/.test(nonce), "reserved-evidence-nonce");
+}
+
 export function receiptPolicy(ops, at, policy) {
   const unilateral = ops.every(op => instrument(op.kind));
   const phase = ops.some(op => op.contingent === "all" || (op.kind === "hold" && op.custodian === "escrow") ||
@@ -94,6 +102,7 @@ export async function attest(ledger, action, body) {
     graphId(record.digest) && identifier(record.idempotency_key) && Number.isSafeInteger(record.valid_until) &&
     !ledger.policy.disabled_keys?.includes(record.account), "bad-proof");
   const { account, tx_id, idempotency_key: nonce } = record;
+  evidenceNonce(nonce);
   const admission = appPolicy(ledger.env, ledger.unit, { account }, at);
   const tx = verification(ledger, tx_id, at);
   requireLedger(tx && record.digest === tx.digest, "wrong-result");

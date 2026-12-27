@@ -29,21 +29,21 @@ The `FCI.Telemetry` FCI Capability Object carries a JSON object with a mandatory
 
 ### 3.1 Telemetry Source Object Fields
 
-| Field | Type | Mandatory | Semantics |
-| :--- | :--- | :--- | :--- |
-| `id` | String | Yes | Unique and consistent identifier for the telemetry source within the dCDN scope. |
-| `type` | String | Yes | Telemetry source type registered in the `CDNI Telemetry Source Types` IANA registry (initial value: `generic`). |
-| `metrics` | Array of Metric objects | Yes | List of metrics exposed by this telemetry source. |
-| `configuration` | JSON Object | No | Optional type-specific configuration parameters for accessing or interpreting the telemetry source. |
+| Field           | Type                    | Mandatory | Semantics                                                                                                       |
+| :-------------- | :---------------------- | :-------- | :-------------------------------------------------------------------------------------------------------------- |
+| `id`            | String                  | Yes       | Unique and consistent identifier for the telemetry source within the dCDN scope.                                |
+| `type`          | String                  | Yes       | Telemetry source type registered in the `CDNI Telemetry Source Types` IANA registry (initial value: `generic`). |
+| `metrics`       | Array of Metric objects | Yes       | List of metrics exposed by this telemetry source.                                                               |
+| `configuration` | JSON Object             | No        | Optional type-specific configuration parameters for accessing or interpreting the telemetry source.             |
 
 ### 3.2 Metric Object Fields
 
-| Field | Type | Mandatory | Semantics |
-| :--- | :--- | :--- | :--- |
-| `name` | String | Yes | Unique and consistent metric name within the parent telemetry source. |
-| `time-granularity` | Unsigned integer | No | Sampling or aggregation window in seconds. |
-| `data-percentile` | Unsigned integer | No | Statistical percentile reported for the metric. When absent, the metric MUST be interpreted as the arithmetic mean. |
-| `latency` | Unsigned integer | No | Expected reporting delay in seconds between measurement and availability. |
+| Field              | Type             | Mandatory | Semantics                                                                                                           |
+| :----------------- | :--------------- | :-------- | :------------------------------------------------------------------------------------------------------------------ |
+| `name`             | String           | Yes       | Unique and consistent metric name within the parent telemetry source.                                               |
+| `time-granularity` | Unsigned integer | No        | Sampling or aggregation window in seconds.                                                                          |
+| `data-percentile`  | Unsigned integer | No        | Statistical percentile reported for the metric. When absent, the metric MUST be interpreted as the arithmetic mean. |
+| `latency`          | Unsigned integer | No        | Expected reporting delay in seconds between measurement and availability.                                           |
 
 ## 4. FCI.CapacityLimits Payload Type
 
@@ -51,27 +51,27 @@ The `FCI.CapacityLimits` FCI Capability Object carries a JSON object with a mand
 
 ### 4.1 CapacityLimit Object Fields
 
-| Field | Type | Mandatory | Semantics |
-| :--- | :--- | :--- | :--- |
-| `limit-type` | String | Yes | Capacity dimension from the `CDNI Capacity Limit Types` IANA registry. |
-| `id` | String | No | Optional unique identifier for the limit entry. |
-| `maximum-hard` | Unsigned integer | Yes | Hard Not-to-Exceed upper limit in the units defined by `limit-type`. |
-| `maximum-soft` | Unsigned integer | No | Soft warning threshold in the same units. MUST be strictly less than `maximum-hard`; if omitted or invalid, it defaults to `maximum-hard`. |
-| `current` | Unsigned integer | No | Current utilization snapshot. Inline reporting via `current` is NOT RECOMMENDED due to FCI caching lag; prefer referencing a `telemetry-source`. |
-| `telemetry-source` | Object `{id, metric}` | No | Binding to a telemetry source `id` and `metric` name advertised in `FCI.Telemetry` for live utilization tracking. |
+| Field              | Type                  | Mandatory | Semantics                                                                                                                                        |
+| :----------------- | :-------------------- | :-------- | :----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `limit-type`       | String                | Yes       | Capacity dimension from the `CDNI Capacity Limit Types` IANA registry.                                                                           |
+| `id`               | String                | No        | Optional unique identifier for the limit entry.                                                                                                  |
+| `maximum-hard`     | Unsigned integer      | Yes       | Hard Not-to-Exceed upper limit in the units defined by `limit-type`.                                                                             |
+| `maximum-soft`     | Unsigned integer      | No        | Soft warning threshold in the same units. MUST be strictly less than `maximum-hard`; if omitted or invalid, it defaults to `maximum-hard`.       |
+| `current`          | Unsigned integer      | No        | Current utilization snapshot. Inline reporting via `current` is NOT RECOMMENDED due to FCI caching lag; prefer referencing a `telemetry-source`. |
+| `telemetry-source` | Object `{id, metric}` | No        | Binding to a telemetry source `id` and `metric` name advertised in `FCI.Telemetry` for live utilization tracking.                                |
 
 ### 4.2 Registered Capacity Limit Types
 
 RFC 9808 establishes the `CDNI Capacity Limit Types` IANA registry under the Specification Required policy (RFC 8126) with six initial entries:
 
-| Limit Type | Unit | Description |
-| :--- | :--- | :--- |
-| `egress` | Bits per second | Aggregate outbound network bandwidth capacity. |
-| `requests` | Requests per second | Aggregate HTTP/content request rate capacity. |
-| `storage-size` | Total bytes | Total persistent storage capacity in bytes. |
-| `storage-objects` | Count | Maximum number of stored content objects. |
-| `sessions` | Count | Maximum number of concurrent delivery sessions. |
-| `cache-size` | Total bytes | Total cache storage capacity in bytes. |
+| Limit Type        | Unit                | Description                                     |
+| :---------------- | :------------------ | :---------------------------------------------- |
+| `egress`          | Bits per second     | Aggregate outbound network bandwidth capacity.  |
+| `requests`        | Requests per second | Aggregate HTTP/content request rate capacity.   |
+| `storage-size`    | Total bytes         | Total persistent storage capacity in bytes.     |
+| `storage-objects` | Count               | Maximum number of stored content objects.       |
+| `sessions`        | Count               | Maximum number of concurrent delivery sessions. |
+| `cache-size`      | Total bytes         | Total cache storage capacity in bytes.          |
 
 ## 5. IANA Considerations
 

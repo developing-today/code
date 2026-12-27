@@ -126,8 +126,8 @@ Create one wallet for the authenticated account and bind it to the
 session's abort signal.
 
 ```js
-const wallet = await conditionWallet({ user, keys, signal, prompt, append, attributes })
-const panel = wallet.show(region)
+const wallet = await conditionWallet({ user, keys, signal, prompt, append, attributes });
+const panel = wallet.show(region);
 ```
 
 Use the same wallet for connected releases. Saving or removing a rule

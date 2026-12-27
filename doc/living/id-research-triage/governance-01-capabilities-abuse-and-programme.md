@@ -7,8 +7,8 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21495`, `#21550`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-
 > **Status update (`2026-12-27`, verified at `1d8725207c`)**: All four entries flagged above as `status=open-issue` without issue links have landed with explicit issue numbers in `pkgs/id/`:
+>
 > - **`IDEA-0477` & `IDEA-0509` (`#18842`)**: Named governance capability scopes landed in `pkgs/id/crates/id-caps/src/governance.rs` (328 lines; `GovernanceScopes`, `from_role`, `from_names`).
 > - **`IDEA-0508` (`#18852`)**: Read-only account governance surface over the keyset chain landed in `pkgs/id/crates/id-directory/src/keyset_explain.rs` (558 lines; `Role`, `Actor`, `TimelineEntry`, `KeysetExplanation`, `KeyPermissions`, `explain`, `permissions_for`).
 > - **`IDEA-0510` (`#18853`)**: Typed, validated abuse terms at the grant landed in `pkgs/id/crates/id-caps/src/abuse_terms.rs` (226 lines; `RateTerms`, `AbuseTerms`, `chat_policy`), backed by `pkgs/id/crates/id-caps/tests/wants_protocol_abuse_terms_contract.rs` and wired into `pkgs/id/crates/id-worlds/src/world/journal.rs`.

@@ -36,7 +36,8 @@ Parsing rules enforced by `id_caps::world_caps::parse_wants`:
 - `v` (optional unsigned integer): if present, must equal `WANTS_VERSION = 1`
   (`version.as_u64() == Some(1)`; `null` and floats such as `1.0` are rejected).
 - `subscribe` (optional array of strings; if present, must be a JSON array, not
-  `null`): at most `MAX_WANTS_ENTRIES` entries; each spec must be
+  `null`): at most `MAX_WANTS_ENTRIES` entries (enforced on the raw array before
+  deduplication, independently of `requests`); each spec must be
   `1..=MAX_NAME_BYTES` bytes (byte length only; unlike `request.id`, control
   characters are not rejected at parse time). Entries are parsed via
   `Subscription::parse` and deduplicated into a `BTreeSet<Subscription>` before
@@ -78,7 +79,9 @@ Parsing rules enforced by `id_caps::world_caps::parse_wants`:
   - `args`: optional (defaults to `null` when omitted); if present, **must be a
     JSON object or `null`** (numbers, strings, arrays, and booleans are
     rejected so handlers cannot silently widen omitted-field defaults).
-    Serialized `args` must be at most `MAX_ARGS_BYTES` bytes.
+    Compact re-serialized `args` (`serde_json::to_vec(&args)`) must be at most
+    `MAX_ARGS_BYTES` bytes (raw input whitespace does not count against this
+    limit, though it still counts against `MAX_WANTS_BYTES`).
 
 ## 2. Enforced Limits
 
@@ -154,14 +157,17 @@ Request result (`id_caps::world_caps::result_event`):
 - Success: `{"cap":"result","id":"<id>","ok":true,"value":<json>}`
 - Failure: `{"cap":"result","id":"<id>","ok":false,"error":"<code>"}` with an
   optional advisory `"reason":"<text>"` string when the refusal provides one.
-- Oversized response: if the serialized event exceeds `MAX_EVENT_BYTES`
-  (65,536 bytes), it is replaced with
-  `{"cap":"result","id":"<id>","ok":false,"error":"result_too_large"}`.
+- Oversized response: if the serialized event (whether `Ok(value)` or
+  `Err(error)` with a large `"reason"`) exceeds `MAX_EVENT_BYTES` (65,536
+  bytes), it is replaced with
+  `{"cap":"result","id":"<id>","ok":false,"error":"result_too_large"}`
+  (omitting `"reason"`).
 
 Subscription refusal (`id_caps::world_caps::subscription_refused_event`):
 
 - `{"cap":"subscription","spec":"<spec>","ok":false,"error":"<code>"}` with
-  an optional advisory `"reason":"<text>"` string.
+  an optional advisory `"reason":"<text>"` string (unlike `result_event`,
+  `subscription_refused_event` does not apply a `MAX_EVENT_BYTES` fallback).
 
 All 7 stable `CapErrorCode` wire values (never change meaning):
 
@@ -175,6 +181,9 @@ All 7 stable `CapErrorCode` wire values (never change meaning):
 | `CapErrorCode::OutsideCeiling` | `outside_ceiling`  | The server or world capability ceiling excludes it |
 | `CapErrorCode::ResultTooLarge` | `result_too_large` | Serialized result event exceeded `MAX_EVENT_BYTES` |
 
+Custom advisory reasons are constructed via `denied_with`, `unknown_with`,
+`bad_args_with`, `failed_with`, `actor_denied_with`, and
+`outside_ceiling_with` (`result_too_large` has no `*_with` variant).
 Standardized advisory `"reason"` constructors on `CapError` (`world_caps.rs`)
 plus runtime dispatch (`id-worlds` stale pre-restart refusal):
 
@@ -198,7 +207,10 @@ Additional host-to-guest subscription events (`id_caps::world_caps`):
 - `loc.watch` consent revocation (`loc_watch_revocation_event`):
   `{"cap":"loc.watch","event":"revoked","reason":"consent_withdrawn"}`
 
-Decision precedence enforced by `CapLedger::decide_for(cap, actor_permits)`:
+Decision precedence enforced by `CapLedger::decide_for(cap, actor_permits)`
+(`CapLedger::decide(cap)` delegates to `decide_for(cap, true)`; every call
+increments `usage` via `saturating_add(1)`, and `set_allowed` drops any name
+outside `is_known`, including `"*"`):
 
 1. Unknown capability (`!is_known(cap)`) → `Deny(CapError::unknown())`
    (usage aggregated under `UNKNOWN_CAP_USAGE_KEY = "<unknown>"`).
@@ -356,8 +368,10 @@ checking its lock. A lock cannot grant a scope the caller does not have.
 
 ### 5.1 Authoring and expression forms
 
-`parse_lock_doc` accepts TOML with one `[lock.<verb>]` table per declared verb.
-Each expression is a single-key object with a kebab-case key:
+`parse_lock_doc` accepts TOML containing a `[lock]` table with one
+`[lock.<verb>]` sub-table per declared verb; unknown top-level TOML tables are
+rejected with `lock.parse` (`#[serde(deny_unknown_fields)]`). Each expression
+is a single-key object with a kebab-case key:
 
 ```toml
 [lock.speak]
@@ -372,7 +386,7 @@ serialized expression shape, not a second input format for `parse_lock_doc`.
 | --- | --- |
 | `all-of`, `any-of` | Array of expressions; an empty `all-of` passes and an empty `any-of` fails. |
 | `not` | A single expression; no descendant may be a `scope` or `lock` atom. |
-| `key`, `member` | 64 hexadecimal characters for an agent key or writer-set ID, respectively; hex is case-insensitive. |
+| `key`, `member` | 64 hexadecimal characters for an agent key (`facts.agent` or account `facts.keys`) or writer-set ID (`facts.members`), respectively; hex is case-insensitive. |
 | `role`, `tag` | A world-held role or tag name. |
 | `scope` | A presented scope: `join`, `chat`, `input`, `delegate`, `history`, `builder`, or `moderator`. |
 | `lock` | An object with `domain` and `verb` fields for another lock in the same world. |

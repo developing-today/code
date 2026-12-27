@@ -13,7 +13,11 @@ only the corresponding aggregate `report` handles to the dashboard.
 
 ```js
 const clear = showRunDashboard(region, {
-  appId, buildSha256, source, windowMs: 600_000, signal: access.signal,
+  appId,
+  buildSha256,
+  source,
+  windowMs: 600_000,
+  signal: access.signal,
   variants: [
     { variantHash, cold: coldMeter.report, warm: warmMeter.report },
     { variantHash: otherHash, unknown: otherMeter.report },

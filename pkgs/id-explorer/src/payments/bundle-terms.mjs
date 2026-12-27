@@ -76,7 +76,7 @@ function approvals(input, parties) {
   return Object.freeze([...rows].sort((a, b) => a.signer < b.signer ? -1 : a.signer > b.signer ? 1 : 0));
 }
 
-function verifyObject(op, resolved) {
+export function verifyObject(op, resolved) {
   check(resolved && typeof resolved === "object");
   const file = exact(field(resolved, "file"), ["kind", "format", "label", "size", "hash", "sources"]);
   file.sources = list(file.sources, 64, source => source);
