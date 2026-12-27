@@ -8,6 +8,38 @@ import { build } from "esbuild";
 import { chromium } from "playwright-core";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
+import { sqliteMeter } from "./run-meter-fixture.mjs";
+import { loadBatch, serveBatch } from "../graph/batch.mjs";
+import { descriptor, digest } from "../graph/pack.mjs";
+import { matchRunParent, measureRunStage, newRunSpan } from "../player/run-trace.mjs";
+
+// The route is the private app host. Read the exact content-addressed
+// module through a checked batch and return only the verified bytes.
+async function loadModule(parent, observe) {
+  const file = { kind: "file", format: "bytes", label: "module", hash: digest(bytes),
+    size: bytes.length, sources: [] };
+  const object = descriptor(file);
+  const policy = "private-dashboard", authorize = () => true;
+  const items = [{ id: "app", args: { ref: object }, priority: "boot" }];
+  const budget = { maxObjectBytes: 24 << 20, bandwidthBytes: 32 << 20,
+    outputBytes: 32 << 20, inFlightBytes: 32 << 20, effects: 128 };
+  const batch = await measureRunStage({ parent, stage: "fetch", observe: observe("server"),
+    counters: result => ({ requests: 1, transferredBytes: result.metering.dataBytes }) }, remote =>
+    measureRunStage({ parent: remote, stage: "query", query: "batch", observe: observe("graph"),
+      counters: result => ({ requests: result.metering.requests, transferredBytes: result.metering.bandwidthBytes }) },
+    () => loadBatch({ policy, authorize, items, budget, store: new Map(),
+      send: body => serveBatch(body, { policy, authorize, budget,
+        resolve: ({ ref }) => ref === object ? { status: "ok", file, object } : { status: "not-held" },
+        source: item => {
+          assert.equal(item.object, object);
+          return bytes;
+        },
+      }),
+    })));
+  assert.equal(batch.items[0].status, "ok");
+  return Buffer.from(batch.items[0].bytes);
+}
+
 const dir = process.env.ID_OWNED_PLAYER;
 const app = dir ? "checklist" : "abi-fixture";
 const bytes = dir ? await readFile(join(dir, "apps/checklist-web.wasm")) :
@@ -22,19 +54,23 @@ const bundle = async options => Buffer.from((await build({
 })).outputFiles[0].contents);
 const worker = await bundle({ entryPoints: ["player/isolation/worker.mjs"] });
 const host = await bundle({ stdin: { resolveDir: process.cwd(), contents: [
+  'export { measureRunStage, newRunSpan, runTraceParent } from "./player/run-trace.mjs";',
   'export { createRunMeter } from "./player/run-metering.mjs";',
   'export { showRunDashboard } from "./player/run-dashboard.mjs";',
   'export { runIsolated } from "./player/isolation/sandbox.mjs";',
   'export { captureDemo, verifyDemo, demoMeterScope } from "./player/isolation/release-demo.mjs";',
 ].join("\n") } });
 const css = await readFile("player/run-dashboard.css");
+let dispose;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
 try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 850 } });
   const errors = [];
   let downloads = 0;
+  const root = newRunSpan(), server = [];
+  const observe = component => input => server.push({ component, input });
   page.on("pageerror", error => errors.push(String(error)));
-  await page.route("**/*", route => {
+  await page.route("**/*", async route => {
     const url = new URL(route.request().url());
     if (url.origin !== "https://metrics.test") return route.abort();
     if (url.pathname === "/") return route.fulfill({ contentType: "text/html",
@@ -44,14 +80,17 @@ try {
     if (url.pathname === "/run.css") return route.fulfill({ contentType: "text/css", body: css });
     if (url.pathname === "/app.wasm") {
       ++downloads;
-      return route.fulfill({ contentType: "application/wasm", body: bytes });
+      const parent = matchRunParent(route.request().headers().traceparent, root);
+      const body = await loadModule(parent, observe);
+      return route.fulfill({ contentType: "application/wasm", body });
     }
     if (!["/host.mjs", "/worker.mjs"].includes(url.pathname)) return route.abort();
     return route.fulfill({ contentType: "text/javascript", body: url.pathname === "/host.mjs" ? host : worker });
   });
   await page.goto("https://metrics.test/");
-  const proof = await page.evaluate(async ({ app, buildSha256 }) => {
-    const { showRunDashboard, createRunMeter, runIsolated, demoMeterScope, captureDemo, verifyDemo } =
+  const proof = await page.evaluate(async ({ app, buildSha256, root }) => {
+    const observations = [], receipts = [], frames = [];
+    const { newRunSpan, measureRunStage, runTraceParent, showRunDashboard, createRunMeter, runIsolated, demoMeterScope, captureDemo, verifyDemo } =
       await import("./host.mjs");
     const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
     const record = JSON.stringify({ app, publisher: "ci", schema: "id.roc.admission/v1", buildSha256,
@@ -66,24 +105,37 @@ try {
     const demo = { seed: "13", actions: [{ op: "input", participant: 1, text: "add m1 <b>private</b>" },
       { op: "touch", participant: 1, text: "check m1" }] };
     const start = performance.now();
-    const response = await fetch("/app.wasm", { cache: "no-store" });
+    const response = await fetch("/app.wasm", { cache: "no-store",
+      headers: { traceparent: runTraceParent(root) } });
     if (!response.ok || response.headers.has("content-encoding")) throw Error("unexpected transfer");
     const body = new Uint8Array(await response.arrayBuffer());
     const end = performance.now();
     const cache = new Map([[buildSha256, body]]);
     const release = { bytes: body, record, signature };
-    const measured = (meter, transfer) => ({ ...base, observe(receipt, context) {
-      return meter.observe(receipt, context.demoPass === "run" ? { ...context, ...transfer } : context);
+    const measured = (meter, transfer, parent) => ({ ...base, observe(receipt, context) {
+      const meta = context.demoPass === "run" ? { ...context, ...transfer } : { ...context };
+      if (parent) {
+        meta.trace = newRunSpan(parent);
+        receipts.push([receipt, meta]);
+      }
+      return meter.observe(receipt, meta);
     } });
     let previous, raf;
     function frame(at) {
-      if (previous !== undefined && at > previous) cold.frame(at - previous);
+      if (previous !== undefined && at > previous) {
+        cold.frame(at - previous);
+        frames.push(at - previous);
+      }
       previous = at;
       raf = requestAnimationFrame(frame);
     }
     await new Promise(resolve => requestAnimationFrame(at => { frame(at); resolve(); }));
-    const captured = await captureDemo(release, measured(cold, { requests: 1, transferredBytes: body.length,
-      cacheHits: 0, startup: { start, fetch: { begin: start, end } } }), demo);
+    const captured = await measureRunStage({ parent: root, stage: "demo",
+      observe: input => observations.push({ component: "host", input }) }, parent =>
+      captureDemo(release, measured(cold, { requests: 1, transferredBytes: body.length,
+        cacheHits: 0, startup: { start, fetch: { begin: start, end } } }, parent), demo));
+    observations.push({ component: "browser", input: { trace: root, stage: "startup",
+      outcome: "complete", elapsedMs: performance.now() - start, requests: 1, transferredBytes: body.length } });
     await new Promise(resolve => requestAnimationFrame(resolve));
     cancelAnimationFrame(raf);
     const cached = cache.get(buildSha256);
@@ -129,9 +181,52 @@ try {
       show([failed], lease.signal);
     };
     window.reopen = () => show(variants, lease.signal);
-    return { scope, control, passes: captured.metering.length + checked.metering.length,
+    window.fromStore = report => show([{ ...variants[0], cold: () => report }, variants[1]], lease.signal);
+    return { observations, receipts, frames, scope, control, passes: captured.metering.length + checked.metering.length,
       cold: cold.report().n, warm: warm.report().n, frameCount: cold.report().metrics.frameMs.n };
-  }, { app, buildSha256 });
+  }, { app, buildSha256, root });
+  // Feed the same signed worker receipts and actual server reads into a
+  // separate workerd actor and read them back from brand-new handles.
+  const tags = { ...proof.scope, source: "owned-dashboard", cache: "cold" };
+  const call = await sqliteMeter({ after: close => { dispose = close; } }, tags);
+  const host = (action, args, roles) => call(action, args, { tags, roles,
+    options: { capacity: 8, frameCapacity: 4096, retentionMs: 900000 }, at: Date.now() });
+  const scopeHash = value => createHash("sha256").update(value).digest("hex");
+  for (const { component, input } of [...server, ...proof.observations]) {
+    const origin = { component, deployment: scopeHash("fleet-proof"), instance: scopeHash(component) };
+    assert.equal(await host("span", [origin, input], ["write", "span"]), true);
+  }
+  for (const pair of proof.receipts)
+    assert.equal(await host("observe", pair, ["write"]), true);
+  for (let i = 0; i < proof.frames.length; i += 256)
+    assert.equal(await host("frames", [proof.frames.slice(i, i + 256)], ["write"]), true);
+  const { spans } = await host("spans", [], ["receipts"]);
+  const { receipts } = await host("read", [], ["receipts"]);
+  const byComponent = Object.fromEntries(spans.map(row => [row.component, row]));
+  assert.deepEqual(Object.keys(byComponent).sort(), ["browser", "graph", "host", "server"]);
+  assert.equal(byComponent.server.parentSpanId, root.spanId);
+  assert.equal(byComponent.graph.parentSpanId, byComponent.server.spanId);
+  assert.equal(byComponent.host.parentSpanId, root.spanId);
+  assert.equal(byComponent.browser.spanId, root.spanId);
+  assert.equal(byComponent.server.transferredBytes, bytes.length);
+  assert.equal(receipts.length, 3);
+  assert.ok(receipts.every(row => row.parentSpanId === byComponent.host.spanId));
+  assert.ok([...receipts, ...spans].every(row => row.traceId === root.traceId));
+  assert.equal(new Set([...receipts, ...spans].map(row => row.spanId)).size, 7);
+  assert.doesNotMatch(JSON.stringify({ receipts, spans }), /<b>|private|app\.wasm/);
+  const persisted = await host("report", [600000], ["aggregate"]);
+  const stages = await host("stages", [600000, { query: "batch" }], ["aggregate"]);
+  assert.equal(stages.n, 1);
+  assert.equal(stages.series[0].totals.requests, 1);
+  assert.equal(persisted.metrics.frameMs.n, proof.frameCount);
+  assert.equal(persisted.totals.transferredBytes, bytes.length);
+  assert.equal(JSON.stringify([persisted, stages]).includes(root.traceId), false);
+  await page.evaluate(report => window.fromStore(report), persisted);
+  delete proof.observations;
+  delete proof.receipts;
+  delete proof.frames;
+  proof.linked = { components: spans.length, receipts: receipts.length,
+    graphWireBytes: stages.series[0].totals.transferredBytes, moduleBytes: bytes.length };
   const region = page.locator("main");
   const status = region.getByRole("status");
   const select = name => region.getByRole("combobox", { name });
@@ -187,4 +282,4 @@ try {
   assert.equal(await region.textContent(), "");
   assert.deepEqual(errors, []);
   console.log("PASS private run dashboard", JSON.stringify({ app, buildSha256, downloads, ...proof }));
-} finally { await browser.close(); }
+} finally { await browser.close(); await dispose?.(); }

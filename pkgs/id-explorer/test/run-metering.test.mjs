@@ -1,3 +1,4 @@
+import { sqliteMeter } from "./run-meter-fixture.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -177,7 +178,7 @@ test("oracle: receipts match the isolation worker, and a dropped receipt cannot 
 
   // A real isolated worker terminates before its async telemetry write.
   // Hold only the observer's completion, never the enforcement decision.
-  const call = await sqliteMeter(t);
+  const call = await sqliteMeter(t, tags);
   const pinned = { ...tags, buildSha256 };
   const writes = [];
   const store = roles => receipt => {
@@ -285,54 +286,8 @@ test("oracle: malformed worker stages, unknown demo passes and mismatched releas
   assert.equal(meter.report().lifetimeLoss.droppedRuns, 9);
 });
 
-// The permissions and clock are test inputs only. Recreate the host meter
-// for each request to ensure no in-memory history can satisfy this oracle.
-async function sqliteMeter(t) {
-  const { build } = await import("esbuild");
-  const { createRequire } = await import("node:module");
-  const { fileURLToPath } = await import("node:url");
-  const require = createRequire(import.meta.url);
-  const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
-  const { outputFiles } = await build({
-    stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
-      import { runMeterStore } from "./src/run-meter-store.mjs";
-      export class Collector {
-        constructor(ctx) { this.storage = ctx.storage; }
-        async fetch(req) {
-          const { action, scope, tags, at, roles, args, options } = await req.json();
-          try {
-            const meter = runMeterStore({ storage: this.storage, scope, tags, now: () => at,
-              allowed: role => roles.includes(role), ...options });
-            if (action === "span") return Response.json(meter.writer(args[0])(args[1]));
-            return Response.json(meter[action](...args));
-          } catch { return new Response(null, { status: 403 }); }
-        }
-      }
-      export default { fetch(req, env) {
-        return env.LOG.get(env.LOG.idFromName("principal-and-variant")).fetch(req);
-      } };
-    ` }, bundle: true, write: false, format: "esm",
-  });
-  const options = { cf: {}, workers: [{
-    name: "run-test", modules: [{ type: "ESModule", path: "internal.mjs", contents: outputFiles[0].text }],
-    compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
-    durableObjects: { LOG: { className: "Collector", useSQLite: true } },
-  }] };
-  const mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
-  t.after(() => mf.dispose());
-  return async (action, args, overrides = {}) => {
-    const body = { action, scope: sha("principal"), tags, at: 4000, args,
-      roles: ["aggregate", "receipts", "prune", "write"],
-      options: { retentionMs: 2000, capacity: 3, frameCapacity: 4 }, ...overrides };
-    const response = await mf.dispatchFetch("https://run.test/", { method: "POST", body: JSON.stringify(body) });
-    if (response.status === 403) return "refused";
-    assert.equal(response.status, 200);
-    return response.json();
-  };
-}
-
 test("the SQLite host meter preserves scoped full-resolution data across handles and separates raw access", async t => {
-  const call = await sqliteMeter(t);
+  const call = await sqliteMeter(t, tags);
   const secret = "a private graph path or replay";
   const trace = { traceId: "a".repeat(32), spanId: "b".repeat(16), parentSpanId: "c".repeat(16), baggage: secret };
   assert.equal(await call("report", [], { roles: ["aggregate"] }), "refused");
@@ -366,7 +321,7 @@ test("the SQLite host meter preserves scoped full-resolution data across handles
 });
 
 test("SQLite collection rejects malformed batches atomically and keeps interrupted worker counters out of percentiles", async t => {
-  const call = await sqliteMeter(t);
+  const call = await sqliteMeter(t, tags);
   assert.equal(await call("observe", [{ ...complete, fuel: -1 }]), false);
   assert.equal(await call("frames", [[1, 2, -1]]), false);
   assert.equal(await call("frames", [Array(257).fill(1)]), false);
@@ -406,7 +361,7 @@ test("a measured failure, broken telemetry and untrusted trace headers cannot ch
 });
 
 test("workerd joins a browser trace to a server query, preserves access boundaries and reports stage costs", async t => {
-  const call = await sqliteMeter(t);
+  const call = await sqliteMeter(t, tags);
   const secret = "private graph query argument";
   const deployment = sha("release"), instance = sha("instance");
   const origin = component => ({ component, deployment, instance, name: secret });
