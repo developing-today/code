@@ -31,6 +31,7 @@
 // (src/filter.ts), stripped before proxying, and handed to the
 // proxy/filter layer; every other query parameter passes through.
 
+import { WorkerEntrypoint } from "cloudflare:workers";
 import {
   authenticateAccessToken,
   authorizationServerMetadata,
@@ -39,12 +40,17 @@ import {
   bootstrapExchangeEndpoint,
   bootstrapMintEndpoint,
   logoutEndpoint,
+  mintBootstrapFromInput,
   protectedResourceMetadata,
   registerClient,
   revokeEndpoint,
   tokenEndpoint,
+  type BootstrapMintInput,
+  type BootstrapMintResult,
   type OAuthEnv,
 } from "./oauth";
+
+export type { BootstrapMintInput, BootstrapMintResult };
 import {
   authorizeFilterSelector,
   filterMcpResponse,
@@ -946,4 +952,27 @@ export async function proxyMcp(
     return mergeBatchRejections(response, selector, allowed, rejected);
   }
   return filterMcpResponse(response, selector, allowed);
+}
+
+/**
+ * Internal-only WorkerEntrypoint RPC for trusted Cloudflare Service Binding
+ * callers (such as pm-service after verifying the owner's browser session).
+ *
+ * Unreachable over public HTTP: fetch() exposes no route for this entrypoint,
+ * and public POST /oauth/bootstrap/mint continues to require an owner
+ * Cloudflare Access JWT.
+ */
+export class McpxBootstrapEntrypoint extends WorkerEntrypoint<Env> {
+  async mintBootstrapCode(input: BootstrapMintInput): Promise<BootstrapMintResult> {
+    try {
+      return await mintBootstrapFromInput(input, this.env);
+    } catch (err) {
+      return {
+        ok: false,
+        status: 500,
+        error: "server_error",
+        error_description: err instanceof Error ? err.message : "bootstrap mint failed",
+      };
+    }
+  }
 }

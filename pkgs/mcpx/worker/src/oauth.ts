@@ -1257,52 +1257,110 @@ export async function logoutEndpoint(request: Request, env: OAuthEnv & { MACHINE
 // ---------------------------------------------------------------------------
 // Noninteractive CLI bootstrap mint & exchange (F22).
 
-export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
-  const claims = await verifyAccessAssertion(request, env);
-  if (!claims) {
-    return oauthError("access_denied", "owner Cloudflare Access assertion required", 403);
-  }
+export interface BootstrapMintInput {
+  seat: string;
+  scope?: string;
+  repos?: string[];
+  installations?: string[];
+  capabilities?: string[];
+  resource?: string;
+  client_id?: string;
+  agent_id?: string;
+  ttl_seconds?: number;
+  token_ttl_seconds?: number;
+}
 
-  let body: Record<string, unknown>;
-  try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
-    return oauthError("invalid_request", "request body must be a JSON object");
+export type BootstrapMintResult =
+  | {
+      ok: true;
+      status: 201;
+      body: {
+        bootstrap_token: string;
+        expires_at: number;
+        expires_in: number;
+        agent_id: string;
+        seat: string;
+        repos: string[];
+        installations: string[];
+        capabilities: string[];
+        scope: string;
+        resource: string;
+      };
+    }
+  | {
+      ok: false;
+      status: 400 | 500;
+      error: string;
+      error_description: string;
+    };
+
+export async function mintBootstrapFromInput(
+  input: BootstrapMintInput | Record<string, unknown>,
+  env: OAuthEnv,
+): Promise<BootstrapMintResult> {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "invalid_request",
+      error_description: "request body must be a JSON object",
+    };
   }
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return oauthError("invalid_request", "request body must be a JSON object");
-  }
+  const body = input as Record<string, unknown>;
 
   const seatResult = validateSeat(body.seat, "", true);
-  if (!seatResult.ok) return oauthError("invalid_request", seatResult.error);
+  if (!seatResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: seatResult.error };
+  }
 
   const resourceResult = validateResource(typeof body.resource === "string" ? body.resource : undefined);
-  if (!resourceResult.ok) return oauthError("invalid_target", resourceResult.error);
+  if (!resourceResult.ok) {
+    return { ok: false, status: 400, error: "invalid_target", error_description: resourceResult.error };
+  }
 
   const scopeResult = validateScopes(typeof body.scope === "string" ? body.scope : undefined, true);
-  if (!scopeResult.ok) return oauthError("invalid_scope", scopeResult.error);
+  if (!scopeResult.ok) {
+    return { ok: false, status: 400, error: "invalid_scope", error_description: scopeResult.error };
+  }
 
   const reposResult = validateRepos(body.repos);
-  if (!reposResult.ok) return oauthError("invalid_request", reposResult.error);
+  if (!reposResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: reposResult.error };
+  }
 
   const installationsResult = validateInstallations(body.installations);
-  if (!installationsResult.ok) return oauthError("invalid_request", installationsResult.error);
+  if (!installationsResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: installationsResult.error };
+  }
 
   const capabilitiesResult = validateCapabilities(body.capabilities);
-  if (!capabilitiesResult.ok) return oauthError("invalid_request", capabilitiesResult.error);
+  if (!capabilitiesResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: capabilitiesResult.error };
+  }
 
   const agentIdResult = validateAgentId(body.agent_id);
-  if (!agentIdResult.ok) return oauthError("invalid_request", agentIdResult.error);
+  if (!agentIdResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: agentIdResult.error };
+  }
 
   if (hasMismatchedLaunchpadGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
-    return oauthError("invalid_scope", "Launchpad requires both its exact catalog scope and tool capability.");
+    return {
+      ok: false,
+      status: 400,
+      error: "invalid_scope",
+      error_description: "Launchpad requires both its exact catalog scope and tool capability.",
+    };
   }
 
   const bootTtlResult = validateTtlSeconds(body.ttl_seconds, BOOTSTRAP_DEFAULT_TTL_S, BOOTSTRAP_MAX_TTL_S);
-  if (!bootTtlResult.ok) return oauthError("invalid_request", bootTtlResult.error);
+  if (!bootTtlResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: bootTtlResult.error };
+  }
 
   const tokenTtlResult = validateTtlSeconds(body.token_ttl_seconds, ACCESS_TOKEN_TTL_S, MAX_ACCESS_TOKEN_TTL_S);
-  if (!tokenTtlResult.ok) return oauthError("invalid_request", tokenTtlResult.error);
+  if (!tokenTtlResult.ok) {
+    return { ok: false, status: 400, error: "invalid_request", error_description: tokenTtlResult.error };
+  }
 
   const clientId =
     typeof body.client_id === "string" && body.client_id.trim().length > 0 && body.client_id.trim().length <= 128
@@ -1351,8 +1409,10 @@ export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Pr
   };
   await env.OAUTH_KV.put(`boot:${bootHash}`, JSON.stringify(record), { expirationTtl: bootTtlResult.ttl });
 
-  return json(
-    {
+  return {
+    ok: true,
+    status: 201,
+    body: {
       bootstrap_token: bootstrapToken,
       expires_at: expiresAt,
       expires_in: bootTtlResult.ttl,
@@ -1364,9 +1424,27 @@ export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Pr
       scope: scopeResult.scope,
       resource: resourceResult.resource,
     },
-    201,
-    { "cache-control": "no-store" },
-  );
+  };
+}
+
+export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
+  const claims = await verifyAccessAssertion(request, env);
+  if (!claims) {
+    return oauthError("access_denied", "owner Cloudflare Access assertion required", 403);
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return oauthError("invalid_request", "request body must be a JSON object");
+  }
+
+  const result = await mintBootstrapFromInput(body, env);
+  if (!result.ok) {
+    return oauthError(result.error, result.error_description, result.status);
+  }
+  return json(result.body, result.status, { "cache-control": "no-store" });
 }
 
 export async function bootstrapExchangeEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
