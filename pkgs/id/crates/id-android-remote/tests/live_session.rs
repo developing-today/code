@@ -244,8 +244,18 @@ async fn translated_drag_and_tap_reach_the_live_host() {
     .await
     .expect("the host answers the tap before the deadline");
     assert_eq!(
-        played.data, "----X----  plays=1 next=O",
-        "the drag plays nothing and the tap plays the centre cell"
+        played.data,
+        concat!(
+            "----X----  plays=1 next=O\n",
+            "- | - | -\n",
+            "- | X | -\n",
+            "- | - | -\n",
+            "MATCH X 0 - 0 O  draws 0  round 1  first to 3  mode duo  series X 0 - 0 O\n",
+            "GOAL first to 3  POINTS X 0 - 0 O  GRADE X - O -  LEVEL 1\n",
+            "0-8 or click to move  Hint (-25 pts) / Auto (-50 pts)\n",
+            "Buttons: [0] [1] [2] [3] [5] [6] [7] [8] [Hint] [Auto] [Reset]"
+        ),
+        "the drag plays nothing and the tap plays the centre cell, with the complete view intact"
     );
     client_endpoint.close().await;
     // The router owns the host endpoint and closes it on shutdown;
