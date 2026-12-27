@@ -1,7 +1,7 @@
-// The migration target list against the code that names them.
+// The list of Turso stores against the code that names them.
 //
 // Oracles: the source itself. Every store the tracked code addresses
-// by a runtime URL has to be in the list under that name, and the
+// by its Turso hostname has to be in the list under that name, and the
 // list may name nothing the code does not address. Each token the list
 // names has to be named in the code too. So a store added or renamed in
 // the code without the list being told fails here (in the nightly run of
@@ -19,8 +19,7 @@ const tracked = Bun.spawnSync(["git", "ls-files", "--", "pm-stack"], { cwd: ROOT
   .stdout.toString()
   .split("\n")
   .filter((file) => CODE.test(file) && !file.includes("node_modules") && file !== STORES_FILE);
-const HOST =
-  /https:\/\/(?:(?<turso>[a-z0-9-]+)-dezren39\.aws-[a-z0-9-]+\.turso\.io|d1-gateway\.developing-today\.workers\.dev\/db\/(?<gateway>[a-z0-9-]+))/g;
+const HOST = /https:\/\/([a-z0-9-]+)-dezren39\.aws-[a-z0-9-]+\.turso\.io/g;
 const sources = tracked.map((file) => readFileSync(join(ROOT, file), "utf8"));
 
 test("the list reads whole: every store is well formed, and no name is there twice", () => {
@@ -31,12 +30,7 @@ test("the list reads whole: every store is well formed, and no name is there twi
 
 test("every store the code addresses is in the list, and nothing in the list is unnamed by the code", () => {
   const named = new Set<string>();
-  for (const source of sources) {
-    for (const m of source.matchAll(HOST)) {
-      const name = m[1] ?? m[2];
-      if (name) named.add(name);
-    }
-  }
+  for (const source of sources) for (const m of source.matchAll(HOST)) named.add(m[1]);
   expect(named.size).toBeGreaterThan(0);
   expect([...named].sort()).toEqual(listed.stores.map((s) => s.name).sort());
 });

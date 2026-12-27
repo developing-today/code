@@ -21,7 +21,7 @@ use id_core::graph::version::ref_order_key;
 use id_core::id_shape::{ContentId, HashProfile};
 use id_core::signed_envelope::EnvelopeId;
 
-const fn oid(n: u8) -> ObjectRef {
+fn oid(n: u8) -> ObjectRef {
     ObjectRef::Envelope(EnvelopeId::from_content_id(ContentId::new(
         HashProfile::RawBlake3_256,
         [n; 32],
@@ -78,7 +78,7 @@ fn model_traverse(
         }
     }
     for list in children.values_mut() {
-        list.sort_by_key(ref_order_key);
+        list.sort_by_key(|id| ref_order_key(id));
         list.dedup();
     }
 

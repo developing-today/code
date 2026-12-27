@@ -15,27 +15,15 @@
 //! record (`capability-statement.json` at the crate root), and
 //! `tests/capability_statement.rs` pins it to the contract file
 //! and to the workflow #12818 names, so the claim cannot drift
-//! silently from the contract it is a statement against. On top of
-//! that statement, this crate exports [`frames`], [`session`],
-//! [`form`], [`present`], [`default_view`], [`render`], [`keys`],
-//! [`term`], [`release`], [`app`], and feature-gated `world_mux`
-//! (behind `world-mux`).
+//! silently from the contract it is a statement against. The
+//! frame builders, session fold, and presentation glue of feature
+//! completion land in this crate on top of the statement, and the
+//! pinning tests grow with them — the same progression the
+//! hardware shell (#10929) and the native shell (#10928) followed.
 
-pub mod app;
-pub mod default_view;
-pub mod form;
-#[allow(clippy::too_long_first_doc_paragraph)]
 pub mod frames;
-pub mod keys;
-#[allow(clippy::option_if_let_else)]
 pub mod present;
-pub mod release;
-pub mod render;
-#[allow(clippy::missing_const_for_fn)]
 pub mod session;
-pub mod term;
-#[cfg(feature = "world-mux")]
-pub mod world_mux;
 
 /// Shell-contract name this client speaks (F13.1).
 pub const CONTRACT_NAME: &str = "id-shell";
@@ -44,13 +32,13 @@ pub const CONTRACT_NAME: &str = "id-shell";
 /// recorded against.
 pub const CONTRACT_VERSION: u64 = 1;
 
-/// The TUI shell's recorded capability statement, verbatim.
-///
-/// Covers the client frames it sends, the server frames it presents,
-/// the F13.7 providers it declares (none), its posture and reconnect
-/// rule, and its exclusions by name. The canonical record is
-/// `capability-statement.json` at the crate root; this constant embeds
-/// that file so the statement ships with the shell it describes.
+/// The TUI shell's recorded capability statement, verbatim:
+/// the client frames it sends, the server frames it presents,
+/// the F13.7 providers it declares (none), its posture and
+/// reconnect rule, and its exclusions by name. The canonical
+/// record is `capability-statement.json` at the crate root;
+/// this constant embeds that file so the statement ships with
+/// the shell it describes.
 pub const CAPABILITY_STATEMENT_JSON: &str = include_str!("../capability-statement.json");
 
 /// The recorded capability statement, parsed. The canonical

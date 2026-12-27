@@ -31,7 +31,7 @@
 //! default cap ([`DEFAULT_MAX_HOPS`]) enforced by [`check_hop_chain`]
 //! and [`RelayedMessage::append_hop`].
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 
 use anyhow::{Context, Result, bail};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
@@ -72,7 +72,7 @@ pub type MessageId = String;
 /// What a chained message carries: bounded inline bytes, or a
 /// content-addressed blob reference.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case")]
 pub enum ChainedContent {
     /// Bounded inline content, at most [`MAX_INLINE_CONTENT_BYTES`].
     Inline {
@@ -94,7 +94,6 @@ pub enum ChainedContent {
 /// a server. The envelope has no hop field by construction: hops
 /// cannot enter the signed body or the message ID.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ChainedEnvelope {
     /// The origin's account ID: the hex of its Ed25519 public key,
     /// which is also the key the signature verifies against.
@@ -120,7 +119,7 @@ pub struct ChainedEnvelope {
 }
 
 /// The canonical envelope body the origin signature covers.
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 pub struct ChainedSignedBody<'a> {
     origin: &'a str,
     group: &'a str,
@@ -266,7 +265,6 @@ impl ChainedEnvelope {
 /// record to one message ID, so a hop record cannot be transplanted
 /// onto another message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct HopRecord {
     /// The relay's account ID: the hex of its Ed25519 public key,
     /// which is also the key the signature verifies against.
@@ -282,7 +280,7 @@ pub struct HopRecord {
 }
 
 /// The canonical hop body the relay signature covers.
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 pub struct HopSignedBody<'a> {
     message_id: &'a str,
     relay: &'a str,
@@ -381,7 +379,6 @@ impl HopRecord {
 /// chain relays have appended. The envelope is the validity input;
 /// the chain is audit/loop metadata only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RelayedMessage {
     /// The origin-signed envelope, unchanged since the origin sent it.
     pub envelope: ChainedEnvelope,
@@ -532,101 +529,43 @@ pub fn check_hop_chain(message_id: &str, hops: &[HopRecord], max_hops: usize) ->
     Ok(())
 }
 
-/// Default maximum number of message IDs retained by [`DedupeSet`] before
-/// oldest-first FIFO eviction bounds memory for long-lived relays.
-pub const DEFAULT_MAX_ENTRIES: usize = 65_536;
-
 /// Message IDs a node has already seen, for duplicate suppression: a
-/// node forwards a message at most once while its ID remains within the
-/// bounded retention window, however many paths it arrives by. Keyed by
-/// message ID, so different signed envelopes — forks — never collapse
-/// into one another.
-///
-/// When observing a new message ID at capacity, the oldest retained ID is
-/// evicted in FIFO order and [`Self::evicted`] is incremented. Duplicate
-/// hits never evict or increment [`Self::evicted`].
-#[derive(Clone, Debug)]
+/// node forwards a message at most once, however many paths it
+/// arrives by. Keyed by message ID, so different signed envelopes —
+/// forks — never collapse into one another.
+#[derive(Clone, Debug, Default)]
 pub struct DedupeSet {
     seen: HashSet<MessageId>,
-    order: VecDeque<MessageId>,
-    max_capacity: usize,
-    evicted: u64,
-}
-
-impl Default for DedupeSet {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl DedupeSet {
-    /// An empty set bounded to [`DEFAULT_MAX_ENTRIES`].
+    /// An empty set.
     pub fn new() -> Self {
-        Self::with_capacity(DEFAULT_MAX_ENTRIES)
+        Self::default()
     }
 
-    /// An empty set retaining at most `max_capacity` distinct message IDs.
-    ///
-    /// Passing `0` disables retention without panicking: every observation
-    /// reports `true` (not suppressed) and [`Self::len`] remains `0`.
-    pub fn with_capacity(max_capacity: usize) -> Self {
-        Self {
-            seen: HashSet::new(),
-            order: VecDeque::new(),
-            max_capacity,
-            evicted: 0,
-        }
-    }
-
-    /// Record `envelope`'s message ID. Returns `true` when the ID is not
-    /// currently retained (the caller should process/forward it) and
-    /// `false` for duplicates still inside the retention window.
+    /// Record `envelope`'s message ID. Returns `true` the first time
+    /// an ID is observed (the caller should process/forward it) and
+    /// `false` for every later observation (a duplicate to suppress).
     ///
     /// # Errors
     ///
     /// Fails only if the envelope does not encode.
     pub fn observe(&mut self, envelope: &ChainedEnvelope) -> Result<bool> {
-        let id = envelope.message_id()?;
-        if self.seen.contains(&id) {
-            return Ok(false);
-        }
-        if self.max_capacity == 0 {
-            return Ok(true);
-        }
-        while self.seen.len() >= self.max_capacity {
-            if let Some(oldest) = self.order.pop_front() {
-                self.seen.remove(&oldest);
-                self.evicted = self.evicted.saturating_add(1);
-            } else {
-                break;
-            }
-        }
-        self.order.push_back(id.clone());
-        self.seen.insert(id);
-        Ok(true)
+        Ok(self.seen.insert(envelope.message_id()?))
     }
 
-    /// Whether `message_id` is currently retained.
+    /// Whether `message_id` has been observed.
     pub fn contains(&self, message_id: &str) -> bool {
         self.seen.contains(message_id)
     }
 
-    /// Configured maximum number of retained message IDs.
-    pub const fn capacity(&self) -> usize {
-        self.max_capacity
-    }
-
-    /// Total number of message IDs evicted under the capacity cap.
-    pub const fn evicted(&self) -> u64 {
-        self.evicted
-    }
-
-    /// How many distinct message IDs are currently retained.
+    /// How many distinct message IDs have been observed.
     pub fn len(&self) -> usize {
         self.seen.len()
     }
 
-    /// Whether nothing is currently retained.
+    /// Whether nothing has been observed yet.
     pub fn is_empty(&self) -> bool {
         self.seen.is_empty()
     }
@@ -834,210 +773,5 @@ mod tests {
             1_000,
         );
         assert!(oversized.is_err());
-    }
-
-    #[test]
-    fn dedupe_set_enforces_fifo_eviction_and_duplicate_non_eviction() {
-        let mut dedupe = DedupeSet::with_capacity(3);
-        assert_eq!(dedupe.capacity(), 3);
-        assert_eq!(dedupe.evicted(), 0);
-        assert!(dedupe.is_empty());
-
-        let m0 = envelope(1, 0);
-        let m1 = envelope(1, 1);
-        let m2 = envelope(1, 2);
-        let m3 = envelope(1, 3);
-        let id0 = m0.message_id().unwrap();
-        let id1 = m1.message_id().unwrap();
-        let id2 = m2.message_id().unwrap();
-        let id3 = m3.message_id().unwrap();
-
-        assert!(dedupe.observe(&m0).unwrap());
-        assert!(dedupe.observe(&m1).unwrap());
-        assert!(dedupe.observe(&m2).unwrap());
-        assert_eq!(dedupe.len(), 3);
-        assert_eq!(dedupe.evicted(), 0);
-
-        // Duplicate hit must suppress without evicting or changing FIFO order.
-        assert!(!dedupe.observe(&m0).unwrap());
-        assert_eq!(dedupe.len(), 3);
-        assert_eq!(dedupe.evicted(), 0);
-        assert!(dedupe.contains(&id0));
-
-        // New insert at capacity evicts the oldest entry (m0).
-        assert!(dedupe.observe(&m3).unwrap());
-        assert_eq!(dedupe.len(), 3);
-        assert_eq!(dedupe.evicted(), 1);
-        assert!(!dedupe.contains(&id0));
-        assert!(dedupe.contains(&id1));
-        assert!(dedupe.contains(&id2));
-        assert!(dedupe.contains(&id3));
-
-        // Replaying the evicted entry is treated as fresh and evicts m1 next.
-        assert!(dedupe.observe(&m0).unwrap());
-        assert_eq!(dedupe.len(), 3);
-        assert_eq!(dedupe.evicted(), 2);
-        assert!(!dedupe.contains(&id1));
-        assert!(dedupe.contains(&id2));
-        assert!(dedupe.contains(&id3));
-        assert!(dedupe.contains(&id0));
-    }
-
-    #[test]
-    fn dedupe_set_zero_capacity_never_retains_or_panics() {
-        let mut dedupe = DedupeSet::with_capacity(0);
-        let m0 = envelope(1, 0);
-        let id0 = m0.message_id().unwrap();
-
-        assert_eq!(dedupe.capacity(), 0);
-        assert!(dedupe.observe(&m0).unwrap());
-        assert!(dedupe.observe(&m0).unwrap());
-        assert!(dedupe.is_empty());
-        assert_eq!(dedupe.len(), 0);
-        assert_eq!(dedupe.evicted(), 0);
-        assert!(!dedupe.contains(&id0));
-    }
-
-    #[test]
-    fn dedupe_set_ten_thousand_burst_stays_bounded() {
-        const TOTAL: u64 = 10_000;
-        const CAP: usize = 256;
-
-        let mut dedupe = DedupeSet::with_capacity(CAP);
-        let mut first_id = String::new();
-        let mut boundary_evicted_id = String::new();
-        let mut first_retained_id = String::new();
-        let mut last_id = String::new();
-
-        for seq in 0..TOTAL {
-            let env = envelope(1, seq);
-            if seq == 0 {
-                first_id = env.message_id().unwrap();
-            } else if seq == TOTAL - (CAP as u64) - 1 {
-                boundary_evicted_id = env.message_id().unwrap();
-            } else if seq == TOTAL - (CAP as u64) {
-                first_retained_id = env.message_id().unwrap();
-            } else if seq == TOTAL - 1 {
-                last_id = env.message_id().unwrap();
-            }
-            assert!(dedupe.observe(&env).unwrap());
-            assert!(dedupe.len() <= CAP);
-        }
-
-        assert_eq!(dedupe.len(), CAP);
-        assert_eq!(dedupe.evicted(), TOTAL - (CAP as u64));
-        assert!(!dedupe.contains(&first_id));
-        assert!(!dedupe.contains(&boundary_evicted_id));
-        assert!(dedupe.contains(&first_retained_id));
-        assert!(dedupe.contains(&last_id));
-    }
-}
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_tests {
-    use super::*;
-
-    fn sample_envelope() -> ChainedEnvelope {
-        ChainedEnvelope {
-            origin: "00".repeat(32),
-            group: "group-1".to_owned(),
-            sequence: 1,
-            predecessors: vec!["11".repeat(32)],
-            class: "durable".to_owned(),
-            content: ChainedContent::Inline {
-                bytes: vec![10, 20, 30],
-            },
-            at: 1_700_000_000_000,
-            signature: "22".repeat(64),
-        }
-    }
-
-    fn sample_hop() -> HopRecord {
-        HopRecord {
-            relay: "33".repeat(32),
-            previous_hop: Some("44".repeat(32)),
-            received_at: 1_700_000_001_000,
-            signature: "55".repeat(64),
-        }
-    }
-
-    #[test]
-    fn chained_content_rejects_unknown_fields() {
-        let inline = ChainedContent::Inline {
-            bytes: vec![1, 2, 3],
-        };
-        let mut value = serde_json::to_value(&inline).unwrap();
-        let round_tripped: ChainedContent = serde_json::from_value(value.clone()).unwrap();
-        assert_eq!(round_tripped, inline);
-
-        value["inline"]
-            .as_object_mut()
-            .unwrap()
-            .insert("unexpected".to_owned(), serde_json::json!(true));
-        let err = serde_json::from_value::<ChainedContent>(value).unwrap_err();
-        assert!(err.to_string().contains("unknown field"));
-
-        let blob = ChainedContent::Blob {
-            hash: "aa".repeat(32),
-            size: 128,
-        };
-        let mut blob_val = serde_json::to_value(&blob).unwrap();
-        let blob_rt: ChainedContent = serde_json::from_value(blob_val.clone()).unwrap();
-        assert_eq!(blob_rt, blob);
-
-        blob_val["blob"]
-            .as_object_mut()
-            .unwrap()
-            .insert("unexpected".to_owned(), serde_json::json!(1));
-        let err = serde_json::from_value::<ChainedContent>(blob_val).unwrap_err();
-        assert!(err.to_string().contains("unknown field"));
-    }
-
-    #[test]
-    fn chained_envelope_rejects_unknown_fields() {
-        let env = sample_envelope();
-        let mut value = serde_json::to_value(&env).unwrap();
-        let round_tripped: ChainedEnvelope = serde_json::from_value(value.clone()).unwrap();
-        assert_eq!(round_tripped, env);
-
-        value
-            .as_object_mut()
-            .unwrap()
-            .insert("unexpected".to_owned(), serde_json::json!("smuggled"));
-        let err = serde_json::from_value::<ChainedEnvelope>(value).unwrap_err();
-        assert!(err.to_string().contains("unknown field"));
-    }
-
-    #[test]
-    fn hop_record_rejects_unknown_fields() {
-        let hop = sample_hop();
-        let mut value = serde_json::to_value(&hop).unwrap();
-        let round_tripped: HopRecord = serde_json::from_value(value.clone()).unwrap();
-        assert_eq!(round_tripped, hop);
-
-        value
-            .as_object_mut()
-            .unwrap()
-            .insert("unexpected".to_owned(), serde_json::json!(42));
-        let err = serde_json::from_value::<HopRecord>(value).unwrap_err();
-        assert!(err.to_string().contains("unknown field"));
-    }
-
-    #[test]
-    fn relayed_message_rejects_unknown_fields() {
-        let msg = RelayedMessage {
-            envelope: sample_envelope(),
-            hops: vec![sample_hop()],
-        };
-        let mut value = serde_json::to_value(&msg).unwrap();
-        let round_tripped: RelayedMessage = serde_json::from_value(value.clone()).unwrap();
-        assert_eq!(round_tripped, msg);
-
-        value
-            .as_object_mut()
-            .unwrap()
-            .insert("unexpected".to_owned(), serde_json::json!(true));
-        let err = serde_json::from_value::<RelayedMessage>(value).unwrap_err();
-        assert!(err.to_string().contains("unknown field"));
     }
 }

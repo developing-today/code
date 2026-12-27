@@ -1,1 +1,0 @@
-../app-platforms/planetscale.md

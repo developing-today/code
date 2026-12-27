@@ -28,9 +28,9 @@
 // Env: QUOTA_VIEW_PATH, BWS_BIN (bws executable override).
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { applyBitwardenRead, collectBitwardenCounts } from "../src/bitwarden-counts.ts";
-import { resolveBitwardenViewPath } from "../src/bitwarden-view-path.ts";
-import { HomeUnresolvedError } from "../src/home.ts";
+import { defaultQuotaViewPath } from "../src/default-paths.ts";
 import { parseIsoDate } from "../src/validate.ts";
 import { extractSaasServices } from "../src/saas-extract.ts";
 import { recordsFromSaasServices } from "../src/snapshot-records.ts";
@@ -65,14 +65,11 @@ function parseArgs(argv: string[]): { date: string; view: string; print: boolean
   if (!parseIsoDate(resolvedDate)) {
     usageError(`--date ${JSON.stringify(resolvedDate)} is not a real ISO calendar date`);
   }
-  let resolvedView: string;
-  try {
-    resolvedView = resolveBitwardenViewPath(view, process.env);
-  } catch (error) {
-    if (error instanceof HomeUnresolvedError) usageError(error.message);
-    throw error;
-  }
-  return { date: resolvedDate, view: resolvedView, print };
+  return {
+    date: resolvedDate,
+    view: view ?? process.env.QUOTA_VIEW_PATH ?? defaultQuotaViewPath(homedir()),
+    print,
+  };
 }
 
 const { date, view: viewPath, print } = parseArgs(process.argv.slice(2));

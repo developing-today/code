@@ -32,7 +32,6 @@ use crate::tail::PositionBatch;
 /// A [`WorldPosition`] in comparison form: the bit patterns of both
 /// coordinates, so equality is exact, with no float tolerance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CanonicalPosition {
     /// Bit pattern of the x coordinate.
     pub x_bits: u64,
@@ -65,7 +64,6 @@ impl From<WorldPosition> for CanonicalPosition {
 
 /// The world state of one mapped ID entity, in comparison form.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CanonicalEntity {
     /// Journal position at which the mapping was created.
     pub mapped_at: u64,
@@ -75,17 +73,8 @@ pub struct CanonicalEntity {
     pub position: Option<CanonicalPosition>,
 }
 
-impl CanonicalEntity {
-    /// Whether this entity carries both a name and a position.
-    #[must_use]
-    pub const fn is_complete(&self) -> bool {
-        self.name.is_some() && self.position.is_some()
-    }
-}
-
 /// A world's state in comparison form.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CanonicalState {
     /// The applied journal position.
     pub applied: Option<u64>,
@@ -94,26 +83,6 @@ pub struct CanonicalState {
     /// Bevy entities outside the mapping table that carry a world-state
     /// component. Always zero for a world only the bridge has written.
     pub unmapped_world_state: usize,
-}
-
-impl CanonicalState {
-    /// Number of mapped ID entities in this canonical snapshot.
-    #[must_use]
-    pub fn entity_count(&self) -> usize {
-        self.entities.len()
-    }
-
-    /// Whether any unmapped Bevy entity carries world-state components.
-    #[must_use]
-    pub const fn has_unmapped_world_state(&self) -> bool {
-        self.unmapped_world_state > 0
-    }
-
-    /// Look up one mapped ID entity by its identifier.
-    #[must_use]
-    pub fn entity(&self, id: &str) -> Option<&CanonicalEntity> {
-        self.entities.get(id)
-    }
 }
 
 /// Read `world` into comparison form.
@@ -200,19 +169,6 @@ pub enum Divergence {
     },
 }
 
-impl Divergence {
-    /// Short machine-readable tag identifying the divergence category.
-    #[must_use]
-    pub const fn kind(&self) -> &'static str {
-        match self {
-            Self::Replay(_) => "replay",
-            Self::Applied { .. } => "applied",
-            Self::Entity { .. } => "entity",
-            Self::Unmapped { .. } => "unmapped",
-        }
-    }
-}
-
 /// Compare two canonical states; the first difference found is returned,
 /// checking the applied position, then entities in ID order, then
 /// unmapped world state.
@@ -258,95 +214,4 @@ pub fn check_replay(
     let live_state = canonical_state(live);
     let replayed = replay(schema, journal, live_state.applied).map_err(Divergence::Replay)?;
     compare(&live_state, &replayed)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{CanonicalEntity, CanonicalPosition, CanonicalState, Divergence, compare};
-    use crate::map::WorldPosition;
-    use std::collections::BTreeMap;
-
-    fn sample_entity(
-        mapped_at: u64,
-        name: Option<&str>,
-        pos: Option<(f64, f64)>,
-    ) -> CanonicalEntity {
-        CanonicalEntity {
-            mapped_at,
-            name: name.map(str::to_owned),
-            position: pos.map(|(x, y)| CanonicalPosition::from(WorldPosition { x, y })),
-        }
-    }
-
-    #[test]
-    fn canonical_state_and_entity_helpers_report_counts_and_completeness() {
-        let complete = sample_entity(1, Some("hero"), Some((1.5, -2.25)));
-        let partial = sample_entity(2, Some("sign"), None);
-        assert!(complete.is_complete());
-        assert!(!partial.is_complete());
-
-        let mut entities = BTreeMap::new();
-        entities.insert("a".to_owned(), complete);
-        entities.insert("b".to_owned(), partial);
-        let state = CanonicalState {
-            applied: Some(2),
-            entities,
-            unmapped_world_state: 1,
-        };
-        assert_eq!(state.entity_count(), 2);
-        assert!(state.has_unmapped_world_state());
-        assert!(state.entity("a").is_some());
-        assert!(state.entity("missing").is_none());
-    }
-
-    #[test]
-    fn compare_reports_expected_divergence_kinds_in_priority_order() {
-        let mut base = CanonicalState {
-            applied: Some(5),
-            entities: BTreeMap::new(),
-            unmapped_world_state: 0,
-        };
-        base.entities.insert(
-            "e1".to_owned(),
-            sample_entity(1, Some("a"), Some((0.0, 0.0))),
-        );
-        assert!(compare(&base, &base).is_ok());
-
-        let mut applied_diff = base.clone();
-        applied_diff.applied = Some(6);
-        let err = compare(&applied_diff, &base).err();
-        assert_eq!(err.as_ref().map(Divergence::kind), Some("applied"));
-
-        let mut entity_diff = base.clone();
-        entity_diff
-            .entities
-            .insert("e2".to_owned(), sample_entity(2, Some("b"), None));
-        let err = compare(&entity_diff, &base).err();
-        assert_eq!(err.as_ref().map(Divergence::kind), Some("entity"));
-
-        let mut unmapped_diff = base.clone();
-        unmapped_diff.unmapped_world_state = 2;
-        let err = compare(&unmapped_diff, &base).err();
-        assert_eq!(err.as_ref().map(Divergence::kind), Some("unmapped"));
-    }
-
-    #[test]
-    fn serde_json_rejects_unknown_fields_on_oracle_types() {
-        assert!(
-            serde_json::from_str::<CanonicalPosition>(r#"{"x_bits":0,"y_bits":0,"z_bits":0}"#)
-                .is_err()
-        );
-        assert!(
-            serde_json::from_str::<CanonicalEntity>(
-                r#"{"mapped_at":1,"name":null,"position":null,"extra":true}"#
-            )
-            .is_err()
-        );
-        assert!(
-            serde_json::from_str::<CanonicalState>(
-                r#"{"applied":null,"entities":{},"unmapped_world_state":0,"extra":1}"#
-            )
-            .is_err()
-        );
-    }
 }

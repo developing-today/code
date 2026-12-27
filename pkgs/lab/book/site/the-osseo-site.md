@@ -91,32 +91,25 @@ in place, or measured per-machine draw. That is gap 6 in
   install 3 more DX010 units: open. See [Switches](../network/switches.md).
 
 No record was found of a rack actually populated, rails installed,
-or a completed layout. The physical bring-up sequence was ticketed
+or a completed layout. The physical bring-up sequence is ticketed
 under parent
 [#6066](https://github.com/developing-today/code/issues/6066)
-(filed 2026-11-04) as racking, then Dell switches ×3
-(`#6074–#6075`), then edge routing (`#6067`) and mesh Wi-Fi
-(`#6068`), then Dell switch 1 (`#6073`), then interconnect
-(`#6077`), then cluster bring-up. This applies the recorded
-2026-11-12 answer for switch 1 and was made explicit in the
-[#6073 sequence decision](https://github.com/developing-today/code/issues/6073#issuecomment-8012635938).
-The graph was updated remove-before-add and verified without cycles;
-its current order is summarized in
-[Issue map and dependency graph](../roadmap/issue-map.md). All of
-it is planned; none of its checkboxes were checked in the bodies
-the census read.
+(filed 2026-11-04): racking, then Dell switches ×3, then edge
+routing and mesh Wi-Fi, then interconnect, then cluster bring-up.
+All of it is planned; none of its checkboxes were checked in the
+bodies the census read.
 
 ## The home network as it stands today
 
-| Fact                                                                                                                                                                                                                                                                                       | Status                                                                                                          |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| WAN: 2 Gbps symmetric fiber from Brightspeed — the only fiber provider in this part of Osseo. A second line would make 4 Gbps. Cable is 100 Mbps and pricier (a possible redundancy pickup). TriCounty Communications fiber may reach the address later; then both fibers would be bought. | Proven, as the standing service of record                                                                       |
-| ISP customer-premises equipment in the switching inventory: Calix GP1101X GigaPoint ONT, XGS-PON 10G/10G, one 10GBASE-T port                                                                                                                                                               | Researched-only (inventory record; no install state stated)                                                     |
-| Current LAN: Brightspeed fiber into a TP-Link Deco BE11000 in router mode                                                                                                                                                                                                                  | Proven (memory of record)                                                                                       |
-| Home IPv6 is broken in practice: IPv6 payload transfers to Cloudflare/npmjs stall at 0 bytes; PMTUD black hole is the lead suspect. IPv6 is ULA-only; the standing directive is to prefer IPv4 everywhere until fixed ([#1280](https://github.com/developing-today/code/issues/1280))      | In progress — a workaround landed for the laptop (PR #1286); the root fix is open on #1280                      |
-| Drew's networking priority, ruled 2026-11-05 (reinforced 2026-11-12 on `#6073`): router and Wi-Fi first                                                                                                                                                                                    | Applied to switch 1: router and Wi-Fi precede `#6073`; the other two switch tickets retain their existing order |
-| Edge routing reconfigure and rewire ([#6067](https://github.com/developing-today/code/issues/6067)) — after switches `#6074` and `#6075`, before mesh Wi-Fi and switch 1; the edge router's config is to be stored in the code repository                                                  | Planned                                                                                                         |
-| Mesh Wi-Fi rewire ([#6068](https://github.com/developing-today/code/issues/6068)) — sequenced after `#6067` and before switch 1 (`#6073`)                                                                                                                                                  | Planned                                                                                                         |
+| Fact                                                                                                                                                                                                                                                                                       | Status                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| WAN: 2 Gbps symmetric fiber from Brightspeed — the only fiber provider in this part of Osseo. A second line would make 4 Gbps. Cable is 100 Mbps and pricier (a possible redundancy pickup). TriCounty Communications fiber may reach the address later; then both fibers would be bought. | Proven, as the standing service of record                                                  |
+| ISP customer-premises equipment in the switching inventory: Calix GP1101X GigaPoint ONT, XGS-PON 10G/10G, one 10GBASE-T port                                                                                                                                                               | Researched-only (inventory record; no install state stated)                                |
+| Current LAN: Brightspeed fiber into a TP-Link Deco BE11000 in router mode                                                                                                                                                                                                                  | Proven (memory of record)                                                                  |
+| Home IPv6 is broken in practice: IPv6 payload transfers to Cloudflare/npmjs stall at 0 bytes; PMTUD black hole is the lead suspect. IPv6 is ULA-only; the standing directive is to prefer IPv4 everywhere until fixed ([#1280](https://github.com/developing-today/code/issues/1280))      | In progress — a workaround landed for the laptop (PR #1286); the root fix is open on #1280 |
+| Drew's networking priority, ruled 2026-11-05: router and Wi-Fi first                                                                                                                                                                                                                       | Standing direction                                                                         |
+| Edge routing reconfigure and rewire ([#6067](https://github.com/developing-today/code/issues/6067)) — sequenced after the Dell switches are racked; the edge router's config is to be stored in the code repository                                                                        | Planned                                                                                    |
+| Mesh Wi-Fi rewire ([#6068](https://github.com/developing-today/code/issues/6068))                                                                                                                                                                                                          | Planned                                                                                    |
 
 ### The one live artefact
 

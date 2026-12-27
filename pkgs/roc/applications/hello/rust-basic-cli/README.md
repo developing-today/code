@@ -40,13 +40,3 @@ and it must be regenerated before the first run:
 
 Rebuilding the host overwrites the archive in place; because it is
 ignored, rebuilds no longer dirty the working tree.
-
-## Related CI Schedules & Registry
-
-Nightly Roc `rust-basic-cli` platform builds and tests run via the
-`Rust basic CLI template build + tests` job (`timeout-minutes: 45`) in
-[`.github/workflows/id-roc-game.yml`](../../../../../.github/workflows/id-roc-game.yml)
-(`17 7 * * *` daily 07:17 UTC + `workflow_dispatch`; tracked under `#14939`).
-The canonical inventory of repository and fleet schedules is maintained in
-[`doc/fleet-schedule-registry.md`](../../../../../doc/fleet-schedule-registry.md)
-(`#17379`).

@@ -24,11 +24,10 @@ const (
 	// SetByCLI is `mcpx exec` and `mcpx run` on this machine.
 	SetByCLI Setter = "cli"
 	// SetByExec is the exec service behind /v1/exec and the mcpx_exec tool.
-	// The CLI's local runs and event consumer scripts go through it too, and it
-	// fills in whatever the caller did not already set.
+	// The CLI's local runs go through it too, and it fills in whatever the
+	// CLI did not already set.
 	SetByExec Setter = "exec"
-	// SetByConsumer is the daemon passing the event's parent session to the
-	// script environment it hands to the exec service.
+	// SetByConsumer is the daemon running an event consumer's script.
 	SetByConsumer Setter = "consumer"
 	// SetByRunner is the runner, which starts every script whoever asked.
 	SetByRunner Setter = "runner"
@@ -99,16 +98,16 @@ func ScriptEnv() []EnvVar {
 		// ---- the session ----
 		{
 			Name:  "MCPX_SESSION",
-			SetBy: []Setter{SetByCLI, SetByExec},
+			SetBy: []Setter{SetByCLI, SetByExec, SetByConsumer},
 			Meaning: "the session key this run's tool calls are leased under: " +
 				"--session, else MCPX_SESSION_ID, else one minted for the run",
 			ReadBy: client + ", which sends it with every call",
 		},
 		{
 			Name:  "MCPX_SESSION_ID",
-			SetBy: []Setter{SetByCLI, SetByExec, SetByPlugin, SetByPluginLoader},
+			SetBy: []Setter{SetByCLI, SetByExec, SetByConsumer, SetByPlugin, SetByPluginLoader},
 			When: "the CLI passes through the value it was given, which may be " +
-				"empty; the V2 plugin sets the host-assigned session id",
+				"empty; the plugin sets it at every plugin.env level",
 			Meaning: "the session the host assigned. Unlike MCPX_SESSION it " +
 				"survives from one command to the next, so it is what " +
 				"session-scoped servers key on",
@@ -116,8 +115,8 @@ func ScriptEnv() []EnvVar {
 		},
 		{
 			Name:    "MCPX_PARENT_SESSION_ID",
-			SetBy:   []Setter{SetByCLI, SetByConsumer},
-			When:    "the CLI passes through what it was given; the daemon passes the caller's parent session into a script run's environment",
+			SetBy:   []Setter{SetByCLI, SetByConsumer, SetByPlugin},
+			When:    "the CLI passes through what it was given; the daemon passes the caller's parent session into a script run's environment; the plugin at plugin.env=full, when there is a parent",
 			Meaning: "the session that spawned this one, so a parent agent and its subagents can share a server",
 			ReadBy:  nested + ", and " + client + " for parent-session scoping",
 		},
@@ -203,7 +202,7 @@ func ScriptEnv() []EnvVar {
 		// ---- reaching the daemon ----
 		{
 			Name:    "MCPX_ENDPOINT",
-			SetBy:   []Setter{SetByCLI, SetByExec},
+			SetBy:   []Setter{SetByCLI, SetByExec, SetByConsumer},
 			Meaning: "the daemon's HTTP endpoint",
 			ReadBy:  client + "; the plugin as a fallback for MCPX_DAEMON_ENDPOINT",
 		},
@@ -217,7 +216,7 @@ func ScriptEnv() []EnvVar {
 		},
 		{
 			Name:  "MCPX_TRANSPORT_BEARER_TOKEN",
-			SetBy: []Setter{SetByCLI, SetByExec},
+			SetBy: []Setter{SetByCLI, SetByExec, SetByConsumer},
 			When:  "only when transport.bearerToken is configured",
 			Meaning: "the daemon's bearer token, handed to the script so the " +
 				"generated client can authenticate to a daemon that requires " +
@@ -345,19 +344,54 @@ func ScriptEnv() []EnvVar {
 		{
 			Name:  "MCPX_DAEMON_ENDPOINT",
 			SetBy: []Setter{SetByPlugin},
-			When:  "the OpenCode V2 plugin, after it chooses a daemon for the session",
+			When:  "plugin.env=standard or above, once the plugin has chosen a daemon",
 			Meaning: "the daemon this editor session settled on, so a shell command " +
 				"that runs mcpx talks to the same one instead of looking for its own",
 			ReadBy:  nested + ", as daemon.endpoint; the plugin, as the daemon to use",
 			Setting: "daemon.endpoint",
 		},
 		{
-			Name:    "MCPX_DIRECTORY",
-			SetBy:   []Setter{SetByPlugin},
-			When:    "the OpenCode V2 plugin, for each session",
-			Meaning: "the project directory the editor opened",
-			ReadBy:  "the command",
+			Name:  "MCPX_TRACE_IDS",
+			SetBy: []Setter{SetByPlugin},
+			When:  "plugin.env=standard or above, when there is anything to say",
+			Meaning: "JSON pairs such as [[\"session_id\",\"abc\"],[\"worktree\",\"/p\"]], " +
+				"extended at full with the parent session and the whole ancestry",
+			ReadBy: nested + ", which puts every pair on every log record",
 		},
+		{Name: "MCPX_CALL_ID", SetBy: []Setter{SetByPlugin}, When: "plugin.env=standard or above",
+			Meaning: "the editor's id for this one tool call", ReadBy: "the command"},
+		{Name: "MCPX_OPENCODE_CWD", SetBy: []Setter{SetByPlugin}, When: "plugin.env=standard or above",
+			Meaning: "the directory the command runs in, which is not always the project root", ReadBy: "the command"},
+		{Name: "MCPX_OPENCODE_DIRECTORY", SetBy: []Setter{SetByPlugin}, When: "plugin.env=standard or above",
+			Meaning: "the project directory the editor opened", ReadBy: "the command"},
+		{Name: "MCPX_OPENCODE_WORKTREE", SetBy: []Setter{SetByPlugin}, When: "plugin.env=standard or above",
+			Meaning: "the project's worktree", ReadBy: "the command"},
+		{Name: "MCPX_WORKTREE_NAME", SetBy: []Setter{SetByPlugin}, When: "plugin.env=standard or above, when there is a worktree",
+			Meaning: "the worktree's last path element", ReadBy: "the command"},
+		{Name: "MCPX_PROJECT_ID", SetBy: []Setter{SetByPlugin}, When: "plugin.env=standard or above",
+			Meaning: "the editor's project id", ReadBy: "the command"},
+		{Name: "MCPX_HARNESS", SetBy: []Setter{SetByPlugin}, When: "plugin.env=standard or above",
+			Meaning: "opencode", ReadBy: "the command"},
+		{Name: "MCPX_HARNESS_VERSION", SetBy: []Setter{SetByPlugin}, When: "plugin.env=standard or above",
+			Meaning: "the editor's version", ReadBy: "the command"},
+		{Name: "MCPX_HARNESS_PID", SetBy: []Setter{SetByPlugin}, When: "plugin.env=standard or above",
+			Meaning: "the editor's pid", ReadBy: "the command"},
+		{Name: "MCPX_HARNESS_STARTED", SetBy: []Setter{SetByPlugin}, When: "plugin.env=standard or above",
+			Meaning: "when the plugin started", ReadBy: "the command"},
+		{Name: "MCPX_SHELL_SEQ", SetBy: []Setter{SetByPlugin}, When: "plugin.env=standard or above",
+			Meaning: "a counter of shell commands in this editor process", ReadBy: "the command"},
+		{Name: "MCPX_SESSION_TITLE", SetBy: []Setter{SetByPlugin}, When: "plugin.env=full",
+			Meaning: "the session's title", ReadBy: "the command"},
+		{Name: "MCPX_SESSION_DIRECTORY", SetBy: []Setter{SetByPlugin}, When: "plugin.env=full",
+			Meaning: "the session's directory", ReadBy: "the command"},
+		{Name: "MCPX_SESSION_VERSION", SetBy: []Setter{SetByPlugin}, When: "plugin.env=full",
+			Meaning: "the editor version that created the session", ReadBy: "the command"},
+		{Name: "MCPX_SESSION_DEPTH", SetBy: []Setter{SetByPlugin}, When: "plugin.env=full",
+			Meaning: "how many parents the session has", ReadBy: "the command"},
+		{Name: "MCPX_SESSION_CREATED", SetBy: []Setter{SetByPlugin}, When: "plugin.env=full, when known",
+			Meaning: "when the session was created, ISO 8601", ReadBy: "the command"},
+		{Name: "MCPX_SESSION_AGE_MS", SetBy: []Setter{SetByPlugin}, When: "plugin.env=full, when known",
+			Meaning: "the session's age when the command started, in milliseconds", ReadBy: "the command"},
 		// ---- the supervisor owner watch ----
 		{
 			Name:  "MCPX_SUPERVISOR_OWNER_PID",

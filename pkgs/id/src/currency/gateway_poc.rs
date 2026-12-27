@@ -316,16 +316,16 @@ fn u128_hex(value: u128) -> String {
 /// items 1 and 5). Shared with the production gateway service
 /// ([`super::gateway_service`]) so the two compositions read the
 /// registry identically.
-pub(crate) struct RegistryView<'a, S: Store = InMemoryStore> {
-    registry: &'a Registry<S>,
+pub(crate) struct RegistryView<'a> {
+    registry: &'a Registry<InMemoryStore>,
     currency_ids: &'a BTreeMap<[u8; 32], String>,
     minters: &'a BTreeMap<String, HashSet<String>>,
     issued: &'a BTreeMap<String, u128>,
 }
 
-impl<'a, S: Store> RegistryView<'a, S> {
+impl<'a> RegistryView<'a> {
     pub(crate) fn new(
-        registry: &'a Registry<S>,
+        registry: &'a Registry<InMemoryStore>,
         currency_ids: &'a BTreeMap<[u8; 32], String>,
         minters: &'a BTreeMap<String, HashSet<String>>,
         issued: &'a BTreeMap<String, u128>,
@@ -339,7 +339,7 @@ impl<'a, S: Store> RegistryView<'a, S> {
     }
 }
 
-impl<S: Store> CurrencyRegistry for RegistryView<'_, S> {
+impl CurrencyRegistry for RegistryView<'_> {
     fn currency(&self, key: &[u8; 32]) -> Option<GatewayCurrency> {
         let currency_id = self.currency_ids.get(key)?;
         let record = self.registry.resolve(currency_id)?;
@@ -1164,7 +1164,6 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: 0,
             memo: None,
-            agreement: None,
         };
         let event =
             sign_transfer(&fx.alice.account_key, 0, None, &token, vec![]).expect("transfer signs");
@@ -1202,7 +1201,6 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: 1,
             memo: None,
-            agreement: None,
         };
         let event = sign_transfer(&fx.alice.account_key, 1, Some(event.id), &token, vec![])
             .expect("overdraft signs");
@@ -1328,7 +1326,6 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: 0,
             memo: None,
-            agreement: None,
         };
         let event =
             sign_transfer(&fx.alice.account_key, 0, None, &token, vec![]).expect("transfer signs");
@@ -1354,7 +1351,6 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: 1,
             memo: None,
-            agreement: None,
         };
         let event = sign_transfer(&fx.alice.account_key, 1, Some(event.id), &token, vec![])
             .expect("overdraft signs");
@@ -1397,7 +1393,6 @@ mod tests {
             to: issuer_id(&fx.bob.account_key),
             seq_ref: u64::from(seq),
             memo: None,
-            agreement: None,
         };
         let event = sign_transfer(&fx.alice.account_key, seq, None, &token, vec![])
             .expect("transfer signs");
