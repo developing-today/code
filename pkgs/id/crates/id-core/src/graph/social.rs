@@ -146,11 +146,11 @@ pub(super) const fn entry_cost(object: &SocialObject) -> usize {
 /// The authorized objects by ID, and each one's authorized children
 /// in [`ref_order_key`] order. Unauthorized objects take no part; a
 /// repeated listing of one ID keeps the first.
-pub(super) fn authorized_index<'a>(
-    objects: &'a [SocialObject],
+pub(super) fn authorized_index(
+    objects: &[SocialObject],
     authorized: impl Fn(&SocialObject) -> bool,
 ) -> (
-    HashMap<ObjectRef, &'a SocialObject>,
+    HashMap<ObjectRef, &SocialObject>,
     HashMap<ObjectRef, Vec<ObjectRef>>,
 ) {
     let mut by_id: HashMap<ObjectRef, &SocialObject> = HashMap::new();
