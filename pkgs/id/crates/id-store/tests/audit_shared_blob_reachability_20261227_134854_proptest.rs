@@ -75,7 +75,7 @@ proptest! {
         prop_assert_eq!(&err, &ReachabilityError::GraceTooShort { grace_secs: short_grace });
         let rendered = format!("{err}");
         prop_assert!(!rendered.is_empty());
-        prop_assert!(rendered.contains(&format!("{short_grace}")));
+        prop_assert!(rendered.contains(&format!("{short_grace}")), "expected the asserted condition to hold");
 
         let valid_grace = MIN_GRACE_SECS.saturating_add(extra_grace);
         let ok = ReachabilityLedger::new(namespaces, valid_grace);
@@ -142,7 +142,7 @@ proptest! {
         prop_assert_eq!(ledger.report(&extra_ns, 1, BTreeSet::new()), Ok(()));
         // Re-adding an already-reported namespace must not drop its report.
         ledger.add_namespace(extra_ns);
-        prop_assert!(matches!(ledger.sweep(&stored, now), SweepPlan::Ready { .. }));
+        prop_assert!(matches!(ledger.sweep(&stored, now), SweepPlan::Ready { .. }), "expected the asserted condition to hold");
     }
 
     #[test]

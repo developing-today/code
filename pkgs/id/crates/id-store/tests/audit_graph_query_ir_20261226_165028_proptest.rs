@@ -412,7 +412,7 @@ proptest! {
         ];
         for (err, expected_class) in variants {
             prop_assert_eq!(err.class(), expected_class);
-            prop_assert!(!format!("{err}").is_empty());
+            prop_assert!(!format!("{err}").is_empty(), "expected the asserted condition to hold");
         }
 
         prop_assert_eq!(QueryError::from(CursorError::Expired), QueryError::CursorExpired);

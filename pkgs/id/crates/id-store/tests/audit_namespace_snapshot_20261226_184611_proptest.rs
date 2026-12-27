@@ -111,7 +111,7 @@ proptest! {
         prop_assert!(matches!(
             mismatch,
             Err(NamespaceSnapshotError::RebuildMismatch { journal_head: h }) if h == journal_head
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     #[test]
@@ -151,7 +151,7 @@ proptest! {
                     last_seq,
                     journal_head: err_head,
                 }) if key == &first.key && last_seq == late_seq && err_head == journal_head
-            ));
+            ), "expected the asserted condition to hold");
         }
 
         // INT64 overflow on journal_head
@@ -197,7 +197,7 @@ proptest! {
                 err,
                 Err(NamespaceSnapshotError::DigestMismatch { ref actual, ref expected })
                     if expected == &snap.digest && actual != &snap.digest
-            ));
+            ), "expected the asserted condition to hold");
         }
 
         // Wrong namespace is caught by RebuildMismatch
@@ -206,7 +206,7 @@ proptest! {
         prop_assert!(matches!(
             ns_err,
             Err(NamespaceSnapshotError::RebuildMismatch { journal_head: h }) if h == journal_head
-        ));
+        ), "expected the asserted condition to hold");
 
         // Wrong journal_head is caught by RebuildMismatch
         let other_head = journal_head.saturating_add(1);
@@ -214,7 +214,7 @@ proptest! {
         prop_assert!(matches!(
             head_err,
             Err(NamespaceSnapshotError::RebuildMismatch { journal_head: h }) if h == other_head
-        ));
+        ), "expected the asserted condition to hold");
 
         // Divergent record payload is caught by RebuildMismatch
         let mut altered_rows = rows;
@@ -225,7 +225,7 @@ proptest! {
         prop_assert!(matches!(
             rec_err,
             Err(NamespaceSnapshotError::RebuildMismatch { journal_head: h }) if h == journal_head
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     #[test]

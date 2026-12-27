@@ -145,7 +145,7 @@ proptest! {
         prop_assert!(matches!(
             check_op(CLEAR_KIND, &TagOp::Clear { claims: dup_claims }),
             Err(TagError::Field(_))
-        ));
+        ), "expected Field error for duplicate clear claims");
 
         let too_many: Vec<Hash> = (0..=MAX_CLEAR_CLAIMS)
             .map(|i| {
@@ -157,21 +157,21 @@ proptest! {
         prop_assert!(matches!(
             check_op(CLEAR_KIND, &TagOp::Clear { claims: too_many }),
             Err(TagError::Field(_))
-        ));
+        ), "expected Field error for too many clear claims");
 
         // Kind mismatches.
         prop_assert!(matches!(
             check_op(CLEAR_KIND, &valid_set),
             Err(TagError::KindMismatch { .. })
-        ));
+        ), "expected KindMismatch for set op under clear kind");
         prop_assert!(matches!(
             check_op(SET_KIND, &valid_clear),
             Err(TagError::KindMismatch { .. })
-        ));
+        ), "expected KindMismatch for clear op under set kind");
         prop_assert!(matches!(
             check_op(&bad_kind, &valid_set),
             Err(TagError::KindMismatch { .. })
-        ));
+        ), "expected KindMismatch for unknown kind");
     }
 
     #[test]

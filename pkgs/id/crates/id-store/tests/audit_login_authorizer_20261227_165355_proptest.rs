@@ -283,7 +283,7 @@ proptest! {
         prop_assert!(
             auth.dispatch(LoginRequest::VerifyChallenge { response: bad_resp }, now + 1)
                 .is_err()
-        );
+        , "expected the asserted condition to hold");
         let good_late = ch_bad
             .sign(&key)
             .map_err(|_| TestCaseError::fail("sign with good key failed"))?;
@@ -321,7 +321,7 @@ proptest! {
                 now.saturating_add(ttl_secs).saturating_add(1),
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
     }
 
     #[test]
@@ -349,7 +349,7 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
         prop_assert!(
             auth.dispatch(
                 LoginRequest::OpaqueLoginStart {
@@ -359,7 +359,7 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
         prop_assert!(
             auth.dispatch(
                 LoginRequest::OpaqueLoginFinish {
@@ -369,12 +369,12 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
         prop_assert!(auth.dispatch(LoginRequest::OidcLoginStart, now).is_err());
         prop_assert!(
             auth.dispatch(LoginRequest::OidcLoginFinish { state, code }, now)
                 .is_err()
-        );
+        , "expected the asserted condition to hold");
 
         let signed = SignedBinding::enrol(make_statement(&account, &key, 1, None), &key)
             .map_err(|_| TestCaseError::fail("sign enrolment failed"))?;
@@ -387,7 +387,7 @@ proptest! {
                 now,
             )
             .is_err()
-        );
+        , "expected the asserted condition to hold");
         let read = auth
             .dispatch(LoginRequest::Read { account }, now)
             .map_err(|_| TestCaseError::fail("read failed"))?;

@@ -151,7 +151,7 @@ proptest! {
                     len,
                     limit: observed_limit,
                 }) if len == byte_len as u64 && observed_limit == limit
-            ));
+            ), "expected the asserted condition to hold");
             prop_assert_eq!(err.code(), "resource_limit");
         }
     }

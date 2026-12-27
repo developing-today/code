@@ -419,7 +419,7 @@ proptest! {
         prop_assert!(matches!(
             manifest.pin_binding(&b2),
             Err(NamespaceStackError::ConflictingPin { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Cross-namespace binding fails closed.
         prop_assert_eq!(

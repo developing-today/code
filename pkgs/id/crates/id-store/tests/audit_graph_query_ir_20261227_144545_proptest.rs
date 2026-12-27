@@ -91,7 +91,7 @@ proptest! {
         prop_assert!(matches!(empty_err, Err(QueryError::InvalidPattern(_))));
         if let Err(err) = empty_err {
             prop_assert_eq!(err.class(), "invalid_pattern");
-            prop_assert!(!format!("{err}").is_empty());
+            prop_assert!(!format!("{err}").is_empty(), "expected the asserted condition to hold");
         }
 
         let var_s = make_var("s")?;

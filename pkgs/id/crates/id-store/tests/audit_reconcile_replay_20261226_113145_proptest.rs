@@ -240,7 +240,7 @@ proptest! {
         prop_assert!(matches!(
             opened.status,
             JournalStatus::Forked { fork_seq: found, .. } if found == fork_seq
-        ));
+        ), "expected the asserted condition to hold");
 
         let insp1 = store
             .maintenance()

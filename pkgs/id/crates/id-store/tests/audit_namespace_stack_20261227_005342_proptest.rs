@@ -182,7 +182,7 @@ proptest! {
                 first.pinned_version,
             );
             let err_target = forward.insert(bad_target);
-            prop_assert!(matches!(err_target, Err(NamespaceStackError::ConflictingPin { .. })));
+            prop_assert!(matches!(err_target, Err(NamespaceStackError::ConflictingPin { .. })), "expected the asserted condition to hold");
 
             // Conflicting version fails without mutating stored entry.
             let bad_version = PinnedBuildEntry::new(
@@ -191,7 +191,7 @@ proptest! {
                 make_envelope_id(version_seed.wrapping_add(250)),
             );
             let err_version = forward.insert(bad_version);
-            prop_assert!(matches!(err_version, Err(NamespaceStackError::ConflictingPin { .. })));
+            prop_assert!(matches!(err_version, Err(NamespaceStackError::ConflictingPin { .. })), "expected the asserted condition to hold");
 
             // Stored entry remains intact.
             let fetched = forward

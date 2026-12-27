@@ -358,7 +358,7 @@ proptest! {
         let mut rec = ForkRecovery::new(author, proof.clone());
         let cloned_fresh = rec.clone();
         prop_assert_eq!(&rec, &cloned_fresh);
-        prop_assert!(!format!("{rec:?}").is_empty());
+        prop_assert!(!format!("{rec:?}").is_empty(), "expected the asserted condition to hold");
 
         rec.record_removal(removal);
         prop_assert_ne!(&rec, &cloned_fresh);
@@ -369,23 +369,23 @@ proptest! {
             prop_assert_eq!(rec.record_reenrolment(candidate_key), Ok(()));
             prop_assert_ne!(&rec, &cloned_removed);
             prop_assert_eq!(rec.step(), RecoveryStep::Recovered);
-            prop_assert!(!format!("{rec:?}").is_empty());
+            prop_assert!(!format!("{rec:?}").is_empty(), "expected the asserted condition to hold");
         }
 
         // Copy + Eq + Debug checks for lightweight enums.
         let decision = rec.chain_state().event_decision(proof.fork_seq);
         let decision_copy = decision;
         prop_assert_eq!(decision, decision_copy);
-        prop_assert!(!format!("{decision:?}").is_empty());
+        prop_assert!(!format!("{decision:?}").is_empty(), "expected the asserted condition to hold");
 
         let step = rec.step();
         let step_copy = step;
         prop_assert_eq!(step, step_copy);
-        prop_assert!(!format!("{step:?}").is_empty());
+        prop_assert!(!format!("{step:?}").is_empty(), "expected the asserted condition to hold");
 
         let err = ReenrolmentError::ForkedKey;
         let err_copy = err;
         prop_assert_eq!(err, err_copy);
-        prop_assert!(!format!("{err:?}").is_empty());
+        prop_assert!(!format!("{err:?}").is_empty(), "expected the asserted condition to hold");
     }
 }

@@ -86,7 +86,7 @@ mod unix_props {
 
             prop_assert_eq!(custody.path(), path.as_path());
             prop_assert_eq!(custody.clone(), custody);
-            prop_assert!(format!("{custody:?}").contains("FileKeyCustody"));
+            prop_assert!(format!("{custody:?}").contains("FileKeyCustody"), "expected the asserted condition to hold");
             prop_assert!(custody.load().unwrap().is_none());
             prop_assert!(!path.exists());
 
@@ -236,7 +236,7 @@ mod unix_props {
                 SetupCeremony::begin(FileKeyCustody::new(&path), &mut journal, &mut entropy)
                     .unwrap(),
                 Begin::AlreadyCreated { .. }
-            ));
+            ), "expected the asserted condition to hold");
 
             // Abort on a separate key path removes the key file cleanly.
             let abort_path = dir.path().join("abort-key");

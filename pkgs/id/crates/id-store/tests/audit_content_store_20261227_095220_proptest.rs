@@ -231,7 +231,7 @@ proptest! {
                 trunc_err,
                 ContentStoreError::Truncated { declared, received }
                 if declared == len + 1 && received == len
-            ));
+            ), "expected the asserted condition to hold");
 
             // Digest mismatch over async stream never commits.
             let mut bad = payload.clone();
@@ -314,7 +314,7 @@ proptest! {
             prop_assert!(matches!(
                 sync_err,
                 ContentStoreError::Overlong { declared } if declared == declared_len
-            ));
+            ), "expected the asserted condition to hold");
             prop_assert!(sync_counter.load(Ordering::SeqCst) <= declared_len.saturating_add(1));
 
             let async_counter = Arc::new(AtomicU64::new(0));

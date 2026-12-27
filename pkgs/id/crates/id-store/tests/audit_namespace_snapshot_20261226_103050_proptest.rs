@@ -157,7 +157,7 @@ proptest! {
                 last_seq,
                 journal_head: found_head,
             }) if found_key == &key && last_seq == late_seq && found_head == journal_head
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     /// Values exceeding `i64::MAX` for `journal_head`, `value_len`, or
@@ -256,7 +256,7 @@ proptest! {
         prop_assert!(matches!(
             tamper_res,
             Err(NamespaceSnapshotError::DigestMismatch { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Wrong namespace -> RebuildMismatch.
         let other_ns = format!("{namespace}-other");
@@ -270,7 +270,7 @@ proptest! {
         prop_assert!(matches!(
             ns_res,
             Err(NamespaceSnapshotError::RebuildMismatch { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Wrong journal_head -> RebuildMismatch.
         let other_head = journal_head.saturating_add(1);
@@ -284,7 +284,7 @@ proptest! {
         prop_assert!(matches!(
             head_res,
             Err(NamespaceSnapshotError::RebuildMismatch { journal_head: h }) if h == other_head
-        ));
+        ), "expected the asserted condition to hold");
 
         // Missing row in rebuilt set -> RebuildMismatch.
         let truncated = rows.get(1..).unwrap_or(&[]);
@@ -298,7 +298,7 @@ proptest! {
         prop_assert!(matches!(
             trunc_res,
             Err(NamespaceSnapshotError::RebuildMismatch { .. })
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     /// Arbitrary non-Parquet byte sequences never panic in `read`, and

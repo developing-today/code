@@ -152,14 +152,14 @@ proptest! {
         prop_assert!(matches!(
             manifest.insert(conflict_target),
             Err(NamespaceStackError::ConflictingPin { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Conflicting pinned_version
         let conflict_version = PinnedBuildEntry::new(path.clone(), target_a, env_b);
         prop_assert!(matches!(
             manifest.insert(conflict_version),
             Err(NamespaceStackError::ConflictingPin { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Profile mismatch on insert and get (lowercase ASCII shares comparison_key)
         let mismatch_entry = PinnedBuildEntry::new(other_path.clone(), target_a, env_a);
@@ -167,12 +167,12 @@ proptest! {
             manifest.insert(mismatch_entry),
             Err(NamespaceStackError::ProfileMismatch { requested, stored })
                 if requested == other_profile && stored == profile
-        ));
+        ), "expected the asserted condition to hold");
         prop_assert!(matches!(
             manifest.get(&other_path),
             Err(NamespaceStackError::ProfileMismatch { requested, stored })
                 if requested == other_profile && stored == profile
-        ));
+        ), "expected the asserted condition to hold");
 
         // Stored entry remains intact
         let fetched = manifest
@@ -226,7 +226,7 @@ proptest! {
             wrong_manifest.pin_binding(&binding),
             Err(NamespaceStackError::NamespaceMismatch { expected, found })
                 if expected == ns_b && found == ns_a
-        ));
+        ), "expected the asserted condition to hold");
         prop_assert!(wrong_manifest.is_empty());
 
         let mut right_manifest = PinnedBuildManifest::new(ns_a);
@@ -517,7 +517,7 @@ proptest! {
                 err,
                 Err(NamespaceStackError::NamespaceMismatch { expected, found })
                     if expected == ns_a && found == ns_b
-            ));
+            ), "expected the asserted condition to hold");
         }
     }
 

@@ -113,7 +113,7 @@ proptest! {
             prop_assert!(matches!(
                 decision,
                 UseDecision::Admitted { remaining: None, .. }
-            ));
+            ), "expected Admitted with remaining None under unlimited policy");
         }
 
         let expected_used = (u64::MAX - offset).saturating_add(steps as u64);
@@ -149,7 +149,7 @@ proptest! {
 
         prop_assert_eq!(host_a.used, (uses_a as u64).min(limit_a));
         prop_assert_eq!(host_b.used, (uses_b as u64).min(limit_b));
-        prop_assert_eq!(host_a.grant_id, grant.grant_id);
-        prop_assert_eq!(host_b.grant_id, grant.grant_id);
+        prop_assert_eq!(&host_a.grant_id, &grant.grant_id);
+        prop_assert_eq!(&host_b.grant_id, &grant.grant_id);
     }
 }

@@ -105,7 +105,7 @@ proptest! {
         prop_assert!(matches!(
             mismatch,
             Err(NamespaceSnapshotError::RebuildMismatch { journal_head: h }) if h == journal_head
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     /// `export` rejects duplicate record keys with `DuplicateKey` and rejects
@@ -140,7 +140,7 @@ proptest! {
                     last_seq,
                     journal_head: h,
                 }) if k == &key && last_seq == late_seq && h == journal_head
-            ));
+            ), "expected the asserted condition to hold");
         }
     }
 
@@ -236,7 +236,7 @@ proptest! {
             prop_assert!(matches!(
                 tamper_res,
                 Err(NamespaceSnapshotError::DigestMismatch { .. })
-            ));
+            ), "expected the asserted condition to hold");
         }
 
         // Wrong namespace triggers RebuildMismatch.
@@ -245,7 +245,7 @@ proptest! {
         prop_assert!(matches!(
             ns_res,
             Err(NamespaceSnapshotError::RebuildMismatch { .. })
-        ));
+        ), "expected the asserted condition to hold");
 
         // Wrong journal_head triggers RebuildMismatch.
         let wrong_head = journal_head.saturating_add(1);
@@ -253,7 +253,7 @@ proptest! {
         prop_assert!(matches!(
             head_res,
             Err(NamespaceSnapshotError::RebuildMismatch { journal_head: h }) if h == wrong_head
-        ));
+        ), "expected the asserted condition to hold");
 
         // Mutating one record's value_len triggers RebuildMismatch.
         let mut mutated = records;
@@ -264,7 +264,7 @@ proptest! {
         prop_assert!(matches!(
             rec_res,
             Err(NamespaceSnapshotError::RebuildMismatch { .. })
-        ));
+        ), "expected the asserted condition to hold");
     }
 
     /// `rows_of` preserves strictly ascending key order, exact byte lengths,

@@ -231,7 +231,7 @@ proptest! {
             prop_assert!(matches!(
                 frames.as_slice(),
                 [HostFrame::Refused { sub_id: None, refusal: Refusal::Malformed }]
-            ));
+            ), "expected the asserted condition to hold");
         }
 
         // Invalid query_ir refuses with Malformed.
@@ -253,7 +253,7 @@ proptest! {
             prop_assert!(matches!(
                 frames.as_slice(),
                 [HostFrame::Refused { sub_id: None, refusal: Refusal::Malformed }]
-            ));
+            ), "expected the asserted condition to hold");
         }
 
         // Unauthorized cap_proof refuses with Unavailable.
@@ -263,7 +263,7 @@ proptest! {
         prop_assert!(matches!(
             unauth_frames.as_slice(),
             [HostFrame::Refused { sub_id: None, refusal: Refusal::Unavailable }]
-        ));
+        ), "expected the asserted condition to hold");
 
         // Zero page_rows refuses with Malformed.
         let zero_page_frames = adapter
@@ -272,7 +272,7 @@ proptest! {
         prop_assert!(matches!(
             zero_page_frames.as_slice(),
             [HostFrame::Refused { sub_id: None, refusal: Refusal::Malformed }]
-        ));
+        ), "expected the asserted condition to hold");
 
         // Zero auth.max_rows refuses with Unavailable.
         let zero_max_auth = TestAuthorizer {
@@ -292,7 +292,7 @@ proptest! {
         prop_assert!(matches!(
             zero_max_frames.as_slice(),
             [HostFrame::Refused { sub_id: None, refusal: Refusal::Unavailable }]
-        ));
+        ), "expected the asserted condition to hold");
         prop_assert_eq!(adapter.driver().feed_count(), 0);
     }
 
@@ -562,7 +562,7 @@ proptest! {
                 sub_id,
                 reason: EndReason::Revoked
             } if *sub_id == first_sub
-        )));
+        )), "expected the asserted condition to hold");
         prop_assert!(adapter.revoke_sub(first_sub).is_none());
 
         // Revoke the shared VisKey to terminate all remaining subscriptions and unregister the feed.
