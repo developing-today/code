@@ -3,7 +3,10 @@ import { parentPort, workerData } from "node:worker_threads";
 
 globalThis.self = { postMessage: payload => parentPort.postMessage(payload) };
 globalThis.fetch = async (url, options) => {
-  if (workerData.hang) return new Promise(() => {});
+  // An unresolved promise alone would let Node exit when the message
+  // listener has been removed. Keep this simulated I/O live past the deadline.
+  if (workerData.hang) return new Promise((_, reject) =>
+    setTimeout(() => reject(Error("watchdog failed to stop fetch")), 10_000));
   if (!url.startsWith("/try/graph/api?blob=") || options.credentials !== "omit" ||
       options.redirect !== "error" || !workerData.blob) throw Error("unexpected fetch");
   const range = /^bytes=0-(\d+)$/.exec(options.headers.Range);

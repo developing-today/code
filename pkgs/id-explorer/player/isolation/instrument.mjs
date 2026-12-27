@@ -158,6 +158,12 @@ function instrumentBody(r, fuel, cap) {
     check(locals <= 50000 && [0x7f,0x7e,0x7d,0x7c].includes(r.byte()));
   }
   out.put(r.bytes.subarray(0, r.at));
+  // Charge the function that the browser will actually compile. Each debit
+  // adds an if block, and memory.grow adds a further failure check.
+  function countBlocks(n) {
+    controls += n;
+    check(controls * (locals + 1) <= 12_000_000, "size");
+  }
   const get = [0x23, ...u32(fuel)], set = [0x24, ...u32(fuel)];
   const save = [0x24, ...u32(fuel + 2)], load = [0x23, ...u32(fuel + 2)];
   // i64.sub, global.set, global.get, i64.const 0, i64.lt_s, if, unreachable, end.
@@ -165,14 +171,12 @@ function instrumentBody(r, fuel, cap) {
   let start = r.at, cost = 0;
   while (r.left) {
     const at = r.at, op = r.byte(), bulk = instruction(r, op);
-    if (op >= 2 && op <= 4) {
-      controls++;
-      check(controls * (locals + 1) <= 12_000_000, "size");
-    }
+    if (op >= 2 && op <= 4) countBlocks(1);
     ++cost;
     // Split at control flow, including ELSE/END and loop headers. Branches
     // always land at the next debit. A single cost fits signed LEB in one byte.
     if (op <= 0x11 || bulk || op === 0x40 || cost === 63) {
+      countBlocks(op === 0x40 ? 3 : bulk ? 2 : 1);
       out.put(get, [0x42, cost], debit, r.bytes.subarray(start, at));
       if (bulk || op === 0x40) {
         // Charge memory.copy/fill/init by bytes, grow by pages × 65536.
