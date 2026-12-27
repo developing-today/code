@@ -216,6 +216,9 @@ test("oracle: the signed owner exchange requires a current trace, paired holds a
   assert.equal(late.reason, "bad-reversal-trace");
   const after = await ledger.log(0, 100);
   assert.notEqual(after.at(-1).hash, original.tip);
+  await assert.rejects(exchange.prepare(stale, "give"));
+  assert.equal((await currency.account("issuance")).available, "0");
+  assert.equal((await currency.account("escrow")).held, "0");
   await assert.rejects(exchange.prepare(stale, "take"));
   assert.deepEqual(await ledger.log(0, 100), after);
   assert.equal((await ledger.account("escrow")).held, "0");
