@@ -28,16 +28,25 @@ through `pullResponse`. Each stateless GET carries exactly five parameters.
 | object | Pinned graph descriptor ID |
 | kind | manifest, group or chunk |
 | index | Zero for the manifest, otherwise group or absolute chunk ordinal |
-| offset | Byte offset within this chunk, zero for metadata |
+| offset | Byte offset within the selected metadata node or chunk |
 | count | Maximum metadata bytes or exact fragment bytes, at most 44 KiB |
 
 The server derives the requested entry from the authenticated descriptor
 and two-level manifest. It never accepts a storage key from the caller.
-The entity body is uncompressed binary. A chunk response includes
-`x-id-index`, `x-id-offset`, `x-id-length` (whole chunk) and `x-id-hash`.
+The entity body is uncompressed binary. Every response includes
+`x-id-index`, `x-id-offset`, `x-id-length` (complete node or chunk) and
+`x-id-hash` (graph descriptor ID for metadata, raw hash for a chunk).
 The web adapter refuses redirects, content encodings, incorrect lengths
-and oversized responses. This version requires each metadata node to fit
-one frame. A larger root is refused, never silently truncated.
+and oversized responses.
+
+The first metadata fragment declares the complete node length. The host
+checks it against the pinned file or group size bound and remaining transfer
+budget. Before allocating the node, the host reserves any bytes beyond one
+frame against the shared in-flight limit. This reservation stays with that
+read until close. Subsequent fragments must agree on the exact ID, ordinal
+and length and start at the next expected offset. Only a fully reassembled
+node that verifies against the pinned graph ID and canonical encoding may
+select child entries. An interrupted node restarts once from offset zero.
 
 The client verifies only the manifest groups needed for this range. A
 private accumulator checks frame identity, continuity, length and whole
