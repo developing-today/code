@@ -126,8 +126,50 @@ keep their own codecs. Graph IDs use the canonical
 IDs, author keys and node IDs use 32 bytes shown as lowercase hex. Reject
 unknown fields and duplicate keys. Only project exactly representable
 integers to JSON. Never round a native counter. Schema validation
-alone confers no authority. Live persistence and CLI resolution still need
-implementation.
+alone confers no authority.
+
+### Private host and local lookup
+
+Select one private collection per authenticated local principal. Keep the
+[document log](crates/id-store/src/collab_graph.rs) in `collab.redb` at
+its root. The store does not apply a remote principal's grants. The host
+must select the collection and check access before serving any data.
+The local CLI refuses group documents pending membership checks.
+
+Use [the editor adapter](web/src/collab-graph.ts) with a trusted
+`GraphHost` and explicit enablement. The native
+[session bridge](crates/id-web/src/collab/graph.rs) requires an independent
+authorization check, the signed note creation and revision records, and
+the pinned full editor transform. Keep one bridge per session. The caller
+owns the author key and signs a position before durable acceptance. Send
+the original MessagePack frame and the signed header together to the host.
+Only publish an acknowledgement after acceptance. A failure while writing
+the acknowledgement cannot roll back an accepted operation.
+
+For namespace documents, call
+[`GraphStore::bind_document`](src/graph/document.rs) with the verified
+document ID and the namespace signer. Only the descriptor and the signed
+association enter the portable collection. The raw editor state and
+author log stay in the document store. After closing the writer, read
+the same local collection by exact ID or by publisher key and path.
+
+```sh
+id cat --document-store "$collection" "$doc"
+id cat --document-store "$collection" --document-owner "$publisher" notes/team
+id cat --document-store "$collection" --document-head "$revision" "$doc"
+```
+
+The output is the verified checkpoint's exact UTF-8 PM JSON with no added
+newline. Pending steps require session catch-up. A signed name with several
+winning bindings is ambiguous. A document with several heads requires a
+revision pin or explicit merge. A failed read never falls back to the
+ordinary file or network resolver.
+
+The integration checks exchange a synthetic two-step edit between the real
+editor and Rust host. The producer and consumer use fresh paths within one
+runner. `ID_PM_FOLD_CLI` selects a test-only pinned process. No route
+executes a process named by the editor or a remote peer. The host's
+identity credentials and note authorization are fixtures in these tests.
 
 ### 1. Descriptor
 
