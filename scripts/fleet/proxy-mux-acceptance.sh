@@ -14,11 +14,6 @@
 # labels live thresholds UNVERIFIED. Live measurements require a
 # reachable paired proxy endpoint (see resume condition on #5756).
 set -euo pipefail
-# A leaked caller environment could retarget every git call below at
-# another repository (`-C` does not override GIT_DIR), so the harness
-# would build and stamp a decoy tree (#24248, the #24071 pattern).
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY \
-  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR
 
 usage() {
   cat <<'USAGE'
@@ -32,38 +27,16 @@ output=""
 list_only=0
 while (($#)); do
   case "$1" in
-  --manifest)
-    (($# >= 2)) || {
-      echo "usage error: --manifest requires a value" >&2
-      exit 2
-    }
-    manifest=$2
-    shift 2
-    ;;
-  --output)
-    (($# >= 2)) || {
-      echo "usage error: --output requires a value" >&2
-      exit 2
-    }
-    output=$2
-    shift 2
-    ;;
-  --list)
-    list_only=1
-    shift
-    ;;
-  --help | -h)
-    usage
-    exit 0
-    ;;
-  --*)
-    echo "usage error: unknown option '$1'" >&2
-    exit 2
-    ;;
-  *)
-    echo "usage error: unexpected positional argument '$1'" >&2
-    exit 2
-    ;;
+    --manifest)
+      (($# >= 2)) || { echo "usage error: --manifest requires a value" >&2; exit 2; }
+      manifest=$2; shift 2 ;;
+    --output)
+      (($# >= 2)) || { echo "usage error: --output requires a value" >&2; exit 2; }
+      output=$2; shift 2 ;;
+    --list) list_only=1; shift ;;
+    --help|-h) usage; exit 0 ;;
+    --*) echo "usage error: unknown option '$1'" >&2; exit 2 ;;
+    *) echo "usage error: unexpected positional argument '$1'" >&2; exit 2 ;;
   esac
 done
 
@@ -88,7 +61,7 @@ run() {
   printf 'live_proxy_pair=UNVERIFIED (loopback harness only; thresholds require live pair)\n'
   cargo test "${cargo_args[@]}" -- --ignored --nocapture
 }
-if [[ -n $output ]]; then
+if [[ -n "$output" ]]; then
   mkdir -p "$(dirname "$output")"
   run 2>&1 | tee "$output"
 else

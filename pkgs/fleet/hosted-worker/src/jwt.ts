@@ -56,13 +56,7 @@ export interface RpTokenClaims {
 
 const SUPPORTED_ALGS = ["RS256", "ES256"] as const;
 
-/** JWKS cache, keyed by fetcher first and URI second: a cache keyed
- * by URI alone would serve one fetcher's document to a caller that
- * supplied another (in production the default fetcher is the only
- * one, so this changes nothing there; in tests, harnesses inject
- * per-harness fetchers for the same URI with different keys, and a
- * URI-only cache silently validated against the wrong key set). */
-const jwksCache = new WeakMap<JwksFetcher, Map<string, { jwks: Jwks; fetchedAt: number }>>();
+const jwksCache = new Map<string, { jwks: Jwks; fetchedAt: number }>();
 const JWKS_TTL_MS = 5 * 60 * 1000;
 
 export async function fetchJwksDefault(jwksUri: string): Promise<Jwks> {
@@ -74,18 +68,13 @@ export async function fetchJwksDefault(jwksUri: string): Promise<Jwks> {
 }
 
 async function getJwks(jwksUri: string, fetcher: JwksFetcher, now: number): Promise<Jwks> {
-  let byUri = jwksCache.get(fetcher);
-  if (!byUri) {
-    byUri = new Map();
-    jwksCache.set(fetcher, byUri);
-  }
-  const hit = byUri.get(jwksUri);
+  const hit = jwksCache.get(jwksUri);
   if (hit && now - hit.fetchedAt < JWKS_TTL_MS) return hit.jwks;
   const jwks = await fetcher(jwksUri);
   if (!jwks || !Array.isArray(jwks.keys)) {
     throw new FailClosed(503, "jwks_unavailable", "provider JWKS document has no keys array");
   }
-  byUri.set(jwksUri, { jwks, fetchedAt: now });
+  jwksCache.set(jwksUri, { jwks, fetchedAt: now });
   return jwks;
 }
 

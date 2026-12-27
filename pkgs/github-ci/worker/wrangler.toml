@@ -18,26 +18,10 @@
 #                           queue-broker.security.cab (#6925), vaulted
 #                           in BWS as cloudflare.access.queue-broker-
 #                           client-id / -client-secret.
-#   GITHUB_APP_ID / GITHUB_APP_PRIVATE_KEY_PKCS8 /
-#   GITHUB_APP_INSTALLATION_IDS
-#                           fleet GitHub App (5612056) material for
-#                           the #32397 sync-queue dispatcher
-#                           (src/dispatch.ts); same secret names as
-#                           fleet-hosted. Key vaulted in BWS as
-#                           github-app.developing-today-fleet.private-key
-#                           (stored PKCS#8 base64url). Absent any of
-#                           the three, the dispatcher no-ops.
 name = "github-ci"
 main = "src/index.ts"
 compatibility_date = "2025-09-15"
 workers_dev = true
-
-# C2 age cron (#15834): every 5 minutes the scheduled handler raises
-# drain-due:<kind> for queued kinds whose oldest item reached its
-# age threshold (design D4.2). Registered in
-# doc/fleet-schedule-registry.md (Surface 7).
-[triggers]
-crons = ["*/5 * * * *", "17 4 * * *"]
 
 [vars]
 # Turso -> D1 move (2026-11-25): d1gw://<db> goes through the d1-gateway

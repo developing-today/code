@@ -92,10 +92,10 @@ impl DisclosureContext {
     /// (design section 4's table).
     pub fn ceiling(self) -> Sensitivity {
         match self {
-            Self::FleetInternal => Sensitivity::Private,
-            Self::HostedPerUser => Sensitivity::Internal,
-            Self::PublicSurface => Sensitivity::Public,
-            Self::LocalOwner => Sensitivity::Sensitive,
+            Self::FleetInternal => Sensitivity::LocalOnly,
+            Self::HostedPerUser => Sensitivity::Personal,
+            Self::PublicSurface => Sensitivity::Shareable,
+            Self::LocalOwner => Sensitivity::SecretBearing,
         }
     }
 
@@ -133,9 +133,9 @@ impl DisclosureContext {
 }
 
 /// The effective classification of one search detail row, from
-/// the rung-typed label string the row carries (`ChunkDetail`'s
-/// chunk-or-label sensitivity, #13506 stage 2 dual-read). Fail-closed,
-/// per design sections 2–3: a missing, empty, or unrecognized value is
+/// the legacy label string the row carries (`ChunkDetail`'s
+/// chunk-or-label sensitivity). Fail-closed, per design
+/// sections 2–3: a missing, empty, or unrecognized value is
 /// `secret-bearing` (the locked default for unclassified
 /// content), and the `excluded_personal_life` label is the
 /// exclusion disposition, which is sticky and outranks every
@@ -145,13 +145,13 @@ impl DisclosureContext {
 pub fn chunk_classification(eff_sensitivity: Option<&str>) -> EffectiveClassification {
     match eff_sensitivity {
         Some(EXCLUDED_PERSONAL_LIFE_LABEL) => {
-            EffectiveClassification::from_parts(Sensitivity::Sensitive, true)
+            EffectiveClassification::from_parts(Sensitivity::SecretBearing, true)
         }
         Some(name) => EffectiveClassification::from_parts(
-            Sensitivity::from_published_name(name).unwrap_or(Sensitivity::Sensitive),
+            Sensitivity::from_name(name).unwrap_or(Sensitivity::SecretBearing),
             false,
         ),
-        None => EffectiveClassification::from_parts(Sensitivity::Sensitive, false),
+        None => EffectiveClassification::from_parts(Sensitivity::SecretBearing, false),
     }
 }
 
@@ -164,10 +164,10 @@ mod tests {
     use crate::filters::Sensitivity;
 
     const LADDER: [Sensitivity; 4] = [
-        Sensitivity::Public,
-        Sensitivity::Internal,
-        Sensitivity::Private,
-        Sensitivity::Sensitive,
+        Sensitivity::Shareable,
+        Sensitivity::Personal,
+        Sensitivity::LocalOnly,
+        Sensitivity::SecretBearing,
     ];
 
     #[test]
@@ -175,19 +175,19 @@ mod tests {
         // Oracle: design section 4's disclosure-context table.
         assert_eq!(
             DisclosureContext::FleetInternal.ceiling(),
-            Sensitivity::Private
+            Sensitivity::LocalOnly
         );
         assert_eq!(
             DisclosureContext::HostedPerUser.ceiling(),
-            Sensitivity::Internal
+            Sensitivity::Personal
         );
         assert_eq!(
             DisclosureContext::PublicSurface.ceiling(),
-            Sensitivity::Public
+            Sensitivity::Shareable
         );
         assert_eq!(
             DisclosureContext::LocalOwner.ceiling(),
-            Sensitivity::Sensitive
+            Sensitivity::SecretBearing
         );
         for ctx in DisclosureContext::all() {
             assert_eq!(DisclosureContext::from_name(ctx.name()), Some(ctx));
@@ -219,16 +219,16 @@ mod tests {
         // Oracle: design decisions 2-3 — missing/invalid
         // sensitivity takes the most-locked-down value, never
         // shareable.
-        for bad in [None, Some(""), Some("unknown-rung"), Some("Public")] {
+        for bad in [None, Some(""), Some("internal"), Some("Shareable")] {
             let class = chunk_classification(bad);
-            assert_eq!(class.sensitivity, Sensitivity::Sensitive, "{bad:?}");
+            assert_eq!(class.sensitivity, Sensitivity::SecretBearing, "{bad:?}");
             assert!(!class.is_excluded(), "{bad:?}");
         }
         let excluded = chunk_classification(Some("excluded_personal_life"));
         assert!(excluded.is_excluded());
         assert_eq!(
             chunk_classification(Some("personal")).sensitivity,
-            Sensitivity::Internal
+            Sensitivity::Personal
         );
     }
 
@@ -256,10 +256,10 @@ mod tests {
 
     fn sensitivity_strategy() -> impl Strategy<Value = Sensitivity> {
         prop_oneof![
-            Just(Sensitivity::Public),
-            Just(Sensitivity::Internal),
-            Just(Sensitivity::Private),
-            Just(Sensitivity::Sensitive),
+            Just(Sensitivity::Shareable),
+            Just(Sensitivity::Personal),
+            Just(Sensitivity::LocalOnly),
+            Just(Sensitivity::SecretBearing),
         ]
     }
 

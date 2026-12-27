@@ -11,42 +11,20 @@
 mod deletion;
 
 // The slice is intentionally not crate-root wired until the 9110-02
-// integration work. These shims supply the module paths used by the source
+// integration work. This shim supplies the module path used by the source
 // when the model includes it directly.
 mod canonical_cbor {
     pub use id_core::canonical_cbor::*;
 }
 
-mod hex {
-    pub use id_core::hex::*;
-}
-
 use p2panda_core::SigningKey;
 
-use deletion::{
-    DeletionAction, DeletionState, DeletionStateMachine, TransitionOutcome, sign_request_delivery,
-};
+use deletion::{DeletionAction, DeletionState, DeletionStateMachine, TransitionOutcome};
 
 const OBJECT: [u8; 32] = [9; 32];
 
 fn key(seed: u8) -> SigningKey {
     SigningKey::from_bytes(&[seed; 32])
-}
-
-fn reasoned_request(
-    request_id: u64,
-    reason: &str,
-    delivered_to: Vec<[u8; 32]>,
-    delivery_key: &SigningKey,
-) -> DeletionAction {
-    let delivery_signature =
-        sign_request_delivery(OBJECT, request_id, reason, &delivered_to, delivery_key).unwrap();
-    DeletionAction::RequestReasoned {
-        request_id,
-        reason: reason.to_owned(),
-        delivered_to,
-        delivery_signature,
-    }
 }
 
 #[test]
@@ -126,26 +104,24 @@ fn state_machine_keeps_request_queue_hide_and_true_delete_distinct() {
 
 #[test]
 fn reasoned_request_delivers_and_grant_produces_a_policy_delete() {
-    let delivery = key(10);
-    let requester = key(5);
-    let author = key(6);
-    let admin = key(7);
-    let owner = key(8);
-    let outsider = key(9);
-    let mut machine =
-        DeletionStateMachine::with_delivery_authority(OBJECT, &delivery.verifying_key());
+    let signer = key(5);
+    let mut machine = DeletionStateMachine::new(OBJECT);
     let authorities = vec![
-        *author.verifying_key().as_bytes(),
-        *admin.verifying_key().as_bytes(),
-        *owner.verifying_key().as_bytes(),
+        "tag-author".to_owned(),
+        "group-admin".to_owned(),
+        "server-owner".to_owned(),
     ];
 
     assert_eq!(
         machine
             .apply(
                 "alice",
-                reasoned_request(11, "spam tag on my photo", authorities.clone(), &delivery),
-                &requester,
+                DeletionAction::RequestReasoned {
+                    request_id: 11,
+                    reason: "spam tag on my photo".to_owned(),
+                    delivered_to: authorities.clone(),
+                },
+                &signer,
             )
             .unwrap(),
         TransitionOutcome::Applied
@@ -165,19 +141,19 @@ fn reasoned_request_delivers_and_grant_produces_a_policy_delete() {
                 request_id: 11,
                 ticket_id: 50,
             },
-            &requester,
+            &signer,
         )
         .unwrap();
     // A grant for a different request is refused.
     assert!(
         machine
             .apply(
-                &deletion::authenticated_actor_id(&outsider.verifying_key()),
+                "group-admin",
                 DeletionAction::Grant {
                     request_id: 12,
                     policy_id: "spam-v1".to_owned(),
                 },
-                &outsider,
+                &signer,
             )
             .is_err()
     );
@@ -185,12 +161,12 @@ fn reasoned_request_delivers_and_grant_produces_a_policy_delete() {
     assert_eq!(
         machine
             .apply(
-                &deletion::authenticated_actor_id(&admin.verifying_key()),
+                "group-admin",
                 DeletionAction::Grant {
                     request_id: 11,
                     policy_id: "spam-v1".to_owned(),
                 },
-                &admin,
+                &signer,
             )
             .unwrap(),
         TransitionOutcome::Applied
@@ -202,7 +178,7 @@ fn reasoned_request_delivers_and_grant_produces_a_policy_delete() {
     let grant = machine
         .evidence()
         .iter()
-        .find(|e| e.action == "delete_request_granted")
+        .find(|e| e.action == "delete_granted")
         .expect("grant evidence recorded");
     assert!(grant.rationale.contains("policy=spam-v1"));
     for evidence in machine.evidence() {
@@ -212,33 +188,29 @@ fn reasoned_request_delivers_and_grant_produces_a_policy_delete() {
 
 #[test]
 fn decline_is_recorded_with_no_delete_and_a_new_request_may_follow() {
-    let delivery = key(8);
-    let requester = key(6);
-    let owner = key(7);
-    let mut machine =
-        DeletionStateMachine::with_delivery_authority(OBJECT, &delivery.verifying_key());
+    let signer = key(6);
+    let mut machine = DeletionStateMachine::new(OBJECT);
     machine
         .apply(
             "bob",
-            reasoned_request(
-                21,
-                "please remove",
-                vec![*owner.verifying_key().as_bytes()],
-                &delivery,
-            ),
-            &requester,
+            DeletionAction::RequestReasoned {
+                request_id: 21,
+                reason: "please remove".to_owned(),
+                delivered_to: vec!["server-owner".to_owned()],
+            },
+            &signer,
         )
         .unwrap();
 
     assert_eq!(
         machine
             .apply(
-                &deletion::authenticated_actor_id(&owner.verifying_key()),
+                "server-owner",
                 DeletionAction::Decline {
                     request_id: 21,
                     reason: "evidence is the audit trail".to_owned(),
                 },
-                &owner,
+                &signer,
             )
             .unwrap(),
         TransitionOutcome::Applied
@@ -260,13 +232,12 @@ fn decline_is_recorded_with_no_delete_and_a_new_request_may_follow() {
         machine
             .apply(
                 "bob",
-                reasoned_request(
-                    22,
-                    "second look, new evidence",
-                    vec![*owner.verifying_key().as_bytes()],
-                    &delivery,
-                ),
-                &requester,
+                DeletionAction::RequestReasoned {
+                    request_id: 22,
+                    reason: "second look, new evidence".to_owned(),
+                    delivered_to: vec!["server-owner".to_owned()],
+                },
+                &signer,
             )
             .unwrap(),
         TransitionOutcome::Applied

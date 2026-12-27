@@ -41,9 +41,6 @@ fn test_config() -> Config {
         oidc_cert_paths: vec![],
         signing_key_paths: vec![],
         oidc_active_kid: None,
-        saml_key_paths: vec![],
-        saml_cert_paths: vec![],
-        saml_active_kid: None,
     }
 }
 

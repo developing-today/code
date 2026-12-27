@@ -6,7 +6,6 @@ import { validateRoadmapHorizon } from "./roadmap-horizon.ts";
 import { summarizeWipLanes, type WipLaneSummary } from "./wip-limits.ts";
 import { parseIsoDate } from "./validate.ts";
 import { canonicalStatusFor, ghItemDerivedStatus, type StatusSource } from "./status-taxonomy.ts";
-import type { ConflictRuling } from "./conflict-rulings.ts";
 
 export interface ExecutionStrip {
   /** Draft PRs, and open issues already dispatched or in progress. */
@@ -336,13 +335,7 @@ export interface SectionMatch {
 export function tierEntry(e: AttentionEntry, match?: SectionMatch | null): TieredEntry {
   if (match && e.state !== "in-motion") {
     if (match.tier === "needs-drew")
-      return {
-        ...e,
-        tier: "needs-drew",
-        tierSince: match.item.since,
-        drewReason: match.item.reason,
-        publishedTierItem: match.item,
-      };
+      return { ...e, tier: "needs-drew", tierSince: match.item.since, drewReason: match.item.reason };
     const next = match.item.recommendedAction ? ` Next: ${match.item.recommendedAction}` : "";
     return { ...e, tier: "needs-orchestrator", orchestratorNote: `${match.item.reason}${next}` };
   }
@@ -734,71 +727,33 @@ export interface TodayObjective {
 }
 
 /**
- * One source's status against its linked GitHub item (#1198, #1282
- * slice 3): the GitHub side is the item's derived lifecycle status when
- * GitHub derives one, else its Project Status. Canonical comparison via
- * status-taxonomy.ts, so spelling variants of the same status never
- * disagree. Null when there is nothing to compare or the sides agree.
- */
-export interface SourceGithubDisagreement {
-  /** The source's raw value, verbatim. */
-  raw: string;
-  /** Which GitHub value the source was compared against. */
-  githubSide: "derived" | "project";
-  /** The GitHub value as displayed (canonical derived, or raw Project Status). */
-  github: string;
-  /** The linked GitHub item the comparison read. */
-  linked: GhItem;
-}
-
-export function sourceGithubDisagreement(
-  source: StatusSource,
-  rawStatus: string,
-  links: Link[],
-  items: ReadonlyMap<RefKey, GhItem>,
-): SourceGithubDisagreement | null {
-  const sourceCanonical = canonicalStatusFor(source, rawStatus);
-  if (!sourceCanonical) return null;
-  const linked = links.map((l) => items.get(l.ref)).find((g) => g !== undefined);
-  if (!linked) return null;
-  const derived = ghItemDerivedStatus(linked);
-  if (derived && derived !== sourceCanonical) {
-    return { raw: rawStatus, githubSide: "derived", github: derived, linked };
-  }
-  if (linked.projectStatus) {
-    const projectCanonical = canonicalStatusFor("project", linked.projectStatus);
-    if (projectCanonical && projectCanonical !== sourceCanonical) {
-      return { raw: rawStatus, githubSide: "project", github: linked.projectStatus, linked };
-    }
-  }
-  return null;
-}
-
-/**
  * The #1198 disagreement note for one Today objective: the source's
  * own status (Grist row, Kaneo column) against the linked GitHub
  * item — its derived lifecycle status when GitHub derives one, else
  * its Project Status. Canonical comparison via status-taxonomy.ts:
  * spelling variants of the same status never produce a note.
- *
- * #1282 slice 3: while a Kaneo-vs-GitHub trust ruling stands, a Kaneo
- * clash is no longer shown as ⚠. Trusting GitHub shows GitHub's value
- * as the trusted one; trusting Kaneo shows nothing, because the
- * objective's chip already carries the Kaneo column.
  */
 export function todayStatusNote(
   source: StatusSource,
   rawStatus: string,
   links: Link[],
-  items: ReadonlyMap<RefKey, GhItem>,
-  kaneoRuling?: ConflictRuling | null,
+  items: Map<RefKey, GhItem>,
 ): string | undefined {
-  const clash = sourceGithubDisagreement(source, rawStatus, links, items);
-  if (!clash) return undefined;
-  if (source === "kaneo" && kaneoRuling?.classId === "kaneo-vs-github") {
-    return kaneoRuling.trusted === "github" ? `github: ${clash.github} (trusted by ruling)` : undefined;
+  const sourceCanonical = canonicalStatusFor(source, rawStatus);
+  if (!sourceCanonical) return undefined;
+  const linked = links.map((l) => items.get(l.ref)).find((g) => g !== undefined);
+  if (!linked) return undefined;
+  const derived = ghItemDerivedStatus(linked);
+  if (derived && derived !== sourceCanonical) {
+    return `⚠ ${source}: ${rawStatus} · derived: ${derived}`;
   }
-  return `⚠ ${source}: ${rawStatus} · ${clash.githubSide}: ${clash.github}`;
+  if (linked.projectStatus) {
+    const projectCanonical = canonicalStatusFor("project", linked.projectStatus);
+    if (projectCanonical && projectCanonical !== sourceCanonical) {
+      return `⚠ ${source}: ${rawStatus} · project: ${linked.projectStatus}`;
+    }
+  }
+  return undefined;
 }
 
 export interface ProjectMomentum {
@@ -827,14 +782,9 @@ export interface TodayView {
   sectionDiagnosis?: SectionDiagnosis;
 }
 
-// Ratified band vocabulary (#9199, doc/agents/priority-model.md):
-// critical, high, normal, low — critical ranks first. Legacy `medium`
-// (a pre-taxonomy label) is tolerated by mapping it explicitly to
-// normal here. `urgent` was never a label in the taxonomy and is
-// removed (#16860); an absent/unrecognized value ranks as normal.
-const PRIORITY_ORDER: Record<string, number> = { critical: 0, high: 1, normal: 2, medium: 2, low: 3 };
+const PRIORITY_ORDER: Record<string, number> = { urgent: 0, high: 1, normal: 2, medium: 2, low: 3 };
 
-export function priorityRank(priority: string | undefined): number {
+function priorityRank(priority: string | undefined): number {
   const key = (priority ?? "normal").toLowerCase();
   return Object.hasOwn(PRIORITY_ORDER, key) ? PRIORITY_ORDER[key] : 2;
 }
@@ -909,7 +859,6 @@ export function deriveToday(
   now = new Date(),
   diagnosis?: SectionDiagnosis,
   projectPool: ProjectPoolItem[] = [],
-  kaneoRuling: ConflictRuling | null = null,
 ): TodayView {
   if (section) {
     const view = todayFromSection(section);
@@ -947,7 +896,7 @@ export function deriveToday(
     objectives.push({
       title: item.title,
       chip: `in progress · ${item.repo}`,
-      statusNote: todayStatusNote("kaneo", item.status, item.links, items, kaneoRuling),
+      statusNote: todayStatusNote("kaneo", item.status, item.links, items),
     });
   }
   for (const item of board
@@ -957,7 +906,7 @@ export function deriveToday(
     objectives.push({
       title: item.title,
       chip: `in review · ${item.repo}`,
-      statusNote: todayStatusNote("kaneo", item.status, item.links, items, kaneoRuling),
+      statusNote: todayStatusNote("kaneo", item.status, item.links, items),
     });
   }
 

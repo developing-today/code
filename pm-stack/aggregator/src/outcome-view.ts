@@ -8,7 +8,6 @@ import {
   type OutcomeSubjectKind,
   type OutcomeUnattributedReason,
 } from "./outcome-attribution.ts";
-import type { OutcomeQualityLink } from "./outcome-quality-links.ts";
 
 /** Outcome/rollup view for #2072 req 4, slice 4 (#10910 design spec,
  *  2026-11-18): the read side of the outcome-fact ledger. The fact
@@ -66,9 +65,6 @@ export interface OutcomeView {
   partialCoverage: number;
   /** Source-gap facts recorded in the ledger (failed/absent sweeps). */
   sourceGaps: number;
-  /** Explicit evidence-backed quality relationships; no causal links
-   *  are inferred from GitHub activity metadata. */
-  qualityLinks: OutcomeQualityLink[];
 }
 
 function totalOf(counts: OutcomeCounts): number {
@@ -140,10 +136,7 @@ function splitModelKey(key: string): { providerID: string | null; modelID: strin
   return { providerID: provider || null, modelID: model || null };
 }
 
-export function buildOutcomeView(
-  facts: readonly OutcomeFact[],
-  qualityLinks: readonly OutcomeQualityLink[] = [],
-): OutcomeView {
+export function buildOutcomeView(facts: readonly OutcomeFact[]): OutcomeView {
   const current = facts.filter((fact) => fact.attributionVersion === OUTCOME_ATTRIBUTION_VERSION);
   const activity = current.filter((fact) => fact.method !== "source-gap");
   const sourceGaps = current.length - activity.length;
@@ -160,7 +153,6 @@ export function buildOutcomeView(
       unattributed: { total: 0, byReason: [] },
       partialCoverage: 0,
       sourceGaps,
-      qualityLinks: [...qualityLinks],
     };
   }
 
@@ -209,7 +201,6 @@ export function buildOutcomeView(
     },
     partialCoverage: rollup.partialCoverage,
     sourceGaps,
-    qualityLinks: [...qualityLinks],
   };
 }
 
