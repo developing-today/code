@@ -271,3 +271,18 @@ collection names and IDs without reading any source. If the page includes
 with `--collection ID` (without `--collections`) to list that collection's
 opaque citation IDs. This does not grant access to the source or export the
 shelf. Collection names are private metadata.
+
+## Scheduled CI coverage
+
+Scheduled and manual verification runs in the
+[`id-check.yml`](../../../../.github/workflows/id-check.yml) workflow
+(`41 8 * * *` UTC and `workflow_dispatch`):
+
+- `guard` job (`timeout-minutes: 10`, runs on schedule and `workflow_dispatch`):
+  runs `python3` on [`verify_shelf.py`](verify_shelf.py) and
+  [`verify_web_annotation.py`](verify_web_annotation.py).
+- `atlas-notes-hosts` job (`timeout-minutes: 60`, `workflow_dispatch` only):
+  runs `bash` on [`verify_hosts.sh`](verify_hosts.sh).
+
+See [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+for the repository-wide schedule inventory.

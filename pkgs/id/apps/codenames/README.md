@@ -46,20 +46,37 @@ Aliases are normalized to one canonical command before they reach history, so sn
 ## Projection, records, and snapshots
 
 - **View/layout:** `view` and `layout` render the header (round, mode, team, phase, short commitment), a live score line (both scores and agent counts, streak, clock, guesses left, match-point/clock warnings), the current clue, a per-role action line (`ACTION: hint for CPU spymaster clue`, `ACTION: clue <word> <count>`, `ACTION: guess <1..25> or end`, `ACTION: reveal`, `READ ONLY: follow the clue and revealed words`, or `WAIT: <team> <phase>`), the button row, the per-viewer board projection, the latest message, and the last two journal entries. Operatives and spectators never receive unrevealed key labels. `stdio_view` renders the same header, score, clue, buttons, board, and message for the text box.
-- **Wants & manifest (`app.toml`):** `wants` returns `"{}"` (pure app; `app.toml` declares `id = "codenames"`, `name = "Codenames"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.cli] commands = ["as", "clue", "guess", "end", "reveal"]`, `[interfaces.web] mode = "adapter"`, `route = "/codenames"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/codenames-web.wasm"`, `purity = "pure"`, and `permissions = []`).
+- **Wants & manifest (`app.toml`):** `core/App.roc:220` defines `wants = |_model| "{}"` (pure app; `app.toml` declares `id = "codenames"`, `name = "Codenames"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.cli] commands = ["as", "clue", "guess", "end", "reveal"]`, `[interfaces.web] mode = "adapter"`, `route = "/codenames"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/codenames-web.wasm"`, `purity = "pure"`, and `permissions = []`).
 - **Records:** `records` emits JSON with `app_id`, `phase`, `team`, `commitment`, `opened` (1-based cell numbers), `journal`, `winner`, `steps`, `mode`, `round`, `score_red`, `score_blue`, `streak`, `best_streak`, and `turns_left` — never the unrevealed key.
 - **Snapshots:** `snapshot` emits `{ "version": "CODENAMES2", "seed", "history" }` where `seed` is the origin seed of the run and `history` is the canonical command tape, so rounds dealt by `next` replay exactly. `restore` replays `history` from `init(seed)`; legacy `CODENAMES1` snapshots restore onto their original consecutive-slice board and manual game (no CPU joins a tape that never pressed `hint`), and invalid JSON or a mismatched version falls back to `init(1)`.
 
 ## Build and test
 
-All rules, projections, and 30 inline `expect` tests live in `core/App.roc`, including a full solo playthrough to completion, the next-round escalation, alias canonicalization, snapshot roundtrips (current and legacy), and the hidden-information oracles. `program/main.roc` is the `roc-world` source entrypoint (`program/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`). From `pkgs/id`, in the Roc toolchain environment:
+All rules, projections, and 30 inline `expect` tests live in `core/App.roc`, including a full solo playthrough to completion, the next-round escalation, alias canonicalization, snapshot roundtrips (current and legacy), and the hidden-information oracles. `program/main.roc` is the `roc-world` source entrypoint (`program/build.sh` delegates to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh), while `web/build.sh` and `stdio/build.sh` are standalone build scripts). From the repository root inside the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test apps/codenames/core/main.roc
-bash apps/codenames/program/build.sh
-bash apps/codenames/web/build.sh
-bash apps/codenames/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/codenames/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/codenames/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/codenames/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/codenames/stdio/build.sh
 ```
 
 - `web/build.sh` builds `web/codenames-web.wasm`.
 - `stdio/build.sh` builds `stdio/codenames-stdio`.
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
