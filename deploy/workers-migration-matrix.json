@@ -424,7 +424,7 @@
       "protected_environments": [],
       "health_url": "https://git.security.cab/version",
       "version_expect_field": "version",
-      "last_deployed_commit": "edcf8aeff6139c3ec632d8eee127fafe394cece1",
+      "last_deployed_commit": "3fe11814ae6909cc61d0fadd506aef1cb05e4ce8",
       "baseline_missing": false,
       "secrets_referenced": ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
       "target_adapter": "fleet-deploy-cf-versions",
