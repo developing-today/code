@@ -16,14 +16,9 @@ and seats after a restart; everyone starts offline.
 ./build.sh
 ```
 
-Requires the pinned `roc` from `../../nix/roc-version` (or `ROC=...`,
-checked by `../roc-toolchain.sh`), Zig 0.16.0 (for `../roc-world/build-host.sh`),
-Binaryen `wasm-opt` (or `WASM_OPT=...`), and `wasm-tools` (or `WASM_TOOLS=...`).
-The build passes `--wasm-memory=8454144` (Roc's default initial memory is
-64 MiB, above the sandbox's 16 MiB limit, and the module traps on instantiation
-without it), optimizes with `wasm-opt -Os --all-features`, strips debug/custom
-sections with `wasm-tools strip` (keeping the name section), and validates with
-`wasm-tools validate`.
+Requires `roc` (or `ROC=...`) and `wasm-tools` (or `WASM_TOOLS=...`). The build
+passes `--wasm-memory=8454144`: Roc's default initial memory is 64 MiB, above
+the sandbox's 16 MiB limit, and the module traps on instantiation without it.
 
 `territory.wasm` is checked in. Rebuild it after changing `main.roc`.
 
@@ -42,10 +37,8 @@ id serve --data-dir ./data --world --world-admin-token "$ADMIN" \
 joins and leaves name their seats. The server prints its node ID and its
 `local_addr=0.0.0.0:<port>`.
 
-Compiling this source on a host (`id world compile`) checks every imported
-platform module (`pf.Key`, `pf.Screen`, `pf.RocJson`, `pf.RocGrid`) against the
-world's granted capabilities, so grant all four:
-`id world caps NODE --admin-token "$ADMIN" --grant Key --grant Screen --grant RocJson --grant RocGrid`.
+Compiling this source on a host (`id world compile`) also needs `Key` granted:
+`id world caps NODE --admin-token "$ADMIN" --grant Key`.
 
 Mint an invite and join from another machine:
 
@@ -76,14 +69,3 @@ The view is a portable screen: a multi-player grid with box borders, one
 distinct colour per seat, an inverted cursor, a free-cell count, and a
 scoreboard line per seat. SSH and the browser render the same validated cell
 grid; the guest never emits escape sequences or markup.
-
-## Host ABI & Platform Contract
-
-- Targets the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1: `init`, `update`,
-  `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) specified in
-  [`../roc-world/ABI.md`](../roc-world/ABI.md) via
-  [`../roc-world/platform.roc`](../roc-world/platform.roc).
-- Distinct from the Web Wasm contract in
-  [`../roc-web-wasm/ABI.md`](../roc-web-wasm/ABI.md) (`web_*`, v1) and the
-  native `x64musl` 3-callback stdio platform in
-  [`../roc-stdio/platform.roc`](../roc-stdio/platform.roc).

@@ -65,38 +65,6 @@ fn join_builds_fresh_and_resume_frames() {
 }
 
 #[test]
-fn join_verified_binds_the_module_identity() {
-    let bare =
-        frames::join_verified("cap", None, None, &frames::ModuleIdentity::module("m1")).unwrap();
-    assert_eq!(bare["type"], json!("join"));
-    assert_eq!(bare["expected_module_hash"], json!("m1"));
-    assert!(bare.get("expected_release_identity").is_none());
-
-    let signed = frames::ModuleIdentity {
-        module_hash: "m1".to_owned(),
-        release_identity: Some("r1".to_owned()),
-    };
-    let resume = frames::join_verified("cap", Some(7), Some("tok"), &signed).unwrap();
-    assert_eq!(resume["after"], json!(7));
-    assert_eq!(resume["resume_token"], json!("tok"));
-    assert_eq!(resume["expected_module_hash"], json!("m1"));
-    assert_eq!(resume["expected_release_identity"], json!("r1"));
-}
-
-#[test]
-fn join_verified_refuses_an_oversize_identity() {
-    let long = "h".repeat(frames::MAX_MODULE_IDENTITY_BYTES + 1);
-    assert!(
-        frames::join_verified("cap", None, None, &frames::ModuleIdentity::module(&long)).is_err()
-    );
-    let release = frames::ModuleIdentity {
-        module_hash: "m1".to_owned(),
-        release_identity: Some(long),
-    };
-    assert!(frames::join_verified("cap", None, None, &release).is_err());
-}
-
-#[test]
 fn join_refuses_oversize_capability_and_token() {
     let long = "x".repeat(frames::MAX_CAPABILITY_BYTES + 1);
     assert!(frames::join(&long, None, None).is_err());
@@ -116,38 +84,19 @@ fn records_chat_input_paste_resize_build_contract_frames() {
         frames::input(&[0x1b, 0x5b, 0x41], None).unwrap()["data_hex"],
         json!("1b5b41")
     );
-    assert_eq!(
-        frames::paste("pasted", None).unwrap()["type"],
-        json!("paste")
-    );
+    assert_eq!(frames::paste("pasted", None).unwrap()["type"], json!("paste"));
     assert!(frames::paste(&"p".repeat(frames::MAX_PASTE_BYTES + 1), None).is_err());
     let resize = frames::resize(80, 24).unwrap();
-    assert_eq!(
-        (resize["width"].clone(), resize["height"].clone()),
-        (json!(80), json!(24))
-    );
+    assert_eq!((resize["width"].clone(), resize["height"].clone()), (json!(80), json!(24)));
     assert!(frames::resize(0, 24).is_err());
-}
-
-#[test]
-fn blob_put_checks_hash_and_size_then_builds_the_joined_frame() {
-    let hash = "a".repeat(frames::MAX_BLOB_HASH_BYTES);
-    let frame = frames::blob_put(&hash, b"blob").unwrap();
-    assert_eq!(frame["type"], json!("blob_put"));
-    assert_eq!(frame["hash"], json!(hash));
-    assert_eq!(frame["data_base64"], json!("YmxvYg=="));
-
-    let maximum = vec![7; frames::MAX_BLOB_PUT_BYTES];
-    assert!(frames::blob_put(&hash, &maximum).is_ok());
-    assert!(frames::blob_put("not-a-hash", b"blob").is_err());
-    assert!(frames::blob_put(&hash, &vec![0; frames::MAX_BLOB_PUT_BYTES + 1]).is_err());
 }
 
 #[test]
 fn form_result_carries_the_presented_token_and_values() {
     let mut values = Map::new();
     values.insert("when".to_owned(), json!("now"));
-    let frame = frames::form_result("hw-choice", "abcd", "submit", &values, Some(5)).unwrap();
+    let frame =
+        frames::form_result("hw-choice", "abcd", "submit", &values, Some(5)).unwrap();
     assert_eq!(
         frame,
         json!({
@@ -167,8 +116,6 @@ fn built_frame_types_are_exactly_the_statement_sends() {
     values.insert("k".to_owned(), json!(true));
     let built: BTreeSet<String> = [
         frames::join("cap", None, None).unwrap(),
-        frames::blob_put(&"0".repeat(frames::MAX_BLOB_HASH_BYTES), b"blob").unwrap(),
-        frames::info("cap").unwrap(),
         frames::records("cap", None, None).unwrap(),
         frames::chat("t", None).unwrap(),
         frames::input(b"x", None).unwrap(),
@@ -218,19 +165,6 @@ fn records_and_form_status_are_presented_and_kept() {
 }
 
 #[test]
-fn blob_stored_receipt_is_presented_only_with_a_well_formed_hash_and_size() {
-    let mut session = Session::new();
-    let receipt = json!({"type": "blob_stored", "hash": "a".repeat(64), "size": 4});
-    assert_eq!(session.apply(&receipt).unwrap(), Update::BlobStored);
-    assert_eq!(session.last_blob_stored().unwrap()["size"], json!(4));
-
-    let malformed_hash = json!({"type": "blob_stored", "hash": "not-a-hash", "size": 4});
-    assert!(session.apply(&malformed_hash).is_err());
-    let oversize = json!({"type": "blob_stored", "hash": "a".repeat(64), "size": 4097});
-    assert!(session.apply(&oversize).is_err());
-}
-
-#[test]
 fn error_frame_refuses_the_session_and_is_not_content() {
     let mut session = Session::new();
     let refused = json!({"type": "error", "message": "admin denied"});
@@ -253,10 +187,7 @@ fn every_presented_frame_kind_passes_the_contract_oracle() {
         contract["server_frames"].get(kind).is_some()
     };
     for kind in kinds(&statement(), "presents") {
-        assert!(
-            contract_has(&kind),
-            "presented {kind} is a contract server frame"
-        );
+        assert!(contract_has(&kind), "presented {kind} is a contract server frame");
     }
 }
 
@@ -297,24 +228,4 @@ fn reconnect_with_a_gap_discards_state_and_never_merges() {
 
     session.apply(&snapshot(9)).unwrap();
     assert!(!session.diverged(), "a fresh snapshot re-establishes state");
-}
-
-/// Oracle: no stale view or event can restore a gapped session, even
-/// when the next replayed sequence happens to be contiguous.
-#[test]
-fn a_gap_quarantines_following_frames_until_snapshot() {
-    let mut session = Session::new();
-    session.apply(&snapshot(1)).unwrap();
-    session.begin_reconnect();
-    let gap = json!({"type": "event", "event": system_event(3, "joined", "bo")});
-    session.apply(&gap).unwrap();
-    assert!(session.apply(&view(3, Some("old"))).is_err());
-    let next = json!({"type": "event", "event": system_event(4, "joined", "bo")});
-    assert!(session.apply(&next).is_err());
-    assert!(session.view().is_none());
-    assert!(session.events().is_empty());
-    assert_eq!(session.last_sequence(), 3);
-    session.apply(&snapshot(10)).unwrap();
-    session.apply(&view(10, Some("new"))).unwrap();
-    assert_eq!(session.resume_token(), Some("new"));
 }

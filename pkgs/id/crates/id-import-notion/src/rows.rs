@@ -275,10 +275,7 @@ fn relation_type(
 /// rule); converting a row with no assigned note ID — or whose
 /// database has none — fails rather than minting identity
 /// mid-content. Conversion is safe to re-run: the row's record is
-/// replaced wholesale and progress never rewinds (§6.3). Inline relation
-/// values marked `has_more: true` fail before any manifest mutation: property
-/// pagination acquisition is not implemented, so publishing them would silently
-/// omit targets.
+/// replaced wholesale and progress never rewinds (§6.3).
 pub fn convert_row(manifest: &mut Manifest, page_id: &str) -> Result<RowConversion> {
     let object = manifest
         .inventory
@@ -380,15 +377,6 @@ pub fn convert_row(manifest: &mut Manifest, page_id: &str) -> Result<RowConversi
         };
         match property.property_type.as_str() {
             "relation" => {
-                if value.get("has_more").and_then(Value::as_bool) == Some(true) {
-                    bail!(
-                        "row page {page_id} relation property {} ({property_id}) has_more=true; \
-                         inline relation values are incomplete. Retrieve all pages from \
-                         /v1/pages/{page_id}/properties/{property_id} before conversion; \
-                         relation property pagination acquisition is not implemented",
-                        property.name
-                    );
-                }
                 let (reference_type, target_source_id) =
                     relation_type(property, &data_source_id, &property_id)?;
                 let targets = value

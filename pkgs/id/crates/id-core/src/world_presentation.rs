@@ -1,12 +1,5 @@
 //! Validated, transport-neutral presentations emitted by world programs.
 //!
-//! This module deliberately uses the `world_presentation.rs` +
-//! `world_presentation/` layout (the current Rust idiom for a module
-//! with submodules) rather than moving the file to
-//! `world_presentation/mod.rs`: the rename is pure churn across every
-//! path reference and gains no clarity.
-#![allow(clippy::self_named_module_files)]
-//!
 //! Legacy UTF-8 text remains valid. A program opts into a portable screen by
 //! returning the versioned `kind: screen` JSON document parsed here. Guests
 //! never supply terminal escapes, HTML, or CSS: adapters render this value
@@ -69,14 +62,6 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 /// Maximum dimensions accepted from one world screen.
-mod form;
-pub use form::*;
-mod paint;
-use paint::LogicalCell;
-mod semantic;
-pub use semantic::*;
-
-/// Maximum width accepted from one world screen.
 pub const MAX_SCREEN_WIDTH: usize = 120;
 /// Maximum height accepted from one world screen.
 pub const MAX_SCREEN_HEIGHT: usize = 50;
@@ -153,10 +138,6 @@ pub enum WorldSurface {
     /// by shells with a media presenter; other shells use its text
     /// projection.
     Media(MediaSurface),
-    /// A semantic UI tree (`semantic/1`): target-neutral `#5849` + layout/embed
-    /// document emitted by `Ui.roc` for zero-WASM native HTML, terminal,
-    /// Gopher, and Gemini lowering.
-    Semantic(SemanticSurface),
 }
 
 impl WorldSurface {
@@ -174,13 +155,467 @@ impl WorldSurface {
             Self::Audio(audio) => audio.text_projection(),
             Self::Widget(widget) => widget.text_projection(),
             Self::Media(media) => media.text_projection(),
-            Self::Semantic(semantic) => semantic.text_projection(),
         }
     }
 }
 
-/// A validated `text/1` document.
-///
+/// A versioned form document. Guest input is data only: there are no HTML,
+/// CSS, or executable-validation fields.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormSurface {
+    pub version: u8,
+    pub form_id: String,
+    /// Opaque host-generated token identifying one presentation of this form.
+    /// Programs copy it from the `form.present` result into their view; hosts
+    /// require it on deferred submissions to reject stale widget callbacks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presentation_token: Option<String>,
+    pub title: String,
+    pub fields: Vec<FormField>,
+    pub actions: Vec<FormAction>,
+}
+
+/// Closed set of supported form input fields.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum FormField {
+    /// Free text; requires a device manifest with `input.text_entry` other
+    /// than `"none"`.
+    Text {
+        id: String,
+        label: String,
+        required: bool,
+        max_length: u16,
+    },
+    /// A closed list of labels; requires at least one trusted selectable
+    /// control (keys, encoder, or pointer).
+    Choice {
+        id: String,
+        label: String,
+        required: bool,
+        options: Vec<String>,
+    },
+    /// An integer range; requires text entry or a trusted selectable control.
+    Number {
+        id: String,
+        label: String,
+        required: bool,
+        min: i64,
+        max: i64,
+    },
+    /// An ISO-8601 calendar date; requires text entry in this v1 surface.
+    Date {
+        id: String,
+        label: String,
+        required: bool,
+        min: Option<String>,
+        max: Option<String>,
+    },
+    /// A yes/no confirmation; requires a trusted selectable control.
+    Confirm {
+        id: String,
+        label: String,
+        required: bool,
+    },
+}
+
+/// A submit or cancel action offered by a form.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormAction {
+    pub id: String,
+    pub label: String,
+    /// What submitting this action means. Missing values default to `submit`.
+    #[serde(default)]
+    pub kind: FormActionKind,
+}
+
+/// Whether an action submits field values or abandons the form.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FormActionKind {
+    /// Validate all required fields and deliver their values.
+    #[default]
+    Submit,
+    /// Abandon the form without requiring any field values.
+    Cancel,
+}
+
+/// A deferred answer to a presented form. The host correlates this value by
+/// `form_id`; it is delivered independently of the request that presented it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormResult {
+    pub form_id: String,
+    /// Host-generated token returned by the matching `form.present` request.
+    pub presentation_token: String,
+    pub action: String,
+    pub values: serde_json::Map<String, Value>,
+}
+
+impl FormSurface {
+    /// Validate the closed field/action model, identifiers, safe text and size.
+    ///
+    /// # Errors
+    ///
+    /// Rejects unsupported versions, empty or oversized field/action sets,
+    /// duplicate ids, control characters, inverted ranges and oversize forms.
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            self.version == 1,
+            "unsupported world form version {}",
+            self.version
+        );
+        ensure!(
+            safe_form_id(&self.form_id) && safe_form_text(&self.title),
+            "invalid form id or title"
+        );
+        ensure!(
+            !self.fields.is_empty() && self.fields.len() <= MAX_FORM_ITEMS,
+            "invalid form field count"
+        );
+        ensure!(
+            !self.actions.is_empty() && self.actions.len() <= MAX_FORM_ITEMS,
+            "invalid form action count"
+        );
+        let mut ids = std::collections::HashSet::new();
+        for field in &self.fields {
+            let (id, label) = match field {
+                FormField::Text {
+                    id,
+                    label,
+                    max_length,
+                    ..
+                } => {
+                    ensure!(*max_length > 0, "text field max_length must be positive");
+                    (id, label)
+                }
+                FormField::Choice {
+                    id, label, options, ..
+                } => {
+                    ensure!(
+                        !options.is_empty() && options.len() <= MAX_FORM_ITEMS,
+                        "invalid choice option count"
+                    );
+                    ensure!(
+                        options.iter().all(|value| safe_form_text(value)),
+                        "invalid choice option"
+                    );
+                    (id, label)
+                }
+                FormField::Number {
+                    id,
+                    label,
+                    min,
+                    max,
+                    ..
+                } => {
+                    ensure!(min <= max, "number field min exceeds max");
+                    (id, label)
+                }
+                FormField::Date {
+                    id,
+                    label,
+                    min,
+                    max,
+                    ..
+                } => {
+                    ensure!(
+                        min.as_deref().is_none_or(valid_form_date)
+                            && max.as_deref().is_none_or(valid_form_date),
+                        "invalid date bound"
+                    );
+                    ensure!(
+                        min.as_deref()
+                            .zip(max.as_deref())
+                            .is_none_or(|(min, max)| min <= max),
+                        "date field min exceeds max"
+                    );
+                    (id, label)
+                }
+                FormField::Confirm { id, label, .. } => (id, label),
+            };
+            ensure!(
+                safe_form_id(id) && safe_form_text(label),
+                "invalid form field id or label"
+            );
+            ensure!(ids.insert(id.as_str()), "duplicate form id");
+        }
+        for action in &self.actions {
+            ensure!(
+                safe_form_id(&action.id) && safe_form_text(&action.label),
+                "invalid form action id or label"
+            );
+            ensure!(ids.insert(action.id.as_str()), "duplicate form id");
+        }
+        ensure!(
+            self.presentation_token
+                .as_deref()
+                .is_none_or(safe_form_token),
+            "invalid form presentation token"
+        );
+        ensure!(
+            serde_json::to_vec(self)?.len() <= MAX_FORM_BYTES,
+            "form exceeds {MAX_FORM_BYTES} bytes"
+        );
+        Ok(())
+    }
+
+    /// Check that one trusted presenter can collect all fields in this form.
+    /// The caller passes that presenter's `DeviceManifest.input` object, not
+    /// the hosting server's manifest: a headless server may serve browser or
+    /// terminal presenters that have different input affordances.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the input object cannot satisfy any field's
+    /// minimum requirements.
+    pub fn validate_device_input(&self, input: &Value) -> Result<()> {
+        self.validate()?;
+        let can_enter_text = input
+            .get("text_entry")
+            .and_then(Value::as_str)
+            .is_some_and(|mode| mode != "none");
+        let has_discrete_control = input
+            .get("keys")
+            .and_then(Value::as_u64)
+            .is_some_and(|count| count > 0)
+            || input
+                .get("encoder")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            || input
+                .get("pointer")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        for field in &self.fields {
+            match field {
+                FormField::Text { .. } | FormField::Date { .. } => ensure!(
+                    can_enter_text,
+                    "text entry unavailable for form field {:?}",
+                    field.id()
+                ),
+                FormField::Choice { .. } | FormField::Confirm { .. } => ensure!(
+                    has_discrete_control,
+                    "selectable input unavailable for form field {:?}",
+                    field.id()
+                ),
+                FormField::Number { .. } => ensure!(
+                    can_enter_text || has_discrete_control,
+                    "numeric input unavailable for form field {:?}",
+                    field.id()
+                ),
+            }
+        }
+        Ok(())
+    }
+
+    /// Deterministic escape-free projection: the title, numbered fields,
+    /// then numbered actions.
+    #[must_use]
+    pub fn text_projection(&self) -> String {
+        let mut lines = vec![self.title.clone()];
+        for (index, field) in self.fields.iter().enumerate() {
+            let (label, detail) = match field {
+                FormField::Text {
+                    label, max_length, ..
+                } => (label, format!("text, max {max_length}")),
+                FormField::Choice { label, options, .. } => {
+                    (label, format!("choice: {}", options.join(", ")))
+                }
+                FormField::Number {
+                    label, min, max, ..
+                } => (label, format!("number: {min}..{max}")),
+                FormField::Date {
+                    label, min, max, ..
+                } => (
+                    label,
+                    format!(
+                        "date: {}..{}",
+                        min.as_deref().unwrap_or("*"),
+                        max.as_deref().unwrap_or("*")
+                    ),
+                ),
+                FormField::Confirm { label, .. } => (label, "confirm".to_owned()),
+            };
+            lines.push(format!("{}. {} ({detail})", index + 1, label));
+        }
+        lines.extend(
+            self.actions
+                .iter()
+                .enumerate()
+                .map(|(index, action)| format!("{}. {}", index + 1, action.label)),
+        );
+        lines.join("\n")
+    }
+
+    /// Validate a submitted result against this form's closed field model.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an unknown action or field, missing required value, or value
+    /// whose JSON type or declared bounds do not match the field.
+    pub fn validate_result(&self, result: &FormResult) -> Result<()> {
+        self.validate()?;
+        ensure!(
+            safe_form_id(&result.form_id) && result.form_id == self.form_id,
+            "form result id does not match the presented form"
+        );
+        ensure!(
+            safe_form_token(&result.presentation_token),
+            "invalid form result presentation token"
+        );
+        ensure!(
+            self.presentation_token
+                .as_deref()
+                .is_none_or(|token| token == result.presentation_token),
+            "form result is for a stale presentation"
+        );
+        let action = self
+            .actions
+            .iter()
+            .find(|action| action.id == result.action)
+            .context("form result action is not declared")?;
+        if action.kind == FormActionKind::Cancel {
+            ensure!(
+                result.values.is_empty(),
+                "cancel action must not include values"
+            );
+            return Ok(());
+        }
+        for key in result.values.keys() {
+            ensure!(
+                self.fields.iter().any(|field| field.id() == key),
+                "form result contains an unknown field"
+            );
+        }
+        for field in &self.fields {
+            let Some(value) = result.values.get(field.id()) else {
+                ensure!(!field.required(), "required form value is missing");
+                continue;
+            };
+            ensure!(!value.is_null(), "form value must not be null");
+            match field {
+                FormField::Text { max_length, .. } => {
+                    let text = value.as_str().context("text form value must be a string")?;
+                    ensure!(
+                        !field.required() || !text.trim().is_empty(),
+                        "required text form value is empty"
+                    );
+                    ensure!(
+                        text.graphemes(true).count() <= usize::from(*max_length),
+                        "text form value exceeds max_length"
+                    );
+                }
+                FormField::Choice { options, .. } => {
+                    let choice = value
+                        .as_str()
+                        .context("choice form value must be a string")?;
+                    ensure!(
+                        options.iter().any(|option| option == choice),
+                        "invalid choice value"
+                    );
+                }
+                FormField::Number { min, max, .. } => {
+                    let number = value
+                        .as_i64()
+                        .context("number form value must be an integer")?;
+                    ensure!(
+                        (*min..=*max).contains(&number),
+                        "number form value is out of range"
+                    );
+                }
+                FormField::Date { min, max, .. } => {
+                    let date = value.as_str().context("date form value must be a string")?;
+                    ensure!(valid_form_date(date), "date form value must be YYYY-MM-DD");
+                    ensure!(
+                        min.as_deref().is_none_or(|bound| date >= bound)
+                            && max.as_deref().is_none_or(|bound| date <= bound),
+                        "date form value is out of range"
+                    );
+                }
+                FormField::Confirm { .. } => {
+                    value
+                        .as_bool()
+                        .context("confirm form value must be a boolean")?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl FormField {
+    fn id(&self) -> &str {
+        match self {
+            Self::Text { id, .. }
+            | Self::Choice { id, .. }
+            | Self::Number { id, .. }
+            | Self::Date { id, .. }
+            | Self::Confirm { id, .. } => id,
+        }
+    }
+
+    fn required(&self) -> bool {
+        match self {
+            Self::Text { required, .. }
+            | Self::Choice { required, .. }
+            | Self::Number { required, .. }
+            | Self::Date { required, .. }
+            | Self::Confirm { required, .. } => *required,
+        }
+    }
+}
+
+fn safe_form_text(value: &str) -> bool {
+    !value.trim().is_empty() && !value.chars().any(char::is_control)
+}
+
+fn safe_form_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn safe_form_token(value: &str) -> bool {
+    value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn valid_form_date(value: &str) -> bool {
+    let Some((year, rest)) = value.split_once('-') else {
+        return false;
+    };
+    let Some((month, day)) = rest.split_once('-') else {
+        return false;
+    };
+    if year.len() != 4
+        || month.len() != 2
+        || day.len() != 2
+        || !value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'-')
+    {
+        return false;
+    }
+    let (Ok(year), Ok(month), Ok(day)) =
+        (year.parse::<u16>(), month.parse::<u8>(), day.parse::<u8>())
+    else {
+        return false;
+    };
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day)
+}
+
 /// A validated `text/1` document: UTF-8 lines, wrapped to `width` columns
 /// except for the one-grapheme overhang documented on [`TextSurface::with_width`]
 /// (a single grapheme can be wider than `width` and is never split).
@@ -207,7 +642,7 @@ impl TextSurface {
     ///
     /// Rejects control characters (escapes included) in any line and
     /// documents that exceed [`MAX_TEXT_LINES`] after wrapping.
-    pub fn new(lines: &[String]) -> Result<Self> {
+    pub fn new(lines: Vec<String>) -> Result<Self> {
         Self::with_width(DEFAULT_TEXT_WIDTH, lines)
     }
 
@@ -228,11 +663,11 @@ impl TextSurface {
     ///
     /// Rejects a zero width, control characters in any line, and documents
     /// that exceed [`MAX_TEXT_LINES`] after wrapping.
-    pub fn with_width(width: usize, lines: &[String]) -> Result<Self> {
+    pub fn with_width(width: usize, lines: Vec<String>) -> Result<Self> {
         ensure!(width >= 1, "world text width must be at least 1");
         let width = width.min(MAX_SCREEN_WIDTH);
         let mut wrapped = Vec::with_capacity(lines.len());
-        for line in lines {
+        for line in &lines {
             ensure!(
                 !line.chars().any(char::is_control),
                 "world text line contains a control character"
@@ -282,12 +717,7 @@ fn wrap_text_line(line: &str, width: usize) -> Vec<String> {
             continue; // a break consumes the space it breaks on
         }
         if current_width + grapheme_width > width && !current.is_empty() {
-            if grapheme == " " {
-                out.push(std::mem::take(&mut current));
-                current_width = 0;
-                last_space = None;
-                continue;
-            } else {
+            if grapheme != " " {
                 if let Some((space_at, width_at_space)) = last_space.take() {
                     let tail = current[space_at + 1..].to_owned();
                     let tail_width = current_width - width_at_space - 1;
@@ -299,6 +729,11 @@ fn wrap_text_line(line: &str, width: usize) -> Vec<String> {
                     out.push(std::mem::take(&mut current));
                     current_width = 0;
                 }
+            } else {
+                out.push(std::mem::take(&mut current));
+                current_width = 0;
+                last_space = None;
+                continue;
             }
             last_space = None;
             if current_width + grapheme_width > width && !current.is_empty() {
@@ -371,7 +806,6 @@ impl ScreenSurface {
     /// A zero viewport dimension is treated as 1, so the returned grid
     /// always satisfies the same 1..=MAX dimension invariant as
     /// `from_cells` (a detached or resizing terminal can report 0).
-    #[must_use]
     pub fn fit(&self, width: usize, height: usize) -> Self {
         let width = width.min(usize::from(self.width)).max(1);
         let height = height.min(usize::from(self.height)).max(1);
@@ -379,17 +813,17 @@ impl ScreenSurface {
         for y in 0..height {
             let start = y * usize::from(self.width);
             let mut row = self.cells[start..start + width].to_vec();
-            if row.last().is_some_and(|cell| cell.columns == 2)
-                && let Some(last) = row.last_mut()
-            {
-                *last = ScreenCell {
-                    symbol: " ".to_owned(),
-                    fg: 0,
-                    bg: 0,
-                    bold: false,
-                    columns: 1,
-                    token: None,
-                };
+            if row.last().is_some_and(|cell| cell.columns == 2) {
+                if let Some(last) = row.last_mut() {
+                    *last = ScreenCell {
+                        symbol: " ".to_owned(),
+                        fg: 0,
+                        bg: 0,
+                        bold: false,
+                        columns: 1,
+                        token: None,
+                    };
+                }
             }
             cells.extend(row);
         }
@@ -403,9 +837,7 @@ impl ScreenSurface {
 }
 
 /// A versioned `scene/1` document: a bounded, flat list of named nodes
-/// with a closed shape set, positions and sizes.
-///
-/// Guest input is data
+/// with a closed shape set, positions and sizes. Guest input is data
 /// only: there are no mesh, material, script or URL fields — a renderer
 /// derives everything visual from the shape, position and size. The
 /// document shape is the struct shape, so a parsed scene round-trips
@@ -581,9 +1013,7 @@ impl SceneSurface {
 }
 
 /// A versioned `audio/1` document: a bounded list of descriptive audio
-/// cues.
-///
-/// Guest input is data only: a cue names a sound and describes it
+/// cues. Guest input is data only: a cue names a sound and describes it
 /// (format, duration, repeat) — there are no embedded bytes, URL,
 /// script or gain fields, so a presenter resolves each cue id against
 /// the world's own assets and derives everything audible from the
@@ -602,33 +1032,6 @@ pub struct AudioSurface {
     pub cues: Vec<AudioCue>,
 }
 
-/// Logical mixer bus routing for an [`AudioCue`].
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AudioBus {
-    /// Foreground interactive sound effects.
-    Sfx,
-    /// Background music score or adaptive stems.
-    Music,
-    /// Continuous atmospheric ambient loops.
-    Ambient,
-    /// Spoken narration or dialog lines.
-    Voice,
-}
-
-impl AudioBus {
-    /// The canonical document spelling of the mixer bus.
-    #[must_use]
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::Sfx => "sfx",
-            Self::Music => "music",
-            Self::Ambient => "ambient",
-            Self::Voice => "voice",
-        }
-    }
-}
-
 /// One named sound in an [`AudioSurface`].
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -645,18 +1048,6 @@ pub struct AudioCue {
     pub duration_ms: u32,
     /// Whether the sound repeats until the view changes.
     pub repeat: bool,
-    /// Optional mixer bus classification (`sfx`, `music`, `ambient`, `voice`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bus: Option<AudioBus>,
-    /// Optional cue gain level as an integer percentage (`0..=100`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gain_percent: Option<u8>,
-    /// Optional 3D source coordinates `[x, y, z]` bounded within `-10_000..=10_000`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spatial: Option<[i32; 3]>,
-    /// Optional musical tempo in beats per minute (`20..=320`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tempo_bpm: Option<u16>,
 }
 
 /// The closed set of sound encodings an `audio/1` cue may name. Guest
@@ -670,10 +1061,6 @@ pub enum AudioFormat {
     Ogg,
     /// MP3 audio.
     Mp3,
-    /// Standard MIDI sequence.
-    Midi,
-    /// Text-based Music Macro Language sequence.
-    Mml,
 }
 
 impl AudioFormat {
@@ -684,8 +1071,6 @@ impl AudioFormat {
             Self::Wav => "wav",
             Self::Ogg => "ogg",
             Self::Mp3 => "mp3",
-            Self::Midi => "midi",
-            Self::Mml => "mml",
         }
     }
 }
@@ -699,7 +1084,7 @@ impl AudioSurface {
     ///
     /// Rejects unsupported versions, unsafe titles, empty or oversized
     /// cue sets, duplicate ids, unsafe labels, out-of-bound durations,
-    /// out-of-bound gain/tempo/spatial metadata, and oversize documents.
+    /// and oversize documents.
     pub fn validate(&self) -> Result<()> {
         ensure!(
             self.version == 1,
@@ -725,19 +1110,6 @@ impl AudioSurface {
                 (1..=MAX_AUDIO_DURATION_MS).contains(&cue.duration_ms),
                 "audio cue duration out of bounds"
             );
-            ensure!(
-                cue.gain_percent.is_none_or(|gain| gain <= 100),
-                "audio cue gain out of bounds"
-            );
-            ensure!(
-                cue.tempo_bpm.is_none_or(|bpm| (20..=320).contains(&bpm)),
-                "audio cue tempo out of bounds"
-            );
-            ensure!(
-                cue.spatial
-                    .is_none_or(|coords| coords.iter().all(|c| (-10_000..=10_000).contains(c))),
-                "audio cue spatial coordinates out of bounds"
-            );
         }
         ensure!(
             serde_json::to_vec(self)?.len() <= MAX_AUDIO_BYTES,
@@ -755,32 +1127,22 @@ impl AudioSurface {
     pub fn text_projection(&self) -> String {
         let mut lines = vec![self.title.clone().unwrap_or_else(|| "Audio".to_owned())];
         for (index, cue) in self.cues.iter().enumerate() {
-            let mut details = format!("{}; {} ms", cue.format.as_str(), cue.duration_ms);
-            if let Some(bus) = cue.bus {
-                let _ = write!(details, "; bus {}", bus.as_str());
-            }
-            if let Some(gain) = cue.gain_percent {
-                let _ = write!(details, "; {gain}%");
-            }
-            if let Some(bpm) = cue.tempo_bpm {
-                let _ = write!(details, "; {bpm} BPM");
-            }
-            if let Some([x, y, z]) = cue.spatial {
-                let _ = write!(details, "; at {x}, {y}, {z}");
-            }
-            if cue.repeat {
-                details.push_str("; repeats");
-            }
-            lines.push(format!("{}. {} ({details})", index + 1, cue.label));
+            let repeat = if cue.repeat { "; repeats" } else { "" };
+            lines.push(format!(
+                "{}. {} ({}; {} ms{})",
+                index + 1,
+                cue.label,
+                cue.format.as_str(),
+                cue.duration_ms,
+                repeat,
+            ));
         }
         lines.join("\n")
     }
 }
 
 /// A versioned `widget/1` document: a bounded list of descriptive
-/// controls.
-///
-/// Guest input is data only: a control names a kind from a
+/// controls. Guest input is data only: a control names a kind from a
 /// closed set and, where it acts, the id of a world action — there are
 /// no URLs, scripts or embedded payloads, so a presenter resolves each
 /// action id against the world's own actions and derives everything
@@ -965,9 +1327,7 @@ impl WidgetSurface {
 }
 
 /// A versioned `media/1` document: a bounded list of descriptive media
-/// items.
-///
-/// Guest input is data only: an item names a sort from a closed
+/// items. Guest input is data only: an item names a sort from a closed
 /// set and the id of a world media artifact — there are no embedded
 /// bytes, URLs, scripts or mime strings, so a presenter resolves each
 /// artifact id against the world's own media artifacts and derives
@@ -1236,8 +1596,6 @@ impl ScreenPatch {
     }
 }
 
-/// Screen format version that carries semantic tags on its cells.
-///
 /// Screen format version that carries semantic tags on its cells
 /// (#14731 slice 5, decision on #14731 2026-11-26): Screen v1 stays
 /// byte-for-byte and semantically unchanged, and semantic tags exist
@@ -1313,9 +1671,7 @@ fn validate_tag_set(tags: &[String]) -> Result<()> {
 }
 
 /// One Screen v2 cell: exactly the Screen v1 cell fields, plus the
-/// cell's semantic tags.
-///
-/// This is an explicit, separate representation
+/// cell's semantic tags. This is an explicit, separate representation
 /// — `ScreenCell` itself gains no field, so strict Screen v1 decoding
 /// (which denies unknown fields) and v1 behaviour are untouched, and a
 /// v1 decoder rejects a tagged cell instead of silently dropping its
@@ -1388,9 +1744,7 @@ impl TaggedScreenCell {
 }
 
 /// A Screen v2 surface: a validated screen whose cells carry semantic
-/// tags.
-///
-/// Construction goes through the same glyph/geometry validation
+/// tags. Construction goes through the same glyph/geometry validation
 /// as Screen v1 (via [`ScreenSurface::from_cells`] on the base cells),
 /// plus tag validation on every cell.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
@@ -1524,9 +1878,7 @@ pub enum ResolveCellError {
 }
 
 /// One tagged cell after fallback resolution: the rendering-path
-/// record a presenter consumes.
-///
-/// `dropped_tags` / `dropped_filters` are
+/// record a presenter consumes. `dropped_tags` / `dropped_filters` are
 /// the deterministic diagnostic (source order for filters, sorted
 /// order for tags); `symbol` is the cell's own glyph, carried at every
 /// rung so no rung renders blank for this cell.
@@ -1658,8 +2010,12 @@ impl ScreenPatchV2 {
             cells[start..end].clone_from_slice(&run.cells);
             covered_until = end;
         }
-        ScreenSurfaceV2::from_tagged_cells(usize::from(prev.width), usize::from(prev.height), cells)
-            .ok()
+        ScreenSurfaceV2::from_tagged_cells(
+            usize::from(prev.width),
+            usize::from(prev.height),
+            cells,
+        )
+        .ok()
     }
 
     /// Whether the patch changes nothing.
@@ -1729,19 +2085,12 @@ pub fn parse_tagged_surface(data: &str) -> Result<Option<ScreenSurfaceV2>> {
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StyleToken {
-    /// Emphasized text; rendered bold by the terminal projection.
     Emphasis,
-    /// De-emphasized text; rendered in the dim gray of the terminal projection.
     Muted,
-    /// A heading; rendered bold by the terminal projection.
     Heading,
-    /// Code or literal text; rendered cyan by the terminal projection.
     Code,
-    /// A warning; rendered bold yellow by the terminal projection.
     Warning,
-    /// A success indication; rendered green by the terminal projection.
     Success,
-    /// A link; rendered blue by the terminal projection.
     Link,
 }
 
@@ -1900,16 +2249,7 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
                     .and_then(Value::as_str);
                 if matches!(
                     kind,
-                    Some(
-                        "screen"
-                            | "text"
-                            | "form"
-                            | "scene"
-                            | "audio"
-                            | "widget"
-                            | "media"
-                            | "semantic"
-                    )
+                    Some("screen" | "text" | "form" | "scene" | "audio" | "widget" | "media")
                 ) || top_level_kind_is_duplicated(data)
                 {
                     return Err(err).context("duplicate JSON object key in world presentation");
@@ -1970,16 +2310,6 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
             media.validate()?;
             return Ok(Some(WorldSurface::Media(media)));
         }
-        Some("semantic") => {
-            let mut value = value;
-            if let Some(object) = value.as_object_mut() {
-                object.remove("kind");
-            }
-            let semantic: SemanticSurface =
-                serde_json::from_value(value).context("decode world semantic presentation")?;
-            semantic.validate()?;
-            return Ok(Some(WorldSurface::Semantic(semantic)));
-        }
         Some("text") => {
             let payload: TextPayload =
                 serde_json::from_value(value).context("decode world text presentation")?;
@@ -1991,7 +2321,7 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
             );
             let text = TextSurface::with_width(
                 payload.width.unwrap_or(DEFAULT_TEXT_WIDTH),
-                &payload.lines,
+                payload.lines,
             )?;
             return Ok(Some(WorldSurface::Text(text)));
         }
@@ -2191,6 +2521,366 @@ pub fn parse_surface(data: &str) -> Result<Option<WorldSurface>> {
     })))
 }
 
+/// One grapheme-addressed cell of a screen's logical grid: the unit the
+/// primary-mode painter contract (`Term.paint_primary`, #14861) diffs and
+/// paints. A wide glyph appears once, at its head cell; the stored
+/// continuation cell is presentation detail, not a logical cell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LogicalCell {
+    symbol: String,
+    fg: u8,
+    bg: u8,
+    bold: bool,
+}
+
+impl Default for LogicalCell {
+    fn default() -> Self {
+        Self {
+            symbol: " ".to_owned(),
+            fg: 0,
+            bg: 0,
+            bold: false,
+        }
+    }
+}
+
+/// The byte string that paints `next` over `previous` in primary mode,
+/// mirroring `Term.paint_primary` in
+/// `pkgs/id/examples/roc-world/Term.roc` exactly: the union grid is
+/// blank-padded, changed cells fold into maximal same-style runs per
+/// row, each run is cursor-addressed and either erase-in-line (a run of
+/// default-styled spaces reaching the frame's last column) or a reset
+/// plus per-attribute SGR sequences plus the run text, and a non-empty
+/// paint ends with one reset. Identical frames paint as the empty
+/// string. Both implementations are pinned to the shared fixtures in
+/// `pkgs/id/test-data/paint-primary-fixtures.json`.
+fn paint_primary_logical(previous: &[Vec<LogicalCell>], next: &[Vec<LogicalCell>]) -> String {
+    fn logical_width(grid: &[Vec<LogicalCell>]) -> usize {
+        grid.iter().map(Vec::len).max().unwrap_or(0)
+    }
+    let blank = LogicalCell::default();
+    let height = previous.len().max(next.len());
+    let union_width = logical_width(previous).max(logical_width(next));
+    let next_width = logical_width(next);
+    let mut output = String::new();
+    let mut run: Vec<&LogicalCell> = Vec::new();
+    let mut run_start = (0usize, 0usize);
+    for y in 0..height {
+        for x in 0..union_width {
+            let before = previous.get(y).and_then(|row| row.get(x)).unwrap_or(&blank);
+            let after = next.get(y).and_then(|row| row.get(x)).unwrap_or(&blank);
+            if before == after {
+                continue;
+            }
+            let extends = run.first().is_some_and(|first| {
+                run_start.0 == y
+                    && run_start.1 + run.len() == x
+                    && first.fg == after.fg
+                    && first.bg == after.bg
+                    && first.bold == after.bold
+            });
+            if !extends {
+                emit_primary_run(&mut output, &run, run_start, next_width);
+                run.clear();
+                run_start = (y, x);
+            }
+            run.push(after);
+        }
+    }
+    emit_primary_run(&mut output, &run, run_start, next_width);
+    if !output.is_empty() {
+        output.push_str("\x1b[0m");
+    }
+    output
+}
+
+/// Append one run of a primary-mode paint: its cursor address, then
+/// either erase-in-line or the reset/SGR/text form. Mirrors
+/// `Term.emit_run`.
+fn emit_primary_run(
+    output: &mut String,
+    run: &[&LogicalCell],
+    (y, x): (usize, usize),
+    next_width: usize,
+) {
+    let Some(first) = run.first() else {
+        return;
+    };
+    output.push_str(&format!("\x1b[{};{}H", y + 1, x + 1));
+    let default_style = first.fg == 0 && first.bg == 0 && !first.bold;
+    let all_spaces = run.iter().all(|cell| cell.symbol == " ");
+    if all_spaces && default_style && x + run.len() == next_width {
+        output.push_str("\x1b[K");
+        return;
+    }
+    output.push_str("\x1b[0m");
+    if first.bold {
+        output.push_str("\x1b[1m");
+    }
+    if first.fg != 0 {
+        output.push_str(&format!("\x1b[38;5;{}m", first.fg));
+    }
+    if first.bg != 0 {
+        output.push_str(&format!("\x1b[48;5;{}m", first.bg));
+    }
+    for cell in run {
+        output.push_str(&cell.symbol);
+    }
+}
+
+impl ScreenSurface {
+    /// The screen's text projection: one line per row, cell symbols in
+    /// order (wide-glyph continuation cells contribute nothing), trailing
+    /// blanks trimmed, rows joined by `\n`. Styles are dropped, so the
+    /// projection is escape-free and line-oriented.
+    #[must_use]
+    pub fn text_projection(&self) -> String {
+        let width = usize::from(self.width);
+        if width == 0 {
+            return String::new();
+        }
+        let mut rows = Vec::with_capacity(usize::from(self.height));
+        for row in self.cells.chunks(width) {
+            let mut line = String::new();
+            for cell in row {
+                if cell.columns != 0 {
+                    line.push_str(&cell.symbol);
+                }
+            }
+            rows.push(line.trim_end().to_owned());
+        }
+        rows.join("\n")
+    }
+
+    /// Render a safe terminal frame. Escape sequences are generated only from
+    /// validated numeric style fields; guest-provided glyphs contain no controls.
+    #[must_use]
+    pub fn render_ansi(&self) -> Option<String> {
+        if !self.is_valid() {
+            return None;
+        }
+        let width = usize::from(self.width);
+        let height = usize::from(self.height);
+        let mut output = String::from("\x1b[H\x1b[2J");
+        for row in 0..height {
+            let mut previous_style: Option<(u8, u8, bool)> = None;
+            for cell in &self.cells[row * width..(row + 1) * width] {
+                if cell.columns == 0 {
+                    continue;
+                }
+                let style = (cell.fg, cell.bg, cell.bold);
+                if previous_style != Some(style) {
+                    output.push_str(&style_sequence(style.0, style.1, style.2));
+                    previous_style = Some(style);
+                }
+                output.push_str(&cell.symbol);
+            }
+            output.push_str("\x1b[0m");
+            if row + 1 < height {
+                output.push_str("\r\n");
+            }
+        }
+        Some(output)
+    }
+
+    /// Render only rows that differ from the preceding screen. A changed row
+    /// is rewritten from column one so wide-to-narrow glyph transitions cannot
+    /// leave a stale continuation cell behind. `None` means the caller must
+    /// use a full repaint (invalid screen or changed dimensions/version).
+    #[must_use]
+    pub fn render_ansi_diff(&self, previous: &Self) -> Option<String> {
+        if !self.is_valid()
+            || !previous.is_valid()
+            || self.version != previous.version
+            || self.width != previous.width
+            || self.height != previous.height
+        {
+            return None;
+        }
+
+        let width = usize::from(self.width);
+        let height = usize::from(self.height);
+        let mut output = String::new();
+        for row in 0..height {
+            let start = row * width;
+            let end = start + width;
+            if self.cells[start..end] == previous.cells[start..end] {
+                continue;
+            }
+
+            // Repaint a complete changed row. This also replaces both cells
+            // when a glyph changes between narrow and wide forms.
+            write!(&mut output, "\x1b[{};1H", row + 1).ok()?;
+            let mut previous_style: Option<(u8, u8, bool)> = None;
+            for cell in &self.cells[start..end] {
+                if cell.columns == 0 {
+                    continue;
+                }
+                let style = (cell.fg, cell.bg, cell.bold);
+                if previous_style != Some(style) {
+                    output.push_str(&style_sequence(style.0, style.1, style.2));
+                    previous_style = Some(style);
+                }
+                output.push_str(&cell.symbol);
+            }
+            output.push_str("\x1b[0m");
+        }
+        if !output.is_empty() {
+            // An absolute move clears the terminal's pending-wrap state after
+            // writing a row through its last column, without changing cells.
+            write!(&mut output, "\x1b[{};{}H", height, width).ok()?;
+        }
+        Some(output)
+    }
+
+    /// Paint this frame over `previous` in primary mode: no alternate
+    /// screen, the previous frame stays in the terminal's scrollback,
+    /// and each transition is a sequence of cursor-addressed
+    /// erase/rewrite runs. This is the host-side implementation of the
+    /// slice-1 harness contract `Term.paint_primary`
+    /// (`pkgs/id/examples/roc-world/Term.roc`, #14861 D2); the two
+    /// implementations are pinned to the same shared frame fixtures
+    /// (`pkgs/id/test-data/paint-primary-fixtures.json`) by the tests in
+    /// this file and by `scripts/term-parity-test.sh`, so they cannot
+    /// drift.
+    ///
+    /// Frames are compared as logical grids — one cell per grapheme, a
+    /// wide glyph occupying its head cell only — because the contract's
+    /// screens are grapheme-addressed; a stored continuation cell never
+    /// paints on its own. Differing dimensions are blank-padded to the
+    /// union grid, as in `Screen.diff_cells`; hosts answer a size
+    /// change with [`ScreenSurface::paint_primary_full`] instead.
+    /// Returns `None` when either screen is invalid.
+    pub fn paint_primary(&self, previous: &Self) -> Option<String> {
+        if !self.is_valid() || !previous.is_valid() {
+            return None;
+        }
+        Some(paint_primary_logical(
+            &previous.logical_grid(),
+            &self.logical_grid(),
+        ))
+    }
+
+    /// Erase the visible page and paint this frame in primary mode from
+    /// a blank screen: the host-side `Term.paint_primary_full`. Returns
+    /// `None` when the screen is invalid.
+    pub fn paint_primary_full(&self) -> Option<String> {
+        if !self.is_valid() {
+            return None;
+        }
+        let grid = self.logical_grid();
+        // The blank screen shares the frame's logical shape row for
+        // row, so the union grid is exactly the frame's own grid.
+        let blank: Vec<Vec<LogicalCell>> = grid
+            .iter()
+            .map(|row| vec![LogicalCell::default(); row.len()])
+            .collect();
+        Some(format!("\x1b[2J{}", paint_primary_logical(&blank, &grid)))
+    }
+
+    /// This screen as a logical grid: one [`LogicalCell`] per grapheme,
+    /// wide glyphs represented by their head cell alone.
+    fn logical_grid(&self) -> Vec<Vec<LogicalCell>> {
+        let width = usize::from(self.width);
+        let mut rows = Vec::with_capacity(usize::from(self.height));
+        for y in 0..usize::from(self.height) {
+            let mut row = Vec::new();
+            for x in 0..width {
+                let cell = &self.cells[y * width + x];
+                if cell.columns == 0 {
+                    continue;
+                }
+                row.push(LogicalCell {
+                    symbol: cell.symbol.clone(),
+                    fg: cell.fg,
+                    bg: cell.bg,
+                    bold: cell.bold,
+                });
+            }
+            rows.push(row);
+        }
+        rows
+    }
+
+    fn is_valid(&self) -> bool {
+        let width = usize::from(self.width);
+        let height = usize::from(self.height);
+        if width == 0
+            || width > MAX_SCREEN_WIDTH
+            || height == 0
+            || height > MAX_SCREEN_HEIGHT
+            || width.checked_mul(height) != Some(self.cells.len())
+        {
+            return false;
+        }
+        for (index, cell) in self.cells.iter().enumerate() {
+            let x = index % width;
+            if cell.columns == 0 {
+                if x == 0 {
+                    return false;
+                }
+                let Some(previous) = index
+                    .checked_sub(1)
+                    .and_then(|previous| self.cells.get(previous))
+                else {
+                    return false;
+                };
+                if previous.columns != 2
+                    || previous.fg != cell.fg
+                    || previous.bg != cell.bg
+                    || previous.bold != cell.bold
+                    || previous.token != cell.token
+                    || !cell.symbol.is_empty()
+                {
+                    return false;
+                }
+            } else if cell.columns == 1 || cell.columns == 2 {
+                if cell.symbol.graphemes(true).count() != 1
+                    || cell.symbol.chars().any(char::is_control)
+                    || UnicodeWidthStr::width(cell.symbol.as_str()) != usize::from(cell.columns)
+                    || (cell.columns == 2 && x + 1 == width)
+                {
+                    return false;
+                }
+                if cell.columns == 2 {
+                    let Some(continuation) = index
+                        .checked_add(1)
+                        .and_then(|continuation| self.cells.get(continuation))
+                    else {
+                        return false;
+                    };
+                    if continuation.columns != 0
+                        || continuation.fg != cell.fg
+                        || continuation.bg != cell.bg
+                        || continuation.bold != cell.bold
+                        || continuation.token != cell.token
+                        || !continuation.symbol.is_empty()
+                    {
+                        return false;
+                    }
+                }
+            } else {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn style_sequence(fg: u8, bg: u8, bold: bool) -> String {
+    let mut codes = vec!["0".to_owned()];
+    if bold {
+        codes.push("1".to_owned());
+    }
+    if fg != 0 {
+        codes.push(format!("38;5;{fg}"));
+    }
+    if bg != 0 {
+        codes.push(format!("48;5;{bg}"));
+    }
+    format!("\x1b[{}m", codes.join(";"))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
@@ -2202,7 +2892,7 @@ mod tests {
     fn semantic_tokens_validate_and_project() {
         let mut doc = json!({"kind":"screen", "version":1, "width":1, "height":1,
             "rows":["x"], "tokens":[[{"x":0,"length":1,"token":"warning"}]]});
-        let screen = parsed_screen(&doc);
+        let screen = parsed_screen(doc.clone());
         assert_eq!(screen.cells[0].token, Some(StyleToken::Warning));
         assert_eq!(
             screen.render_ansi().unwrap(),
@@ -2227,11 +2917,11 @@ mod tests {
         cells: Vec<ScreenCell>,
     }
 
-    fn screen(value: &Value) -> Result<Option<WorldSurface>> {
+    fn screen(value: Value) -> Result<Option<WorldSurface>> {
         parse_surface(&value.to_string())
     }
 
-    fn parsed_screen(value: &Value) -> ScreenSurface {
+    fn parsed_screen(value: Value) -> ScreenSurface {
         match screen(value).unwrap() {
             Some(WorldSurface::Screen(screen)) => screen,
             _ => panic!("expected a screen surface"),
@@ -2703,7 +3393,7 @@ mod tests {
 
     #[test]
     fn ansi_diff_handles_wide_glyph_transitions_and_style_changes() {
-        let previous = parsed_screen(&json!({
+        let previous = parsed_screen(json!({
             "kind": "screen",
             "version": 1,
             "width": 6,
@@ -2711,7 +3401,7 @@ mod tests {
             "rows": ["界ab  "],
             "styles": [[{"x": 0, "length": 2, "fg": 1, "bg": 0, "bold": false}]]
         }));
-        let next = parsed_screen(&json!({
+        let next = parsed_screen(json!({
             "kind": "screen",
             "version": 1,
             "width": 6,
@@ -2767,14 +3457,14 @@ mod tests {
 
     #[test]
     fn text_wrapping_is_width_aware_bounded_and_grapheme_safe() {
-        let text = TextSurface::with_width(10, &["hello world again".to_owned()]).unwrap();
+        let text = TextSurface::with_width(10, vec!["hello world again".to_owned()]).unwrap();
         assert_eq!(text.lines, ["hello", "world", "again"]);
 
         // A single over-long word hard-wraps on grapheme boundaries, and a
         // wide grapheme is never split across lines.
-        let text = TextSurface::with_width(4, &["abcdefghij".to_owned()]).unwrap();
+        let text = TextSurface::with_width(4, vec!["abcdefghij".to_owned()]).unwrap();
         assert_eq!(text.lines, ["abcd", "efgh", "ij"]);
-        let text = TextSurface::with_width(3, &["ab界cd".to_owned()]).unwrap();
+        let text = TextSurface::with_width(3, vec!["ab界cd".to_owned()]).unwrap();
         assert!(
             text.lines
                 .iter()
@@ -2783,14 +3473,14 @@ mod tests {
         assert_eq!(text.lines.concat(), "ab界cd");
 
         // The default is 80 and any requested width is capped like a screen.
-        let text = TextSurface::with_width(10_000, &["x".repeat(200)]).unwrap();
+        let text = TextSurface::with_width(10_000, vec!["x".repeat(200)]).unwrap();
         assert_eq!(usize::from(text.width), MAX_SCREEN_WIDTH);
         assert!(
             text.lines
                 .iter()
                 .all(|line| UnicodeWidthStr::width(line.as_str()) <= MAX_SCREEN_WIDTH)
         );
-        assert!(TextSurface::with_width(0, &["x".to_owned()]).is_err());
+        assert!(TextSurface::with_width(0, vec!["x".to_owned()]).is_err());
     }
 
     #[test]
@@ -2798,14 +3488,14 @@ mod tests {
         // A grapheme wider than the requested width is never split: it takes
         // its own line, and that line is wider than the width by exactly the
         // grapheme's width (the documented one-grapheme exception).
-        let text = TextSurface::with_width(1, &["界".to_owned()]).unwrap();
+        let text = TextSurface::with_width(1, vec!["界".to_owned()]).unwrap();
         assert_eq!(usize::from(text.width), 1);
         assert_eq!(text.lines, ["界"]);
         assert_eq!(UnicodeWidthStr::width(text.lines[0].as_str()), 2);
 
         // The same grapheme at the width it needs fits exactly, with no
         // exception: the line is within the width.
-        let text = TextSurface::with_width(2, &["界".to_owned()]).unwrap();
+        let text = TextSurface::with_width(2, vec!["界".to_owned()]).unwrap();
         assert_eq!(text.lines, ["界"]);
         let widths: Vec<usize> = text
             .lines
@@ -2816,7 +3506,7 @@ mod tests {
 
         // Text around the wide grapheme still wraps normally, and only the
         // lone over-wide grapheme may exceed the width.
-        let text = TextSurface::with_width(1, &["a界b".to_owned()]).unwrap();
+        let text = TextSurface::with_width(1, vec!["a界b".to_owned()]).unwrap();
         assert_eq!(text.lines, ["a", "界", "b"]);
         let widths: Vec<usize> = text
             .lines
@@ -2854,10 +3544,6 @@ mod tests {
             panic!("expected form surface")
         };
         assert_eq!(
-            form.revision, 1,
-            "legacy form documents default to revision 1"
-        );
-        assert_eq!(
             form.text_projection(),
             "Join\n1. Name (text, max 40)\n2. Role (choice: Builder, Guide)\n3. Age (number: 0..120)\n4. Start date (date: 2026-01-01..2027-12-31)\n5. Accept? (confirm)\n1. Continue"
         );
@@ -2879,7 +3565,7 @@ mod tests {
                 .as_object()
                 .unwrap()
                 .clone(),
-            ..valid_result
+            ..valid_result.clone()
         };
         assert!(form.validate_result(&invalid_result).is_err());
         let with_html = serde_json::json!({
@@ -2898,7 +3584,6 @@ mod tests {
         let oversized = FormSurface {
             version: 1,
             form_id: "join-4".into(),
-            revision: 1,
             presentation_token: None,
             title: "Join".into(),
             fields: vec![FormField::Text {
@@ -2907,7 +3592,6 @@ mod tests {
                 required: false,
                 max_length: 1,
             }],
-            branches: vec![],
             actions: vec![FormAction {
                 id: "cancel".into(),
                 label: "Cancel".into(),
@@ -2915,107 +3599,6 @@ mod tests {
             }],
         };
         assert!(oversized.validate().is_err());
-    }
-
-    #[test]
-    fn optional_form_results_accept_explicit_skip_values() {
-        // The field validator is the oracle: null means skipped only for
-        // optional fields, while required fields remain unsatisfied.
-        let form = FormSurface {
-            version: 1,
-            form_id: "skip-form".into(),
-            revision: 1,
-            presentation_token: None,
-            title: "Field notes".into(),
-            fields: vec![
-                FormField::Text {
-                    id: "comment".into(),
-                    label: "Comment".into(),
-                    required: false,
-                    max_length: 100,
-                },
-                FormField::Confirm {
-                    id: "consent".into(),
-                    label: "Consent".into(),
-                    required: true,
-                },
-            ],
-            branches: vec![],
-            actions: vec![FormAction {
-                id: "submit".into(),
-                label: "Submit".into(),
-                kind: FormActionKind::Submit,
-            }],
-        };
-        let result = FormResult {
-            form_id: "skip-form".into(),
-            presentation_token: "0123456789abcdef0123456789abcdef".into(),
-            action: "submit".into(),
-            values: serde_json::json!({"comment": null, "consent": true})
-                .as_object()
-                .unwrap()
-                .clone(),
-        };
-        assert!(form.validate_result(&result).is_ok());
-
-        let required_skip = FormResult {
-            values: serde_json::json!({"comment": null, "consent": null})
-                .as_object()
-                .unwrap()
-                .clone(),
-            ..result
-        };
-        assert!(form.validate_result(&required_skip).is_err());
-    }
-
-    #[test]
-    fn form_revision_and_branch_contract_reject_stale_or_hidden_answers() {
-        // Oracle: a pinned surface accepts answers only for its current host
-        // presentation; branch-hidden fields are neither required nor answerable.
-        let document = serde_json::json!({
-            "kind": "form", "version": 1, "revision": 2,
-            "form_id": "field-notes", "presentation_token": "fedcba9876543210fedcba9876543210",
-            "title": "Field notes",
-            "fields": [
-                {"kind": "confirm", "id": "needs_details", "label": "Add detail?", "required": true},
-                {"kind": "text", "id": "details", "label": "Details", "required": true, "max_length": 120}
-            ],
-            "branches": [{"field_id": "details", "depends_on": "needs_details", "equals": true}],
-            "actions": [{"id": "submit", "label": "Submit"}]
-        });
-        let parsed = parse_surface(&document.to_string()).unwrap().unwrap();
-        let WorldSurface::Form(form) = parsed else {
-            panic!("expected form surface")
-        };
-        let hidden = FormResult {
-            form_id: "field-notes".into(),
-            presentation_token: "fedcba9876543210fedcba9876543210".into(),
-            action: "submit".into(),
-            values: serde_json::json!({"needs_details": false})
-                .as_object()
-                .unwrap()
-                .clone(),
-        };
-        assert!(form.validate_result(&hidden).is_ok());
-
-        let stale_branch_value = FormResult {
-            values: serde_json::json!({"needs_details": false, "details": "stale answer"})
-                .as_object()
-                .unwrap()
-                .clone(),
-            ..hidden.clone()
-        };
-        assert!(form.validate_result(&stale_branch_value).is_err());
-
-        let old_revision_token = FormResult {
-            presentation_token: "0123456789abcdef0123456789abcdef".into(),
-            values: serde_json::json!({"needs_details": true, "details": "bridge is out"})
-                .as_object()
-                .unwrap()
-                .clone(),
-            ..hidden
-        };
-        assert!(form.validate_result(&old_revision_token).is_err());
     }
 
     #[test]
@@ -3126,7 +3709,7 @@ mod tests {
             .is_err()
         );
         assert!(parse_surface(&scene(serde_json::json!([
-            {"id": "a", "label": "A", "shape": "box", "position": [1_000_001, 0, 0], "size": [1, 1, 1]}
+            {"id": "a", "label": "A", "shape": "box", "position": [1000001, 0, 0], "size": [1, 1, 1]}
         ])))
         .is_err());
         // Oversize document: the serialized cap is 65536 bytes
@@ -3279,7 +3862,7 @@ mod tests {
         );
         assert!(
             parse_surface(&audio(serde_json::json!([
-                {"id": "a", "label": "A", "format": "ogg", "duration_ms": 3_600_001, "repeat": false}
+                {"id": "a", "label": "A", "format": "ogg", "duration_ms": 3600001, "repeat": false}
             ])))
             .is_err()
         );
@@ -3439,7 +4022,7 @@ mod tests {
         assert!(
             parse_surface(&media(serde_json::json!([
                 {"id": "a", "label": "A", "sort": "video", "artifact": "artifact_a",
-                 "duration_ms": 86_400_001}
+                 "duration_ms": 86400001}
             ])))
             .is_err()
         );
@@ -3623,7 +4206,6 @@ mod tests {
         let form = FormSurface {
             version: 1,
             form_id: "cancel-form".into(),
-            revision: 1,
             presentation_token: None,
             title: "Required form".into(),
             fields: vec![FormField::Text {
@@ -3632,7 +4214,6 @@ mod tests {
                 required: true,
                 max_length: 30,
             }],
-            branches: vec![],
             actions: vec![
                 FormAction {
                     id: "submit".into(),
@@ -3680,7 +4261,6 @@ mod tests {
         let encoder_form = FormSurface {
             version: 1,
             form_id: "encoder-form".into(),
-            revision: 1,
             presentation_token: None,
             title: "Choose".into(),
             fields: vec![FormField::Choice {
@@ -3689,7 +4269,6 @@ mod tests {
                 required: true,
                 options: vec!["quiet".into(), "loud".into()],
             }],
-            branches: vec![],
             actions: vec![FormAction {
                 id: "submit".into(),
                 label: "Submit".into(),
@@ -3899,7 +4478,7 @@ mod tests {
 
     #[test]
     fn validates_and_normalizes_a_styled_unicode_grid() {
-        let parsed = screen(&json!({
+        let parsed = screen(json!({
             "kind": "screen",
             "version": 1,
             "width": 4,
@@ -3924,7 +4503,7 @@ mod tests {
 
     #[test]
     fn terminal_renderer_emits_only_presenter_owned_escape_codes() {
-        let parsed = screen(&json!({
+        let parsed = screen(json!({
             "kind": "screen",
             "version": 1,
             "width": 2,
@@ -3968,20 +4547,20 @@ mod tests {
             "rows": ["x"], "styles": [[]],
         });
         control["rows"][0] = json!("\u{001b}[2J");
-        assert!(screen(&control).is_err());
+        assert!(screen(control).is_err());
 
         let too_wide = json!({
             "kind": "screen", "version": 1, "width": 2, "height": 1,
             "rows": ["x"], "styles": [[]],
         });
-        assert!(screen(&too_wide).is_err());
+        assert!(screen(too_wide).is_err());
 
         let split_wide_glyph = json!({
             "kind": "screen", "version": 1, "width": 3, "height": 1,
             "rows": ["界x"],
             "styles": [[{"x": 0, "length": 1, "fg": 2, "bg": 0, "bold": false}]],
         });
-        assert!(screen(&split_wide_glyph).is_err());
+        assert!(screen(split_wide_glyph).is_err());
     }
 
     #[test]
@@ -3994,13 +4573,13 @@ mod tests {
                 {"x": 2, "length": 2, "fg": 3, "bg": 0, "bold": false}
             ]],
         });
-        assert!(screen(&overlap).is_err());
+        assert!(screen(overlap).is_err());
 
         let unsupported = json!({
             "kind": "screen", "version": 2, "width": 1, "height": 1,
             "rows": ["x"], "styles": [[]],
         });
-        assert!(screen(&unsupported).is_err());
+        assert!(screen(unsupported).is_err());
     }
 
     #[test]
@@ -4009,7 +4588,7 @@ mod tests {
             "kind": "screen", "version": 1, "width": MAX_SCREEN_WIDTH + 1,
             "height": 1, "rows": ["x"], "styles": [[]],
         });
-        assert!(screen(&too_large).is_err());
+        assert!(screen(too_large).is_err());
     }
 
     #[test]
@@ -4019,19 +4598,19 @@ mod tests {
             "kind": "screen", "version": 1, "width": 1,
             "height": MAX_SCREEN_HEIGHT + 1, "rows": ["x"], "styles": [[]],
         });
-        assert!(screen(&too_tall).is_err());
+        assert!(screen(too_tall).is_err());
 
         // Zero is below the 1..=MAX range on both axes.
         let zero_width = json!({
             "kind": "screen", "version": 1, "width": 0,
             "height": 1, "rows": ["x"], "styles": [[]],
         });
-        assert!(screen(&zero_width).is_err());
+        assert!(screen(zero_width).is_err());
         let zero_height = json!({
             "kind": "screen", "version": 1, "width": 1,
             "height": 0, "rows": [], "styles": [],
         });
-        assert!(screen(&zero_height).is_err());
+        assert!(screen(zero_height).is_err());
     }
 
     #[test]
@@ -4041,7 +4620,7 @@ mod tests {
             "kind": "screen", "version": 1, "width": 2, "height": 2,
             "rows": ["ab", "cd"], "styles": [[]],
         });
-        assert!(screen(&mismatched).is_err());
+        assert!(screen(mismatched).is_err());
 
         // A span must cover at least one column.
         let empty_span = json!({
@@ -4049,7 +4628,7 @@ mod tests {
             "rows": ["ab"],
             "styles": [[{"x": 0, "length": 0, "fg": 1, "bg": 0, "bold": false}]],
         });
-        assert!(screen(&empty_span).is_err());
+        assert!(screen(empty_span).is_err());
     }
 
     #[test]
@@ -4070,7 +4649,7 @@ mod tests {
             "width": MAX_SCREEN_WIDTH, "height": MAX_SCREEN_HEIGHT,
             "rows": rows, "styles": styles,
         });
-        assert!(screen(&flooded).is_err());
+        assert!(screen(flooded).is_err());
     }
 
     #[test]
@@ -4080,8 +4659,8 @@ mod tests {
             "rows": ["abcd", "wxyz"],
             "styles": [[{"x": 0, "length": 2, "fg": 3, "bg": 1, "bold": true}], []],
         });
-        let first = screen(&payload).unwrap().unwrap();
-        let second = screen(&payload).unwrap().unwrap();
+        let first = screen(payload.clone()).unwrap().unwrap();
+        let second = screen(payload).unwrap().unwrap();
         assert_eq!(first, second);
         let once = serde_json::to_string(&first).unwrap();
         assert_eq!(serde_json::to_string(&second).unwrap(), once);
@@ -4143,20 +4722,12 @@ mod tagged_screen_tests {
         FallbackPlan {
             rich: Some(asset(
                 "hero@1",
-                &[
-                    "sys.color.blue",
-                    "sys.effect.sparkle",
-                    "world.appearance.cape",
-                ],
+                &["sys.color.blue", "sys.effect.sparkle", "world.appearance.cape"],
                 &["fx/sparkle@1"],
             )),
             static_substitute: Some(asset(
                 "hero-static@1",
-                &[
-                    "sys.color.blue",
-                    "sys.effect.sparkle",
-                    "world.appearance.cape",
-                ],
+                &["sys.color.blue", "sys.effect.sparkle", "world.appearance.cape"],
                 &[],
             )),
             tileset: Some(asset(
@@ -4170,12 +4741,7 @@ mod tagged_screen_tests {
 
     #[test]
     fn semantic_tag_validation_accepts_namespaced_and_rejects_the_rest() {
-        for good in [
-            "sys.color.blue",
-            "world.appearance.cape",
-            "sys.effect.sparkle",
-            "world.a1.b_2",
-        ] {
+        for good in ["sys.color.blue", "world.appearance.cape", "sys.effect.sparkle", "world.a1.b_2"] {
             assert!(validate_semantic_tag(good).is_ok(), "{good}");
         }
         for bad in [
@@ -4189,29 +4755,19 @@ mod tagged_screen_tests {
             "sys.color.blue ",
             "sys.color.blue-cape",
         ] {
-            assert!(
-                validate_semantic_tag(bad).is_err(),
-                "{bad:?} must be rejected"
-            );
+            assert!(validate_semantic_tag(bad).is_err(), "{bad:?} must be rejected");
         }
         // Unsorted or duplicated tag sets have no single wire form.
-        assert!(
-            TaggedScreenCell::new(
-                plain("C"),
-                vec![
-                    "world.appearance.cape".to_owned(),
-                    "sys.color.blue".to_owned()
-                ],
-            )
-            .is_err()
-        );
-        assert!(
-            TaggedScreenCell::new(
-                plain("C"),
-                vec!["sys.color.blue".to_owned(), "sys.color.blue".to_owned()],
-            )
-            .is_err()
-        );
+        assert!(TaggedScreenCell::new(
+            plain("C"),
+            vec!["world.appearance.cape".to_owned(), "sys.color.blue".to_owned()],
+        )
+        .is_err());
+        assert!(TaggedScreenCell::new(
+            plain("C"),
+            vec!["sys.color.blue".to_owned(), "sys.color.blue".to_owned()],
+        )
+        .is_err());
     }
 
     #[test]
@@ -4231,12 +4787,10 @@ mod tagged_screen_tests {
         );
         assert_eq!(parse_tagged_surface(&doc).unwrap(), Some(surface.clone()));
         // ...a v1 document is not a tagged surface...
-        assert!(
-            parse_tagged_surface(
-                r#"{"kind":"screen","version":1,"width":1,"height":1,"rows":["x"]}"#
-            )
-            .is_err()
-        );
+        assert!(parse_tagged_surface(
+            r#"{"kind":"screen","version":1,"width":1,"height":1,"rows":["x"]}"#
+        )
+        .is_err());
         // ...and the v1 parser still rejects a v2 document outright
         // instead of dropping its tags.
         assert!(parse_surface(&doc).is_err());
@@ -4252,8 +4806,7 @@ mod tagged_screen_tests {
     fn screen_v2_patch_diff_apply_preserves_tags_and_rejects_bad_tags() {
         let before = blue_cape_surface();
         let mut changed_cells = before.cells.clone();
-        changed_cells[1] =
-            TaggedScreenCell::new(plain("x"), vec!["sys.color.blue".to_owned()]).unwrap();
+        changed_cells[1] = TaggedScreenCell::new(plain("x"), vec!["sys.color.blue".to_owned()]).unwrap();
         let after = ScreenSurfaceV2::from_tagged_cells(2, 1, changed_cells).unwrap();
         let patch = ScreenPatchV2::diff(&before, &after).unwrap();
         assert!(!patch.is_empty());
@@ -4286,19 +4839,14 @@ mod tagged_screen_tests {
     fn resolver_connects_to_tagged_cells_blue_cape_at_every_rung() {
         let surface = blue_cape_surface();
         let plan = blue_cape_plan();
-        let filters: Vec<crate::presentation_asset::FilterRef> =
-            vec!["fx/sparkle@1".parse().unwrap()];
+        let filters: Vec<crate::presentation_asset::FilterRef> = vec!["fx/sparkle@1".parse().unwrap()];
         let expected: [(Rung, Vec<&str>, usize); 4] = [
             (Rung::Rich, Vec::new(), 0),
             (Rung::Static, Vec::new(), 1),
             (Rung::Tileset, vec!["sys.effect.sparkle"], 1),
             (
                 Rung::Glyph,
-                vec![
-                    "sys.color.blue",
-                    "sys.effect.sparkle",
-                    "world.appearance.cape",
-                ],
+                vec!["sys.color.blue", "sys.effect.sparkle", "world.appearance.cape"],
                 1,
             ),
         ];
@@ -4317,12 +4865,8 @@ mod tagged_screen_tests {
             }
         }
         // Deterministic: resolving twice yields identical records.
-        let a = surface
-            .resolve_cell(0, &plan, Rung::Tileset, &filters)
-            .unwrap();
-        let b = surface
-            .resolve_cell(0, &plan, Rung::Tileset, &filters)
-            .unwrap();
+        let a = surface.resolve_cell(0, &plan, Rung::Tileset, &filters).unwrap();
+        let b = surface.resolve_cell(0, &plan, Rung::Tileset, &filters).unwrap();
         assert_eq!(a, b);
         // Out-of-bounds is an explicit error, never a blank cell.
         assert!(matches!(

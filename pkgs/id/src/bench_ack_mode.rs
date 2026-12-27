@@ -7,37 +7,22 @@
 
 pub use id_worlds::world::JournalAckMode;
 
-/// Environment variable name read by [`mw_journal_ack_mode`].
-pub const JOURNAL_ACK_MODE_ENV: &str = "ID_BENCH_MW_JOURNAL_ACK_MODE";
-
 /// Read the bench-only ack mode override, falling back to the production
 /// default [`JournalAckMode::Sync`] when the variable is unset or
 /// unparseable (the same fallback rule as the bench's `mw_env` helper).
 pub fn mw_journal_ack_mode() -> JournalAckMode {
-    parse_journal_ack_mode(&std::env::var(JOURNAL_ACK_MODE_ENV).unwrap_or_default())
-}
-
-/// Strictly parse one selector value into a [`JournalAckMode`], returning
-/// `None` for empty or unrecognized inputs instead of silently defaulting.
-pub fn try_parse_journal_ack_mode(value: &str) -> Option<JournalAckMode> {
-    match value.trim().to_ascii_lowercase().as_str() {
-        "sync" => Some(JournalAckMode::Sync),
-        "batched" => Some(JournalAckMode::Batched),
-        "async" => Some(JournalAckMode::Async),
-        _ => None,
-    }
+    parse_journal_ack_mode(&std::env::var("ID_BENCH_MW_JOURNAL_ACK_MODE").unwrap_or_default())
 }
 
 /// Map one raw selector value to its mode. Anything but an exact
 /// (case- and whitespace-tolerant) `batched` / `async` resolves to
 /// [`JournalAckMode::Sync`].
 pub fn parse_journal_ack_mode(value: &str) -> JournalAckMode {
-    try_parse_journal_ack_mode(value).unwrap_or(JournalAckMode::Sync)
-}
-
-/// Whether `mode` relaxes durability relative to the production [`JournalAckMode::Sync`] default.
-pub const fn is_relaxed_journal_ack_mode(mode: JournalAckMode) -> bool {
-    !matches!(mode, JournalAckMode::Sync)
+    match value.trim().to_ascii_lowercase().as_str() {
+        "batched" => JournalAckMode::Batched,
+        "async" => JournalAckMode::Async,
+        _ => JournalAckMode::Sync,
+    }
 }
 
 /// Machine-readable name of a [`JournalAckMode`] for the
@@ -52,10 +37,7 @@ pub fn journal_ack_mode_name(mode: JournalAckMode) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        JOURNAL_ACK_MODE_ENV, JournalAckMode, is_relaxed_journal_ack_mode, journal_ack_mode_name,
-        parse_journal_ack_mode, try_parse_journal_ack_mode,
-    };
+    use super::{JournalAckMode, journal_ack_mode_name, parse_journal_ack_mode};
 
     #[test]
     fn accepted_values_map_to_modes() {
@@ -66,10 +48,7 @@ mod tests {
 
     #[test]
     fn matching_is_case_and_whitespace_tolerant() {
-        assert_eq!(
-            parse_journal_ack_mode("  Batched "),
-            JournalAckMode::Batched
-        );
+        assert_eq!(parse_journal_ack_mode("  Batched "), JournalAckMode::Batched);
         assert_eq!(parse_journal_ack_mode("ASYNC"), JournalAckMode::Async);
     }
 
@@ -87,31 +66,5 @@ mod tests {
         assert_eq!(journal_ack_mode_name(JournalAckMode::Sync), "sync");
         assert_eq!(journal_ack_mode_name(JournalAckMode::Batched), "batched");
         assert_eq!(journal_ack_mode_name(JournalAckMode::Async), "async");
-    }
-
-    #[test]
-    fn strict_parse_distinguishes_valid_tokens_from_unknown_values() {
-        assert_eq!(JOURNAL_ACK_MODE_ENV, "ID_BENCH_MW_JOURNAL_ACK_MODE");
-        assert_eq!(
-            try_parse_journal_ack_mode(" sync "),
-            Some(JournalAckMode::Sync)
-        );
-        assert_eq!(
-            try_parse_journal_ack_mode("BATCHED"),
-            Some(JournalAckMode::Batched)
-        );
-        assert_eq!(
-            try_parse_journal_ack_mode("async"),
-            Some(JournalAckMode::Async)
-        );
-        assert_eq!(try_parse_journal_ack_mode(""), None);
-        assert_eq!(try_parse_journal_ack_mode("fsync-everything"), None);
-    }
-
-    #[test]
-    fn relaxed_mode_predicate_flags_non_sync_modes() {
-        assert!(!is_relaxed_journal_ack_mode(JournalAckMode::Sync));
-        assert!(is_relaxed_journal_ack_mode(JournalAckMode::Batched));
-        assert!(is_relaxed_journal_ack_mode(JournalAckMode::Async));
     }
 }

@@ -17,7 +17,7 @@
 
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { needsUserOwnerItems, type NeedsUserCensus } from "./needs-drew.ts";
+import { needsDrewOwnerItems, type NeedsDrewCensus } from "./needs-drew.ts";
 import type { ProjectPoolItem, ProvenanceDetail, QuotaPool, QuotaView } from "./model.ts";
 import { poolState, windowPercent } from "./derive.ts";
 
@@ -68,7 +68,7 @@ export interface Digest {
 export interface DigestInputs {
   pool: ProjectPoolItem[];
   /** Null = the census source could not be read at all. */
-  needsDrew: NeedsUserCensus | null;
+  needsDrew: NeedsDrewCensus | null;
   /** Null = the quota view could not be built. */
   quota: QuotaView | null;
   /** Structured per-facet freshness, when the source provides it. */
@@ -230,7 +230,7 @@ export function buildDigest(inputs: DigestInputs): Digest {
     // A choice an agent parked on the owner is fleet work and is not
     // listed here; the attention page counts those separately.
     const items = cap(
-      needsUserOwnerItems(inputs.needsDrew).map(
+      needsDrewOwnerItems(inputs.needsDrew).map(
         (i): DigestItem => ({
           ref: i.ref,
           title: i.title,

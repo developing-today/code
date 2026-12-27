@@ -1,15 +1,11 @@
 # Queue core on Turso — cutover runbook (#6741)
 
-**Status:** historical Turso cutover record from 2026-11-07. The live
-queue source is now D1 `fleet-queue`
-(`c17186b0-e27f-4b0b-9429-54c1ecf2f4fb`), reached by native clients at
-`https://d1-gateway.developing-today.workers.dev/db/fleet-queue`. The
-former live Turso `fleet-queue` database was deleted on 2026-12-24 after
-writes were blocked and verified stopped. The Turso
-proofs and rollback text below describe the old deployment and are not
-current operating instructions. Current backup and D1 restore steps are
-in [`infra/fleet-queue-backup/docs/RUNBOOK.md`](../../infra/fleet-queue-backup/docs/RUNBOOK.md);
-the cutover record and remaining acceptance are tracked in #22556.
+**Status:** CUTOVER EXECUTED 2026-11-07T05:10Z (2026-11-06 23:10
+CST). The production queue broker runs the Turso backend against
+`fleet-queue`; the backup load, live proofs, fallback guard,
+failover switch, and outbox backfill are all verified below. The
+Postgres gap backfill is a later manual follow-up (§ After
+cutover), never a gate (Drew, 2026-11-06 21:52 CST).
 
 **Why:** the queue core (`agent.tasks`, `leases`, `lanes`,
 `workers`, `checkpoints`, `repo_task_lane_ledger`) was the one
@@ -203,12 +199,7 @@ FALLBACK record, not from Postgres:
   fallback-held issue. No bulk import of fallback labels was
   needed beyond the outbox packets above.
 
-## After cutover: the Postgres gap (historical, not executable)
-
-> **Superseded 2026-12-05:** the project was deleted. The PG-return,
-> PG-wins and finalize-script instructions below are historical only.
-> Follow the [wave reconciliation](../2026-12-05_supabase-turso-wave-reconciliation-6581.md):
-> preserve verified archive history without replaying stale queue/control state.
+## After cutover: the Postgres gap (manual footnote only)
 
 The Postgres backfill is DROPPED as the plan of record. If the
 muse-dev2 data plane ever becomes available again, anything
@@ -223,12 +214,7 @@ unrelated to the queue. End state for muse-dev2:
 **decommissioned — left in place, unused — never deleted**
 (Drew's data plan, 2026-11-06 21:49 CST).
 
-## Rollback (historical PG target, not executable)
-
-> **Superseded 2026-12-05:** `muse-dev2` is deleted, not temporarily down.
-> Do not execute the PG rollback below; it cannot restore service. This
-> record does not prescribe rollback of the current successor deployment.
-> See the [wave reconciliation](../2026-12-05_supabase-turso-wave-reconciliation-6581.md).
+## Rollback
 
 Remove `30-turso-queue.conf`, daemon-reload, restart
 `queue-broker.service` (returns to the #6450 Postgres build from
@@ -298,17 +284,6 @@ GitHub fallback — which stays armed permanently either way.
     (proof 6).
 
 ## What still touches Postgres after the queue cutover
-
-> **Historical checklist, superseded 2026-12-05 (#6581):** the statements
-> below describe the queue cutover's original remainder, not current live
-> dependencies or executable cleanup instructions. `muse-dev2` was deleted;
-> the “never deleted”/partially-live assumptions, PG-only recovery reads,
-> receiver/loader repoints and future PG drops below are obsolete. See the
-> [wave reconciliation](../2026-12-05_supabase-turso-wave-reconciliation-6581.md)
-> for source-traceable dispositions and the next bounded evidence checks.
-> It preserves unverified consumer/retention gaps: source deletion is not
-> successor parity, and the source is not a rollback target. Do not recreate
-> the project, unpause a retired exporter or replay queue/control history.
 
 The decommission checklist. Per Drew's data plan (2026-11-06),
 muse-dev2 is **decommissioned — left in place, unused — never

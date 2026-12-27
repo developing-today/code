@@ -5,36 +5,17 @@
 // return values alone. The three tests are one narrative in order:
 // push.ts module state (configured / configurePromise) is the thing
 // under test, so they share it deliberately.
-import { afterAll, describe, expect, mock, test } from "bun:test";
-
-// bun's mock.module is process-wide: it stays in force for every test
-// file that runs after this one, and it patches an already-loaded module
-// in place. Left unconditional, it made later files that resolve a real
-// secret through a stub bws (console-candidates.test.ts's intake bearer)
-// see this file's stubbed null and fail on test order alone. So capture
-// the real functions BEFORE mocking (the patched namespace would point
-// back at the stubs) and delegate to them once this file is done.
-const real = await import("../src/secrets.ts");
-const realResolve = real.resolveBwsSecret;
-const realLookup = real.resolveBwsSecretLookup;
-const realForget = real.forgetBwsSecret;
-let stubbed = true;
-afterAll(() => {
-  stubbed = false;
-});
+import { describe, expect, mock, test } from "bun:test";
 
 let resolveCalls = 0;
 let resolveImpl: () => Promise<string | null> = async () => null;
 const forgotten: string[] = [];
 mock.module("../src/secrets.ts", () => ({
-  resolveBwsSecret: async (name: string) => {
-    if (!stubbed) return realResolve(name);
+  resolveBwsSecret: async (_name: string) => {
     resolveCalls += 1;
     return resolveImpl();
   },
-  resolveBwsSecretLookup: (name: string) => realLookup(name),
   forgetBwsSecret: (name: string) => {
-    if (!stubbed) return realForget(name);
     forgotten.push(name);
   },
 }));

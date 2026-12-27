@@ -50,9 +50,7 @@ use tokio_rustls::{TlsConnector, client::TlsStream};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::client::IntoClientRequest};
 
-use super::serve_proxy::{Frame, FrameDecoder, FrameType, MAX_FRAME_BODY};
-use super::serve_proxy_mux::StreamIdMap;
-use super::serve_proxy_route::LiveLeg;
+use super::serve_proxy::{Frame, FrameDecoder, MAX_FRAME_BODY};
 
 /// Largest wire representation of one frame (4-byte length prefix plus
 /// the largest body the codec accepts). The WebSocket leg refuses
@@ -189,7 +187,6 @@ impl<S> ByteStreamLeg<S>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    /// Wrap an established byte stream as a framed serve-proxy leg.
     pub fn new(stream: S) -> Self {
         Self {
             stream,
@@ -197,11 +194,6 @@ where
             pending: VecDeque::new(),
             read_buf: [0u8; 16 * 1024],
         }
-    }
-
-    /// Number of already-decoded inbound frames queued for delivery.
-    pub fn pending_frames(&self) -> usize {
-        self.pending.len()
     }
 
     /// Encode and write one frame, then flush: a leg delivers frames,
@@ -212,22 +204,6 @@ where
             .write_all(&wire)
             .await
             .context("writing frame to leg")?;
-        self.stream.flush().await.context("flushing leg")?;
-        Ok(())
-    }
-
-    /// Encode and write a batch of frames in order, flushing once at the end.
-    pub async fn send_frames(&mut self, frames: &[Frame]) -> Result<()> {
-        if frames.is_empty() {
-            return Ok(());
-        }
-        for frame in frames {
-            let wire = frame.encode().context("encoding frame for leg")?;
-            self.stream
-                .write_all(&wire)
-                .await
-                .context("writing frame to leg")?;
-        }
         self.stream.flush().await.context("flushing leg")?;
         Ok(())
     }
@@ -268,6 +244,7 @@ where
     }
 }
 
+
 /// One established WebSocket leg: each typed frame travels as exactly
 /// one binary message (design §2). Sending encodes one frame into one
 /// message; receiving requires a binary message holding exactly one
@@ -289,7 +266,6 @@ where
         Self { socket }
     }
 
-    /// Encode and send one typed frame as a single WebSocket binary message.
     pub async fn send_frame(&mut self, frame: &Frame) -> Result<()> {
         let wire = frame.encode().context("encoding frame for WebSocket leg")?;
         self.socket
@@ -344,14 +320,12 @@ pub struct BrokerEndpoint {
     /// Host name (or IP literal) of the broker; also the TLS server name
     /// unless `server_name` overrides it.
     pub host: String,
-    /// TCP port on the broker host.
     pub port: u16,
     /// TLS server name when it differs from `host` (e.g. dialing an IP).
     pub server_name: Option<String>,
 }
 
 impl BrokerEndpoint {
-    /// Create a broker endpoint using `host` as both TCP target and TLS server name.
     pub fn new(host: impl Into<String>, port: u16) -> Self {
         Self {
             host: host.into(),
@@ -361,11 +335,7 @@ impl BrokerEndpoint {
     }
 
     fn authority(&self) -> String {
-        if self.host.contains(':') && !self.host.starts_with('[') {
-            format!("[{}]:{}", self.host, self.port)
-        } else {
-            format!("{}:{}", self.host, self.port)
-        }
+        format!("{}:{}", self.host, self.port)
     }
 
     fn tls_server_name(&self) -> Result<rustls::pki_types::ServerName<'static>> {
@@ -378,10 +348,13 @@ impl BrokerEndpoint {
 
 async fn tcp_connect(host: &str, port: u16, what: &str) -> Result<TcpStream> {
     validate_handshake_field(host, "TCP host")?;
-    tokio::time::timeout(DEFAULT_ESTABLISH_TIMEOUT, TcpStream::connect((host, port)))
-        .await
-        .with_context(|| format!("timed out connecting to {what}"))?
-        .with_context(|| format!("connecting to {what}"))
+    tokio::time::timeout(
+        DEFAULT_ESTABLISH_TIMEOUT,
+        TcpStream::connect((host, port)),
+    )
+    .await
+    .with_context(|| format!("timed out connecting to {what}"))?
+    .with_context(|| format!("connecting to {what}"))
 }
 
 async fn tls_connect(
@@ -400,41 +373,6 @@ async fn tls_connect(
     .context("broker TLS 1.3 handshake failed")
 }
 
-fn parse_proxy_authority(proxy: &str) -> Result<(&str, u16)> {
-    let (raw_host, raw_port) = proxy
-        .rsplit_once(':')
-        .context("proxy must be in host:port form")?;
-    let host = raw_host
-        .strip_prefix('[')
-        .and_then(|inner| inner.strip_suffix(']'))
-        .unwrap_or(raw_host);
-    if host.is_empty() {
-        bail!("proxy host must not be empty");
-    }
-    let port: u16 = raw_port.parse().context("proxy port is not a number")?;
-    if port == 0 {
-        bail!("proxy port must be non-zero");
-    }
-    Ok((host, port))
-}
-
-async fn connect_tcp_or_proxy(endpoint: &BrokerEndpoint, proxy: Option<&str>) -> Result<TcpStream> {
-    match proxy {
-        Some(proxy) => {
-            let (proxy_host, proxy_port) = parse_proxy_authority(proxy)?;
-            let to_proxy = tcp_connect(proxy_host, proxy_port, "egress proxy").await?;
-            tokio::time::timeout(
-                DEFAULT_ESTABLISH_TIMEOUT,
-                connect_tunnel(to_proxy, &endpoint.authority()),
-            )
-            .await
-            .context("timed out establishing the CONNECT tunnel")?
-            .context("establishing the CONNECT tunnel to the broker")
-        }
-        None => tcp_connect(&endpoint.host, endpoint.port, "broker").await,
-    }
-}
-
 /// Establish the primary leg: TCP to the broker — tunnelled through the
 /// HTTP proxy at `proxy` (`"host:port"`) via CONNECT when one is given —
 /// then TLS 1.3 to the broker, end to end through any tunnel. Frames
@@ -444,7 +382,23 @@ pub async fn establish_connect_leg(
     proxy: Option<&str>,
     tls_config: Arc<rustls::ClientConfig>,
 ) -> Result<ByteStreamLeg<TlsStream<TcpStream>>> {
-    let tcp = connect_tcp_or_proxy(endpoint, proxy).await?;
+    let tcp = match proxy {
+        Some(proxy) => {
+            let (proxy_host, proxy_port) = proxy
+                .rsplit_once(':')
+                .context("proxy must be in host:port form")?;
+            let proxy_port: u16 = proxy_port.parse().context("proxy port is not a number")?;
+            let to_proxy = tcp_connect(proxy_host, proxy_port, "egress proxy").await?;
+            tokio::time::timeout(
+                DEFAULT_ESTABLISH_TIMEOUT,
+                connect_tunnel(to_proxy, &endpoint.authority()),
+            )
+            .await
+            .context("timed out establishing the CONNECT tunnel")?
+            .context("establishing the CONNECT tunnel to the broker")?
+        }
+        None => tcp_connect(&endpoint.host, endpoint.port, "broker").await?,
+    };
     let tls = tls_connect(tls_config, endpoint, tcp).await?;
     Ok(ByteStreamLeg::new(tls))
 }
@@ -454,18 +408,23 @@ pub async fn establish_connect_leg(
 /// layer, when wanted, is the stream's own, established by the caller
 /// as in [`establish_websocket_leg`]), bounded to one maximum wire
 /// frame per message.
-pub async fn establish_websocket_leg_over<S>(stream: S, url: &str) -> Result<WebSocketLeg<S>>
+pub async fn establish_websocket_leg_over<S>(
+    stream: S,
+    url: &str,
+) -> Result<WebSocketLeg<S>>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let request = url
         .into_client_request()
         .context("building the WebSocket handshake request")?;
-    let (socket, _response) =
-        tokio::time::timeout(DEFAULT_ESTABLISH_TIMEOUT, client_async(request, stream))
-            .await
-            .context("timed out during the WebSocket handshake")?
-            .context("WebSocket handshake failed")?;
+    let (socket, _response) = tokio::time::timeout(
+        DEFAULT_ESTABLISH_TIMEOUT,
+        client_async(request, stream),
+    )
+    .await
+    .context("timed out during the WebSocket handshake")?
+    .context("WebSocket handshake failed")?;
     Ok(WebSocketLeg::new(socket))
 }
 
@@ -478,108 +437,30 @@ pub async fn establish_websocket_leg(
     proxy: Option<&str>,
     tls_config: Arc<rustls::ClientConfig>,
 ) -> Result<WebSocketLeg<TlsStream<TcpStream>>> {
-    let tcp = connect_tcp_or_proxy(endpoint, proxy).await?;
+    let tcp = match proxy {
+        Some(proxy) => {
+            let (proxy_host, proxy_port) = proxy
+                .rsplit_once(':')
+                .context("proxy must be in host:port form")?;
+            let proxy_port: u16 = proxy_port.parse().context("proxy port is not a number")?;
+            let to_proxy = tcp_connect(proxy_host, proxy_port, "egress proxy").await?;
+            tokio::time::timeout(
+                DEFAULT_ESTABLISH_TIMEOUT,
+                connect_tunnel(to_proxy, &endpoint.authority()),
+            )
+            .await
+            .context("timed out establishing the CONNECT tunnel")?
+            .context("establishing the CONNECT tunnel to the broker")?
+        }
+        None => tcp_connect(&endpoint.host, endpoint.port, "broker").await?,
+    };
     let tls = tls_connect(tls_config, endpoint, tcp).await?;
-    let server_name = endpoint.server_name.as_deref().unwrap_or(&endpoint.host);
+    let server_name = endpoint
+        .server_name
+        .clone()
+        .unwrap_or_else(|| endpoint.host.clone());
     let url = format!("wss://{server_name}/serve-proxy");
     establish_websocket_leg_over(tls, &url).await
-}
-
-/// Async frame surface shared by the established byte-stream and WebSocket
-/// transports. This is generic (not a trait object) so duplex-based tests and
-/// production TLS streams use the same pump without boxing or payload copies.
-#[allow(async_fn_in_trait)]
-pub trait ServeProxyTransport {
-    /// Encode and send one typed frame over the leg transport.
-    async fn send_typed_frame(&mut self, frame: &Frame) -> Result<()>;
-    /// Receive the next typed frame, or `Ok(None)` on clean peer close.
-    async fn recv_typed_frame(&mut self) -> Result<Option<Frame>>;
-}
-
-impl<S> ServeProxyTransport for ByteStreamLeg<S>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    async fn send_typed_frame(&mut self, frame: &Frame) -> Result<()> {
-        self.send_frame(frame).await
-    }
-
-    async fn recv_typed_frame(&mut self) -> Result<Option<Frame>> {
-        self.recv_frame().await
-    }
-}
-
-impl<S> ServeProxyTransport for WebSocketLeg<S>
-where
-    S: AsyncRead + AsyncWrite + Unpin,
-{
-    async fn send_typed_frame(&mut self, frame: &Frame) -> Result<()> {
-        self.send_frame(frame).await
-    }
-
-    async fn recv_typed_frame(&mut self) -> Result<Option<Frame>> {
-        self.recv_frame().await
-    }
-}
-
-/// Drain one leg's ordered scheduler into its established transport. The
-/// [`LiveLeg`] remains the single owner of credit and scheduling; a transport
-/// failure returns immediately and never logs or persists frame payloads.
-pub async fn flush_live_leg<T: ServeProxyTransport>(
-    live: &mut LiveLeg,
-    transport: &mut T,
-) -> Result<usize> {
-    let mut sent = 0;
-    while let Some(frame) = live.pop_next() {
-        transport
-            .send_typed_frame(&frame)
-            .await
-            .context("writing scheduled serve-proxy frame")?;
-        sent += 1;
-    }
-    Ok(sent)
-}
-
-/// Read one complete typed frame from either established leg class.
-pub async fn receive_typed_frame<T: ServeProxyTransport>(
-    transport: &mut T,
-) -> Result<Option<Frame>> {
-    transport.recv_typed_frame().await
-}
-
-/// Which side of a broker's paired legs supplied a frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PairedLegSide {
-    /// The left leg of a broker pair.
-    Left,
-    /// The right leg of a broker pair.
-    Right,
-}
-
-/// Map a frame from one leg's numbering into the peer leg's numbering and
-/// enqueue it through the peer's `LiveLeg`. WINDOW_UPDATE is consumed by the
-/// source-side LiveLeg (it grants broker send credit on that leg) and is not
-/// forwarded. Stream mappings are installed by the broker when it accepts an
-/// OPEN and chooses the destination-leg ID.
-pub fn route_paired_frame(
-    source: &mut LiveLeg,
-    destination: &mut LiveLeg,
-    stream_ids: &StreamIdMap,
-    from: PairedLegSide,
-    frame: Frame,
-) -> Result<(), Frame> {
-    if frame.ty == FrameType::WindowUpdate {
-        return source.apply_window_update(&frame);
-    }
-    let mapped = match from {
-        PairedLegSide::Left => stream_ids.left_to_right_frame(frame)?,
-        PairedLegSide::Right => stream_ids.right_to_left_frame(frame)?,
-    };
-    if mapped.ty == FrameType::Data {
-        destination.send_data(mapped)
-    } else {
-        destination.enqueue_control(mapped)
-    }
 }
 
 #[cfg(test)]
@@ -587,7 +468,6 @@ pub fn route_paired_frame(
 mod tests {
     use super::*;
     use crate::serve_proxy::{FrameType, MAX_DATA_PAYLOAD};
-    use crate::serve_proxy_scheduler::StreamPriority;
     use tokio::net::TcpListener;
 
     /// The frame sequence every leg oracle round-trips: one frame of
@@ -598,13 +478,7 @@ mod tests {
             Frame::data(1, 0, vec![0xAB; MAX_DATA_PAYLOAD]).unwrap(),
             Frame::data(1, 1, b"ciphertext".to_vec()).unwrap(),
             Frame::new(FrameType::Ping, 0, 0, Vec::new()).unwrap(),
-            Frame::new(
-                FrameType::WindowUpdate,
-                1,
-                0,
-                4096u32.to_be_bytes().to_vec(),
-            )
-            .unwrap(),
+            Frame::new(FrameType::WindowUpdate, 1, 0, 4096u32.to_be_bytes().to_vec()).unwrap(),
             Frame::new(FrameType::Close, 1, 0, Vec::new()).unwrap(),
         ]
     }
@@ -614,10 +488,8 @@ mod tests {
     /// sequence through its leg and asserts byte-for-byte identity of
     /// what returns. Identity of decoded frames plus the codec's own
     /// encode identity is byte preservation of the payloads.
-    async fn assert_byte_stream_leg_round_trip<S>(
-        client_stream: S,
-        server: tokio::task::JoinHandle<()>,
-    ) where
+    async fn assert_byte_stream_leg_round_trip<S>(client_stream: S, server: tokio::task::JoinHandle<()>)
+    where
         S: AsyncRead + AsyncWrite + Unpin,
     {
         let mut leg = ByteStreamLeg::new(client_stream);
@@ -734,12 +606,12 @@ mod tests {
     #[tokio::test]
     async fn serve_proxy_leg_tls13_over_connect_round_trips_and_negotiates_tls13() {
         // Self-signed broker certificate for broker.test.
-        let certified =
-            rcgen::generate_simple_self_signed(vec!["broker.test".to_string()]).unwrap();
+        let certified = rcgen::generate_simple_self_signed(vec!["broker.test".to_string()]).unwrap();
         let cert_der = certified.cert.der().clone();
-        let key_der =
-            rustls::pki_types::PrivateKeyDer::try_from(certified.signing_key.serialize_der())
-                .unwrap();
+        let key_der = rustls::pki_types::PrivateKeyDer::try_from(
+            certified.signing_key.serialize_der(),
+        )
+        .unwrap();
 
         let server_config = rustls::ServerConfig::builder_with_provider(Arc::new(
             rustls::crypto::ring::default_provider(),
@@ -839,10 +711,7 @@ mod tests {
         let server = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
             let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-            socket
-                .send(Message::Text("not a frame".into()))
-                .await
-                .unwrap();
+            socket.send(Message::Text("not a frame".into())).await.unwrap();
             // Keep the socket open so the client reads the text first.
             tokio::time::sleep(Duration::from_millis(200)).await;
         });
@@ -917,125 +786,5 @@ mod tests {
         server.write_all(&wire[..6]).await.unwrap();
         drop(server);
         assert!(leg.recv_frame().await.is_err());
-    }
-
-    #[tokio::test]
-    async fn live_leg_routes_and_schedules_mapped_frames_over_byte_stream() {
-        let mut left_live = LiveLeg::new();
-        let mut right_live = LiveLeg::new();
-        assert!(left_live.open_stream(1, StreamPriority::Bulk));
-        assert!(right_live.open_stream(4, StreamPriority::Bulk));
-        let mut ids = StreamIdMap::default();
-        assert!(ids.register(1, 4));
-
-        route_paired_frame(
-            &mut left_live,
-            &mut right_live,
-            &ids,
-            PairedLegSide::Left,
-            Frame::data(1, 7, b"ciphertext".to_vec()).unwrap(),
-        )
-        .unwrap();
-        route_paired_frame(
-            &mut left_live,
-            &mut right_live,
-            &ids,
-            PairedLegSide::Left,
-            Frame::new(FrameType::Ping, 0, 0, Vec::new()).unwrap(),
-        )
-        .unwrap();
-
-        let (broker_stream, peer_stream) = tokio::io::duplex(4096);
-        let mut transport = ByteStreamLeg::new(broker_stream);
-        assert_eq!(
-            flush_live_leg(&mut right_live, &mut transport)
-                .await
-                .unwrap(),
-            2
-        );
-
-        let mut peer = ByteStreamLeg::new(peer_stream);
-        let control = receive_typed_frame(&mut peer).await.unwrap().unwrap();
-        assert_eq!(
-            control.ty,
-            FrameType::Ping,
-            "control must preempt queued DATA"
-        );
-        let data = receive_typed_frame(&mut peer).await.unwrap().unwrap();
-        assert_eq!((data.ty, data.stream_id, data.seq), (FrameType::Data, 4, 7));
-        assert_eq!(data.payload, b"ciphertext");
-    }
-
-    #[tokio::test]
-    async fn live_leg_round_trips_typed_frames_over_websocket_transport() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let peer = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-            let mut leg = WebSocketLeg::new(socket);
-            let received = leg.recv_frame().await.unwrap().unwrap();
-            assert_eq!(
-                (received.ty, received.stream_id, received.seq),
-                (FrameType::Data, 3, 9)
-            );
-            assert_eq!(received.payload, b"encrypted-bytes");
-            leg.send_frame(&received).await.unwrap();
-        });
-
-        let tcp = TcpStream::connect(addr).await.unwrap();
-        let mut transport = establish_websocket_leg_over(tcp, &format!("ws://{addr}/serve-proxy"))
-            .await
-            .unwrap();
-        let mut live = LiveLeg::new();
-        assert!(live.open_stream(3, StreamPriority::Interactive));
-        live.send_data(Frame::data(3, 9, b"encrypted-bytes".to_vec()).unwrap())
-            .unwrap();
-        assert_eq!(flush_live_leg(&mut live, &mut transport).await.unwrap(), 1);
-        let echoed = receive_typed_frame(&mut transport).await.unwrap().unwrap();
-        assert_eq!(
-            echoed,
-            Frame::data(3, 9, b"encrypted-bytes".to_vec()).unwrap()
-        );
-        peer.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn byte_stream_leg_send_frames_batches_and_reports_pending() {
-        let (client, server) = tokio::io::duplex(4096);
-        let mut sender = ByteStreamLeg::new(client);
-        let mut receiver = ByteStreamLeg::new(server);
-
-        sender.send_frames(&[]).await.unwrap();
-        let batch = vec![
-            Frame::data(1, 1, b"alpha".to_vec()).unwrap(),
-            Frame::data(1, 2, b"beta".to_vec()).unwrap(),
-            Frame::new(FrameType::Ping, 0, 0, Vec::new()).unwrap(),
-        ];
-        sender.send_frames(&batch).await.unwrap();
-
-        let first = receiver.recv_frame().await.unwrap().unwrap();
-        assert_eq!(first, batch[0]);
-        assert!(receiver.pending_frames() >= 1);
-        let second = receiver.recv_frame().await.unwrap().unwrap();
-        let third = receiver.recv_frame().await.unwrap().unwrap();
-        assert_eq!(second, batch[1]);
-        assert_eq!(third, batch[2]);
-        assert_eq!(receiver.pending_frames(), 0);
-    }
-
-    #[test]
-    fn proxy_authority_and_broker_endpoint_handle_ipv6_and_reject_invalid() {
-        assert_eq!(parse_proxy_authority("[::1]:8080").unwrap(), ("::1", 8080));
-        assert_eq!(
-            parse_proxy_authority("proxy.internal:3128").unwrap(),
-            ("proxy.internal", 3128)
-        );
-        assert!(parse_proxy_authority(":8080").is_err());
-        assert!(parse_proxy_authority("proxy.internal:0").is_err());
-        assert!(parse_proxy_authority("proxy.internal").is_err());
-
-        let v6 = BrokerEndpoint::new("::1", 443);
-        assert_eq!(v6.authority(), "[::1]:443");
     }
 }

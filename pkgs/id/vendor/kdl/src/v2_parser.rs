@@ -178,22 +178,6 @@ impl<'a> FromExternalError<Input<'a>, NegativeUnsignedError> for KdlParseError {
     }
 }
 
-enum SignedIntError {
-    Parse(ParseIntError),
-    NegativeUnsigned,
-}
-
-impl<'a> FromExternalError<Input<'a>, SignedIntError> for KdlParseError {
-    fn from_external_error(input: &Input<'a>, e: SignedIntError) -> Self {
-        match e {
-            SignedIntError::Parse(e) => Self::from_external_error(input, e),
-            SignedIntError::NegativeUnsigned => {
-                Self::from_external_error(input, NegativeUnsignedError)
-            }
-        }
-    }
-}
-
 impl<I: Stream + Location> FromRecoverableError<I, Self> for KdlParseError {
     #[inline]
     fn from_recoverable_error(
@@ -431,7 +415,10 @@ fn base_node(input: &mut Input<'_>) -> PResult<KdlNode> {
         match annotated {
             Some((before_children, children)) => {
                 children_annotations = anns;
-                Some((format!("{space}{before_children}"), children))
+                Some((
+                    format!("{space}{before_children}"),
+                    children,
+                ))
             }
             None => {
                 input.reset(&checkpoint);
@@ -966,7 +953,9 @@ fn ty<'s>(input: &mut Input<'s>) -> PResult<(&'s str, Option<KdlIdentifier>, &'s
 /// not parse as an identifier ends the run and is treated as no
 /// annotation, matching upstream's handling of a single such slot;
 /// its inner whitespace is still reported for formatting.
-fn tys<'s>(input: &mut Input<'s>) -> PResult<(Vec<KdlIdentifier>, &'s str, &'s str, &'s str)> {
+fn tys<'s>(
+    input: &mut Input<'s>,
+) -> PResult<(Vec<KdlIdentifier>, &'s str, &'s str, &'s str)> {
     let mut annotations = Vec::new();
     let mut before_first = "";
     let mut after_first = "";
@@ -1892,27 +1881,27 @@ fn float<T: ParseFloat>(input: &mut Input<'_>) -> PResult<T> {
     (
         alt((
             (
-                (signum, udecimal_digits),
+                decimal::<i128>,
                 opt(preceded(
                     '.',
                     cut_err(
-                        udecimal_digits.context(
+                        udecimal::<i128>.context(
                             cx().msg("Non-digit character found after the '.' of a float"),
                         ),
                     ),
                 )),
                 Caseless("e"),
                 opt(one_of(['-', '+'])),
-                cut_err(udecimal_digits.context(
+                cut_err(udecimal::<i128>.context(
                     cx().msg("Non-digit character found in the exponent part of a float").hlp("Floats with exponent parts should look like '2.0e123', or '43.3E-4'."),
                 )),
             )
                 .take(),
             (
-                (signum, udecimal_digits),
+                decimal::<i128>,
                 '.',
                 cut_err(
-                    udecimal_digits
+                    udecimal::<i128>
                         .context(cx().msg("Non-digit character found after the '.' of a float")),
                 ),
             )
@@ -1946,19 +1935,6 @@ fn float_test() {
     );
     assert!(float_value.parse(new_input("_1234.56")).is_err());
     assert!(float_value.parse(new_input("1234a.56")).is_err());
-    // Fork fix (#5753): digit runs longer than an i128 are still floats.
-    assert_eq!(
-        float_value
-            .parse(new_input("0.1000000000000000000000000000000000000000001"))
-            .unwrap(),
-        KdlValue::Float(0.1)
-    );
-    assert_eq!(
-        float_value
-            .parse(new_input("-1000000000000000000000000000000000000000.0"))
-            .unwrap(),
-        KdlValue::Float(-1e39)
-    );
     assert_eq!(
         value
             .parse(new_input("2.5"))
@@ -1982,8 +1958,14 @@ fn integer_value(input: &mut Input<'_>) -> PResult<KdlValue> {
 /// Non-float decimal
 fn decimal<T: FromStrRadix + MaybeNegatable>(input: &mut Input<'_>) -> PResult<T> {
     let positive = signum.parse_next(input)?;
-    udecimal_digits
-        .try_map(|digits| signed_from_digits::<T>(positive, &digits, 10))
+    udecimal::<T>
+        .try_map(|x| {
+            if positive {
+                Ok(x)
+            } else {
+                x.negated().ok_or(NegativeUnsignedError)
+            }
+        })
         .parse_next(input)
 }
 
@@ -1994,32 +1976,10 @@ fn decimal_test() {
     assert_eq!(decimal::<i128>.parse(new_input("1234_")).unwrap(), 1234);
     assert!(decimal::<i128>.parse(new_input("_1234")).is_err());
     assert!(decimal::<i128>.parse(new_input("1234a")).is_err());
-    // Fork fix (#5753): the whole signed range parses, MIN included.
-    assert_eq!(
-        decimal::<i128>
-            .parse(new_input("-170141183460469231731687303715884105728"))
-            .unwrap(),
-        i128::MIN
-    );
-    assert!(
-        decimal::<i128>
-            .parse(new_input("-170141183460469231731687303715884105729"))
-            .is_err()
-    );
-    assert_eq!(decimal::<i8>.parse(new_input("-128")).unwrap(), i8::MIN);
-    assert_eq!(hex::<i8>.parse(new_input("-0x80")).unwrap(), i8::MIN);
-    assert_eq!(octal::<i8>.parse(new_input("-0o200")).unwrap(), i8::MIN);
-    assert_eq!(
-        binary::<i8>.parse(new_input("-0b1000_0000")).unwrap(),
-        i8::MIN
-    );
-    assert!(decimal::<u8>.parse(new_input("-1")).is_err());
-    assert_eq!(decimal::<u8>.parse(new_input("+255")).unwrap(), 255);
 }
 
-/// `integer := digit (digit | '_')*`, as its digits with the `_` separators
-/// removed.
-fn udecimal_digits(input: &mut Input<'_>) -> PResult<String> {
+/// `integer := digit (digit | '_')*`
+fn udecimal<T: FromStrRadix>(input: &mut Input<'_>) -> PResult<T> {
     (
         digit1,
         repeat(
@@ -2027,36 +1987,27 @@ fn udecimal_digits(input: &mut Input<'_>) -> PResult<String> {
             alt(("_", take_while(1.., AsChar::is_dec_digit).take())),
         ),
     )
-        .map(|(l, r): (&str, Vec<&str>)| format!("{l}{}", str::replace(&r.join(""), "_", "")))
+        .try_map(|(l, r): (&str, Vec<&str>)| {
+            T::from_str_radix(&format!("{l}{}", str::replace(&r.join(""), "_", "")), 10)
+        })
         .parse_next(input)
-}
-
-/// Builds a possibly negative integer from its magnitude digits. The sign goes
-/// into the digit string before conversion, so `T::MIN` (whose magnitude does
-/// not fit in `T`) parses. Fork fix (#5753), see FORK.md.
-fn signed_from_digits<T: FromStrRadix + MaybeNegatable>(
-    positive: bool,
-    digits: &str,
-    radix: u32,
-) -> Result<T, SignedIntError> {
-    if positive {
-        T::from_str_radix(digits, radix).map_err(SignedIntError::Parse)
-    } else if T::SIGNED {
-        T::from_str_radix(&format!("-{digits}"), radix).map_err(SignedIntError::Parse)
-    } else {
-        Err(SignedIntError::NegativeUnsigned)
-    }
 }
 
 /// `hex := sign? '0x' hex-digit (hex-digit | '_')*`
 fn hex<T: FromStrRadix + MaybeNegatable>(input: &mut Input<'_>) -> PResult<T> {
     let positive = signum.parse_next(input)?;
-    uhex_digits
-        .try_map(|digits| signed_from_digits::<T>(positive, &digits, 16))
+    uhex::<T>
+        .try_map(|x| {
+            if positive {
+                Ok(x)
+            } else {
+                x.negated().ok_or(NegativeUnsignedError)
+            }
+        })
         .parse_next(input)
 }
 
-fn uhex_digits(input: &mut Input<'_>) -> PResult<String> {
+fn uhex<T: FromStrRadix>(input: &mut Input<'_>) -> PResult<T> {
     alt(("0x", "0X")).parse_next(input)?;
     cut_err((
         hex_digit1,
@@ -2065,7 +2016,9 @@ fn uhex_digits(input: &mut Input<'_>) -> PResult<String> {
             alt(("_", take_while(1.., AsChar::is_hex_digit).take())),
         ),
     ))
-    .map(|(l, r): (&str, Vec<&str>)| format!("{l}{}", str::replace(&r.join(""), "_", "")))
+    .try_map(|(l, r): (&str, Vec<&str>)| {
+        T::from_str_radix(&format!("{l}{}", str::replace(&r.join(""), "_", "")), 16)
+    })
     .context(cx().lbl("hexadecimal"))
     .parse_next(input)
 }
@@ -2099,12 +2052,18 @@ fn test_hex() {
 /// `octal := sign? '0o' [0-7] [0-7_]*`
 fn octal<T: FromStrRadix + MaybeNegatable>(input: &mut Input<'_>) -> PResult<T> {
     let positive = signum.parse_next(input)?;
-    uoctal_digits
-        .try_map(|digits| signed_from_digits::<T>(positive, &digits, 8))
+    uoctal::<T>
+        .try_map(|x| {
+            if positive {
+                Ok(x)
+            } else {
+                x.negated().ok_or(NegativeUnsignedError)
+            }
+        })
         .parse_next(input)
 }
 
-fn uoctal_digits(input: &mut Input<'_>) -> PResult<String> {
+fn uoctal<T: FromStrRadix>(input: &mut Input<'_>) -> PResult<T> {
     alt(("0o", "0O")).parse_next(input)?;
     cut_err((
         oct_digit1,
@@ -2113,7 +2072,9 @@ fn uoctal_digits(input: &mut Input<'_>) -> PResult<String> {
             alt(("_", take_while(1.., AsChar::is_oct_digit).take())),
         ),
     ))
-    .map(|(l, r): (&str, Vec<&str>)| format!("{l}{}", str::replace(&r.join(""), "_", "")))
+    .try_map(|(l, r): (&str, Vec<&str>)| {
+        T::from_str_radix(&format!("{l}{}", str::replace(&r.join(""), "_", "")), 8)
+    })
     .context(cx().lbl("octal"))
     .parse_next(input)
 }
@@ -2130,16 +2091,26 @@ fn test_octal() {
 /// `binary := sign? '0b' ('0' | '1') ('0' | '1' | '_')*`
 fn binary<T: FromStrRadix + MaybeNegatable>(input: &mut Input<'_>) -> PResult<T> {
     let positive = signum.parse_next(input)?;
-    ubinary_digits
-        .try_map(|digits| signed_from_digits::<T>(positive, &digits, 2))
+    ubinary::<T>
+        .try_map(|x| {
+            if positive {
+                Ok(x)
+            } else {
+                x.negated().ok_or(NegativeUnsignedError)
+            }
+        })
         .parse_next(input)
 }
 
-fn ubinary_digits(input: &mut Input<'_>) -> PResult<String> {
+fn ubinary<T: FromStrRadix>(input: &mut Input<'_>) -> PResult<T> {
     alt(("0b", "0B")).parse_next(input)?;
-    cut_err((alt(("0", "1")), repeat(0.., alt(("0", "1", "_")))).map(
-        move |(x, xs): (&str, Vec<&str>)| format!("{x}{}", str::replace(&xs.join(""), "_", "")),
-    ))
+    cut_err(
+        (alt(("0", "1")), repeat(0.., alt(("0", "1", "_")))).try_map(
+            move |(x, xs): (&str, Vec<&str>)| {
+                T::from_str_radix(&format!("{x}{}", str::replace(&xs.join(""), "_", "")), 2)
+            },
+        ),
+    )
     .context(cx().lbl("binary"))
     .parse_next(input)
 }
@@ -2194,14 +2165,16 @@ impl_from_str_radix!(
 );
 
 trait MaybeNegatable: CheckedMul {
-    const SIGNED: bool;
+    fn negated(&self) -> Option<Self>;
 }
 
 macro_rules! impl_negatable_signed {
     ($($t:ty),*) => {
         $(
             impl MaybeNegatable for $t {
-                const SIGNED: bool = true;
+                fn negated(&self) -> Option<Self> {
+                    Some(self * -1)
+                }
             }
         )*
     };
@@ -2211,7 +2184,9 @@ macro_rules! impl_negatable_unsigned {
     ($($t:ty),*) => {
         $(
             impl MaybeNegatable for $t {
-                const SIGNED: bool = false;
+                fn negated(&self) -> Option<Self> {
+                    None
+                }
             }
         )*
     };

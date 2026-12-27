@@ -179,7 +179,7 @@ func ProcessStartTime(pid int) (uint64, error) {
 // Detach stops the read loop and gives the transport to the caller. Nothing
 // pending is failed, so the session is intact for whoever resumes it.
 func (c *Client) Detach() (*Handoff, error) {
-	t, ok := c.bareTransport().(*StdioTransport)
+	t, ok := c.t.(*StdioTransport)
 	if !ok {
 		return nil, errors.New("only a stdio session can be handed off")
 	}
@@ -196,7 +196,7 @@ func (c *Client) Detach() (*Handoff, error) {
 // Reattach restarts the read loop after a Detach that was not handed on. The
 // listen stream, if any, never stopped: it was waiting on the loop's answer.
 func (c *Client) Reattach() {
-	c.bareTransport().(*StdioTransport).Reattach()
+	c.t.(*StdioTransport).Reattach()
 	c.detaching.Store(false)
 	c.loopDone = make(chan struct{})
 	go c.recvLoop()
@@ -212,14 +212,14 @@ func (c *Client) Release() {
 // for the successor, so the transport must not send its DELETE.
 func (c *Client) Abandon() {
 	c.fail(errors.New("session handed to a successor process"))
-	if t, ok := c.bareTransport().(*HTTPTransport); ok {
+	if t, ok := c.t.(*HTTPTransport); ok {
 		t.Abandon()
 	}
 }
 
 // HTTPSession is the upstream session this client holds, if it is streamable HTTP.
 func (c *Client) HTTPSession() (HTTPHandoff, bool) {
-	t, ok := c.bareTransport().(*HTTPTransport)
+	t, ok := c.t.(*HTTPTransport)
 	if !ok {
 		return HTTPHandoff{}, false
 	}
@@ -239,18 +239,17 @@ func (c *Client) MarkResumedSession() {
 }
 
 func (c *Client) session() Session {
-	metadata := c.Metadata()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return Session{
-		Era:            metadata.Era,
-		Negotiated:     metadata.Negotiated,
-		ServerInfo:     metadata.ServerInfo,
-		Capabilities:   metadata.Capabilities,
-		Instructions:   metadata.Instructions,
+		Era:            c.Era,
+		Negotiated:     c.Negotiated,
+		ServerInfo:     c.ServerInfo,
+		Capabilities:   c.Capabilities,
+		Instructions:   c.Instructions,
 		Source:         c.Source,
 		CachedEraWrong: c.CachedEraWrong,
-		MetaVersion:    metadata.MetaVersion,
+		MetaVersion:    c.metaVersion,
 		LogLevel:       c.logLevel,
 	}
 }
@@ -273,8 +272,14 @@ func Resume(t Transport, s Session, o Options) *Client {
 		root:                     o.Root,
 		modernVersions:           o.ModernVersions,
 		probeTimeout:             o.ProbeTimeout,
+		ServerInfo:               s.ServerInfo,
+		Capabilities:             s.Capabilities,
+		Era:                      s.Era,
+		Negotiated:               s.Negotiated,
+		Instructions:             s.Instructions,
 		Source:                   s.Source,
 		CachedEraWrong:           s.CachedEraWrong,
+		metaVersion:              s.MetaVersion,
 		logLevel:                 s.LogLevel,
 	}
 	if len(c.modernVersions) == 0 {
@@ -284,14 +289,8 @@ func Resume(t Transport, s Session, o Options) *Client {
 		c.probeTimeout = defaults.UpstreamProbeTimeout
 	}
 	c.setupRequestLimits(o)
-	c.publishMetadata(ClientMetadata{
-		Era:          s.Era,
-		Negotiated:   s.Negotiated,
-		ServerInfo:   s.ServerInfo,
-		Capabilities: s.Capabilities,
-		Instructions: s.Instructions,
-		MetaVersion:  s.MetaVersion,
-	})
+	c.modern.Store(s.Era == EraModern)
+	c.negotiated.Store(s.Negotiated)
 	return c
 }
 
@@ -299,8 +298,7 @@ func Resume(t Transport, s Session, o Options) *Client {
 // when the session is modern. Call it once, after the handoff has committed.
 func (c *Client) Activate() {
 	go c.recvLoop()
-	metadata := c.Metadata()
-	if metadata.Era == EraModern {
+	if c.modern.Load() {
 		c.startListen()
 		return
 	}
@@ -308,7 +306,7 @@ func (c *Client) Activate() {
 	// exactly as finishLegacy opens it on a fresh initialize: without it,
 	// server-initiated requests and list-change notifications that arrive
 	// outside a request's own stream go nowhere after a cold resume.
-	if h, ok := c.t.(interface{ listen() }); ok && spec.AtOrAfter("2025-03-26")(metadata.Negotiated) {
+	if h, ok := c.t.(interface{ listen() }); ok && spec.AtOrAfter("2025-03-26")(c.Negotiated) {
 		h.listen()
 	}
 }

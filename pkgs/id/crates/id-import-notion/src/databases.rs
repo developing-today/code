@@ -34,16 +34,6 @@ pub struct SchemaClaim {
     pub definition: Value,
 }
 
-/// A versioned schema claim on a database note. Superseded records remain in
-/// the manifest as provenance when a source moves or its schema changes.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct SchemaClaimRecord {
-    pub database_id: String,
-    pub database_note_id: String,
-    pub claim: SchemaClaim,
-    pub superseded: bool,
-}
-
 /// The result of converting one inventoried database (§2.2): its note
 /// identity plus one schema claim per property of each of its data
 /// sources, in source-id then property-name order.
@@ -52,76 +42,6 @@ pub struct DatabaseConversion {
     pub database_id: String,
     pub note_id: String,
     pub schema_claims: Vec<SchemaClaim>,
-}
-
-impl SchemaClaim {
-    /// Returns the `(data_source_id, property_id)` identity tuple for this
-    /// schema provenance claim.
-    #[must_use]
-    pub fn identity_key(&self) -> (&str, &str) {
-        (self.data_source_id.as_str(), self.property_id.as_str())
-    }
-
-    /// Returns `true` when `self.property_type` equals `kind`.
-    #[must_use]
-    pub fn is_type(&self, kind: &str) -> bool {
-        self.property_type == kind
-    }
-}
-
-impl SchemaClaimRecord {
-    /// Returns `true` when this versioned claim is currently active (not superseded).
-    #[must_use]
-    pub const fn is_active(&self) -> bool {
-        !self.superseded
-    }
-
-    /// Returns `true` when this versioned claim has been superseded by a newer schema.
-    #[must_use]
-    pub const fn is_superseded(&self) -> bool {
-        self.superseded
-    }
-}
-
-impl DatabaseConversion {
-    /// Returns the total number of schema claims across all data sources.
-    #[must_use]
-    pub fn claim_count(&self) -> usize {
-        self.schema_claims.len()
-    }
-
-    /// Returns `true` when this database conversion contains no schema claims.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.schema_claims.is_empty()
-    }
-
-    /// Returns the sorted set of distinct `data_source_id` values represented
-    /// among the schema claims.
-    #[must_use]
-    pub fn data_source_ids(&self) -> BTreeSet<&str> {
-        self.schema_claims
-            .iter()
-            .map(|c| c.data_source_id.as_str())
-            .collect()
-    }
-
-    /// Counts how many schema claims belong to `data_source_id`.
-    #[must_use]
-    pub fn claims_for_source(&self, data_source_id: &str) -> usize {
-        self.schema_claims
-            .iter()
-            .filter(|c| c.data_source_id == data_source_id)
-            .count()
-    }
-
-    /// Finds a schema claim by its `(data_source_id, property_id)` identity pair.
-    #[must_use]
-    pub fn find_claim(&self, data_source_id: &str, property_id: &str) -> Option<&SchemaClaim> {
-        self.schema_claims
-            .iter()
-            .find(|c| c.data_source_id == data_source_id && c.property_id == property_id)
-    }
 }
 
 /// Convert one inventoried database to its §2.2 form, advancing its
@@ -158,44 +78,10 @@ pub fn convert_database(manifest: &mut Manifest, database_id: &str) -> Result<Da
         .data_sources
         .get(database_id)
         .with_context(|| format!("database {database_id} has no enumerated data sources"))?;
-    let source_ids: BTreeSet<String> = sources.iter().map(|source| source.id.clone()).collect();
-    let schema_claims = schema_claims_for_database(manifest, database_id)?;
-    advance(manifest, database_id, Stage::Content, Outcome::Clean, None)?;
-    record_schema_claims(manifest, database_id, &note_id, &source_ids, &schema_claims);
-    Ok(DatabaseConversion {
-        database_id: database_id.to_owned(),
-        note_id,
-        schema_claims,
-    })
-}
-
-/// Build the current schema claims for one database without changing
-/// progress or history. Re-import uses this to recover current claims from
-/// manifests written before claim history was persisted.
-pub(crate) fn schema_claims_for_database(
-    manifest: &Manifest,
-    database_id: &str,
-) -> Result<Vec<SchemaClaim>> {
-    let object = manifest
-        .inventory
-        .objects
-        .get(database_id)
-        .with_context(|| format!("database {database_id} is not in the inventory"))?;
-    if object.kind != "database" {
-        bail!(
-            "inventory object {database_id} is a {}, not a database",
-            object.kind
-        );
-    }
-    let sources = manifest
-        .inventory
-        .data_sources
-        .get(database_id)
-        .with_context(|| format!("database {database_id} has no enumerated data sources"))?;
     if sources.is_empty() {
         bail!("database {database_id} has no data sources");
     }
-    let mut claims = Vec::new();
+    let mut schema_claims = Vec::new();
     for source in sources {
         let properties = source
             .source
@@ -232,7 +118,7 @@ pub(crate) fn schema_claims_for_database(
                     source.id
                 );
             }
-            claims.push(SchemaClaim {
+            schema_claims.push(SchemaClaim {
                 data_source_id: source.id.clone(),
                 property_id,
                 property_name: name.clone(),
@@ -241,46 +127,12 @@ pub(crate) fn schema_claims_for_database(
             });
         }
     }
-    Ok(claims)
-}
-
-fn record_schema_claims(
-    manifest: &mut Manifest,
-    database_id: &str,
-    database_note_id: &str,
-    source_ids: &BTreeSet<String>,
-    claims: &[SchemaClaim],
-) {
-    // A source absent from this inventory is a report-only deletion, not an
-    // authority to remove or supersede its last known schema claims.
-    for record in &mut manifest.schema_claim_history {
-        if !record.superseded && source_ids.contains(&record.claim.data_source_id) {
-            let still_current = record.database_id == database_id
-                && record.database_note_id == database_note_id
-                && claims.iter().any(|claim| claim == &record.claim);
-            if !still_current {
-                record.superseded = true;
-            }
-        }
-    }
-    for claim in claims {
-        let already_current = manifest.schema_claim_history.iter().any(|record| {
-            !record.superseded
-                && record.database_id == database_id
-                && record.database_note_id == database_note_id
-                && record.claim == *claim
-        });
-        if !already_current {
-            manifest
-                .schema_claim_history
-                .push(crate::databases::SchemaClaimRecord {
-                    database_id: database_id.to_owned(),
-                    database_note_id: database_note_id.to_owned(),
-                    claim: claim.clone(),
-                    superseded: false,
-                });
-        }
-    }
+    advance(manifest, database_id, Stage::Content, Outcome::Clean, None)?;
+    Ok(DatabaseConversion {
+        database_id: database_id.to_owned(),
+        note_id,
+        schema_claims,
+    })
 }
 
 /// Record staged progress without rewinding it (§6.3): re-converting a
@@ -436,64 +288,5 @@ mod tests {
             }
         );
         assert_eq!(conversion.schema_claims[1].property_type, "select");
-    }
-
-    #[test]
-    fn schema_claim_and_conversion_query_helpers_preserve_source_scoping() {
-        let claim_a = SchemaClaim {
-            data_source_id: "ds-a".into(),
-            property_id: "status".into(),
-            property_name: "Status".into(),
-            property_type: "status".into(),
-            definition: json!({"id": "status", "type": "status"}),
-        };
-        let claim_b = SchemaClaim {
-            data_source_id: "ds-b".into(),
-            property_id: "status".into(),
-            property_name: "Status".into(),
-            property_type: "select".into(),
-            definition: json!({"id": "status", "type": "select"}),
-        };
-        assert_eq!(claim_a.identity_key(), ("ds-a", "status"));
-        assert!(claim_a.is_type("status"));
-        assert!(!claim_a.is_type("select"));
-
-        let active = SchemaClaimRecord {
-            database_id: "db-1".into(),
-            database_note_id: "note-db-1".into(),
-            claim: claim_a.clone(),
-            superseded: false,
-        };
-        let old = SchemaClaimRecord {
-            database_id: "db-1".into(),
-            database_note_id: "note-db-1".into(),
-            claim: claim_b.clone(),
-            superseded: true,
-        };
-        assert!(active.is_active());
-        assert!(!active.is_superseded());
-        assert!(!old.is_active());
-        assert!(old.is_superseded());
-
-        let conversion = DatabaseConversion {
-            database_id: "db-1".into(),
-            note_id: "note-db-1".into(),
-            schema_claims: vec![claim_a, claim_b],
-        };
-        assert!(!conversion.is_empty());
-        assert_eq!(conversion.claim_count(), 2);
-        assert_eq!(conversion.claims_for_source("ds-a"), 1);
-        assert_eq!(conversion.claims_for_source("ds-b"), 1);
-        assert_eq!(conversion.claims_for_source("ds-c"), 0);
-
-        let sources: Vec<&str> = conversion.data_source_ids().into_iter().collect();
-        assert_eq!(sources, vec!["ds-a", "ds-b"]);
-
-        let found_b = conversion.find_claim("ds-b", "status");
-        assert!(found_b.is_some());
-        if let Some(found) = found_b {
-            assert!(found.is_type("select"));
-        }
-        assert!(conversion.find_claim("ds-a", "missing").is_none());
     }
 }

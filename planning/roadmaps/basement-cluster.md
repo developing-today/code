@@ -6,8 +6,6 @@ Hard rules: **no HashiCorp anything** (all-in on Kubernetes), and **everything b
 
 The earlier v1.9-era Talos test cluster (the layout in [`doc/talos-addresses.md`](../../doc/talos-addresses.md) and [`infra/talos/01b.us/`](../../infra/talos/01b.us/README.md)) was only a test and has been torn down; those files are historical reference only. How to read this file: [planning README](../README.md). Latest status: [2026-10-27 status record](../../doc/2026-10-27T03-14-08Z_status_basement-cluster/2026-10-27T03-14-08Z_status_basement-cluster.md).
 
-The programme's epic is #1817; the wider home lab build-out (racking, switches, routing, mesh Wi-Fi) is #6066. As of 2026-12-24 storage, bootstrap and everything after them wait on the inventory and on power, and both need hands in the basement. The cloud extension (#1091) does not wait.
-
 ## Now
 
 | Title                                       | Status  | Intent                                                                                                                   | Links                                                              |
@@ -26,12 +24,12 @@ The programme's epic is #1817; the wider home lab build-out (racking, switches, 
 
 ## Later
 
-| Title                              | Status   | Intent                                                                                                                                                                  | Links                      |
-| ---------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| Cozystack platform                 | proposed | Install Cozystack on the Talos cluster and settle its upgrade path. The version and upgrade policy is in [cozystack-upgrade-policy.md](../cozystack-upgrade-policy.md). | #1087                      |
-| Platform services                  | proposed | CNPG Postgres, RustFS (against Cozystack's bundled SeaweedFS), NATS, FluxCD, Cloudflare tunnel and Tailscale.                                                           | #1088                      |
-| Observability, backup and recovery | proposed | Metrics, an etcd and TALM recovery vault, restore drills, and a power-return boot order.                                                                                | #1090                      |
-| First workload: the ID app         | proposed | Run the `id` app on FluxCD as the cluster's first real workload.                                                                                                        | #1092; [id roadmap](id.md) |
+| Title                              | Status   | Intent                                                                                                        | Links                      |
+| ---------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| Cozystack platform                 | proposed | Install Cozystack on the Talos cluster and settle its upgrade path.                                           | #1087                      |
+| Platform services                  | proposed | CNPG Postgres, RustFS (against Cozystack's bundled SeaweedFS), NATS, FluxCD, Cloudflare tunnel and Tailscale. | #1088                      |
+| Observability, backup and recovery | proposed | Metrics, an etcd and TALM recovery vault, restore drills, and a power-return boot order.                      | #1090                      |
+| First workload: the ID app         | proposed | Run the `id` app on FluxCD as the cluster's first real workload.                                              | #1092; [id roadmap](id.md) |
 
 ## Ideas
 

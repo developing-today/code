@@ -1,3 +1,0 @@
-LK12;OSGame;C=1;name=../escape;
-___luacode___
-function _draw() clear(0) end

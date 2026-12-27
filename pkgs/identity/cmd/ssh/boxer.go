@@ -4,10 +4,11 @@ import (
 	"fmt"
 	"time"
 
-	"charm.land/bubbles/v2/spinner"
-	"charm.land/bubbles/v2/viewport"
-	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/bubbles/viewport"
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/log"
+	boxer "github.com/treilik/bubbleboxer"
 )
 
 const (
@@ -43,7 +44,7 @@ func (o *model) defaultModels(modelName string) tea.Model {
 	case defaultDream:
 		return stringer("tel'aran'rhiod, the world of dreams")
 	case defaultViewport:
-		v := viewport.New(viewport.WithWidth(0), viewport.WithHeight(0))
+		v := viewport.New(0, 0)
 		v.SetContent("el dorado")
 		return viewPortHolder{v}
 	case defaultHelp:
@@ -66,9 +67,9 @@ func arrayContains(arr []string, s string) bool {
 
 func (o *model) NewBoxerModel(msg tea.Msg) (m BoxerModel, cmd tea.Cmd) {
 	selected := GetSelected(o)
-	m = BoxerModel{tui: layoutBoxer{}, o: o}
+	m = BoxerModel{tui: boxer.Boxer{}, o: o}
 	m.o.boxer = &m
-	columns := []layoutNode{}
+	columns := []boxer.Node{}
 
 	leftModelName := o.layout[leftAddr]
 	if leftModelName == "" {
@@ -139,19 +140,19 @@ func (o *model) NewBoxerModel(msg tea.Msg) (m BoxerModel, cmd tea.Cmd) {
 	if m.o.models[defaultHelp] == nil {
 		m.o.models[defaultHelp] = o.defaultModels(defaultHelp)
 	}
-	m.tui.LayoutTree = layoutNode{
+	m.tui.LayoutTree = boxer.Node{
 		VerticalStacked: true,
-		SizeFunc: func(_ layoutNode, widthOrHeight int) []int {
+		SizeFunc: func(_ boxer.Node, widthOrHeight int) []int {
 			return []int{
 				// since this node is vertical stacked return the height partioning since the width stays for all children fixed
 				1,
 				widthOrHeight - 2,
 				1,
 				// make also sure that the amount of the returned ints match the amount of children:
-				// in this case two, but in more complex cases read the amount of the chilren from the len(layoutNode.Children)
+				// in this case two, but in more complex cases read the amount of the chilren from the len(boxer.Node.Children)
 			}
 		},
-		Children: []layoutNode{
+		Children: []boxer.Node{
 			stripErr(m.tui.CreateLeaf(upperAddr, m.o.models[defaultDream])),
 			{
 				Children: columns,
@@ -164,22 +165,22 @@ func (o *model) NewBoxerModel(msg tea.Msg) (m BoxerModel, cmd tea.Cmd) {
 	return m, nil
 }
 
-func stripErr(n layoutNode, _ error) layoutNode {
+func stripErr(n boxer.Node, _ error) boxer.Node {
 	return n
 }
 
 type BoxerModel struct {
-	tui layoutBoxer
+	tui boxer.Boxer
 	o   *model
 }
 
 func (m BoxerModel) Init() tea.Cmd {
-	return spinner.New().Tick
+	return spinner.Tick
 }
 
 func (m BoxerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case tea.KeyPressMsg:
+	case tea.KeyMsg:
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -201,10 +202,8 @@ func (m BoxerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m BoxerModel) View() tea.View {
-	v := tea.NewView(m.tui.View())
-	v.AltScreen = true
-	return v
+func (m BoxerModel) View() string {
+	return m.tui.View()
 }
 
 func (m *BoxerModel) editModel(addr string, edit func(tea.Model) (tea.Model, error)) error {
@@ -234,7 +233,7 @@ func (s stringer) Init() tea.Cmd { return nil }
 
 func (s stringer) Update(msg tea.Msg) (tea.Model, tea.Cmd) { return s, nil }
 
-func (s stringer) View() tea.View { return tea.NewView(s.String()) }
+func (s stringer) View() string { return s.String() }
 
 type spinnerHolder struct {
 	m spinner.Model
@@ -250,8 +249,8 @@ func (s spinnerHolder) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return s, cmd
 }
 
-func (s spinnerHolder) View() tea.View {
-	return tea.NewView(s.m.View())
+func (s spinnerHolder) View() string {
+	return s.m.View()
 }
 
 type viewPortHolder struct {
@@ -265,8 +264,8 @@ func (v viewPortHolder) Init() tea.Cmd {
 func (v viewPortHolder) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	size, ok := msg.(tea.WindowSizeMsg)
 	if ok {
-		v.m.SetWidth(size.Width)
-		v.m.SetHeight(size.Height)
+		v.m.Width = size.Width
+		v.m.Height = size.Height
 		return v, nil
 	}
 	m, cmd := v.m.Update(msg)
@@ -274,6 +273,6 @@ func (v viewPortHolder) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return v, cmd
 }
 
-func (v viewPortHolder) View() tea.View {
-	return tea.NewView(v.m.View())
+func (v viewPortHolder) View() string {
+	return v.m.View()
 }

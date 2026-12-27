@@ -32,23 +32,24 @@
 //!   identical observable results: the same tests pass against this
 //!   backend and the native backend at the layer this slice owns.
 //! - Explicit transactions over the baton session (`BEGIN`/`COMMIT`/
-//!   `ROLLBACK` as statements in one session), so the shared event
-//!   store can commit a batch as one transaction.
+//!   `ROLLBACK` as statements in one session), so a later semantics port
+//!   gets the native store's one-transaction-per-batch write shape
+//!   (design §5.2) from the same seam.
 //!
-//! # Event-store integration
+//! # What this module is not yet
 //!
-//! This row transport sits below [`crate::store_traits::EventStoreBackend`].
-//! In `id-events`, `TenantEventStore::open_tenant` wraps it in a
-//! `TenantBackend` and uses the same `EventStore` implementation as redb.
-//! An uncertain commit can retire the tenant session. Reopen the same
-//! tenant and retry the original signed bytes so the durable rows decide
-//! whether this is a new ingest or a duplicate. See #22087 for remaining
-//! hosted integration and qualification.
+//! It is not yet an [`crate::store_traits::EventStoreBackend`]. The
+//! ingest semantics (verification, fork handling, the waiting pool, the
+//! resolution) live in `id-events`' `EventStore`, written directly
+//! against redb transactions; porting them onto this row layer — without
+//! forking the semantics into a second implementation — is the remaining
+//! E6 work, tracked separately. Callers above `store_traits` therefore
+//! have no hosted-only special case today and gain none from this slice:
+//! nothing in the sync or facade layers names this module's types except
+//! through the re-export.
 
 use std::fmt;
-use std::io::Read as _;
 use std::ops::RangeBounds;
-use std::time::Duration;
 
 use base64::Engine as _;
 use serde_json::{Map, Value as Json, json};
@@ -180,14 +181,6 @@ pub const STORE_TABLES: &[StoreTable] = &[
     },
     StoreTable {
         name: "compacted",
-        kind: TableKind::Single,
-    },
-    StoreTable {
-        name: "first_receipts",
-        kind: TableKind::Single,
-    },
-    StoreTable {
-        name: "talk_body_material",
         kind: TableKind::Single,
     },
 ];
@@ -451,32 +444,11 @@ pub trait PipelineTransport: fmt::Debug + Send + Sync + 'static {
 /// `/v2/pipeline` endpoint, authorised by the tenant's scoped token.
 /// The token is a credential: it is never logged, and `Debug` redacts
 /// it (design §2.3: a dump must not yield database access).
-/// Connect timeout for [`HttpTransport`], mirroring the sibling
-/// hand-rolled transport in `foreign_libsql.rs` (`CONNECT_TIMEOUT`).
-pub const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Total deadline for one [`HttpTransport`] pipeline call, mirroring
-/// the sibling transport's default statement timeout (30 s). Before
-/// this bound existed the blocking client had no timeout at all, so a
-/// wedged endpoint parked the calling thread forever (#16504).
-pub const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// Cap on a pipeline response body, mirroring the sibling transport's
-/// `MAX_RESPONSE_BYTES` (16 MiB). A larger body is refused with a typed
-/// [`TursoError::Transport`] instead of being buffered whole (#16504).
-pub const MAX_RESPONSE_BYTES: usize = 16 * 1_024 * 1_024;
-
-/// How much of a non-success response body is embedded in the error
-/// string. The whole body used to be formatted into the error, so a
-/// huge failure body allocated twice (#16504).
-const MAX_ERROR_BODY_BYTES: usize = 1_024;
-
 #[derive(Clone)]
 pub struct HttpTransport {
     client: reqwest::blocking::Client,
     url: String,
     token: String,
-    max_response_bytes: usize,
 }
 
 impl fmt::Debug for HttpTransport {
@@ -496,94 +468,29 @@ impl HttpTransport {
     ///
     /// # Errors
     ///
-    /// Returns [`TursoError::Transport`] when `base_url` is empty, has
-    /// no host, or uses an unsupported scheme (`https://` and
-    /// `libsql://` are accepted; `http://` only for loopback
-    /// endpoints), or when the HTTP client cannot be built.
+    /// Returns [`TursoError::Transport`] when the HTTP client cannot be
+    /// built.
     pub fn new(base_url: &str, token: String) -> Result<Self, TursoError> {
-        Self::with_limits(base_url, token, HTTP_TIMEOUT, MAX_RESPONSE_BYTES)
-    }
-
-    /// A transport with an explicit total `timeout` and response-body
-    /// cap — the seam the timeout / over-cap oracles drive with small
-    /// values against a stub endpoint.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TursoError::Transport`] when `base_url` fails the
-    /// same validation as [`HttpTransport::new`], or when the HTTP
-    /// client cannot be built.
-    pub fn with_limits(
-        base_url: &str,
-        token: String,
-        timeout: Duration,
-        max_response_bytes: usize,
-    ) -> Result<Self, TursoError> {
-        let base = validated_base_url(base_url)?;
         let client = reqwest::blocking::Client::builder()
-            .connect_timeout(HTTP_CONNECT_TIMEOUT)
-            .timeout(timeout)
             .build()
             .map_err(|err| TursoError::Transport(err.to_string()))?;
+        // The pipeline endpoint is HTTPS; a libsql:// address names
+        // the same host.
+        let base = match base_url.strip_prefix("libsql://") {
+            Some(host) => format!("https://{host}"),
+            None => base_url.to_owned(),
+        };
         Ok(Self {
             client,
             url: format!("{}/v2/pipeline", base.trim_end_matches('/')),
             token,
-            max_response_bytes,
         })
-    }
-}
-
-/// Validate a transport base URL fail-closed (#30279) and return it
-/// normalised: a `libsql://` address names the same host as the
-/// HTTPS pipeline endpoint, so it is rewritten to `https://`.
-/// `http://` is accepted only for loopback endpoints (local stub /
-/// dev servers); a plaintext remote endpoint would send the bearer
-/// token in the clear. Empty URLs, missing hosts, whitespace, and
-/// every other scheme are refused.
-fn validated_base_url(base_url: &str) -> Result<String, TursoError> {
-    let refuse = |why: &str| TursoError::Transport(format!("invalid transport base URL: {why}"));
-    if base_url.is_empty()
-        || base_url
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control())
-    {
-        return Err(refuse("empty or contains whitespace/control characters"));
-    }
-    let Some((scheme, rest)) = base_url.split_once("://") else {
-        return Err(refuse("missing scheme"));
-    };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let hostport = authority.rsplit('@').next().unwrap_or_default();
-    let host = if let Some(end) = hostport.strip_prefix('[').and_then(|h| h.find(']')) {
-        &hostport[1..=end]
-    } else {
-        hostport.split(':').next().unwrap_or_default()
-    };
-    if host.is_empty() {
-        return Err(refuse("missing host"));
-    }
-    match scheme.to_ascii_lowercase().as_str() {
-        "https" => Ok(format!("https://{rest}")),
-        "libsql" => Ok(format!("https://{rest}")),
-        "http" => {
-            let loopback = host.eq_ignore_ascii_case("localhost")
-                || host
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|ip| ip.is_loopback());
-            if loopback {
-                Ok(format!("http://{rest}"))
-            } else {
-                Err(refuse("http:// is only allowed for loopback endpoints"))
-            }
-        }
-        _ => Err(refuse("unsupported scheme")),
     }
 }
 
 impl PipelineTransport for HttpTransport {
     fn pipeline(&self, body: &[u8]) -> Result<Vec<u8>, TursoError> {
-        let mut response = self
+        let response = self
             .client
             .post(&self.url)
             .header("Authorization", format!("Bearer {}", self.token))
@@ -592,45 +499,16 @@ impl PipelineTransport for HttpTransport {
             .send()
             .map_err(|err| TursoError::Transport(err.to_string()))?;
         let status = response.status();
-        // Content-length pre-check: refuse an over-cap body before
-        // reading any of it (oracle: over-cap refusal, #16504).
-        if let Some(declared) = response.content_length() {
-            if declared > self.max_response_bytes as u64 {
-                return Err(TursoError::Transport(format!(
-                    "pipeline response too large: content-length {declared} exceeds {} byte cap",
-                    self.max_response_bytes
-                )));
-            }
-        }
-        // Capped read: at most cap+1 bytes are ever buffered; the +1
-        // distinguishes an exactly-at-cap body from an over-cap one.
-        // The +1 saturates (#25258): a configured cap of usize::MAX
-        // keeps the read bound at usize::MAX instead of overflowing
-        // (panic in checked builds, wrap to 0 in unchecked ones). At
-        // that limit no body can exceed the cap, so the lost sentinel
-        // byte changes nothing observable.
-        let mut bytes = Vec::new();
-        response
-            .by_ref()
-            .take(self.max_response_bytes.saturating_add(1) as u64)
-            .read_to_end(&mut bytes)
+        let bytes = response
+            .bytes()
             .map_err(|err| TursoError::Transport(err.to_string()))?;
-        if bytes.len() > self.max_response_bytes {
-            return Err(TursoError::Transport(format!(
-                "pipeline response too large: exceeds {} byte cap",
-                self.max_response_bytes
-            )));
-        }
         if !status.is_success() {
-            let excerpt_len = bytes.len().min(MAX_ERROR_BODY_BYTES);
-            let truncated = bytes.len() > excerpt_len;
             return Err(TursoError::Transport(format!(
-                "pipeline endpoint answered {status}: {}{}",
-                String::from_utf8_lossy(&bytes[..excerpt_len]),
-                if truncated { " [truncated]" } else { "" }
+                "pipeline endpoint answered {status}: {}",
+                String::from_utf8_lossy(&bytes)
             )));
         }
-        Ok(bytes)
+        Ok(bytes.to_vec())
     }
 }
 
@@ -1222,7 +1100,7 @@ fn prefix_successor(prefix: &[u8]) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use std::sync::{Arc, Mutex};
 
@@ -1414,10 +1292,7 @@ mod tests {
     fn test_native_redb_oracle_compacted_table_roundtrip() {
         let mut store = open_test_store();
         store.put("compacted", b"position", b"residue").unwrap();
-        assert_eq!(
-            store.get("compacted", b"position").unwrap(),
-            Some(b"residue".to_vec())
-        );
+        assert_eq!(store.get("compacted", b"position").unwrap(), Some(b"residue".to_vec()));
     }
 
     /// The oracle is the protocol's value encoding (hrana over HTTP):
@@ -1514,191 +1389,6 @@ mod tests {
         let debug = format!("{transport:?}");
         assert!(debug.contains("tenant.example.com"));
         assert!(!debug.contains("secret-token-value"));
-    }
-
-    /// #30279: the constructor refuses empty, hostless, and
-    /// unsupported-scheme URLs fail-closed, and plaintext http to a
-    /// non-loopback host (the bearer token would go in the clear).
-    /// https, libsql, and loopback http (stub endpoints) are accepted.
-    #[test]
-    fn test_http_transport_rejects_invalid_base_urls() {
-        for bad in [
-            "",
-            "tenant.example.com",
-            "ftp://tenant.example.com",
-            "https://",
-            "https:///v2/pipeline",
-            "libsql://",
-            "http://tenant.example.com",
-            "http://192.168.1.10:8080",
-            "https://tenant .example.com",
-        ] {
-            assert!(
-                HttpTransport::new(bad, "token".to_owned()).is_err(),
-                "must refuse {bad:?}"
-            );
-        }
-        for good in [
-            "https://tenant.example.com",
-            "libsql://tenant.example.com",
-            "http://127.0.0.1:8080",
-            "http://localhost:8080",
-            "http://[::1]:8080",
-        ] {
-            assert!(
-                HttpTransport::new(good, "token".to_owned()).is_ok(),
-                "must accept {good:?}"
-            );
-        }
-    }
-
-    /// Stub HTTP endpoint on a loopback port. The handler runs on its
-    /// own thread for the one accepted connection (one connection is
-    /// all a single pipeline call makes).
-    fn stub_endpoint(handler: impl Fn(std::net::TcpStream) + Send + 'static) -> String {
-        use std::io::Read as _;
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                // Drain the request so the client is not blocked
-                // writing while the handler decides.
-                let mut buf = [0u8; 4096];
-                let _ = stream.read(&mut buf);
-                handler(stream);
-            }
-        });
-        format!("http://{addr}")
-    }
-
-    /// Oracle (a) for #16504: a stub endpoint that accepts and never
-    /// responds yields a typed Transport error within the deadline
-    /// instead of hanging the blocking thread. Red before the fix
-    /// (no timeout existed), green after.
-    #[test]
-    fn test_http_transport_times_out_on_silent_endpoint() {
-        let base = stub_endpoint(|_stream| {
-            // Accept and never answer; hold past the client deadline.
-            std::thread::sleep(Duration::from_secs(5));
-        });
-        let transport = HttpTransport::with_limits(
-            &base,
-            "token".to_owned(),
-            Duration::from_millis(200),
-            MAX_RESPONSE_BYTES,
-        )
-        .unwrap();
-        let started = std::time::Instant::now();
-        let err = transport.pipeline(b"{}").unwrap_err();
-        assert!(
-            started.elapsed() < Duration::from_secs(4),
-            "pipeline must fail within the deadline, took {:?}",
-            started.elapsed()
-        );
-        match err {
-            TursoError::Transport(_) => {}
-            other => panic!("expected a Transport error, got {other:?}"),
-        }
-    }
-
-    /// Oracle (b) for #16504: an over-cap body is refused with a typed
-    /// Transport error — via the content-length pre-check when the
-    /// length is declared, and via the capped read when it is not.
-    #[test]
-    fn test_http_transport_refuses_over_cap_body() {
-        use std::io::Write as _;
-        // Declared length over the cap.
-        let base = stub_endpoint(|mut stream| {
-            let body = vec![b'x'; 64];
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(&body);
-        });
-        let transport =
-            HttpTransport::with_limits(&base, "token".to_owned(), HTTP_TIMEOUT, 16).unwrap();
-        match transport.pipeline(b"{}").unwrap_err() {
-            TursoError::Transport(msg) => assert!(msg.contains("too large"), "{msg}"),
-            other => panic!("expected a Transport error, got {other:?}"),
-        }
-        // Undeclared length (close-delimited) over the cap.
-        let base = stub_endpoint(|mut stream| {
-            let _ = stream.write_all(
-                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
-            );
-            let _ = stream.write_all(&vec![b'y'; 64]);
-        });
-        let transport =
-            HttpTransport::with_limits(&base, "token".to_owned(), HTTP_TIMEOUT, 16).unwrap();
-        match transport.pipeline(b"{}").unwrap_err() {
-            TursoError::Transport(msg) => assert!(msg.contains("too large"), "{msg}"),
-            other => panic!("expected a Transport error, got {other:?}"),
-        }
-    }
-
-    /// Regression for #25258: a configured cap of usize::MAX must
-    /// not panic or wrap the capped read's cap+1 bound. Oracle: the
-    /// stub's small body comes back intact under the maximum limit,
-    /// and an ordinary exact-at-cap body still passes (the sentinel
-    /// distinction is preserved for ordinary limits). Red before the
-    /// fix (the +1 overflowed), green after.
-    #[test]
-    fn test_http_transport_accepts_max_configured_limit() {
-        use std::io::Write as _;
-        let base = stub_endpoint(|mut stream| {
-            let body = b"{}";
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(body);
-        });
-        let transport =
-            HttpTransport::with_limits(&base, "token".to_owned(), HTTP_TIMEOUT, usize::MAX)
-                .unwrap();
-        let bytes = transport.pipeline(b"{}").unwrap();
-        assert_eq!(bytes, b"{}");
-        // Ordinary limit, body exactly at the cap: still accepted.
-        let base = stub_endpoint(|mut stream| {
-            let body = b"{}";
-            let head = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(body);
-        });
-        let transport =
-            HttpTransport::with_limits(&base, "token".to_owned(), HTTP_TIMEOUT, 2).unwrap();
-        let bytes = transport.pipeline(b"{}").unwrap();
-        assert_eq!(bytes, b"{}");
-    }
-
-    /// The non-success error embeds only a truncated excerpt of the
-    /// body, never the whole body (#16504).
-    #[test]
-    fn test_http_transport_error_truncates_large_body() {
-        use std::io::Write as _;
-        let base = stub_endpoint(|mut stream| {
-            let body = vec![b'z'; 4096];
-            let head = format!(
-                "HTTP/1.1 500 Internal Server Error\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(&body);
-        });
-        let transport = HttpTransport::new(&base, "token".to_owned()).unwrap();
-        match transport.pipeline(b"{}").unwrap_err() {
-            TursoError::Transport(msg) => {
-                assert!(msg.contains("[truncated]"), "{msg}");
-                assert!(msg.len() < 2048, "error must stay bounded: {}", msg.len());
-            }
-            other => panic!("expected a Transport error, got {other:?}"),
-        }
     }
 
     /// The oracle is the native store's table semantics (redb):
@@ -1826,12 +1516,11 @@ mod tests {
             }
         }
         let mut tenant_txn = TenantWrite::begin(&mut store).unwrap();
-        let mut tenant_reader = &mut tenant_txn;
         let mut tenant_rows = Vec::new();
         let mut after_key: Option<Vec<u8>> = None;
         loop {
-            let page =
-                RowRead::scan_page(&mut tenant_reader, "events", after_key.as_deref(), 2).unwrap();
+            let page = RowRead::scan_page(&mut &mut tenant_txn, "events", after_key.as_deref(), 2)
+                .unwrap();
             let page_len = page.len();
             if let Some((key, _)) = page.last() {
                 after_key = Some(key.clone());

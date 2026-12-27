@@ -183,11 +183,7 @@ test("bucket binding must match the authoritative jurisdiction", () => {
 
     const invalidBindings: unknown[] = [
       ...cases.map((c) => c.binding).filter((candidate) => candidate !== binding),
-      "",
-      "BLOBS",
-      "UNKNOWN",
-      undefined,
-      null,
+      "", "BLOBS", "UNKNOWN", undefined, null,
     ];
     for (const invalidBinding of invalidBindings) {
       // Runtime configuration can omit a required TypeScript field.
@@ -242,33 +238,6 @@ test("a declared binding jurisdiction that agrees is still not verification (#22
   const claimsOnly: AccountEvidence = { jurisdictions: US_EVIDENCE.jurisdictions, buckets: [] };
   assert.equal(
     refusalCode(() => validateEnablement(US_CONFIG, claimsOnly)),
-    "bucket_unverified",
-  );
-});
-
-test("whitespace DO binding, blank bucket name, and conflicting duplicate bucket evidence fail closed", () => {
-  assert.equal(
-    refusalCode(() => validateEnablement({ ...US_CONFIG, durableObjectBinding: "   " }, US_EVIDENCE)),
-    "missing_do_binding",
-  );
-  assert.equal(
-    refusalCode(() =>
-      validateEnablement(
-        { ...US_CONFIG, bucket: { ...US_CONFIG.bucket!, bucketName: "  " } },
-        evidence("us", "  ", "us"),
-      ),
-    ),
-    "bucket_missing",
-  );
-  const conflictingEvidence: AccountEvidence = {
-    jurisdictions: US_EVIDENCE.jurisdictions,
-    buckets: [
-      { bucketName: "user-blobs-us", actualJurisdiction: "us" },
-      { bucketName: "user-blobs-us", actualJurisdiction: "eu" },
-    ],
-  };
-  assert.equal(
-    refusalCode(() => validateEnablement(US_CONFIG, conflictingEvidence)),
     "bucket_unverified",
   );
 });

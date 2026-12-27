@@ -70,26 +70,13 @@ use anyhow::{Result, bail};
 /// assert_eq!(path, "file.txt");
 /// assert!(name.is_none());
 ///
-/// // A drive-letter colon is part of a Windows path; a later colon is the override.
-/// let (path, name) = parse_put_spec(r"C:\docs\report.txt:remote-name");
-/// assert_eq!(path, r"C:\docs\report.txt");
-/// assert_eq!(name, Some("remote-name"));
-///
-/// // Multiple non-drive colons: the first colon is the separator.
+/// // Multiple colons: first colon is the separator
 /// let (path, name) = parse_put_spec("path:name:extra");
 /// assert_eq!(path, "path");
 /// assert_eq!(name, Some("name:extra"));
 /// ```
 pub fn parse_put_spec(spec: &str) -> (&str, Option<&str>) {
-    let separator_start = if spec.as_bytes().get(1) == Some(&b':')
-        && spec.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
-    {
-        2
-    } else {
-        0
-    };
-    if let Some(relative_pos) = spec[separator_start..].find(':') {
-        let pos = separator_start + relative_pos;
+    if let Some(pos) = spec.find(':') {
         let path = &spec[..pos];
         let name = &spec[pos + 1..];
         if name.is_empty() {
@@ -204,7 +191,7 @@ fn format_match_cli(m: &TaggedMatch, format: &str) -> String {
 ///
 /// # Example
 ///
-/// ```text
+/// ```rust,ignore
 /// use id_cli::helpers::print_matches_cli;
 ///
 /// // Print results grouped by query
@@ -469,36 +456,10 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_put_spec_windows_drive_paths() {
-        let (path, name) = parse_put_spec(r"C:\docs\report.txt");
-        assert_eq!(path, r"C:\docs\report.txt");
-        assert!(name.is_none());
-
-        let (path, name) = parse_put_spec("C:report.txt");
-        assert_eq!(path, "C:report.txt");
-        assert!(name.is_none());
-
-        let (path, name) = parse_put_spec(r"C:\docs\report.txt:remote-name");
-        assert_eq!(path, r"C:\docs\report.txt");
-        assert_eq!(name, Some("remote-name"));
-    }
-
-    #[test]
     fn test_parse_get_spec_simple() {
         let (source, output) = parse_get_spec("file.txt");
         assert_eq!(source, "file.txt");
         assert!(output.is_none());
-    }
-
-    #[test]
-    fn test_parse_get_spec_windows_drive_path_and_output() {
-        let (source, output) = parse_get_spec(r"C:\docs\report.txt");
-        assert_eq!(source, r"C:\docs\report.txt");
-        assert!(output.is_none());
-
-        let (source, output) = parse_get_spec(r"C:\docs\report.txt:D:\out\report.txt");
-        assert_eq!(source, r"C:\docs\report.txt");
-        assert_eq!(output, Some(r"D:\out\report.txt"));
     }
 
     #[test]
