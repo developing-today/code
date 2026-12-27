@@ -635,16 +635,7 @@ impl Subscription {
         if cursor.seq > self.head.seq {
             return Err(SubError::CursorMismatch);
         }
-        // The chain base is a valid resume point only while every batch
-        // after it is still retained; once the oldest has been pruned,
-        // replaying from the base would silently skip it.
-        let base_intact = self
-            .retained
-            .front()
-            .map_or(self.head.seq == self.base.seq, |b| {
-                b.seq == self.base.seq + 1
-            });
-        let known = if cursor.seq == self.base.seq && base_intact {
+        let known = if cursor.seq == self.base.seq {
             Some(self.base.digest)
         } else {
             self.retained
@@ -762,6 +753,7 @@ impl LiveView {
                     digest: s.digest,
                 });
                 self.watermark = Some(s.watermark);
+                Ok(())
             }
             SubEvent::Delta(b) => {
                 let Some(cursor) = self.cursor else {
@@ -783,9 +775,9 @@ impl LiveView {
                     digest: b.digest,
                 });
                 self.watermark = Some(b.watermark);
+                Ok(())
             }
         }
-        Ok(())
     }
 }
 

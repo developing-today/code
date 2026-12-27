@@ -30,8 +30,8 @@ fn command_spec_session_row_and_poll_interval() {
     assert_eq!(spec["cwd"], "/tmp");
 
     let row = session_row(&json!({
-        "job_id": "job-1",
-        "state": "running",
+        "id": "job-1",
+        "status": "running",
         "cmd": ["cargo", "test"]
     }));
     assert!(row.is_object());

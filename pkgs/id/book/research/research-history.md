@@ -14,12 +14,6 @@ ID is at least the fifth generation of the same idea — a shared, persistent, u
 
 What ID should avoid is equally consistent across fifty years: central-operator omnipotence as the only governance tool (MOO wizards, BBS sysops), permission systems whose bits users cannot predict (Second Life's copy/modify/transfer), and stateless-protocol tricks applied where state was the point (NFS's lesson, learned by its own successors).
 
-> **Status update (2026-12-27, `main` at `0be9176594cd`):** Several Track A recommendations noted as missing at `2f0d59e976` have landed in `pkgs/id/`:
-> - **Jini-style distributed leasing & namespace renewal (`IDEA-0542`, `IDEA-0476`):** `pkgs/id/crates/id-core/src/jini_lease/mod.rs` implements clock-skew-immune distributed leasing (`LeaseRequest`, `LeaseGrant`, `LeaseToken`, `LeaseCancelled`, `LeaseRenewalDelegate`, `LocalLeaseWindow`, `negotiate_lease`, `LeaseFence`, `LeaseMap`), paired with `pkgs/id/crates/id-caps/src/lease_policy/mod.rs` and namespace-registry lease enforcement in `pkgs/id/crates/id-store/src/namespace_registry.rs` (`pkgs/id/crates/id-store/tests/namespace_registry_lease.rs`).
-> - **Governance capability bits (`IDEA-0477`, `IDEA-0509`, `#18842`):** `pkgs/id/crates/id-caps/src/governance.rs` defines attenuable `GovernanceScopes` action bits for world moderation and operator lifecycle actions.
-> - **Signed pre-join `WorldFacts` (`IDEA-0479`, `#18843`):** `pkgs/id/crates/id-caps/src/world_facts.rs` defines signed `WorldFacts` (`WorldFacts::digest`, `WorldFacts::digest_bytes`, `FACTS_HASH_ALGORITHM`), validated against `platform_declaration` and bound into world announcements via `Announcement::facts_hash` in `pkgs/id/crates/id-sync/src/announcement.rs`.
-> - **Still open:** client pre-join `WorldFacts` rendering and warned join-without-facts (`#18843`), full runtime migration of moderation and succession paths to explicit bearer governance grants (`#18842`), and host-succession ceremonies (`IDEA-0483`).
-
 ## Timesharing and the first online communities
 
 **Community Memory** (Berkeley, 1973) put a terminal in a record store and let anyone post and find messages, organised by user-chosen keywords. The mechanism was a shared, searchable, user-tagged bulletin space with no central editor. _Steal:_ user-chosen indexing over curator-chosen taxonomy — ID's graph tags and namespaces follow this line. _Avoid:_ nothing structural; it died of funding, not design. (Lipkin, Ken Colstad, Mark Szpakowski et al., Community Memory Project records.)

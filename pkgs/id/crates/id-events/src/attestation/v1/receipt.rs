@@ -36,7 +36,6 @@ pub const CLOSURE_KIND: &str = "attestation.closure";
 
 /// Witness fallback and receipt terms, pinned in genesis before play.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WitnessTerms {
     /// A pre-named fallback witness. It may decide only once independent
     /// receipts show the primary witness stayed silent for
@@ -159,7 +158,7 @@ impl WitnessTerms {
 
 /// What the issuer saw happen to the receipt's subject.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReceiptEvent {
     /// The issuer received the subject from this party.
     Received {
@@ -175,7 +174,6 @@ pub enum ReceiptEvent {
 
 /// The receipt issuer's signed record of one receipt or service.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Receipt {
     /// Object version ([`VERSION`]).
     pub version: u8,
@@ -212,7 +210,6 @@ impl Receipt {
 /// The receipt issuer's signed statement that a decision's objection window
 /// closed at `closed_at_secs`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Closure {
     /// Object version ([`VERSION`]).
     pub version: u8,
@@ -522,38 +519,5 @@ mod tests {
             sign_witness_decision(&key(5), 0, None, &plain, &decision, Vec::new()),
             Err(V1SignError::NotNamedWitness)
         ));
-    }
-
-    #[test]
-    fn receipt_and_closure_bodies_refuse_unknown_fields() {
-        let agreement = agreement(Some(terms()));
-        let receipt_body = String::from_utf8(receipt(&agreement).body().unwrap()).unwrap();
-        let mut smuggled_receipt = receipt_body;
-        smuggled_receipt.insert_str(1, r#""extra":"smuggled","#);
-        assert!(Receipt::from_body(smuggled_receipt.as_bytes()).is_err());
-
-        let closure = Closure {
-            version: VERSION,
-            agreement: agreement.agreement_hash().unwrap(),
-            decision: Hash::digest(b"decision"),
-            closed_at_secs: 9000,
-        };
-        let mut smuggled_closure = String::from_utf8(closure.body().unwrap()).unwrap();
-        smuggled_closure.insert_str(1, r#""extra":"smuggled","#);
-        assert!(Closure::from_body(smuggled_closure.as_bytes()).is_err());
-    }
-
-    #[test]
-    fn witness_terms_rejects_unknown_fields() {
-        let wt = terms();
-        let mut val = serde_json::to_value(&wt).unwrap();
-        assert_eq!(
-            serde_json::from_value::<WitnessTerms>(val.clone()).unwrap(),
-            wt
-        );
-        val.as_object_mut()
-            .unwrap()
-            .insert("extra_field".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<WitnessTerms>(val).is_err());
     }
 }

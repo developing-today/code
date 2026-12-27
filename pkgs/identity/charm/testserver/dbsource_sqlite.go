@@ -1,5 +1,5 @@
-//go:build !libsql
-// +build !libsql
+//go:build sqlite
+// +build sqlite
 
 package testserver
 

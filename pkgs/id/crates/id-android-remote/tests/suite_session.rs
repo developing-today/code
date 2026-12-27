@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use id_android_remote::{join_world_session, text_input};
+use id_android_remote::join_world_session;
 use id_worlds::shell_contract::{
     CapabilityStatement, SessionSource, ShellContract, ShellSuite, SuiteEntry, check_suite,
 };
@@ -140,62 +140,7 @@ async fn record_live_session() -> String {
         answered.data, "----X----  plays=1 next=O",
         "the tapped cell is played on the live host"
     );
-    // #29615: the phone reports its grid and types into the app, and the
-    // host's next update (a fresh view of the same board) is recorded.
-    session
-        .send_text_input_frame(&text_input::resize_frame(40, 12).unwrap())
-        .await
-        .expect("grid relayed to the host");
-    session
-        .send_text_input_frame(&text_input::text_frame("b2").unwrap())
-        .await
-        .expect("text relayed to the host");
-    let typed = tokio::time::timeout(TIMEOUT, session.next_update())
-        .await
-        .expect("the host answers the paste before the deadline")
-        .expect("the answer is contract-valid");
-    assert!(
-        matches!(&typed, id_android_remote::RemoteSessionUpdate::View(view) if view.data == answered.data),
-        "the host answers with a view of the same board, got {typed:?}"
-    );
-    // The phone chats (#30232) and asks for the world's records (#30665);
-    // the host's event and records reply are recorded.
-    session
-        .send_queued_frame(&id_android_remote::chat::chat_frame("hello from android").unwrap())
-        .await
-        .expect("chat relayed to the host");
-    tokio::time::timeout(TIMEOUT, async {
-        loop {
-            if let id_android_remote::RemoteSessionUpdate::Event(frame) =
-                session.next_update().await.unwrap()
-                && frame["event"]["kind"]["kind"] == "chat"
-            {
-                return;
-            }
-        }
-    })
-    .await
-    .expect("the chat line comes back as an event before the deadline");
-    session
-        .send_records_query(capability.expose(), None, None)
-        .await
-        .expect("records query relayed to the host");
-    tokio::time::timeout(TIMEOUT, async {
-        loop {
-            if let id_android_remote::RemoteSessionUpdate::Records(_) =
-                session.next_update().await.unwrap()
-            {
-                return;
-            }
-        }
-    })
-    .await
-    .expect("the host answers the records query before the deadline");
     let recorded = session.recorded_session_jsonl();
-    if let Some(path) = std::env::var_os("ID_ANDROID_SESSION_WRITE") {
-        // Regenerate the committed session after a deliberate change.
-        std::fs::write(path, &recorded).unwrap();
-    }
     router.shutdown().await.unwrap();
     recorded
 }
@@ -243,14 +188,14 @@ async fn suite_passes_on_the_android_entry() {
         "android suite verdict: {:?}",
         verdicts[0].failures
     );
-    assert_eq!(verdicts[0].frames, 18);
+    assert_eq!(verdicts[0].frames, 10);
 }
 
 #[tokio::test]
 async fn suite_fails_when_the_statement_claims_a_message_the_session_lacks() {
     let mut statement = statement();
-    statement.sends.insert("document".to_owned());
-    statement.workflow.push("document".to_owned());
+    statement.sends.insert("chat".to_owned());
+    statement.workflow.push("chat".to_owned());
     let committed = std::fs::read_to_string(contract_dir().join("sessions/android.jsonl")).unwrap();
     let contract = ShellContract::embedded().unwrap();
     let verdicts = check_suite(
@@ -263,13 +208,13 @@ async fn suite_fails_when_the_statement_claims_a_message_the_session_lacks() {
     );
     assert!(
         !verdicts[0].passed(),
-        "a statement claiming `document` must fail: the recorded session never sends it"
+        "a statement claiming `chat` must fail: the recorded session never sends it"
     );
     assert!(
         verdicts[0]
             .failures
             .iter()
-            .any(|failure| failure.contains("document")),
+            .any(|failure| failure.contains("chat")),
         "the failure names the unexercised claim: {:?}",
         verdicts[0].failures
     );

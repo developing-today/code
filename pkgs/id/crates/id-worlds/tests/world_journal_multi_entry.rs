@@ -1,8 +1,3 @@
-//! ABI.md drift audit (2026-12-27T00:05:09Z, base `2662b5814ea5`, Refs #20792, Refs #20785):
-//! Audited line-by-line against `pkgs/id/examples/roc-world/ABI.md` and
-//! `pkgs/id/examples/roc-web-wasm/ABI.md`; pure safe Rust `WorldJournalAdmission`
-//! multi-entry test with zero FFI exports, `unsafe` blocks, or Roc host ABI drift.
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -16,9 +11,9 @@ use id_core::admission_gate::{
 use id_core::id_shape::HashProfile;
 use id_core::signed_envelope::{Body, Envelope, PayloadId, SUITE_ED25519};
 use id_store::admission::{
-    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal, OperationId,
-    OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook, PrepareInput,
-    Reauthorizer,
+    AdmissionPipeline, Annotation, HookId, MemoryOperationLedger, MemoryOutboxJournal,
+    OperationId, OperationLedger, OutboxEvent, OutboxHook, PrepareDecision, PrepareHook,
+    PrepareInput, Reauthorizer,
 };
 use id_worlds::world::JournalEntry;
 use id_worlds::world_store::{
@@ -132,17 +127,9 @@ fn sequential_five_entry_appends_persist_in_exact_order() {
         let payload = serde_json::to_vec(&sample_entry(pid)).unwrap();
         let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &alice, TENANT_A, payload);
         let out = admission
-            .admit_append(
-                &mut journal,
-                op(&format!("op-seq-{pid}")),
-                &env,
-                &ctx("alice", TENANT_A),
-            )
+            .admit_append(&mut journal, op(&format!("op-seq-{pid}")), &env, &ctx("alice", TENANT_A))
             .unwrap();
-        assert!(matches!(
-            out,
-            WorldJournalAdmissionOutcome::Committed { .. }
-        ));
+        assert!(matches!(out, WorldJournalAdmissionOutcome::Committed { .. }));
     }
 
     drop(journal);

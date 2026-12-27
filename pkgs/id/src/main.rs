@@ -97,11 +97,8 @@ fn resolve_log_level(
 /// stderr (before tracing starts) and logging continues without that
 /// piece rather than failing the process over its own logs.
 fn init_logging(filter: &str, config: &id::structured_logging::LogConfig) {
-    use id::structured_logging::{JsonTraceIds, LogFormat, Rfc3339TzTimer, SharedFileWriter};
-    use tracing_subscriber::{
-        Layer, Registry, fmt, fmt::format::JsonFields, layer::SubscriberExt,
-        util::SubscriberInitExt,
-    };
+    use id::structured_logging::{LogFormat, Rfc3339TzTimer, SharedFileWriter};
+    use tracing_subscriber::{Layer, Registry, fmt, layer::SubscriberExt, util::SubscriberInitExt};
 
     if config.tz_fell_back {
         eprintln!("warning: ID_LOG_TZ value not recognized; log timestamps use UTC");
@@ -113,9 +110,11 @@ fn init_logging(filter: &str, config: &id::structured_logging::LogConfig) {
 
     let console_layer: Box<dyn Layer<Registry> + Send + Sync> = match config.format {
         LogFormat::Json => fmt::layer()
-            .fmt_fields(JsonFields::new())
-            .event_format(JsonTraceIds::new(timer))
+            .json()
             .with_writer(std::io::stderr)
+            .with_timer(timer)
+            .with_current_span(true)
+            .with_span_list(true)
             .with_filter(tracing_subscriber::EnvFilter::new(filter))
             .boxed(),
         LogFormat::Text => fmt::layer()
@@ -134,9 +133,11 @@ fn init_logging(filter: &str, config: &id::structured_logging::LogConfig) {
                     let file_filter = config.file_filter_string(filter);
                     let layer: Box<dyn Layer<Registry> + Send + Sync> = match config.format {
                         LogFormat::Json => fmt::layer()
-                            .fmt_fields(JsonFields::new())
-                            .event_format(JsonTraceIds::new(timer))
+                            .json()
                             .with_writer(move || writer.clone())
+                            .with_timer(timer)
+                            .with_current_span(true)
+                            .with_span_list(true)
                             .with_ansi(false)
                             .with_filter(tracing_subscriber::EnvFilter::new(&file_filter))
                             .boxed(),
@@ -208,36 +209,6 @@ async fn main() -> Result<()> {
         .clone()
         .get_matches_from(id::cli::normalize_args(std::env::args_os()));
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
-
-    // The authorized local document collection is the only read scope.
-    // Do this before initializing a node or resolving any remote paths.
-    if let Some(Command::Cat {
-        document_store: Some(root),
-        document_key,
-        document_owner,
-        document_head,
-        sources,
-        ..
-    }) = cli.command.as_ref()
-    {
-        let [source] = sources.as_slice() else {
-            anyhow::bail!("provide exactly one document descriptor or signed name");
-        };
-        let public_key = document_key.as_deref().ok_or_else(|| anyhow::anyhow!("missing note owner"))?;
-        let bytes = id::graph::document::read(
-            root, source, document_owner.as_deref(), document_head.as_deref(), public_key,
-        )?;
-        std::io::Write::write_all(&mut std::io::stdout().lock(), &bytes)?;
-        return Ok(());
-    }
-
-    // Pure plans must not create a data root, initialize logging files or open
-    // a collection, even when a launcher supplies global ID options.
-    if let Some(Command::Graph(args)) = cli.command.as_ref()
-        && matches!(args.command, id::cli::graph::GraphCommand::Eval)
-    {
-        return id::graph::run_eval(args);
-    }
 
     // #2145: `--web-listen` conflicts only with an *explicitly-set*
     // `--bind`/`--port`; clap defaults must not count, so read the value
@@ -329,7 +300,6 @@ async fn main() -> Result<()> {
 
     match cli.command {
         None => run_repl(None).await,
-        Some(Command::Graph(args)) => id::graph::dispatch(*args).await,
         Some(Command::Repl { node }) => run_repl(node).await,
         Some(Command::Serve(args)) => {
             let id::cli::ServeArgs {
@@ -356,8 +326,6 @@ async fn main() -> Result<()> {
                 gallery_accept_publish,
                 registry_lists,
                 registry_keys,
-                journal_gossip_store,
-                journal_gossip_journals,
                 world,
                 world_admin_token,
                 world_module,
@@ -368,14 +336,12 @@ async fn main() -> Result<()> {
                 world_name,
                 world_ssh_port,
                 world_checkpoint_every,
-                world_min_tick_ms,
                 world_max_open,
                 world_max_sessions,
                 world_max_per_account,
                 world_storage_max_per_account,
                 world_idle_secs,
                 world_host,
-                world_member_read_replica_config,
                 world_partition,
                 world_boot_window_secs,
                 world_caps,
@@ -429,8 +395,6 @@ async fn main() -> Result<()> {
                 gallery_accept_publish,
                 registry_lists,
                 registry_keys,
-                journal_gossip_store,
-                journal_gossip_journals,
                 world,
                 world_admin_token,
                 world_module,
@@ -441,14 +405,12 @@ async fn main() -> Result<()> {
                 world_name,
                 world_ssh_port,
                 world_checkpoint_every,
-                world_min_tick_ms,
                 world_max_open,
                 world_max_sessions,
                 world_max_per_account,
                 world_storage_max_per_account,
                 world_idle_secs,
                 world_host,
-                world_member_read_replica_config,
                 world_partition,
                 world_boot_window_secs,
                 world_caps,
@@ -495,7 +457,6 @@ async fn main() -> Result<()> {
             no_default_topic,
             no_relay,
             no_mdns,
-            dht,
             node,
             abuse,
         }) => {
@@ -512,7 +473,6 @@ async fn main() -> Result<()> {
                 no_default_topic,
                 no_relay,
                 no_mdns,
-                dht,
                 abuse,
             };
             cmd_peers(node, options).await
@@ -571,25 +531,13 @@ async fn main() -> Result<()> {
         Some(Command::Hosted { json, command }) => {
             id::commands::cmd_hosted(cli.event_store, json, command).await
         }
-        Some(Command::Atlas { json, command }) => id::commands::cmd_atlas(json, command).await,
         Some(Command::WriterSets { json, command }) => {
             id::commands::cmd_writer_sets(cli.event_store, json, command).await
         }
         Some(Command::Compact {
             json,
             retain_recent,
-            redb,
-            data_dir,
-        }) => {
-            if redb {
-                id::commands::cmd_compact_redb(data_dir, json)
-            } else {
-                id::commands::cmd_compact(cli.event_store, json, retain_recent).await
-            }
-        }
-        Some(Command::Backup { command }) => id::commands::cmd_backup(command).await,
-        Some(Command::Restore(args)) => id::commands::cmd_restore(&args),
-        Some(Command::Instance { command }) => id::commands::cmd_instance(command),
+        }) => id::commands::cmd_compact(cli.event_store, json, retain_recent).await,
         Some(Command::Publish {
             world,
             listen,
@@ -662,18 +610,6 @@ async fn main() -> Result<()> {
         Some(Command::World(world_cmd)) => id::commands::cmd_world(*world_cmd).await,
         #[cfg(not(feature = "world-state"))]
         Some(Command::World(_)) => anyhow::bail!("this build has no world-state support"),
-        #[cfg(feature = "world-state")]
-        Some(Command::Join(args)) => {
-            id::commands::cmd_world(id::cli::WorldCommand::Join(args.into_world_join())).await
-        }
-        #[cfg(not(feature = "world-state"))]
-        Some(Command::Join(_)) => anyhow::bail!("this build has no world-state support"),
-        #[cfg(feature = "world-state")]
-        Some(Command::Share(args)) => {
-            id::commands::cmd_world(id::cli::WorldCommand::Invite(args.into_world_invite())).await
-        }
-        #[cfg(not(feature = "world-state"))]
-        Some(Command::Share(_)) => anyhow::bail!("this build has no world-state support"),
         Some(Command::MigrateTags) => cmd_migrate_tags().await,
         Some(Command::GetHash { hash, output }) => cmd_gethash(&hash, &output).await,
         Some(Command::Put {
@@ -706,7 +642,6 @@ async fn main() -> Result<()> {
             hash,
             name_only,
             no_relay,
-            ..
         }) => cmd_get_multi(sources, stdin, hash, name_only, true, no_relay).await,
         Some(Command::Find {
             queries,

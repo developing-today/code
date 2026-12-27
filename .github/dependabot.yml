@@ -30,12 +30,10 @@ updates:
       - "/pkgs/d1-gateway/worker"
       - "/pkgs/desktop-commander/worker"
       - "/pkgs/dot-bridge/site"
-      - "/pkgs/fleet/feature-flags"
       - "/pkgs/fleet/hosted-worker"
       - "/pkgs/github-ci/worker"
       - "/pkgs/hosted-primitives"
       - "/pkgs/id/browser"
-      - "/pkgs/id-explorer"
       - "/pkgs/identity/web"
       - "/pkgs/id/hosted-worker"
       - "/pkgs/id/tests/e2e_multiplatform"
@@ -45,7 +43,6 @@ updates:
       - "/pkgs/message-bridge/worker"
       - "/pkgs/pkarr-worker"
       - "/pkgs/pkarr-worker/gha-toolchain"
-      - "/pkgs/server-everything"
       - "/pkgs/web-gen-api-axum/end2end"
       - "/pkgs/web-gen-api/end2end"
       - "/pm-stack/console"
@@ -86,10 +83,8 @@ updates:
     # legitimate and rely on the #14496 gate + same-PR hash refresh, not
     # exclusion; bun2nix-generated dep sets (pkgs/id/*/bun.nix), which are
     # regenerated from bun.lock by tooling.
-    # Keep exclude-paths in place because Dependabot's security-update
-    # discovery can still select a lock-only directory and fail if its
-    # package.json is absent; pm-stack/voice-line-worker/** is excluded
-    # here because it is managed by the Bun ecosystem block below.
+    # because Dependabot's security-update discovery can still select a
+    # lock-only directory and then fail if its package.json is absent.
     exclude-paths:
       - "pkgs/cf/**"
       - "pkgs/grok-cli/**"
@@ -177,7 +172,6 @@ updates:
       - "/pkgs/fleet/drive-door"
       - "/pkgs/id/web"
       - "/pkgs/mcpx/plugin/opencode"
-      - "/pkgs/pm-search/worker"
       - "/pm-stack/aggregator"
       - "/pm-stack/dispatch"
       - "/pm-stack/dispatch-hosted"
@@ -221,12 +215,6 @@ updates:
       - dependency-name: "bevy_*"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
-      # accesskit must match the version bevy_a11y re-exports: id-native-shell
-      # builds AccessibilityNode from accesskit::Node, and a second accesskit
-      # in the lock breaks that From impl. Bump it with bevy, by hand.
-      - dependency-name: "accesskit"
-        update-types:
-          ["version-update:semver-minor", "version-update:semver-major"]
       # jni 0.x minors change the JNIEnv API that id-android-remote's
       # android_jni.rs calls, and nothing in PR CI compiles that file for an
       # Android target. Bump it by hand and check it with the id shell
@@ -244,10 +232,6 @@ updates:
       - dependency-name: "iroh-gossip"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
-      # Both versions pull in iroh-gossip 0.103, incompatible with the
-      # 0.101 Gossip type passed to iroh-docs and AutoDiscoveryGossip (#21640).
-      - dependency-name: "distributed-topic-tracker"
-        versions: ["0.3.7", "0.3.8"]
       # n0-mainline must move with iroh-mainline-address-lookup, which pins
       # it for tests/dht_testnet.rs. The same grouped bump (#19398) moved the
       # plain dev-dependency to 0.8, the version the renamed n0-mainline-08

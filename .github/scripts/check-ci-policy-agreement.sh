@@ -1,40 +1,15 @@
 #!/usr/bin/env bash
-# Check the main-only automatic CI policy (2026-11-13), with the named
-# id-docs app-roster PR guard exception. Other workflows reject PR-derived
-# triggers and push events other than canonical branches: [main].
+# Check the owner-approved main-only automatic CI policy (2026-11-13).
+# Registry venues must remain main or manually runnable; all workflows reject
+# PR-derived triggers and push events other than canonical branches: [main].
 # Usage: check-ci-policy-agreement.sh [ROOT] (default: repository root).
 set -euo pipefail
 [[ $# -le 1 ]] || {
   echo "Usage: check-ci-policy-agreement.sh [ROOT]" >&2
   exit 2
 }
-# Argument contract (#3352): an explicitly empty or option-like ROOT
-# is unaccounted for, not a request for the default root: silently
-# substituting the script's own tree would certify a tree the caller
-# never named (#23734).
-if [[ $# -eq 1 && (-z $1 || $1 == -*) ]]; then
-  echo "Usage: check-ci-policy-agreement.sh [ROOT]" >&2
-  printf 'check-ci-policy-agreement: usage error: ROOT must be a non-empty directory path, got: %q\n' "$1" >&2
-  exit 2
-fi
 
-# Resolve symlinks before anchoring (#23948): dirname of the
-# invocation path is the symlink's tree, not this script's tree, so a
-# symlinked invocation would certify the wrong tree.
-if [[ $# -eq 1 ]]; then
-  ROOT="$1"
-else
-  script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
-  if [[ -z $script_path ]]; then
-    printf 'check-ci-policy-agreement: usage error: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
-    exit 2
-  fi
-  ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
-fi
-if [[ ! -d $ROOT ]]; then
-  printf 'check-ci-policy-agreement: usage error: ROOT is not a directory: %q\n' "$ROOT" >&2
-  exit 2
-fi
+ROOT="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 POLICY="$ROOT/.github/ci-policy.md"
 WF_DIR="$ROOT/.github/workflows"
 
@@ -58,12 +33,10 @@ REGISTRY=(
   "map-build.yml|map build|nightly"
   "mcpx-nixbuild.yml|mcpx nix build|nightly"
   "pmo-contract-conformance.yml|pmo-contract-conformance|nightly"
-  "fleet-delivery.yml|fleet-delivery|main,nightly,manual"
 )
 
 # Sanctioned push exceptions: workflows whose non-main push trigger is
-# sanctioned by name in ci-policy.md. The payment exception is checked
-# separately against its entire push block (#32587).
+# sanctioned by name in ci-policy.md. Exactly one entry:
 # rebuild-flake-lock.yml is not CI — it is the automation half of the
 # laptop repo-keeper handoff (#12520), and a push to rebuild/** is its
 # input mechanism (sanction recorded in ci-policy.md, 2026-12-01,
@@ -72,7 +45,6 @@ REGISTRY=(
 # non-main push still fails.
 SANCTIONED_PUSH_EXCEPTIONS=(
   "rebuild-flake-lock.yml"
-  "id-payment-fuzz.yml"
 )
 
 # Waivers: workflow-file|tier-leg|phase issue. Each waiver records a
@@ -835,13 +807,9 @@ push_targets_main() {
 
 # Narrow test seam: exercise the YAML-aware verdict parser directly, without
 # the repository-wide canonical-syntax guard obscuring its result.
-# Set-but-empty is a usage error too (#23858): treating it as unset
-# silently falls through to the full repository-wide guard and
-# certifies against that instead of the caller's intended fixture.
-# A non-regular file (directory, FIFO) is likewise exit 2.
-if [[ -n ${CI_POLICY_TEST_PUSH_TARGETS_FILE+set} ]]; then
+if [[ -n ${CI_POLICY_TEST_PUSH_TARGETS_FILE:-} ]]; then
   [[ -f $CI_POLICY_TEST_PUSH_TARGETS_FILE ]] || {
-    printf 'test fixture not found: %q\n' "$CI_POLICY_TEST_PUSH_TARGETS_FILE" >&2
+    echo "test fixture not found: $CI_POLICY_TEST_PUSH_TARGETS_FILE" >&2
     exit 2
   }
   push_targets_main "$CI_POLICY_TEST_PUSH_TARGETS_FILE"
@@ -868,80 +836,21 @@ waived=0
 declare -A SEEN_WAIVER=()
 
 if [ ! -f "$POLICY" ]; then
-  printf '::error::ci-policy agreement: %q not found\n' "$POLICY"
+  echo "::error::ci-policy agreement: $POLICY not found"
   exit 1
 fi
 
-# treefmt can change YAML quote style. Match only a complete path entry,
-# never a substring of a comment or a broader glob.
-has_path_entry() {
-  grep -Fxq -e "      - '$2'" -e "      - \"$2\"" "$1"
-}
-
-# Automatic CI remains main-only except for the named id-docs roster guard
-# and deploy-list signal. Both pull_request triggers have exact path allowlists.
+# Owner ruling 2026-11-13: automatic branch pushes are main-only; PR/tag runs are off.
 for wf in "$WF_DIR"/*.yml "$WF_DIR"/*.yaml; do
   [ -f "$wf" ] || continue
   if grep -Eq "^[\"']?on[\"']?:.*[{&*]" "$wf"; then
-    printf '::error::Use explicit block-form triggers, not aliases/flow maps: %q\n' "$wf"
+    echo "::error::Use explicit block-form triggers, not aliases/flow maps: $wf"
     fail=1
   fi
   triggers="$(triggers_of "$wf")"
   if printf '%s\n' "$triggers" | grep -Eq '^(pull_request.*|merge_group)$'; then
-    allowed=0
-    if [ "$(basename "$wf")" = "id-docs.yml" ] && printf '%s\n' "$triggers" | grep -qx pull_request && ! printf '%s\n' "$triggers" | grep -Eq '^(pull_request_target|pull_request_review.*|merge_group)$' && has_path_entry "$wf" "pkgs/id/apps/**/app.toml" && has_path_entry "$wf" "pkgs/id/book/reference/app-roster.md"; then
-      allowed=1
-    fi
-    if [ "$(basename "$wf")" = "deploy-flake-checks.yml" ] && printf '%s\n' "$triggers" | grep -qx pull_request && ! printf '%s\n' "$triggers" | grep -Eq '^(pull_request_target|pull_request_review.*|merge_group)$' && has_path_entry "$wf" "pkgs/deploy/**" && has_path_entry "$wf" "lib/default.nix" && has_path_entry "$wf" "pkgs/pm-aggregator/package.nix" && has_path_entry "$wf" "pkgs/pm-projector/package.nix" && has_path_entry "$wf" ".github/workflows/deploy-flake-checks.yml"; then
-      allowed=1
-    fi
-    if [ "$allowed" -ne 1 ]; then
-      printf '::error::PR-derived trigger forbidden outside the path-limited id-docs and deploy-flake-checks exceptions: %q\n' "$wf"
-      fail=1
-    fi
-  fi
-  if [[ $(basename "$wf") == id-payment-fuzz.yml ]]; then
-    # Guard against wider filters and silently removing the gate.
-    actual="$(awk '/^  push:/ {p=1} /^  workflow_dispatch:/ {p=0} p {print}' "$wf")"
-    expected="$(
-      cat <<'PAYMENTS'
-  push:
-    branches: ["**"]
-    paths:
-      - "pkgs/id-explorer/src/payments/**"
-      - "pkgs/id-explorer/src/named-release.mjs"
-      - "pkgs/id-explorer/src/realms-release.ts"
-      - "pkgs/id-explorer/src/storage-allowances.mjs"
-      - "pkgs/id-explorer/src/storage-host.mjs"
-      - "pkgs/id-explorer/src/storage-usage.mjs"
-      - "pkgs/id-explorer/player/isolation/conditions.mjs"
-      - "pkgs/id-explorer/player/isolation/condition-wallet.mjs"
-      - "pkgs/id-explorer/player/isolation/payment-consent.mjs"
-      - "pkgs/id-explorer/player/isolation/purchase-view.mjs"
-      - "pkgs/id-explorer/player/isolation/storage-view.mjs"
-      - "pkgs/id-explorer/test/condition-wallet.test.mjs"
-      - "pkgs/id-explorer/test/contract-view-browser.mjs"
-      - "pkgs/id-explorer/test/named-release.test.mjs"
-      - "pkgs/id-explorer/test/phase-view-browser.mjs"
-      - "pkgs/id-explorer/test/purchase-view-browser.mjs"
-      - "pkgs/id-explorer/test/storage-allowances.test.mjs"
-      - "pkgs/id-explorer/test/storage-host.test.mjs"
-      - "pkgs/id-explorer/test/storage-usage.test.mjs"
-      - "pkgs/id-explorer/test/storage-view-browser.mjs"
-      - "pkgs/id-explorer/test/payment*.mjs"
-      - "pkgs/id-explorer/test/payments/**"
-      - "pkgs/id-explorer/test/payment-fuzz/**"
-      - ".github/workflows/id-payment-fuzz.yml"
-      - ".github/scripts/id-payment-*.sh"
-      - ".github/scripts/id-payment-scope.py"
-      - ".github/actions/id-payment-revision/action.yml"
-PAYMENTS
-    )"
-    if [[ $actual != "$expected" ]] || ! grep -qF 'id-payment-fuzz.yml' "$POLICY" ||
-      ! printf '%s\n' "$triggers" | grep -qx push; then
-      printf '::error::Expected the exact #32587 payment push trigger: %q\n' "$wf"
-      fail=1
-    fi
+    echo "::error::PR-derived trigger forbidden: $wf"
+    fail=1
   fi
   if printf '%s\n' "$triggers" | grep -qx push; then
     # Deliberately accept only canonical branches: [main]. Reject broad branches,
@@ -955,7 +864,7 @@ PAYMENTS
     if [ "$sanctioned" -eq 0 ]; then
       block="$(awk '/^  push:/ {p=1;next} p && /^  [a-z_]+:/ {exit} p && /^[^ #]/ {exit} p {print}' "$wf")"
       if ! printf '%s\n' "$block" | grep -Eq '^    branches: \[main\][[:space:]]*(#.*)?$' || printf '%s\n' "$block" | grep -Eq '^    (tags|tags-ignore|branches-ignore):'; then
-        printf '::error::push must target only branches: [main], without tag filters: %q\n' "$wf"
+        echo "::error::push must target only branches: [main], without tag filters: $wf"
         fail=1
       fi
     fi

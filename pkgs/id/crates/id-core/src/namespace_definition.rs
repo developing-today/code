@@ -1,5 +1,3 @@
-//! Local namespace registry record and the two-core constraint.
-//!
 //! Local namespace registry record and the two-core constraint (slice
 //! A9116-registry-record, issue #10243; parent #9116; design
 //! `part-a-addressing/versioned-design.md` section A-9116.1, statements
@@ -71,10 +69,6 @@
 //!   is not curable by a ceiling: it waits for a reader built for
 //!   that record version, and the [`UnresolvedReason`] says which
 //!   kind of wait it is.
-//! - A reader that supplies handler support through
-//!   [`NamespaceDefinition::read_with_handler_support`] also keeps an
-//!   unknown handler unresolved and byte-preserved. Installing that
-//!   handler lets the caller retry the record without losing it.
 //!
 //! The crate-root export of this module belongs to slice 9110-02; until
 //! that lands the integration test includes it, and the modules it uses,
@@ -87,9 +81,7 @@ use crate::array_address::ArrayAddress;
 use crate::canonical_cbor::{CborError, Value, decode_canonical, encode_canonical};
 use crate::id_shape::{ContentId, IdShape};
 
-/// The record version this module reads and writes.
-///
-/// Version 2 added
+/// The record version this module reads and writes. Version 2 added
 /// the required `store_profile` field (#18871); version-1 records are
 /// not silently upgraded — under the reader contract below they are
 /// unresolved for this reader, exactly like any other version it does
@@ -98,9 +90,7 @@ pub const RECORD_VERSION: u64 = 2;
 
 /// The store profiles a namespace may bind, by the `resource_id` of
 /// the profile declared in `id-store`'s port adapter (`redb`,
-/// `turso-libsql-http`) plus the browser store (`indexeddb`).
-///
-/// A
+/// `turso-libsql-http`) plus the browser store (`indexeddb`). A
 /// definition naming anything else is refused: there is no silent
 /// default engine (#18871).
 pub const KNOWN_STORE_PROFILES: &[&str] = &["indexeddb", "redb", "turso-libsql-http"];
@@ -571,11 +561,6 @@ impl NamespaceDefinition {
         }
     }
 
-    /// Hands `address` on only when it is on this namespace's core.
-    ///
-    /// # Errors
-    ///
-    /// [`NamespaceError::CoreMismatch`] for an address on the other core.
     pub fn admit(&self, address: CoreAddress) -> Result<CoreAddress, NamespaceError> {
         if address.core() == self.core {
             Ok(address)
@@ -715,21 +700,6 @@ impl NamespaceDefinition {
         bytes: &[u8],
         schema_ceiling: u64,
     ) -> Result<RecordRead, NamespaceError> {
-        Self::read_with_handler_support(bytes, schema_ceiling, |_, _| true)
-    }
-
-    /// Reads a record while resolving only handler schemas the caller
-    /// can enforce. A record whose handler is unavailable remains
-    /// unresolved, with its original bytes preserved for a later retry.
-    ///
-    /// # Errors
-    ///
-    /// Corruption as in [`NamespaceDefinition::read`].
-    pub fn read_with_handler_support(
-        bytes: &[u8],
-        schema_ceiling: u64,
-        handler_supported: impl Fn(&Token, u64) -> bool,
-    ) -> Result<RecordRead, NamespaceError> {
         let value = decode_canonical(bytes)?;
         // The record version binds first: a record from a newer
         // record format is unresolved without its fields being
@@ -739,14 +709,14 @@ impl NamespaceDefinition {
                 (Value::Text(name), Value::UInt(version)) if name.as_str() == "v" => Some(*version),
                 _ => None,
             });
-            if let Some(version) = version
-                && version != RECORD_VERSION
-            {
-                return Ok(RecordRead::Unresolved(UnresolvedRecord {
-                    namespace: extract_namespace(&value),
-                    reason: UnresolvedReason::RecordVersion { version },
-                    raw: bytes.to_vec(),
-                }));
+            if let Some(version) = version {
+                if version != RECORD_VERSION {
+                    return Ok(RecordRead::Unresolved(UnresolvedRecord {
+                        namespace: extract_namespace(&value),
+                        reason: UnresolvedReason::RecordVersion { version },
+                        raw: bytes.to_vec(),
+                    }));
+                }
             }
         }
         let definition = Self::from_value(&value)?;
@@ -756,13 +726,6 @@ impl NamespaceDefinition {
                 reason: UnresolvedReason::SchemaVersion {
                     version: definition.schema_version,
                 },
-                raw: bytes.to_vec(),
-            }));
-        }
-        if !handler_supported(&definition.handler, definition.schema_version) {
-            return Ok(RecordRead::Unresolved(UnresolvedRecord {
-                namespace: Some(definition.namespace),
-                reason: UnresolvedReason::UnknownHandler,
                 raw: bytes.to_vec(),
             }));
         }
@@ -777,17 +740,17 @@ fn extract_namespace(value: &Value) -> Option<NamespaceId> {
         return None;
     };
     for (key, field) in entries {
-        if let (Value::Text(name), Value::Text(namespace)) = (key, field)
-            && name.as_str() == "namespace"
-        {
-            return NamespaceId::new(namespace.clone()).ok();
+        if let (Value::Text(name), Value::Text(namespace)) = (key, field) {
+            if name.as_str() == "namespace" {
+                return NamespaceId::new(namespace.clone()).ok();
+            }
         }
     }
     None
 }
 
-/// Why a record is unresolved: a record version, handler schema or
-/// handler that this reader does not support.
+/// Why a record is unresolved: which version, of the two the
+/// contract binds, this reader does not know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnresolvedReason {
     /// The record's own version (`v`) is not this reader's
@@ -803,9 +766,6 @@ pub enum UnresolvedReason {
         /// The schema version found.
         version: u64,
     },
-    /// The handler is not installed in this reader. Installing a
-    /// handler with support for the record's schema allows retry.
-    UnknownHandler,
 }
 
 /// A record a reader met but cannot resolve yet, with its bytes
@@ -822,7 +782,7 @@ impl UnresolvedRecord {
     /// The namespace the record names, when its map carries a
     /// well-formed one.
     #[must_use]
-    pub const fn namespace(&self) -> Option<&NamespaceId> {
+    pub fn namespace(&self) -> Option<&NamespaceId> {
         self.namespace.as_ref()
     }
 
@@ -851,9 +811,7 @@ pub enum RecordRead {
 }
 
 /// One row of a registry listing: a definition this reader
-/// resolves, or a record it holds unresolved.
-///
-/// A listing is where
+/// resolves, or a record it holds unresolved. A listing is where
 /// an unresolved record is *present* — resolution is where it is
 /// (for now) absent, and neither surface calls it corrupt.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -952,27 +910,7 @@ impl LocalRegistry {
         bytes: &[u8],
         schema_ceiling: u64,
     ) -> Result<RecordRead, NamespaceError> {
-        self.admit_record_with_handler_support(bytes, schema_ceiling, |_, _| true)
-    }
-
-    /// Admits a record only when this reader can enforce its handler
-    /// schema. Unsupported handlers remain byte-preserved in listings.
-    ///
-    /// # Errors
-    ///
-    /// Corruption or a duplicate resolved namespace, as for
-    /// [`LocalRegistry::admit_record`].
-    pub fn admit_record_with_handler_support(
-        &mut self,
-        bytes: &[u8],
-        schema_ceiling: u64,
-        handler_supported: impl Fn(&Token, u64) -> bool,
-    ) -> Result<RecordRead, NamespaceError> {
-        match NamespaceDefinition::read_with_handler_support(
-            bytes,
-            schema_ceiling,
-            handler_supported,
-        )? {
+        match NamespaceDefinition::read_with_schema_ceiling(bytes, schema_ceiling)? {
             RecordRead::Resolved(definition) => {
                 self.define(definition.clone())?;
                 Ok(RecordRead::Resolved(definition))
@@ -1010,25 +948,10 @@ impl LocalRegistry {
     /// (its bytes are not silently dropped), and a record-version
     /// hold is never curable here.
     pub fn retry_unresolved(&mut self, schema_ceiling: u64) -> Vec<NamespaceId> {
-        self.retry_unresolved_with_handler_support(schema_ceiling, |_, _| true)
-    }
-
-    /// Retries held records with the handler support available after an
-    /// upgrade. A record remains held until both its schema and handler
-    /// are supported; bytes are never discarded on a failed retry.
-    pub fn retry_unresolved_with_handler_support(
-        &mut self,
-        schema_ceiling: u64,
-        handler_supported: impl Fn(&Token, u64) -> bool,
-    ) -> Vec<NamespaceId> {
         let held = std::mem::take(&mut self.unresolved);
         let mut resolved_names = Vec::new();
         for record in held {
-            match NamespaceDefinition::read_with_handler_support(
-                &record.raw,
-                schema_ceiling,
-                &handler_supported,
-            ) {
+            match NamespaceDefinition::read_with_schema_ceiling(&record.raw, schema_ceiling) {
                 Ok(RecordRead::Resolved(definition))
                     if !self.definitions.contains_key(&definition.namespace) =>
                 {
@@ -1037,7 +960,6 @@ impl LocalRegistry {
                     // a duplicate: the insert cannot fail.
                     let _ = self.define(definition);
                 }
-                Ok(RecordRead::Unresolved(unresolved)) => self.unresolved.push(unresolved),
                 _ => self.unresolved.push(record),
             }
         }

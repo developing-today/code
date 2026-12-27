@@ -2131,15 +2131,59 @@ fn tiers_all_from_lists(entries: &[(GhApp, Vec<String>)]) -> Vec<TokenSource> {
 /// through the rotation. Only a LEADING `--raw` is ours: later
 /// positions belong to `gh` (its own `--raw-field` family lives
 /// further along the command line, never first).
+fn raw_args(args: &[String], raw_env: bool) -> Option<Vec<String>> {
+    if args.first().is_some_and(|a| a == "--raw") {
+        return Some(args[1..].to_vec());
+    }
+    if raw_env {
+        return Some(args.to_vec());
+    }
+    None
+}
+
+/// Raw mode: exec the real `gh` with the caller's ambient
+/// environment untouched — no token resolved, none injected, no
+/// failover. Stdio is inherited (not captured) so interactive
+/// `gh` behaves exactly as it does unwrapped; the exit code is
+/// the child's own. The one deliberate exception to "untouched"
+/// is the shim recursion guard (SHIM_GUARD_ENV): without it a
+/// PATH `gh` that is the gh-fleet shim re-enters fleet instead
+/// of reaching the pristine gh raw mode promises (#14650).
+fn run_raw(gh_bin: &str, args: &[String]) -> i32 {
+    match Command::new(gh_bin)
+        .args(args)
+        .env(SHIM_GUARD_ENV, "1")
+        .stdin(Stdio::inherit())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+    {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("fleet gh --raw: {}", spawn_failure_message(gh_bin, &e));
+            EXIT_UNRESOLVED
+        }
+    }
+}
+
+fn closure_binding(
+    initialize: impl FnOnce() -> Result<Option<String>, String>,
+) -> gh_closure::Binding {
+    let resolved_session_id = match initialize() {
+        Ok(id) => id,
+        Err(error) => {
+            eprintln!("fleet gh: {error}; closure record will omit the session id");
+            return gh_closure::Binding::from_failed_session_resolution();
+        }
+    };
+    gh_closure::Binding::from_resolved_session_id(resolved_session_id)
+}
+
 // ---------------------------------------------------------------------------
 // `fleet git-credential` — the git credential helper (code#16577), in
 // the `git_credential` submodule (split for the production-line guard,
 // #16255 slice 14). Re-exported so existing paths are unchanged.
 // ---------------------------------------------------------------------------
-mod closures;
-use closures::closure_binding;
-mod raw;
-use raw::{raw_args, run_raw};
 
 mod git_credential;
 
@@ -2211,7 +2255,7 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
         };
     }
     if args.first().is_some_and(|a| a == "closures") {
-        return closures::run_closures(&args[1..]);
+        return run_closures(&args[1..]);
     }
     // Sync verbs (#10973, step 2.2 of #9016): strictly-parsed typed
     // verbs that rewrite to the canonical gh call. The rewrite is
@@ -2450,6 +2494,34 @@ pub fn run(config: &Config, args: &[String]) -> i32 {
     code
 }
 
+/// `fleet gh closures [<item>]`: print closure records, one JSON
+/// object per line, optionally only those for one item number.
+fn run_closures(tail: &[String]) -> i32 {
+    if tail.len() == 1 && matches!(tail[0].as_str(), "--help" | "-h") {
+        println!("{CLOSURES_USAGE}");
+        return EXIT_OK;
+    }
+    if tail.len() > 1 {
+        return usage_error(&format!(
+            "unexpected argument '{}' for 'fleet gh closures'",
+            tail[1]
+        ));
+    }
+    let log = match std::fs::read_to_string(gh_closure::log_path()) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => {
+            eprintln!("fleet gh closures: cannot read the closure log: {e}");
+            return EXIT_UNRESOLVED;
+        }
+    };
+    let item = tail.first().map(|s| s.trim_start_matches('#'));
+    for r in gh_closure::query(&log, item) {
+        println!("{r}");
+    }
+    EXIT_OK
+}
+
 // ---------------------------------------------------------------------------
 // Cache flags + `cache-serve` / `cache-status` (code#10742), in the
 // `cache_serve` submodule (split for the production-line guard,
@@ -2514,32 +2586,6 @@ mod tests {
     }
 
     use super::*;
-
-    /// Run one ignored test in a fresh process with an explicit
-    /// environment. Tests must not mutate this parallel test process:
-    /// other threads may read the environment while the harness runs.
-    fn run_isolated_test(test_name: &str, env: &[(&str, Option<&str>)]) {
-        let executable = std::env::current_exe().expect("resolve current test executable");
-        let mut command = Command::new(executable);
-        command.args(["--exact", test_name, "--ignored"]);
-        for (key, value) in env {
-            match value {
-                Some(value) => {
-                    command.env(key, value);
-                }
-                None => {
-                    command.env_remove(key);
-                }
-            }
-        }
-        let output = command.output().expect("run isolated test process");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success() && stdout.contains(&format!("test {test_name} ... ok")),
-            "isolated test {test_name} did not run successfully; stdout:\n{stdout}\nstderr:\n{stderr}"
-        );
-    }
 
     // oracle: GitHub's refusal strings as observed in fleet logs
     // (code#1408's "Resource not accessible by personal access
@@ -2979,44 +3025,27 @@ mod tests {
 
     // oracle: code#10311 ask (a) — the persistent `[gh] order` /
     // `[gh.owners]` settings drive the rotation, and the
-    // `FLEET_GH_*` env variables stay per-process overrides. Each
-    // environment case runs in a child configured before startup, so
-    // the parallel test process never mutates its shared environment.
+    // `FLEET_GH_*` env variables stay per-process overrides.
+    // This is the only gh test that touches those env variables;
+    // no other test in this binary reads them, so the
+    // set/restore here cannot race a concurrent reader.
     #[test]
     fn rotation_reads_persistent_config_with_env_override() {
-        const ENV_KEYS: [(&str, Option<&str>); 4] = [
-            ("FLEET_GH_ORDER", None),
-            ("FLEET_GH_APP_OWNERS", None),
-            ("FLEET_GH_DEVTODAY_OWNERS", None),
-            ("FLEET_GH_BACKUP_OWNERS", None),
-        ];
-        run_isolated_test(
-            "gh::tests::rotation_uses_persistent_config_without_env_overrides",
-            &ENV_KEYS,
-        );
-        run_isolated_test(
-            "gh::tests::rotation_honors_order_env_override",
-            &[
-                ENV_KEYS[1],
-                ENV_KEYS[2],
-                ENV_KEYS[3],
-                ("FLEET_GH_ORDER", Some("personal")),
-            ],
-        );
-        run_isolated_test(
-            "gh::tests::rotation_honors_backup_owner_env_override",
-            &[
-                ENV_KEYS[0],
-                ENV_KEYS[1],
-                ENV_KEYS[2],
-                ("FLEET_GH_BACKUP_OWNERS", Some("dezren39")),
-            ],
-        );
-    }
-
-    #[test]
-    #[ignore = "invoked in a process with environment configured before startup"]
-    fn rotation_uses_persistent_config_without_env_overrides() {
+        // SAFETY: this is the only test in the binary that reads
+        // these variables (all other rotation tests drive
+        // `rotation_with` with explicit inputs), so no concurrent
+        // reader can observe the transient values.
+        unsafe fn scrub(k: &str) {
+            unsafe { std::env::remove_var(k) };
+        }
+        for k in [
+            "FLEET_GH_ORDER",
+            "FLEET_GH_APP_OWNERS",
+            "FLEET_GH_DEVTODAY_OWNERS",
+            "FLEET_GH_BACKUP_OWNERS",
+        ] {
+            unsafe { scrub(k) };
+        }
         let mut config = Config::default();
         config.gh.order = Some(vec!["app:dezren39".to_string(), "personal".to_string()]);
         config
@@ -3031,25 +3060,23 @@ mod tests {
                 TokenSource::Personal,
             ]
         );
+        unsafe { std::env::set_var("FLEET_GH_ORDER", "personal") };
+        assert_eq!(rotation(&[], &config), vec![TokenSource::Personal]);
+        unsafe { std::env::remove_var("FLEET_GH_ORDER") };
         let owners = Owners::from_config(&config);
         assert_eq!(owners.backup, Some(vec!["layercloud".to_string()]));
         assert_eq!(owners.fleet, None);
-    }
-
-    #[test]
-    #[ignore = "invoked in a process with environment configured before startup"]
-    fn rotation_honors_order_env_override() {
-        let mut config = Config::default();
-        config.gh.order = Some(vec!["app:dezren39".to_string(), "personal".to_string()]);
-        assert_eq!(rotation(&[], &config), vec![TokenSource::Personal]);
-    }
-
-    #[test]
-    #[ignore = "invoked in a process with environment configured before startup"]
-    fn rotation_honors_backup_owner_env_override() {
-        let config = Config::default();
+        unsafe { std::env::set_var("FLEET_GH_BACKUP_OWNERS", "dezren39") };
         let owners = Owners::from_config(&config);
         assert_eq!(owners.backup, Some(vec!["dezren39".to_string()]));
+        for k in [
+            "FLEET_GH_ORDER",
+            "FLEET_GH_APP_OWNERS",
+            "FLEET_GH_DEVTODAY_OWNERS",
+            "FLEET_GH_BACKUP_OWNERS",
+        ] {
+            unsafe { scrub(k) };
+        }
     }
 
     #[test]
@@ -3731,15 +3758,11 @@ mod tests {
     // (or a second line at all) means the guard was not set.
     #[test]
     fn run_gh_once_does_not_reenter_fleet_through_the_shim() {
-        run_isolated_test(
-            "gh::tests::run_gh_once_does_not_reenter_fleet_through_the_shim_isolated",
-            &[(SHIM_GUARD_ENV, None)],
-        );
-    }
-
-    #[test]
-    #[ignore = "invoked with the shim guard removed before process startup"]
-    fn run_gh_once_does_not_reenter_fleet_through_the_shim_isolated() {
+        // The guard must start absent from the ambient environment,
+        // or the child would inherit it and the test could not tell
+        // whether run_gh_once set it. Nothing else in this crate
+        // reads the variable, so clearing it cannot race a reader.
+        unsafe { std::env::remove_var(SHIM_GUARD_ENV) };
         let (dir, shim) = shim_world("once");
         let log = format!("{dir}/calls.log");
         let args: Vec<String> = ["issue", "list"].iter().map(|s| s.to_string()).collect();
@@ -3767,15 +3790,7 @@ mod tests {
     // captured output) is the evidence.
     #[test]
     fn run_raw_does_not_reenter_fleet_through_the_shim() {
-        run_isolated_test(
-            "gh::tests::run_raw_does_not_reenter_fleet_through_the_shim_isolated",
-            &[(SHIM_GUARD_ENV, None)],
-        );
-    }
-
-    #[test]
-    #[ignore = "invoked with the shim guard removed before process startup"]
-    fn run_raw_does_not_reenter_fleet_through_the_shim_isolated() {
+        unsafe { std::env::remove_var(SHIM_GUARD_ENV) };
         let (dir, shim) = shim_world("raw");
         let log = format!("{dir}/calls.log");
         let args: Vec<String> = ["issue", "list"].iter().map(|s| s.to_string()).collect();

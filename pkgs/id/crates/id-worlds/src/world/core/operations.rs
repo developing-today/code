@@ -284,7 +284,7 @@ impl WorldCore {
             crate::world_caps::MAX_BLOBS
         );
         ensure!(
-            self.blob_bytes().saturating_add(data_len) <= crate::world_caps::MAX_BLOB_TOTAL_BYTES,
+            self.blob_bytes() + data_len <= crate::world_caps::MAX_BLOB_TOTAL_BYTES,
             "blob set would exceed {} total bytes",
             crate::world_caps::MAX_BLOB_TOTAL_BYTES
         );
@@ -1926,12 +1926,12 @@ impl WorldCore {
 
     pub(super) fn restore_admin_history(
         &mut self,
-        mut events: Vec<WorldEvent>,
-        mut complete: bool,
+        events: Vec<WorldEvent>,
+        complete: bool,
         sequence: u64,
     ) -> Result<()> {
         ensure!(
-            events.len() <= MAX_ADMIN_HISTORY_EVENTS,
+            events.len() <= self.limits.retained_events.min(MAX_ADMIN_HISTORY_EVENTS),
             "checkpoint admin history exceeds its event bound"
         );
         ensure!(
@@ -1979,27 +1979,17 @@ impl WorldCore {
                     .is_some_and(|event| event.sequence == 1),
             "complete checkpoint admin history does not start at sequence 1"
         );
-
-        let retained_events = self.limits.retained_events.min(MAX_ADMIN_HISTORY_EVENTS);
-        let trim_count = events.len().saturating_sub(retained_events);
-        if trim_count > 0 {
-            events.drain(..trim_count);
-            complete = false;
-        }
         self.admin_history_ledger = AdminHistoryByteLedger::rebuild(&events);
         self.admin_history = events.into();
         self.admin_history_complete = complete;
         Ok(())
     }
 
-    /// Return the current bounded snapshot after validating join scope and
-    /// remaining committed-action budget. Reading does not spend a use, but
-    /// an exhausted capability cannot open a new snapshot. Its events are the
-    /// viewer's projection: no chat without `chat` or `history`, and no
-    /// install seeds (#240).
+    /// Return the current bounded snapshot after validating join scope. Its
+    /// events are the viewer's projection: no chat without `chat` or
+    /// `history`, and no install seeds (#240).
     pub fn snapshot(&self, token: &JoinCapability) -> Result<WorldSnapshot> {
         let participant_id = self.authorize(token, WorldScopes::JOIN)?;
-        self.ensure_uses_left(participant_id)?;
         Ok(self.snapshot_unchecked(self.viewer_scopes(participant_id)))
     }
 
@@ -2012,12 +2002,8 @@ impl WorldCore {
         token: &JoinCapability,
         event: &WorldEvent,
     ) -> Result<Option<WorldEvent>> {
-        Ok(project_event_for(self.projection_scopes(token)?, event))
-    }
-
-    pub(crate) fn projection_scopes(&self, token: &JoinCapability) -> Result<WorldScopes> {
         let participant_id = self.authorize(token, WorldScopes::JOIN)?;
-        Ok(self.viewer_scopes(participant_id))
+        Ok(project_event_for(self.viewer_scopes(participant_id), event))
     }
 
     pub(crate) fn viewer_scopes(&self, participant_id: u64) -> WorldScopes {
@@ -2154,105 +2140,6 @@ impl WorldCore {
             replica: self.replica_mode.then_some(ReplicaFreshness {
                 verified_through_sequence: self.sequence,
             }),
-        }
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod proptests {
-    use super::*;
-    use proptest::prelude::*;
-
-    fn valid_kv_key_strategy() -> impl Strategy<Value = String> {
-        "[a-z0-9_.-]{1,64}"
-    }
-
-    fn non_blank_ascii_strategy(max_len: usize) -> impl Strategy<Value = String> {
-        prop::collection::vec(b'!'..=b'~', 1..=max_len)
-            .prop_map(|bytes| String::from_utf8(bytes).unwrap())
-    }
-
-    proptest! {
-        #[test]
-        fn prop_prepare_chat_and_notification_preserve_bounds_and_sequence(
-            text in non_blank_ascii_strategy(64),
-            extra in 1usize..=64,
-        ) {
-            let limits = WorldLimits::default();
-            let core = WorldCore::new("proptest-ops", limits.clone()).unwrap();
-
-            let chat = core.prepare_system_chat(&text).unwrap();
-            prop_assert_eq!(chat.participant_id, 0);
-            prop_assert_eq!(chat.sequence, core.current_sequence() + 1);
-            prop_assert!(matches!(chat.kind, WorldEventKind::Chat(_)));
-
-            let note = core.prepare_notification(&text).unwrap();
-            prop_assert_eq!(note.participant_id, 0);
-            prop_assert_eq!(note.sequence, core.current_sequence() + 1);
-            prop_assert!(matches!(note.kind, WorldEventKind::Notification { .. }), "expected a notification event");
-
-            let oversized = "a".repeat(limits.chat_bytes + extra);
-            prop_assert!(core.prepare_system_chat(&oversized).is_err());
-            prop_assert!(core.prepare_notification(&oversized).is_err());
-            prop_assert!(core.prepare_system_chat("   \t\n  ").is_err());
-            prop_assert!(core.prepare_notification("   \t\n  ").is_err());
-        }
-
-        #[test]
-        fn prop_check_notify_enforces_burst_limit_and_recovers_after_window(
-            epoch_ms in 1_000u64..1_000_000u64,
-            text in non_blank_ascii_strategy(32),
-        ) {
-            let clock = Arc::new(ManualClock::new(epoch_ms));
-            let mut core = WorldCore::new_with_clock(
-                "proptest-notify",
-                WorldLimits::default(),
-                clock.clone(),
-            )
-            .unwrap();
-
-            for _ in 0..crate::world_caps::MAX_NOTIFY_BURST {
-                prop_assert!(core.check_notify(&text).is_ok());
-                core.note_notify_attempt();
-            }
-            prop_assert!(core.check_notify(&text).is_err());
-
-            clock.advance(crate::world_caps::NOTIFY_RATE_WINDOW_MS);
-            prop_assert!(core.check_notify(&text).is_ok());
-        }
-
-        #[test]
-        fn prop_check_kv_set_enforces_value_budget_and_key_validity(
-            key in valid_kv_key_strategy(),
-            value_len in 0usize..=crate::world_caps::MAX_KV_VALUE_BYTES,
-            extra in 1usize..=64,
-        ) {
-            let core = WorldCore::new("proptest-kv", WorldLimits::default()).unwrap();
-            prop_assert_eq!(core.kv_bytes(), 0);
-            prop_assert!(core.check_kv_set(&key, value_len).is_ok());
-            prop_assert!(
-                core.check_kv_set(&key, crate::world_caps::MAX_KV_VALUE_BYTES + extra)
-                    .is_err()
-            );
-            prop_assert!(core.check_kv_set("", value_len).is_err());
-        }
-
-        #[test]
-        fn prop_check_blob_put_enforces_hash_and_size_bounds(
-            payload in prop::collection::vec(any::<u8>(), 0..=128),
-            data_len in 0usize..=crate::world_caps::MAX_BLOB_BYTES,
-            extra in 1usize..=64,
-        ) {
-            let core = WorldCore::new("proptest-blob", WorldLimits::default()).unwrap();
-            let hash = crate::world::util::blob_id(&payload);
-            prop_assert_eq!(core.blob_bytes(), 0);
-            prop_assert!(core.check_blob_put(&hash, data_len).is_ok());
-            prop_assert!(
-                core.check_blob_put(&hash, crate::world_caps::MAX_BLOB_BYTES + extra)
-                    .is_err()
-            );
-            prop_assert!(core.check_blob_put("not-a-valid-hash", 4).is_err());
         }
     }
 }

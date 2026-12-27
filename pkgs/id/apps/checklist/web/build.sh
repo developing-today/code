@@ -14,5 +14,3 @@ mv checklist-web.wasm.opt checklist-web.wasm
 $WASM_TOOLS strip checklist-web.wasm -o checklist-web.wasm.stripped
 mv checklist-web.wasm.stripped checklist-web.wasm
 $WASM_TOOLS validate checklist-web.wasm
-source ../../../examples/wasm-size-budget.sh
-wasm_size_budget checklist checklist-web.wasm

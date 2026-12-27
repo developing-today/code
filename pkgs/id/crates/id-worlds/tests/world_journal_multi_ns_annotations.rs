@@ -1,12 +1,7 @@
-// ABI scope: pure Rust id-worlds journal multi-namespace annotations admission test.
-// Outside the Wasm32 guest FFI boundaries in `pkgs/id/examples/roc-world/ABI.md`
-// (Plaza ABI v1) and `pkgs/id/examples/roc-web-wasm/ABI.md` (Web Wasm ABI v1);
-// defines no FFI exports, host shims, or Roc platform bindings.
-
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -103,16 +98,10 @@ struct NsPrep {
     val: Vec<u8>,
 }
 impl PrepareHook for NsPrep {
-    fn id(&self) -> &HookId {
-        &self.id
-    }
-    fn namespace(&self) -> &str {
-        &self.ns
-    }
+    fn id(&self) -> &HookId { &self.id }
+    fn namespace(&self) -> &str { &self.ns }
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
-        PrepareDecision::Annotate(vec![
-            Annotation::new(self.ns.clone(), "k", self.val.clone()).unwrap(),
-        ])
+        PrepareDecision::Annotate(vec![Annotation::new(self.ns.clone(), "k", self.val.clone()).unwrap()])
     }
 }
 
@@ -127,29 +116,12 @@ fn world_journal_preserves_multi_namespace_prepare_annotations() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(NsPrep {
-        id: HookId::new("ns1").unwrap(),
-        ns: "auth".to_string(),
-        val: b"a".to_vec(),
-    }));
-    pipeline.register_prepare(Arc::new(NsPrep {
-        id: HookId::new("ns2").unwrap(),
-        ns: "audit".to_string(),
-        val: b"b".to_vec(),
-    }));
+    pipeline.register_prepare(Arc::new(NsPrep { id: HookId::new("ns1").unwrap(), ns: "auth".to_string(), val: b"a".to_vec() }));
+    pipeline.register_prepare(Arc::new(NsPrep { id: HookId::new("ns2").unwrap(), ns: "audit".to_string(), val: b"b".to_vec() }));
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(
-        WORLD_JOURNAL_DOMAIN,
-        "alice",
-        &key(11),
-        TENANT_A,
-        serde_json::to_vec(&sample_entry(10)).unwrap(),
-    );
+    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(10)).unwrap());
 
-    match admission
-        .admit_append(&mut journal, op("wj-mns-1"), &env, &ctx("alice", TENANT_A))
-        .unwrap()
-    {
+    match admission.admit_append(&mut journal, op("wj-mns-1"), &env, &ctx("alice", TENANT_A)).unwrap() {
         WorldJournalAdmissionOutcome::Committed { annotations, .. } => {
             assert_eq!(annotations.len(), 2);
             assert_eq!(annotations[0].namespace(), "auth");

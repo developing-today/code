@@ -225,13 +225,11 @@ pub struct LoginServeArgs {
     /// never taken on the command line.
     #[arg(long, value_name = "FILE", requires = "oidc_issuer")]
     pub oidc_client_secret_file: Option<std::path::PathBuf>,
-    /// Seconds of clock skew allowed when checking an ID Token's times,
-    /// at most 300.
+    /// Seconds of clock skew allowed when checking an ID Token's times.
     #[arg(
         long,
         value_name = "SECONDS",
         default_value_t = 60,
-        value_parser = clap::value_parser!(u64).range(0..=300),
         requires = "oidc_issuer"
     )]
     pub oidc_leeway: u64,

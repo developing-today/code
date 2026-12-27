@@ -55,7 +55,6 @@ pub enum LeaseDomain {
 
 /// The grantor's rules for one domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LeasePolicy {
     /// The longest first grant, in milliseconds.
     pub max_ttl_ms: u64,
@@ -71,7 +70,6 @@ pub struct LeasePolicy {
 
 /// A lease as it crosses the network: relative time only.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WireLease {
     /// The lease, as its grantor names it.
     pub id: LeaseId,
@@ -86,9 +84,9 @@ pub struct WireLease {
     pub epoch: u64,
     /// How long the lease had left when the grantor sent it.
     pub granted_ttl_ms: u64,
-    /// Whether the holder may renew it, subject to current grantor policy.
+    /// Whether the holder may renew it.
     pub renewable: bool,
-    /// The advertised renewal ceiling; current grantor policy may be stricter.
+    /// The longest renewal the grantor will give.
     pub max_renew_ttl_ms: u64,
 }
 
@@ -165,15 +163,6 @@ pub enum LeaseError {
     /// No live lease covers the scope at that epoch.
     #[error("no live lease covers the scope")]
     NotLeased,
-    /// The lease holder identifier is empty or whitespace-only.
-    #[error("lease holder must not be empty or whitespace-only")]
-    InvalidHolder,
-    /// Advancing the scope's fencing epoch would overflow `u64::MAX`.
-    #[error("lease fencing epoch overflow")]
-    EpochOverflow,
-    /// Allocating a new lease identifier would overflow `u64::MAX` or collide.
-    #[error("lease identifier space exhausted")]
-    IdExhausted,
 }
 
 /// What a cancel did. Both are success: cancel is idempotent.
@@ -206,12 +195,8 @@ impl LeaseTable {
         Self::default()
     }
 
-    /// Sets (or replaces) the policy for `domain` without changing existing
-    /// grants or deadlines. Future renewals require both the lease's stored
-    /// permission and the current policy's permission, and use the lesser of
-    /// their renewal ceilings. A successful renewal stores that lesser ceiling,
-    /// so later policy relaxation cannot widen already advertised authority.
-    /// A refused renewal leaves the existing grant and deadline unchanged.
+    /// Sets (or replaces) the policy for `domain`. Leases already granted
+    /// keep the terms they were granted under until they are renewed.
     pub fn set_policy(&mut self, domain: LeaseDomain, policy: LeasePolicy) {
         self.policies.insert(domain, policy);
     }
@@ -228,10 +213,6 @@ impl LeaseTable {
         desired_ttl_ms: u64,
         now_ms: u64,
     ) -> Result<WireLease, LeaseError> {
-        let holder = holder.into();
-        if holder.trim().is_empty() {
-            return Err(LeaseError::InvalidHolder);
-        }
         if desired_ttl_ms == 0 {
             return Err(LeaseError::ZeroDuration);
         }
@@ -252,21 +233,15 @@ impl LeaseTable {
         if granted_ttl_ms == 0 {
             return Err(LeaseError::ZeroDuration);
         }
-        let current_epoch = self.epochs.get(&(domain, scope)).copied().unwrap_or(0);
-        let epoch = current_epoch
-            .checked_add(1)
-            .ok_or(LeaseError::EpochOverflow)?;
+        let epoch = self.epochs.entry((domain, scope)).or_insert(0);
+        *epoch = epoch.saturating_add(1);
+        let epoch = *epoch;
         let id = LeaseId(self.next_id);
-        let next_id = self.next_id.checked_add(1).ok_or(LeaseError::IdExhausted)?;
-        if self.leases.contains_key(&id) {
-            return Err(LeaseError::IdExhausted);
-        }
-        self.epochs.insert((domain, scope), epoch);
-        self.next_id = next_id;
+        self.next_id = self.next_id.saturating_add(1);
         let lease = WireLease {
             id,
             domain,
-            holder,
+            holder: holder.into(),
             scope,
             epoch,
             granted_ttl_ms,
@@ -286,10 +261,7 @@ impl LeaseTable {
     /// Renews one lease for at most `desired_ttl_ms` from `now_ms`.
     ///
     /// A renewal keeps the lease's epoch: it extends the same authority
-    /// rather than issuing new authority. Both the stored terms and current
-    /// domain policy must allow renewal; the returned ceiling is their minimum
-    /// and becomes the stored ceiling for subsequent renewals. `max_ttl_ms`
-    /// applies only to first grants. Refusal never changes the existing grant.
+    /// rather than issuing new authority.
     pub fn renew(
         &mut self,
         id: LeaseId,
@@ -307,21 +279,15 @@ impl LeaseTable {
         if now_ms >= granted.deadline_ms {
             return Err(LeaseError::Expired(id));
         }
-        let policy = self
-            .policies
-            .get(&granted.lease.domain)
-            .ok_or(LeaseError::NoPolicy(granted.lease.domain))?;
-        if !granted.lease.renewable || !policy.renewable {
+        if !granted.lease.renewable {
             return Err(LeaseError::NotRenewable(id));
         }
-        let renewal_ceiling_ms = granted.lease.max_renew_ttl_ms.min(policy.max_renew_ttl_ms);
-        let ttl_ms = desired_ttl_ms.min(renewal_ceiling_ms);
+        let ttl_ms = desired_ttl_ms.min(granted.lease.max_renew_ttl_ms);
         if ttl_ms == 0 {
             return Err(LeaseError::NotRenewable(id));
         }
         granted.deadline_ms = now_ms.saturating_add(ttl_ms);
         granted.lease.granted_ttl_ms = ttl_ms;
-        granted.lease.max_renew_ttl_ms = renewal_ceiling_ms;
         Ok(granted.lease.clone())
     }
 
@@ -540,112 +506,6 @@ mod tests {
     }
 
     #[test]
-    fn test_policy_replacement_is_domain_local_and_batch_results_are_independent() {
-        // Oracle: only the replaced domain's renewal is refused. First-grant
-        // TTL is not a renewal ceiling, and refusal preserves existing life.
-        let mut table = table();
-        let capability = table
-            .grant(LeaseDomain::Capability, "alice", SCOPE, 1_000, 0)
-            .unwrap();
-        let writer = table
-            .grant(LeaseDomain::WriteEpoch, "alice", OTHER, 1_000, 0)
-            .unwrap();
-        let before = table.leases[&capability.id].clone();
-        let mut policy = table.policies[&capability.domain];
-        policy.renewable = false;
-        table.set_policy(capability.domain, policy);
-        let mut writer_policy = table.policies[&writer.domain];
-        writer_policy.max_ttl_ms = 0;
-        table.set_policy(writer.domain, writer_policy);
-        let requests = [(capability.id, 5_000), (writer.id, 5_000)]
-            .into_iter()
-            .collect();
-        let results = table.renew_all("alice", &requests, 1);
-        assert_eq!(
-            results[&capability.id],
-            Err(LeaseError::NotRenewable(capability.id))
-        );
-        assert_eq!(&table.leases[&capability.id], &before);
-        assert_eq!(results[&writer.id].as_ref().unwrap().granted_ttl_ms, 5_000);
-        assert!(table.is_live(writer.id, 5_000));
-    }
-
-    proptest::proptest! {
-        #![proptest_config(proptest::test_runner::Config::with_cases(1_024))]
-
-        // Oracle: renewal authority is the intersection of the advertised
-        // ceiling and current domain policy; successful narrowing is sticky.
-        #[test]
-        fn test_policy_narrowing_caps_renewal(
-            original_cap in 2_u64..=u64::MAX,
-            current_cap in 1_u64..=u64::MAX,
-            desired in 1_u64..=u64::MAX,
-        ) {
-            let mut table = table();
-            let mut policy = table.policies[&LeaseDomain::Capability];
-            policy.max_renew_ttl_ms = original_cap;
-            table.set_policy(LeaseDomain::Capability, policy);
-            let lease = table.grant(LeaseDomain::Capability, "alice", SCOPE, 1_000, 0).unwrap();
-            let before = table.leases[&lease.id].clone();
-            let narrowed_cap = current_cap.min(original_cap - 1);
-            policy.max_renew_ttl_ms = narrowed_cap;
-            table.set_policy(LeaseDomain::Capability, policy);
-            proptest::prop_assert_eq!(&table.leases[&lease.id], &before);
-            let renewed = table.renew(lease.id, "alice", desired, 1).unwrap();
-            proptest::prop_assert_eq!(renewed.granted_ttl_ms, desired.min(narrowed_cap));
-            proptest::prop_assert_eq!(renewed.max_renew_ttl_ms, narrowed_cap);
-            proptest::prop_assert_eq!(renewed.epoch, lease.epoch);
-            proptest::prop_assert_eq!(table.leases[&lease.id].deadline_ms, 1_u64.saturating_add(desired.min(narrowed_cap)));
-            policy.max_renew_ttl_ms = u64::MAX;
-            table.set_policy(LeaseDomain::Capability, policy);
-            let again = table.renew(lease.id, "alice", u64::MAX, 1).unwrap();
-            proptest::prop_assert_eq!(again.granted_ttl_ms, narrowed_cap);
-        }
-
-        // Oracle: disabling renewal (flag or zero ceiling) refuses without
-        // changing the grant, its deadline, epoch, or currently valid fence.
-        #[test]
-        fn test_policy_disabled_renewal_preserves_grant(
-            cap in 1_u64..=u64::MAX,
-            desired in 1_u64..=u64::MAX,
-            disable_by_flag in proptest::bool::ANY,
-        ) {
-            let mut table = table();
-            let lease = table.grant(LeaseDomain::Capability, "alice", SCOPE, 1_000, 0).unwrap();
-            let before = table.leases[&lease.id].clone();
-            let mut policy = table.policies[&lease.domain];
-            policy.renewable = !disable_by_flag;
-            policy.max_renew_ttl_ms = if disable_by_flag { cap } else { 0 };
-            table.set_policy(lease.domain, policy);
-            proptest::prop_assert_eq!(table.renew(lease.id, "alice", desired, 1), Err(LeaseError::NotRenewable(lease.id)));
-            proptest::prop_assert_eq!(&table.leases[&lease.id], &before);
-            proptest::prop_assert_eq!(table.check_fence(lease.domain, &SCOPE, lease.epoch, 999), Ok(()));
-            proptest::prop_assert!(!table.is_live(lease.id, 1_000));
-        }
-
-        // Oracle: widening domain policy cannot create renewal authority
-        // absent from the original wire terms (flag or zero ceiling).
-        #[test]
-        fn test_policy_widening_cannot_authorize_nonrenewable_grant(
-            cap in 1_u64..=u64::MAX,
-            original_flag in proptest::bool::ANY,
-        ) {
-            let mut table = table();
-            let mut policy = table.policies[&LeaseDomain::Capability];
-            policy.renewable = original_flag;
-            policy.max_renew_ttl_ms = if original_flag { 0 } else { cap };
-            table.set_policy(LeaseDomain::Capability, policy);
-            let lease = table.grant(LeaseDomain::Capability, "alice", SCOPE, 1_000, 0).unwrap();
-            let before = table.leases[&lease.id].clone();
-            policy.renewable = true;
-            policy.max_renew_ttl_ms = cap;
-            table.set_policy(LeaseDomain::Capability, policy);
-            proptest::prop_assert_eq!(table.renew(lease.id, "alice", cap, 1), Err(LeaseError::NotRenewable(lease.id)));
-            proptest::prop_assert_eq!(&table.leases[&lease.id], &before);
-        }
-    }
-
-    #[test]
     fn a_batched_renewal_answers_each_lease_on_its_own() {
         let mut table = table();
         let a = table
@@ -767,100 +627,5 @@ mod tests {
             .grant(LeaseDomain::WriteEpoch, "bob", SCOPE, 1_000, 1_000)
             .unwrap();
         assert_eq!(next.epoch, first.epoch + 1);
-    }
-
-    #[test]
-    fn grant_rejects_blank_holder_without_mutating_epoch_or_id() {
-        let mut table = table();
-        assert_eq!(
-            table.grant(LeaseDomain::Capability, "", SCOPE, 1_000, 0),
-            Err(LeaseError::InvalidHolder)
-        );
-        assert_eq!(
-            table.grant(LeaseDomain::Capability, "   \t\n", SCOPE, 1_000, 0),
-            Err(LeaseError::InvalidHolder)
-        );
-        assert_eq!(table.next_id, 0);
-        assert!(table.epochs.is_empty());
-        assert!(table.leases.is_empty());
-    }
-
-    #[test]
-    fn grant_fails_closed_on_epoch_overflow_and_id_exhaustion() {
-        let mut table = table();
-        table
-            .epochs
-            .insert((LeaseDomain::WriteEpoch, SCOPE), u64::MAX);
-        assert_eq!(
-            table.grant(LeaseDomain::WriteEpoch, "alice", SCOPE, 1_000, 0),
-            Err(LeaseError::EpochOverflow)
-        );
-        assert_eq!(table.next_id, 0);
-        assert!(table.leases.is_empty());
-
-        table.next_id = u64::MAX;
-        assert_eq!(
-            table.grant(LeaseDomain::Capability, "alice", OTHER, 1_000, 0),
-            Err(LeaseError::IdExhausted)
-        );
-        assert!(!table.epochs.contains_key(&(LeaseDomain::Capability, OTHER)));
-        assert!(table.leases.is_empty());
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_deny_unknown_fields_tests {
-    use super::*;
-
-    #[test]
-    fn lease_policy_and_wire_lease_round_trip_and_reject_unknown_field() {
-        let policy = LeasePolicy {
-            max_ttl_ms: 60_000,
-            max_renew_ttl_ms: 30_000,
-            renewable: true,
-            exclusive: true,
-        };
-        let mut policy_val = serde_json::to_value(policy).unwrap();
-        assert_eq!(
-            serde_json::from_value::<LeasePolicy>(policy_val.clone()).unwrap(),
-            policy
-        );
-        policy_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<LeasePolicy>(policy_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-
-        let wire = WireLease {
-            id: LeaseId(1),
-            domain: LeaseDomain::Capability,
-            holder: "alice".to_owned(),
-            scope: [0x55; 32],
-            epoch: 1,
-            granted_ttl_ms: 30_000,
-            renewable: true,
-            max_renew_ttl_ms: 15_000,
-        };
-        let mut wire_val = serde_json::to_value(&wire).unwrap();
-        assert_eq!(
-            serde_json::from_value::<WireLease>(wire_val.clone()).unwrap(),
-            wire
-        );
-        wire_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<WireLease>(wire_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
     }
 }

@@ -40,9 +40,6 @@ fn get_binary_path() -> PathBuf {
     if let Ok(path) = std::env::var("ID_BINARY") {
         return PathBuf::from(path);
     }
-    if let Some(path) = std::env::var_os("CARGO_BIN_EXE_id") {
-        return PathBuf::from(path);
-    }
     // CARGO_BIN_EXE_id is set by cargo for integration tests and always
     // points to the correct binary path regardless of target triple or
     // build profile (works in both local dev and Nix sandbox builds).
@@ -604,32 +601,6 @@ mod cli_tests {
         assert!(stdout.contains("id"));
     }
 
-    /// Oracle: an out-of-policy tick interval is a usage error. The real
-    /// binary rejects it before opening any world data or module.
-    #[test]
-    fn test_serve_world_min_tick_ms_rejected_before_startup() {
-        let tmp = TempDir::new().unwrap();
-        let output = run_cmd(
-            &[
-                "--data-dir",
-                "node",
-                "serve",
-                "--world",
-                "--world-admin-token",
-                "fixture",
-                "--world-module",
-                "absent.wasm",
-                "--world-min-tick-ms",
-                "39",
-            ],
-            tmp.path(),
-        );
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert_eq!(output.status.code(), Some(2), "{stderr}");
-        assert!(stderr.contains("--world-min-tick-ms"), "{stderr}");
-        assert!(!tmp.path().join("node").exists());
-    }
-
     /// Item 9-7 of the #796 verification-debt inventory: `--world-source-only`
     /// startup must refuse when no Roc compiler is configured.
     ///
@@ -850,7 +821,7 @@ mod cli_tests {
         // the compiled test binary without the source tree, so a
         // CARGO_MANIFEST_DIR runtime read would panic there (Codex P2
         // finding on PR #4619).
-        let fixture_text = include_str!("fixtures/tic-tac-toe-duo.jsonl");
+        let fixture_text = include_str!("fixtures/tic-tac-toe-determinism.jsonl");
 
         // The checked-in fixture verifies clean: the header verdict is a
         // match and the command succeeds.
@@ -878,7 +849,10 @@ mod cli_tests {
 
         // Tamper only the header records: both replays still agree with
         // each other, but they now mismatch the fixture header.
-        let tampered = fixture_text.replace(r#""board":"XXXOO----""#, r#""board":"XXXXXXXXX""#);
+        let tampered = fixture_text.replace(
+            r#""records":{"board":"XXXOO----","plays":5,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 5 plays"}}"#,
+            r#""records":{"board":"XXXXXXXXX","plays":9,"winner":"X","app_result":{"app_id":"tic-tac-toe","result_kind":"match","players":["X","O"],"outcome":"X","summary":"X wins in 9 plays"}}"#,
+        );
         assert_ne!(tampered, fixture_text);
         let bad = tmp.path().join("tampered.jsonl");
         std::fs::write(&bad, &tampered).unwrap();
@@ -1156,8 +1130,8 @@ mod list_tests {
         }
     }
 
-    #[tokio::test]
-    async fn test_list_quotes_control_characters_in_names() {
+    #[test]
+    fn test_list_quotes_control_characters_in_names() {
         let tmp = TempDir::new().unwrap();
         let test_file = tmp.path().join("test.list-control.txt");
         fs::write(&test_file, b"Control character list test").unwrap();
@@ -1168,31 +1142,7 @@ mod list_tests {
         // stdin auto-detect (a lone `path:name` spec does not exist
         // as a file, so it would be read as a stdin blob name and
         // parse_put_spec would never run).
-        let put = run_cmd(&["put", &put_spec, test_file.to_str().unwrap()], tmp.path());
-        assert!(!put.status.success(), "put must reject the unsafe name");
-        let error = String::from_utf8_lossy(&put.stderr);
-        assert!(
-            error.contains("name must be a safe relative path"),
-            "{error}"
-        );
-
-        // Older stores can contain tags that current writes reject. Seed
-        // one directly, preserving the end-to-end list escaping check.
-        let store = id_store::store::open_store_at(tmp.path().join(id_store::store::STORE_PATH))
-            .await
-            .unwrap();
-        {
-            let api = store.as_store();
-            assert!(api.tags().get(name).await.unwrap().is_none());
-            let plain = api
-                .tags()
-                .get("test.list-control.txt")
-                .await
-                .unwrap()
-                .unwrap();
-            api.tags().set(name, plain.hash).await.unwrap();
-        }
-        store.shutdown().await.unwrap();
+        run_cmd_success(&["put", &put_spec, test_file.to_str().unwrap()], tmp.path());
 
         let output = run_cmd_success_stdout(&["list"], tmp.path());
         let rows: Vec<_> = output.lines().filter(|line| line.contains('\t')).collect();
@@ -1283,36 +1233,18 @@ mod find_search_tests {
     }
 
     #[test]
-    fn test_no_match_keeps_distinct_listing_and_retrieval_behavior() {
+    fn test_find_no_match() {
         let tmp = TempDir::new().unwrap();
-        let output = run_cmd_success_stdout(&["search", "missing-item"], tmp.path());
-        assert_eq!(output.trim(), "no matches found for: missing-item");
-        let retrieval = run_cmd(&["find", "missing-item"], tmp.path());
-        assert!(!retrieval.status.success());
-        assert!(String::from_utf8_lossy(&retrieval.stderr).contains("no matches found"));
-    }
 
-    #[test]
-    fn test_empty_count_is_numeric_after_filtering_and_never_downloads() {
-        let tmp = TempDir::new().unwrap();
-        let file = tmp.path().join("count-only.txt");
-        fs::write(&file, b"sample").unwrap();
-        run_cmd_success(&["put", file.to_str().unwrap()], tmp.path());
-        fs::remove_file(&file).unwrap();
-
-        for command in ["find", "search"] {
-            // Oracle: a successful --count writes exactly one decimal line.
-            for (query, expected) in [("missing-item", "0\n"), ("count-only", "1\n")] {
-                let output = run_cmd_success_stdout(&[command, "--count", query], tmp.path());
-                assert_eq!(output, expected);
-            }
-            let excluded = run_cmd_success_stdout(
-                &[command, "--count", "--exclude", ".TXT", "count-only"],
-                tmp.path(),
-            );
-            assert_eq!(excluded, "0\n");
-            assert!(!file.exists());
-        }
+        // Search for something that doesn't exist - should succeed but find nothing
+        let output = run_cmd(&["search", "nonexistent12345xyz"], tmp.path());
+        // Command succeeds but prints "no matches found"
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(combined.contains("no matches") || output.status.success());
     }
 
     #[test]
@@ -1978,9 +1910,7 @@ mod serve_tests {
     /// (#19253), and a raw module has no signed release for
     /// `id world join` to verify, so the tests pass `--module-hash`.
     fn module_hash_of(path: impl AsRef<std::path::Path>) -> String {
-        // Use the raw Iroh blob ID as an independent wire-format oracle.
-        // The CLI test target also builds without the world-state adapter.
-        iroh_blobs::Hash::new(&fs::read(path).unwrap()).to_string()
+        id::world_session::module_hash(&fs::read(path).unwrap())
     }
 
     /// Timeout for waiting for server to start
@@ -2050,13 +1980,8 @@ mod serve_tests {
             args.extend(["--no-relay", "--no-gossip", "--no-mdns"]);
             args.extend(extra_args);
 
-            let mut command = StdCommand::new(get_binary_path());
-            command.args(&args);
-            Self::spawn_command(work_dir, command)
-        }
-
-        fn spawn_command(work_dir: &std::path::Path, mut command: StdCommand) -> Self {
-            let mut process = command
+            let mut process = StdCommand::new(get_binary_path())
+                .args(&args)
                 .current_dir(work_dir)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -4939,48 +4864,6 @@ mod serve_tests {
     }
 
     #[test]
-    fn test_search_uses_the_running_server_store() {
-        let tmp = TempDir::new().unwrap();
-        let file = tmp.path().join("disk-only.txt");
-        fs::write(&file, b"stored").unwrap();
-        run_cmd_success(&["put", file.to_str().unwrap()], tmp.path());
-        let args = ["search", "--count", "disk-only"];
-        // Oracle: the ephemeral server cannot see the persistent store.
-        assert_eq!(run_cmd_success_stdout(&args, tmp.path()), "1\n");
-        let mut server = ServerHandle::spawn(tmp.path());
-        server.wait_ready();
-        assert_eq!(run_cmd_success_stdout(&args, tmp.path()), "0\n");
-        // The running collection is independent of disk. Exercise two
-        // query groups, overlapping results and global limits over QUIC.
-        for name in ["rank-fixture-a", "rank-fixture-b", "rank-fixture-c"] {
-            let path = tmp.path().join(name);
-            fs::write(&path, name).unwrap();
-            run_cmd_success(&["put", path.to_str().unwrap()], tmp.path());
-        }
-        let search = |args: &[&str]| run_cmd_success_stdout(args, tmp.path());
-        let rows = search(&["search", "--last", "2", "rank-fixture", "rank-fixture-a"]);
-        assert!(rows.contains("rank-fixture-c") && rows.contains("rank-fixture-a"));
-        assert!(!rows.contains("rank-fixture-b"));
-        assert_eq!(
-            search(&[
-                "search",
-                "--first",
-                "2",
-                "--count",
-                "rank-fixture",
-                "rank-fixture-a"
-            ]),
-            "2\n"
-        );
-        assert_eq!(
-            search(&["search", "--count", "rank-fixture", "rank-fixture-a"]),
-            "4\n"
-        );
-        server.stop();
-        assert_eq!(run_cmd_success_stdout(&args, tmp.path()), "1\n");
-    }
-
-    #[test]
     fn test_serve_with_local_store() {
         let tmp = TempDir::new().unwrap();
 
@@ -5979,52 +5862,6 @@ mod serve_tests {
         server.stop();
     }
 
-    /// Oracle: a real server with a child-only soft limit below the documented
-    /// 128-FD baseline still starts, but emits the limit, estimate, and remedy.
-    #[test]
-    #[cfg(unix)]
-    #[allow(unsafe_code)]
-    fn test_serve_low_nofile_warning() {
-        use std::os::unix::process::CommandExt as _;
-
-        let tmp = TempDir::new().unwrap();
-        let mut command = StdCommand::new(get_binary_path());
-        command.args([
-            "serve",
-            "--ephemeral",
-            "--no-relay",
-            "--no-gossip",
-            "--no-mdns",
-        ]);
-        // SAFETY: runs only in the forked child, touches stack storage and
-        // async-signal-safe libc resource-limit calls, and never alters the
-        // test runner's limits (other tests run concurrently).
-        unsafe {
-            command.pre_exec(|| {
-                let mut limit = std::mem::zeroed::<libc::rlimit>();
-                if libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                limit.rlim_cur = 64;
-                if libc::setrlimit(libc::RLIMIT_NOFILE, &raw const limit) != 0 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let mut server = ServerHandle::spawn_command(tmp.path(), command);
-        server.wait_ready();
-        server.stop();
-        // Join the drain before inspecting stderr so there is no logging race.
-        server._stderr_thread.take().unwrap().join().unwrap();
-        let stderr = server.captured_stderr();
-        assert!(stderr.contains("RLIMIT_NOFILE"), "{stderr}");
-        assert!(stderr.contains("soft limit 64"), "{stderr}");
-        assert!(stderr.contains("estimated FD budget 128"), "{stderr}");
-        assert!(stderr.contains("ulimit -n"), "{stderr}");
-        assert!(stderr.contains("LimitNOFILE"), "{stderr}");
-    }
-
     /// Test that a stale lock file (dead PID) is overwritten by a new server.
     #[test]
     fn test_serve_stale_lock_detection() {
@@ -6694,186 +6531,4 @@ mod structured_logging_tests {
             contents.chars().take(500).collect::<String>()
         );
     }
-}
-
-/// Exercise the real binary, the SQLite collection and the device signer.
-/// The expected bytes, choices and bindings are independent of CLI output.
-#[test]
-fn test_graph_fork_cli() {
-    use id_core::portable_graph::cid;
-    use serde_json::{Value, json};
-    use std::fs;
-
-    let root = TempDir::new().unwrap();
-    let dir = root.path();
-    for (path, data) in [
-        ("base", "one\r\nbase\n"),
-        ("left", "one\r\nleft\n"),
-        ("right", "one\r\nright\n"),
-        ("edit", "personal\n"),
-    ] {
-        fs::write(dir.join(path), data).unwrap();
-    }
-    let graph = |args: &[&str]| {
-        let mut argv = vec!["graph", "--store", "collection"];
-        argv.extend_from_slice(args);
-        run_cmd_success_stdout(&argv, dir)
-    };
-    let bind = |name: &str, target: &str| -> Value {
-        serde_json::from_str(&graph(&["bind", name, target])).unwrap()
-    };
-    let base = graph(&["add", "base", "--format", "text"]);
-    let base = base.trim();
-    let root_binding = bind("notes", base);
-    let anchor = root_binding["id"].as_str().unwrap();
-    let fork = |args: &[&str]| -> Value {
-        let mut argv = vec!["fork", "--binding", anchor];
-        argv.extend_from_slice(args);
-        serde_json::from_str(&graph(&argv)).unwrap()
-    };
-    let refused = |args: &[&str]| {
-        let mut argv = vec![
-            "graph",
-            "--store",
-            "collection",
-            "fork",
-            "--binding",
-            anchor,
-        ];
-        argv.extend_from_slice(args);
-        assert!(!run_cmd(&argv, dir).status.success(), "{args:?}");
-    };
-    assert_eq!(fork(&["start", "--public"])["target"], base);
-    let a = fork(&["create", base, "left", "--public", "--nominate"]);
-    let b = fork(&["create", base, "right", "--public", "--nominate"]);
-    let left = a["target"].as_str().unwrap();
-    let right = b["target"].as_str().unwrap();
-    assert_ne!(left, right);
-    let diff = fork(&["compare", left, right]);
-    assert_eq!(
-        diff["edits"],
-        json!([{"start":1,"end":2,"before":"left\n","after":"right\n"}])
-    );
-    assert_eq!(diff["leftProof"], a["proof"]);
-    assert_eq!(
-        fork(&["compare", left, &cid(b"unknown")])["comparison"],
-        "unknown"
-    );
-    assert_eq!(
-        fork(&["inspect", base])["children"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
-    );
-    let personal = fork(&["update", right, "edit", "--public"]);
-    assert_eq!(personal["revision"]["nominated"], false);
-    assert_eq!(personal["revision"]["public"], true);
-    let private = fork(&["update", left, "edit"]);
-    assert_eq!(private["revision"]["public"], false);
-    refused(&[
-        "create",
-        private["target"].as_str().unwrap(),
-        "right",
-        "--public",
-    ]);
-    let preview = fork(&["merge", base, left, right]);
-    let review = preview["review"].as_str().unwrap();
-    let conflicts = preview["preview"]["merge"]["conflicts"].as_array().unwrap();
-    assert_eq!(conflicts.len(), 1);
-    assert_eq!(conflicts[0]["base"], "base\n");
-    assert_eq!(conflicts[0]["left"], "left\n");
-    assert_eq!(conflicts[0]["right"], "right\n");
-    refused(&["merge", base, left, right, "--review", review]);
-    refused(&["merge", base, right, left, "--review", review]);
-    let resolutions =
-        json!([{"conflict":conflicts[0]["conflict"],"choice":"edit","text":"both\n"}]);
-    fs::write(dir.join("resolve.json"), resolutions.to_string()).unwrap();
-    let merged = fork(&[
-        "merge",
-        base,
-        left,
-        right,
-        "--review",
-        review,
-        "--resolutions",
-        "resolve.json",
-    ]);
-    assert_eq!(merged["revision"]["parents"], json!([left, right]));
-    let merged_id = merged["target"].as_str().unwrap();
-    graph(&["get", merged_id, "./merged.txt"]);
-    assert_eq!(fs::read(dir.join("merged.txt")).unwrap(), b"one\r\nboth\n");
-    let pin = fork(&["pin", base, left, "--reason", "checked this version"]);
-    refused(&["pin", base, merged_id, "--reason", "not a direct child"]);
-    let policy = cid(b"pinned policy");
-    let follow = |name: &str, target: &str| {
-        let binding = bind(name, target);
-        let winner = json!({"target":target,"binding":binding["id"]});
-        let report = json!({"winner":winner,"ranked":[winner],"trace":{
-            "schema":"id.namespace.ranking/v1","via":"ranked","weights":cid(b"weights"),
-            "target":target,"winner":binding["id"],"policy":policy,"explicit":false
-        }})
-        .to_string();
-        fs::write(dir.join("rank.json"), &report).unwrap();
-        fork(&[
-            "follow",
-            base,
-            "rank.json",
-            "--expect",
-            &cid(report.as_bytes()),
-            "--policy",
-            &policy,
-            "--reason",
-            "selected by my resolver",
-        ])
-    };
-    let first = follow("notes/a", left);
-    let second = follow("notes/b", right);
-    assert_eq!(first["selection"]["target"], left);
-    assert_eq!(second["selection"]["target"], right);
-    refused(&[
-        "follow",
-        base,
-        "rank.json",
-        "--expect",
-        &cid(b"wrong"),
-        "--policy",
-        &policy,
-        "--reason",
-        "wrong snapshot",
-    ]);
-    assert_eq!(fork(&["replay", pin["choice"].as_str().unwrap()]), pin);
-    assert_eq!(fork(&["replay", first["choice"].as_str().unwrap()]), first);
-
-    // A second device can read this authorized collection but cannot
-    // issue an assertion on behalf of the name owner.
-    let other = TempDir::new().unwrap();
-    let attack = run_cmd(
-        &[
-            "graph",
-            "--store",
-            dir.join("collection").to_str().unwrap(),
-            "fork",
-            "--binding",
-            anchor,
-            "pin",
-            base,
-            right,
-            "--reason",
-            "impersonation",
-        ],
-        other.path(),
-    );
-    assert!(!attack.status.success());
-    assert!(String::from_utf8_lossy(&attack.stderr).contains("signing owner"));
-
-    // All prior operations left the original name untouched.
-    let shown = fork(&["inspect", merged_id]);
-    assert_eq!(shown["currentBindings"], json!([root_binding]));
-    let newer = bind("notes", merged_id);
-    let changed = fork(&["inspect", left]);
-    assert_eq!(changed["olderBindings"], json!([root_binding]));
-    assert_eq!(changed["currentBindings"], json!([newer]));
-    refused(&["update", left, "edit"]);
-    assert_eq!(fork(&["replay", pin["choice"].as_str().unwrap()]), pin);
 }

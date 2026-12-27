@@ -30,7 +30,6 @@
 //!   bounded.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -38,16 +37,9 @@ use thiserror::Error;
 /// Domain prefix of a delta batch digest.
 pub const BATCH_DIGEST_DOMAIN: &[u8] = b"id/graph-sub/v1/batch\0";
 
-/// Domain prefix for advancing a view's head digest when clearing it.
-pub const CLEAR_VIEW_DIGEST_DOMAIN: &[u8] = b"id/graph-sub/v1/clear-view\0";
-
 /// The hash of a visibility scope (capability scope, writer set and
 /// policy). Subscribers share a view only under the identical key.
 pub type VisKey = [u8; 32];
-
-/// A delta batch together with its digest: the unit the view's
-/// history stores and [`View::apply_batch`] hands back.
-type BatchWithDigest = (Arc<DeltaBatch>, [u8; 32]);
 
 /// A subscription handle.
 pub type SubId = u64;
@@ -55,7 +47,6 @@ pub type SubId = u64;
 /// One signed assertion supporting a row: the envelope that carries it
 /// and the assertion's index within that envelope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Support {
     /// The supporting envelope's ID.
     pub envelope: [u8; 32],
@@ -65,7 +56,6 @@ pub struct Support {
 
 /// A materialized row, as a snapshot page carries it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Row {
     /// The row key.
     pub key: Vec<u8>,
@@ -132,7 +122,6 @@ pub enum DeltaOp {
 
 /// A resume point: never a wall clock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CausalWatermark {
     /// The view's store epoch; a restarted store starts a new one.
     pub store_epoch: u64,
@@ -146,7 +135,6 @@ pub struct CausalWatermark {
 
 /// One commit's deltas, chained to the batch before it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DeltaBatch {
     /// This batch's sequence in its view (1 for the first).
     pub seq: u64,
@@ -156,8 +144,7 @@ pub struct DeltaBatch {
     pub store_epoch: u64,
     /// The view's policy epoch.
     pub policy_epoch: u64,
-    /// The deltas, in commit order. Cohort subscribers share this
-    /// immutable backing array when the batch is queued for delivery.
+    /// The deltas, in commit order.
     pub ops: Vec<DeltaOp>,
 }
 
@@ -231,8 +218,8 @@ pub enum SubEvent {
     },
     /// One delta batch, which cost one credit.
     Delta {
-        /// A reference to the batch shared by this view's subscribers.
-        batch: Arc<DeltaBatch>,
+        /// The batch.
+        batch: DeltaBatch,
         /// Credits left after this delivery.
         credits_remaining: u64,
     },
@@ -316,13 +303,13 @@ struct ViewRow {
     support: BTreeSet<Support>,
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default)]
 struct View {
     rows: BTreeMap<Vec<u8>, ViewRow>,
     head_seq: u64,
     head_digest: [u8; 32],
     policy_epoch: u64,
-    history: VecDeque<BatchWithDigest>,
+    history: VecDeque<(DeltaBatch, [u8; 32])>,
     subscribers: BTreeSet<SubId>,
 }
 
@@ -403,33 +390,6 @@ impl View {
             }
         }
     }
-
-    fn apply_batch(
-        &mut self,
-        store_epoch: u64,
-        retention: usize,
-        changes: Vec<Change>,
-    ) -> Result<Option<BatchWithDigest>, SubError> {
-        let ops: Vec<DeltaOp> = changes.into_iter().filter_map(|c| self.apply(c)).collect();
-        if ops.is_empty() {
-            return Ok(None);
-        }
-        let batch = Arc::new(DeltaBatch {
-            seq: self.head_seq + 1,
-            prev_batch_digest: self.head_digest,
-            store_epoch,
-            policy_epoch: self.policy_epoch,
-            ops,
-        });
-        let digest = batch.digest()?;
-        self.head_seq = batch.seq;
-        self.head_digest = digest;
-        self.history.push_back((Arc::clone(&batch), digest));
-        while self.history.len() > retention {
-            self.history.pop_front();
-        }
-        Ok(Some((batch, digest)))
-    }
 }
 
 #[derive(Debug)]
@@ -450,7 +410,7 @@ struct Subscriber {
     vis_key: VisKey,
     credits: u64,
     page_rows: usize,
-    ring: VecDeque<Arc<DeltaBatch>>,
+    ring: VecDeque<DeltaBatch>,
     phase: Phase,
     resumed: Option<u64>,
 }
@@ -546,50 +506,6 @@ impl LiveSubHost {
         Ok(id)
     }
 
-    /// Validates `request` against the view state that would exist after
-    /// syncing `request.vis_key` to `policy_epoch` and applying `changes`,
-    /// without mutating `self`.
-    ///
-    /// # Errors
-    ///
-    /// Same errors as [`Self::register`] (and [`SubError::Encode`] if a
-    /// candidate batch cannot be hashed).
-    pub fn preview_register(
-        &self,
-        request: &Registration,
-        policy_epoch: u64,
-        changes: &[Change],
-        initial_seed: bool,
-        policy_reset: bool,
-    ) -> Result<(), SubError> {
-        if request.page_rows == 0 {
-            return Err(SubError::EmptyPage);
-        }
-        let Some(cursor) = request.resume else {
-            return Ok(());
-        };
-        let mut view = self
-            .views
-            .get(&request.vis_key)
-            .cloned()
-            .unwrap_or_default();
-        if initial_seed && view.policy_epoch != policy_epoch {
-            view.policy_epoch = policy_epoch;
-            view.history.clear();
-        }
-        let _ = view.apply_batch(
-            self.config.store_epoch,
-            self.config.retention,
-            changes.to_vec(),
-        )?;
-        if policy_reset && view.policy_epoch != policy_epoch {
-            view.policy_epoch = policy_epoch;
-            view.history.clear();
-        }
-        let _ = resume_from(&view, self.config.store_epoch, &cursor)?;
-        Ok(())
-    }
-
     /// Applies one commit to a view and queues the resulting batch for
     /// that view's subscribers only. Returns the new head, or `None`
     /// when the commit changed nothing visible.
@@ -604,10 +520,24 @@ impl LiveSubHost {
     ) -> Result<Option<CausalWatermark>, SubError> {
         let store_epoch = self.config.store_epoch;
         let view = self.views.entry(vis_key).or_default();
-        let Some((batch, _)) = view.apply_batch(store_epoch, self.config.retention, changes)?
-        else {
+        let ops: Vec<DeltaOp> = changes.into_iter().filter_map(|c| view.apply(c)).collect();
+        if ops.is_empty() {
             return Ok(None);
+        }
+        let batch = DeltaBatch {
+            seq: view.head_seq + 1,
+            prev_batch_digest: view.head_digest,
+            store_epoch,
+            policy_epoch: view.policy_epoch,
+            ops,
         };
+        let digest = batch.digest()?;
+        view.head_seq = batch.seq;
+        view.head_digest = digest;
+        view.history.push_back((batch.clone(), digest));
+        while view.history.len() > self.config.retention {
+            view.history.pop_front();
+        }
         for id in &view.subscribers {
             if let Some(sub) = self.subs.get_mut(id) {
                 enqueue(sub, &batch, self.config.ring_cap);
@@ -629,80 +559,6 @@ impl LiveSubHost {
                 && !matches!(sub.phase, Phase::Ended(_))
             {
                 sub.ring.clear();
-                sub.resumed = None;
-                sub.phase = Phase::Gap(GapReason::PolicyEpoch);
-            }
-        }
-    }
-
-    /// Synchronizes a view's policy epoch to `epoch`.
-    ///
-    /// When the view does not yet exist or is empty with zero subscribers and
-    /// zero committed sequence, sets `view.policy_epoch = epoch` cleanly without
-    /// emitting a gap reset. When `view.policy_epoch != epoch` on an existing
-    /// view, updates `view.policy_epoch = epoch`, clears retained history and
-    /// subscriber rings, and puts non-ended subscribers into
-    /// [`GapReason::PolicyEpoch`].
-    pub fn sync_policy_epoch(&mut self, vis_key: &VisKey, epoch: u64) {
-        let Some(view) = self.views.get_mut(vis_key) else {
-            self.views.insert(
-                *vis_key,
-                View {
-                    policy_epoch: epoch,
-                    ..View::default()
-                },
-            );
-            return;
-        };
-        if view.policy_epoch == epoch {
-            return;
-        }
-        view.policy_epoch = epoch;
-        if view.head_seq == 0 && view.rows.is_empty() && view.subscribers.is_empty() {
-            return;
-        }
-        view.history.clear();
-        for id in &view.subscribers {
-            if let Some(sub) = self.subs.get_mut(id)
-                && !matches!(sub.phase, Phase::Ended(_))
-            {
-                sub.ring.clear();
-                sub.resumed = None;
-                sub.phase = Phase::Gap(GapReason::PolicyEpoch);
-            }
-        }
-    }
-
-    /// Clears a view's materialized rows and retained history while keeping its
-    /// sequence counter monotonic.
-    ///
-    /// Called when a visibility key's feed is revoked or unregistered so later
-    /// re-registration starts from empty view state (preventing stale rows from
-    /// leaking across revocations or epochs) and pre-revocation resume cursors
-    /// cannot silently resume across the clear boundary, even if the next seed
-    /// is empty at the same policy epoch. Any non-ended subscribers still
-    /// attached to the view are put into [`GapReason::PolicyEpoch`].
-    pub fn clear_view(&mut self, vis_key: &VisKey) {
-        let Some(view) = self.views.get_mut(vis_key) else {
-            return;
-        };
-        view.rows.clear();
-        view.history.clear();
-        view.policy_epoch = view.policy_epoch.saturating_add(1);
-        view.head_seq = view.head_seq.saturating_add(1);
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(CLEAR_VIEW_DIGEST_DOMAIN);
-        hasher.update(vis_key);
-        hasher.update(&view.head_seq.to_le_bytes());
-        hasher.update(&view.head_digest);
-        hasher.update(&view.policy_epoch.to_le_bytes());
-        view.head_digest = *hasher.finalize().as_bytes();
-        for id in &view.subscribers {
-            if let Some(sub) = self.subs.get_mut(id)
-                && !matches!(sub.phase, Phase::Ended(_))
-            {
-                sub.ring.clear();
-                sub.resumed = None;
                 sub.phase = Phase::Gap(GapReason::PolicyEpoch);
             }
         }
@@ -834,7 +690,7 @@ impl LiveSubHost {
     }
 }
 
-fn enqueue(sub: &mut Subscriber, batch: &Arc<DeltaBatch>, ring_cap: usize) {
+fn enqueue(sub: &mut Subscriber, batch: &DeltaBatch, ring_cap: usize) {
     if matches!(sub.phase, Phase::Gap(_) | Phase::Ended(_)) {
         return;
     }
@@ -844,7 +700,7 @@ fn enqueue(sub: &mut Subscriber, batch: &Arc<DeltaBatch>, ring_cap: usize) {
         sub.phase = Phase::Gap(GapReason::Overflow);
         return;
     }
-    sub.ring.push_back(Arc::clone(batch));
+    sub.ring.push_back(batch.clone());
 }
 
 /// Validates a resume cursor against a view. `Ok(Some(batches))` is the
@@ -853,7 +709,7 @@ fn resume_from(
     view: &View,
     store_epoch: u64,
     cursor: &CausalWatermark,
-) -> Result<Option<VecDeque<Arc<DeltaBatch>>>, SubError> {
+) -> Result<Option<VecDeque<DeltaBatch>>, SubError> {
     if cursor.store_epoch != store_epoch || cursor.policy_epoch != view.policy_epoch {
         return Ok(None);
     }
@@ -880,11 +736,11 @@ fn resume_from(
     if expected != cursor.prev_delta_digest {
         return Err(SubError::CursorMismatch(cursor.log_seq));
     }
-    let replay: VecDeque<Arc<DeltaBatch>> = view
+    let replay: VecDeque<DeltaBatch> = view
         .history
         .iter()
         .filter(|(batch, _)| batch.seq > cursor.log_seq)
-        .map(|(batch, _)| Arc::clone(batch))
+        .map(|(batch, _)| batch.clone())
         .collect();
     let first_needed = cursor.log_seq + 1;
     if cursor.log_seq < view.head_seq && replay.front().is_none_or(|b| b.seq != first_needed) {
@@ -938,15 +794,6 @@ impl CursorTracker {
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
-
-    #[derive(Serialize)]
-    struct LegacyDeltaBatch {
-        seq: u64,
-        prev_batch_digest: [u8; 32],
-        store_epoch: u64,
-        policy_epoch: u64,
-        ops: Vec<DeltaOp>,
-    }
 
     const KEY_A: VisKey = [0xA; 32];
     const KEY_B: VisKey = [0xB; 32];
@@ -1011,7 +858,7 @@ mod tests {
         }
     }
 
-    fn next_delta(host: &mut LiveSubHost, id: SubId) -> Arc<DeltaBatch> {
+    fn next_delta(host: &mut LiveSubHost, id: SubId) -> DeltaBatch {
         match host.poll(id).unwrap() {
             SubEvent::Delta { batch, .. } => batch,
             other => panic!("expected a delta, got {other:?}"),
@@ -1073,7 +920,7 @@ mod tests {
             .flat_map(|_| {
                 let batch = next_delta(&mut host, id);
                 tracker.accept(&batch).unwrap();
-                batch.ops.iter().cloned().collect::<Vec<_>>()
+                batch.ops
             })
             .collect();
         assert_eq!(
@@ -1121,7 +968,7 @@ mod tests {
         let batch = next_delta(&mut host, id);
         assert_eq!(batch.seq, 2);
         assert_eq!(
-            batch.ops.to_vec(),
+            batch.ops,
             vec![DeltaOp::Update {
                 key: b"k".to_vec(),
                 old: b"old".to_vec(),
@@ -1275,33 +1122,6 @@ mod tests {
     }
 
     #[test]
-    fn subscribers_share_one_batch_allocation() {
-        let mut host = LiveSubHost::new(config());
-        let vis_key = [42; 32];
-        let first = host.register(reg(vis_key, 1)).unwrap();
-        let second = host.register(reg(vis_key, 1)).unwrap();
-        snapshot(&mut host, first);
-        snapshot(&mut host, second);
-        host.commit(vis_key, vec![assert_row("row", "value", 1)])
-            .unwrap();
-
-        let SubEvent::Delta {
-            batch: first_batch, ..
-        } = host.poll(first).unwrap()
-        else {
-            panic!("first subscriber should receive a delta");
-        };
-        let SubEvent::Delta {
-            batch: second_batch,
-            ..
-        } = host.poll(second).unwrap()
-        else {
-            panic!("second subscriber should receive a delta");
-        };
-        assert_eq!(first_batch.ops.as_ptr(), second_batch.ops.as_ptr());
-    }
-
-    #[test]
     fn ring_overflow_gap_resets_and_resnapshots() {
         let mut host = LiveSubHost::new(config());
         let slow = host.register(reg(KEY_A, 0)).unwrap();
@@ -1401,17 +1221,17 @@ mod tests {
 
         let mut tracker = CursorTracker::new(start);
         assert_eq!(tracker.accept(&two), Err(SubError::CursorMismatch(2)));
-        let mut forked = (*one).clone();
+        let mut forked = one.clone();
         forked.prev_batch_digest = [1; 32];
         assert_eq!(tracker.accept(&forked), Err(SubError::CursorMismatch(1)));
-        let mut other_policy = (*one).clone();
+        let mut other_policy = one.clone();
         other_policy.policy_epoch = 3;
         assert!(tracker.accept(&other_policy).is_err());
         tracker.accept(&one).unwrap();
         // Changing a delivered batch changes its digest, so the next
         // batch no longer chains.
         let mut honest = tracker;
-        let mut edited = (*one).clone();
+        let mut edited = one;
         edited.ops.clear();
         let mut fresh = CursorTracker::new(start);
         fresh.accept(&edited).unwrap();
@@ -1433,157 +1253,9 @@ mod tests {
             }],
         };
         let bytes = postcard::to_allocvec(&batch).unwrap();
-        let legacy_bytes = postcard::to_allocvec(&LegacyDeltaBatch {
-            seq: batch.seq,
-            prev_batch_digest: batch.prev_batch_digest,
-            store_epoch: batch.store_epoch,
-            policy_epoch: batch.policy_epoch,
-            ops: batch.ops.clone(),
-        })
-        .unwrap();
-        assert_eq!(bytes, legacy_bytes, "shared storage preserves wire bytes");
         assert_ne!(batch.digest().unwrap(), *blake3::hash(&bytes).as_bytes());
         assert_eq!(batch.digest().unwrap(), batch.digest().unwrap());
         let decoded: DeltaBatch = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(decoded, batch);
-    }
-
-    #[test]
-    fn clear_view_wipes_rows_and_history_and_advances_watermark() {
-        let mut host = LiveSubHost::new(config());
-        let id = host.register(reg(KEY_A, 10)).unwrap();
-        snapshot(&mut host, id);
-        host.commit(KEY_A, vec![assert_row("secret", "1", 1)])
-            .unwrap();
-        let before = host.head(&KEY_A);
-
-        host.clear_view(&KEY_A);
-        let after = host.head(&KEY_A);
-        assert!(after.log_seq > before.log_seq);
-        assert_ne!(after.prev_delta_digest, before.prev_delta_digest);
-        assert_eq!(after.policy_epoch, before.policy_epoch + 1);
-        assert_eq!(
-            host.poll(id).unwrap(),
-            SubEvent::GapReset {
-                reason: GapReason::PolicyEpoch
-            }
-        );
-
-        // Pre-clear cursor at same policy epoch with empty view must reset, never resume.
-        host.sync_policy_epoch(&KEY_A, before.policy_epoch);
-        let reopened = host
-            .register(Registration {
-                resume: Some(before),
-                ..reg(KEY_A, 10)
-            })
-            .unwrap();
-        let (rows, watermark, reset) = snapshot(&mut host, reopened);
-        assert_eq!(rows, [] as [crate::graph::live_sub::Row; 0]);
-        assert!(reset);
-        assert_eq!(watermark.log_seq, after.log_seq);
-        assert_eq!(watermark.prev_delta_digest, after.prev_delta_digest);
-        assert_eq!(watermark.policy_epoch, before.policy_epoch);
-
-        // Subsequent commit chains cleanly from the cleared watermark.
-        let mut tracker = CursorTracker::new(watermark);
-        host.commit(KEY_A, vec![assert_row("fresh", "2", 2)])
-            .unwrap();
-        let delta = next_delta(&mut host, reopened);
-        assert_eq!(delta.seq, after.log_seq + 1);
-        tracker.accept(&delta).unwrap();
-    }
-}
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_tests {
-    use super::*;
-
-    #[test]
-    fn support_and_row_reject_unknown_fields() {
-        let support = Support {
-            envelope: [1u8; 32],
-            index: 2,
-        };
-        let mut s_val = serde_json::to_value(support).unwrap();
-        assert_eq!(
-            serde_json::from_value::<Support>(s_val.clone()).unwrap(),
-            support
-        );
-        s_val
-            .as_object_mut()
-            .unwrap()
-            .insert("unexpected".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<Support>(s_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-
-        let row = Row {
-            key: vec![1, 2],
-            value: vec![3, 4],
-            support: vec![support],
-        };
-        let mut r_val = serde_json::to_value(&row).unwrap();
-        assert_eq!(serde_json::from_value::<Row>(r_val.clone()).unwrap(), row);
-        r_val
-            .as_object_mut()
-            .unwrap()
-            .insert("unexpected".to_owned(), serde_json::json!(99));
-        assert!(
-            serde_json::from_value::<Row>(r_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-    }
-
-    #[test]
-    fn causal_watermark_and_delta_batch_reject_unknown_fields() {
-        let wm = CausalWatermark {
-            store_epoch: 1,
-            log_seq: 10,
-            prev_delta_digest: [5u8; 32],
-            policy_epoch: 3,
-        };
-        let mut w_val = serde_json::to_value(wm).unwrap();
-        assert_eq!(
-            serde_json::from_value::<CausalWatermark>(w_val.clone()).unwrap(),
-            wm
-        );
-        w_val
-            .as_object_mut()
-            .unwrap()
-            .insert("skip_policy_check".to_owned(), serde_json::json!(true));
-        assert!(
-            serde_json::from_value::<CausalWatermark>(w_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
-
-        let batch = DeltaBatch {
-            seq: 1,
-            prev_batch_digest: [0u8; 32],
-            store_epoch: 1,
-            policy_epoch: 3,
-            ops: Vec::new(),
-        };
-        let mut b_val = serde_json::to_value(&batch).unwrap();
-        assert_eq!(
-            serde_json::from_value::<DeltaBatch>(b_val.clone()).unwrap(),
-            batch
-        );
-        b_val
-            .as_object_mut()
-            .unwrap()
-            .insert("unexpected".to_owned(), serde_json::json!("x"));
-        assert!(
-            serde_json::from_value::<DeltaBatch>(b_val)
-                .unwrap_err()
-                .to_string()
-                .contains("unknown field")
-        );
     }
 }

@@ -28,18 +28,14 @@
 //! **Trust posture, stated plainly.** A live op's record bytes are
 //! verified before they are stored: the bytes must hash to the CID
 //! the op names, so content is bound to its CID exactly as in slices
-//! 1 and 4. [`LiveFollow::apply_event`] does *not* verify the commit
-//! signature or check the op against the MST — that is a *light* path
-//! in the same sense as the PDS light reads ([`crate::pds`]): timely,
-//! CID-checked, and periodically anchored by a verified snapshot.
-//! For firehose frames, [`LiveFollow::apply_verified_frame`] (in
-//! [`crate::live_verify`]) adds the stronger check: given the
-//! account's signing key, the commit's signature must verify and each
-//! op must agree with the signed MST, proved by the nodes the frame's
-//! CAR slice carries. Neither path proves that a relay delivered
-//! every op of a commit, so a mirror that needs that claim re-runs a
-//! full ingest, whose `rev` monotonicity check will refuse to roll
-//! back past anything the follow accepted.
+//! 1 and 4. What live follow does *not* do is verify the commit
+//! signature or reconstruct the MST for each diff — that is the full
+//! CAR ingest's job, and a mirror that needs the stronger claim
+//! re-runs a full ingest, whose `rev` monotonicity check will refuse
+//! to roll back past anything the follow accepted. Live follow is
+//! therefore a *light* path in the same sense as the PDS light reads
+//! ([`crate::pds`]): timely, CID-checked, and periodically anchored
+//! by a verified snapshot.
 //!
 //! **Transport stays injected.** This crate does no network I/O, so
 //! there is no websocket client here: [`subscribe_repos_url`] and
@@ -49,21 +45,7 @@
 //! [`parse_jetstream_event`] and the resulting event to
 //! [`LiveFollow::apply_event`]. The CLI's `follow` command does the
 //! same over a frames file the caller captured.
-//!
-//! **Progress survives the process.** A follow's ordering boundary —
-//! the last `rev` applied and the format's resume cursor — is
-//! persisted per DID as [`LiveFollowProgress`], separately from the
-//! verified snapshot manifest (live-derived state is never relabelled
-//! as verified provenance). Each invocation checkpoints the progress
-//! after an event's store mutations have succeeded — never ahead of
-//! applied data — and the next invocation resumes from it via
-//! [`LiveFollow::resume`], so processing a captured stream in chunks
-//! or restarting a follower cannot re-accept an older delivery and
-//! roll the mirror back. A full CAR ingest that overtakes the
-//! persisted progress makes it stale: resuming discards progress
-//! behind the snapshot's `rev` and seeds from the snapshot alone.
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
 use crate::apply::{RecordStore, StoredRecord};
@@ -376,7 +358,6 @@ fn parse_firehose_commit(body: &Value) -> Result<LiveEvent> {
         Some(bytes) if !bytes.is_empty() => Some(CarArchive::read(bytes)?),
         _ => None,
     };
-    let block_map = car.as_ref().map(|archive| archive.block_map());
     let mut ops = Vec::new();
     if let Some(ops_value) = body.get("ops") {
         let ops_array = match ops_value {
@@ -410,8 +391,8 @@ fn parse_firehose_commit(body: &Value) -> Result<LiveEvent> {
                         .map_err(|e| Error::Live(format!("commit op has bad `cid`: {e}")))?,
                 ),
             };
-            let record_bytes = match (cid, &block_map) {
-                (Some(cid), Some(block_map)) => block_map.get(&cid).map(|bytes| bytes.to_vec()),
+            let record_bytes = match (cid, &car) {
+                (Some(cid), Some(car)) => car.block(&cid).map(<[u8]>::to_vec),
                 _ => None,
             };
             ops.push(RepoOp {
@@ -496,33 +477,6 @@ pub struct LiveReport {
     pub duplicate: bool,
 }
 
-/// One DID's persisted live-follow progress: the ordering boundary
-/// a follow reached — the last commit `rev` applied and the resume
-/// cursors — kept separately from the verified snapshot manifest, so
-/// live-derived state is never relabelled as verified provenance.
-///
-/// The store checkpoints this after an event's mutations have been
-/// applied, never ahead of them: on a later invocation
-/// [`LiveFollow::resume`] restores the boundary, and an event the
-/// checkpoint already covers is recognised as a duplicate or a
-/// regression rather than applied again. A failed event or store
-/// write leaves the checkpoint at the previous event, and
-/// re-delivering the failed event replays its full op list (puts are
-/// replaces, deletes are idempotent — the same retry contract as
-/// [`LiveFollow::apply_event`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LiveFollowProgress {
-    /// The DID the progress belongs to.
-    pub did: String,
-    /// The last commit `rev` applied, if any.
-    pub last_rev: Option<String>,
-    /// The last relay `seq` applied, if any (the firehose resume cursor).
-    pub last_seq: Option<i64>,
-    /// The `time_us` of the last commit event applied, if any (the
-    /// Jetstream resume cursor).
-    pub last_time_us: Option<i64>,
-}
-
 /// A per-account live follow: the state one filtered subscription
 /// carries between events — the followed DID, the last commit `rev`
 /// applied, and the resume cursor: the last relay `seq` (firehose) or
@@ -579,55 +533,6 @@ impl LiveFollow {
     #[must_use]
     pub fn resume_cursor(&self) -> Option<i64> {
         self.last_seq.or(self.last_time_us)
-    }
-
-    /// This follow's state as persistable [`LiveFollowProgress`], for
-    /// checkpointing after an event's store mutations have succeeded.
-    #[must_use]
-    pub fn progress(&self) -> LiveFollowProgress {
-        LiveFollowProgress {
-            did: self.did.clone(),
-            last_rev: self.last_rev.clone(),
-            last_seq: self.last_seq,
-            last_time_us: self.last_time_us,
-        }
-    }
-
-    /// Resume a follow for `did` from the last verified snapshot's
-    /// `rev` and the progress earlier invocations persisted.
-    ///
-    /// Progress at or ahead of the snapshot restores its `rev` and
-    /// both cursors: the boundary a previous invocation reached keeps
-    /// governing, so a re-delivered older event is recognised as a
-    /// duplicate or a regression instead of being applied again.
-    /// Progress behind the snapshot is stale — a full CAR ingest has
-    /// overtaken it — and is discarded: the follow seeds from the
-    /// snapshot's `rev` alone, exactly as a follow with no persisted
-    /// progress does. Progress recorded for another DID is likewise
-    /// discarded.
-    #[must_use]
-    pub fn resume(
-        did: &str,
-        snapshot_rev: Option<String>,
-        progress: Option<LiveFollowProgress>,
-    ) -> Self {
-        let mut follow = Self::new(did, snapshot_rev.clone(), None);
-        if let Some(progress) = progress {
-            let stale = progress.did != did
-                || match (&progress.last_rev, &snapshot_rev) {
-                    (Some(progress_rev), Some(snapshot_rev)) => progress_rev < snapshot_rev,
-                    (None, Some(_)) => true,
-                    _ => false,
-                };
-            if !stale {
-                if progress.last_rev.is_some() {
-                    follow.last_rev = progress.last_rev;
-                }
-                follow.last_seq = progress.last_seq;
-                follow.last_time_us = progress.last_time_us;
-            }
-        }
-        follow
     }
 
     /// Apply one normalized event into `store`.
@@ -1261,87 +1166,6 @@ mod tests {
         frame
     }
 
-    /// Oracle: a multi-block CAR frame resolves each operation's bytes by
-    /// CID through the frame's block index; an absent CID has no record bytes.
-    #[test]
-    fn firehose_commit_frame_resolves_multiple_ops_from_indexed_blocks() {
-        let first = record_value("first indexed record");
-        let second = record_value("second indexed record");
-        let unrelated = record_value("not referenced by an operation");
-        let first_bytes = first.encode_canonical().unwrap();
-        let second_bytes = second.encode_canonical().unwrap();
-        let unrelated_bytes = unrelated.encode_canonical().unwrap();
-        let first_cid = Cid::for_bytes(&first_bytes);
-        let second_cid = Cid::for_bytes(&second_bytes);
-        let unrelated_cid = Cid::for_bytes(&unrelated_bytes);
-        let missing_cid = Cid::for_bytes(b"missing record block");
-        let car_bytes = CarArchive::write(
-            &[first_cid],
-            &[
-                (first_cid, first_bytes.clone()),
-                (second_cid, second_bytes.clone()),
-                (unrelated_cid, unrelated_bytes),
-            ],
-        )
-        .unwrap();
-        let op = |action: &str, rkey: &str, cid: Cid| {
-            Value::Map(vec![
-                ("action".to_string(), Value::Text(action.to_string())),
-                (
-                    "path".to_string(),
-                    Value::Text(format!("app.bsky.feed.post/{rkey}")),
-                ),
-                ("cid".to_string(), Value::Link(cid)),
-            ])
-        };
-        let body = Value::Map(vec![
-            ("seq".to_string(), Value::Int(44)),
-            ("rebase".to_string(), Value::Bool(false)),
-            ("tooBig".to_string(), Value::Bool(false)),
-            ("repo".to_string(), Value::Text(DID.to_string())),
-            (
-                "commit".to_string(),
-                Value::Link(Cid::for_bytes(b"the commit block")),
-            ),
-            ("rev".to_string(), Value::Text(REV1.to_string())),
-            ("since".to_string(), Value::Null),
-            ("blocks".to_string(), Value::Bytes(car_bytes)),
-            (
-                "ops".to_string(),
-                Value::Array(vec![
-                    op("create", "first", first_cid),
-                    op("create", "second", second_cid),
-                    op("create", "missing", missing_cid),
-                ]),
-            ),
-            (
-                "time".to_string(),
-                Value::Text("2026-11-30T00:00:00.000Z".to_string()),
-            ),
-        ]);
-        let header = Value::Map(vec![
-            ("op".to_string(), Value::Int(1)),
-            ("t".to_string(), Value::Text("#commit".to_string())),
-        ]);
-        let mut frame = header.encode_canonical().unwrap();
-        frame.extend_from_slice(&body.encode_canonical().unwrap());
-
-        let event = parse_firehose_frame(&frame).unwrap();
-        assert_eq!(event.ops.len(), 3);
-        assert_eq!(event.ops[0].cid, Some(first_cid));
-        assert_eq!(
-            event.ops[0].record_bytes.as_deref(),
-            Some(first_bytes.as_slice())
-        );
-        assert_eq!(event.ops[1].cid, Some(second_cid));
-        assert_eq!(
-            event.ops[1].record_bytes.as_deref(),
-            Some(second_bytes.as_slice())
-        );
-        assert_eq!(event.ops[2].cid, Some(missing_cid));
-        assert_eq!(event.ops[2].record_bytes, None);
-    }
-
     /// Oracle: a firehose `#commit` frame parses — ops recovered with
     /// their record bytes from the CAR slice — and applies into the
     /// store; the follow's resume cursor is the frame's seq, and a
@@ -1437,133 +1261,5 @@ mod tests {
             ),
             "wss://jetstream2.us-east.bsky.network/subscribe?wantedDids=did%3Aplc%3Alivesubject&cursor=1700000000000000"
         );
-    }
-
-    /// Oracle (#22077, the issue's recipe at the follow boundary):
-    /// invocation one applies a delete of A at REV2 and a recreate of
-    /// A at REV3; a follow resumed from the first invocation's
-    /// persisted progress — as a restarted CLI invocation seeds it —
-    /// skips the re-delivered REV2 delete as a duplicate and rejects
-    /// the same delete re-stamped with a fresh `time_us` as a rev
-    /// regression, so the recreated record survives both replays.
-    #[test]
-    fn resumed_follow_rejects_stale_replay_across_invocations() {
-        const REV3: &str = "3jzfcijpj2z2c";
-        let mut store = MemoryRecordStore::new();
-        let bytes = record_value("original").encode_canonical().unwrap();
-        store
-            .put_record(
-                DID,
-                &StoredRecord {
-                    collection: "app.bsky.feed.post".to_string(),
-                    rkey: "A".to_string(),
-                    cid: Cid::for_bytes(&bytes),
-                    bytes,
-                    value: record_value("original"),
-                },
-            )
-            .unwrap();
-
-        // Invocation one, seeded from the snapshot's rev alone.
-        let mut first = LiveFollow::new(DID, Some(REV1.to_string()), None);
-        let delete_a =
-            parse_jetstream_event(&jetstream_commit_at(DID, REV2, "delete", "A", None, 2_000))
-                .unwrap();
-        assert_eq!(first.apply_event(&mut store, &delete_a).unwrap().deleted, 1);
-        let recreate_a = parse_jetstream_event(&jetstream_commit_at(
-            DID,
-            REV3,
-            "create",
-            "A",
-            Some(&record_value("recreated")),
-            2_001,
-        ))
-        .unwrap();
-        assert_eq!(first.apply_event(&mut store, &recreate_a).unwrap().put, 1);
-        // The progress round-trips through its persisted JSON form.
-        let progress: LiveFollowProgress =
-            serde_json::from_str(&serde_json::to_string(&first.progress()).unwrap()).unwrap();
-        assert_eq!(progress.last_rev.as_deref(), Some(REV3));
-        assert_eq!(progress.last_time_us, Some(2_001));
-
-        // Invocation two: the snapshot still stands at REV1 (live
-        // progress is not provenance), but the resumed boundary is
-        // REV3 / time_us 2001.
-        let mut second = LiveFollow::resume(DID, Some(REV1.to_string()), Some(progress));
-        assert_eq!(second.last_rev.as_deref(), Some(REV3));
-        assert_eq!(second.resume_cursor(), Some(2_001));
-        assert_eq!(
-            second.apply_event(&mut store, &delete_a).unwrap(),
-            LiveReport {
-                put: 0,
-                deleted: 0,
-                filtered: false,
-                duplicate: true,
-            }
-        );
-        let restamped =
-            parse_jetstream_event(&jetstream_commit_at(DID, REV2, "delete", "A", None, 3_000))
-                .unwrap();
-        assert!(matches!(
-            second.apply_event(&mut store, &restamped),
-            Err(Error::RevRegression { .. })
-        ));
-        let stored = store.list_records(DID).unwrap();
-        assert_eq!(stored.len(), 1);
-        assert_eq!(stored[0].value, record_value("recreated"));
-    }
-
-    /// Oracle (#22077): a resumed firehose follow keeps its `seq`
-    /// boundary — replaying the checkpointed frame is rejected and
-    /// the next frame applies — and progress a newer snapshot has
-    /// overtaken is discarded on resume, cursors included.
-    #[test]
-    fn resumed_firehose_follow_keeps_seq_boundary_and_stale_progress_is_discarded() {
-        let mut store = MemoryRecordStore::new();
-        let mut first = LiveFollow::new(DID, None, None);
-        let create = parse_firehose_frame(&firehose_commit_frame(
-            REV1,
-            42,
-            "create",
-            "rec1",
-            Some(&record_value("from the firehose")),
-        ))
-        .unwrap();
-        assert_eq!(first.apply_event(&mut store, &create).unwrap().put, 1);
-
-        let mut second = LiveFollow::resume(DID, None, Some(first.progress()));
-        assert_eq!(second.resume_cursor(), Some(42));
-        assert!(second.apply_event(&mut store, &create).is_err());
-        let delete =
-            parse_firehose_frame(&firehose_commit_frame(REV2, 43, "delete", "rec1", None)).unwrap();
-        assert_eq!(second.apply_event(&mut store, &delete).unwrap().deleted, 1);
-        assert_eq!(second.resume_cursor(), Some(43));
-
-        // A snapshot at REV2 overtakes progress checkpointed at REV1:
-        // resume seeds from the snapshot alone, with no Jetstream
-        // cursor, so an event at REV1 is a regression, not a reopen.
-        let stale = LiveFollowProgress {
-            did: DID.to_string(),
-            last_rev: Some(REV1.to_string()),
-            last_seq: None,
-            last_time_us: Some(2_000),
-        };
-        let mut third = LiveFollow::resume(DID, Some(REV2.to_string()), Some(stale));
-        assert_eq!(third.last_rev.as_deref(), Some(REV2));
-        assert_eq!(third.last_time_us, None);
-        assert_eq!(third.resume_cursor(), None);
-        let old = parse_jetstream_event(&jetstream_commit_at(
-            DID,
-            REV1,
-            "create",
-            "A",
-            Some(&record_value("A")),
-            2_001,
-        ))
-        .unwrap();
-        assert!(matches!(
-            third.apply_event(&mut store, &old),
-            Err(Error::RevRegression { .. })
-        ));
     }
 }

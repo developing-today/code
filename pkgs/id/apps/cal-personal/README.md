@@ -1,6 +1,6 @@
 # Personal Calendar (cal-personal)
 
-A personal calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `web/cal-personal-web.wasm`), and the first app of the Starter Conformance Library calendar family (#21552).
+A personal calendar for `roc-world`, `roc-web-wasm` and `roc-stdio`, and the first app of the Starter Conformance Library calendar family (#21552).
 
 ## Features
 
@@ -11,15 +11,9 @@ A personal calendar for `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `r
 - Alarms: `alarm <uid> <minutes>` reminds that many minutes (up to four weeks) before every instance, and `alarm <uid> off` drops it. At most 32 events carry one. The app asks the host for `time.now`, then keeps each alarmed event's next fire inside the 30 day horizon scheduled with `schedule.at`, cancels fires that no longer apply with `schedule.cancel`, and on a fire shows `ALARM <uid> <title> at <date time>` and schedules the next instance. A platform without these capabilities still stores, imports and exports alarms.
 - The calendar itself is deterministic; only alarms need the host (`purity = "impure"`, permissions `time.now`, `schedule.at` and `schedule.cancel`). Snapshot and restore carry the events as their own `.ics` export, plus the pending requests and scheduled fires.
 
-## Manifest & Capabilities
-
-`app.toml` declares app ID `cal-personal` (`name = "Personal Calendar"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/cal-personal` (`mode = "adapter"`, `wasm_bundle = "web/cal-personal-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, and `permissions = ["time.now", "schedule.at", "schedule.cancel"]` across all 8 declared platforms.
-
-`core/App.roc` implements `wants : Model -> Str`, returning `"{}"` when idle or a v1 envelope `{"v":1,"subscribe":[],"requests":[...]}` carrying outstanding `time.now`, `schedule.at`, and `schedule.cancel` capability requests.
-
 ## Limits of this slice
 
-Times are kept to the minute; a floating time is read as UTC. An event whose `DTSTART` names a `TZID` keeps its wall-clock time in that zone and repeats in it, so a 09:00 meeting stays at 09:00 across daylight saving. Zones come from a pinned table of 72 IANA zones with their current rules, checked against tzdb 2025b, plus the Windows zone names Outlook writes (`Eastern Standard Time` and the like). A time the spring change skips reads with the offset before the change, and a time the autumn change repeats reads as its first instance (RFC 5545 section 3.3.5). Export writes `TZID` times with a `VTIMEZONE` built from the same rules; a file's own `VTIMEZONE` is not read. An event in a zone outside the table, one dated before its zone's current rules took effect, or one whose `RRULE` uses a part not listed above (such as `BYMONTHDAY` or `BYDAY=2MO`) is skipped on import and counted with its reason. Views show times in UTC. `DTSTAMP` repeats `DTSTART` in UTC, since the app has no clock. The core can also write and read RFC 9557 (IXDTF) timestamps such as `2026-03-08T03:30:00-04:00[America/New_York]`; reading one refuses an offset that disagrees with its zone at that instant, so a skipped spring time is an error rather than a guess. Its conformance vectors sit with the time-zone tests in `core/App.roc` (#22988).
+Times are kept to the minute; a floating time is read as UTC. An event whose `DTSTART` names a `TZID` keeps its wall-clock time in that zone and repeats in it, so a 09:00 meeting stays at 09:00 across daylight saving. Zones come from a pinned table of 72 IANA zones with their current rules, checked against tzdb 2025b, plus the Windows zone names Outlook writes (`Eastern Standard Time` and the like). A time the spring change skips reads with the offset before the change, and a time the autumn change repeats reads as its first instance (RFC 5545 section 3.3.5). Export writes `TZID` times with a `VTIMEZONE` built from the same rules; a file's own `VTIMEZONE` is not read. An event in a zone outside the table, one dated before its zone's current rules took effect, or one whose `RRULE` uses a part not listed above (such as `BYMONTHDAY` or `BYDAY=2MO`) is skipped on import and counted with its reason. Views show times in UTC. `DTSTAMP` repeats `DTSTART` in UTC, since the app has no clock.
 
 ## Commands
 
@@ -35,38 +29,4 @@ Times are kept to the minute; a floating time is read as UTC. An event whose `DT
 - `import <ics text>` (the whole calendar in one event, line breaks kept)
 - `ics <content line>` (one line at a time; `ics END:VCALENDAR` imports what was collected)
 - `export`
-- `help` (show the command summary and idle button row)
-- `quit` (end the session with `BYE cal-personal`, or exit Date Quest if active)
-- `challenge` (aliases `play`, `quest`, `restart`), `answer <n>` (aliases `guess`, `ans`; or a bare number), `hint` (alias `clue`), `challenge off` (Date Quest; see below). Commands are case-insensitive, bracketed button labels such as `[challenge off]` work as typed, and extra words after a fixed-arity command are rejected with a notice instead of being ignored.
-
-## Date Quest (challenge mode)
-
-`challenge` starts Date Quest, an arcade run of six escalating calendar-maths rounds — days in February, weeks-and-days totals, weekday offsets, recurrence counts, month spans, and year spans — seeded by the app seed (so runs differ between seeds, including seeds past the small moduli cycle) and never touching your events. The view shows a `GOAL:` line, the HUD (`SCORE=`, `DEBT=`, lives, streak, tries, hints), the current question, and a state-aware `Buttons: [...]` row whose labels are exact commands accepted verbatim, brackets included (`Buttons: [challenge] [help]` when idle, `[hint] [help] [challenge off]` mid-round, `[next] [challenge] [challenge off] [help]` after a finish). Answer with `answer <n>` or a bare number; you get too-high/too-low feedback, three tries per round, and three lives (running out of tries costs a life and reveals the answer, with a `DANGER` warning whenever you are on your last try or life). Correct answers score more in later rounds and build a streak bonus, but each wrong try already spent cuts the round's gain by 20 and a sloppy correct answer does not build the streak, so probing is not free. `hint` costs 30 points, once per round and at most three per run; any shortfall becomes debt that survives quit, restart and snapshot restore and is repaid from later gains (and deducted for the grade), so it is never free. While a round is unfinished the calendar tool is locked — month/agenda/export/import and event edits are refused and the grid, agenda, `.ics` and raw game state are hidden — so it cannot be used as an oracle; it unlocks as soon as the run finishes or exits, with events and month cursor preserved. Junk, extra words and locked commands are `ERROR:` replies that change nothing but the message. Surviving all six rounds wins, losing all three lives loses, and either finish shows `SCORE=` and a `GRADE=` (S/A/B/C/D/F, on the score net of debt); `next` after a win starts the next, harder level (capped at 50) and after a loss an easier one (floored at 1), `challenge` restarts at level 1 with re-rolled questions (abandoning a progressed run adds 25 debt, so revealed answers cannot be replayed for free), and `challenge off` or `quit` leaves the game and returns to the calendar. The stored game state carries the seed, run nonce, hint count and debt with a checksum, and implausible states (score past the completed rounds' maximum, zero tries, a streak surviving a spent try, over-cap hints/debt) are rejected on restore; legacy seven- and nine-field snapshots without them still restore unchanged and upgrade on their next move, and the debt/run counters travel as additive snapshot keys only when nonzero.
-
-## Records, Snapshots, and Restore
-
-Implemented in `core/App.roc`:
-
-- **`records`**: emits JSON with `app_id` (`"cal-personal"`), `buttons`, `month`, `events`, `month_occurrences`, `steps`, `alarms_scheduled`, `alarms_fired`, `alarms_refused`, `last_msg`, and `ics`, plus additive `challenge_hud`, `challenge_goal`, `challenge_prompt`, and `challenge_buttons` fields while Date Quest is active. While a Date Quest round is unfinished, `month` and `ics` are masked as `"locked"` and `month_occurrences` is `0`.
-- **`snapshot` / `restore`**: encodes JSON tagged `"v": "CAL1"` with `ics`, `next_id`, `month`, `agenda_from`, `agenda_days`, `pending`, `exported`, `steps`, `last_msg`, `counter`, `requests`, `has_now`, `now_ms`, `next_sid`, `scheduled` (each alarm with `sid`, `req`, `uid`, `at`, `start`), `fired`, and `refused`, plus additive `game`, `seed`, `quest_debt`, and `quest_runs` keys when non-default. `restore` validates `"CAL1"`, re-imports `ics`, keeps only scheduled alarms with valid app-generated identifiers (`sid` starting with `alarm-` up to 26 UTF-8 bytes, `req` starting with `r`, non-empty `uid`), validates Date Quest reachability, and falls back to `init(0)` on decode or version failure.
-
-## Build & Verification
-
-`core/App.roc` includes `112` inline `expect` tests covering recurrence, iCalendar import/export, time zones and RFC 9557 (IXDTF) timestamps, host alarms, snapshots, and Date Quest.
-
-From `pkgs/id/apps/cal-personal/` inside the pinned `pkgs/id` Nix development shell:
-
-```sh
-roc test core/main.roc
-bash program/build.sh   # -> program/cal-personal.wasm
-bash web/build.sh       # -> web/cal-personal-web.wasm
-bash stdio/build.sh     # -> stdio/cal-personal-stdio
-```
-
-## Manifest & Host ABI Contracts
-
-- **Manifest (`app.toml`):** `id = "cal-personal"`, `name = "Personal Calendar"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/cal-personal"`.
-- **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/cal-personal-web.wasm"`, `purity = "impure"`, `permissions = ["time.now", "schedule.at", "schedule.cancel"]`).
-- **Specs:** [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).
-- **Entrypoints:** `program/main.roc` binds `App.program` against `../../examples/roc-world/platform.roc`; `web/main.roc` binds `App.program` against `../../examples/roc-web-wasm/platform.roc`; `stdio/main.roc` binds `App.stdio_program` against `../../examples/roc-stdio/platform.roc`.
-- **Capability Wants:** `core/App.roc` (lines 191–202) encodes pending `RocCap.requests(model.cap)` (`time.now`, `schedule.at`, `schedule.cancel`) into `{"v":1,"subscribe":[],"requests":[...]}` and returns `"{}"` when idle.
+- `quit`

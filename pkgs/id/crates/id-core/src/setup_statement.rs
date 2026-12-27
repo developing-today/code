@@ -772,7 +772,7 @@ mod tests {
     use proptest::prelude::*;
 
     fn hex(bytes: &[u8]) -> String {
-        crate::hex::hex_encode(bytes)
+        bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     const VECTOR_DAY: u64 = 1_796_601_600; // 2026-12-07T00:00:00Z
@@ -1159,7 +1159,6 @@ mod tests {
     /// Decoding is strict, and a record that decodes is still only
     /// trusted after the §8 checks.
     #[test]
-    #[allow(clippy::type_complexity)] // one-off edit-closure type in a test - see #30153
     fn genesis_record_decoding_is_strict() {
         let artefacts = genesis(9);
         let record = |edit: &dyn Fn(&mut Vec<(Value, Value)>)| {

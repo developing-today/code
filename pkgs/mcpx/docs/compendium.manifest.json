@@ -84,29 +84,9 @@
       "order": 12,
       "title": "MCPX research and implementation plan",
       "source": "docs/program/"
-    },
-    {
-      "id": "oauth-enrollment",
-      "order": 13,
-      "title": "Fleet MCP OAuth enrollment and onboarding",
-      "source": "docs/OAUTH-ONBOARDING.md"
     }
   ],
   "entries": [
-    {
-      "path": "docs/script-generate-contract.md",
-      "chapter": null,
-      "role": "not-compendium",
-      "lines": 131,
-      "note": "contract for generating script files; implementation-facing documentation, not a book chapter"
-    },
-    {
-      "path": "rust-pilot/README.md",
-      "chapter": null,
-      "role": "not-compendium",
-      "lines": 61,
-      "note": "pilot benchmark instructions and status; research artifact, not a user-facing book chapter"
-    },
     {
       "path": "AGENTS.md",
       "chapter": null,
@@ -934,13 +914,6 @@
       "note": "docs-history change fragment describing the metadata and fragment workflow; consumed by the docs-history tooling, not a compendium page"
     },
     {
-      "path": "docs/changes/pr-stress-e2e-budget.md",
-      "chapter": null,
-      "role": "not-compendium",
-      "lines": 3,
-      "note": "docs-history change fragment for the measured PR e2e stress timeout budget (#23352)"
-    },
-    {
       "path": "docs/changes/protocol-capability-claims.md",
       "chapter": null,
       "role": "not-compendium",
@@ -1303,13 +1276,6 @@
       "role": "not-compendium",
       "lines": 171,
       "note": "operational readme for the Worker package in pkgs/mcpx/worker; its book chapter is docs/worker.md, which carries the same surface in book form"
-    },
-    {
-      "path": "docs/OAUTH-ONBOARDING.md",
-      "chapter": "oauth-enrollment",
-      "role": "chapter-source",
-      "lines": 409,
-      "note": "Fleet MCP OAuth enrollment and onboarding guide (#32235); operator workflow and diagnostics for external agent seats."
     }
   ]
 }

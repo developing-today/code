@@ -187,12 +187,7 @@ export const HOSTED_DOORS: HostedDoor[] = [
     id: "decisions",
     routes: [
       "POST /v1/decisions/sets",
-      "POST /v1/decisions/import",
-      "GET /v1/decisions/sets",
       "GET /v1/decisions/sets/:setId",
-      "GET /v1/decisions/sets/:setId/draft",
-      "PUT /v1/decisions/sets/:setId/draft",
-      "GET /v1/decisions/drafts",
       "GET /v1/decisions/feed",
       "POST /v1/decisions/sets/:setId/retire",
       "GET /decisions/:setId",
@@ -205,12 +200,6 @@ export const HOSTED_DOORS: HostedDoor[] = [
     id: "feed",
     routes: ["POST /v1/feed/publish", "GET /v1/feed", "GET /v1/feed/health"],
     fillingIssue: "#18229",
-    state: "live",
-  },
-  {
-    id: "mcp-tools",
-    routes: ["GET /v1/mcp/tools", "POST /v1/mcp/tools/call"],
-    fillingIssue: "#32235",
     state: "live",
   },
 ];

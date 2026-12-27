@@ -20,8 +20,10 @@ permissions:
   contents: read
 
 concurrency:
-  # Nightly and manual dispatch runs share a per-ref concurrency group.
-  group: atlas-search-${{ github.ref }}
+  # Push-to-main runs are keyed by run_id so every merged tree gets its
+  # own completed run (the scripts-test/nix-ci contract); pull-request
+  # runs share a per-ref group so a new push supersedes the stale one.
+  group: atlas-search-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -65,15 +67,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
 
       - name: Test atlas-search
-        run: cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-search --all-targets --features lancedb --locked
+        run: cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-search --all-targets --features lancedb
 
       - name: Test atlas-core
         run: |
           df -h /
-          cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --all-targets --features lancedb --locked
+          cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --all-targets --features lancedb
 
       - name: Test atlas-proto
-        run: cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-proto --all-targets --locked
+        run: cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-proto --all-targets
 
       # The GitHub-comments checkpoint oracle (#17794) is a Python
       # script that takes the built collector CLI as argv[1]; it
@@ -84,7 +86,7 @@ jobs:
       # The oracle asserts internally and prints nothing on success;
       # a non-zero exit fails this step.
       - name: Build the atlas-github-comments collector
-        run: cargo +1.99.1 build --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --bin atlas-github-comments --locked
+        run: cargo +1.99.1 build --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --bin atlas-github-comments
 
       - name: Run the GitHub-comments checkpoint oracle against the built collector
         run: |
@@ -107,4 +109,4 @@ jobs:
         run: python3 -I pkgs/atlas-search/tests/test_gate_a_runner.py
 
       - name: Test atlas-embed
-        run: cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-embed --all-targets --locked
+        run: cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-embed --all-targets

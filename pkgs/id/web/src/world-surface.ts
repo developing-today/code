@@ -38,9 +38,6 @@ export function applyScreenPatch(previous: ScreenSurface, patch: ScreenPatch): S
   ) {
     return null;
   }
-  // An empty diff means the rendered grid is already current; reuse its
-  // immutable base instead of copying every cell for a no-op frame.
-  if (patch.runs.length === 0) return previous;
   const cells = previous.cells.slice();
   let coveredUntil = 0;
   for (const run of patch.runs) {
@@ -823,17 +820,6 @@ export function renderWorldSurface(root: HTMLElement, surface: ScreenSurface): b
   return true;
 }
 
-/** Apply a screen patch and render only when it changes the visible cells. */
-export function applyScreenPatchAndRender(
-  root: HTMLElement,
-  previous: ScreenSurface,
-  patch: ScreenPatch,
-): ScreenSurface | null {
-  const next = applyScreenPatch(previous, patch);
-  if (!next || next === previous) return next;
-  return renderWorldSurface(root, next) ? next : null;
-}
-
 /* ------------------------------------------------------------------ */
 /* Screen v2: semantic tagged cells (#14731 slice 5, #6010).          */
 /* Screen v1 above is unchanged: a v1 surface carries no tags, a v2   */
@@ -973,7 +959,7 @@ export function applyScreenPatchV2(previous: ScreenSurfaceV2, patch: ScreenPatch
   // validated cells written in — so version/kind, dimensions, cell count
   // and per-cell tag sets all still hold. This removes one full
   // cell-by-cell pass per patch (6000 cell validations on a 120x50 frame,
-  // measured at ~117 µs/patch → ~59 µs/patch for a 3-cell patch).
+  // measured at ~117 µs/patch → ~11 µs/patch for a 3-cell patch).
   return { ...previous, cells };
 }
 
@@ -1052,18 +1038,7 @@ export function resolveTaggedCell(
   startAt: FallbackRung,
   sourceFilters: string[],
 ): ResolvedTaggedCellData | null {
-  if (!isValidTaggedCell(cell)) return null;
-  return resolveValidatedTaggedCell(cell, index, plan, startAt, sourceFilters);
-}
-
-function resolveValidatedTaggedCell(
-  cell: TaggedScreenCell,
-  index: number,
-  plan: FallbackPlanData,
-  startAt: FallbackRung,
-  sourceFilters: string[],
-): ResolvedTaggedCellData | null {
-  if (!plan || plan.glyph?.kind !== "glyph") return null;
+  if (!isValidTaggedCell(cell) || !plan || plan.glyph?.kind !== "glyph") return null;
   if (plan.glyph.glyph.trim() === "" || plan.glyph.glyph === "?") return null;
   const sourceTags = new Set(cell.tags);
   const candidates: Array<[FallbackRung, FallbackCandidateData | null | undefined]> = [
@@ -1110,9 +1085,7 @@ export function taggedRenderData(
   for (let index = 0; index < surface.cells.length; index++) {
     const plan = plans.get(index);
     if (!plan) continue;
-    // The whole surface was validated above, so skip resolveTaggedCell's
-    // per-cell validation pass for these already-validated cells.
-    const resolved = resolveValidatedTaggedCell(surface.cells[index], index, plan, startAt, sourceFilters);
+    const resolved = resolveTaggedCell(surface.cells[index], index, plan, startAt, sourceFilters);
     if (!resolved) return null;
     out.push(resolved);
   }

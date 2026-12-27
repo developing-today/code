@@ -169,7 +169,6 @@ describe("what the Worker runs", () => {
       "edge/src/edge.ts",
       "edge/src/direct.ts",
       "edge/src/entry.ts",
-      "edge/src/github-app-auth.ts",
       "src/auth.ts",
       "src/ops.ts",
       "src/push.ts",

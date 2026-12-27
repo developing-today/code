@@ -897,7 +897,7 @@ in
       antigravity-ide # google agentic IDE (unfree). `antigravity` is an alias.
       # antigravity-cli moved out of this list: the nixpkgs-unstable package
       # here is unoverlaid 1.4.8. Taken from pkgs instead, where
-      # inputs.antigravity-cli-nix overlays the auto-tracked 1.5.25 -- see the
+      # inputs.antigravity-cli-nix overlays the auto-tracked 1.5.20 -- see the
       # `++ (with pkgs; [ antigravity-cli ])` block just below.
       # gemini-cli: nixpkgs carries a removal notice ("Unpaid tier and Google AI
       # Pro/Ultra users: Gemini CLI was replaced by Antigravity CLI"), which is
@@ -1069,6 +1069,7 @@ in
       asciinema
       awesome
       banner
+      bc
       binutils
       brillo
       bsdgames
@@ -1109,6 +1110,7 @@ in
       timg
       tiny
       tmux
+      wayland
       zig # For Web support, used to build roc wasm static library
       expect # unbuffer
       figlet
@@ -1149,6 +1151,7 @@ in
       hledger
       hledger-iadd
       hledger-interest
+      usbutils
       usbtop
       usbrip
       usbview
@@ -1185,8 +1188,10 @@ in
       kittysay
       lf
       libsixel
+      libusb1
       libusb-compat-0_1
       pkg-config
+      libusb1
       hidapi
       lightdm
       llvmPackages.bintools
@@ -1233,10 +1238,12 @@ in
       elmPackages.elm-format
       go_1_27 # highest released Go, matching the devshell and mcpx's go.mod
       haskellPackages.ormolu
+      nushell
       nvd
       oils-for-unix # todo: osh default shell?
       opentofu
       pixcat
+      playerctl
       python312Packages.pycritty
       rPackages.fortunes
       ranger
@@ -1281,6 +1288,7 @@ in
       # https://github.com/DeterminateSystems/nix-netboot-serve
       ubootTools
       # uboot<raspberryModel>
+      statix
       syslinux
       tailscale
       taoup
@@ -1294,6 +1302,7 @@ in
       # xdg-desktop-portal-hyprland
       # xorg.xcursorthemes
       xwayland
+      yazi
       yq
       zathura
       magic-wormhole-rs
@@ -1328,6 +1337,7 @@ in
       vlc
       wineWow64Packages.stable # renamed from wineWowPackages
       #fontconfig
+      font-manager
 
       # Printers and drivers
       brlaser # printer driver

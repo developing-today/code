@@ -25,6 +25,4 @@ slices. This does not change capability declarations or seat providers.
 
 Checks: `node --test bin/opencode-route-proxy-wav.test.mjs` and
 `node --test --test-name-pattern='WAV preprocessing|audio leaf model' bin/opencode-route-proxy.test.mjs`.
-The `.github/workflows/bin-tests.yml` `bin/*.test.mjs` glob includes both
-suites (`17 7 * * *` daily 07:17 UTC plus `workflow_dispatch`, 10-minute
-timeout; see [doc/fleet-schedule-registry.md](../doc/fleet-schedule-registry.md)).
+The GitHub `bin-tests.yml` glob includes both suites.

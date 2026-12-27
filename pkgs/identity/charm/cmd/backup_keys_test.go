@@ -12,18 +12,12 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// NOTE: these tests drive the commands through RootCmd. Calling
-// Execute() on a subcommand delegates to the root command in cobra,
-// which then runs the root's own RunE (printing help) instead of the
-// subcommand — the subcommand's SetArgs/SetIn/SetOut are ignored.
-
 func TestBackupKeysCmd(t *testing.T) {
 	backupFilePath := "./charm-keys-backup.tar"
 	_ = os.RemoveAll(backupFilePath)
 	_ = testserver.SetupTestServer(t)
 
-	RootCmd.SetArgs([]string{"backup-keys", "-o", backupFilePath})
-	if err := RootCmd.Execute(); err != nil {
+	if err := BackupKeysCmd.Execute(); err != nil {
 		t.Fatalf("command failed: %s", err)
 	}
 
@@ -33,7 +27,6 @@ func TestBackupKeysCmd(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = f.Close()
-		_ = os.RemoveAll(backupFilePath)
 	})
 	fi, err := f.Stat()
 	if err != nil {
@@ -69,9 +62,9 @@ func TestBackupToStdout(t *testing.T) {
 	_ = testserver.SetupTestServer(t)
 	var b bytes.Buffer
 
-	RootCmd.SetArgs([]string{"backup-keys", "-o", "-"})
-	RootCmd.SetOut(&b)
-	if err := RootCmd.Execute(); err != nil {
+	BackupKeysCmd.SetArgs([]string{"-o", "-"})
+	BackupKeysCmd.SetOut(&b)
+	if err := BackupKeysCmd.Execute(); err != nil {
 		t.Fatalf("command failed: %s", err)
 	}
 

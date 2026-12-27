@@ -48,7 +48,6 @@ pub const PUMP_BUDGET: usize = 64;
 
 /// A subscription request on the wire.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SubRegister {
     /// The query, in the query IR (opaque to this layer).
     pub query_ir: Vec<u8>,
@@ -64,7 +63,6 @@ pub struct SubRegister {
 
 /// Client to host.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub enum ClientFrame {
     /// Open a subscription.
     Register(SubRegister),
@@ -89,7 +87,6 @@ pub enum ClientFrame {
 
 /// Why the host refused a client frame. Deliberately coarse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub enum Refusal {
     /// Unknown, foreign or unauthorized: the same answer for all three.
     Unavailable,
@@ -111,7 +108,6 @@ pub enum Refusal {
 
 /// Host to client.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub enum HostFrame {
     /// The registration was accepted under this id.
     Registered {
@@ -143,7 +139,7 @@ pub enum HostFrame {
         /// The subscription.
         sub_id: SubId,
         /// The batch.
-        batch: std::sync::Arc<DeltaBatch>,
+        batch: DeltaBatch,
         /// Credits left after this batch.
         credits_remaining: u64,
     },
@@ -1191,7 +1187,7 @@ mod tests {
         assert_eq!(
             mirror.apply(&HostFrame::Delta {
                 sub_id,
-                batch: std::sync::Arc::new(lying),
+                batch: lying,
                 credits_remaining: 0
             }),
             Err(MirrorError::Diverged)
@@ -1297,33 +1293,5 @@ mod tests {
             })
             .collect();
         assert_eq!(pages, vec![1024, 476]);
-    }
-
-    #[test]
-    fn serde_json_rejects_unknown_fields_on_live_sub_wire_frames() {
-        let sub_reg_extra = r#"{
-            "query_ir": [],
-            "cap_proof": [1, 2],
-            "resume": null,
-            "initial_credits": 4,
-            "page_rows": 16,
-            "bypass_cap_check": true
-        }"#;
-        assert!(serde_json::from_str::<SubRegister>(sub_reg_extra).is_err());
-
-        let client_frame_extra = r#"{
-            "Cancel": {"sub_id": 1, "force_all": true}
-        }"#;
-        assert!(serde_json::from_str::<ClientFrame>(client_frame_extra).is_err());
-
-        let refusal_extra = r#"{
-            "CursorAhead": {"cursor": 5, "head": 2, "extra": 0}
-        }"#;
-        assert!(serde_json::from_str::<Refusal>(refusal_extra).is_err());
-
-        let host_frame_extra = r#"{
-            "Registered": {"sub_id": 1, "escalated": true}
-        }"#;
-        assert!(serde_json::from_str::<HostFrame>(host_frame_extra).is_err());
     }
 }

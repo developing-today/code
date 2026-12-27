@@ -56,7 +56,6 @@ export class OpenCodeClient {
 
   private async api(method: string, path: string, body?: unknown, unwrapData = true): Promise<unknown> {
     let res: Response;
-    let text: string;
     try {
       res = await fetch(`${this.baseUrl}${path}`, {
         method,
@@ -67,13 +66,13 @@ export class OpenCodeClient {
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: outboundTimeout(),
       });
-      text = await res.text();
     } catch (e) {
-      // Connection failures and response body failures (timeout, aborted
-      // stream) are upstream failures, not caller errors: keep method/path
-      // attribution and the documented 502 instead of a raw 500.
+      // A connection failure (server down, refused) is an upstream
+      // failure, not a caller error: surface it as OpenCodeError so
+      // routes answer the documented 502 instead of a raw 500.
       throw new OpenCodeError(`opencode ${method} ${path} unreachable: ${e instanceof Error ? e.message : String(e)}`);
     }
+    const text = await res.text();
     if (!res.ok) {
       throw new OpenCodeError(
         `opencode ${method} ${path} failed (HTTP ${res.status}): ${text.slice(0, 200)}`,

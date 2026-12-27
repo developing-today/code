@@ -9,12 +9,6 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-10-01",
   "workers_dev": true,
-  // Always authenticate, even for a direct request for a compiled Roc app.
-  "assets": {
-    "directory": "./built",
-    "binding": "STARTER",
-    "run_worker_first": true
-  },
   "observability": { "enabled": true },
   // VERSION is deliberately not set here: the deploy stamps it per
   // release with the deployed commit (#15793 pattern), and the
@@ -31,9 +25,6 @@
     // secrets.
     "ACCESS_TEAM_DOMAIN": "snowy-sun-58a9.cloudflareaccess.com"
   },
-  "r2_buckets": [
-    { "binding": "PACKAGES", "bucket_name": "id-launchpad-releases" }
-  ],
   "containers": [
     {
       "class_name": "IdExplorerContainer",
@@ -43,13 +34,10 @@
   ],
   "durable_objects": {
     "bindings": [
-      { "class_name": "IdExplorerContainer", "name": "ID_EXPLORER" },
-      { "class_name": "Launchpad", "name": "STORE" },
-      { "class_name": "PublicLaunchpad", "name": "COMMUNITY", "script_name": "id-launchpad" }
+      { "class_name": "IdExplorerContainer", "name": "ID_EXPLORER" }
     ]
   },
   "migrations": [
-    { "new_sqlite_classes": ["IdExplorerContainer"], "tag": "v1" },
-    { "new_sqlite_classes": ["Launchpad"], "tag": "v2" }
+    { "new_sqlite_classes": ["IdExplorerContainer"], "tag": "v1" }
   ]
 }

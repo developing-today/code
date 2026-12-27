@@ -8,14 +8,9 @@ import type { AuthDeps, CallerContext } from "../auth.ts";
 import {
   DECISIONS_DOOR_ID,
   handleDecisionsFeed,
-  handleDecisionsGetDraft,
   handleDecisionsGetSet,
-  handleDecisionsImport,
-  handleDecisionsListDrafts,
-  handleDecisionsListSets,
   handleDecisionsPage,
   handleDecisionsPageAnswers,
-  handleDecisionsPutDraft,
   handleDecisionsRetire,
   handleDecisionsSubmit,
 } from "../decisions-door.ts";
@@ -31,7 +26,6 @@ function caller(ctx: CallerContext | null): CallerContext {
 
 const SET_PATH = /^\/v1\/decisions\/sets\/[^/]+$/;
 const RETIRE_PATH = /^\/v1\/decisions\/sets\/[^/]+\/retire$/;
-const DRAFT_PATH = /^\/v1\/decisions\/sets\/[^/]+\/draft$/;
 const PAGE_PATH = /^\/decisions\/[^/]+$/;
 const PAGE_ANSWERS_PATH = /^\/decisions\/[^/]+\/answers$/;
 
@@ -48,38 +42,6 @@ export const DECISIONS_ROUTES: RouteDef[] = [
     match: (pathname) => SET_PATH.test(pathname),
     door: DECISIONS_DOOR_ID,
     handler: (req, ctx, deps) => handleDecisionsGetSet(req, caller(ctx), deps),
-  },
-  {
-    method: "POST",
-    path: "/v1/decisions/import",
-    door: DECISIONS_DOOR_ID,
-    handler: (req, ctx, deps) => handleDecisionsImport(req, caller(ctx), deps),
-  },
-  {
-    method: "GET",
-    path: "/v1/decisions/sets",
-    door: DECISIONS_DOOR_ID,
-    handler: (req, ctx, deps) => handleDecisionsListSets(req, caller(ctx), deps),
-  },
-  {
-    method: "GET",
-    path: "/v1/decisions/sets/:setId/draft",
-    match: (pathname) => DRAFT_PATH.test(pathname),
-    door: DECISIONS_DOOR_ID,
-    handler: (req, ctx, deps) => handleDecisionsGetDraft(req, caller(ctx), deps),
-  },
-  {
-    method: "PUT",
-    path: "/v1/decisions/sets/:setId/draft",
-    match: (pathname) => DRAFT_PATH.test(pathname),
-    door: DECISIONS_DOOR_ID,
-    handler: (req, ctx, deps) => handleDecisionsPutDraft(req, caller(ctx), deps),
-  },
-  {
-    method: "GET",
-    path: "/v1/decisions/drafts",
-    door: DECISIONS_DOOR_ID,
-    handler: (req, ctx, deps) => handleDecisionsListDrafts(req, caller(ctx), deps),
   },
   {
     method: "GET",

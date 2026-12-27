@@ -1,13 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-// ABI scope: host-side Rust integration test verifying `WorldJournalAdmission`
-// prepare-hook short-circuiting over `FileJournal` in `id-worlds`. Exercises
-// host Rust types only and invokes no guest FFI exports from
-// `../../../examples/roc-world/ABI.md`, `../../../examples/roc-web-wasm/ABI.md`,
-// or `../../../examples/roc-stdio/platform.roc`.
-
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -112,9 +106,7 @@ impl PrepareHook for StepPrep {
     fn prepare(&self, _input: &PrepareInput<'_>) -> PrepareDecision {
         self.runs.fetch_add(1, Ordering::SeqCst);
         if self.veto {
-            PrepareDecision::Veto {
-                reason: "veto-2".to_string(),
-            }
+            PrepareDecision::Veto { reason: "veto-2".to_string() }
         } else {
             PrepareDecision::Proceed
         }
@@ -136,35 +128,13 @@ fn world_journal_prepare_veto_short_circuits_later_hooks_and_append() {
         Arc::new(MemoryOperationLedger::new()),
         Arc::new(MemoryOutboxJournal::new()),
     );
-    pipeline.register_prepare(Arc::new(StepPrep {
-        id: HookId::new("wj-p1").unwrap(),
-        veto: false,
-        runs: r1.clone(),
-    }));
-    pipeline.register_prepare(Arc::new(StepPrep {
-        id: HookId::new("wj-p2").unwrap(),
-        veto: true,
-        runs: r2.clone(),
-    }));
-    pipeline.register_prepare(Arc::new(StepPrep {
-        id: HookId::new("wj-p3").unwrap(),
-        veto: false,
-        runs: r3.clone(),
-    }));
+    pipeline.register_prepare(Arc::new(StepPrep { id: HookId::new("wj-p1").unwrap(), veto: false, runs: r1.clone() }));
+    pipeline.register_prepare(Arc::new(StepPrep { id: HookId::new("wj-p2").unwrap(), veto: true, runs: r2.clone() }));
+    pipeline.register_prepare(Arc::new(StepPrep { id: HookId::new("wj-p3").unwrap(), veto: false, runs: r3.clone() }));
 
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(
-        WORLD_JOURNAL_DOMAIN,
-        "alice",
-        &key(11),
-        TENANT_A,
-        serde_json::to_vec(&sample_entry(3)).unwrap(),
-    );
-    assert!(
-        admission
-            .admit_append(&mut journal, op("wj-sc-1"), &env, &ctx("alice", TENANT_A))
-            .is_err()
-    );
+    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(3)).unwrap());
+    assert!(admission.admit_append(&mut journal, op("wj-sc-1"), &env, &ctx("alice", TENANT_A)).is_err());
 
     assert_eq!(r1.load(Ordering::SeqCst), 1);
     assert_eq!(r2.load(Ordering::SeqCst), 1);

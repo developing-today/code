@@ -9,16 +9,9 @@
 //!      session broker to port 4800, `GET /secret/<name>`, with the
 //!      token *file* named in the request (the session broker reads it
 //!      per request and sends `X-Agent-Token`; fleet never opens it);
-//!   2. the **embedded Bitwarden SDK source**, when explicitly enabled
-//!      in config — local access-token auth and decryption, before the
-//!      unchanged `bws` CLI fallback;
-//!   3. the **`bws` CLI fallback** — `bws secret list` + `get`, the
+//!   2. the **`bws` CLI fallback** — `bws secret list` + `get`, the
 //!      same shape the secrets broker itself uses to fill its cache;
-//!   4. the **1Password Connect REST source**, when explicitly
-//!      enabled in config, with a named vault, Connect URL, and
-//!      token-file path; it is read-only and falls through on any
-//!      unavailable response;
-//!   5. the **`op` CLI**, where a vault is named
+//!   3. the **`op` CLI**, where a vault is named
 //!      (`FLEET_OP_VAULT`): `op read op://<vault>/<name>/<field>`.
 //!      A seat that keeps its secrets in 1Password resolves the same
 //!      names without a broker or a Bitwarden token ([`OpSource`]).
@@ -81,11 +74,6 @@ use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use fleet_proxy_proto::{Request, Response};
-
-#[cfg(feature = "bws-sdk")]
-mod bws_sdk;
-#[cfg(feature = "bws-sdk")]
-use bws_sdk::BwsSdkSource;
 
 /// A resolved secret value. Construct only from a source; the inner
 /// string is reachable only via [`SecretValue::expose`].
@@ -552,24 +540,6 @@ pub const BROKER_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 /// per-attempt ceiling, in one obvious place.
 pub const SUBPROCESS_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Per-invocation ceiling on a single `bws` call on the WRITE
-/// path ([`BwsStore`]: the pre-write `secret list`, the replace
-/// `secret delete`, the `secret create`, and the read-back
-/// `secret list` + `secret get` — all four run on the store's one
-/// runner). A write is not a fallback tier in a chain: there is
-/// no next source to fail over to, so the fast-fail discipline of
-/// [`SUBPROCESS_ATTEMPT_TIMEOUT`] buys nothing here — and its
-/// 10 s bound sits below the service's real latency on a slow
-/// network. Measured 2026-12-12: a healthy `bws secret list`
-/// took ~14 s from this seat, so every `fleet secrets set` died
-/// at its pre-write existence check with `bws secret list:
-/// timed out after 10s`, while the same list run directly
-/// completed fine. The write ceiling matches the codebase's long
-/// budget ([`BROKER_RETRY_BUDGET`]): long enough to ride out a
-/// slow-but-healthy service, still a hard bound — a genuinely
-/// wedged child is killed, never waited on forever.
-pub const BWS_WRITE_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(120);
-
 /// Ceiling on the `--version` probe [`program_runs`] runs against
 /// a candidate program. A healthy candidate answers instantly, so
 /// the probe gets a shorter bound than a real invocation: a wedged
@@ -755,37 +725,6 @@ pub enum CacheBypass {
     NoCache,
 }
 
-fn push_bws_sources(
-    sources: &mut Vec<Box<dyn SecretSource>>,
-    config: &fleet_config::Config,
-    project_id: Option<String>,
-) {
-    #[cfg(feature = "bws-sdk")]
-    if let Some(source) = BwsSdkSource::from_config(config, project_id.as_deref()) {
-        sources.push(Box::new(source));
-    }
-    #[cfg(not(feature = "bws-sdk"))]
-    let _ = config;
-    sources.push(Box::new(match project_id {
-        Some(project_id) => BwsSource::with_project(project_id),
-        None => BwsSource::new(),
-    }));
-}
-
-fn push_op_sources(
-    sources: &mut Vec<Box<dyn SecretSource>>,
-    config: &fleet_config::Config,
-    selected_vault: Option<&str>,
-    cli: Option<OpSource>,
-) {
-    if let Some(connect) = OpConnectSource::from_config(config, selected_vault) {
-        sources.push(Box::new(connect));
-    }
-    if let Some(op) = cli {
-        sources.push(Box::new(op));
-    }
-}
-
 impl Resolver {
     pub fn new(sources: Vec<Box<dyn SecretSource>>) -> Resolver {
         Resolver { sources }
@@ -803,8 +742,7 @@ impl Resolver {
     /// broker there. On the sandbox the probe selects TCP, no
     /// direct source is inserted, and the broker leg is the
     /// historical broker-protocol shape. Behind the broker leg come
-    /// the `bws` fallback, the opt-in Connect read source, and the
-    /// client-side op CLI fallback: where a
+    /// the `bws` fallback and the client-side op source: where a
     /// vault is named (env `FLEET_OP_VAULT` or `[secrets] op_vault`,
     /// #14151) that vault, and on a 1Password-provisioned seat with
     /// no vault named, the discovered single vault (#17140).
@@ -849,13 +787,10 @@ impl Resolver {
             BrokerSource::new(config.broker_socket(), config.secrets_token_file())
                 .with_retry_policy(broker_retry),
         ));
-        push_bws_sources(&mut sources, config, None);
-        push_op_sources(
-            &mut sources,
-            config,
-            None,
-            OpSource::from_config_or_discovery(config),
-        );
+        sources.push(Box::new(BwsSource::new()));
+        if let Some(op) = OpSource::from_config_or_discovery(config) {
+            sources.push(Box::new(op));
+        }
         Resolver::new(sources)
     }
 
@@ -866,11 +801,10 @@ impl Resolver {
     ///   with a vault, the `bws` leg matches only that project. The
     ///   broker legs are unfiltered on `get` (D7: one full name is
     ///   already exact); the project filter applies to `list`.
-    /// * `OnePassword` is the opt-in Connect source followed by the
-    ///   `op` CLI fallback, in the selection's vault, the configured
-    ///   vault, or `$FLEET_OP_VAULT`. With no usable vault the chain is
-    ///   empty and every resolve fails as a chain error rather than
-    ///   falling back to another store.
+    /// * `OnePassword` is `op` only, in the selection's vault, or in
+    ///   `$FLEET_OP_VAULT` when the selection names no vault. With no
+    ///   usable vault the chain is empty and every resolve fails as a
+    ///   chain error rather than falling back to another store.
     pub fn chain_for(config: &fleet_config::Config, selection: &StoreSelection) -> Resolver {
         Self::chain_for_with_bypass(config, selection, CacheBypass::None)
     }
@@ -924,33 +858,38 @@ impl Resolver {
         match selection.store {
             StoreKind::Auto => {
                 let mut sources = broker_legs;
-                push_bws_sources(&mut sources, config, None);
-                push_op_sources(
-                    &mut sources,
-                    config,
-                    None,
-                    OpSource::from_config_or_discovery(config),
-                );
+                sources.push(Box::new(BwsSource::new()));
+                if let Some(op) = OpSource::from_config_or_discovery(config) {
+                    sources.push(Box::new(op));
+                }
                 Resolver::new(sources)
             }
             StoreKind::Bitwarden => {
                 let mut sources = broker_legs;
-                push_bws_sources(&mut sources, config, selection.vault.clone());
+                let bws = match selection.vault.as_deref() {
+                    Some(project) => BwsSource::with_project(project.to_string()),
+                    None => BwsSource::new(),
+                };
+                sources.push(Box::new(bws));
                 Resolver::new(sources)
             }
             StoreKind::OnePassword => {
-                let (vault, field) =
-                    OpSource::configured_vault_field(config, selection.vault.as_deref());
-                let mut sources: Vec<Box<dyn SecretSource>> = Vec::new();
-                let cli = OpSource::from_values(
+                let vault = selection
+                    .vault
+                    .clone()
+                    .or_else(|| std::env::var(OpSource::VAULT_ENV).ok());
+                let field = std::env::var(OpSource::FIELD_ENV).ok();
+                let sources: Vec<Box<dyn SecretSource>> = match OpSource::from_values(
                     vault.as_deref(),
                     field.as_deref(),
                     // Self-loaded token (#14151), same as the default
                     // chain: an explicit 1Password selection must not
                     // need a shell wrapper either.
                     Box::new(OpTokenRunner::from_environment()),
-                );
-                push_op_sources(&mut sources, config, vault.as_deref(), cli);
+                ) {
+                    Some(op) => vec![Box::new(op)],
+                    None => Vec::new(),
+                };
                 Resolver::new(sources)
             }
         }
@@ -2183,17 +2122,9 @@ impl BwsStore {
     /// config does not (the [`OpSource`] env-first pattern).
     pub const PROJECT_ID_ENV: &'static str = "FLEET_BWS_PROJECT_ID";
 
-    /// The runner the write path runs on: the token runner with
-    /// the write ceiling ([`BWS_WRITE_ATTEMPT_TIMEOUT`]), not the
-    /// shared fallback ceiling — see the constant for the
-    /// slow-service measurement that forced the split.
-    fn write_runner() -> BwsTokenRunner {
-        BwsTokenRunner::from_environment().with_timeout(BWS_WRITE_ATTEMPT_TIMEOUT)
-    }
-
     pub fn new(project_id: String) -> BwsStore {
         BwsStore {
-            runner: Box::new(Self::write_runner()),
+            runner: Box::new(BwsTokenRunner::from_environment()),
             project_id,
         }
     }
@@ -2320,12 +2251,10 @@ impl BwsStore {
 pub mod capabilities;
 pub mod model;
 mod op;
-mod op_connect;
 pub mod provider;
 pub mod reconcile;
 
 pub use op::{OpSource, OpStore, OpTokenRunner};
-pub use op_connect::OpConnectSource;
 
 #[cfg(test)]
 use op::op_token_from;
@@ -2995,69 +2924,6 @@ mod tests {
         assert_eq!(store.project_id, "config-project");
     }
 
-    #[cfg(feature = "bws-sdk")]
-    #[test]
-    fn embedded_bws_source_is_opt_in_and_precedes_the_cli_fallback() {
-        // Oracle (#13950): default-chain names are unchanged when off;
-        // opt-in inserts SDK before the existing BWS CLI fallback.
-        let mut config = fleet_config::Config::default();
-        let default_names = Resolver::default_chain(&config).source_names();
-        assert!(!default_names.contains(&"bws-sdk"), "{default_names:?}");
-
-        config.secrets.bws_embedded_read = true;
-        config.secrets.bws_organization_id =
-            Some("00000000-0000-0000-0000-000000000001".to_string());
-        let names = Resolver::default_chain(&config).source_names();
-        let sdk_at = names
-            .iter()
-            .position(|name| *name == "bws-sdk")
-            .expect("opt-in SDK source is present");
-        assert_eq!(names[sdk_at + 1], "bws", "{names:?}");
-
-        let selected = StoreSelection {
-            store: StoreKind::Bitwarden,
-            vault: Some("00000000-0000-0000-0000-000000000002".to_string()),
-        };
-        let names = Resolver::chain_for(&config, &selected).source_names();
-        let sdk_at = names
-            .iter()
-            .position(|name| *name == "bws-sdk")
-            .expect("selected Bitwarden chain includes SDK source");
-        assert_eq!(names[sdk_at + 1], "bws", "{names:?}");
-    }
-
-    #[test]
-    fn op_connect_read_is_off_by_default_and_precedes_the_op_cli_fallback() {
-        // Oracle (#13950): an absent opt-in leaves the historical chain
-        // unchanged; the Connect REST source precedes the existing CLI.
-        let mut config = fleet_config::Config::default();
-        let default_names = Resolver::default_chain(&config).source_names();
-        assert!(!default_names.contains(&"op-connect"), "{default_names:?}");
-
-        config.secrets.op_connect_read = true;
-        config.secrets.op_connect_url = Some("https://connect.example".to_string());
-        config.secrets.op_connect_token_file =
-            Some("~/.config/1password/connect-token".to_string());
-        config.secrets.op_vault = Some("Fleet".to_string());
-        let names = Resolver::default_chain(&config).source_names();
-        let connect_at = names
-            .iter()
-            .position(|name| *name == "op-connect")
-            .expect("configured Connect source is present");
-        let cli_at = names
-            .iter()
-            .position(|name| *name == "op")
-            .expect("existing CLI fallback is present");
-        assert!(connect_at < cli_at, "{names:?}");
-
-        let selected = StoreSelection {
-            store: StoreKind::OnePassword,
-            vault: Some("Fleet".to_string()),
-        };
-        let selected_names = Resolver::chain_for(&config, &selected).source_names();
-        assert_eq!(selected_names, ["op-connect", "op"], "{selected_names:?}");
-    }
-
     #[test]
     fn chain_composition_follows_the_store_value() {
         // Oracle: design record D8's chain column. Source names are
@@ -3632,20 +3498,6 @@ mod tests {
                 other => Err(format!("unexpected args: {other:?}")),
             }
         }
-    }
-
-    #[test]
-    fn bws_store_runner_carries_the_write_attempt_timeout() {
-        // Oracle: the 2026-12-12 defect report — `fleet secrets
-        // set` died at its pre-write `bws secret list` because
-        // the store's runner inherited the 10 s
-        // SUBPROCESS_ATTEMPT_TIMEOUT while a healthy list takes
-        // ~14 s on this seat's network. The store's runner must
-        // carry the write ceiling (the broker-budget 120 s),
-        // strictly above the shared fallback ceiling.
-        assert_eq!(BWS_WRITE_ATTEMPT_TIMEOUT, BROKER_RETRY_BUDGET);
-        assert!(BWS_WRITE_ATTEMPT_TIMEOUT > SUBPROCESS_ATTEMPT_TIMEOUT);
-        assert_eq!(BwsStore::write_runner().timeout, BWS_WRITE_ATTEMPT_TIMEOUT);
     }
 
     #[test]

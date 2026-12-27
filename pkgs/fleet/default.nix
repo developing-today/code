@@ -42,7 +42,6 @@
   python3,
   bash,
   util-linux,
-  git,
   callPackage,
   craneLib ? null,
   doCheck ? true,
@@ -66,16 +65,11 @@ let
 
   # Tools the workspace test suite needs in the check phase: Python's
   # sqlite3 for the concurrency regressions, and bash plus util-linux
-  # (setsid) for the fleet-agent shell tests, and git for the
-  # fleet-cert publish tests (crates/fleet-cert/tests/publish.rs
-  # spawns `git init/commit/push` against a scratch bare repo; without
-  # git on PATH they panic with ENOENT at publish.rs:90 and the
-  # fleet-static release stays red — #14999, #25908).
+  # (setsid) for the fleet-agent shell tests.
   checkTools = [
     python3
     bash
     util-linux
-    git
   ];
 
   # The search serve role (#5604) consumes atlas-core / atlas-embed /

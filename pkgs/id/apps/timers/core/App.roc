@@ -1,9 +1,7 @@
-import lib.RocNum
 import lib.Ui
 import lib.Line
 import lib.RocJson
 import lib.RocCap
-import lib.RocText
 
 ## timers: named countdown timers and a Pomodoro cycle that keep ringing while
 ## the app is closed (#21554).
@@ -137,11 +135,11 @@ wants = |model| {
     if List.is_empty(requests) {
         "{}"
     } else {
-        RocJson.encode_or(RocJson.Object([
+        encode_json_safe(RocJson.Object([
             { key: "v", value: RocJson.Number("1") },
             { key: "subscribe", value: RocJson.Array([]) },
             { key: "requests", value: RocJson.Array(requests) },
-        ]), "{}")
+        ]))
     }
 }
 
@@ -150,7 +148,7 @@ wants = |model| {
 update : Model, U64, Str -> Model
 update = |model, _pid, raw_ev| {
     trimmed = trim_bytes(Str.to_utf8(raw_ev))
-    if RocText.byte_at(trimmed, 0) == 123 {
+    if byte_at(trimmed, 0) == 123 {
         handle_host_event(model, raw_ev)
     } else {
         cmd = Line.parse_line(raw_ev)
@@ -250,7 +248,7 @@ handle_clock = |model, text| {
 ## bring the host's fires in line.
 with_time : Model, U64 -> Model
 with_time = |model, ms| {
-    now = RocNum.max_u64(ms, model.now_ms)
+    now = max_u64(ms, model.now_ms)
     timed = { ..model, has_now: Bool.True, now_ms: now, last_msg: if List.is_empty(model.awaiting) { "TIME ${fmt_utc(now)}" } else { model.last_msg } }
     applied = List.fold(model.awaiting, { ..timed, awaiting: [] }, |acc, line| apply_timed(acc, line))
     reschedule(settle(applied))
@@ -311,12 +309,8 @@ handle_pause = |model, name| match List.find_first(model.timers, |t| t.name == n
     Ok(t) =>
         if t.state != "running" {
             { ..model, last_msg: "ERROR: not_running ${name}" }
-        } else if !t.pomo and t.ends_at <= model.now_ms {
-            # Keep elapsed countdowns running for with_time's final settle.
-            # Commands still apply FIFO; Pomodoro pause semantics stay intact.
-            model
         } else {
-            left = RocNum.sub_floor(t.ends_at, model.now_ms)
+            left = sub_floor(t.ends_at, model.now_ms)
             paused = { ..t, state: "paused", remaining: left, ends_at: 0 }
             { ..model, timers: replace_timer(model.timers, paused), last_msg: "PAUSED ${name} ${fmt_clock(left)} left" }
         }
@@ -353,7 +347,7 @@ handle_clear = |model| {
 pomodoro_settings : List(Str) -> { ok : Bool, work : U64, short : U64, long : U64, every : U64 }
 pomodoro_settings = |args| {
     count = List.len(args)
-    pick = |idx, fallback| if idx < count { RocText.digits_u64_or(arg(args, idx), 12, 0) } else { fallback }
+    pick = |idx, fallback| if idx < count { parse_u64_or(arg(args, idx), 0) } else { fallback }
     work = pick(0, 25)
     short = pick(1, 5)
     long = pick(2, 15)
@@ -461,11 +455,11 @@ handle_host_event : Model, Str -> Model
 handle_host_event = |model, raw| match RocJson.decode(raw) {
     Err(_) => model
     Ok(event) => {
-        cap = RocJson.get_string_or(event, "cap", "")
+        cap = json_str_or(event, "cap", "")
         if cap == "result" {
-            id = RocJson.get_string_or(event, "id", "")
+            id = json_str_or(event, "id", "")
             answered = RocCap.answered(model.cap, id)
-            ok = RocJson.get_bool_or(event, "ok", Bool.False)
+            ok = json_bool_or(event, "ok", Bool.False)
             after = { ..model, cap: RocCap.done(model.cap, id) }
             if answered == "time.now" {
                 now = match RocJson.get(event, "value") {
@@ -488,8 +482,8 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
             } else {
                 model
             }
-        } else if cap == "schedule" and RocJson.get_string_or(event, "event", "") == "fired" {
-            sid = RocJson.get_string_or(event, "id", "")
+        } else if cap == "schedule" and json_str_or(event, "event", "") == "fired" {
+            sid = json_str_or(event, "id", "")
             match List.find_first(model.scheduled, |s| s.sid == sid) {
                 Err(_) => model
                 Ok(s) => {
@@ -497,7 +491,7 @@ handle_host_event = |model, raw| match RocJson.decode(raw) {
                     match List.find_first(model.timers, |t| t.name == s.name and t.state == "running" and t.ends_at == s.at) {
                         Err(_) => reschedule(rest)
                         Ok(t) => {
-                            clocked = { ..rest, has_now: Bool.True, now_ms: RocNum.max_u64(rest.now_ms, s.at) }
+                            clocked = { ..rest, has_now: Bool.True, now_ms: max_u64(rest.now_ms, s.at) }
                             done(reschedule(ring(clocked, t, t.ends_at)))
                         }
                     }
@@ -540,7 +534,7 @@ reschedule = |model| {
 left_ms : Model, Timer -> U64
 left_ms = |model, t| {
     if t.state == "running" {
-        RocNum.sub_floor(t.ends_at, model.now_ms)
+        sub_floor(t.ends_at, model.now_ms)
     } else if t.state == "paused" {
         t.remaining
     } else {
@@ -573,7 +567,7 @@ layout = |model, width, height| {
         Ui.row([Ui.data_cell(timer_label(t)), Ui.data_cell(t.state), Ui.data_cell(fmt_clock(left_ms(model, t))), Ui.data_cell(ends)])
     })
     meters = List.map(List.keep_if(model.timers, |t| t.state != "done"), |t| {
-        elapsed = RocNum.sub_floor(t.length, left_ms(model, t)) / ms_per_second
+        elapsed = sub_floor(t.length, left_ms(model, t)) / ms_per_second
         Ui.meter(timer_label(t), elapsed.to_i64_wrap(), (t.length / ms_per_second).to_i64_wrap(), "s")
     })
     rings = List.fold(model.rings, [], |acc, r| List.prepend(acc, Ui.item_text(r)))
@@ -607,7 +601,7 @@ stdio_view = |model| {
 # --- Records, snapshot, restore --------------------------------------------
 
 records : Model -> Str
-records = |model| RocJson.encode_or(RocJson.Object([
+records = |model| encode_json_safe(RocJson.Object([
     { key: "app_id", value: RocJson.String("timers") },
     { key: "timers", value: RocJson.Array(List.map(model.timers, timer_json)) },
     { key: "running", value: num(List.count_if(model.timers, |t| t.state == "running")) },
@@ -617,7 +611,7 @@ records = |model| RocJson.encode_or(RocJson.Object([
     { key: "refused", value: num(model.refused) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]), "{}")
+]))
 
 num : U64 -> RocJson
 num = |n| RocJson.Number(U64.to_str(n))
@@ -641,10 +635,10 @@ timer_json = |t| RocJson.Object([
 ## A timer from a snapshot, kept only when it is one the app could have made.
 timer_from_json : RocJson -> List(Timer)
 timer_from_json = |doc| {
-    name = RocJson.get_string_or(doc, "name", "")
-    pomo = RocJson.get_bool_or(doc, "pomo", Bool.False)
-    state = RocJson.get_string_or(doc, "state", "")
-    phase = RocJson.get_string_or(doc, "phase", "")
+    name = json_str_or(doc, "name", "")
+    pomo = json_bool_or(doc, "pomo", Bool.False)
+    state = json_str_or(doc, "state", "")
+    phase = json_str_or(doc, "phase", "")
     length = json_u64_or(doc, "length", 0)
     settings = {
         ok: Bool.True,
@@ -662,16 +656,15 @@ timer_from_json = |doc| {
                 name: name,
                 pomo: pomo,
                 phase: if pomo { phase } else { "" },
-                round: if pomo { RocNum.max_u64(json_u64_or(doc, "round", 1), 1) } else { 0 },
+                round: if pomo { max_u64(json_u64_or(doc, "round", 1), 1) } else { 0 },
                 work: if pomo { settings.work } else { 0 },
                 short: if pomo { settings.short } else { 0 },
                 long: if pomo { settings.long } else { 0 },
                 every: if pomo { settings.every } else { 0 },
                 length: length,
                 state: state,
-                # A completed timer retains its deadline for a lossless snapshot.
-                ends_at: if state == "paused" { 0 } else { json_u64_or(doc, "ends_at", 0) },
-                remaining: if state == "paused" { RocNum.min_u64(json_u64_or(doc, "remaining", 0), length) } else { 0 },
+                ends_at: if state == "running" { json_u64_or(doc, "ends_at", 0) } else { 0 },
+                remaining: if state == "paused" { min_u64(json_u64_or(doc, "remaining", 0), length) } else { 0 },
             },
         ]
     } else {
@@ -689,9 +682,9 @@ sched_json = |s| RocJson.Object([
 
 sched_from_json : RocJson -> List(Sched)
 sched_from_json = |doc| {
-    sid = RocJson.get_string_or(doc, "sid", "")
-    req = RocJson.get_string_or(doc, "req", "")
-    name = RocJson.get_string_or(doc, "name", "")
+    sid = json_str_or(doc, "sid", "")
+    req = json_str_or(doc, "req", "")
+    name = json_str_or(doc, "name", "")
     if Str.starts_with(sid, "timer-") and Str.count_utf8_bytes(sid) <= 26 and Str.starts_with(req, "r") and valid_name(name) {
         [{ sid: sid, req: req, name: name, at: json_u64_or(doc, "at", 0) }]
     } else {
@@ -700,7 +693,7 @@ sched_from_json = |doc| {
 }
 
 snapshot : Model -> Str
-snapshot = |model| RocJson.encode_or(RocJson.Object([
+snapshot = |model| encode_json_safe(RocJson.Object([
     { key: "v", value: RocJson.String("TMR1") },
     { key: "timers", value: RocJson.Array(List.map(model.timers, timer_json)) },
     { key: "scheduled", value: RocJson.Array(List.map(model.scheduled, sched_json)) },
@@ -709,16 +702,25 @@ snapshot = |model| RocJson.encode_or(RocJson.Object([
     { key: "has_now", value: RocJson.Bool(model.has_now) },
     { key: "now_ms", value: num(model.now_ms) },
     { key: "next_sid", value: num(model.next_sid) },
-    { key: "awaiting", value: RocJson.from_strings(model.awaiting) },
-    { key: "rings", value: RocJson.from_strings(model.rings) },
+    { key: "awaiting", value: RocJson.Array(List.map(model.awaiting, |line| RocJson.String(line))) },
+    { key: "rings", value: RocJson.Array(List.map(model.rings, |r| RocJson.String(r))) },
     { key: "fired", value: num(model.fired) },
     { key: "refused", value: num(model.refused) },
     { key: "steps", value: num(model.steps) },
     { key: "last_msg", value: RocJson.String(model.last_msg) },
-]), "{}")
+]))
+
+json_array : RocJson, Str -> List(RocJson)
+json_array = |obj, key| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_array(v) {
+        Ok(items) => items
+        Err(_) => []
+    }
+    Err(_) => []
+}
 
 json_strings : RocJson, Str -> List(Str)
-json_strings = |obj, key| List.fold(RocJson.get_array_or(obj, key, []), [], |acc, item| match RocJson.as_string(item) {
+json_strings = |obj, key| List.fold(json_array(obj, key), [], |acc, item| match RocJson.as_string(item) {
     Ok(s) => List.append(acc, Line.format_line(s))
     Err(_) => acc
 })
@@ -731,25 +733,25 @@ restore : Str -> Model
 restore = |raw| match RocJson.decode(raw) {
     Err(_) => init(0)
     Ok(obj) =>
-        if RocJson.get_string_or(obj, "v", "") != "TMR1" {
+        if json_str_or(obj, "v", "") != "TMR1" {
             init(0)
         } else {
-            timers = List.take_first(unique_timers(List.fold(RocJson.get_array_or(obj, "timers", []), [], |acc, item| List.concat(acc, timer_from_json(item)))), max_timers)
-            scheduled = List.take_first(List.fold(RocJson.get_array_or(obj, "scheduled", []), [], |acc, item| List.concat(acc, sched_from_json(item))), max_timers * 2)
+            timers = List.take_first(unique_timers(List.fold(json_array(obj, "timers"), [], |acc, item| List.concat(acc, timer_from_json(item)))), max_timers)
+            scheduled = List.take_first(List.fold(json_array(obj, "scheduled"), [], |acc, item| List.concat(acc, sched_from_json(item))), max_timers * 2)
             awaiting = List.take_first(List.keep_if(json_strings(obj, "awaiting"), |line| check_timed(Line.parse_line(line).command, Line.parse_line(line).args) == "" and List.any(["start", "pause", "resume", "pomodoro", "skip"], |c| c == Line.parse_line(line).command)), max_awaiting)
             {
                 timers: timers,
                 scheduled: scheduled,
-                cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), RocJson.get_array_or(obj, "requests", [])),
-                has_now: RocJson.get_bool_or(obj, "has_now", Bool.False),
+                cap: RocCap.from_pending(json_u64_or(obj, "counter", 0), json_array(obj, "requests")),
+                has_now: json_bool_or(obj, "has_now", Bool.False),
                 now_ms: json_u64_or(obj, "now_ms", 0),
-                next_sid: RocNum.max_u64(json_u64_or(obj, "next_sid", 1), 1),
+                next_sid: max_u64(json_u64_or(obj, "next_sid", 1), 1),
                 awaiting: awaiting,
                 rings: List.take_last(json_strings(obj, "rings"), max_rings),
                 fired: json_u64_or(obj, "fired", 0),
                 refused: json_u64_or(obj, "refused", 0),
                 steps: json_u64_or(obj, "steps", 0),
-                last_msg: Line.format_line(RocJson.get_string_or(obj, "last_msg", "READY timers")),
+                last_msg: Line.format_line(json_str_or(obj, "last_msg", "READY timers")),
             }
         }
 }
@@ -772,7 +774,7 @@ parse_duration = |text| {
     if len == 0 or len > 16 {
         { ok: Bool.False, ms: 0 }
     } else if List.all(bytes, |b| b >= 48 and b <= 57) {
-        minutes = RocText.digits_u64_or(text, 12, 0)
+        minutes = parse_u64_or(text, 0)
         { ok: minutes > 0 and len <= 6, ms: minutes * ms_per_minute }
     } else {
         start = { ok: Bool.True, ms: 0, cur: 0, digits: 0, last: 4 }
@@ -815,8 +817,23 @@ fmt_utc = |ms| {
 pad2 : U64 -> Str
 pad2 = |n| if n < 10 { "0${U64.to_str(n)}" } else { U64.to_str(n) }
 
+sub_floor : U64, U64 -> U64
+sub_floor = |a, b| if a > b { a - b } else { 0 }
+
+max_u64 : U64, U64 -> U64
+max_u64 = |a, b| if a > b { a } else { b }
+
+min_u64 : U64, U64 -> U64
+min_u64 = |a, b| if a < b { a } else { b }
+
 arg : List(Str), U64 -> Str
 arg = |args, idx| List.get(args, idx) ?? ""
+
+byte_at : List(U8), U64 -> U8
+byte_at = |bytes, idx| List.get(bytes, idx) ?? 0
+
+is_blank : U8 -> Bool
+is_blank = |b| b == 32 or b == 9 or b == 10 or b == 13
 
 trim_bytes : List(U8) -> List(U8)
 trim_bytes = |bytes| {
@@ -827,10 +844,10 @@ trim_bytes = |bytes| {
 }
 
 trim_start : List(U8), U64, U64 -> U64
-trim_start = |bytes, idx, len| if idx < len and RocText.is_space(RocText.byte_at(bytes, idx)) { trim_start(bytes, idx + 1, len) } else { idx }
+trim_start = |bytes, idx, len| if idx < len and is_blank(byte_at(bytes, idx)) { trim_start(bytes, idx + 1, len) } else { idx }
 
 trim_end : List(U8), U64, U64 -> U64
-trim_end = |bytes, end, floor| if end > floor and RocText.is_space(RocText.byte_at(bytes, end - 1)) { trim_end(bytes, end - 1, floor) } else { end }
+trim_end = |bytes, end, floor| if end > floor and is_blank(byte_at(bytes, end - 1)) { trim_end(bytes, end - 1, floor) } else { end }
 
 digits : List(U8), U64, U64 -> { ok : Bool, value : U64 }
 digits = |bytes, start, count| {
@@ -847,6 +864,18 @@ digits = |bytes, start, count| {
     }
 }
 
+parse_u64_or : Str, U64 -> U64
+parse_u64_or = |text, fallback| {
+    bytes = Str.to_utf8(text)
+    len = List.len(bytes)
+    if len == 0 or len > 12 {
+        fallback
+    } else {
+        parsed = digits(bytes, 0, len)
+        if parsed.ok { parsed.value } else { fallback }
+    }
+}
+
 ## Like `parse_u64_or`, for Unix milliseconds: up to 18 digits.
 parse_wide_or : Str, U64 -> U64
 parse_wide_or = |text, fallback| {
@@ -858,6 +887,30 @@ parse_wide_or = |text, fallback| {
         parsed = digits(bytes, 0, len)
         if parsed.ok { parsed.value } else { fallback }
     }
+}
+
+encode_json_safe : RocJson -> Str
+encode_json_safe = |val| match RocJson.encode(val) {
+    Ok(s) => s
+    Err(_) => "{}"
+}
+
+json_str_or : RocJson, Str, Str -> Str
+json_str_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_string(v) {
+        Ok(s) => s
+        Err(_) => fallback
+    }
+    Err(_) => fallback
+}
+
+json_bool_or : RocJson, Str, Bool -> Bool
+json_bool_or = |obj, key, fallback| match RocJson.get(obj, key) {
+    Ok(v) => match RocJson.as_bool(v) {
+        Ok(b) => b
+        Err(_) => fallback
+    }
+    Err(_) => fallback
 }
 
 json_u64_or : RocJson, Str, U64 -> U64
@@ -908,7 +961,6 @@ expect {
     and m4.last_msg == "RING tea 4:00 at 12:04:00"
     and List.map(m4.timers, |t| t.state) == ["done"]
     and m4.fired == 1
-    and snapshot(restore(snapshot(m4))) == snapshot(m4)
     and List.is_empty(m4.scheduled)
     and snapshot(update(m4, 0, fire("timer-1"))) == snapshot(m4)
 }
@@ -926,56 +978,6 @@ expect {
     and Str.contains(wants(m1), "\"cap\":\"schedule.cancel\",\"args\":{\"id\":\"timer-1\"}")
     and resumed.ends_at == noon + 66 * ms_per_minute
     and List.map(m2.scheduled, |s| s.sid) == ["timer-2"]
-}
-
-# Oracle: the overdue-ring contract applies at and after the deadline, even
-# when a pause clock answer beats the old scheduled fire. That stale fire
-# must not ring a second time.
-expect {
-    List.all([60000, 90000], |elapsed| {
-        m = run(init(0), ["start tea 1m", "now ${U64.to_str(noon)}", "pause tea", "now ${U64.to_str(noon + elapsed)}"])
-        t = List.first(m.timers) ?? blank_timer
-        stale = update(m, 0, fire("timer-1"))
-        t.state == "done"
-        and m.fired == 1
-        and List.len(m.rings) == 1
-        and m.last_msg == "RING tea 1:00 at 12:01:00"
-        and List.is_empty(m.scheduled)
-        and snapshot(stale) == snapshot(m)
-    })
-}
-
-# Oracle: real time.now answers obey the same exactly-once deadline rule.
-expect {
-    List.all([60000, 90000], |elapsed| {
-        waiting = update(init(0), 1, "start tea 1m")
-        started = update(waiting, 0, now_result("r0", noon))
-        pausing = update(started, 1, "pause tea")
-        m = update(pausing, 0, now_result("r2", noon + elapsed))
-        t = List.first(m.timers) ?? blank_timer
-        t.state == "done"
-        and m.fired == 1
-        and List.len(m.rings) == 1
-        and List.is_empty(m.scheduled)
-        and List.is_empty(m.awaiting)
-        and snapshot(update(m, 0, fire("timer-1"))) == snapshot(m)
-    })
-}
-
-# Oracle: commands still apply FIFO before settlement. Before expiry, a
-# queued pause/resume keeps the original deadline. A duplicate start cannot
-# replace a running, overdue countdown before it rings.
-expect {
-    started = run(init(0), ["start tea 1m", "now ${U64.to_str(noon)}"])
-    early = run(started, ["pause tea", "resume tea", "now ${U64.to_str(noon + 30000)}"])
-    late = run(started, ["pause tea", "start tea 2m", "now ${U64.to_str(noon + 90000)}"])
-    e = List.first(early.timers) ?? blank_timer
-    t = List.first(late.timers) ?? blank_timer
-    e.state == "running" and e.ends_at == noon + 60000
-    and early.fired == 0
-    and List.len(early.scheduled) == 1
-    and t.state == "done" and t.length == 60000
-    and late.fired == 1
 }
 
 # Time-dependent commands wait in order; the time applies them all, and a

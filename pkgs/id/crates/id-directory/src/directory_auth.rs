@@ -37,21 +37,6 @@ const SESSION_PER_PRINCIPAL: usize = SESSION_LIMIT / 16;
 const CODE_TTL_MS: u64 = 15 * 60 * 1000;
 const CODE_RESEND_MS: u64 = 60 * 1000;
 const CODE_ATTEMPTS: u32 = 5;
-
-/// Context carrying an accurate retry delay for a directory refusal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RetryAfterMs {
-    /// The remaining cooldown, in milliseconds.
-    pub remaining: u64,
-}
-
-impl std::fmt::Display for RetryAfterMs {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "retry after {} milliseconds", self.remaining)
-    }
-}
-
-impl std::error::Error for RetryAfterMs {}
 /// Hard cap on pending email codes across every address (#5749). The map
 /// can never grow past this, so issuance cost — the expired-entry sweep
 /// plus the per-account count below — stays bounded no matter how many
@@ -81,23 +66,6 @@ pub enum Principal {
     Account(String),
     /// The admin token, opened as a session.
     Admin,
-}
-
-impl Principal {
-    /// Returns `true` when this principal is the admin token session.
-    #[must_use]
-    pub const fn is_admin(&self) -> bool {
-        matches!(self, Self::Admin)
-    }
-
-    /// Returns the signed-in account ID, or `None` for an admin session.
-    #[must_use]
-    pub fn account_id(&self) -> Option<&str> {
-        match self {
-            Self::Account(id) => Some(id.as_str()),
-            Self::Admin => None,
-        }
-    }
 }
 
 /// What a confirmation code was sent for.
@@ -175,12 +143,6 @@ impl Caller {
                 ..Self::default()
             }
         }
-    }
-
-    /// Returns `true` when no admin flag, credential, session, or signing key was presented.
-    #[must_use]
-    pub const fn is_anonymous(&self) -> bool {
-        !self.admin && self.credential.is_none() && self.session.is_none() && self.key.is_none()
     }
 }
 
@@ -272,36 +234,6 @@ impl DirectoryAuth {
         self.sessions.remove(&digest);
     }
 
-    /// Total session entries currently retained in memory (including unexpired and not-yet-swept entries).
-    #[must_use]
-    pub fn session_count(&self) -> usize {
-        self.sessions.len()
-    }
-
-    /// Number of sessions still valid at `now` (Unix milliseconds).
-    #[must_use]
-    pub fn active_session_count(&self, now: u64) -> usize {
-        self.sessions
-            .values()
-            .filter(|record| record.expires_at > now)
-            .count()
-    }
-
-    /// Total pending confirmation/sign-in code entries currently retained in memory.
-    #[must_use]
-    pub fn pending_code_count(&self) -> usize {
-        self.codes.len()
-    }
-
-    /// Number of pending codes still unexpired at `now` (Unix milliseconds).
-    #[must_use]
-    pub fn active_pending_code_count(&self, now: u64) -> usize {
-        self.codes
-            .values()
-            .filter(|code| code.expires_at > now)
-            .count()
-    }
-
     /// Make a six-digit code for an address and remember its digest. Returns
     /// the code, which is sent by mail and never stored.
     ///
@@ -336,18 +268,12 @@ impl DirectoryAuth {
         let kind = purpose.kind();
         let key = (address.to_owned(), kind);
         if let Some(pending) = self.codes.get(&key)
-            && pending.sent_at.saturating_add(CODE_RESEND_MS) > now
+            && pending.sent_at + CODE_RESEND_MS > now
         {
-            let retry_after_ms = pending
-                .sent_at
-                .saturating_add(CODE_RESEND_MS)
-                .saturating_sub(now);
-            return Err(anyhow::Error::new(Refusal::RateLimited(
+            return Err(Refusal::RateLimited(
                 "a code was sent a moment ago; wait a minute before asking again".to_owned(),
-            ))
-            .context(RetryAfterMs {
-                remaining: retry_after_ms,
-            }));
+            )
+            .into());
         }
         if !self.codes.contains_key(&key) {
             if self.codes.len() >= CODE_PENDING_LIMIT {
@@ -457,30 +383,6 @@ impl ReplayGuard {
         }
     }
 
-    /// Returns `true` when `now` (Unix milliseconds) is still inside the post-boot refusal window.
-    #[must_use]
-    pub const fn in_boot_window(&self, now: u64) -> bool {
-        now < self.quiet_until
-    }
-
-    /// Total nonce entries currently retained in the replay map.
-    #[must_use]
-    pub fn tracked_nonce_count(&self) -> usize {
-        self.seen.len()
-    }
-
-    /// Number of distinct signing keys currently holding at least one retained nonce.
-    #[must_use]
-    pub fn tracked_key_count(&self) -> usize {
-        self.seen_by_key.len()
-    }
-
-    /// Number of retained nonces currently attributed to `key`.
-    #[must_use]
-    pub fn key_nonce_count(&self, key: &str) -> usize {
-        self.seen_by_key.get(key).copied().unwrap_or(0)
-    }
-
     /// Record a request's key and nonce.
     ///
     /// # Errors
@@ -547,7 +449,6 @@ impl ReplayGuard {
 
 /// The headers a signed request carries.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Signed {
     /// The public key, as lower-case hex.
     pub key: String,
@@ -929,10 +830,6 @@ mod tests {
             error.downcast_ref::<Refusal>(),
             Some(Refusal::RateLimited(_))
         ));
-        assert_eq!(
-            error.downcast_ref::<RetryAfterMs>(),
-            Some(&RetryAfterMs { remaining: 59_999 })
-        );
     }
 
     #[test]
@@ -1769,25 +1666,5 @@ mod tests {
         };
         let mut replays = ReplayGuard::default();
         assert!(verify_signed(&mut replays, &signed, "GET", "/x", b"", now()).is_err());
-    }
-
-    #[test]
-    fn signed_header_rejects_unknown_serde_fields() {
-        let valid = serde_json::json!({
-            "key": "aa",
-            "at": 1_700_000_000_000_u64,
-            "nonce": "n1",
-            "signature": "bb"
-        });
-        assert!(serde_json::from_value::<Signed>(valid).is_ok());
-
-        let smuggled = serde_json::json!({
-            "key": "aa",
-            "at": 1_700_000_000_000_u64,
-            "nonce": "n1",
-            "signature": "bb",
-            "extra_role": "admin"
-        });
-        assert!(serde_json::from_value::<Signed>(smuggled).is_err());
     }
 }

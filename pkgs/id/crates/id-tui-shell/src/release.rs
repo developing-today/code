@@ -22,7 +22,6 @@
 //! did not come from a verified signed release is refused here; the
 //! binary's `--module-hash` flag is the explicit way to trust one.
 
-use id::commands::world::TicketRelease;
 use id::release_preflight::{UnverifiedRelease, verify_active_release};
 use id::world::ModuleProvenance;
 use serde_json::Value;
@@ -36,28 +35,6 @@ pub struct VerifiedRelease {
     pub identity: ModuleIdentity,
     /// The publisher's Ed25519 public key, lower-case hex.
     pub publisher: String,
-}
-
-impl VerifiedRelease {
-    /// The verified active module's content hash.
-    #[must_use]
-    pub fn module_hash(&self) -> &str {
-        &self.identity.module_hash
-    }
-
-    /// The verified signed manifest SHA-256 identity, if present.
-    #[must_use]
-    pub fn release_identity(&self) -> Option<&str> {
-        self.identity.release_identity.as_deref()
-    }
-
-    /// Whether this verified release matches all three expectations carried in a ticket.
-    #[must_use]
-    pub fn matches_ticket(&self, ticket: &TicketRelease) -> bool {
-        self.identity.module_hash == ticket.module_hash
-            && self.identity.release_identity.as_deref() == Some(ticket.release_identity.as_str())
-            && self.publisher == ticket.publisher
-    }
 }
 
 /// Why the preflight refused to bind a join.
@@ -81,43 +58,6 @@ impl std::fmt::Display for ReleaseError {
 
 impl std::error::Error for ReleaseError {}
 
-impl ReleaseError {
-    /// Whether preflight failed due to a malformed or refused `module_info` reply.
-    #[must_use]
-    pub const fn is_reply_error(&self) -> bool {
-        matches!(self, Self::Reply(_))
-    }
-
-    /// Whether preflight failed because the active module lacked a verifiable signed release.
-    #[must_use]
-    pub const fn is_unverified(&self) -> bool {
-        matches!(self, Self::Unverified(_))
-    }
-}
-
-/// Verify the connected host before using an invitation to join.
-/// Only a signed release matching all four expectations is admissible.
-/// Return no host payload in the refusal, including any reflected secret.
-#[must_use]
-pub fn verify_ticket(
-    frame: &Value,
-    world: &str,
-    ticket: &TicketRelease,
-) -> Option<VerifiedRelease> {
-    if world.trim().is_empty()
-        || ticket.module_hash.trim().is_empty()
-        || ticket.release_identity.trim().is_empty()
-        || ticket.publisher.trim().is_empty()
-    {
-        return None;
-    }
-    if frame["world_id"].as_str() != Some(world) {
-        return None;
-    }
-    let release = verify_module_info(frame).ok()??;
-    release.matches_ticket(ticket).then_some(release)
-}
-
 /// Check a host's `module_info` reply and return the release to bind
 /// the join to: `None` when the world has no active module.
 ///
@@ -133,7 +73,7 @@ pub fn verify_module_info(frame: &Value) -> Result<Option<VerifiedRelease>, Rele
         Some("error") => {
             return Err(ReleaseError::Reply(format!(
                 "the host refused the query: {}",
-                crate::present::escape_free(frame["message"].as_str().unwrap_or("no message"))
+                frame["message"].as_str().unwrap_or("no message")
             )));
         }
         _ => {
@@ -144,11 +84,6 @@ pub fn verify_module_info(frame: &Value) -> Result<Option<VerifiedRelease>, Rele
     }
     let Some(module_hash) = frame["active_module_hash"].as_str() else {
         if frame["active_module_hash"].is_null() {
-            if !frame["active_module_provenance"].is_null() {
-                return Err(ReleaseError::Reply(
-                    "active_module_provenance present without active_module_hash".to_owned(),
-                ));
-            }
             return Ok(None);
         }
         return Err(ReleaseError::Reply(
@@ -181,10 +116,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use id::commands::world::TicketRelease;
-
-    use super::{ReleaseError, VerifiedRelease, verify_module_info, verify_ticket};
-    use crate::frames::ModuleIdentity;
+    use super::{ReleaseError, verify_module_info};
 
     const HASH: &str = "ab";
 
@@ -300,77 +232,5 @@ mod tests {
             ReleaseError::Unverified("y".to_owned()).to_string(),
             "release unavailable: y"
         );
-        assert!(ReleaseError::Reply("x".to_owned()).is_reply_error());
-        assert!(!ReleaseError::Reply("x".to_owned()).is_unverified());
-        assert!(ReleaseError::Unverified("y".to_owned()).is_unverified());
-        assert!(!ReleaseError::Unverified("y".to_owned()).is_reply_error());
-    }
-
-    #[test]
-    fn verified_release_helpers_match_ticket_expectations() {
-        let release = VerifiedRelease {
-            identity: ModuleIdentity {
-                module_hash: "aa".to_owned(),
-                release_identity: Some("bb".to_owned()),
-            },
-            publisher: "cc".to_owned(),
-        };
-        assert_eq!(release.module_hash(), "aa");
-        assert_eq!(release.release_identity(), Some("bb"));
-
-        let matching = TicketRelease {
-            module_hash: "aa".to_owned(),
-            release_identity: "bb".to_owned(),
-            publisher: "cc".to_owned(),
-        };
-        assert!(release.matches_ticket(&matching));
-
-        let wrong_publisher = TicketRelease {
-            publisher: "dd".to_owned(),
-            ..matching.clone()
-        };
-        assert!(!release.matches_ticket(&wrong_publisher));
-
-        let wrong_hash = TicketRelease {
-            module_hash: "ff".to_owned(),
-            ..matching
-        };
-        assert!(!release.matches_ticket(&wrong_hash));
-    }
-
-    #[test]
-    fn provenance_without_active_module_hash_is_a_reply_error() {
-        let frame = json!({
-            "type": "module_info",
-            "active_module_hash": null,
-            "active_module_provenance": build(),
-        });
-        assert!(matches!(
-            verify_module_info(&frame),
-            Err(ReleaseError::Reply(msg)) if msg.contains("active_module_provenance")
-        ));
-    }
-
-    #[test]
-    fn verify_ticket_rejects_empty_or_whitespace_expectations() {
-        let frame = json!({
-            "type": "module_info",
-            "world_id": "lobby",
-            "active_module_hash": null,
-            "active_module_provenance": null,
-        });
-        let empty_world = TicketRelease {
-            module_hash: "a".repeat(64),
-            release_identity: "rel-1".to_owned(),
-            publisher: "pub-1".to_owned(),
-        };
-        assert!(verify_ticket(&frame, "   ", &empty_world).is_none());
-
-        let blank_publisher = TicketRelease {
-            module_hash: "a".repeat(64),
-            release_identity: "rel-1".to_owned(),
-            publisher: " ".to_owned(),
-        };
-        assert!(verify_ticket(&frame, "lobby", &blank_publisher).is_none());
     }
 }

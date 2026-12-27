@@ -624,12 +624,7 @@ async function main(argv) {
   return missingPlans.length > 0 ? 3 : 0;
 }
 
-// Realpath argv[1] (#23926): symlink invocation must not vacuously pass.
-const invokedAsScript = (() => {
-  try {
-    return Boolean(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
-  } catch { return false; }
-})();
+const invokedAsScript = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (invokedAsScript) {
   main(process.argv.slice(2)).then(
     (code) => process.exit(code ?? 0),

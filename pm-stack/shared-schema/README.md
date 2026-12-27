@@ -107,28 +107,6 @@ rejects the same rows the PostgreSQL suites assert. The
 `pm-store-migrate` workflow dispatches the runner: against a stand-in
 store as the CI proof, or against a named store from
 `pm-stack/platform/stores.json` once its token secret is configured.
-
-### Conditional PostgreSQL planner-statistics check
-
-Do not add extended statistics by default. For a representative, read-only
-query whose predicates use correlated columns, inspect
-`EXPLAIN (ANALYZE, BUFFERS)` after the schema change. A material divergence
-between estimated and actual rows at the affected filter/join node is the
-signal to investigate correlation; `EXPLAIN ANALYZE` executes the query, so
-never use a mutating statement for this check.
-
-When that signal is present, choose only the statistic kind the query shape
-needs: `dependencies` for supported equality/constant-`IN` functional
-dependencies, `mcv` for common multi-column value combinations, and
-`ndistinct` for misestimated multi-column group counts. Put the targeted
-`CREATE STATISTICS` in PostgreSQL-only migration DDL: the shared `.up.sql`
-files are translated to SQLite for Turso, and a PostgreSQL-only command must
-not be silently dropped or guessed by that translator. Immediately after
-applying the statistics object on PostgreSQL, run `ANALYZE schema.table` so
-PostgreSQL collects its data, then record the plan evidence and chosen
-columns/kind with the migration. See the [source note](../../doc/20261213T152710Z_research_postgres_extended_statistics/README.md)
-for PostgreSQL 19 documentation and applicability limits.
-
 `migrations/20261105_0001_action_event_store.up.sql`
 creates `agg_actions` and `shared_events` with their constraints, indexes, and
 grants. `migrations/20261116_0001_aggregator_remote_stores.up.sql` (#6815)
@@ -423,11 +401,3 @@ proves each down migration refuses non-empty tables, clears only its
 disposable fixtures, applies the down migrations in reverse, and verifies
 the tables are gone. It does not connect to Turso or the PM Compose
 database.
-
-## Scheduled CI coverage
-
-Nightly regression testing for `pm-stack/shared-schema` runs via [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml) and is tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4):
-
-- [`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml) runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `test` job `timeout-minutes: 20`). It executes `pm-stack/shared-schema/test_ainventory_turso_guards.py`, `pm-stack/shared-schema/test_orchestration_writer_args.py`, `pm-stack/shared-schema/test_orchestration_writer_turso.py`, `pm-stack/shared-schema/test-migration.sh`, and `pm-stack/shared-schema/test-orchestration-migration.sh`.
-
-Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever this scheduled workflow cadence or test suite list changes.

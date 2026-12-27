@@ -36,16 +36,6 @@ import {
 } from "./render-core.ts";
 import { sessionCard, tierItemCard } from "./render-quota.ts";
 
-// Direct shell and full renders can precede the first registry read.
-// A live source initially uses "fixtures" as its uninitialized marker.
-// Keep the chip once the route has primed the registry (#23795).
-function attentionFreshnessChips(detail?: ProvenanceDetail): string {
-  if (!detail) return "";
-  const keys: (keyof Provenance)[] = ["orchestration", "attention"];
-  if (detail.registry.state !== "fixtures") keys.push("registry");
-  return freshnessChips(detail, keys);
-}
-
 export interface AttentionAct {
   actionsByObject?: Map<string, DashAction[]>;
   identities?: AuthorIdentity[];
@@ -88,7 +78,7 @@ function stripCardHtml(entry: StripEntry, identities: AuthorIdentity[] | undefin
             }),
           )
         : "";
-    return `<div class="card stripcard" id="${cardDomId(entry.objectRef, ["attention", "strip", sup.kind])}">💤 ${refLink} <span class="badge act-snoozed">snoozed until ${esc(fmtDate(sup.until))}</span><br><span class="muted">${stateLine}${a.resultNote ? ` — ${esc(a.resultNote)}` : ""}</span>${unsnooze}</div>`;
+    return `<div class="card stripcard" id="${cardDomId(entry.objectRef)}">💤 ${refLink} <span class="badge act-snoozed">snoozed until ${esc(fmtDate(sup.until))}</span><br><span class="muted">${stateLine}${a.resultNote ? ` — ${esc(a.resultNote)}` : ""}</span>${unsnooze}</div>`;
   }
   const a = sup.action;
   const label = sup.kind === "done" ? "✓ marked done by you" : "dismissed by you";
@@ -111,7 +101,7 @@ function stripCardHtml(entry: StripEntry, identities: AuthorIdentity[] | undefin
           }),
         )
       : "";
-  return `<div class="card stripcard" id="${cardDomId(entry.objectRef, ["attention", "strip", sup.kind])}">${refLink} <span class="badge act-applied">${label}</span><br><span class="muted">${stateLine}${a.payload.reason ? ` — reason: ${esc(a.payload.reason)}` : ""}${a.resultNote ? ` · ${esc(a.resultNote)}` : ""} · ${esc(relTime(a.createdAt))}</span>${restore}</div>`;
+  return `<div class="card stripcard" id="${cardDomId(entry.objectRef)}">${refLink} <span class="badge act-applied">${label}</span><br><span class="muted">${stateLine}${a.payload.reason ? ` — reason: ${esc(a.payload.reason)}` : ""}${a.resultNote ? ` · ${esc(a.resultNote)}` : ""} · ${esc(relTime(a.createdAt))}</span>${restore}</div>`;
 }
 
 const HORIZON_RANK: Record<string, number> = { today: 0, "3d": 1, week: 2, month: 3, quarter: 4 };
@@ -510,7 +500,7 @@ ${sections.header}${sections.queues}${sections.sessions}${questionsHtml}`,
     provenance,
     "/attention",
     act?.identities ? ACTION_SCRIPT + COMMENT_SCRIPT + BULK_SCRIPT : "",
-    attentionFreshnessChips(detail),
+    detail ? freshnessChips(detail, ["orchestration", "attention", "registry"]) : "",
   );
 }
 
@@ -650,7 +640,6 @@ export function attentionSections(
         identities: act.identities,
         commentsByObject: act.commentsByObject,
         commentOpts: act.commentOpts,
-        publishedTierDisabledReason: sectionDisabledReason,
       }
     : undefined;
 
@@ -668,12 +657,10 @@ export function attentionSections(
     objectRef: string,
     title: string | null | undefined,
     actions: DashAction[] | undefined,
-    item?: TierItem,
   ): CardState => {
-    const alreadyPartitioned = inViewRefs.has(objectRef);
     inViewRefs.add(objectRef);
-    const cs = cardState(actions, now, item);
-    if (cs.suppressed && !alreadyPartitioned) {
+    const cs = cardState(actions, now);
+    if (cs.suppressed) {
       (cs.suppressed.kind === "snoozed" ? snoozedList : hiddenList).push({ objectRef, title: title ?? undefined, cs });
     }
     return cs;
@@ -688,20 +675,9 @@ export function attentionSections(
   for (const e of view.drew) {
     const objectRef = sessionObjectRef(e.sessionId);
     const cs = partition(objectRef, e.title ?? e.sessionId, act?.actionsByObject?.get(objectRef));
-    // The published contract submits to its own orch:/gh: identity, not
-    // session:. Partition it too, so Dismiss hides the matched queue
-    // card immediately and Restore targets the actual suppressor.
-    const item = e.publishedTierItem;
-    const publishedRef = item ? tierItemObjectRef(item) : undefined;
-    const publishedState =
-      item && publishedRef
-        ? partition(publishedRef, item.title, act?.actionsByObject?.get(publishedRef), item)
-        : undefined;
-    if (cs.suppressed || publishedState?.suppressed) continue;
+    if (cs.suppressed) continue;
     drewCardsList.push({
-      html:
-        bulkPickHtml(objectRef, e.title ?? e.sessionId, act) +
-        sessionCard(e, children, 0, counts, sessionAct, ["attention", "drew", "session"]),
+      html: bulkPickHtml(objectRef, e.title ?? e.sessionId, act) + sessionCard(e, children, 0, counts, sessionAct),
       sinceMs: Date.parse(e.lastActivityAt ?? "") || 0,
       seenMs: Date.parse(e.lastActivityAt ?? "") || 0,
       rank: 5,
@@ -709,13 +685,13 @@ export function attentionSections(
   }
   for (const item of view.drewExtra) {
     const objectRef = tierItemObjectRef(item);
-    const cs = partition(objectRef, item.title, act?.actionsByObject?.get(objectRef), item);
+    const cs = partition(objectRef, item.title, act?.actionsByObject?.get(objectRef));
     if (cs.suppressed) continue;
     const drewAct = tierAct(item);
     drewCardsList.push({
       html:
         bulkPickHtml(objectRef, item.title, act, drewAct.disabledReason) +
-        tierItemCard(item, "Why you", counts, drewAct, ["attention", "drew", "tier-item"]) +
+        tierItemCard(item, "Why you", counts, drewAct) +
         (item.ref ? briefPanelsForRefs([item.ref], briefs) : ""),
       sinceMs: Date.parse(item.since) || 0,
       seenMs: Date.parse(item.lastSeenAt) || 0,
@@ -739,18 +715,17 @@ export function attentionSections(
     const cs = partition(objectRef, e.title ?? e.sessionId, act?.actionsByObject?.get(objectRef));
     if (cs.suppressed) continue;
     orchCardsList.push(
-      bulkPickHtml(objectRef, e.title ?? e.sessionId, act) +
-        sessionCard(e, children, 0, counts, sessionAct, ["attention", "orchestrator", "session"]),
+      bulkPickHtml(objectRef, e.title ?? e.sessionId, act) + sessionCard(e, children, 0, counts, sessionAct),
     );
   }
   for (const item of view.orchestratorExtra) {
     const objectRef = tierItemObjectRef(item);
-    const cs = partition(objectRef, item.title, act?.actionsByObject?.get(objectRef), item);
+    const cs = partition(objectRef, item.title, act?.actionsByObject?.get(objectRef));
     if (cs.suppressed) continue;
     const orchAct = tierAct(item);
     orchCardsList.push(
       bulkPickHtml(objectRef, item.title, act, orchAct.disabledReason) +
-        tierItemCard(item, "Why the fleet", counts, orchAct, ["attention", "orchestrator", "tier-item"]) +
+        tierItemCard(item, "Why the fleet", counts, orchAct) +
         (item.ref ? briefPanelsForRefs([item.ref], briefs) : ""),
     );
   }
@@ -800,7 +775,7 @@ ${delegationDefault}`;
   const queues = `${bulkBarHtml(act)}${needsOrderHtml(act)}<h2 id="drew">Needs User (${drewCount})${sectionStamp}</h2>${drewCards}
 ${snoozedStrip}${hiddenStrip}<h2 id="orchestrator">Needs Orchestrator (${orchCount})${sectionStamp}</h2><p class="muted">The orchestration job (#899) reviews this queue and pushes work back into motion; it escalates to the user queue only what truly needs the user.</p>${orchCards}${needsUserCensusHtml(census)}`;
   const sessionCards = roots.length
-    ? roots.map((e) => sessionCard(e, children, 0, counts, sessionAct, ["attention", "sessions", "session"])).join("")
+    ? roots.map((e) => sessionCard(e, children, 0, counts, sessionAct)).join("")
     : `<p class="muted">No current sessions.</p>`;
   const sessions = `<h2 id="sessions">All sessions (${roots.length})</h2><p class="muted">Every current session with its source and state; sub-sessions collapse under their parent.</p>${sessionCards}
 ${view.expiredCount ? `<p class="muted">${view.expiredCount} finished or stale ${view.expiredCount === 1 ? "entry" : "entries"} expired out of this view.</p>` : ""}`;
@@ -851,6 +826,6 @@ ${attentionFragment("sessions", skel("sessions"), refsQuery, { initial: true })}
     provenance,
     "/attention",
     ACTION_SCRIPT + COMMENT_SCRIPT + BULK_SCRIPT + FRAG_WATCHDOG_SCRIPT,
-    attentionFreshnessChips(detail),
+    detail ? freshnessChips(detail, ["orchestration", "attention", "registry"]) : "",
   );
 }

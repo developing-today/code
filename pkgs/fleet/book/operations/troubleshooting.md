@@ -7,7 +7,7 @@ Symptom → cause → fix. Each entry names the check that confirms the cause be
 - **Symptom:** Fleet commands that need the laptop fail with transport errors (exit 3); proxy connections die during the CONNECT handshake.
 - **Cause:** One of the first legs of the heal chain is down: tailscaled, the local relay on port 3130, or the session broker itself. The session proxy is how a sandbox seat reaches the laptop's brokers, so its failure looks like every broker failing at once.
 - **Confirm:** `fleet agent doctor` — the queue and shell legs are down while the github leg may still answer.
-- **Fix:** Let the heal chain rebuild in order (tailscaled → relay :3130 → session broker → secrets broker → gh); it runs on a roughly 5-minute cron (scheduled surfaces across the fleet are catalogued in `doc/fleet-schedule-registry.md`), or re-run the seat's init bring-up. Do not start the session broker by hand ahead of the relay — a broker started before its relay answers but reaches nothing.
+- **Fix:** Let the heal chain rebuild in order (tailscaled → relay :3130 → session broker → secrets broker → gh); it runs on a roughly 5-minute cron, or re-run the seat's init bring-up. Do not start the session broker by hand ahead of the relay — a broker started before its relay answers but reaches nothing.
 
 ## Secrets broker stuck refreshing (503, very many `bws` fetches)
 
