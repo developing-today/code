@@ -7,6 +7,7 @@ import {
   cleanupExpiredUploads,
   federatedFeed,
   getGraphBlobRange,
+  graphChunkSource,
   graphResponse,
   parseHttpRange,
   putChunkedPack,
@@ -26,6 +27,7 @@ import {
   TOMBSTONE_SWEEP_STEP,
 } from "../src/save-objects.mjs";
 import { descriptor, digest, pack } from "../graph/pack.mjs";
+import { createGraphStreamHost, READ_WINDOW } from "../player/graph-stream.mjs";
 import { readSegments } from "../super/segments.mjs";
 import { catalogDb } from "./catalog-db.mjs";
 
@@ -2416,9 +2418,22 @@ test("CDC graph ingestion publishes only after readback and preserves pack ident
   assert.equal(stored.object.hash, hash);
   assert.equal(stored.object.sources[0], "id:chunks/v1/" + meta.manifest.root);
   assert.deepEqual(new Uint8Array(await (await get("pack=" + root + "&full=1")).arrayBuffer()), body);
+  const object = meta.manifest.descriptor, fileRange = { object, file: stored.object, start: 0, end: 1 };
+  const pull = graphChunkSource(db, bucket, { authorize: ref => ref === object, maxObjectBytes: bytes.length });
+  const host = createGraphStreamHost({
+    pull, authorize: request => request.object === object, policy: "public-test",
+    budget: { source: "test", maxObjectBytes: bytes.length, maxOpen: 1,
+      inFlightBytes: READ_WINDOW, bandwidthBytes: 1 << 20, outputBytes: 2, effects: 2 },
+  });
+  const range = await host.open(fileRange).next("read");
+  assert.deepEqual(Buffer.from(range.value.data, "base64"), Buffer.from(bytes.slice(0, 1)));
+  assert.equal(host.metering().verifiedChunks, 1);
+  assert.ok(host.metering().dataBytes < bytes.length);
   const first = sqlite.prepare("SELECT r2_key FROM blob_chunks WHERE idx=0").get();
   const value = bucket.store.get(first.r2_key);
   value.bodyBytes[value.size - 1] ^= 1;
+  await assert.rejects(host.open(fileRange).next("corrupt"), /chunk digest/);
+  assert.equal(host.finish().length, 1);
   assert.equal((await get("blob=" + oid + "&offset=0&length=1")).status, 503);
 });
 

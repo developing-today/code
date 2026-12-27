@@ -75,9 +75,9 @@ async function putNode(store, node) {
   return id;
 }
 
-async function getNode(store, id, schema, limit) {
+async function getNode(store, id, schema, limit, groupIndex = null) {
   requireValid(rawId(id), "node ID");
-  const bytes = await store.getNode(id, limit);
+  const bytes = await store.getNode(id, limit, groupIndex);
   requireValid(bytes instanceof Uint8Array && bytes.length <= limit &&
     descriptor(nodeFile(schema, bytes)) === id, "manifest digest");
   const json = decoder.decode(bytes);
@@ -152,7 +152,7 @@ export async function readChunkManifest(store, id, file, maxBytes) {
 
 export async function readChunkGroup(store, root, index) {
   const [id, size, count] = root.groups[index];
-  const group = await getNode(store, id, GROUP, 64 + 112 * count);
+  const group = await getNode(store, id, GROUP, 64 + 112 * count, index);
   requireValid(Object.keys(group).join() === "schema,chunks" && Array.isArray(group.chunks) &&
     group.chunks.length === count, "chunk list");
   let total = 0;
@@ -210,12 +210,14 @@ export async function* readChunkedObject(store, id, file, { start = 0, end = fil
     if (offset + size <= start) { offset += size; continue; }
     signal?.throwIfAborted();
     const chunks = await readChunkGroup(store, root, i);
-    for (const [hash, length] of chunks) {
+    for (const [j, [hash, length]] of chunks.entries()) {
       if (offset >= end) break;
       const next = offset + length;
       if (next > start) {
         signal?.throwIfAborted();
-        const data = await store.getChunk(hash, length);
+        // Hashes can repeat. Position binds a remote fragment to the
+        // corresponding occurrence in this authenticated manifest.
+        const data = await store.getChunk(hash, length, i * GROUP_SIZE + j);
         signal?.throwIfAborted();
         const bytes = verifyChunk(data, hash, length);
         requireValid(canonicalChunk(bytes, next === root.size), "CDC boundary");
