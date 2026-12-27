@@ -1,4 +1,4 @@
-//! Private Fleet oracle for #32507. No arguments or listener. Only the local
+//! Private Fleet oracle for #32507. Optional --serve binds loopback only. The local
 //! test harness may drive these two deterministic editor identities over
 //! JSON lines. Browser proposals go through the real signed document log,
 //! live subscription and locked editor. Replay reopens the database from disk.
@@ -19,6 +19,9 @@ use p2panda_core::{Hash, SigningKey};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::timeout;
+
+#[path = "collab_graph_authority/serve.rs"]
+mod serve;
 
 const MAX_EDITS: u64 = 6;
 const MAX_REQUEST: u64 = 256 * 1024;
@@ -108,6 +111,8 @@ struct Initial {
     opening: Value,
     pm: Value,
     authority: String,
+    peer: Option<bool>,
+    origin: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -120,6 +125,7 @@ struct Cursor {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Request {
+    Connect { sender: usize, #[serde(default)] stale: bool },
     Sign { sender: usize, frame: Vec<u8> },
     Accept { sender: usize, frame: Vec<u8>, header: Vec<u8> },
     Join { sender: usize, resume: Box<Cursor>, peer: bool },
@@ -176,11 +182,13 @@ fn verify(
         .is_some_and(|(record, bytes)| record == batch && bytes == signed))
 }
 
-#[tokio::main(flavor = "current_thread")]
+#[tokio::main(flavor = "multi_thread", worker_threads = 3)]
 async fn main() -> Result<()> {
-    ensure!(std::env::args_os().len() == 1, "usage: collab_graph_authority");
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let socket_mode = args.len() == 1 && args[0] == "--serve";
+    ensure!(args.is_empty() || socket_mode, "usage: collab_graph_authority [--serve]");
     let mut input = io::stdin().lock();
-    let Initial { action, saved, mut opening, pm, authority } =
+    let Initial { action, saved, mut opening, pm, authority, peer, origin } =
         request(&mut input)?.context("missing init")?;
     ensure!(action == "init" && authority == graph(b"fixture access"), "wrong fixture");
     let editor = PathBuf::from(std::env::var_os("ID_GRAPH_EDITOR").context("ID_GRAPH_EDITOR")?);
@@ -212,6 +220,11 @@ async fn main() -> Result<()> {
     let doc = open(&log, &policy)?;
     let authors = members.map(|id| hex_encode(&id));
     reply(&json!({"opening":opening, "authors":authors}))?;
+    if socket_mode {
+        return serve::run(input, dir.path(), policy, doc, log, origin.context("origin")?,
+            peer.context("transport")?).await;
+    }
+    ensure!(peer.is_none() && origin.is_none(), "unexpected transport");
     let host = ed25519_dalek::SigningKey::from_bytes(&[91; 32]);
     let pin = host.verifying_key().to_bytes();
     let mut directory = Directory::default();
@@ -221,6 +234,7 @@ async fn main() -> Result<()> {
     let deadline = Duration::from_secs(2);
     while let Some(command) = request::<Request>(&mut input)? {
         match command {
+            Request::Connect { .. } => bail!("--serve required"),
             Request::Join { sender, resume, peer } => {
                 let viewer = policy.member(sender)?;
                 // Publish from the commit stream. Observe independently from
