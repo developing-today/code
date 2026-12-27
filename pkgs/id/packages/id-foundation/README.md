@@ -99,7 +99,7 @@ expect Duration.format(3661) == "1:01:01"
 - **FixedPoint** provides deterministic unsigned `scaled / scale` fixed-point arithmetic without floating-point drift.
 - **SpanWindow** provides deterministic half-open `[start, end)` unsigned span overlap, intersection, and clamping arithmetic.
 
-Run `roc test tests/package.roc` from this directory for the external consumer.
+Run `roc test tests/package.roc` from this directory for the external consumer. `tests/package.roc` currently exports only `[Consumer]` (66 `expect` assertions); `tests/RangeChunk0400z.roc` (4 `expect` assertions covering `ByteRange` empty/degenerate spans, `clamp_to_total`, `split_at`, and `ChunkPlan` bounds, offset lookup, and completion) is present in `tests/` but is not currently wired into `tests/package.roc`.
 
 `Duration.parse_compact` accepts the output of `format_compact`: below
 an hour use one or two minute digits and exactly two second digits, and
