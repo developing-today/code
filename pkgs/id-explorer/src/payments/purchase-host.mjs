@@ -101,7 +101,7 @@ export function purchaseHost(storage, { env, policy, methods, catalog, sign, obj
         // order acknowledged it. Drive that order to completion first.
         const { hold_id } = pending ?? plan.held[0];
         const result = await env.MARKET_ESCROW.unwind(purchase_id, hold_id, unit);
-        check(result.proof.state === "closed" && result.order.state === "refunded" &&
+        check(result.proof.state === "closed" && ["refunded", "completed"].includes(result.order.state) &&
           (await ledger.hold(hold_id))?.remaining === "0");
         sql("DELETE FROM purchase_returns WHERE hold_id=? AND purchase_id=?", hold_id, purchase_id);
         continue;

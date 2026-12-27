@@ -40,7 +40,24 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
     check(policy.operator === operator && policy.currency_id);
     return policy.fees;
   } });
-  const grants = new MarketEntitlements(storage, { orders, registry: env.CURRENCY_REGISTRY, operator, sign, eligible,
+  function caseFor(id) {
+    const service = env.MARKET_CASES;
+    if (service) {
+      check(service.orders === orders && env.CASE_ROUTING === service.routes);
+      return service.cases.snapshot(id);
+    }
+    // On restart a missing private case host cannot clear durable stops.
+    const sql = (q, ...args) => storage.sql.exec(q, ...args).toArray();
+    if (sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='order_case_events'").length)
+      check(!sql("SELECT 1 FROM order_case_events WHERE order_id=? LIMIT 1", id).length);
+    return null;
+  }
+  const grants = new MarketEntitlements(storage, { orders, registry: env.CURRENCY_REGISTRY, operator, sign,
+    eligible(record) {
+      const stop = caseFor(record.order);
+      if (stop?.blocked && stop.instant && (!stop.final || stop.decision?.refund !== "0")) return false;
+      return eligible(record) === true;
+    },
     authority: unit => registeredPolicy(env, unit).authority,
     escrow: unit => env.MARKET_ESCROW?.audit(unit),
     lookup: (unit, id) => cloudflareLedger(env, unit).verify(id),
@@ -83,5 +100,5 @@ export function marketHost(storage, { env, actor, operator, sign, active, eligib
     try { return await result; }
     finally { if (pending.get(id) === result) pending.delete(id); }
   }
-  return Object.freeze({ orders, grants, checkout });
+  return Object.freeze({ orders, grants, checkout, caseFor });
 }
