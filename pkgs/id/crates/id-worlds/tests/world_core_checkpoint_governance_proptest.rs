@@ -5,6 +5,7 @@ use id_worlds::world::{
     JournalEntry, WorldCore, WorldEvent, WorldEventKind, WorldLimits, journal_version_required_by,
 };
 use proptest::prelude::*;
+use proptest::test_runner::TestCaseError;
 
 proptest! {
     #[test]
@@ -32,7 +33,9 @@ proptest! {
         ];
 
         let restored_expelled = WorldCore::restore("w-gov", WorldLimits::default(), entries_expelled)
-            .expect("restore expelled subject with tag");
+            .map_err(|error| {
+                TestCaseError::fail(format!("restore expelled subject with tag: {error}"))
+            })?;
         prop_assert!(restored_expelled.core.is_expelled(&subject));
         prop_assert!(restored_expelled.core.tags_of(&subject).contains(&tag));
 
@@ -66,7 +69,7 @@ proptest! {
         ];
 
         let restored_admitted = WorldCore::restore("w-gov", WorldLimits::default(), entries_admitted)
-            .expect("restore re-admitted subject");
+            .map_err(|error| TestCaseError::fail(format!("restore re-admitted subject: {error}")))?;
         prop_assert!(!restored_admitted.core.is_expelled(&subject));
         prop_assert!(restored_admitted.core.tags_of(&subject).is_empty());
 
@@ -174,9 +177,12 @@ proptest! {
         ];
         for entry in &ckpt_entries {
             prop_assert!(journal_version_required_by(entry) >= JOURNAL_VERSION_CHECKPOINT_PARTS);
-            let encoded = serde_json::to_string(entry).expect("serialize checkpoint part");
-            let decoded: JournalEntry =
-                serde_json::from_str(&encoded).expect("deserialize checkpoint part");
+            let encoded = serde_json::to_string(entry).map_err(|error| {
+                TestCaseError::fail(format!("serialize checkpoint part: {error}"))
+            })?;
+            let decoded: JournalEntry = serde_json::from_str(&encoded).map_err(|error| {
+                TestCaseError::fail(format!("deserialize checkpoint part: {error}"))
+            })?;
             prop_assert_eq!(&decoded, entry);
         }
 
@@ -194,9 +200,12 @@ proptest! {
         ];
         for entry in &gov_entries {
             prop_assert!(journal_version_required_by(entry) >= JOURNAL_VERSION_MEMBERSHIP);
-            let encoded = serde_json::to_string(entry).expect("serialize governance entry");
-            let decoded: JournalEntry =
-                serde_json::from_str(&encoded).expect("deserialize governance entry");
+            let encoded = serde_json::to_string(entry).map_err(|error| {
+                TestCaseError::fail(format!("serialize governance entry: {error}"))
+            })?;
+            let decoded: JournalEntry = serde_json::from_str(&encoded).map_err(|error| {
+                TestCaseError::fail(format!("deserialize governance entry: {error}"))
+            })?;
             prop_assert_eq!(&decoded, entry);
         }
     }
