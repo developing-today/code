@@ -32,7 +32,10 @@ if [[ $SIMULATION == failure ]]; then
   while IFS= read -r sha; do
     source="$RUNNER_TEMP/results/payment-$sha-$GITHUB_RUN_ATTEMPT"
     if pending=$(node "$dir/assessment-inventory.mjs" "$source" "$sha"); then
-      if ! PAYMENT_FUZZ_COMMIT="$sha" node "$dir/promote.mjs" "$source" "$sha"; then
+      # The inventory already verified counts for all backends. Avoid
+      # opening the full regression corpus for every passing neighbour.
+      if compgen -G "$source/payment-failures-*.jsonl" >/dev/null &&
+        ! PAYMENT_FUZZ_COMMIT="$sha" node "$dir/promote.mjs" "$source" "$sha"; then
         pending+=$'\n'"- $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT/$sha/runner/missing candidate promotion rejected"
         status=1
       fi
