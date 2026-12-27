@@ -47,11 +47,11 @@ Build outputs are gitignored.
 
 ### Declared Manifest (`app.toml`)
 
-- **App & Program:** `id = "calc-sci-rpn"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
+- **App & Program:** `id = "calc-sci-rpn"`, `name = "Scientific RPN calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
-- **Web Interface:** `route = "/calc-sci-rpn"`, `wasm_bundle = "web/calc-sci-rpn-web.wasm"`
-- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and inline `expect` checks in `core/App.roc`)
+- **Web Interface:** `mode = "adapter"`, `route = "/calc-sci-rpn"`, `wasm_bundle = "web/calc-sci-rpn-web.wasm"`
+- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 123 inline `expect` checks in `core/App.roc`)
 
 ## Challenge mode
 
@@ -66,3 +66,25 @@ Buttons are exact typed commands, state-aware per phase — the deck sends each 
 - round/campaign decided: `Buttons: [next] [restart] [help]`
 
 The view and stdio surface declare that `Buttons:` row verbatim for the default-controls deck, with the text box and Quake terminal accepting the same commands. Challenge state is in records (round, score, lives, state, hints, faults, grade, debt, variant) and snapshots; legacy 4-field challenge snapshots and calculator-only snapshots still restore, a debt-free legacy-variant game encodes byte-identically to the previous 9-field form, and malformed or implausible forged challenge state (unreachable round/lives/state/score/debt/variant) is discarded to calculator-only. Snapshots also carry the seed additively.
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`, 8-field record at `core/App.roc:92-102`) targeting the
+  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio
+  platform (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `core/App.roc:1418-1419` returns `"{}"` (no live
+  subscriptions or requests), matching `purity = "pure"` and `permissions = []`
+  in `app.toml` under the host capability contract in
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (123 inline `expect` checks in `core/App.roc`).

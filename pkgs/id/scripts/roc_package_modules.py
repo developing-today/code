@@ -27,6 +27,12 @@ RETIRED = {
     "packages/id-foundation/Range.roc": "Interval (Range shadows Roc's builtin Range type; #32020)",
     "packages/id-foundation/Pagination.roc": "id-interaction Pagination (#32030)",
     "packages/id-runtime/TokenBucket.roc": "id-runtime RateLimit (#32030)",
+    "packages/id-foundation/TokenBucket.roc": "id-runtime RateLimit (#32030)",
+    "packages/id-foundation/BackoffPlan.roc": "id-runtime Backoff (#32030)",
+    "packages/id-foundation/SlidingQuota.roc": "id-runtime SlidingWindow, or id-foundation Quota for a plain budget (#32030)",
+    "packages/id-sync/PeerHeartbeat.roc": "id-runtime HeartbeatWatch.health_at (#32030)",
+    "packages/id-runtime/ThrottleGate.roc": "id-runtime Cooldown (#32030)",
+    "packages/id-sync/SequenceGap.roc": "id-sync Cursor.inspect (#32030)",
 }
 
 

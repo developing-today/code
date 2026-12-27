@@ -48,13 +48,14 @@ import { buildDiagnosticSnapshot, renderDiagnosticsDom } from "../platforms/diag
 import { buildRegistryFallbackNotices, loadNotices, renderNoticesDom } from "../platforms/notices-panel.mjs";
 import { createPlayerAudio } from "./audio-bridge.mjs";
 import { recordAppGraphSnapshot } from "./graph-sync.mjs";
+import { browserObjects, createGraphReader, httpUpstream, validGraphRequest } from "./graph-read.mjs";
 import { createRhythmStudio } from "./club/rhythm.mjs";
 import { mountTrail } from "./run-trail.mjs";
 import { createGridCanvas, usesPuzzleDeck, abyssPanel, abyssStep, extractTextGrid } from "./club/grid-canvas.mjs";
 import { createTouch } from "./touch/view.mjs";
 import { createToolForm } from "./touch/tool-form.mjs";
 import { createVirtualStick, getPadStyle, setPadStyle } from "./virtual-stick.mjs";
-import { classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, textBoxWanted } from "./default-controls.mjs";
+import { installDeckLayout, bindSessionFilters, classifyDirectionalDeck, composeDeckCancelHold, createTerminal, deckPosition, declaredDeckUpdate, DECK_POSITION_KEY, defaultDeck, installDefaultHold, playControlsHidden, textBoxWanted } from "./default-controls.mjs";
 
 const SEMANTIC_CLI_HIDDEN_APPS = new Set(["obsidian", "checklist", "todo", "notebook", "sheets"]);
 
@@ -452,7 +453,7 @@ let intervals = [];
 const seated = new Set();
 const clocks = new Map();
 const alarms = new Map(), deadlines = new Map(), deferredAlarms = new Set();
-const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel"]);
+const localCaps = new Set(["players","time.tick","layout.self","time.now","schedule.at","schedule.cancel","graph.get"]);
 
 const restoredSessions = new WeakSet();
 let runSession = null, runStore = null, runSync = null, replayPanel = null;
@@ -1435,6 +1436,11 @@ function syncDeclaredDeck(view) {
   }
 }
 
+function canRepeatInput() {
+  return !replayActive && !paused && !restoring && !browsing && !document.hidden &&
+    !playControlsHidden(document.body) && document.body.dataset.state === "ready";
+}
+
 function controls(kind) {
   // Loading a checkpoint rebuilds the buttons. Dispose old keyboard
   // listeners and pointer owners before mounting the replacement deck.
@@ -1687,8 +1693,7 @@ function controls(kind) {
     // declared actions stay tap-only. Respects the hold/tap preference.
     cancelDeckHold?.destroy?.();
     cancelDeckHold();
-    cancelDeckHold = installDefaultHold($("keys"), key => input(encode(key)), () =>
-      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
+    cancelDeckHold = installDefaultHold($("keys"), key => input(encode(key)), canRepeatInput,
       { mode: () => holdMode });
   } else {
     $("keys").classList.remove("default-deck");
@@ -1737,7 +1742,7 @@ function controls(kind) {
       container: stickSlot,
       mode: dirSpec.mode,
       labels: dirSpec.mode === "2way-x" ? { w: "◀", e: "▶" } : { n: "▲", w: "◀", s: "▼", e: "▶" },
-      active: () => !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
+      active: canRepeatInput,
       initialDelayMs: () => dirSpec.mode === "2way-x" ? 210 : 320,
       repeatMs: () => (holdMode === "hold" && (isHoldCapable(id) || Boolean(deck))) ? (dirSpec.mode === "2way-x" ? 160 : 110) : 0,
       onStep: sector => {
@@ -1750,8 +1755,7 @@ function controls(kind) {
     });
   }
   if (id==="cave-copter") {
-    caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,()=>
-      !replayActive && !paused && !restoring && !browsing && document.body.dataset.state==="ready",
+    caveThrust=installThrust($("keys").querySelector('[data-key="x"]'),input,canRepeatInput,
       { mode: () => holdMode });
     cancelHold=()=>{ caveThrust?.cancel?.(); virtualStick?.reset(); };
   }
@@ -1934,7 +1938,7 @@ function controls(kind) {
       (game.mode==="Solo" ? "." : " and Players to set 1–4 people. Computers fill the remaining seats.");
   }
   if (classic) {
-    const active=()=>!replayActive && !restoring && !browsing && !document.hidden && document.body.dataset.state==="ready";
+    const active=()=>!replayActive && !restoring && !browsing && !document.hidden && !playControlsHidden(document.body) && document.body.dataset.state==="ready";
     arcadeControls=installArcade({
       id,pad:$("keys"),surface,encode,response:arena?.response,vertical:verticalFlight,
       begin(){
@@ -1961,8 +1965,7 @@ function controls(kind) {
   }
   if (!deck && !arcadeControls && id !== "asteroids" && id !== "cave-copter") {
     if (isHoldCapable(id)) {
-      const holdCancel = installHold($("keys"), id, input, () =>
-        !replayActive && !paused && !restoring && !browsing && document.body.dataset.state === "ready",
+      const holdCancel = installHold($("keys"), id, input, canRepeatInput,
         { mode: () => holdMode });
       const wrappedCancel = () => { holdCancel(); virtualStick?.reset(); };
       wrappedCancel.destroy = () => { holdCancel.destroy?.(); virtualStick?.destroy(); };
@@ -1991,7 +1994,7 @@ function controls(kind) {
       // Remember held buttons while a dialog has focus so closing it cannot
       // replay the action in the underlying game.
       if (!edges.pressed.length || replayActive || browsing || restoring || document.hidden ||
-          !document.hasFocus() || document.body.dataset.state !== "ready" ||
+          !document.hasFocus() || document.body.dataset.state !== "ready" || playControlsHidden(document.body) ||
           document.querySelector("dialog[open]") ||
           document.activeElement?.closest("input,textarea,select,[contenteditable=true]")) return;
       for (const token of edges.pressed) input(token);
@@ -2012,6 +2015,7 @@ function clearTimers() {
   deferredAlarms.clear();
 }
 function fail(error) {
+  playerPresence?.stop();
   clearTimers();
   document.body.dataset.state = "error";
   $("status").textContent = "Unable to run this app. " + error.message;
@@ -2273,11 +2277,60 @@ function schedule(id,at) {
   },Math.max(0,Math.min(at-Date.now(),2147483647))));
 }
 
+// The hashing module loads only for an app that reads the graph.
+let graphReader;
+const graphAnswers = [];
+function askGraph(args) {
+  graphReader ??= import("../graph/pack.mjs").then(({ digest, descriptor }) => createGraphReader({
+    digest, descriptor, objects: browserObjects(), upstreams: edition ? [] : [httpUpstream()],
+  }));
+  return graphReader.then(read => read(args));
+}
+// Hand each request to the graph and carry on. The recorder keeps the exact
+// answer with the run, so replaying or checking it needs no graph at all.
+function readGraph() {
+  const session = runSession;
+  if (graphAnswers.length) queueMicrotask(deliverGraph);
+  let left = 16;
+  const calls = session.issueEffects(r => r.cap === "graph.get" &&
+    Object.keys(r).every(k => ["cap", "id", "args"].includes(k)) && left-- > 0);
+  for (const call of calls) {
+    const { args } = call.request;
+    void (validGraphRequest(args) ? askGraph(args) : Promise.reject({ code: "bad_args" })).then(
+      value => ({ value }), error => ({ error: typeof error?.code === "string" ? error.code : "failed" }),
+    ).then(answer => {
+      graphAnswers.push({ session, call, ...answer });
+      deliverGraph();
+    });
+  }
+}
+function deliverGraph() {
+  // Hold answers while a replay or an older save is on screen.
+  if (replayActive || restoring) return;
+  for (const { session, call, value, error } of graphAnswers.splice(0)) {
+    // The app may have restarted or withdrawn its request since it asked.
+    if (session !== runSession || !session.recordsGuest(app) || !call.waiting()) continue;
+    const asked = app.wants().requests.some(r => r?.id === call.request.id && r.cap === "graph.get");
+    if (!asked) continue;
+    update(() => {
+      const before = suppressAppHook;
+      suppressAppHook = true;
+      try {
+        if (value) call.resolve(value);
+        else call.reject({ error });
+      } finally {
+        suppressAppHook = before;
+      }
+    }, false, false, "graph");
+  }
+}
+
 // Only local clocks are fulfilled, and only when declared in the package.
 // Timer requests can be chained, so cap the number resolved in one paint.
 function settle() {
   if (!runSession || !runSession.recordsGuest(app) || pair?.live || restoring) return;
   const supported = ["time.now", "schedule.at", "schedule.cancel"];
+  if (meta.permissions?.includes("graph.get")) readGraph();
   if (!supported.some(cap => meta.permissions?.includes(cap))) return;
   const answered = new Set();
   const permitted = r => supported.includes(r.cap) &&
@@ -3241,6 +3294,7 @@ function lockSession() {
   table?.cancel();
   rhythmView?.dispose();
   progress?.lock();
+  playerPresence?.stop();
   // The public reader can still refresh and check its own viewer. Conceal
   // local work and prevent edits in this tab until a new owner is loaded.
   const area = $("local-workspace") || document.querySelector("main");
@@ -3602,7 +3656,6 @@ async function start() {
   }
   meta = catalog.find(entry=>entry.id === id);
   if (!meta) throw new Error("Unknown app.");
-  playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
   const directGame=(window===window.top || storePlayer()) && !hasOverride(presentation) &&
     !presentation.has("cabinet") && !presentation.has("replay") && !location.hash.startsWith("#peer=") &&
     (document.body.hasAttribute("data-launchpad") || /IDLaunchpadAndroid\//.test(navigator.userAgent)) &&
@@ -3832,7 +3885,9 @@ async function start() {
   if(playable) {
     profile=identity($("player-card"),id);
     document.body.dataset.midway = id;
-    if (game) watchControllers(surface,id,input);
+    if (game) watchControllers(surface, id, key => {
+      if (!playControlsHidden(document.body)) input(key);
+    });
     if (game || (id==="pacifism" || hasSoloBoard(id)) && !replay) {
       scorebook=mountScorebook({
         id, game:game ?? classic ?? {name:"Pacifism"}, host:$("scorebook"), redraw:()=>{ paint(true); activity?.save(); },
@@ -3955,7 +4010,7 @@ async function start() {
   }
   if (id==="asteroids") {
     const flightReady=()=>!replayActive && !browsing && !restoring && !document.hidden &&
-      document.body.dataset.state==="ready" && document.body.dataset.cabinet!=="tools";
+      document.body.dataset.state==="ready" && !playControlsHidden(document.body);
     pilot=installFlight({
       surface,pad:$("keys"),pause:$("pause"),vertical:verticalFlight,
       running:()=>flightReady() && !paused,
@@ -3978,6 +4033,7 @@ async function start() {
     $("restart").onclick=()=>newPacifismRun(arena.newEvent());
   }
   if (immersive) cabinetTools();
+  if (!replay) installDeckLayout(id, () => { cancelHold(); cancelDeckHold(); });
   if (!immersive && playable && !arena) {
     const focus = $("focus-game");
     focus.hidden = false;
@@ -4070,6 +4126,7 @@ async function start() {
       syncClocks();
       if (!active && app && !locked && document.body.dataset.state === "ready") {
         paint(true);
+        deliverGraph();
         const pendingAlarms = [...deferredAlarms];
         deferredAlarms.clear();
         for (const alarmId of pendingAlarms) {
@@ -4165,6 +4222,7 @@ async function start() {
       .catch(() => {});
   }
   document.body.dataset.state = "ready";
+  playerPresence = startPlayerPresence({ appId: id, edition, hasOverride: hasOverride(presentation) });
   if (isRunHosted() && (playable || boardGames.has(id) || meta.category==="game")) {
     void flushQueuedRuns();
     // Keep ongoing games backed up before a WebView is evicted. The
@@ -4277,14 +4335,14 @@ $("step").onclick = () => {
 if (["river-crossing","tunnel-digger","chomper-maze"].includes(id)) {
   document.addEventListener("keydown",e=>{
     if (e.target!==document.body || e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey ||
-        document.body.dataset.cabinet==="tools" || document.querySelector("dialog[open]") ||
+        playControlsHidden(document.body) || document.querySelector("dialog[open]") ||
         !/^(Arrow(Left|Right|Up|Down)|[wasdvp. ]|Enter)$/i.test(e.key)) return;
     e.preventDefault();
     input(e.key);
   });
 }
 surface.onkeydown = e=>{
-  if (replayActive || pilot || e.defaultPrevented) return; // A held-key controller handled this press.
+  if (replayActive || pilot || e.defaultPrevented || playControlsHidden(document.body)) return;
   if (e.target !== surface || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.key === "Tab") return;
   if (id==="abyss-ledger" && (e.key==="Escape" || e.key==="m")) {
     e.preventDefault();input("map");return;
@@ -4329,15 +4387,6 @@ window.addEventListener("pagehide",e=>{
   void flushRunToServer({ keepalive: true });
   if (!e.persisted) { playerAudio?.destroy(); table?.cancel(); clearTimers(); }
 });
-for (const tabBtn of document.querySelectorAll("#session-tabs button[data-session-tab]")) {
-  tabBtn.onclick = () => {
-    const mode = tabBtn.dataset.sessionTab;
-    if (!mode || mode === "all") delete document.body.dataset.sessionTab;
-    else document.body.dataset.sessionTab = mode;
-    for (const other of document.querySelectorAll("#session-tabs button[data-session-tab]")) {
-      other.setAttribute("aria-selected", String(other === tabBtn));
-    }
-  };
-}
+bindSessionFilters(document.body, document.querySelectorAll("#session-tabs button[data-session-tab]"), () => cancelHold());
 window.addEventListener("pagehide",()=>{ playerPresence?.stop(); });
 start().catch(fail);

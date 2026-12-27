@@ -20,8 +20,11 @@ are described in [`state.json`](state.json) and applied by
   no remembered markers. The state file is the memory.
 - `cloudflare.py` — Cloudflare API helpers for the repository applier;
   the laptop script does not import them or manage repository-owned state.
-- `test_apply.py` — checks the declared state and applier against an
-  independent account model. Tunnel ingress is tested separately with
+- `test_model.py` — in-memory Cloudflare account model (`Account`)
+  used by `test_apply.py` to exercise gate-first ordering, idempotency,
+  and secret handling without live API calls.
+- `test_apply.py` — checks the declared state and applier against the
+  `test_model.py` account model. Tunnel ingress is tested separately with
   `pm-stack/console/scripts/test_expose.py`.
 
 Run the model and boundary tests:
@@ -54,9 +57,18 @@ when omitted any existing Worker secrets are left alone.
 
 ## Ownership boundary
 
-The laptop timer's `expose.py` manages only the named tunnel's ingress
-for its local console. This workflow remains the sole applier for the
-Access application and policy, DNS, Worker route and Worker settings.
+The laptop user timer
+[`pm-console-expose.timer`](../../pm-stack/systemd/pm-console-expose.timer)
+(`OnBootSec=5min`, `OnUnitActiveSec=15min`, `RandomizedDelaySec=60`,
+cataloged under Surface 2b of
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md))
+runs `expose.py` to manage only the named tunnel's ingress for its
+local console. [`pm-cloudflare-config.yml`](../../.github/workflows/pm-cloudflare-config.yml)
+runs only on `push` to `main` (path-filtered validation/tests) and
+`workflow_dispatch` (inputs: `mode` `check|apply`, default `check`;
+`refresh_tokens` boolean, default `false`; no cron trigger), and remains
+the sole applier for the Access application and policy, DNS, Worker
+route and Worker settings.
 
 The app's Cloudflare screen says where the configuration was last
 applied from: the latest successful dispatched run of this

@@ -13,7 +13,7 @@ fn src(auth: &str, seq: u64) -> SourcePosition {
         source_authority: auth.to_owned(),
         source_epoch: 1,
         source_sequence: seq,
-        source_object_id: obj_ref(seq as u8),
+        source_object_id: obj_ref(u8::try_from(seq).unwrap()),
     }
 }
 

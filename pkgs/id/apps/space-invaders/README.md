@@ -74,7 +74,10 @@ id world join HOST_NODE --capability TOKEN       # then: arrow keys / A/D, Space
 ## Verification + artifact
 
 The `id roc game` workflow (`.github/workflows/id-roc-game.yml`,
-#14939) builds the game with the pinned toolchain, runs the Roc
+#14939; `17 7 * * *` daily 07:17 UTC plus `workflow_dispatch`, 5–180 min
+per-job timeouts; see
+[doc/fleet-schedule-registry.md](../../../../doc/fleet-schedule-registry.md))
+builds the game with the pinned toolchain, runs the Roc
 module tests and inline expects (`roc test game/main.roc` for the 66
 expects in `game/Game.roc` and `roc test stdio/main.roc` for the 9
 expects in `stdio/main.roc`, 75 total — `program/main.roc` is a thin
@@ -107,3 +110,10 @@ bash ../../examples/roc-web-wasm/build-apps.sh space-invaders
 ```
 
 Buttons [Left] [Right] [Fire] [Pause] [Next] [Reset] / text left/right/fire/pause/next/reset/help work (same commands in the text box and the ~ terminal); tick is 500ms.
+
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program` (`game/Game.roc:68`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) provides a custom line-oriented `program = { init, update, view }` adapter translating `left`, `right`, `fire`, `tick`, and `next` alongside `records`/`state`, `reset`, and `quit`.
+- **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:759-766` (`wants` returns `{"v":1,"subscribe":["time.tick:500"],"requests":[]}`).
+- **Build scripts & outputs:** `program/build.sh` builds, optimizes, strips, and validates `program/space-invaders.wasm`; `web/build.sh` builds and validates `web/space-invaders-web.wasm` (checked via `wasm_size_budget space-invaders space-invaders-web.wasm`); `stdio/build.sh` builds the native `stdio/space-invaders-stdio` binary.

@@ -5,6 +5,11 @@
 - **Tracking**: Refs #20791, Refs #10192, Refs #20785
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`; all file paths and symbol definitions verified directly against the checked-in tree at `a403639abde997202067f6d84122eee251e46386`).
 
+> **Status update (2026-12-27 at `785d29835c`)**: `pkgs/id/tests/operation-path-inventory.md` has grown from **17** rows (at `a403639abd`) to **20** rows on `main`, and one `P-ING-05` bypass gap has closed:
+> - **3 newly inventoried ingress rows**: `P-ING-07` (`pkgs/id/crates/id-import-atproto/src/repo.rs :: ingest_car`, `partial`, bypass test `pkgs/id/crates/id-import-atproto/tests/live_file_inventory.rs`), `P-ING-08` (`pkgs/id/crates/id-import-notion/src/lib.rs :: crawl_inventory`, `unmigrated`, bypass test `pkgs/id/crates/id-import-notion/tests/recorded_inventory.rs`), and `P-ING-09` (`pkgs/id/crates/id-sync/src/relay_ingest.rs :: ChainedRelayProtocol::accept`, `partial`, inline tests in `relay_ingest.rs`).
+> - **`P-ING-05` restriction landed (`#23011`)**: `pkgs/id/src/hosted_ingest.rs` now restricts `ingest_import` and `ingest_import_with_state` to `pub(crate)` so no external direct-caller bypass remains; `P-ING-05` remains `partial` until remaining direct `verify_import` callers migrate.
+> - **`P-ING-02` still open**: `pkgs/id/crates/id-sync/src/envelope_net.rs :: answer_frames` remains `partial` with `MISSING` bypass test (`pkgs/id/tests/envelope_net_admission.rs` not yet added).
+
 ## 1. Reproducible Census Method
 
 To allow future runs to re-derive and diff this baseline mechanically without relying on the existing inventory as an oracle:

@@ -50,7 +50,7 @@ For a quick hotseat check send `uuuxzxzxzxz` one letter at a time. All four play
 
 ## Platforms and build
 
-`app.toml` declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` at route `/euchre-table` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`), and `wasm_bundle = "web/euchre-table-web.wasm"`.
+`app.toml` (`id = "euchre-table"`, `name = "Euchre Table"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/euchre-table"`) declares `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"`), and `wasm_bundle = "web/euchre-table-web.wasm"`.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -62,3 +62,11 @@ bash stdio/build.sh
 ```
 
 Aliases: `[<][>]`/`left`/`right` move, `play`/`call`/`pass`/`alone`/`reveal`/`auto` words, any capitalisation of any label, legal cards marked `*`, bidding shows hand value, and `c`/`cpu` runs all computer seats to your turn.
+## Host ABI & Platform Contract
+
+`euchre-table` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `[interfaces.web]` `mode = "adapter"` on route `/euchre-table` (`wasm_bundle = "web/euchre-table-web.wasm"`).
+
+- **`roc-world` native host (`program/main.roc` -> `Game.program`):** exports the 10-function `RocStr` host ABI specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `Game.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` line host (`stdio/main.roc` -> `Inspect.stdio(Game.program)`):** wraps `Game.program` via `id-midway-kit` for the newline-delimited host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`wants` capability contract (`game/Game.roc:631`):** returns `"{}"` (no host subscriptions or capability requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.

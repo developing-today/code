@@ -1,0 +1,224 @@
+// Private #32463 bridge. Only the host can supply the discovery index,
+// object evidence, reader, policy, weights and social graph projections.
+import { descriptor, digest } from "../graph/pack.mjs";
+import { splitName } from "./graph-names.mjs";
+import { actionId, chainId, decode, recordId, verifyActor } from "./namespace-delegates.mjs";
+import { canReadNamespace } from "./namespace-policy.mjs";
+import { rankNamespaces } from "./namespace-ranking.mjs";
+import { stableId, verifyActionReceipt } from "./namespace-registry.mjs";
+import { catalogRoot } from "./namespace-state.mjs";
+
+const graphId = id => typeof id === "string" && stableId.test(id);
+const printable = (s, size) => typeof s === "string" && s.trim().length > 0 && s.length <= size &&
+  !/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(s);
+const path = name => typeof name === "string" && splitName("u-" + "a".repeat(64) + "/" + name)?.path === name;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const requiresBuild = /^(roc(?: fn| app| lib| library| module| platform)?|app|wasm|code|lib|module|library|platform|executable)$/i;
+
+function check(ok, code = "search") {
+  if (!ok) throw Object.assign(Error("Namespace search refused"), { code });
+}
+
+function fields(input, keys) {
+  check(input && typeof input === "object" && [null, Object.prototype].includes(Object.getPrototypeOf(input)));
+  const result = {};
+  for (const key of Reflect.ownKeys(input)) {
+    const prop = Object.getOwnPropertyDescriptor(input, key);
+    check(keys.includes(key) && prop.enumerable && Object.hasOwn(prop, "value"));
+    result[key] = prop.value;
+  }
+  return Object.freeze(result);
+}
+
+function request(input, options) {
+  const query = fields(input, ["name", "kind", "signature", "namespace"]);
+  check(path(query.name) && (query.kind == null || printable(query.kind, 128)) &&
+    (query.signature == null || printable(query.signature, 1024)) &&
+    (query.namespace == null || graphId(query.namespace)));
+  const { pin } = fields(options, ["pin"]);
+  if (pin === undefined) return { query, pin: null };
+  const exact = fields(pin, ["binding", "target"]);
+  check(graphId(query.namespace) && graphId(exact.binding) && graphId(exact.target));
+  return { query, pin: exact };
+}
+
+function context(trust, query, reader, pin) {
+  const policy = trust.policy(reader), weights = query.namespace == null ? trust.weights(reader, query.kind ?? null) : null;
+  const snapshot = trust.snapshot ? trust.snapshot(reader) : { mode: "live" };
+  const ceiling = trust.ceiling(reader);
+  check(graphId(policy) && (query.namespace != null || graphId(weights?.version)) && canReadNamespace("public", ceiling) &&
+    ["live", "snapshot", "deterministic"].includes(snapshot?.mode));
+  const rows = trust.index(query, reader, pin);
+  check(Array.isArray(rows) && rows.length <= 1000);
+  const entries = rows.filter(row => graphId(row.namespace) && graphId(row.binding) && path(row.path) &&
+    (query.namespace == null || row.namespace === query.namespace) && (!pin || pin.binding === row.binding) &&
+    trust.eligible(row.namespace, reader) === true);
+  // Capture a private copy before any await. A change to the underlying
+  // publication or discovery index will invalidate the entire resolution.
+  return structuredClone({ policy, weights, snapshot, ceiling, entries });
+}
+
+function local(sql, entry, pin) {
+  const row = sql(`SELECT * FROM namespace_actions WHERE namespace=? AND path=?
+    ${pin ? "AND id=?" : ""} ORDER BY rank DESC,seq DESC LIMIT 1`,
+    entry.namespace, entry.path, ...(pin ? [pin.binding] : []))[0];
+  return row?.id === entry.binding ? decode(row) : null;
+}
+
+function mirror(sql, trust, entry, facts, reader, now) {
+  const { registration, namespace } = entry;
+  if (!graphId(registration) || !facts.readOnly || facts.registration !== registration ||
+    !(facts.issued <= now && now < facts.expires) || trust.current?.(registration, reader) !== true) return false;
+  const row = sql("SELECT * FROM namespace_mirrors WHERE namespace=? ORDER BY sequence DESC LIMIT 1", namespace)[0];
+  if (row?.registration !== registration || row.home !== facts.home) return false;
+  const head = JSON.parse(row.record).entry.current;
+  const event = entry.record.signed.event;
+  return head.active === true && head.era === facts.era && head.owner === event.owner &&
+    head.namespace === namespace && head.home === facts.home && event.era === facts.era;
+}
+
+// A foreign home vouches for the actor key and ancestry, independently
+// of the local catalog's verification of that home's registration.
+async function foreign(entry, facts) {
+  const record = entry.record;
+  if (!record || recordId(record) !== entry.binding) return null;
+  const { signed, receipt, chain } = record, stamp = receipt.event, event = signed.event;
+  if (!Array.isArray(chain) || !chain.every(graphId) || stamp.action !== actionId(signed) ||
+    stamp.chain !== chainId(chain) || stamp.timestamp < event.at || event.grant !== (chain.at(-1) ?? null) ||
+    (event.grant === null && (event.owner.startsWith("group:") ? !graphId(stamp.member) : event.actor !== event.owner)) ||
+    !await verifyActionReceipt(receipt, facts.home)) return null;
+  await verifyActor(stamp.key, signed);
+  return { id: entry.binding, signed, event, receipt, chain };
+}
+
+// A proof is a synchronous lookup in the host's verified #32473 records.
+// Check every dependency, including runtime reads and effects. A verified
+// root, a byte match or a live mirror alone can never satisfy this gate.
+function closure(trust, base, reader, ceiling, now) {
+  const pending = new Set([base.target]);
+  let edges = 0, total = 0, metadata, expires = Number.MAX_SAFE_INTEGER;
+  for (const id of pending) {
+    const scope = Object.freeze({ ...base, id });
+    const proof = trust.evidence(scope, reader);
+    if (!proof || !Object.keys(scope).every(key => proof[key] === scope[key]) ||
+      proof.status !== "verified" || proof.complete !== true || proof.retained !== true ||
+      !Number.isSafeInteger(proof.expires) || now >= proof.expires ||
+      !canReadNamespace(proof.classification, ceiling) || proof.classification !== "public" ||
+      ![proof.authority, proof.provenance, proof.custody, proof.verifier].every(graphId) ||
+      typeof proof.executable !== "boolean" || (requiresBuild.test(proof.kind) && !proof.executable)) return null;
+    expires = Math.min(expires, proof.expires);
+    const { file, bytes } = proof;
+    try {
+      if (descriptor(file) !== id) return null;
+    } catch { return null; }
+    if (file.kind === "file") {
+      if (!(bytes instanceof Uint8Array) || bytes.length !== file.size ||
+        (total += bytes.length) > 64 * 1024 * 1024 || digest(bytes) !== file.hash) return null;
+    }
+    if (id === base.target) {
+      if (!printable(proof.kind, 128) || (proof.signature !== null && !printable(proof.signature, 1024))) return null;
+      metadata = { kind: proof.kind, signature: proof.signature };
+    }
+    if (proof.executable) {
+      if (!graphId(proof.build) || proof.build === id || proof.approved !== true) return null;
+      pending.add(proof.build);
+    }
+    const linked = file.kind === "link" ? [file.from, file.to] : file.kind === "property" ? [file.subject] : [];
+    for (const list of [linked, proof.dependencies, proof.dynamic, proof.effects]) {
+      if (!Array.isArray(list) || (edges += list.length) > 4096) return null;
+      for (const ref of list) {
+        if (!graphId(ref)) return null;
+        pending.add(ref);
+      }
+    }
+    if (pending.size > 512) return null;
+  }
+  return { metadata, expires };
+}
+
+function current(sql, trust, candidate, reader, pin, now) {
+  const { entry, facts, record } = candidate;
+  if (trust.eligible(entry.namespace, reader) !== true ||
+    (trust.exists && trust.exists(record.event.target, facts.classification) !== true)) return false;
+  if (facts.mirror) return mirror(sql, trust, entry, facts, reader, now);
+  if (sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home !== facts.home ||
+    !same(local(sql, entry, pin), record)) return false;
+  if (facts.canonical) {
+    const root = sql("SELECT * FROM namespace_canonical WHERE id=?", entry.namespace)[0];
+    return root?.operator === record.event.actor && root.home === facts.home && root.normalized === facts.normalized &&
+      record.event.grant === null && record.event.era === entry.namespace;
+  }
+  const root = catalogRoot(sql, entry.namespace);
+  return root?.era === facts.era && root.freeze === facts.freeze && root.classification === facts.classification &&
+    (facts.claimClass === "primary" || root.normalized === facts.normalized);
+}
+
+async function candidate(sql, trust, entry, reader, query, context, pin) {
+  const { namespace, path, binding } = entry;
+  const remote = entry.registration !== undefined;
+  const facts = await (remote ? trust.mirrors : trust.signals)?.read(namespace, reader);
+  if (!facts || facts.namespace !== namespace || !!facts.mirror !== remote || facts.freeze === "full" ||
+    facts.revoked || facts.lapsed || !canReadNamespace(facts.classification, context.ceiling)) return null;
+  const record = remote ? await foreign(entry, facts) : local(sql, entry, pin);
+  if (!record) return null;
+  const { event, receipt } = record, stamp = receipt.event;
+  if (event.namespace !== namespace || event.path !== path || event.operation !== "publish" ||
+    stamp.home !== facts.home || stamp.classification !== facts.classification ||
+    (pin && pin.target !== event.target) || (remote && facts.canonical)) return null;
+  if (!remote && !facts.eras.some(era => era.era === event.era)) return null;
+  const base = Object.freeze({ namespace, home: facts.home, era: facts.era, bindingEra: event.era, name: query.name,
+    path, binding, target: event.target, policy: context.policy });
+  return { entry, facts, record, base };
+}
+
+export class NamespaceSearch {
+  #authority;
+  #trust;
+
+  constructor(authority, trust) {
+    this.#authority = authority;
+    this.#trust = trust;
+  }
+
+  async resolve(input, reader, options = {}) {
+    const { query, pin } = request(input, options);
+    const { sql, atomic } = this.#authority, trust = this.#trust;
+    const before = context(trust, query, reader, pin);
+    const verified = [];
+    for (const entry of before.entries) {
+      const result = await candidate(sql, trust, entry, reader, query, before, pin);
+      if (result) verified.push(result);
+    }
+    return atomic(() => {
+      check(same(before, context(trust, query, reader, pin)), "stale");
+      const { policy, weights, snapshot, ceiling } = before;
+      const now = Date.now(), candidates = [], admitted = new Map(), canonical = new Set();
+      for (const item of verified) {
+        if (!current(sql, trust, item, reader, pin, now)) continue;
+        const { base, record, facts } = item;
+        const proof = closure(trust, base, reader, ceiling, now);
+        if (!proof) continue;
+        const { metadata, expires } = proof;
+        if ((query.kind != null && query.kind !== metadata.kind) ||
+          (query.signature != null && query.signature !== metadata.signature)) continue;
+        const { namespace, target, binding, era, bindingEra, name } = base;
+        const social = query.namespace == null && !facts.canonical ?
+          trust.social?.(Object.freeze({ ...base, ...metadata, id: target }), reader) : null;
+        admitted.set(binding, { item, expires });
+        if (facts.canonical && !facts.mirror) canonical.add(binding);
+        candidates.push({ namespace, era, bindingEra, target, binding, name, ...metadata, version: record.event.version,
+          created: record.receipt.event.timestamp, signals: facts, social });
+      }
+      const result = rankNamespaces(query, candidates, {
+        mode: snapshot.mode, state: snapshot.state, precisionMs: snapshot.precisionMs,
+        asOf: snapshot.asOf ?? now, weights, ceiling, extensions: trust.extensions,
+        admit: item => admitted.has(item.binding), canonical: item => canonical.has(item.binding),
+      });
+      check(same(before, context(trust, query, reader, pin)), "stale");
+      const release = Date.now();
+      for (const { item, expires } of admitted.values())
+        check(release < expires && current(sql, trust, item, reader, pin, release), "stale");
+      return Object.freeze({ ...result, trace: Object.freeze({ ...result.trace, policy, pin: pin !== null }) });
+    });
+  }
+}

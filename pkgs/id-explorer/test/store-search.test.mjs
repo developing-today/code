@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   buildHaystack,
   buildIndex,
+  createSearchCombobox,
   damerauLevenshtein,
   findPrefixTerms,
   fuse,
@@ -362,8 +363,9 @@ test("oracle: fuse() implements Reciprocal Rank Fusion (k=60), preserves exact p
   assert.equal(fusedPinned.find((x) => x.id === "rune-caverns")?.listing?.title, "Rune Caverns");
 });
 
-test("pbt: search() invariants hold across 150 randomized queries (no duplicates, honors filter & limit, zero substring recall loss)", () => {
+test("pbt: search() invariants hold across 150 randomized queries (no duplicates, hidden excluded by default, honors filter/limit/includeHidden, zero substring recall loss)", () => {
   const idx = buildIndex(SAMPLE_LISTINGS);
+  const adminIdx = buildIndex(SAMPLE_LISTINGS, { includeHidden: true });
   let seed = 0x13579bdf;
   const next = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -373,6 +375,7 @@ test("pbt: search() invariants hold across 150 randomized queries (no duplicates
     "drift", "drif", "river", "space", "rogue", "bake", "baking", "cook",
     "budget", "chat", "ghost", "slalom", "web", "tools", "games", "xyzzy",
     "constructor", "__proto__", "toString", "driftlien", "dungeon", "finance",
+    "secret", "hidden", "draft",
   ];
   for (let i = 0; i < 150; i++) {
     const wordCount = 1 + (next() % 3);
@@ -380,25 +383,52 @@ test("pbt: search() invariants hold across 150 randomized queries (no duplicates
     for (let w = 0; w < wordCount; w++) words.push(vocab[next() % vocab.length]);
     const q = words.join(" ");
     const limit = next() % 2 === 0 ? 1 + (next() % 5) : undefined;
-    const filter = next() % 3 === 0 ? (x) => !x.hidden : undefined;
+    const filter = next() % 3 === 0 ? (x) => x.category !== "Social" : undefined;
 
+    // 1. Default public search on public index never leaks hidden listings
     const hits = search(idx, q, { limit, filter });
     const ids = hits.map((h) => h.id);
     assert.equal(new Set(ids).size, ids.length, `duplicate ids for query ${JSON.stringify(q)}`);
+    assert.ok(hits.every((h) => !h.listing?.hidden), `hidden listing leaked for ${JSON.stringify(q)}`);
     if (limit !== undefined) {
       assert.ok(hits.length <= limit, `exceeded limit ${limit} for ${JSON.stringify(q)}`);
     }
     if (filter) {
       assert.ok(hits.every((h) => filter(h.listing)), `filter violated for ${JSON.stringify(q)}`);
     }
-    // Check zero recall loss vs legacy substring-AND when unlimited
+    // Check zero recall loss vs legacy substring-AND for visible listings when unlimited
+    if (limit === undefined) {
+      const qWords = q.toLowerCase().split(/\s+/);
+      for (const item of SAMPLE_LISTINGS) {
+        if (item.hidden) continue;
+        if (filter && !filter(item)) continue;
+        const hay = buildHaystack(item);
+        if (qWords.every((w) => hay.includes(w))) {
+          assert.ok(ids.includes(item.id), `recall loss: ${item.id} missed for ${JSON.stringify(q)}`);
+        }
+      }
+    }
+
+    // 2. Admin index still excludes hidden listings unless includeHidden: true is passed
+    const adminDefaultHits = search(adminIdx, q, { limit, filter });
+    assert.ok(
+      adminDefaultHits.every((h) => !h.listing?.hidden),
+      `admin index leaked hidden listing without includeHidden for ${JSON.stringify(q)}`,
+    );
+
+    const adminOptInHits = search(adminIdx, q, { limit, filter, includeHidden: true });
+    const adminIds = adminOptInHits.map((h) => h.id);
+    assert.equal(new Set(adminIds).size, adminIds.length, `duplicate admin ids for ${JSON.stringify(q)}`);
     if (limit === undefined) {
       const qWords = q.toLowerCase().split(/\s+/);
       for (const item of SAMPLE_LISTINGS) {
         if (filter && !filter(item)) continue;
         const hay = buildHaystack(item);
         if (qWords.every((w) => hay.includes(w))) {
-          assert.ok(ids.includes(item.id), `recall loss: ${item.id} missed for ${JSON.stringify(q)}`);
+          assert.ok(
+            adminIds.includes(item.id),
+            `admin includeHidden recall loss: ${item.id} missed for ${JSON.stringify(q)}`,
+          );
         }
       }
     }
@@ -529,6 +559,158 @@ test("oracle: suggest() handles non-finite limits symmetrically and buildHaystac
   const infSuggest = suggest(idx, "visible", { limit: Number.POSITIVE_INFINITY });
   assert.equal(infSuggest.apps.length, 2);
   assert.equal(infSuggest.filters.length, 1);
+});
+
+test("oracle: hidden and private listings are excluded by default across buildIndex, search, suggest, and BM25 vocabulary", () => {
+  const visible = [
+    {
+      id: "public-quartz",
+      title: "Public Quartz Miner",
+      description: "Mine crystalline quartz veins with a compass.",
+      category: "Games",
+      genres: ["mining"],
+      tags: ["quartz"],
+      topics: ["geology"],
+    },
+    {
+      id: "public-basalt",
+      title: "Basalt Quarry",
+      description: "Stack basalt blocks.",
+      category: "Games",
+      genres: ["puzzle"],
+      tags: ["blocks"],
+    },
+  ];
+  const hiddenVariants = [
+    {
+      id: "hidden-bool",
+      title: "Secret Quartz Bool",
+      description: "Hidden boolean quartz vault with xylophonia.",
+      category: "SecretCat",
+      genres: ["mining"],
+      tags: ["quartz", "secret-tag-bool"],
+      topics: ["geology"],
+      hidden: true,
+    },
+    {
+      id: "hidden-int",
+      title: "Secret Quartz Int",
+      description: "SQLite integer hidden=1 quartz entry.",
+      category: "SecretCat",
+      genres: ["mining"],
+      tags: ["quartz", "secret-tag-int"],
+      hidden: 1,
+    },
+    {
+      id: "private-flag",
+      title: "Private Quartz Flag",
+      description: "Private flag quartz draft.",
+      category: "SecretCat",
+      genres: ["mining"],
+      tags: ["quartz", "secret-tag-priv"],
+      private: true,
+    },
+    {
+      id: "private-visibility",
+      title: "Private Visibility Quartz",
+      description: "Uppercase PRIVATE visibility quartz draft.",
+      category: "SecretCat",
+      genres: ["mining"],
+      tags: ["quartz", "secret-tag-vis"],
+      visibility: " PRIVATE ",
+    },
+  ];
+
+  const cleanIdx = buildIndex(visible);
+  const mixedIdx = buildIndex([...visible, ...hiddenVariants]);
+
+  assert.equal(mixedIdx.count, visible.length);
+  assert.equal(mixedIdx.bm25.docCount, visible.length);
+  assert.deepEqual(mixedIdx.sortedTerms, cleanIdx.sortedTerms, "hidden terms must not leak into sortedTerms");
+  assert.equal(mixedIdx.byId.has("hidden-bool"), false);
+  assert.equal(mixedIdx.byId.has("hidden-int"), false);
+  assert.equal(mixedIdx.byId.has("private-flag"), false);
+  assert.equal(mixedIdx.byId.has("private-visibility"), false);
+
+  // Search scores and results are byte-for-byte identical whether hidden items were passed in or not
+  const cleanHits = search(cleanIdx, "quartz");
+  const mixedHits = search(mixedIdx, "quartz");
+  assert.deepEqual(
+    mixedHits.map((h) => ({ id: h.id, score: h.score })),
+    cleanHits.map((h) => ({ id: h.id, score: h.score })),
+  );
+  assert.deepEqual(search(mixedIdx, "xylophonia"), []);
+
+  // suggest() excludes hidden items from both apps and filters
+  const sug = suggest(mixedIdx, "quartz", { limit: 10 });
+  assert.deepEqual(sug.apps.map((a) => a.id), ["public-quartz"]);
+  assert.deepEqual(
+    sug.filters.filter((f) => f.kind === "tag" && f.value === "quartz").map((f) => f.count),
+    [1],
+  );
+  assert.deepEqual(suggest(mixedIdx, "secret-tag", { limit: 10 }), { apps: [], filters: [] });
+
+  // Hidden-only terms must not suppress typo tolerance or starve MAX_PREFIX_EXPANSIONS (20)
+  const interferenceListings = [
+    { id: "vis-compass", title: "Compass App", description: "Navigate with a compass." },
+    { id: "hid-typo-trap", title: "Compasx Trap", description: "compasx exact typo trap", hidden: true },
+    ...Array.from({ length: 25 }, (_, i) => ({
+      id: `hid-quasar-${i}`,
+      title: `Quasar${String(i).padStart(2, "0")}`,
+      description: `Hidden quasar${String(i).padStart(2, "0")} entry`,
+      hidden: true,
+    })),
+    { id: "vis-quasar", title: "Quasarzz Beacon", description: "Visible quasarzz beacon." },
+  ];
+  const noInterferenceIdx = buildIndex(interferenceListings);
+  assert.deepEqual(search(noInterferenceIdx, "compasx").map((h) => h.id), ["vis-compass"]);
+  assert.deepEqual(search(noInterferenceIdx, "quas").map((h) => h.id), ["vis-quasar"]);
+});
+
+test("oracle: admin includeHidden opt-in, all-hidden catalog, and post-index hidden mutation safety", () => {
+  const mixed = [
+    { id: "vis-1", title: "Visible Obsidian", description: "Public obsidian app", genres: ["puzzle"], tags: ["obsidian"] },
+    { id: "hid-1", title: "Hidden Obsidian", description: "Hidden obsidian release", genres: ["puzzle"], tags: ["obsidian"], hidden: true },
+    { id: "priv-1", title: "Private Obsidian", description: "Private obsidian release", genres: ["puzzle"], tags: ["obsidian"], visibility: "PRIVATE" },
+  ];
+
+  // Admin index opt-in allows admin search/suggest apps when explicitly requested,
+  // while default search/suggest still exclude hidden/private items and facets stay public-only.
+  const adminIdx = buildIndex(mixed, { includeHidden: true });
+  assert.equal(adminIdx.count, 3);
+  assert.deepEqual(search(adminIdx, "obsidian").map((h) => h.id), ["vis-1"]);
+  assert.deepEqual(suggest(adminIdx, "obsidian").apps.map((h) => h.id), ["vis-1"]);
+
+  const adminHits = search(adminIdx, "obsidian", { includeHidden: true });
+  assert.deepEqual(new Set(adminHits.map((h) => h.id)), new Set(["vis-1", "hid-1", "priv-1"]));
+  const adminSug = suggest(adminIdx, "obsidian", { includeHidden: true, limit: 10 });
+  assert.deepEqual(new Set(adminSug.apps.map((h) => h.id)), new Set(["vis-1", "hid-1", "priv-1"]));
+  const obsidianTag = adminSug.filters.find((f) => f.kind === "tag" && f.value === "obsidian");
+  assert.equal(obsidianTag?.count, 1, "facet counts must never include hidden/private listings even on admin index");
+
+  // All-hidden catalog returns clean empty index, search, and suggest
+  const allHiddenIdx = buildIndex([
+    { id: "only-hidden", title: "Ghost App", description: "Only hidden", hidden: true },
+    { id: "only-private", title: "Private App", description: "Only private", private: true },
+  ]);
+  assert.equal(allHiddenIdx.count, 0);
+  assert.equal(allHiddenIdx.bm25.docCount, 0);
+  assert.deepEqual(allHiddenIdx.sortedTerms, []);
+  assert.deepEqual(search(allHiddenIdx, "ghost"), []);
+  assert.deepEqual(suggest(allHiddenIdx, "ghost"), { apps: [], filters: [] });
+
+  // Post-index mutation listing.hidden = true is caught by search() and suggest()
+  const mutable = [
+    { id: "live-1", title: "Amber Lantern", description: "Glowing amber lantern." },
+    { id: "live-2", title: "Amber Compass", description: "Glowing amber compass." },
+  ];
+  const liveIdx = buildIndex(mutable);
+  assert.equal(search(liveIdx, "amber").length, 2);
+  mutable[0].hidden = true;
+  assert.deepEqual(search(liveIdx, "amber").map((h) => h.id), ["live-2"]);
+  assert.deepEqual(search(liveIdx, "lantern"), []);
+  assert.deepEqual(search(liveIdx, "amber lantern"), []);
+  assert.deepEqual(suggest(liveIdx, "amber").apps.map((h) => h.id), ["live-2"]);
 });
 
 test("oracle (#32083): multi-term search requires conjunctive token coverage so single-token hits do not leak across taxonomy boundaries", () => {
@@ -770,4 +952,412 @@ test("oracle (DEFECT-2): unrelated or hidden last-token prefix matches must not 
   assert.deepEqual(search(idx, "cartrdge mach").map((h) => h.id), ["wasm-4"]);
   assert.deepEqual(search(idx, "cartridge mach").map((h) => h.id), ["wasm-4"]);
   assert.equal(search(buildIndex(SAMPLE_LISTINGS), "rivr slal")[0]?.id, "driftline");
+});
+
+test("oracle (UX-T3-1 / #32083): combobox dropdown renders resolvedCategory honesty and omits duplicate category/genre labels", () => {
+  const listings = [
+    {
+      id: "chip-8",
+      title: "CHIP-8",
+      description: "CHIP-8 cartridge machine profile.",
+      kind: "cartridge-machine",
+      category: "Tool",
+      primaryGenre: "programming",
+      runtimeKind: "cartridge-machine",
+    },
+    {
+      id: "wasm-4",
+      title: "WASM-4",
+      description: "WASM-4 cartridge machine preview.",
+      kind: "cartridge-machine",
+      category: "Tool",
+      primaryGenre: "arcade",
+      runtimeKind: "cartridge-machine",
+    },
+    {
+      id: "flock-roc",
+      title: "Flock Roc",
+      description: "Simulation fixture preview written in Roc.",
+      kind: "fixture-subset",
+      category: "Simulation",
+      primaryGenre: "simulation",
+      runtimeKind: "fixture-subset",
+    },
+    {
+      id: "roc-world",
+      title: "Roc World",
+      description: "ID/Roc app execution platform.",
+      kind: "platform",
+      category: "Tool",
+      primaryGenre: "platform",
+      runtimeKind: "id-roc-platform",
+    },
+    {
+      id: "joust-flap",
+      title: "Joust Flap",
+      description: "Arcade platformer game.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: "platform",
+    },
+  ];
+  const resolveCategory = (x) =>
+    x.kind === "cartridge-machine"
+      ? "Cartridge machines"
+      : x.kind === "fixture-subset"
+        ? "Examples & Fixtures"
+        : x.kind === "platform"
+          ? "Platforms"
+          : x.category;
+
+  const idx = buildIndex(listings, { category: resolveCategory });
+
+  // Hits from search() and fuse() preserve resolvedCategory.
+  const chipHit = search(idx, "chip-8")[0];
+  assert.equal(chipHit.resolvedCategory, "Cartridge machines");
+  const fusedHits = fuse([], [{ id: "wasm-4", score: 0.9 }], 60, idx);
+  assert.equal(fusedHits[0].resolvedCategory, "Cartridge machines");
+
+  // Minimal deterministic DOM mock for exercising createSearchCombobox.renderDropdown().
+  const makeNode = (tag, doc) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      ownerDocument: doc,
+      id: "",
+      value: "",
+      hidden: false,
+      textContent: "",
+      className: "",
+      dataset: {},
+      children: [],
+      parentNode: null,
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+        if (k === "id") node.id = String(v);
+      },
+      getAttribute(k) {
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      append(...kids) {
+        for (const k of kids) {
+          if (!k) continue;
+          k.parentNode = node;
+          node.children.push(k);
+        }
+      },
+      replaceChildren(...kids) {
+        node.children = [];
+        node.append(...kids);
+      },
+      contains(target) {
+        return target === node || node.children.some((c) => c.contains?.(target));
+      },
+      closest() {
+        return null;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatch(type) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn({ type, target: node, isComposing: false, preventDefault() {}, stopPropagation() {} });
+        }
+      },
+    };
+    return node;
+  };
+  const doc = {
+    activeElement: null,
+    createElement(tag) {
+      return makeNode(tag, doc);
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const findAllByClass = (root, cls, out = []) => {
+    if (String(root.className || "").split(/\s+/).includes(cls)) out.push(root);
+    for (const child of root.children ?? []) findAllByClass(child, cls, out);
+    return out;
+  };
+
+  const input = makeNode("input", doc);
+  const listbox = makeNode("div", doc);
+  const combo = createSearchCombobox({
+    input,
+    listbox,
+    getSuggestions: (q) => suggest(idx, q, { appLimit: 6, filterLimit: 4 }),
+    onSelectApp() {},
+    onSelectFilter() {},
+  });
+
+  const expectedMetaByQuery = [
+    ["chip-8", "CHIP-8", "Cartridge machines · Programming"],
+    ["wasm-4", "WASM-4", "Cartridge machines · Arcade"],
+    ["flock-roc", "Flock Roc", "Examples & Fixtures · Simulation"],
+    ["roc-world", "Roc World", "Platforms"],
+    ["joust-flap", "Joust Flap", "Games · Platform"],
+  ];
+
+  for (const [query, expectedTitle, expectedMeta] of expectedMetaByQuery) {
+    input.value = query;
+    input.dispatch("input");
+    const appOpts = findAllByClass(listbox, "search-option-app");
+    const match = appOpts.find(
+      (opt) => findAllByClass(opt, "search-option-title")[0]?.textContent === expectedTitle,
+    );
+    assert.ok(match, `expected combobox option for ${expectedTitle}`);
+    const meta = findAllByClass(match, "search-option-meta")[0]?.textContent;
+    assert.equal(
+      meta,
+      expectedMeta,
+      `combobox meta for ${query} must render ${JSON.stringify(expectedMeta)}, got ${JSON.stringify(meta)}`,
+    );
+  }
+  combo.destroy();
+});
+
+test("oracle (F2-A/B/C / #32083): hostile primaryGenre inputs, fuse() function lookup & spoofing trust boundary, and symmetric plural dedup", () => {
+  const nullProto = Object.create(null);
+  const sym = Symbol("genre");
+  const listings = [
+    {
+      id: "h-nullproto",
+      title: "NullProto App",
+      description: "Null prototype genre test.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: nullProto,
+      genres: [nullProto, "   ", "arcade"],
+    },
+    {
+      id: "h-symbol",
+      title: "Symbol App",
+      description: "Symbol genre test.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: sym,
+      genres: [sym, "puzzle"],
+    },
+    {
+      id: "h-ws",
+      title: "Whitespace App",
+      description: "Whitespace primaryGenre falls back to genres.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: "   ",
+      genres: ["  ", "racing"],
+    },
+    {
+      id: "h-obj",
+      title: "Object App",
+      description: "Object primaryGenre ignored.",
+      kind: "app",
+      category: "Games",
+      primaryGenre: { bad: true },
+      genres: [{ nope: 1 }],
+    },
+    {
+      id: "chip-8",
+      title: "CHIP-8",
+      description: "CHIP-8 cartridge machine profile.",
+      kind: "cartridge-machine",
+      category: "Tool",
+      primaryGenre: "programming",
+    },
+    {
+      id: "dedup-util",
+      title: "Util Dedup",
+      description: "Utilities plural dedup.",
+      kind: "app",
+      category: "Utilities",
+      primaryGenre: "utility",
+    },
+    {
+      id: "dedup-box",
+      title: "Box Dedup",
+      description: "Boxes es plural dedup.",
+      kind: "app",
+      category: "Boxes",
+      primaryGenre: "box",
+    },
+    {
+      id: "dedup-rev-plat",
+      title: "Rev Platform Dedup",
+      description: "Singular category with plural genre.",
+      kind: "app",
+      category: "Platform",
+      primaryGenre: "platforms",
+    },
+    {
+      id: "dedup-chess",
+      title: "Chess NoFalseDedup",
+      description: "Words ending in -ss must not falsely dedup.",
+      kind: "app",
+      category: "Chess",
+      primaryGenre: "ches",
+    },
+  ];
+
+  const resolveCategory = (x) => (x.kind === "cartridge-machine" ? "Cartridge machines" : x.category);
+  const idx = buildIndex(listings, { category: resolveCategory });
+
+  // 1. fuse() supports function lookup, ignores whitespace shadowing, refuses semantic spoofing,
+  //    and ignores non-string byId resolvedCategory values.
+  const fnLookupHits = fuse(
+    [],
+    [{ id: "chip-8", score: 0.8 }],
+    60,
+    (id) => (id === "chip-8" ? { id: "chip-8", title: "CHIP-8", resolvedCategory: "Cartridge machines" } : null),
+  );
+  assert.equal(fnLookupHits[0]?.resolvedCategory, "Cartridge machines");
+
+  const wsLocalHits = fuse(
+    [{ id: "chip-8", resolvedCategory: "   " }],
+    [],
+    60,
+    idx,
+  );
+  assert.equal(
+    wsLocalHits[0]?.resolvedCategory,
+    "Cartridge machines",
+    "whitespace-only local resolvedCategory must not shadow authoritative lookup",
+  );
+
+  const spoofedSemanticOnly = fuse(
+    [],
+    [{ id: "chip-8", score: 0.99, resolvedCategory: "Platforms" }],
+    60,
+    idx,
+  );
+  assert.equal(
+    spoofedSemanticOnly[0]?.resolvedCategory,
+    "Cartridge machines",
+    "semantic hit must NEVER spoof 'Platforms' over authoritative lookup resolvedCategory",
+  );
+
+  const spoofedOverLocal = fuse(
+    [{ id: "chip-8", resolvedCategory: "   " }],
+    [{ id: "chip-8", score: 0.99, resolvedCategory: "Platforms" }],
+    60,
+    idx,
+  );
+  assert.equal(
+    spoofedOverLocal[0]?.resolvedCategory,
+    "Cartridge machines",
+    "semantic hit must NEVER spoof 'Platforms' over authoritative local/lookup entry",
+  );
+
+  const nonStringById = {
+    byId: new Map([["chip-8", { id: "chip-8", listing: listings[4], resolvedCategory: 12345 }]]),
+  };
+  const nonStrHits = fuse([], [{ id: "chip-8", score: 0.5 }], 60, nonStringById);
+  assert.equal(nonStrHits[0]?.resolvedCategory, undefined);
+
+  // 2. Combobox rendering handles hostile inputs without throwing and applies symmetric plural dedup.
+  const makeNode = (tag, doc) => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const node = {
+      tagName: tag.toUpperCase(),
+      ownerDocument: doc,
+      id: "",
+      value: "",
+      hidden: false,
+      textContent: "",
+      className: "",
+      dataset: {},
+      children: [],
+      parentNode: null,
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+        if (k === "id") node.id = String(v);
+      },
+      getAttribute(k) {
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      append(...kids) {
+        for (const k of kids) {
+          if (!k) continue;
+          k.parentNode = node;
+          node.children.push(k);
+        }
+      },
+      replaceChildren(...kids) {
+        node.children = [];
+        node.append(...kids);
+      },
+      contains(target) {
+        return target === node || node.children.some((c) => c.contains?.(target));
+      },
+      closest() {
+        return null;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatch(type) {
+        for (const fn of listeners.get(type) ?? []) {
+          fn({ type, target: node, isComposing: false, preventDefault() {}, stopPropagation() {} });
+        }
+      },
+    };
+    return node;
+  };
+  const doc = {
+    activeElement: null,
+    createElement(tag) {
+      return makeNode(tag, doc);
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const findAllByClass = (root, cls, out = []) => {
+    if (String(root.className || "").split(/\s+/).includes(cls)) out.push(root);
+    for (const child of root.children ?? []) findAllByClass(child, cls, out);
+    return out;
+  };
+
+  const input = makeNode("input", doc);
+  const listbox = makeNode("div", doc);
+  const combo = createSearchCombobox({
+    input,
+    listbox,
+    getSuggestions: (q) => suggest(idx, q, { appLimit: 6, filterLimit: 4 }),
+    onSelectApp() {},
+    onSelectFilter() {},
+  });
+
+  const cases = [
+    ["h-nullproto", "NullProto App", "Games · Arcade"],
+    ["h-symbol", "Symbol App", "Games · Puzzle"],
+    ["h-ws", "Whitespace App", "Games · Racing"],
+    ["h-obj", "Object App", "Games"],
+    ["dedup-util", "Util Dedup", "Utilities"],
+    ["dedup-box", "Box Dedup", "Boxes"],
+    ["dedup-rev-plat", "Rev Platform Dedup", "Platform"],
+    ["dedup-chess", "Chess NoFalseDedup", "Chess · Ches"],
+  ];
+
+  for (const [query, expectedTitle, expectedMeta] of cases) {
+    input.value = query;
+    input.dispatch("input");
+    const appOpts = findAllByClass(listbox, "search-option-app");
+    const match = appOpts.find(
+      (opt) => findAllByClass(opt, "search-option-title")[0]?.textContent === expectedTitle,
+    );
+    assert.ok(match, `expected combobox option for ${expectedTitle}`);
+    const meta = findAllByClass(match, "search-option-meta")[0]?.textContent;
+    assert.equal(
+      meta,
+      expectedMeta,
+      `combobox meta for ${query} must render ${JSON.stringify(expectedMeta)}, got ${JSON.stringify(meta)}`,
+    );
+  }
+  combo.destroy();
 });

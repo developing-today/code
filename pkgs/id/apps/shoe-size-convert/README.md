@@ -51,3 +51,15 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Platform bindings**:
+  - `program/main.roc` — binds `App.program` to the `roc-world` platform.
+  - `web/main.roc` — binds `App.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/shoe-size-convert-web.wasm"`).
+  - `stdio/main.roc` — binds `App.stdio_program` to the `roc-stdio` platform.
+- **Manifest & capability parity (`app.toml` vs `core/App.roc`)**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`.
+  - `purity = "pure"`, `permissions = []`.
+  - `wants` (`core/App.roc:67-68`) returns `"{}"` unconditionally (`wants = |_model| "{}"`, wrapped via `Panel.keep_status`), matching `purity = "pure"` and `permissions = []` with zero runtime ABI drift.

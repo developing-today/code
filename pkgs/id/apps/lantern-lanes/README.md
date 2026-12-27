@@ -32,14 +32,14 @@ A snapshot holds the seed, seat configuration, pending shot and up to 84 committ
 
 ## Platforms and manifest
 
-Declared in `app.toml` (`id = "lantern-lanes"`, `name = "Lantern Lanes"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/lantern-lanes"`):
+Declared in `app.toml` (`id = "lantern-lanes"`, `name = "Lantern Lanes"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "casual"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/lantern-lanes"`):
 
 - **Supported platforms (8):** `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/lantern-lanes-web.wasm`), `roc-stdio` (`stdio/main.roc`), `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc` returns `wants = |_m| "{}"` and includes 11 inline `expect` tests, including full win and lose completions)
+- **Surface & execution:** `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc:471` returns `wants = |_m| "{}"` and `game/Game.roc` includes 11 inline `expect` tests, including full win and lose completions)
 
 ## Build and test
 
-From the repository root (remote CI is the supported verification path):
+From the repository root (remote CI is the supported verification path; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`):
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/lantern-lanes/game/main.roc
@@ -47,3 +47,11 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-lanes/program/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-lanes/web/build.sh
 nix develop ./pkgs/id --command bash pkgs/id/apps/lantern-lanes/stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+Verified line-by-line against [`app.toml`](app.toml), [`game/Game.roc`](game/Game.roc), and the living host specifications:
+
+- **Core entrypoint & wants:** [`game/Game.roc`](game/Game.roc) exports the 8-field `Game.program` record (lines 17–27) with `wants = |_m| "{}"` (line 471) per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md), matching [`app.toml`](app.toml) (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** [`program/main.roc`](program/main.roc) ([`roc-world`](../../examples/roc-world/ABI.md)) and [`web/main.roc`](web/main.roc) ([`roc-web-wasm`](../../examples/roc-web-wasm/ABI.md), output `web/lantern-lanes-web.wasm`) bind `Game.program` directly; [`stdio/main.roc`](stdio/main.roc) ([`roc-stdio`](../../examples/roc-stdio/README.md)) binds `Inspect.stdio(Game.program)` via `id-midway-kit`.
+- **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/lantern-lanes"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) serve the same deterministic `text` surface (`line_mode = true`), backed by 11 inline `expect` tests in [`game/Game.roc`](game/Game.roc).

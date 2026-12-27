@@ -26,8 +26,12 @@
  *     move the child issue's parent projection in the mirror
  *     (#14170 Q7; the projector also records the change in
  *     github_issue_history, fail-open).
- *   - pull_request_review: append an agent event and stamp the
- *     watermark (no mirror row for reviews).
+ *   - pull_request_review: append an agent event, stamp the watermark,
+ *     and upsert the PR review mirror row (#32402).
+ *   - pull_request_review_comment: append an agent event, stamp the
+ *     watermark, and upsert/delete the inline review comment row (#32402).
+ *   - check_run / status: append an agent event, stamp the watermark,
+ *     and upsert head-SHA-bound check summaries (#32402; no logs/artifacts).
  * - C2 (#9570, slice C2-S1 #15834): beside each raw fleet event the
  *   Worker derives its per-kind queue rows (src/derive.ts) into the
  *   same log and raises the count-leg drain signal (src/drain.ts);
@@ -38,7 +42,16 @@ import { readBodyUpTo } from "./body";
 import { Turso, configureTursoGateway, iArg, tArg, type D1Gateway } from "./turso";
 import { FLEET_REPOS, buildRunRow, skipReason } from "./policy";
 import { advanceSnapshot, appendAgentEvent, queueNow, stampDirtyWatermark, type SinkEnv } from "./sink";
-import { mirrorCommentEvent, mirrorIssueEvent, mirrorPrEvent, mirrorSubIssueEvent } from "./mirror";
+import {
+  mirrorCheckRunEvent,
+  mirrorCommentEvent,
+  mirrorIssueEvent,
+  mirrorPrEvent,
+  mirrorPrReviewCommentEvent,
+  mirrorPrReviewEvent,
+  mirrorStatusEvent,
+  mirrorSubIssueEvent,
+} from "./mirror";
 import { deriveQueueRows, type DerivedRow } from "./derive";
 import { ageSweep, signalOnAppend } from "./drain";
 import {
@@ -53,8 +66,9 @@ import {
   writeRefAndSyncBatch,
 } from "./refs";
 import { SYNC_QUEUE_DDL, enqueueRehostSyncStmt, enqueueRepairSweep, listSyncQueue } from "./sync_queue";
+import { runSyncDispatch, type SyncDispatchEnv } from "./dispatch";
 
-export interface Env extends SinkEnv {
+export interface Env extends SyncDispatchEnv {
   GITHUB_WEBHOOK_SECRET: string;
   TURSO_PLATFORM_URL: string;
   TURSO_PLATFORM_TOKEN: string;
@@ -494,10 +508,8 @@ export default {
       }
 
       // ------------------------------------------ pull_request_review ---
-      // C2-S1 (#15834): reviews are a queued-kind source (pr_review,
-      // mention) but had no intake at all. Append the raw event and
-      // stamp the watermark like the other fleet kinds; there is no
-      // mirror row for reviews.
+      // C2-S1 (#15834) + M2a (#32402): append the raw event, stamp the
+      // watermark, mirror the review row, and derive queue rows.
       if (eventType === "pull_request_review" && isFleet) {
         const pr = (payload.pull_request ?? {}) as Record<string, unknown>;
         const review = (payload.review ?? {}) as Record<string, unknown>;
@@ -510,7 +522,60 @@ export default {
         };
         await appendAgentEvent(env, "pull_request_review", detail);
         await stampDirtyWatermark(env, repoName, "pull_request_review", nowIso);
+        await mirrorPrReviewEvent(env, payload, repoName);
         await appendDerived(deriveQueueRows(eventType, payload, repoName, deliveryId));
+        await finishDelivery("processed");
+        return json({ ok: true, repo: repoName, event: eventType });
+      }
+
+      // ---------------------------------- pull_request_review_comment ---
+      if (eventType === "pull_request_review_comment" && isFleet) {
+        const pr = (payload.pull_request ?? {}) as Record<string, unknown>;
+        const comment = (payload.comment ?? {}) as Record<string, unknown>;
+        const detail = {
+          repo: repoName,
+          action: String(payload.action ?? ""),
+          number: Number(pr.number ?? 0) || null,
+          comment_id: Number(comment.id ?? 0) || null,
+        };
+        await appendAgentEvent(env, "pull_request_review_comment", detail);
+        await stampDirtyWatermark(env, repoName, "pull_request_review_comment", nowIso);
+        await mirrorPrReviewCommentEvent(env, payload, repoName);
+        await finishDelivery("processed");
+        return json({ ok: true, repo: repoName, event: eventType });
+      }
+
+      // ---------------------------------------------------- check_run ---
+      // Metadata summaries only; Actions logs and artifacts are skipped.
+      if (eventType === "check_run" && isFleet) {
+        const run = (payload.check_run ?? {}) as Record<string, unknown>;
+        const detail = {
+          repo: repoName,
+          action: String(payload.action ?? ""),
+          check_run_id: Number(run.id ?? 0) || null,
+          head_sha: (run.head_sha as string) ?? null,
+          status: (run.status as string) ?? null,
+          conclusion: (run.conclusion as string) ?? null,
+        };
+        await appendAgentEvent(env, "check_run", detail);
+        await stampDirtyWatermark(env, repoName, "check_run", nowIso);
+        await mirrorCheckRunEvent(env, payload, repoName);
+        await finishDelivery("processed");
+        return json({ ok: true, repo: repoName, event: eventType });
+      }
+
+      // ------------------------------------------------------- status ---
+      // Commit status summaries bound to head SHA; no logs/artifacts.
+      if (eventType === "status" && isFleet) {
+        const detail = {
+          repo: repoName,
+          sha: (payload.sha as string) ?? null,
+          context: (payload.context as string) ?? null,
+          state: (payload.state as string) ?? null,
+        };
+        await appendAgentEvent(env, "status", detail);
+        await stampDirtyWatermark(env, repoName, "status", nowIso);
+        await mirrorStatusEvent(env, payload, repoName);
         await finishDelivery("processed");
         return json({ ok: true, repo: repoName, event: eventType });
       }
@@ -605,6 +670,21 @@ export default {
       await platform.execute(CI_EVENTS_RETENTION_DELETE);
       return;
     }
-    if (event.cron === "*/5 * * * *") await ageSweep(env, new Date());
+    if (event.cron === "*/5 * * * *") {
+      await ageSweep(env, new Date());
+      // #32397: the rehost sync-queue dispatcher shares this tick —
+      // due rows are dispatched to the rehost-sync workflow and
+      // running rows reconciled (src/dispatch.ts). Isolated from the
+      // age sweep: a dispatcher failure must not fail the tick, and
+      // per-repo failures are recorded on the rows themselves.
+      try {
+        const summary = await runSyncDispatch(env, { now: new Date() });
+        if (summary.configured && summary.dispatched + summary.reconciledSynced + summary.failed > 0) {
+          console.log(`github-ci sync dispatcher: ${JSON.stringify(summary)}`);
+        }
+      } catch (e) {
+        console.error(`github-ci sync dispatcher failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
   },
 };

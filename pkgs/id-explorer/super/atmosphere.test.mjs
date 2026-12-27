@@ -851,6 +851,8 @@ test('Android id.audio/v1 bridge oracle • handshake, setPrefs, mute, haptics, 
 })
 
 test('regression: Android adapter preserves channel mute/reducedMotion, rejects null/empty volumes, guards malformed/huge messages, clears onmessage, and skips muted/handled oscillators',t=>{
+  // The sky follows the real clock. Stay between thunderclaps, which add their own sound.
+  t.mock.method(Date,'now',()=>38000*46_000_000+20_000)
   const oscillators=[]
   const gainNodes=[]
   for(const key of ['window','AudioContext','__idAudioPort','__idAudioPortStringMode']){

@@ -21,6 +21,12 @@ Design: `doc/2026-11-23T03-22-03Z_design_pm-service-workers-edition/`
   §12), roadmap rows, milestones + release-milestone close-out
   snapshots (#9060 §4), reconcile findings, and the writer-of-record
   lease row (design §5).
+- Additional tenant-store migrations in `src/tenant-store/migrations/`:
+  `0002_pm_search_index.sql` (`pm_items_fts` FTS5 title/ref index),
+  `0003_pm_quota_snapshots.sql` (`pm_quota_snapshots`),
+  `0004_pm_events_snapshots.sql` (`pm_events_snapshots`), and
+  `0005_pm_heavy_surface_projections.sql` (indexed projection tables and
+  watermarks for sessions, discuss, and conflicts).
 - `migrate.ts` — the migration runner: applies pending migrations in
   version order, each in a transaction, and records them in
   `pm_schema_migrations` (the schema-version record). Runtime-agnostic
@@ -124,12 +130,18 @@ or persisted on this path (E §2.3).
   per-field where set; unset fields derive over the pool), and
   release snapshots (stored records first, computed retroactive
   accounting for the rest).
-- `api.ts` — the four endpoints and their fetch handler:
+- `api.ts` — the read-API endpoints and their fetch handler:
   `/api/projects.json` (`projects[]` + per-board audit + the merged
   pool), `/api/item/<id>.json` (item + `ancestors[]` + `release` +
   the genealogy sentence; unknown ref → structured 404),
   `/api/roadmap.json` (rows with `priority`/`afterRefs`/
   `releaseRef`), `/api/releases.json` (milestone snapshots).
+  Later slices add the M5/CF-5 surfaces (`/api/overview.json`,
+  `/api/queue.json`, `/api/program.json`, `/api/quota.json`,
+  `/api/events.json`) and the CF-7/M7 indexed heavy-surface readers
+  (`/api/sessions.json`, `/api/discuss/<ref>.json`,
+  `/api/conflicts.json`). `async-api.ts` mirrors these routes for the
+  Worker and adds the hosted-only `/api/search.json` FTS5 endpoint.
 
 Invariants pinned by `test/read-api.test.ts`:
 
@@ -156,8 +168,36 @@ on fixture pools of 0, 1 and 5 rows, negative reads previously materialised
 0, 1 and 5 payload rows respectively; now they materialise zero, and
 `EXPLAIN QUERY PLAN` must select the covering ref index. Sync/async body
 parity remains the response oracle. This is fixture row-count evidence,
-not a live hosted latency measurement; production data/binding and the
-other CF-7 surfaces remain outstanding.
+not a live hosted latency measurement; production data/binding remain
+outstanding.
+
+### CF-7 / M7 indexed heavy-surface readers (#14947, #14107)
+
+The remaining heavy-surface read endpoints are implemented as bounded,
+read-only indexed queries:
+
+- `GET /api/search.json` (`src/read-api/search.ts`, hosted-only in
+  `async-api.ts`): FTS5 `bm25` search against `pm_items_fts` (migration
+  `0002_pm_search_index.sql`), deduplicated by `ref` with
+  `SEARCH_DEFAULT_LIMIT = 50` and `SEARCH_MAX_LIMIT = 200`. Covers item
+  titles and refs only (no issue bodies).
+- `GET /api/sessions.json` (`src/read-api/heavy-projections.ts`,
+  migration `0005_pm_heavy_surface_projections.sql`, served by both
+  `api.ts` and `async-api.ts`): bounded indexed `SELECT` + `COUNT(*)`
+  over the sessions projection (`state`, `ref`, `session_id`, `limit`
+  default `50` / max `200`, `offset`); returns `503` until its
+  watermark row is written by `rebuildSessionsProjectionAsync`.
+- `GET /api/discuss/<ref>.json` (`src/read-api/heavy-projections.ts`,
+  served by both `api.ts` and `async-api.ts`): bounded indexed entries
+  for `<ref>` (`limit`, `offset`); returns `400` on malformed
+  percent-encoding or missing ref and `503` until rebuilt by
+  `rebuildDiscussProjectionAsync`.
+- `GET /api/conflicts.json` (`src/read-api/heavy-projections.ts`,
+  served by both `api.ts` and `async-api.ts`): strictly read-only
+  (`CONFLICTS_RESOLUTION_POLICY = "blocked on #1282 trust rulings"`),
+  accepting `status` (`open` or `resolved`), `ref`, `limit`, and
+  `offset`; returns `400` on invalid `status` and `503` until rebuilt
+  by `rebuildConflictsProjectionAsync`.
 
 ## H4 slice — surface C agent request acceptance (#14262)
 

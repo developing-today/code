@@ -160,7 +160,6 @@ The interactive REPL (`runner.rs`) provides a shell-like experience:
 
 - **Command dispatch**: Maps input to command handlers with alias resolution
 - **Shell features** (`input.rs`): Pipe-in from shell (`|>`), subshell capture (`$()`), backtick expansion, here-strings (`<<<`), and heredocs (`<<EOF`)
-- **Shell features** (`input.rs`): Pipe to shell (`|>`), subshell capture (`$()`), backtick expansion, heredocs (`<<<`, `<<EOF`), input redirection
 - **Alias groups**: `tag`/`label`/`link` are interchangeable prefixes; `tags`/`labels`/`links` for listing
 
 ## Web UI (`crates/id-web/src/`, `web/src/`)

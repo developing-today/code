@@ -77,8 +77,11 @@ production draft probes.
 ## Scheduled CI verification
 
 - **Nightly Chromium conformance**: `.github/workflows/id-browser-tests.yml`
-  (job `full (main tier): id browser indexeddb conformance`) runs the
-  IndexedDB conformance suite against preinstalled headless Chromium on
-  `ubuntu-latest` daily at `07:23 UTC` (`cron: "23 7 * * *"`) and via
-  `workflow_dispatch`, with no `push` or `pull_request` triggers (main tier
-  only per `.github/ci-policy.md`; `#17818`, `#9082`).
+  (job `full (main tier): id browser indexeddb conformance`, Node 24,
+  `timeout-minutes: 15`) runs the IndexedDB conformance suite against
+  preinstalled headless Chromium on `ubuntu-latest` daily at `07:23 UTC`
+  (`cron: "23 7 * * *"`) and via `workflow_dispatch`, with no `push` or
+  `pull_request` triggers (main tier only per `.github/ci-policy.md`;
+  `#17818`, `#9082`).
+- **Canonical schedule record**: tracked under Surface 4 in
+  [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

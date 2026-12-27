@@ -17,7 +17,13 @@ import { FixtureBackfillRunStore, type BackfillRunStore } from "./backfill.ts";
 import { BindingBridgeSurface } from "./bridge.ts";
 import { Blake3Hasher } from "../../../hosted-primitives/src/blake3.ts";
 import { bytesToHex } from "../../../hosted-primitives/src/encoding.ts";
-import { configFromEnv, type GitHubAppConfig, type HostedConfig, type HostedEnv } from "./config.ts";
+import {
+  configFromEnv,
+  type GitHubAppConfig,
+  type GitHubCredentialPoolConfig,
+  type HostedConfig,
+  type HostedEnv,
+} from "./config.ts";
 import { AppRotationGitHubWriter, FixtureGitHubWriter } from "./github.ts";
 import { LibSQLQueueStore, type SyncSqlDb } from "./libsql-queue-store.ts";
 import { openHranaQueueStore } from "./libsql-hrana-queue-store.ts";
@@ -216,7 +222,11 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
   // configured, GitHub writes go through the App installation-token
   // rotation; without it, the fixture writer stands in (local/dev
   // semantics; production requires real App configuration).
-  const githubWriter = config.github ? githubWriterFor(config.github) : new FixtureGitHubWriter();
+  const githubWriter = config.githubPool
+    ? githubWriterForPool(config.githubPool)
+    : config.github
+      ? githubWriterFor(config.github)
+      : new FixtureGitHubWriter();
   // The query door's read path (#12587), the queue door's
   // fallback-claim surface (#12589), the ingestion door's
   // write-back (#12590) and the sync door's project surface
@@ -258,7 +268,15 @@ export function buildDeps(env: HostedEnv, opener?: QueueSqlOpener): AuthDeps {
     metadataStore: resolvedMetadataStore,
     githubWriter,
     githubItems: githubWriter,
-    githubMcp: githubWriter,
+    // #32398: the MCP GitHub surface is wired ONLY when real App
+    // configuration is present. Wiring the fixture here let a
+    // production deploy without GITHUB_APP_* secrets serve empty
+    // lists labeled source:"github_live" (plus synthetic rate-limit
+    // values) instead of failing closed; absent the config, the MCP
+    // repo tools now answer 503 github_not_configured and enrollment
+    // status reports the honest mirror/unavailable degradation. The
+    // other doors keep the fixture fallback (local/dev semantics).
+    ...(config.githubPool || config.github ? { githubMcp: githubWriter } : {}),
     rehostClient,
     mcpAuditStore: resolvedMcpAuditStore,
     queueRecords: resolvedQueueRecords,
@@ -361,6 +379,45 @@ function githubWriterFingerprint(config: GitHubAppConfig): string {
   return bytesToHex(hasher.finalize());
 }
 
+function githubWriterPoolFingerprint(pool: GitHubCredentialPoolConfig): string {
+  const enc = new TextEncoder();
+  const hasher = new Blake3Hasher();
+  hasher.update(enc.encode("pool-v1:"));
+  hasher.update(enc.encode(JSON.stringify(pool.order)));
+  hasher.update(new Uint8Array([0]));
+  for (const app of pool.apps) {
+    hasher.update(enc.encode(JSON.stringify([app.slug, app.appId, app.installationIds])));
+    hasher.update(new Uint8Array([0]));
+    hasher.update(app.privateKeyPkcs8);
+    hasher.update(new Uint8Array([0]));
+  }
+  if (pool.personal) {
+    hasher.update(enc.encode(`personal:${pool.personal.actor}`));
+    hasher.update(new Uint8Array([0]));
+    hasher.update(enc.encode(pool.personal.token));
+    hasher.update(new Uint8Array([0]));
+  }
+  return bytesToHex(hasher.finalize());
+}
+
+function getOrCreateCachedWriter(key: string, create: () => AppRotationGitHubWriter): AppRotationGitHubWriter {
+  const fetchImpl = globalThis.fetch;
+  let byConfig = githubWritersByFetch.get(fetchImpl);
+  if (!byConfig) {
+    byConfig = new Map();
+    githubWritersByFetch.set(fetchImpl, byConfig);
+  }
+  const existing = byConfig.get(key);
+  if (existing) return existing;
+  if (byConfig.size >= GITHUB_WRITER_CACHE_MAX) {
+    const oldest = byConfig.keys().next().value;
+    if (oldest !== undefined) byConfig.delete(oldest);
+  }
+  const writer = create();
+  byConfig.set(key, writer);
+  return writer;
+}
+
 /** The isolate-scoped GitHub App rotation writer (#32235): reuses cached
  *  installation access tokens, cooldowns, WebCrypto key imports, and ETag
  *  caches across requests for the same App configuration and fetch identity.
@@ -368,22 +425,14 @@ function githubWriterFingerprint(config: GitHubAppConfig): string {
  *  state across cases; the inner key is a BLAKE3 fingerprint so raw private
  *  key bytes are never stored as map keys or logged. */
 export function githubWriterFor(config: GitHubAppConfig): AppRotationGitHubWriter {
-  const fetchImpl = globalThis.fetch;
-  let byConfig = githubWritersByFetch.get(fetchImpl);
-  if (!byConfig) {
-    byConfig = new Map();
-    githubWritersByFetch.set(fetchImpl, byConfig);
-  }
-  const key = githubWriterFingerprint(config);
-  const existing = byConfig.get(key);
-  if (existing) return existing;
-  if (byConfig.size >= GITHUB_WRITER_CACHE_MAX) {
-    const oldest = byConfig.keys().next().value;
-    if (oldest !== undefined) byConfig.delete(oldest);
-  }
-  const writer = new AppRotationGitHubWriter(config);
-  byConfig.set(key, writer);
-  return writer;
+  return getOrCreateCachedWriter(githubWriterFingerprint(config), () => new AppRotationGitHubWriter(config));
+}
+
+/** Isolate-scoped multi-credential GitHub pool writer (#32361): fingerprints
+ *  all configured App legs and the optional personal-last leg with BLAKE3 so
+ *  no key material or token value is ever stored as a map key or logged. */
+export function githubWriterForPool(pool: GitHubCredentialPoolConfig): AppRotationGitHubWriter {
+  return getOrCreateCachedWriter(githubWriterPoolFingerprint(pool), () => new AppRotationGitHubWriter(pool));
 }
 
 /** The cron trigger's controller and execution-context shapes,

@@ -19,7 +19,6 @@ import runtime.DeadLetterCap
 import runtime.WarmupRamp
 import runtime.BatchFlush
 import runtime.IdleTimeout
-import runtime.ThrottleGate
 import runtime.DrainGate
 import runtime.BulkheadPool
 import runtime.CircuitWindow
@@ -184,6 +183,14 @@ expect TimeoutBudget.init(0, 1_000) == Err(InvalidBudget)
 expect Cooldown.init(0) == Err(InvalidInterval)
 expect HeartbeatWatch.init(0, 5_000, 100) == Err(InvalidConfig)
 
+## HeartbeatWatch.health_at replaces id-sync's retired PeerHeartbeat (#32030).
+expect {
+    match HeartbeatWatch.init(1_000, 3_000, 0) {
+        Ok(w) => HeartbeatWatch.health_at(w, 500) == Alive and HeartbeatWatch.health_at(w, 1_500) == Suspect and HeartbeatWatch.health_at(w, 3_000) == Dead
+        Err(_) => Bool.False
+    }
+}
+
 expect HedgeTimer.init(100, 0, 1_000) == Err(InvalidConfig)
 
 expect ConcurrencyCap.init(5, 4, 1, 5_000) == Err(InvalidConfig)
@@ -196,9 +203,6 @@ expect BatchFlush.init(10, 0) == Err(InvalidPolicy)
 
 ## IdleTimeout: one public behaviour each, through the package.
 expect IdleTimeout.init(0, 0) == Err(InvalidConfig)
-
-## ThrottleGate: one public behaviour each, through the package.
-expect ThrottleGate.init(0) == Err(InvalidInterval)
 
 ## DrainGate: one public behaviour each, through the package.
 expect DrainGate.init(0) == Err(InvalidCapacity)
