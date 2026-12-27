@@ -38,7 +38,7 @@ This route earns 658 points (500 rescues + 75 streak bonus + 58 beats left + 25 
 
 ## Platforms & Capabilities
 
-`app.toml` declares the runtime contract for `night-ferryman` (`id = "night-ferryman"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/night-ferryman"`):
+`app.toml` declares the runtime contract for `night-ferryman` (`id = "night-ferryman"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "puzzle"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/night-ferryman"`):
 
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & input mode:** `default_surface = "text"`, `line_mode = true`
@@ -47,6 +47,7 @@ This route earns 658 points (500 rescues + 75 streak bonus + 58 beats left + 25 
 - **Host capability subscription (`wants`):** `game/Game.roc` emits `{"v":1,"subscribe":["time.tick:500"],"requests":[]}` while `m.phase == "in_progress"`, and `"{}"` otherwise (44 inline `expect` checks in `game/Game.roc`).
 
 Build each target from `pkgs/id` using `bash apps/night-ferryman/program/build.sh`, `bash apps/night-ferryman/web/build.sh`, and `bash apps/night-ferryman/stdio/build.sh`.
+
 ## Host ABI & Platform Contracts
 
 `night-ferryman` targets the host ABIs defined in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) across three thin Roc entrypoints backed by `game/Game.roc`:
@@ -55,6 +56,6 @@ Build each target from `pkgs/id` using `bash apps/night-ferryman/program/build.s
 | --- | --- | --- | --- |
 | `roc-world` | `program/main.roc` | `../../../examples/roc-world/platform.roc` | `Game.program` |
 | `roc-web-wasm` | `web/main.roc` | `../../../examples/roc-web-wasm/platform.roc` | `Game.program` |
-| `roc-stdio` | `stdio/main.roc` | `../../../examples/roc-stdio/platform.roc` | `Inspect.stdio(Game.program)` (`id-midway-kit`) |
+| [`roc-stdio`](../../examples/roc-stdio/README.md) | `stdio/main.roc` | `../../../examples/roc-stdio/platform.roc` | `Inspect.stdio(Game.program)` (`id-midway-kit`) |
 
-- **Manifest & runtime parity:** `app.toml` (`purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/night-ferryman-web.wasm"`) matches `game/Game.roc` (`wants` emits `{"v":1,"subscribe":["time.tick:500"],"requests":[]}` while `m.phase == "in_progress"` and `"{}"` otherwise), with zero runtime ABI drift.
+- **Manifest & runtime parity:** `app.toml` (`purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/night-ferryman-web.wasm"`) matches [`game/Game.roc`](game/Game.roc) (lines 374–380: `wants` emits `{"v":1,"subscribe":["time.tick:500"],"requests":[]}` while `m.phase == "in_progress"` and `"{}"` otherwise per [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)), with zero runtime ABI drift.

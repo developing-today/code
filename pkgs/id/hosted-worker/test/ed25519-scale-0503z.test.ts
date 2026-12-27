@@ -36,7 +36,9 @@ test("bytesToHex and hexToBytes round-trip across boundary lengths and reject ma
     const lower = bytesToHex(raw);
     assert.equal(lower.length, len * 2);
     assert.deepEqual(hexToBytes(lower), raw);
-    assert.deepEqual(hexToBytes(lower.toUpperCase()), raw);
+    if (lower !== lower.toUpperCase()) {
+      assert.throws(() => hexToBytes(lower.toUpperCase()), /lowercase hex/);
+    }
   }
 
   for (const bad of ["a", "abc", "0xdeadbeef", "zz", "00 11", "00\n11", "gg"]) {
@@ -60,13 +62,14 @@ test("importIdKey enforces 32-byte seed length and produces deterministic signat
   const keyA2 = await importIdKey(seedA);
   const keyB = await importIdKey(seedB);
 
-  assert.equal(keyA1.irohId, keyA2.irohId);
-  assert.equal(keyA1.irohId.length, 64);
-  assert.notEqual(keyA1.irohId, keyB.irohId);
+  assert.equal(keyA1.publicHex, keyA2.publicHex);
+  assert.equal(keyA1.publicHex.length, 64);
+  assert.notEqual(keyA1.publicHex, keyB.publicHex);
 
   const msg = new TextEncoder().encode("hosted-worker-ed25519-scale-0503z");
   const sig = await keyA1.sign(msg);
   assert.equal(sig.length, 64);
+  assert.deepEqual(sig, await keyA2.sign(msg));
 
   assert.equal(await verifyEd25519(keyA1.publicRaw, sig, msg), true);
   assert.equal(verifyKeyCacheSize(), 1);

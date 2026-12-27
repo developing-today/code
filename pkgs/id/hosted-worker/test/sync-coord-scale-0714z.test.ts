@@ -87,6 +87,7 @@ test("isSessionLive and sessionTtlRemainingMs handle clock skew and exact TTL bo
   const updated = 1_750_000_000_000;
   const active = { state: "active" as const, updated_ms: updated };
 
+  assert.equal(sessionTtlRemainingMs(active, 0), LIVE_SESSION_TTL_MS);
   assert.equal(isSessionLive(active, updated - 5_000), true);
   assert.equal(sessionTtlRemainingMs(active, updated - 5_000), LIVE_SESSION_TTL_MS);
 
