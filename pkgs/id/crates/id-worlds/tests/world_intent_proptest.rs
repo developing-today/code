@@ -228,8 +228,8 @@ proptest! {
         let tick0 = resolver.close();
         prop_assert_eq!(tick0.effective.len(), 1);
         let eff0 = &tick0.effective[0];
-        prop_assert_eq!(eff0.action, None);
-        prop_assert_eq!(eff0.superseded, None);
+        prop_assert_eq!(eff0.action.as_ref(), None);
+        prop_assert_eq!(eff0.superseded.as_ref(), None);
         match on_missing {
             OnMissing::Hold => prop_assert_eq!(eff0.source, IntentSource::FallbackHold),
             OnMissing::Repeat => prop_assert_eq!(eff0.source, IntentSource::FallbackNone),
@@ -252,11 +252,11 @@ proptest! {
         let tick2 = resolver.close();
         prop_assert_eq!(tick2.effective.len(), 1);
         let eff2 = &tick2.effective[0];
-        prop_assert_eq!(eff2.superseded, None);
+        prop_assert_eq!(eff2.superseded.as_ref(), None);
         match on_missing {
             OnMissing::Hold => {
                 prop_assert_eq!(eff2.source, IntentSource::FallbackHold);
-                prop_assert_eq!(eff2.action, None);
+                prop_assert_eq!(eff2.action.as_ref(), None);
             }
             OnMissing::Repeat => {
                 prop_assert_eq!(eff2.source, IntentSource::FallbackRepeat);
