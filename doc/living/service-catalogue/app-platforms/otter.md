@@ -1,1 +1,0 @@
-../ai-inference-and-apis/otter.md
