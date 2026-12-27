@@ -65,8 +65,16 @@ export async function prepareRocBuild(source, service) {
         world || /^(?:apps|packages)\/(?:[a-zA-Z0-9_-]+\/){1,12}[a-zA-Z0-9_-]+\.roc$/.test(path)), "source-path");
       const text = decode.decode(bytes);
       requireBuild(text.trim() && !text.includes("\0"), "source-text");
-      if (id === source) requireBuild(path === "apps/" + app + "/web/main.roc" &&
-        /^\s*(?:#[^\n]*\n\s*)*app\s*\[/.test(text), "roc-entry");
+      if (id === source) {
+        requireBuild(path === "apps/" + app + "/web/main.roc", "roc-entry");
+        // Restrict the initial web profile to the owned platform binding.
+        // A comment, a package string or merely staging the platform cannot
+        // cause an unrelated entry to receive a platform attestation.
+        const header = /^\s*(?:#[^\n]*\n\s*)*app\s*\[\s*program\s*\]\s*\{\s*pf\s*:\s*platform\s*"([^"]+)"\s*([^\{\}]*)\}/.exec(text);
+        requireBuild(header && header[1] === "../../../" + platformPath &&
+          /^(?:,\s*(?!pf\s*:)[a-z][a-zA-Z0-9_]*\s*:\s*"[a-zA-Z0-9_./-]+\.roc"\s*)*,?\s*$/.test(header[2]),
+        "roc-entry");
+      }
     }
     requireBuild(!paths.has(path), "path-collision");
     paths.add(path);
