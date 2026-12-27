@@ -28,8 +28,10 @@ regular Roc files under apps or packages, the two pinned platform inputs
 and individually pinned shared Roc World modules are eligible. The trusted
 service maps each allowed `examples/roc-world/` package file or uppercase
 module path to its exact graph ID in `worldModules`. No other platform or
-examples directory is eligible. The entry form check rejects obvious non-source
-input. Only a successful isolated compiler run can establish Roc validity.
+examples directory is eligible. The entry must declare `app [program]`
+with `pf: platform "../../../examples/roc-web-wasm/platform.roc"`. Additional
+package imports can reference the permitted closure. Only a successful
+isolated compiler run can establish Roc validity.
 The recipe contains the exact argument vector. A fresh isolated filesystem
 must contain only the verified input files, pinned toolchain and bounded
 scratch space. An undeclared import must fail, including an attempt to load
@@ -41,8 +43,9 @@ outside the compiler's reach.
 
 ## Internal Linux compiler
 
-The [builder adapter](../scripts/roc-builder.mjs) launches the
-[supervisor](../scripts/roc-supervisor.py) with isolated Python, an empty
+The [builder adapter](../scripts/roc-builder.mjs) launches a private copy
+of the verified [supervisor](../scripts/roc-supervisor.py) bytes with
+isolated Python, an empty
 environment, a fixed argument vector and the authorized recipe and file
 bytes on stdin. The service pins the SHA-256 of the supervisor script and
 of the static x86-64 Roc executable inside the Nix package. The Nix
@@ -50,7 +53,9 @@ wrapper, shell and package search path do not enter the compiler tree.
 The service must independently control the installed runtime and pins.
 The tests derive local pins only for their owned fixtures.
 
-Use a dedicated disposable Linux x86-64 worker. The supervisor requires
+Run one build job per dedicated disposable Linux x86-64 runner. Discard
+the runner after that job, including after an interrupted supervisor.
+The supervisor requires
 root to create the chroot and drop privileges, plus libseccomp and
 `close_range`. It refuses to run with missing isolation support. The
 private directory holds root-owned, read-only inputs, the verified compiler
@@ -66,13 +71,15 @@ is available. The compiler receives no credentials or service handles.
 | timeMs | Parent measures monotonic elapsed time from fork through exit and kills overruns. |
 | work | CPU milliseconds for the entire thread group. Parent checks the process CPU clock and final user plus kernel CPU time. A hard CPU limit backs the watchdog. |
 | memoryBytes | Hard virtual address-space limit. The receipt reports peak resident bytes from the kernel. |
-| outputBytes | Hard file-size limit on the sole output. The parent counts the output plus discarded stdout and stderr and refuses excess. |
+| outputBytes | Hard file-size limit on the sole output inode. The receipt counts the final file size plus discarded stdout and stderr. Rewrites do not accumulate as additional disk bytes. |
 
 The compiler boundary accepts at most 120 seconds of wall time and CPU
 work, 64 GiB of address space and 8 MiB of output. Active service budgets
 may be smaller. Only a successful exit, acceptable counters and a Wasm
-header allow bytes to reach the signing adapter. Runtime verification
-still applies. This is an internal worker contract with no public route.
+header allow bytes to reach the signing adapter. Before signing, the
+adapter repeats the authorization walk, compares both recipe keys and
+checks both deadlines. Runtime verification still applies. This is an
+internal worker contract with no public route.
 
 ## Admission and replay
 
