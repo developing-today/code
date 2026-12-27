@@ -243,6 +243,22 @@ impl DocumentLog {
         Ok(Self { db })
     }
 
+    /// Reopen a host-owned store for CLI queries without provisioning or
+    /// migrating a database. Refuse links anywhere in the supplied path.
+    pub fn open_existing(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        for component in path.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+            let kind = std::fs::symlink_metadata(component)?.file_type();
+            ensure!(
+                if component == path { kind.is_file() } else { kind.is_dir() },
+                "expected a regular document database under real directories"
+            );
+        }
+        let db = Database::open(path)?;
+        db.begin_read()?.open_table(RECORDS)?;
+        Ok(Self { db })
+    }
+
     /// Return the checked descriptor for a resolved document ID.
     pub fn descriptor(&self, doc: &str, ceiling: &str) -> Result<Descriptor> {
         let tx = self.db.begin_read()?;
