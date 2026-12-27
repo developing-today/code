@@ -114,8 +114,8 @@ proptest! {
         .unwrap();
 
         prop_assert!(rec.validate().is_ok());
-        prop_assert_eq!(rec.original_digest.as_str(), digest_hex(&orig).as_str());
-        prop_assert_eq!(rec.result_digest.as_str(), digest_hex(&res).as_str());
+        prop_assert_eq!(rec.original_digest.clone(), digest_hex(&orig));
+        prop_assert_eq!(rec.result_digest.clone(), digest_hex(&res));
         prop_assert!(rec.traces_result(&digest_hex(&res)));
         prop_assert!(rec.properties.windows(2).all(|w| w[0].name < w[1].name));
 

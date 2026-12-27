@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
 use id_core::login_binding::{
-    AuthAccount, AuthenticatedAccount, BindingStatement, ChallengePurpose, ChallengeResponse,
-    CustodyProfile, SignedBinding,
+    AuthAccount, AuthenticatedAccount, BindingStatement, ChallengePurpose, CustodyProfile,
+    SignedBinding,
 };
 use id_store::login_authorizer::{LoginAuthorizer, LoginRequest, LoginResponse, LoginRoute};
 use id_store::login_binding::LoginBindingStore;
@@ -71,7 +71,10 @@ proptest! {
 
         let store_ok = LoginBindingStore::new(db).unwrap();
         let auth = LoginAuthorizer::new(store_ok, &audience, ttl).unwrap();
-        prop_assert!(format!("{auth:?}").contains("LoginAuthorizer"));
+        prop_assert!(
+            format!("{:?}", auth).contains("LoginAuthorizer"),
+            "expected LoginAuthorizer in debug output"
+        );
     }
 
     #[test]
@@ -86,10 +89,7 @@ proptest! {
         let store = LoginBindingStore::new(db).unwrap();
         let auth = LoginAuthorizer::new(store, "id-login", ttl).unwrap();
 
-        let account = AuthAccount::Oidc {
-            issuer: "https://issuer.example".to_owned(),
-            subject: sub,
-        };
+        let account = AuthAccount::oidc("https://issuer.example", &sub).unwrap();
         let key = SigningKey::from_bytes(&seed);
 
         let before = auth
@@ -128,7 +128,7 @@ proptest! {
             .dispatch(
                 LoginRequest::IssueChallenge {
                     account,
-                    purpose: ChallengePurpose::SessionLogin,
+                    purpose: ChallengePurpose::LoginAcceptance,
                 },
                 now,
             )
@@ -141,7 +141,7 @@ proptest! {
             }
         };
 
-        let response = ChallengeResponse::sign(&challenge, &key).unwrap();
+        let response = challenge.sign(&key).unwrap();
         let verified = auth
             .dispatch(
                 LoginRequest::VerifyChallenge {

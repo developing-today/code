@@ -69,7 +69,7 @@ proptest! {
         membership in membership_strategy(),
     ) {
         let rec = RemovalVisibility::kept(content_id.clone(), kind, membership);
-        prop_assert_eq!(rec.content_id, content_id);
+        prop_assert_eq!(rec.content_id.clone(), content_id);
         prop_assert_eq!(rec.kind, kind);
         prop_assert!(rec.concurrent_with_removal);
         prop_assert_eq!(rec.membership, membership);
