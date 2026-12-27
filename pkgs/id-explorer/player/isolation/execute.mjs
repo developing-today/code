@@ -10,6 +10,8 @@ const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const token = text => typeof text === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(text);
 
 export async function execute({ bytes, seed, admission, actions, budget, replay, graph, permissionPort }, progress, send = fetch) {
+  // One worker clock. Publish only finished stages, including on refusal.
+  const started = performance.now();
   const used = { inputBytes: 0, outputBytes: 0, bandwidthBytes: 0, effects: 0, moduleBytes: bytes.length };
   const events = [], results = [], allowed = new Set(admission.allowed);
   let ex, reads, remaining = budget.fuel;
@@ -183,13 +185,19 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     if (graph) reads = workerReads({ graph, admission, budget, replay, spend, debit,
       refund: bytes => { used.bandwidthBytes -= bytes; }, progress: () => progress(counters()) });
     const code = instrument(bytes, budget.pages);
+    const verified = performance.now();
+    used.verificationMs = verified - started;
     const { instance } = await WebAssembly.instantiate(code, {});
     ex = instance.exports;
     ex._id_fuel.value = BigInt(remaining);
     check(ex.web_abi_version() === 1, "abi");
+    used.instantiateMs = performance.now() - verified;
     progress(counters());
+    const init = performance.now();
     const app = new BoundedApp(ex, ex.web_init(seed), { seed, buildSha256: admission.buildSha256 });
     let pending = wants(app);
+    const initialized = performance.now();
+    used.initMs = initialized - init;
     for (const action of actions) {
       check(Date.now() < admission.expires, "revoked");
       debit(1);
@@ -209,7 +217,12 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
         case "input":
         case "touch": app.update(action.participant, action.text); break;
         case "restore": app.restore(action.text); break;
-        case "view": results.push(app.view()); continue;
+        case "view":
+          results.push(app.view());
+          // A guest view is ready. Only the browser can observe a paint
+          // or attest that controls became interactive.
+          used.firstViewMs ??= performance.now() - started;
+          continue;
         case "snapshot": results.push(app.snapshot()); continue;
         case "records": results.push(app.recordsRaw()); continue;
         case "effects": {
@@ -225,6 +238,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
       }
       pending = wants(app);
     }
+    if (actions.length) used.actionsMs = performance.now() - initialized;
     check(!replay || replay.length === events.length, "replay");
     if (reads) {
       const journal = reads.finish();

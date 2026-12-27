@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { createRunMeter } from "../player/run-metering.mjs";
+import { captureDemo, demoMeterScope, verifyDemo } from "../player/isolation/release-demo.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
@@ -10,6 +11,14 @@ const sha = bytes => createHash("sha256").update(bytes).digest("hex");
 const source = "metering-test";
 const tags = { appId: "fixture", buildSha256: sha("build"), variantHash: sha("variant"), cache: "cold", source };
 const complete = { source, elapsedMs: 3.5, partial: false, outcome: "complete", fuel: 5 };
+
+function createWorker() {
+  const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: {} });
+  const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
+  thread.on("message", data => adapter.onmessage({ data }));
+  thread.on("error", error => adapter.onerror(error));
+  return adapter;
+}
 
 test("oracle: exact ranks stay missing until the sample covers the upper tail", () => {
   const meter = createRunMeter(tags, { now: () => 1000 });
@@ -144,14 +153,7 @@ test("oracle: receipts match the isolation worker, and a dropped receipt cannot 
   const meter = createRunMeter({ ...tags, buildSha256 });
   function run(outputBytes, observe) {
     return runIsolated({ bytes, record, signature }, {
-      authority: keys.publicKey, status: () => "active", budget: { source, outputBytes }, observe,
-      createWorker() {
-        const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: {} });
-        const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
-        thread.on("message", data => adapter.onmessage({ data }));
-        thread.on("error", error => adapter.onerror(error));
-        return adapter;
-      },
+      authority: keys.publicKey, status: () => "active", budget: { source, outputBytes }, observe, createWorker,
     });
   }
   const success = await run(2, meter.observe), refusal = await run(1, meter.observe);
@@ -160,8 +162,104 @@ test("oracle: receipts match the isolation worker, and a dropped receipt cannot 
   const { receipts } = meter.read();
   assert.deepEqual(receipts.map(({ at, ...receipt }) => ({ ...receipt, source })),
     [success.metering, refusal.metering]);
+  // The first wants read exhausts the second worker's output limit.
+  const { metrics } = meter.report();
+  assert.equal(metrics.verificationMs.n, 2);
+  assert.equal(metrics.instantiateMs.n, 2);
+  assert.equal(metrics.initMs.n, 1);
+  assert.equal(metrics.actionsMs.n, 0);
+  assert.equal(metrics.firstViewMs.n, 0);
   const lost = await run(1, receipt => meter.observe(receipt, { requests: -1 }));
   assert.equal(lost.reason, refusal.reason);
   assert.equal(meter.report().lifetimeLoss.droppedRuns, 1);
   assert.equal(meter.report().n, 2);
+});
+
+test("oracle: signed demo runs and retries aggregate only under the exact build, pins and settings", async () => {
+  const bytes = buildSyntheticRocWasmBytes({}, { wants: "{}" });
+  const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const release = async expires => {
+    const record = JSON.stringify({
+      schema: "id.roc.admission/v1", app: tags.appId, publisher: "probe", buildSha256: sha(bytes),
+      expires, abi: "id.roc-web-wasm/v1", route: "first-party", approval: sha("owned"),
+      libraries: [], priv: { askedFor: [], canAskFor: [], noAdditional: true },
+    });
+    const signed = await crypto.subtle.sign("Ed25519", keys.privateKey, new TextEncoder().encode(record));
+    return { bytes, record, signature: new Uint8Array(signed) };
+  };
+  const first = await release(Date.now() + 120_000), renewed = await release(Date.now() + 240_000);
+  const settingsHash = sha("settings"), different = sha("changed");
+  const scope = demoMeterScope(first.record, settingsHash);
+  assert.deepEqual(demoMeterScope(renewed.record, settingsHash), scope);
+  const moved = JSON.stringify({ ...JSON.parse(first.record), libraries: [{ id: "lib", sha256: different }] });
+  assert.notEqual(demoMeterScope(moved, settingsHash).variantHash, scope.variantHash);
+  const other = demoMeterScope(first.record, different);
+  assert.notEqual(other.variantHash, scope.variantHash);
+  const meter = createRunMeter({ ...scope, cache: "unknown", source });
+  const second = createRunMeter({ ...other, cache: "unknown", source });
+  const host = { authority: keys.publicKey, status: () => "active", budget: { source },
+    createWorker, settingsHash, observe: meter.observe };
+  const secret = "private argument <do not export>";
+  const demo = await captureDemo(first, host, {
+    seed: "13", actions: [{ op: "touch", participant: 1, text: secret }],
+  });
+  const replay = policy => verifyDemo(renewed, policy, demo.object.id, demo.object.bytes);
+  const checked = await replay(host);
+  assert.deepEqual(checked.summary, demo.summary);
+  const expected = [...demo.metering, ...checked.metering];
+  const { receipts } = meter.read();
+  const passes = ["run", "reload", "replay"];
+  assert.deepEqual(receipts.map(row => row.demoPass), [...passes, ...passes]);
+  assert.deepEqual(receipts.map(({ at, demoPass, ...receipt }) => ({ ...receipt, source })), expected);
+  for (const row of receipts) {
+    for (const key of ["verificationMs", "instantiateMs", "initMs", "actionsMs"])
+      assert.ok(Number.isFinite(row[key]) && row[key] >= 0, key);
+    const startup = row.verificationMs + row.instantiateMs + row.initMs;
+    assert.ok(startup + row.actionsMs <= row.elapsedMs);
+    if (row.demoPass === "reload") assert.equal(row.firstViewMs, undefined);
+    else assert.ok(row.firstViewMs >= startup && row.firstViewMs <= row.elapsedMs);
+  }
+  const report = meter.report();
+  assert.equal(report.n, 6);
+  for (const [index, pass] of passes.entries()) {
+    const { metrics, n } = report.demo[pass];
+    assert.equal(n, 2);
+    for (const key of ["verificationMs", "instantiateMs", "initMs", "actionsMs"])
+      assert.deepEqual(metrics[key], { n: 2, p50: Math.min(expected[index][key], expected[index + 3][key]),
+        p90: null, p99: null });
+    assert.equal(metrics.firstViewMs.n, pass === "reload" ? 0 : 2);
+  }
+  for (const key of ["fetchMs", "firstInteractiveMs", "frameMs", "transferredBytes"])
+    assert.equal(report.metrics[key].n, 0);
+  assert.equal(report.fps, null);
+  for (const value of [secret, settingsHash, demo.object.id, first.signature.toString()])
+    assert.equal(JSON.stringify([meter.read(), report]).includes(value), false);
+
+  // A caller routing the wrong variant to this meter loses telemetry only.
+  const variant = { ...host, settingsHash: different };
+  assert.deepEqual((await replay(variant)).summary, demo.summary);
+  assert.equal(meter.report().n, 6);
+  assert.equal(meter.report().lifetimeLoss.droppedRuns, 3);
+  await replay({ ...variant, observe: second.observe });
+  assert.equal(second.report().n, 3);
+  assert.deepEqual(second.report().tags.variantHash, other.variantHash);
+  await assert.rejects(verifyDemo({ ...renewed, signature: new Uint8Array(64) },
+    host, demo.object.id, demo.object.bytes), /admission/);
+  const after = meter.report();
+  assert.deepEqual(after.demo.run.outcomes, { complete: 2, admission: 1 });
+  assert.equal(after.demo.run.metrics.verificationMs.n, 2);
+  assert.equal(after.demo.reload.n, 2);
+  assert.equal(after.demo.replay.n, 2);
+});
+
+test("oracle: malformed worker stages, unknown demo passes and mismatched releases are dropped", () => {
+  const meter = createRunMeter(tags);
+  for (const change of [{ verificationMs: -1 }, { initMs: NaN }, { firstViewMs: Infinity },
+    { instantiateMs: "private" }, { actionsMs: null }])
+    assert.equal(meter.observe({ ...complete, ...change }), false);
+  for (const change of [{ demoPass: "unbounded" }, { appId: "other" }, { buildSha256: sha("changed") },
+    { variantHash: sha("moved") }])
+    assert.equal(meter.observe(complete, { ...tags, demoPass: "run", ...change }), false);
+  assert.equal(meter.report().n, 0);
+  assert.equal(meter.report().lifetimeLoss.droppedRuns, 9);
 });

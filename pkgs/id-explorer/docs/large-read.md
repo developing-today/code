@@ -80,7 +80,7 @@ with the exact request binding and offset. Only delivered bytes are kept.
 Pass a trusted historical journal as `replay` to read without calling either
 source. Local policy still applies. Missing, extra, reordered, changed or
 corrupt answers fail playback. This does not certify a score. Production
-journal signing and native platform bindings are separate integration work.
+journal signing is separate integration work.
 
 ## Isolated Roc worker
 
@@ -113,3 +113,25 @@ from `input.replay` containing the recorded events. The reference commits
 to the ordered bindings, offsets and frame hashes. Never trust a reference
 from an imported recording. The worker checks this commitment and the
 payload digests under the current local authority without calling `pull`.
+
+## Native Roc host
+
+The [Rust adapter](../../id/crates/id-worlds/src/world_native/graph_reads.rs)
+drives a single admitted range through `WorldProgram`. Each grant is for
+one probe. The caller supplies the exact descriptor, publisher, app, build
+SHA-256, viewer policy token, live local authorization check and a bounded
+fragment source. The worker and Rust host derive the same policy digest
+from those admission fields. The native wants profile accepts one request
+with exactly `cap`, `id` and `args` and no subscriptions. Native request IDs
+use 1–64 ASCII letters, digits, dots, hyphens or underscores. The web
+profile accepts up to 128. The host receives cumulative transfer charges
+as each pull is reserved and settled, including on a failed probe.
+The transport enforces its own
+deadline and classification. Only repeated wants for the same range and
+request ID advance delivery. Each verified frame arrives as an existing
+participant-zero system event. The caller must discard failed probes. The
+private journal can replay without a source or shared cache.
+
+The [native conformance tests](../../../doc/2026-12-27T10-32-11Z_feature_native_graph_reads/2026-12-27T10-32-11Z_feature_native_graph_reads.md)
+compare event bytes, the journal reference and transfer accounting against
+the web adapter. This internal probe does not install a public provider.
