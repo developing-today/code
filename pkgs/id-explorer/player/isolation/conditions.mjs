@@ -67,7 +67,7 @@ function pattern(s) {
 // Both wallet grouping and payment grants use this bounded three-valued
 // predicate language. Each caller supplies its own trusted attributes and
 // interprets a match. Payment fields do not extend the prompt vocabulary.
-export function conditionPredicates({ strings = [], quantities = [] } = {}) {
+export function conditionPredicates({ strings = [], quantities = [], sets = [] } = {}) {
   let remaining = 256;
   function predicate(node, depth) {
     required(depth <= 8 && --remaining >= 0);
@@ -96,7 +96,8 @@ export function conditionPredicates({ strings = [], quantities = [] } = {}) {
     }
     const { field } = node;
     required(keys.length === 2 && keys.includes("field") &&
-      (extra.includes(field) || fixed.includes(field) || strings.includes(field) || quantities.includes(field)));
+      (extra.includes(field) || fixed.includes(field) || strings.includes(field) ||
+        quantities.includes(field) || sets.includes(field)));
     const op = keys.find(k => k !== "field"), value = node[op];
     let match;
     if (numeric.has(field) || quantities.includes(field)) {
@@ -108,7 +109,7 @@ export function conditionPredicates({ strings = [], quantities = [] } = {}) {
       match = op === "like" ? pattern(value) : v => v === value;
     }
     return data => !Object.hasOwn(data, field) ? null :
-      field === "capabilities" ? data[field].some(match) : match(data[field]);
+      field === "capabilities" || sets.includes(field) ? data[field].some(match) : match(data[field]);
   }
   return node => predicate(node, 1);
 }
