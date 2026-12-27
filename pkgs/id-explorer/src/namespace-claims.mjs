@@ -1,5 +1,6 @@
 // Internal account-catalog authority. Neither policy evidence, activity
 // sources nor read ceilings are accepted from a claimant.
+import { initializeControl, initializeNames, catalogRoot } from "./namespace-state.mjs";
 import { primaryActivity } from "./namespace-primary-activity.mjs";
 import { validPersonID } from "./linked-ids.mjs";
 import { canReadNamespace, claimDecision } from "./namespace-policy.mjs";
@@ -21,19 +22,8 @@ export class NamedClaims {
     this.primaryActivity = primaryActivity(authority, normalize);
     this.evidence = evidence;
     const { sql } = authority;
-    sql(`CREATE TABLE IF NOT EXISTS named_namespace_claims(
-      id TEXT PRIMARY KEY, actor TEXT NOT NULL REFERENCES primary_namespaces(actor),
-      normalized TEXT UNIQUE NOT NULL, skeleton TEXT NOT NULL, created INTEGER NOT NULL,
-      classification TEXT NOT NULL CHECK(classification IN ('public','internal','private')),
-      genesis BLOB NOT NULL, claim_id TEXT UNIQUE NOT NULL, claim TEXT NOT NULL)`);
-    sql("CREATE INDEX IF NOT EXISTS named_skeleton ON named_namespace_claims(skeleton,created)");
-    sql(`CREATE TRIGGER IF NOT EXISTS immutable_named_claim_update BEFORE UPDATE ON named_namespace_claims
-      BEGIN SELECT RAISE(ABORT,'immutable namespace claim'); END`);
-    sql(`CREATE TRIGGER IF NOT EXISTS immutable_named_claim_delete BEFORE DELETE ON named_namespace_claims
-      BEGIN SELECT RAISE(ABORT,'immutable namespace claim'); END`);
-    sql(`CREATE TABLE IF NOT EXISTS named_namespace_activity(
-      namespace TEXT NOT NULL REFERENCES named_namespace_claims(id),
-      source TEXT NOT NULL, PRIMARY KEY(namespace,source))`);
+    initializeNames(authority);
+    initializeControl(sql);
     if (!pending.has(authority)) pending.set(authority, new Map());
   }
 
@@ -77,14 +67,22 @@ export class NamedClaims {
     // The home and enrolled account come from this catalog, never a receipt.
     check(this.#home() === home && this.authority.sql("SELECT id FROM primary_namespaces WHERE actor=?",
       row.actor)[0]?.id === event.authority);
-    return { genesis, proof, claim };
+    const current = catalogRoot(this.authority.sql, row.id);
+    check(current && current.freeze !== "full", "not-found");
+    return { genesis, proof, claim, current };
   }
 
   async resolve(key, ceiling) {
     const byId = graphId(key);
     const value = byId ? key : this.#name(key).normalized;
-    const row = this.authority.sql(`SELECT * FROM named_namespace_claims WHERE ${byId ? "id" : "normalized"}=?`, value)[0];
-    return this.#verified(row, ceiling);
+    const { sql } = this.authority;
+    const find = () => byId ? value : sql("SELECT id FROM namespace_spelling WHERE normalized=?", value)[0]?.id ??
+      sql("SELECT namespace FROM namespace_alias WHERE normalized=? AND until_ms>?", value, Date.now())[0]?.namespace;
+    const id = find();
+    check(id, "not-found");
+    const saved = await this.#verified(sql("SELECT * FROM named_namespace_claims WHERE id=?", id)[0], ceiling);
+    check(find() === id, "not-found");
+    return saved;
   }
 
   // Called synchronously inside each transaction, both before signing
@@ -97,12 +95,16 @@ export class NamedClaims {
     const established = (age, activity) =>
       this.primaryActivity.established(name.skeleton, now - age, activity) ||
       sql(`SELECT 1 FROM named_namespace_claims n
-      WHERE n.skeleton=? AND n.normalized<>? AND n.created<=? AND
+      JOIN namespace_spelling s ON s.id=n.id WHERE s.skeleton=? AND s.normalized<>? AND n.created<=? AND
       (SELECT count(*) FROM named_namespace_activity a WHERE a.namespace=n.id)>=? LIMIT 1`,
     name.skeleton, name.normalized, now - age, activity).length === 1;
     const decision = claimDecision(name, actor, stamp, established, now);
-    const existing = sql("SELECT * FROM named_namespace_claims WHERE normalized=?", name.normalized)[0];
+    check(!sql("SELECT 1 FROM namespace_alias WHERE normalized=? AND until_ms>?", name.normalized, now).length, "taken");
+    const existing = sql("SELECT n.* FROM named_namespace_claims n JOIN namespace_spelling s ON s.id=n.id WHERE s.normalized=?", name.normalized)[0];
     if (existing) {
+      const live = catalogRoot(sql, existing.id);
+      check(live.freeze === "none" && live.owner === actor && live.era === existing.claim_id &&
+        live.normalized === existing.normalized, "taken");
       check(canReadNamespace(existing.classification, stamp.ceiling), "forbidden");
       check(existing.actor === actor, "taken");
     }
@@ -131,9 +133,11 @@ export class NamedClaims {
           VALUES(?,?,?,?,?,?,?,?,?) RETURNING id`,
         genesis.id, actor, name.normalized, name.skeleton, before.now, current.decision.classification,
         genesis.bytes.buffer, proof.id, JSON.stringify(claim))[0]?.id === genesis.id);
+        sql("INSERT INTO namespace_spelling VALUES(?,?,?,?)", genesis.id, name.raw, name.normalized, name.skeleton);
         return current;
       });
-      if (result) return result.existing ? this.#verified(result.existing, result.ceiling) : proposal;
+      if (result) return result.existing ? this.#verified(result.existing, result.ceiling) :
+        { ...proposal, current: catalogRoot(sql, genesis.id) };
     }
     check(false, "retry");
   }
