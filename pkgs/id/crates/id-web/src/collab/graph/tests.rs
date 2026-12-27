@@ -616,3 +616,5 @@ fn owner_witness_commits_only_the_authorized_editor_frontier() -> Result<()> {
     assert_eq!(log.verified_snapshot(&doc, Some(&saved.head), owner, "private")?.0, saved);
     Ok(())
 }
+
+mod catchup;

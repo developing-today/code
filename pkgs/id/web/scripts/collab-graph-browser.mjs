@@ -1,0 +1,225 @@
+// Fleet acceptance for #32507. Two independent Chromium contexts, one real
+// loopback WebSocket per endpoint, and optional native iroh round trips.
+// The only test double is the authenticated in-memory replica and its
+// Ed25519 evidence callback. No test messages are added to the step wire.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import { descriptor, digest } from "../../../id-explorer/graph/pack.mjs";
+
+const require = createRequire(new URL("../../../id-explorer/package.json", import.meta.url));
+const { build } = require("esbuild");
+const { chromium } = require("playwright-core");
+const { WebSocketServer } = require("ws");
+const utf8 = text => new TextEncoder().encode(text);
+const hex = bytes => Buffer.from(bytes).toString("hex");
+const script = (await build({ entryPoints: [fileURLToPath(new URL("./collab-graph-client.mjs", import.meta.url))],
+  bundle: true, write: false, platform: "browser", format: "esm" })).outputFiles[0].contents;
+
+function bridge(path) {
+  const child = spawn(path, [], { stdio: ["pipe", "pipe", "inherit"] });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const exited = once(child, "exit");
+  return {
+    async forward(sender, frame, doc, session, head) {
+      child.stdin.write(JSON.stringify({ sender, frame: [...frame], doc, session, head }) + "\n");
+      const row = await lines.next();
+      assert.equal(row.done, false);
+      const response = JSON.parse(row.value);
+      assert.equal(response.sender, sender);
+      assert.deepEqual(response.frame, [...frame]);
+      return new Uint8Array(response.frame);
+    },
+    async close() {
+      child.stdin.end();
+      const timeout = setTimeout(() => child.kill(), 10_000);
+      try { assert.deepEqual(await exited, [0, null]); }
+      finally { clearTimeout(timeout); }
+    },
+  };
+}
+
+async function exercise(browser, peer) {
+  const server = createServer((request, response) => {
+    if (request.url === "/") response.writeHead(200, { "content-type": "text/html" })
+      .end('<!doctype html><main></main><script type="module" src="/client.mjs"></script>');
+    else if (request.url === "/client.mjs")
+      response.writeHead(200, { "content-type": "text/javascript" }).end(script);
+    else response.writeHead(404).end();
+  });
+  const sockets = new WebSocketServer({ server, maxPayload: 1 << 20, perMessageDeflate: false });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const host = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const sign = async body => hex(await crypto.subtle.sign(
+    "Ed25519", host.privateKey, utf8(JSON.stringify(body))));
+  const opening = { session: crypto.randomUUID(),
+    host: hex(await crypto.subtle.exportKey("raw", host.publicKey)),
+    initialHead: digest(utf8("origin")).slice(-64), initialVersion: 0 };
+  const pm = { content: [{ content: [{ text: "draft", type: "text" }], type: "paragraph" }], type: "doc" };
+  const d = { schema: "id.collab.descriptor/v1", origin: opening.initialHead,
+    owner: { kind: "namespace", id: digest(utf8("namespace")) }, mode: "rich",
+    editor: { schema: "richSchema", build: digest(utf8("editor")) }, classification: "private" };
+  const payload = utf8(JSON.stringify(d)), bytes = utf8(JSON.stringify(pm, null, 2));
+  const doc = descriptor({ format: "record", hash: digest(payload), kind: "file",
+    label: d.schema, size: payload.length, sources: [] });
+  const snapshot = { schema: "id.collab.snapshot/v1", doc, classification: "private", head: d.origin,
+    parents: [], through: null, snapshot: digest(bytes), bytes: bytes.length, manifest: null };
+  const saved = { descriptor: d, snapshot, newVersion: snapshot.snapshot.slice(-64) };
+  const authority = digest(utf8("fixture access")), proof = await sign(saved);
+  const pages = [], authors = [], log = [], errors = [];
+  const nodes = [0, 1].map(() => ({ path: "/" + crypto.randomUUID(), ranges: [], joins: [] }));
+  let sequencer = Promise.resolve(), dropEcho = false;
+  async function receive(node, ws, data) {
+    const sender = nodes.indexOf(node);
+    const header = node.header;
+    node.header = null;
+    const frame = peer ? await peer.forward(sender, data, saved.snapshot.doc, opening.session, opening.initialHead) : data;
+    assert.equal(frame[0], 0x94);
+    assert.equal(frame[1], 1);
+    const record = JSON.parse(new TextDecoder().decode(header.slice(64)));
+    const pub = await crypto.subtle.importKey("raw", Buffer.from(authors[sender], "hex"),
+      "Ed25519", false, ["verify"]);
+    assert.ok(await crypto.subtle.verify("Ed25519", pub, header.slice(0, 64), header.slice(64)));
+    const last = log.at(-1)?.batch, prior = node.tip;
+    assert.equal(record.author, authors[sender]);
+    assert.equal(record.authorSequence, prior ? prior.authorSequence + 1 : 0);
+    assert.equal(record.backlink, prior?.operation ?? null);
+    assert.equal(record.authority, authority);
+    assert.equal(record.session, opening.session);
+    assert.equal(record.host, opening.host);
+    assert.equal(record.doc, doc);
+    assert.equal(record.sequence, log.length);
+    assert.equal(record.previousBatch, last?.operation ?? null);
+    assert.equal(record.baseVersion, last ? last.baseVersion + last.steps : 0);
+    assert.equal(record.bodyHash, digest(frame).slice(-64));
+    assert.equal(record.frameBytes, frame.length);
+    const batch = { ...record, operation: digest(header).slice(-64) };
+    node.tip = batch;
+    log.push({ batch, signed: { frame: [...frame], header: [...header] } });
+    for (const n of nodes) {
+      if (n === node && dropEcho) {
+        dropEcho = false;
+        ws.terminate();
+      } else if (n.socket?.readyState === 1 && n.joined) n.socket.send(frame, { binary: true });
+    }
+  }
+  sockets.on("connection", (ws, request) => {
+    const node = nodes.find(n => request.url === n.path);
+    if (!node || request.headers.origin !== origin) return ws.close();
+    node.socket = ws;
+    node.joined = false;
+    ws.on("message", (data, binary) => {
+      sequencer = sequencer.then(async () => {
+        assert.ok(binary && node.socket === ws && node.joined);
+        await receive(node, ws, new Uint8Array(data));
+      }).catch(error => { errors.push(error); ws.terminate(); });
+    });
+  });
+  async function replica(node, action, input) {
+    assert.equal(node.socket?.readyState, 1);
+    if (action === "join") {
+      assert.deepEqual(input.snapshot, snapshot);
+      const from = input.through ? input.through.sequence + 1 : 0;
+      if (input.through) assert.equal(log[from - 1].batch.operation, input.through.operation);
+      const target = { doc, session: opening.session, host: opening.host,
+        head: log.at(-1)?.batch.operation ?? opening.initialHead };
+      const start = { ...input, start: from, end: log.length };
+      node.joins.push([from, start.end]);
+      node.joined = true;
+      const author = authors[nodes.indexOf(node)];
+      return { start, target, signature: await sign({ author, target, start }) };
+    }
+    assert.ok(node.joined);
+    if (action === "reserve") { node.header = new Uint8Array(input); return; }
+    if (action === "range") { node.ranges.push(input); return log[input]; }
+    assert.equal(action, "evidence");
+    const { batch, signed } = log[input];
+    return { batch, header: signed.header };
+  }
+
+  try {
+    for (const node of nodes) {
+      const page = await (await browser.newContext()).newPage();
+      pages.push(page);
+      page.setDefaultTimeout(12_000);
+      page.on("pageerror", error => errors.push(error));
+      await page.exposeFunction("replica", (...args) => replica(node, ...args));
+      await page.goto(origin);
+      await page.waitForFunction(() => !!window.actor);
+      authors.push(await page.evaluate(() => window.actor));
+    }
+    assert.notEqual(authors[0], authors[1]);
+    for (const [i, page] of pages.entries()) {
+      await page.evaluate(input => window.mountGraph(input),
+        { opening, saved, pm, proof, authority, authors, path: nodes[i].path });
+    }
+    const [a, b] = pages;
+    const wait = (page, sequence, status = "live") => page.waitForFunction(([target, expected]) => {
+      const now = window.client.read();
+      return now.sequence === target && now.status === expected;
+    }, [sequence, status]);
+    const edit = (page, text) => page.evaluate(text => window.client.edit(text), text);
+    const same = async sequence => {
+      await Promise.all(pages.map(page => wait(page, sequence)));
+      const [x, y] = await Promise.all(pages.map(page => page.evaluate(() => window.client.read())));
+      assert.deepEqual(x, y);
+      assert.equal(x.pending, false);
+      assert.equal(x.pm.content[0].content[0].text, x.body);
+      return x.body;
+    };
+    await edit(a, "a");
+    assert.equal(await same(1), "drafta");
+    await edit(b, "b");
+    assert.equal(await same(2), "draftab");
+    await b.evaluate(() => window.client.disconnect());
+    await edit(b, "!");
+    await edit(a, "c");
+    await wait(a, 3);
+    await edit(a, "d");
+    await wait(a, 4);
+    await b.evaluate(() => window.client.connect());
+    assert.equal(await same(5), "draftabcd!");
+    dropEcho = true;
+    await edit(a, "e");
+    await wait(b, 6);
+    await wait(a, 5, "offline");
+    await a.evaluate(() => window.client.connect());
+    assert.equal(await same(6), "draftabcd!e");
+    assert.deepEqual(nodes[0].ranges, [5]);
+    assert.deepEqual(nodes[1].ranges, [2, 3]);
+    assert.deepEqual(nodes.map(n => n.joins), [[[0, 0], [5, 6]], [[0, 0], [2, 4]]]);
+    for (const n of nodes) n.socket.terminate();
+    await Promise.all(pages.map(page => wait(page, 6, "offline")));
+    await sequencer;
+    assert.equal(log.length, 6);
+    assert.deepEqual(errors, []);
+    console.log("Graph editors converged", { transport: peer ? "iroh via WS" : "WS",
+      operations: log.length, resumed: nodes.map(n => n.ranges), hostLost: true });
+  } catch (error) {
+    throw errors[0] ?? error;
+  } finally {
+    for (const page of pages) await page.context().close();
+    for (const ws of sockets.clients) ws.terminate();
+    sockets.close();
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined,
+  args: ["--no-proxy-server"] });
+try {
+  await exercise(browser);
+  if (process.env.ID_GRAPH_BROWSER_BRIDGE) {
+    const peer = bridge(process.env.ID_GRAPH_BROWSER_BRIDGE);
+    try { await exercise(browser, peer); } finally { await peer.close(); }
+  }
+} finally {
+  await browser.close();
+}
