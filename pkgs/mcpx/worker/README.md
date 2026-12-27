@@ -182,19 +182,19 @@ To deploy new values after rotating the environment secrets, dispatch
 the same workflow on `main`, choose `deploy`, and set `confirm_action`;
 this uses the same exact-SHA gate as a main push.
 
-Tests (`.github/workflows/mcpx-worker-tests.yml`) run on pushes to `main`
-touching `pkgs/mcpx/worker/**` or the workflow file. `.github/workflows/mcpx-auto-release.yml`
-also triggers on `.github/scripts/cf-worker-version-release.sh`,
-`.github/scripts/record-worker-deploy.sh`, and itself (plus `workflow_dispatch`),
+Tests ([`.github/workflows/mcpx-worker-tests.yml`](../../../.github/workflows/mcpx-worker-tests.yml)) run on pushes to `main`
+touching `pkgs/mcpx/worker/**` or the workflow file. [`.github/workflows/mcpx-auto-release.yml`](../../../.github/workflows/mcpx-auto-release.yml)
+also triggers on [`.github/scripts/cf-worker-version-release.sh`](../../../.github/scripts/cf-worker-version-release.sh),
+[`.github/scripts/record-worker-deploy.sh`](../../../.github/scripts/record-worker-deploy.sh), and itself (plus `workflow_dispatch`),
 and runs those checks before uploading.
 
 ## Schedule / cron posture
 
-`wrangler.toml` and `cloudflare.config.ts` declare no `[triggers]` / `crons`
-and `src/index.ts` exports no `scheduled` handler — `mcpx` is strictly a
+[`wrangler.toml`](wrangler.toml) and [`cloudflare.config.ts`](cloudflare.config.ts) declare no `[triggers]` / `crons`
+and [`src/index.ts`](src/index.ts) exports no `scheduled` handler — `mcpx` is strictly a
 request-driven OAuth/MCP proxy door. There is no nightly CI schedule for
 `pkgs/mcpx/worker/` (the Go `mcpx` daemon's nightly workflows are tracked
-separately in `doc/fleet-schedule-registry.md`, Surface 4).
+separately in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md), Surface 4).
 
 ## Client setup
 

@@ -45,15 +45,16 @@ See the [live template and native host guide](../id/book/development/app-develop
 
 ## Development
 
-Run the package's node test suites (the `test/*.test.mjs` files, starting
-with the store suite) with:
+Run the package's node test suites (`test/*.test.mjs`, `super/*.test.mjs`,
+and `player/run-trail.test.mjs`) with:
 
 ```sh
 npm test
 ```
 
-That is `node --test test/*.test.mjs` from this directory; it exits
-non-zero when any suite fails. Install the package dependencies first
+That runs `node --test test/*.test.mjs super/*.test.mjs player/run-trail.test.mjs`
+from this directory (use `npm run test:super` for the focused SuperWorld and
+cabinet-cache subset); it exits non-zero when any suite fails. Install the package dependencies first
 (`npm install` or `bun install`) — several suites import the declared
 dependencies. The live suites are included but skip their Wasm cases
 unless `LIVE_WASM` is set, as described below; the browser checks below
@@ -822,8 +823,8 @@ node ../id/examples/roc-web-wasm/test/portions.mjs
 node deploy.mjs --dry-run
 ```
 
-For the optional end-to-end test, install the Playwright version used by
-`pkgs/id/e2e` with `npm install --no-save playwright-core@1.63.0`, then run
+For the optional end-to-end test (`playwright-core` `1.66.1` is already
+declared in `package.json` `devDependencies` and installed by `npm install`), run
 `nix-shell starter-tools.nix --arg browser true --run 'CHROME_BIN="$(command -v chromium)" node test/browser.mjs'`. Run `node test/store-browser.mjs` in the same environment for the two Launchpad viewport sizes. `node test/realms-browser.mjs` exercises Loomdeep with an isolated synthetic-user store and prints the exact checkout SHA and covered-app denominator; it never writes production data. That acceptance currently covers Loomdeep only, not the full packaged catalog.
 It drives the compiled apps with a simulated static binding at phone and
 desktop widths, with no account or production traffic.
@@ -853,8 +854,8 @@ written to disk.
 - `wrangler.jsonc` — `id-explorer` Worker + container + Durable Object wiring.
 - `wrangler.launchpad.jsonc` — `id-launchpad` Worker (`src/realms-release.ts`,
   `PublicLaunchpad` + `SuperWorld` Durable Objects, `GRAPH` D1, `GRAPH_BLOBS`
-  - `PACKAGES` R2; also deployed by `.github/workflows/id-explorer-deploy.yml`
-    and tracked in `pm-stack/platform/workers.json`).
+  + `PACKAGES` R2; also deployed by `.github/workflows/id-explorer-deploy.yml`
+  and tracked in `pm-stack/platform/workers.json`).
 - `deploy.mjs` / `deploy.sh` — the release verbs (strict command
   line, #3352 pattern from pkgs/cf-container-hello).
 
