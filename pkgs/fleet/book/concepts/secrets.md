@@ -200,7 +200,7 @@ cloudflare_door_url`, defaulting to the fleet-hosted Worker. The
    Cloudflare store is a synced copy and the sync may lag — and a refused
    or unreachable door fails the leg in seconds (a 10 s default
    per-attempt ceiling, configurable via `[secrets]
-   cloudflare_door_timeout_secs` or `FLEET_SECRETS_DOOR_TIMEOUT_SECS`
+cloudflare_door_timeout_secs` or `FLEET_SECRETS_DOOR_TIMEOUT_SECS`
    with `0` rejected at load, #19391; no retry budget) so the chain moves
    on. The leg reports its name as `cloudflare-secrets-door`, the route
    name the door's own answer carries.

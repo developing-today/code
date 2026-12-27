@@ -14,10 +14,10 @@ BGP Flow Specification (RFC 8955 / RFC 8956) supports policy-based forwarding vi
 
 ## 2. Extended Community Encodings and IANA Assignments (Sections 2 and 5)
 
-| Action | Extended Community Registry | Type / Sub-Type | Global Administrator | Local Administrator |
-| --- | --- | --- | --- | --- |
-| Flow Specification Redirect-to-IPv4 | Transitive IPv4-Address-Specific Extended Community Sub-Types (RFC 4360) | Sub-Type `0x0c` | 4-octet IPv4 unicast target address | 2 octets: 15 Reserved bits (`0`) + LSB `C` (Copy) bit |
-| Flow Specification Redirect-to-IPv6 | Transitive IPv6-Address-Specific Extended Community Types (RFC 5701) | Type `0x000c` | 16-octet IPv6 unicast target address | 2 octets: 15 Reserved bits (`0`) + LSB `C` (Copy) bit |
+| Action                              | Extended Community Registry                                              | Type / Sub-Type | Global Administrator                 | Local Administrator                                   |
+| ----------------------------------- | ------------------------------------------------------------------------ | --------------- | ------------------------------------ | ----------------------------------------------------- |
+| Flow Specification Redirect-to-IPv4 | Transitive IPv4-Address-Specific Extended Community Sub-Types (RFC 4360) | Sub-Type `0x0c` | 4-octet IPv4 unicast target address  | 2 octets: 15 Reserved bits (`0`) + LSB `C` (Copy) bit |
+| Flow Specification Redirect-to-IPv6 | Transitive IPv6-Address-Specific Extended Community Types (RFC 5701)     | Type `0x000c`   | 16-octet IPv6 unicast target address | 2 octets: 15 Reserved bits (`0`) + LSB `C` (Copy) bit |
 
 - **`C` (Copy) Bit (LSB of Local Administrator):**
   - `C = 0`: Redirect matching traffic stream to the target address (terminating action).

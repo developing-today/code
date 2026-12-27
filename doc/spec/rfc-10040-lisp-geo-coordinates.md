@@ -36,16 +36,16 @@ RFC 10040 registers **LCAF Type `17` (`Geo-Location`)** in the IANA LISP Canonic
 - **Rsvd1 (8 bits):** `0`.
 - **Flags (8 bits):** Bitmask controlling field interpretation and units:
 
-| Flag Bit | Name | Meaning |
-| --- | --- | --- |
-| `U` | Uncertainty | `1` = `Location Uncertainty` field is valid; `0` = ignore. |
-| `N` | North/South | `1` = North latitude; `0` = South latitude. |
-| `E` | East/West | `1` = East longitude; `0` = West longitude. |
-| `A` | Altitude | `1` = `Altitude` field is valid; `0` = 2D point/circle (ignore Altitude). |
-| `M` | Meters | `1` = `Altitude` is in meters; `0` = `Altitude` is in centimeters. |
-| `R` | Radius | `1` = `Radius` field is valid (`Geo-Prefix`); `0` = `Geo-Point`. |
-| `K` | Kilometers | `1` = `Radius` is in kilometers; `0` = `Radius` is in meters. |
-| `Rsvd` | Reserved | MUST be `0` on transmission and ignored on receipt. |
+| Flag Bit | Name        | Meaning                                                                   |
+| -------- | ----------- | ------------------------------------------------------------------------- |
+| `U`      | Uncertainty | `1` = `Location Uncertainty` field is valid; `0` = ignore.                |
+| `N`      | North/South | `1` = North latitude; `0` = South latitude.                               |
+| `E`      | East/West   | `1` = East longitude; `0` = West longitude.                               |
+| `A`      | Altitude    | `1` = `Altitude` field is valid; `0` = 2D point/circle (ignore Altitude). |
+| `M`      | Meters      | `1` = `Altitude` is in meters; `0` = `Altitude` is in centimeters.        |
+| `R`      | Radius      | `1` = `Radius` field is valid (`Geo-Prefix`); `0` = `Geo-Point`.          |
+| `K`      | Kilometers  | `1` = `Radius` is in kilometers; `0` = `Radius` is in meters.             |
+| `Rsvd`   | Reserved    | MUST be `0` on transmission and ignored on receipt.                       |
 
 - **Type (8 bits):** `17` (`Geo-Location`).
 - **Rsvd2 (8 bits):** `0`.

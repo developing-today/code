@@ -23,14 +23,14 @@ RFC 10028 updates RFC 3307 Section 4.3 by replacing those static text allocation
 
 The new IANA **"Dynamic Multicast Group IDs"** registry (within the `"IPv6 Multicast Address Space"` registry group) is populated as follows:
 
-| 32-bit Group ID Range | Description | Reference |
-| --- | --- | --- |
-| `0x80000000-0x8FFFFFFF` | MADCAP (reduced from prior `0x80000000-0xFFFFFFFF`) | RFC 2730 (protocol), RFC 10028 (range) |
-| `0x90000000-0xEFFFFFFF` | Unassigned (reserved for future dynamic allocation protocols) | -- |
-| `0xF0000000-0xFCFFFFFF` | Host allocation of Source-Specific Multicast (SSM) group addresses | RFC 10028 |
-| `0xFD000000-0xFDFFFFFF` | Reserved for Private Use (e.g., manual allocation in isolated deployments, RFC 8126 Sec 4.1) | RFC 10028 |
-| `0xFE000000-0xFEFFFFFF` | Reserved for Experimental Use (open Internet experiments permitted, RFC 8126 Sec 4.2) | RFC 10028 |
-| `0xFF000000-0xFFFFFFFF` | Solicited-Node multicast addresses | RFC 4291, Section 2.7.1 |
+| 32-bit Group ID Range   | Description                                                                                  | Reference                              |
+| ----------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `0x80000000-0x8FFFFFFF` | MADCAP (reduced from prior `0x80000000-0xFFFFFFFF`)                                          | RFC 2730 (protocol), RFC 10028 (range) |
+| `0x90000000-0xEFFFFFFF` | Unassigned (reserved for future dynamic allocation protocols)                                | --                                     |
+| `0xF0000000-0xFCFFFFFF` | Host allocation of Source-Specific Multicast (SSM) group addresses                           | RFC 10028                              |
+| `0xFD000000-0xFDFFFFFF` | Reserved for Private Use (e.g., manual allocation in isolated deployments, RFC 8126 Sec 4.1) | RFC 10028                              |
+| `0xFE000000-0xFEFFFFFF` | Reserved for Experimental Use (open Internet experiments permitted, RFC 8126 Sec 4.2)        | RFC 10028                              |
+| `0xFF000000-0xFFFFFFFF` | Solicited-Node multicast addresses                                                           | RFC 4291, Section 2.7.1                |
 
 ## 3. Source-Specific Multicast (SSM) Considerations (Section 2)
 

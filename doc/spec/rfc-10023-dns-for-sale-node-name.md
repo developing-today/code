@@ -20,11 +20,11 @@ RFC 10023 defines the `_for-sale` underscored DNS attribute leaf node (`_for-sal
 - The string **MUST** begin with the exact case-sensitive version prefix `v=FORSALE1;`, optionally followed by **at most one** `tag=value` pair.
 - All tag names are case-sensitive, 4-character lowercase ASCII tokens:
 
-| Tag | Syntax / Bounds | Semantics |
-| --- | --- | --- |
-| `fcod=` | `1*239OCTET` | Opaque party-specific code (for example, `EXCO-...` used by registries or registrars for redirect mapping). |
-| `ftxt=` | `1*239OCTET` | Concise human-readable UTF-8 text (RFC 5198 / RFC 9839 Section 4.3). Avoid control characters `%x09`, `%x0A`, `%x0D`; consumers sanitize disallowed sequences with space or `U+FFFD`. |
-| `furi=` | Single RFC 3986 URI or RFC 3987 IRI | Contact or listing reference. Recommended schemes: `http`, `https`, `mailto`, `tel` (`https` preferred). |
+| Tag     | Syntax / Bounds                                     | Semantics                                                                                                                                                                                            |
+| ------- | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fcod=` | `1*239OCTET`                                        | Opaque party-specific code (for example, `EXCO-...` used by registries or registrars for redirect mapping).                                                                                          |
+| `ftxt=` | `1*239OCTET`                                        | Concise human-readable UTF-8 text (RFC 5198 / RFC 9839 Section 4.3). Avoid control characters `%x09`, `%x0A`, `%x0D`; consumers sanitize disallowed sequences with space or `U+FFFD`.                |
+| `furi=` | Single RFC 3986 URI or RFC 3987 IRI                 | Contact or listing reference. Recommended schemes: `http`, `https`, `mailto`, `tel` (`https` preferred).                                                                                             |
 | `fval=` | `fval-currency` + `fval-amount` (2-239 chars total) | Indicative, non-binding asking price. `fval-currency` is `1*%x41-5A` (ISO 4217 3-letter fiat code recommended, or cryptocurrency ticker such as `BTC`); `fval-amount` is `int-part ["." frac-part]`. |
 
 ### 2.2 RRset Handling

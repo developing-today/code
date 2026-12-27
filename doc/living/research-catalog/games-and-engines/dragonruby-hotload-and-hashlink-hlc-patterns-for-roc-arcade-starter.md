@@ -27,11 +27,11 @@ DragonRuby GTK (`v6.45` as of 2026, shipping across desktop and Emscripten/WebAs
 
 ### 2.2 HashLink Dual Compilation (`HL/JIT` vs. `HL/C`)
 
-HashLink (developed for Haxe 3.4+ and used in production titles like Shiro Games' *Northgard* on Heaps.io) decouples **development build speed** from **release execution speed** ([HashLink Official Site](https://hashlink.haxe.org/), [Heaps.io HashLink Docs](https://heaps.io/documentation/hashlink.html), [Josh Tynjala — OpenFL HashLink/C Devlog](https://joshblog.net/2024/openfl-devlog-hashlink-c-compilation/)):
+HashLink (developed for Haxe 3.4+ and used in production titles like Shiro Games' _Northgard_ on Heaps.io) decouples **development build speed** from **release execution speed** ([HashLink Official Site](https://hashlink.haxe.org/), [Heaps.io HashLink Docs](https://heaps.io/documentation/hashlink.html), [Josh Tynjala — OpenFL HashLink/C Devlog](https://joshblog.net/2024/openfl-devlog-hashlink-c-compilation/)):
 
 - **`HL/JIT` (Dev)**: `haxe -hl bin/game.hl -main Main` emits strictly typed bytecode executed by the `hl` JIT VM for fast incremental rebuilds.
 - **`HL/C` (Release)**: Changing only the output extension (`haxe -hl bin/hlout/game.c -main Main`) emits portable C11 source compiled with `gcc -O3 -std=c11 -lhl` for desktop, mobile, and consoles—sharing the exact same runtime semantics and garbage collector (`mark-and-not-sweep`) as `HL/JIT`.
-- **Measured real-world scale**: In the official *Northgard* case study (~1,200 classes, ~11,000 methods, benchmarked on an Intel Q6600 @ 2.4 GHz), HashLink reported `18.2 s` full project recompilation, `5.8 s` partial recompilation, and `2.4 s` no-change recompilation using the Haxe compilation server, while cutting memory usage from `900 MB` (Adobe AIR) to `700 MB` ([HashLink Official Site](https://hashlink.haxe.org/)).
+- **Measured real-world scale**: In the official _Northgard_ case study (~1,200 classes, ~11,000 methods, benchmarked on an Intel Q6600 @ 2.4 GHz), HashLink reported `18.2 s` full project recompilation, `5.8 s` partial recompilation, and `2.4 s` no-change recompilation using the Haxe compilation server, while cutting memory usage from `900 MB` (Adobe AIR) to `700 MB` ([HashLink Official Site](https://hashlink.haxe.org/)).
 
 ## 3. Mechanics, State-Schema Migration & ROC Arcade Design
 
@@ -51,14 +51,14 @@ The **minimum state-schema migration rule** that makes Roc hot-reload safe at 60
 
 ### 3.2 Dev / Release Dual-Target Matrix for ROC Arcade
 
-| Build Profile | Artifact & Loader | Iteration Loop | Performance & Size | Target Use |
-| --- | --- | --- | --- | --- |
-| **`roc-arcade dev`** | Fast-compile Roc dev backend (dynamic library on desktop, unoptimized `.wasm` on web) + host watcher | Sub-second rebuild + field-keyed state hydration | Slightly larger binary, debug assertions + localhost OpenAPI debug enabled | Local gameplay tuning, coding-agent playtesting |
-| **`roc-arcade build --release`** | AOT native (`--optimize`, stripped) & `wasm32` (`wasm-opt -Oz`, content-hashed) | Single CLI command, zero code changes | Maximum FPS, minimal binary size, debug hooks stripped | `Launchpad` web hosting, desktop/Android release |
+| Build Profile                    | Artifact & Loader                                                                                    | Iteration Loop                                   | Performance & Size                                                         | Target Use                                       |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------- | ------------------------------------------------ |
+| **`roc-arcade dev`**             | Fast-compile Roc dev backend (dynamic library on desktop, unoptimized `.wasm` on web) + host watcher | Sub-second rebuild + field-keyed state hydration | Slightly larger binary, debug assertions + localhost OpenAPI debug enabled | Local gameplay tuning, coding-agent playtesting  |
+| **`roc-arcade build --release`** | AOT native (`--optimize`, stripped) & `wasm32` (`wasm-opt -Oz`, content-hashed)                      | Single CLI command, zero code changes            | Maximum FPS, minimal binary size, debug hooks stripped                     | `Launchpad` web hosting, desktop/Android release |
 
 ## 4. Trade-Offs, Failure Modes & Performance Considerations
 
-- **Serialization cost on reload only**: Because field-keyed JSON/CBOR serialization runs *only* when a file save triggers a hot-reload (not on every 60 FPS frame), runtime frame pacing stays at full native/Wasm speed with zero GC pauses.
+- **Serialization cost on reload only**: Because field-keyed JSON/CBOR serialization runs _only_ when a file save triggers a hot-reload (not on every 60 FPS frame), runtime frame pacing stays at full native/Wasm speed with zero GC pauses.
 - **Closure / function-pointer state hazard**: Just as DragonRuby warns against storing stale closures across reloads, Roc `State` must remain **pure data** (records, lists, tag unions—no closures or opaque host pointers). Any host resources (textures, audio buffers) are referenced by stable string/integer asset IDs.
 - **Dev/Release semantic drift**: HashLink's biggest advantage is that `HL/JIT` and `HL/C` share identical runtime semantics. ROC Arcade must enforce the same invariant: `roc-arcade dev` and `roc-arcade build --release` must execute the exact same fixed-timestep (`1/60 s`) deterministic math and input-replay suite in CI so a bug never appears only in release builds.
 - **Cross-platform / Wasm / Android implications**:
@@ -71,7 +71,7 @@ The **minimum state-schema migration rule** that makes Roc hot-reload safe at 60
   - DragonRuby GTK runs a 60 FPS `tick(args)` loop with an open `args.state` hash initialized via `||=`, hot-reloads code on file save while preserving `args.state`, and uses deferred `args.state.next_scene` transitions to avoid mid-tick scene mutation ([DragonRuby Sample: Moving a Sprite](https://samples.dragonruby.org/samples/02_input_basics/01_moving_a_sprite/index.html), [DragonRuby Sample: Managing Scenes](https://samples.dragonruby.org/samples/02_input_basics/07_managing_scenes/index.html), [Thomas Cannon — DragonRuby Engine Overview](https://thomascannon.me/dragon-ruby/engine-overview-2019-12-28)).
   - HashLink supports dual compilation from identical Haxe source to `HL/JIT` bytecode (`-hl bin/game.hl`) and `HL/C` C11 source (`-hl bin/hlout/game.c` compiled with `gcc -O3 -std=c11 -lhl`) sharing the same runtime and semantics ([HashLink Official Site](https://hashlink.haxe.org/), [Heaps.io HashLink Docs](https://heaps.io/documentation/hashlink.html), [Josh Tynjala — OpenFL HashLink/C Devlog](https://joshblog.net/2024/openfl-devlog-hashlink-c-compilation/)).
 - **Vendor / Upstream Claims**:
-  - HashLink's official *Northgard* case study (~1,200 classes, ~11,000 methods on Intel Q6600 @ 2.4 GHz) reports `18.2 s` full recompile, `5.8 s` partial recompile, `2.4 s` no-change recompile with the compilation server, and a memory reduction from `900 MB` to `700 MB` ([HashLink Official Site](https://hashlink.haxe.org/)).
+  - HashLink's official _Northgard_ case study (~1,200 classes, ~11,000 methods on Intel Q6600 @ 2.4 GHz) reports `18.2 s` full recompile, `5.8 s` partial recompile, `2.4 s` no-change recompile with the compilation server, and a memory reduction from `900 MB` to `700 MB` ([HashLink Official Site](https://hashlink.haxe.org/)).
 - **Speculation / Open Engineering Questions**:
   - Exact end-to-end hot-reload latency (Roc incremental compile + Wasm instantiation + JSON/CBOR state hydration) on a representative ROC Arcade game has not yet been measured.
   - Whether Roc's compiler can auto-derive field-keyed default-overlay decoders for `State` or whether a small codegen helper in `roc-arcade` CLI should generate them remains to be prototyped.
@@ -88,7 +88,7 @@ The **minimum state-schema migration rule** that makes Roc hot-reload safe at 60
 - [DragonRuby Sample: Moving a Sprite (`boot` / `tick` / `args.state`)](https://samples.dragonruby.org/samples/02_input_basics/01_moving_a_sprite/index.html)
 - [DragonRuby Sample: Managing Scenes (Deferred `next_scene`)](https://samples.dragonruby.org/samples/02_input_basics/07_managing_scenes/index.html)
 - [DragonRuby Game Engine Overview — Thomas Cannon](https://thomascannon.me/dragon-ruby/engine-overview-2019-12-28)
-- [HashLink — Haxe Virtual Machine (Dual Compilation & *Northgard* Case Study)](https://hashlink.haxe.org/)
+- [HashLink — Haxe Virtual Machine (Dual Compilation & _Northgard_ Case Study)](https://hashlink.haxe.org/)
 - [HashLink Documentation — Heaps.io](https://heaps.io/documentation/hashlink.html)
 - [OpenFL Devlog: HashLink/C Compilation — Josh Tynjala](https://joshblog.net/2024/openfl-devlog-hashlink-c-compilation/)
 - Parent catalog entry: [DragonRuby GTK & Heaps.io 2D Arcade Engines (2026)](./dragonruby-gtk-and-heaps-io-2d-arcade-engines-2026.md)

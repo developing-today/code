@@ -85,6 +85,7 @@ node smoke-test.mjs   # shell round-trip for stage 1; end-to-end runs for stages
 
 #1941 should wire `smoke-test.mjs` into the docs CI pipeline; until then
 it is the recorded smoke check for this component.
+
 ## Related CI Schedules & Registry
 
 The `pkgs/mcpx/docs/**` tree is validated, staged, and published on a daily

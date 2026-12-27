@@ -39,12 +39,12 @@ Provides multiple date-stamped status records (with comments and codified reason
 
 ### 3.2 New Properties (Sec 10)
 
-| Property | Value Type | Components | Purpose & Allowed Values |
-| --- | --- | --- | --- |
-| `ESTIMATED-DURATION` | `DURATION` (positive) | `VTODO` | Expected effort duration separate from the `DTSTART`..`DUE`/`DURATION` execution window; SHOULD be passed via iTIP. |
-| `REASON` | `URI` | `VSTATUS`, `PARTICIPANT` | Codified namespace URI explaining why task or attendee status changed (e.g., `https://example.com/reason/traffic`). |
-| `SUBSTATE` | `TEXT` | `VSTATUS` | Fine-grained status qualifier: `OK` (default), `ERROR`, `SUSPENDED`, or `iana-token`. |
-| `TASK-MODE` | `TEXT` | `VTODO` (0..1) | Server-side status automation mode on Organizer's copy (default if absent: `CLIENT`). |
+| Property             | Value Type            | Components               | Purpose & Allowed Values                                                                                            |
+| -------------------- | --------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `ESTIMATED-DURATION` | `DURATION` (positive) | `VTODO`                  | Expected effort duration separate from the `DTSTART`..`DUE`/`DURATION` execution window; SHOULD be passed via iTIP. |
+| `REASON`             | `URI`                 | `VSTATUS`, `PARTICIPANT` | Codified namespace URI explaining why task or attendee status changed (e.g., `https://example.com/reason/traffic`). |
+| `SUBSTATE`           | `TEXT`                | `VSTATUS`                | Fine-grained status qualifier: `OK` (default), `ERROR`, `SUSPENDED`, or `iana-token`.                               |
+| `TASK-MODE`          | `TEXT`                | `VTODO` (0..1)           | Server-side status automation mode on Organizer's copy (default if absent: `CLIENT`).                               |
 
 ### 3.3 `TASK-MODE` Automation Semantics (Sec 10.4)
 

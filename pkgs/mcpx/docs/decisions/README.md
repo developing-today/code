@@ -88,6 +88,7 @@ is deferred and to which issue.
 | -------------------- | ------------------------------ | -------------- |
 | every competing term | the issue or file it came from | the chosen one |
 ````
+
 ## Related CI Schedules & Registry
 
 Documentation under `pkgs/mcpx/docs/**` is validated and built on a daily schedule

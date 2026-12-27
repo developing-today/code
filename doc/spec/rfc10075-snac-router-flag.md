@@ -18,9 +18,9 @@ Prior to RFC 10075, hosts and routers receiving an RA had no explicit wire-level
 
 RFC 10075 allocates **bit 6** in the **IPv6 Neighbor Discovery Router Advertisement Flags Extension Option** (RFC 5175):
 
-| Bit Position | Flag Symbol | Description | Reference |
-| --- | --- | --- | --- |
-| 6 | `S` | SNAC Router Flag | RFC 10075 |
+| Bit Position | Flag Symbol | Description      | Reference |
+| ------------ | ----------- | ---------------- | --------- |
+| 6            | `S`         | SNAC Router Flag | RFC 10075 |
 
 - **Registry:** IANA `"IPv6 ND Router Advertisement Flags"` (`https://www.iana.org/assignments/icmpv6-parameters`).
 - **Bit Value Semantics:**

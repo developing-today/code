@@ -16,26 +16,26 @@ RFC 10082 specifies the conventions for using **Composite ML-DSA** hybrid post-q
 
 The same `AlgorithmIdentifier` identifies both a Composite ML-DSA public key and its signature algorithm. The `parameters` field **MUST be absent**. All 18 OIDs reside under `id-pkix` `alg(6)` (`1.3.6.1.5.5.7.6.*`):
 
-| OID Arc (`1.3.6.1.5.5.7.6.X`) | Signature Algorithm Identifier | Required CMS Pre-Hash Digest |
-| --- | --- | --- |
-| 37 | `id-MLDSA44-RSA2048-PSS-SHA256` | `id-sha256` |
-| 38 | `id-MLDSA44-RSA2048-PKCS15-SHA256` | `id-sha256` |
-| 39 | `id-MLDSA44-Ed25519-SHA512` | `id-sha512` |
-| 40 | `id-MLDSA44-ECDSA-P256-SHA256` | `id-sha256` |
-| 41 | `id-MLDSA65-RSA3072-PSS-SHA512` | `id-sha512` |
-| 42 | `id-MLDSA65-RSA3072-PKCS15-SHA512` | `id-sha512` |
-| 43 | `id-MLDSA65-RSA4096-PSS-SHA512` | `id-sha512` |
-| 44 | `id-MLDSA65-RSA4096-PKCS15-SHA512` | `id-sha512` |
-| 45 | `id-MLDSA65-ECDSA-P256-SHA512` | `id-sha512` |
-| 46 | `id-MLDSA65-ECDSA-P384-SHA512` | `id-sha512` |
-| 47 | `id-MLDSA65-ECDSA-brainpoolP256r1-SHA512` | `id-sha512` |
-| 48 | `id-MLDSA65-Ed25519-SHA512` | `id-sha512` |
-| 49 | `id-MLDSA87-ECDSA-P384-SHA512` | `id-sha512` |
-| 50 | `id-MLDSA87-ECDSA-brainpoolP384r1-SHA512` | `id-sha512` |
-| 51 | `id-MLDSA87-Ed448-SHAKE256` | `id-shake256` (64-byte digest) |
-| 52 | `id-MLDSA87-RSA3072-PSS-SHA512` | `id-sha512` |
-| 53 | `id-MLDSA87-RSA4096-PSS-SHA512` | `id-sha512` |
-| 54 | `id-MLDSA87-ECDSA-P521-SHA512` | `id-sha512` |
+| OID Arc (`1.3.6.1.5.5.7.6.X`) | Signature Algorithm Identifier            | Required CMS Pre-Hash Digest   |
+| ----------------------------- | ----------------------------------------- | ------------------------------ |
+| 37                            | `id-MLDSA44-RSA2048-PSS-SHA256`           | `id-sha256`                    |
+| 38                            | `id-MLDSA44-RSA2048-PKCS15-SHA256`        | `id-sha256`                    |
+| 39                            | `id-MLDSA44-Ed25519-SHA512`               | `id-sha512`                    |
+| 40                            | `id-MLDSA44-ECDSA-P256-SHA256`            | `id-sha256`                    |
+| 41                            | `id-MLDSA65-RSA3072-PSS-SHA512`           | `id-sha512`                    |
+| 42                            | `id-MLDSA65-RSA3072-PKCS15-SHA512`        | `id-sha512`                    |
+| 43                            | `id-MLDSA65-RSA4096-PSS-SHA512`           | `id-sha512`                    |
+| 44                            | `id-MLDSA65-RSA4096-PKCS15-SHA512`        | `id-sha512`                    |
+| 45                            | `id-MLDSA65-ECDSA-P256-SHA512`            | `id-sha512`                    |
+| 46                            | `id-MLDSA65-ECDSA-P384-SHA512`            | `id-sha512`                    |
+| 47                            | `id-MLDSA65-ECDSA-brainpoolP256r1-SHA512` | `id-sha512`                    |
+| 48                            | `id-MLDSA65-Ed25519-SHA512`               | `id-sha512`                    |
+| 49                            | `id-MLDSA87-ECDSA-P384-SHA512`            | `id-sha512`                    |
+| 50                            | `id-MLDSA87-ECDSA-brainpoolP384r1-SHA512` | `id-sha512`                    |
+| 51                            | `id-MLDSA87-Ed448-SHAKE256`               | `id-shake256` (64-byte digest) |
+| 52                            | `id-MLDSA87-RSA3072-PSS-SHA512`           | `id-sha512`                    |
+| 53                            | `id-MLDSA87-RSA4096-PSS-SHA512`           | `id-sha512`                    |
+| 54                            | `id-MLDSA87-ECDSA-P521-SHA512`            | `id-sha512`                    |
 
 ## 3. SignedData and SignerInfo Conventions (Section 3)
 
