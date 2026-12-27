@@ -63,7 +63,8 @@ mod world_dev_props {
             let plain = format!("app [{ident}] {{ pf: \"{ident}\" }}");
             let _ = declared_platform_path(&plain);
             prop_assert!(declared_platform_path("").is_none());
-            prop_assert!(declared_platform_path(&format!("// comment {ident}")).is_none());
+            let comment = format!("// comment {ident}");
+            prop_assert!(declared_platform_path(&comment).is_none());
         }
     }
 }
