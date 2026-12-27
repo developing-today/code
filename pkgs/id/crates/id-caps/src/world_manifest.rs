@@ -17,7 +17,6 @@ use std::path::PathBuf;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use crate::role_config::{ROLE_CONFIG_SCHEMA_VERSION, RoleDefinition};
 use crate::world_caps::{
     MAX_NAME_BYTES, MAX_PENDING_SCHEDULES, MAX_SCHEDULE_HORIZON_DAYS, MAX_SCHEDULE_HORIZON_MS,
     default_ceiling_names, validate_ceiling_names, validate_grant_names,
@@ -65,38 +64,6 @@ pub struct WorldManifest {
     /// reconciled exactly — missing ids are scheduled, undeclared ones
     /// cancelled.
     pub schedules: Option<BTreeMap<String, u64>>,
-    /// Declared role definitions (design #13237): the versioned
-    /// `[role_config]` table, parsed with the canonical
-    /// [`crate::role_config`] module types — never a parallel copy.
-    /// `None` (the table is omitted) leaves the live roles alone; a
-    /// present table is authoritative, reconciled by name exactly like
-    /// grants and schedules. The wire executor has no admin role path
-    /// yet, so a declared table plans a reported-only step until that
-    /// path lands.
-    pub role_config: Option<RoleConfigSection>,
-    /// The app's declared purity level (#18744): the input classes a fresh
-    /// re-run needs and whether the app has outward effects. Metadata, not
-    /// live state: [`plan`] never applies it. Checked against the level
-    /// derived from the app's code with
-    /// [`crate::app_level::check_declared`].
-    pub level: Option<crate::app_level::DeclaredLevel>,
-}
-
-/// The declarative `[role_config]` table: versioned role definitions a
-/// world carries as configuration. `schema_version` must be
-/// [`ROLE_CONFIG_SCHEMA_VERSION`]; anything else fails at parse time so
-/// a future shape never parses into old meaning. Role bodies are the
-/// canonical [`RoleDefinition`] — validated by
-/// [`RoleDefinition::validate`], never re-checked field by field here.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub struct RoleConfigSection {
-    /// Shape version of this table; 1 is the only accepted value.
-    pub schema_version: u32,
-    /// Declared roles, reconciled by name. An empty list is
-    /// authoritative: it declares the world holds no roles.
-    #[serde(default)]
-    pub roles: Vec<RoleDefinition>,
 }
 
 /// The relevant current state of a live world, as `id world stats` would see
@@ -105,9 +72,8 @@ pub struct RoleConfigSection {
 pub struct WorldState {
     /// The active module's content hash, if a program is installed.
     pub module_hash: Option<String>,
-    /// The seed the active program was installed with, when the caller can
-    /// read it. Capability-only world reads intentionally leave this unknown.
-    pub seed: Option<u64>,
+    /// The seed the active program was installed with.
+    pub seed: u64,
     /// The granted capability set (raw, `*` allowed).
     pub grants: Vec<String>,
     /// The capability ceiling (`None` = the default ceiling, empty = none).
@@ -118,24 +84,18 @@ pub struct WorldState {
     pub presentation: PresentationPolicy,
     /// Pending schedules: id to fire time, in unix milliseconds.
     pub schedules: BTreeMap<String, u64>,
-    /// Declared role definitions, by declaration order. The host reports
-    /// no roles yet, so the wire projection starts empty and a manifest
-    /// that declares roles plans a reported-only step until the admin
-    /// role path lands.
-    pub roles: Vec<RoleDefinition>,
 }
 
 impl Default for WorldState {
     fn default() -> Self {
         Self {
             module_hash: None,
-            seed: None,
+            seed: 0,
             grants: Vec::new(),
             ceiling: None,
             profile: WorldExecutionProfile::default(),
             presentation: PresentationPolicy::default(),
             schedules: BTreeMap::new(),
-            roles: Vec::new(),
         }
     }
 }
@@ -202,13 +162,6 @@ pub enum ApplyStep {
         /// When it fires, in unix milliseconds.
         at_ms: u64,
     },
-    /// Replace the declared role definitions. Reported-only until the
-    /// admin role path lands: the wire executor refuses this step
-    /// loudly instead of claiming it applied roles it never touched.
-    SetRoles {
-        /// Desired roles, in declaration order.
-        roles: Vec<RoleDefinition>,
-    },
     /// Cancel a schedule the manifest does not declare.
     CancelSchedule {
         /// The schedule's id.
@@ -228,7 +181,6 @@ impl ApplyStep {
             Self::SetPresentation { .. } => "set_presentation",
             Self::ScheduleAt { .. } => "schedule_at",
             Self::CancelSchedule { .. } => "cancel_schedule",
-            Self::SetRoles { .. } => "set_roles",
         }
     }
 }
@@ -337,31 +289,6 @@ impl WorldManifest {
                 ensure!(*at_ms > 0, "schedule {id:?} must fire in the future");
             }
         }
-        if let Some(role_config) = &self.role_config {
-            ensure!(
-                role_config.schema_version == ROLE_CONFIG_SCHEMA_VERSION,
-                "unknown role_config schema version {} (expected {ROLE_CONFIG_SCHEMA_VERSION})",
-                role_config.schema_version
-            );
-            // Bodies are the canonical RoleDefinition: the single
-            // authority is RoleDefinition::validate, never a parallel
-            // field-by-field re-check here (#13237).
-            let mut seen = std::collections::BTreeSet::new();
-            for (index, role) in role_config.roles.iter().enumerate() {
-                ensure!(
-                    seen.insert(role.name.clone()),
-                    "duplicate role_config role name {:?} (index {index})",
-                    role.name
-                );
-                role.validate().map_err(|error| {
-                    anyhow::anyhow!(
-                        "invalid role_config role {:?} (index {index}): {}",
-                        role.name,
-                        error.code()
-                    )
-                })?;
-            }
-        }
         ensure!(
             self.module_hash.is_none() || self.module_source.is_none(),
             "module_hash and module_source are mutually exclusive"
@@ -404,7 +331,7 @@ pub fn plan(desired: &WorldManifest, current: &WorldState) -> Vec<ApplyStep> {
         steps.push(ApplyStep::InstallModule {
             hash: desired.module_hash.clone(),
             source: desired.module_source.clone(),
-            seed: desired.seed.or(current.seed).unwrap_or_default(),
+            seed: desired.seed.unwrap_or(current.seed),
         });
     } else if let Some(seed) = desired.seed {
         // Seed is part of install identity (#1519): a seed-only difference
@@ -413,10 +340,7 @@ pub fn plan(desired: &WorldManifest, current: &WorldState) -> Vec<ApplyStep> {
         // no module installed and none desired there is no installed
         // program whose seed could change, so a seed difference alone
         // emits nothing there.
-        if current
-            .seed
-            .is_some_and(|current_seed| seed != current_seed)
-            && (desired.module_hash.is_some() || current.module_hash.is_some())
+        if seed != current.seed && (desired.module_hash.is_some() || current.module_hash.is_some())
         {
             steps.push(ApplyStep::InstallModule {
                 hash: desired
@@ -502,25 +426,6 @@ pub fn plan(desired: &WorldManifest, current: &WorldState) -> Vec<ApplyStep> {
         }
     }
 
-    // Roles: an omitted table leaves the live roles alone; a present
-    // table is authoritative and reconciles by name — a reordered table
-    // with identical definitions is not drift, exactly like grants and
-    // the ceiling. The step is reported-only until the admin role path
-    // lands (see ApplyStep::SetRoles).
-    if let Some(role_config) = &desired.role_config {
-        fn by_name(roles: &[RoleDefinition]) -> BTreeMap<&str, &RoleDefinition> {
-            roles
-                .iter()
-                .map(|role| (role.name.as_str(), role))
-                .collect()
-        }
-        if by_name(&role_config.roles) != by_name(&current.roles) {
-            steps.push(ApplyStep::SetRoles {
-                roles: role_config.roles.clone(),
-            });
-        }
-    }
-
     steps
 }
 
@@ -534,26 +439,10 @@ pub fn plan(desired: &WorldManifest, current: &WorldState) -> Vec<ApplyStep> {
 /// module hash that is not 1 to `MAX_NAME_BYTES` hex digits (a manifest
 /// should be validated first; this is a defensive re-check, #4769).
 pub fn apply(steps: &[ApplyStep], state: &mut WorldState) -> Result<usize> {
-    // Atomic (#21712): fold into a clone and only publish it when every
-    // step succeeds, so a failing later step (e.g. the state-dependent
-    // schedule cap) leaves the caller state untouched.
-    let mut next = state.clone();
-    let outcome = apply_to(steps, &mut next);
-    if outcome.is_ok() {
-        *state = next;
-    }
-    outcome
-}
-
-fn apply_to(steps: &[ApplyStep], state: &mut WorldState) -> Result<usize> {
     let mut changed = 0;
     for step in steps {
         match step {
             ApplyStep::InstallModule { hash, source, seed } => {
-                ensure!(
-                    hash.is_none() || source.is_none(),
-                    "module_hash and module_source are mutually exclusive"
-                );
                 if let Some(hash) = hash {
                     // Same hash form validate() enforces (lines above):
                     // a non-hex, empty, or over-long hash must not fold
@@ -567,7 +456,7 @@ fn apply_to(steps: &[ApplyStep], state: &mut WorldState) -> Result<usize> {
                     );
                     state.module_hash = Some(hash.clone());
                 }
-                state.seed = Some(*seed);
+                state.seed = *seed;
                 let _ = source;
                 changed += 1;
             }
@@ -626,28 +515,6 @@ fn apply_to(steps: &[ApplyStep], state: &mut WorldState) -> Result<usize> {
             }
             ApplyStep::CancelSchedule { id } => {
                 if state.schedules.remove(id).is_some() {
-                    changed += 1;
-                }
-            }
-            ApplyStep::SetRoles { roles } => {
-                // Defensive re-check (#4769): a manifest is validated
-                // first, but a hand-built step must still refuse unknown
-                // ceilings and bad bounds instead of folding them into
-                // state. Duplicate names cannot survive parse, so the
-                // fold keeps declaration order verbatim.
-                let mut seen = std::collections::BTreeSet::new();
-                for role in roles {
-                    ensure!(
-                        seen.insert(role.name.as_str()),
-                        "duplicate role name {:?}",
-                        role.name
-                    );
-                    role.validate().map_err(|error| {
-                        anyhow::anyhow!("invalid role {:?}: {}", role.name, error.code())
-                    })?;
-                }
-                if state.roles != *roles {
-                    state.roles = roles.clone();
                     changed += 1;
                 }
             }
@@ -734,10 +601,6 @@ fn render_steps(steps: &[ApplyStep]) -> String {
             ApplyStep::CancelSchedule { id } => {
                 out.push_str(&format!("- schedule {id}\n"));
             }
-            ApplyStep::SetRoles { roles } => {
-                let names: Vec<&str> = roles.iter().map(|role| role.name.as_str()).collect();
-                out.push_str(&format!("~ roles [{}]\n", names.join(", ")));
-            }
         }
     }
     out
@@ -793,22 +656,6 @@ wasm_fuel = 5_000_000
             Some(BTreeMap::from([("round".to_owned(), 1_800_000_000_000)]))
         );
         assert_eq!(round_trip(&manifest).unwrap(), manifest);
-    }
-
-    #[test]
-    fn a_declared_level_parses_round_trips_and_plans_nothing() {
-        // #18744: `[level]` is metadata; it parses, survives a round trip,
-        // rejects unknown keys and never becomes an apply step.
-        let manifest = parse("[level]\nclasses = [\"journal\"]\noutward = true\n").unwrap();
-        let level = manifest.level.clone().unwrap();
-        assert_eq!(
-            level.classes,
-            std::collections::BTreeSet::from([crate::app_level::InputClass::Journal])
-        );
-        assert!(level.outward);
-        assert_eq!(round_trip(&manifest).unwrap(), manifest);
-        assert!(plan(&manifest, &WorldState::default()).is_empty());
-        assert!(parse("[level]\nrank = 2\n").is_err());
     }
 
     #[test]
@@ -952,7 +799,7 @@ native_memory_bytes = 16777216",
         // is unspecified, so nothing is revoked, widened, or cancelled.
         let state = WorldState {
             module_hash: Some("abc".to_owned()),
-            seed: Some(7),
+            seed: 7,
             grants: vec!["chat.say".to_owned()],
             ceiling: Some(vec!["chat.say".to_owned()]),
             schedules: BTreeMap::from([("round".to_owned(), 5)]),
@@ -971,7 +818,7 @@ native_memory_bytes = 16777216",
         let manifest = parse("module_hash = \"def456\"").unwrap();
         let state = WorldState {
             module_hash: Some("abc".to_owned()),
-            seed: Some(7),
+            seed: 7,
             grants: vec!["chat.say".to_owned()],
             ceiling: Some(vec!["chat.say".to_owned()]),
             schedules: BTreeMap::from([("round".to_owned(), 5)]),
@@ -1235,12 +1082,7 @@ native_memory_bytes = 16777216",
         let mut state = WorldState::default();
         let err = apply(&steps, &mut state).unwrap_err();
         assert!(format!("{err}").contains("too many schedules"), "{err}");
-        // Atomic (#21712): the failed apply left nothing behind.
-        assert_eq!(state, WorldState::default());
-        assert_eq!(
-            apply(&steps[..MAX_PENDING_SCHEDULES], &mut state).unwrap(),
-            MAX_PENDING_SCHEDULES
-        );
+        assert_eq!(state.schedules.len(), MAX_PENDING_SCHEDULES);
         // Replacing an existing schedule at the cap is not growth and
         // still folds.
         let replace = [ApplyStep::ScheduleAt {
@@ -1249,26 +1091,6 @@ native_memory_bytes = 16777216",
         }];
         assert_eq!(apply(&replace, &mut state).unwrap(), 1);
         assert_eq!(state.schedules.len(), MAX_PENDING_SCHEDULES);
-    }
-
-    #[test]
-    fn apply_is_atomic_when_a_later_step_fails() {
-        // #21712: earlier steps must not stay folded when a later step errs.
-        let mut state = WorldState::default();
-        let before = state.clone();
-        let steps = [
-            ApplyStep::InstallModule {
-                hash: Some("abc123".to_owned()),
-                source: None,
-                seed: 7,
-            },
-            ApplyStep::ScheduleAt {
-                id: "s0".to_owned(),
-                at_ms: 0,
-            },
-        ];
-        assert!(apply(&steps, &mut state).is_err());
-        assert_eq!(state, before);
     }
 
     #[test]
@@ -1407,7 +1229,7 @@ native_memory_bytes = 16777216",
         let manifest = parse("module_hash = \"abc\"\nseed = 99").unwrap();
         let state = WorldState {
             module_hash: Some("abc".to_owned()),
-            seed: Some(7),
+            seed: 7,
             ..WorldState::default()
         };
         let steps = plan(&manifest, &state);
@@ -1435,50 +1257,13 @@ native_memory_bytes = 16777216",
     }
 
     #[test]
-    fn an_unknown_installed_seed_does_not_report_seed_drift() {
-        // Capability-only `world diff` cannot read the installed seed. An
-        // unknown value must not be compared as zero against the manifest.
-        let manifest = parse("module_hash = \"abc\"\nseed = 99").unwrap();
-        let state = WorldState {
-            module_hash: Some("abc".to_owned()),
-            seed: None,
-            ..WorldState::default()
-        };
-
-        assert_eq!(
-            plan(&manifest, &state),
-            [] as [crate::world_manifest::ApplyStep; 0]
-        );
-        assert_eq!(diff(&manifest, &state), "no drift");
-    }
-
-    #[test]
-    fn a_known_matching_nonzero_seed_does_not_reinstall() {
-        // Admin reads preserve the actual nonzero seed, so a matching
-        // manifest remains a no-op while a different seed is covered by
-        // `a_seed_only_change_reinstalls_with_the_new_seed` above.
-        let manifest = parse("module_hash = \"abc\"\nseed = 7").unwrap();
-        let state = WorldState {
-            module_hash: Some("abc".to_owned()),
-            seed: Some(7),
-            ..WorldState::default()
-        };
-
-        assert_eq!(
-            plan(&manifest, &state),
-            [] as [crate::world_manifest::ApplyStep; 0]
-        );
-        assert_eq!(diff(&manifest, &state), "no drift");
-    }
-
-    #[test]
     fn a_seed_change_with_a_module_change_is_one_step() {
         // #1519: the module-change install already carries the desired
         // seed -- no second install step for the seed.
         let manifest = parse("module_hash = \"def456\"\nseed = 99").unwrap();
         let state = WorldState {
             module_hash: Some("abc".to_owned()),
-            seed: Some(7),
+            seed: 7,
             ..WorldState::default()
         };
         let steps = plan(&manifest, &state);
@@ -1496,7 +1281,7 @@ native_memory_bytes = 16777216",
         let manifest = parse("seed = 99").unwrap();
         let state = WorldState {
             module_hash: Some("abc".to_owned()),
-            seed: Some(7),
+            seed: 7,
             ..WorldState::default()
         };
         let steps = plan(&manifest, &state);
@@ -1524,7 +1309,7 @@ native_memory_bytes = 16777216",
             [] as [crate::world_manifest::ApplyStep; 0]
         );
         let state = WorldState {
-            seed: Some(7),
+            seed: 7,
             ..WorldState::default()
         };
         assert_eq!(
@@ -1629,10 +1414,7 @@ tree = "T"
         fn an_omitted_table_leaves_the_live_policy_alone() {
             let mut state = WorldState::default();
             state.presentation.assets.max_rung = Rung::Glyph;
-            assert_eq!(
-                plan(&WorldManifest::default(), &state),
-                [] as [ApplyStep; 0]
-            );
+            assert!(plan(&WorldManifest::default(), &state).is_empty());
         }
 
         #[test]
@@ -1648,7 +1430,7 @@ tree = "T"
 
             assert_eq!(apply(&steps, &mut state).unwrap(), 1);
             assert_eq!(Some(&state.presentation), manifest.presentation.as_ref());
-            assert_eq!(plan(&manifest, &state), [] as [ApplyStep; 0]);
+            assert!(plan(&manifest, &state).is_empty());
             assert_eq!(diff(&manifest, &state), "no drift");
         }
 
@@ -1664,207 +1446,6 @@ tree = "T"
             assert_eq!(steps.len(), 1, "{steps:?}");
             apply(&steps, &mut state).unwrap();
             assert_eq!(state.presentation, PresentationPolicy::default());
-        }
-    }
-
-    mod roles {
-        use super::*;
-        use crate::role_config::starter_roles;
-
-        const MANIFEST: &str = r#"
-[role_config]
-schema_version = 1
-
-[[role_config.roles]]
-name = "observer"
-ceiling = 17
-lifetime_min_secs = 900
-lifetime_max_secs = 3600
-
-[role_config.roles.quota_class]
-budget = { frames = 500, tool_calls = 500, program_invocations = 0 }
-
-[role_config.roles.review]
-queue_above_ceiling = false
-digest_every_refusals = 10
-"#;
-
-        #[test]
-        fn a_role_table_parses_and_round_trips() {
-            let manifest = parse(MANIFEST).unwrap();
-            let section = manifest.role_config.as_ref().unwrap();
-            assert_eq!(section.schema_version, ROLE_CONFIG_SCHEMA_VERSION);
-            assert_eq!(section.roles, starter_roles()[..1]);
-            assert_eq!(round_trip(&manifest).unwrap(), manifest);
-        }
-
-        #[test]
-        fn an_unknown_schema_version_is_refused() {
-            for bad in [
-                "[role_config]\nschema_version = 0\n",
-                "[role_config]\nschema_version = 2\n",
-                // A versioned table without its version is not version 1
-                // by assumption: it is a missing shape marker.
-                "[role_config]\n",
-            ] {
-                let err = parse(bad).unwrap_err();
-                assert!(err.to_string().contains("role_config"), "{bad}: {err:?}");
-            }
-        }
-
-        #[test]
-        fn an_unknown_section_key_is_refused() {
-            let err = parse("[role_config]\nschema_version = 1\nshapes = []\n").unwrap_err();
-            assert!(err.to_string().contains("shapes"), "{err:?}");
-        }
-
-        #[test]
-        fn invalid_roles_fail_naming_the_role() {
-            // Unknown ceiling bits (bit 7 names no scope), an empty name,
-            // and inverted lifetime bounds each fail at parse time — the
-            // canonical validate() is the authority, surfaced with the
-            // role's name and code.
-            let ceiling = MANIFEST.replace("ceiling = 17", "ceiling = 128");
-            let err = parse(&ceiling).unwrap_err();
-            assert!(err.to_string().contains("bad_ceiling_bits"), "{err:?}");
-
-            let name = MANIFEST.replace("name = \"observer\"", "name = \"\"");
-            let err = parse(&name).unwrap_err();
-            assert!(err.to_string().contains("bad_name"), "{err:?}");
-
-            let bounds = MANIFEST
-                .replace("lifetime_min_secs = 900", "lifetime_min_secs = 7200")
-                .replace("lifetime_max_secs = 3600", "lifetime_max_secs = 1000");
-            let err = parse(&bounds).unwrap_err();
-            assert!(err.to_string().contains("bad_lifetime_bounds"), "{err:?}");
-            assert!(err.to_string().contains("observer"), "{err:?}");
-        }
-
-        #[test]
-        fn duplicate_role_names_are_refused() {
-            let doubled = format!(
-                "{MANIFEST}\n[[role_config.roles]]\nname = \"observer\"\nceiling = 7\nlifetime_min_secs = 900\nlifetime_max_secs = 900\n\n[role_config.roles.quota_class]\nbudget = {{ frames = 0, tool_calls = 0, program_invocations = 0 }}\n\n[role_config.roles.review]\nqueue_above_ceiling = false\ndigest_every_refusals = 0\n"
-            );
-            let err = parse(&doubled).unwrap_err();
-            assert!(err.to_string().contains("duplicate"), "{err:?}");
-            assert!(err.to_string().contains("observer"), "{err:?}");
-        }
-
-        #[test]
-        fn an_omitted_table_leaves_live_roles_alone() {
-            // No [role_config] table: a world holding roles drifts nothing.
-            let mut state = WorldState::default();
-            state.roles = starter_roles();
-            assert_eq!(
-                plan(&WorldManifest::default(), &state),
-                [] as [ApplyStep; 0]
-            );
-        }
-
-        #[test]
-        fn drift_plans_applies_converges_and_diffs() {
-            let manifest = parse(MANIFEST).unwrap();
-            let mut state = WorldState::default();
-            let steps = plan(&manifest, &state);
-            assert_eq!(steps.len(), 1, "{steps:?}");
-            assert_eq!(steps[0].kind(), "set_roles");
-            assert_eq!(diff(&manifest, &state), "~ roles [observer]\n");
-
-            assert_eq!(apply(&steps, &mut state).unwrap(), 1);
-            assert_eq!(state.roles, starter_roles()[..1]);
-            assert_eq!(plan(&manifest, &state), [] as [ApplyStep; 0]);
-            assert_eq!(diff(&manifest, &state), "no drift");
-        }
-
-        #[test]
-        fn a_reordered_table_with_identical_definitions_is_not_drift() {
-            let mut two = MANIFEST.to_owned();
-            two.push_str(
-                "\n[[role_config.roles]]\nname = \"participant\"\nceiling = 7\nlifetime_min_secs = 900\nlifetime_max_secs = 14400\n\n[role_config.roles.quota_class]\nbudget = { frames = 1, tool_calls = 1, program_invocations = 1 }\n\n[role_config.roles.review]\nqueue_above_ceiling = false\ndigest_every_refusals = 10\n",
-            );
-            let manifest = parse(&two).unwrap();
-            let mut state = WorldState::default();
-            state.roles = manifest
-                .role_config
-                .as_ref()
-                .unwrap()
-                .roles
-                .iter()
-                .rev()
-                .cloned()
-                .collect();
-            assert_eq!(
-                plan(&manifest, &state),
-                [] as [ApplyStep; 0],
-                "{:?}",
-                state.roles
-            );
-        }
-
-        #[test]
-        fn a_present_empty_table_clears_live_roles() {
-            // Present-but-empty is authoritative, like grants and ceiling:
-            // it declares the world holds no roles.
-            let manifest = parse("[role_config]\nschema_version = 1\n").unwrap();
-            assert_eq!(manifest.role_config.as_ref().unwrap().roles, Vec::new());
-            let mut state = WorldState::default();
-            state.roles = starter_roles();
-            let steps = plan(&manifest, &state);
-            assert_eq!(steps.len(), 1, "{steps:?}");
-            assert!(matches!(
-                &steps[0],
-                ApplyStep::SetRoles { roles } if roles.is_empty()
-            ));
-            assert_eq!(apply(&steps, &mut state).unwrap(), 1);
-            assert!(state.roles.is_empty());
-            assert_eq!(plan(&manifest, &state), [] as [ApplyStep; 0]);
-        }
-
-        #[test]
-        fn apply_rejects_duplicate_role_names_atomically() {
-            let mut state = WorldState::default();
-            let role = starter_roles().into_iter().next().unwrap();
-            let steps = [
-                ApplyStep::SetGrants {
-                    grants: vec!["time.now".to_owned()],
-                },
-                ApplyStep::SetRoles {
-                    roles: vec![role.clone(), role],
-                },
-            ];
-            let err = apply(&steps, &mut state).unwrap_err();
-            assert!(
-                err.to_string().contains("duplicate role name"),
-                "unexpected error: {err}"
-            );
-            assert!(
-                state.grants.is_empty() && state.roles.is_empty(),
-                "failed apply must leave caller state untouched"
-            );
-        }
-
-        #[test]
-        fn apply_rejects_install_module_with_both_hash_and_source_atomically() {
-            let mut state = WorldState::default();
-            let steps = [
-                ApplyStep::SetGrants {
-                    grants: vec!["time.now".to_owned()],
-                },
-                ApplyStep::InstallModule {
-                    hash: Some("abc123".to_owned()),
-                    source: Some(PathBuf::from("world.roc")),
-                    seed: 7,
-                },
-            ];
-            let err = apply(&steps, &mut state).unwrap_err();
-            assert!(
-                err.to_string().contains("mutually exclusive"),
-                "unexpected error: {err}"
-            );
-            assert!(
-                state.grants.is_empty() && state.module_hash.is_none(),
-                "failed apply must leave caller state untouched"
-            );
         }
     }
 }

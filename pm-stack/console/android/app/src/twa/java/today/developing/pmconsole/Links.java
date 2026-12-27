@@ -3,6 +3,7 @@ package today.developing.pmconsole;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import com.google.androidbrowserhelper.trusted.LauncherActivity;
 
 /** Where things are in the app, and how to open them from outside it. */
 final class Links {
@@ -13,16 +14,9 @@ final class Links {
 
     /** Open one screen of the app: "ask", "needs", "now", "next". */
     static Intent open(Context context, String screen) {
-        return open(context, screen, null);
-    }
-
-    /** Open a screen and hand the TWA the linked phone's non-secret id. */
-    static Intent open(Context context, String screen, String deviceId) {
-        Intent intent = new Intent(context, PmLauncherActivity.class);
+        Intent intent = new Intent(context, LauncherActivity.class);
         intent.setAction(Intent.ACTION_VIEW);
-        Uri.Builder url = Uri.parse(context.getString(R.string.console_url)).buildUpon();
-        if (deviceId != null && !deviceId.isEmpty()) url.appendQueryParameter("pm_device_id", deviceId);
-        intent.setData(url.fragment(screen).build());
+        intent.setData(Uri.parse(context.getString(R.string.console_url) + "#" + screen));
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         return intent;
     }

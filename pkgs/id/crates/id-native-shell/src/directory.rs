@@ -24,8 +24,8 @@ use std::time::Duration;
 
 use bevy::input::ButtonInput;
 use bevy::prelude::{
-    App, BackgroundColor, Color, Commands, Component, Entity, IntoScheduleConfigs, KeyCode, Local,
-    Node, Plugin, Query, Res, Resource, Startup, SystemSet, Text, Update, Val, With,
+    App, Commands, Component, Entity, IntoScheduleConfigs, KeyCode, Local, Node, Plugin, Query,
+    Res, Resource, Startup, SystemSet, Text, Update, With,
 };
 use serde_json::{Value, json};
 
@@ -159,24 +159,6 @@ impl DirectoryMarks {
         };
         marks.recent.truncate(MAX_RECENT_WORLDS);
         marks
-    }
-
-    /// Whether `name` is currently pinned.
-    #[must_use]
-    pub fn is_pinned(&self, name: &str) -> bool {
-        self.pinned.iter().any(|pinned| pinned == name)
-    }
-
-    /// Whether `name` is currently in the recent list.
-    #[must_use]
-    pub fn is_recent(&self, name: &str) -> bool {
-        self.recent.iter().any(|recent| recent == name)
-    }
-
-    /// Whether no worlds are pinned or recorded as recent.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.pinned.is_empty() && self.recent.is_empty()
     }
 }
 
@@ -345,24 +327,6 @@ impl WorldDirectory {
         self.entries.get(self.selected)
     }
 
-    /// Number of entries currently shown in the directory.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// Whether the directory currently has no entries.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    /// Zero-based row index of the current cursor position.
-    #[must_use]
-    pub const fn selected_index(&self) -> usize {
-        self.selected
-    }
-
     /// Move the cursor one entry up, stopping at the first entry.
     pub fn move_up(&mut self) {
         self.selected = self.selected.saturating_sub(1);
@@ -451,24 +415,6 @@ impl SessionRegistry {
     /// Every live session's world name, in sorted order.
     pub fn live(&self) -> impl Iterator<Item = &str> {
         self.live.iter().map(String::as_str)
-    }
-
-    /// Number of currently live world sessions.
-    #[must_use]
-    pub fn live_count(&self) -> usize {
-        self.live.len()
-    }
-
-    /// Whether no world sessions are currently live.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.live.is_empty()
-    }
-
-    /// Whether the user is currently in the directory (no foreground session).
-    #[must_use]
-    pub const fn in_directory(&self) -> bool {
-        self.foreground.is_none()
     }
 }
 
@@ -741,12 +687,6 @@ pub const fn key_code_to_directory_key(code: KeyCode) -> Option<DirectoryKey> {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DirectoryInputSystems;
 
-/// Share of the window reserved for the accessible world directory.
-pub const DIRECTORY_PANEL_PERCENT: f32 = 28.0;
-
-#[derive(Resource)]
-pub struct DirectoryPanelLayout;
-
 /// Marker for the root UI node the directory presenter owns.
 #[derive(Component)]
 struct DirectoryRoot;
@@ -779,24 +719,14 @@ impl Plugin for DirectoryPlugin {
     }
 }
 
-fn directory_root_node() -> Node {
-    Node {
-        position_type: bevy::prelude::PositionType::Absolute,
-        left: Val::Percent(0.0),
-        top: Val::Percent(0.0),
-        flex_direction: bevy::prelude::FlexDirection::Column,
-        width: Val::Percent(DIRECTORY_PANEL_PERCENT),
-        height: Val::Percent(100.0),
-        overflow: bevy::prelude::Overflow::clip(),
-        ..Default::default()
-    }
-}
-
 fn spawn_directory_root(mut commands: Commands<'_, '_>) {
     commands.spawn((
         DirectoryRoot,
-        directory_root_node(),
-        BackgroundColor(Color::srgb(0.08, 0.09, 0.12)),
+        Node {
+            flex_direction: bevy::prelude::FlexDirection::Column,
+            width: bevy::prelude::Val::Percent(100.0),
+            ..Default::default()
+        },
     ));
 }
 
@@ -817,8 +747,8 @@ fn directory_keyboard(
 }
 
 /// Rebuild the directory rows when the rendered table changes.
-/// The directory stays visible as the left panel in session focus;
-/// shell presenters occupy the disjoint right panel.
+/// In session focus the directory renders nothing: the session's
+/// own presenters own the window.
 #[allow(clippy::needless_pass_by_value)]
 fn rebuild_directory_rows(
     directory: bevy::prelude::Res<'_, DirectoryApp>,
@@ -827,7 +757,10 @@ fn rebuild_directory_rows(
     rows: Query<'_, '_, Entity, With<DirectoryRow>>,
     mut commands: Commands<'_, '_>,
 ) {
-    let table = Some(directory.text_table());
+    let table = match directory.focus {
+        DirectoryFocus::Directory => Some(directory.text_table()),
+        DirectoryFocus::Session => None,
+    };
     if table == *last_table {
         return;
     }
@@ -860,49 +793,6 @@ pub fn headless_app() -> App {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn directory_session_layout_has_disjoint_panels_and_preserves_sessions() {
-        let directory = directory_root_node();
-        let session = crate::render::screen_root_node(true);
-        let percent = |value: Val| match value {
-            Val::Percent(value) => Some(value),
-            _ => None,
-        };
-        let directory_left_percent = percent(directory.left).unwrap();
-        let directory_width_percent = percent(directory.width).unwrap();
-        let session_left_percent = percent(session.left).unwrap();
-        let session_width_percent = percent(session.width).unwrap();
-
-        for width in [640.0, 1280.0] {
-            let directory_right =
-                width * (directory_left_percent + directory_width_percent) / 100.0;
-            let session_left = width * session_left_percent / 100.0;
-            let session_right = width * (session_left_percent + session_width_percent) / 100.0;
-            // Oracle: actual Bevy root-node styles stay in the viewport,
-            // share one edge, and have no positive-area overlap.
-            assert_eq!(directory_left_percent, 0.0);
-            assert_eq!(percent(directory.top).unwrap(), 0.0);
-            assert_eq!(percent(directory.height).unwrap(), 100.0);
-            assert_eq!(directory_right, session_left);
-            assert_eq!(session_right, width);
-            assert_eq!(percent(session.top).unwrap(), 0.0);
-            assert_eq!(percent(session.height).unwrap(), 100.0);
-            assert!(directory_right > 0.0);
-            assert!(session_right > session_left);
-        }
-        assert_eq!(
-            percent(crate::render::screen_root_node(false).width).unwrap(),
-            100.0
-        );
-
-        let mut registry = SessionRegistry::default();
-        assert!(registry.enter("lobby"));
-        assert!(registry.enter("annex"));
-        registry.leave();
-        assert!(registry.is_live("lobby"));
-        assert!(registry.is_live("annex"));
-    }
 
     fn listing() -> Vec<(String, bool, usize)> {
         vec![
@@ -1378,184 +1268,28 @@ mod tests {
         assert!(app.registry.is_live("lobby"));
     }
 
-    fn rendered_rows(app: &mut App) -> Vec<String> {
-        let mut query = app.world_mut().query::<(&DirectoryRow, &Text)>();
-        query
-            .iter(app.world())
-            .map(|(_, text)| text.0.clone())
-            .collect()
-    }
-
     #[test]
-    fn headless_plugin_renders_the_table_beside_the_session() {
+    fn headless_plugin_renders_the_table_and_hides_it_in_session() {
         let mut app = headless_app();
         app.world_mut()
             .resource_mut::<DirectoryApp>()
             .set_listing("lobby", &listing());
         app.update();
+        let mut query = app.world_mut().query::<(&DirectoryRow, &Text)>();
+        let rows: Vec<String> = query
+            .iter(app.world())
+            .map(|(_, text)| text.0.clone())
+            .collect();
         // Oracle: the graphical rows are exactly the accessible
         // table's lines, in order.
         let table = app.world().resource::<DirectoryApp>().text_table();
-        assert_eq!(
-            rendered_rows(&mut app),
-            table.lines().map(str::to_string).collect::<Vec<_>>()
-        );
-        // Composition (#15790): entering a session keeps the
-        // directory visible as the left panel beside the session,
-        // still rendering exactly the accessible table — now with
-        // the entered world marked as in session.
+        assert_eq!(rows, table.lines().map(str::to_string).collect::<Vec<_>>());
+        // Entering a session hides the directory rows.
         app.world_mut()
             .resource_mut::<DirectoryApp>()
             .handle_key(DirectoryKey::Activate);
         app.update();
-        let table = app.world().resource::<DirectoryApp>().text_table();
-        let rows = rendered_rows(&mut app);
-        assert_eq!(rows, table.lines().map(str::to_string).collect::<Vec<_>>());
-        assert!(
-            rows.iter().any(|row| row.contains("(in session)")),
-            "rows: {rows:?}"
-        );
-        // Leaving back to the directory keeps the same parity.
-        app.world_mut()
-            .resource_mut::<DirectoryApp>()
-            .handle_key(DirectoryKey::Leave);
-        app.update();
-        let table = app.world().resource::<DirectoryApp>().text_table();
-        assert_eq!(
-            rendered_rows(&mut app),
-            table.lines().map(str::to_string).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn headless_plugin_keyboard_navigates_the_composed_panels() {
-        let mut app = headless_app();
-        app.insert_resource(ButtonInput::<KeyCode>::default());
-        app.world_mut()
-            .resource_mut::<DirectoryApp>()
-            .set_listing("lobby", &listing());
-        app.update();
-        // Drive the plugin through Bevy's ButtonInput, the way
-        // the binary's window does: one frame with the key in the
-        // just-pressed set, then a quiet frame (a fresh resource
-        // per frame stands in for the input clearing
-        // MinimalPlugins does not run; the quiet frame lets the
-        // row rebuild settle regardless of system order).
-        fn press(app: &mut App, code: KeyCode) {
-            let mut input = ButtonInput::<KeyCode>::default();
-            input.press(code);
-            app.insert_resource(input);
-            app.update();
-            app.insert_resource(ButtonInput::<KeyCode>::default());
-            app.update();
-        }
-        // The cursor starts on the default world (lobby); Down
-        // moves it to workshop, and the rendered cursor row
-        // follows the model.
-        press(&mut app, KeyCode::ArrowDown);
-        let directory = app.world().resource::<DirectoryApp>();
-        assert_eq!(
-            directory.directory().unwrap().selected().unwrap().name,
-            "workshop"
-        );
-        let rows = rendered_rows(&mut app);
-        assert!(
-            rows.iter()
-                .any(|row| row.starts_with('>') && row.contains("workshop")),
-            "rows: {rows:?}"
-        );
-        press(&mut app, KeyCode::ArrowUp);
-        let directory = app.world().resource::<DirectoryApp>();
-        assert_eq!(
-            directory.directory().unwrap().selected().unwrap().name,
-            "lobby"
-        );
-        // Enter opens the selected world: focus switches to the
-        // session, the EnterWorld effect is queued, and the
-        // directory rows stay rendered beside the session.
-        press(&mut app, KeyCode::Enter);
-        {
-            let mut directory = app.world_mut().resource_mut::<DirectoryApp>();
-            assert_eq!(directory.focus, DirectoryFocus::Session);
-            assert_eq!(
-                directory.take_effects(),
-                vec![
-                    DirectoryEffect::MarksChanged,
-                    DirectoryEffect::EnterWorld("lobby".to_string()),
-                ]
-            );
-        }
-        let rows = rendered_rows(&mut app);
-        assert!(
-            rows.iter().any(|row| row.contains("(in session)")),
-            "rows: {rows:?}"
-        );
-        // In session focus an arrow key is the session's, not the
-        // directory's: the cursor does not move.
-        press(&mut app, KeyCode::ArrowDown);
-        let directory = app.world().resource::<DirectoryApp>();
-        assert_eq!(directory.focus, DirectoryFocus::Session);
-        assert_eq!(
-            directory.directory().unwrap().selected().unwrap().name,
-            "lobby"
-        );
-        // Esc returns to the directory with the session still
-        // live, and navigation works again. Entering lobby made
-        // it the recent row on top, so Down lands on annex, the
-        // next row.
-        press(&mut app, KeyCode::Escape);
-        let directory = app.world().resource::<DirectoryApp>();
-        assert_eq!(directory.focus, DirectoryFocus::Directory);
-        assert!(directory.registry.is_live("lobby"));
-        press(&mut app, KeyCode::ArrowDown);
-        let directory = app.world().resource::<DirectoryApp>();
-        assert_eq!(
-            directory.directory().unwrap().selected().unwrap().name,
-            "annex"
-        );
-    }
-
-    #[test]
-    fn marks_directory_and_registry_query_helpers_reflect_state() {
-        let mut marks = DirectoryMarks::default();
-        assert!(marks.is_empty());
-        assert!(!marks.is_pinned("lobby"));
-        assert!(!marks.is_recent("lobby"));
-
-        assert!(marks.toggle_pin("lobby"));
-        marks.touch_recent("workshop");
-        assert!(!marks.is_empty());
-        assert!(marks.is_pinned("lobby"));
-        assert!(marks.is_recent("workshop"));
-
-        let empty_dir = WorldDirectory::from_listing("lobby", &[], &marks);
-        assert!(empty_dir.is_empty());
-        assert_eq!(empty_dir.len(), 0);
-        assert_eq!(empty_dir.selected_index(), 0);
-
-        let mut dir = WorldDirectory::from_listing("lobby", &listing(), &marks);
-        assert!(!dir.is_empty());
-        assert_eq!(dir.len(), listing().len());
-        assert_eq!(dir.selected_index(), 0);
-        dir.move_down();
-        assert_eq!(dir.selected_index(), 1);
-
-        let mut registry = SessionRegistry::default();
-        assert!(registry.is_empty());
-        assert_eq!(registry.live_count(), 0);
-        assert!(registry.in_directory());
-
-        assert!(registry.enter("lobby"));
-        assert!(!registry.is_empty());
-        assert_eq!(registry.live_count(), 1);
-        assert!(!registry.in_directory());
-
-        registry.leave();
-        assert_eq!(registry.live_count(), 1);
-        assert!(registry.in_directory());
-
-        assert!(registry.close("lobby"));
-        assert!(registry.is_empty());
-        assert!(registry.in_directory());
+        let mut query = app.world_mut().query::<(&DirectoryRow, &Text)>();
+        assert_eq!(query.iter(app.world()).count(), 0);
     }
 }

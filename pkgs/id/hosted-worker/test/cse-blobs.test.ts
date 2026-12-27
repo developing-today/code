@@ -12,7 +12,6 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { UserDO, HDR_BINDING, HDR_CSE, HDR_JURISDICTION, HDR_ROUTED, blobObjectKey } from "../src/user-do.ts";
 import worker from "../src/worker.ts";
-import { HDR_BLOB_HOLDER } from "../src/blob-holder-do.ts";
 
 const A = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -68,7 +67,7 @@ function makeDO(name: string, bucket: ReturnType<typeof fakeBucket>) {
     storage: { sql: fakeSql() },
     blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
   };
-  return new UserDO(state as never, { BLOBS_US: bucket } as never);
+  return new UserDO(state as never, { BLOBS: bucket } as never);
 }
 
 function routed(path: string, binding: string, cse: string | null = null, init: RequestInit = {}): Request {
@@ -113,11 +112,7 @@ test("client-encrypted blobs dedupe only per user (§5.1/§7 oracle)", async () 
   assert.ok(bucket.objects.has(`cse/${B}/${hash}`));
 
   const putA2 = await doA.fetch(routed("/v1/blobs", A, "1", { method: "PUT", body: bytes }));
-  assert.equal(
-    ((await putA2.json()) as { deduped: boolean }).deduped,
-    true,
-    "A's own re-upload dedupes within A's scope",
-  );
+  assert.equal(((await putA2.json()) as { deduped: boolean }).deduped, true, "A's own re-upload dedupes within A's scope");
   assert.equal(bucket.objects.size, 2);
 
   assert.equal((await doA.fetch(routed("/v1/blobs/" + hash, A, "1"))).status, 200);
@@ -139,53 +134,6 @@ test("plaintext and client-encrypted copies of identical bytes are separate obje
   assert.ok(bucket.objects.has(`cse/${B}/${hash}`), "the encrypted copy is binding-scoped");
   assert.equal((await doA.fetch(routed("/v1/blobs/" + hash, A, "0"))).status, 200);
   assert.equal((await doB.fetch(routed("/v1/blobs/" + hash, B, "1"))).status, 200);
-});
-
-test("deleting a client-encrypted blob reclaims its binding-scoped bytes (#22238)", async () => {
-  const bucket = fakeBucket();
-  const doA = makeDO(A, bucket);
-  const doB = makeDO(B, bucket);
-  const bytes = new TextEncoder().encode("ciphertext to reclaim");
-  const hash = await sha256Hex(bytes);
-  await doA.fetch(routed("/v1/blobs", A, "1", { method: "PUT", body: bytes }));
-  await doB.fetch(routed("/v1/blobs", B, "1", { method: "PUT", body: bytes }));
-  assert.equal(bucket.objects.size, 2);
-
-  const del = await doA.fetch(routed("/v1/blobs/" + hash, A, "1", { method: "DELETE" }));
-  assert.equal(del.status, 200);
-  assert.deepEqual(await del.json(), { hash, deleted: true, reclaimed: true });
-  assert.ok(!bucket.objects.has(`cse/${A}/${hash}`), "A's binding-scoped object is gone");
-  assert.ok(bucket.objects.has(`cse/${B}/${hash}`), "B's identical ciphertext is untouched");
-  assert.equal((await doA.fetch(routed("/v1/blobs/" + hash, A, "1"))).status, 404);
-  assert.equal((await doB.fetch(routed("/v1/blobs/" + hash, B, "1"))).status, 200);
-
-  // A re-upload after the delete stores the bytes again and reads back.
-  const again = await doA.fetch(routed("/v1/blobs", A, "1", { method: "PUT", body: bytes }));
-  assert.equal(((await again.json()) as { deduped: boolean }).deduped, false);
-  assert.ok(bucket.objects.has(`cse/${A}/${hash}`));
-  assert.equal((await doA.fetch(routed("/v1/blobs/" + hash, A, "1"))).status, 200);
-});
-
-test("plaintext deletes leave shared bytes for GC; a failed R2 delete is reported, not fatal", async () => {
-  const bucket = fakeBucket();
-  const doA = makeDO(A, bucket);
-  const bytes = new TextEncoder().encode("plaintext stays");
-  const hash = await sha256Hex(bytes);
-  await doA.fetch(routed("/v1/blobs", A, "0", { method: "PUT", body: bytes }));
-  const del = await doA.fetch(routed("/v1/blobs/" + hash, A, "0", { method: "DELETE" }));
-  assert.deepEqual(await del.json(), { hash, deleted: true, reclaimed: false });
-  assert.ok(bucket.objects.has(hash), "plaintext bytes may be shared, so delete never removes them");
-
-  const failing = fakeBucket();
-  failing.delete = async () => {
-    throw new Error("r2 unavailable");
-  };
-  const doC = makeDO(A, failing);
-  await doC.fetch(routed("/v1/blobs", A, "1", { method: "PUT", body: bytes }));
-  const failed = await doC.fetch(routed("/v1/blobs/" + hash, A, "1", { method: "DELETE" }));
-  assert.equal(failed.status, 200);
-  assert.deepEqual(await failed.json(), { hash, deleted: true, reclaimed: false });
-  assert.equal((await doC.fetch(routed("/v1/blobs/" + hash, A, "1"))).status, 404, "the reference is gone either way");
 });
 
 test("the bound CSE choice is immutable identity; an absent context keeps the bound choice", async () => {
@@ -235,22 +183,14 @@ test("state and export report the bound CSE choice", async () => {
 
 // --- the front door: caller context in, client copies stripped ---
 
-// The authenticated caller for binding A (#15479): front() presents
-// this token; the record names no CSE choice unless a test says so.
-const CALLER_TOKEN = "cse-test-caller";
-const CALLERS_NO_CSE = JSON.stringify([{ token: CALLER_TOKEN, bindingId: A, jurisdiction: "us" }]);
-const CALLERS_WITH_CSE = JSON.stringify([
-  { token: CALLER_TOKEN, bindingId: A, jurisdiction: "us", clientSideEncryption: true },
-]);
-
-function makeFrontEnv(bucket: ReturnType<typeof fakeBucket>, callers: string = CALLERS_NO_CSE) {
+function makeFrontEnv(bucket: ReturnType<typeof fakeBucket>) {
   const userDO = new UserDO(
     {
       id: { name: A },
       storage: { sql: fakeSql() },
       blockConcurrencyWhile: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
     } as never,
-    { BLOBS_US: bucket } as never,
+    { BLOBS: bucket } as never,
   );
   const ns = {
     jurisdiction() {
@@ -263,59 +203,35 @@ function makeFrontEnv(bucket: ReturnType<typeof fakeBucket>, callers: string = C
       return { fetch: (r: Request) => userDO.fetch(r) };
     },
   };
-  const TENANCY_DB = {
-    prepare() {
-      return {
-        bind(bindingId: string) {
-          return {
-            async first() {
-              return { binding_id: bindingId, binding_status: "active", account_state: "active" };
-            },
-          };
-        },
-      };
-    },
-  };
-  return { USERS: ns, TENANCY_DB, FRONT_DOOR_CALLERS: callers };
+  return { USERS: ns };
 }
 
 function front(path: string, init: RequestInit = {}): Request {
   const headers = new Headers(init.headers);
   headers.set("x-binding-id", A);
   headers.set("x-jurisdiction", "us");
-  headers.set("authorization", `Bearer ${CALLER_TOKEN}`);
   return new Request("https://hosted.example" + path, { ...init, headers });
 }
 
-test("front door forwards the caller's CSE context to the DO", async () => {
+test("front door refuses caller CSE context at the edge with client binding (#15479)", async () => {
   const bucket = fakeBucket();
-  // The CSE choice now resolves from the authenticated caller record
-  // (#15479), not from a client header.
-  const env = makeFrontEnv(bucket, CALLERS_WITH_CSE);
-  const res = await worker.fetch(front("/v1/state"), env as never);
-  assert.equal(res.status, 200);
-  assert.equal(((await res.json()) as { client_side_encryption: boolean }).client_side_encryption, true);
+  const env = makeFrontEnv(bucket);
+  // #15479: no authenticated internal caller exists yet (its
+  // registry is #15480), so any client-supplied binding context is
+  // refused before CSE forwarding runs. DO-direct tests above keep
+  // the CSE threading oracle; the front door proves refusal only.
+  const res = await worker.fetch(front("/v1/state", { headers: { "x-client-side-encryption": "1" } }), env as never);
+  assert.equal(res.status, 401);
+  assert.equal(((await res.json()) as { error: string }).error, "client_binding_refused");
 });
 
-test("front door strips a client-supplied internal CSE header", async () => {
+test("front door refuses a client-supplied internal CSE header at the edge", async () => {
   const bucket = fakeBucket();
   const env = makeFrontEnv(bucket);
   // The internal header name, supplied directly by the client with
-  // no caller context: it must not reach the DO as context.
+  // no caller context: refused at the edge like any client binding
+  // context — it never reaches the DO as context.
   const res = await worker.fetch(front("/v1/state", { headers: { [HDR_CSE]: "1" } }), env as never);
-  assert.equal(res.status, 200);
-  assert.equal(
-    ((await res.json()) as { client_side_encryption: boolean }).client_side_encryption,
-    false,
-    "a client cannot turn on CSE scoping by naming the internal header",
-  );
-});
-
-test("front door strips a client-supplied blob holder header (#29536)", async () => {
-  const env = makeFrontEnv(fakeBucket());
-  const res = await worker.fetch(
-    front("/v1/blob-holders/sync", { method: "POST", headers: { [HDR_BLOB_HOLDER]: "1" } }),
-    env as never,
-  );
-  assert.equal(res.status, 404, "the holder sync route is unreachable through the front door");
+  assert.equal(res.status, 401);
+  assert.equal(((await res.json()) as { error: string }).error, "client_binding_refused");
 });

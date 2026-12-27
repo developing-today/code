@@ -115,8 +115,8 @@ The owner's own tooling skips the OAuth flow with a single static
 bearer token, compared in constant time. Its canonical value lives in
 fleet secrets under the name `desktop-commander.machine-bearer`; the
 Worker receives it as the per-version secret `MACHINE_BEARER`, staged
-by the automatic release workflow from the GitHub environment secret of
-the same name. `fleet commander` resolves it by that fleet-secret name at call
+by the publish workflow from the GitHub environment secret of the same
+name. `fleet commander` resolves it by that fleet-secret name at call
 time and never stores it.
 
 ## Configuration and secrets reference
@@ -127,29 +127,28 @@ half.
 
 ### Worker configuration (`pkgs/desktop-commander/worker/wrangler.toml`)
 
-| Setting                         | Value                                                              | Meaning                                                                                              |
-| ------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| Worker name                     | `desktop-commander`                                                | The Worker that holds the public door.                                                               |
-| `workers_dev`                   | `false`                                                            | No `workers.dev` door; the custom domain is the only door.                                           |
-| Route                           | `commander.security.cab`                                           | From `worker/config.json`: the Worker's custom domain.                                               |
-| `BRIDGE_BASE` (var)             | `https://commander-link.security.cab`                              | The bridge door the Worker proxies to.                                                               |
-| `ACCESS_TEAM_DOMAIN` (var)      | `snowy-sun-58a9.cloudflareaccess.com`                              | The Access team domain hosting the JWKS the Worker verifies `/authorize` JWTs against.               |
-| `ACCESS_AUD` (var)              | `c6ddf0a5c0ba8742c0a3c74d12495bf5c4fe9bf6f01f604d62583cb2ed353879` | Audience of the Access app scoped to `/authorize`.                                                   |
-| `VERSION` (var)                 | `unknown` (stamped with `GITHUB_SHA` per deploy)                   | Deployed commit returned by `GET /version` (#15793 criterion 1); stamped via `cloudflare.config.ts`. |
-| `OAUTH_KV` (KV binding)         | namespace id `ea675d3c7d5b4f3b9f1cecae82e57d1b`                    | OAuth clients, codes and tokens, keyed by SHA-256 as described above.                                |
-| `ACCESS_CLIENT_ID` (secret)     | —                                                                  | Bridge-door service token id, uploaded per version at publish time.                                  |
-| `ACCESS_CLIENT_SECRET` (secret) | —                                                                  | Bridge-door service token secret, uploaded per version at publish time.                              |
-| `MACHINE_BEARER` (secret)       | —                                                                  | The machine bearer for `/mcp`, uploaded per version at publish time.                                 |
+| Setting                         | Value                                                              | Meaning                                                                                |
+| ------------------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Worker name                     | `desktop-commander`                                                | The Worker that holds the public door.                                                 |
+| `workers_dev`                   | `false`                                                            | No `workers.dev` door; the custom domain is the only door.                             |
+| Route                           | `commander.security.cab`                                           | From `worker/config.json`: the Worker's custom domain.                                 |
+| `BRIDGE_BASE` (var)             | `https://commander-link.security.cab`                              | The bridge door the Worker proxies to.                                                 |
+| `ACCESS_TEAM_DOMAIN` (var)      | `snowy-sun-58a9.cloudflareaccess.com`                              | The Access team domain hosting the JWKS the Worker verifies `/authorize` JWTs against. |
+| `ACCESS_AUD` (var)              | `c6ddf0a5c0ba8742c0a3c74d12495bf5c4fe9bf6f01f604d62583cb2ed353879` | Audience of the Access app scoped to `/authorize`.                                     |
+| `OAUTH_KV` (KV binding)         | namespace id `ea675d3c7d5b4f3b9f1cecae82e57d1b`                    | OAuth clients, codes and tokens, keyed by SHA-256 as described above.                  |
+| `ACCESS_CLIENT_ID` (secret)     | —                                                                  | Bridge-door service token id, uploaded per version at publish time.                    |
+| `ACCESS_CLIENT_SECRET` (secret) | —                                                                  | Bridge-door service token secret, uploaded per version at publish time.                |
+| `MACHINE_BEARER` (secret)       | —                                                                  | The machine bearer for `/mcp`, uploaded per version at publish time.                   |
 
 ### Secrets, by name only
 
-| Name                                                                                                            | Store                                             | Used by                                                                                                                                                                                                     |
-| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `cloudflare.access.desktop-commander-link-client-id` / `cloudflare.access.desktop-commander-link-client-secret` | fleet secrets                                     | The bridge-door service token the Worker presents.                                                                                                                                                          |
-| `desktop-commander.machine-bearer`                                                                              | fleet secrets                                     | The `/mcp` machine bearer; `fleet commander` resolves it from the provisioned file a dispatched job exports as `FLEET_COMMANDER_BEARER_FILE` (dezren39/fleet#128), or by this name from the secrets broker. |
-| `cloudflare.api-token-desktop-commander-worker`                                                                 | fleet secrets                                     | The scoped Cloudflare deploy token for the publish workflow.                                                                                                                                                |
-| `cloudflare.access.desktop-commander-client-id` / `cloudflare.access.desktop-commander-client-secret`           | fleet secrets                                     | The retired public-door service token pair. Kept in the vault; nothing accepts it at the public door any more.                                                                                              |
-| `DESKTOP_COMMANDER_WORKER_CF_TOKEN`, `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` | GitHub environment `desktop-commander-production` | The publish workflow's copies of the deploy token, the bridge-door token, and the machine bearer, uploaded to each Worker version as its secrets.                                                           |
+| Name                                                                                                            | Store                                             | Used by                                                                                                                                           |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cloudflare.access.desktop-commander-link-client-id` / `cloudflare.access.desktop-commander-link-client-secret` | fleet secrets                                     | The bridge-door service token the Worker presents.                                                                                                |
+| `desktop-commander.machine-bearer`                                                                              | fleet secrets                                     | The `/mcp` machine bearer; `fleet commander` resolves it by this name.                                                                            |
+| `cloudflare.api-token-desktop-commander-worker`                                                                 | fleet secrets                                     | The scoped Cloudflare deploy token for the publish workflow.                                                                                      |
+| `cloudflare.access.desktop-commander-client-id` / `cloudflare.access.desktop-commander-client-secret`           | fleet secrets                                     | The retired public-door service token pair. Kept in the vault; nothing accepts it at the public door any more.                                    |
+| `DESKTOP_COMMANDER_WORKER_CF_TOKEN`, `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` | GitHub environment `desktop-commander-production` | The publish workflow's copies of the deploy token, the bridge-door token, and the machine bearer, uploaded to each Worker version as its secrets. |
 
 ### Laptop configuration (`home/common/default.nix`)
 
@@ -159,12 +158,10 @@ half.
 8931 --host 127.0.0.1 --stateful --healthEndpoint /healthz`, restart
   on failure. Its start script exports the real user PATH first,
   because the wrapped server exists to run the user's commands.
-- The vendor device agent (`desktop-commander-remote.service`, running
-  `desktop-commander remote`) is stood down: after the self-hosted
-  endpoint soaked (#13404 step 2) its unit was removed from
-  `home/common/default.nix`. The bridge above is the only Desktop
-  Commander unit. The way back is to re-add the unit and re-pair the
-  device at mcp.desktopcommander.app.
+- `desktop-commander-remote.service` (systemd user unit): the vendor
+  device agent (`desktop-commander remote`). It stays running until the
+  self-hosted endpoint is stood down as a separate recorded step; the
+  two paths coexist deliberately.
 
 ## Failure shapes
 
@@ -173,9 +170,8 @@ half.
 | `401 {"error":"unauthorized"}` from `/mcp`, with a `WWW-Authenticate: Bearer resource_metadata="https://commander.security.cab/.well-known/oauth-protected-resource"` header | Public door                     | No bearer, an expired OAuth access token (1 hour), a revoked token, or a wrong machine bearer. The header is the signal that sends hosted clients into the OAuth flow; header-capable clients should check the machine bearer's fleet-secret name resolves.                                                                                              |
 | A redirect to a Cloudflare Access login at `/authorize`                                                                                                                      | Public door, approval path only | Expected for anyone who is not the owner: only the owner's Google identity passes, and the Worker re-verifies the Access JWT (signature, audience, owner email) before rendering the page. A login wall at `/mcp` itself is **not** this shape — `/mcp` is not behind Access any more; if a client reports one, it is holding a pre-OAuth configuration. |
 | `500 {"error":"bridge credentials are not configured"}` from `/mcp`                                                                                                          | Public door                     | The live Worker version was uploaded without its `ACCESS_CLIENT_ID` / `ACCESS_CLIENT_SECRET` version secrets. Re-run the publish/promote pipeline so the version carries them.                                                                                                                                                                           |
-| `421 {"error":"misdirected request"}`                                                                                                                                        | Public door                     | Origin admission check (`url.origin !== ISSUER`) failed before route handling or any KV/upstream work; rejects alias hostnames using the request URL origin rather than caller-controlled `Host`/forwarding headers.                                                                                                                                     |
-| `404 {"error":"not found"}`                                                                                                                                                  | Public door                     | A path other than `/mcp`, `/version`, `/healthz` and the OAuth surface on `https://commander.security.cab`.                                                                                                                                                                                                                                              |
-| `405 {"error":"method not allowed"}`                                                                                                                                         | Public door                     | A non-GET to `/version`, a non-POST to `/register` or `/token`, or a method other than GET/POST to `/authorize`.                                                                                                                                                                                                                                         |
+| `404 {"error":"not found"}`                                                                                                                                                  | Public door                     | A path other than `/mcp`, `/healthz` and the OAuth surface. A wrong hostname (for example the `workers.dev` address) lands here or nowhere — `workers_dev` is off.                                                                                                                                                                                       |
+| `405 {"error":"method not allowed"}`                                                                                                                                         | Public door                     | A non-POST to `/register` or `/token`, or a method other than GET/POST to `/authorize`.                                                                                                                                                                                                                                                                  |
 | An Access refusal or 403 between the Worker and the bridge door                                                                                                              | Bridge door                     | The bridge-door service token is wrong, rotated without re-publishing the Worker version, or the Access app's service-token policy changed. The token's fleet-secret names are the `desktop-commander-link` pair above.                                                                                                                                  |
 | The Worker answers, the bridge door passes, but calls time out or 502                                                                                                        | Tunnel or laptop                | The sandbox-link tunnel is down, or the laptop half is stopped: check `systemctl --user status desktop-commander-bridge` and the gateway's own `http://127.0.0.1:8931/healthz` on the laptop.                                                                                                                                                            |
 | MCP session errors mid-stream (lost `Mcp-Session-Id`, cut SSE)                                                                                                               | Laptop gateway                  | The gateway runs stateful sessions; a unit restart drops every live session. Clients reconnect and re-initialize.                                                                                                                                                                                                                                        |
@@ -183,32 +179,28 @@ half.
 
 ## Operations
 
-- **Health and version:** `GET https://commander.security.cab/healthz`
-  answers `{"ok":true,"service":"desktop-commander"}` and
-  `GET https://commander.security.cab/version` answers
-  `{"ok":true,"service":"desktop-commander","version":"<sha|unknown>"}`
-  (#15793 criterion 1), both unauthenticated — they prove the Worker
-  answers and report the stamped commit, nothing about the hops behind
-  it. End-to-end health is an MCP `initialize` + `tools/list` against
-  `/mcp` with a valid bearer (`fleet commander health` does exactly
-  this through the whole chain), and the laptop-local check is the
-  gateway's `http://127.0.0.1:8931/healthz`.
-- **Deploys** run through `.github/workflows/desktop-commander-auto-release.yml`
-  (replacing the earlier manual publish/promote workflow pair):
-  - **Automatic deploy:** triggers on pushes to `main` touching
-    `pkgs/desktop-commander/worker/**`,
-    `.github/scripts/cf-worker-version-release.sh`,
-    `.github/scripts/record-worker-deploy.sh`, or the workflow itself,
-    stamping `VERSION` with `GITHUB_SHA` and uploading the per-version
-    secrets from the `desktop-commander-production` environment.
-  - **Manual deploy or rollback:** `workflow_dispatch` accepts
-    `operation` (`deploy` or `rollback`), `version_id` (required for
-    rollback), and `confirm_action`.
-  - **Tests:** `.github/workflows/desktop-commander-worker-tests.yml`
-    runs the Worker test suites (`pkgs/desktop-commander/worker/test/`
-    — `proxy`, `oauth`, `origin`, `promote`, `release-version`, and
-    `version`) and typecheck on pushes to `main` touching the Worker
-    directory.
+- **Health:** `GET https://commander.security.cab/healthz` answers
+  `{"ok":true,"service":"desktop-commander"}` with no token — it proves
+  the Worker answers, nothing about the hops behind it. End-to-end
+  health is an MCP `initialize` + `tools/list` against `/mcp` with a
+  valid bearer (`fleet commander health` does exactly this through the
+  whole chain), and the laptop-local check is the gateway's
+  `http://127.0.0.1:8931/healthz`.
+- **Deploys** are Cloudflare version deployments from GitHub Actions,
+  modeled on the id-mail publisher/promoter pair:
+  1. **Publish** (`desktop-commander-worker-publish.yml`, manual
+     dispatch on `main`, `confirm_upload`): runs the Worker's tests
+     (`pkgs/desktop-commander/worker/test/` — proxy, OAuth and promote
+     suites), a credential-free dry run, then uploads a new version
+     with its secrets file. Uploading changes no traffic. The run emits
+     a provenance artifact naming the exact version, tag and baseline.
+  2. **Promote** (`desktop-commander-worker-promote.yml`, manual
+     dispatch with the publish run id and attempt, `confirm_promotion`):
+     verifies the run was a successful manual publish on `main`, checks
+     the live deployment still matches the manifest baseline, then
+     creates a deployment with exactly that version at 100%.
+     Tests (`desktop-commander-worker-tests.yml`) also run on pushes and
+     PRs touching the Worker directory.
 - **Token rotation:** rotate the bridge-door service token or the
   machine bearer in fleet secrets / the `desktop-commander-production`
   environment, then publish and promote a new Worker version — version
@@ -219,10 +211,9 @@ half.
 - **Revoking a hosted client:** delete its `at:<hash>` / `rt:<hash>`
   entries (and its `client:` record) from the `OAUTH_KV` namespace.
   There is no admin UI; the namespace is the record.
-- **The vendor agent stand-down** (#13404 step 2) removed the
-  `desktop-commander-remote` unit from `home/common/default.nix` once the
-  self-hosted door soaked. The unit's own device session at
-  `~/.desktop-commander-device/device.json` is left in place.
+- **The vendor agent stand-down** is a separate recorded step on
+  #13404, deliberately not part of any deploy: `desktop-commander-remote`
+  keeps running alongside the self-hosted door until it is taken.
 
 ## Related items: priorities and dependencies
 

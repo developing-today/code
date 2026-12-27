@@ -13,14 +13,21 @@
 // itself. What the tick does around those OpenCode reads:
 //
 //   1. The OpenDesign session keeper (src/opendesign-renewal.ts,
-//      Drew's 2026-11-05 provider browser-auth auto-renewal rule) runs
-//      only when the provider-only OpenCode server answer is unavailable,
-//      to maintain the legacy credential needed by the CLI rollout
-//      fallback. It renews the managed Better Auth session, records its
-//      horizon in opendesign-renewal.json, and alerts while days remain
-//      if renewal cannot complete. It is never a quota source; a keeper
-//      error never fails the tick. Once the server answers, the
-//      OpenChamber managed-store keeper is skipped entirely.
+//      Drew's 2026-11-05 provider browser-auth auto-renewal rule):
+//      OpenDesign's quota function rides on a Better Auth session in
+//      a managed credential store (the one credential in the system
+//      that is a browser session rather than a token). Before the
+//      subcommand runs each tick, the keeper reads the stored
+//      session (authenticated reads slide its expiry), records the
+//      horizon in opendesign-renewal.json beside quota-current.json,
+//      re-captures the cookie from the standing laptop Helium over
+//      CDP when the stored session fails or its horizon runs low
+//      (validating the candidate before it is stored), and raises an
+//      alert in that state file while days remain when renewal
+//      cannot complete. The keeper maintains a CREDENTIAL; it is not
+//      a quota source. Fail-soft: a keeper error never fails the tick.
+//      (Its credential-store accessors live in the OpenChamber lib
+//      the store was born in — store plumbing, not a reading path.)
 //   1b. The Meta session keeper (src/meta-renewal.ts, same rule,
 //      Drew's Meta answer meta-auth-keeper-6120): the provider owns
 //      the credential — the keeper captures the dev.meta.ai session
@@ -35,14 +42,12 @@
 //      the OpenDesign keeper.
 //   2. The subcommand, twice: the configured listing
 //      (`opencode quota --json`) and the explicit ask
-//      (`opencode quota --json <activeExplicitAskProviders>`) —
-//      providers kept in `EXPLICIT_ASK_PROVIDERS` are fetched by name
-//      unless suppressed by their `EXPLICIT_ASK_DISABLE_GATES` env
-//      flag (e.g. `META_RENEWAL_DISABLED=1` omits `"meta"`, honoring
-//      the 2026-11-30 retirement ruling in code#15114 while keeping
-//      the definition for reversible re-enable). An explicit-ask
-//      result replaces a listing result for the same provider +
-//      credential. When available, the OpenDesign
+//      (`opencode quota --json meta command-code`) — providers whose
+//      routing doors are disabled in the opencode config but whose
+//      pools are live are always fetched when named, the same
+//      discipline the gatherer's out-of-band asks kept before the
+//      rewire. An explicit-ask result replaces a listing result for
+//      the same provider + credential. When available, the OpenDesign
 //      provider-only server answer replaces its CLI result; unavailable
 //      auth, route or credential leaves the CLI result as fallback. The
 //      subcommand exits non-zero
@@ -183,29 +188,14 @@ import {
 } from "../src/quota-gather-map.ts";
 import { SnapshotStore, isSnapshotRecord, snapshotKey } from "../src/snapshots.ts";
 import { safeProviderReason } from "../src/credential-lifecycle.ts";
-import { fleetPlatformUrl } from "../src/decision-events-sync.ts";
 import { renewOpenDesignSession, type OpenDesignCredentialLike } from "../src/opendesign-renewal.ts";
-import { fetchOpenCodeProviderQuota, shouldRunOpenDesignRenewal } from "../src/opencode-provider-quota.ts";
+import { fetchOpenCodeProviderQuota } from "../src/opencode-provider-quota.ts";
 import { ensureLibDependencies } from "../src/lib-deps.ts";
 import { loadOpenChamberLib, resolveLibDir as resolveOpenChamberLib } from "../src/openchamber-lib.ts";
 import { readProviderAuthAlerts } from "../src/provider-auth-alerts.ts";
 import { projectPoolState } from "../src/pool-state.ts";
 import { buildForecastLedgerRows, buildQuotaForecast, type QuotaForecastFile } from "../src/quota-forecast.ts";
 import { buildDowntimeLedgerRows, deriveDowntimeWindowRecords } from "../src/quota-downtime.ts";
-import {
-  buildResetDurationLedgerRows,
-  deriveResetDurationRecords,
-  resetDurationSubjectKey,
-  resetObservationsFor,
-} from "../src/quota-reset-duration.ts";
-import {
-  buildPoolExhaustionLedgerRows,
-  derivePoolExhaustionRecords,
-  poolExhaustionSubjectKey,
-  type PoolExhaustionCalibration,
-} from "../src/quota-pool-exhaustion.ts";
-import { arrivalSubjectKey, buildArrivalLedgerRows, deriveArrivalRecords } from "../src/quota-arrival.ts";
-import type { AnomalyFinding } from "../src/quota-anomaly.ts";
 import { buildDayTypeShadowRecords, dayTypeShadowSubjectKey } from "../src/quota-daytype-adjustment.ts";
 import { buildShadowPlacement } from "../src/quota-shadow-placement.ts";
 import {
@@ -304,44 +294,21 @@ const subcommandTimeoutMs = strictEnvMillis(
 );
 const OBSERVED_BY = "quota-gatherer";
 
-/** Env gates that suppress a provider from explicit-ask polling when set
- * to `"1"`. Read by `scripts/check-provider-retirement-gate.sh`
- * (`--check-config-drift`) so a provider in `.opencode/opencode.jsonc`
- * `disabled_providers` is never unconditionally polled without a
- * reversible env gate or an explicit override annotation. */
-const EXPLICIT_ASK_DISABLE_GATES: Readonly<Record<string, string>> = {
-  meta: "META_RENEWAL_DISABLED",
-};
-
-/** Providers eligible for explicit per-name asks every tick.
- * Despite older wording here, `_commandcode`, `deepseek`, and `mistral`
- * are NOT in `.opencode/opencode.jsonc`'s `disabled_providers` — they
- * remain explicit-ask for subcommand listing/timeout reasons, not
- * because their routing doors are off:
- * - `meta`: retired 2026-11-30 by Drew's order (code#15114, PR #18152);
- *   kept defined for reversible re-enable and omitted whenever
- *   `META_RENEWAL_DISABLED=1` (via `EXPLICIT_ASK_DISABLE_GATES`).
- * - `_commandcode`: left `disabled_providers` on 2026-11-23
- *   (code#13677); kept explicit-ask so its PLAN read always runs (see
- *   `keepCommandCodePlanWindows`).
- * - `deepseek`: active in config, but the subcommand's listing
- *   currently omits it (opencode#1729); remove it here when the
- *   listing and the named ask agree on the configured set.
- * - `mistral`: active in config, but its CDP-backed console budget read
- *   exceeds the subcommand's 30s per-provider cap under the full
- *   listing's concurrency (opencode#1729); the small explicit ask gives
- *   it room, and its result replaces the listing's timed-out one.
- *   Remove it here when the cap is raised. */
+/** Providers always asked explicitly, by name, every tick: their
+ * routing doors are disabled in the opencode config (definitions
+ * kept, flipped off), so a listing can omit them even though their
+ * credentials and plans are live pools. A named ask always fetches.
+ * (Meta: route-only pool, #6079. Command Code: disabled door, live
+ * plan — its read is the PLAN read; see keepCommandCodePlanWindows.
+ * DeepSeek: named ask resolves it but the subcommand's listing
+ * currently omits it — opencode#1729; remove it here when the
+ * listing and the named ask agree on the configured set.
+ * Mistral: its console budget read is CDP-backed and exceeds the
+ * subcommand's 30s per-provider cap under the full listing's
+ * concurrency (opencode#1729); the small explicit ask gives it
+ * room, and its result replaces the listing's timed-out one.
+ * Remove it here when the cap is raised.) */
 const EXPLICIT_ASK_PROVIDERS = ["meta", "_commandcode", "deepseek", "mistral"];
-
-/** Resolve the explicit-ask provider list for this tick, filtering out
- * any provider whose `EXPLICIT_ASK_DISABLE_GATES` env var is `"1"`. */
-function activeExplicitAskProviders(env: NodeJS.ProcessEnv = process.env): string[] {
-  return EXPLICIT_ASK_PROVIDERS.filter((provider) => {
-    const gateEnv = EXPLICIT_ASK_DISABLE_GATES[provider];
-    return !gateEnv || env[gateEnv] !== "1";
-  });
-}
 
 async function writeAtomic(path: string, text: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
@@ -764,40 +731,19 @@ function parseSubcommandResults(stdout: string, label: string): QuotaProviderRes
 
 /**
  * Prefer the provider-only OpenCode server surface for OpenDesign when
- * the deployed server holds the session-cookie credential. Only a
- * transport failure returns null so the existing quota subcommand is used
- * as fallback; missing local auth configuration is an authoritative error.
+ * the deployed server has it and holds the session-cookie credential.
+ * Missing auth, an older server, or an unbound credential returns null
+ * so the existing quota subcommand remains the rollout fallback.
  */
 async function fetchServerOpenDesignQuota(): Promise<QuotaProviderResult | null> {
-  // Keep fixture and compatibility-fallback runs independent of a live
-  // provider-only OpenCode endpoint, even when the runner has auth configured.
-  if (process.env.OPENCODE_PROVIDER_QUOTA_DISABLED === "1") return null;
   const authPath = process.env.OPENCODE_AUTH_FILE ?? join(HOME, ".local/state/opencode/service-prod.json");
   let auth: { username?: unknown; password?: unknown };
   try {
     auth = JSON.parse(await readFile(authPath, "utf8")) as { username?: unknown; password?: unknown };
   } catch {
-    return {
-      providerId: "opendesign",
-      providerName: "Open Design",
-      ok: false,
-      configured: true,
-      usage: null,
-      fetchedAt: Date.now(),
-      error: "OpenCode server auth is not available",
-    };
+    return null;
   }
-  if (typeof auth.password !== "string" || auth.password.length === 0) {
-    return {
-      providerId: "opendesign",
-      providerName: "Open Design",
-      ok: false,
-      configured: true,
-      usage: null,
-      fetchedAt: Date.now(),
-      error: "OpenCode server auth is not configured",
-    };
-  }
+  if (typeof auth.password !== "string" || auth.password.length === 0) return null;
   return fetchOpenCodeProviderQuota({
     baseUrl: process.env.OPENCODE_URL ?? "http://127.0.0.1:13420",
     auth: {
@@ -810,30 +756,26 @@ async function fetchServerOpenDesignQuota(): Promise<QuotaProviderResult | null>
 
 /**
  * THE tick's only quota read: the subcommand's configured listing,
- * plus the explicit ask for the active explicit-ask pools
- * (activeExplicitAskProviders()). Explicit results replace listing
- * results for the same provider + credential. Results are grouped into
- * one run per provider id, mapped through the unchanged
- * quota-gather-map contract.
+ * plus the explicit ask for the route-disabled live pools
+ * (EXPLICIT_ASK_PROVIDERS). Explicit results replace listing results
+ * for the same provider + credential. Results are grouped into one
+ * run per provider id, mapped through the unchanged quota-gather-map
+ * contract.
  */
-async function collectRuns(
-  tickAt: string,
-  serverOpenDesign: { result: QuotaProviderResult | null; ms: number },
-): Promise<ProviderRun[]> {
+async function collectRuns(tickAt: string): Promise<ProviderRun[]> {
   const listingT0 = Date.now();
   const listingStdout = await execSubcommand(subcommandArgv([]));
   const listing = parseSubcommandResults(listingStdout, "listing");
   const listingMs = Date.now() - listingT0;
 
-  const askProviders = activeExplicitAskProviders();
-  let asked: QuotaProviderResult[] = [];
-  let askMs = 0;
-  if (askProviders.length > 0) {
-    const askT0 = Date.now();
-    const askStdout = await execSubcommand(subcommandArgv(askProviders));
-    asked = parseSubcommandResults(askStdout, "explicit ask");
-    askMs = Date.now() - askT0;
-  }
+  const askT0 = Date.now();
+  const askStdout = await execSubcommand(subcommandArgv(EXPLICIT_ASK_PROVIDERS));
+  const asked = parseSubcommandResults(askStdout, "explicit ask");
+  const askMs = Date.now() - askT0;
+
+  const serverT0 = Date.now();
+  const serverOpenDesign = await fetchServerOpenDesignQuota().catch(() => null);
+  const serverMs = Date.now() - serverT0;
 
   // Per-provider group choice, the pre-rewire discipline generalized:
   // a listing group with an ok row wins (the ask is not consulted for
@@ -876,8 +818,8 @@ async function collectRuns(
   // reads: the server uses its bound session-cookie credential itself.
   // A missing route/auth/credential returns null above and leaves the
   // established subcommand result as the compatibility fallback.
-  if (serverOpenDesign.result) {
-    byProvider.set("opendesign", { results: [serverOpenDesign.result], ms: serverOpenDesign.ms });
+  if (serverOpenDesign) {
+    byProvider.set("opendesign", { results: [serverOpenDesign], ms: serverMs });
     console.log("quota-gatherer: opendesign quota answered by OpenCode provider API");
   }
 
@@ -968,7 +910,7 @@ async function collectRuns(
 }
 
 const TURSO_TOKEN_NAME = "turso.fleet-platform-rw-token";
-const TURSO_URL = fleetPlatformUrl();
+const TURSO_URL = "https://fleet-platform-dezren39.aws-us-east-1.turso.io";
 
 function sqlString(v: string): string {
   return `'${v.replace(/'/g, "''")}'`;
@@ -1261,23 +1203,18 @@ export async function main(): Promise<number> {
   const started = Date.now();
   const tickAt = new Date(started).toISOString();
 
-  // The provider-only server answer is authoritative when available.
-  // Only when it is unavailable do we maintain the legacy managed
-  // credential that the CLI compatibility fallback still needs.
-  const serverT0 = Date.now();
-  const serverOpenDesign = await fetchServerOpenDesignQuota();
-  const serverOpenDesignRead = { result: serverOpenDesign, ms: Date.now() - serverT0 };
-  if (shouldRunOpenDesignRenewal(serverOpenDesign)) await runOpenDesignRenewal(tickAt);
-  else console.log("quota-gatherer: opendesign managed-store keeper skipped — OpenCode server answered");
+  // The OpenDesign keeper runs first: a session renewed this tick is
+  // the one the subcommand's OpenDesign read uses.
+  await runOpenDesignRenewal(tickAt);
   await runMetaRenewal(tickAt);
 
   // The single source: every reading this tick comes from the
-  // opencode quota subcommand or the provider-only OpenCode answer. A
-  // failure to run the subcommand, or output that cannot be parsed,
-  // fails the tick loudly and the previous quota-current.json stands.
+  // opencode quota subcommand. A failure to run it, or output that
+  // cannot be parsed, fails the tick loudly and the previous
+  // quota-current.json stands.
   let runs: ProviderRun[];
   try {
-    runs = await collectRuns(tickAt, serverOpenDesignRead);
+    runs = await collectRuns(tickAt);
   } catch (err) {
     return failTick(
       tickAt,
@@ -1404,28 +1341,12 @@ export async function main(): Promise<number> {
   // surfaces a dying provider session within one gather cycle. The
   // keepers ran earlier this tick; reading their state files back
   // also covers a keeper that failed before writing (missing/stale
-  // project as "keeper not reporting", never silence). When
-  // META_RENEWAL_DISABLED=1 (code#15114), skip reading
-  // meta-renewal.json and omit "meta" so the retired keeper emits no
-  // spurious missing/stale/attention alert. Fail-soft: the reader
-  // never throws.
-  const metaRenewalDisabled = process.env.META_RENEWAL_DISABLED === "1";
-  const metaRenewalStatePath = process.env.META_RENEWAL_STATE_PATH ?? join(dirname(currentPath), "meta-renewal.json");
-  const allProviderAuth = await readProviderAuthAlerts(
-    {
-      opendesign: process.env.OPENDESIGN_RENEWAL_STATE_PATH ?? join(dirname(currentPath), "opendesign-renewal.json"),
-      meta: metaRenewalDisabled ? "" : metaRenewalStatePath,
-    },
-    metaRenewalDisabled
-      ? {
-          readText: (path: string) =>
-            path === "" ? Promise.reject(new Error("meta renewal disabled")) : readFile(path, "utf8"),
-        }
-      : {},
-  );
-  const providerAuth = metaRenewalDisabled
-    ? allProviderAuth.filter((alert) => alert.provider !== "meta")
-    : allProviderAuth;
+  // project as "keeper not reporting", never silence). Fail-soft:
+  // the reader never throws.
+  const providerAuth = await readProviderAuthAlerts({
+    opendesign: process.env.OPENDESIGN_RENEWAL_STATE_PATH ?? join(dirname(currentPath), "opendesign-renewal.json"),
+    meta: process.env.META_RENEWAL_STATE_PATH ?? join(dirname(currentPath), "meta-renewal.json"),
+  });
   const file: QuotaCurrentFile = {
     version: 1,
     generatedAt: tickAt,
@@ -1434,6 +1355,17 @@ export async function main(): Promise<number> {
     providers: entries,
     providerAuth,
   };
+  await writeAtomic(currentPath, JSON.stringify(file, null, 2) + "\n");
+  await writeHeartbeat(heartbeat);
+
+  // #1338: project this tick's readings into the babysitter's
+  // pool-state.json (src/pool-state.ts). Fail-soft, after the file:
+  // quota-current.json is already written, and a missing feed reads
+  // as "unread" on the claimant side, never as a false all-clear.
+  await writeAtomic(poolStatePath, JSON.stringify(projectPoolState(file), null, 2) + "\n").catch((err) =>
+    console.error(`quota-gatherer: pool-state write failed (${err}); babysitter pool state stays unread this tick`),
+  );
+
   // Snapshot records: append only what moved, to the aggregator's
   // store directly (or the writers' outbox when explicitly routed).
   const lastAppended = await readState();
@@ -1447,62 +1379,24 @@ export async function main(): Promise<number> {
     seen.add(k);
     return true;
   });
-  try {
-    if (fresh.length) {
-      if (outboxPath) {
-        await mkdir(dirname(outboxPath), { recursive: true });
-        await appendFile(outboxPath, fresh.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
-      } else {
-        await new SnapshotStore(snapshotsDir).append(fresh);
-      }
-      for (const [k, v] of appended) lastAppended.set(k, v);
-      await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
-        console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
-      );
+  if (fresh.length) {
+    if (outboxPath) {
+      await mkdir(dirname(outboxPath), { recursive: true });
+      await appendFile(outboxPath, fresh.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+    } else {
+      await new SnapshotStore(snapshotsDir).append(fresh);
     }
-
-    if (!fresh.length && claudeMemoryDirty) {
-      await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
-        console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
-      );
-    }
-  } catch (err) {
-    // Snapshot history is part of a successful tick's observable
-    // result, not a fail-soft side sink. Publish the freshly collected
-    // quota rows with a failed heartbeat and stop before downstream
-    // projections can report this tick as successful.
-    const detail = safeProviderReason(err instanceof Error ? err.message : String(err));
-    const failedHeartbeat: QuotaGatherHeartbeat = {
-      ...heartbeat,
-      ok: false,
-      durationMs: Date.now() - started,
-      error: `snapshot persistence failed: ${detail}`,
-    };
-    file.heartbeat = failedHeartbeat;
-    await writeAtomic(currentPath, JSON.stringify(file, null, 2) + "\n").catch((writeErr) =>
-      console.error(
-        `quota-gatherer: failed to publish quota-current failure heartbeat: ${safeProviderReason(writeErr instanceof Error ? writeErr.message : String(writeErr))}`,
-      ),
+    for (const [k, v] of appended) lastAppended.set(k, v);
+    await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
+      console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
     );
-    await writeHeartbeat(failedHeartbeat).catch((writeErr) =>
-      console.error(
-        `quota-gatherer: failed to publish standalone failure heartbeat: ${safeProviderReason(writeErr instanceof Error ? writeErr.message : String(writeErr))}`,
-      ),
-    );
-    console.error(`quota-gatherer: ${failedHeartbeat.error}`);
-    return 1;
   }
 
-  await writeAtomic(currentPath, JSON.stringify(file, null, 2) + "\n");
-  await writeHeartbeat(heartbeat);
-
-  // #1338: project this tick's readings into the babysitter's
-  // pool-state.json (src/pool-state.ts). Fail-soft, after the current
-  // and heartbeat files are written; a missing feed reads as "unread"
-  // on the claimant side, never as a false all-clear.
-  await writeAtomic(poolStatePath, JSON.stringify(projectPoolState(file), null, 2) + "\n").catch((err) =>
-    console.error(`quota-gatherer: pool-state write failed (${err}); babysitter pool state stays unread this tick`),
-  );
+  if (!fresh.length && claudeMemoryDirty) {
+    await writeAtomic(statePath, JSON.stringify(Object.fromEntries(lastAppended), null, 2) + "\n").catch((err) =>
+      console.error(`quota-gatherer: state write failed (${err}); next tick may re-append`),
+    );
+  }
 
   // Turso: the same readings land in agent_quota_records on the
   // same tick (Drew's regular-basis rule). Fail-soft, after the file.
@@ -1518,11 +1412,9 @@ export async function main(): Promise<number> {
   // previous forecast stands and ages, exactly as a failed tick
   // leaves the previous quota-current.json standing.
   let forecast: QuotaForecastFile | null = null;
-  let history: SnapshotRecord[] = [];
   try {
     const stored = await new SnapshotStore(snapshotsDir).readAll().catch((): SnapshotRecord[] => []);
-    history = [...stored, ...fresh];
-    forecast = buildQuotaForecast(file, history, new Date(tickAt));
+    forecast = buildQuotaForecast(file, [...stored, ...fresh], new Date(tickAt));
     await writeAtomic(forecastPath, JSON.stringify(forecast, null, 2) + "\n");
     const forecastRows = buildForecastLedgerRows(forecast, tickAt);
     await writeTursoForecastRecords(forecastRows, tickAt);
@@ -1575,117 +1467,6 @@ export async function main(): Promise<number> {
     } catch (err) {
       console.error(
         `quota-gatherer: downtime failed-soft: ${safeProviderReason(err instanceof Error ? err.message : String(err))}`,
-      );
-    }
-  }
-
-  // C4.2 (#13258, C4 design §1/§7): the reset-duration prediction
-  // records — derived by src/quota-reset-duration.ts for each walled
-  // or near-wall pool window from the forecast product and the
-  // snapshot history's resetsAt cadence, appended to the same C4
-  // prediction log and mirrored into the Turso ledger under source
-  // "quota-prediction". Advisory only; fail-soft like the downtime
-  // block. Honesty states (no_basis, insufficient_history) publish
-  // as records, never as invented ranges.
-  if (forecast) {
-    try {
-      const previous = new Map<string, string>();
-      const existing = await readFile(predictionsPath, "utf8").catch(() => "");
-      for (const line of existing.split("\n").slice(-500)) {
-        if (!line.trim()) continue;
-        try {
-          const parsed = JSON.parse(line) as {
-            kind?: string;
-            id?: string;
-            subject?: { pool?: string; window?: string };
-          };
-          if (parsed.kind === "reset_duration" && parsed.id && parsed.subject?.pool && parsed.subject.window) {
-            previous.set(resetDurationSubjectKey(parsed.subject.pool, parsed.subject.window), parsed.id);
-          }
-        } catch {
-          // A torn last line is not fatal.
-        }
-      }
-      const records = deriveResetDurationRecords(forecast, resetObservationsFor(forecast, history), previous);
-      if (records.length) {
-        await mkdir(dirname(predictionsPath), { recursive: true });
-        await appendFile(predictionsPath, records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
-        await writeTursoForecastRecords(buildResetDurationLedgerRows(records, tickAt), tickAt);
-      }
-      console.log(
-        `quota-gatherer: reset-duration predictions ${records.map((r) => r.state).join(",") || "none"} -> ${predictionsPath}`,
-      );
-    } catch (err) {
-      console.error(
-        `quota-gatherer: reset-duration failed-soft: ${safeProviderReason(err instanceof Error ? err.message : String(err))}`,
-      );
-    }
-  }
-
-  // C4.5 (#13261, component of #9572; C4 design §1/§2): the
-  // pool_exhaustion prediction records — derived by
-  // src/quota-pool-exhaustion.ts for each walled or near-wall
-  // (projected to wall before its reset) pool window, ranged by
-  // the S2 accuracy calibration in
-  // quota-exhaustion-calibration.json beside the forecast
-  // product (missing/torn file = empty calibration, so every
-  // subject honestly publishes insufficient_history until the S2
-  // live-scoring feed populates it). Appended to the same C4
-  // prediction log and mirrored into the Turso ledger under
-  // source "quota-prediction". Advisory only; fail-soft like the
-  // downtime block. The forecast push alerts below already read
-  // this log, so a predicted workhorse full-wall posts once and
-  // repeat ticks suppress via the alert-state dedupe.
-  if (forecast) {
-    try {
-      const previous = new Map<string, string>();
-      const existing = await readFile(predictionsPath, "utf8").catch(() => "");
-      for (const line of existing.split("\n").slice(-500)) {
-        if (!line.trim()) continue;
-        try {
-          const parsed = JSON.parse(line) as {
-            kind?: string;
-            id?: string;
-            subject?: { pool?: string; window?: string };
-          };
-          if (parsed.kind === "pool_exhaustion" && parsed.id && parsed.subject?.pool && parsed.subject.window) {
-            previous.set(poolExhaustionSubjectKey(parsed.subject.pool, parsed.subject.window), parsed.id);
-          }
-        } catch {
-          // A torn last line is not fatal.
-        }
-      }
-      const calibrationRaw = await readFile(
-        join(dirname(predictionsPath), "quota-exhaustion-calibration.json"),
-        "utf8",
-      ).catch(() => "{}");
-      let calibration: PoolExhaustionCalibration = new Map();
-      try {
-        const parsed = JSON.parse(calibrationRaw) as Record<
-          string,
-          {
-            window?: { count: number; lowerMin: number; upperMin: number; cell: string } | null;
-            pool?: { count: number; lowerMin: number; upperMin: number; cell: string } | null;
-          }
-        >;
-        calibration = new Map(
-          Object.entries(parsed).map(([k, v]) => [k, { window: v.window ?? null, pool: v.pool ?? null }]),
-        );
-      } catch {
-        // A torn calibration file is an empty calibration: honesty states.
-      }
-      const records = derivePoolExhaustionRecords(forecast, calibration, previous);
-      if (records.length) {
-        await mkdir(dirname(predictionsPath), { recursive: true });
-        await appendFile(predictionsPath, records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
-        await writeTursoForecastRecords(buildPoolExhaustionLedgerRows(records, tickAt), tickAt);
-      }
-      console.log(
-        `quota-gatherer: pool-exhaustion predictions ${records.map((r) => r.state).join(",") || "none"} -> ${predictionsPath}`,
-      );
-    } catch (err) {
-      console.error(
-        `quota-gatherer: pool-exhaustion failed-soft: ${safeProviderReason(err instanceof Error ? err.message : String(err))}`,
       );
     }
   }
@@ -1782,64 +1563,6 @@ export async function main(): Promise<number> {
   // inside runAnomalyDetectors; the tick's own result never
   // depends on it.
   await runAnomalyDetectors({ entries, fresh, tickAt });
-
-  // C4.4 (#13260, component of #9572; C4 design §1/§7): the
-  // model_plan_arrival prediction records — derived by
-  // src/quota-arrival.ts per watched pool from the S5 plan-change
-  // findings in the anomaly history (this tick's included: the
-  // detectors above run first), appended to the same C4
-  // prediction log and mirrored into the Turso ledger under
-  // source "quota-prediction". No vendor cadence is recorded
-  // anywhere yet, so pools without detector history honestly
-  // publish their no_basis / insufficient_history record — the
-  // expected common state, never a speculative date. Advisory
-  // only; fail-soft like the downtime block. The supersedes
-  // link reads the log's tail for the last arrival record per
-  // pool; a missing or torn log just starts the chain over.
-  try {
-    const previous = new Map<string, string>();
-    const existing = await readFile(predictionsPath, "utf8").catch(() => "");
-    for (const line of existing.split("\n").slice(-500)) {
-      if (!line.trim()) continue;
-      try {
-        const parsed = JSON.parse(line) as {
-          kind?: string;
-          id?: string;
-          subject?: { pool?: string; plan_or_model?: string };
-        };
-        if (parsed.kind === "model_plan_arrival" && parsed.id && parsed.subject?.pool) {
-          previous.set(arrivalSubjectKey(parsed.subject.pool, parsed.subject.plan_or_model), parsed.id);
-        }
-      } catch {
-        // A torn last line is not fatal.
-      }
-    }
-    const findings: AnomalyFinding[] = [];
-    const historyText = await readFile(anomalyHistoryPath, "utf8").catch(() => "");
-    for (const line of historyText.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const parsed = JSON.parse(line) as AnomalyFinding & { kind?: string };
-        if (parsed.detector && parsed.at) findings.push(parsed);
-      } catch {
-        // A torn line carries no finding.
-      }
-    }
-    const pools = [...new Set(entries.map((e) => e.providerId).filter((p): p is string => Boolean(p)))];
-    const records = deriveArrivalRecords({ pools, detectorFindings: findings, issuedAt: tickAt, previous });
-    if (records.length) {
-      await mkdir(dirname(predictionsPath), { recursive: true });
-      await appendFile(predictionsPath, records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
-      await writeTursoForecastRecords(buildArrivalLedgerRows(records, tickAt), tickAt);
-    }
-    console.log(
-      `quota-gatherer: arrival predictions ${records.map((r) => `${r.subject.pool}:${r.state}`).join(",") || "none"} -> ${predictionsPath}`,
-    );
-  } catch (err) {
-    console.error(
-      `quota-gatherer: arrival failed-soft: ${safeProviderReason(err instanceof Error ? err.message : String(err))}`,
-    );
-  }
 
   const okCount = runs.filter((r) => r.state === "ok").length;
   console.log(

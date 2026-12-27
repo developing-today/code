@@ -1,6 +1,6 @@
 name: github-backup hosted freshness
 
-# Hosted four-leg freshness comparison for #15001 (slice of #14964).
+# Hosted five-leg freshness comparison for #15001 (slice of #14964).
 #
 # Runs infra/github-backup/bin/hosted_freshness.py on a GitHub-hosted
 # runner and publishes its JSON report as an artifact. The probe's
@@ -14,7 +14,7 @@ name: github-backup hosted freshness
 # wires deduplicated alert issues (hosted_alerts.py, applied below)
 # and the external missed-run watchdog (github-backup-hosted-
 # watchdog.yml): a scheduled probe with no alerting behind it would
-# be a new silent failure domain of its own. Each normal report also
+# be a new silent failure domain of its own. Every run also
 # publishes its report as a heartbeat object in R2, outside this
 # workflow's failure domain, which is the only evidence the
 # watchdog judges. CI tier policy: see .github/ci-policy.md.
@@ -27,11 +27,6 @@ name: github-backup hosted freshness
 
 on:
   workflow_dispatch:
-    inputs:
-      read_only:
-        description: "Only report freshness (no heartbeat or issue updates)"
-        type: boolean
-        default: true
   schedule:
     - cron: "17 5 * * *"
 
@@ -50,14 +45,14 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
-      - name: Install rclone (Drive bundles and R2 heartbeat)
+      - name: Install rclone (R2 bundle leg)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq rclone
@@ -65,35 +60,18 @@ jobs:
       - name: Run the hosted freshness probe
         id: probe
         env:
-          # The probe shells out to `gh api` for the source and
-          # plain-mirror heads (all public repos, so the workflow
-          # token suffices). Without a token gh refuses to run at
-          # all and every leg reports "source head unavailable"
-          # (#15515); the alerts step below and the watchdog carry
-          # the same line.
-          GH_TOKEN: ${{ github.token }}
-          BACKUP_DRIVE_CLIENT_ID: ${{ secrets.BACKUP_DRIVE_CLIENT_ID }}
-          BACKUP_DRIVE_CLIENT_SECRET: ${{ secrets.BACKUP_DRIVE_CLIENT_SECRET }}
-          BACKUP_DRIVE_REFRESH_TOKEN: ${{ secrets.BACKUP_DRIVE_REFRESH_TOKEN }}
+          # D1 export leg (values arrive via environment only; the
+          # probe never reads credential files).
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # rclone's r2bak remote, configured purely from the
+          # environment (no config file is written).
+          RCLONE_CONFIG_R2BAK_TYPE: s3
+          RCLONE_CONFIG_R2BAK_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2BAK_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2BAK_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2BAK_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
         run: |
-          set -euo pipefail
-          if access_token="$(curl -fsS --max-time 30 -X POST \
-            --data-urlencode "client_id=$BACKUP_DRIVE_CLIENT_ID" \
-            --data-urlencode "client_secret=$BACKUP_DRIVE_CLIENT_SECRET" \
-            --data-urlencode "refresh_token=$BACKUP_DRIVE_REFRESH_TOKEN" \
-            --data-urlencode grant_type=refresh_token https://oauth2.googleapis.com/token \
-            | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"; then
-            echo "::add-mask::$access_token"
-            expiry="$(date -u -d '+3500 seconds' +%Y-%m-%dT%H:%M:%SZ)"
-            export RCLONE_CONFIG_GDRIVE_TYPE=drive
-            export RCLONE_CONFIG_GDRIVE_SCOPE=drive
-            export RCLONE_CONFIG_GDRIVE_CLIENT_ID="$BACKUP_DRIVE_CLIENT_ID"
-            export RCLONE_CONFIG_GDRIVE_CLIENT_SECRET="$BACKUP_DRIVE_CLIENT_SECRET"
-            RCLONE_CONFIG_GDRIVE_TOKEN="$(python3 -c 'import json,sys; print(json.dumps({"access_token":sys.argv[1], "token_type":"Bearer", "refresh_token":sys.argv[2], "expiry":sys.argv[3]}))' "$access_token" "$BACKUP_DRIVE_REFRESH_TOKEN" "$expiry")"
-            export RCLONE_CONFIG_GDRIVE_TOKEN
-          else
-            echo "::warning::Backup Drive authentication failed; report the Drive leg as failed."
-          fi
           set +e
           python3 infra/github-backup/bin/hosted_freshness.py \
             --run-id "${{ github.run_id }}" \
@@ -103,24 +81,21 @@ jobs:
 
       - name: Upload the freshness report
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@v4
         with:
           name: hosted-freshness-${{ github.run_id }}
           path: hosted-freshness-report.json
 
       - name: Publish the probe heartbeat to R2
-        if: always() && (github.event_name == 'schedule' || inputs.read_only == false)
+        if: always()
         env:
-          # Tiny watchdog heartbeat only, not cold-bundle data.
-          # Configured from the environment (including the REGION /
-          # NO_CHECK_BUCKET pair the r2-backups token requires).
+          # Same rclone r2bak remote as the probe step, configured
+          # purely from the environment.
           RCLONE_CONFIG_R2BAK_TYPE: s3
           RCLONE_CONFIG_R2BAK_PROVIDER: Cloudflare
           RCLONE_CONFIG_R2BAK_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           RCLONE_CONFIG_R2BAK_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           RCLONE_CONFIG_R2BAK_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
-          RCLONE_CONFIG_R2BAK_REGION: auto
-          RCLONE_CONFIG_R2BAK_NO_CHECK_BUCKET: "true"
         run: |
           # The heartbeat is the report itself, at the key
           # hosted_watchdog.HEARTBEAT_KEY names in
@@ -138,7 +113,7 @@ jobs:
           fi
 
       - name: File deduplicated freshness alerts
-        if: always() && (github.event_name == 'schedule' || inputs.read_only == false)
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -165,4 +140,4 @@ jobs:
             echo "::error::hosted freshness verdict is not fresh (probe exit ${{ steps.probe.outputs.exit_code }}); see the report artifact."
             exit 1
           fi
-          echo "hosted freshness: all four legs fresh."
+          echo "hosted freshness: all five legs fresh."

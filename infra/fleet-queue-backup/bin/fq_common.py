@@ -25,19 +25,12 @@ Transport contracts:
 """
 
 import base64
-import concurrent.futures
 import hashlib
-import http.client
 import json
 import os
 import re
-import threading
 import time
-import urllib.parse
 import urllib.request
-
-_DEFAULT_URLOPEN = urllib.request.urlopen
-_THREAD_CONNS = threading.local()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FQ_DIR = os.path.dirname(HERE)
@@ -48,11 +41,6 @@ DEFAULT_TURSO_URL = "https://fleet-queue-dezren39.aws-us-east-1.turso.io"
 TURSO_TOKEN_SECRET_NAME = "turso.fleet-queue-rw-token"
 CLOUDFLARE_TOKEN_SECRET_NAME = "cloudflare.api-token-account-wide"
 DEFAULT_D1_NAME = "fleet-queue-backup"
-# CF-3 (#14943): after CF-2's cutover the live queue plane is itself
-# a D1 database named `fleet-queue`; the backup copy stays the
-# separate D1 database `fleet-queue-backup`. The two names must never
-# be conflated (see tests/test_database_name_contract.py).
-LIVE_D1_NAME = "fleet-queue"
 META_TABLE = "_fleet_queue_backup_meta"
 
 # Page size / bound for row reads (#6622): at 500 rows per page and a
@@ -106,53 +94,11 @@ def http_json(method, url, token, payload=None, timeout=HTTP_TIMEOUT_SECONDS):
     for attempt in range(TRANSPORT_ATTEMPTS):
         try:
             return _http_json_once(method, url, token, payload, timeout)
-        except (
-            urllib.error.URLError,
-            TimeoutError,
-            OSError,
-            # A response truncated mid-body (IncompleteRead) is a
-            # transport failure, not an API answer: seen live on the
-            # CF-3 D1 export's paged reads through the egress proxy
-            # (2026-11-26, #14943) after ~30 minutes of clean pages.
-            http.client.HTTPException,
-        ) as exc:
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
             last_exc = exc
             if attempt + 1 < TRANSPORT_ATTEMPTS:
                 time.sleep(min(30, 2 ** (attempt + 1)))
     raise RuntimeError(f"{method} {url} failed: {last_exc}") from last_exc
-
-
-def _evict_pooled_conn(key):
-    pool = getattr(_THREAD_CONNS, "pool", None)
-    if pool is None:
-        return
-    entry = pool.pop(key, None)
-    if entry is not None:
-        conn, _prev_timeout = entry
-        try:
-            conn.close()
-        except Exception:  # noqa: BLE001 - best-effort socket close
-            pass
-
-
-def _get_pooled_conn(scheme, host, port, timeout):
-    pool = getattr(_THREAD_CONNS, "pool", None)
-    if pool is None:
-        pool = {}
-        _THREAD_CONNS.pool = pool
-    key = (scheme, host, port)
-    entry = pool.get(key)
-    if entry is not None:
-        conn, prev_timeout = entry
-        if prev_timeout == timeout:
-            return key, conn, True
-        _evict_pooled_conn(key)
-    cls = (
-        http.client.HTTPSConnection if scheme == "https" else http.client.HTTPConnection
-    )
-    conn = cls(host, port, timeout=timeout)
-    pool[key] = (conn, timeout)
-    return key, conn, False
 
 
 def _http_json_once(method, url, token, payload=None, timeout=HTTP_TIMEOUT_SECONDS):
@@ -160,59 +106,10 @@ def _http_json_once(method, url, token, payload=None, timeout=HTTP_TIMEOUT_SECON
 
     One attempt. HTTP failures raise RuntimeError naming the
     endpoint (never the token); transport failures propagate raw so
-    http_json can retry them. When urllib.request.urlopen has not been
-    monkeypatched (normal runtime), reuses per-thread keep-alive
-    connections so paged D1 reads avoid a fresh TLS handshake per page.
+    http_json can retry them.
     """
     data = None if payload is None else json.dumps(payload).encode()
-    parsed = urllib.parse.urlsplit(url)
-    if urllib.request.urlopen is _DEFAULT_URLOPEN and parsed.scheme in (
-        "http",
-        "https",
-    ):
-        target = parsed.path or "/"
-        if parsed.query:
-            target += "?" + parsed.query
-        headers = {
-            "User-Agent": "fleet-d1-client/1",
-            "Authorization": f"Bearer {token}",
-            "Connection": "keep-alive",
-        }
-        if data is not None:
-            headers["Content-Type"] = "application/json"
-        for _keepalive_try in range(2):
-            key, conn, reused = _get_pooled_conn(
-                parsed.scheme, parsed.hostname, parsed.port, timeout
-            )
-            try:
-                conn.request(method, target, body=data, headers=headers)
-                resp = conn.getresponse()
-                body = resp.read()
-                conn_hdr = (resp.getheader("Connection") or "").lower()
-                if "close" in conn_hdr:
-                    _evict_pooled_conn(key)
-            except (
-                http.client.RemoteDisconnected,
-                http.client.BadStatusLine,
-                BrokenPipeError,
-                ConnectionResetError,
-            ):
-                _evict_pooled_conn(key)
-                if reused and _keepalive_try == 0:
-                    continue
-                raise
-            except Exception:
-                _evict_pooled_conn(key)
-                raise
-            if resp.status in (301, 302, 303, 307, 308):
-                break
-            if resp.status >= 400:
-                detail = body.decode(errors="replace")[:300]
-                raise RuntimeError(f"{method} {url} -> HTTP {resp.status}: {detail}")
-            return json.loads(body.decode())
     req = urllib.request.Request(url, data=data, method=method)
-    # Cloudflare (d1-gateway) refuses the default Python-urllib agent.
-    req.add_header("User-Agent", "fleet-d1-client/1")
     req.add_header("Authorization", f"Bearer {token}")
     if data is not None:
         req.add_header("Content-Type", "application/json")
@@ -307,26 +204,12 @@ def _stmt(sql, args):
 # ------------------------------------------------------- schema reading
 def read_schema(client):
     """All user schema objects as (type, name, tbl_name, sql), in
-    creation order. Internal sqlite_% objects, Cloudflare-internal
-    _cf_* objects, Turso-internal __turso_internal_* bookkeeping, and
-    this system's own meta table are excluded: none of them is queue
-    user data, and none is ever part of a backup copy. The meta table
-    is written by the export, not copied from the source."""
+    creation order. Internal sqlite_% objects and this system's own
+    meta table are excluded: the meta table is written by the export,
+    not copied from the source."""
     _cols, rows = client.execute(
         "SELECT type, name, tbl_name, sql FROM sqlite_master "
         "WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
-        # Cloudflare-internal objects (_cf_KV and friends) are managed
-        # by the platform and the D1 query API refuses to read them
-        # (SQLITE_AUTH, seen live on fleet-queue 2026-11-26, #14943);
-        # they are not user data and never part of a backup copy.
-        "AND substr(name, 1, 4) <> '_cf_' "
-        # Turso/libSQL-internal bookkeeping rides along when the plane
-        # is seeded from Turso, and the backup gains companion rows
-        # after an import (two one-row __turso_internal_seq_* tables
-        # observed on fleet-queue-backup 2026-11-27, #14943). Both the
-        # export record and the drill re-read skip them, or every drill
-        # refuses a faithful copy as smeared.
-        "AND substr(name, 1, 17) <> '__turso_internal_' "
         "AND name <> ? ORDER BY rowid",
         (META_TABLE,),
     )
@@ -346,119 +229,31 @@ def table_counts(client, schema):
     return {name: count_rows(client, name) for name in table_names(schema)}
 
 
-_HALVABLE_ERROR_MARKERS = (
-    "incompleteread",
-    "json",
-    "expecting value",
-    "unterminated",
-    "too large",
-    "response size",
-    "truncated",
-    "exceeded",
-    "timeout",
-    "timed out",
-    "connection reset",
-    "broken pipe",
-    "remote end closed",
-    "http 502",
-    "http 503",
-    "http 504",
-)
-
-
-def _is_halvable_page_error(exc):
-    if isinstance(
-        exc,
-        (
-            http.client.HTTPException,
-            json.JSONDecodeError,
-            urllib.error.URLError,
-            TimeoutError,
-            OSError,
-        ),
-    ):
-        return True
-    if isinstance(exc, RuntimeError):
-        msg = str(exc).lower()
-        return any(marker in msg for marker in _HALVABLE_ERROR_MARKERS)
-    return False
-
-
 def read_table_quoted(client, table, ncols):
     """Yield rows of `table` with every cell pre-rendered by SQLite's
     quote() as SQL literal text — the export's escaping oracle.
 
     Column names come from the schema itself, via a zero-row probe, so
-    quote() wraps the real columns in order. Rowid tables are paged by
-    rowid (WHERE rowid > last ORDER BY rowid), so each page reads only
-    its own rows; paging by OFFSET re-read every earlier row on every
-    page, which on a 400k-row Turso table cost hundreds of millions of
-    row reads and most of an hour. A table without a rowid (WITHOUT
-    ROWID) falls back to OFFSET. Both carry the #6622 bound: a table
-    whose pages never shorten past the bound raises instead of looping
-    forever. When a page read hits a transient truncation, JSON, or
-    size error and `page_rows` exceeds the floor (100), it halves the
-    page size and retries the same page so large tables stay fast
-    without failing on oversized responses.
+    quote() wraps the real columns in order. Paged by OFFSET with the
+    #6622 bound: a table whose pages never shorten past the bound
+    raises instead of looping forever.
     """
     colnames, _probe = client.execute(f'SELECT * FROM "{table}" LIMIT 0')
     if len(colnames) != ncols:
         raise RuntimeError(f"{table}: expected {ncols} columns, found {len(colnames)}")
     quoted = ", ".join(f'quote("{c}")' for c in colnames)
-    # A client may declare a custom page size (D1SourceClient does): the
-    # bound is on pages either way, so the termination guarantee holds.
-    page_rows = max(1, int(getattr(client, "page_rows", PAGE_ROWS)))
-    min_page_rows = min(page_rows, int(getattr(client, "min_page_rows", 100)))
-
-    def _fetch_page(sql_for_size, args=(), allow_no_rowid=False):
-        nonlocal page_rows
-        while True:
-            requested = page_rows
-            try:
-                _cols, fetched = client.execute(sql_for_size(requested), args)
-                return fetched, requested
-            except Exception as exc:  # noqa: BLE001
-                if _is_halvable_page_error(exc) and page_rows > min_page_rows:
-                    page_rows = max(min_page_rows, page_rows // 2)
-                    continue
-                if allow_no_rowid:
-                    return None, requested
-                raise
-
-    rows, fetched_size = _fetch_page(
-        lambda n: f'SELECT _rowid_, {quoted} FROM "{table}" ORDER BY _rowid_ LIMIT {n}',
-        allow_no_rowid=True,
-    )
-    if rows is not None:
-        for _page in range(MAX_PAGES):
-            for row in rows:
-                yield tuple(row[1:])
-            if len(rows) < fetched_size:
-                return
-            last_rowid = rows[-1][0]
-            rows, fetched_size = _fetch_page(
-                lambda n: (
-                    f'SELECT _rowid_, {quoted} FROM "{table}" WHERE _rowid_ > ? '
-                    f"ORDER BY _rowid_ LIMIT {n}"
-                ),
-                (last_rowid,),
-            )
-        raise RuntimeError(
-            f"{table}: pagination exceeded {MAX_PAGES} pages of {page_rows}; "
-            "refusing to page unboundedly"
-        )
     offset = 0
     for _page in range(MAX_PAGES):
-        rows, fetched_size = _fetch_page(
-            lambda n: f'SELECT {quoted} FROM "{table}" LIMIT {n} OFFSET {offset}'
+        _cols, rows = client.execute(
+            f'SELECT {quoted} FROM "{table}" LIMIT {PAGE_ROWS} OFFSET {offset}'
         )
         for row in rows:
             yield row
-        if len(rows) < fetched_size:
+        if len(rows) < PAGE_ROWS:
             return
-        offset += fetched_size
+        offset += PAGE_ROWS
     raise RuntimeError(
-        f"{table}: pagination exceeded {MAX_PAGES} pages of {page_rows}; "
+        f"{table}: pagination exceeded {MAX_PAGES} pages of {PAGE_ROWS}; "
         "refusing to page unboundedly"
     )
 
@@ -744,10 +539,6 @@ def _fresh_table_shape(client, name):
     )
 
 
-def _is_unique_index(sql):
-    return bool(re.match(r"\s*CREATE\s+UNIQUE\s+INDEX\b", sql or "", re.IGNORECASE))
-
-
 def build_dump(client, exported_at):
     """A complete, re-importable SQL dump of the store as D1-safe text.
 
@@ -780,7 +571,6 @@ def build_dump(client, exported_at):
         "-- fleet-queue-backup export (#8584)",
         f"-- exported_at: {exported_at}",
         f"-- source tables: {len(tables)}",
-        "PRAGMA defer_foreign_keys = true;",
     ]
     # Drop every object the dump recreates, dependents first, so the
     # dump is idempotent against a target already holding a copy
@@ -793,51 +583,21 @@ def build_dump(client, exported_at):
     create_lines = []
     body = []
     splits = []
-
-    def _dump_table(name):
+    for name in tables:
         sql, colnames = _fresh_table_shape(client, name)
+        create_lines.append(sql.rstrip().rstrip(";") + ";")
         pk_cols = _pk_columns(sql)
-        t_body = []
-        t_splits = []
-        t_count = 0
         for row in read_table_quoted(client, name, len(colnames)):
-            t_count += 1
+            counts[name] += 1
             stmt = f'INSERT INTO "{name}" VALUES (' + ", ".join(row) + ");"
             if len(stmt.encode("utf-8")) <= MAX_IMPORT_STATEMENT_BYTES:
-                t_body.append(stmt)
+                body.append(stmt)
             else:
-                t_body.extend(_split_row_insert(name, colnames, row, pk_cols, t_splits))
-        return sql.rstrip().rstrip(";") + ";", t_body, t_count, t_splits
-
-    workers = max(1, int(getattr(client, "parallel_workers", 1)))
-    if workers > 1 and len(tables) > 1:
-        with concurrent.futures.ThreadPoolExecutor(
-            max_workers=min(workers, len(tables))
-        ) as executor:
-            results = list(executor.map(_dump_table, tables))
-    else:
-        results = [_dump_table(name) for name in tables]
-    for name, (create_sql, t_body, t_count, t_splits) in zip(tables, results):
-        create_lines.append(create_sql)
-        body.extend(t_body)
-        counts[name] = t_count
-        splits.extend(t_splits)
+                body.extend(_split_row_insert(name, colnames, row, pk_cols, splits))
     lines.extend(create_lines)
-    # D1 always enforces foreign keys. A key a child row points at must
-    # be unique when the row lands, so UNIQUE indexes go in before the
-    # rows (a parent whose id is unique only by index otherwise fails
-    # with "foreign key mismatch"), and the checks wait for the end of
-    # the import, since tables are not loaded parents first.
-    unique_indexes = [
-        sql
-        for kind, _name, _t, sql in schema
-        if kind == "index" and _is_unique_index(sql)
-    ]
-    for sql in unique_indexes:
-        lines.append(sql.rstrip().rstrip(";") + ";")
     lines.extend(body)
     for kind, _name, _t, sql in schema:
-        if kind in ("index", "view", "trigger") and sql not in unique_indexes:
+        if kind in ("index", "view", "trigger"):
             lines.append(sql.rstrip().rstrip(";") + ";")
     lines.append(f'DROP TABLE IF EXISTS "{META_TABLE}";')
     lines.append(
@@ -860,59 +620,16 @@ class D1Client:
     """The slice of the Cloudflare D1 API this system uses."""
 
     API = "https://api.cloudflare.com/client/v4"
-    OVERLOAD_ATTEMPTS = 8
 
     def __init__(self, token, account_id):
         self.token = token
         self.account = account_id
 
-    @staticmethod
-    def _is_overload_error(exc_or_data):
-        if isinstance(exc_or_data, dict):
-            errors = exc_or_data.get("errors") or []
-            if any(
-                isinstance(err, dict)
-                and (
-                    err.get("code") == 7429
-                    or "overloaded" in str(err.get("message", "")).lower()
-                )
-                for err in errors
-            ):
-                return True
-            msg = str(exc_or_data).lower()
-            return "7429" in msg or "overloaded" in msg
-        msg = str(exc_or_data)
-        lower = msg.lower()
-        return (
-            "-> HTTP 429:" in msg
-            or "-> HTTP 503:" in msg
-            or "-> HTTP 504:" in msg
-            or "7429" in lower
-            or "overloaded" in lower
-        )
-
     def _call(self, method, path, payload=None):
-        for attempt in range(self.OVERLOAD_ATTEMPTS):
-            try:
-                data = http_json(method, f"{self.API}{path}", self.token, payload)
-            except RuntimeError as exc:
-                if (
-                    self._is_overload_error(exc)
-                    and attempt + 1 < self.OVERLOAD_ATTEMPTS
-                ):
-                    time.sleep(min(15, 2**attempt))
-                    continue
-                raise
-            if not data.get("success"):
-                if (
-                    self._is_overload_error(data)
-                    and attempt + 1 < self.OVERLOAD_ATTEMPTS
-                ):
-                    time.sleep(min(15, 2**attempt))
-                    continue
-                raise RuntimeError(f"D1 API {method} {path} failed: {str(data)[:300]}")
-            return data.get("result")
-        raise RuntimeError(f"D1 API {method} {path} exhausted overload retries")
+        data = http_json(method, f"{self.API}{path}", self.token, payload)
+        if not data.get("success"):
+            raise RuntimeError(f"D1 API {method} {path} failed: {str(data)[:300]}")
+        return data.get("result")
 
     def find_database(self, name):
         result = self._call("GET", f"/accounts/{self.account}/d1/database?name={name}")
@@ -951,41 +668,19 @@ class D1Client:
         transport failure re-runs init + upload (the dump is already
         built; an upload retry never re-reads the source). API-level
         errors are not retried: they do not heal.
-
-        Idempotent recovery (#16070) follows Wrangler's d1/execute.ts:
-        init without upload_url means the server validated the stored
-        file using our MD5 etag and already started ingestion. Treat it
-        as the first import response, not a request to ingest again.
-        D1 does not return object length/hash metadata for this path;
-        validation belongs to the server, not a client HEAD request.
         """
         digest = hashlib.md5(sql_text.encode()).hexdigest()
-        data = sql_text.encode()
         filename = None
-        first_response = None
         for attempt in range(3):
             init = self._call(
                 "POST",
                 f"/accounts/{self.account}/d1/database/{db_id}/import",
                 {"action": "init", "etag": digest},
             )
-            if not isinstance(init, dict):
-                raise RuntimeError(
-                    f"D1 import init returned an invalid response: {init!r}; "
-                    "retryable: re-run the import"
-                )
-            if "upload_url" not in init:
-                first_response = init
-                break
-            upload_url = init["upload_url"]
-            filename = init.get("filename")
-            if not isinstance(upload_url, str) or not upload_url or not filename:
-                raise RuntimeError(
-                    "D1 import init returned an invalid upload_url or missing "
-                    f"filename (init result: {str(init)[:300]}); "
-                    "retryable: re-run the import"
-                )
-            req = urllib.request.Request(upload_url, data=data, method="PUT")
+            upload_url, filename = init["upload_url"], init["filename"]
+            req = urllib.request.Request(
+                upload_url, data=sql_text.encode(), method="PUT"
+            )
             try:
                 with urllib.request.urlopen(
                     req, timeout=UPLOAD_TIMEOUT_SECONDS
@@ -1005,35 +700,14 @@ class D1Client:
                     f"D1 import upload etag mismatch: sent {digest}, got {etag}"
                 )
             time.sleep(5)
-        resumed = first_response is not None
-        if not resumed:
-            first_response = self._call(
-                "POST",
-                f"/accounts/{self.account}/d1/database/{db_id}/import",
-                {"action": "ingest", "etag": digest, "filename": filename},
-            )
-        if not isinstance(first_response, dict):
-            raise RuntimeError(
-                f"D1 import returned an invalid response: {first_response!r}; "
-                "retryable: re-run the import"
-            )
-        if (
-            first_response.get("error")
-            or first_response.get("errors")
-            or first_response.get("success") is False
-            or first_response.get("status") == "error"
-        ):
-            raise RuntimeError(
-                f"D1 import failed: {first_response}; retryable: re-run the import"
-            )
-        if first_response.get("status") == "complete":
-            return first_response
-        bookmark = first_response.get("at_bookmark")
-        if not bookmark or (resumed and first_response.get("status") != "active"):
-            raise RuntimeError(
-                "D1 import returned an unrecognized response or no at_bookmark: "
-                f"{first_response}; retryable: re-run the import"
-            )
+        ingest = self._call(
+            "POST",
+            f"/accounts/{self.account}/d1/database/{db_id}/import",
+            {"action": "ingest", "etag": digest, "filename": filename},
+        )
+        bookmark = ingest.get("at_bookmark")
+        if not bookmark:
+            raise RuntimeError(f"D1 import ingest returned no at_bookmark: {ingest}")
         # A full-store import executes ~600k statements server-side;
         # the poll bound (360 x 5s = 30 min) is sized to that, not to
         # the hermetic fixtures.
@@ -1043,32 +717,12 @@ class D1Client:
                 f"/accounts/{self.account}/d1/database/{db_id}/import",
                 {"action": "poll", "current_bookmark": bookmark},
             )
-            if not isinstance(poll, dict):
-                raise RuntimeError(
-                    f"D1 import poll returned an invalid response: {poll!r}; "
-                    "retryable: re-run the import"
-                )
-            if (
-                poll.get("error")
-                or poll.get("errors")
-                or poll.get("success") is False
-                or poll.get("status") == "error"
-            ):
-                raise RuntimeError(
-                    f"D1 import failed: {poll}; retryable: re-run the import"
-                )
+            if poll.get("error"):
+                raise RuntimeError(f"D1 import failed: {poll['error']}")
             if poll.get("status") == "complete":
                 return poll
-            if poll.get("status") not in ("active", "running"):
-                raise RuntimeError(
-                    f"D1 import poll returned an unrecognized response: {poll}; "
-                    "retryable: re-run the import"
-                )
             time.sleep(5)
         raise RuntimeError("D1 import did not complete within the poll bound")
-
-    def delete_database(self, db_id):
-        return self._call("DELETE", f"/accounts/{self.account}/d1/database/{db_id}")
 
     def read_meta(self, db_id):
         rows = self.query(
@@ -1084,58 +738,3 @@ class D1Client:
             rows = self.query(db_id, f'SELECT count(*) AS n FROM "{name}"')
             out[name] = rows[0]["n"]
         return out
-
-
-class D1SourceClient:
-    """A D1 database presented through the execute() shape build_dump
-    consumes (the LibsqlClient interface), so the same dump builder
-    exports a D1 source (CF-3, #14943) exactly as it exports the Turso
-    source: schema from sqlite_master, rows rendered by SQLite's own
-    quote() at the source — here the source is D1's query API, whose
-    SQL engine is SQLite, so quote() keeps its escaping-oracle role.
-
-    D1's query API returns rows as objects; execute() converts them
-    to (cols, tuple-rows) in the response's column order. A zero-row
-    result carries no column names in the response, so the one
-    zero-row probe build_dump makes (SELECT * ... LIMIT 0) takes its
-    columns from the table's CREATE text instead (table_columns —
-    the same fallback the restore drill uses because D1 refuses
-    PRAGMA). Cell values come back as JSON values (null / number /
-    string); the queue schema's cells are TEXT/INTEGER, and quote()
-    renders the literal text server-side, so no binary cell ever
-    crosses this adapter on the export path.
-    """
-
-    # Larger pages paired with automatic halving down to min_page_rows
-    # (100) in read_table_quoted: direct/keep-alive paths handle 1,000
-    # rows cleanly (~10x fewer HTTP round-trips than 100-row pages),
-    # while proxy-truncated paths fall back automatically without
-    # failing the export (#14943).
-    page_rows = 1000
-    min_page_rows = 100
-    # Default to 1 worker against a single D1 database: D1 runs on
-    # single-threaded SQLite and enforces a 10-second resource window
-    # (HTTP 429 code 7429); 6 concurrent workers hit 7429 in ~45s in
-    # run 50983454642. Still tunable via FQ_D1_PARALLEL_WORKERS.
-    parallel_workers = 1
-
-    def __init__(self, d1, db_id):
-        self.d1 = d1
-        self.db_id = db_id
-        self.page_rows = max(
-            1, int(os.environ.get("FQ_D1_PAGE_ROWS", str(self.page_rows)))
-        )
-        self.parallel_workers = max(
-            1, int(os.environ.get("FQ_D1_PARALLEL_WORKERS", str(self.parallel_workers)))
-        )
-
-    def execute(self, sql, args=()):
-        rows = self.d1.query(self.db_id, sql, list(args))
-        if rows:
-            cols = list(rows[0].keys())
-            return cols, [tuple(row.get(c) for c in cols) for row in rows]
-        probe = re.match(r'SELECT \* FROM "([^"]+)" LIMIT 0\s*$', sql)
-        if probe:
-            create_sql = read_table_schema(self, probe.group(1))
-            return (table_columns(create_sql) if create_sql else []), []
-        return [], []

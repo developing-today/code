@@ -18,11 +18,8 @@
 // material.
 
 import type { RpValidationConfig } from "./jwt.ts";
-import { base64UrlToBytes } from "../../../hosted-primitives/src/encoding.ts";
-import { CompositeTenancyDirectory, parseTenancyFixture, type TenancyDirectory } from "./tenancy.ts";
+import { parseTenancyFixture, type TenancyDirectory } from "./tenancy.ts";
 import type { D1DatabaseLike } from "./d1-queue-store.ts";
-import type { FeedKvNamespaceLike } from "./feed-door.ts";
-import type { KvNamespaceLike } from "./secrets-door.ts";
 import type { R2BucketLike } from "./kv-blobs.ts";
 
 export const HOSTED_VERSION = "0.1.0";
@@ -30,91 +27,10 @@ export const SERVICE_NAME = "fleet-hosted";
 export const DEFAULT_AUDIENCE = "fleet-hosted";
 
 export interface HostedEnv {
-  /** Deployed commit (#15793): stamped per deploy as the VERSION
-   * var by cf-worker-versions-release.yml (`--var VERSION:<sha>` on
-   * the versions upload). A plain commit SHA, not a secret; the
-   * /version route reports it so the edge probe can name the commit
-   * this Worker was deployed from. Absent -> /version answers
-   * "unknown", never a guessed value. */
-  VERSION?: string;
   RP_ISSUER?: string;
   RP_AUDIENCE?: string;
   RP_JWKS_URI?: string;
-  /** Decision-events publishing (#18231 item 2): the decision-events
-   * Worker's webhook URL (its /events endpoint or base URL — a plain
-   * var, not a secret) and the shared webhook secret. The secret is
-   * resolved BY NAME (`cloudflare.decision-events.webhook-secret`)
-   * and installed as a Worker secret at deploy time; it never lives
-   * in this repo and is never logged. Both must be present for the
-   * decisions door to publish definitions; absent either, it
-   * publishes nothing. The same pair also wires the set.created
-   * push notifier (#18231 item 3), which POSTs to the webhook URL
-   * as-is. */
-  DECISION_EVENTS_WEBHOOK_URL?: string;
-  DECISION_EVENTS_WEBHOOK_SECRET?: string;
   TENANCY_FIXTURE_JSON?: string;
-  /** Additive tenancy records (#17074): the same fixture shape as
-   * TENANCY_FIXTURE_JSON, consulted after it (the primary wins on a
-   * key collision). A secret, set per issuance, so a per-caller
-   * service token is recorded — and later revoked — without
-   * rewriting the primary fixture, whose contents are not readable
-   * back from the Worker. Never logged; health reports booleans. */
-  TENANCY_EXTRA_JSON?: string;
-  /** Second additive tenancy source (#17141): the same fixture
-   * shape, consulted after TENANCY_EXTRA_JSON (earlier sources win
-   * on a key collision). It exists because the first extra source's
-   * full contents are not recoverable — it carries records issued
-   * by earlier slices, not all of whose hash records were preserved
-   * — so a later issuance must never rewrite it blind. Records
-   * issued from #17141 on are recorded here instead, and revoking
-   * one touches only this source. A secret, set per issuance;
-   * never logged; health reports booleans. */
-  TENANCY_EXTRA_2_JSON?: string;
-  /** Third additive tenancy source (#18224): the same fixture
-   * shape, consulted after TENANCY_EXTRA_2_JSON (earlier sources
-   * win on a key collision). It exists for the same reason as the
-   * second: the earlier extra sources' full contents are not
-   * recoverable, so a new issuance must never rewrite them blind.
-   * Records issued from #18224 on are recorded here instead, and
-   * revoking one touches only this source. A secret, set per
-   * issuance; never logged; health reports booleans. */
-  TENANCY_EXTRA_3_JSON?: string;
-  /** Fourth additive tenancy source (#18229): the same fixture
-   * shape, consulted after TENANCY_EXTRA_3_JSON (earlier sources
-   * win on a key collision). It exists for the same reason as
-   * the second and third: the earlier extra sources' full
-   * contents are not recoverable, so a new issuance must never
-   * rewrite them blind. Records issued from #18229 on are
-   * recorded here instead, and revoking one touches only this
-   * source. A secret, set per issuance; never logged; health
-   * reports booleans. */
-  TENANCY_EXTRA_4_JSON?: string;
-  /** Fifth additive tenancy source (#28775): the same fixture
-   * shape, consulted after TENANCY_EXTRA_4_JSON (earlier sources
-   * win on a key collision). It exists for the same reason as the
-   * second through fourth: the earlier extra sources' full
-   * contents are not recoverable, so a new issuance must never
-   * rewrite them blind. Records issued from #28775 on are
-   * recorded here instead, and revoking one touches only this
-   * source. A secret, set per issuance; never logged; health
-   * reports booleans. */
-  TENANCY_EXTRA_5_JSON?: string;
-  /** Sixth additive tenancy source (#14951): the same fixture
-   * shape, consulted after TENANCY_EXTRA_5_JSON (earlier sources
-   * win on a key collision). Earlier extra sources are not
-   * readable back from the Worker and must never be rewritten
-   * blind; CF-11 bridge-door service token records live here. */
-  TENANCY_EXTRA_6_JSON?: string;
-  /** Seventh additive tenancy source (#32235): the same fixture
-   * shape, consulted after TENANCY_EXTRA_6_JSON (earlier sources win
-   * on a key collision). It exists for the same reason as the second
-   * through sixth: the earlier extra sources' full contents are not
-   * recoverable, so a new issuance must never rewrite them blind.
-   * The mcpx-broker service token record for the typed fleet.* MCP
-   * tools door (label `mcpx-broker`, route `mcp-tools`) lives here.
-   * A secret, set per issuance; never logged; health reports
-   * booleans. */
-  TENANCY_EXTRA_7_JSON?: string;
   /** Stamp signing key (#12586): base64url PKCS#8 Ed25519 private key.
    * A secret, referenced by name only; never logged. */
   STAMP_SIGNING_KEY_PKCS8?: string;
@@ -135,35 +51,16 @@ export interface HostedEnv {
    * rotation order: rate-limit / permission refusals fail over to
    * the next installation (the native #8887 rule). */
   GITHUB_APP_INSTALLATION_IDS?: string;
-  /** Secondary App: devtoday (`developing.today`, #32361). Optional;
-   * malformed material drops only this leg and never logs values. */
-  GITHUB_APP_DEVTODAY_ID?: string;
-  GITHUB_APP_DEVTODAY_PRIVATE_KEY_PKCS8?: string;
-  GITHUB_APP_DEVTODAY_INSTALLATION_IDS?: string;
-  /** Tertiary App: backup (`developing-today-backup`, #32361). Optional;
-   * malformed material drops only this leg and never logs values. */
-  GITHUB_APP_BACKUP_ID?: string;
-  GITHUB_APP_BACKUP_PRIVATE_KEY_PKCS8?: string;
-  GITHUB_APP_BACKUP_INSTALLATION_IDS?: string;
-  /** Personal-last fallback token (#13310, #32361). Strictly final fallback
-   * after App legs; never logged or exported. */
-  GITHUB_PERSONAL_TOKEN?: string;
-  /** Optional gh CLI hosts.yml carrying `oauth_token:` (and optional `user:`)
-   * for the personal-last fallback leg (#13310, #32361). Never logged. */
-  GITHUB_PERSONAL_HOSTS_YML?: string;
-  /** Optional comma-separated credential pool order override (default:
-   * `fleet,devtoday,backup,personal`). */
-  GITHUB_POOL_ORDER?: string;
   /** GitHub webhook secret (#12590): the shared secret GitHub signs
    * deliveries with (X-Hub-Signature-256, HMAC-SHA256). A secret,
    * referenced by name only; never logged. Absent → the webhook
    * receiver fails closed (503), like unconfigured auth. */
   GITHUB_WEBHOOK_SECRET?: string;
-  /** Ingestion scope (#12590): the repos the sweeper re-scans,
-   * comma-separated owner/name — "in-scope repos" in #9060 §16's
-   * terms (all repos the fleet works in). The sweep route may
-   * name repos per request instead; this is the standing scope
-   * a scope-less sweep call falls back to. */
+  /** Ingestion scope (#12590): the repos the scheduled sweeper
+   * re-scans, comma-separated owner/name — "in-scope repos" in
+   * #9060 §16's terms (all repos the fleet works in). The sweep
+   * route may name repos per request instead; this is the
+   * scheduled run's standing scope. */
   INGESTION_REPOS?: string;
   /** Metadata DB id (#12592): the one database a direct-read token
    * may be bound to. A plain identifier, not a secret. */
@@ -207,18 +104,6 @@ export interface HostedEnv {
    *  their own RP/agent JWT or kv-scoped service token, never this
    *  data-plane credential. */
   KV_LIBSQL_AUTH_TOKEN?: string;
-  /** Granted fleet-kv group databases (#13316): a JSON object mapping
-   *  database name → libsql:// or https:// URL (wrangler [vars]). The
-   *  group door forwards a pipeline to a named database only when a
-   *  kv_grants row on the shared primary authorizes it. Unset or
-   *  malformed → no group databases; the group door fails closed
-   *  (503 group_db_unprovisioned). */
-  KV_GROUP_LIBSQL_URLS?: string;
-  /** Auth tokens for KV_GROUP_LIBSQL_URLS (secret bindings, never
-   *  committed): a JSON object mapping database name → Turso auth
-   *  token. A database with no entry is reached without a token
-   *  (unauthenticated local endpoints). Held by the Worker only. */
-  KV_GROUP_LIBSQL_AUTH_TOKENS?: string;
   /** The fleet-queue D1 database, by binding (#14866): the queue
    *  verbs run against it through D1QueueStore when the binding is
    *  present \u2014 the Cloudflare-first data plane. A binding, not a
@@ -227,26 +112,6 @@ export interface HostedEnv {
    *  signal, and it takes precedence over the Turso/libSQL queue
    *  backends in buildDeps. Absent \u2192 those backends, unchanged. */
   QUEUE_D1?: D1DatabaseLike;
-  /** Dedicated authoritative membership/namespace-owner database
-   * (#19904), separate from fleet-config, queue, and KV storage. */
-  TENANCY_D1?: D1DatabaseLike;
-  /** The authoritative fleet-config D1 containing ainventory_sources. */
-  FLEET_CONFIG_D1?: D1DatabaseLike;
-  /** Actions-exec door configuration (#18230): all optional, each
-   *  absence degrading exactly as documented in
-   *  src/actions-exec.ts. The JWKS endpoint override is a plain
-   *  var (absent → GitHub's production JWKS). The apply key is a
-   *  Worker secret — the value of the by-name secret
-   *  pm-aggregator.actions-exec-apply-key, installed at deployment
-   *  (wrangler versions secret put); absent → signed decides
-   *  refuse as unavailable. The alerts intake pair (plain URL var
-   *  + Worker secret holding the by-name
-   *  pm-aggregator.alerts-intake-token) wires the extension-alert
-   *  raise; absent either → no raise. Values are never logged. */
-  ACTIONS_EXEC_JWKS_URL?: string;
-  ACTIONS_EXEC_APPLY_KEY?: string;
-  ACTIONS_EXEC_ALERTS_URL?: string;
-  ACTIONS_EXEC_ALERTS_TOKEN?: string;
   /** The kv blob bucket (#13318): an R2 binding for the blob upload
    * door. Absent → that door fails closed (503). */
   KV_BLOBS?: R2BucketLike;
@@ -259,48 +124,11 @@ export interface HostedEnv {
    * value: present when the deployed shape carries it (wrangler.toml
    * declares it; local dev and tests inject their own or none). */
   BRIDGE?: { fetch(request: Request): Promise<Response> };
-  /** The decision-events Worker, by service binding (#18231): the
-   * decisions door's publishing leg (definitions + the set.created
-   * push) reaches it through this binding when the deployed shape
-   * carries it — a Worker's public fetch to another Worker's
-   * workers.dev URL in the same account is refused at the edge and
-   * never reaches the target Worker, so the public webhook URL
-   * alone cannot carry the door's publishes. A binding, not a
-   * value: wrangler.toml declares it; local dev and tests inject
-   * their own or none (and fall back to public fetch). */
-  DECISION_EVENTS?: { fetch(request: Request): Promise<Response> };
-  /** The secrets door's Cloudflare-side store (#17180): a KV
-   * namespace binding holding the by-name secret entries the sync
-   * path keeps current from the vaults. A binding, not a value:
-   * present when the deployed shape carries it (wrangler.toml
-   * declares it in the deployment slice); its presence selects
-   * KvSecretsStore in buildDeps, absent it the fixture store
-   * stands in (local/dev semantics). Entry values are never
-   * logged or reported; health and capabilities name no entry. */
-  SECRETS_KV?: KvNamespaceLike;
-  /** The feed door's Cloudflare-side store (#18229): a KV
-   * namespace binding holding the one published fleet-feed
-   * projection the collector keeps current. A binding, not a
-   * value: present when the deployed shape carries it
-   * (wrangler.toml declares it in the deployment slice); its
-   * presence selects KvFeedStore in buildDeps, absent it the
-   * fixture store stands in (local/dev semantics). Health and
-   * capabilities name no stored content. */
-  FEED_KV?: FeedKvNamespaceLike;
   /** The PM stack's bridge credential (#14373): minted on the bridge
    * for service:pm-stack, held as a Worker secret. A secret,
    * referenced by name only; never logged. Absent or short → the
    * bridge door fails closed (503). */
   BRIDGE_PM_TOKEN?: string;
-  /** Base URL for #32234 git.security.cab replica freshness API (IC-1).
-   * Defaults to https://git.security.cab when unset. */
-  REHOST_BASE_URL?: string;
-  /** Optional comma-separated owner/name repo ceiling for typed fleet.*
-   * MCP tools (#32235). When set, no caller may access repos outside it. */
-  MCP_ALLOWED_REPOS?: string;
-  /** Optional JSON map of service token label -> { scopes, repos, capabilities }
-   * ceiling for typed fleet.* MCP tools (#32235). */
-  MCP_SERVICE_POLICIES_JSON?: string;
 }
 
 /** Stamp signing key material: the parsed key, bytes only. */
@@ -339,61 +167,27 @@ export interface GitHubAppConfig {
   installationIds: number[];
 }
 
-export type GitHubAppSlug = "fleet" | "devtoday" | "backup";
-export type GitHubCredentialSlot = GitHubAppSlug | "personal";
-
-export const DEFAULT_GITHUB_POOL_ORDER: readonly GitHubCredentialSlot[] = ["fleet", "devtoday", "backup", "personal"];
-
-export interface GitHubAppLegConfig extends GitHubAppConfig {
-  slug: GitHubAppSlug;
-}
-
-export interface GitHubPersonalLegConfig {
-  token: string;
-  actor: string;
-}
-
-export interface GitHubCredentialPoolConfig {
-  order: GitHubCredentialSlot[];
-  apps: GitHubAppLegConfig[];
-  personal: GitHubPersonalLegConfig | null;
-}
-
 export interface HostedConfig {
   version: string;
-  /** The deployed commit parsed from the VERSION var (#15793), or
-   * null when unstamped — /version then answers "unknown". Distinct
-   * from `version` above, which is the package's own version. */
-  deployedCommit: string | null;
   /** RP validation config, or null when no issuer is configured. */
   rp: RpValidationConfig | null;
   /** Tenancy directory, or null when none is configured/readable. */
   tenancy: TenancyDirectory | null;
-  /** True only when every auth input is present and parsed. Note
-   * (#14978): authenticate() no longer requires this as a whole —
-   * service-token callers need only the tenancy directory; this flag
-   * stays the "full auth (RP + tenancy)" summary for reporting. */
+  /** True only when every auth input is present and parsed. */
   authConfigured: boolean;
-  /** True when a tenancy directory is configured: service-token
-   * callers can authenticate (#14978 / CF-2b) even before an RP
-   * issuer exists. */
-  serviceAuthConfigured: boolean;
   /** Stamp signature key material (#12586), independent of auth. */
   stamp: StampConfig;
   /** Fleet App rotation configuration (#12585), or null when no
    * (valid) App material is set — the Worker then wires the fixture
    * GitHub writer (local/dev semantics, src/github.ts). */
   github: GitHubAppConfig | null;
-  /** Multi-App + personal-last GitHub credential pool (#32361), or null
-   * when no valid credential leg is configured. */
-  githubPool: GitHubCredentialPoolConfig | null;
   /** GitHub webhook secret (#12590), or null when unset/empty —
    * the ingestion receiver then fails closed (503). */
   webhookSecret: string | null;
   /** The sweeper's standing repo scope (#12590), parsed from
    * INGESTION_REPOS: owner/name entries only, in listed order.
-   * Empty when unconfigured — a scope-less sweep call then
-   * fails closed and the sweep route must be given repos. */
+   * Empty when unconfigured — the scheduled sweep then has
+   * nothing to scan and the sweep route must be given repos. */
   ingestionRepos: string[];
   /** Direct-Turso read-path configuration (#12592), or null when no
    * (valid) DB ids / mint material are set. Independent of auth,
@@ -419,41 +213,12 @@ export interface HostedConfig {
   /** The auth token for kvLibsqlUrl (secret); null for an
    *  unauthenticated local endpoint. */
   kvLibsqlAuthToken: string | null;
-  /** Granted group databases (#13316) by database name, parsed from
-   *  KV_GROUP_LIBSQL_URLS / KV_GROUP_LIBSQL_AUTH_TOKENS; empty when
-   *  unset or malformed — the group door then fails closed (503). */
-  kvGroupLibsql: Record<string, { url: string; authToken: string | null }>;
   /** The PM bridge credential (#14373), or null when unset or too
    * short to be one — the bridge door then fails closed (503). The
    * value is held only to be presented to the bridge; it is never
    * logged or reported. Independent of auth, like the webhook
    * secret. */
   bridge: { token: string } | null;
-  /** True when the QUEUE_D1 binding is present (#16096, #15456,
-   * #14866): buildDeps then resolves D1MetadataStore (and the D1
-   * queue/session/backfill stores) instead of the module-scope
-   * fixtures. A boolean, never the binding itself — the health
-   * door reports it so the live readback gate can check one
-   * public flag instead of reading code. */
-  d1Bound: boolean;
-  /** True when the FEED_KV binding is present (#18229):
-   * buildDeps then resolves KvFeedStore over the fixture. A
-   * boolean, never the binding itself — the health door
-   * reports it so the live readback gate can check one public
-   * flag instead of reading code. */
-  feedKvBound: boolean;
-  /** Base URL for #32234 replica freshness reader (defaults to https://git.security.cab). */
-  rehostBaseUrl: string;
-  /** Optional owner/name allowlist ceiling for fleet.* MCP tools (null = not restricted globally). */
-  mcpAllowedRepos: string[] | null;
-  /** Optional per-service-label ceiling map for fleet.* MCP tools (#32235). */
-  mcpServicePolicies: ReadonlyMap<string, McpServicePolicy>;
-}
-
-export interface McpServicePolicy {
-  scopes: string[];
-  repos: string[];
-  capabilities: string[];
 }
 
 /** Stamp key ids name a key inside the stamp_sig value, so they may
@@ -464,7 +229,12 @@ export function isValidStampKeyId(value: string): boolean {
 
 function b64urlToBytesOrNull(text: string): Uint8Array | null {
   try {
-    return base64UrlToBytes(text);
+    const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+    const bin = atob(padded);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
   } catch {
     return null;
   }
@@ -512,145 +282,24 @@ function parseStampConfig(env: HostedEnv): StampConfig {
   return { signing, verifyKeys };
 }
 
-function parseGitHubAppLeg(
-  appId: string | undefined,
-  privateKeyPkcs8: string | undefined,
-  installationIdsRaw: string | undefined,
-): GitHubAppConfig | null {
-  if (!appId || !privateKeyPkcs8 || !installationIdsRaw) {
+function parseGitHubAppConfig(env: HostedEnv): GitHubAppConfig | null {
+  if (!env.GITHUB_APP_ID || !env.GITHUB_APP_PRIVATE_KEY_PKCS8 || !env.GITHUB_APP_INSTALLATION_IDS) {
     return null;
   }
-  const trimmedAppId = appId.trim();
-  if (!/^[0-9]+$/.test(trimmedAppId)) return null;
-  const pkcs8 = b64urlToBytesOrNull(privateKeyPkcs8.trim());
+  if (!/^[0-9]+$/.test(env.GITHUB_APP_ID)) return null;
+  const pkcs8 = b64urlToBytesOrNull(env.GITHUB_APP_PRIVATE_KEY_PKCS8);
   // A PKCS#8 RSA key is far larger than any Ed25519 material; the
   // floor only rejects obvious garbage — the real check is the
   // WebCrypto import at first use, which fails closed (502).
   if (pkcs8 === null || pkcs8.length < 256) return null;
   const installationIds: number[] = [];
-  for (const part of installationIdsRaw.split(",")) {
+  for (const part of env.GITHUB_APP_INSTALLATION_IDS.split(",")) {
     const trimmed = part.trim();
     if (!/^[0-9]+$/.test(trimmed)) return null;
     installationIds.push(Number(trimmed));
   }
   if (installationIds.length === 0) return null;
-  return { appId: trimmedAppId, privateKeyPkcs8: pkcs8, installationIds };
-}
-
-function parseGitHubAppConfig(env: HostedEnv): GitHubAppConfig | null {
-  return parseGitHubAppLeg(env.GITHUB_APP_ID, env.GITHUB_APP_PRIVATE_KEY_PKCS8, env.GITHUB_APP_INSTALLATION_IDS);
-}
-
-function stripYamlQuotes(value: string): string {
-  const trimmed = value.trim();
-  if (trimmed.length >= 2) {
-    if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) {
-      return trimmed.slice(1, -1).trim();
-    }
-  }
-  return trimmed;
-}
-
-/** Extract `oauth_token` (and optional `user`) from a gh CLI hosts.yml
- * payload, matching the native gh.rs rule. Never logs values. */
-export function parsePersonalHostsYml(raw: string): GitHubPersonalLegConfig | null {
-  const lines = raw.split(/\r?\n/);
-  let inGithubCom = false;
-  let sawGithubCom = false;
-  let token: string | null = null;
-  let actor: string | null = null;
-  let fallbackToken: string | null = null;
-  let fallbackActor: string | null = null;
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const indent = line.length - line.trimStart().length;
-    if (indent === 0 && trimmed.endsWith(":")) {
-      const host = trimmed.slice(0, -1).trim().toLowerCase();
-      inGithubCom = host === "github.com";
-      if (inGithubCom) sawGithubCom = true;
-      continue;
-    }
-    const kv = /^([A-Za-z0-9_]+)\s*:\s*(.+)$/.exec(trimmed);
-    if (!kv) continue;
-    const key = kv[1];
-    const val = stripYamlQuotes(kv[2]);
-    if (!val) continue;
-    if (key === "oauth_token") {
-      if (inGithubCom) token = val;
-      else if (fallbackToken === null) fallbackToken = val;
-    } else if (key === "user") {
-      if (inGithubCom) actor = val;
-      else if (fallbackActor === null) fallbackActor = val;
-    }
-  }
-
-  const chosen = sawGithubCom ? token : (token ?? fallbackToken);
-  if (!chosen || /\s/.test(chosen) || chosen.length < 8) return null;
-  const chosenActor = (sawGithubCom ? actor : (actor ?? fallbackActor)) ?? "personal";
-  return { token: chosen, actor: chosenActor };
-}
-
-function parsePersonalLeg(env: HostedEnv): GitHubPersonalLegConfig | null {
-  const direct = env.GITHUB_PERSONAL_TOKEN?.trim();
-  if (direct) {
-    if (/\s/.test(direct) || direct.length < 8) return null;
-    return { token: direct, actor: "personal" };
-  }
-  const hostsYml = env.GITHUB_PERSONAL_HOSTS_YML;
-  if (hostsYml && hostsYml.trim()) {
-    return parsePersonalHostsYml(hostsYml);
-  }
-  return null;
-}
-
-const VALID_POOL_SLOTS = new Set<GitHubCredentialSlot>(DEFAULT_GITHUB_POOL_ORDER);
-
-function parseGitHubPoolOrder(raw: string | undefined): GitHubCredentialSlot[] {
-  const out: GitHubCredentialSlot[] = [];
-  if (raw?.trim()) {
-    for (const part of raw.split(",")) {
-      const slot = part.trim().toLowerCase() as GitHubCredentialSlot;
-      if (VALID_POOL_SLOTS.has(slot) && !out.includes(slot)) {
-        out.push(slot);
-      }
-    }
-  }
-  if (out.length === 0) return [...DEFAULT_GITHUB_POOL_ORDER];
-  // Append omitted App legs first, keeping personal strictly last unless explicitly ordered.
-  for (const slot of DEFAULT_GITHUB_POOL_ORDER) {
-    if (!out.includes(slot)) out.push(slot);
-  }
-  return out;
-}
-
-function parseGitHubPoolConfig(env: HostedEnv, fleetLeg: GitHubAppConfig | null): GitHubCredentialPoolConfig | null {
-  const apps: GitHubAppLegConfig[] = [];
-  if (fleetLeg) apps.push({ slug: "fleet", ...fleetLeg });
-
-  const devtoday = parseGitHubAppLeg(
-    env.GITHUB_APP_DEVTODAY_ID,
-    env.GITHUB_APP_DEVTODAY_PRIVATE_KEY_PKCS8,
-    env.GITHUB_APP_DEVTODAY_INSTALLATION_IDS,
-  );
-  if (devtoday) apps.push({ slug: "devtoday", ...devtoday });
-
-  const backup = parseGitHubAppLeg(
-    env.GITHUB_APP_BACKUP_ID,
-    env.GITHUB_APP_BACKUP_PRIVATE_KEY_PKCS8,
-    env.GITHUB_APP_BACKUP_INSTALLATION_IDS,
-  );
-  if (backup) apps.push({ slug: "backup", ...backup });
-
-  const personal = parsePersonalLeg(env);
-  if (apps.length === 0 && personal === null) return null;
-
-  return {
-    order: parseGitHubPoolOrder(env.GITHUB_POOL_ORDER),
-    apps,
-    personal,
-  };
+  return { appId: env.GITHUB_APP_ID, privateKeyPkcs8: pkcs8, installationIds };
 }
 
 export function configFromEnv(env: HostedEnv): HostedConfig {
@@ -662,49 +311,25 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
       }
     : null;
 
-  // Tenancy sources in precedence order: the primary fixture, then
-  // the additive extra sources (#17074, #17141). A malformed source
-  // is a configuration failure for that source only — it
-  // contributes no records; if no source parses, tenancy stays null
-  // so auth fails closed and health shows tenancy unconfigured.
-  const tenancyDirs: TenancyDirectory[] = [];
-  for (const raw of [
-    env.TENANCY_FIXTURE_JSON,
-    env.TENANCY_EXTRA_JSON,
-    env.TENANCY_EXTRA_2_JSON,
-    env.TENANCY_EXTRA_3_JSON,
-    env.TENANCY_EXTRA_4_JSON,
-    env.TENANCY_EXTRA_5_JSON,
-    env.TENANCY_EXTRA_6_JSON,
-    env.TENANCY_EXTRA_7_JSON,
-  ]) {
-    if (!raw) continue;
+  let tenancy: TenancyDirectory | null = null;
+  if (env.TENANCY_FIXTURE_JSON) {
     try {
-      tenancyDirs.push(parseTenancyFixture(raw));
+      tenancy = parseTenancyFixture(env.TENANCY_FIXTURE_JSON);
     } catch {
-      // See the note above: this source contributes nothing.
+      // A malformed tenancy fixture is a configuration failure, not a
+      // per-request one: leave tenancy null so auth fails closed and
+      // health shows tenancy unconfigured.
+      tenancy = null;
     }
   }
-  const tenancy: TenancyDirectory | null =
-    tenancyDirs.length === 0
-      ? null
-      : tenancyDirs.length === 1
-        ? tenancyDirs[0]
-        : new CompositeTenancyDirectory(tenancyDirs);
-
-  const fleetGithub = parseGitHubAppConfig(env);
-  const githubPool = parseGitHubPoolConfig(env, fleetGithub);
 
   return {
     version: HOSTED_VERSION,
-    deployedCommit: parseDeployedCommit(env.VERSION),
     rp,
     tenancy,
     authConfigured: rp !== null && tenancy !== null,
-    serviceAuthConfigured: tenancy !== null,
     stamp: parseStampConfig(env),
-    github: fleetGithub,
-    githubPool,
+    github: parseGitHubAppConfig(env),
     webhookSecret: env.GITHUB_WEBHOOK_SECRET && env.GITHUB_WEBHOOK_SECRET !== "" ? env.GITHUB_WEBHOOK_SECRET : null,
     ingestionRepos: parseIngestionRepos(env.INGESTION_REPOS),
     directRead: parseDirectReadConfig(env),
@@ -713,22 +338,8 @@ export function configFromEnv(env: HostedEnv): HostedConfig {
     queueLibsqlAuthToken: parseQueueLibsqlUrl(env.QUEUE_LIBSQL_AUTH_TOKEN),
     kvLibsqlUrl: parseQueueLibsqlUrl(env.KV_LIBSQL_URL),
     kvLibsqlAuthToken: parseQueueLibsqlUrl(env.KV_LIBSQL_AUTH_TOKEN),
-    kvGroupLibsql: parseKvGroupLibsql(env.KV_GROUP_LIBSQL_URLS, env.KV_GROUP_LIBSQL_AUTH_TOKENS),
     bridge: parseBridgeConfig(env),
-    d1Bound: env.QUEUE_D1 != null,
-    feedKvBound: env.FEED_KV != null,
-    rehostBaseUrl: parseRehostBaseUrl(env.REHOST_BASE_URL),
-    mcpAllowedRepos: parseMcpAllowedRepos(env.MCP_ALLOWED_REPOS),
-    mcpServicePolicies: parseMcpServicePolicies(env.MCP_SERVICE_POLICIES_JSON),
   };
-}
-
-/** The deployed commit (#15793): the trimmed VERSION var, or null
- * when unset/blank — an unstamped deploy names no commit, and
- * /version answers "unknown" rather than inventing one. */
-function parseDeployedCommit(raw: string | undefined): string | null {
-  const trimmed = raw?.trim();
-  return trimmed ? trimmed : null;
 }
 
 /** The queue libSQL file (#12589 follow-on): a trimmed path, or
@@ -746,43 +357,6 @@ function parseQueueLibsqlFile(raw: string | undefined): string | null {
 function parseQueueLibsqlUrl(raw: string | undefined): string | null {
   const trimmed = raw?.trim();
   return trimmed ? trimmed : null;
-}
-
-/** The group-database name rule (fleet-kv's grants::valid_name,
- * mirrored in src/kv-door.ts): a letter, then letters, digits or
- * dashes, at most 63 characters. */
-const KV_GROUP_DATABASE_NAME = /^[A-Za-z][A-Za-z0-9-]{0,62}$/;
-
-/** Parses the group-database maps (#13316): KV_GROUP_LIBSQL_URLS names
- * each provisioned group database's URL; KV_GROUP_LIBSQL_AUTH_TOKENS
- * carries the matching tokens. Anything malformed — bad JSON, a bad
- * name, a blank URL — drops that entry (or the whole map), so a
- * misconfigured deployment fails closed at the group door instead of
- * forwarding to an unintended database. */
-function parseKvGroupLibsql(
-  urlsRaw: string | undefined,
-  tokensRaw: string | undefined,
-): Record<string, { url: string; authToken: string | null }> {
-  const parseMap = (raw: string | undefined): Record<string, string> => {
-    if (!raw?.trim()) return {};
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-      return Object.fromEntries(Object.entries(parsed).filter((e): e is [string, string] => typeof e[1] === "string"));
-    } catch {
-      return {};
-    }
-  };
-  const tokens = parseMap(tokensRaw);
-  const groups: Record<string, { url: string; authToken: string | null }> = {};
-  for (const [name, url] of Object.entries(parseMap(urlsRaw))) {
-    if (!KV_GROUP_DATABASE_NAME.test(name)) continue;
-    const trimmedUrl = url.trim();
-    if (!trimmedUrl) continue;
-    const token = tokens[name]?.trim();
-    groups[name] = { url: trimmedUrl, authToken: token ? token : null };
-  }
-  return groups;
 }
 
 /** The PM bridge credential (#14373): present only when the secret
@@ -857,63 +431,4 @@ function parseDirectReadConfig(env: HostedEnv): DirectReadConfig | null {
     verifyKeys,
     maxTtlSeconds,
   };
-}
-
-const DEFAULT_REHOST_URL = "https://git.security.cab";
-
-function parseRehostBaseUrl(raw: string | undefined): string {
-  const trimmed = raw?.trim();
-  if (!trimmed) return DEFAULT_REHOST_URL;
-  try {
-    const u = new URL(trimmed);
-    if (u.protocol !== "https:" && u.protocol !== "http:") return DEFAULT_REHOST_URL;
-    return `${u.origin}${u.pathname.replace(/\/+$/, "")}`;
-  } catch {
-    return DEFAULT_REHOST_URL;
-  }
-}
-
-function parseMcpAllowedRepos(raw: string | undefined): string[] | null {
-  if (raw === undefined) return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return [];
-  const out: string[] = [];
-  for (const part of trimmed.split(",")) {
-    const repo = part.trim();
-    if (/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) && !out.includes(repo)) {
-      out.push(repo);
-    }
-  }
-  return out;
-}
-
-function stringArray(value: unknown): string[] | null {
-  if (!Array.isArray(value)) return null;
-  const out: string[] = [];
-  for (const item of value) {
-    if (typeof item !== "string" || item.trim() === "") return null;
-    if (!out.includes(item.trim())) out.push(item.trim());
-  }
-  return out;
-}
-
-function parseMcpServicePolicies(raw: string | undefined): Map<string, McpServicePolicy> {
-  const map = new Map<string, McpServicePolicy>();
-  if (!raw?.trim()) return map;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return map;
-    for (const [label, entry] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!label.trim() || typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
-      const obj = entry as Record<string, unknown>;
-      const scopes = stringArray(obj["scopes"]);
-      const repos = stringArray(obj["repos"]);
-      const capabilities = stringArray(obj["capabilities"]);
-      if (!scopes || !repos || !capabilities) continue;
-      map.set(label.trim(), { scopes, repos, capabilities });
-    }
-  } catch {
-    return new Map();
-  }
-  return map;
 }

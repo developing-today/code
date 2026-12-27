@@ -185,7 +185,6 @@ fn malformed_envelopes_fail_closed() {
 }
 
 #[test]
-#[allow(clippy::type_complexity)] // one-off edit-closure type in a test - see #30153
 fn malformed_wire_bytes_fail_closed() {
     let bytes = valid(SocialObjectKind::Topic).to_bytes().unwrap();
     let Value::Map(entries) = decode_canonical(&bytes).unwrap() else {
@@ -344,7 +343,7 @@ fn validated_envelopes_feed_paged_traversal() {
     let mut pages = 0;
     loop {
         let page = traverse_page(&objects, &root, &small, all, cursor).expect("page");
-        assert_eq!(page.missing, [] as [ObjectRef; 0]);
+        assert!(page.missing.is_empty());
         let count = page
             .entries
             .iter()

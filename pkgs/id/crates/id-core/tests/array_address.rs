@@ -19,12 +19,12 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-const fn addr(slots: Vec<Option<Vec<u8>>>) -> ArrayAddress {
+fn addr(slots: Vec<Option<Vec<u8>>>) -> ArrayAddress {
     ArrayAddress::new(slots)
 }
 
-fn bytes(text: &str) -> Vec<u8> {
-    text.as_bytes().to_vec()
+fn bytes(text: &str) -> Option<Vec<u8>> {
+    Some(text.as_bytes().to_vec())
 }
 
 /// Golden vectors: (value, canonical binary encoding as hex).
@@ -46,7 +46,7 @@ fn golden() -> Vec<(ArrayAddress, &'static str)> {
         ),
         // [null, "a", empty bytes, null] — order and structure preserved.
         (
-            addr(vec![None, Some(bytes("a")), Some(vec![]), None]),
+            addr(vec![None, bytes("a"), Some(vec![]), None]),
             "010000000000000004000100000000000000016101000000000000000000",
         ),
         // [0xff, 0x00, 0x7f] in one slot — arbitrary octets.
@@ -109,10 +109,7 @@ fn null_empty_and_absent_structure_never_collides() {
     assert_ne!(null_slot, empty_bytes);
     // A trailing null slot is a different address from its prefix: an
     // omitted position does not exist.
-    assert_ne!(
-        addr(vec![Some(bytes("a"))]),
-        addr(vec![Some(bytes("a")), None])
-    );
+    assert_ne!(addr(vec![bytes("a")]), addr(vec![bytes("a"), None]));
 }
 
 #[test]
@@ -127,7 +124,7 @@ fn ordering_is_componentwise_typed_then_shorter_prefix_first() {
         addr(vec![Some(vec![0x00, 0x00])]),
         addr(vec![Some(vec![0x01])]),
         addr(vec![Some(vec![0x01]), Some(vec![])]),
-        addr(vec![Some(bytes("a"))]),
+        addr(vec![bytes("a")]),
     ];
     for pair in chain.windows(2) {
         assert!(
@@ -190,11 +187,8 @@ fn uri_tokens_golden_and_round_trip() {
         (addr(vec![]), ""),
         (addr(vec![None]), "~"),
         (addr(vec![Some(vec![])]), "b."),
-        (addr(vec![Some(bytes("a"))]), "b.a"),
-        (
-            addr(vec![None, Some(vec![]), Some(bytes("a b"))]),
-            "~/b./b.a%20b",
-        ),
+        (addr(vec![bytes("a")]), "b.a"),
+        (addr(vec![None, Some(vec![]), bytes("a b")]), "~/b./b.a%20b"),
         (addr(vec![Some(vec![0xff, 0x00])]), "b.%FF%00"),
         (addr(vec![Some(vec![b'~', b'.', b'_', b'-'])]), "b.~._-"),
     ];

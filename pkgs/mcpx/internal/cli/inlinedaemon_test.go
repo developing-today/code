@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -96,12 +95,11 @@ func TestInlineDaemonCancelledWhileWaiting(t *testing.T) {
 	a := inlineDaemonApp(t)
 	before := inlineTempDirs(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	cancelledAt := make(chan time.Time, 1)
 	go func() {
 		time.Sleep(200 * time.Millisecond)
-		cancelledAt <- time.Now()
 		cancel()
 	}()
+	start := time.Now()
 	c, err := a.inlineDaemon(ctx)
 	if c != nil {
 		t.Fatalf("inlineDaemon(cancelled while waiting) returned a client %v, want none", c)
@@ -109,8 +107,8 @@ func TestInlineDaemonCancelledWhileWaiting(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("inlineDaemon(cancelled while waiting) = %v, want context.Canceled", err)
 	}
-	if elapsed := time.Since(<-cancelledAt); elapsed > 2*time.Second {
-		t.Fatalf("inlineDaemon took %v to return after cancellation, want a prompt return well under the 5s start timeout", elapsed)
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("inlineDaemon took %v after cancellation, want a prompt return well under the 5s start timeout", elapsed)
 	}
 	for dir := range inlineTempDirs(t) {
 		if !before[dir] {
@@ -169,69 +167,6 @@ func TestInlineDaemonNeverAnswersStillTimesOut(t *testing.T) {
 			_ = os.RemoveAll(dir)
 			t.Fatalf("inlineDaemon left its in-process daemon's directory %s behind after the timeout", dir)
 		}
-	}
-}
-
-// Regression for #13595: the inline readiness timeout names how many
-// probes ran, and the poll interval decides that count at a fixed start
-// budget. A counting stand-in for inlineDaemonPing records every
-// attempt; with a 700ms poll the loop must not sleep past the 800ms
-// deadline either, so the whole wait stays near the budget instead of
-// running a full extra poll past it.
-func TestInlineDaemonPollIntervalChangesRetryCount(t *testing.T) {
-	run := func(poll string) (attempts int, elapsed time.Duration, err error) {
-		t.Helper()
-		orig := inlineDaemonPing
-		count := 0
-		var pollStart time.Time
-		inlineDaemonPing = func(*Client, context.Context) bool {
-			count++
-			if count == 1 {
-				pollStart = time.Now()
-			}
-			return false
-		}
-		t.Cleanup(func() { inlineDaemonPing = orig })
-		a := inlineDaemonApp(t)
-		if err := a.Settings().SetRuntime("daemon.inlineStartTimeout", "800ms"); err != nil {
-			t.Fatal(err)
-		}
-		if err := a.Settings().SetRuntime("daemon.inlineStartPoll", poll); err != nil {
-			t.Fatal(err)
-		}
-		c, err := a.inlineDaemon(context.Background())
-		if c != nil {
-			t.Fatalf("inlineDaemon(poll=%s) returned a client %v, want none", poll, c)
-		}
-		if pollStart.IsZero() {
-			t.Fatalf("inlineDaemon(poll=%s) never invoked inlineDaemonPing (err=%v)", poll, err)
-		}
-		return count, time.Since(pollStart), err
-	}
-
-	shortAttempts, shortElapsed, shortErr := run("100ms")
-	if shortErr == nil || !strings.Contains(shortErr.Error(), "after "+strconv.Itoa(shortAttempts)+" readiness probes") {
-		t.Fatalf("inlineDaemon(poll=100ms) = %v, want the timeout naming its %d probes", shortErr, shortAttempts)
-	}
-	if shortAttempts < 5 {
-		t.Fatalf("inlineDaemon(poll=100ms) ran %d probes in 800ms, want at least 5", shortAttempts)
-	}
-	if shortElapsed > 2*time.Second {
-		t.Fatalf("inlineDaemon(poll=100ms) took %v, want near the 800ms budget", shortElapsed)
-	}
-
-	longAttempts, longElapsed, longErr := run("700ms")
-	if longErr == nil || !strings.Contains(longErr.Error(), "after "+strconv.Itoa(longAttempts)+" readiness probes") {
-		t.Fatalf("inlineDaemon(poll=700ms) = %v, want the timeout naming its %d probes", longErr, longAttempts)
-	}
-	if longAttempts > 3 {
-		t.Fatalf("inlineDaemon(poll=700ms) ran %d probes in 800ms, want at most 3", longAttempts)
-	}
-	if longAttempts >= shortAttempts {
-		t.Fatalf("poll=700ms ran %d probes, want fewer than poll=100ms (%d)", longAttempts, shortAttempts)
-	}
-	if longElapsed > 1200*time.Millisecond {
-		t.Fatalf("inlineDaemon(poll=700ms) took %v, want the last wait bounded to the 800ms budget, not a full 700ms poll past it", longElapsed)
 	}
 }
 

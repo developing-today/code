@@ -40,11 +40,7 @@ use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::remote_access::{RemoteDeny, RemoteScope};
-use crate::runs::{
-    ConnectInfoPeer, RunManifest, RunsConfig, error_response, error_response_with_code,
-    remote_deny_message, request_allowed,
-};
+use crate::runs::{ConnectInfoPeer, RunManifest, RunsConfig, error_response, peer_allowed};
 
 /// Serve one asset: `GET /v1/apps/{app}/assets/{path}`.
 pub const ASSET_PATH: &str = "/v1/apps/{app}/assets/{*path}";
@@ -55,9 +51,6 @@ pub const BUNDLE_HTML_PATH: &str = "/v1/apps/{app}/bundle.html";
 
 /// Hex digits of the content hash carried in asset URLs.
 const HASH_LEN: usize = 16;
-const MAX_CLIENT_ASSET_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_CLIENT_ASSETS: usize = 128;
-const MAX_CLIENT_ASSETS_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 
 /// How a multi-page app's pages reach the client (§4.6).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,99 +111,6 @@ fn content_hash(bytes: &[u8]) -> String {
 /// Fails when the app has no folder, the path is not declared, or the
 /// file cannot be read or resolves outside the folder.
 pub fn read_asset(manifest: &RunManifest, path: &str) -> std::io::Result<Asset> {
-    read_asset_with_limit(manifest, path, MAX_CLIENT_ASSET_BYTES)
-}
-
-fn read_confined(root: &FsPath, path: &str, max_bytes: u64) -> std::io::Result<Vec<u8>> {
-    use std::io::Read as _;
-
-    let root = root.canonicalize()?;
-    let file = root.join(path).canonicalize()?;
-    if !file.starts_with(&root) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            format!("{path:?} resolves outside the app folder"),
-        ));
-    }
-    let mut input = std::fs::File::open(file)?;
-    let mut bytes = Vec::new();
-    input
-        .by_ref()
-        .take(max_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > max_bytes {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("{path:?} exceeds the {max_bytes}-byte asset limit"),
-        ));
-    }
-    Ok(bytes)
-}
-
-/// Read every declared asset of `manifest`, in manifest order.
-///
-/// # Errors
-///
-/// Fails when any asset cannot be read.
-pub fn read_assets(manifest: &RunManifest) -> std::io::Result<Vec<Asset>> {
-    read_assets_with_limits(
-        manifest,
-        MAX_CLIENT_ASSETS,
-        MAX_CLIENT_ASSET_BYTES,
-        MAX_CLIENT_ASSETS_TOTAL_BYTES,
-    )
-}
-
-fn read_assets_with_limits(
-    manifest: &RunManifest,
-    max_assets: usize,
-    max_asset_bytes: u64,
-    max_total_bytes: u64,
-) -> std::io::Result<Vec<Asset>> {
-    read_assets_with_limits_and(
-        manifest,
-        max_assets,
-        max_asset_bytes,
-        max_total_bytes,
-        read_asset_with_limit,
-    )
-}
-
-fn read_assets_with_limits_and<F>(
-    manifest: &RunManifest,
-    max_assets: usize,
-    max_asset_bytes: u64,
-    max_total_bytes: u64,
-    mut read_asset: F,
-) -> std::io::Result<Vec<Asset>>
-where
-    F: FnMut(&RunManifest, &str, u64) -> std::io::Result<Asset>,
-{
-    if manifest.client_side.len() > max_assets {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("app declares more than {max_assets} client assets"),
-        ));
-    }
-
-    let mut total_bytes = 0_u64;
-    manifest
-        .client_side
-        .iter()
-        .map(|path| {
-            let remaining = max_total_bytes.saturating_sub(total_bytes);
-            let asset = read_asset(manifest, path, max_asset_bytes.min(remaining))?;
-            total_bytes = total_bytes.saturating_add(asset.bytes.len() as u64);
-            Ok(asset)
-        })
-        .collect()
-}
-
-fn read_asset_with_limit(
-    manifest: &RunManifest,
-    path: &str,
-    max_bytes: u64,
-) -> std::io::Result<Asset> {
     if !manifest.client_side.iter().any(|declared| declared == path) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::NotFound,
@@ -221,7 +121,7 @@ fn read_asset_with_limit(
         .root
         .as_deref()
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "app has no folder"))?;
-    let bytes = read_confined(root, path, max_bytes)?;
+    let bytes = read_confined(root, path)?;
     let hash = content_hash(&bytes);
     Ok(Asset {
         entry: AssetEntry {
@@ -234,6 +134,31 @@ fn read_asset_with_limit(
     })
 }
 
+fn read_confined(root: &FsPath, path: &str) -> std::io::Result<Vec<u8>> {
+    let root = root.canonicalize()?;
+    let file = root.join(path).canonicalize()?;
+    if !file.starts_with(&root) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!("{path:?} resolves outside the app folder"),
+        ));
+    }
+    std::fs::read(file)
+}
+
+/// Read every declared asset of `manifest`, in manifest order.
+///
+/// # Errors
+///
+/// Fails when any asset cannot be read.
+pub fn read_assets(manifest: &RunManifest) -> std::io::Result<Vec<Asset>> {
+    manifest
+        .client_side
+        .iter()
+        .map(|path| read_asset(manifest, path))
+        .collect()
+}
+
 /// The manifest as served, with its assets listed when the app has a
 /// folder to serve them from.
 ///
@@ -241,22 +166,15 @@ fn read_asset_with_limit(
 ///
 /// Fails when an asset cannot be read.
 pub fn manifest_document(manifest: &RunManifest) -> std::io::Result<serde_json::Value> {
-    let document = serde_json::to_value(manifest).map_err(std::io::Error::other)?;
+    let mut document = serde_json::to_value(manifest).map_err(std::io::Error::other)?;
     // A manifest with no app folder (one built in code) serves no files.
     if manifest.root.is_none() {
         return Ok(document);
     }
-    let assets = read_assets(manifest)?
+    let assets: Vec<AssetEntry> = read_assets(manifest)?
         .into_iter()
         .map(|asset| asset.entry)
         .collect();
-    document_with_assets(document, assets)
-}
-
-fn document_with_assets(
-    mut document: serde_json::Value,
-    assets: Vec<AssetEntry>,
-) -> std::io::Result<serde_json::Value> {
     if let Some(object) = document.as_object_mut() {
         object.insert(
             "assets".to_owned(),
@@ -274,11 +192,10 @@ pub(crate) fn presentation_routes() -> Router<Arc<RunsConfig>> {
         .route(BUNDLE_HTML_PATH, get(bundle_html_handler))
 }
 
-fn refuse_non_local(deny: RemoteDeny) -> Response {
-    error_response_with_code(
+fn refuse_non_local() -> Response {
+    error_response(
         StatusCode::FORBIDDEN,
-        deny.code(),
-        remote_deny_message(deny, "app assets"),
+        "app assets are served to loopback clients only (#10392 §4.7)",
     )
 }
 
@@ -300,8 +217,8 @@ fn app_manifest<'a>(
     peer: Option<std::net::SocketAddr>,
     headers: &HeaderMap,
 ) -> Result<&'a RunManifest, Response> {
-    if let Err(deny) = request_allowed(config, peer, headers, RemoteScope::Runs) {
-        return Err(refuse_non_local(deny));
+    if !peer_allowed(peer, headers) {
+        return Err(refuse_non_local());
     }
     config
         .apps
@@ -383,14 +300,11 @@ struct BundleParams {
 ///
 /// Fails when an asset cannot be read.
 pub fn bundle_files(manifest: &RunManifest) -> std::io::Result<Vec<(String, Vec<u8>)>> {
-    let assets = read_assets(manifest)?;
-    let entries = assets.iter().map(|asset| asset.entry.clone()).collect();
-    let mut files: Vec<(String, Vec<u8>)> = assets
+    let mut files: Vec<(String, Vec<u8>)> = read_assets(manifest)?
         .into_iter()
         .map(|asset| (asset.entry.path, asset.bytes))
         .collect();
-    let document = serde_json::to_value(manifest).map_err(std::io::Error::other)?;
-    let document = document_with_assets(document, entries)?;
+    let document = manifest_document(manifest)?;
     let json = serde_json::to_vec_pretty(&document).map_err(std::io::Error::other)?;
     files.push(("manifest.json".to_owned(), json));
     Ok(files)
@@ -432,64 +346,17 @@ async fn bundle_handler(
         BundleFormat::TarZst => ("application/zstd", "tar.zst"),
         BundleFormat::Zip => ("application/zip", "zip"),
     };
-    let filename = bundle_filename(&manifest.app, &manifest.version, extension);
     let disposition = format!(
-        "attachment; filename=\"{}\"; filename*=UTF-8''{}",
-        ascii_filename_fallback(&filename),
-        encode_rfc5987(&filename)
+        "attachment; filename=\"{}-{}.{extension}\"",
+        manifest.app, manifest.version
     );
     let mut response = bytes.into_response();
     let response_headers = response.headers_mut();
     response_headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-    response_headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    let Ok(disposition) = HeaderValue::from_str(&disposition) else {
-        return error_response(StatusCode::INTERNAL_SERVER_ERROR, "invalid bundle filename");
-    };
-    response_headers.insert(header::CONTENT_DISPOSITION, disposition);
+    if let Ok(value) = HeaderValue::from_str(&disposition) {
+        response_headers.insert(header::CONTENT_DISPOSITION, value);
+    }
     response
-}
-
-fn bundle_filename(app: &str, version: &str, extension: &str) -> String {
-    let app = sanitize_filename_component(app);
-    let version = sanitize_filename_component(version);
-    format!("{app}-{version}.{extension}")
-}
-
-fn sanitize_filename_component(value: &str) -> String {
-    let value: String = value
-        .chars()
-        .filter(|character| !character.is_control() && !matches!(character, '"' | '/' | '\\'))
-        .collect();
-    if value.is_empty() {
-        "download".to_owned()
-    } else {
-        value
-    }
-}
-
-fn ascii_filename_fallback(filename: &str) -> String {
-    filename
-        .chars()
-        .map(|character| if character.is_ascii() { character } else { '_' })
-        .collect()
-}
-
-fn encode_rfc5987(filename: &str) -> String {
-    let mut encoded = String::with_capacity(filename.len());
-    for byte in filename.bytes() {
-        if byte.is_ascii_alphanumeric() || b"!#$&+-.^_`|~".contains(&byte) {
-            encoded.push(char::from(byte));
-        } else {
-            const HEX: &[u8; 16] = b"0123456789ABCDEF";
-            encoded.push('%');
-            encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-            encoded.push(char::from(HEX[usize::from(byte & 15)]));
-        }
-    }
-    encoded
 }
 
 async fn bundle_html_handler(
@@ -866,7 +733,6 @@ mod tests {
             .to_vec(),
             capabilities: ManifestCapabilities::default(),
             pages: Pages::Single,
-            transport: None,
             root: Some(dir.to_path_buf()),
         }
     }
@@ -1075,51 +941,6 @@ mod tests {
     }
 
     #[test]
-    fn asset_reads_enforce_individual_total_and_count_limits() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("small-a"), b"1234").unwrap();
-        std::fs::write(dir.path().join("small-b"), b"5678").unwrap();
-        std::fs::write(dir.path().join("too-large"), b"12345").unwrap();
-        let mut manifest = demo_app(dir.path());
-
-        manifest.client_side = vec!["too-large".to_owned()];
-        assert_eq!(
-            read_assets_with_limits(&manifest, 4, 4, 8)
-                .unwrap_err()
-                .kind(),
-            std::io::ErrorKind::InvalidData
-        );
-
-        manifest.client_side = vec!["small-a".to_owned(), "small-b".to_owned()];
-        let mut read_count = 0;
-        let assets =
-            read_assets_with_limits_and(&manifest, 2, 8, 8, |manifest, path, max_bytes| {
-                read_count += 1;
-                read_asset_with_limit(manifest, path, max_bytes)
-            })
-            .unwrap();
-        assert_eq!(read_count, 2);
-        assert_eq!(assets.len(), 2);
-
-        assert_eq!(
-            read_assets_with_limits(&manifest, 4, 8, 7)
-                .unwrap_err()
-                .kind(),
-            std::io::ErrorKind::InvalidData
-        );
-        assert_eq!(
-            read_assets_with_limits(&manifest, 1, 8, 16)
-                .unwrap_err()
-                .kind(),
-            std::io::ErrorKind::InvalidData
-        );
-        assert_eq!(
-            read_assets_with_limits(&manifest, 2, 8, 8).unwrap().len(),
-            2
-        );
-    }
-
-    #[test]
     fn bundles_hold_every_asset_and_the_manifest() {
         let dir = tempfile::tempdir().unwrap();
         let manifest = demo_app(dir.path());
@@ -1278,32 +1099,6 @@ mod tests {
             let html = String::from_utf8(body).unwrap();
             assert!(html.contains("color: red"), "{html}");
             assert!(!html.contains("src=\"assets/app.js\""), "{html}");
-        }
-
-        #[tokio::test]
-        async fn bundle_download_headers_sanitize_and_encode_filename() {
-            let dir = tempfile::tempdir().unwrap();
-            let mut manifest = demo_app(dir.path());
-            manifest.version = "v1/\"β\u{0001}".to_owned();
-
-            let (status, headers, _) =
-                get(&manifest, "/v1/apps/demo/bundle?format=zip", LOCAL).await;
-
-            assert_eq!(status, StatusCode::OK);
-            assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
-            let disposition = headers[header::CONTENT_DISPOSITION].to_str().unwrap();
-            assert!(disposition.starts_with("attachment; "), "{disposition}");
-            assert!(
-                disposition.contains("filename=\"demo-v1_.zip\""),
-                "{disposition}"
-            );
-            assert!(
-                disposition.contains("filename*=UTF-8''demo-v1%CE%B2.zip"),
-                "{disposition}"
-            );
-            assert!(!disposition.contains('/'), "{disposition}");
-            assert!(!disposition.contains('\\'), "{disposition}");
-            assert!(!disposition.contains('\u{0001}'), "{disposition}");
         }
     }
 }

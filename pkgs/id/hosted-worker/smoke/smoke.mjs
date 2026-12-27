@@ -1,15 +1,13 @@
 // Smoke for #5199 against local wrangler dev (workerd), in two parts.
 //
-// Part 1 — the application worker (wrangler.toml). The shipped
-// local config binds no front-door caller directory (#15479), so
-// the front door must fail closed (503 front_door_auth_unconfigured)
-// for EVERY request — forged routing headers and bearer-shaped
-// tokens alike grant nothing without a configured caller record.
-// Nothing may fall back to the unrestricted namespace. (The
-// authenticated paths — valid credential, mis-bound headers, the
-// jurisdiction_unavailable end of a fully-valid request — are
-// covered in test/front-door-auth.test.ts and test/front-door.test.ts,
-// which run the worker directly with a configured directory.)
+// Part 1 — the application worker (wrangler.toml). #15479: the front
+// door refuses any client-supplied binding context at the public edge
+// (401 client_binding_refused) and fails closed without it (401
+// missing_binding). Nothing reaches the restricted namespace either
+// way until the authenticated internal caller (#15480) lands; local
+// workerd's lack of jurisdiction restrictions is unobservable while
+// the edge refuses everything first.
+// Nothing may fall back to the unrestricted namespace.
 //
 // Part 2 — the UserDO through the test-only harness
 // (wrangler.test.toml): lazy creation + idempotent schema bootstrap,
@@ -58,6 +56,13 @@ async function waitUp(port, tries) {
   return false;
 }
 
+// Part 1: application worker fails closed locally. #15479: no
+// authenticated internal caller exists yet (its registry is #15480),
+// so any client-supplied binding context is refused at the public
+// edge with an explicit error, and requests without it fail closed —
+// nothing reaches the restricted namespace either way. (Local workerd
+// does not implement jurisdiction restrictions, but that path is
+// unreachable until the internal caller lands.)
 // ---------- Part 1: application worker fails closed locally ----------
 {
   const port = 8797;
@@ -66,12 +71,16 @@ async function waitUp(port, tries) {
     check("app worker starts", await waitUp(port));
     const base = "http://127.0.0.1:" + port;
     let r = await fetch(base + "/v1/state");
-    check("no credential -> 503 front_door_auth_unconfigured", r.status === 503 && (await r.json()).error === "front_door_auth_unconfigured");
+    check("no context -> 401 missing_binding", r.status === 401 && (await r.json()).error === "missing_binding");
+    r = await fetch(base + "/v1/state", { headers: { "x-binding-id": A } });
+    check("client binding header -> 401 client_binding_refused", r.status === 401 && (await r.json()).error === "client_binding_refused");
+    r = await fetch(base + "/v1/state", { headers: { "x-binding-id": A, "x-jurisdiction": "apac" } });
+    check("client binding + jurisdiction -> 401 client_binding_refused", r.status === 401 && (await r.json()).error === "client_binding_refused");
+    r = await fetch(base + "/v1/state", { headers: { "x-binding-id": "google:123", "x-jurisdiction": "us" } });
+    check("subject-derived id -> 401 client_binding_refused (not even parsed)", r.status === 401 && (await r.json()).error === "client_binding_refused");
     r = await fetch(base + "/v1/state", { headers: { "x-binding-id": A, "x-jurisdiction": "us" } });
-    check("forged routing headers alone -> 503 front_door_auth_unconfigured", r.status === 503 && (await r.json()).error === "front_door_auth_unconfigured");
-    r = await fetch(base + "/v1/state", { headers: { "x-binding-id": A, "x-jurisdiction": "us", authorization: "Bearer <redacted>" } });
     const body = await r.json();
-    check("forged headers + unconfigured token -> 503 front_door_auth_unconfigured (no unrestricted fallback)", r.status === 503 && body.error === "front_door_auth_unconfigured", JSON.stringify(body));
+    check("valid-shaped client context -> 401 client_binding_refused, never routed", r.status === 401 && body.error === "client_binding_refused", JSON.stringify(body));
   } finally { await stopDev(dev); }
 }
 
@@ -129,7 +138,7 @@ async function waitUp(port, tries) {
     check("B cannot read A's blob by hash (isolation)", r.status === 404);
     r = await fetch(base + blob(BB, BB, "us"), { method: "PUT", body: bytes });
     const putB = await r.json();
-    check("PUT same bytes on B returns same hash without cross-tenant dedup oracle", r.status === 200 && putB.hash === hash && putB.deduped === false, JSON.stringify(putB));
+    check("PUT same bytes on B dedups to the same hash", r.status === 200 && putB.hash === hash && putB.deduped === true, JSON.stringify(putB));
     r = await fetch(base + blob(BB, BB, "us", hash));
     check("GET blob on B via its own reference", r.status === 200 && (await r.text()) === bytes);
     r = await fetch(base + blob(BA, BA, "us", hash), { method: "DELETE" });
