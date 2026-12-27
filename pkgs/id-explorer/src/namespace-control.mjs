@@ -2,7 +2,7 @@
 // authority. The host's trust adapter reads authenticated account evidence.
 import { validPersonID } from "./linked-ids.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
-import { catalogRoot, initializeControl, initializeNames } from "./namespace-state.mjs";
+import { activeAccount, catalogRoot, initializeControl, initializeNames } from "./namespace-state.mjs";
 import { canReadNamespace, reservedNamespace } from "./namespace-policy.mjs";
 import { snapshotControl, verifyControl } from "./namespace-control-signatures.mjs";
 import { initializeTransfers, applyTransfer, forceTransfer } from "./namespace-transfer.mjs";
@@ -55,7 +55,7 @@ export class NamespaceControl {
     const trust = this.trust, now = Date.now();
     const lookup = key => this.#lookup(key);
     const root = lookup(namespace);
-    check(root.era === event.era && receipt.event.timestamp <= now && event.at <= receipt.event.timestamp &&
+    check(activeAccount(sql, actor) && root.era === event.era && receipt.event.timestamp <= now && event.at <= receipt.event.timestamp &&
       root.classification === receipt.event.classification && canReadNamespace(root.classification, trust.ceiling(actor)) &&
       receipt.event.key === trust.key(actor) && receipt.event.home === sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home);
     const operator = trust.operator?.(actor) === true;
@@ -72,7 +72,9 @@ export class NamespaceControl {
       if (reason === "forced") check(operator && event.operation === "decide" && key === namespace);
       else check(freeze(key) === "none");
       if (item.claimClass === "primary") check(reason === "merge" || reason === "merge-appeal");
-      if (validPersonID(recipient)) check(sql("SELECT 1 FROM primary_namespaces WHERE actor=?", recipient).length);
+      if (validPersonID(recipient)) {
+        check(reason === "merge-appeal" || activeAccount(sql, recipient));
+      }
       else check(typeof recipient === "string" && recipient.startsWith("group:") && graphId(recipient.slice(6)) &&
         trust.groupExists?.(recipient) === true);
       const era = graphRecord({ schema: "id.namespace.era/v1", namespace: key, command: id, prior: item.era }).id;

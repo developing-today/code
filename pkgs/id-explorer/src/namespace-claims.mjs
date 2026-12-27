@@ -1,6 +1,6 @@
 // Internal account-catalog authority. Neither policy evidence, activity
 // sources nor read ceilings are accepted from a claimant.
-import { initializeControl, initializeNames, catalogRoot } from "./namespace-state.mjs";
+import { activeAccount, initializeControl, initializeNames, catalogRoot } from "./namespace-state.mjs";
 import { primaryActivity } from "./namespace-primary-activity.mjs";
 import { validPersonID } from "./linked-ids.mjs";
 import { canReadNamespace, claimDecision } from "./namespace-policy.mjs";
@@ -89,7 +89,7 @@ export class NamedClaims {
   // and at commit. Only other spellings count toward a collision.
   #review(actor, name, home) {
     const { sql } = this.authority;
-    check(this.#home() === home);
+    check(this.#home() === home && activeAccount(sql, actor), "forbidden");
     const stamp = this.evidence(actor, name.normalized, name.skeleton);
     const now = Date.now();
     const established = (age, activity) =>

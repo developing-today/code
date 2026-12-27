@@ -1,7 +1,7 @@
 // Private, authoritative catalog. The trust callbacks are synchronous
 // projections of verified host records. No caller-provided key, group list,
 // target availability, ownership or ceiling is accepted in their place.
-import { catalogRoot, initializeControl, liveState } from "./namespace-state.mjs";
+import { activeAccount, catalogRoot, initializeControl, liveState } from "./namespace-state.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { graphRecord, stableId, verifyActionReceipt } from "./namespace-registry.mjs";
 import { snapshotNamespaceAction, verifyNamespaceAction } from "./namespace-signatures.mjs";
@@ -80,7 +80,7 @@ export class NamespaceDelegates {
     const key = this.trust.key(actor), ceiling = this.trust.ceiling(actor);
     const home = sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
     const at = Date.now();
-    check(hexKey(home) && hexKey(key) && current.owner === owner && current.era === era &&
+    check(activeAccount(sql, actor) && hexKey(home) && hexKey(key) && current.owner === owner && current.era === era &&
       canReadNamespace(current.classification, ceiling) && event.at <= at);
     check(!sql("SELECT 1 FROM namespace_actions WHERE actor=? AND nonce=?", actor, event.nonce).length);
     if (operation === "publish") check(this.trust.exists(event.target, current.classification) === true);
@@ -107,7 +107,7 @@ export class NamespaceDelegates {
           permits(area, { namespace, at, path, recipient: child.actor, operation: action }));
         if (child.operation === "grant") check(attenuates(area, child.area));
         check(parent.receipt.event.classification === current.classification &&
-          this.trust.key(parent.event.actor) === parent.receipt.event.key);
+          activeAccount(sql, parent.event.actor) && this.trust.key(parent.event.actor) === parent.receipt.event.key);
         lineage.unshift(parent);
         child = parent.event;
       }

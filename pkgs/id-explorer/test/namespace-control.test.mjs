@@ -139,16 +139,20 @@ test("freeze covers control, marks publication, preserves resolution until emerg
 });
 
 test("only explicit account consolidation moves the primary alias and an operator appeal can restore it", async t => {
-  const { authority, control, submit, ns } = await fixture(t);
+  const { authority, control, submit, claims, ns } = await fixture(t);
   const primary = (await authority.primary(a)).genesis.id;
   await assert.rejects(submit(a, "offer", { recipient: b }, primary));
   await assert.rejects(submit(a, "merge", { from: a, to: b, proof: id(9) }, primary));
   const result = await submit(a, "merge", { from: a, to: b, proof: id(5) }, primary);
   for (const key of [ns,primary]) assert.equal(control.inspect(key, b).owner, b);
   assert.equal(control.inspect(primary,b).normalized, a);
+  await assert.rejects(claims.claim(a, "merged-away"));
+  const offer = await submit(b, "offer", { recipient: a });
+  await assert.rejects(submit(a, "accept", { offer: offer.id }));
   const appeal = { merge: result.id, decision: id(6) };
   await assert.rejects(submit(a, "merge-appeal", appeal, primary));
   await submit(admin, "merge-appeal", appeal, primary);
   for (const key of [ns,primary]) assert.equal(control.inspect(key,a).owner, a);
   assert.equal((await authority.primary(a)).genesis.id, primary);
+  assert.equal((await claims.claim(a, "restored")).current.owner, a);
 });

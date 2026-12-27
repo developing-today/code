@@ -67,3 +67,10 @@ export function catalogRoot(sql, namespace) {
   return liveState(sql, namespace, { owner: named.actor, era: named.claim_id, classification: named.classification,
     claimClass: JSON.parse(named.claim).event.claimClass, raw: named.raw, normalized: named.normalized });
 }
+
+// A permanent primary keeps resolving after a merge. Its historical signer
+// no longer speaks for that account or acquires new claims through the alias.
+export function activeAccount(sql, actor) {
+  const row = sql("SELECT id FROM primary_namespaces WHERE actor=?", actor)[0];
+  return !!row && catalogRoot(sql, row.id).owner === actor;
+}
