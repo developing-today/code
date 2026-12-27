@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { descriptor, digest } from "../graph/pack.mjs";
 import { signNamespaceAction, verifyNamespaceAction } from "../src/namespace-signatures.mjs";
+import { approveHome } from "../src/namespace-global.mjs";
 import { primaryGenesis, verifyActionReceipt } from "../src/namespace-registry.mjs";
 import { origin, signIn } from "./launchpad-fixture.mjs";
 
@@ -19,7 +20,7 @@ const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("
 const wasm = new URL("../graph/namespace-unicode/target/wasm32-unknown-unknown/release/id_namespace_unicode.wasm", import.meta.url);
 const evidenceID = digest(new TextEncoder().encode("verified project fixture"));
 
-async function fixture(t) {
+async function fixture(t, federationConfig = null) {
   const contents = await readFile(wasm);
   const { outputFiles } = await build({
     stdin: { resolveDir: fileURLToPath(new URL("../", import.meta.url)), contents: `
@@ -27,10 +28,16 @@ async function fixture(t) {
       import { namespaceNormalizer } from "./graph/namespace-unicode/index.mjs";
       import { PublisherAccounts } from "./src/identity.mjs";
       import { CanonicalNamespaces } from "./src/namespace-canonical.mjs";
+      import { GlobalRegistry, registerLocal } from "./src/namespace-global.mjs";
+      import { NamespaceFederation } from "./src/namespace-federation.mjs";
+      import { NamespaceDelegates } from "./src/namespace-delegates.mjs";
+      import { NamespaceSignals } from "./src/namespace-signals.mjs";
+      import { MirrorSignals } from "./src/namespace-mirror-signals.mjs";
       import { NamedClaims } from "./src/namespace-claims.mjs";
       import { digest } from "./graph/pack.mjs";
 
       const normalize = namespaceNormalizer(unicode);
+      const config = ${JSON.stringify(federationConfig)};
       export class CatalogFixture {
         constructor(state) {
           this.accounts = new PublisherAccounts(state.storage);
@@ -53,6 +60,45 @@ async function fixture(t) {
           if (!user) return new Response(null, { status: 401 });
           const { op, key } = await request.json();
           try {
+            if (config && op.startsWith("fed-")) {
+              const authority = this.accounts.namespaces;
+              if (op === "fed-export") {
+                const { namespace, sequence, previous, active } = key;
+                return Response.json(await registerLocal(authority, {
+                  registry: config.registry, namespace, normalize, sequence, previous, active,
+                  expires: Date.now() + 60000,
+                }));
+              }
+              const registry = new GlobalRegistry(authority, { ...config, normalize });
+              const mirrors = new NamespaceFederation(authority, {
+                normalize, registry, pin: home => home === config.remote,
+                rank: candidates => [...candidates].reverse(),
+              });
+              if (op === "fed-facts") {
+                const facts = new MirrorSignals(mirrors, registry, {
+                  normalize, ceiling: () => "public", eligible: id => id === key,
+                });
+                return Response.json(await facts.read(key, user.id));
+              }
+              if (op === "fed-submit") {
+                const proof = await registry.submit(key.entry, key.votes);
+                if (key.entry.current.active) await mirrors.recognize(key.entry, proof);
+                return Response.json(proof);
+              }
+              if (op === "fed-discover") return Response.json(await registry.discover(key));
+              if (op === "fed-global") return Response.json(await mirrors.global(key, "public"));
+              if (op === "fed-forge") {
+                const delegates = new NamespaceDelegates(authority, {
+                  key: actor => actor.slice(2), ceiling: () => "public", exists: () => true,
+                  group: namespace => ({ namespace, owner: key.event.owner, era: key.event.era,
+                    classification: "public" }),
+                  membership: () => digest(Uint8Array.of(5)),
+                });
+                try { return Response.json(await delegates.commit(key)); }
+                catch (error) { return Response.json({ refused: error.message }); }
+              }
+              return Response.json(await mirrors.resolve(key, "public"));
+            }
             if (op.startsWith("canonical-")) {
               const authority = this.accounts.namespaces;
               // Only the fixture maps the first enrolled device to the operator.
@@ -61,6 +107,15 @@ async function fixture(t) {
                 operator, normalize, key: actor => actor === operator ? actor.slice(2) : null,
                 exists: (id, tier) => tier === "public" && [1, 2].some(i => id === digest(Uint8Array.of(i))),
               });
+              if (op === "canonical-facts" || op === "canonical-audit") {
+                const facts = new NamespaceSignals(authority, {
+                  normalize, operator: id => id === operator, ceiling: () => "internal",
+                  eligible: id => id === key, exists: (id, tier) =>
+                    tier === "public" && [1, 2].some(i => id === digest(Uint8Array.of(i))),
+                });
+                return Response.json(await (op === "canonical-audit" ?
+                  facts.provenance(key, user.id) : facts.read(key, user.id)));
+              }
               if (op === "canonical-root") return Response.json(registry.namespace(key));
               if (op === "canonical-write") {
                 if (key.event.actor !== user.id) return Response.json({ refused: "session" });
@@ -187,6 +242,15 @@ test("operator signs two canonical answers across workerd device sessions and re
   await restart();
   const resolved = await send(user, "ＱＯＴＤ", "canonical-read");
   const rows = await send(user, namespace, "canonical-log");
+  const facts = await send(user, namespace, "canonical-facts");
+  assert.equal(facts.canonical, true);
+  assert.equal(facts.edits, 2);
+  assert.equal(facts.era, era);
+  assert.equal(facts.dormant, null);
+  assert.equal(await send(user, namespace, "canonical-audit"), null);
+  const audit = await send(operator, namespace, "canonical-audit");
+  assert.deepEqual(audit.items.find(item => item.id === current.id).effect, "canonical-repoint");
+  assert.deepEqual(audit.items.find(item => item.id === old.id).effect, "canonical-binding");
   assert.deepEqual(rows.map(row => row.id), [current.id, old.id]);
   assert.notEqual(current.target, old.target);
   assert.equal(resolved.id, current.id);
@@ -199,4 +263,66 @@ test("operator signs two canonical answers across workerd device sessions and re
     assert.ok(await verifyActionReceipt(row.receipt, home));
   }
   t.diagnostic(JSON.stringify({ operatorBindings: rows.length, deniedWrites: 2, restarts: 1 }));
+});
+
+test("two workerd homes keep collisions distinct and never make a withdrawn mirror writable", async t => {
+  const registry = digest(Uint8Array.of(31));
+  const keys = await Promise.all([1, 2].map(() => crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"])));
+  const operators = await Promise.all(keys.map(async key =>
+    Buffer.from(await crypto.subtle.exportKey("raw", key.publicKey)).toString("hex")));
+  const away = await fixture(t, { registry, operators });
+  const publisher = await signIn(await away.restart());
+  const foreign = await away.send(publisher, "Delta");
+  const remote = foreign.claim.event.home;
+  const local = await fixture(t, { registry, operators, remote });
+  const actor = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const owner = await signIn(await local.restart(), actor);
+  const native = await local.send(owner, "ＤＥＬＴＡ");
+  assert.notEqual(native.claim.event.home, remote);
+  assert.notEqual(native.id, foreign.id);
+  const update = async previous => {
+    const entry = await away.send(publisher, { namespace: foreign.id,
+      active: !previous, sequence: previous ? 2 : 1, previous }, "fed-export");
+    const votes = await Promise.all(keys.map((key, i) => approveHome(key.privateKey, operators[i], entry)));
+    return local.send(owner, { entry, votes }, "fed-submit");
+  };
+  const admitted = await update(null);
+  assert.equal(admitted.entry.current.proof, foreign.receipt);
+  assert.deepEqual((await local.send(owner, "Delta", "fed-discover")).map(x => x.id), [admitted.id]);
+  await local.restart();
+  const match = { raw: "delta", home: remote };
+  assert.equal((await local.send(owner, match, "fed-resolve")).namespace, foreign.id);
+  assert.equal((await local.send(owner, "Delta", "fed-resolve")).namespace, native.id);
+  const ranked = await local.send(owner, "delta", "fed-global");
+  assert.deepEqual(ranked.map(row => row.namespace), [foreign.id, native.id]);
+  assert.equal(ranked[0].readOnly, true);
+  assert.equal(ranked[0].owner, publisher.actor);
+  const facts = await local.send(owner, foreign.id, "fed-facts");
+  assert.equal(facts.registration, admitted.id);
+  assert.equal(facts.mirror, true);
+  assert.equal(facts.canonical, false);
+  assert.equal(facts.edits, null);
+  assert.equal(facts.firstPublished, null);
+  assert.equal(facts.era, foreign.receipt);
+  assert.equal(Object.hasOwn(facts, "owner"), false);
+  assert.equal(await local.send(owner, native.id, "fed-facts"), null);
+  const forge = async () => {
+    const signed = await signNamespaceAction(actor.privateKey, {
+      schema: "id.namespace.action/v1", namespace: foreign.id, owner: "group:" + digest(Uint8Array.of(32)),
+      era: foreign.receipt, actor: owner.actor, grant: null, at: Date.now(), nonce: crypto.randomUUID(),
+      operation: "publish", path: "content", version: "", target: digest(Uint8Array.of(9)),
+    });
+    assert.deepEqual(await local.send(owner, signed, "fed-forge"), { refused: "Namespace action refused" });
+  };
+  await forge();
+  const removed = await update(admitted.id);
+  assert.equal(removed.entry.current.previous, admitted.id);
+  await local.restart();
+  for (const key of [match, foreign.id]) assert.equal(await local.send(owner, key, "fed-resolve"), null);
+  assert.equal(await local.send(owner, foreign.id, "fed-facts"), null);
+  assert.deepEqual(await local.send(owner, "delta", "fed-discover"), []);
+  assert.deepEqual((await local.send(owner, "delta", "fed-global")).map(row => row.namespace), [native.id]);
+  await forge();
+  t.diagnostic(JSON.stringify({ homes: 2, operators: 2, collisionCandidates: 2, restarts: 2,
+    refusedGroupWrites: 2, afterWithdrawal: 1 }));
 });
