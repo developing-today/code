@@ -152,7 +152,7 @@ Declared in `app.toml` (`id = "horde-vanguard"`, `version = "0.1.0"`, `primary_g
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/horde-vanguard-web.wasm"`
-- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{}"` in `game/Game.roc`)
+- **Purity & permissions**: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` at `game/Game.roc:2406-2407`)
 - **Build scripts**: `program/build.sh`, `web/build.sh`, and `stdio/build.sh` (delegating to `pkgs/id/scripts/build-midway.sh`)
 
 ## Verification
@@ -166,11 +166,11 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app horde-vanguard
 
 ## Host ABI & Platform Contracts
 
-- **Canonical ABI specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI) and [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI).
+- **Canonical ABI & capability specs**: [roc-world/ABI.md](../../examples/roc-world/ABI.md) (native `roc-world` host ABI), [roc-web-wasm/ABI.md](../../examples/roc-web-wasm/ABI.md) (browser WASM host ABI), and [WANTS_PROTOCOL.md](../../crates/id-caps/WANTS_PROTOCOL.md) (`wants` capability envelope protocol).
 - **Platform bindings**:
   - `program/main.roc` — binds `Game.program` to the `roc-world` platform.
   - `web/main.roc` — binds `Game.program` to the `roc-web-wasm` platform (`wasm_bundle = "web/horde-vanguard-web.wasm"`).
   - `stdio/main.roc` — binds `Inspect.stdio(Game.program)` (via `id-midway-kit`) to the `roc-stdio` platform.
 - **Manifest & capability parity (`app.toml` vs `game/Game.roc`)**:
   - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
-  - `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, while `game/Game.roc:2347-2348` returns `wants = |_m| "{}"` unconditionally (graph records are emitted only passively in `records()` JSON as `graph_records`). See the companion `EXPOSITION.md` / `PROPOSED_ISSUES.md` for manifest-vs-`wants` reconciliation tracking.
+  - `app.toml` declares `purity = "pure"` alongside `permissions = ["graph", "graph.read"]`, while `game/Game.roc:2406-2407` returns the empty v1 `wants` envelope `{"v":1,"subscribe":[],"requests":[]}` unconditionally (graph records are emitted passively in `records()` JSON as `graph_records`; manifest-vs-`wants` reconciliation is tracked under `#20792`).

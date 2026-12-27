@@ -234,7 +234,7 @@ fn verdict_only(evidence: IpEvidence) -> IpEvidence {
             }),
             None => IpEvidence::Unknown(IpUnknownReason::LookupEmpty),
         },
-        unknown => unknown,
+        unknown @ IpEvidence::Unknown(_) => unknown,
     }
 }
 

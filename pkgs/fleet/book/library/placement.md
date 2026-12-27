@@ -188,8 +188,8 @@ The engine's vocabulary, as researched from the module:
 
 - **The job**: `{repo, command, ref, runner, platform, container,
 surface_pin, preferred_surface, previous_run_id, previous_run_repo,
-push_nix_cache, actions_cache, actions_cache_restore_keys,
-allow_paid_blacksmith}` — exactly the fields a session record stores
+push_nix_cache, actions_cache, actions_cache_restore_keys, laptop_tiers,
+allow_paid_blacksmith, timeout_minutes}` — exactly the fields a session record stores
   under `job` (below). `runner` is `auto | github | blacksmith`;
   `platform` is `linux | macos`. A job pinning `runner=blacksmith`
   makes every github-actions adapter ineligible, and vice versa for
@@ -267,12 +267,14 @@ A session record (dispatched case):
 ```json
 {
   "handle": "fp_…",
-  "job": { "repo": "…", "command": "…", "ref": "…", "runner": "…", "platform": "…", "container": "…", "surface_pin": "…", "preferred_surface": "…", "previous_run_id": "…", "previous_run_repo": "…", "push_nix_cache": false, "actions_cache": "…", "actions_cache_restore_keys": [], "allow_paid_blacksmith": 0.0, "timeout_minutes": null },
+  "job": { "repo": "…", "command": "…", "ref": "…", "runner": "…", "platform": "…", "container": "…", "surface_pin": "…", "preferred_surface": "…", "previous_run_id": "…", "previous_run_repo": "…", "push_nix_cache": false, "actions_cache": "…", "actions_cache_restore_keys": [], "laptop_tiers": null, "allow_paid_blacksmith": 0.0, "timeout_minutes": null },
+  "placement_path": "coordinator",
   "surface": "fleet-org",
   "surface_kind": "github-actions",
   "runner_repo": "developing-today/fleet",
   "portable_id": "developing-today/fleet#45146933211",
   "decision_reasoning": ["…"],
+  "owner_load_coverage": { "…": "…" },
   "run_id": 45146933211,
   "run_url": "https://github.com/developing-today/fleet/actions/runs/45146933211",
   "state": "queued|dispatched|running|succeeded|failed|cancelled",
@@ -303,9 +305,21 @@ Field notes an embedder must know:
 (dispatch_as: user)`, `user gh CLI credentials (codespace)`, `laptop
 handoff (no remote dispatch)`, or `none (no surface dispatched)`. A
   coordinator grant rewrites it for the granted surface.
+- `job.laptop_tiers` carries optional laptop credential tier names
+  (`t1`, `t2`, and/or `t3`, never credential values) provisioned inside
+  `fleet-command.yml` jobs.
 - `job.timeout_minutes` is the `--timeout-minutes` value (5–120) or null;
   it is sent as the workflow's `timeout_minutes` input only to
   `fleet-command.yml` surfaces, and null leaves the workflow default (60).
+- `placement_path` is `"coordinator"` when served by the central
+  placement coordinator (`COORD_BUDGET = 5s`,
+  `CLAIM_ESTIMATE_MINUTES = 10.0`), or `"singular-fallback"` (with
+  `coord_error` populated) when the coordinator is unreachable or
+  disabled via `FLEET_PLACE_COORD=off`. The broker session mirror uses
+  `REMOTE_BUDGET = 5s` and `SYNC_BATCH = 100` and is disabled via
+  `FLEET_PLACE_REMOTE=off`. GitHub App installation tokens invoke
+  `$FLEET_PAPERWORK` (defaulting to
+  `$HOME/git/code/infra/fleet-paperwork/fleet_paperwork.py`).
 - `blacksmith_dispatches` entries are `{handle, month, minutes,
 run_id, note, reconciled}`: appended with `minutes: 0.0` at dispatch,
   then reconciled to the run's real duration (rounded to 2 dp) when the
@@ -329,11 +343,9 @@ the same one the binary uses — depend on `fleet-queue` with the
 `fleet_queue::client::run` with a dispatch-shaped argument vector, or
 through the placement entry points directly.
 
-This example is illustrative: the `client::run` route uses the verified
-entry point from [The queue client](queue-client.md); the exact
-signatures of the individual `cmd_*` placement functions were not
-verified in this pass, so they are not presented as checked signatures
-here.
+This example shows the `client::run` route from
+[The queue client](queue-client.md); the verified `cmd_*` signatures
+appear below.
 
 ```toml
 # Cargo.toml

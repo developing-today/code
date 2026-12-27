@@ -91,7 +91,11 @@ fn duplicate_window_bounds_dedup_and_zero_window_withdraws_capability() {
     let mut no_dedup_cfg = StreamConfig::new("raw-events", "raw.>");
     no_dedup_cfg.duplicate_window_ms = 0;
     let no_dedup = NatsStream::new(no_dedup_cfg, "tenant:cloud-c-2056z");
-    assert!(!no_dedup.descriptor().advertises(CapabilityId::IDEMPOTENT_APPEND));
+    assert!(
+        !no_dedup
+            .descriptor()
+            .advertises(CapabilityId::IDEMPOTENT_APPEND)
+    );
     assert!(
         no_dedup
             .negotiate(&OperationRequest {

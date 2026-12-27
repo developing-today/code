@@ -41,17 +41,19 @@ The web adapter plays no sound. A beat-clock audio cue in `id-live` that follows
   using `wasm_bundle = "web/rhythm-lanes-web.wasm"`.
 - **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`,
   with `default_surface = "text"` and `line_mode = false`.
-- **Capabilities:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` subscribes to `time.tick:<tempo_ms>` while active and returns `"{}"` once finished).
+- **Capabilities:** `purity = "impure"`, `permissions = ["time.tick"]` (`wants` at `game/Game.roc:535` subscribes to `time.tick:<tempo_ms>` while active and returns `"{}"` once finished).
 - **Build scripts:** `program/build.sh` (`roc-world`), `web/build.sh` (`roc-web-wasm`),
   and `stdio/build.sh` (`roc-stdio`).
 
+From the repository root, through Fleet:
+
 ```sh
 # Run the 113 inline `expect` tests in game/Game.roc
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/rhythm-lanes/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/rhythm-lanes/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/rhythm-lanes/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/rhythm-lanes/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/rhythm-lanes/test-web.mjs
 ```
 
 ## Host ABI & Platform Contracts

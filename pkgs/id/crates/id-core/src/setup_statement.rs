@@ -772,7 +772,7 @@ mod tests {
     use proptest::prelude::*;
 
     fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
+        crate::hex::hex_encode(bytes)
     }
 
     const VECTOR_DAY: u64 = 1_796_601_600; // 2026-12-07T00:00:00Z

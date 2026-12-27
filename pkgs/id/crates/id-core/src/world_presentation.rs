@@ -1,5 +1,12 @@
 //! Validated, transport-neutral presentations emitted by world programs.
 //!
+//! This module deliberately uses the `world_presentation.rs` +
+//! `world_presentation/` layout (the current Rust idiom for a module
+//! with submodules) rather than moving the file to
+//! `world_presentation/mod.rs`: the rename is pure churn across every
+//! path reference and gains no clarity.
+#![allow(clippy::self_named_module_files)]
+//!
 //! Legacy UTF-8 text remains valid. A program opts into a portable screen by
 //! returning the versioned `kind: screen` JSON document parsed here. Guests
 //! never supply terminal escapes, HTML, or CSS: adapters render this value
@@ -275,7 +282,12 @@ fn wrap_text_line(line: &str, width: usize) -> Vec<String> {
             continue; // a break consumes the space it breaks on
         }
         if current_width + grapheme_width > width && !current.is_empty() {
-            if grapheme != " " {
+            if grapheme == " " {
+                out.push(std::mem::take(&mut current));
+                current_width = 0;
+                last_space = None;
+                continue;
+            } else {
                 if let Some((space_at, width_at_space)) = last_space.take() {
                     let tail = current[space_at + 1..].to_owned();
                     let tail_width = current_width - width_at_space - 1;
@@ -287,11 +299,6 @@ fn wrap_text_line(line: &str, width: usize) -> Vec<String> {
                     out.push(std::mem::take(&mut current));
                     current_width = 0;
                 }
-            } else {
-                out.push(std::mem::take(&mut current));
-                current_width = 0;
-                last_space = None;
-                continue;
             }
             last_space = None;
             if current_width + grapheme_width > width && !current.is_empty() {
