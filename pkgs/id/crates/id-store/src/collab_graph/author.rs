@@ -188,7 +188,7 @@ impl SignedBatch {
     }
 }
 
-fn slot(doc: &str, session: &str) -> String {
+pub(super) fn slot(doc: &str, session: &str) -> String {
     format!("{doc}/session/{}", Hash::digest(session.as_bytes()).to_hex())
 }
 
@@ -268,6 +268,37 @@ fn read(
     Ok((b, signed))
 }
 
+// Walk the signed predecessors at the same database cut as the close.
+// A batch may contain many steps. Count operations, not PM positions.
+pub(super) fn verified_span(
+    rows: &impl ReadableTable<&'static str, &'static [u8]>,
+    session: &Session, ceiling: &str, participants: &[String],
+) -> Result<(Option<crate::talk_page::OpLogRange>, Option<Through>)> {
+    let (cursor, classification) = current(rows, session, ceiling)?;
+    let Some(last) = cursor.previous else { return Ok((None, None)) };
+    let mut expected = Some(last.clone());
+    let mut version = cursor.version;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut first = [0; 32];
+    for sequence in (0..cursor.sequence).rev() {
+        let (op, _) = read(rows, session, &classification, sequence)?;
+        ensure!(participants.binary_search(&op.author).is_ok(), "author absent from roster");
+        ensure!(expected.as_ref() == Some(&op.operation) && op.base_version + op.steps == version,
+            "broken session predecessor");
+        first = hex::decode(&op.operation)?.as_slice().try_into()?;
+        ensure!(seen.insert(first), "duplicate session operation");
+        expected = op.previous_batch;
+        version = op.base_version;
+    }
+    ensure!(expected.is_none() && version == session.initial_version, "broken session origin");
+    Ok((Some(crate::talk_page::OpLogRange {
+        first, last: hex::decode(&last)?.as_slice().try_into()?, count: cursor.sequence,
+    }), Some(Through {
+        session: session.session.clone(), sequence: cursor.sequence - 1,
+        operation: last, version: cursor.version,
+    })))
+}
+
 pub(super) fn verify_through(
     rows: &impl ReadableTable<&'static str, &'static [u8]>,
     doc: &str, through: &Through, classification: &str,
@@ -290,6 +321,7 @@ impl DocumentLog {
         let tx = self.db.begin_read()?;
         let rows = tx.open_table(RECORDS)?;
         let (cursor, classification) = current(&rows, session, "sensitive")?;
+        ensure!(rows.get(super::close::record_key(session).as_str())?.is_none(), "closed session");
         ensure!(graph(authority) && decoded.base == cursor.version, "stale or unauthorized frame");
         let author = hex::encode(key.verifying_key().as_bytes());
         let log = format!("{}/author/{author}", session.doc);
@@ -330,6 +362,14 @@ impl DocumentLog {
         let mut rows = tx.open_table(RECORDS)?;
         let (mut cursor, classification) = current(&rows, session, "sensitive")?;
         ensure!(batch.classification == classification && authorize(&batch), "not authorized");
+        // Idempotent delivery of an already accepted operation remains
+        // valid. A sealed session never accepts another operation.
+        if rows.get(super::close::record_key(session).as_str())?.is_some() {
+            let (old, stored) = read(&rows, session, &classification, batch.sequence)
+                .context("closed session")?;
+            ensure!(stored == *signed && batch.sequence < cursor.sequence, "closed session");
+            return Ok(old);
+        }
         let slot = slot(&batch.doc, &batch.session);
         let author = format!("{}/author/{}", batch.doc, batch.author);
         let tip: Tip = get(&rows, &author)?.unwrap_or_default();

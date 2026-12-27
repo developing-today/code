@@ -57,6 +57,7 @@ pub fn websocket_upgrade(upgrade: WebSocketUpgrade) -> WebSocketUpgrade {
 
 fn check_frame(bytes: &[u8]) -> Result<()> {
     ensure!((1..=MAX_FRAME_BYTES).contains(&bytes.len()), "invalid frame size");
+    if super::presence::cursor(bytes).is_some() { return Ok(()); }
     match CollabMessage::decode(bytes).context("invalid collab frame")? {
         CollabMessage::Steps { steps, .. } => {
             ensure!((1..=MAX_STEPS_PER_MESSAGE).contains(&steps.len()), "invalid step count");
