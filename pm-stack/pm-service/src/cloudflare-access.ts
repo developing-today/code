@@ -4,7 +4,7 @@
  * Never trusts ambient identity headers (e.g. cf-access-authenticated-user-email).
  * Extracts the raw signed JWT from `cf-access-jwt-assertion` (falling back to the
  * `CF_Authorization` cookie), verifies RS256 signature against the team domain JWKS,
- * checks issuer, audience, exp/nbf/iat with 60s skew, email_verified !== false, and
+ * checks issuer, audience, exp/nbf/iat with 60s skew, email_verified (undefined or true), and
  * explicit lowercase owner email allowlist, then resolves the pinned owner principal
  * against live D1 tenancy tables. Fails closed (returns null) on any error.
  */
@@ -15,6 +15,7 @@ import type { D1DatabaseLike } from "./tenant-store/d1.ts";
 
 const GOOGLE_ISSUER = "https://accounts.google.com";
 const JWKS_CACHE_MS = 5 * 60 * 1000;
+const JWKS_REFRESH_COOLDOWN_MS = 30_000;
 const JWKS_TIMEOUT_MS = 5_000;
 const CLOCK_SKEW_MS = 60 * 1000;
 const TEAM_DOMAIN_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.cloudflareaccess\.com$/;
@@ -34,6 +35,7 @@ interface CachedJwks {
 }
 
 const jwksCache = new Map<string, CachedJwks>();
+const jwksLastForcedRefreshMs = new Map<string, number>();
 
 export interface CloudflareAccessEnvironment {
   ACCESS_TEAM_DOMAIN?: string;
@@ -102,7 +104,7 @@ function extractAccessToken(req: Request): string | null {
     const eq = part.indexOf("=");
     if (eq > 0 && part.slice(0, eq).trim() === "CF_Authorization") {
       const value = part.slice(eq + 1).trim();
-      return value || null;
+      if (value) return value;
     }
   }
   return null;
@@ -115,7 +117,15 @@ function audienceMatches(aud: unknown, expected: string): boolean {
 }
 
 function findRsaKey(keys: AccessJwk[], kid: string): AccessJwk | undefined {
-  return keys.find((k) => k.kid === kid && k.kty === "RSA" && typeof k.n === "string" && typeof k.e === "string");
+  return keys.find(
+    (k) =>
+      k.kid === kid &&
+      k.kty === "RSA" &&
+      typeof k.n === "string" &&
+      typeof k.e === "string" &&
+      (k.use === undefined || k.use === "sig") &&
+      (k.alg === undefined || k.alg === "RS256"),
+  );
 }
 
 async function fetchAccessJwks(
@@ -124,9 +134,15 @@ async function fetchAccessJwks(
   nowMs: number,
   forceRefresh: boolean,
 ): Promise<{ keys: AccessJwk[]; fromCache: boolean }> {
+  const cached = jwksCache.get(jwksUrl);
   if (!forceRefresh) {
-    const cached = jwksCache.get(jwksUrl);
     if (cached && cached.until > nowMs) return { keys: cached.keys, fromCache: true };
+  } else if (cached) {
+    const lastForced = jwksLastForcedRefreshMs.get(jwksUrl);
+    if (lastForced !== undefined && nowMs >= lastForced && nowMs - lastForced < JWKS_REFRESH_COOLDOWN_MS) {
+      return { keys: cached.keys, fromCache: true };
+    }
+    jwksLastForcedRefreshMs.set(jwksUrl, nowMs);
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), JWKS_TIMEOUT_MS);
@@ -247,7 +263,7 @@ export async function authenticateCloudflareAccess(
       return null;
     }
 
-    if (claims.email_verified === false) return null;
+    if (claims.email_verified !== undefined && claims.email_verified !== true) return null;
     if (typeof claims.email !== "string") return null;
     const email = claims.email.trim().toLowerCase();
     if (!email || !ownerEmails.has(email)) return null;
@@ -281,4 +297,5 @@ export async function authenticateCloudflareAccess(
 
 export function clearCloudflareAccessJwksCache(): void {
   jwksCache.clear();
+  jwksLastForcedRefreshMs.clear();
 }

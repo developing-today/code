@@ -259,14 +259,15 @@ describe("authenticateCloudflareAccess", () => {
     expect(getCalls()).toBe(1); // cached across requests
   });
 
-  test("handles JWKS key rotation with exactly one forced refresh on unknown kid", async () => {
+  test("handles JWKS key rotation and enforces 30s cooldown on repeated unknown kids", async () => {
     const key1 = await generateRsaKey("kid-1");
     const key2 = await generateRsaKey("kid-2");
     const jwksState = { keys: [key1.publicJwk] };
     const { fetchImpl, getCalls } = jwksFetch(jwksState);
     const tenancy = new FakeTenancyDb();
     const env = baseEnv(tenancy);
-    const opts = { fetchImpl, nowMs: () => NOW_MS, tenantPin: env.BROWSER_OAUTH!.tenantPin };
+    let now = NOW_MS;
+    const opts = { fetchImpl, nowMs: () => now, tenantPin: env.BROWSER_OAUTH!.tenantPin };
 
     const jwt1 = await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims());
     expect(
@@ -278,7 +279,7 @@ describe("authenticateCloudflareAccess", () => {
     ).not.toBeNull();
     expect(getCalls()).toBe(1);
 
-    // Rotate JWKS to kid-2 inside cache TTL
+    // Rotate JWKS to kid-2 inside cache TTL -> triggers 1 forced refresh
     jwksState.keys = [key2.publicJwk];
     const jwt2 = await signJwt(key2.pair.privateKey, { alg: "RS256", kid: "kid-2" }, validClaims());
     expect(
@@ -290,16 +291,117 @@ describe("authenticateCloudflareAccess", () => {
     ).not.toBeNull();
     expect(getCalls()).toBe(2);
 
-    // Unknown kid triggers at most one forced refresh, then fails closed
-    const jwtUnknown = await signJwt(key2.pair.privateKey, { alg: "RS256", kid: "kid-missing" }, validClaims());
+    // Repeated unknown kids within the 30s cooldown do NOT hit the network again
+    for (const kid of ["kid-missing-1", "kid-missing-2", "kid-missing-3"]) {
+      const jwtUnknown = await signJwt(key2.pair.privateKey, { alg: "RS256", kid }, validClaims());
+      expect(
+        await authenticateCloudflareAccess(
+          new Request(`${ORIGIN}/api/mcpx/clients`, { headers: { "cf-access-jwt-assertion": jwtUnknown } }),
+          env,
+          opts,
+        ),
+      ).toBeNull();
+    }
+    expect(getCalls()).toBe(2);
+
+    // Advance just under 30s: still rate-limited
+    now = NOW_MS + 29_999;
+    const jwtStillCooling = await signJwt(key2.pair.privateKey, { alg: "RS256", kid: "kid-missing-4" }, validClaims());
     expect(
       await authenticateCloudflareAccess(
-        new Request(`${ORIGIN}/api/mcpx/clients`, { headers: { "cf-access-jwt-assertion": jwtUnknown } }),
+        new Request(`${ORIGIN}/api/mcpx/clients`, { headers: { "cf-access-jwt-assertion": jwtStillCooling } }),
+        env,
+        opts,
+      ),
+    ).toBeNull();
+    expect(getCalls()).toBe(2);
+
+    // Advance to >= 30s: one forced refresh IS allowed
+    now = NOW_MS + 30_000;
+    const jwtAfterCooldown = await signJwt(key2.pair.privateKey, { alg: "RS256", kid: "kid-missing-5" }, validClaims());
+    expect(
+      await authenticateCloudflareAccess(
+        new Request(`${ORIGIN}/api/mcpx/clients`, { headers: { "cf-access-jwt-assertion": jwtAfterCooldown } }),
         env,
         opts,
       ),
     ).toBeNull();
     expect(getCalls()).toBe(3);
+  });
+
+  test("rejects JWKs with incompatible use or alg metadata", async () => {
+    const tenancy = new FakeTenancyDb();
+    const env = baseEnv(tenancy);
+    const badJwks: Array<{ label: string; override: Record<string, unknown> }> = [
+      { label: "use=enc", override: { use: "enc" } },
+      { label: "alg=RS384", override: { alg: "RS384" } },
+      { label: "alg=ES256", override: { alg: "ES256" } },
+      { label: "alg=HS256", override: { alg: "HS256" } },
+    ];
+
+    for (const { label, override } of badJwks) {
+      clearCloudflareAccessJwksCache();
+      const key = await generateRsaKey(`kid-${label}`);
+      const { fetchImpl } = jwksFetch({ keys: [{ ...key.publicJwk, ...override }] });
+      const jwt = await signJwt(key.pair.privateKey, { alg: "RS256", kid: `kid-${label}` }, validClaims());
+      const result = await authenticateCloudflareAccess(
+        new Request(`${ORIGIN}/api/mcpx/clients`, { headers: { "cf-access-jwt-assertion": jwt } }),
+        env,
+        { fetchImpl, nowMs: () => NOW_MS, tenantPin: env.BROWSER_OAUTH!.tenantPin },
+      );
+      expect(result, label).toBeNull();
+    }
+  });
+
+  test("strictly validates email_verified and skips empty CF_Authorization cookie", async () => {
+    const key1 = await generateRsaKey("kid-1");
+    const { fetchImpl } = jwksFetch({ keys: [key1.publicJwk] });
+    const tenancy = new FakeTenancyDb();
+    const env = baseEnv(tenancy);
+    const opts = { fetchImpl, nowMs: () => NOW_MS, tenantPin: env.BROWSER_OAUTH!.tenantPin };
+
+    // Non-true present email_verified values are rejected
+    for (const badValue of [false, "false", 0, null]) {
+      const jwt = await signJwt(
+        key1.pair.privateKey,
+        { alg: "RS256", kid: "kid-1" },
+        validClaims({ email_verified: badValue }),
+      );
+      expect(
+        await authenticateCloudflareAccess(
+          new Request(`${ORIGIN}/api/mcpx/clients`, { headers: { "cf-access-jwt-assertion": jwt } }),
+          env,
+          opts,
+        ),
+        String(badValue),
+      ).toBeNull();
+    }
+
+    // email_verified: true and undefined (omitted) are accepted
+    const claimsWithoutVerified = validClaims();
+    delete claimsWithoutVerified.email_verified;
+    for (const claims of [validClaims({ email_verified: true }), claimsWithoutVerified]) {
+      const jwt = await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, claims);
+      expect(
+        await authenticateCloudflareAccess(
+          new Request(`${ORIGIN}/api/mcpx/clients`, { headers: { "cf-access-jwt-assertion": jwt } }),
+          env,
+          opts,
+        ),
+      ).not.toBeNull();
+    }
+
+    // Empty first CF_Authorization= cookie does not shadow a subsequent valid one
+    const validJwt = await signJwt(key1.pair.privateKey, { alg: "RS256", kid: "kid-1" }, validClaims());
+    expect(
+      await authenticateCloudflareAccess(
+        new Request(`${ORIGIN}/settings/mcpx-clients`, {
+          headers: { cookie: `CF_Authorization=; other=1; CF_Authorization=${validJwt}` },
+        }),
+        env,
+        opts,
+      ),
+    ).not.toBeNull();
   });
 
   test("rejects bad signature, wrong alg, wrong iss/aud, expired/future nbf, unverified/non-owner email, missing config, and revoked D1 role", async () => {

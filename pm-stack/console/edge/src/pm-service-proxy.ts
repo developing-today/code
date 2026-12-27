@@ -70,8 +70,10 @@ export async function pmServiceProxyRoute(
         const eq = part.indexOf("=");
         if (eq > 0 && part.slice(0, eq).trim() === "CF_Authorization") {
           const value = part.slice(eq + 1).trim();
-          if (value) accessJwt = value;
-          break;
+          if (value) {
+            accessJwt = value;
+            break;
+          }
         }
       }
     }

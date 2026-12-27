@@ -239,3 +239,23 @@ test("pmServiceProxyRoute derives cf-access-jwt-assertion from CF_Authorization 
   expect(calls[0].headers.get("cookie")).toBe("__Host-pm_oauth_next=/settings/mcpx-clients");
   expect(calls[0].headers.has("cf-access-authenticated-user-email")).toBe(false);
 });
+
+// Oracle: an empty CF_Authorization= cookie does not shadow a subsequent valid one.
+test("pmServiceProxyRoute skips empty leading CF_Authorization cookie", async () => {
+  const calls: Request[] = [];
+  const req = new Request(origin + "/settings/mcpx-clients", {
+    headers: {
+      cookie: "CF_Authorization=; other=drop; CF_Authorization=valid-later-jwt; __Host-pm_session=s1",
+    },
+  });
+  await pmServiceProxyRoute(req, host, {
+    fetch: async (r) => {
+      calls.push(r);
+      return new Response("ok", { status: 200 });
+    },
+  });
+  expect(calls.length).toBe(1);
+  expect(calls[0].headers.get("cf-access-jwt-assertion")).toBe("valid-later-jwt");
+  expect(calls[0].headers.get("cookie")).toBe("__Host-pm_session=s1");
+});
+
