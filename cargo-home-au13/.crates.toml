@@ -1,0 +1,11 @@
+[v1]
+"cargo-edit 0.13.9 (registry+https://github.com/rust-lang/crates.io-index)" = [
+    "cargo-add",
+    "cargo-rm",
+    "cargo-set-version",
+    "cargo-upgrade",
+]
+"cargo-llvm-cov 0.8.4 (registry+https://github.com/rust-lang/crates.io-index)" = ["cargo-llvm-cov"]
+"just 1.41.0 (registry+https://github.com/rust-lang/crates.io-index)" = ["just"]
+"pkarr-relay 0.11.1 (registry+https://github.com/rust-lang/crates.io-index)" = ["pkarr-relay"]
+"watchexec-cli 2.3.2 (registry+https://github.com/rust-lang/crates.io-index)" = ["watchexec"]

@@ -1,0 +1,26 @@
+# Fleet shared compile cache (code#3448, queue task 5374): sccache as the
+# rustc wrapper for every cargo invocation by this user, with a dedicated
+# cache directory capped at 50G. Incremental builds cannot be cached by
+# sccache, so they are off user-wide.
+#
+# Build-cost controls (2026-11-10, Drew's order; see the build-performance
+# issue filed 2026-11-10):
+# - jobs = 8 (half the 16 cores): caps per-build fan-out for EVERY cargo
+#   invocation by this user, including lanes that do not go through
+#   ~/tools/fleet-build-lock. Env CARGO_BUILD_JOBS still overrides.
+# - lld linker for x86_64-unknown-linux-gnu: GNU ld was using ~2 GB RSS and
+#   minutes per test-binary link; ld.lld ships in the system profile.
+#   mold is not installed on this host (would need a nix config change +
+#   generation switch); lld was the available faster linker.
+# Previous version kept at ~/.cargo/config.toml.bak-20261110-buildperf.
+[build]
+rustc-wrapper = "sccache"
+jobs = 8
+
+[env]
+CARGO_INCREMENTAL = "0"
+SCCACHE_DIR = "/home/user/.cache/sccache"
+SCCACHE_CACHE_SIZE = "50G"
+
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]

@@ -1,0 +1,6 @@
+{
+  "git": {
+    "sha1": "d7a45045b1bb03d86ddf00ce8bd0b1e8520a1456"
+  },
+  "path_in_vcs": "crates/rustls-cert-file-reader"
+}

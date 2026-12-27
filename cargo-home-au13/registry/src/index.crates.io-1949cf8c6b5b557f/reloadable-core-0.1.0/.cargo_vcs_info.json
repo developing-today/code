@@ -1,0 +1,6 @@
+{
+  "git": {
+    "sha1": "369e42a96a0f52610ed1fed007fce8ac03e07ba9"
+  },
+  "path_in_vcs": "crates/reloadable-core"
+}

@@ -1,0 +1,17 @@
+[package]
+name = "ed25519-dalek-hpke"
+version = "0.0.6"
+edition = "2021"
+authors = ["Zacharias Boehler <rustonbsd@mailfence.com>"]
+description = "HPKE encryption/decryption using `ed25519-dalek` keys via automatic X25519 conversion."
+license = "MIT"
+repository = "https://github.com/rustonbsd/ed25519-dalek-hpke"
+readme = "README.md"
+keywords = ["cryptography", "encryption", "decryption", "hpke", "x25519"]
+categories = ["cryptography"]
+
+[dependencies]
+ed25519-dalek = { version = "3", features = ["rand_core"] }
+x25519-dalek = { version = "3", features = ["static_secrets"] }
+hpke = { version = "0.15", features = ["x25519"] }
+rand = "0.10"

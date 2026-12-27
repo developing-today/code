@@ -12,7 +12,7 @@ use std::str::FromStr;
 
 use id::groups::log::GroupLog;
 use id::groups::policy::Delegation;
-use id::groups::{Event, GroupView, Outcome, Projection, Refusal};
+use id::groups::{Body, Delegate, Event, GroupView, Outcome, Projection, Refusal, Role};
 use p2panda_core::Hash;
 use tempfile::TempDir;
 
@@ -196,5 +196,228 @@ fn test_delegate_sets_the_delegation_mode_that_policy_shows() {
     assert_eq!(
         group_view(&log, &group).policy.delegation_mode(),
         Delegation::KeepPrior
+    );
+}
+
+/// Records a cross-world grant in the shared log through the library, as `author`.
+///
+/// No CLI command emits a crossing yet, so the grant goes through `GroupLog::record` — the
+/// append every command's action is built on — and the shared fold judges it like any other
+/// event the commands record.
+fn record_cross(
+    log: &Path,
+    author: &Node,
+    group: &str,
+    grantee: &Node,
+    scope: Role,
+    world: &str,
+) -> (Hash, Outcome) {
+    let recorded = GroupLog::open(log)
+        .unwrap()
+        .record(
+            key_bytes(&author.key()),
+            Some(hash(group)),
+            Body::Cross {
+                delegate: Delegate {
+                    grantee: key_bytes(&grantee.key()),
+                    scope,
+                    can_redelegate: false,
+                },
+                world: world.to_owned(),
+            },
+        )
+        .unwrap();
+    (recorded.event, recorded.outcome)
+}
+
+#[test]
+fn test_delegate_above_the_scope_you_hold_is_refused_attenuated() {
+    let root = TempDir::new().unwrap();
+    let log = root.path().join("groups.jsonl");
+    let owner = node(root.path(), "owner", &log);
+    let ann = node(root.path(), "ann", &log);
+    let bob = node(root.path(), "bob", &log);
+    let group = group_with_reader(&owner, &ann);
+
+    // The owner grants Ann the read scope, and lets her pass it on.
+    let grant = field(
+        &owner.ok(&[
+            "delegate",
+            &group,
+            &ann.key(),
+            "--scope",
+            "read",
+            "--redelegate",
+        ]),
+        "event",
+    );
+    assert_eq!(
+        projection(&log).outcome(&hash(&grant)),
+        Some(&Outcome::Applied)
+    );
+
+    // Ann holds read only, so her grant of write to Bob is refused as attenuation: a grant
+    // may not widen the scope its grantor holds (design §7.2).
+    let widened = ann.run(&["delegate", &group, &bob.key(), "--scope", "write"]);
+    assert!(
+        !widened.status.success(),
+        "a delegate above the held scope succeeded"
+    );
+    let refused = last_event_by(&log, &key_bytes(&ann.key()));
+    assert_eq!(
+        projection(&log).outcome(&refused.id),
+        Some(&Outcome::Refused(Refusal::Attenuated))
+    );
+    assert!(
+        !group_view(&log, &group)
+            .members
+            .contains_key(&key_bytes(&bob.key())),
+        "the refused grant took effect"
+    );
+}
+
+#[test]
+fn test_revoke_by_a_member_without_manage_is_refused_not_manager() {
+    let root = TempDir::new().unwrap();
+    let log = root.path().join("groups.jsonl");
+    let owner = node(root.path(), "owner", &log);
+    let ann = node(root.path(), "ann", &log);
+    let bob = node(root.path(), "bob", &log);
+    let group = group_with_reader(&owner, &ann);
+    owner.ok(&["group", "add", &group, &bob.key(), "--role", "read"]);
+
+    // The owner grants Ann the read scope.
+    let grant = field(
+        &owner.ok(&["delegate", &group, &ann.key(), "--scope", "read"]),
+        "event",
+    );
+    assert!(projection(&log).grant_in_force(&hash(&grant)));
+
+    // Bob is a member with no Manage right, and he is not the grant's grantor, so his
+    // revoke is refused: a veto is a manager's act.
+    let veto = bob.run(&["revoke", &group, &grant]);
+    assert!(!veto.status.success(), "a non-manager revoked a grant");
+    let refused = last_event_by(&log, &key_bytes(&bob.key()));
+    assert_eq!(
+        projection(&log).outcome(&refused.id),
+        Some(&Outcome::Refused(Refusal::NotManager))
+    );
+    assert!(
+        projection(&log).grant_in_force(&hash(&grant)),
+        "the refused veto ended the grant"
+    );
+}
+
+#[test]
+fn test_cross_world_grants_above_write_or_naming_no_world_are_refused_not_crossable() {
+    let root = TempDir::new().unwrap();
+    let log = root.path().join("groups.jsonl");
+    let owner = node(root.path(), "owner", &log);
+    let bob = node(root.path(), "bob", &log);
+    let group = field(&owner.ok(&["group", "create"]), "group");
+
+    // A crossing may carry Write at most: a Manage scope naming another world is refused.
+    let (above, above_outcome) =
+        record_cross(&log, &owner, &group, &bob, Role::Manage, "elsewhere");
+    assert_eq!(
+        above_outcome,
+        Outcome::Refused(Refusal::NotCrossable),
+        "a cross-world grant above Write was not refused as NotCrossable"
+    );
+    assert!(!projection(&log).grant_in_force(&above));
+
+    // A crossing must name a world: a Write scope naming none is refused the same way.
+    let (unnamed, unnamed_outcome) = record_cross(&log, &owner, &group, &bob, Role::Write, "");
+    assert_eq!(
+        unnamed_outcome,
+        Outcome::Refused(Refusal::NotCrossable),
+        "a cross-world grant naming no world was not refused as NotCrossable"
+    );
+    assert!(!projection(&log).grant_in_force(&unnamed));
+
+    // The control: a Write crossing naming a world applies, so the refusals above are the
+    // cap at work, not a crossing being impossible in this harness.
+    let (crossing, crossing_outcome) =
+        record_cross(&log, &owner, &group, &bob, Role::Write, "elsewhere");
+    assert_eq!(crossing_outcome, Outcome::Applied);
+    assert!(projection(&log).grant_in_force(&crossing));
+}
+
+#[test]
+fn test_a_device_acting_above_its_device_scope_is_refused_attenuated() {
+    let root = TempDir::new().unwrap();
+    let log = root.path().join("groups.jsonl");
+    let owner = node(root.path(), "owner", &log);
+    let ann = node(root.path(), "ann", &log);
+    let bob = node(root.path(), "bob", &log);
+    let carol = node(root.path(), "carol", &log);
+    let dan = node(root.path(), "dan", &log);
+    let device = node(root.path(), "device", &log);
+    let group = field(&owner.ok(&["group", "create"]), "group");
+    owner.ok(&["group", "add", &group, &ann.key(), "--role", "write"]);
+
+    // The owner grants Ann the write scope, and lets her pass it on.
+    let grant = field(
+        &owner.ok(&[
+            "delegate",
+            &group,
+            &ann.key(),
+            "--scope",
+            "write",
+            "--redelegate",
+        ]),
+        "event",
+    );
+    assert_eq!(
+        projection(&log).outcome(&hash(&grant)),
+        Some(&Outcome::Applied)
+    );
+
+    // Ann herself passes write on to Dan: the account holds the scope.
+    let by_account = field(
+        &ann.ok(&["delegate", &group, &dan.key(), "--scope", "write"]),
+        "event",
+    );
+    assert_eq!(
+        projection(&log).outcome(&hash(&by_account)),
+        Some(&Outcome::Applied)
+    );
+
+    // Ann authorizes the device node to act for her, capped at read. No CLI command records
+    // a device authorization yet, so it goes through the library on the shared log, as the
+    // serve tests do.
+    let authorized = GroupLog::open(&log)
+        .unwrap()
+        .device_add(
+            key_bytes(&ann.key()),
+            hash(&group),
+            key_bytes(&device.key()),
+            Role::Read,
+        )
+        .unwrap();
+    assert_eq!(authorized.outcome, Outcome::Applied);
+
+    // The device passes read on to Carol: within its cap, it acts as Ann.
+    let by_device = field(
+        &device.ok(&["delegate", &group, &carol.key(), "--scope", "read"]),
+        "event",
+    );
+    assert_eq!(
+        projection(&log).outcome(&hash(&by_device)),
+        Some(&Outcome::Applied)
+    );
+
+    // But the device may not act above its cap: its grant of write to Bob is refused as
+    // attenuation, even though Ann holds write — a device's effective scope is the smaller
+    // of the account's scope and its own.
+    let above = device.run(&["delegate", &group, &bob.key(), "--scope", "write"]);
+    assert!(
+        !above.status.success(),
+        "a device acted above its device scope"
+    );
+    let refused = last_event_by(&log, &key_bytes(&device.key()));
+    assert_eq!(
+        projection(&log).outcome(&refused.id),
+        Some(&Outcome::Refused(Refusal::Attenuated))
     );
 }

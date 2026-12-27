@@ -1,0 +1,6 @@
+{
+  "git": {
+    "sha1": "239c34ff86da418948f3f85c0de448762bdf5ab2"
+  },
+  "path_in_vcs": "crates/rustls-cert-reloadable-resolver"
+}

@@ -1,0 +1,11 @@
+# Fleet shared compile cache (code#3448, queue task 5374): sccache as the
+# rustc wrapper for every cargo invocation by this user, with a dedicated
+# cache directory capped at 50G. Incremental builds cannot be cached by
+# sccache, so they are off user-wide.
+[build]
+rustc-wrapper = "sccache"
+
+[env]
+CARGO_INCREMENTAL = "0"
+SCCACHE_DIR = "/home/user/.cache/sccache"
+SCCACHE_CACHE_SIZE = "50G"
