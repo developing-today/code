@@ -22,6 +22,7 @@ use super::{ContentMode, DocModel, StepSchema, check_steps_in_doc};
 pub mod carrier;
 pub mod catchup;
 pub mod directory;
+pub mod presence;
 
 /// Authorization requests presented only to the trusted embedding host.
 /// A graph reference, numeric editor client ID or open socket grants no access.
@@ -146,6 +147,7 @@ pub struct GraphDocument {
     owner: Option<[u8; 32]>,
     state: Mutex<View>,
     updates: broadcast::Sender<Arc<Update>>,
+    presence: presence::Hub,
     termination: watch::Sender<Option<catchup::EndReason>>,
 }
 
@@ -313,6 +315,7 @@ impl GraphDocument {
             owner,
             state: Mutex::new(state),
             updates: broadcast::channel(16).0,
+            presence: presence::Hub::new(),
             termination: watch::channel(None).0,
         };
         let mut state = document.lock()?;
