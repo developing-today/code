@@ -6695,3 +6695,114 @@ mod structured_logging_tests {
         );
     }
 }
+
+/// Exercise the real binary, the SQLite collection and the device signer.
+/// The expected bytes, choices and bindings are independent of CLI output.
+#[test]
+fn test_graph_fork_cli() {
+    use id_core::portable_graph::cid;
+    use serde_json::{Value, json};
+    use std::fs;
+
+    let root = TempDir::new().unwrap();
+    let dir = root.path();
+    for (path, data) in [("base", "one\r\nbase\n"), ("left", "one\r\nleft\n"),
+        ("right", "one\r\nright\n"), ("edit", "personal\n")] {
+        fs::write(dir.join(path), data).unwrap();
+    }
+    let graph = |args: &[&str]| {
+        let mut argv = vec!["graph", "--store", "collection"];
+        argv.extend_from_slice(args);
+        run_cmd_success_stdout(&argv, dir)
+    };
+    let bind = |name: &str, target: &str| -> Value {
+        serde_json::from_str(&graph(&["bind", name, target])).unwrap()
+    };
+    let base = graph(&["add", "base", "--format", "text"]);
+    let base = base.trim();
+    let root_binding = bind("notes", base);
+    let anchor = root_binding["id"].as_str().unwrap();
+    let fork = |args: &[&str]| -> Value {
+        let mut argv = vec!["fork", "--binding", anchor];
+        argv.extend_from_slice(args);
+        serde_json::from_str(&graph(&argv)).unwrap()
+    };
+    let refused = |args: &[&str]| {
+        let mut argv = vec!["graph", "--store", "collection", "fork", "--binding", anchor];
+        argv.extend_from_slice(args);
+        assert!(!run_cmd(&argv, dir).status.success(), "{args:?}");
+    };
+    assert_eq!(fork(&["start", "--public"])["target"], base);
+    let a = fork(&["create", base, "left", "--public", "--nominate"]);
+    let b = fork(&["create", base, "right", "--public", "--nominate"]);
+    let left = a["target"].as_str().unwrap();
+    let right = b["target"].as_str().unwrap();
+    assert_ne!(left, right);
+    let diff = fork(&["compare", left, right]);
+    assert_eq!(diff["edits"], json!([{"start":1,"end":2,"before":"left\n","after":"right\n"}]));
+    assert_eq!(diff["leftProof"], a["proof"]);
+    assert_eq!(fork(&["compare", left, &cid(b"unknown")])["comparison"], "unknown");
+    assert_eq!(fork(&["inspect", base])["children"].as_array().unwrap().len(), 2);
+    let personal = fork(&["update", right, "edit", "--public"]);
+    assert_eq!(personal["revision"]["nominated"], false);
+    assert_eq!(personal["revision"]["public"], true);
+    let private = fork(&["update", left, "edit"]);
+    assert_eq!(private["revision"]["public"], false);
+    refused(&["create", private["target"].as_str().unwrap(), "right", "--public"]);
+    let preview = fork(&["merge", base, left, right]);
+    let review = preview["review"].as_str().unwrap();
+    let conflicts = preview["preview"]["merge"]["conflicts"].as_array().unwrap();
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0]["base"], "base\n");
+    assert_eq!(conflicts[0]["left"], "left\n");
+    assert_eq!(conflicts[0]["right"], "right\n");
+    refused(&["merge", base, left, right, "--review", review]);
+    refused(&["merge", base, right, left, "--review", review]);
+    let resolutions = json!([{"conflict":conflicts[0]["conflict"],"choice":"edit","text":"both\n"}]);
+    fs::write(dir.join("resolve.json"), resolutions.to_string()).unwrap();
+    let merged = fork(&["merge", base, left, right, "--review", review, "--resolutions", "resolve.json"]);
+    assert_eq!(merged["revision"]["parents"], json!([left, right]));
+    let merged_id = merged["target"].as_str().unwrap();
+    graph(&["get", merged_id, "./merged.txt"]);
+    assert_eq!(fs::read(dir.join("merged.txt")).unwrap(), b"one\r\nboth\n");
+    let pin = fork(&["pin", base, left, "--reason", "checked this version"]);
+    refused(&["pin", base, merged_id, "--reason", "not a direct child"]);
+    let policy = cid(b"pinned policy");
+    let follow = |name: &str, target: &str| {
+        let binding = bind(name, target);
+        let winner = json!({"target":target,"binding":binding["id"]});
+        let report = json!({"winner":winner,"ranked":[winner],"trace":{
+            "schema":"id.namespace.ranking/v1","via":"ranked","weights":cid(b"weights"),
+            "target":target,"winner":binding["id"],"policy":policy,"explicit":false
+        }}).to_string();
+        fs::write(dir.join("rank.json"), &report).unwrap();
+        fork(&["follow", base, "rank.json", "--expect", &cid(report.as_bytes()),
+            "--policy", &policy, "--reason", "selected by my resolver"])
+    };
+    let first = follow("notes/a", left);
+    let second = follow("notes/b", right);
+    assert_eq!(first["selection"]["target"], left);
+    assert_eq!(second["selection"]["target"], right);
+    refused(&["follow", base, "rank.json", "--expect", &cid(b"wrong"),
+        "--policy", &policy, "--reason", "wrong snapshot"]);
+    assert_eq!(fork(&["replay", pin["choice"].as_str().unwrap()]), pin);
+    assert_eq!(fork(&["replay", first["choice"].as_str().unwrap()]), first);
+
+    // A second device can read this authorized collection but cannot
+    // issue an assertion on behalf of the name owner.
+    let other = TempDir::new().unwrap();
+    let attack = run_cmd(&["graph", "--store", dir.join("collection").to_str().unwrap(),
+        "fork", "--binding", anchor, "pin", base, right, "--reason", "impersonation"], other.path());
+    assert!(!attack.status.success());
+    assert!(String::from_utf8_lossy(&attack.stderr).contains("signing owner"));
+
+    // All prior operations left the original name untouched.
+    let shown = fork(&["inspect", merged_id]);
+    assert_eq!(shown["currentBindings"], json!([root_binding]));
+    let newer = bind("notes", merged_id);
+    let changed = fork(&["inspect", left]);
+    assert_eq!(changed["olderBindings"], json!([root_binding]));
+    assert_eq!(changed["currentBindings"], json!([newer]));
+    refused(&["update", left, "edit"]);
+    assert_eq!(fork(&["replay", pin["choice"].as_str().unwrap()]), pin);
+}

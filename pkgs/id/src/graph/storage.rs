@@ -663,9 +663,24 @@ impl GraphStore {
         objects: &Objects,
         staged: BTreeMap<String, TempPath>,
     ) -> Result<()> {
+        self.merge_at(objects, staged, None)
+    }
+
+    /// A local fork decision depends on a checked snapshot of this connection.
+    /// Recheck after taking the writer lock, before writing any descriptor.
+    pub(super) fn merge_at(
+        &mut self,
+        objects: &Objects,
+        staged: BTreeMap<String, TempPath>,
+        version: Option<i64>,
+    ) -> Result<()> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(expected) = version {
+            let actual: i64 = tx.query_row("PRAGMA data_version", [], |row| row.get(0))?;
+            ensure!(actual == expected, "graph changed, repeat the fork review");
+        }
         // A pack can contain thousands of aliases of one payload. Check
         // existing descriptor sizes just once per hash, and use the batch
         // map to reject inconsistent sizes even before the first commit.
