@@ -274,10 +274,7 @@ def main():
         c[0] += 1 if (rank and rank <= 10) else 0
         c[2] += (1.0 / rank) if rank else 0.0
         per_q.append({"id": q["id"], "category": q["category"], "rank": rank})
-        print(
-            "%-8s %-16s %5s  %s"
-            % (q["id"], q["category"], str(rank or "-"), q["query"][:60])
-        )
+        print(f"[eval3] query {qi + 1}/{len(queries)} rank={rank or '-'}")
 
     n = len(queries)
     summary = {
