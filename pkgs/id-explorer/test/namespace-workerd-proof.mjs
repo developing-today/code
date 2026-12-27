@@ -10,7 +10,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { descriptor, digest } from "../graph/pack.mjs";
-import { primaryGenesis } from "../src/namespace-registry.mjs";
+import { signNamespaceAction, verifyNamespaceAction } from "../src/namespace-signatures.mjs";
+import { primaryGenesis, verifyActionReceipt } from "../src/namespace-registry.mjs";
 import { origin, signIn } from "./launchpad-fixture.mjs";
 
 const require = createRequire(import.meta.url);
@@ -25,6 +26,7 @@ async function fixture(t) {
       import unicode from "./names.wasm";
       import { namespaceNormalizer } from "./graph/namespace-unicode/index.mjs";
       import { PublisherAccounts } from "./src/identity.mjs";
+      import { CanonicalNamespaces } from "./src/namespace-canonical.mjs";
       import { NamedClaims } from "./src/namespace-claims.mjs";
       import { digest } from "./graph/pack.mjs";
 
@@ -51,6 +53,22 @@ async function fixture(t) {
           if (!user) return new Response(null, { status: 401 });
           const { op, key } = await request.json();
           try {
+            if (op.startsWith("canonical-")) {
+              const authority = this.accounts.namespaces;
+              // Only the fixture maps the first enrolled device to the operator.
+              const operator = authority.sql("SELECT actor FROM primary_namespaces ORDER BY rowid LIMIT 1")[0].actor;
+              const registry = new CanonicalNamespaces(authority, {
+                operator, normalize, key: actor => actor === operator ? actor.slice(2) : null,
+                exists: (id, tier) => tier === "public" && [1, 2].some(i => id === digest(Uint8Array.of(i))),
+              });
+              if (op === "canonical-root") return Response.json(registry.namespace(key));
+              if (op === "canonical-write") {
+                if (key.event.actor !== user.id) return Response.json({ refused: "session" });
+                return Response.json(await registry.commit(key));
+              }
+              if (op === "canonical-log") return Response.json(await registry.history(key, "today", "public"));
+              return Response.json(await registry.resolve(key, "today", "public"));
+            }
             if (op === "publish-primary") {
               const primary = await this.accounts.namespaces.primary(user.id);
               return Response.json([3, 3, 4].map(i => this.claims.recordActivity(primary.genesis.id,
@@ -144,4 +162,41 @@ test("Unicode first-come claims across authenticated workerd sessions and a SQLi
   assert.deepEqual(await send(a, "paypa1"), verified);
   t.diagnostic(JSON.stringify({ signedIn: 2, normalizedWinners: 1, establishedRefusals: 4,
     verifiedExceptions: 1, restarts: 1 }));
+});
+
+test("operator signs two canonical answers across workerd device sessions and restart", async t => {
+  const { restart, send } = await fixture(t);
+  const runtime = await restart();
+  const pair = () => crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const a = await pair(), b = await pair();
+  const operator = await signIn(runtime, a), user = await signIn(runtime, b);
+  const { namespace, home, owner, era, normalized } = await send(user, "ＱＯＴＤ", "canonical-root");
+  assert.equal(normalized, "qotd");
+  assert.equal(owner, operator.actor);
+  assert.deepEqual(await send(user, "QOTD"), { refused: "reserved" });
+  const publish = (keys, account, i) => signNamespaceAction(keys.privateKey, {
+    schema: "id.namespace.action/v1", namespace, era, owner, actor: account.actor, grant: null,
+    at: Date.now(), nonce: crypto.randomUUID(), operation: "publish", path: "today",
+    version: "", target: digest(Uint8Array.of(i)),
+  });
+  const first = await publish(a, operator, 1);
+  assert.deepEqual(await send(user, first, "canonical-write"), { refused: "session" });
+  assert.deepEqual(await send(user, await publish(b, user, 1), "canonical-write"), { refused: "canonical" });
+  const old = await send(operator, first, "canonical-write");
+  const current = await send(operator, await publish(a, operator, 2), "canonical-write");
+  await restart();
+  const resolved = await send(user, "ＱＯＴＤ", "canonical-read");
+  const rows = await send(user, namespace, "canonical-log");
+  assert.deepEqual(rows.map(row => row.id), [current.id, old.id]);
+  assert.notEqual(current.target, old.target);
+  assert.equal(resolved.id, current.id);
+  for (const row of [resolved, ...rows]) {
+    assert.equal(row.trace.via, "server-canonical");
+    assert.equal(row.trace.operator, operator.actor);
+    assert.equal(row.trace.home, home);
+    assert.equal(row.trace.binding, row.id);
+    assert.ok(await verifyNamespaceAction(a.publicKey, row.signed));
+    assert.ok(await verifyActionReceipt(row.receipt, home));
+  }
+  t.diagnostic(JSON.stringify({ operatorBindings: rows.length, deniedWrites: 2, restarts: 1 }));
 });
