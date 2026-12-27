@@ -1,0 +1,12 @@
+{
+  "generatedMsPer4096": 4000,
+  "corpusMs": 500,
+  "p99Us": {
+    "all-atomic": 1000,
+    "stage-atomic": 1000,
+    "resume": 1000,
+    "quorum": 1000,
+    "policy": 1000,
+    "race": 3000
+  }
+}

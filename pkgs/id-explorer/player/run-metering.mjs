@@ -8,12 +8,12 @@ const transferCounters = ["requests", "transferredBytes", "dependencyReads", "de
 const durations = ["fetch", "verification", "init"];
 const outcomes = new Set([
   "complete", "budget", "admission", "provenance", "review", "library", "privileges",
-  "capability", "revoked", "input", "replay", "time", "cancelled", "worker", "size",
+  "capability", "revoked", "disconnected", "input", "replay", "time", "cancelled", "worker", "size",
   "profile", "invalid_wasm", "imports", "abi", "start", "instrumentation", "artifact",
   "memory", "fuel", "inputBytes", "outputBytes", "bandwidthBytes", "outputBounds",
   "effects", "wants", "unavailable", "bad_range", "result_too_large", "bad_content", "guest",
 ]);
-const incomplete = new Set(["worker", "time", "cancelled", "revoked"]);
+const incomplete = new Set(["worker", "time", "cancelled", "revoked", "disconnected"]);
 const hash = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const tag = value => typeof value === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(value);
 const count = value => Number.isSafeInteger(value) && value >= 0;

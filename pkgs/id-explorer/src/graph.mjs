@@ -1,6 +1,7 @@
 // Public-only graph. A descriptor ID never encodes where its bytes live.
 // Catalog references resolve only through the host's trusted inventory.
 import { MANIFEST, readChunkedObject, storeChunkedObject } from "../graph/chunks.mjs";
+import { createPullSource } from "../graph/read-pull.mjs";
 import { createBlake3 } from "../graph/blake3.mjs";
 import { descriptor, digest, pack, unpack } from "../graph/pack.mjs";
 import { activity, appVerb, targets, relations, subjectOf } from "../community/action-record.mjs";
@@ -794,6 +795,13 @@ function chunkReader(db, bucket) {
       check(value && value.size === size, "Chunk unavailable", 503);
       return new Uint8Array(await value.arrayBuffer());
     },
+    async getFragment(hash, offset, length, size) {
+      const value = await bucket.get(chunkKey(hash), { range: { offset, length } });
+      check(value && value.size === size, "Chunk unavailable", 503);
+      const bytes = new Uint8Array(await value.arrayBuffer());
+      check(bytes.length === length, "Chunk fragment unavailable", 503);
+      return bytes;
+    },
   };
 }
 
@@ -842,12 +850,33 @@ async function promoteGraphObjects(db, bucket, blobs, actor, created, signal) {
   }
 }
 
-async function verifiedChunkStream(db, bucket, manifest, start, end, signal) {
+async function storedChunkFile(db, manifest) {
   const row = await db.prepare("SELECT body FROM objects WHERE id=?").bind(manifest.id).first();
   const file = row && JSON.parse(row.body);
   check(file && file.hash === manifest.root_hash && file.size === manifest.byte_len &&
     file.sources?.[0] === "id:chunks/v1/" + manifest.tree_root,
     "Stored descriptor failed verification", 503);
+  return file;
+}
+
+// Private adapter only. A host must grant access to the exact descriptor
+// before resolving any metadata. No HTTP route is registered here.
+export function graphChunkSource(db, bucket, { authorize, maxObjectBytes }) {
+  return createPullSource({
+    authorize, maxObjectBytes,
+    async lookup(object) {
+      await init(db);
+      const row = await db.prepare(
+        "SELECT id,root_hash,byte_len,tree_root FROM blob_manifests WHERE id=? AND mode='cdc-v1'",
+      ).bind(object).first();
+      check(row, "Unknown chunked object", 404);
+      return { file: await storedChunkFile(db, row), store: chunkReader(db, bucket) };
+    },
+  });
+}
+
+async function verifiedChunkStream(db, bucket, manifest, start, end, signal) {
+  const file = await storedChunkFile(db, manifest);
   const chunks = readChunkedObject(chunkReader(db, bucket), manifest.id, file,
     { start, end: end + 1, maxBytes: file.size, signal });
   // Fail closed before committing a 200/206 if the first chunk is corrupt.
