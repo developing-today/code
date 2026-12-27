@@ -18,7 +18,8 @@
 //! Endpoints (header `X-Agent-Token` required except /health):
 //!   GET /health        -> {ok, serving, secrets, last_refresh_unix,
 //!                          last_refresh_leg, refreshing,
-//!                          refresh_progress, oldest_secret_age_seconds}
+//!                          refresh_progress, refresh_admission_lock,
+//!                          oldest_secret_age_seconds}
 //!                          | 503 while `serving` is false (no successful
 //!                          refresh yet, #10868). `last_refresh_leg` is
 //!                          the leg that served the last successful
@@ -117,7 +118,10 @@
 //! un-skewed timestamp exists.
 
 use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
 use std::io::Write;
+use std::os::fd::AsRawFd;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock};
@@ -558,6 +562,43 @@ fn peer_sync(state: &Arc<State>) -> Result<Option<usize>, String> {
     Ok(Some(count))
 }
 
+/// Shared with scripts/muse/fleet-binary-keeper.sh. A refresh holds this
+/// advisory lock for admission through cache persistence; the keeper holds
+/// it from its final health check through swap and post-swap health. This
+/// closes the check-then-start race across the two processes.
+fn refresh_admission_lock_path() -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("SECRETS_BROKER_REFRESH_LOCK_FILE") {
+        return Ok(PathBuf::from(path));
+    }
+    let home = std::env::var_os("HOME").ok_or("HOME is unset for refresh admission lock")?;
+    Ok(PathBuf::from(home).join(".cache/secrets-broker/.refresh-admission.lock"))
+}
+
+fn acquire_refresh_admission_lock_at(path: &Path) -> Result<File, String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("create refresh lock directory: {error}"))?;
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(|error| format!("open refresh admission lock: {error}"))?;
+    // SAFETY: flock only uses the valid descriptor owned by `file`; the
+    // descriptor remains open until the returned File is dropped.
+    let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if result == 0 {
+        return Ok(file);
+    }
+    let error = std::io::Error::last_os_error();
+    if error.kind() == std::io::ErrorKind::WouldBlock {
+        Err("refresh admission lock is held".into())
+    } else {
+        Err(format!("acquire refresh admission lock: {error}"))
+    }
+}
+
 /// One full vault refresh: one `bws secret list` call carrying values,
 /// validated strictly, then installed atomically (#13948 S1).
 fn refresh(state: &Arc<State>) -> Result<usize, String> {
@@ -571,6 +612,18 @@ fn refresh_with_upstream(
     state: &Arc<State>,
     upstream_refresh: impl FnOnce(&Arc<State>) -> Result<usize, String>,
 ) -> Result<usize, String> {
+    let lock_path = refresh_admission_lock_path()?;
+    refresh_with_upstream_at(state, upstream_refresh, &lock_path)
+}
+
+fn refresh_with_upstream_at(
+    state: &Arc<State>,
+    upstream_refresh: impl FnOnce(&Arc<State>) -> Result<usize, String>,
+    lock_path: &Path,
+) -> Result<usize, String> {
+    // Acquire before publishing refreshing=true. The lock is held until
+    // every refresh side effect and the state transition below are complete.
+    let _admission_lock = acquire_refresh_admission_lock_at(lock_path)?;
     {
         let mut r = state.refreshing.write().unwrap();
         if *r {
@@ -1711,6 +1764,7 @@ fn handle_request_with_body_and_readthrough(
             "last_refresh_unix": last_refresh_unix,
             "last_refresh_leg": *state.last_refresh_leg.read().unwrap(),
             "refreshing": *state.refreshing.read().unwrap(),
+            "refresh_admission_lock": true,
             "refresh_progress": refresh_progress,
             "oldest_secret_age_seconds": oldest_secret_age_seconds,
         });
@@ -2883,6 +2937,34 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn refresh_admission_refuses_while_keeper_holds_shared_lock() {
+        // Oracle: when the keeper owns the shared OS lock, no upstream
+        // refresh starts and the broker never publishes refreshing=true.
+        let directory = private_cache_test_dir("refresh-admission-lock");
+        let lock_path = directory.join(".refresh-admission.lock");
+        let keeper_lock = acquire_refresh_admission_lock_at(&lock_path)
+            .expect("keeper acquires shared refresh lock");
+        let state = empty_state();
+        let mut upstream_started = false;
+
+        let result = refresh_with_upstream_at(
+            &state,
+            |_| {
+                upstream_started = true;
+                Ok(0)
+            },
+            &lock_path,
+        );
+
+        assert!(result.unwrap_err().contains("lock is held"));
+        assert!(!upstream_started);
+        assert!(!*state.refreshing.read().unwrap());
+        drop(keeper_lock);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn upstream_timeout_preserves_last_good_memory_and_disk_cache() {
         // Oracle: the refresh error path leaves the exact serving map and
@@ -3450,6 +3532,7 @@ mod tests {
         assert_eq!(status, 503);
         assert_eq!(body["serving"], false);
         assert_eq!(body["ok"], false);
+        assert_eq!(body["refresh_admission_lock"], true);
         assert!(body.get("refresh_error").is_none());
 
         *state.last_refresh.write().unwrap() = Some(1);

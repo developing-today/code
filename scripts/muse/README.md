@@ -122,7 +122,7 @@ Gate hooks (both optional flags, each read-only and bounded by a
 
 | Flag                            | Contract                                                                                                                                                                                                                              |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--broker-health-command <cmd>` | Runs under `bash -c`. Stdout must be a JSON object with an actual boolean `"refreshing": false`. `true` -> `deferred-refresh`; missing, failed, malformed, non-object, string `"false"`, `null` or other values -> `deferred-health`. |
+| `--broker-health-command <cmd>` | Runs under `bash -c`. Stdout must be a JSON object with actual booleans `"refreshing": false` and `"refresh_admission_lock": true`. `refreshing:true` -> `deferred-refresh`; missing, failed, malformed, non-object, or unsupported lock protocol -> `deferred-health`. |
 | `--safe-window-command <cmd>`   | Runs under `bash -c`; exit 0 permits the swap, anything else -> `deferred-window`. Evaluated only after the broker hook permits.                                                                                                      |
 
 Both hooks receive `KEEPER_TARGET` (the installed target path), like
@@ -134,13 +134,16 @@ group. All value options accept `--option value` or `--option=value`,
 reject empty values and duplicates, and reject unknown arguments before
 any subprocess or write. For values beginning with `-`, use equals syntax.
 
-The gate runs immediately before the backup and swap. It is a
-**point-in-time check, not a lock**: it does not coordinate a claim or make
-concurrent keepers race-free. The caller must externally synchronize both
-concurrent keepers and broker-refresh/work admission for the entire
-check/backup/swap/post-swap-health interval. A timer cadence alone, or a
-lock that refresh/admission paths do not also honor, is not sufficient.
-A stale "safe" answer does not by itself make a swap safe.
+After the broker health response advertises `refresh_admission_lock: true`,
+the keeper takes an exclusive nonblocking `flock` at
+`${SECRETS_BROKER_REFRESH_LOCK_FILE:-$HOME/.cache/secrets-broker/.refresh-admission.lock}`.
+The secrets broker takes the same lock before admitting any refresh and holds
+it through persistence. The keeper holds it from the final safety checks
+through swap and post-swap health, so neither a new refresh nor a concurrent
+keeper can enter that interval. An old broker without the advertised
+protocol, a held lock, or any lock error fails closed; the keeper leaves the
+installed binary and backup untouched. Match and `--check-only` skip this
+coordination path. This change does not install a service, hook, or schedule.
 After an allowed swap, the old binary is retained at `<target>.keeper-prev`;
 post-swap health failure restores it (exit 1). This change installs no
 hooks, synchronization, live service changes or schedules.

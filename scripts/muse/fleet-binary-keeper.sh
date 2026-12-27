@@ -31,11 +31,11 @@
 # with status one of match | drift | swapping | restored | health-failed |
 # error | deferred-health | deferred-refresh | deferred-window.
 # On drift both gate hooks are required: broker stdout must be JSON with
-# boolean refreshing:false and the safe-window hook must exit 0. Both run
-# read-only under bash -c with KEEPER_TARGET, timeout 10s + 2s kill grace.
-# Denial/unknown exits 4 with pending tag, preserving target and prior.
-# These checks do not lock: synchronize refresh/admission and concurrent
-# keepers externally across check/swap/health. Match/check-only skip hooks.
+# boolean refreshing:false, boolean refresh_admission_lock:true, and the
+# safe-window hook must exit 0. A shared flock excludes refresh admission
+# from the final checks through swap and post-swap health. The broker holds
+# the same lock through refresh persistence. Denial/unknown exits 4 with
+# pending tag, preserving target and prior. Match/check-only skip hooks.
 # The drift census (#14134 / #18344) reads pin vs running vs
 # pending from that line. Run it on the alignment cadence (every 15
 # minutes) from cron or a systemd timer; see scripts/muse/README.md.
@@ -272,7 +272,10 @@ python3 -I -c '
 import json, sys
 try:
     value = json.load(sys.stdin)
-    if not isinstance(value, dict) or type(value.get("refreshing")) is not bool:
+    if (not isinstance(value, dict)
+            or type(value.get("refreshing")) is not bool
+            or type(value.get("refresh_admission_lock")) is not bool
+            or value["refresh_admission_lock"] is not True):
         sys.exit(1)
     sys.exit(10 if value["refreshing"] else 0)
 except (ValueError, TypeError):
@@ -281,8 +284,17 @@ except (ValueError, TypeError):
 case "$broker_status" in
 0) ;;
 10) defer deferred-refresh "broker refreshing" ;;
-*) defer deferred-health "broker health unknown or malformed" ;;
+*) defer deferred-health "broker health unknown, malformed, or lacks admission-lock support" ;;
 esac
+REFRESH_LOCK_FILE="${SECRETS_BROKER_REFRESH_LOCK_FILE:-${HOME:?HOME is required}/.cache/secrets-broker/.refresh-admission.lock}"
+command -v flock >/dev/null 2>&1 || defer deferred-health "flock unavailable"
+if ! mkdir -p "$(dirname "$REFRESH_LOCK_FILE")"; then
+  defer deferred-health "refresh lock directory unavailable"
+fi
+if ! exec 8>"$REFRESH_LOCK_FILE"; then
+  defer deferred-health "refresh admission lock unavailable"
+fi
+flock -n 8 || defer deferred-refresh "refresh admission lock held"
 if ! KEEPER_TARGET="$TARGET" timeout --kill-after=2 10 \
   bash -c "$SAFE_WINDOW_COMMAND" >/dev/null 2>&1; then
   defer deferred-window "safe window denied, failed or timed out"

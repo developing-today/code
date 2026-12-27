@@ -28,7 +28,8 @@ KEEPER="${1:-$(cd "$(dirname "$0")" && pwd)/fleet-binary-keeper.sh}"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/keeper-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
-mkdir -p "$WORK/stub" "$WORK/targets"
+mkdir -p "$WORK/stub" "$WORK/targets" "$WORK/home"
+export HOME="$WORK/home"
 
 # --- fake binaries ---------------------------------------------------
 make_bin() { # $1=path $2=version $3=health-exit
@@ -109,7 +110,7 @@ run_keeper() { # $1=target-name; extra args in ${@:2}; echoes rc
   # never execute them, so passing them unconditionally is safe here.
   bash "$KEEPER" --target "$WORK/targets/$name" --repo fake/fake \
     --log-file "$WORK/$name.log" --state-file "$WORK/$name.state" \
-    --broker-health-command "printf '%s' '{\"refreshing\":false}'" \
+    --broker-health-command "printf '%s' '{\"refreshing\":false,\"refresh_admission_lock\":true}'" \
     --safe-window-command true "$@" >/dev/null 2>&1
   echo $?
 }
@@ -195,8 +196,42 @@ else
   note FAIL "missing hooks: rc=$rc status=$(state_status "$WORK/c6.state") pending=$(state_pending "$WORK/c6.state")"
 fi
 
+# --- case 7: old broker without the lock protocol fails closed ---------
+cp "$WORK/old-bin" "$WORK/targets/c7"
+old_sha=$(sha_of "$WORK/targets/c7")
+rc=$(bash "$KEEPER" --target "$WORK/targets/c7" --repo fake/fake \
+  --log-file "$WORK/c7.log" --state-file "$WORK/c7.state" \
+  --broker-health-command "printf '%s' '{\"refreshing\":false}'" \
+  --safe-window-command true >/dev/null 2>&1; echo $?)
+if [ "$rc" -eq 4 ] && [ "$(sha_of "$WORK/targets/c7")" = "$old_sha" ] &&
+  [ "$(state_status "$WORK/c7.state")" = "deferred-health" ]; then
+  note PASS "old broker: exit 4, target untouched, state deferred-health"
+else
+  note FAIL "old broker: rc=$rc status=$(state_status "$WORK/c7.state")"
+fi
+
+# --- case 8: refresh admission lock held by the broker defers keeper ----
+cp "$WORK/old-bin" "$WORK/targets/c8"
+old_sha=$(sha_of "$WORK/targets/c8")
+lock_file="$HOME/.cache/secrets-broker/.refresh-admission.lock"
+mkdir -p "$(dirname "$lock_file")"
+flock --close "$lock_file" bash -c 'touch "$1"; sleep 2' _ "$WORK/lock-held" &
+lock_holder=$!
+for _ in {1..50}; do
+  [ -f "$WORK/lock-held" ] && break
+  sleep 0.05
+done
+rc=$(run_keeper c8)
+wait "$lock_holder" || true
+if [ "$rc" -eq 4 ] && [ "$(sha_of "$WORK/targets/c8")" = "$old_sha" ] &&
+  [ "$(state_status "$WORK/c8.state")" = "deferred-refresh" ]; then
+  note PASS "refresh lock held: exit 4, target untouched, state deferred-refresh"
+else
+  note FAIL "refresh lock held: rc=$rc status=$(state_status "$WORK/c8.state")"
+fi
+
 if [ "$fails" -eq 0 ]; then
-  echo "test-fleet-binary-keeper: all 6 cases passed"
+  echo "test-fleet-binary-keeper: all 8 cases passed"
   exit 0
 fi
 echo "test-fleet-binary-keeper: $fails case(s) failed"
