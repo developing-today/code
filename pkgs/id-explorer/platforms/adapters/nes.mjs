@@ -268,7 +268,17 @@ function snapshotBytes(input, maxCopyBytes) {
   }
 }
 
+const NativeBuffer = typeof Buffer !== "undefined" ? Buffer : null;
+const NativeBufferFrom = NativeBuffer ? NativeBuffer.from.bind(NativeBuffer) : null;
+const NativeBufferToString = NativeBuffer ? NativeBuffer.prototype.toString : null;
+
 function bytesToBase64(bytes) {
+  if (NativeBufferFrom && NativeBufferToString) {
+    return NativeBufferToString.call(
+      NativeBufferFrom(bytes.buffer, bytes.byteOffset, bytes.byteLength),
+      "base64"
+    );
+  }
   let binary = "";
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
@@ -277,12 +287,31 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
-function base64ToBytes(b64) {
-  if (typeof b64 !== "string" || !STRICT_BASE64_RE.test(b64)) {
+function isCanonicalBase64(b64) {
+  if (typeof b64 !== "string" || (b64.length & 3) !== 0) return false;
+  if (b64.length === 0) return true;
+  if (NativeBufferFrom && NativeBufferToString) {
+    return NativeBufferToString.call(NativeBufferFrom(b64, "base64"), "base64") === b64;
+  }
+  return STRICT_BASE64_RE.test(b64);
+}
+
+function base64ToBytes(b64, alreadyValidated = false) {
+  if (typeof b64 !== "string" || (b64.length & 3) !== 0) {
+    throw new Error("non-canonical base64");
+  }
+  if (NativeBufferFrom && NativeBufferToString) {
+    const buf = NativeBufferFrom(b64, "base64");
+    if (!alreadyValidated && NativeBufferToString.call(buf, "base64") !== b64) {
+      throw new Error("non-canonical base64");
+    }
+    return new NativeUint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  if (!alreadyValidated && !STRICT_BASE64_RE.test(b64)) {
     throw new Error("non-canonical base64");
   }
   const binary = atob(b64);
-  const out = new Uint8Array(binary.length);
+  const out = new NativeUint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) {
     out[i] = binary.charCodeAt(i);
   }
@@ -1950,7 +1979,7 @@ export function createNesAdapter(options = {}) {
           reason: "save state/sram base64 exceeds expected length",
         };
       }
-      if (!STRICT_BASE64_RE.test(p.stateBase64) || !STRICT_BASE64_RE.test(p.sramBase64)) {
+      if (!isCanonicalBase64(p.stateBase64) || !isCanonicalBase64(p.sramBase64)) {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "corrupt or non-canonical base64 in save payload" };
       }
@@ -1966,8 +1995,8 @@ export function createNesAdapter(options = {}) {
       let nextState;
       let nextSram;
       try {
-        nextState = base64ToBytes(p.stateBase64);
-        nextSram = base64ToBytes(p.sramBase64);
+        nextState = base64ToBytes(p.stateBase64, true);
+        nextSram = base64ToBytes(p.sramBase64, true);
       } catch {
         lastErrorCode = "invalid_payload";
         return { ok: false, code: "invalid_payload", reason: "corrupt base64 in save payload" };

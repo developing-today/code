@@ -1,7 +1,7 @@
 {
   "schema": "id.vm-bench-suite/v1",
   "schemaVersion": 1,
-  "generatedAtUtc": "2026-12-27T10:53:44Z",
+  "generatedAtUtc": "2026-12-27T16:23:48Z",
   "results": [
     {
       "schema": "id.vm-bench-result/v1",
@@ -36,31 +36,31 @@
         "memoryBytes": 16788353024,
         "osKernel": "Linux 6.18.65 x64",
         "runnerVersion": "node v22.23.5",
-        "gitRevision": "333cfc95c",
-        "startTimeUtc": "2026-12-27T10:53:44Z"
+        "gitRevision": "9b5c41b4b",
+        "startTimeUtc": "2026-12-27T16:23:48Z"
       },
       "timings": {
-        "coldLaunchMs": 10.264534,
-        "validateMs": 4.387831,
+        "coldLaunchMs": 13.308097,
+        "validateMs": 5.075721,
         "compileMs": 0,
-        "warmFrameP50Ms": 0.274165,
-        "warmFrameP95Ms": 0.91946,
-        "warmFrameP99Ms": 5.754561,
-        "warmFrameMaxMs": 6.474511,
-        "guestMs": 0.206246,
-        "guestP95Ms": 0.2548,
-        "abiMs": 0.001399,
-        "renderMs": 0.24267,
-        "snapshotMs": 11.165466,
-        "restoreMs": 2.698008,
-        "inputToVisibleMs": 0.451231,
+        "warmFrameP50Ms": 0.287804,
+        "warmFrameP95Ms": 1.898091,
+        "warmFrameP99Ms": 6.090446,
+        "warmFrameMaxMs": 8.325549,
+        "guestMs": 0.171115,
+        "guestP95Ms": 0.3736,
+        "abiMs": 0.001558,
+        "renderMs": 0.368569,
+        "snapshotMs": 4.983254,
+        "restoreMs": 3.681975,
+        "inputToVisibleMs": 0.54237,
         "audioUnderruns": 0,
         "frameDeadlineMisses": 0,
         "peakMemoryBytes": 23296,
         "fuelUsed": 405,
         "fuelLimit": 250000,
         "artifactBytes": 620,
-        "firstPlayableMs": 16.019095,
+        "firstPlayableMs": 19.734748,
         "cpuWallRatio": null
       },
       "remotePhases": {
@@ -83,9 +83,9 @@
       },
       "repetitions": 3,
       "p95SamplesMs": [
-        1.492771,
-        1.044274,
-        0.252898
+        1.919059,
+        3.632075,
+        0.722862
       ],
       "privacy": {
         "sanitized": true,

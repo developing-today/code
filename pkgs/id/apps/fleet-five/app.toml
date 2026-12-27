@@ -3,8 +3,8 @@ id = "fleet-five"
 name = "Fleet Five"
 version = "0.1.0"
 description = "Fit out three ships and land 14 cargo points in a dice race across the harbor."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "dice"
+genres = ["dice", "strategy"]
 
 [program]
 kind = "roc-world"
