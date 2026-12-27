@@ -443,3 +443,12 @@ Keep the editor private until admission and catch-up succeed. A dropped
 connection preserves the same editor and unconfirmed edits for explicit
 rejoin. Revoking the launch destroys the view. Never route the private
 contents through ordinary file saves, tag lookup or draft recovery.
+
+For the private app acceptance run the same web build, Chromium install
+and native authority build as above. With the authority and editor paths
+set, run `node web/scripts/collab-graph-app.mjs` from `pkgs/id`. This
+requires the native authority in socket mode. The test loads the built
+application in two Chromium processes and types into both editors. Both
+WS and iroh must reject stale admission, replay positions 2 and 3 and a
+lost acknowledgement at 5, then match both replica logs and the reopened
+host through version 6. Withdrawing the grant must remove each view.
