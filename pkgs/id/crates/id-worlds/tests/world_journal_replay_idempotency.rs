@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -113,12 +113,7 @@ fn five_replays_append_exactly_once_to_file_journal() {
     );
 
     let first = admission
-        .admit_append(
-            &mut journal,
-            op("op-wj-idem"),
-            &env,
-            &ctx("alice", TENANT_A),
-        )
+        .admit_append(&mut journal, op("op-wj-idem"), &env, &ctx("alice", TENANT_A))
         .unwrap();
     let first_id = match first {
         WorldJournalAdmissionOutcome::Committed { receipt, .. } => *receipt.envelope_id(),
@@ -127,12 +122,7 @@ fn five_replays_append_exactly_once_to_file_journal() {
 
     for _ in 0..5 {
         let replay = admission
-            .admit_append(
-                &mut journal,
-                op("op-wj-idem"),
-                &env,
-                &ctx("alice", TENANT_A),
-            )
+            .admit_append(&mut journal, op("op-wj-idem"), &env, &ctx("alice", TENANT_A))
             .unwrap();
         match replay {
             WorldJournalAdmissionOutcome::AlreadyCommitted { receipt } => {

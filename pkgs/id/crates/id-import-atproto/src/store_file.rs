@@ -657,11 +657,9 @@ mod tests {
             Some(bytes.clone())
         );
         // Wrong bytes under the same CID are refused at write time.
-        assert!(
-            store
-                .put_blob("did:plc:subject", &cid, b"forged bytes")
-                .is_err()
-        );
+        assert!(store
+            .put_blob("did:plc:subject", &cid, b"forged bytes")
+            .is_err());
         // The dag-cbor CID over the same bytes is a different address:
         // nothing is stored under it.
         let repo_cid = Cid::for_bytes(&bytes);

@@ -14,18 +14,9 @@ for old in 2000 100000; do
 done
 ```
 
-The command takes exactly two positional integers (`OLD_ENTRIES
-REPLACEMENT_ENTRIES`, each in `1..=1_000_000`): old committed-entry count and
-replacement committed-entry count, excluding the `JournalEntry::Created`
-header (`world_id = "compaction-rss"`, `JOURNAL_VERSION`). Each committed
-entry uses `participant_id = 1` and `WorldEventKind::Chat` with a fixed
-256-byte `"x"` payload. Running on a non-Linux target fails before touching
-files (`cfg!(target_os = "linux")`). The output is one 14-field JSON row on
-stdout (`metric`: `"file_journal_rewrite_rss_v1"`, `pid`, `old_entries`,
-`replacement_entries`, `old_bytes`, `replacement_bytes`, `baseline_rss_bytes`,
-`reset_peak_bytes`, `after_rss_bytes`, `peak_rss_bytes`,
-`additional_peak_bytes`, `elapsed_us`, `replacement_blake3`, and `oracle`:
-`"canonical JSONL digest and reopened JournalEntry equality"`).
+The command takes exactly two integers (1–1,000,000): old committed-entry
+count and replacement committed-entry count, excluding the Created header.
+Each chat entry has a fixed 256-byte payload. The output is one JSON row.
 Use Fleet dispatch for builds and execution; do not build in a sandbox.
 
 ## What is measured
@@ -60,22 +51,22 @@ The old stress benchmark includes open + restore + replacement in its timed
 region and subtracts current RSS from process-lifetime VmHWM. Its historical
 ~89 MiB at 100k entries cannot alone be attributed to compaction. See
 `book/research/research-measurement.md` (compaction path memory row).
-Before [#23911](https://github.com/developing-today/code/pull/23911), `compact`
-encoded the whole **replacement** into one Vec. Replacing a large journal
-with 64 entries was the control; a large replacement exposed the old buffer.
-The implementation now streams JSONL through a 64 KiB buffer and flushes
-before syncing the replacement. This bounds the staging buffer, not the
-caller-owned entries or recovery's memory. The same four cells let us
-compare the rewrite across both sizes without treating it as an end-to-end
-memory budget.
+The current `compact` serializes the **replacement**, not the old journal,
+into one Vec. A large old journal replaced by 64 entries is therefore a
+control; a large replacement exposes the actual rewrite buffer. This probe
+does not claim to fix recovery's O(n) memory or meet the issue's end-to-end
+<16 MiB target.
 
-## What remains to verify
+## Slice acceptance
 
-The probe checks a matching canonical replacement digest and exact entries
-after reopening. It does not emulate crashes, measure end-to-end restoration
-memory, or demonstrate shared post-fdatasync group commit. Retain these
-separate acceptance checks and gather repeated samples before using the
-elapsed times as latency estimates.
+After this slice, the command above emits isolated rewrite RSS observations
+and validates each replacement against a BLAKE3 byte-integrity oracle and
+exact reopened value equality. No product behavior
+changes, so no product red/green result is claimed. The next implementation
+slice should run the same probe before/after bounded streaming serialization,
+plus the existing compaction failure/atomicity tests. Full issue completion
+still needs shared post-fdatasync group commit, crash trials, and end-to-end
+2k/100k/1M checkpoint memory and replay-hash evidence.
 
 ## Execution record (2026-12-11)
 
@@ -106,12 +97,12 @@ elapsed times as latency estimates.
   runner hardware/kernel provenance is therefore unavailable. This is a probe
   baseline on that runner class, not the reference laptop.
 
-| Old entries | Replacement entries |  Old bytes | Replacement bytes |      Additional peak RSS | Rewrite time |
-| ----------: | ------------------: | ---------: | ----------------: | -----------------------: | -----------: |
-|       2,000 |                  64 |    710,953 |            22,707 |        24,576 B (24 KiB) |    55,193 µs |
-|       2,000 |             100,000 |    710,953 |        35,688,955 | 35,684,352 B (34.05 MiB) | 1,125,169 µs |
-|     100,000 |                  64 | 35,688,955 |            22,707 |        24,576 B (24 KiB) |     7,836 µs |
-|     100,000 |             100,000 | 35,688,955 |        35,688,955 | 35,635,200 B (33.98 MiB) |   845,888 µs |
+| Old entries | Replacement entries | Old bytes | Replacement bytes | Additional peak RSS | Rewrite time |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 2,000 | 64 | 710,953 | 22,707 | 24,576 B (24 KiB) | 55,193 µs |
+| 2,000 | 100,000 | 710,953 | 35,688,955 | 35,684,352 B (34.05 MiB) | 1,125,169 µs |
+| 100,000 | 64 | 35,688,955 | 22,707 | 24,576 B (24 KiB) | 7,836 µs |
+| 100,000 | 100,000 | 35,688,955 | 35,688,955 | 35,635,200 B (33.98 MiB) | 845,888 µs |
 
 These four one-process-per-cell samples show near replacement-size scaling in
 incremental RSS; they do not establish O(1) memory. The high baseline RSS for
@@ -122,26 +113,3 @@ digest and reopened-entry equality oracles. Raw rows are in run
 
 - Independent static review agreed with the harness and metric boundaries;
   local `rustfmt` and `git diff --check` passed. No local build/tests ran.
-
-## Fixed-buffer execution record (2026-12-12)
-
-[Exact refreshed-head Fleet run](https://github.com/dezren39/fleet/actions/runs/48980174698/job/150650959701)
-tested `b3468e606ce834ec1a89c4b892ee3d7fc6cb3a47` with 18 focused journal
-tests and four Linux rewrite samples. Each cell passed the digest and
-reopen oracles. The 22,707-byte and 35,688,955-byte replacement encodings
-matched the corresponding sizes in the first run.
-
-| Old entries | Replacement entries | Before additional peak (B) | After additional peak (B) | After absolute peak (B) | After rewrite time (µs) |
-| ----------: | ------------------: | -------------------------: | ------------------------: | ----------------------: | ----------------------: |
-|       2,000 |                  64 |                     24,576 |                    24,576 |               8,704,000 |                  98,730 |
-|       2,000 |             100,000 |                 35,684,352 |                    65,536 |             110,247,936 |                 769,515 |
-|     100,000 |                  64 |                     24,576 |                    73,728 |             108,290,048 |                   4,666 |
-|     100,000 |             100,000 |                 35,635,200 |                    65,536 |             209,956,864 |                 778,988 |
-
-The 100,000-entry replacements added about 34 MiB in the earlier run
-and 64 KiB in the refreshed run. The largest absolute peak was still
-about 200 MiB, because the probe retained the original and replacement
-inputs. These are single-process results from different hosted runners,
-not a hardware-matched benchmark, proof of bounded whole-process residency,
-or an estimate of production latency. See [#22003](https://github.com/developing-today/code/issues/22003)
-for recovery, crash and group-commit follow-up.

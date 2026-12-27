@@ -18,7 +18,6 @@ import type { FlowAnalytics } from "./flow-analytics.ts";
 import { flowChartsHtml } from "./flow-charts.ts";
 import type { DashAction } from "./actions.ts";
 import { applyBoardDonePolicy, DONE_STRIP_RENDER_LIMIT, selectVisibleDoneCards } from "./board-policy.ts";
-import { boardDoneUrl } from "./board-view.ts";
 import { summarizeWipLanes } from "./wip-limits.ts";
 import type { CommentKindCounts } from "./comments.ts";
 import type { ItemServiceLink } from "./service-links.ts";
@@ -72,8 +71,6 @@ import { renderSectionPrompt } from "./prompt-widget.ts";
 
 // --- Board view -----------------------------------------------------------
 
-type BoardRenderOptions = { showAllDone?: boolean; viewParams?: URLSearchParams };
-
 /** The board's card grid alone (#1444 fragment payload). */
 export function renderBoardBody(
   board: BoardItem[],
@@ -85,15 +82,13 @@ export function renderBoardBody(
     identities?: AuthorIdentity[];
     briefs?: Map<RefKey, ItemBrief>;
   },
-  renderOpts?: BoardRenderOptions,
+  renderOpts?: { showAllDone?: boolean },
 ): string {
   // #1146: finished work is not WIP — aged-out done items and the
   // retired ROADMAP Done-table class never reach the board, whatever
   // source assembled it (the Kaneo source filters too; see
   // board-policy.ts). Surviving done renders collapsed, below.
   board = applyBoardDonePolicy(board);
-  const doneLinkHref = (showAll: boolean) =>
-    esc(boardDoneUrl(renderOpts?.viewParams ?? new URLSearchParams(), showAll));
   const wipByLane = new Map(
     summarizeWipLanes(board, [...(act?.poolByRef?.values() ?? [])]).map((summary) => [summary.lane, summary]),
   );
@@ -101,10 +96,7 @@ export function renderBoardBody(
   for (const item of board) {
     const key = item.status === "done" ? "done" : item.status;
     const k = key === "to-do" ? "to-do" : key;
-    // Append in place so each card does not copy every earlier card in its column.
-    const column = cols.get(k);
-    if (column) column.push(item);
-    else cols.set(k, [item]);
+    cols.set(k, [...(cols.get(k) ?? []), item]);
   }
   for (const lane of wipByLane.keys()) {
     if (!cols.has(lane)) cols.set(lane, []);
@@ -123,9 +115,9 @@ export function renderBoardBody(
       if (k === "done" && colItems.length > DONE_STRIP_RENDER_LIMIT) {
         visibleItems = selectVisibleDoneCards(colItems, { showAll: renderOpts?.showAllDone ?? false });
         if (renderOpts?.showAllDone) {
-          doneNote = ` — showing all, newest first; <a href="${doneLinkHref(false)}">show fewer</a>`;
+          doneNote = ` — showing all, newest first; <a href="/board">show fewer</a>`;
         } else {
-          doneNote = ` — showing the ${DONE_STRIP_RENDER_LIMIT} most recent; <a href="${doneLinkHref(true)}">show all ${colItems.length}</a>`;
+          doneNote = ` — showing the ${DONE_STRIP_RENDER_LIMIT} most recent; <a href="/board?done=all">show all ${colItems.length}</a>`;
         }
       }
       const cards = visibleItems
@@ -222,7 +214,7 @@ export function renderBoard(
     identities?: AuthorIdentity[];
     briefs?: Map<RefKey, ItemBrief>;
   },
-  renderOpts?: BoardRenderOptions,
+  renderOpts?: { showAllDone?: boolean },
 ): string {
   return layout(
     "Cross-repo WIP board",

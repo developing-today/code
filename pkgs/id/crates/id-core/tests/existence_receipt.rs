@@ -68,6 +68,7 @@ fn model_canonical(
     out.extend_from_slice(receipt_id);
     out.push(kind);
     match kind {
+        1 => {}
         2 => out.extend_from_slice(&until.to_be_bytes()),
         3 => {
             out.extend_from_slice(challenge);
@@ -104,7 +105,6 @@ fn model_digest(content: &[u8]) -> [u8; 32] {
 
 /// The model's verdict for a signed ack at `now`, computed with
 /// dalek directly: `Ok(())` or the error class as a string.
-#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn model_verify(body: &ExistsAck, signature: &[u8; 64], now: u64) -> Result<(), &'static str> {
     if body.valid_from > body.valid_until {
         return Err("invalid_interval");
@@ -121,7 +121,7 @@ fn model_verify(body: &ExistsAck, signature: &[u8; 64], now: u64) -> Result<(), 
     Ok(())
 }
 
-const fn err_class(error: &AckError) -> &'static str {
+fn err_class(error: &AckError) -> &'static str {
     match error {
         AckError::Malformed => "malformed",
         AckError::UnknownAssertion(_) => "unknown_assertion",
@@ -143,7 +143,7 @@ fn responder() -> Responder {
     Responder::new("responder-a", SigningKey::from_bytes(&[3u8; 32]), [9u8; 32])
 }
 
-const fn ctx() -> AckContext {
+fn ctx() -> AckContext {
     AckContext {
         receipt_id: [1u8; 32],
         recipient_key: [5u8; 32],
@@ -263,7 +263,7 @@ fn answer_verify_and_check_presence() {
     );
     // The right digest with a response over other content also fails:
     // the response binds challenge AND content, not the digest alone.
-    let mut forged = ack.body;
+    let mut forged = ack.body.clone();
     forged.response = model_presence(&CHALLENGE, b"other bytes");
     assert_eq!(
         check_presence(&forged, CONTENT),
@@ -291,11 +291,11 @@ fn signed_fields_are_bound_by_the_signature() {
     // responder, subject digest, scope, policy epoch, observation
     // time — the exact list the slice names.
     let mut by_responder = ack.clone();
-    by_responder.body.responder = "responder-b".to_owned();
+    by_responder.body.responder = "responder-b".to_string();
     let mut by_digest = ack.clone();
     by_digest.body.subject_digest = [2u8; 32];
     let mut by_scope = ack.clone();
-    by_scope.body.scope = "tenant-a/other".to_owned();
+    by_scope.body.scope = "tenant-a/other".to_string();
     let mut by_epoch = ack.clone();
     by_epoch.body.epoch = 43;
     let mut by_time = ack.clone();
@@ -391,7 +391,7 @@ fn encode_decode_round_trip_and_wire_refusals() {
     }
 
     // A tag outside the three B19 kinds is unknown, not wrong.
-    let mut unknown = wire;
+    let mut unknown = wire.clone();
     let tag_at = MODEL_RECEIPT_DOMAIN.len() + 32;
     unknown[tag_at] = 9;
     assert_eq!(
@@ -409,7 +409,7 @@ fn stored_unverified_never_proves_present() {
     let observation = StoredUnverifiedObservation {
         subject_digest: subject_digest(CONTENT),
         observed_at: 1_700_000_100,
-        location: "laptop/store".to_owned(),
+        location: "laptop/store".to_string(),
     };
     let evidence = ExistenceEvidence::StoredUnverified(observation);
     assert!(!evidence.proves_present());
@@ -478,11 +478,7 @@ proptest! {
         let decoded = SignedAck::decode(&ack.encode()).expect("own wire form decodes");
         prop_assert_eq!(&decoded, &ack);
         // Verify agrees with the model at a generated time.
-        // The strategies bound observed_at to 1_000_000..2_000_000 and
-        // now_offset to 0..20_000, so the offset converts losslessly
-        // and the sum is plain u64 arithmetic (the old i64 detour's
-        // `.max(0)` was already a no-op on these ranges).
-        let now = observed_at + u64::try_from(now_offset).unwrap();
+        let now = (observed_at as i64 + now_offset).max(0) as u64;
         let got = verify(&ack, now).map(|_| ()).map_err(|e| err_class(&e));
         let want = model_verify(&ack.body, &ack.signature, now);
         // The module checks the signature strictly; the model uses

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""The backup docs describe the current live D1 queue and its backup.
+"""The backup docs distinguish the live queue from its D1 backup copy.
 
-Oracle: README and runbook name the Drive archive as the active backup, D1 as
-the live source, the old D1/Turso copies as historical, and the deleted
-Turso `fleet-queue` database as unavailable for rollback. The historical
-Turso runbook must identify its old instructions as superseded.
+Oracle: README, runbook, and schedule registry consistently distinguish
+the queue database `fleet-queue` from the backup copy
+`fleet-queue-backup`. The registry records the retired Turso export and
+the D1-to-D1 export mapping, while noting that CF-2 (#14942) is still open
+and live-source authority is unresolved.
 
 Run: python3 -I tests/test_database_name_contract.py
 """
@@ -23,51 +24,26 @@ def _normalized(path):
 class DatabaseNameContractTests(unittest.TestCase):
     def test_readme_names_live_plane_and_backup_copy_separately(self):
         readme = _normalized(ROOT / "infra" / "fleet-queue-backup" / "README.md")
-        self.assertTrue("live queue database is D1 `fleet-queue`" in readme)
-        self.assertTrue("c17186b0-e27f-4b0b-9429-54c1ecf2f4fb" in readme)
-        self.assertTrue(
-            "d1-gateway.developing-today.workers.dev/db/fleet-queue" in readme
-        )
-        self.assertTrue("former live Turso `fleet-queue`" in readme)
+        self.assertTrue("live queue database is `fleet-queue`" in readme)
         self.assertTrue("separate backup D1 database is `fleet-queue-backup`" in readme)
-        self.assertTrue("was deleted on 2026-12-24" in readme)
-        self.assertFalse("retained only for the documented rollback window" in readme)
-        self.assertFalse("only for an intentional rollback" in readme)
 
-    def test_runbook_names_live_d1_source_and_drive_backup(self):
+    def test_runbook_distinguishes_current_and_target_sources(self):
         runbook = _normalized(
             ROOT / "infra" / "fleet-queue-backup" / "docs" / "RUNBOOK.md"
         )
-        self.assertTrue("Live queue database:** D1 `fleet-queue`" in runbook)
-        self.assertTrue("verified SQL archives on private Google Drive" in runbook)
-        self.assertTrue("no backup database is written" in runbook)
-        self.assertTrue("fleet-queue-backup-export-d1.timer" in runbook)
-        self.assertTrue("former live Turso `fleet-queue` database" in runbook)
-        self.assertTrue("was deleted on 2026-12-24" in runbook)
-        self.assertTrue("fresh scratch SQLite database" in runbook)
-        self.assertFalse(
-            "Rollback is conditional on the queue itself being deliberately returned"
-            in runbook
-        )
+        self.assertTrue("Current live source: Turso `fleet-queue`" in runbook)
+        self.assertTrue("After CF-2: live source is D1 `fleet-queue`" in runbook)
+        self.assertTrue("Backup target remains D1 `fleet-queue-backup`" in runbook)
 
     def test_schedule_registry_labels_export_source_and_backup_database(self):
         registry = _normalized(ROOT / "doc" / "fleet-schedule-registry.md")
+        # The registry describes the configured export mapping. CF-2 is
+        # still open, so this must not assert that D1 is the live authority.
         self.assertTrue("former source: Turso `fleet-queue`" in registry)
         self.assertTrue("D1 `fleet-queue` → backup D1 `fleet-queue-backup`" in registry)
         self.assertTrue("backup D1 `fleet-queue-backup`" in registry)
-        self.assertTrue("D1 `fleet-queue` is the live source" in registry)
         self.assertTrue(
-            "former Turso `fleet-queue` database was deleted on 2026-12-24" in registry
-        )
-        self.assertFalse("live-source authority is unresolved" in registry)
-
-    def test_historical_turso_runbook_discloses_current_d1_state(self):
-        cutover = _normalized(ROOT / "doc" / "fleet" / "queue-turso-cutover.md")
-        self.assertTrue("historical Turso cutover record" in cutover)
-        self.assertTrue("The live queue source is now D1 `fleet-queue`" in cutover)
-        self.assertTrue(
-            "former live Turso `fleet-queue` database was deleted on 2026-12-24"
-            in cutover
+            "CF-2 #14942 remains OPEN, so live-source authority is unresolved" in registry
         )
 
 

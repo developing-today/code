@@ -129,18 +129,14 @@ export function classifyRequest(request: RoutableRequest, origin: string): Route
   return "passthrough";
 }
 
-function forbidsStorage(response: Response): boolean {
-  const cacheControl = response.headers.get("cache-control") ?? "";
-  return /(^|[\s,])no-store($|[\s,])/i.test(cacheControl);
-}
-
 /** Only a plain, final, storable HTML 200 is kept for offline reading. */
 export function isCacheablePageResponse(response: Response): boolean {
   if (response.status !== 200 || response.redirected) return false;
   if (response.type !== "basic" && response.type !== "default") return false;
   const contentType = response.headers.get("content-type") ?? "";
   if (!contentType.toLowerCase().includes("text/html")) return false;
-  return !forbidsStorage(response);
+  const cacheControl = (response.headers.get("cache-control") ?? "").toLowerCase();
+  return !/(^|[\s,])no-store($|[\s,])/.test(cacheControl);
 }
 
 /**
@@ -194,9 +190,8 @@ export function offlineBlobResponse(): Response {
 
 /** Drop the oldest entries beyond `max` (Cache.keys() is insertion-ordered). */
 export async function trimCache(cache: Cache, max: number): Promise<void> {
-  const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0;
   const keys = await cache.keys();
-  for (const stale of keys.slice(0, Math.max(0, keys.length - limit))) {
+  for (const stale of keys.slice(0, Math.max(0, keys.length - max))) {
     await cache.delete(stale);
   }
 }
@@ -238,35 +233,20 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
     }
   }
 
-  async function readOptionalCache(name: string, key: string) {
-    try {
-      const cache = await caches.open(name);
-      const cached = await cache.match(key);
-      return { cache, cached };
-    } catch {
-      // A browser that denies CacheStorage can still serve live resources.
-      return { cache: undefined, cached: undefined };
-    }
-  }
-
   async function assetCacheFirst(manifest: ShellManifest, request: Request): Promise<Response> {
-    const { cache: shell, cached } = await readOptionalCache(shellCacheName(manifest), request.url);
+    const shell = await caches.open(shellCacheName(manifest));
+    const cached = await shell.match(request.url);
     if (cached) return cached;
     const response = await fetchFn(request);
-    if (shell && response.ok) {
-      try {
-        await shell.put(request.url, response.clone());
-      } catch {
-        // The live response is still usable when optional caching fails.
-      }
-    }
+    if (response.ok) await shell.put(request.url, response.clone());
     return response;
   }
 
   async function blobCacheFirst(request: Request): Promise<Response> {
     // The query (`?filename=`) selects the served headers, so it stays in the key.
     const key = pageCacheKey(request.url);
-    const { cache: blobs, cached } = await readOptionalCache(BLOBS_CACHE_NAME, key);
+    const blobs = await caches.open(BLOBS_CACHE_NAME);
+    const cached = await blobs.match(key);
     if (cached) return cached;
     let response: Response;
     try {
@@ -274,13 +254,9 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
     } catch {
       return offlineBlobResponse();
     }
-    if (blobs && isCacheableBlobResponse(response)) {
-      try {
-        await blobs.put(key, response.clone());
-        await trimCache(blobs, MAX_CACHED_BLOBS);
-      } catch {
-        // Storage upkeep is optional; the verified live blob remains usable.
-      }
+    if (isCacheableBlobResponse(response)) {
+      await blobs.put(key, response.clone());
+      await trimCache(blobs, MAX_CACHED_BLOBS);
     }
     return response;
   }
@@ -291,29 +267,15 @@ export function createShellWorker(deps: ShellWorkerDeps): ShellWorker {
     try {
       response = await fetchFn(request);
     } catch {
-      const { cached } = await readOptionalCache(pagesCacheName(manifest), key);
-      return cached ?? offlineResponse();
+      const pages = await caches.open(pagesCacheName(manifest));
+      return (await pages.match(key)) ?? offlineResponse();
     }
-    if (forbidsStorage(response)) {
-      // The origin withdrew offline storage for this URL. A former visit
-      // must not reappear when the connection is later unavailable.
-      try {
-        const pages = await caches.open(pagesCacheName(manifest));
-        await pages.delete(key);
-      } catch {
-        // CacheStorage may be denied (e.g. private browsing); still return the live page.
-      }
-    } else if (isCacheablePageResponse(response)) {
-      try {
-        const pages = await caches.open(pagesCacheName(manifest));
-        // Re-insert so the entry counts as most recent for trimming.
-        await pages.delete(key);
-        await pages.put(key, response.clone());
-        await trimCache(pages, MAX_CACHED_PAGES);
-      } catch {
-        // Offline history is opportunistic. A full or unavailable cache
-        // must not turn a successful network navigation into an error.
-      }
+    if (isCacheablePageResponse(response)) {
+      const pages = await caches.open(pagesCacheName(manifest));
+      // Re-insert so the entry counts as most recent for trimming.
+      await pages.delete(key);
+      await pages.put(key, response.clone());
+      await trimCache(pages, MAX_CACHED_PAGES);
     }
     return response;
   }
@@ -357,76 +319,4 @@ export async function registerShellServiceWorker(
     console.warn("[id] service worker registration failed:", err);
     return false;
   }
-}
-
-/**
- * Version skew between the running worker's shell build and the build
- * the server currently advertises (#26254). Both builds are identified
- * by the manifest build tag (the hashed asset names), so any difference
- * in either hashed asset is a skew: the page is running a mixed-version
- * shell risk — old worker, new page assets or vice versa.
- */
-export interface ShellVersionSkew {
-  /** Build tag of the shell the active worker was installed with. */
-  activeBuild: string;
-  /** Build tag of the shell the server advertises now. */
-  serverBuild: string;
-}
-
-/**
- * Compare the active worker's manifest with the server-advertised one.
- * Returns the skew, or null when there is nothing to act on: the builds
- * agree, or either side has no valid manifest (the kill switch — a
- * worker with no manifest passes everything through, and a server
- * advertising none has no newer build to refresh to).
- */
-export function detectShellVersionSkew(
-  activeManifest: ShellManifest | null,
-  serverManifest: ShellManifest | null,
-): ShellVersionSkew | null {
-  if (!activeManifest || !serverManifest) return null;
-  const activeBuild = buildTag(activeManifest);
-  const serverBuild = buildTag(serverManifest);
-  if (activeBuild === serverBuild) return null;
-  return { activeBuild, serverBuild };
-}
-
-/** A decision to surface the safe-refresh prompt for one skew. */
-export interface RefreshPrompt {
-  skew: ShellVersionSkew;
-  /**
-   * Always true: drafts live in IndexedDB (the draft store's `drafts`
-   * namespace), and worker activation only deletes CacheStorage caches
-   * this worker owns — it never touches IndexedDB. A refresh prompted
-   * by this gate therefore cannot lose a draft.
-   */
-  draftsPreserved: true;
-}
-
-/**
- * Gate that turns skew sightings into refresh prompts: exactly one
- * prompt per distinct skew (active build -> server build pair). A page
- * that keeps polling the server version must not re-prompt for the
- * skew the user already saw; a *newer* server build is a new skew and
- * prompts again. `reset()` forgets every prompted skew (e.g. after the
- * refresh lands and a fresh worker takes over).
- */
-export function createRefreshPromptGate(): {
-  consider: (activeManifest: ShellManifest | null, serverManifest: ShellManifest | null) => RefreshPrompt | null;
-  reset: () => void;
-} {
-  const prompted = new Set<string>();
-  return {
-    consider(activeManifest, serverManifest) {
-      const skew = detectShellVersionSkew(activeManifest, serverManifest);
-      if (!skew) return null;
-      const key = `${skew.activeBuild}->${skew.serverBuild}`;
-      if (prompted.has(key)) return null;
-      prompted.add(key);
-      return { skew, draftsPreserved: true };
-    },
-    reset() {
-      prompted.clear();
-    },
-  };
 }

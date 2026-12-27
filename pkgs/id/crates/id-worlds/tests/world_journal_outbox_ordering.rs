@@ -1,13 +1,7 @@
-//! ABI.md drift audit (2026-12-26): pure safe Rust integration tests for
-//! `WorldJournalAdmission` and `OutboxHook` ordering invariants; defines no
-//! `extern "C"`, `#[no_mangle]`, or `unsafe` FFI symbols and does not drift
-//! from `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`,
-//! or `pkgs/id/examples/roc-stdio/platform.roc`.
-//!
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;
 use id_core::admission_gate::{
@@ -134,15 +128,7 @@ fn world_journal_delivers_four_outbox_hooks_in_registration_order() {
         }));
     }
     let admission = WorldJournalAdmission::new(pipeline);
-    let env = carrier(
-        WORLD_JOURNAL_DOMAIN,
-        "alice",
-        &key(11),
-        TENANT_A,
-        serde_json::to_vec(&sample_entry(5)).unwrap(),
-    );
-    let _ = admission
-        .admit_append(&mut journal, op("wj-oord-1"), &env, &ctx("alice", TENANT_A))
-        .unwrap();
+    let env = carrier(WORLD_JOURNAL_DOMAIN, "alice", &key(11), TENANT_A, serde_json::to_vec(&sample_entry(5)).unwrap());
+    let _ = admission.admit_append(&mut journal, op("wj-oord-1"), &env, &ctx("alice", TENANT_A)).unwrap();
     assert_eq!(*log.lock().unwrap(), vec!["o1", "o2", "o3", "o4"]);
 }

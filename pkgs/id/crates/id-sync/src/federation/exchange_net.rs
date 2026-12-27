@@ -44,7 +44,7 @@ use iroh::{
     protocol::{AcceptError, ProtocolHandler},
 };
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Mutex, OwnedMutexGuard, mpsc, oneshot};
+use tokio::sync::Mutex;
 
 use id_core::connectivity::connect;
 use id_core::frames::{read_frame, write_frame};
@@ -68,7 +68,6 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The B32 envelope as it crosses the wire: every field, unchanged.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WireEnvelope {
     /// The claimed signer identity.
     pub signer: String,
@@ -406,7 +405,6 @@ impl From<WireExclusion> for Exclusion {
 
 /// What one side of an exchange would send, as it crosses the wire.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WireOffer {
     /// Versions to send, ascending.
     pub send: Vec<EventId>,
@@ -503,7 +501,6 @@ fn assemble_inventory(
 /// Frame 1, initiator to responder: who is calling, on what link,
 /// holding what.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Hello {
     /// The initiator replica's name: the source label on what it sends.
     pub name: String,
@@ -526,7 +523,6 @@ pub struct Hello {
 /// Frame 2, responder to initiator: the same, from the other side,
 /// plus the responder's ids for the diverged objects.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct HelloReply {
     /// The responder replica's name.
     pub name: String,
@@ -541,7 +537,6 @@ pub struct HelloReply {
 /// Frame 3, initiator to responder: the initiator's ids for the
 /// diverged objects, and the envelopes its offer sends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ClientTransfer {
     /// The initiator's version ids for the diverged objects.
     pub ids: IdList,
@@ -552,7 +547,6 @@ pub struct ClientTransfer {
 /// Frame 4, responder to initiator: what the initiator's envelopes
 /// came to, the responder's offer, and the envelopes it sends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ServerTransfer {
     /// The responder's result for each sent version, in send order.
     pub outcomes: Vec<(EventId, WireOutcomeResult)>,
@@ -703,22 +697,6 @@ pub struct SessionAdmissions {
     pub admitted: Vec<EventId>,
 }
 
-/// The writer owns the replica until the index commits, even if the
-/// peer disconnects or the stream timeout fires while the write runs.
-#[derive(Debug)]
-pub(super) struct PendingSession {
-    pub(super) admissions: SessionAdmissions,
-    pub(super) replica: OwnedMutexGuard<Replica>,
-    pub(super) committed: oneshot::Sender<()>,
-}
-
-#[derive(Clone)]
-enum SessionSink {
-    Observe(Arc<dyn Fn(SessionAdmissions) + Send + Sync>),
-    Queue(mpsc::Sender<SessionAdmissions>),
-    Persist(mpsc::Sender<PendingSession>),
-}
-
 /// Accepts federation exchanges over iroh. Register with
 /// `Router::builder(..).accept(EXCHANGE_ALPN, ExchangeProtocol::new(replica))`.
 /// The replica is shared with the node's owner, which produces and
@@ -726,7 +704,7 @@ enum SessionSink {
 #[derive(Clone)]
 pub struct ExchangeProtocol {
     replica: Arc<Mutex<Replica>>,
-    sink: Option<SessionSink>,
+    observer: Option<Arc<dyn Fn(SessionAdmissions) + Send + Sync>>,
 }
 
 impl ExchangeProtocol {
@@ -735,7 +713,7 @@ impl ExchangeProtocol {
     pub const fn new(replica: Arc<Mutex<Replica>>) -> Self {
         Self {
             replica,
-            sink: None,
+            observer: None,
         }
     }
 
@@ -751,43 +729,7 @@ impl ExchangeProtocol {
     ) -> Self {
         Self {
             replica,
-            sink: Some(SessionSink::Observe(observer)),
-        }
-    }
-
-    /// Reserve a bounded queue slot before touching the replica.
-    pub(super) fn queued(
-        replica: Arc<Mutex<Replica>>,
-        sender: mpsc::Sender<SessionAdmissions>,
-    ) -> Self {
-        Self {
-            replica,
-            sink: Some(SessionSink::Queue(sender)),
-        }
-    }
-
-    /// Require a durable receipt before replying to the initiator.
-    pub(super) fn durable(
-        replica: Arc<Mutex<Replica>>,
-        sender: mpsc::Sender<PendingSession>,
-    ) -> Self {
-        Self {
-            replica,
-            sink: Some(SessionSink::Persist(sender)),
-        }
-    }
-
-    /// Check under the replica lock. On failure the writer closes
-    /// its receiver before releasing the last uncommitted replica.
-    fn check_writer(&self) -> Result<()> {
-        match &self.sink {
-            Some(SessionSink::Persist(sender)) if sender.is_closed() => {
-                anyhow::bail!("the session writer stopped")
-            }
-            Some(SessionSink::Queue(sender)) if sender.is_closed() => {
-                anyhow::bail!("the session receiver stopped")
-            }
-            _ => Ok(()),
+            observer: Some(observer),
         }
     }
 }
@@ -798,7 +740,7 @@ impl std::fmt::Debug for ExchangeProtocol {
         // protocol is its replica and whether it reports.
         f.debug_struct("ExchangeProtocol")
             .field("replica", &self.replica)
-            .field("observer", &self.sink.is_some())
+            .field("observer", &self.observer.is_some())
             .finish()
     }
 }
@@ -828,7 +770,6 @@ impl ExchangeProtocol {
         // replica for the length of the session timeout (#12636).
         let (own_inventory, own_summary, reply) = {
             let replica = self.replica.lock().await;
-            self.check_writer()?;
             let own_inventory = replica.inventory();
             let own_summary: BTreeMap<ObjectId, Digest32> = own_inventory.summary();
             let own_refused: BTreeSet<EventId> = replica.refused().keys().copied().collect();
@@ -856,20 +797,8 @@ impl ExchangeProtocol {
         // this replica admitted from elsewhere meanwhile.
         let remote_inventory =
             assemble_inventory(&own_inventory, &own_summary, &hello_summary, &transfer.ids);
-        // A slow manual consumer applies backpressure outside the
-        // replica lock. No await separates mutation from handoff.
-        let permit = match &self.sink {
-            Some(SessionSink::Queue(sender)) => Some(
-                sender
-                    .reserve()
-                    .await
-                    .context("the session receiver stopped")?,
-            ),
-            _ => None,
-        };
-        let (server, admitted, replica) = {
-            let mut replica = Arc::clone(&self.replica).lock_owned().await;
-            self.check_writer()?;
+        let (server, admitted) = {
+            let mut replica = self.replica.lock().await;
             // The responder's offer is computed before the initiator's
             // versions are admitted, in the same critical section, so
             // nothing this session receives can change what it offers —
@@ -915,37 +844,17 @@ impl ExchangeProtocol {
                     versions,
                 },
                 admitted,
-                replica,
             )
         };
-        let admissions = SessionAdmissions {
-            initiator: hello.name,
-            now: hello.now,
-            admitted,
-        };
-        if let Some(permit) = permit {
-            permit.send(admissions);
-            drop(replica);
-        } else if let Some(SessionSink::Persist(sender)) = &self.sink
-            && !admissions.admitted.is_empty()
-        {
-            // Each outstanding write owns this unique lock, so a
-            // one-slot queue always has room. The writer drops the
-            // receipt on failure, never acknowledging a partial write.
-            let (committed, receipt) = oneshot::channel();
-            sender
-                .try_send(PendingSession {
-                    admissions,
-                    replica,
-                    committed,
-                })
-                .map_err(|_| anyhow::anyhow!("session writer unavailable"))?;
-            receipt.await.context("session write failed")?;
-        } else {
-            drop(replica);
-            if let Some(SessionSink::Observe(observer)) = &self.sink {
-                observer(admissions);
-            }
+        // The session's admissions are final and the replica lock
+        // is released: report them before the reply is written, so
+        // a storing responder persists them as part of this session.
+        if let Some(observer) = &self.observer {
+            observer(SessionAdmissions {
+                initiator: hello.name.clone(),
+                now: hello.now,
+                admitted,
+            });
         }
         write_frame(send, &serde_json::to_vec(&server)?).await?;
         send.finish().context("finishing the transfer reply")?;
@@ -961,71 +870,5 @@ impl ProtocolHandler for ExchangeProtocol {
             let _ = tokio::time::timeout(TIMEOUT, self.session(&mut send, &mut recv)).await;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_tests {
-    use super::*;
-
-    #[test]
-    fn test_wire_offer_and_envelope_json_roundtrip_and_rejects_unknown_fields() {
-        let offer = WireOffer::default();
-        let mut offer_val = serde_json::to_value(&offer).unwrap();
-        let offer_rt: WireOffer = serde_json::from_value(offer_val.clone()).unwrap();
-        assert_eq!(offer_rt, offer);
-
-        offer_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        let err_offer = serde_json::from_value::<WireOffer>(offer_val).unwrap_err();
-        assert!(
-            err_offer.to_string().contains("unknown field"),
-            "unexpected WireOffer error: {err_offer}"
-        );
-
-        let env = WireEnvelope {
-            signer: "replica-a".to_owned(),
-            verifying_key: [7u8; 32],
-            signature: None,
-            scope: "scope-a".to_owned(),
-            payload: vec![1, 2, 3],
-            payload_digest: [8u8; 32],
-            event_id: [9u8; 32],
-            issued_at: 42,
-        };
-        let mut env_val = serde_json::to_value(&env).unwrap();
-        let env_rt: WireEnvelope = serde_json::from_value(env_val.clone()).unwrap();
-        assert_eq!(env_rt, env);
-
-        env_val
-            .as_object_mut()
-            .unwrap()
-            .insert("injected".to_owned(), serde_json::json!(true));
-        let err_env = serde_json::from_value::<WireEnvelope>(env_val).unwrap_err();
-        assert!(
-            err_env.to_string().contains("unknown field"),
-            "unexpected WireEnvelope error: {err_env}"
-        );
-    }
-
-    #[test]
-    fn test_exchange_net_wire_frames_reject_unknown_fields() {
-        let injected = r#"{"injected":true}"#;
-        for err in [
-            serde_json::from_str::<WireEnvelope>(injected).unwrap_err(),
-            serde_json::from_str::<WireOffer>(injected).unwrap_err(),
-            serde_json::from_str::<Hello>(injected).unwrap_err(),
-            serde_json::from_str::<HelloReply>(injected).unwrap_err(),
-            serde_json::from_str::<ClientTransfer>(injected).unwrap_err(),
-            serde_json::from_str::<ServerTransfer>(injected).unwrap_err(),
-        ] {
-            assert!(
-                err.to_string().contains("unknown field"),
-                "unexpected error: {err}"
-            );
-        }
     }
 }

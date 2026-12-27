@@ -78,10 +78,10 @@ operations), 3 samples of at least 100 ms each, debug/dev profile, 1 update/s
 preflight budget. Both profile assessments verified the signed sidecar against
 base declaration digest `d41e5bf12fc06cf055218bd75a2df4c6b0e33e50ca873e83fd9134a7640197b7`, required the exact named host, and returned `MeetsBudget`.
 
-| Named host profile               | Observed CPU / OS                                        | Process-visible CPUs |      `/proc` MemTotal | Signed minimum updates/s | Evidence / run                                                                                                                                                                                       |
-| -------------------------------- | -------------------------------------------------------- | -------------------: | --------------------: | -----------------------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fleet-laptop-amd-ryzen-7-7840u` | AMD Ryzen 7 7840U with Radeon 780M / NixOS 26.11 (Zokor) |                   16 | 132,749,258,752 bytes |               54,329,091 | [`fleet-laptop-amd-ryzen-7-7840u.json`](platform-performance-evidence/fleet-laptop-amd-ryzen-7-7840u.json); laptop job `652ffa3fefe8`                                                                |
-| `fleet-actions-linux-x86_64`     | Intel Xeon 6975P-C / Ubuntu 24.04.3 LTS                  |                    4 |  16,464,273,408 bytes |               88,197,207 | [`fleet-actions-linux-x86_64.json`](platform-performance-evidence/fleet-actions-linux-x86_64.json); `dezren39/fleet#48831877609` ([run](https://github.com/dezren39/fleet/actions/runs/48831877609)) |
+| Named host profile | Observed CPU / OS | Process-visible CPUs | `/proc` MemTotal | Signed minimum updates/s | Evidence / run |
+| --- | --- | ---: | ---: | ---: | --- |
+| `fleet-laptop-amd-ryzen-7-7840u` | AMD Ryzen 7 7840U with Radeon 780M / NixOS 26.11 (Zokor) | 16 | 132,749,258,752 bytes | 54,329,091 | [`fleet-laptop-amd-ryzen-7-7840u.json`](platform-performance-evidence/fleet-laptop-amd-ryzen-7-7840u.json); laptop job `652ffa3fefe8` |
+| `fleet-actions-linux-x86_64` | Intel Xeon 6975P-C / Ubuntu 24.04.3 LTS | 4 | 16,464,273,408 bytes | 88,197,207 | [`fleet-actions-linux-x86_64.json`](platform-performance-evidence/fleet-actions-linux-x86_64.json); `dezren39/fleet#48831877609` ([run](https://github.com/dezren39/fleet/actions/runs/48831877609)) |
 
 Reproduce either profile with the same command and replace only `--profile` with
 the exact profile name (run on that host):
@@ -98,44 +98,6 @@ The Actions measurement was dispatched against branch
 and command from an isolated shallow clone, under `fleet shell --build`; the
 remote job exited 0. The evidence files preserve each record's actual host view
 and do not substitute host names for measured metadata.
-
-## Compare the retained profiles at one budget
-
-The retained signed observations can be replayed without measuring the current
-host. At a shared budget of 70,000,000 updates/s for this fixture, the laptop
-profile is functionally compatible but reports `BelowBudget` for
-`update_throughput` (54,329,091 observed), while the Actions profile also remains
-functionally compatible and reports `MeetsBudget` (88,197,207 observed).
-The regression uses the original signatures and exact named hosts, not newly
-signed samples. Run it on a Fleet runner:
-
-```sh
-cd pkgs/id && cargo test --locked -p id-caps --test measured_profile_budget
-```
-
-The profiles were built with different signed compiler versions (Rust 1.99.0
-and 1.99.1). This is a comparison of the retained profiles, not a controlled
-CPU comparison or a prediction for another workload or a future runner.
-
-## Startup and steady updates need separate evidence
-
-A throughput pass says nothing about how long a user waits to start or resume.
-Keep these timing intervals separate, even when they use the same guest and
-recording:
-
-| Interval                     | Start and end                                                                         | Record alongside it                                                                        |
-| ---------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Cold session startup         | Launch a fresh process to its first completed logical tick                            | Whether artifacts were already built, which caches were warm, and the process CPU limit    |
-| Warm route or engine handoff | Accept a switch from an active session to the first completed tick on the destination | Source and destination names, state size, and the boundary tick or state digest            |
-| Steady updates               | First measured post-start sample to last sample, excluding startup and handoff        | Workload identity, sample range, entity count, input trace, and minimum observed updates/s |
-
-Compare each interval only against its own budget. A run may meet the steady
-rate and still miss the startup budget. Missing startup or handoff evidence is
-unknown, not zero and not inferred from v1's signed throughput. If resuming
-changes the recorded state or drops a tick, report that separately from timing.
-The [matched flock experiment](https://github.com/developing-today/code/blob/d040abb1f513d181f2817bb1597f02a9795769b0/pkgs/id/examples/flock-lab/MATCHED.md) demonstrates
-an engine switch to first completed tick from a running source; it does not
-measure cold startup, actual display cadence, or a signed v1 performance bound.
 
 ## Compatibility
 

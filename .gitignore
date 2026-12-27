@@ -124,9 +124,6 @@ ses_*/*.json
 **/ses_*/*.json
 .opencode/plugin/subtask2/logs/*.log
 .opencode/worktrees/
-# Lane worktrees inside the primary clone are other checkouts, never
-# strays for pm-git-sync's quarantine move to swallow (#32978).
-.worktrees/
 .iroh*
 .id-worlds/
 .identity.db
@@ -218,6 +215,3 @@ pkgs/id/examples/zig-counter/zig-out/
 # Keep the convenience path locally, never in git.
 /worktrees
 /pkgs/id/worktrees
-
-# Developer-local Cargo overrides (see .cargo/config.toml, #27013)
-/.cargo/local.toml

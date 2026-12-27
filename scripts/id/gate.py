@@ -49,9 +49,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
-import shlex
-import stat
 import subprocess
 import sys
 import tempfile
@@ -68,30 +65,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_LOG_PATH = REPO_ROOT / "scripts/id/gate-log.jsonl"
 
 
-def _validate_prs(prs: Sequence[int], *, allow_empty: bool = False) -> list[int]:
-    """A batch names distinct, positive PR numbers — nothing else counts.
-
-    An empty or duplicated batch must never advance (or reset) the
-    consecutive-green streak, and a duplicated PR in ``run`` would be
-    merged twice. ``bool`` is rejected even though it is an ``int``.
-    """
-    values = list(prs)
-    if not values and not allow_empty:
-        raise ValueError("a batch must contain at least one PR")
-    for pr in values:
-        if isinstance(pr, bool) or not isinstance(pr, int) or pr < 1:
-            raise ValueError(f"PR numbers must be positive integers, got {pr!r}")
-    if len(set(values)) != len(values):
-        raise ValueError(f"PR numbers must be distinct, got {values!r}")
-    return values
-
-
-def _validate_batch(batch: int) -> int:
-    if isinstance(batch, bool) or not isinstance(batch, int) or batch < 0:
-        raise ValueError(f"batch must be a non-negative integer, got {batch!r}")
-    return batch
-
-
 def gate_enabled() -> bool:
     """The kill switch: ID_GATE_OFF set to anything but "" or "0"."""
     return os.environ.get(OFF_ENV, "") not in ("", "0")
@@ -103,47 +76,19 @@ def plan_batches(
     enabled: bool = True,
 ) -> list[list[int]]:
     """Split ready PRs into batches of at most ``batch_size``, in order."""
-    values = _validate_prs(prs, allow_empty=True)
-    if (
-        isinstance(batch_size, bool)
-        or not isinstance(batch_size, int)
-        or batch_size < 1
-    ):
-        raise ValueError("batch_size must be at least 1")
     if not enabled or gate_enabled():
         return []
-    return [values[i : i + batch_size] for i in range(0, len(values), batch_size)]
-
-
-# Cargo package names: ASCII alphanumerics, '-' and '_', never starting
-# with '-' (flag-shaped). Anything else arriving here came from the
-# candidate tree's affected-crates.py stdout (or a caller mapping) and
-# must never reach the shell string below (#23937).
-_CRATE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]*\Z")
+    if batch_size < 1:
+        raise ValueError("batch_size must be at least 1")
+    return [list(prs[i : i + batch_size]) for i in range(0, len(prs), batch_size)]
 
 
 def batch_command(prs: Sequence[int], affected: Mapping[int, Iterable[str]]) -> str:
-    """The one command the gate runs for a batch (see design record).
-
-    Crate names are interpolated into a shell command, so each one is
-    validated against the cargo package-name charset and quoted: a
-    selector emitting ``id-core; <cmd> #`` or a flag-shaped ``--all``
-    is refused, never executed or reinterpreted as a cargo flag.
-    """
-    prs = _validate_prs(prs)
-    seen: set[str] = set()
-    for pr in prs:
-        names = affected.get(pr, ())
-        if isinstance(names, (str, bytes)):
-            raise ValueError(f"affected crates for PR {pr} must be a list of names")
-        for crate in names:
-            if not isinstance(crate, str) or not _CRATE_NAME.match(crate):
-                raise ValueError(f"invalid crate name from affected-crates: {crate!r}")
-            seen.add(crate)
-    crates = sorted(seen)
+    """The one command the gate runs for a batch (see design record)."""
+    crates = sorted({crate for pr in prs for crate in affected.get(pr, ())})
     command = f"cargo check --workspace --manifest-path {MANIFEST}"
     if crates:
-        tested = " ".join(f"-p {shlex.quote(crate)}" for crate in crates)
+        tested = " ".join(f"-p {crate}" for crate in crates)
         command += f" && cargo test --manifest-path {MANIFEST} {tested}"
     return command
 
@@ -187,21 +132,6 @@ def log_record(
     record carries the count of consecutive green landed batches
     including itself; a landed red record carries ``0``.
     """
-    _validate_batch(batch)
-    prs = _validate_prs(prs)
-    if not isinstance(command, str) or not command.strip():
-        raise ValueError("command must be a non-empty string")
-    if not isinstance(probe, bool):
-        raise ValueError(f"probe must be a boolean, got {probe!r}")
-    if consecutive_green is not None and (
-        isinstance(consecutive_green, bool)
-        or not isinstance(consecutive_green, int)
-        or consecutive_green < 0
-    ):
-        raise ValueError(
-            "consecutive_green must be a non-negative integer, "
-            f"got {consecutive_green!r}"
-        )
     if result not in ("green", "red"):
         raise ValueError(f"result must be 'green' or 'red', got {result!r}")
     if probe and consecutive_green is not None:
@@ -229,42 +159,14 @@ def consecutive_green(records: Sequence[Mapping[str, object]]) -> int:
     """
     count = 0
     for record in records:
-        _validate_record(record)
         if record.get("probe", False):
             continue
         count = count + 1 if record.get("result") == "green" else 0
     return count
 
 
-def _validate_record(record: Mapping[str, object]) -> None:
-    """Reject records whose verdict fields are not the recorded types.
-
-    A string ``"false"`` probe is truthy in Python: without this check
-    a red landed batch recorded that way would be skipped as a probe
-    and the streak would survive it.
-    """
-    if not isinstance(record, Mapping):
-        raise ValueError(f"log record must be an object, got {record!r}")
-    if record.get("result") not in ("green", "red"):
-        raise ValueError(
-            f"log record result must be 'green' or 'red', got {record.get('result')!r}"
-        )
-    probe = record.get("probe", False)
-    if not isinstance(probe, bool):
-        raise ValueError(f"log record probe must be a boolean, got {probe!r}")
-    if "prs" in record:
-        prs = record["prs"]
-        if not isinstance(prs, list):
-            raise ValueError(f"log record prs must be a list, got {prs!r}")
-        _validate_prs(prs)
-    if "batch" in record:
-        _validate_batch(record["batch"])  # type: ignore[arg-type]
-
-
 def gate_status(records: Sequence[Mapping[str, object]]) -> dict[str, object]:
     """The criterion-2 reader: green count against the target of ten."""
-    for record in records:
-        _validate_record(record)
     landed = [r for r in records if not r.get("probe", False)]
     count = consecutive_green(records)
     return {
@@ -307,79 +209,26 @@ def append_batch_record(
     return record
 
 
-def _require_regular_file(path: Path, *, missing_ok: bool) -> bool:
-    """True if ``path`` is a regular file; refuse FIFOs/directories.
-
-    Opening a FIFO log blocks until a writer appears, hanging the
-    gate instead of failing closed.
-    """
-    try:
-        mode = path.stat().st_mode
-    except FileNotFoundError:
-        if missing_ok:
-            return False
-        raise ValueError(f"log file does not exist: {path}") from None
-    if not stat.S_ISREG(mode):
-        raise ValueError(f"log path is not a regular file: {path}")
-    return True
-
-
 def append_log(path: Path, record: Mapping[str, object]) -> None:
-    _validate_record(record)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _require_regular_file(path, missing_ok=True)
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record, sort_keys=True) + "\n")
 
 
 def read_log(path: Path) -> list[dict[str, object]]:
-    if not _require_regular_file(path, missing_ok=True):
+    if not path.exists():
         return []
-    try:
-        text = path.read_text(encoding="utf-8")
-    except UnicodeDecodeError as exc:
-        raise ValueError(f"log file is not valid UTF-8: {path}") from exc
-    records: list[dict[str, object]] = []
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        if not line.strip():
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"log line {lineno} is not valid JSON: {exc.msg}") from exc
-        if not isinstance(record, dict):
-            raise ValueError(f"log line {lineno} is not a JSON object")
-        _validate_record(record)
-        records.append(record)
-    return records
-
-
-def _operator_env() -> dict[str, str]:
-    """Environment for operator-side git/gh/nix/selector subprocesses.
-
-    Inherited GIT_* (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE,
-    GIT_CONFIG_*) redirects git at another repo/index, GH_REPO/GH_HOST
-    redirect gh pr view/merge at another repo/host, and LD_*/DYLD_*
-    preloads ride into every operator tool. Empty/relative PATH
-    entries resolve bare git/gh/nix from the cwd or a relative dir
-    (a planted ./git); keep only absolute PATH entries (#24051).
-    """
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith(("GIT_", "LD_", "DYLD_"))
-        and key not in ("GH_REPO", "GH_HOST")
-    }
-    entries = [e for e in env.get("PATH", "").split(os.pathsep) if os.path.isabs(e)]
-    env["PATH"] = os.pathsep.join(entries) if entries else os.defpath
-    return env
+    return [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
 
 
 def _run_git(args: list[str], *, cwd: Path | None = None, **_: object) -> str:
     result = subprocess.run(
         ["git", *args],
         cwd=cwd,
-        env=_operator_env(),
         check=True,
         text=True,
         stdout=subprocess.PIPE,
@@ -392,7 +241,6 @@ def _run_gh(args: list[str], *, cwd: Path | None = None, **_: object) -> str:
     result = subprocess.run(
         ["gh", *args],
         cwd=cwd,
-        env=_operator_env(),
         check=True,
         text=True,
         stdout=subprocess.PIPE,
@@ -424,7 +272,7 @@ def _run_devshell(command: str, *, cwd: Path | None = None, **_: object) -> int:
         "-c",
         command,
     ]
-    result = subprocess.run(argv, cwd=root, env=_operator_env())
+    result = subprocess.run(argv, cwd=root)
     return result.returncode
 
 
@@ -440,10 +288,10 @@ def run_batch(
     gh: Callable[..., str] = _run_gh,
 ) -> str:
     """Build and gate one ordered batch. Command seams make the driver unit-testable."""
-    prs = _validate_prs(prs)
-    _validate_batch(batch)
     if gate_enabled():
         return "off"
+    if not prs:
+        raise ValueError("a batch must contain at least one PR")
     git(["fetch", "origin", "main"], cwd=repo)
     affected_by_pr: dict[int, Iterable[str]] = dict(affected or {})
     # Snapshot once: bisect probes and landing must use the same tested heads.
@@ -470,33 +318,10 @@ def run_batch(
                         paths = git(
                             ["diff", "--name-only", f"origin/main...{oid}"], cwd=repo
                         )
-                        # Trusted selector only (#23983, #24051): the
-                        # candidate tree is merged PR code, so executing
-                        # its affected-crates.py would run candidate
-                        # code on the operator host, outside the dev
-                        # shell, before batch_command ever validates
-                        # its output. The operator working tree is not
-                        # trusted either: its selector file may be
-                        # symlinked or carry unmerged edits. Run the
-                        # selector as merged on origin/main, materialized
-                        # in the evaluation temp dir; a selector change
-                        # takes effect only after it merges.
-                        selector = Path(temp) / "affected-crates.py"
-                        selector.write_text(
-                            git(
-                                [
-                                    "show",
-                                    "origin/main:scripts/id/affected-crates.py",
-                                ],
-                                cwd=repo,
-                            )
-                            + "\n",
-                            encoding="utf-8",
-                        )
+                        selector = candidate / "scripts/id/affected-crates.py"
                         selected = subprocess.run(
-                            [sys.executable, "-I", str(selector), "-"],
-                            cwd=repo,
-                            env=_operator_env(),
+                            [sys.executable, str(selector), "-"],
+                            cwd=candidate,
                             input=paths,
                             text=True,
                             check=True,
@@ -576,25 +401,8 @@ def run_batch(
     return "red" if red else "green"
 
 
-_PR_TOKEN = re.compile(r"[1-9][0-9]*\Z")
-
-
-def _prs(text: str, *, allow_empty: bool = False) -> list[int]:
-    """Parse a comma-separated PR list strictly.
-
-    ``int()`` alone accepts ``+102``, ``1_03``, ``-5``, ``0`` and
-    non-ASCII digits, and silently dropping empty fields turns
-    ``101,,102`` into a different batch than the operator typed.
-    """
-    if allow_empty and not text.strip():
-        return []
-    values: list[int] = []
-    for part in text.split(","):
-        token = part.strip()
-        if not _PR_TOKEN.match(token):
-            raise ValueError(f"invalid PR number: {part!r}")
-        values.append(int(token))
-    return _validate_prs(values, allow_empty=allow_empty)
+def _prs(text: str) -> list[int]:
+    return [int(part) for part in text.split(",") if part.strip()]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -644,14 +452,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
-    try:
-        return _dispatch(args)
-    except ValueError as exc:
-        print(f"gate.py: error: {exc}", file=sys.stderr)
-        return 2
 
-
-def _dispatch(args: argparse.Namespace) -> int:
     if args.subcommand == "run":
         result = run_batch(_prs(args.prs), args.batch, log_path=Path(args.log))
         print(
@@ -663,7 +464,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         )
         print(json.dumps({"batches": batches}))
     elif args.subcommand == "bisect":
-        red = set(_prs(args.red, allow_empty=True))
+        red = set(_prs(args.red))
         culprits = find_culprits(
             _prs(args.batch), lambda subset: any(pr in red for pr in subset)
         )

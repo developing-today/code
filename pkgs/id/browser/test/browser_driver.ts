@@ -211,12 +211,12 @@ async function probeConcurrentBatch() {
       { namespace: "notes", id: "note", value: "initial" },
       { namespace: "tags", id: "tag", value: "initial" },
     ];
-    const outcomes = await Promise.all([first.commitBatch("shared", batch), second.commitBatch("shared", batch)]);
+    const outcomes = await Promise.all([
+      first.commitBatch("shared", batch),
+      second.commitBatch("shared", batch),
+    ]);
     const afterConcurrent = [await first.scan("notes"), await second.scan("tags")];
-    await first.commitBatch(
-      "later",
-      batch.map((write) => ({ ...write, value: "later" })),
-    );
+    await first.commitBatch("later", batch.map((write) => ({ ...write, value: "later" })));
     await second.commitBatch("shared", batch);
     const afterReplay = [await second.scan("notes"), await first.scan("tags")];
     return { outcomes, afterConcurrent, afterReplay };
@@ -335,7 +335,7 @@ async function probeDraftStore() {
   }
 }
 
-export async function observeVectors(fixture: { vectors: FixtureStep[] }) {
+export async function runInBrowser(fixture: { vectors: FixtureStep[] }): Promise<unknown> {
   const run1 = await runVectors(fixture, "run1");
   const run2 = await runVectors(fixture, "run2");
   return {
@@ -344,12 +344,6 @@ export async function observeVectors(fixture: { vectors: FixtureStep[] }) {
     traceRun2: run2.trace,
     finalScans: run1.finalScans,
     report: { ...INDEXEDDB_DESCRIPTOR, status: "active" },
-  };
-}
-
-export async function runInBrowser(fixture: { vectors: FixtureStep[] }): Promise<unknown> {
-  return {
-    ...(await observeVectors(fixture)),
     probes: {
       transactionLifetime: await probeTransactionLifetime(),
       reopenValue: await probeReopen(),

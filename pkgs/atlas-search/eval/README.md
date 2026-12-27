@@ -225,13 +225,3 @@ No signal generation (no SPLADE encoder, no postings table, no
 production query-path change), no latency measurement, no adoption
 decision. Those are the later #5741 steps, gated on this harness's
 numbers.
-
-## Nightly CI schedule
-
-[`.github/workflows/atlas-search-pr.yml`](../../../.github/workflows/atlas-search-pr.yml)
-runs `python3 -I pkgs/atlas-search/tests/test_gate_a_runner.py` (the fail-closed
-Gate A regression runner contract test) alongside the `pkgs/atlas-search` Rust
-checks on the nightly `17 7 * * *` (`07:17 UTC`) schedule and `workflow_dispatch`
-(`30 min` timeout). This schedule is inventoried in
-[`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md)
-under Surface 4.

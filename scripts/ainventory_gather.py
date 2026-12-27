@@ -58,16 +58,11 @@ PROVIDER_MAP = {
 
 
 def fetch(url):
-    # timeout= bounds the subprocess itself (#24172): curl's -m 120 only
-    # bounds the transfer, so a curl wedged in DNS/TLS or never exiting
-    # would otherwise hang the unattended gatherer forever. 150 > 120
-    # so curl's own deadline fires first on a merely slow transfer.
     out = subprocess.run(
         ["curl", "-sS", "-m", "120", "-A", UA, url],
         capture_output=True,
         text=True,
         check=True,
-        timeout=150,
     ).stdout
     return out
 

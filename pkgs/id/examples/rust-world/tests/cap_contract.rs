@@ -1,8 +1,3 @@
-//! Contract tests for `plaza_sdk::cap::CapSession` (`../src/cap.rs`) against
-//! the Plaza guest ABI v1 capability protocol (`../roc-world/ABI.md`,
-//! `## Capability protocol`): sequential request IDs, `time.now` / `chat.say`
-//! JSON request envelopes, and replay-safe `from_pending` counter resumption.
-
 use plaza_sdk::cap::CapSession;
 
 #[test]
@@ -14,10 +9,7 @@ fn cap_session_issues_sequential_ids_and_builds_request_docs() {
     assert_eq!(now_doc, r#"{"id":"r0","cap":"time.now"}"#);
 
     let chat_doc = sess.chat_request("hello");
-    assert_eq!(
-        chat_doc,
-        r#"{"id":"r1","cap":"chat.say","args":{"text":"hello"}}"#
-    );
+    assert_eq!(chat_doc, r#"{"id":"r1","cap":"chat.say","args":{"text":"hello"}}"#);
 
     assert_eq!(
         sess.pending(),

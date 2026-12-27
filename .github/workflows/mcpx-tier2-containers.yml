@@ -13,10 +13,10 @@ on:
     - cron: "37 5 * * *"
   workflow_dispatch:
 
-# Runs only on nightly schedule and workflow_dispatch (no push/PR trigger),
-# so a per-ref concurrency group supersedes overlapping runs on the same ref.
+# Same rule as mcpx.yml: a push run is never cancelled by a later merge —
+# every merged tree gets its own completed verification.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 permissions:

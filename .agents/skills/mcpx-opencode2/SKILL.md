@@ -9,7 +9,7 @@ description: >-
 
 # mcpx in OpenCode 2
 
-OpenCode 2 connects to `mcpx` through the V2 profile adapter in `.opencode/v2-profile/plugins/mcpx-session-v2/`, or via the `mcpx` CLI in bash. The V1 plugin and deployed mirror were retired by #2841.
+OpenCode 2 connects to `mcpx` either natively through the session plugin (`.opencode/plugin/mcpx-session.ts`) or via the `mcpx` CLI in bash.
 
 The session plugin exposes native agent tools and automatically injects session identity into every subshell command so servers like browsers are isolated per session.
 
@@ -17,16 +17,11 @@ The session plugin exposes native agent tools and automatically injects session 
 
 ## 1. Native Plugin Tools
 
-The repository's `.opencode/opencode.jsonc` selects the V2 profile adapter:
+When configured in `.opencode/opencode.jsonc`:
 
 ```jsonc
 {
-  "plugins": [
-    {
-      "package": "./v2-profile/plugins/mcpx-session-v2",
-      "options": { "tools": true, "instructions": true, "daemonTools": true },
-    },
-  ],
+  "plugin": [["./.opencode/plugin/mcpx-session.ts", { "tools": true, "instructions": true }]],
 }
 ```
 

@@ -41,9 +41,7 @@ if [[ ${1:-} == "--plan" ]]; then
   plan_only=1
   shift
 elif [[ ${1:-} == -* ]]; then
-  # %q on caller-controlled values: a newline-bearing argument/env
-  # value echoed raw forges a PASS verdict line (#24163, cf. #23863).
-  printf 'id-shell-release: unknown argument %q\n' "$1" >&2
+  echo "id-shell-release: unknown argument $1" >&2
   usage
 fi
 if [[ $plan_only == 1 ]]; then
@@ -53,7 +51,7 @@ else
 fi
 for arg in "$@"; do
   if [[ $arg == -* ]]; then
-    printf 'id-shell-release: unknown argument %q\n' "$arg" >&2
+    echo "id-shell-release: unknown argument $arg" >&2
     usage
   fi
 done
@@ -61,38 +59,9 @@ app=$1
 platform=$2
 outdir=${3:-}
 [[ $plan_only == 1 || -n $outdir ]] || usage
-# OUTDIR is first touched by mkdir after gate+build; a file/FIFO there
-# must refuse before any subprocess (#23766).
-if [[ $plan_only == 0 && (-e $outdir || -L $outdir) && ! -d $outdir ]]; then
-  printf 'id-shell-release: OUTDIR exists and is not a directory: %q\n' "$outdir" >&2
-  exit 2
-fi
-# GRADLE_VERSION is interpolated into a path and a download URL; only a
-# bounded dotted-numeric version may reach either (#23766).
-if [[ -n ${GRADLE_VERSION:-} && ! $GRADLE_VERSION =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
-  printf 'id-shell-release: GRADLE_VERSION must be a dotted numeric version: %q\n' "$GRADLE_VERSION" >&2
-  exit 2
-fi
 
-# Resolve symlinks before anchoring (#23967): dirname of the
-# invocation path is the symlink's tree, not this script's tree, so a
-# symlinked invocation would certify the wrong tree. Python is present on
-# the supported release runners and works with both BSD and GNU utilities.
-script_path="$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "${BASH_SOURCE[0]}")" || script_path=""
-if [[ -z $script_path ]]; then
-  printf 'id-shell-release: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
-  exit 2
-fi
-root="$(cd "$(dirname "$script_path")/../.." && pwd)"
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 idroot="$root/pkgs/id"
-
-# A directly dispatched Darwin package command may start under macOS's
-# system Bash 3.2 and BSD utilities. Re-enter with the pinned flake's GNU
-# Bash and coreutils package, without evaluating the full Roc dev shell.
-if [[ $platform == macos-aarch64 && $plan_only == 0 && ${ID_SHELL_RELEASE_TOOLS:-} != 1 ]]; then
-  exec nix shell "$idroot#id-shell-release-tools" --command env \
-    ID_SHELL_RELEASE_TOOLS=1 bash "$script_path" "$@"
-fi
 
 # Supported (app, platform) pairs and what gates them. A pair is added
 # here when its package and its gate exist; anything else is refused.
@@ -106,14 +75,6 @@ case "$app/$platform" in
 id-native-shell/linux-x86_64)
   kind=nix
   system=x86_64-linux
-  package=$app
-  gate_checks=(test-native-shell)
-  manifest="$idroot/crates/$app/Cargo.toml"
-  run_hint="$app --help"
-  ;;
-id-native-shell/macos-aarch64)
-  kind=nix
-  system=aarch64-darwin
   package=$app
   gate_checks=(test-native-shell)
   manifest="$idroot/crates/$app/Cargo.toml"
@@ -146,15 +107,11 @@ id-android-shell/android)
   manifest="$idroot/crates/id-android-remote/Cargo.toml"
   ;;
 *)
-  printf 'id-shell-release: unsupported app/platform: %q/%q\n' "$app" "$platform" >&2
+  echo "id-shell-release: unsupported app/platform: $app/$platform" >&2
   exit 2
   ;;
 esac
 
-[[ -f $manifest ]] || {
-  echo "id-shell-release: manifest is not a regular file: $manifest" >&2
-  exit 1
-}
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -n 1)
 [[ -n $version ]] || {
   echo "id-shell-release: no version in $manifest" >&2
@@ -163,10 +120,6 @@ version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -n 1)
 if [[ $kind == apk ]]; then
   # The APK names its own version; it must be the one the tag carries.
   gradle_app="$idroot/android/app/build.gradle.kts"
-  [[ -f $gradle_app ]] || {
-    echo "id-shell-release: gradle file is not a regular file: $gradle_app" >&2
-    exit 1
-  }
   apk_version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' "$gradle_app" | head -n 1)
   [[ $apk_version == "$version" ]] || {
     echo "id-shell-release: $gradle_app versionName '$apk_version' differs from $manifest version '$version'" >&2
@@ -247,13 +200,9 @@ for gate_check in "${gate_checks[@]}"; do
 done
 
 echo "--- gate: shell conformance suite"
-if [[ $system == aarch64-darwin ]]; then
-  nix build -L --no-link "$idroot#checks.$system.shell-conformance"
-else
-  nix develop "$idroot" --command bash -c \
-    'cd "$1" && cargo run --locked -q -p id --no-default-features --features world -- world contract --check-suite contract/shell-suite.v1.json' \
-    _ "$idroot"
-fi
+nix develop "$idroot" --command bash -c \
+  'cd "$1" && cargo run --locked -q -p id --no-default-features --features world -- world contract --check-suite contract/shell-suite.v1.json' \
+  _ "$idroot"
 
 echo "--- build: $app ($package) for $system"
 out=$(nix build -L --no-link --print-out-paths "$idroot#packages.$system.$package")
@@ -273,7 +222,7 @@ printf '%s\n' "$out" >"$outdir/$base.storepath"
 cat >"$outdir/$base.INSTALL.txt" <<NOTE
 $app $version for $platform (tag $tag)
 
-Install on a $platform machine with Nix:
+Install on a Linux machine with Nix:
   zstd -dc $base.closure.zst | nix-store --import
   nix profile install $out
 

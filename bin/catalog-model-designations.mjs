@@ -33,7 +33,6 @@
 // the checker owns enforcement); 2 = config or catalog unreadable.
 
 import fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { parseJsonc } from './provider-catalog-sync.mjs';
 
 export const DEFAULT_CONFIG = '.opencode/opencode.jsonc';
@@ -189,26 +188,15 @@ async function loadCatalog(catalogPath, catalogUrl) {
   return response.json();
 }
 
-// Value of an option-taking flag, validated before any I/O. A missing
-// value (flag last) or an option consumed as the value (--catalog --foo)
-// is a usage error, so a bare `--catalog` can never silently fall through
-// to the remote catalog fetch.
-function optionValue(argv, i, flag) {
-  if (i + 1 >= argv.length) throw new Error(`missing value for ${flag}`);
-  const value = argv[++i];
-  if (value.startsWith('--')) throw new Error(`missing value for ${flag}`);
-  return value;
-}
-
 async function main(argv) {
   let configPath = DEFAULT_CONFIG;
   let catalogPath = null;
   let catalogUrl = DEFAULT_CATALOG_URL;
   let json = false;
   for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === '--config') configPath = optionValue(argv, i, '--config');
-    else if (argv[i] === '--catalog') catalogPath = optionValue(argv, i, '--catalog');
-    else if (argv[i] === '--catalog-url') catalogUrl = optionValue(argv, i, '--catalog-url');
+    if (argv[i] === '--config') configPath = argv[++i];
+    else if (argv[i] === '--catalog') catalogPath = argv[++i];
+    else if (argv[i] === '--catalog-url') catalogUrl = argv[++i];
     else if (argv[i] === '--json') json = true;
     else throw new Error(`unknown argument: ${argv[i]}`);
   }
@@ -229,13 +217,7 @@ async function main(argv) {
   }
 }
 
-// Realpath argv[1] (#23926): comparing the unresolved symlink path
-// made symlink invocation vacuously exit 0.
-const invokedDirectly = (() => {
-  try {
-    return Boolean(process.argv[1]) && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1]);
-  } catch { return false; }
-})();
+const invokedDirectly = process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;
 if (invokedDirectly) {
   main(process.argv.slice(2)).catch((error) => {
     process.stderr.write(`catalog-model-designations: ${error.message}\n`);

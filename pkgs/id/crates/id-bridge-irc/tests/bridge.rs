@@ -253,10 +253,7 @@ fn same_second_action_and_ordinary_message_get_distinct_derived_ids() {
     assert!(second.message_id.starts_with("derived:"));
     assert_ne!(first.message_id, second.message_id);
     assert_eq!(bridge.citation_of(&first.message_id), Some(first.citation));
-    assert_eq!(
-        bridge.citation_of(&second.message_id),
-        Some(second.citation)
-    );
+    assert_eq!(bridge.citation_of(&second.message_id), Some(second.citation));
 }
 
 #[test]
@@ -276,10 +273,7 @@ fn same_second_privmsg_and_notice_get_distinct_derived_ids() {
     );
     assert_ne!(first.message_id, second.message_id);
     assert_eq!(bridge.citation_of(&first.message_id), Some(first.citation));
-    assert_eq!(
-        bridge.citation_of(&second.message_id),
-        Some(second.citation)
-    );
+    assert_eq!(bridge.citation_of(&second.message_id), Some(second.citation));
 }
 
 #[test]
@@ -292,10 +286,7 @@ fn repeated_identical_messages_in_one_second_get_distinct_derived_ids() {
     let (second, _) = filed(bridge.import(&cap, &mut ledger, line, 5).unwrap());
     assert_ne!(first.message_id, second.message_id);
     assert_eq!(bridge.citation_of(&first.message_id), Some(first.citation));
-    assert_eq!(
-        bridge.citation_of(&second.message_id),
-        Some(second.citation)
-    );
+    assert_eq!(bridge.citation_of(&second.message_id), Some(second.citation));
 }
 
 #[test]

@@ -22,7 +22,6 @@ use crate::resolve::ResolvedIdentity;
 
 /// One record's provenance within a manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProvenanceRecord {
     /// The record's collection (e.g. `app.bsky.feed.post`).
     pub collection: String,
@@ -36,7 +35,6 @@ pub struct ProvenanceRecord {
 
 /// The provenance of one verified repo ingest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ProvenanceManifest {
     /// The account's DID.
     pub did: String,
@@ -61,7 +59,7 @@ impl ProvenanceManifest {
     /// Build the manifest for a verified ingest of a resolved identity.
     #[must_use]
     pub fn from_ingest(identity: &ResolvedIdentity, repo: &VerifiedRepo) -> Self {
-        let mut records: Vec<ProvenanceRecord> = repo
+        let records = repo
             .records
             .iter()
             .map(|(key, cid)| {
@@ -77,7 +75,6 @@ impl ProvenanceManifest {
                 }
             })
             .collect();
-        records.sort_by(|a, b| (&a.collection, &a.rkey).cmp(&(&b.collection, &b.rkey)));
         Self {
             did: identity.did.clone(),
             handle: identity.document.handles().into_iter().next(),
@@ -104,8 +101,7 @@ impl ProvenanceManifest {
                 .iter()
                 .find(|r| r.collection == record.collection && r.rkey == record.rkey)
             {
-                Some(existing)
-                    if existing.deleted == record.deleted && existing.cid == record.cid => {}
+                Some(existing) if existing.cid == record.cid && !record.deleted => {}
                 _ => changes.push(record.clone()),
             }
         }
@@ -113,11 +109,11 @@ impl ProvenanceManifest {
             if record.deleted {
                 continue;
             }
-            let mentioned_in_next = next
+            let still_present = next
                 .records
                 .iter()
-                .any(|r| r.collection == record.collection && r.rkey == record.rkey);
-            if !mentioned_in_next {
+                .any(|r| r.collection == record.collection && r.rkey == record.rkey && !r.deleted);
+            if !still_present {
                 changes.push(ProvenanceRecord {
                     collection: record.collection.clone(),
                     rkey: record.rkey.clone(),
@@ -199,102 +195,5 @@ mod tests {
         let json = serde_json::to_string(&m).unwrap();
         let back: ProvenanceManifest = serde_json::from_str(&json).unwrap();
         assert_eq!(back, m);
-    }
-
-    #[test]
-    fn diff_emits_resurrection_after_deletion_mark_even_with_same_cid() {
-        let prev = manifest(vec![record("app.bsky.feed.post", "a", b"a1", true)]);
-        let next = manifest(vec![record("app.bsky.feed.post", "a", b"a1", false)]);
-        let changes = prev.diff(&next);
-        assert_eq!(changes.len(), 1);
-        assert!(!changes[0].deleted);
-        assert_eq!(changes[0].cid, Cid::for_bytes(b"a1"));
-    }
-
-    #[test]
-    fn diff_does_not_duplicate_explicit_deletion_mark_in_next() {
-        let prev = manifest(vec![record("app.bsky.feed.post", "a", b"a1", false)]);
-        let next = manifest(vec![record("app.bsky.feed.post", "a", b"a1", true)]);
-        let changes = prev.diff(&next);
-        assert_eq!(changes.len(), 1);
-        assert!(changes[0].deleted);
-        assert_eq!(changes[0].cid, Cid::for_bytes(b"a1"));
-    }
-
-    #[test]
-    fn diff_does_not_reemit_unchanged_deletion_mark() {
-        let prev = manifest(vec![record("app.bsky.feed.post", "a", b"a1", true)]);
-        let next = manifest(vec![record("app.bsky.feed.post", "a", b"a1", true)]);
-        assert!(prev.diff(&next).is_empty());
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_deny_unknown_fields_tests {
-    use super::*;
-
-    fn sample_manifest() -> ProvenanceManifest {
-        ProvenanceManifest {
-            did: "did:plc:subject".to_string(),
-            handle: Some("alice.example.com".to_string()),
-            pds_endpoint: "https://pds.example.com".to_string(),
-            repo_key: "did:key:zExample".to_string(),
-            commit_cid: Cid::for_bytes(b"commit"),
-            data_cid: Cid::for_bytes(b"data"),
-            rev: "3k2a1".to_string(),
-            records: vec![ProvenanceRecord {
-                collection: "app.bsky.feed.post".to_string(),
-                rkey: "1".to_string(),
-                cid: Cid::for_bytes(b"post-1"),
-                deleted: false,
-            }],
-        }
-    }
-
-    #[test]
-    fn provenance_record_rejects_unknown_fields() {
-        let rec = sample_manifest().records.remove(0);
-        let mut val = serde_json::to_value(&rec).unwrap();
-        let roundtrip: ProvenanceRecord = serde_json::from_value(val.clone()).unwrap();
-        assert_eq!(roundtrip, rec);
-
-        val.as_object_mut()
-            .unwrap()
-            .insert("extra_claim".to_string(), serde_json::json!(true));
-        let err = serde_json::from_value::<ProvenanceRecord>(val).unwrap_err();
-        assert!(
-            err.to_string().contains("unknown field"),
-            "unexpected error: {err}"
-        );
-    }
-
-    #[test]
-    fn provenance_manifest_rejects_unknown_top_level_and_nested_fields() {
-        let m = sample_manifest();
-        let mut val = serde_json::to_value(&m).unwrap();
-        let roundtrip: ProvenanceManifest = serde_json::from_value(val.clone()).unwrap();
-        assert_eq!(roundtrip, m);
-
-        let mut with_top = val.clone();
-        with_top.as_object_mut().unwrap().insert(
-            "unverified_authority".to_string(),
-            serde_json::json!("root"),
-        );
-        let err_top = serde_json::from_value::<ProvenanceManifest>(with_top).unwrap_err();
-        assert!(
-            err_top.to_string().contains("unknown field"),
-            "unexpected error: {err_top}"
-        );
-
-        val["records"][0]
-            .as_object_mut()
-            .unwrap()
-            .insert("extra".to_string(), serde_json::json!(1));
-        let err_nested = serde_json::from_value::<ProvenanceManifest>(val).unwrap_err();
-        assert!(
-            err_nested.to_string().contains("unknown field"),
-            "unexpected error: {err_nested}"
-        );
     }
 }

@@ -351,11 +351,11 @@ impl ChaosHarness {
                 ReplicationUpdate::Append { .. } => {
                     Self::append_update(&mut entry, self.header_version, update)?;
                 }
-                ReplicationUpdate::Reset(source) => {
+                ReplicationUpdate::Reset(snapshot) => {
                     if !entry.is_empty() {
                         self.send_tail(std::mem::take(&mut entry))?;
                     }
-                    self.send_reset(source.read()?)?;
+                    self.send_reset(snapshot)?;
                 }
                 ReplicationUpdate::ResetFailed => bail!("source reset capture failed"),
             }

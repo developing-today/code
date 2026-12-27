@@ -74,10 +74,7 @@ No live drill, deployment or serving fact is changed by this slice.
 A controlled local HTTP server supplies 200, 302-to-login and 503 responses. Assertions
 pin no redirect following, complete observations despite failures, explicit non-drill
 labelling, transport errors, and rejection of invalid arguments before output/network.
-The test uses no Cloudflare credentials and is run by
-`.github/workflows/pm-stack-tests.yml` (`17 7 * * *` daily 07:17 UTC plus
-`workflow_dispatch`, 5–20 min per-job timeouts; see
-[doc/fleet-schedule-registry.md](../../doc/fleet-schedule-registry.md)).
+The test uses no Cloudflare credentials and is run by `pm-stack-tests.yml`.
 
 `python3 -I pm-stack/scripts/tier-drill-evaluate.test.py`
 

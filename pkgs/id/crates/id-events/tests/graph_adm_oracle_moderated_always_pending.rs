@@ -2,8 +2,6 @@
 //!
 //! Refs #10192
 
-#![expect(clippy::expect_used)]
-
 use std::collections::BTreeSet;
 
 use id_core::graph::append_list::{AdmissionOutcome, AttributeSubmission, PendingId};
@@ -33,10 +31,7 @@ fn moderated_mode_queues_admin_until_explicit_approval() {
     };
 
     let outcome = adm.submit(sub, policy).expect("submit succeeds");
-    assert_eq!(
-        outcome,
-        AdmissionOutcome::Pending(PendingId::from("sub-mod-1"))
-    );
+    assert_eq!(outcome, AdmissionOutcome::Pending(PendingId::from("sub-mod-1")));
     assert!(adm.accepted().is_empty());
     assert_eq!(adm.pending().len(), 1);
 }

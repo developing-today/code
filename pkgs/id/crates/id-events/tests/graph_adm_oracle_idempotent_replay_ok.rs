@@ -2,8 +2,6 @@
 //!
 //! Refs #10192
 
-#![expect(clippy::expect_used)]
-
 use std::collections::BTreeSet;
 
 use id_core::graph::append_list::{AdmissionOutcome, AttributeSubmission, PendingId};
@@ -40,8 +38,7 @@ fn identical_replay_does_not_duplicate_accepted_or_pending() {
         signature_valid: true,
     };
     assert_eq!(
-        adm.submit(accepted_sub.clone(), open_policy.clone())
-            .expect("first"),
+        adm.submit(accepted_sub.clone(), open_policy.clone()).expect("first"),
         AdmissionOutcome::Accepted
     );
     assert_eq!(
@@ -58,8 +55,7 @@ fn identical_replay_does_not_duplicate_accepted_or_pending() {
         signature_valid: true,
     };
     assert_eq!(
-        adm.submit(pending_sub.clone(), mod_policy.clone())
-            .expect("first"),
+        adm.submit(pending_sub.clone(), mod_policy.clone()).expect("first"),
         AdmissionOutcome::Pending(PendingId::from("sub-p"))
     );
     assert_eq!(

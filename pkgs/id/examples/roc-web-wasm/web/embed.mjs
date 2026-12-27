@@ -1,8 +1,7 @@
 /**
  * Embeddable `<roc-wasm-app>` custom element, fail-closed capability bridge
  * (`CapBridge`), and persistent live session pool (`WasmSessionPool`) for
- * `roc-web-wasm` (driving the `web_*` ABI v1 and `web_wants`/`web_update`
- * capability protocol specified in `../ABI.md`).
+ * `roc-web-wasm`.
  *
  * Safe to import in Node.js (without `HTMLElement` or `customElements`) as well
  * as browsers. All DOM construction uses `createElement` / `textContent` only.
@@ -446,12 +445,10 @@ export class CapBridge {
    */
   static parseCapsAttribute(attr) {
     if (attr === null || attr === undefined) return ["layout.self"];
-    const raw = safeString(attr, "");
-    if (hasControlChars(raw)) return ["layout.self"];
-    const trimmed = raw.trim();
+    const trimmed = safeString(attr, "").trim();
     if (!trimmed) return ["layout.self"];
     const parts = trimmed
-      .split(/[ ,]+/)
+      .split(/[\s,]+/)
       .map((s) => s.trim())
       .filter((s) => s.length > 0 && !hasControlChars(s));
     return parts.length > 0 ? Array.from(new Set(parts)) : ["layout.self"];
@@ -2208,15 +2205,6 @@ export function createRocWasmAppElementClass(
       if (this.#state !== "ready" || !this.#sessionId || !this.#pool.has(this.#sessionId)) {
         return;
       }
-      const target = /** @type {Element | null | undefined} */ (event?.target);
-      if (
-        target &&
-        typeof target.closest === "function" &&
-        target.closest("input, textarea, select, button, [contenteditable='true']")
-      ) {
-        if (this.mode === "embed") event?.stopPropagation?.();
-        return;
-      }
       const encoded = encodeKeyEvent(event);
       if (encoded === null) return;
       event?.preventDefault?.();
@@ -2291,7 +2279,7 @@ export function createRocWasmAppElementClass(
             height: box.height ?? 0,
           });
           if (this.#state === "ready") {
-            this.render({ preserveFormState: true });
+            this.render();
           }
         }
       });
@@ -2473,17 +2461,14 @@ export function createRocWasmAppElementClass(
     }
 
     /** Render the current session view into the Shadow DOM stage. */
-    render(options = undefined) {
+    render() {
       this.#ensureShadow();
       const sid = this.#sessionId;
       if (!sid || !this.#pool.has(sid) || !this.#stage) return null;
       const rawView = this.#pool.getView(sid, this.#configuredDims());
-      const safeOptions = options !== null && typeof options === "object" ? options : {};
       return renderSurface(this.#stage, rawView, {
-        preserveFormState: safeOptions.preserveFormState === true,
         onInput: (input) => this.sendInput(input, 1),
         onAction: (action) => this.sendInput(safeString(action, ""), 1),
-        onFormSubmit: (payload) => this.sendInput(JSON.stringify(payload), 1),
       });
     }
 

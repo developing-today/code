@@ -22,8 +22,6 @@ categories = ["command-line-utilities", "network-programming"]
 resolver = "3"
 members = [
   "crates/id-core",
-  "crates/id-wire",
-  "crates/id-pcap",
   "crates/id-config",
   "crates/id-caps",
   "crates/id-store",
@@ -40,7 +38,6 @@ members = [
   "crates/id-tui-shell",
   "crates/id-cli",
   "crates/id-import-notion",
-  "crates/id-import-local",
   "crates/id-import-atproto",
   "crates/id-client",
   "crates/id-android-remote",
@@ -54,10 +51,6 @@ members = [
   "crates/id-platform-gemini",
   "crates/id-bridge-irc",
   "crates/id-transport-nats",
-  "examples/flock-rapier-replay",
-  "examples/flock-avian",
-  "examples/flock-comparison",
-  "examples/flock-component",
 ]
 # The vendored crates stay OUT of the workspace: as path dependencies inside
 # this directory Cargo would otherwise treat them as members, and a member's
@@ -86,7 +79,6 @@ default-members = [
   "crates/id-transport-nats",
   "crates/id-cli",
   "crates/id-import-notion",
-  "crates/id-import-local",
   "crates/id-import-atproto",
   "crates/id-pg",
   "crates/id-grants",
@@ -222,7 +214,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "json", "rustls"] }
 tempfile = "3"
-tigerbeetle = { version = "=0.18.2", optional = true }
+tigerbeetle = { version = "=0.18.0", optional = true }
 tokio = { version = "1", features = ["full"] }
 # TOML parser for the server config (P2.9).
 toml = "1"
@@ -264,7 +256,7 @@ webpki-roots = "1"
 # #3808): required in every build variant, not only `world`/`web`.
 sha2 = "0.11"
 # Durable board receipt adapter in src/boards/receipts.rs.
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 # HMAC-SHA512 for the Seitan V2 invite ID and Ed25519 seed (P6.1, src/seitan/derive.rs). Already in the lock.
 # scrypt for the Seitan V2 stretch (P6.1). Already in the lock as a transitive dependency.
 # wasmtime moved to id-worlds in step 5b of the crate split (#4408):
@@ -306,7 +298,7 @@ rcgen = "0.14"
 # The CLI integration tests drive an SSH client against the world SSH
 # server; the server side (and its russh) lives in id-worlds since
 # step 5c, so the facade keeps russh for its tests only.
-russh = "=0.66.2"
+russh = "=0.66.1"
 proptest = "1.12"
 # Interop vectors for the canonical CBOR of event headers. Dev only.
 dcbor = "=0.25.2"
@@ -386,14 +378,11 @@ unused_qualifications = "warn"
 # unused_imports = "deny"
 
 [lints.clippy]
-# Correctness lints indicate likely bugs: they stay at deny even
-# though the broader groups warn (workspace audit, #25105).
-correctness = { level = "deny", priority = -1 }
 # Enable standard lint groups
-all = { level = "warn", priority = -2 }
-pedantic = { level = "warn", priority = -2 }
-nursery = { level = "warn", priority = -2 }
-cargo = { level = "warn", priority = -2 }
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+nursery = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
 
 # Deny critical issues - these indicate bugs or serious problems
 # Test modules should add: #[allow(clippy::unwrap_used, clippy::expect_used)]
@@ -472,10 +461,6 @@ incremental = true
 [profile.release]
 # Optimize for size and speed
 opt-level = 3
-# Explicit (#27331): release wraps on integer overflow while
-# tests panic; profile.ci-check inherits this, so release-shaped
-# tests wrap exactly like production.
-overflow-checks = false
 lto = "thin"
 codegen-units = 1
 strip = true

@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use id_events::attestation::{CLAIM_KIND, GENESIS_KIND, GenesisAgreement, ResultClaim, player_id};
+use id_events::attestation::{
+    CLAIM_KIND, GENESIS_KIND, GenesisAgreement, ResultClaim, player_id,
+};
 use p2panda_core::{Hash, SigningKey};
 
 fn key(seed: u8) -> SigningKey {

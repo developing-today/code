@@ -29,7 +29,6 @@ impl WorldCommand {
             Self::RevokeAuthorized { .. } => "RevokeAuthorized",
             Self::ParticipantId { .. } => "ParticipantId",
             Self::AuthorizeScope { .. } => "AuthorizeScope",
-            Self::BlobPut { .. } => "BlobPut",
             Self::BindAuthorKey { .. } => "BindAuthorKey",
             Self::Chat { .. } => "Chat",
             Self::Input { .. } => "Input",
@@ -186,15 +185,6 @@ pub(crate) enum WorldCommand {
         required: WorldScopes,
         reply: oneshot::Sender<Result<u64>>,
     },
-    /// Store a bounded content-addressed blob on behalf of a joined session.
-    BlobPut {
-        token: JoinCapability,
-        hash: String,
-        data_base64: String,
-        session_id: SessionId,
-        caller_account: Option<String>,
-        reply: oneshot::Sender<Result<(String, usize)>>,
-    },
     Chat {
         token: JoinCapability,
         text: String,
@@ -225,7 +215,11 @@ pub(crate) enum WorldCommand {
         reply: oneshot::Sender<Result<WorldEvent>>,
     },
     ExportEntity {
-        dispatch: crate::world::ExportDispatchPermit,
+        handoff_id: String,
+        entity_ref: String,
+        source_region: String,
+        target_region: String,
+        prior_owner_epoch: u64,
         reply: oneshot::Sender<Result<HandoffTransferState>>,
     },
     ImportEntity {
@@ -295,11 +289,10 @@ pub(crate) enum WorldCommand {
         sequence: u64,
         reply: oneshot::Sender<Result<EventPage>>,
     },
-    // The committed event stays with its listener. Revalidate once
-    // per delivery, without putting the payload on the actor queue.
     ProjectEvent {
         token: JoinCapability,
-        reply: oneshot::Sender<Result<WorldScopes>>,
+        event: WorldEvent,
+        reply: oneshot::Sender<Result<Option<WorldEvent>>>,
     },
     View {
         token: JoinCapability,
@@ -367,7 +360,6 @@ pub(crate) enum WorldCommand {
         /// Authenticated account for attribution of guest fuel during delivery.
         caller_account: Option<String>,
         result: id_core::world_presentation::FormResult,
-        attempt: Option<FormSubmissionAttempt>,
         reply: oneshot::Sender<Result<FormSubmissionStatus>>,
     },
     /// Admin: change the granted capability set.

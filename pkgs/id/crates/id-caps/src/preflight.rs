@@ -27,17 +27,15 @@
 //! apps with #18744's scan and runs this checker over the three real
 //! sides.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use crate::cap_agreement::{
     PreflightRefusal, SessionAgreementError, SessionCapabilityAgreement, remediate_shortfall,
     specialization_refusals,
 };
 use crate::cap_expr::{
-    CapRequirementsDoc, EvalContext, EvalOutcome, NarrowedCapGrant, ParamVal,
-    collect_referenced_caps, evaluate_requirements,
+    CapRequirementsDoc, EvalContext, EvalOutcome, collect_referenced_caps, evaluate_requirements,
 };
-use crate::cap_profile::{CapName, CapProfileError, TypedCapProfile};
 use crate::platform_declaration::{PlatformDeclaration, SignedPlatformDeclaration};
 use crate::platform_performance::{
     PerformanceBudgetStatus, SignedPlatformPerformanceEvidence, assess_update_budget,
@@ -56,25 +54,6 @@ pub struct DeclaredSide {
     pub capabilities: BTreeSet<String>,
     /// Platform components the app declares it needs.
     pub components: BTreeSet<String>,
-}
-
-impl DeclaredSide {
-    /// Build the declared side from a typed capability profile (#26114):
-    /// every name was checked against the provider registry at parse
-    /// time, so a misspelled capability can never reach pre-flight as a
-    /// silent disagreement. Components stay plain names; they are not
-    /// capabilities and have no registry.
-    #[must_use]
-    pub fn from_typed_profile(profile: &TypedCapProfile, components: BTreeSet<String>) -> Self {
-        Self {
-            capabilities: profile
-                .names()
-                .iter()
-                .map(|name| name.as_str().to_owned())
-                .collect(),
-            components,
-        }
-    }
 }
 
 /// The scanned side: what the app's code actually reaches.
@@ -101,16 +80,6 @@ impl ScannedSide {
             certified: scan.certified(),
         }
     }
-
-    /// The scanned names as checked [`CapName`]s (#26114). A scanned
-    /// name outside the provider registry is an error naming it as
-    /// written, not a pre-flight disagreement against every side.
-    pub fn typed_capabilities(&self) -> Result<BTreeSet<CapName>, CapProfileError> {
-        self.capabilities
-            .iter()
-            .map(|name| CapName::parse(name))
-            .collect()
-    }
 }
 
 /// The offered side: what the platform declares it provides.
@@ -124,24 +93,6 @@ pub struct OfferedSide {
     pub capabilities: BTreeSet<String>,
     /// Components the platform provides.
     pub components: BTreeSet<String>,
-}
-
-impl OfferedSide {
-    /// Build the offered side from checked capability names (#26114),
-    /// for platforms that state their offer in typed form.
-    #[must_use]
-    pub fn from_cap_names(
-        capabilities: impl IntoIterator<Item = CapName>,
-        components: BTreeSet<String>,
-    ) -> Self {
-        Self {
-            capabilities: capabilities
-                .into_iter()
-                .map(|name| name.as_str().to_owned())
-                .collect(),
-            components,
-        }
-    }
 }
 
 impl From<&PlatformDeclaration> for OfferedSide {
@@ -220,49 +171,32 @@ pub struct Disagreement {
 ///
 /// These notices neither grant authority nor block execution. Consumers should
 /// display them before consent, separately from compatibility disagreements.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompoundDisclosure {
     /// Scoped file access and outbound HTTP compose in the same capability set.
     /// This does not assert cross-world/per-user scope or unrestricted HTTP.
     ScopedFsPlusHttp,
-    /// A granted per-user filesystem scope composes with HTTP access.
-    /// The hosts are taken from the effective narrowed HTTP grant.
-    UserScopedFsPlusHttp { http_hosts: Vec<String> },
 }
 
 impl CompoundDisclosure {
     /// Stable disclosure identifier; not a capability grant or denial code.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub const fn code(self) -> &'static str {
         match self {
             Self::ScopedFsPlusHttp => "compound.exfiltration.scoped_fs_plus_http",
-            Self::UserScopedFsPlusHttp { .. } => "compound.exfiltration.user_fs_plus_http",
         }
     }
 
-    /// Explicit text suitable for a pre-connect notice, including the
-    /// effective HTTP hosts for an elevated per-user scope.
+    /// Explicit text suitable for a pre-connect notice. Parameter-specific
+    /// scopes/hosts and elevated per-user consent remain the caller's concern.
     #[must_use]
-    pub fn message(&self) -> String {
+    pub const fn message(self) -> &'static str {
         match self {
             Self::ScopedFsPlusHttp => {
                 "This app combines fs.scoped file access with outbound http.fetch requests. \
                  Scoped file contents can be sent to allowed HTTP destinations, including \
                  in GET query parameters, subject to granted filesystem and HTTP restrictions. \
                  This is a disclosure, not exfiltration prevention."
-                    .to_owned()
-            }
-            Self::UserScopedFsPlusHttp { http_hosts } => {
-                let destinations = if http_hosts.is_empty() {
-                    "the destinations allowed by the effective HTTP grant".to_owned()
-                } else {
-                    http_hosts.join(", ")
-                };
-                format!(
-                    "This app can read your cross-world personal folder and make outbound HTTP requests to {destinations}. \
-                     Scoped file contents can be sent to those destinations, including in GET query parameters. \
-                     This elevated disclosure does not prevent exfiltration."
-                )
             }
         }
     }
@@ -274,22 +208,6 @@ fn compound_disclosures(caps: &BTreeSet<String>) -> Vec<CompoundDisclosure> {
     } else {
         Vec::new()
     }
-}
-
-fn compound_disclosures_for_grants(
-    grants: &BTreeMap<String, NarrowedCapGrant>,
-) -> Vec<CompoundDisclosure> {
-    let (Some(fs), Some(http)) = (grants.get("fs.scoped"), grants.get("http.fetch")) else {
-        return Vec::new();
-    };
-    if !matches!(fs.params.get("scope"), Some(ParamVal::Str(scope)) if scope == "per-user") {
-        return vec![CompoundDisclosure::ScopedFsPlusHttp];
-    }
-    let http_hosts = match http.params.get("allow") {
-        Some(ParamVal::StrList(hosts)) => hosts.clone(),
-        _ => Vec::new(),
-    };
-    vec![CompoundDisclosure::UserScopedFsPlusHttp { http_hosts }]
 }
 
 /// The outcome of a pre-flight check: every disagreement found, in
@@ -611,7 +529,9 @@ pub fn preflight_with_expr(
     };
 
     let disclosures = match &outcome {
-        EvalOutcome::Satisfied { granted, .. } => compound_disclosures_for_grants(granted),
+        EvalOutcome::Satisfied { granted, .. } => {
+            compound_disclosures(&granted.keys().cloned().collect())
+        }
         EvalOutcome::Unsatisfied { .. } => Vec::new(),
     };
 
@@ -1082,137 +1002,6 @@ mod tests {
     }
 
     #[test]
-    fn per_user_fs_http_notice_elevates_with_granted_hosts_only() {
-        use crate::cap_expr::{CapExpr, CapOfferSet, ParamVal};
-        use crate::world_caps::{CATALOG_ENTRIES, ProviderManifest, ProviderRegistry};
-
-        static ENTRIES: [ProviderManifest; 2] = [
-            ProviderManifest {
-                name: "fs.scoped",
-                ..CATALOG_ENTRIES[0]
-            },
-            ProviderManifest {
-                name: "http.fetch",
-                ..CATALOG_ENTRIES[0]
-            },
-        ];
-        let registry = ProviderRegistry::new(&ENTRIES);
-        let hosts = vec![
-            "api.weather.gov:443".to_owned(),
-            "maps.example.test".to_owned(),
-        ];
-        let offered_hosts = hosts
-            .iter()
-            .cloned()
-            .chain(std::iter::once("unrequested.example".to_owned()))
-            .collect();
-        let offered = CapOfferSet::from_names(["fs.scoped", "http.fetch"])
-            .with_param("fs.scoped", "scope", ParamVal::Str("per-user".to_owned()))
-            .with_param("http.fetch", "allow", ParamVal::StrList(offered_hosts));
-        let denied = BTreeSet::new();
-        let ctx = EvalContext {
-            registry: &registry,
-            host_ceiling: &offered,
-            client_offers: &offered,
-            user_denied: &denied,
-            release_digest: "compound-user-scope-test",
-        };
-        let mut doc = CapRequirementsDoc {
-            schema_version: 1,
-            required: CapExpr::AllOf(vec![
-                CapExpr::atom_with_params(
-                    "fs.scoped",
-                    BTreeMap::from([("scope".to_owned(), ParamVal::Str("per-user".to_owned()))]),
-                ),
-                CapExpr::atom_with_params(
-                    "http.fetch",
-                    BTreeMap::from([("allow".to_owned(), ParamVal::StrList(hosts.clone()))]),
-                ),
-            ]),
-            optional: vec![],
-        };
-        let report = preflight_with_expr(&doc, &scanned(&["fs.scoped", "http.fetch"], true), &ctx);
-
-        // Oracle: only the actual narrowed per-user + HTTP grants receive the
-        // elevated code and the exact hosts retained in the effective grants.
-        assert!(report.passes());
-        assert_eq!(report.disclosures.len(), 1);
-        assert_eq!(
-            report.disclosures[0].code(),
-            "compound.exfiltration.user_fs_plus_http"
-        );
-        for host in &hosts {
-            assert!(report.disclosures[0].message().contains(host));
-        }
-        assert!(
-            !report.disclosures[0]
-                .message()
-                .contains("unrequested.example")
-        );
-
-        // The default per-world-user scope composes with HTTP without a
-        // cross-world personal-data elevation.
-        doc.required = CapExpr::AllOf(vec![
-            CapExpr::atom_with_params(
-                "fs.scoped",
-                BTreeMap::from([(
-                    "scope".to_owned(),
-                    ParamVal::Str("per-world-user".to_owned()),
-                )]),
-            ),
-            CapExpr::atom_with_params(
-                "http.fetch",
-                BTreeMap::from([("allow".to_owned(), ParamVal::StrList(hosts.clone()))]),
-            ),
-        ]);
-        let standard =
-            preflight_with_expr(&doc, &scanned(&["fs.scoped", "http.fetch"], true), &ctx);
-        assert!(standard.passes());
-        assert_eq!(standard.disclosures.len(), 1);
-        assert_eq!(
-            standard.disclosures[0].code(),
-            "compound.exfiltration.scoped_fs_plus_http"
-        );
-        assert!(
-            !standard.disclosures[0]
-                .message()
-                .contains("api.weather.gov")
-        );
-
-        // An unselected per-user alternative is not a granted capability and
-        // therefore does not raise the notice level.
-        doc.required = CapExpr::Prefer(vec![
-            CapExpr::AllOf(vec![
-                CapExpr::atom_with_params(
-                    "fs.scoped",
-                    BTreeMap::from([(
-                        "scope".to_owned(),
-                        ParamVal::Str("per-world-user".to_owned()),
-                    )]),
-                ),
-                CapExpr::atom_with_params(
-                    "http.fetch",
-                    BTreeMap::from([("allow".to_owned(), ParamVal::StrList(hosts.clone()))]),
-                ),
-            ]),
-            CapExpr::AllOf(vec![
-                CapExpr::atom_with_params(
-                    "fs.scoped",
-                    BTreeMap::from([("scope".to_owned(), ParamVal::Str("per-user".to_owned()))]),
-                ),
-                CapExpr::atom_with_params(
-                    "http.fetch",
-                    BTreeMap::from([("allow".to_owned(), ParamVal::StrList(hosts))]),
-                ),
-            ]),
-        ]);
-        let unselected_user =
-            preflight_with_expr(&doc, &scanned(&["fs.scoped", "http.fetch"], true), &ctx);
-        assert!(unselected_user.passes());
-        assert_eq!(unselected_user.disclosures, standard.disclosures);
-    }
-
-    #[test]
     fn matching_sides_pass_with_no_disagreements() {
         let report = preflight(
             &declared(&["chat.say"], &["tls-server"]),
@@ -1398,43 +1187,6 @@ mod tests {
         "chip8",
     ];
 
-    /// The file system, plus a stand-in for each generated module that a
-    /// plain checkout lacks. `id-sprites/Gallery.roc` is produced by
-    /// `ensure-gallery.sh` during app builds and is git-ignored, so a
-    /// fresh `cargo test` would fail to resolve `import Gallery` in
-    /// `Sprites.roc`. The stand-in has the same members as the generated
-    /// catalogue and, like it, is plain data that uses no capability, so
-    /// the scan reaches the same verdict. A real generated file wins.
-    struct StarterSources;
-
-    const GALLERY_STUB: &str = r#"# Test stand-in for the generated id-sprites catalogue.
-Gallery := {}.{
-    names : List(Str)
-    names = []
-    themes : List(Str)
-    themes = []
-    palette : Str -> List(Str)
-    palette = |_theme| []
-    ansi : Str -> List(U8)
-    ansi = |_theme| []
-    for_slot : Str -> List(Str)
-    for_slot = |_slot| []
-    by_hash : Str -> Str
-    by_hash = |_digest| ""
-    lookup : Str -> Try({ slot : Str, hash : Str, width : U64, height : U64, frames : List({ ms : U64, data : Str }) }, [Missing])
-    lookup = |_name| Err(Missing)
-}
-"#;
-
-    impl crate::used_caps::RocSources for StarterSources {
-        fn read(&self, path: &std::path::Path) -> Option<String> {
-            std::fs::read_to_string(path).ok().or_else(|| {
-                path.ends_with("packages/id-sprites/Gallery.roc")
-                    .then(|| GALLERY_STUB.to_owned())
-            })
-        }
-    }
-
     /// The declared side of one starter app, read from its manifest:
     /// the `[platforms] permissions` list is the app's stated
     /// capability requirement (see `id-cli`'s `app_manifest`); the
@@ -1495,7 +1247,7 @@ Gallery := {}.{
     fn starter_apps_fixture_acceptance() {
         use crate::declaration::ProviderIdentity;
         use crate::platform_declaration::gemini_platform_declaration;
-        use crate::used_caps::derive_used_caps;
+        use crate::used_caps::{FsSources, derive_used_caps};
         use ed25519_dalek::SigningKey;
 
         let apps_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
@@ -1509,7 +1261,7 @@ Gallery := {}.{
         for app in STARTER_APPS {
             let app_dir = apps_dir.join(app);
             let entry = app_dir.join("program/main.roc");
-            let scan = derive_used_caps(&StarterSources, &entry, None)
+            let scan = derive_used_caps(&FsSources, &entry, None)
                 .unwrap_or_else(|error| panic!("{app}: scan failed: {error:?}"));
             assert!(scan.certified(), "{app}: scan not certified");
             let declared = starter_declared(&app_dir);
@@ -1564,7 +1316,7 @@ Gallery := {}.{
     fn starter_apps_fixture_acceptance_roc_world() {
         use crate::declaration::ProviderIdentity;
         use crate::platform_declaration::roc_world_platform_declaration;
-        use crate::used_caps::derive_used_caps;
+        use crate::used_caps::{FsSources, derive_used_caps};
         use ed25519_dalek::SigningKey;
 
         let apps_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps");
@@ -1578,7 +1330,7 @@ Gallery := {}.{
         for app in STARTER_APPS {
             let app_dir = apps_dir.join(app);
             let entry = app_dir.join("program/main.roc");
-            let scan = derive_used_caps(&StarterSources, &entry, None)
+            let scan = derive_used_caps(&FsSources, &entry, None)
                 .unwrap_or_else(|error| panic!("{app}: scan failed: {error:?}"));
             assert!(scan.certified(), "{app}: scan not certified");
             let declared = starter_declared(&app_dir);
@@ -1594,22 +1346,6 @@ Gallery := {}.{
                 report.disagreements
             );
         }
-    }
-
-    // Oracle: paddle-ball's certified scan must equal its app.toml permission set.
-    #[test]
-    fn paddle_ball_interpolated_subscription_matches_manifest() {
-        use crate::used_caps::derive_used_caps;
-
-        let app_dir =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/paddle-ball");
-        let entry = app_dir.join("program/main.roc");
-        let scan = derive_used_caps(&StarterSources, &entry, None)
-            .unwrap_or_else(|error| panic!("paddle-ball: scan failed: {error:?}"));
-        assert!(scan.certified(), "paddle-ball: scan not certified");
-        let declared = starter_declared(&app_dir);
-        let scanned = ScannedSide::from_used_caps(&scan);
-        assert_eq!(declared.capabilities, scanned.capabilities);
     }
 
     /// The tiny platform of the Platform Development chapter's
@@ -1722,46 +1458,6 @@ Gallery := {}.{
                 .disagreements
                 .iter()
                 .any(|d| d.kind == DisagreementKind::ScanUncertified)
-        );
-    }
-
-    #[test]
-    fn typed_profile_builds_declared_side_without_raw_strings() {
-        let profile = TypedCapProfile::parse_toml(
-            "schema_version = 1\nrequired = { op = \"all_of\", items = [{ cap = \"time.now\" }, { cap = \"http.fetch\" }] }\n",
-        )
-        .unwrap();
-        let side =
-            DeclaredSide::from_typed_profile(&profile, BTreeSet::from(["screen".to_owned()]));
-        assert_eq!(
-            side.capabilities,
-            BTreeSet::from(["http.fetch".to_owned(), "time.now".to_owned()])
-        );
-        assert_eq!(side.components, BTreeSet::from(["screen".to_owned()]));
-        let offered = OfferedSide::from_cap_names(
-            [
-                CapName::parse("time.now").unwrap(),
-                CapName::parse("http.fetch").unwrap(),
-            ],
-            BTreeSet::from(["screen".to_owned()]),
-        );
-        let report = preflight(&side, &scanned(&["time.now", "http.fetch"], true), &offered);
-        assert!(report.passes(), "{:?}", report.disagreements);
-    }
-
-    #[test]
-    fn scanned_typo_is_a_typed_error_not_a_disagreement() {
-        let scan = scanned(&["time.now", "time.nwo"], true);
-        assert_eq!(
-            scan.typed_capabilities(),
-            Err(CapProfileError::UnknownCapability {
-                name: "time.nwo".to_owned()
-            })
-        );
-        let clean = scanned(&["time.now"], true);
-        assert_eq!(
-            clean.typed_capabilities().unwrap(),
-            BTreeSet::from([CapName::parse("time.now").unwrap()])
         );
     }
 }

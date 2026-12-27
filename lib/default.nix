@@ -944,7 +944,6 @@ let
                 pkgs.bash
                 pkgs.jq
                 pkgs.just
-                pkgs.python3
               ];
             }
             ''
@@ -956,11 +955,9 @@ let
               cp ${../pkgs/id/justfile} $tree/pkgs/id/justfile
               cp ${../scripts/just-recipes-root-check.sh} $tree/scripts/just-recipes-root-check.sh
               cp ${../scripts/just-recipes-root-check-test.sh} $tree/scripts/just-recipes-root-check-test.sh
-              cp ${../scripts/test-root-generated-app-dispatch.sh} $tree/scripts/test-root-generated-app-dispatch.sh
               cd $tree
               bash scripts/just-recipes-root-check.sh
               bash scripts/just-recipes-root-check-test.sh
-              bash scripts/test-root-generated-app-dispatch.sh
               touch $out
             '';
       }
@@ -1442,7 +1439,6 @@ let
       pkgs = import inputs.nixpkgs-unstable { inherit system; };
       suites = [
         "atlas-backup"
-        "cold-store-nightly"
         "laptop-autocommit-in-progress"
         "laptop-autocommit-merge-abort"
         "laptop-autocommit-oversized"

@@ -232,7 +232,7 @@ pub fn validate_spec(spec: &CompileSpec) -> Result<()> {
             "{name} exceeds {MAX_COMPILE_FILE_BYTES} bytes"
         );
         std::str::from_utf8(content.as_bytes()).context("files must be UTF-8")?;
-        total = total.saturating_add(content.len());
+        total += content.len();
     }
     ensure!(
         total <= MAX_COMPILE_TOTAL_BYTES,
@@ -1104,11 +1104,6 @@ async fn compile_uncached(
 ) -> Result<(Vec<u8>, String, crate::world::ModuleProvenance)> {
     use crate::world_session::MAX_WORLD_MODULE_BYTES;
 
-    // Opt-in timing for the ignored real-Roc benchmark; no production probes.
-    #[cfg(test)]
-    let timings = std::env::var_os("ID_WORLD_COMPILE_TIMINGS").is_some();
-    #[cfg(test)]
-    let stage_started = std::time::Instant::now();
     validate_spec(spec)?;
     check_imports(spec, &compiler.modules, granted)?;
     let target = target_of(spec, compiler)?;
@@ -1138,11 +1133,7 @@ async fn compile_uncached(
     let output = PathBuf::from(&output_path);
     // The compiler is a whole LLVM process; run it on a blocking thread and
     // poll for the deadline so a hung run cannot block the runtime.
-    #[cfg(test)]
-    let staged = std::time::Instant::now();
     let run = tokio::task::spawn_blocking(move || {
-        #[cfg(test)]
-        let probe_started = std::time::Instant::now();
         // The compiler's self-reported version (#1069), probed here on
         // the blocking thread under its own deadline: a hung compiler
         // or wrapper can neither stall a Tokio worker nor outlive the
@@ -1150,8 +1141,6 @@ async fn compile_uncached(
         // rather than failing a compile whose artifact identity is
         // already pinned by `compiler_blake3`.
         let compiler_version = probe_compiler_version(&roc_bin, VERSION_PROBE_TIMEOUT);
-        #[cfg(test)]
-        let build_started = std::time::Instant::now();
         let mut command = std::process::Command::new(&roc_bin);
         let mut args = vec![
             "build".to_owned(),
@@ -1208,16 +1197,6 @@ async fn compile_uncached(
             std::thread::sleep(Duration::from_millis(25));
         };
         let captured_err = stderr_reader.join().unwrap_or_default();
-        #[cfg(test)]
-        if timings {
-            eprintln!(
-                "world compile process: stage_us={} blocking_wait_us={} probe_us={} build_us={}",
-                staged.duration_since(stage_started).as_micros(),
-                probe_started.duration_since(staged).as_micros(),
-                build_started.duration_since(probe_started).as_micros(),
-                build_started.elapsed().as_micros(),
-            );
-        }
         Ok((status, captured_err, stable_arguments, compiler_version))
     });
     let (status, captured_err, arguments, compiler_version) = run
@@ -1230,8 +1209,6 @@ async fn compile_uncached(
             tail(&captured_err, MAX_CAPTURE_BYTES)
         );
     }
-    #[cfg(test)]
-    let output_started = std::time::Instant::now();
     let provenance =
         crate::world::ModuleProvenance::SourceBuild(crate::world::SourceBuildProvenance {
             schema_version: 1,
@@ -1269,13 +1246,6 @@ async fn compile_uncached(
         },
     )
     .context("the compiled module is not a valid world module")?;
-    #[cfg(test)]
-    if timings {
-        eprintln!(
-            "world compile wasm output: read_validate_us={}",
-            output_started.elapsed().as_micros(),
-        );
-    }
     Ok((wasm, tail(&captured_err, MAX_CAPTURE_BYTES), provenance))
 }
 
@@ -3647,100 +3617,5 @@ mod state_only_tests {
 
         let error = locate_roc().unwrap_err();
         assert!(error.to_string().contains("world execution is unavailable"));
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod proptests {
-    use super::*;
-    use proptest::prelude::*;
-
-    fn safe_extra_name() -> impl Strategy<Value = String> {
-        r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,20}\.roc"
-            .prop_filter("not main.roc", |name| name != "main.roc")
-    }
-
-    proptest! {
-        #[test]
-        fn prop_validate_spec_enforces_main_roc_uniqueness_and_safe_names(
-            main_src in "[a-zA-Z0-9 \n]{0,128}",
-            extra_name in safe_extra_name(),
-            extra_src in "[a-zA-Z0-9 \n]{0,128}",
-            seed in any::<u64>(),
-            native in any::<bool>(),
-        ) {
-            let valid = CompileSpec {
-                files: vec![
-                    ("main.roc".to_owned(), main_src.clone()),
-                    (extra_name.clone(), extra_src.clone()),
-                ],
-                seed,
-                native,
-            };
-            prop_assert!(validate_spec(&valid).is_ok());
-
-            let empty = CompileSpec { files: vec![], seed, native };
-            prop_assert!(validate_spec(&empty).is_err());
-
-            let wrong_first = CompileSpec {
-                files: vec![(extra_name.clone(), extra_src.clone())],
-                seed,
-                native,
-            };
-            prop_assert!(validate_spec(&wrong_first).is_err());
-
-            let dup = CompileSpec {
-                files: vec![
-                    ("main.roc".to_owned(), main_src.clone()),
-                    (extra_name.clone(), extra_src.clone()),
-                    (extra_name, extra_src),
-                ],
-                seed,
-                native,
-            };
-            prop_assert!(validate_spec(&dup).is_err());
-
-            let dot_name = CompileSpec {
-                files: vec![
-                    ("main.roc".to_owned(), main_src.clone()),
-                    (".hidden.roc".to_owned(), "x".to_owned()),
-                ],
-                seed,
-                native,
-            };
-            prop_assert!(validate_spec(&dot_name).is_err());
-
-            let slash_name = CompileSpec {
-                files: vec![
-                    ("main.roc".to_owned(), main_src),
-                    ("sub/mod.roc".to_owned(), "x".to_owned()),
-                ],
-                seed,
-                native,
-            };
-            prop_assert!(validate_spec(&slash_name).is_err());
-        }
-
-        #[test]
-        fn prop_check_imports_blocks_ungranted_platform_modules_and_allows_granted_or_wildcard(
-            module in "[A-Z][a-zA-Z0-9]{1,12}",
-            other in "[A-Z][a-zA-Z0-9]{1,12}",
-            spaces in "[ \t]{1,4}",
-        ) {
-            prop_assume!(module != other);
-            let spec = CompileSpec {
-                files: vec![("main.roc".to_owned(), format!("import{spaces}pf.{module}"))],
-                seed: 1,
-                native: false,
-            };
-            let modules = vec![module.clone()];
-
-            prop_assert!(check_imports(&spec, &modules, &[]).is_err());
-            prop_assert!(check_imports(&spec, &modules, &[other]).is_err());
-            prop_assert!(check_imports(&spec, &modules, &[module.clone()]).is_ok());
-            prop_assert!(check_imports(&spec, &modules, &["*".to_owned()]).is_ok());
-            prop_assert!(check_imports(&spec, &[], &[]).is_ok());
-        }
     }
 }

@@ -39,21 +39,10 @@ fn signature_preimage_matches_exact_domain_framed_layout() {
 
     let mut expected = Vec::new();
     expected.extend_from_slice(SIGNATURE_DOMAIN_PREFIX);
-    expected.extend_from_slice(&u32::try_from(body.domain.len()).unwrap().to_be_bytes());
+    expected.extend_from_slice(&(body.domain.len() as u32).to_be_bytes());
     expected.extend_from_slice(body.domain.as_bytes());
     expected.extend_from_slice(&body_bytes);
 
     assert_eq!(preimage, expected);
-    let _ = (
-        BODY_VERSION,
-        MAX_LABEL_BYTES,
-        Value::Null,
-        EnvelopeError::BadKey,
-        IdShapeError::DigestMismatch,
-        EnvelopeId::from_content_id,
-        LogicalGraphId::new,
-        ContentId::of_bytes,
-        ProfileDispatch::default,
-        Envelope::decode,
-    );
+    let _ = (BODY_VERSION, MAX_LABEL_BYTES, Value::Null, EnvelopeError::BadKey, IdShapeError::DigestMismatch, EnvelopeId::from_content_id, LogicalGraphId::new, ContentId::of_bytes, ProfileDispatch::default, Envelope::decode);
 }

@@ -1,13 +1,7 @@
 //! Zero-hook bare pipeline commit oracle for SyncAdmission
 //! (P-ING-02, issue #10192).
 
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    dead_code,
-    unused_imports
-)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code, unused_imports)]
 
 mod common;
 
@@ -158,16 +152,9 @@ fn bare_pipeline_with_no_hooks_commits_cleanly() {
             &env,
             &context("alice", TENANT_A),
             1000,
-        )
-        .unwrap();
+        ).unwrap();
     match res {
-        SyncAdmissionOutcome::Committed {
-            annotations,
-            pending_outbox,
-            follow_ups,
-            policy_epoch,
-            ..
-        } => {
+        SyncAdmissionOutcome::Committed { annotations, pending_outbox, follow_ups, policy_epoch, .. } => {
             assert!(annotations.is_empty());
             assert!(pending_outbox.is_empty());
             assert!(follow_ups.is_empty());

@@ -10,7 +10,6 @@ import re
 import secrets
 import sqlite3
 import subprocess
-import tempfile
 import time
 
 SCHEMA = """
@@ -23,16 +22,10 @@ CREATE VIRTUAL TABLE chunks_fts USING fts5(text);
 
 
 def index_documents(path, documents):
-    """Index visible text once, retaining each publication in the reader's projection."""
-    representatives = {}
-    occurrences = {}
+    """Chunk IDs are temporary. Session IDs bind each hit back to its source revision."""
     with contextlib.closing(sqlite3.connect(path)) as db:
         db.executescript(SCHEMA)
-        # The representative is a transport detail. Choose it independently
-        # of ingestion order, after the caller has applied reader policy.
-        for doc in sorted(documents, key=lambda d: (
-            d["source"]["source_id"], d["source"]["revision_id"], d["provenance_id"]
-        )):
+        for cid, doc in enumerate(documents, start=1):
             sid = doc["provenance_id"]
             text = doc["text"]
             db.execute(
@@ -42,29 +35,25 @@ def index_documents(path, documents):
                 "INSERT INTO messages VALUES (?,?,?,?)", (sid, sid, "user", text)
             )
             db.execute(
+                "INSERT INTO chunks VALUES (?,?,0,?,?,?)",
+                (
+                    cid,
+                    sid,
+                    text,
+                    hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                    "shareable",
+                ),
+            )
+            db.execute(
                 "INSERT INTO session_labels VALUES (?,?,?,?,?,?,?,?)",
                 (sid, "id", "note", "[]", "[]", "shareable", "high", "1.0"),
             )
-            # Exact text is the local grouping key. Keep this fixture's
-            # SHA-256 convention, without salting or changing Atlas identity.
-            representative = representatives.setdefault(text, sid)
-            occurrences.setdefault(representative, []).append(sid)
-            if sid != representative:
-                continue
-            cid = len(representatives)
-            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-            db.execute(
-                "INSERT INTO chunks VALUES (?,?,0,?,?,?)",
-                (cid, sid, text, digest, "shareable"),
-            )
             db.execute("INSERT INTO chunks_fts (rowid,text) VALUES (?,?)", (cid, text))
         db.commit()
-    return occurrences
 
 
 class Atlas:
-    def __init__(self, port, token, occurrences):
-        self.occurrences = occurrences
+    def __init__(self, port, token):
         self.port = port
         self.token = token
 
@@ -107,17 +96,13 @@ class Atlas:
             or page.get("effective_corpora")
         ):
             raise ValueError("unexpected Atlas result scope or incomplete page")
-        return [
-            publication
-            for row in page["results"]
-            for publication in self.occurrences[row["session_id"]]
-        ]
+        return [row["session_id"] for row in page["results"]]
 
 
 @contextlib.contextmanager
 def running_atlas(binary, directory, documents):
     database = directory / "notebook.db"
-    occurrences = index_documents(database, documents)
+    index_documents(database, documents)
     token = secrets.token_urlsafe(32)
     config = directory / "atlas.json"
     with open(
@@ -161,7 +146,7 @@ def running_atlas(binary, directory, documents):
                 re.MULTILINE,
             )
             if match:
-                client = Atlas(int(match[1]), token, occurrences)
+                client = Atlas(int(match[1]), token)
                 client.request("GET", "/health")
                 break
             time.sleep(0.1)
@@ -175,35 +160,3 @@ def running_atlas(binary, directory, documents):
         except subprocess.TimeoutExpired:
             child.kill()
             child.wait()
-
-
-class SessionAtlas:
-    """One physical reader projection, owned by the serial HTTPServer."""
-
-    def __init__(self, binary, directory):
-        self.binary = binary
-        self.directory = directory
-        self.stack = contextlib.ExitStack()
-        self.key = None
-        self.client = None
-
-    def close(self):
-        self.key = self.client = None
-        self.stack.close()
-
-    def search(self, query, reader, generation, documents):
-        # Include exact visible content and permissions, even for an unchanged epoch.
-        key = json.dumps([reader, generation, documents], sort_keys=True)
-        if self.key != key:
-            self.close()
-            if not documents:
-                return []
-            with contextlib.ExitStack() as pending:
-                work = pending.enter_context(tempfile.TemporaryDirectory(dir=self.directory))
-                client = pending.enter_context(
-                    running_atlas(self.binary, Path(work), documents)
-                )
-                self.stack = pending.pop_all()
-                self.client = client
-                self.key = key
-        return self.client.search(query)

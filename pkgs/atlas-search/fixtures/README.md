@@ -110,8 +110,3 @@ matches only a JSON element exactly equal to it. For ordinary values the
 params are identical to the recorded ones; `tests/parity.rs` normalizes the
 `ESCAPE` suffix before comparing SQL text. The Python `Filters` is
 unchanged and has the same wildcard bug; fixing it is a separate follow-up.
-
-## Scheduled verification & fleet registry
-
-- **Parity test workflow:** [`.github/workflows/atlas-search-pr.yml`](../../../.github/workflows/atlas-search-pr.yml) runs on a daily `17 7 * * *` (`07:17 UTC`) schedule and `workflow_dispatch` (`atlas-search` job, `30 min` timeout, running `cargo +1.99.1 test --manifest-path pkgs/atlas-search/Cargo.toml -p atlas-core --all-targets --features lancedb --locked`, which exercises `tests/parity.rs` against these fixtures).
-- **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

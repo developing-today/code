@@ -23,8 +23,7 @@ fn charge_resolution_and_world_storage_quotas() {
         mode: ChargeMode::Caller,
     };
     assert_eq!(
-        resolve_charge_account("world-a", &caller_cfg, Some("creator-1"), Some("caller-1"))
-            .unwrap(),
+        resolve_charge_account("world-a", &caller_cfg, Some("creator-1"), Some("caller-1")).unwrap(),
         "caller-1"
     );
 
@@ -33,8 +32,7 @@ fn charge_resolution_and_world_storage_quotas() {
         mode: ChargeMode::Creator,
     };
     assert_eq!(
-        resolve_charge_account("world-a", &creator_cfg, Some("creator-1"), Some("caller-1"))
-            .unwrap(),
+        resolve_charge_account("world-a", &creator_cfg, Some("creator-1"), Some("caller-1")).unwrap(),
         "creator-1"
     );
     assert!(resolve_charge_account("world-a", &creator_cfg, None, Some("caller-1")).is_err());

@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use id::composition::{
@@ -22,10 +22,8 @@ use id::composition::{
     compiled_workspace_crate_versions, compute_manifest_hash,
 };
 
-fn id_bin() -> PathBuf {
-    std::env::var_os("CARGO_BIN_EXE_id")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_id")))
+const fn id_bin() -> &'static str {
+    env!("CARGO_BIN_EXE_id")
 }
 
 fn manifest_dir() -> &'static Path {

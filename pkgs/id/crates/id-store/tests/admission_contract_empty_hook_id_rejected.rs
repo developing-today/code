@@ -28,13 +28,7 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn signed_env(
-    domain: &str,
-    signer: &str,
-    k: &SigningKey,
-    tenant: &str,
-    payload: Vec<u8>,
-) -> Envelope {
+fn signed_env(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -89,10 +83,8 @@ fn invalid_hook_ids_rejected_as_invalid_label() {
         Err(LifecycleRejection::InvalidLabel { .. })
     ));
     assert!(matches!(
-        HookId::new(
-            "hook
-id"
-        ),
+        HookId::new("hook
+id"),
         Err(LifecycleRejection::InvalidLabel { .. })
     ));
 }

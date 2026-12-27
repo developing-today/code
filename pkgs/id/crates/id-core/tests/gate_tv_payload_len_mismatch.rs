@@ -22,13 +22,7 @@ fn key(seed: u8) -> SigningKey {
 }
 
 #[allow(dead_code)]
-fn envelope(
-    domain: &str,
-    signer: &str,
-    k: &SigningKey,
-    tenant: &str,
-    payload: Vec<u8>,
-) -> Envelope {
+fn envelope(domain: &str, signer: &str, k: &SigningKey, tenant: &str, payload: Vec<u8>) -> Envelope {
     let body = Body {
         domain: domain.to_owned(),
         context: tenant.to_owned(),
@@ -57,7 +51,7 @@ fn dir_alice() -> StaticSignerDirectory {
 }
 
 #[test]
-fn payload_length_mismatch_refused_as_payload() {
+fn payload_length_mismatch_refused_as_malformed() {
     let gate = AdmissionGate::new(
         GatePolicy::admitting([DOMAIN.to_owned()]),
         StaticSignerDirectory::new(),
@@ -69,6 +63,6 @@ fn payload_length_mismatch_refused_as_payload() {
     let err = gate
         .admit_transport_verified(&env, &ctx("peer-1", TENANT_A))
         .unwrap_err();
-    assert!(matches!(err, AdmissionRejection::Payload(_)));
-    assert_eq!(err.class(), "payload");
+    assert!(matches!(err, AdmissionRejection::Malformed(_)));
+    assert_eq!(err.class(), "malformed");
 }

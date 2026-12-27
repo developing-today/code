@@ -28,18 +28,14 @@
 //! **Trust posture, stated plainly.** A live op's record bytes are
 //! verified before they are stored: the bytes must hash to the CID
 //! the op names, so content is bound to its CID exactly as in slices
-//! 1 and 4. [`LiveFollow::apply_event`] does *not* verify the commit
-//! signature or check the op against the MST — that is a *light* path
-//! in the same sense as the PDS light reads ([`crate::pds`]): timely,
-//! CID-checked, and periodically anchored by a verified snapshot.
-//! For firehose frames, [`LiveFollow::apply_verified_frame`] (in
-//! [`crate::live_verify`]) adds the stronger check: given the
-//! account's signing key, the commit's signature must verify and each
-//! op must agree with the signed MST, proved by the nodes the frame's
-//! CAR slice carries. Neither path proves that a relay delivered
-//! every op of a commit, so a mirror that needs that claim re-runs a
-//! full ingest, whose `rev` monotonicity check will refuse to roll
-//! back past anything the follow accepted.
+//! 1 and 4. What live follow does *not* do is verify the commit
+//! signature or reconstruct the MST for each diff — that is the full
+//! CAR ingest's job, and a mirror that needs the stronger claim
+//! re-runs a full ingest, whose `rev` monotonicity check will refuse
+//! to roll back past anything the follow accepted. Live follow is
+//! therefore a *light* path in the same sense as the PDS light reads
+//! ([`crate::pds`]): timely, CID-checked, and periodically anchored
+//! by a verified snapshot.
 //!
 //! **Transport stays injected.** This crate does no network I/O, so
 //! there is no websocket client here: [`subscribe_repos_url`] and
@@ -376,7 +372,6 @@ fn parse_firehose_commit(body: &Value) -> Result<LiveEvent> {
         Some(bytes) if !bytes.is_empty() => Some(CarArchive::read(bytes)?),
         _ => None,
     };
-    let block_map = car.as_ref().map(|archive| archive.block_map());
     let mut ops = Vec::new();
     if let Some(ops_value) = body.get("ops") {
         let ops_array = match ops_value {
@@ -410,8 +405,8 @@ fn parse_firehose_commit(body: &Value) -> Result<LiveEvent> {
                         .map_err(|e| Error::Live(format!("commit op has bad `cid`: {e}")))?,
                 ),
             };
-            let record_bytes = match (cid, &block_map) {
-                (Some(cid), Some(block_map)) => block_map.get(&cid).map(|bytes| bytes.to_vec()),
+            let record_bytes = match (cid, &car) {
+                (Some(cid), Some(car)) => car.block(&cid).map(<[u8]>::to_vec),
                 _ => None,
             };
             ops.push(RepoOp {
@@ -1261,87 +1256,6 @@ mod tests {
         frame
     }
 
-    /// Oracle: a multi-block CAR frame resolves each operation's bytes by
-    /// CID through the frame's block index; an absent CID has no record bytes.
-    #[test]
-    fn firehose_commit_frame_resolves_multiple_ops_from_indexed_blocks() {
-        let first = record_value("first indexed record");
-        let second = record_value("second indexed record");
-        let unrelated = record_value("not referenced by an operation");
-        let first_bytes = first.encode_canonical().unwrap();
-        let second_bytes = second.encode_canonical().unwrap();
-        let unrelated_bytes = unrelated.encode_canonical().unwrap();
-        let first_cid = Cid::for_bytes(&first_bytes);
-        let second_cid = Cid::for_bytes(&second_bytes);
-        let unrelated_cid = Cid::for_bytes(&unrelated_bytes);
-        let missing_cid = Cid::for_bytes(b"missing record block");
-        let car_bytes = CarArchive::write(
-            &[first_cid],
-            &[
-                (first_cid, first_bytes.clone()),
-                (second_cid, second_bytes.clone()),
-                (unrelated_cid, unrelated_bytes),
-            ],
-        )
-        .unwrap();
-        let op = |action: &str, rkey: &str, cid: Cid| {
-            Value::Map(vec![
-                ("action".to_string(), Value::Text(action.to_string())),
-                (
-                    "path".to_string(),
-                    Value::Text(format!("app.bsky.feed.post/{rkey}")),
-                ),
-                ("cid".to_string(), Value::Link(cid)),
-            ])
-        };
-        let body = Value::Map(vec![
-            ("seq".to_string(), Value::Int(44)),
-            ("rebase".to_string(), Value::Bool(false)),
-            ("tooBig".to_string(), Value::Bool(false)),
-            ("repo".to_string(), Value::Text(DID.to_string())),
-            (
-                "commit".to_string(),
-                Value::Link(Cid::for_bytes(b"the commit block")),
-            ),
-            ("rev".to_string(), Value::Text(REV1.to_string())),
-            ("since".to_string(), Value::Null),
-            ("blocks".to_string(), Value::Bytes(car_bytes)),
-            (
-                "ops".to_string(),
-                Value::Array(vec![
-                    op("create", "first", first_cid),
-                    op("create", "second", second_cid),
-                    op("create", "missing", missing_cid),
-                ]),
-            ),
-            (
-                "time".to_string(),
-                Value::Text("2026-11-30T00:00:00.000Z".to_string()),
-            ),
-        ]);
-        let header = Value::Map(vec![
-            ("op".to_string(), Value::Int(1)),
-            ("t".to_string(), Value::Text("#commit".to_string())),
-        ]);
-        let mut frame = header.encode_canonical().unwrap();
-        frame.extend_from_slice(&body.encode_canonical().unwrap());
-
-        let event = parse_firehose_frame(&frame).unwrap();
-        assert_eq!(event.ops.len(), 3);
-        assert_eq!(event.ops[0].cid, Some(first_cid));
-        assert_eq!(
-            event.ops[0].record_bytes.as_deref(),
-            Some(first_bytes.as_slice())
-        );
-        assert_eq!(event.ops[1].cid, Some(second_cid));
-        assert_eq!(
-            event.ops[1].record_bytes.as_deref(),
-            Some(second_bytes.as_slice())
-        );
-        assert_eq!(event.ops[2].cid, Some(missing_cid));
-        assert_eq!(event.ops[2].record_bytes, None);
-    }
-
     /// Oracle: a firehose `#commit` frame parses — ops recovered with
     /// their record bytes from the CAR slice — and applies into the
     /// store; the follow's resume cursor is the frame's seq, and a
@@ -1466,9 +1380,15 @@ mod tests {
 
         // Invocation one, seeded from the snapshot's rev alone.
         let mut first = LiveFollow::new(DID, Some(REV1.to_string()), None);
-        let delete_a =
-            parse_jetstream_event(&jetstream_commit_at(DID, REV2, "delete", "A", None, 2_000))
-                .unwrap();
+        let delete_a = parse_jetstream_event(&jetstream_commit_at(
+            DID,
+            REV2,
+            "delete",
+            "A",
+            None,
+            2_000,
+        ))
+        .unwrap();
         assert_eq!(first.apply_event(&mut store, &delete_a).unwrap().deleted, 1);
         let recreate_a = parse_jetstream_event(&jetstream_commit_at(
             DID,
@@ -1501,9 +1421,15 @@ mod tests {
                 duplicate: true,
             }
         );
-        let restamped =
-            parse_jetstream_event(&jetstream_commit_at(DID, REV2, "delete", "A", None, 3_000))
-                .unwrap();
+        let restamped = parse_jetstream_event(&jetstream_commit_at(
+            DID,
+            REV2,
+            "delete",
+            "A",
+            None,
+            3_000,
+        ))
+        .unwrap();
         assert!(matches!(
             second.apply_event(&mut store, &restamped),
             Err(Error::RevRegression { .. })
@@ -1534,8 +1460,8 @@ mod tests {
         let mut second = LiveFollow::resume(DID, None, Some(first.progress()));
         assert_eq!(second.resume_cursor(), Some(42));
         assert!(second.apply_event(&mut store, &create).is_err());
-        let delete =
-            parse_firehose_frame(&firehose_commit_frame(REV2, 43, "delete", "rec1", None)).unwrap();
+        let delete = parse_firehose_frame(&firehose_commit_frame(REV2, 43, "delete", "rec1", None))
+            .unwrap();
         assert_eq!(second.apply_event(&mut store, &delete).unwrap().deleted, 1);
         assert_eq!(second.resume_cursor(), Some(43));
 

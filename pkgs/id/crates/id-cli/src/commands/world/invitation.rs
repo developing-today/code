@@ -6,7 +6,6 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::net::SocketAddr;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -16,64 +15,8 @@ use serde::{Deserialize, Serialize};
 
 const PREFIX: &str = "id://ticket/";
 const LEGACY_PREFIX: &str = "idworld:invite:v1:";
-/// Release expectations carried by a ticket. These must still be
-/// checked against the signed release on the connected stream.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TicketRelease {
-    /// Program content hash.
-    pub module_hash: String,
-    /// Signed manifest identity.
-    pub release_identity: String,
-    /// Publisher public key.
-    pub publisher: String,
-}
-
-/// Validated connection data, shared by the command-line and full-screen
-/// clients. Deliberately omit Debug because the capability grants access.
-#[allow(missing_debug_implementations)]
-pub struct TicketTarget {
-    /// Authenticated Iroh endpoint to dial.
-    pub node: String,
-    /// Exact named world to route each frame to.
-    pub world: String,
-    /// Bearer secret for this participant.
-    pub capability: String,
-    /// Direct connection hints, after applying explicit overrides.
-    pub addrs: Vec<SocketAddr>,
-    /// Untrusted release expectations to compare with the verified proof.
-    pub release: TicketRelease,
-}
-
-impl TicketTarget {
-    /// Maximum byte length of the canonical or legacy ticket text.
-    pub const MAX_TEXT_BYTES: usize = 16 * 1024;
-
-    /// Decode the same ticket the line-oriented client accepts.
-    ///
-    /// # Errors
-    ///
-    /// Returns a fixed message when a field or the encoding is invalid.
-    pub fn decode(text: &str, addrs: &[SocketAddr]) -> Result<Self, &'static str> {
-        validate_endpoint_hints(addrs)?;
-        let invite = WorldInvitation::decode(text)?;
-        let addrs = invite.connection_hints(addrs).to_vec();
-        Ok(Self {
-            node: invite.node,
-            world: invite.world,
-            capability: invite.capability,
-            addrs,
-            release: TicketRelease {
-                module_hash: invite.module_hash,
-                release_identity: invite.release_identity,
-                publisher: invite.publisher,
-            },
-        })
-    }
-}
-
-const MAX_TEXT_BYTES: usize = TicketTarget::MAX_TEXT_BYTES;
+const MAX_TEXT_BYTES: usize = 16 * 1024;
 const MAX_CAPABILITY_BYTES: usize = 8 * 1024;
-const MAX_ENDPOINT_HINTS: usize = 16;
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -85,8 +28,6 @@ pub(super) struct WorldInvitation {
     pub(super) module_hash: String,
     pub(super) release_identity: String,
     pub(super) publisher: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) endpoint_hints: Vec<SocketAddr>,
 }
 
 impl WorldInvitation {
@@ -106,26 +47,9 @@ impl WorldInvitation {
             module_hash,
             release_identity,
             publisher,
-            endpoint_hints: Vec::new(),
         };
         invitation.validate()?;
         Ok(invitation)
-    }
-
-    pub(super) fn with_endpoint_hints(mut self, endpoint_hints: Vec<SocketAddr>) -> Self {
-        self.endpoint_hints = endpoint_hints;
-        self
-    }
-
-    pub(super) fn connection_hints<'a>(
-        &'a self,
-        explicit_hints: &'a [SocketAddr],
-    ) -> &'a [SocketAddr] {
-        if explicit_hints.is_empty() {
-            &self.endpoint_hints
-        } else {
-            explicit_hints
-        }
     }
 
     pub(super) fn encode(&self) -> Result<String, &'static str> {
@@ -163,7 +87,6 @@ impl WorldInvitation {
     }
 
     fn validate(&self) -> Result<(), &'static str> {
-        validate_endpoint_hints(&self.endpoint_hints)?;
         if self.version != 1 {
             return Err("unsupported invitation version");
         }
@@ -176,7 +99,7 @@ impl WorldInvitation {
         if id_worlds::world_hub::validate_world_name(&self.world).is_err() {
             return Err("invitation must name one valid world");
         }
-        if self.capability.trim().is_empty()
+        if self.capability.is_empty()
             || self.capability.len() > MAX_CAPABILITY_BYTES
             || self.capability.chars().any(char::is_control)
         {
@@ -184,13 +107,6 @@ impl WorldInvitation {
         }
         Ok(())
     }
-}
-
-pub(super) fn validate_endpoint_hints(endpoint_hints: &[SocketAddr]) -> Result<(), &'static str> {
-    if endpoint_hints.len() > MAX_ENDPOINT_HINTS {
-        return Err("an invitation can contain at most 16 endpoint address hints");
-    }
-    Ok(())
 }
 
 fn is_hex_id(value: &str) -> bool {
@@ -219,31 +135,9 @@ pub(super) fn write_qr_svg(path: &Path, invitation: &str) -> Result<()> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use std::net::{Ipv4Addr, SocketAddr};
-
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 
     use super::WorldInvitation;
-
-    /// Oracle: the actual share codec supplies all terminal fields, and
-    /// an explicit target address replaces the ticket's transport hints.
-    #[test]
-    fn ticket_target_uses_the_share_codec_and_cli_address_precedence() {
-        let direct = SocketAddr::from((Ipv4Addr::LOCALHOST, 4242));
-        let explicit = SocketAddr::from((Ipv4Addr::LOCALHOST, 5151));
-        let invite = invitation().with_endpoint_hints(vec![direct]);
-        let uri = invite.encode().unwrap();
-        let target = super::TicketTarget::decode(&uri, &[]).unwrap();
-        assert_eq!(target.node, invite.node);
-        assert_eq!(target.world, invite.world);
-        assert_eq!(target.capability, invite.capability);
-        assert_eq!(target.addrs, [direct]);
-        assert_eq!(target.release.publisher, invite.publisher);
-        assert_eq!(target.release.module_hash, invite.module_hash);
-        assert_eq!(target.release.release_identity, invite.release_identity);
-        let other = super::TicketTarget::decode(&uri, &[explicit]).unwrap();
-        assert_eq!(other.addrs, [explicit]);
-    }
 
     fn invitation() -> WorldInvitation {
         WorldInvitation::new(
@@ -287,60 +181,6 @@ mod tests {
             URL_SAFE_NO_PAD.encode(serde_json::to_vec(&original).unwrap())
         );
         assert!(WorldInvitation::decode(&legacy).unwrap() == original);
-    }
-
-    #[test]
-    fn ticket_roundtrip_preserves_explicit_endpoint_address_hints() {
-        // Oracle: the v1 JSON envelope roundtrip preserves numeric socket
-        // hints exactly, including IPv6 bracket notation.
-        let mut value = serde_json::to_value(invitation()).unwrap();
-        value["endpoint_hints"] = serde_json::json!(["127.0.0.1:17001", "[::1]:17002"]);
-        let payload = data_encoding::BASE32_NOPAD.encode(&serde_json::to_vec(&value).unwrap());
-        let decoded = WorldInvitation::decode(&format!("id://ticket/{payload}")).unwrap();
-        let roundtrip = serde_json::to_value(decoded).unwrap();
-        assert_eq!(
-            roundtrip["endpoint_hints"],
-            serde_json::json!(["127.0.0.1:17001", "[::1]:17002"])
-        );
-    }
-
-    #[test]
-    fn explicit_join_hints_override_the_ticket_hints() {
-        // Oracle: user-supplied CLI hints keep precedence; absent CLI hints
-        // fall back to the addresses the inviter explicitly placed in ticket.
-        let ticket_hints = vec!["127.0.0.1:17001".parse().unwrap()];
-        let invitation = invitation().with_endpoint_hints(ticket_hints.clone());
-        assert_eq!(invitation.connection_hints(&[]), ticket_hints);
-
-        let explicit = vec!["127.0.0.1:17002".parse().unwrap()];
-        assert_eq!(invitation.connection_hints(&explicit), explicit);
-    }
-
-    #[test]
-    fn invitation_refuses_more_than_sixteen_endpoint_hints() {
-        // Oracle: the ticket's serialized address set is bounded before use.
-        let address: SocketAddr = "127.0.0.1:17001".parse().unwrap();
-        let too_many = vec![address; super::MAX_ENDPOINT_HINTS + 1];
-        assert_eq!(
-            super::validate_endpoint_hints(&too_many),
-            Err("an invitation can contain at most 16 endpoint address hints")
-        );
-        assert!(invitation().with_endpoint_hints(too_many).encode().is_err());
-    }
-
-    proptest::proptest! {
-        #[test]
-        fn ticket_roundtrip_preserves_ipv4_endpoint_hints(
-            octets in proptest::prelude::any::<[u8; 4]>(),
-            port in 1u16..=u16::MAX,
-        ) {
-            // Oracle: the invitation serializer roundtrip preserves every
-            // generated IPv4 socket address exactly.
-            let address = SocketAddr::from((Ipv4Addr::from(octets), port));
-            let original = invitation().with_endpoint_hints(vec![address]);
-            let decoded = WorldInvitation::decode(&original.encode().unwrap()).unwrap();
-            proptest::prop_assert_eq!(decoded.endpoint_hints, vec![address]);
-        }
     }
 
     proptest::proptest! {
@@ -459,26 +299,5 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    #[test]
-    fn whitespace_capability_and_excess_override_hints_are_refused() {
-        assert!(
-            WorldInvitation::new(
-                "11".repeat(32),
-                "arena".to_owned(),
-                "   ".to_owned(),
-                "22".repeat(32),
-                "33".repeat(32),
-                "44".repeat(32),
-            )
-            .is_err()
-        );
-
-        let encoded = invitation().encode().unwrap();
-        let too_many: Vec<SocketAddr> = (0..17)
-            .map(|i| SocketAddr::from(([127, 0, 0, 1], 4000 + i)))
-            .collect();
-        assert!(super::TicketTarget::decode(&encoded, &too_many).is_err());
     }
 }
