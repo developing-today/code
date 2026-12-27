@@ -43,7 +43,17 @@ partitioned from the broker):
 
 ## Commands
 
-- `fleet actions exec start --repo OWNER/REPO --timeout S
+For `start` and `once`, an explicit `--repo` pins the workflow host.
+The default workflow for `--target-repo developing-today/code` runs on
+`developing-today/fleet`. Other targets, a custom workflow name or an
+explicit workflow ref default to `dezren39/fleet`. A rejected dispatch
+ends the attempt on that host. There is no retry under another identity.
+
+Automatic reuse requires the same host, workflow, target checkout,
+workflow and target refs, broker, task context and log visibility.
+Use an explicit handle for a session recorded before scope tracking.
+
+- `fleet actions exec start [--repo OWNER/REPO] --timeout S
 [--max-lifespan S] [--workflow FILE] [--ref R]
 [--target-repo OWNER/REPO] [--context TEXT] [--hide-logs]
 [--detach] [--broker-url URL]` — open, claim
@@ -51,7 +61,7 @@ partitioned from the broker):
   verbs are not live the session proceeds on the singular path
   and the output names it via `placement_path`), dispatch, bind,
   print the handoff, then attach unless `--detach`. `--repo` is
-  the workflow host repo (default `dezren39/fleet`); sessions are
+  the workflow host repo; sessions are
   recorded in the local store under the state dir so the
   portable form resolves later.
 - `fleet actions exec run <ref> [--timeout S] -- <command...>` —
@@ -62,7 +72,7 @@ OWNER/REPO] [--lease S] [--max-lifespan S] [--timeout S]
 <command...>` — the one-shot sugar: find a live session for
   `--repo` in the local store or start one (same coordinator
   claim, same handoff), run one command, exit with its code.
-  Defaults: `--repo dezren39/fleet`, `--lease 1800`,
+  Defaults: `--lease 1800`,
   `--max-lifespan 1800`, `--timeout 600`. The session stays open
   for the next `once` unless `--close`.
 - `fleet actions exec attach <ref>` / `watch <ref>` — stream the
