@@ -99,10 +99,60 @@ function validateJob(job, values) {
   return null;
 }
 
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Recover a job's field values from one restored command string (the exact
+ * text a previous submit sent). Returns `{ index, values }` for the first
+ * template that matches whole, or `null`. Only templates naming distinct
+ * fields once are considered, so a value is never guessed from a repeated
+ * slot; a required field that comes back empty disqualifies the template.
+ */
+export function restoredJobValues(job, command) {
+  const text = safeText(command).trim();
+  if (!text) return null;
+  const fields = Array.isArray(job?.fields) ? job.fields : [];
+  const templates = Array.isArray(job?.commands) ? job.commands : [];
+  for (const pieces of templates) {
+    if (!Array.isArray(pieces) || !pieces.length) continue;
+    const seen = [];
+    let source = "^", literalLength = 0, usable = true;
+    for (const piece of pieces) {
+      if (typeof piece === "number") {
+        if (!Number.isInteger(piece) || piece < 0 || piece >= fields.length || seen.includes(piece)) {
+          usable = false;
+          break;
+        }
+        seen.push(piece);
+        source += "([\\s\\S]+?)";
+      } else {
+        const literal = safeText(piece);
+        literalLength += literal.trim().length;
+        source += escapeRegex(literal);
+      }
+    }
+    if (!usable || !literalLength || !seen.length) continue;
+    const match = new RegExp(source + "\\s*$", "s").exec(text);
+    if (!match) continue;
+    const values = fields.map(field => safeText(field?.start));
+    seen.forEach((index, offset) => {
+      values[index] = safeText(match[offset + 1]).trim();
+    });
+    if (values.some((value, index) => !safeText(value).trim() && !fields[index]?.optional)) continue;
+    return { values };
+  }
+  return null;
+}
+
 /**
  * Build one tool's accessible, theme-aware form, or `null` when neither
  * `tools.mjs`, an explicit `options.schema`, nor `semantic-fallback.mjs`
  * describes `id`. `send` receives the generated list of command strings.
+ * The returned root exposes `applyRestored({ command })` and
+ * `clearRestored()` so the player can show a reopened calculation's inputs
+ * instead of unrelated starter values.
  */
 export function createToolForm(id, send, options = {}) {
   const resolved = resolveToolDescriptor(id, { schema: options?.schema });
@@ -274,5 +324,21 @@ export function createToolForm(id, send, options = {}) {
   root.setError = setError;
   root.clearError = () => setError("");
   root.setOutput = setOutput;
+  root.applyRestored = command => {
+    for (let index = 0; index < jobs.length; index++) {
+      const restored = restoredJobValues(jobs[index], command);
+      if (!restored) continue;
+      filled[index] = restored.values;
+      show(index);
+      return true;
+    }
+    return false;
+  };
+  root.clearRestored = () => {
+    filled.forEach((values, index) => {
+      filled[index] = jobs[index].fields.map(field => field.start);
+    });
+    show(current);
+  };
   return root;
 }

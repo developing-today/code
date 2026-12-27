@@ -3942,7 +3942,19 @@ const toolForm = createToolForm(id, list=>{
   if (pad || list.length === 1) list.forEach(typed);
   else sendCommands(list);
 });
-if (toolForm) surface.before(toolForm);
+if (toolForm) {
+  let restoredCommand = calculators.has(id) ? lastCalculation : "";
+  if (!restoredCommand) {
+    try {
+      const records = app.records();
+      if (typeof records?.workspace_export === "string") {
+        restoredCommand = JSON.parse(records.workspace_export)?.command ?? "";
+      }
+    } catch {}
+  }
+  if (restoredCommand) toolForm.applyRestored(restoredCommand);
+  surface.before(toolForm);
+}
 $("pause").onclick = () => {
   if (replayActive) return;
   cancelHold();

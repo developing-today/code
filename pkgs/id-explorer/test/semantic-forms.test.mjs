@@ -10,7 +10,7 @@ import {
   schemaToJobs,
   semanticFallbackTools,
 } from "../player/touch/semantic-fallback.mjs";
-import { createToolForm, fieldType } from "../player/touch/tool-form.mjs";
+import { createToolForm, fieldType, restoredJobValues } from "../player/touch/tool-form.mjs";
 import { jobCommands, tools } from "../player/touch/tools.mjs";
 
 const appsDir = path.resolve(import.meta.dirname, "../../id/apps");
@@ -261,6 +261,38 @@ test("oracle: coffee-brew-ratio validates, submits commands, resets defaults, an
     form.dispatch("submit");
     assert.equal(errorBox.hidden, false);
     assert.equal(errorBox.textContent, "WASM offline");
+  } finally {
+    restore();
+  }
+});
+
+test("oracle: restored commands select the matching job and repopulate only its unambiguous fields", () => {
+  const subnet = resolveToolDescriptor("subnet-cidr");
+  const cidr = restoredJobValues(subnet.jobs[0], "cidr 192.0.2.129/26");
+  assert.deepEqual(cidr, { values: ["192.0.2.129/26"] });
+  assert.equal(restoredJobValues(subnet.jobs[0], "split 192.0.2.0/24 26"), null);
+
+  const wireguard = resolveToolDescriptor("wireguard-planner");
+  const endpoint = restoredJobValues(wireguard.jobs[3], "endpoint laptop vpn.example.com:51820");
+  assert.deepEqual(endpoint, { values: ["laptop", "vpn.example.com:51820"] });
+  assert.equal(restoredJobValues(wireguard.jobs[3], "unrelated laptop vpn.example.com:51820"), null);
+});
+
+test("oracle: createToolForm applies a restored multi-job command and Reset returns to starters", () => {
+  const restore = createFakeDom();
+  try {
+    const sent = [];
+    const root = createToolForm("subnet-cidr", commands => sent.push(commands));
+    root.applyRestored("split 192.0.2.0/24 26");
+    const form = root.querySelector("form");
+    assert.equal(form.querySelectorAll("input")[0].value, "192.0.2.0/24");
+    assert.equal(form.querySelectorAll("input")[1].value, "26");
+    assert.equal([...root.querySelectorAll("button")].find(button => button.textContent === "Split").getAttribute("aria-pressed"), "true");
+    form.dispatch("submit");
+    assert.deepEqual(sent, [["split 192.0.2.0/24 26"]]);
+    root.querySelector(".tool-reset").dispatch("click");
+    assert.equal(form.querySelectorAll("input")[0].value, "192.168.1.0/24");
+    assert.equal(form.querySelectorAll("input")[1].value, "26");
   } finally {
     restore();
   }
