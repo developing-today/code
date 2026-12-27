@@ -72,14 +72,14 @@ function proposalFor(body, caller, unit, policy) {
     Array.isArray(intent.ops) && intent.ops.length > 0 && intent.ops.length <= 64);
   check(intent.caller === caller.account, 403);
   if (caller.role === "admin" && caller.account !== policy.operator)
-    check(intent.ops.every(op => op?.kind === "issuance" && op.actor?.mode === "direct" &&
+    check(intent.ops.every(op => ["issuance", "purchase-issuance"].includes(op?.kind) && op.actor?.mode === "direct" &&
       op.actor.signer === caller.account && op.actor.principal === caller.account), 403);
   for (const op of intent.ops) {
     if (instrument(op?.kind)) {
       check(caller.role === "admin" && op.actor?.mode === "direct" && op.actor.signer === caller.account &&
         op.actor.principal === caller.account && op.actor.capability_id === policy.operator_capability &&
         op.actor.admin_id === (policy.admin_id ?? caller.account), 403);
-    } else if (["issuance", "release", "refund"].includes(op?.kind)) {
+    } else if (["issuance", "purchase-issuance", "release", "refund"].includes(op?.kind)) {
       check(caller.role === "admin", 403);
     }
   }

@@ -5,6 +5,7 @@ import { appPolicy } from "./app-policy.mjs";
 import { publishCheckpoint } from "./checkpoints.mjs";
 import { attest, receiptPolicy, statement, verification } from "./evidence.mjs";
 import { authorityKey, commitment, sign, verifyParties } from "./signing.mjs";
+import { provisionalAdmission } from "./provisional-gate.mjs";
 import { emptyAccount, identifier, LedgerError, publicKey, requireLedger, stage } from "./stage.mjs";
 
 const statements = [
@@ -19,6 +20,8 @@ const statements = [
   "CREATE TABLE IF NOT EXISTS ledger_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS ledger_log (seq INTEGER PRIMARY KEY, hash TEXT NOT NULL, event TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS ledger_tx (id TEXT PRIMARY KEY, data TEXT NOT NULL)",
+  `CREATE UNIQUE INDEX IF NOT EXISTS ledger_purchase_id ON ledger_tx(json_extract(data,'$.ops[0].purchase_id'))
+     WHERE json_extract(data,'$.status')='settled' AND json_extract(data,'$.ops[0].kind')='purchase-issuance'`,
   "CREATE TABLE IF NOT EXISTS ledger_nonce (caller TEXT, nonce TEXT, id TEXT NOT NULL, PRIMARY KEY(caller,nonce))",
   "CREATE TABLE IF NOT EXISTS ledger_submission (submission TEXT PRIMARY KEY, id TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS ledger_reversal (original TEXT PRIMARY KEY, compensation TEXT NOT NULL)",
@@ -179,10 +182,10 @@ export class CurrencyLedger {
     const failed = this.transaction(requestId);
     if (failed) return failed;
     const at = Date.now();
-    let authenticated = false, reason, staged, admission;
+    let authenticated = false, reason, staged, admission, permitted;
     const spent = new Map();
     try {
-      requireLedger(!invalidated, "app-binding-changed");
+      requireLedger(!invalidated, invalidated || "app-binding-changed");
       admission = appPolicy(this.env, this.unit, { proposal }, at);
       requireLedger(admission.policy.authority === this.policy.authority, "authority-changed");
       const usage = await verifyParties(proposal, admission.policy, at);
@@ -197,6 +200,7 @@ export class CurrencyLedger {
         requireLedger(n <= cap, "cumulative-cap");
         spent.set(id, String(n));
       }
+      permitted = provisionalAdmission(this, admission.policy, intent);
       staged = this.stagePayments(intent.ops, at, admission.policy.fees, transactionId);
     } catch (error) {
       if (!(error instanceof LedgerError)) throw error;
@@ -234,7 +238,8 @@ export class CurrencyLedger {
     const committed = this.storage.transactionSync(() => {
       // Signing and scheduling yield. Pin the same active registry heads
       // inside the final write, including app proposals on direct transfers.
-      if (staged && (!admission.current() || staged.addressesCurrent?.() === false)) return false;
+      if (staged && (!admission.current() || staged.addressesCurrent?.() === false)) return "app-binding-changed";
+      if (staged && !permitted()) return "payment-policy-changed";
       if (staged) {
         for (const [id, row] of staged.accounts) this.save("account:" + id, row);
         for (const [id, row] of staged.holds) this.save("hold:" + id, row);
@@ -253,7 +258,7 @@ export class CurrencyLedger {
     });
     // On a race, no write occurred. Keep the serial lane and record the
     // failed authorization without consuming a nonce or spending a cap.
-    if (committed === false) return this.submit(proposal, true);
+    if (typeof committed === "string") return this.submit(proposal, committed);
     return tx;
   }
 

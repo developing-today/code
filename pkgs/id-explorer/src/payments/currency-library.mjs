@@ -1,6 +1,7 @@
 // Private host boundary. Give an isolated app only the methods of .app.
 // The wallet, caller tokens, key custody and confirmation UI stay in host code.
 import { paymentAuthority, paymentTokenHash } from "./authority.mjs";
+import { checkProvisionalCall, provisionalService } from "./provisional-gate.mjs";
 import { appPolicy } from "./app-policy.mjs";
 import { appBinding, checkScope } from "./capability-conditions.mjs";
 import { graphId } from "./evidence.mjs";
@@ -68,6 +69,7 @@ export function createCurrencyLibrary(host) {
       same(base, host.env.LEDGER_UNITS[unit]));
     const live = appPolicy(host.env, unit, { app, account: user });
     const policy = clone(live.policy);
+    provisionalService(host.env, unit, policy);
     if (needsUser) check(publicKey(user) && !policy.disabled_keys?.includes(user) &&
       !Object.hasOwn(policy.apps ?? {}, user));
     if (needsApp) {
@@ -152,6 +154,7 @@ export function createCurrencyLibrary(host) {
       const from = treasury ? app.key : user, to = kind === "charge" ? app.key : req.to;
       check(from !== to && !policy.disabled_keys?.includes(to) &&
         (kind === "charge" || !Object.hasOwn(policy.apps, to)));
+      if (policy.provisional_policy) check(kind === "charge");
       const fee = feeFor(amount, policy.fees);
       if (transfer) {
         check(policy.transferable === true);
@@ -166,6 +169,7 @@ export function createCurrencyLibrary(host) {
       const grant = await access(ctx, from, kind, details);
       const op = { kind, from, ...details, fee, path: app.path, actor: grant.actor };
       const intent = intentFor(req, app, from, op);
+      checkProvisionalCall(host.env, unit, policy, op, intent);
       const signatures = [await appProof(app, "intent", intent)];
       if (grant.approval) {
         check(!treasury);
@@ -226,6 +230,7 @@ export function createCurrencyLibrary(host) {
     const { unit, quote_id, mode } = req;
     check(graphId(quote_id) && ["direct", "delegated"].includes(mode));
     const ctx = await current(unit);
+    check(!ctx.policy.provisional_policy); // Requires an admitted order service.
     const { app, user } = ctx;
     const item = publicQuote(await host.marketplace.resolve({ ...appRef(app), account: user, unit, quote_id }), unit);
     check(item.quote_id === quote_id && req.valid_until <= item.valid_until && user !== item.seller);
@@ -249,6 +254,7 @@ export function createCurrencyLibrary(host) {
     const req = input(request, [...mutation, "order_id"]);
     check(graphId(req.order_id));
     const ctx = await current(req.unit);
+    check(!ctx.policy.provisional_policy);
     const proposal = await propose(ctx, "escrow." + action, req);
     const result = await host.escrow[action](proposal);
     check(graphId(result.request_id));
