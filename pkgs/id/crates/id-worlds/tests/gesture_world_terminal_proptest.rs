@@ -255,7 +255,7 @@ proptest! {
         next in prop::collection::vec("[a-zA-Z0-9 ]{0,20}", 0..12),
     ) {
         let delta = TextDelta::between(&prev, &next);
-        prop_assert_eq!(delta.apply(&prev), next);
+        prop_assert_eq!(delta.apply(&prev), next.clone());
         prop_assert_eq!(delta.line_count, next.len());
         prop_assert_eq!(delta.full, prev.is_empty());
         prop_assert_eq!(delta.is_empty(), delta.changed.is_empty());
