@@ -123,3 +123,24 @@ node pkgs/id/apps/kuromasu/test-web.mjs
   cells to win, checks that 40 more seeded puzzles each have exactly one answer
   and solve, deals new puzzles and tries illegal input, comparing the browser
   build with an independent JavaScript port after every command.
+
+## Manifest & Platforms
+
+- **Manifest (`app.toml`):** `id = "kuromasu"`, `name = "Kuromasu"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`.
+- **Program:** `[program]` `kind = "roc-world"`, `source = "program/"`.
+- **Web interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/kuromasu"`, `wasm_bundle = "web/kuromasu-web.wasm"`.
+- **Platforms:** `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`.
+- **Purity & permissions:** `purity = "pure"`, `permissions = []`; verified against `game/Game.roc:720` (`wants = |_model| "{}"`).
+- **Verification commands (from repo root):**
+  - `nix develop ./pkgs/id --command roc test pkgs/id/apps/kuromasu/game/main.roc` (23 inline `expect` checks in `game/Game.roc`)
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/kuromasu/program/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/kuromasu/web/build.sh`
+  - `nix develop ./pkgs/id --command bash pkgs/id/apps/kuromasu/stdio/build.sh`
+  - `node pkgs/id/apps/kuromasu/test-web.mjs`
+
+## Host ABI & Platform Contracts
+
+- **`program/main.roc` (`roc-world`):** Binds `../../../examples/roc-world/platform.roc` with `program = Game.program` (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`). Built by standalone `program/build.sh` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`) to `program/kuromasu.wasm`.
+- **`web/main.roc` (`roc-web-wasm`):** Binds `../../../examples/roc-web-wasm/platform.roc` with `program = Game.program`. Built by standalone `web/build.sh` to `web/kuromasu-web.wasm`, matching `app.toml` `wasm_bundle`.
+- **`stdio/main.roc` (`roc-stdio`):** Binds `../../../examples/roc-stdio/platform.roc` with `program = Game.stdio_program` (`game/Game.roc:61`). Built by standalone `stdio/build.sh` (`--target=x64musl`) to `stdio/kuromasu-stdio`.
+- **Text-surface adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`):** Hosted through the shared `roc-world` program with `default_surface = "text"` and `line_mode = true`.

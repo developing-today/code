@@ -1,0 +1,88 @@
+# Graph forks in the Explorer catalog
+
+`new GraphForks(authority, trust)` runs inside the authenticated host.
+It stores immutable revisions and signed edges in the account catalog.
+No operation moves a namespace binding. A publishing host must still
+obtain a separate authorized binding for the new graph ID.
+
+## Commit a relationship
+
+Use the existing `signControl` actor signature over
+`id.namespace.control/v1`. Provide the current namespace ID and era,
+actor account, millisecond time, fresh UUIDv4 nonce, operation and
+exact data. Submit the signed command to `await forks.commit(signed,
+{ file, bytes })` with the new graph descriptor and Uint8Array. Original
+objects come from the verified object store. New revisions must have
+fresh graph IDs. Descriptor, length and byte hash must all agree.
+
+| Operation | Signed data |
+| --- | --- |
+| `fork`, `update` | `target`, one-element `parents`, `base` equal to that parent, `classification`, `nominated` |
+| `merge` | The same fields with ordered left and right `parents`, their shared `base`, explicit `resolutions` and the merge engine's `proof` ID |
+| `related` | Existing `source`, `target` and `classification`. Omit the second argument to commit. |
+
+Classification may remain the same or become more restrictive than
+each input and the issuing namespace. Only public revisions may be
+nominated. A public personal edit remains readable without entering
+the ranked candidates. Related posts appear in both directions.
+Neither their presence nor a similarity score establishes ancestry.
+
+The catalog checks the signed command, current actor, namespace,
+authorization, original receipts and exact inputs. It rechecks the
+scope in the transaction that appends the output blocks, relationships
+and record. Duplicate actor nonces and existing targets are refused.
+Each record contains `id`, `signed`, `receipt` and `evidence`. The home
+countersigns commitments to the actor command and to the scoped
+authorization, exact input proof IDs and optional document descriptor.
+Use `await verifyFork(record, trustedHome)` to verify attribution. The
+trusted home is pinned independently of the record. Historical receipts
+cannot authorize further publication.
+
+## Compare, merge and follow
+
+`await forks.view(id, reader)` returns the verified object, its signed
+revision if present, parent IDs, direct child records, related records
+and authorized current and older bindings. The host may compare the
+returned objects using `compareRevisions`. Unsupported comparisons
+stay unavailable. Similarity groups remain a separate review aid.
+
+Call `await forks.preview({ base, left, right, resolutions }, actor)`
+with exact IDs. The base must be reachable along recorded parent
+edges from both heads. Show the base, both sides and unresolved ranges
+before committing. A conflict leaves the output null. A resolved plan
+returns an engine proof and a new object. The catalog recomputes the
+plan from the signed inputs and checks its proof and result at commit.
+
+For text, use `mergeRevisions` as the synchronous `merge` adapter.
+Resolutions carry a conflict ID, a choice of left, right, base or edit,
+and text for an edit. Document heads must have the same descriptor.
+They use only the trusted `documentMerge` adapter provided by #32509.
+That adapter verifies the step history, transforms and changelog proof
+and exposes unresolved step ranges. If it is absent the operation
+fails closed. The catalog never substitutes a line merge for a document.
+
+`await forks.resolve(parent, reader, { pin: childId })` selects an
+authorized direct child exactly. A missing pin cannot fall through.
+Use `{ query }` to follow the policy-ranked child. The result identifies
+the target, signed revision, rule and trace. Save the exact target and
+trace for replay. Following a new winner leaves the old pin intact.
+
+## Trusted host inputs
+
+- `key(actor)` supplies the active Ed25519 key. `ceiling(reader)` and
+  `canRead(id, reader)` check classification and current authorization.
+  `object(id, reader)` returns a verified original with file, bytes,
+  classification, proof ID and optional document ID. Staged output
+  bytes enter only through commit.
+- `authorize(event)` returns the verified graph ID of the authorization
+  for this exact operation, including input rights, author, target,
+  disclosure and any nomination gates. For a non-owner,
+  `scope(event, owner, authorization)` must additionally confirm live
+  membership or delegated scope. These callbacks are synchronous.
+- `bindings(id, reader)` returns verified, reader-scoped rows with
+  namespace, path, binding ID, version string, target and current flag.
+  `rank(query, reader, nominations)` runs the trusted namespace search
+  over those eligible children. It must enforce current publication,
+  executable closure and retraction checks. The catalog rechecks
+  membership, `policy(reader)`, optional `weights(reader, kind)` and the
+  winning binding after the asynchronous ranking call.

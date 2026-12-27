@@ -1,3 +1,4 @@
+import { NamespaceAuthority } from "./namespace-registry.mjs";
 import { LinkedIDs, LINK_RELATIONS, inverseLinkRelation, normalizeLinkNote, validPersonID } from "./linked-ids.mjs";
 import { androidPresenters, GoogleSignInError, validClientId, verifyGoogleClaims } from "./google.mjs";
 import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
@@ -48,6 +49,7 @@ export class PublisherAccounts {
     this.clientId = validClientId(googleClientId) ? googleClientId : null;
     this.onRevoke = typeof onRevoke === "function" ? onRevoke : null;
     this.links = new LinkedIDs(storage);
+    this.namespaces = new NamespaceAuthority(storage);
     this.sql = (query,...params)=>storage.sql.exec(query,...params).toArray();
     this.sql("CREATE TABLE IF NOT EXISTS login_nonce (ticket TEXT PRIMARY KEY, challenge TEXT, flow TEXT, expires INTEGER)");
     this.sql("CREATE TABLE IF NOT EXISTS passkeys (credential TEXT PRIMARY KEY, publisher TEXT UNIQUE, pub BLOB, counter INTEGER)");
@@ -136,19 +138,30 @@ export class PublisherAccounts {
     const token = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-launchpad=([a-f0-9]{64})(?:;|$)/)?.[1];
     return token ? digest(token) : "";
   }
+  async #liveSession(hash) {
+    if (!hash) return null;
+    const load = () => this.sql(`SELECT s.publisher AS root, coalesce(l.peer,s.publisher) AS id, s.expires,
+      EXISTS(SELECT 1 FROM primary_namespaces WHERE actor=s.publisher) AS has_root,
+      l.peer IS NULL OR EXISTS(SELECT 1 FROM primary_namespaces WHERE actor=l.peer) AS has_peer
+      FROM web_sessions s LEFT JOIN active_ids a ON a.hash=s.hash
+      LEFT JOIN id_links l ON l.owner=s.publisher AND l.peer=a.chosen
+      WHERE s.hash=? AND s.expires>?`,hash,Date.now())[0];
+    const row = load();
+    if (!row || (row.has_root && row.has_peer)) return row;
+    // Pre-registry sessions may still be active, including switched IDs.
+    // Enroll only the authenticated principals, without publishing either.
+    if (!row.has_root) await this.namespaces.primary(row.root);
+    if (!row.has_peer) await this.namespaces.primary(row.id);
+    const current = load();
+    return current?.root === row.root && current.id === row.id ? current : null;
+  }
   async actor(request) {
-    const hash = await this.session(request);
-    if (!hash) return guest;
-    const row = this.links.identity(hash);
+    const row = await this.#liveSession(await this.session(request));
     return row ? {id:row.id,root:row.root,switched:row.id!==row.root,admin:false,guest:false} : guest;
   }
   async sessionInfo(request) {
     const hash = await this.session(request);
-    if (!hash) return null;
-    const row = this.sql(`SELECT s.publisher AS root, coalesce(l.peer,s.publisher) AS id, s.expires
-      FROM web_sessions s LEFT JOIN active_ids a ON a.hash=s.hash
-      LEFT JOIN id_links l ON l.owner=s.publisher AND l.peer=a.chosen
-      WHERE s.hash=? AND s.expires>?`,hash,Date.now())[0];
+    const row = await this.#liveSession(hash);
     return row ? {id:row.id,root:row.root,sessionHash:hash,expires:row.expires} : null;
   }
   async handle(request, admit = null, bucket = "") {
@@ -253,6 +266,10 @@ export class PublisherAccounts {
         this.sql("DELETE FROM android_grants WHERE ticket=?",key);
         const active=this.links.identity(row.session);
         if (active?.root!==row.owner || active.id!==row.owner) return changed();
+        await this.namespaces.primary(row.owner);
+        const current = this.links.identity(row.session);
+        if (current?.root !== row.owner || current.id !== row.owner ||
+            (who && this.links.identity(session)?.id !== who.id)) return changed();
         this.capSessions(row.owner);
         this.sql("INSERT INTO web_sessions VALUES(?,?,?)",hash,row.owner,Date.now()+lifetime*1000);
         return reply({id:row.owner},200,{"set-cookie":cookie(token,lifetime)});
@@ -490,6 +507,7 @@ export class PublisherAccounts {
             return reply({ code: "step_up_required", error: "Verify your account before completing this link." }, 409);
           }
         }
+        await this.namespaces.primary(row.device);
         // Revalidate after WebCrypto and consume once, even for racing
         // confirmations. Both existing sessions retain their active IDs.
         if (!direct(session,owner) || !direct(row.browser_hash,row.browser_id) ||
@@ -614,13 +632,15 @@ export class PublisherAccounts {
       const flow = context?.op ?? pending.flow;
       const expected = {response,expectedOrigin:origin,expectedRPID:rpID,
         expectedChallenge:pending.challenge,requireUserVerification:true};
-      let publisher;
+      let publisher, verifiedEmail;
       if (flow === "register") {
         const result = await verifyRegistrationResponse(expected);
         if (!result.verified) throw new Error();
         const c = result.registrationInfo.credential;
-        publisher = "u-"+random();
-        this.sql("INSERT INTO passkeys VALUES(?,?,?,?)",c.id,publisher,c.publicKey.slice().buffer,c.counter);
+        publisher = await this.namespaces.register("u-"+random(), actor => {
+          return this.sql("INSERT INTO passkeys VALUES(?,?,?,?) RETURNING publisher",
+            c.id, actor, c.publicKey.slice().buffer, c.counter)[0].publisher;
+        });
       } else if (flow === "login") {
         const row = this.sql("SELECT * FROM passkeys WHERE credential=?",response.id)[0];
         if (!row) throw new Error();
@@ -640,18 +660,24 @@ export class PublisherAccounts {
           const failure = error instanceof GoogleSignInError ? error : new GoogleSignInError();
           return reply({error:failure.message,code:failure.code},failure.status);
         }
-        publisher = this.links.google(await digest("google:"+claims.sub),()=>"u-"+random());
-        if (claims.email) {
-          this.sql(
-            "INSERT OR REPLACE INTO google_emails(publisher,email,verified,updated_at) VALUES(?,?,1,?)",
-            publisher, claims.email, Date.now(),
-          );
-        }
+        const subject = await digest("google:"+claims.sub);
+        publisher = this.sql("SELECT publisher FROM google_signins WHERE subject=?",subject)[0]?.publisher ??
+          await this.namespaces.register("u-"+random(), actor => this.links.google(subject, () => actor));
+        verifiedEmail = claims.email;
       } else if (flow === "key") {
         await verifyDevice(response,pending.challenge);
         publisher = "u-"+response.id;
       }
       if (!publisher || publisher === guest.id) throw new Error();
+      // Authentication succeeded. Materialize exactly one private primary
+      // before a session or a link approval can expose this account.
+      await this.namespaces.primary(publisher);
+      if (verifiedEmail) {
+        this.sql(
+          "INSERT OR REPLACE INTO google_emails(publisher,email,verified,updated_at) VALUES(?,?,1,?)",
+          publisher, verifiedEmail, Date.now(),
+        );
+      }
       if (context) {
         const active = this.links.identity(session);
         if (!active || active.id!==context.owner || active.root!==context.owner) return changed();

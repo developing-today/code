@@ -106,3 +106,12 @@ build with an independent JavaScript port after every command.
 - **Web WASM bundle:** `web/tangram-web.wasm`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants` returns `"{}"`)
 - **Inline tests:** `game/Game.roc` contains 24 inline `expect` checks executed via `roc test pkgs/id/apps/tangram/game/main.roc`.
+
+## Host ABI & Platform Contracts
+
+This app targets the three canonical Roc platform bindings documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
+
+- **World platform (`program/main.roc`)**: exports `Game.program` for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "text"`, `line_mode = true`).
+- **Web WASM adapter (`web/main.roc`)**: exports `Game.program` for `roc-web-wasm` (`route = "/tangram"`, `mode = "adapter"`, `wasm_bundle = "web/tangram-web.wasm"`).
+- **Stdio host (`stdio/main.roc`)**: exports `Game.stdio_program` for `roc-stdio` line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same text surface).
+- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc` (`wants = |_model| "{}"`; no host capability requests).

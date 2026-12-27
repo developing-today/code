@@ -1,7 +1,9 @@
 // Usage: node pkgs/id/apps/quiet-march/test-web.mjs after building the web target.
 // Oracle: the browser WASM must hide caravan A's sealed plan, resolve a
-// contested bridge by bid, refuse overspending, round-trip a half-sealed
-// snapshot and end the march when a caravan holds the bridge three times.
+// contested bridge by bid (forage refunds included), refuse junk input
+// with zero state change, round-trip a half-sealed snapshot, cap hints
+// with debt, and end the march when a caravan holds the bridge three
+// times.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../../examples/roc-web-wasm/web/runtime.mjs";
@@ -66,6 +68,15 @@ game.update(1, "3 3 0");
 assert.equal(play(game.records()), done, "plans after the end are ignored");
 game.update(1, "reset");
 assert.equal(game.records().round, 1);
+assert.equal(game.records().debt, 1);
+game.update(1, "hint");
+game.update(1, "hint");
+game.update(1, "hint");
+assert.equal(game.records().debt, 4);
+const capped = game.snapshot();
+game.update(1, "hint");
+assert.equal(game.snapshot(), capped, "fourth hint is capped");
+assert.match(game.view(), /ERROR: hint cap reached/);
 console.log(
   "quiet march web WASM: a sealed plan, a bid-won bridge and a three-point win",
 );

@@ -14,7 +14,7 @@
 /// so rows sort by kind, then by value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
-    /// An Iroh endpoint key (the EndpointId of abuse.rs): refuse the peer's
+    /// An Iroh endpoint key (the `EndpointId` of abuse.rs): refuse the peer's
     /// new sessions, blob serving, and gossip subscriptions.
     PeerKey,
     /// An IP address, enforced at the listener only (best-effort).
@@ -24,6 +24,10 @@ pub enum BlockKind {
 }
 
 impl BlockKind {
+    /// The kind's tag byte.
+    ///
+    /// The tag leads the row key in `blocks`, so rows sort by kind,
+    /// then by value.
     pub const fn tag(self) -> u8 {
         match self {
             Self::PeerKey => 0,
@@ -32,6 +36,7 @@ impl BlockKind {
         }
     }
 
+    /// The kind named by tag byte `tag`, or `None` for an unknown byte.
     pub const fn from_tag(tag: u8) -> Option<Self> {
         match tag {
             0 => Some(Self::PeerKey),

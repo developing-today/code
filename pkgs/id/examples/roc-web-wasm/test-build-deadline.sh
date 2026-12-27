@@ -61,4 +61,11 @@ EOS
 rm -f "$web/web/apps/sample-web.wasm" "$app/flaked"
 bash "$web/build-apps.sh" sample >/dev/null 2>&1
 grep -qx ok "$web/web/apps/sample-web.wasm"
+# A successful build still shows its size warning.
+cat >"$app/build.sh" <<'EOS'
+echo "WASM size budget warning: sample is 5 bytes, over its 4-byte ceiling (default)" >&2
+echo ok > sample-web.wasm
+EOS
+GITHUB_ACTIONS=true bash "$web/build-apps.sh" sample >"$root/warn.log" 2>&1
+grep -q '^::warning::WASM size budget warning: sample is 5 bytes' "$root/warn.log"
 echo "Catalog deadline checks passed"

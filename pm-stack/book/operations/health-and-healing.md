@@ -16,7 +16,7 @@ One assembly feeds both the `/health` page and its twin `/api/health` (`healthCo
 - `aggregator/src/slo*.ts`
 - `pm-stack/host-health-collector.py`
 
-The page reports: live probes for every stack service, feed section ages, last job runs, the dashboard's own render history, and the services and ports topology. `/api/health` adds the per-page render registry: route, last rendered time, and outcome for each manifest page. One page's renders sit outside that registry (D8): `/decisions/&lt;setId&gt;` has no entry in `SUBROUTE_PARENTS`, so its renders carry no registry record.
+The page reports: live probes for every stack service, feed section ages, last job runs, the dashboard's own render history, and the services and ports topology. `/api/health` adds the per-page render registry: route, last rendered time, and outcome for each manifest page. One page's renders previously sat outside that registry (D8): `/decisions/&lt;setId&gt;` lacked an entry in `SUBROUTE_PARENTS`, which was fixed in `aggregator/src/pages.ts` (#17449) so its renders now count toward `/decisions`.
 
 Health-adjacent machine routes: `/api/author-identities` and `/api/admin/identity-registry` for identity registry administration, and `POST /api/stack-token/exchange` for the break-glass and stack-token path.
 

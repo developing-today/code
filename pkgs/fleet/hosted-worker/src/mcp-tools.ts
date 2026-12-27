@@ -53,7 +53,23 @@ export interface FleetToolDef {
   inputSchema: Record<string, unknown>;
 }
 
-export const FLEET_TOOLS: readonly FleetToolDef[] = [
+export const GIT_READ_SOURCE = {
+  type: "string",
+  enum: ["auto", "github", "mirror"],
+  description: "auto: prefer GitHub, fall back to the read-only mirror when unavailable; github or mirror: use only that source.",
+} as const;
+const MIRROR_CURSOR = {
+  type: "string",
+  maxLength: 512,
+  description: "Use next_cursor from a mirror response with source=mirror. GitHub uses page instead.",
+} as const;
+const MIRRORED_GIT_READS = new Set([
+  "fleet.repo.branches.list",
+  "fleet.repo.pulls.list",
+  "fleet.repo.pulls.get",
+]);
+
+const FLEET_TOOLS: readonly FleetToolDef[] = [
   {
     name: "fleet.enrollment.status",
     description:
@@ -80,6 +96,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
       required: ["repo"],
       properties: {
         repo: { type: "string" },
+        source: GIT_READ_SOURCE,
+        cursor: MIRROR_CURSOR,
         page: { type: "integer", minimum: 1 },
         per_page: { type: "integer", minimum: 1, maximum: 100 },
         limit: { type: "integer", minimum: 1, maximum: 100 },
@@ -98,6 +116,8 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
       required: ["repo"],
       properties: {
         repo: { type: "string" },
+        source: GIT_READ_SOURCE,
+        cursor: MIRROR_CURSOR,
         state: { type: "string", enum: ["open", "closed", "all"] },
         page: { type: "integer", minimum: 1 },
         per_page: { type: "integer", minimum: 1, maximum: 100 },
@@ -117,6 +137,7 @@ export const FLEET_TOOLS: readonly FleetToolDef[] = [
       required: ["repo", "number"],
       properties: {
         repo: { type: "string" },
+        source: GIT_READ_SOURCE,
         number: { type: "integer", minimum: 1 },
       },
       additionalProperties: false,
@@ -636,6 +657,51 @@ function isGitHubUnavailableError(err: unknown): boolean {
   return true;
 }
 
+type GitReadSource = "auto" | "github" | "mirror";
+
+function readGitSource(args: Record<string, unknown>): GitReadSource {
+  const source = args["source"] === undefined ? "auto" : args["source"];
+  if (source !== "auto" && source !== "github" && source !== "mirror") {
+    throw new FailClosed(400, "invalid_args", "args.source must be auto, github, or mirror");
+  }
+  return source;
+}
+
+function readMirrorCursor(args: Record<string, unknown>, source: GitReadSource): string | undefined {
+  const cursor = args["cursor"];
+  if (cursor === undefined) return undefined;
+  if (source !== "mirror" || typeof cursor !== "string" || !cursor.trim() ||
+      cursor.length > 512 || args["page"] !== undefined) {
+    throw new FailClosed(400, "invalid_args", "args.cursor requires source=mirror and cannot be combined with page");
+  }
+  return cursor;
+}
+
+async function gitReadWithSource(
+  source: GitReadSource,
+  github: () => Promise<McpToolEnvelope>,
+  mirror: () => Promise<McpToolEnvelope | null>,
+  mirrorCanAnswer = true,
+): Promise<McpToolEnvelope> {
+  if (source === "mirror") {
+    if (!mirrorCanAnswer) {
+      throw new FailClosed(400, "invalid_args", "mirror pagination uses cursor, not page numbers above 1");
+    }
+    const out = await mirror();
+    if (!out) throw new FailClosed(503, "mirror_unavailable", "the read-only mirror could not answer this request");
+    return out;
+  }
+  try {
+    return await github();
+  } catch (err) {
+    if (source === "github" || !mirrorCanAnswer || !isGitHubUnavailableError(err) ||
+        (err instanceof FailClosed && err.code === "github_not_configured")) throw err;
+    const out = await mirror();
+    if (out) return out;
+    throw err;
+  }
+}
+
 function requirePositiveInt(args: Record<string, unknown>, key: string): number {
   const v = args[key];
   if (typeof v !== "number" || !Number.isInteger(v) || v <= 0) {
@@ -733,6 +799,14 @@ export async function callFleetTool(
   const argsRaw = rawBody["args"] ?? {};
   if (!isRecord(argsRaw)) {
     throw new FailClosed(400, "invalid_args", "args must be a JSON object");
+  }
+
+  if ((Object.hasOwn(argsRaw, "source") || Object.hasOwn(argsRaw, "cursor")) && !MIRRORED_GIT_READS.has(toolName)) {
+    throw new FailClosed(400, "invalid_args", "source and cursor are only supported by mirrored repository reads");
+  }
+
+  if (Object.hasOwn(argsRaw, "cursor") && !toolName.endsWith(".list")) {
+    throw new FailClosed(400, "invalid_args", "cursor applies only to mirrored list results");
   }
 
   const repoRaw = typeof argsRaw["repo"] === "string" ? argsRaw["repo"].trim() : undefined;
@@ -932,10 +1006,13 @@ async function executeTool(
     }
 
     case "fleet.repo.branches.list": {
-      const gh = requireGitHubMcp(deps);
-      try {
+      const source = readGitSource(args);
+      const cursor = readMirrorCursor(args, source);
+      const page = optInt(args, "page");
+      return gitReadWithSource(source, async () => {
+        const gh = requireGitHubMcp(deps);
         const res = await gh.listBranches(repo!, {
-          page: optInt(args, "page"),
+          page,
           perPage: optInt(args, "per_page"),
           limit: optInt(args, "limit"),
         });
@@ -955,13 +1032,13 @@ async function executeTool(
             has_next: res.hasNext,
           },
         };
-      } catch (err) {
-        if (!isGitHubUnavailableError(err)) throw err;
+      }, async () => {
         const mirror = await rehost.getRefs(repo!, {
           prefix: "refs/heads/",
+          cursor,
           limit: optInt(args, "limit") ?? optInt(args, "per_page") ?? 30,
         });
-        if (!mirror.available) throw err;
+        if (!mirror.available) return null;
         return {
           ok: true,
           tool: tool.name,
@@ -975,23 +1052,27 @@ async function executeTool(
             branches: mirror.refs.map((r) => ({
               name: r.name.replace(/^refs\/heads\//, ""),
               sha: r.oid,
-              protected: false,
+              protected: null, // Mirror refs do not describe GitHub branch protection.
             })),
             page: 1,
             per_page: mirror.refs.length,
             has_next: mirror.next_cursor !== null,
+            next_cursor: mirror.next_cursor,
           },
         };
-      }
+      }, page === undefined || page === 1);
     }
 
     case "fleet.repo.pulls.list": {
-      const gh = requireGitHubMcp(deps);
+      const source = readGitSource(args);
+      const cursor = readMirrorCursor(args, source);
+      const page = optInt(args, "page");
       const state = optState(args);
-      try {
+      return gitReadWithSource(source, async () => {
+        const gh = requireGitHubMcp(deps);
         const res = await gh.listPullRequests(repo!, {
           state,
-          page: optInt(args, "page"),
+          page,
           perPage: optInt(args, "per_page"),
           limit: optInt(args, "limit"),
         });
@@ -1011,13 +1092,13 @@ async function executeTool(
             has_next: res.hasNext,
           },
         };
-      } catch (err) {
-        if (!isGitHubUnavailableError(err)) throw err;
+      }, async () => {
         const mirror = await rehost.getPulls(repo!, {
           state,
+          cursor,
           limit: optInt(args, "limit") ?? optInt(args, "per_page") ?? 30,
         });
-        if (!mirror.available) throw err;
+        if (!mirror.available) return null;
         return {
           ok: true,
           tool: tool.name,
@@ -1032,15 +1113,17 @@ async function executeTool(
             page: 1,
             per_page: mirror.pulls.length,
             has_next: mirror.next_cursor !== null,
+            next_cursor: mirror.next_cursor,
           },
         };
-      }
+      }, page === undefined || page === 1);
     }
 
     case "fleet.repo.pulls.get": {
-      const gh = requireGitHubMcp(deps);
+      const source = readGitSource(args);
       const number = requirePositiveInt(args, "number");
-      try {
+      return gitReadWithSource(source, async () => {
+        const gh = requireGitHubMcp(deps);
         const res = await gh.getPullRequest(repo!, number);
         if (!res.data) throw new FailClosed(404, "pr_not_found", `PR ${repo}#${number} not found`);
         return {
@@ -1053,10 +1136,9 @@ async function executeTool(
           rate_limit: formatRateLimit(res.meta.rateLimit),
           data: res.data,
         };
-      } catch (err) {
-        if (!isGitHubUnavailableError(err)) throw err;
+      }, async () => {
         const mirror = await rehost.getPull(repo!, number);
-        if (!mirror.available || !mirror.pull) throw err;
+        if (!mirror.available || !mirror.pull || mirror.pull.number !== number) return null;
         return {
           ok: true,
           tool: tool.name,
@@ -1067,7 +1149,7 @@ async function executeTool(
           rate_limit: null,
           data: mirror.pull,
         };
-      }
+      });
     }
 
     case "fleet.repo.pulls.diff": {

@@ -244,6 +244,10 @@ updates:
       - dependency-name: "iroh-gossip"
         update-types:
           ["version-update:semver-minor", "version-update:semver-major"]
+      # Both versions pull in iroh-gossip 0.103, incompatible with the
+      # 0.101 Gossip type passed to iroh-docs and AutoDiscoveryGossip (#21640).
+      - dependency-name: "distributed-topic-tracker"
+        versions: ["0.3.7", "0.3.8"]
       # n0-mainline must move with iroh-mainline-address-lookup, which pins
       # it for tests/dht_testnet.rs. The same grouped bump (#19398) moved the
       # plain dev-dependency to 0.8, the version the renamed n0-mainline-08

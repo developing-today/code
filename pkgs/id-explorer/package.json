@@ -26,6 +26,7 @@
   "scripts": {
     "deploy": "wrangler deploy",
     "test": "node --test test/*.test.mjs super/*.test.mjs player/run-trail.test.mjs",
+    "test:namespace-claims": "cargo +1.99.1 build --locked --release --manifest-path graph/namespace-unicode/Cargo.toml --target-dir graph/namespace-unicode/target --target wasm32-unknown-unknown && node --test test/namespace-unicode-proof.mjs test/namespace-workerd-proof.mjs test/namespace-*.test.mjs",
     "test:super": "node --test test/super*.test.mjs test/cabinet-cache.test.mjs super/*.test.mjs player/run-trail.test.mjs"
   },
   "version": "0.1.0"

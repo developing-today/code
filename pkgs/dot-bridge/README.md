@@ -53,8 +53,8 @@ arbitrary incoming wake.
 
 ## Scheduled CI coverage
 
-Nightly CI regression checks for `pkgs/dot-bridge` run via `.github/workflows/scripts-test.yml` and are tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+Nightly CI regression checks for `pkgs/dot-bridge` run via [`.github/workflows/scripts-test.yml`](../../.github/workflows/scripts-test.yml) and are tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4):
 
-- `.github/workflows/scripts-test.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix). It runs the site build/staging contract tests via `bash pkgs/dot-bridge/site/scripts/test-helpers.sh` and the ChatGPT server regression tests in `pkgs/dot-bridge/chatgpt/test_server.py`.
+- [`.github/workflows/scripts-test.yml`](../../.github/workflows/scripts-test.yml) runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (no `push` or `pull_request` trigger; `timeout-minutes: 15`, Python `3.12` and `3.14` matrix). It runs the site build/staging contract tests via [`bash pkgs/dot-bridge/site/scripts/test-helpers.sh`](site/scripts/test-helpers.sh), the ChatGPT server regression tests in [`pkgs/dot-bridge/chatgpt/test_server.py`](chatgpt/test_server.py), and the Slack bridge regression tests in [`pkgs/dot-bridge/slack/test_bridge.py`](slack/test_bridge.py).
 
-Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow triggers or test targets change.
+Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever these scheduled workflow triggers or test targets change.

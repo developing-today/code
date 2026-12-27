@@ -189,6 +189,34 @@ expect {
         and noted_restore(text) == m and older.lit == 1 and older.note == "" and forged == noted_start(0)
 }
 
+Cued : { seed : U64, history : List(Str), lit : U64, cues : List(Str) }
+
+cued_start : U64 -> Cued
+cued_start = |seed| { seed, history: [], lit: 0, cues: [] }
+
+cued_step : Cued, Str -> Cued
+cued_step = |m, cmd| if cmd == "noop" { { ..m, cues: ["thud", "hum"] } } else { { ..m, history: List.append(m.history, cmd), lit: m.lit + 1, cues: [] } }
+
+cued_hash : Cued -> U64
+cued_hash = |m| m.seed * 31 + m.lit
+
+cued_save : Cued -> Str
+cued_save = |m| HistorySave.with_list(HistorySave.write(m.seed, m.history, cued_hash(m)), "audio_cues", m.cues)
+
+cued_restore : Str -> Cued
+cued_restore = |text| HistorySave.keep_list(text, "audio_cues", HistorySave.restore(text, cued_start, cued_step, |p| p.history, cued_hash), |p| p.cues, |p, cues| { ..p, cues }, cued_save)
+
+## Lines ride beside the save the same way: they come back with it, an older
+## save keeps the replayed lines, and a refused save keeps the fresh game.
+expect {
+    m = List.fold(["bulb A2", "noop"], cued_start(7), cued_step)
+    text = cued_save(m)
+    older = cued_restore(HistorySave.write(7, ["bulb A2"], 218))
+    forged = cued_restore(HistorySave.with_list(HistorySave.write(7, ["bulb A2"], 999), "audio_cues", ["thud"]))
+    text == "{\"version\":1,\"seed\":7,\"history\":[\"bulb A2\"],\"hash\":\"218\",\"audio_cues\":[\"thud\",\"hum\"]}"
+        and cued_restore(text) == m and older.lit == 1 and older.cues == [] and forged == cued_start(0)
+}
+
 toy_snapshot : Toy -> Str
 toy_snapshot = |st| "save ${st.seed.to_str()} ${st.keys}"
 
