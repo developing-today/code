@@ -1,5 +1,6 @@
 import { BoundedBodyError, readBoundedJson } from "../bounded-body.mjs";
 import { publishCheckpoint } from "./checkpoints.mjs";
+import { attest, receiptPolicy, statement, verification } from "./evidence.mjs";
 import { authorityKey, commitment, sign, verifyParties } from "./signing.mjs";
 import { emptyAccount, identifier, LedgerError, publicKey, requireLedger, stage } from "./stage.mjs";
 
@@ -10,6 +11,8 @@ const statements = [
   "CREATE TABLE IF NOT EXISTS ledger_nonce (caller TEXT, nonce TEXT, id TEXT NOT NULL, PRIMARY KEY(caller,nonce))",
   "CREATE TABLE IF NOT EXISTS ledger_submission (submission TEXT PRIMARY KEY, id TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS ledger_reversal (original TEXT PRIMARY KEY, compensation TEXT NOT NULL)",
+  "CREATE TABLE IF NOT EXISTS ledger_evidence (tx_id TEXT, seq INTEGER, PRIMARY KEY(tx_id,seq))",
+  "CREATE INDEX IF NOT EXISTS ledger_log_hash ON ledger_log(hash)",
 ];
 const checkpointInterval = 60 * 60_000;
 
@@ -95,6 +98,10 @@ export class CurrencyLedger {
     return { record, signature: await sign(this.secret, domain, record) };
   }
 
+  async schedule(at) {
+    if (await this.storage.getAlarm() === null) await this.storage.setAlarm(at + checkpointInterval);
+  }
+
   async submit(proposal) {
     const intent = proposal?.intent;
     requireLedger(intent?.unit === this.unit && publicKey(intent.caller) &&
@@ -102,6 +109,7 @@ export class CurrencyLedger {
       Array.isArray(intent.ops) && intent.ops.length > 0 && intent.ops.length <= 64, "bad-intent");
     const { caller, idempotency_key: nonce, submission_id } = intent;
     const intentHash = commitment("intent", intent);
+    const transactionId = commitment("transaction", { unit: this.unit, caller, nonce, intentHash });
     const requestId = commitment("proposal", proposal);
     const retry = this.read("SELECT id FROM ledger_nonce WHERE caller=? AND nonce=?", caller, nonce);
     const original = retry && this.transaction(retry.id);
@@ -127,17 +135,20 @@ export class CurrencyLedger {
         requireLedger(n <= cap, "cumulative-cap");
         spent.set(id, String(n));
       }
-      staged = stage(intent.ops, this, at, this.policy.fees);
+      staged = stage(intent.ops, this, at, this.policy.fees, transactionId);
     } catch (error) {
       if (!(error instanceof LedgerError)) throw error;
       reason = error.message;
     }
 
-    const tx_id = authenticated ? commitment("transaction", { unit: this.unit, caller, nonce, intentHash }) : requestId;
+    const tx_id = authenticated ? transactionId : requestId;
     const status = staged ? "settled" : "failed";
     const outputs = staged?.outputs ?? [];
     const result = await this.record("outputs", { tx_id, submission_id, intent_hash: intentHash, at,
-      status, reason: reason ?? null, outputs });
+      status, reason: reason ?? null, outputs,
+      ...(staged && { receipt: receiptPolicy(intent.ops, at, this.policy) }),
+      ...(staged?.instruments?.length && { instruments: staged.instruments }),
+      ...(staged?.obligations?.length && { obligations: staged.obligations }) });
     const tx = { ...result.record, signature: result.signature, ops: intent.ops };
     const journal = [];
     let { count, tip } = this.tip();
@@ -155,7 +166,7 @@ export class CurrencyLedger {
 
     // Schedule before commit. A crash here can produce an empty alarm,
     // never a committed transaction that has no checkpoint wake-up.
-    if (await this.storage.getAlarm() === null) await this.storage.setAlarm(at + checkpointInterval);
+    await this.schedule(at);
     this.storage.transactionSync(() => {
       if (staged) {
         for (const [id, row] of staged.accounts) this.save("account:" + id, row);
@@ -223,6 +234,11 @@ export class CurrencyLedger {
         switch (op) {
           case "submit": return this.submit(value);
           case "account": return this.account(value);
+          case "statement": return statement(this, value);
+          case "verify": return verification(this, value);
+          case "after":
+          case "contest":
+          case "appeal": return attest(this, op, value);
           case "hold": return this.hold(value);
           case "transaction":
             requireLedger(typeof value === "string", "bad-transaction");
