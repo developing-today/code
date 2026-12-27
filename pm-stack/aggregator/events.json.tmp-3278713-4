@@ -1,0 +1,81 @@
+{
+  "version": 2,
+  "events": [
+    {
+      "at": "2026-11-24T13:28:55.516Z",
+      "actor": "watchdog",
+      "kind": "watchdog-event",
+      "ref": "watchdog:fleet-feed",
+      "summary": "Watchdog: fleet feed is unreadable — no feed to derive from",
+      "version": 2,
+      "id": "activity:watchdog:watchdog:fleet-feed@2026-11-24T13:28:55.516Z",
+      "ingestedAt": "2026-11-24T13:28:56.042Z",
+      "attribution": {
+        "confidence": "unknown",
+        "asserted": false
+      },
+      "source": {
+        "identity": "pm-stack/aggregator/activity/watchdog"
+      },
+      "prevHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "hash": "247bd86c07324d4dc1744f8b4da775704cf39ce3013189a6875824c00bbd8abc"
+    },
+    {
+      "at": "2026-11-24T13:28:55.516Z",
+      "actor": "watchdog",
+      "kind": "watchdog-event",
+      "ref": "watchdog:orchestration",
+      "summary": "Watchdog: orchestration section is absent — no section in the feed",
+      "version": 2,
+      "id": "activity:watchdog:watchdog:orchestration@2026-11-24T13:28:55.516Z",
+      "ingestedAt": "2026-11-24T13:28:56.544Z",
+      "attribution": {
+        "confidence": "unknown",
+        "asserted": false
+      },
+      "source": {
+        "identity": "pm-stack/aggregator/activity/watchdog"
+      },
+      "prevHash": "247bd86c07324d4dc1744f8b4da775704cf39ce3013189a6875824c00bbd8abc",
+      "hash": "8a95c8cac607301a87daf9524381a3e3f3d1c957ff19865d78968e4f2bd6edd9"
+    },
+    {
+      "at": "2026-11-24T13:28:55.516Z",
+      "actor": "watchdog",
+      "kind": "watchdog-event",
+      "ref": "watchdog:projects",
+      "summary": "Watchdog: Project #4 audit is absent — no auditable snapshot in the fleet feed",
+      "version": 2,
+      "id": "activity:watchdog:watchdog:projects@2026-11-24T13:28:55.516Z",
+      "ingestedAt": "2026-11-24T13:28:56.954Z",
+      "attribution": {
+        "confidence": "unknown",
+        "asserted": false
+      },
+      "source": {
+        "identity": "pm-stack/aggregator/activity/watchdog"
+      },
+      "prevHash": "8a95c8cac607301a87daf9524381a3e3f3d1c957ff19865d78968e4f2bd6edd9",
+      "hash": "c2aa416e43c0f1106521d5697d0da467688472ae6cf11d1cc964c6a6b483b067"
+    },
+    {
+      "at": "2026-11-24T13:25:00.480Z",
+      "actor": "watchdog",
+      "kind": "watchdog-event",
+      "ref": "watchdog:backup-restore-point",
+      "summary": "Watchdog: verified backup restore point is unavailable",
+      "version": 2,
+      "id": "activity:watchdog:watchdog:backup-restore-point@2026-11-24T13:25:00.480Z",
+      "ingestedAt": "2026-11-24T13:28:58.785Z",
+      "attribution": {
+        "confidence": "unknown",
+        "asserted": false
+      },
+      "source": {
+        "identity": "pm-stack/aggregator/activity/watchdog"
+      },
+      "prevHash": "c2aa416e43c0f1106521d5697d0da467688472ae6cf11d1cc964c6a6b483b067",
+      "hash": "7aee24971c2f83e751daaf7698a1abc05522f79dc982530ca02842f4730070b4"
+    }
+  ]
+}

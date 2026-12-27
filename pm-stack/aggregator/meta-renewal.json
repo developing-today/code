@@ -1,0 +1,30 @@
+{
+  "provider": "meta",
+  "checkedAt": "2026-11-24T13:28:50.808Z",
+  "alertSince": null,
+  "exporterStatus": "no-subscription",
+  "lastGoodAt": null,
+  "status": "renewed",
+  "sessionExpiresAt": "2027-02-11T09:15:11.000Z",
+  "horizonHours": 1891.8,
+  "credential": {
+    "present": true,
+    "capturedAt": "2026-11-24T13:28:50.808Z"
+  },
+  "capture": {
+    "attempted": true,
+    "result": "stored"
+  },
+  "notification": {
+    "attempted": false,
+    "result": null
+  },
+  "alert": null,
+  "restore": {
+    "attempted": false,
+    "result": "not-attempted",
+    "attempts": 0,
+    "lastAttemptAt": null,
+    "nextAttemptAt": null
+  }
+}
