@@ -2474,6 +2474,58 @@ mod tests {
     }
 
     #[test]
+    fn op_connect_read_config_is_off_by_default_and_accepts_explicit_opt_in() {
+        // Oracle (#13950): the embedded Connect reader is opt-in; a
+        // valid URL and token-file path enable only the read source.
+        let (_dir, path) = write_temp("");
+        let cfg = Config::load_from(&path).unwrap();
+        assert!(!cfg.secrets.op_connect_read);
+
+        let (_dir, path) = write_temp(
+            "[secrets]\nop_connect_read = true\nop_connect_url = \"https://connect.example\"\nop_connect_token_file = \"~/.config/1password/connect-token\"\n",
+        );
+        let cfg = Config::load_from(&path).unwrap();
+        assert!(cfg.secrets.op_connect_read);
+        assert_eq!(
+            cfg.secrets.op_connect_url.as_deref(),
+            Some("https://connect.example")
+        );
+        assert_eq!(
+            cfg.secrets.op_connect_token_file.as_deref(),
+            Some("~/.config/1password/connect-token")
+        );
+    }
+
+    #[test]
+    fn op_connect_read_config_requires_a_safe_url_and_token_file() {
+        // Oracle (#13950): opt-in fails closed unless it has both
+        // connection inputs; remote plaintext Connect URLs are refused.
+        for (config, expected) in [
+            (
+                "[secrets]\nop_connect_read = true\nop_connect_token_file = \"token\"\n",
+                "op_connect_url",
+            ),
+            (
+                "[secrets]\nop_connect_read = true\nop_connect_url = \"https://connect.example\"\n",
+                "op_connect_token_file",
+            ),
+            (
+                "[secrets]\nop_connect_read = true\nop_connect_url = \"http://connect.example\"\nop_connect_token_file = \"token\"\n",
+                "https",
+            ),
+        ] {
+            let (_dir, path) = write_temp(config);
+            assert!(
+                Config::load_from(&path)
+                    .unwrap_err()
+                    .to_string()
+                    .contains(expected),
+                "configuration should reject missing/unsafe Connect input: {config}"
+            );
+        }
+    }
+
+    #[test]
     fn cloudflare_door_timeout_secs_parses_validates_and_defaults() {
         // Oracle (#19391 acceptance): the config value is the
         // effective door timeout; unset is the documented 30s

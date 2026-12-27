@@ -2298,10 +2298,12 @@ impl BwsStore {
 pub mod capabilities;
 pub mod model;
 mod op;
+mod op_connect;
 pub mod provider;
 pub mod reconcile;
 
 pub use op::{OpSource, OpStore, OpTokenRunner};
+pub use op_connect::OpConnectSource;
 
 #[cfg(test)]
 use op::op_token_from;
@@ -3000,6 +3002,38 @@ mod tests {
             .position(|name| *name == "bws-sdk")
             .expect("selected Bitwarden chain includes SDK source");
         assert_eq!(names[sdk_at + 1], "bws", "{names:?}");
+    }
+
+    #[test]
+    fn op_connect_read_is_off_by_default_and_precedes_the_op_cli_fallback() {
+        // Oracle (#13950): an absent opt-in leaves the historical chain
+        // unchanged; the Connect REST source precedes the existing CLI.
+        let mut config = fleet_config::Config::default();
+        let default_names = Resolver::default_chain(&config).source_names();
+        assert!(!default_names.contains(&"op-connect"), "{default_names:?}");
+
+        config.secrets.op_connect_read = true;
+        config.secrets.op_connect_url = Some("https://connect.example".to_string());
+        config.secrets.op_connect_token_file =
+            Some("~/.config/1password/connect-token".to_string());
+        config.secrets.op_vault = Some("Fleet".to_string());
+        let names = Resolver::default_chain(&config).source_names();
+        let connect_at = names
+            .iter()
+            .position(|name| *name == "op-connect")
+            .expect("configured Connect source is present");
+        let cli_at = names
+            .iter()
+            .position(|name| *name == "op")
+            .expect("existing CLI fallback is present");
+        assert!(connect_at < cli_at, "{names:?}");
+
+        let selected = StoreSelection {
+            store: StoreKind::OnePassword,
+            vault: Some("Fleet".to_string()),
+        };
+        let selected_names = Resolver::chain_for(&config, &selected).source_names();
+        assert_eq!(selected_names, ["op-connect", "op"], "{selected_names:?}");
     }
 
     #[test]
