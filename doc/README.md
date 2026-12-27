@@ -4,6 +4,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent design records
 
+- [Merging divergent graph document edits (#32509)](2026-12-27T22-06-37Z_feature_graph_transform_merge/2026-12-27T22-06-37Z_feature_graph_transform_merge.md)
 - [A signed session close for a private graph document (#32508)](2026-12-27T21-52-00Z_design_graph_session_close/2026-12-27T21-52-00Z_design_graph_session_close.md)
 - [Private graph editing on two machines (#34280)](2026-12-27T21-38-46Z_feature_graph_distinct_nodes/2026-12-27T21-38-46Z_feature_graph_distinct_nodes.md)
 - [Roc WebAssembly execution gate (#32438, #32474)](2026-12-27T09-00-00Z_feature_roc_wasm_limits/2026-12-27T09-00-00Z_feature_roc_wasm_limits.md)
