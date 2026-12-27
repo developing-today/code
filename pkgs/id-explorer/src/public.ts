@@ -41,6 +41,7 @@ import {
 import { hasOverride, withTarget } from "../community/target.mjs";
 import { androidPresenters, validClientId } from "./google.mjs";
 import { PublisherAccounts } from "./identity.mjs";
+import { internalPrimary, operatorClaim } from "./namespace-registry.mjs";
 import { starterResponse } from "./starter";
 import { atlasSearchResponse, authenticateStoreToken, semanticSearchResponse, storeResponse } from "./store.mjs";
 import { sweepPackages } from "./r2.mjs";
@@ -553,6 +554,7 @@ export class PublicLaunchpad {
   }
   async fetch(request: Request) {
     const { pathname: path, origin } = new URL(request.url);
+    if (path === internalPrimary) return operatorClaim(request, this.env, this.accounts.namespaces);
     if (path === roomPath)
       return roomResponse(
         request,
@@ -689,6 +691,7 @@ export class PublicLaunchpad {
         await this.accounts.actor(request),
         (id: string, max?: number, bytes?: number, maxBytes?: number) => this.admitGraph(id, max, bytes, maxBytes),
         (room: string) => this.state.waitUntil(notifyChat(this.env.STORE, room)),
+        this.accounts.namespaces,
       );
     }
     // Explorer can invoke this object over its private binding after verifying
@@ -864,6 +867,7 @@ export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContextLike): Promise<Response> {
     const reqStart = performance.now();
     const url = new URL(request.url);
+    if (url.pathname === internalPrimary) return new Response(null, { status: 404 });
     let catalogMs: number | undefined;
     const finish = (response: Response, edgeCacheStatus?: "HIT" | "MISS" | "BYPASS") =>
       applyResponseHeaders(response, { computeMs: performance.now() - reqStart, catalogMs, edgeCacheStatus });

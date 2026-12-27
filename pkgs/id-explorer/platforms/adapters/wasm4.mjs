@@ -978,7 +978,8 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
         maxRomBytes: descriptor.limits.maxRomBytes,
         profileId: descriptor.profileId,
       }),
-    load(bytes, meta = {}) {
+    load(bytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const res = compileAndInstantiate(bytes, { preserveDisk: false });
       if (res.ok) {
         loadedCartId =
@@ -1005,7 +1006,8 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
       if (!loaded || !activeState) return { ok: false, frameCount: 0 };
       return { ok: true, frameCount: activeState.frameCount };
     },
-    setInput(input = {}) {
+    setInput(rawInput) {
+      const input = rawInput !== null && typeof rawInput === "object" ? rawInput : {};
       if (!loaded || !activeState) return;
       const { memBytes, memView } = activeState;
       if (typeof input.gamepad1 === "number") memBytes[GAMEPAD1_ADDR] = input.gamepad1 & 0xff;
@@ -1073,7 +1075,8 @@ export function createWasm4Adapter(systemDescriptor = BUILTIN_SYSTEMS[0]) {
     resume() {
       paused = false;
     },
-    resetSameRom({ preserveDisk = true } = {}) {
+    resetSameRom(rawOpts) {
+      const { preserveDisk = true } = rawOpts !== null && typeof rawOpts === "object" ? rawOpts : {};
       if (!pinnedRomBytes) {
         return { ok: false, code: "not_loaded", reason: "no ROM pinned to reset" };
       }
