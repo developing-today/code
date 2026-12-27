@@ -201,7 +201,9 @@ async function partial(ctx, host, row) {
     authorize: async () => { await ctx.permit(row); return true; },
     async pull(query) {
       const frame = await host.pull(query, signal);
-      ctx.charge(frame.bytes);
+      // A frame without a payload costs zero bytes. Let the #32491 receiver
+      // quarantine it using the same evidence path as any other bad frame.
+      if (frame?.bytes instanceof Uint8Array) ctx.charge(frame.bytes);
       return frame;
     },
   });
