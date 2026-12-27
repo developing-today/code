@@ -69,6 +69,9 @@ Live short-lived exec sessions inside GitHub Actions runners
              Run one command on the session's runner; streams its
              output and exits with the command's exit code. <ref>
              is a handle or the portable OWNER/REPO#RUN_ID form.
+             For run and once, pass one Bash script after -- or
+             pass a program and its arguments as separate words.
+             Fleet quotes each word in the latter form.
   exec once [--repo OWNER/REPO] [--target-repo OWNER/REPO]
              [--lease S] [--max-lifespan S] [--timeout S]
              [--broker-url URL] [--context TEXT] [--hide-logs]
@@ -712,6 +715,25 @@ fn list_sessions() -> Vec<(String, Value)> {
     out
 }
 
+/// The broker carries one string and the agent runs it with Bash -c.
+/// A sole argument is a script. For argv, quote even the program name
+/// so an assignment or a shell keyword cannot change the command.
+fn exec_command_text(words: &[String]) -> Option<String> {
+    if words.first()?.trim().is_empty() {
+        return None;
+    }
+    if let [script] = words {
+        return Some(script.clone());
+    }
+    Some(
+        words
+            .iter()
+            .map(|word| crate::shell_quote(word))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 fn compatible(record: &Value, scope: &Value) -> bool {
     record.get("host_repo") == scope.get("host") && record.get("reuse_scope") == Some(scope)
 }
@@ -741,13 +763,12 @@ fn exec_once(config: &Config, args: &[String]) -> i32 {
         Ok(f) => f,
         Err(e) => return fail_out(EXIT_USAGE, &e),
     };
-    let command_text = flags.positional.join(" ");
-    if command_text.trim().is_empty() {
+    let Some(command_text) = exec_command_text(&flags.positional) else {
         return fail_out(
             EXIT_USAGE,
             "usage: fleet actions exec once [options] -- <command...>",
         );
-    }
+    };
     let host_repo = flags.host_repo();
     let scope = flags.reuse_scope(&flags.broker_url());
     let cmd_timeout_s = match flags.seconds("timeout") {
@@ -942,10 +963,9 @@ fn exec_command(_config: &Config, args: &[String]) -> i32 {
             "usage: fleet actions exec run <ref> [--timeout S] -- <command...>",
         );
     };
-    let command_text = flags.positional[1..].join(" ");
-    if command_text.trim().is_empty() {
+    let Some(command_text) = exec_command_text(&flags.positional[1..]) else {
         return fail_out(EXIT_USAGE, "exec run needs a command (after --)");
-    }
+    };
     let timeout_s = match flags.seconds("timeout") {
         Ok(v) => v.unwrap_or(600),
         Err(e) => return fail_out(EXIT_USAGE, &e),
@@ -1842,7 +1862,7 @@ mod tests {
             &["hide-logs", "detach"],
         )
         .unwrap()
-    }
+    };
 
     #[test]
     fn default_dispatch_is_scoped_to_the_known_code_workflow() {
