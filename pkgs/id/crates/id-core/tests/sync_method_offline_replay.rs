@@ -86,7 +86,8 @@ fn crossover_integer_arithmetic_boundaries_resist_rounding_and_overflow() {
     assert_eq!(choose(&c29_d2), SyncMethod::Log);
 
     // Exact u64::MAX boundary without u64 overflow: u128 widening preserves exactness.
-    let max_range_diff = ((u128::from(u64::MAX) * CROSSOVER_PER_THOUSAND) / 1000) as u64;
+    let max_range_diff =
+        u64::try_from((u128::from(u64::MAX) * CROSSOVER_PER_THOUSAND) / 1000).unwrap();
     let at_max_range = Estimate {
         chains: u64::MAX,
         difference: max_range_diff,
@@ -140,9 +141,10 @@ fn request_json_rejects_unknown_fields_and_invalid_method_tags() {
 
     // Unknown field injection must fail closed due to #[serde(deny_unknown_fields)].
     let mut obj: serde_json::Value = serde_json::from_str(&json).unwrap();
-    obj.as_object_mut()
-        .unwrap()
-        .insert("fallback".to_owned(), serde_json::Value::String("Log".to_owned()));
+    obj.as_object_mut().unwrap().insert(
+        "fallback".to_owned(),
+        serde_json::Value::String("Log".to_owned()),
+    );
     assert!(serde_json::from_value::<Request>(obj).is_err());
 
     // Invalid method discriminant string must fail closed.

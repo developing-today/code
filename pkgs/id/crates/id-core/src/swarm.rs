@@ -143,6 +143,17 @@ pub struct Scheduler {
     pub provenance: Vec<String>,
 }
 
+/// Index of group `g` in the scheduler's `state` vector.
+///
+/// Every group number the scheduler handles comes from `0..groups`, and
+/// `state` is built with exactly `groups` entries, so the index is in
+/// bounds by construction; the vector indexing itself would panic on
+/// any violation. The cast is the one place that invariant is stated.
+#[allow(clippy::cast_possible_truncation)] // in bounds by construction - see #30152
+fn group_index(g: u64) -> usize {
+    g as usize
+}
+
 impl Scheduler {
     /// Create a scheduler for a blob of `blob_size` bytes and the given
     /// `(name, held-ranges)` provider set. Hand-fed provider lists are
@@ -153,7 +164,7 @@ impl Scheduler {
         Self {
             blob_size,
             groups,
-            state: vec![GroupState::Wanted; groups as usize],
+            state: vec![GroupState::Wanted; group_index(groups)],
             holders: holders
                 .into_iter()
                 .map(|(name, held)| HolderState {
@@ -205,7 +216,7 @@ impl Scheduler {
         let mut first: Option<u64> = None;
         let mut last = 0;
         for g in 0..self.groups {
-            if self.state[g as usize] == GroupState::Wanted && self.availability(g) == 0 {
+            if self.state[group_index(g)] == GroupState::Wanted && self.availability(g) == 0 {
                 if first.is_none() {
                     first = Some(g);
                 }
@@ -238,7 +249,7 @@ impl Scheduler {
 
         // Rarest-first: wanted groups sorted by availability, then index.
         let mut wanted: Vec<u64> = (0..self.groups)
-            .filter(|&g| self.state[g as usize] == GroupState::Wanted)
+            .filter(|&g| self.state[group_index(g)] == GroupState::Wanted)
             .collect();
         wanted.sort_by_key(|&g| (self.availability(g), g));
 
@@ -274,7 +285,7 @@ impl Scheduler {
                 }
                 active.push(h);
             }
-            self.state[g as usize] = GroupState::InFlight(h);
+            self.state[group_index(g)] = GroupState::InFlight(h);
             by_holder.entry(h).or_default().push(g);
         }
 
@@ -293,7 +304,7 @@ impl Scheduler {
     fn endgame_assignments(&mut self) -> Vec<Assignment> {
         let mut by_holder: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
         for g in 0..self.groups {
-            if let GroupState::InFlight(cur) = self.state[g as usize] {
+            if let GroupState::InFlight(cur) = self.state[group_index(g)] {
                 // Duplicate onto the best other holder that claims it.
                 let dup = (0..self.holders.len())
                     .filter(|&h| h != cur && self.claims(h, g))
@@ -317,8 +328,8 @@ impl Scheduler {
         match ev {
             SchedEvent::Verified { holder, range } => {
                 for g in self.groups_in(range) {
-                    if self.state[g as usize] != GroupState::Done {
-                        self.state[g as usize] = GroupState::Done;
+                    if self.state[group_index(g)] != GroupState::Done {
+                        self.state[group_index(g)] = GroupState::Done;
                         self.holders[holder].score += 1;
                         self.provenance.push(format!(
                             "range {}-{} <- holder {}",
@@ -330,10 +341,10 @@ impl Scheduler {
             }
             SchedEvent::BadGroup { holder, range } => {
                 for g in self.groups_in(range) {
-                    if let GroupState::InFlight(h) = self.state[g as usize]
+                    if let GroupState::InFlight(h) = self.state[group_index(g)]
                         && h == holder
                     {
-                        self.state[g as usize] = GroupState::Wanted;
+                        self.state[group_index(g)] = GroupState::Wanted;
                     }
                 }
                 self.holders[holder].score -= 2;
@@ -383,10 +394,10 @@ impl Scheduler {
                     }
                 }
                 for g in missing_groups {
-                    if let GroupState::InFlight(h) = self.state[g as usize]
+                    if let GroupState::InFlight(h) = self.state[group_index(g)]
                         && h == holder
                     {
-                        self.state[g as usize] = GroupState::Wanted;
+                        self.state[group_index(g)] = GroupState::Wanted;
                     }
                 }
                 self.recount_in_flight();

@@ -609,6 +609,11 @@ impl Id {
     }
 
     /// Encode to the canonical binary form (see module docs).
+    // The wire format's length prefixes are u32. The lengths come from
+    // in-memory collections of an ID that is itself capped at
+    // MAX_ENCODED_BYTES (1 MiB) on parse, so no length can approach
+    // u32::MAX; `to_bytes` has no error channel to report one through.
+    #[allow(clippy::cast_possible_truncation)] // u32 length prefixes by format - see #30152
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = vec![self.shape().tag(), ID_SHAPE_VERSION];
         match self {

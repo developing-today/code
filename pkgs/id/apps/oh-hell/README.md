@@ -75,7 +75,7 @@ Declared in [`app.toml`](app.toml) and implemented in [`core/App.roc`](core/App.
 - **Identity**: `id = "oh-hell"`, `name = "Oh Hell"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`.
 - **Program & web adapter**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/oh-hell"`).
 - **Platforms**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/oh-hell-web.wasm"`.
-- **Capabilities**: `purity = "pure"`, `permissions = []`; `core/App.roc` exports `wants = |_model| "{}"` (accepted as an empty wants payload by `id_caps::world_caps::parse_wants`) and defines 26 inline `expect` checks.
+- **Capabilities**: `purity = "pure"`, `permissions = []`; `core/App.roc:174` exports `wants = |_model| "{}"` (accepted as an empty wants payload by `id_caps::world_caps::parse_wants`) and defines 26 inline `expect` checks.
 
 ## Build and test
 
@@ -88,12 +88,11 @@ bash apps/oh-hell/web/build.sh
 bash apps/oh-hell/stdio/build.sh
 ```
 
-## Manifest & Platforms
+The `program/main.roc` and `web/main.roc` adapters expose `App.program`, while `stdio/main.roc` exposes `App.stdio_program` from `core/App.roc`. Build outputs:
 
-- **Manifest:** `pkgs/id/apps/oh-hell/app.toml` (`id = "oh-hell"`, `version = "0.1.0"`, `route = "/oh-hell"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/oh-hell-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (26 `expect` checks via `roc test pkgs/id/apps/oh-hell/core/main.roc`)
+- `program/build.sh` builds `program/oh-hell.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate`.
+- `web/build.sh` builds `web/oh-hell-web.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`, and enforces `wasm_size_budget oh-hell oh-hell-web.wasm` via `../../../examples/wasm-size-budget.sh`.
+- `stdio/build.sh` builds `stdio/oh-hell-stdio` (`--target=x64musl`).
 
 Solo play (2026-12-24, hardened lane WK; second arcade pass lane JI):
 `cpu` bids/plays the other seats (it refuses your own seat, even while
