@@ -5,8 +5,12 @@ import { classes, generate } from "./payment-fuzz/generate.mjs";
 import { budgets, distribution, readCorpus, run, saveCandidates } from "./payment-fuzz/run.mjs";
 import { simulate } from "./payment-fuzz/simulate.mjs";
 
-test("payments oracle: saved regressions and generated post-states match the simulator within budgets", t => {
+test("payments oracle: saved regressions and generated post-states match the simulator within budgets", async t => {
+  const backend = process.env.PAYMENT_FUZZ_BACKEND ?? "model";
+  assert.ok(["model", "ledger"].includes(backend), "unknown payment fuzzer backend");
+  const execute = backend === "ledger" ? (await import("./payment-fuzz/ledger-adapter.mjs")).simulateLedger : simulate;
   const { report, example, candidates } = run({
+    execute, backend,
     seed: Number(process.env.PAYMENT_FUZZ_SEED ?? 32587),
     count: Number(process.env.PAYMENT_FUZZ_COUNT ?? 4096),
   });

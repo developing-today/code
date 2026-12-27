@@ -31,12 +31,12 @@ export function distribution(values) {
 
 // Keep the original failure forever. Only exact matches of an unresolved
 // case, expected result and observed result can be suppressed.
-function identity({ version, kind, input, expected, observed }) {
-  return JSON.stringify([version, kind, input, expected, observed]);
+function identity({ version, backend, kind, input, expected, observed }) {
+  return JSON.stringify([version, backend, kind, input, expected, observed]);
 }
 
 export function run({
-  execute = simulate, corpus = readCorpus(), seed = 32587, count = 4096,
+  execute = simulate, backend = "model", corpus = readCorpus(), seed = 32587, count = 4096,
   limits = budgets, now = () => performance.now(),
 } = {}) {
   if (!Number.isSafeInteger(count) || count <= 0) throw Error("count must be a positive integer");
@@ -62,7 +62,7 @@ export function run({
     samples.get(row.kind).push(elapsed);
     if (isDeepStrictEqual(actual, row.expected)) return;
     failures++;
-    const failure = { ...row, status: "unresolved", observed: actual ?? { missing: true }, fixes: [] };
+    const failure = { ...row, backend, status: "unresolved", observed: actual ?? { missing: true }, fixes: [] };
     example ??= failure;
     const key = identity(failure);
     if (!known.has(key)) {
@@ -90,7 +90,7 @@ export function run({
   const total = corpus.length + count;
   const systemic = total >= 20 && failures >= total * 0.9;
   const report = {
-    seed, count, saved: corpus.length, failures, systemic, violations, timingsUs: timings,
+    backend, seed, count, saved: corpus.length, failures, systemic, violations, timingsUs: timings,
     corpusMs, generatedMs, generatedLimitMs, limits, worker: { cores: availableParallelism(), cpuUs: cpu },
     assessmentRequired: Boolean(failures || violations.length),
   };

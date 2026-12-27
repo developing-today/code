@@ -8,6 +8,14 @@ the default 4,096 new schedules. Set `PAYMENT_FUZZ_SEED` to a reported uint32
 and `PAYMENT_FUZZ_COUNT=1` to repeat one case, including its arrival order.
 Use the numeric environment variables on a remote runner.
 
+The default backend is `model`. After #32536 lands, set
+`PAYMENT_FUZZ_BACKEND=ledger` in a separate run to check the same schedules
+against LedgerCore's pure stage function. Missing ledger code fails that
+run. The ledger backend delegates only settlement arithmetic. The test
+scheduler handles the executor, signatures, policy and virtual clock, and
+the model still performs the reserved revocation operation until #32537.
+Neither backend invokes a production ledger or signs a real transaction.
+
 Each v1 JSON Lines record contains a class, seed, complete input and expected
 result. `fixture` marks a hand-checked vector. A real failure starts as
 `unresolved`, adds the observed result, source commit and a `fixes` array of

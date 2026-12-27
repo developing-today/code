@@ -1,7 +1,7 @@
 // Test-only #32524 model. The scheduler receives no expected values or seed.
 // Signers represent verified identities. No grant or signature here confers
 // authority outside this simulated input.
-function apply(balances, legs) {
+export function modelMovement(balances, legs) {
   const next = { ...balances };
   for (const { unit, from, to, amount } of legs) {
     const debit = unit + ":" + from, credit = unit + ":" + to;
@@ -37,7 +37,7 @@ function counter() {
   return { attempts: 0, successes: 0, condition: 0, leg: 0 };
 }
 
-export function simulate({ balances, orders, events, registry }, move = apply) {
+export function simulate({ balances, orders, events, registry }, move = modelMovement) {
   const journal = [], counts = {}, progress = new Map();
   for (const id of Object.keys(orders)) {
     counts[id] = counter();
@@ -73,7 +73,7 @@ export function simulate({ balances, orders, events, registry }, move = apply) {
         (leg.kind === "revocation" && (by !== "operator" || leg.to !== "revoked")));
       const stopped = !atomic && event.stopBefore === i;
       const condition = denied || at < (stage.opens ?? 0);
-      if (!stopped && !condition) staged = move(staged, stage.legs);
+      if (!stopped && !condition) staged = move(staged, stage.legs, at);
       if (stopped || condition || !staged) {
         state.halted = !atomic;
         if (stopped) return "stopped@" + i;
