@@ -49,3 +49,7 @@ id serve --world --world-admin-token "$WORLD_ADMIN" \
 ```
 
 Join with an authorized `id world join` session and send an input such as `{"kind":"QueueControls","id":"q4","for_tick":4,"steer":1,"fire":true}`, then `{"kind":"Tick","number":4}`.
+
+## Scheduled CI coverage
+
+Scheduled validation for `pkgs/id` (including this Rust orbit world example) is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `10`–`360` minute per-job timeouts).

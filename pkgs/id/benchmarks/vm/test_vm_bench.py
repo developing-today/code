@@ -322,6 +322,23 @@ class CheckRegressionTests(unittest.TestCase):
         failures, notices = check_regression.evaluate_suite(wasmi_cur, base_suite, thresholds)
         self.assertTrue(any("regression detected" in f for f in failures), (failures, notices))
 
+    def test_strict_phase_caps_are_inclusive_at_the_boundary(self) -> None:
+        """Oracle: threshold policy (doc section 4) — `value <= cap` passes, only `value > cap` fails."""
+        thresholds = load_thresholds()
+        cap = thresholds["phaseThresholdsMs"]["coldLaunchMs"]
+        at_cap = make_single_result()
+        at_cap["timings"]["coldLaunchMs"] = cap
+        failures, _ = check_regression.evaluate_suite(
+            at_cap, load_baselines(), thresholds, strict_budgets=True
+        )
+        self.assertEqual(failures, [])
+        over = make_single_result()
+        over["timings"]["coldLaunchMs"] = cap + 0.001
+        failures, _ = check_regression.evaluate_suite(
+            over, load_baselines(), thresholds, strict_budgets=True
+        )
+        self.assertTrue(any("coldLaunchMs" in f for f in failures))
+
     def test_cross_field_and_comparability_checks(self) -> None:
         """Oracle: vm-result-v1 schema cross-field invariants and tighter comparability matrix."""
         bad_degraded = make_single_result()

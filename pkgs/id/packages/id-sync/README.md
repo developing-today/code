@@ -82,6 +82,8 @@ See [consumer tests](tests/Consumer.roc) for imports, boundary cases and
 exhaustive combinations over small sets. Run `roc test packages/id-sync/tests/package.roc`
 from the ID root on a Fleet runner with the pinned compiler.
 
+`tests/package.roc` currently exports `[Consumer, ConvergenceModel]` (73 + 3 = 76 `expect` assertions across `tests/Consumer.roc` and `tests/ConvergenceModel.roc`). `tests/SyncFlow2009z.roc` (4 `expect` assertions covering `Backpressure` and `CreditFlow`) is present in `tests/` but is not currently wired into `tests/package.roc`.
+
 ## Merging replica histories
 
 Use `OrderedLog` for immutable operations where identity and display order
@@ -233,3 +235,12 @@ behind it is, and `cluster_floor` is the safe compaction floor across peers.
 - `DeliveryWindow`
   - Types: `State`, `Disposition`.
   - Functions: `init`, `next_expected`, `window_size`, `delivered_count`, `max_acceptable`, `classify`, `advance_in_order`.
+- `CausalWindow`
+  - Types: `Arrival`, `State`.
+  - Functions: `init`, `high_water_mark`, `remaining_buffer`, `classify`, `buffer_out_of_order`, `advance_contiguous`, `flush_buffered`.
+- `CreditFlow`
+  - Types: `State`.
+  - Functions: `init`, `available`, `max_credits`, `in_flight`, `can_send`, `consume`, `replenish`, `reset`.
+- `FrontierClock`
+  - Types: `State`.
+  - Functions: `init`, `unacked_local`, `remote_lag`, `gc_floor`, `is_converged`, `advance_local`, `advance_remote`, `acknowledge`.

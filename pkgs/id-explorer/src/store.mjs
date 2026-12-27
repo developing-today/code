@@ -1345,7 +1345,14 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
       }
       const ref = catalog.remote(command.id);
       const stream = ref ? await getPackage(bucket, ref) : null;
-      const item = storage.transactionSync(()=>catalog.download(command.id,ref?.token));
+      let item;
+      try {
+        item = storage.transactionSync(()=>catalog.download(command.id, ref?.token, ref?.revision));
+      } catch (error) {
+        // A withdrawal or superseding publication may have committed during R2 I/O.
+        if (stream) await stream.cancel().catch(() => {});
+        throw error;
+      }
       const body = stream ?? asset?.body ?? item.bytes;
       return new Response(body,{headers:{...headers,"content-type":"application/octet-stream",
         "content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(item.filename).replace(/['()*]/g,x=>"%"+x.charCodeAt(0).toString(16))}});

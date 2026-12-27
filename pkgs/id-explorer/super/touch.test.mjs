@@ -452,3 +452,15 @@ test('regression: layoutControls drags cleanly and removes window listeners on p
 })
 
 
+
+test('oracle: custom controls clear the shortcuts, editor and phone cutouts',()=>{
+  const margins={left:48,right:36,top:116,dock:68}
+  for(const [w,h] of [[740,320],[390,844]])
+    for(const id of ['stick','jump','act','run'])
+      for(const n of [0,.5,1]){
+        const b=controlBox(id,{x:n,y:n,size:190},w,h,margins)
+        assert.ok(b.left>=48&&b.left+b.size<=w-36)
+        assert.ok(b.top>=116&&b.top+b.size<=h-68-(id==='stick'?32:16))
+        assert.ok(b.size>=44)
+      }
+})

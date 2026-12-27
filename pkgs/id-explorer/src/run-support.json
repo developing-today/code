@@ -99,6 +99,7 @@
     "ember-engine-idle",
     "ember-quest",
     "emberhold",
+    "env-config-audit",
     "epidemic-grid",
     "epoch-time-convert",
     "euchre-table",
@@ -174,6 +175,7 @@
     "loom-loop",
     "loomdeep",
     "lora-link-budget",
+    "lounge",
     "lumber-boardfoot",
     "lunar-lander",
     "mahjong-solitaire",
@@ -203,6 +205,7 @@
     "oh-hell",
     "ohms-led-divider",
     "orb-merge",
+    "orbit",
     "orbit-arcade",
     "orbit-sweep",
     "orchard-eights",
@@ -227,9 +230,12 @@
     "pinwheel-pier",
     "pipe-puzzle",
     "poker-dice",
+    "poll",
     "pool-chemistry",
+    "power-cost",
     "print-fit",
     "prism-match",
+    "prism-quay",
     "pwm-frequency",
     "pyramid-sun",
     "qotd",
@@ -318,12 +324,14 @@
     "velvet-twenty-one",
     "volt-vault",
     "wallpaper-rolls",
+    "whiteboard",
     "wildfire-spread",
     "window-tax",
     "wireguard-planner",
     "wireworld-lab",
     "word-search",
-    "yacht"
+    "yacht",
+    "yarn-yardage-scaler"
   ],
   "hasSettings": [
     "pacifism"
@@ -624,7 +632,6 @@
       "tangram"
     ],
     "sandbox": [
-      "boids-flock",
       "falling-sand-lab",
       "wireworld-lab"
     ],
@@ -672,6 +679,9 @@
       "twinstick-arena",
       "vector-tank",
       "yacht"
+    ],
+    "scored": [
+      "boids-flock"
     ],
     "solo": [
       "patience"

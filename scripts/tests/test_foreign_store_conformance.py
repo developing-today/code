@@ -38,6 +38,23 @@ class RepeatDeleteDamagesNeighborStore(MemoryStore):
         super().delete(key)
 
 
+class LeafAliasingStore(MemoryStore):
+    """Listings keep full keys, but value storage drops the prefix."""
+
+    def __init__(self):
+        super().__init__()
+        self.values = {}
+
+    def put(self, key, value):
+        super().put(key, value)
+        self.values[key.rsplit("/", 1)[-1]] = value
+
+    def get(self, key):
+        if super().get(key) is None:
+            return None
+        return self.values[key.rsplit("/", 1)[-1]]
+
+
 class TestConformance(unittest.TestCase):
     def test_reference_adapter_admitted(self):
         row = run_conformance(MemoryStore)
@@ -67,6 +84,15 @@ class TestConformance(unittest.TestCase):
             row["checks"]["delete_absent"], "fail: delete preserves neighboring value"
         )
         self.assertEqual(row["checks"]["overwrite"], "pass")
+
+    def test_matching_leaf_keys_do_not_alias_values(self):
+        row = run_conformance(LeafAliasingStore)
+        self.assertFalse(row["admitted"])
+        self.assertEqual(
+            row["checks"]["prefix_isolation"],
+            "fail: prefix neighbors retain distinct values",
+        )
+        self.assertEqual(row["checks"]["prefix_list_sorted"], "pass")
 
     def test_partial_pass_recorded(self):
         row = run_conformance(BrokenStore)

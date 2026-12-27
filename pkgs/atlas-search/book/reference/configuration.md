@@ -117,7 +117,7 @@ Where they sit in resolution: for the URL, `--service-url` flag → fleet.toml `
 
 ## The Worker: `wrangler.toml`, bindings and vars
 
-Two files describe the Worker, and they must be kept in step: `wrangler.toml` drives local dev and tests, and `cloudflare.config.ts` is the deploy source of truth — it mirrors `wrangler.toml` in the `cf` config DSL (same worker name, compatibility date, entrypoint, bindings and vars). Secrets are in neither file: a deploy uploads them with the new version, so no version deploys without its gate and service tokens.
+Two files describe the Worker, and they should be kept in step: `wrangler.toml` drives local dev, tests, and D1 migrations, and `cloudflare.config.ts` is the deploy source of truth in the `cf` config DSL. Currently `cloudflare.config.ts` mirrors the worker name, compatibility date, entrypoint, `QUERY_CACHE`, `HOT_CACHE`, `CF_VERSION_METADATA`, and `[vars]`, while `WATERMARK` (`WatermarkCoordinator`, migration `v2`, #18630) and `[triggers]` (`17 */6 * * *`, #9140 slice 7) are declared in `wrangler.toml` only. Secrets are in neither file: a deploy uploads them with the new version, so no version deploys without its gate and service tokens.
 
 Header facts: worker name `atlas-search`, entrypoint `src/index.ts`, compatibility date `2025-09-15`, `workers_dev = true` (deployed to the fleet Cloudflare account's workers.dev subdomain).
 
@@ -131,12 +131,13 @@ Plain vars (`[vars]`):
 
 Bindings:
 
-| Binding name          | Kind             | Target                                                                                                                                       | Purpose                                                                           |
-| --------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `QUERY_CACHE`         | Durable Object   | Class `QueryCache` in this Worker (SQLite-backed; migration tag `v1`, `new_sqlite_classes = ["QueryCache"]`)                                 | The per-query cache object namespace — one instance per cache key.                |
-| `WATERMARK`           | Durable Object   | Class `WatermarkCoordinator` in `wrangler.toml` (SQLite-backed; migration tag `v2`, `new_sqlite_classes = ["WatermarkCoordinator"]`; #18630) | Corpus watermark coordinating DO tracking the highest service `corpus_watermark`. |
-| `HOT_CACHE`           | D1 database      | Database name `atlas-hot-cache`; id `38a3e95d-163b-49f9-abf4-eeea4cf77cbb` in both config files; `migrations_dir = "migrations"`             | The D1 tenant hot cache and Atlas Worker version registry.                        |
-| `CF_VERSION_METADATA` | Version metadata | `[version_metadata]` in `wrangler.toml` and `cloudflare.config.ts` (#18610)                                                                  | Reports Cloudflare version id and tag on `GET /version`.                          |
+| Binding name          | Kind             | Target                                                                                                                                                                               | Purpose                                                                                       |
+| --------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `QUERY_CACHE`         | Durable Object   | Class `QueryCache` in this Worker (SQLite-backed; migration tag `v1`, `new_sqlite_classes = ["QueryCache"]`)                                                                         | The per-query cache object namespace — one instance per cache key.                            |
+| `WATERMARK`           | Durable Object   | Class `WatermarkCoordinator` in `wrangler.toml` only (SQLite-backed; migration tag `v2`, `new_sqlite_classes = ["WatermarkCoordinator"]`; #18630; not yet in `cloudflare.config.ts`) | Corpus watermark coordinating DO tracking the highest service `corpus_watermark`.             |
+| `HOT_CACHE`           | D1 database      | Database name `atlas-hot-cache`; id `38a3e95d-163b-49f9-abf4-eeea4cf77cbb` in both config files; `migrations_dir = "migrations"`                                                     | The D1 tenant hot cache and Atlas Worker version registry.                                    |
+| `CF_VERSION_METADATA` | Version metadata | `[version_metadata]` in `wrangler.toml` and `cloudflare.config.ts` (#18610)                                                                                                          | Reports Cloudflare version id and tag on `GET /version`.                                      |
+| `[triggers]` cron     | Cron trigger     | `17 */6 * * *` in `wrangler.toml` only (#9140 slice 7; not yet in `cloudflare.config.ts`)                                                                                            | Invokes `scheduled` -> `runScheduledCycle` every 6 hours (no-op while `RETAINED` is unbound). |
 
 Secrets (names only; set via `wrangler secret put` or the `cf` versions secrets file):
 
@@ -157,7 +158,7 @@ The complete list of environment members the Worker code reads is the `Env` inte
 
 `HOT_CACHE_ENABLED` is the Worker's one feature flag: the D1 hot-cache master flag. Its semantics are literal — only the exact string `"true"` enables it; `"false"`, unset, or any other value is off. Even then, the store exists only when the flag is on **and** the `HOT_CACHE` binding is present; otherwise the caller's signal is to use the pre-cache (Durable Object) path. The committed value in both config files is `"false"`.
 
-**Source-wins note.** Where the README's flag phrasing implies that turning the flag on activates D1 reads and writes, the source says otherwise, and the source wins: in the current code, **nothing in the request path calls the hot-cache store at all** — its only callers are its own tests. The flag therefore currently changes nothing in the request path, on or off; read-path integration is follow-on work, not a flag flip. The D1 store as implemented is a storage layer only, with no TTL and no automatic eviction sweep; see [Data stores and schemas](data-stores.md).
+**Source-wins note.** Where the README's flag phrasing implies that turning the flag on activates D1 reads and writes, the source says otherwise, and the source wins: in the current code, **nothing in the request path calls the hot-cache store at all** — its only callers are its own tests. The flag therefore currently changes nothing in the request path, on or off: the companion library modules — freshness (`src/freshness.ts`, #13101), admission and eviction (`src/admission.ts`, #13103), measurement (`src/measurement.ts`, #13107), and the read-path composition (`src/read_path.ts`, #13105) — are implemented and unit-tested in `pkgs/atlas-search/worker/src/`, but none of them is wired into `src/search.ts` yet; see [Data stores and schemas](data-stores.md).
 
 ## `query-parameters-v1.json` — the defaults contract
 

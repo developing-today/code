@@ -156,10 +156,10 @@ mercy/hint-cap/preview rules above).
 
 ## Manifest (`app.toml`)
 
-- **App**: `id = "arc-sling"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "physics", "puzzle", "replay-overlay"]`
+- **App**: `id = "arc-sling"`, `name = "Arc Sling"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "physics", "puzzle", "replay-overlay"]`
 - **Program**: `kind = "roc-world"`, `source = "program/"`
 - **Web Interface**: `mode = "adapter"`, `route = "/arc-sling"`, `wasm_bundle = "web/arc-sling-web.wasm"`
-- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
+- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`game/Game.roc:2045` returns `wants = |_m| "{}"`; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` all delegate to `pkgs/id/scripts/build-midway.sh`)
 
 ## Verification
 
@@ -173,3 +173,24 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app arc-sling
 ```
 
 All 56 authored `expect` tests pass (covering aiming bounds with at-bound feedback, hint lining up a real target shot at a points cost plus hint-debt retry/reset/seed refund-loop closure and the 3-per-stage hint cap surviving retry, capped debt-charged mercy shots after losses with no clear-bonus inflation or reset refund, preview dots stopping at x=25 instead of acting as a free impact oracle, next-after-loss retry and next-after-victory new-seed campaign with grade, GOAL/DANGER line and state-aware `Buttons:` rows with no dead buttons, alias/bracket/case canonicalisation to a byte-identical tape with legacy alias-tape restore and forged-tape fallback, loud `ERROR:` zero-change empty/extra-word/delimiter/non-ASCII/out-of-range-seed input and huge-number clamping without wrap, full-tape refusal instead of silent truncation with exact snapshot restore at the cap, toggle-off and inspect-view feedback, reset/seed preserving preview setup with snapshot round-trip, wind deflection, integer parabola determinism, glass/wood/stone HP & bridge chain collapses, split/heavy shot mechanics, Stage 1 solvability and full 6-stage campaign win to grade and next campaign, losing out of shots twice and recovering, grade boundaries, `id-replay-overlay` ghost tracking, `AS1:` snapshot round-trip & malformed fallback, `records` JSON including hint debt and mercy shots, `stdio_program` records toggle, and escape-free <= 78-col rendering).
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`, 8-field record at `game/Game.roc:118-128`) targeting the
+  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio
+  platform (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `game/Game.roc:2044-2045` returns `"{}"` (no live
+  subscriptions or requests), matching `purity = "pure"` and `permissions = []`
+  in `app.toml` under the host capability contract in
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md).

@@ -82,3 +82,10 @@ each job from its prompt.
   Challenge state cannot be typed in as a command, impossible scores and
   states are rejected, and a malformed save starts fresh with a notice
   instead of failing silently.
+## Host ABI & Platform Contracts
+
+- **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)
+- **Manifest (`app.toml`):** `id = "lora-link-budget"`, `name = "LoRa Link Budget"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/lora-link-budget"`), `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/lora-link-budget-web.wasm"`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Target bindings:** `program/main.roc` (`App.program` on `roc-world`), `web/main.roc` (`App.program` on `roc-web-wasm`), and `stdio/main.roc` (`App.stdio_program` on `roc-stdio`)
+- **Purity & host wants:** `purity = "pure"`, `permissions = []`; `core/App.roc:85` declares `wants = |_model| "{}"` (no host capability requests or runtime ABI drift)

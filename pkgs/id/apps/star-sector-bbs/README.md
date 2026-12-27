@@ -80,7 +80,7 @@ All views are pure ASCII, <= 76 columns wide, line-mode friendly, and require ze
 - `[app]`: `id = "star-sector-bbs"`, `name = "Star Sector BBS"`, `version = "0.1.0"`, `primary_genre = "bbs-door"`, `genres = ["bbs-door", "economy", "strategy"]`
 - `[program]` & `[interfaces.web]`: `kind = "roc-world"`, `source = "program/"`, `mode = "adapter"`, `route = "/star-sector-bbs"`
 - Surface & bundle: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/star-sector-bbs-web.wasm"`
-- Purity & permissions: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants` returns `{}`)
+- Purity & permissions: `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`game/Game.roc:1781` returns `wants = |_m| "{}"` with zero runtime host subscriptions or capability requests; graph triples are emitted passively in `records` under `graph_records` and via the `graph` view — note the manifest contract tension between `purity = "pure"` + non-empty `permissions` and empty `wants`)
 - Supported platforms (8): `roc-world` (`program/main.roc`, `program/build.sh`), `roc-web-wasm` (`web/main.roc`, `web/build.sh`), `roc-stdio` (`stdio/main.roc`, `stdio/build.sh`), and text/BBS surfaces (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`). All three `build.sh` scripts delegate to `pkgs/id/scripts/build-midway.sh`.
 
 ## Export Schemas

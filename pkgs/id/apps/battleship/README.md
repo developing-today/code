@@ -9,7 +9,7 @@ The app is pure: it reads no clock and no random source, so the same commands gi
 - **App**: `id = "battleship"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`
 - **Program**: `kind = "roc-world"`, `source = "program/"`
 - **Web Interface**: `mode = "adapter"`, `route = "/battleship"`, `wasm_bundle = "web/battleship-web.wasm"`
-- **Platforms & Capabilities**: `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`
+- **Platforms & Capabilities**: `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc:162` returns `wants = |_model| "{}"`; 75 inline `expect` checks in `core/App.roc`)
 
 ## How a game goes
 

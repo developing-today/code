@@ -120,11 +120,43 @@ Starter deck (10 cards): 4× `Strike`, 4× `Defend`, 1× `Quick Jab`, 1× `Ember
 | `X`             | Boss     | Floor 8 multi-phase boss (_Cinder Sovereign_ / _Iron Warden_)     |
 | `*` / `v` / `>` | Marker   | Current node / visited / selectable next floor branch             |
 
+## Manifest & Platforms
+
+`app.toml` declares `[app]` (`id = "deck-delver"`, `name = "Deck Delver"`, `version = "0.1.0"`,
+`primary_genre = "deckbuilder"`, `genres = ["deckbuilder", "roguelike", "strategy"]`),
+`[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`,
+`route = "/deck-delver"`), and `[platforms]` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio",
+"roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`,
+`line_mode = true`, `wasm_bundle = "web/deck-delver-web.wasm"`, `purity = "pure"`,
+`permissions = ["graph", "graph.read"]`). `game/Game.roc:1944` defines `wants = |_m| "{}"`
+and contains 75 inline `expect` checks. All three build scripts (`program/build.sh`, `web/build.sh`,
+and `stdio/build.sh`) delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  and [`../../packages/id-midway-kit/package.roc`](../../packages/id-midway-kit/package.roc)
+  (`Inspect.stdio(Game.program)`) targeting the native `x64musl` 3-callback
+  stdio platform (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+
 ## Verification
 
 ```bash
-export PATH="/home/antigravity/.local/bin:$PATH"
-roc test pkgs/id/apps/deck-delver/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/deck-delver/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/deck-delver/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/deck-delver/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/deck-delver/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app deck-delver
 ```
 

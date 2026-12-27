@@ -10,7 +10,7 @@ Tooth counts run from 1 to 10000, diameters and centre distances from 0.1 to 999
 
 ## Platforms and build
 
-`app.toml` (`id = "gear-pulley-ratio"`, `name = "Gear & Pulley Ratio"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/gear-pulley-ratio`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/gear-pulley-ratio-web.wasm"` (`core/App.roc` returns `wants = |_model| "{}"` and includes 58 inline `expect` tests).
+`app.toml` (`id = "gear-pulley-ratio"`, `name = "Gear & Pulley Ratio"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, route `/gear-pulley-ratio`) declares all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/gear-pulley-ratio-web.wasm"` (`core/App.roc` returns `wants = |_model| "{}"` and includes 59 inline `expect` tests).
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 

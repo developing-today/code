@@ -56,3 +56,4 @@ Challenge state is in records (round/score/lives/state/hints/grade/hint-debt) an
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `core/App.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` conforming to the [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`purity = "pure"`, `permissions = []`).

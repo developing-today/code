@@ -76,6 +76,15 @@ synthesize versions that are absent from the list.
 cd pkgs/id && roc test packages/id-semver/tests/package.roc
 ```
 
+`tests/package.roc` currently exports `[Consumer, RangeConsumer]`
+(`tests/Consumer.roc` with 22 `expect` assertions and
+`tests/RangeConsumer.roc` with 92 `expect` assertions). Three additional
+on-disk test modules — `tests/SemverBoundary1533z.roc` (5 `expect`
+assertions), `tests/SemverRange0629z.roc` (6 `expect` assertions), and
+`tests/VersionRange1820z.roc` (26 `expect` assertions) — are not yet
+exported by `tests/package.roc` and are not executed by `roc test` until
+wired into the test package manifest.
+
 `VersionRange.explain_any(range, candidate)` reports `Matched`,
 `OutsideRange`, or `PrereleaseExcluded` for existing range expressions.
 It distinguishes a prerelease that meets some branch's bounds but is
@@ -119,8 +128,14 @@ outside the candidate set.
   values without string reparsing and returns `Precedence` (`Older`, `Same`,
   `Newer`).
 - `Semver` nominal types: `CorePart` (`Major`, `Minor`, `Patch`),
-  `BumpFailure` (`InvalidVersion`, `ResultTooLong`), and `ChangeKind`
-  (`Major`, `Minor`, `Patch`, `Prerelease`, `Equivalent`).
+  `BumpFailure` (`InvalidVersion`, `ResultTooLong`), `ChangeKind`
+  (`Major`, `Minor`, `Patch`, `Prerelease`, `Equivalent`), and
+  `ListFailure` (`EmptyList`, `TooManyVersions`, `InvalidVersionAt(U64)`).
+- `Semver.highest(versions)` and `Semver.lowest(versions)`
+  (`Try(Str, ListFailure)`): select the highest- or lowest-precedence
+  version among 1 to 256 candidates, keeping the earliest candidate on
+  ties and returning `Err(ListFailure.InvalidVersionAt(index))` on the
+  first malformed entry.
 - `VersionRange.highest_bounded(range, candidates, maximum)` and
   `VersionRange.lowest_bounded(range, candidates, maximum)`: validate every
   range alternative first, then enforce the caller's candidate budget before

@@ -59,3 +59,8 @@ each of 1, 10 and 50 clients.
 
 The replay has no external credentials and starts only loopback stub servers.
 Its test-only client identity and policy do not alter mcpx production config.
+
+## Scheduled verification & fleet registry
+
+- **On-demand pilot vs. scheduled CI:** The Rust pilot replay is invoked on demand on a Fleet Actions runner and does not run on a cron schedule. For scheduled `pkgs/mcpx` verification, see [`.github/workflows/mcpx.yml`](../../../.github/workflows/mcpx.yml) (`23 3 * * *` / daily `03:23 UTC` + `workflow_dispatch`, `5–90 min` per-job timeouts) and [`.github/workflows/mcpx-test.yml`](../../../.github/workflows/mcpx-test.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`, `5–75 min` per-job timeouts).
+- **Fleet schedule registry:** Indexed under Surface 4 in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md).

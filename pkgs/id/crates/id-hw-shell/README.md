@@ -58,6 +58,9 @@ its own iroh (or paired-node) transport.
 - `tests/hw_shell_contract.rs`: contract check on `CONTRACT_NAME`,
   `CONTRACT_VERSION`, `capability_statement()`, initial `HwShell`
   state, and `join_frame()` / `resume_frame()` behavior;
+- `tests/hw_shell_contract_1142z.rs`: capability-statement frame and
+  exclusion pins (`join`/`form_result`, empty `providers_declared`,
+  the four named exclusions) and `HwError::is_exclusion()` checks;
 - `tests/live_wake.rs`: the behavioral check against a
   self-hosted world (in-process host): wake → presence + journal
   head → presented choice → confirm → the program records the
@@ -72,3 +75,12 @@ Run inside the pkgs/id dev shell:
 ```sh
 cargo test -p id-hw-shell
 ```
+
+## Nightly CI schedule
+
+`pkgs/id/crates/id-hw-shell` is a `pkgs/id` workspace member exercised by
+[`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml)
+on the nightly `41 8 * * *` (`08:41 UTC`) schedule and `workflow_dispatch`
+(`10–360 min` timeout per job). This schedule is inventoried in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+under Surface 4.

@@ -30,7 +30,11 @@ Pure, zero-dependency JSON checking and pretty printing (RFC 8259) for Roc apps 
 
 It checks and reformats tokens without building a value tree, so numbers and strings keep their exact spelling and nothing is rounded. Run the expects with `roc test packages/id-json/package.roc`.
 
-The consumer witness (`roc test packages/id-json/tests/package.roc`) checks
-that decoded strings and object keys combine UTF-16 escape pairs, while
-formatting still preserves the original escape spelling. Lone surrogates
-decode to U+FFFD.
+The consumer witness (`roc test packages/id-json/tests/package.roc`) currently
+exports only `[Consumer]` (`tests/Consumer.roc`, 16 `expect` assertions),
+which checks that decoded strings and object keys combine UTF-16 escape pairs
+while formatting still preserves the original escape spelling and lone
+surrogates decode to U+FFFD. One additional on-disk test module —
+`tests/JsonBoundary1629z.roc` (12 `expect` assertions) — is present under
+`tests/` but is not yet exported by `tests/package.roc`, so `roc test` does
+not execute it until it is wired into `tests/package.roc`.

@@ -82,6 +82,15 @@ import {
   type AuthoritativeEventsEnvironment,
 } from "./collector/events-source.ts";
 
+import { handleMcpxClientAdmin, isMcpxClientAdminPath } from "./mcpx-client-admin.ts";
+import {
+  handleMcpxBootstrapMint,
+  MCPX_BOOTSTRAP_MINT_PATH,
+  type McpxBootstrapBinding,
+} from "./mcpx-bootstrap-mint.ts";
+import { configuredMcpxRegistry, PM_MCPX_ORIGIN, type McpxPmConfiguration } from "./mcpx-client-configuration.ts";
+import { MCPX_CLIENT_PAGE, renderMcpxClientPage } from "./mcpx-client-ui.ts";
+
 export { BoardDO };
 
 /**
@@ -103,13 +112,15 @@ export interface SurfaceCComposition {
   generateSecret?: SurfaceCDeps["generateSecret"];
 }
 
-export interface PmServiceEnv extends BrowserOAuthEnvironment, AuthoritativeEventsEnvironment {
+export interface PmServiceEnv extends BrowserOAuthEnvironment, AuthoritativeEventsEnvironment, McpxPmConfiguration {
   VERSION?: string;
   DEPLOYED_AT?: string;
   PM_TENANT_US_D1?: D1DatabaseLike;
   PM_TENANT_EU_D1?: D1DatabaseLike;
   PM_TENANT_FEDRAMP_D1?: D1DatabaseLike;
   BOARD_DO?: DurableObjectNamespace;
+  /** Internal service binding to mcpx McpxBootstrapEntrypoint. */
+  MCPX?: McpxBootstrapBinding;
   /** Optional runtime composition for an explicitly configured scheduled collector. */
   HOSTED_COLLECTOR?: CollectorDeps;
   /** Select an authoritative registry through central tenancy and atomic D1. */
@@ -282,6 +293,27 @@ export async function handlePmServiceFetch(
       headers,
     });
   };
+  if (path === MCPX_CLIENT_PAGE || isMcpxClientAdminPath(path) || path === MCPX_BOOTSTRAP_MINT_PATH) {
+    const registry = configuredMcpxRegistry(env);
+    if (!registry) {
+      return withSessionCookie(
+        new Response('{"error":"not_found"}', {
+          status: 404,
+          headers: {
+            "content-type": "application/json",
+            "cache-control": "no-store",
+          },
+        }),
+      );
+    }
+    return withSessionCookie(
+      path === MCPX_CLIENT_PAGE
+        ? renderMcpxClientPage(req, principal, registry, PM_MCPX_ORIGIN)
+        : path === MCPX_BOOTSTRAP_MINT_PATH
+          ? await handleMcpxBootstrapMint(req, principal, registry, PM_MCPX_ORIGIN, env.MCPX)
+          : await handleMcpxClientAdmin(req, principal, registry, PM_MCPX_ORIGIN),
+    );
+  }
   const uiPage = createAgentCredentialsUiHandler()(req);
   if (uiPage) return withSessionCookie(uiPage);
   if (!env.TENANCY_DB) {

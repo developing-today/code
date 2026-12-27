@@ -10,7 +10,8 @@ From `app.toml`:
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `text`, `line_mode = true`
 - **WASM bundle:** `web/knight-tour-web.wasm`
-- **Purity / Permissions:** `pure`, `permissions = []` (`game/Game.roc` returns `wants` as `{}` and includes 33 inline `expect` checks)
+- **Purity / Permissions:** `pure`, `permissions = []` (`game/Game.roc` exports the 8-field `program = { init, update, view, layout, records, wants, snapshot, restore }` with `wants = |_m| "{}"` and includes 33 inline `expect` checks)
+- **Living specifications:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (empty `{}` wants object matching `purity = "pure"` and `permissions = []`); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`.
 
 ## Play
 
