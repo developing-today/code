@@ -225,10 +225,20 @@ async fn exercise(carrier: Carrier) -> Result<()> {
         "start":0, "end":1, "batches":[{"batch":batch,"signed":signed}],
     }));
     assert_eq!(resumed.page().await?, Value::Null);
-    let second = log.sign(&s, &key(10), &graph(5), &insert(1, 7, "?")?)?;
+    // Both authors sign at the same base. The remote commit overtakes our
+    // proposal while in flight. Its receipt must remain on the stream and
+    // a fresh signature on the rebased prefix must still be accepted.
+    let stale_edit = log.sign(&s, &key(10), &graph(5), &insert(1, 7, "?")?)?;
+    let winner = log.sign(&s, &key(11), &graph(5), &insert(1, 7, "x")?)?;
+    let competing = doc.accept(&winner)?;
+    assert_eq!(resumed.reply().await?["batch"], json!(competing));
+    assert_eq!(resumed.data.next().await.context("missing winner")??,
+        Frame::Binary(winner.frame.into()));
+    resumed.propose(&stale_edit).await?;
+    let second = log.sign(&s, &key(10), &graph(5), &insert(2, 8, "?")?)?;
     resumed.propose(&second).await?;
     let proof = resumed.reply().await?;
-    assert_eq!(proof["batch"]["sequence"], 1);
+    assert_eq!(proof["batch"]["sequence"], 2);
     assert_eq!(proof["header"], json!(second.header));
     assert_eq!(resumed.data.next().await.context("missing edit")??,
         Frame::Binary(second.frame.into()));
@@ -236,8 +246,8 @@ async fn exercise(carrier: Carrier) -> Result<()> {
     assert!(resumed.reply().await.is_err());
     resumed.stopped().await?;
     let folded = open()?.subscribe(member.peer)?.0;
-    assert_eq!(folded.version, 2);
-    assert_eq!(folded.pm["content"][0]["content"][0]["text"], "hello!?");
+    assert_eq!(folded.version, 3);
+    assert_eq!(folded.pm["content"][0]["content"][0]["text"], "hello!x?");
     tokio::join!(peer.close(), host.close());
     Ok(())
 }

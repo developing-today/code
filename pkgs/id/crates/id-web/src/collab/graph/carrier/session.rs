@@ -15,7 +15,7 @@ use futures::stream::{SplitSink, SplitStream};
 use futures::{SinkExt as _, StreamExt as _};
 use id_core::frames::MAX_FRAME_BYTES;
 use id_core::hex::hex_encode;
-use id_store::collab_graph::{Batch, SignedBatch, Snapshot, Through};
+use id_store::collab_graph::{Batch, DocumentConflict, SignedBatch, Snapshot, Through};
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr};
 use serde::{Deserialize, Serialize};
@@ -152,7 +152,9 @@ impl Replies<'_> {
         self.current()
     }
 
-    async fn proposals(&self, mut input: Input, mut data: LiveReader) -> Result<()> {
+    async fn proposals(
+        &self, mut input: Input, mut data: LiveReader, mut next: u64,
+    ) -> Result<()> {
         loop {
             let cmd = tokio::select! {
                 command = input.command(&self.guard, IDLE) => command?,
@@ -166,12 +168,24 @@ impl Replies<'_> {
             let frame = timeout(JOIN_TIMEOUT, data.recv()).await??.context("transport lost")?;
             let signed = SignedBatch { header, frame };
             self.current()?;
-            tokio::task::block_in_place(|| {
+            let accepted = tokio::task::block_in_place(|| {
                 let peer = hex_encode(&self.guard.peer);
                 self.document.accept_scoped(&signed, |batch| {
-                    batch.author == peer && self.current().is_ok()
+                    batch.author == peer && batch.sequence >= next && self.current().is_ok()
                 })
-            })?;
+            });
+            // A concurrently committed operation is already on this
+            // subscriber's live stream. Preserve it so ProseMirror can
+            // rebase pending steps. Never fabricate an ack or retry a fork.
+            next = match accepted {
+                Ok(batch) => batch.sequence + 1,
+                Err(error) => match error.downcast_ref::<DocumentConflict>() {
+                    Some(DocumentConflict { rebase_at: Some(position) }) if *position >= next => {
+                        *position + 1
+                    }
+                    _ => return Err(error),
+                },
+            };
         }
     }
 }
@@ -275,15 +289,15 @@ impl SessionCarrier {
                 doc: &target.doc, host: hex_encode(&target.host),
                 session: &target.session, head: &target.head,
             };
+            let mut live_from = cursor.start().start;
             replies.send(Response::Start { target: route, start: cursor.start() }).await?;
             loop {
                 let command = input.command(&replies.guard, JOIN_TIMEOUT).await?;
                 ensure!(matches!(command, Command::Page), "expected page");
                 let page = tokio::task::block_in_place(|| cursor.next_page())?;
                 replies.send(Response::Page { page: page.as_ref() }).await?;
-                if page.is_none() {
-                    break;
-                }
+                let Some(page) = page else { break };
+                live_from = page.end;
             }
             let mut updates = cursor.into_live()?;
             let outbound = async {
@@ -297,7 +311,7 @@ impl SessionCarrier {
                 }
             };
             tokio::select! {
-                result = replies.proposals(input, data) => result,
+                result = replies.proposals(input, data, live_from) => result,
                 result = outbound => result,
             }
         };
