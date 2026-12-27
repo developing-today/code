@@ -44,15 +44,20 @@ Declared in `app.toml`:
 - Supported platforms (8): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Surface & input: `default_surface = "text"`, `line_mode = true`
 - Web WASM bundle: `web/pebble-sow-web.wasm`
-- Purity & permissions: `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+- Purity & permissions: `purity = "pure"`, `permissions = []` (`game/Game.roc:505` returns `wants = |_m| "{}"`)
 
 ## Tests and builds
 
-Run in the pinned ID build environment from `pkgs/id/apps/pebble-sow/` (each build script delegates to `scripts/build-midway.sh`):
+From the repository root (remote CI is the supported verification path; `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`):
 
 ```sh
-roc test game/main.roc        # 61 expect checks in game/Game.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/pebble-sow/game/main.roc  # 61 expect checks in game/Game.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/pebble-sow/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pebble-sow/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pebble-sow/stdio/build.sh
 ```
+## Host ABI & Platform Contracts
+
+- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` with `wants = |_m| "{}"` (`game/Game.roc:505`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
+- **Host adapters:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/pebble-sow-web.wasm`) bind `Game.program`; `stdio/main.roc` (`roc-stdio`) binds `Inspect.stdio(Game.program)` via `id-midway-kit`.
+- **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/pebble-sow"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) serve the same deterministic `text` surface (`line_mode = true`).
