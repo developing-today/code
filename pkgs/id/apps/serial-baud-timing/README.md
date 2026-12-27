@@ -66,3 +66,39 @@ perfect score for the rounds completed, more than one hint, a streak
 longer than the rounds completed, debt that is not a multiple of 15 up
 to the cap), so a win cannot be forged. Legacy snapshots without
 bank/campaign or variant/debt fields restore exactly.
+
+## Manifest & Platforms
+
+`app.toml` declares `[app]` (`id = "serial-baud-timing"`, `name = "Serial Baud Timing"`,
+`version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`),
+`[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`,
+`route = "/serial-baud-timing"`), and `[platforms]` (`supported = ["roc-world", "roc-web-wasm",
+"roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`,
+`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/serial-baud-timing-web.wasm"`,
+`purity = "pure"`, `permissions = []`). `core/App.roc:72` defines `wants = |_model| "{}"` and
+contains 61 inline `expect` checks. All three build scripts (`program/build.sh`, `web/build.sh`,
+and `stdio/build.sh`) are standalone build scripts.
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/serial-baud-timing/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/serial-baud-timing/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/serial-baud-timing/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/serial-baud-timing/stdio/build.sh
+```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
