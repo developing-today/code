@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { descriptor, digest } from "../graph/pack.mjs";
+import { CurrencyLedger } from "../src/payments/currency-ledger.mjs";
+import { cloudflareLedger } from "../src/payments/ledger-core.mjs";
+import { hex } from "../src/payments/signing.mjs";
+import { stage } from "../src/payments/stage.mjs";
+import { makeSuperWorldCtx } from "./e2e-teamwork/helpers/doubles.mjs";
+import { conformance, proposal, signer } from "./payments/conformance.mjs";
+
+const require = createRequire(import.meta.url);
+const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
+const secret = async pair => hex(await crypto.subtle.exportKey("pkcs8", pair.key));
+
+test("#32536 CloudflareLedger conformance with SQLite Durable Objects and D1 graph", async t => {
+  const authority = await signer();
+  const key = await secret(authority);
+  // Test-only private bridge. The actual Launchpad has no payment route.
+  const { outputFiles } = await build({
+    stdin: {
+      contents: `
+        export { CurrencyLedger } from "./src/payments/currency-ledger.mjs";
+        import { graphResponse } from "./src/graph.mjs";
+        export default {
+          async fetch(request, env) {
+            if (request.method === "GET") return graphResponse(request, env);
+            const unit = new URL(request.url).pathname.slice(1);
+            return env.LEDGER.get(env.LEDGER.idFromName(unit)).fetch(request);
+          }
+        };
+      `,
+      resolveDir: fileURLToPath(new URL("../", import.meta.url)),
+    },
+    bundle: true, write: false, format: "esm", external: ["cloudflare:*", "node:*"],
+  });
+  let mf;
+  const ledgers = [];
+  await conformance(t, async (unit, policy) => {
+    if (!mf) {
+      const units = Object.fromEntries(["journal", "intents", "holds", "delegation"].map(id =>
+        [id, { ...policy, authority: authority.id }]));
+      const options = { cf: {}, workers: [{
+        name: "payments-test",
+        modules: [{ type: "ESModule", path: "internal.mjs", contents: outputFiles[0].text }],
+        compatibilityDate: "2026-10-01", compatibilityFlags: ["nodejs_compat"],
+        bindings: { LEDGER_UNITS: units, LEDGER_SIGNER: key },
+        durableObjects: { LEDGER: { className: "CurrencyLedger", useSQLite: true } },
+        d1Databases: { GRAPH: "ledger-checkpoints" }, r2Buckets: ["GRAPH_BLOBS"],
+      }] };
+      mf = new Miniflare(convertV4MiniflareOptions ? convertV4MiniflareOptions(options) : options);
+      t.after(() => mf.dispose());
+    }
+    const ledger = cloudflareLedger({ LEDGER: {
+      idFromName: id => id,
+      get: id => ({ fetch: (_, init) => mf.dispatchFetch("https://test.invalid/" + id, init) }),
+    } }, unit);
+    ledgers.push(ledger);
+    return { unit, ledger, authority: authority.id };
+  });
+  // Oracle: the namespace resolves to the exact descriptor of the signed
+  // commitment and the stored payload verifies against its BLAKE3 address.
+  const { record, signature, binding } = await ledgers[0].checkpoint();
+  const read = params => mf.dispatchFetch("https://test.invalid/?" + new URLSearchParams(params));
+  const byName = await (await read({ name: binding.name })).json();
+  assert.equal(byName.target, binding.target);
+  assert.ok(binding.name.startsWith("u-" + record.operator + "/ledger/"));
+  const bytes = new Uint8Array(await (await read({ blob: binding.target })).arrayBuffer());
+  assert.equal(descriptor({ kind: "file", format: "record", label: "id.ledger/checkpoint/v1",
+    hash: digest(bytes), size: bytes.length, sources: [] }), binding.target);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(bytes)), { record, signature });
+});
+
+test("oracle: injected journal failure rolls back all projections and retry survives actor restart", async t => {
+  const { ctx, setExecHook, db } = makeSuperWorldCtx();
+  t.after(() => db.close());
+  const authority = await signer(), issuer = await signer(), buyer = await signer();
+  let alarm = null;
+  ctx.id = "test";
+  ctx.storage.getAlarm = async () => alarm;
+  ctx.storage.setAlarm = async value => { alarm = value; };
+  const env = {
+    LEDGER_SIGNER: await secret(authority),
+    LEDGER_UNITS: { test: { issuer: issuer.id, operator: authority.id, authority: authority.id } },
+    LEDGER: {
+      idFromName: id => id,
+      get: () => ({ fetch: (url, init) => object.fetch(new Request(url, init)) }),
+    },
+  };
+  let object = new CurrencyLedger(ctx, env);
+  const ledger = cloudflareLedger(env, "test");
+  const mint = await proposal("test", "once", [{
+    kind: "issuance", from: "issuance", to: buyer.id, amount: "21",
+    actor: { mode: "direct", signer: issuer.id, principal: issuer.id },
+  }], [issuer]);
+  setExecHook(sql => { if (sql.startsWith("INSERT INTO ledger_log")) throw Error("journal fault"); });
+  await assert.rejects(ledger.submit(mint), /journal fault/);
+  setExecHook(null);
+  assert.equal((await ledger.account(buyer.id)).available, "0");
+  assert.deepEqual(await ledger.log(), []);
+  const receipt = await ledger.submit(mint);
+  assert.equal(receipt.status, "settled");
+  assert.ok(alarm);
+  object = new CurrencyLedger(ctx, env);
+  assert.deepEqual(await ledger.submit(mint), receipt);
+  assert.equal((await ledger.account(buyer.id)).available, "21");
+  assert.equal((await ledger.log()).length, 3);
+  // Missing graph bindings must not silently discard the pending checkpoint.
+  alarm = null;
+  await assert.rejects(object.alarm());
+  assert.ok(alarm);
+  assert.equal(object.load("pending").record.count, 3);
+  assert.equal(object.load("published"), null);
+});
+
+test("oracle: seeded ordered settlement agrees with an independent integer balance model", () => {
+  let seed = 32536;
+  const random = max => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) % max);
+  const ids = ["1", "2", "3", "4"].map(ch => ch.repeat(64));
+  for (let sample = 0; sample < 2_000; sample++) {
+    const initial = new Map(ids.map(id => [id, random(100)]));
+    const balances = new Map(initial);
+    const ops = [];
+    let possible = true, fees = 0;
+    for (let n = 0; n < 5; n++) {
+      const index = random(4);
+      const from = ids[index], to = ids[(index + random(3) + 1) % 4], amount = random(50) + 2;
+      const fee = Math.floor(amount / 10) + (n === 0 ? 1 : 0);
+      possible &&= balances.get(from) >= amount;
+      balances.set(from, balances.get(from) - amount);
+      balances.set(to, balances.get(to) + amount - fee);
+      fees += fee;
+      ops.push({ kind: "transfer", from, to, amount: String(amount), fee: String(fee) });
+    }
+    const run = () => stage(ops, { account: id => ({ available: String(initial.get(id) ?? 0) }) },
+      0, { bps: 1000, flat: "1" });
+    if (!possible) assert.throws(run, /insufficient-funds/);
+    else {
+      const result = run();
+      for (const [id, expected] of balances)
+        assert.equal(result.accounts.get(id)?.available ?? String(initial.get(id)), String(expected));
+      assert.equal(result.accounts.get("fees").available, String(fees));
+    }
+  }
+});
