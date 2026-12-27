@@ -38,25 +38,31 @@ function decode(row) {
   return { id: row.id, event: record.signed.event, ...record };
 }
 
+export function initializeNamespaceActions(sql) {
+  initializeControl(sql);
+  sql(`CREATE TABLE IF NOT EXISTS namespace_actions(
+    seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, namespace TEXT NOT NULL, classification TEXT NOT NULL,
+    actor TEXT NOT NULL, nonce TEXT NOT NULL, record TEXT NOT NULL, path TEXT, rank TEXT,
+    revoked TEXT UNIQUE, UNIQUE(actor,nonce))`);
+  sql("CREATE INDEX IF NOT EXISTS namespace_bindings ON namespace_actions(namespace,path,rank,seq)");
+  for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS immutable_namespace_action_${op}
+    BEFORE ${op} ON namespace_actions BEGIN SELECT RAISE(ABORT,'immutable namespace action'); END`);
+}
+
 export class NamespaceDelegates {
   constructor(authority, trust) {
     this.authority = authority;
     this.trust = trust;
-    const { sql } = authority;
-    initializeControl(sql);
-    sql(`CREATE TABLE IF NOT EXISTS namespace_actions(
-      seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, namespace TEXT NOT NULL, classification TEXT NOT NULL,
-      actor TEXT NOT NULL, nonce TEXT NOT NULL, record TEXT NOT NULL, path TEXT, rank TEXT,
-      revoked TEXT UNIQUE, UNIQUE(actor,nonce))`);
-    sql("CREATE INDEX IF NOT EXISTS namespace_bindings ON namespace_actions(namespace,path,rank,seq)");
-    for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS immutable_namespace_action_${op}
-      BEFORE ${op} ON namespace_actions BEGIN SELECT RAISE(ABORT,'immutable namespace action'); END`);
+    initializeNamespaceActions(authority.sql);
   }
 
   #principal(namespace) {
     const { sql } = this.authority;
     const root = catalogRoot(sql, namespace);
     if (root) return root;
+    // A group assertion can never confer authority over a reserved root.
+    if (sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='namespace_canonical'").length)
+      check(!sql("SELECT 1 FROM namespace_canonical WHERE id=?", namespace).length);
     const group = this.trust.group?.(namespace);
     check(group && group.namespace === namespace && typeof group.owner === "string" &&
       group.owner.startsWith("group:") && graphId(group.owner.slice(6)) && graphId(group.era));
