@@ -25,9 +25,10 @@ function eventOf({ admin, context, previous, reason, settings }) {
   // predecessor and context. Use the settings ID for parser validation.
   const version = graphRecord({ schema, settings }).id;
   const parsed = overrideConfig({ ...settings, version });
-  const { strategies, combine, stable, pre1, nonSemVer, tie } = parsed;
+  const { strategies, combine, stable, pre1, nonSemVer, tie, preferences } = parsed;
   return Object.freeze({ schema, admin, context, previous, reason,
-    settings: Object.freeze({ strategies, combine, stable, pre1, nonSemVer, tie }) });
+    settings: Object.freeze({ strategies, combine, stable, pre1, nonSemVer, tie,
+      ...(preferences ? { preferences } : {}) }) });
 }
 
 export async function signOverridePolicy(privateKey, input) {

@@ -34,7 +34,8 @@ test("a context requires explicit admin settings for pre-1.0, non-SemVer and tie
     stable: branch, ...defaults });
   assert.throws(() => select("verify"));
   const settings = { strategies: ["ladder", "specificity", "ranking-led"], combine: "majority",
-    stable: newest, pre1: newest, nonSemVer: branch, tie: "ascii" };
+    stable: newest, pre1: newest, nonSemVer: branch, tie: "ascii",
+    preferences: { user: 200000, server: 180000, app: 75000 } };
   const second = await store.commit(await sign(settings, first));
   assert.notEqual(second, first);
   assert.throws(() => select("play"));
