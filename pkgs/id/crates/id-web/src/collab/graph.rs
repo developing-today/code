@@ -19,6 +19,8 @@ use tokio::sync::broadcast;
 
 use super::{ContentMode, DocModel, StepSchema, check_steps_in_doc};
 
+pub mod directory;
+
 /// Authorization requests presented only to the trusted embedding host.
 /// A graph reference, numeric editor client ID or open socket grants no access.
 #[derive(Debug)]
