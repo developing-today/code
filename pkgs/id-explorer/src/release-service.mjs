@@ -67,13 +67,18 @@ export function serveRelease(port, request, {
     return signed;
   }
   async function status(app, hash, abort, record) {
-    const result = await archive.status(account.id, app, hash, abort, record);
+    let result;
+    try { result = await archive.status(account.id, app, hash, abort, record); }
+    catch { close(); return "revoked"; }
+    if (!["active", "revoked", "suspended", "hidden"].includes(result)) close();
     return result === "active" && permitted() ? "active" : "revoked";
   }
   async function refresh() {
     requireLive(!live.aborted && release.current());
     await admission(release.artifact);
     requireLive(await status(release.app, release.buildSha256, live, signed.record) === "active");
+    // The decision can rotate while its status is in flight.
+    await admission(release.artifact);
     await authenticate();
     requireLive(permitted() && release.current());
   }

@@ -167,25 +167,40 @@ test("admission replacement, name movement and lost namespace eligibility requir
 test("committed hide and restore interrupt a pending worker without reviving the old revision", async t => {
   const f = await fixture(t);
   const begun = Promise.withResolvers();
-  let terminations = 0;
+  const workers = new Set();
+  let starts = 0;
   const { release } = await f.open({ runtime: {
-    createWorker: () => ({ postMessage: () => begun.resolve(), terminate: () => { ++terminations; } }),
+    createWorker() {
+      const worker = { postMessage: () => begun.resolve(), terminate: () => workers.delete(worker) };
+      workers.add(worker);
+      ++starts;
+      return worker;
+    },
   } });
   const running = release.run();
   await begun.promise;
   f.hide();
   f.hide(false);
   await assert.rejects(running, refused);
-  assert.equal(terminations, 1);
+  assert.equal(starts, 1);
+  assert.equal(workers.size, 0);
   assert.equal(release.current(), false);
-  assert.ok(f.receipts.some(receipt => receipt.outcome === "revoked"));
+  assert.deepEqual(f.receipts.map(receipt => receipt.outcome), ["revoked"]);
   assert.ok((await f.open()).release.current());
 });
 
 test("a replayed response or a silent authority closes an idle connected cache", async t => {
   const f = await fixture(t);
-  const { server, release } = await f.open();
-  server.postMessage({ channel: crypto.randomUUID(), seq: 1, value: true });
+  const { server, client } = f.pair();
+  let prior;
+  const send = server.postMessage.bind(server);
+  server.postMessage = packet => {
+    if (packet.value === true) prior = structuredClone(packet);
+    send(packet);
+  };
+  const release = await openConnectedRelease(client, f.query, f.runtime);
+  assert.ok(prior?.seq > 1);
+  server.postMessage(prior);
   await stopped(release.signal);
   assert.equal(release.signal.reason, "disconnected");
   const { server: silent, release: stale } = await f.open();
@@ -193,4 +208,44 @@ test("a replayed response or a silent authority closes an idle connected cache",
   await stopped(stale.signal);
   assert.equal(stale.signal.reason, "disconnected");
   await assert.rejects(stale.run(), refused);
+});
+
+test("loss of the status service disconnects the cache, while a local suspension revokes it", async t => {
+  const f = await fixture(t);
+  for (const [status, reason] of [["suspended", "revoked"], ["unavailable", "disconnected"]]) {
+    const original = f.archive.status;
+    const { release } = await f.open();
+    f.archive.status = () => status;
+    await assert.rejects(release.run(), refused);
+    assert.equal(release.signal.reason, reason);
+    assert.equal(release.current(), false);
+    f.archive.status = original;
+  }
+});
+
+test("a policy change during an asynchronous approval lookup cannot release stale bytes", async t => {
+  const f = await fixture(t);
+  const { release } = await f.open();
+  const replacement = await f.reissue({ approval: sha("replacement") });
+  f.archive.status = async () => {
+    f.status.packet = replacement;
+    return "active";
+  };
+  const before = f.status.workers;
+  await assert.rejects(release.run(), refused);
+  assert.equal(f.status.workers, before);
+});
+
+test("a connected session preserves the local fuel limit even if its observer fails", async t => {
+  const f = await fixture(t);
+  let observed;
+  const { release } = await f.open({ runtime: {
+    budget: { ...f.runtime.budget, fuel: 1 },
+    observe(meter) { observed = meter; throw Error("collector offline"); },
+  } });
+  const result = await release.run({ actions: [{ op: "view" }] });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, "fuel");
+  assert.equal(observed.outcome, "fuel");
+  assert.equal(observed.source, f.runtime.budget.source);
 });
