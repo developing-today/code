@@ -168,7 +168,7 @@ proptest! {
         let formatted = format_telnet_view(&raw, true);
 
         prop_assert!(!formatted.contains('\x1b'));
-        prop_assert!(!formatted.contains('\u{009b}'));
+        prop_assert!(!formatted.contains('\u{009b}'), "formatted output should not contain CSI");
         prop_assert!(formatted.ends_with("\r\n"));
 
         let bytes = formatted.as_bytes();

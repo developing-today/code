@@ -245,12 +245,12 @@ proptest! {
             &exec.entries()[0],
             JournalEntry::LeaseRevoked { former_holder, epoch: rev_ep, reason, position: 1 }
             if former_holder == "node-old" && *rev_ep == epoch + 1 && reason == FAILOVER_REVOKE_REASON
-        ));
+        ), "expected JournalEntry::LeaseRevoked");
         prop_assert!(matches!(
             &exec.entries()[1],
             JournalEntry::LeaseGranted { holder, epoch: gr_ep, expires_at_ms, position: 2 }
             if holder == expected_successor && *gr_ep == epoch + 2 && *expires_at_ms == expected_expiry
-        ));
+        ), "expected JournalEntry::LeaseGranted");
     }
 
     #[test]

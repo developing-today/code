@@ -77,10 +77,10 @@ proptest! {
         if let Ok(sample) = AngularRateSample::new(x, y, z, elapsed_us) {
             let copied = sample;
             prop_assert_eq!(sample, copied);
-            prop_assert!(!format!("{sample:?}").is_empty());
+            prop_assert!(!format!("{sample:?}").is_empty(), "formatted sample should be non-empty");
         }
         let err = AngularRateSampleError::NonFiniteRate;
-        prop_assert!(!format!("{err}").is_empty());
-        prop_assert!(!format!("{err:?}").is_empty());
+        prop_assert!(!format!("{err}").is_empty(), "formatted error should be non-empty");
+        prop_assert!(!format!("{err:?}").is_empty(), "formatted error should be non-empty");
     }
 }

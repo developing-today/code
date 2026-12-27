@@ -68,7 +68,7 @@ proptest! {
         let inst = install_errs[idx];
         prop_assert_eq!(inv, inv);
         prop_assert_eq!(inst, inst);
-        prop_assert!(!format!("{inv:?}").is_empty());
-        prop_assert!(!format!("{inst:?}").is_empty());
+        prop_assert!(!format!("{inv:?}").is_empty(), "formatted value should be non-empty");
+        prop_assert!(!format!("{inst:?}").is_empty(), "formatted value should be non-empty");
     }
 }

@@ -46,7 +46,7 @@ proptest! {
         prop_assert!(matches!(
             err_epoch,
             Err(SpillDispatchRefusal::UnauthenticatedCursor { epoch: e, .. }) if e == alt_epoch
-        ));
+        ), "expected SpillDispatchRefusal::UnauthenticatedCursor");
 
         // Mutating replayed_position invalidates the proof.
         let alt_pos = replayed_position.wrapping_add(1);
@@ -54,7 +54,7 @@ proptest! {
         prop_assert!(matches!(
             err_pos,
             Err(SpillDispatchRefusal::UnauthenticatedCursor { replayed_position: p, .. }) if p == alt_pos
-        ));
+        ), "expected SpillDispatchRefusal::UnauthenticatedCursor");
 
         // Presenting proof under a different holder is refused.
         if other_holder != holder {
@@ -62,7 +62,7 @@ proptest! {
             prop_assert!(matches!(
                 err_holder,
                 Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })
-            ));
+            ), "expected SpillDispatchRefusal::UnauthenticatedCursor");
         }
     }
 
@@ -94,7 +94,7 @@ proptest! {
         prop_assert!(matches!(
             tampered,
             Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })
-        ));
+        ), "expected SpillDispatchRefusal::UnauthenticatedCursor");
 
         if key_a.verifying_key() != key_b.verifying_key() {
             let wrong_key_proof = sign_cursor_proof(&key_b, &holder, epoch, replayed_position);
@@ -108,7 +108,7 @@ proptest! {
             prop_assert!(matches!(
                 wrong,
                 Err(SpillDispatchRefusal::UnauthenticatedCursor { .. })
-            ));
+            ), "expected SpillDispatchRefusal::UnauthenticatedCursor");
         }
     }
 

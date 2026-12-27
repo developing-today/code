@@ -183,7 +183,7 @@ proptest! {
         prop_assert!(matches!(
             tracker.apply_replica(wrong_room),
             Err(WorldProfileError::RoomMismatch { .. })
-        ));
+        ), "expected WorldProfileError::RoomMismatch");
         prop_assert!(!tracker.has_snapshot());
 
         // Commit valid baseline snapshot
