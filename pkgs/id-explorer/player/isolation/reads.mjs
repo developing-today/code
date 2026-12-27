@@ -17,13 +17,15 @@ export const journalRef = events => digest(new TextEncoder().encode(JSON.stringi
   "id.graph.worker-journal/v1", events.map(e => [e.id, e.ref, e.binding, e.offset]),
 ])));
 
+export const workerPolicy = (admission, policy) => digest(new TextEncoder().encode(JSON.stringify([
+  admission.publisher, admission.app, admission.buildSha256, policy,
+]))).slice(-64);
+
 export function workerReads({ graph, admission, budget, replay, spend, debit, refund, progress }) {
   if (replay?.some(e => e.binding)) check(journalRef(replay) === graph.replayRef, "replay");
   const { port } = graph;
   const handles = new Map();
-  const policy = digest(new TextEncoder().encode(JSON.stringify([
-    admission.publisher, admission.app, admission.buildSha256, graph.policy,
-  ]))).slice(-64);
+  const policy = workerPolicy(admission, graph.policy);
 
   function ask(object, fragment) {
     return new Promise((resolve, reject) => {

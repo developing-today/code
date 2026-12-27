@@ -34,7 +34,28 @@ descriptor ID from `retain` only after durable storage. Treat the returned
 grant as evidence for host-side enforcement. A guest echoing its contents
 has no authority.
 
-Activation still needs the Roc effect bridge, use accounting and revocation
-enforcement on every access, durable private storage and denial restore,
-full user condition evaluation, app key binding and native host UI.
-The DOM contract test does not establish browser or APK compositor behavior.
+## Private worker integration (#32438)
+
+Only the trusted launch host opts in by supplying `host.escalation` with
+`appKey`, shared `state`, `pause`, `prompt`, `retain` and optional policy
+controls. The launch policy supplies the wallet signer, identity, verifier
+and the original host ceiling. No channel opens for replay. Without this
+opt-in the worker continues to refuse permission effects.
+
+The app emits a request in its ABI v1 wants list. The worker settles it in
+an effects round and sends one participant-zero result for that request
+ID. A subsequent wants list can contain the granted operation. Permission
+effects settle serially, with no worker-side batching. The original fuel,
+byte, effect and wall budgets include consent and waiting. A timeout or
+withdrawal closes the channel and signals the private retention callback.
+
+The launch host tracks each new session or one-off grant privately by
+exact object or tick. It charges one use per attempted scalar read,
+range window or tick, checks live authorization before starting and
+before delivery, and clears the table when the run ends. This profile
+refuses standing choices and overlapping launch permissions. The general
+decision module retains its explicit standing option for future hosts.
+
+Activation still needs durable private storage and denial restoration,
+full user condition evaluation, app key binding, native UI and the
+authoring surface. Replay of a permission effect remains unsupported.

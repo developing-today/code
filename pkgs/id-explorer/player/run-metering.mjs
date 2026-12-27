@@ -6,6 +6,8 @@ const workerCounters = ["moduleBytes", "inputBytes", "outputBytes", "memoryBytes
 const transferCounters = ["requests", "transferredBytes", "dependencyReads", "dependencyBytes",
   "bootPackReads", "bootPackBytes", "syncs", "syncBytes", "cacheHits", "cacheBytes"];
 const durations = ["fetch", "verification", "init"];
+const workerTimings = ["verificationMs", "instantiateMs", "initMs", "firstViewMs", "actionsMs"];
+const demoPasses = ["run", "reload", "replay"];
 const outcomes = new Set([
   "complete", "budget", "admission", "provenance", "review", "library", "privileges",
   "capability", "revoked", "disconnected", "input", "replay", "time", "cancelled", "worker", "size",
@@ -72,6 +74,26 @@ function distribution(values) {
   const n = values.length;
   const rank = p => n * (100 - p) >= 100 ? values[Math.ceil(n * p / 100) - 1] : null;
   return { n, p50: rank(50), p90: rank(90), p99: rank(99) };
+}
+
+function summarize(receipts) {
+  const outcomes = {};
+  for (const { outcome } of receipts) outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+  // A terminated worker's last counters are only lower bounds. Its parent
+  // measured elapsedMs and each reported worker stage already finished.
+  const complete = receipts.filter(row => !row.partial);
+  const metrics = {}, totals = {};
+  for (const key of ["elapsedMs", ...workerCounters, ...transferCounters,
+    ...workerTimings, "fetchMs", "firstInteractiveMs"]) {
+    const rows = workerCounters.includes(key) ? complete : receipts;
+    const values = rows.map(row => row[key]).filter(value => value !== undefined);
+    metrics[key] = distribution(values);
+    if (transferCounters.includes(key)) {
+      const total = values.reduce((sum, value) => sum + value, 0);
+      totals[key] = values.length && Number.isSafeInteger(total) ? total : null;
+    }
+  }
+  return { n: receipts.length, partial: receipts.length - complete.length, outcomes, metrics, totals };
 }
 
 // Full sampling with bounded retention. Keep frame pressure independent of
@@ -141,6 +163,17 @@ export function createRunMeter({ appId, buildSha256, variantHash, cache, source 
       const row = { elapsedMs, outcome, partial };
       copyCounters(row, receipt, workerCounters);
       copyCounters(row, measurements, transferCounters);
+      if (measurements.demoPass !== undefined) {
+        requireValid(demoPasses.includes(measurements.demoPass) && measurements.appId === appId &&
+          measurements.buildSha256 === buildSha256 && measurements.variantHash === variantHash);
+        row.demoPass = measurements.demoPass;
+      }
+      for (const key of workerTimings) {
+        if (receipt[key] === undefined) continue;
+        requireValid(milliseconds(receipt[key]));
+        row[key] = receipt[key];
+      }
+      // Explicit host startup spans take precedence when supplied.
       if (measurements.startup !== undefined) Object.assign(row, startupMetrics(measurements.startup));
       if (measurements.trace !== undefined) copyTrace(row, measurements.trace);
       runs.push({ ...row, at: clock() });
@@ -172,26 +205,15 @@ export function createRunMeter({ appId, buildSha256, variantHash, cache, source 
   }
   function report(windowMs = retentionMs) {
     const { receipts, frames, ...window } = read(windowMs);
-    const outcomes = {};
-    for (const { outcome } of receipts) outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
-    // A terminated worker's last counters are only lower bounds. Its parent
-    // did measure elapsedMs, and independently observed transfers still count.
-    const complete = receipts.filter(row => !row.partial);
-    const metrics = {}, totals = {};
-    for (const key of ["elapsedMs", ...workerCounters, ...transferCounters,
-      ...durations.map(key => key + "Ms"), "firstInteractiveMs"]) {
-      const rows = workerCounters.includes(key) ? complete : receipts;
-      const values = rows.map(row => row[key]).filter(value => value !== undefined);
-      metrics[key] = distribution(values);
-      if (transferCounters.includes(key)) {
-        const total = values.reduce((sum, value) => sum + value, 0);
-        totals[key] = values.length && Number.isSafeInteger(total) ? total : null;
-      }
+    const summary = summarize(receipts);
+    if (receipts.some(row => row.demoPass)) {
+      summary.demo = Object.fromEntries(demoPasses.map(pass =>
+        [pass, summarize(receipts.filter(row => row.demoPass === pass))]));
     }
     const intervals = frames.map(row => row.frameMs);
-    metrics.frameMs = distribution(intervals);
+    summary.metrics.frameMs = distribution(intervals);
     const fps = intervals.length ? 1000 * intervals.length / intervals.reduce((sum, ms) => sum + ms, 0) : null;
-    return { ...window, n: receipts.length, partial: receipts.length - complete.length, outcomes, metrics, totals, fps };
+    return { ...window, ...summary, fps };
   }
   return Object.freeze({ observe, frame, read, report });
 }
