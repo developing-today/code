@@ -677,6 +677,10 @@ impl CaptureRing {
         if self.pending.is_empty() {
             return Err(CaptureError::EmptySegment);
         }
+        let uncompressed_bytes = uncompressed_body_bytes(self.pending.iter().map(Vec::len))?;
+        if uncompressed_bytes > replay_body_limit {
+            return Err(CaptureError::SegmentTooLarge);
+        }
         let frame_count =
             u32::try_from(self.pending.len()).map_err(|_e| CaptureError::SegmentFull)?;
         let bytes = compress_body(self.first_seq, frame_count, &self.pending)?;
