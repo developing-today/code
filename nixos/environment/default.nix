@@ -49,18 +49,18 @@ let
     config.allowUnfree = true;
     overlays = [
       # antigravity-ide: the fleet nixpkgs pin carries 2.5.5 while
-      # upstream's auto-updater feed serves 2.9.0 (build
-      # 4671306730438656; vscodeVersion unchanged at 1.107.0, so only
+      # upstream's auto-updater feed serves 2.10.0 (build
+      # 5643617398816768; vscodeVersion unchanged at 1.107.0, so only
       # version + src move). Drew's order (2026-11-29): Antigravity
       # tracks the newest upstream release, not the pin. TEMPORARY
       # override -- removal issue #16921 names the condition (the pin
-      # carries >= 2.9.0) and the test that proves removal is safe.
+      # carries >= 2.10.0) and the test that proves removal is safe.
       (final: prev: {
         antigravity-ide = prev.antigravity-ide.overrideAttrs (old: {
-          version = "2.9.0";
+          version = "2.10.0";
           src = prev.fetchurl {
-            url = "https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/2.9.0-4671306730438656/linux-x64/Antigravity%20IDE.tar.gz";
-            sha256 = "f0193df2558e35ff98fafe829a5c318a1ae0957942343597eb9f97098e276b23";
+            url = "https://edgedl.me.gvt1.com/edgedl/release2/j0qc3/antigravity/stable/2.10.0-5643617398816768/linux-x64/Antigravity%20IDE.tar.gz";
+            sha256 = "f95d60362a342e7a19186825b4dde57d5031eb9d1c820519a967ed2fc824d09d";
           };
         });
       })
