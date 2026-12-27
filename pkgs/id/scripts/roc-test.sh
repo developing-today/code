@@ -113,6 +113,7 @@ roc test packages/id-schedule/tests/package.roc
 roc test packages/id-audio-mml/tests/package.roc
 roc test packages/id-archivists-conspiracy/tests/package.roc
 roc test packages/id-spatial/tests/package.roc
+roc test packages/id-pathfinding/tests/package.roc
 echo "=== Portable Roc libraries, starter and relocated consumer imports ==="
 python3 scripts/test_roc_kit.py
 python3 scripts/test_roc_kit_catalog.py

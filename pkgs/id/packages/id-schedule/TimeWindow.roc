@@ -1,7 +1,7 @@
 ## Pure minute-offset daily time window primitives for scheduling, overlap, and gap queries.
 TimeWindow := {}.{
-    MINUTES_PER_DAY : U64
-    MINUTES_PER_DAY = 1440
+    minutes_per_day : U64
+    minutes_per_day = 1440
 
     Window : {
         start_min : U64,
@@ -11,7 +11,7 @@ TimeWindow := {}.{
     ## Create a validated half-open daily window `[start_min, end_min)` within `0..1440`.
     create : U64, U64 -> Try(Window, [InvalidOrder, OutOfDayBounds])
     create = |start_min, end_min| {
-        if end_min > MINUTES_PER_DAY {
+        if end_min > minutes_per_day {
             Err(OutOfDayBounds)
         } else if start_min >= end_min {
             Err(InvalidOrder)
