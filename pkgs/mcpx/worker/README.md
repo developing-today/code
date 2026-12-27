@@ -35,25 +35,8 @@ only public door.
 The mcpx daemon listens on loopback only and is unauthenticated —
 it trusts its only caller, the local bridge proxy. This door is the
 security boundary: it exposes `/mcp` (and its bare-path twin `/`)
-only, behind OAuth/machine-bearer auth (plus unauthenticated `/version`
-and `/healthz` probes). The daemon's `/v1/*` API is never proxied and
-has no public path.
-
-Alongside the laptop bridge upstream, `/mcp` also serves direct private
-MCP adapters in `src/index.ts` gated by token scope and capabilities
-(`#32235`, `#32388`):
-
-- **`src/fleet-mcp.ts`**: proxies `fleet.*` tools to `fleet-hosted`
-  `/v1/mcp/*` when `FLEET_HOSTED_BASE` and `FLEET_HOSTED_SERVICE_TOKEN`
-  are configured.
-- **`src/id-mcp.ts`**: exposes the read-only `id.nav` tool (`neighbors`,
-  `backlinks`, `threads-for-object`, `history-for-object`, `path`) via
-  the off-AMD executor `/v1/nav`; requires a verified owner grant
-  (`id_owner_grant`), exact `id:nav:read` scope, and exact `id.nav`
-  capability, failing closed with `503 id_nav_unconfigured` when
-  `ID_NAV_BASE` or `ID_NAV_SERVICE_TOKEN` is unset.
-- **`src/launchpad-mcp.ts` / `src/managed-mcp.ts`**: scoped Launchpad
-  and `PM_MANAGED_AUTHORITY` managed MCP adapters.
+only, behind OAuth/machine-bearer auth. The daemon's `/v1/*` API is
+never proxied and has no public path.
 
 ## OAuth front door (src/oauth.ts)
 
@@ -78,24 +61,6 @@ Standard MCP authorization shape, so Claude and ChatGPT can connect:
   under their SHA-256 (`code:<hash>`, `at:<hash>`, `rt:<hash>`),
   never in the clear. Revoke a client by deleting its `at:`/`rt:`
   entries (and its `client:` record) from the namespace.
-- `POST /revoke` — RFC 7009 token revocation accepting JSON or
-  `application/x-www-form-urlencoded` `token` (and optional
-  `token_type_hint`); passing `token` in URL query parameters is
-  rejected with `invalid_request`.
-- `POST /logout` — revokes a specific `agent_id` token family when
-  authenticated with an owner Cloudflare Access JWT, or revokes the
-  caller's own token family when authenticated with an OAuth Bearer
-  token (static machine bearers cannot be revoked via `/logout` and
-  return `invalid_request`).
-- `POST /oauth/bootstrap/mint` — requires an owner Cloudflare Access
-  assertion (`403 access_denied` otherwise) and mints a single-use
-  `mcpx_boot_*` bootstrap token for noninteractive CLI enrollment with
-  validated `seat`, `resource`, `scope`, `repos`, `installations`,
-  `capabilities`, and optional `agent_id`.
-- `POST /oauth/bootstrap/exchange` — exchanges a single-use
-  `mcpx_boot_*` `bootstrap_token` in a JSON body (URL query parameters
-  are rejected with `invalid_request`), with KV replay protection under
-  `boot:<hash>` / `used_boot:<hash>`.
 - `/mcp` (and `/`) without a valid Bearer returns 401 with
   `WWW-Authenticate: Bearer resource_metadata="https://mcpx.security.cab/.well-known/oauth-protected-resource"`,
   which is what sends hosted clients into the OAuth flow.
@@ -164,54 +129,36 @@ Worker-side filtering.
 
 ## Secrets — by name only, never values
 
-| Where                                | Name                                                                                                                                                                                                                                                                         |
-| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| fleet secrets (Bitwarden)            | `cloudflare.access.mcpx-link-client-id` / `-client-secret` — bridge-door token the Worker presents                                                                                                                                                                           |
-| fleet secrets (Bitwarden)            | `cloudflare.api-token-mcpx-worker` — scoped deploy token                                                                                                                                                                                                                     |
-| fleet secrets (Bitwarden)            | `mcpx.machine-bearer` — the /mcp machine bearer                                                                                                                                                                                                                              |
-| fleet secrets (Bitwarden)            | `cloudflare.tunnel.sandbox-link-token` — the sandbox-link tunnel the bridge door rides                                                                                                                                                                                       |
-| GitHub environment `mcpx-production` | `MCPX_WORKER_CF_TOKEN` (same deploy token), `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`; optional `FLEET_HOSTED_BASE` (var or secret) and `FLEET_HOSTED_SERVICE_TOKEN` (`#32235`, `#32388`)                                                   |
-| Worker version secrets               | Required: `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` (uploaded per version by `mcpx-auto-release.yml`); optional: `FLEET_HOSTED_BASE`, `FLEET_HOSTED_SERVICE_TOKEN` (uploaded when set), `ID_NAV_BASE`, `ID_NAV_SERVICE_TOKEN` (`wrangler.toml`, `#32388`) |
+| Where                                | Name                                                                                                                                     |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| fleet secrets (Bitwarden)            | `cloudflare.access.mcpx-link-client-id` / `-client-secret` — bridge-door token the Worker presents                                       |
+| fleet secrets (Bitwarden)            | `cloudflare.api-token-mcpx-worker` — scoped deploy token                                                                                 |
+| fleet secrets (Bitwarden)            | `mcpx.machine-bearer` — the /mcp machine bearer                                                                                          |
+| fleet secrets (Bitwarden)            | `cloudflare.tunnel.sandbox-link-token` — the sandbox-link tunnel the bridge door rides                                                   |
+| GitHub environment `mcpx-production` | `MCPX_WORKER_CF_TOKEN` (same deploy token), `BRIDGE_ACCESS_CLIENT_ID`, `BRIDGE_ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`                   |
+| Worker version secrets               | `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER` — uploaded per version by the publish workflow from the environment secrets |
 
-## Deploys and rollback
+## Deploys — cf version deployments via GitHub Actions
 
-Changes under `pkgs/mcpx/worker/` on `main` trigger
-`mcpx-auto-release.yml`. It runs `npm run typecheck` and `npm test`,
-uploads the exact merge SHA with the current `mcpx-production`
-environment secrets, verifies the candidate retains
-`ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `MACHINE_BEARER`, and the
-existing `OAUTH_KV` namespace, stages it at 0%, requires the
-version-overridden `/version` response to equal the merge SHA, then
-promotes and records the deployed commit. The workflow was verified
-against production in Actions run [46955901160](https://github.com/developing-today/code/actions/runs/46955901160): live `/version` and
-`workers.json.lastDeployedCommit` both report
-`1ad8dc675ff2739fe66d944828766a94972cb4f0`.
+Modeled on the desktop-commander / id-mail publisher-promoter pair:
 
-For rollback, dispatch `mcpx-auto-release.yml` from `main`, choose
-`rollback`, provide the full version UUID, and set `confirm_action`.
-The workflow validates the selected version's required secrets and KV
-namespace before switching traffic, checks `/version` and `/healthz`,
-restores the prior version on a failed health gate, and records the
-commit that serves afterward. The old separate publish/promote
-workflows are retired.
+1. **Publish** (`mcpx-worker-publish.yml`, manual dispatch on main,
+   `confirm_upload`): tests, a credential-free dry run, then
+   `upload-version.mjs` runs `cf workers versions create` with the
+   Worker secrets file. Uploading changes no traffic. The run emits
+   a provenance artifact (`mcpx-worker-upload-<run_id>-<run_attempt>`)
+   naming the exact version, tag (`mcpx-<sha12>-run-<id>-attempt-<n>`),
+   and baseline.
+2. **Promote** (`mcpx-worker-promote.yml`, manual dispatch with the
+   publish run id + attempt, `confirm_promotion`):
+   `verify-upload-run.mjs` vouches the run was a successful manual
+   publish on main, then `promote.mjs` checks the live deployment
+   still matches the manifest baseline (or already serves exactly
+   this version — an idempotent no-op) and creates a deployment with
+   exactly that version at 100%.
 
-To deploy new values after rotating the environment secrets, dispatch
-the same workflow on `main`, choose `deploy`, and set `confirm_action`;
-this uses the same exact-SHA gate as a main push.
-
-Tests ([`.github/workflows/mcpx-worker-tests.yml`](../../../.github/workflows/mcpx-worker-tests.yml)) run on pushes to `main`
-touching `pkgs/mcpx/worker/**` or the workflow file. [`.github/workflows/mcpx-auto-release.yml`](../../../.github/workflows/mcpx-auto-release.yml)
-also triggers on [`.github/scripts/cf-worker-version-release.sh`](../../../.github/scripts/cf-worker-version-release.sh),
-[`.github/scripts/record-worker-deploy.sh`](../../../.github/scripts/record-worker-deploy.sh), and itself (plus `workflow_dispatch`),
-and runs those checks before uploading.
-
-## Schedule / cron posture
-
-[`wrangler.toml`](wrangler.toml) and [`cloudflare.config.ts`](cloudflare.config.ts) declare no `[triggers]` / `crons`
-and [`src/index.ts`](src/index.ts) exports no `scheduled` handler — `mcpx` is strictly a
-request-driven OAuth/MCP proxy door. There is no nightly CI schedule for
-`pkgs/mcpx/worker/` (the Go `mcpx` daemon's nightly workflows are tracked
-separately in [`doc/fleet-schedule-registry.md`](../../../doc/fleet-schedule-registry.md), Surface 4).
+Tests (`mcpx-worker-tests.yml`) run on pushes and PRs touching this
+directory.
 
 ## Client setup
 

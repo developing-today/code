@@ -37,7 +37,7 @@ ANSWER_LABEL="Build new attachment storage"
 QUESTION_TEXT="For S7 attachments and multimedia, build new storage, or reuse a mechanism outside pm-stack that you name?"
 NEXT_QUESTION_TEXT="Which checks must pass before a batch merges?"
 PKG="today.developing.pmconsole"
-LAUNCHER="today.developing.pmconsole/.PmLauncherActivity"
+LAUNCHER="today.developing.pmconsole/com.google.androidbrowserhelper.trusted.LauncherActivity"
 
 usage() {
   echo "usage: offline-check.sh --apk <apk> --edge-url <url> --act-log <file> [--site-url <url>] [--answer-label <text>] [--question-text <text>] [--next-question-text <text>]" >&2
@@ -350,8 +350,7 @@ reveal_right_of() {
       sleep 2
       continue
     fi
-    ax="${axy% *}"
-    ay="${axy#* }"
+    ax="${axy% *}"; ay="${axy#* }"
     adb shell input swipe "$((ax + 250))" "$ay" "$((ax - 250))" "$ay" 300 >/dev/null 2>&1 || true
     sleep 2
   done

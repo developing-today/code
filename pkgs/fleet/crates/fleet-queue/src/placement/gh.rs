@@ -39,11 +39,6 @@ pub trait Gh {
     fn user_token(&self) -> Option<String> {
         None
     }
-    /// A credential already present on the caller for read-only GitHub metadata.
-    /// This must not bootstrap the fleet-secrets chain or mint an App token.
-    fn ambient_read_token(&self) -> Option<String> {
-        None
-    }
     fn api(&self, method: &str, path: &str, token: &str, body: Option<&Value>) -> R<(u16, Value)>;
     /// `gh codespace list --json name,repository,state`, parsed.
     fn codespace_list(&self) -> R<Vec<Value>>;
@@ -96,33 +91,6 @@ pub(crate) fn first_token(lookups: &[&dyn Fn() -> Option<String>]) -> Option<Str
         .find(|t| !t.is_empty())
 }
 
-/// Whether a token is a GitHub App installation token (GitHub's
-/// server-to-server kind): the current `ghs_` prefix, or the legacy
-/// `v1.` prefix installation tokens carried before it. An
-/// installation token speaks for the App ("integration"), never for
-/// the signed-in user, whatever slot it was found in.
-pub(crate) fn is_app_installation_token(token: &str) -> bool {
-    token.starts_with("ghs_") || token.starts_with("v1.")
-}
-
-/// The first usable *user* token out of an ordered list of lookups.
-/// Like [`first_token`], except an App installation token counts as
-/// a miss, so the chain falls through to a real user credential:
-/// #16824 item 2 — on a seat whose GH_TOKEN slot holds an
-/// installation token, a `dispatch_as: user` surface (fleet-forks)
-/// dispatched with it and GitHub answered 403 "Resource not
-/// accessible by integration", the App not being installed on that
-/// org. With no real user token anywhere in the chain the surface
-/// reports ineligible (no_token_reason) instead of 403ing
-/// mid-dispatch.
-pub(crate) fn pick_user_token(lookups: &[&dyn Fn() -> Option<String>]) -> Option<String> {
-    lookups
-        .iter()
-        .filter_map(|lookup| lookup())
-        .map(|t| t.trim().to_string())
-        .find(|t| !t.is_empty() && !is_app_installation_token(t))
-}
-
 impl RealGh {
     pub(crate) fn new() -> Self {
         // Platform root store, not webpki-roots alone: hosts
@@ -161,37 +129,31 @@ pub(crate) fn home_dir() -> String {
     std::env::var("HOME").unwrap_or_default()
 }
 
-fn ambient_env_token() -> Option<String> {
-    ["GH_TOKEN", "GITHUB_TOKEN"]
-        .iter()
-        .filter_map(|k| std::env::var(k).ok())
-        .find(|v| !v.trim().is_empty())
-}
-
-fn ambient_gh_token() -> Option<String> {
-    let out = std::process::Command::new("gh")
-        .args(["auth", "token"])
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
 impl Gh for RealGh {
     /// Where the user's token comes from, cheapest first: the
     /// environment, the seat's own `gh` login, then the fleet secrets
     /// chain by name (the same hosts file `fleet gh` reads). The
-    /// value goes into Authorization headers only. A lookup that
-    /// yields a GitHub App installation token counts as a miss
-    /// (#16824 item 2 — see pick_user_token): that token is the
-    /// App's, not the user's, and dispatching a `dispatch_as: user`
-    /// surface with it 403s as an "integration".
+    /// value goes into Authorization headers only.
     fn user_token(&self) -> Option<String> {
         if let Some(known) = self.user.borrow().as_ref() {
             return known.clone();
         }
+        let from_env = || {
+            ["GH_TOKEN", "GITHUB_TOKEN"]
+                .iter()
+                .filter_map(|k| std::env::var(k).ok())
+                .find(|v| !v.trim().is_empty())
+        };
+        let from_gh = || {
+            let out = std::process::Command::new("gh")
+                .args(["auth", "token"])
+                .stderr(std::process::Stdio::null())
+                .output()
+                .ok()?;
+            out.status
+                .success()
+                .then(|| String::from_utf8_lossy(&out.stdout).to_string())
+        };
         let from_secrets = || {
             let config = fleet_config::Config::load().unwrap_or_default();
             let hosts = fleet_secrets::Resolver::default_chain(&config)
@@ -199,13 +161,9 @@ impl Gh for RealGh {
                 .ok()?;
             hosts_yml_token(hosts.expose())
         };
-        let found = pick_user_token(&[&ambient_env_token, &ambient_gh_token, &from_secrets]);
+        let found = first_token(&[&from_env, &from_gh, &from_secrets]);
         *self.user.borrow_mut() = Some(found.clone());
         found
-    }
-
-    fn ambient_read_token(&self) -> Option<String> {
-        first_token(&[&ambient_env_token, &ambient_gh_token])
     }
 
     fn mint_token(&self, repo: &str) -> Option<String> {
@@ -249,17 +207,11 @@ impl Gh for RealGh {
                 .send_json(body.cloned().unwrap_or_else(|| json!({})))
                 .map_err(|e| Die(format!("github api {method} {path}: {e}")))?
         } else {
-            let request = self
-                .agent
+            self.agent
                 .get(&url)
                 .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", "2022-11-28");
-            let request = if token.is_empty() {
-                request
-            } else {
-                request.header("Authorization", &auth)
-            };
-            request
+                .header("X-GitHub-Api-Version", "2022-11-28")
+                .header("Authorization", &auth)
                 .call()
                 .map_err(|e| Die(format!("github api {method} {path}: {e}")))?
         };

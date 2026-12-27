@@ -22,23 +22,8 @@
 //! executed by this crate. Resolution is deterministic: the same document
 //! always resolves to the same [`ResolvedConfig`], regardless of the order
 //! overrides or allowlist entries were written in.
-//! The [`negotiation`] module is declared at this crate root (crate-wiring
-//! slice, #17999); the facade's downgrade integration test also includes
-//! it by path.
-//!
-//! # Public Modules
-//!
-//! - [`resolve`] — layered mode and scoped behavior resolution (slice 9111-02, #10193).
-//! - [`peers`] — peer plane `peers[]` (slice 9111-03, §3.2).
-//! - [`storage`] — storage plane `storage` (slice 9111-03, §3.4).
-//! - [`tiers`] — tier map `tiers` (slice 9111-03, §3.5).
-//! - [`remotes`] — fan-out remote list `fanout.remotes[]` (slice 9111-03, §7.1–§7.3).
-//! - [`links`] — link plane `links` (slice 9111-03, §3.3).
-//! - [`namespaces`] — namespace plane `namespaces` (slice 9111-03, §3.1).
-//! - [`planes`] — plane composition across peers, links, storage, tiers, remotes, and namespaces (slice 9111-03, #10194).
-//! - [`negotiation`] — capability negotiation and downgrade rejection (slice 9111-04, #10195).
-//! - [`rollout`] — staged config activation and rollback by revision (slice 9111-05, #10217).
-//! - [`explain`] — effective-value attribution by precedence layer (slice 9111-F2, §6.8).
+//! The historical `negotiation.rs` file is not declared as a crate module;
+//! it is included by path only from the facade's downgrade integration test.
 
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
@@ -48,9 +33,7 @@ use serde::{Deserialize, Serialize};
 pub mod explain;
 pub mod links;
 pub mod namespaces;
-pub mod negotiation;
 pub mod peers;
-pub mod planes;
 pub mod remotes;
 pub mod resolve;
 pub mod rollout;
@@ -67,9 +50,6 @@ pub use namespaces::{
     ResolvedNamespaces,
 };
 pub use peers::{OperationOverride, PeerClass, PeerEntry, PeerOperation};
-pub use planes::{
-    Denial, LinkKind, Plane, PlaneDecision, authorize, authorize_nanos, carrier, class_allows,
-};
 pub use remotes::FanoutRemote;
 pub use resolve::{LayerOverride, ResolutionInput, ResolveError, ResolvedLayers, resolve};
 pub use rollout::{

@@ -670,11 +670,9 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 	noLauncher := fs.Bool("no-launcher", false,
 		"run the script with no launcher: no globals, no capture, no wrapper")
 	typecheck := fs.String("typecheck", "",
-		"check the program before running it: off, syntax (parse only), types, strict (on aliases types)")
+		"check the program before running it: off, types, strict (on aliases types)")
 	promptFlag := fs.String("prompt", "",
 		"synthesize and execute a script from a natural language prompt")
-	intentScope := fs.String("scope", "recipes",
-		"with --prompt, route through recipes (default) or plan a declared operation with ops")
 	validateFlag := fs.Bool("validate", false,
 		"validate script structure, tool signatures, and syntax without executing")
 	repairFlag := fs.Bool("repair", false,
@@ -716,7 +714,7 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		if sessionKey == "" {
 			sessionKey = os.Getenv("MCPX_SESSION_ID")
 		}
-		res, err := c.IntentWithScope(ctx, *promptFlag, "run", nil, sessionKey, "", "", *intentScope)
+		res, err := c.Intent(ctx, *promptFlag, "run", nil, sessionKey, "", "")
 		if err != nil {
 			return err
 		}
@@ -803,7 +801,7 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		if err := a.ensureSchemas(ctx, c, ns); err != nil {
 			return err
 		}
-	} else if err := a.ensureRunSchemas(ctx, c); err != nil {
+	} else if err := a.ensureAnySchemas(ctx, c); err != nil {
 		return err
 	}
 
@@ -1049,7 +1047,6 @@ func (a *App) runScript(ctx context.Context, args []string, inline bool) error {
 		GlobalsSource:  globalsSrc,
 		Clients:        clients,
 		CaptureConsole: shape.captureConsole,
-		Compile:        shape.compile,
 		Runtime:        runtimePref,
 		Language:       languagePref,
 		Interpreter:    interpreterPref,
@@ -1442,40 +1439,13 @@ func (a *App) ensureAnySchemas(ctx context.Context, c *Client) error {
 func (a *App) startBackgroundRefresh(c *Client) {
 	timeout := a.Settings().Duration("daemon.refreshTimeout")
 	if timeout <= 0 {
-		timeout = defaults.RefreshTimeout
+		timeout = 3 * time.Minute
 	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		_, _ = c.Refresh(ctx)
 	}()
-}
-
-// ensureRunSchemas blocks until every mounted namespace has schemas.
-// A script reads the generated client (tool listings, describe) locally,
-// so serving it a cold empty client is wrong even though tool *calls*
-// would await their schema read daemon-side via CallGenerated. This is
-// the pre-#1868 blocking behavior, kept for run only: every other
-// implicit path backgrounds the refresh (ensureAnySchemas), and an
-// explicit --ns selection blocks in ensureSchemas.
-func (a *App) ensureRunSchemas(ctx context.Context, c *Client) error {
-	known, err := c.Namespaces(ctx, a.Profile)
-	if err != nil {
-		return err
-	}
-	missing := false
-	for _, n := range known {
-		if !n.Cached && n.Error == "" {
-			missing = true
-			break
-		}
-	}
-	if !missing {
-		return nil
-	}
-	a.notice("reading tool schemas for the first time...")
-	_, err = c.Refresh(ctx)
-	return err
 }
 
 // buildPrelude imports the client and binds each namespace as a bare
@@ -1805,7 +1775,7 @@ func (a *App) reapStoppedSupervisors(stateDir, configPath string) {
 	// for the whole drain window; retry until it is over rather than
 	// for a fixed few attempts, or the reap gives up mid-drain and the
 	// child outlives the stop it was cut by.
-	deadline := time.Now().Add(defaults.ExecDrainTimeout + defaults.ExecDrainGrace)
+	deadline := time.Now().Add(defaults.ExecDrainTimeout + 5*time.Second)
 	for {
 		outcomes = mcpclient.ReapSupervisors(stateDir, names, nil)
 		refused := false
@@ -2541,7 +2511,6 @@ type scriptShape struct {
 	hooks                                       *hookGate
 	env                                         map[string]string
 	typecheck, checkOnError, checkOnUnsupported string
-	compile                                     string
 	// checkDefaulted says the check is on only because run's
 	// per-command default switched it on (#1868 point 4).
 	checkDefaulted             bool
@@ -2674,7 +2643,6 @@ func (a *App) resolveScriptShape(cfg *config.Config, f scriptFlags) (scriptShape
 	sh.checkOnError = a.Settings().String("script.checkOnError")
 	sh.checkOnUnsupported = a.Settings().String("script.checkOnUnsupported")
 	sh.checkJs = a.Settings().Bool("script.checkJs")
-	sh.compile = a.Settings().String("script.compile")
 
 	// No short flag spelling: the registry value is the whole story, from
 	// the generated --script-imports flag, a variable, or the config file.

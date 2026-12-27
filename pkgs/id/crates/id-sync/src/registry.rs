@@ -52,7 +52,6 @@ pub const MAX_REASON_CHARS: usize = 200;
 /// One included world: its announcement verbatim, and this registry's
 /// record of when and at which registry sequence it was included.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RegistryEntry {
     /// The world's own signed announcement, unmodified.
     pub announcement: SignedAnnouncement,
@@ -64,7 +63,6 @@ pub struct RegistryEntry {
 
 /// A delisting: the world, when, and why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Tombstone {
     /// The delisted world's key.
     #[serde(with = "byte_array")]
@@ -80,7 +78,6 @@ pub struct Tombstone {
 /// A registry list, unsigned. Entries and tombstones are sorted by
 /// world key, so the same registry state always encodes the same bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct RegistryList {
     /// The registry's public key: the key the list signature verifies against.
     #[serde(with = "byte_array")]
@@ -113,28 +110,19 @@ impl RegistryList {
     }
 
     /// The included entry for `world_id`, if any.
-    ///
-    /// A binary search over the world-key order the list keeps (and
-    /// [`SignedRegistryList::verify`] checks), so a lookup costs
-    /// `O(log n)` rather than a scan. On a list that breaks that order
-    /// the lookup may miss; such a list does not verify.
     #[must_use]
     pub fn entry(&self, world_id: &[u8; 32]) -> Option<&RegistryEntry> {
         self.entries
-            .binary_search_by(|entry| entry.announcement.announcement.world_id.cmp(world_id))
-            .ok()
-            .map(|at| &self.entries[at])
+            .iter()
+            .find(|entry| entry.announcement.announcement.world_id == *world_id)
     }
 
     /// The tombstone for `world_id`, if this registry delisted it.
-    ///
-    /// A binary search over the world-key order, as [`RegistryList::entry`].
     #[must_use]
     pub fn tombstone(&self, world_id: &[u8; 32]) -> Option<&Tombstone> {
         self.tombstones
-            .binary_search_by(|tombstone| tombstone.world_id.cmp(world_id))
-            .ok()
-            .map(|at| &self.tombstones[at])
+            .iter()
+            .find(|tombstone| tombstone.world_id == *world_id)
     }
 
     /// The entries whose announcements are still live at `now`.
@@ -190,7 +178,6 @@ impl RegistryList {
 /// A [`RegistryList`] plus the registry key's ed25519 signature over
 /// its canonical encoding.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SignedRegistryList {
     /// The list.
     pub list: RegistryList,
@@ -371,10 +358,7 @@ impl Registry {
                 .announcement
                 .accepts_after(Some(&existing.announcement.announcement))?;
         }
-        let Some(next_seq) = self.seq.checked_add(1) else {
-            bail!("registry sequence counter overflow");
-        };
-        self.seq = next_seq;
+        self.seq += 1;
         self.tombstones.remove(&world);
         self.entries.insert(
             world,
@@ -398,10 +382,7 @@ impl Registry {
         if reason.chars().count() > MAX_REASON_CHARS {
             bail!("tombstone reason exceeds {MAX_REASON_CHARS} chars");
         }
-        let Some(next_seq) = self.seq.checked_add(1) else {
-            bail!("registry sequence counter overflow");
-        };
-        self.seq = next_seq;
+        self.seq += 1;
         self.entries.remove(&world_id);
         self.tombstones.insert(
             world_id,
@@ -413,20 +394,6 @@ impl Registry {
             },
         );
         Ok(self.seq)
-    }
-
-    /// Retires a listed world quietly: its entry is removed and no
-    /// tombstone is recorded, so the published list afterwards shows
-    /// neither the entry nor a delisting — the same silent exit a
-    /// world gets when its announcement expires at publish time.
-    /// This is the privacy exit (#18855): a tombstone may name only a
-    /// world that was listed here, and a world leaving discovery for
-    /// privacy must not be named, with a reason, forever. Returns
-    /// whether an entry was present; retiring a world this registry
-    /// does not list is a no-op. The registry sequence does not
-    /// advance: nothing was published about the world by retiring it.
-    pub fn retire_quietly(&mut self, world_id: &[u8; 32]) -> bool {
-        self.entries.remove(world_id).is_some()
     }
 
     /// Imports another registry's list as a mirror. The source list must
@@ -537,7 +504,6 @@ mod tests {
             issued_at: NOW,
             expires_at: NOW + 3 * DAY,
             seq,
-            facts_hash: None,
         };
         SignedAnnouncement::sign(&key, announcement).unwrap()
     }
@@ -558,7 +524,6 @@ mod tests {
             issued_at: NOW,
             expires_at,
             seq,
-            facts_hash: None,
         };
         SignedAnnouncement::sign(&key, announcement).unwrap()
     }
@@ -875,46 +840,6 @@ mod tests {
     }
 
     #[test]
-    fn retiring_quietly_leaves_no_entry_and_no_tombstone() {
-        let mut reg = registry(100, "policy");
-        let harbor = world(1, "harbor", &[], 1);
-        reg.include(harbor.clone(), NOW).unwrap();
-        reg.include(world(2, "forge", &[], 1), NOW).unwrap();
-
-        assert!(reg.retire_quietly(&id(&harbor)));
-        let list = reg.publish(NOW).unwrap();
-        list.verify().unwrap();
-        assert_eq!(list.list.entries.len(), 1);
-        assert_eq!(list.list.entry(&id(&harbor)), None);
-        assert_eq!(list.list.tombstone(&id(&harbor)), None);
-        assert_eq!(list.list.tombstones, [] as [Tombstone; 0]);
-    }
-
-    #[test]
-    fn retiring_a_world_that_was_never_listed_is_a_no_op() {
-        let mut reg = registry(100, "policy");
-        reg.include(world(1, "harbor", &[], 1), NOW).unwrap();
-        let before = reg.publish(NOW).unwrap();
-
-        assert!(!reg.retire_quietly(&[9; 32]));
-        assert_eq!(reg.publish(NOW).unwrap(), before);
-    }
-
-    #[test]
-    fn a_mirror_sees_nothing_of_a_quietly_retired_world() {
-        let mut a = registry(100, "source");
-        let harbor = world(1, "harbor", &[], 1);
-        a.include(harbor.clone(), NOW).unwrap();
-        assert!(a.retire_quietly(&id(&harbor)));
-        let published = a.publish(NOW).unwrap();
-
-        let mut b = registry(101, "mirror");
-        let report = b.import(&published, None, NOW, |_| true).unwrap();
-        assert_eq!(report.included, [] as [[u8; 32]; 0]);
-        assert_eq!(report.source_tombstones, [] as [[u8; 32]; 0]);
-    }
-
-    #[test]
     fn list_shape_rules_are_enforced_on_verify() {
         let key = SigningKey::from_bytes(&[100; 32]);
         let resign = |list: RegistryList| SignedRegistryList {
@@ -968,83 +893,5 @@ mod tests {
         assert_eq!(resumed.publish(NOW).unwrap(), published);
         assert_eq!(resumed.include(world(2, "forge", &[], 1), NOW).unwrap(), 3);
         assert!(Registry::resume(SigningKey::from_bytes(&[101; 32]), &published).is_err());
-    }
-
-    #[test]
-    fn registry_serde_types_reject_unknown_fields() {
-        let mut reg = registry(100, "policy");
-        reg.include(world(1, "harbor", &[], 1), NOW).unwrap();
-        reg.delist([7; 32], "spam", NOW).unwrap();
-        let published = reg.publish(NOW).unwrap();
-
-        let entry = &published.list.entries[0];
-        let mut entry_val = serde_json::to_value(entry).expect("serialize RegistryEntry");
-        assert_eq!(
-            serde_json::from_value::<RegistryEntry>(entry_val.clone())
-                .expect("roundtrip RegistryEntry"),
-            *entry
-        );
-        entry_val
-            .as_object_mut()
-            .expect("json object")
-            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
-        let err = serde_json::from_value::<RegistryEntry>(entry_val)
-            .expect_err("RegistryEntry must reject unknown fields");
-        assert!(
-            err.to_string().contains("unknown field"),
-            "unexpected error: {err}"
-        );
-
-        let tomb = &published.list.tombstones[0];
-        let mut tomb_val = serde_json::to_value(tomb).expect("serialize Tombstone");
-        assert_eq!(
-            serde_json::from_value::<Tombstone>(tomb_val.clone()).expect("roundtrip Tombstone"),
-            *tomb
-        );
-        tomb_val
-            .as_object_mut()
-            .expect("json object")
-            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
-        let err = serde_json::from_value::<Tombstone>(tomb_val)
-            .expect_err("Tombstone must reject unknown fields");
-        assert!(
-            err.to_string().contains("unknown field"),
-            "unexpected error: {err}"
-        );
-
-        let mut list_val = serde_json::to_value(&published.list).expect("serialize RegistryList");
-        assert_eq!(
-            serde_json::from_value::<RegistryList>(list_val.clone())
-                .expect("roundtrip RegistryList"),
-            published.list
-        );
-        list_val
-            .as_object_mut()
-            .expect("json object")
-            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
-        let err = serde_json::from_value::<RegistryList>(list_val)
-            .expect_err("RegistryList must reject unknown fields");
-        assert!(
-            err.to_string().contains("unknown field"),
-            "unexpected error: {err}"
-        );
-
-        let mut signed_val =
-            serde_json::to_value(&published).expect("serialize SignedRegistryList");
-        assert_eq!(
-            serde_json::from_value::<SignedRegistryList>(signed_val.clone())
-                .expect("roundtrip SignedRegistryList"),
-            published
-        );
-        signed_val
-            .as_object_mut()
-            .expect("json object")
-            .insert("unexpected_extra".to_owned(), serde_json::json!(true));
-        let err = serde_json::from_value::<SignedRegistryList>(signed_val)
-            .expect_err("SignedRegistryList must reject unknown fields");
-        assert!(
-            err.to_string().contains("unknown field"),
-            "unexpected error: {err}"
-        );
     }
 }

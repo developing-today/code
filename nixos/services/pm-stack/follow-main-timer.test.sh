@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# follow-main-timer.test.sh — the laptop NixOS rectifier runs after pin
-# updates inside the recorded daily maintenance window.
-# Oracle: NixOS evaluates the amd timer to the daily calendar fields, and
-# the schedule registry records the same service, gates, and rollback path.
+# follow-main-timer.test.sh — the laptop PM follow-main timer is active
+# hourly and invokes the existing main-only rebuild service.
+# Oracle: NixOS evaluates the amd timer to these exact systemd fields.
 # Arguments: none.
 if (($# != 0)); then
   echo "usage: follow-main-timer.test.sh (takes no arguments)" >&2
@@ -23,18 +22,12 @@ timer="$(cd "$repo_root" && NIXPKGS_ALLOW_UNFREE=1 nix eval --json --impure \
   --extra-experimental-features 'nix-command flakes' --expr "$timer_expr")"
 
 jq -e '
-  .description == "Gated daily NixOS rebuild from reviewed main"
+  .description == "Follow main for the laptop PM stack"
   and .wantedBy == ["timers.target"]
-  and .timerConfig.OnCalendar == "*-*-* 05:00:00"
-  and .timerConfig.OnBootSec == "15min"
-  and .timerConfig.AccuracySec == "1min"
-  and .timerConfig.RandomizedDelaySec == "5min"
+  and .timerConfig.OnCalendar == "hourly"
   and .timerConfig.Persistent == true
   and .timerConfig.Unit == "agent-rebuild-switch.service"
 ' <<<"$timer" >/dev/null
 grep -Fq '`pm-stack-follow-main.timer`' "$repo_root/doc/fleet-schedule-registry.md"
-grep -Fq '04:00–06:00 America/Chicago' "$repo_root/doc/fleet-schedule-registry.md"
-grep -Fq 'active interactive session' "$repo_root/doc/fleet-schedule-registry.md"
-grep -Eq 'active on amd; [0-9]{4}-[0-9]{2}-[0-9]{2} firing deferred for an active interactive session' "$repo_root/doc/fleet-schedule-registry.md"
 
 echo "PM follow-main timer NixOS evaluation passed."

@@ -149,58 +149,35 @@ export function applyProposalEdit(content: string, proposal: ReweightProposal): 
   return content.replace(find, replace);
 }
 
-export type ProposalPrDisposition = "opened" | "open" | "closed_unmerged" | "merged";
-
-export interface ProposalPrResult {
-  branch: string;
-  url: string;
-  disposition: ProposalPrDisposition;
-}
-
-interface ExistingProposalPr {
-  url: string;
-  disposition: "open" | "closed_unmerged" | "merged";
-}
-
-/** Find any PR for this proposal branch, including closed PRs. A
- * closed-unmerged PR is a recorded decision (for example, the S6
- * controlled-test gate), not permission to recreate the same branch
- * or submit a duplicate proposal. */
-export async function findProposalPr(args: {
+/** The URL of an already-open PR for this proposal's branch, if
+ * one exists (dedupe: the generator never opens a second PR for
+ * the same proposal key). */
+export async function findOpenProposalPr(args: {
   runner: CommandRunner;
   ghPath: string;
   repoRoot: string;
   branch: string;
-}): Promise<ExistingProposalPr | null> {
+}): Promise<string | null> {
   const res = await runChecked(
     args.runner,
     args.ghPath,
-    ["pr", "list", "--state", "all", "--head", args.branch, "--json", "url,state,mergedAt", "--limit", "1"],
+    ["pr", "list", "--state", "open", "--head", args.branch, "--json", "url", "--limit", "1"],
     args.repoRoot,
   );
-  let rows: { url?: string; state?: string; mergedAt?: string | null }[];
   try {
-    rows = JSON.parse(res.stdout) as { url?: string; state?: string; mergedAt?: string | null }[];
+    const rows = JSON.parse(res.stdout) as { url?: string }[];
+    return rows[0]?.url ?? null;
   } catch {
     throw new ProposalPrError(`could not parse 'gh pr list' output for ${args.branch}: ${res.stdout.slice(0, 200)}`);
   }
-  const row = rows[0];
-  if (!row) return null;
-  if (!row.url) throw new ProposalPrError(`'gh pr list' returned a proposal PR without a URL for ${args.branch}`);
-  if (row.state === "OPEN") return { url: row.url, disposition: "open" };
-  if (row.state === "MERGED" || row.mergedAt) return { url: row.url, disposition: "merged" };
-  if (row.state === "CLOSED") return { url: row.url, disposition: "closed_unmerged" };
-  throw new ProposalPrError(`'gh pr list' returned an unknown state '${row.state ?? "<missing>"}' for ${args.branch}`);
 }
 
 /**
  * Open the proposal PR: branch from origin/main in a scratch
  * worktree, apply the exact edit, commit, push the proposal
  * branch, and `gh pr create` with the evidence pack as the body.
- * Existing open, closed-unmerged, or merged PRs are recorded and
- * returned without branch/worktree changes. This function contains
- * no merge step and cannot be made to perform one — see the allowlist
- * above.
+ * Returns the PR URL. This function contains no merge step and
+ * cannot be made to perform one — see the allowlist above.
  */
 export async function openProposalPr(args: {
   runner: CommandRunner;
@@ -210,17 +187,17 @@ export async function openProposalPr(args: {
   scratchDir: string;
   proposal: ReweightProposal;
   base?: string;
-}): Promise<ProposalPrResult> {
+}): Promise<{ branch: string; url: string }> {
   const git = args.gitPath ?? "git";
   const base = args.base ?? "main";
   const branch = proposalBranch(args.proposal.key);
-  const existing = await findProposalPr({
+  const existing = await findOpenProposalPr({
     runner: args.runner,
     ghPath: args.ghPath,
     repoRoot: args.repoRoot,
     branch,
   });
-  if (existing) return { branch, url: existing.url, disposition: existing.disposition };
+  if (existing) return { branch, url: existing };
 
   await runChecked(args.runner, git, ["fetch", "origin", base], args.repoRoot);
   const wtDir = join(args.scratchDir, branch.replace(/\//g, "-"));
@@ -256,5 +233,5 @@ export async function openProposalPr(args: {
   if (!url.startsWith("http")) {
     throw new ProposalPrError(`'gh pr create' did not return a PR URL for ${branch}: ${pr.stdout.slice(0, 200)}`);
   }
-  return { branch, url, disposition: "opened" };
+  return { branch, url };
 }

@@ -270,14 +270,6 @@ pub enum ClaimError {
     ReplyMissingTarget,
     /// A reply answered an event the log does not hold.
     UnknownTarget(EventId),
-    /// A reply named a different subject than the event it answers:
-    /// the answer would attach to someone else's dispute.
-    SubjectMismatch {
-        /// The subject of the event being answered.
-        target_subject: String,
-        /// The subject the reply named instead.
-        reply_subject: String,
-    },
     /// The event id is already in the log: the entry is a duplicate,
     /// not a second event.
     DuplicateId(EventId),
@@ -300,14 +292,6 @@ impl std::fmt::Display for ClaimError {
             Self::ClaimHasTarget => write!(f, "a claim cannot name a reply target"),
             Self::ReplyMissingTarget => write!(f, "a reply must name its claim"),
             Self::UnknownTarget(_) => write!(f, "reply target is not in the log"),
-            Self::SubjectMismatch {
-                target_subject,
-                reply_subject,
-            } => write!(
-                f,
-                "reply subject {reply_subject} does not match the subject \
-                 {target_subject} of the event it answers"
-            ),
             Self::DuplicateId(_) => write!(f, "event id is already logged"),
             Self::Binding(source) => write!(f, "signer binding failed: {source}"),
         }
@@ -378,11 +362,7 @@ impl ClaimLog {
     /// Verify a wire event and append it. The author's key must be
     /// bound to the claimed identity before the signature is checked
     /// (B05 order: identity first, cryptography second), and a reply
-    /// is admitted only against an event this log already holds whose
-    /// subject the reply also names. The target may itself be a reply:
-    /// a correction is a reply naming the event it corrects, and the
-    /// same-subject rule is what keeps a correction attached to the
-    /// dispute it belongs to.
+    /// is admitted only against a claim this log already holds.
     pub fn append(
         &mut self,
         registry: &BindingRegistry,
@@ -414,14 +394,8 @@ impl ClaimLog {
             (EventKind::Claim, None) => {}
             (EventKind::Claim, Some(_)) => return Err(ClaimError::ClaimHasTarget),
             (EventKind::Reply, Some(target)) => {
-                let Some(target_event) = self.get(&target) else {
+                if !self.ids.contains(&target) {
                     return Err(ClaimError::UnknownTarget(target));
-                };
-                if target_event.body.subject != body.subject {
-                    return Err(ClaimError::SubjectMismatch {
-                        target_subject: target_event.body.subject.clone(),
-                        reply_subject: body.subject.clone(),
-                    });
                 }
             }
             (EventKind::Reply, None) => return Err(ClaimError::ReplyMissingTarget),
@@ -477,89 +451,5 @@ impl ClaimLog {
             author: event.body.author.clone(),
             subject: event.body.subject.clone(),
         })
-    }
-
-    /// Whether the log holds an event with `event_id`.
-    #[must_use]
-    pub fn contains(&self, event_id: &EventId) -> bool {
-        self.ids.contains(event_id)
-    }
-
-    /// Count logged claims and replies naming `subject`.
-    #[must_use]
-    pub fn count_for_subject(&self, subject: &str) -> usize {
-        self.events
-            .iter()
-            .filter(|event| event.body.subject == subject)
-            .count()
-    }
-
-    /// All logged replies directly targeting `target`, in admission order.
-    #[must_use]
-    pub fn replies_to(&self, target: &EventId) -> Vec<&SignedEvent> {
-        self.events
-            .iter()
-            .filter(|event| event.body.in_reply_to.as_ref() == Some(target))
-            .collect()
-    }
-
-    /// Point-in-time observability summary of claims, replies, and distinct participants.
-    #[must_use]
-    pub fn summary(&self) -> ClaimLogSummary {
-        let mut claims = 0usize;
-        let mut replies = 0usize;
-        let mut authors = BTreeSet::new();
-        let mut subjects = BTreeSet::new();
-        for event in &self.events {
-            match event.body.kind {
-                EventKind::Claim => claims += 1,
-                EventKind::Reply => replies += 1,
-            }
-            authors.insert(event.body.author.as_str());
-            subjects.insert(event.body.subject.as_str());
-        }
-        ClaimLogSummary {
-            total_events: self.events.len(),
-            claims,
-            replies,
-            distinct_authors: authors.len(),
-            distinct_subjects: subjects.len(),
-        }
-    }
-}
-
-/// Point-in-time telemetry snapshot of a [`ClaimLog`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ClaimLogSummary {
-    /// Total logged events (claims plus replies).
-    pub total_events: usize,
-    /// Logged claim events.
-    pub claims: usize,
-    /// Logged reply events.
-    pub replies: usize,
-    /// Number of distinct author identities represented in the log.
-    pub distinct_authors: usize,
-    /// Number of distinct subject identities represented in the log.
-    pub distinct_subjects: usize,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{ClaimLog, EventKind};
-
-    #[test]
-    fn empty_claim_log_queries_and_summary() {
-        let log = ClaimLog::new();
-        let summary = log.summary();
-        assert_eq!(summary.total_events, 0);
-        assert_eq!(summary.claims, 0);
-        assert_eq!(summary.replies, 0);
-        assert_eq!(summary.distinct_authors, 0);
-        assert_eq!(summary.distinct_subjects, 0);
-        assert!(!log.contains(&[9u8; 32]));
-        assert_eq!(log.count_for_subject("peer-x"), 0);
-        assert!(log.replies_to(&[9u8; 32]).is_empty());
-        assert_eq!(EventKind::Claim.as_str(), "claim");
-        assert_eq!(EventKind::Reply.as_str(), "reply");
     }
 }

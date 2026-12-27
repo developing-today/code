@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# ABI boundary: builds an import-free wasm32 module targeting ../roc-world/ABI.md
-# (`plaza_*` v1 via ../roc-world/build-host.sh), distinct from
-# ../roc-web-wasm/ABI.md (`web_*` v1) and ../roc-stdio/platform.roc.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -22,7 +19,7 @@ if [ -z "${WASM_OPT:-}" ]; then
 fi
 
 # The world platform (host adapter + ABI) is shared by every app.
-(cd ../roc-world && bash ./build-host.sh >/dev/null)
+(cd ../roc-world && ./build-host.sh >/dev/null)
 
 # Built without --debug and shrunk below (F11.15, #555) so the checked-in
 # module stays <= 400 KB; the strip step keeps the name section, so

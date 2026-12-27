@@ -8,21 +8,6 @@
 import { SERVICE_NAME, type HostedConfig } from "./config.ts";
 import { HOSTED_DOORS } from "./capabilities.ts";
 
-/** The /version answer (#15793 criterion 1): the shape the edge
- * probe reads (`version` field, `commitOf` in
- * pm-stack/console/edge/src/worker-checks.ts). Pure: names only the
- * deployed commit stamped as the VERSION var at deploy time, or
- * "unknown" when unstamped — the probe records that honestly.
- * Deliberately separate from /health, whose `version` is the
- * package version, not a commit. */
-export function versionAnswer(config: Pick<HostedConfig, "deployedCommit">): Record<string, unknown> {
-  return {
-    ok: true,
-    service: SERVICE_NAME,
-    version: config.deployedCommit ?? "unknown",
-  };
-}
-
 export function buildHealthDocument(config: HostedConfig): Record<string, unknown> {
   return {
     status: "ok",
@@ -36,11 +21,9 @@ export function buildHealthDocument(config: HostedConfig): Record<string, unknow
       service_auth_configured: config.serviceAuthConfigured,
     },
     // The kv door's readiness (#13316): whether a central primary is
-    // configured at all, and how many group databases the group door
-    // can reach. A boolean and a count, never a URL or a token.
+    // configured at all. A boolean, never the URL or its token.
     kv: {
       primary_configured: config.kvLibsqlUrl !== null,
-      groups_configured: Object.keys(config.kvGroupLibsql).length,
     },
     // Metadata durability (#16096): whether QUEUE_D1 is bound, which
     // is exactly when buildDeps resolves D1MetadataStore over the
@@ -48,10 +31,6 @@ export function buildHealthDocument(config: HostedConfig): Record<string, unknow
     storage: {
       d1_bound: config.d1Bound,
       metadata_durable: config.d1Bound,
-      // The feed door's durability (#18229): whether FEED_KV is
-      // bound, which is exactly when buildDeps resolves
-      // KvFeedStore over the fixture.
-      feed_kv_bound: config.feedKvBound,
     },
   };
 }

@@ -411,22 +411,14 @@ describe("buildHealth probes", () => {
       sections: {
         dns: { status: "error", at: new Date(NOW - 2 * 60_000).toISOString(), error: "register parse failed" },
         projects: { status: "skipped", at: new Date(NOW - 2 * 60_000).toISOString() },
-        aa: {
-          status: "error",
-          at: new Date(NOW - 2 * 60_000).toISOString(),
-          error: "Turso refresh failed token=[redacted]",
-        },
       },
     };
     const view = await buildHealth(inputs({ feed }), { fetcher, cache: createProbeCache(), now: NOW });
     const dns = view.feed.sections.find((section) => section.key === "dns");
     const projects = view.feed.sections.find((section) => section.key === "projects");
-    const aa = view.feed.sections.find((section) => section.key === "aa");
     expect(dns?.status).toBe("error");
     expect(dns?.note).toContain("register parse failed");
     expect(dns?.ageMs).toBe(2 * 60_000);
-    expect(aa?.status).toBe("error");
-    expect(aa?.note).toContain("Turso refresh failed token=[redacted]");
     expect(projects?.status).toBe("skipped");
     expect(view.degraded).toBe(true);
 
@@ -603,12 +595,7 @@ beforeAll(async () => {
   proc = spawn({
     cmd: ["bun", "run", "src/server.ts"],
     cwd: import.meta.dir + "/..",
-    env: {
-      ...Bun.env,
-      PM_AGG_PORT: String(port),
-      PM_AGG_FRESHNESS_PORT: String(port + 1000),
-      PM_AGG_SOURCE: "fixtures",
-    },
+    env: { ...Bun.env, PM_AGG_PORT: String(port), PM_AGG_SOURCE: "fixtures" },
     stdout: "pipe",
     stderr: "inherit",
   });
@@ -672,7 +659,6 @@ describe("health page + extended /api/health (fixtures boot)", () => {
       pages: { route: string; lastRenderedAt: unknown }[];
       jobs: { orchestration: { state: string } };
       rfa: { state: string; detail: string; repositories: unknown[]; backends: unknown[] };
-      hostHealth: { opencode: unknown };
     };
     expect(body.status).toBe("ok");
     expect(body.source.board).toBe("fixtures");
@@ -685,7 +671,6 @@ describe("health page + extended /api/health (fixtures boot)", () => {
     expect(body.jobs.orchestration.state).toBeDefined();
     // #1203: the harness facet reaches the machine surface, not only
     // the rendered page — fixtures mode says so honestly.
-    expect(body.hostHealth.opencode).toBeNull();
     expect(body.rfa.state).toBe("fixtures");
     expect(Array.isArray(body.rfa.repositories)).toBe(true);
     expect(Array.isArray(body.rfa.backends)).toBe(true);

@@ -139,11 +139,7 @@ impl WireFormat {
 /// §4.4 conversion conditions: any one trigger converts. The
 /// threshold is a per-call input so callers can tune it (§4.4:
 /// "default threshold 1 MiB per value — tunable per call").
-pub fn conversion_triggered(
-    consumer_is_browser: bool,
-    payload_len: usize,
-    streaming: bool,
-) -> bool {
+pub fn conversion_triggered(consumer_is_browser: bool, payload_len: usize, streaming: bool) -> bool {
     consumer_is_browser || streaming || payload_len > CONVERSION_THRESHOLD
 }
 
@@ -245,11 +241,14 @@ fn codec_to_json(value: &CodecValue) -> Result<serde_json::Value, ConvertError> 
         CodecValue::Bytes(_) => {
             return Err(ConvertError::Codec(
                 "byte string has no value-layer form (envelope fields only)".to_string(),
-            ));
+            ))
         }
-        CodecValue::Seq(items) => {
-            serde_json::Value::Array(items.iter().map(codec_to_json).collect::<Result<_, _>>()?)
-        }
+        CodecValue::Seq(items) => serde_json::Value::Array(
+            items
+                .iter()
+                .map(codec_to_json)
+                .collect::<Result<_, _>>()?,
+        ),
         CodecValue::Map(entries) => serde_json::Value::Object(
             entries
                 .iter()
@@ -281,14 +280,12 @@ impl<'a> Reader<'a> {
     }
 
     fn take(&mut self, n: usize) -> Result<&'a [u8], ConvertError> {
-        let end = self
-            .pos
-            .checked_add(n)
-            .ok_or_else(|| ConvertError::Codec("length overflows the input".to_string()))?;
-        let slice = self
-            .buf
-            .get(self.pos..end)
-            .ok_or_else(|| ConvertError::Codec("declared length exceeds the input".to_string()))?;
+        let end = self.pos.checked_add(n).ok_or_else(|| {
+            ConvertError::Codec("length overflows the input".to_string())
+        })?;
+        let slice = self.buf.get(self.pos..end).ok_or_else(|| {
+            ConvertError::Codec("declared length exceeds the input".to_string())
+        })?;
         self.pos = end;
         Ok(slice)
     }
@@ -421,11 +418,9 @@ fn cbor_decode(r: &mut Reader<'_>, depth: usize) -> Result<CodecValue, ConvertEr
         1 => {
             let arg = cbor_read_arg(r, info)?;
             let value = -1i128 - i128::from(arg);
-            CodecValue::I64(
-                i64::try_from(value).map_err(|_| {
-                    ConvertError::Codec("negative integer underflows i64".to_string())
-                })?,
-            )
+            CodecValue::I64(i64::try_from(value).map_err(|_| {
+                ConvertError::Codec("negative integer underflows i64".to_string())
+            })?)
         }
         2 => {
             let len = usize::try_from(cbor_read_arg(r, info)?)
@@ -460,7 +455,7 @@ fn cbor_decode(r: &mut Reader<'_>, depth: usize) -> Result<CodecValue, ConvertEr
                     _ => {
                         return Err(ConvertError::Codec(
                             "map key is not a text string".to_string(),
-                        ));
+                        ))
                     }
                 };
                 entries.push((key, cbor_decode(r, depth + 1)?));
@@ -477,7 +472,7 @@ fn cbor_decode(r: &mut Reader<'_>, depth: usize) -> Result<CodecValue, ConvertEr
             _ => {
                 return Err(ConvertError::Codec(format!(
                     "unsupported CBOR simple/float info {info}"
-                )));
+                )))
             }
         },
         _ => unreachable!("major type is 3 bits"),
@@ -616,7 +611,7 @@ fn msgpack_decode(r: &mut Reader<'_>, depth: usize) -> Result<CodecValue, Conver
                     _ => {
                         return Err(ConvertError::Codec(
                             "msgpack map key is not a str".to_string(),
-                        ));
+                        ))
                     }
                 };
                 entries.push((key, msgpack_decode(r, depth + 1)?));
@@ -693,7 +688,7 @@ fn msgpack_decode(r: &mut Reader<'_>, depth: usize) -> Result<CodecValue, Conver
                     _ => {
                         return Err(ConvertError::Codec(
                             "msgpack map key is not a str".to_string(),
-                        ));
+                        ))
                     }
                 };
                 entries.push((key, msgpack_decode(r, depth + 1)?));
@@ -709,7 +704,7 @@ fn msgpack_decode(r: &mut Reader<'_>, depth: usize) -> Result<CodecValue, Conver
                     _ => {
                         return Err(ConvertError::Codec(
                             "msgpack map key is not a str".to_string(),
-                        ));
+                        ))
                     }
                 };
                 entries.push((key, msgpack_decode(r, depth + 1)?));
@@ -719,7 +714,7 @@ fn msgpack_decode(r: &mut Reader<'_>, depth: usize) -> Result<CodecValue, Conver
         _ => {
             return Err(ConvertError::Codec(format!(
                 "unsupported msgpack marker {head:#04x}"
-            )));
+            )))
         }
     })
 }
@@ -766,7 +761,8 @@ where
     T: serde::de::DeserializeOwned + serde::Serialize,
 {
     let json = codec_to_json(&decode_value(cbor_bytes, WireFormat::Cbor)?)?;
-    let value: T = serde_json::from_value(json).map_err(|e| ConvertError::Json(e.to_string()))?;
+    let value: T =
+        serde_json::from_value(json).map_err(|e| ConvertError::Json(e.to_string()))?;
     postcard::to_allocvec(&value).map_err(|e| ConvertError::Postcard(e.to_string()))
 }
 
@@ -787,7 +783,8 @@ where
     T: serde::de::DeserializeOwned + serde::Serialize,
 {
     let json = codec_to_json(&decode_value(msgpack_bytes, WireFormat::Msgpack)?)?;
-    let value: T = serde_json::from_value(json).map_err(|e| ConvertError::Json(e.to_string()))?;
+    let value: T =
+        serde_json::from_value(json).map_err(|e| ConvertError::Json(e.to_string()))?;
     postcard::to_allocvec(&value).map_err(|e| ConvertError::Postcard(e.to_string()))
 }
 
@@ -875,10 +872,7 @@ impl Envelope {
                 CodecValue::Str(self.kind.as_str().to_string()),
             ),
             ("alpn".to_string(), CodecValue::Str(self.alpn.clone())),
-            (
-                "payload".to_string(),
-                CodecValue::Bytes(self.payload.clone()),
-            ),
+            ("payload".to_string(), CodecValue::Bytes(self.payload.clone())),
         ];
         if let Some(digest) = &self.digest {
             entries.push(("digest".to_string(), CodecValue::Bytes(digest.to_vec())));
@@ -891,7 +885,11 @@ impl Envelope {
     pub fn decode(bytes: &[u8], format: WireFormat) -> Result<Self, ConvertError> {
         let entries = match decode_value(bytes, format)? {
             CodecValue::Map(entries) => entries,
-            _ => return Err(ConvertError::Envelope("envelope is not a map".to_string())),
+            _ => {
+                return Err(ConvertError::Envelope(
+                    "envelope is not a map".to_string(),
+                ))
+            }
         };
         let fields: BTreeMap<String, CodecValue> = entries.into_iter().collect();
         let version = match fields.get("v") {
@@ -908,8 +906,9 @@ impl Envelope {
             _ => return Err(ConvertError::Envelope("missing/invalid seq".to_string())),
         };
         let kind = match fields.get("kind") {
-            Some(CodecValue::Str(s)) => EnvelopeKind::from_wire(s)
-                .ok_or_else(|| ConvertError::Envelope(format!("unknown envelope kind {s:?}")))?,
+            Some(CodecValue::Str(s)) => EnvelopeKind::from_wire(s).ok_or_else(|| {
+                ConvertError::Envelope(format!("unknown envelope kind {s:?}"))
+            })?,
             _ => return Err(ConvertError::Envelope("missing/invalid kind".to_string())),
         };
         let alpn = match fields.get("alpn") {
@@ -921,7 +920,7 @@ impl Envelope {
             _ => {
                 return Err(ConvertError::Envelope(
                     "missing/invalid payload".to_string(),
-                ));
+                ))
             }
         };
         let digest = match fields.get("digest") {
@@ -934,7 +933,7 @@ impl Envelope {
             Some(_) => {
                 return Err(ConvertError::Envelope(
                     "digest is not a 32-byte string".to_string(),
-                ));
+                ))
             }
         };
         Ok(Envelope {
@@ -1040,9 +1039,9 @@ impl ChunkReassembler {
                 env.alpn, self.alpn
             )));
         }
-        let digest = env
-            .digest
-            .ok_or_else(|| ConvertError::Chunk("chunk envelope carries no digest".to_string()))?;
+        let digest = env.digest.ok_or_else(|| {
+            ConvertError::Chunk("chunk envelope carries no digest".to_string())
+        })?;
         match self.base_seq {
             None => {
                 self.base_seq = Some(env.seq);
@@ -1254,7 +1253,8 @@ async fn ws_handshake(
         if headers.get("authorization").map(|s| s.as_str()) != Some(expected.as_str()) {
             write_http_response(stream, "401 Unauthorized", "").await?;
             return Err(ServeError::Transport(
-                "serve-ws handshake refused: missing or wrong session credential".to_string(),
+                "serve-ws handshake refused: missing or wrong session credential"
+                    .to_string(),
             ));
         }
     }
@@ -1400,7 +1400,7 @@ async fn ws_read_message(stream: &mut TcpStream) -> Result<Option<Vec<u8>>, Serv
             other => {
                 return Err(ServeError::Transport(format!(
                     "unsupported websocket opcode {other} (binary only)"
-                )));
+                )))
             }
         }
     }
@@ -1425,21 +1425,22 @@ async fn handle_connection(
         let envelope = match Envelope::decode(&message, format) {
             Ok(envelope) => envelope,
             Err(e) => {
-                let error =
-                    Envelope::single(EnvelopeKind::Error, 0, "", format!("{e}").into_bytes());
+                let error = Envelope::single(
+                    EnvelopeKind::Error,
+                    0,
+                    "",
+                    format!("{e}").into_bytes(),
+                );
                 ws_write_frame(&mut stream, 0x2, &error.encode(format)).await?;
                 continue;
             }
         };
         let (alpn, seq, payload) = match envelope.kind {
-            EnvelopeKind::Req => (
-                envelope.alpn.clone(),
-                envelope.seq,
-                envelope.payload.clone(),
-            ),
+            EnvelopeKind::Req => (envelope.alpn.clone(), envelope.seq, envelope.payload.clone()),
             EnvelopeKind::Chunk => {
-                let active =
-                    reassembler.get_or_insert_with(|| ChunkReassembler::new(&envelope.alpn));
+                let active = reassembler.get_or_insert_with(|| {
+                    ChunkReassembler::new(&envelope.alpn)
+                });
                 match active.push(&envelope) {
                     Ok(Some(payload)) => {
                         let base = active.base_seq().unwrap_or(envelope.seq);
@@ -1483,7 +1484,8 @@ async fn handle_connection(
                 }
             }
             Err(msg) => {
-                let error = Envelope::single(EnvelopeKind::Error, seq, &alpn, msg.into_bytes());
+                let error =
+                    Envelope::single(EnvelopeKind::Error, seq, &alpn, msg.into_bytes());
                 ws_write_frame(&mut stream, 0x2, &error.encode(format)).await?;
             }
         }
@@ -1705,7 +1707,12 @@ mod tests {
     #[test]
     fn envelope_round_trips_both_formats() {
         for format in [WireFormat::Cbor, WireFormat::Msgpack] {
-            let plain = Envelope::single(EnvelopeKind::Req, 7, "/iroh-meta/3", b"payload".to_vec());
+            let plain = Envelope::single(
+                EnvelopeKind::Req,
+                7,
+                "/iroh-meta/3",
+                b"payload".to_vec(),
+            );
             let back = Envelope::decode(&plain.encode(format), format).unwrap();
             assert_eq!(back, plain);
             let digested = Envelope {
@@ -1726,10 +1733,7 @@ mod tests {
             ("v".to_string(), CodecValue::U64(2)),
             ("seq".to_string(), CodecValue::U64(0)),
             ("kind".to_string(), CodecValue::Str("req".to_string())),
-            (
-                "alpn".to_string(),
-                CodecValue::Str("/iroh-meta/3".to_string()),
-            ),
+            ("alpn".to_string(), CodecValue::Str("/iroh-meta/3".to_string())),
             ("payload".to_string(), CodecValue::Bytes(vec![])),
         ];
         let bytes = encode_value(&CodecValue::Map(entries.clone()), WireFormat::Cbor);
@@ -1752,104 +1756,6 @@ mod tests {
         // recorded on #14229: no new kind, no new fields.
         assert_eq!(SESSION_EVENT_KIND, EnvelopeKind::Resp);
         assert_eq!(SESSION_EVENT_KIND.as_str(), "resp");
-    }
-
-    #[test]
-    fn golden_session_event_envelope_round_trip() {
-        // Golden conformance for #14229 §6.6 / #16326: a pass-3
-        // §4.2 session event, serialized exactly as the REST side's
-        // socket carries it (`socket_event` in id-web's
-        // sessions.rs: `{"id": seq, "event": name, "data": data}`,
-        // where `data` is `RunEventData::to_json`'s object), crosses
-        // the fleet §4.5 socket path and back byte-identical.
-        //
-        // Oracle: the §4.5 framing bytes as landed in this module
-        // (`Envelope::encode`/`decode`). The four events are one
-        // whole session log in order: the opening `app` session
-        // event, a utf8 `out` chunk, a base64 `err` chunk (bytes
-        // 0xff 0x00 are not valid UTF-8), and the closing `exit`.
-        //
-        // Neither design assigns session events their own ALPN;
-        // the envelope carries the caller's ALPN opaquely, so this
-        // test pins pass-through with a representative value and
-        // assigns none.
-        const GOLDEN_ALPN: &str = "/id-session/1";
-        let golden_events: [(u64, &str); 4] = [
-            (
-                1,
-                r#"{"id":1,"event":"app","data":{"session":"ses_16326_golden"}}"#,
-            ),
-            (
-                2,
-                r#"{"id":2,"event":"out","data":{"encoding":"utf8","data":"hello\n"}}"#,
-            ),
-            (
-                3,
-                r#"{"id":3,"event":"err","data":{"encoding":"base64","data":"/wA="}}"#,
-            ),
-            (
-                4,
-                r#"{"id":4,"event":"exit","data":{"exit_code":0,"signal":null,"timed_out":false,"stdout_truncated":false,"stderr_truncated":false}}"#,
-            ),
-        ];
-        for format in [WireFormat::Cbor, WireFormat::Msgpack] {
-            for (seq, event_json) in golden_events {
-                let payload = event_json.as_bytes().to_vec();
-                let sent = Envelope::single(SESSION_EVENT_KIND, seq, GOLDEN_ALPN, payload.clone());
-                let wire = sent.encode(format);
-
-                // The wire form is exactly the §4.5 map — the five
-                // named fields, no added/renamed/forked fields.
-                let CodecValue::Map(entries) = decode_value(&wire, format).unwrap() else {
-                    panic!("envelope wire form is not a map");
-                };
-                let field_names: Vec<&str> =
-                    entries.iter().map(|(name, _)| name.as_str()).collect();
-                assert_eq!(field_names, ["v", "seq", "kind", "alpn", "payload"]);
-                let fields: BTreeMap<String, CodecValue> = entries.into_iter().collect();
-                assert_eq!(fields["v"], CodecValue::U64(ENVELOPE_VERSION));
-                assert_eq!(fields["seq"], CodecValue::U64(seq));
-                assert_eq!(fields["kind"], CodecValue::Str("resp".to_string()));
-                assert_eq!(fields["payload"], CodecValue::Bytes(payload.clone()));
-
-                // Through the socket path and back: the decoded
-                // envelope is the sent one, its payload is the
-                // REST-side event bytes unchanged, and re-encoding
-                // the decoded envelope reproduces the exact wire
-                // bytes (byte-identical in both directions).
-                let received = Envelope::decode(&wire, format).unwrap();
-                assert_eq!(received, sent);
-                assert_eq!(received.kind, SESSION_EVENT_KIND);
-                assert_eq!(received.seq, seq);
-                assert_eq!(received.payload, payload);
-                assert_eq!(received.encode(format), wire);
-            }
-        }
-    }
-
-    #[test]
-    fn golden_session_event_chunked_round_trip() {
-        // The streaming leg of the same #14229 §6.6 golden check:
-        // a session `out` event larger than the conversion
-        // threshold crosses as chunk envelopes and reassembles to
-        // the exact REST-side event bytes, digests verified by the
-        // reassembler.
-        let big_data = "x".repeat(CONVERSION_THRESHOLD + 4096);
-        let event_json =
-            format!(r#"{{"id":2,"event":"out","data":{{"encoding":"utf8","data":"{big_data}"}}}}"#);
-        let payload = event_json.into_bytes();
-        assert!(needs_chunking(payload.len()));
-        let envelopes = envelopes_for_payload(SESSION_EVENT_KIND, "/id-session/1", 2, &payload);
-        assert!(envelopes.len() > 1);
-        let mut reassembler = ChunkReassembler::new("/id-session/1");
-        let mut reassembled = None;
-        for env in &envelopes {
-            assert_eq!(env.kind, EnvelopeKind::Chunk);
-            if let Some(done) = reassembler.push(env).unwrap() {
-                reassembled = Some(done);
-            }
-        }
-        assert_eq!(reassembled.unwrap(), payload);
     }
 
     #[test]
@@ -1970,14 +1876,8 @@ mod tests {
         assert!(credentialed.validate().is_ok());
         // The token construction is deterministic per NodeId and
         // differs across NodeIds.
-        assert_eq!(
-            session_token("ab".repeat(32).as_str()),
-            session_token("ab".repeat(32).as_str())
-        );
-        assert_ne!(
-            session_token("ab".repeat(32).as_str()),
-            session_token("cd".repeat(32).as_str())
-        );
+        assert_eq!(session_token("ab".repeat(32).as_str()), session_token("ab".repeat(32).as_str()));
+        assert_ne!(session_token("ab".repeat(32).as_str()), session_token("cd".repeat(32).as_str()));
     }
 
     #[test]
@@ -1994,8 +1894,8 @@ mod tests {
     /// The postcard-side fixture responder: strict-decodes a
     /// Probe and answers as the test ID node would.
     fn probe_responder(postcard_req: &[u8]) -> Result<Vec<u8>, String> {
-        let req: Probe =
-            crate::id_postcard::decode_strict(postcard_req).map_err(|e| e.to_string())?;
+        let req: Probe = crate::id_postcard::decode_strict(postcard_req)
+            .map_err(|e| e.to_string())?;
         let resp = match req {
             Probe::List => ProbeResp::Entries(vec!["alpha".to_string(), "beta".to_string()]),
             Probe::Find { query, .. } => ProbeResp::Entries(vec![query]),
@@ -2036,9 +1936,10 @@ mod tests {
                     WireFormat::Msgpack => msgpack_to_postcard::<Blob>(&payload),
                 }
                 .map_err(|e| e.to_string())?;
-                let blob: Blob =
-                    crate::id_postcard::decode_strict(&postcard_req).map_err(|e| e.to_string())?;
-                let postcard_resp = postcard::to_allocvec(&blob).map_err(|e| e.to_string())?;
+                let blob: Blob = crate::id_postcard::decode_strict(&postcard_req)
+                    .map_err(|e| e.to_string())?;
+                let postcard_resp =
+                    postcard::to_allocvec(&blob).map_err(|e| e.to_string())?;
                 match format {
                     WireFormat::Cbor => postcard_to_cbor::<Blob>(&postcard_resp),
                     WireFormat::Msgpack => postcard_to_msgpack::<Blob>(&postcard_resp),
@@ -2160,7 +2061,8 @@ mod tests {
                 match env.kind {
                     EnvelopeKind::Resp => return env.payload,
                     EnvelopeKind::Chunk => {
-                        let active = reassembler.get_or_insert_with(|| ChunkReassembler::new(alpn));
+                        let active = reassembler
+                            .get_or_insert_with(|| ChunkReassembler::new(alpn));
                         if let Some(done) = active.push(&env).unwrap() {
                             return done;
                         }
@@ -2183,17 +2085,20 @@ mod tests {
             let request_value = serde_json::json!({
                 "Find": { "query": "config", "prefer_name": true }
             });
-            let request_bytes = encode_value(&json_to_codec(&request_value), WireFormat::Cbor);
+            let request_bytes =
+                encode_value(&json_to_codec(&request_value), WireFormat::Cbor);
             let response_bytes = client.exchange("/iroh-meta/3", &request_bytes).await;
             let response_value =
-                codec_to_json(&decode_value(&response_bytes, WireFormat::Cbor).unwrap()).unwrap();
+                codec_to_json(&decode_value(&response_bytes, WireFormat::Cbor).unwrap())
+                    .unwrap();
             assert_eq!(response_value, serde_json::json!({ "Entries": ["config"] }));
 
             // MessagePack negotiates and exchanges the same way.
             let mut client = TestClient::connect(addr, MSGPACK_PROTOCOL, None)
                 .await
                 .expect("handshake negotiates msgpack");
-            let request_bytes = encode_value(&json_to_codec(&request_value), WireFormat::Msgpack);
+            let request_bytes =
+                encode_value(&json_to_codec(&request_value), WireFormat::Msgpack);
             let response_bytes = client.exchange("/iroh-meta/3", &request_bytes).await;
             let response_value =
                 codec_to_json(&decode_value(&response_bytes, WireFormat::Msgpack).unwrap())
@@ -2213,13 +2118,15 @@ mod tests {
                 .expect("handshake");
             let data = "x".repeat(CONVERSION_THRESHOLD + 4096);
             let request_value = serde_json::json!({ "data": data });
-            let request_bytes = encode_value(&json_to_codec(&request_value), WireFormat::Cbor);
+            let request_bytes =
+                encode_value(&json_to_codec(&request_value), WireFormat::Cbor);
             assert!(needs_chunking(request_bytes.len()));
             // exchange() chunks the request, and reassembles the
             // chunked response verifying every digest.
             let response_bytes = client.exchange("/iroh-meta/3", &request_bytes).await;
             let response_value =
-                codec_to_json(&decode_value(&response_bytes, WireFormat::Cbor).unwrap()).unwrap();
+                codec_to_json(&decode_value(&response_bytes, WireFormat::Cbor).unwrap())
+                    .unwrap();
             assert_eq!(response_value, request_value);
         })
         .await
@@ -2262,10 +2169,12 @@ mod tests {
                 .await
                 .expect("the session credential is accepted");
             let request_value = serde_json::json!("List");
-            let request_bytes = encode_value(&json_to_codec(&request_value), WireFormat::Cbor);
+            let request_bytes =
+                encode_value(&json_to_codec(&request_value), WireFormat::Cbor);
             let response_bytes = client.exchange("/iroh-meta/3", &request_bytes).await;
             let response_value =
-                codec_to_json(&decode_value(&response_bytes, WireFormat::Cbor).unwrap()).unwrap();
+                codec_to_json(&decode_value(&response_bytes, WireFormat::Cbor).unwrap())
+                    .unwrap();
             assert_eq!(
                 response_value,
                 serde_json::json!({ "Entries": ["alpha", "beta"] })

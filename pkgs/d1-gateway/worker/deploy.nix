@@ -4,13 +4,12 @@
   git,
   jq,
   nodejs,
-  python3,
   wrangler,
   d1Gateway,
 }:
-# Deploys d1-gateway through the shared staged-version release gate:
-# keep the current version at 100%, stage the candidate at 0%, verify
-# /version reports the merge commit, then promote the candidate to 100%.
+# Deploys d1-gateway through the Cloudflare versions flow: wrangler
+# `versions upload` (tagged with the commit), then `versions deploy`
+# of that version at 100%, then waits for /health to report it.
 writeShellApplication {
   name = "d1-gateway-deploy";
   runtimeInputs = [
@@ -18,7 +17,6 @@ writeShellApplication {
     git
     jq
     nodejs
-    python3
     wrangler
   ];
   text = ''

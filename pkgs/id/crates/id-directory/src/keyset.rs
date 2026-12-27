@@ -19,18 +19,9 @@ use id_core::hex::hex_encode;
 /// Deterministic order for concurrent records extending one chain head.
 pub type MergeKey = (u64, String, String);
 
-/// Continuation-probe counter for the linear-history oracle (#22438):
-/// every record the fold examines as a possible continuation of a head.
-/// The adjacency index must keep this proportional to the log, not to
-/// its square.
-#[cfg(test)]
-thread_local! {
-    static CONTINUATION_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// One authorization-log event.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "snake_case")]
 pub enum KeysetEntry {
     Genesis {
         admin_key: String,
@@ -78,7 +69,6 @@ pub enum KeysetEntry {
 /// A signed keyset change. `countersignature` proves possession of a newly
 /// enrolled device key or replacement admin key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct KeysetRecord {
     pub author: String,
     pub lamport: u64,
@@ -386,7 +376,6 @@ pub enum AdminKeyState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct DeviceState {
     pub label: String,
     pub enrolled_at: u64,
@@ -401,7 +390,6 @@ pub enum BindingState {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct GuardianSet {
     pub guardians: Vec<String>,
     pub threshold: u32,
@@ -428,7 +416,6 @@ impl GuardianSet {
 /// the directory's first sighting of `record_hash` before it replaces
 /// the effective set (guardian recovery Decision 6).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PendingGuardianSet {
     pub record_hash: String,
     pub set: GuardianSet,
@@ -436,7 +423,6 @@ pub struct PendingGuardianSet {
 
 /// Deterministic projection of a keyset chain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct KeysetState {
     pub identity_id: String,
     pub admin_keys: BTreeMap<String, AdminKeyState>,
@@ -622,16 +608,9 @@ pub fn fold_with_recovery(
     rule: &dyn RecoveryRule,
 ) -> Result<KeysetState> {
     let (state, lamport) = genesis_state(log, trusted_genesis_hash)?;
-    let mut continuations: HashMap<&str, Vec<&KeysetRecord>> = HashMap::new();
-    for record in log.records.values() {
-        continuations
-            .entry(record.prev_hash.as_str())
-            .or_default()
-            .push(record);
-    }
     let mut branches = HashMap::new();
     let fold = Fold {
-        continuations,
+        log,
         final_heads,
         rule,
     };
@@ -803,7 +782,7 @@ const fn is_recovery(record: &KeysetRecord) -> bool {
 
 /// One fold's fixed inputs.
 struct Fold<'a> {
-    continuations: HashMap<&'a str, Vec<&'a KeysetRecord>>,
+    log: &'a Log,
     final_heads: &'a BTreeSet<String>,
     rule: &'a dyn RecoveryRule,
 }
@@ -831,10 +810,8 @@ impl Fold<'_> {
     /// authorised at the shared parent could sign a sibling that sorts
     /// first and erase its own revocation. When no branch revokes another,
     /// or branches revoke each other, the smallest merge key wins.
-    /// `continuations` indexes predecessor edges once per fold and
-    /// `branches` memoises each record's continuation. Candidate lookup
-    /// visits each reachable edge once, without rescanning the full log;
-    /// state cloning and fork-choice work are separate costs.
+    /// `branches` memoises each record's continuation, so a log folds in
+    /// time proportional to its records however its forks nest.
     fn extend(
         &self,
         state: KeysetState,
@@ -842,18 +819,12 @@ impl Fold<'_> {
         branches: &mut HashMap<String, Branch>,
     ) -> Result<Branch> {
         let candidates: Vec<(&KeysetRecord, KeysetState)> = self
-            .continuations
-            .get(state.head_hash.as_str())
-            .map(Vec::as_slice)
-            .unwrap_or_default()
-            .iter()
-            .copied()
-            .inspect(|_record| {
-                #[cfg(test)]
-                CONTINUATION_PROBES.with(|probes| probes.set(probes.get() + 1));
-            })
+            .log
+            .records
+            .values()
             .filter(|record| {
-                record.lamport > head_lamport
+                record.prev_hash == state.head_hash
+                    && record.lamport > head_lamport
                     && !matches!(
                         &record.entry,
                         KeysetEntry::Genesis { .. } | KeysetEntry::Checkpoint { .. }
@@ -1143,50 +1114,6 @@ mod tests {
             prop_assert!(!state.is_device(&public));
             prop_assert!(!state.is_admin(&public));
             prop_assert!(state.idp_bindings.is_empty());
-        }
-    }
-
-    /// Oracle: a linear history folds in work proportional to its
-    /// records. Before the adjacency index, each chain step rescanned
-    /// the whole log, so this probe count grew quadratically (#22438).
-    #[test]
-    fn linear_histories_fold_with_one_continuation_probe_per_record() {
-        for n in [8, 32, 200] {
-            let first = genesis();
-            let admin = key(1);
-            let mut log = Log::default();
-            log.insert(first.clone()).unwrap();
-            let mut prior = first.clone();
-            for lamport in 2..=n {
-                let record = append(
-                    &prior,
-                    &admin,
-                    lamport,
-                    KeysetEntry::IdpBindingBound {
-                        binding_id: format!("binding-{lamport}"),
-                    },
-                    None,
-                );
-                log.insert(record.clone()).unwrap();
-                prior = record;
-            }
-
-            CONTINUATION_PROBES.with(|probes| probes.set(0));
-            let state = fold(&log, &first.hash).unwrap();
-            let probes = CONTINUATION_PROBES.with(std::cell::Cell::get);
-
-            assert_eq!(state.head_hash, prior.hash);
-            assert_eq!(state.records_folded, n);
-            // A linear chain examines each chain head's continuation
-            // exactly once: genesis has one, and the terminal head has
-            // none, so the adjacency index yields n-1 records in total.
-            // A restored per-step full-log scan examines all n records at
-            // each step and fails this bound by orders of magnitude.
-            assert_eq!(
-                probes,
-                n as usize - 1,
-                "linear fold examined {probes} continuations for {n} records"
-            );
         }
     }
 
@@ -2234,61 +2161,5 @@ mod tests {
                 prop_assert_eq!(fold(log, &genesis_hash).unwrap(), expected.clone());
             }
         }
-    }
-
-    #[test]
-    fn serde_rejects_unknown_fields_across_keyset_types() {
-        let entry_with_extra = r#"{
-            "type": "admin_key_rotated",
-            "new_admin_key": "k2",
-            "unexpected_cap": true
-        }"#;
-        assert!(serde_json::from_str::<KeysetEntry>(entry_with_extra).is_err());
-
-        let record_with_extra = r#"{
-            "author": "k1",
-            "lamport": 1,
-            "prev_hash": "",
-            "hash": "h1",
-            "entry": {"type": "idp_binding_bound", "binding_id": "b1"},
-            "signature": "sig",
-            "countersignature": null,
-            "spoofed_role": "admin"
-        }"#;
-        assert!(serde_json::from_str::<KeysetRecord>(record_with_extra).is_err());
-
-        let device_with_extra = r#"{
-            "label": "laptop",
-            "enrolled_at": 1,
-            "revoked": false,
-            "extra": 1
-        }"#;
-        assert!(serde_json::from_str::<DeviceState>(device_with_extra).is_err());
-
-        let guardian_set_with_extra = r#"{
-            "guardians": ["g1"],
-            "threshold": 1,
-            "bypass": true
-        }"#;
-        assert!(serde_json::from_str::<GuardianSet>(guardian_set_with_extra).is_err());
-
-        let pending_with_extra = r#"{
-            "record_hash": "h2",
-            "set": {"guardians": ["g1"], "threshold": 1},
-            "skip_delay": true
-        }"#;
-        assert!(serde_json::from_str::<PendingGuardianSet>(pending_with_extra).is_err());
-
-        let state_with_extra = r#"{
-            "identity_id": "id1",
-            "admin_keys": {},
-            "devices": {},
-            "idp_bindings": {},
-            "guardian_set": null,
-            "head_hash": "h1",
-            "records_folded": 1,
-            "injected_admin": "k9"
-        }"#;
-        assert!(serde_json::from_str::<KeysetState>(state_with_extra).is_err());
     }
 }

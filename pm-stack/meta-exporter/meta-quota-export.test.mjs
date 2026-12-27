@@ -23,7 +23,6 @@ import {
   parseBillingBanner,
   parsePaygBalance,
   parseSubscriptionQuota,
-  selectPaygFrame,
   successDocument,
 } from "./meta-quota-export.mjs";
 
@@ -73,11 +72,6 @@ test("parseSubscriptionQuota: shape drift fails closed", () => {
   assert.throws(() => parseSubscriptionQuota({ subscription_quota: { window_weighted_used: "1" } }));
   const zeroLimit = structuredClone(QUOTA);
   zeroLimit.subscription_quota.window_weighted_limit = "0";
-  // A zero limit is unnameable for its own window only; the healthy
-  // sibling still exports (#2490), and a throw comes when no window
-  // survives.
-  assert.deepEqual(parseSubscriptionQuota(zeroLimit).windows.map((window) => window.name), ["weekly"]);
-  zeroLimit.subscription_quota.weekly_weighted_limit = "0";
   assert.throws(() => parseSubscriptionQuota(zeroLimit), /zero limit/);
 });
 
@@ -88,44 +82,6 @@ test("parseSubscriptionQuota: a malformed short-window reset does not discard th
   assert.deepEqual(parseSubscriptionQuota(payload).windows, [
     { name: "weekly", usedPct: 8.83, resetAt: "2026-11-02T00:00:00.000Z" },
   ]);
-});
-
-test("parseSubscriptionQuota: malformed usage or limit drops only its own window", () => {
-  for (const [field, survivor] of [
-    ["window_weighted_used", "weekly"],
-    ["window_weighted_limit", "weekly"],
-    ["weekly_weighted_used", "5h"],
-    ["weekly_weighted_limit", "5h"],
-  ]) {
-    const payload = structuredClone(QUOTA);
-    payload.subscription_quota[field] = "drifted";
-    assert.deepEqual(parseSubscriptionQuota(payload).windows.map((window) => window.name), [survivor], field);
-  }
-
-  for (const prefix of ["window", "weekly"]) {
-    const payload = structuredClone(QUOTA);
-    payload.subscription_quota[`${prefix}_weighted_used`] = "drifted";
-    payload.subscription_quota[`${prefix}_weighted_limit`] = "drifted";
-    const other = prefix === "window" ? "weekly" : "window";
-    payload.subscription_quota[`${other}_weighted_used`] = "drifted";
-    payload.subscription_quota[`${other}_weighted_limit`] = "drifted";
-    assert.throws(() => parseSubscriptionQuota(payload), /not a finite number/);
-  }
-});
-
-test("parseSubscriptionQuota: a bad duration drops only the short window it names", () => {
-  // window_duration_secs names the short window; drift there costs that
-  // window alone (#2490) while the weekly window still exports.
-  for (const bad of ["0", "abc", "1e2"]) {
-    const payload = structuredClone(QUOTA);
-    payload.subscription_quota.window_duration_secs = bad;
-    assert.deepEqual(parseSubscriptionQuota(payload).windows.map((window) => window.name), ["weekly"]);
-  }
-  // With the weekly window unusable too, the duration's own error is preserved.
-  const bothBad = structuredClone(QUOTA);
-  bothBad.subscription_quota.window_duration_secs = "abc";
-  bothBad.subscription_quota.weekly_weighted_used = "abc";
-  assert.throws(() => parseSubscriptionQuota(bothBad), /window_duration_secs|weeklyUsed/);
 });
 
 // The live payloads after the subscription ended (2026-11-21): an empty
@@ -174,55 +130,6 @@ test("parsePaygBalance: reads the iframe text, absence stays null", () => {
   assert.equal(parsePaygBalance("Current balance\n$1,234.56"), 1234.56);
   assert.equal(parsePaygBalance("nothing relevant here"), null);
   assert.equal(parsePaygBalance(undefined), null);
-});
-
-// #23257: the PAYG iframe is selected only when its team_id proves it
-// is the team the quota read used; otherwise the balance stays absent
-// rather than becoming another team's balance.
-const billingFrame = (team, id = "f1") => ({
-  type: "iframe",
-  id,
-  url: `https://billing.dev.meta.ai/billing?team_id=${team}`,
-  webSocketDebuggerUrl: `ws://127.0.0.1:19222/devtools/page/${id}`,
-});
-
-test("selectPaygFrame: a single matching iframe is selected", () => {
-  const targets = [
-    { type: "page", url: "https://dev.meta.ai/?team_id=111", webSocketDebuggerUrl: "ws://x/page" },
-    billingFrame("111"),
-  ];
-  assert.equal(selectPaygFrame(targets, "111")?.id, "f1");
-});
-
-test("selectPaygFrame: a non-matching iframe is never selected", () => {
-  const targets = [billingFrame("222")];
-  assert.equal(selectPaygFrame(targets, "111"), null);
-});
-
-test("selectPaygFrame: two matching iframes are ambiguous, not first-wins", () => {
-  const targets = [billingFrame("111", "f1"), billingFrame("111", "f2")];
-  assert.equal(selectPaygFrame(targets, "111"), null);
-});
-
-test("selectPaygFrame: an iframe with no team_id proves nothing", () => {
-  const targets = [{ type: "iframe", id: "f1", url: "https://billing.dev.meta.ai/billing", webSocketDebuggerUrl: "ws://x/f1" }];
-  assert.equal(selectPaygFrame(targets, "111"), null);
-});
-
-test("selectPaygFrame: one matching frame wins among several billing iframes", () => {
-  const targets = [billingFrame("222", "f1"), billingFrame("111", "f2"), billingFrame("333", "f3")];
-  assert.equal(selectPaygFrame(targets, "111")?.id, "f2");
-});
-
-test("selectPaygFrame: non-billing targets and malformed URLs are ignored", () => {
-  const targets = [
-    { type: "iframe", id: "f0", url: "https://other.example/?team_id=111", webSocketDebuggerUrl: "ws://x/f0" },
-    { type: "iframe", id: "f1", url: "https://billing.dev.meta.ai/billing?team_id=111", webSocketDebuggerUrl: "ws://x/f1" },
-    { type: "iframe", id: "f2", url: "::::not a url", webSocketDebuggerUrl: "ws://x/f2" },
-  ];
-  assert.equal(selectPaygFrame(targets, "111")?.id, "f1");
-  assert.equal(selectPaygFrame(null, "111"), null);
-  assert.equal(selectPaygFrame([], "111"), null);
 });
 
 test("documents: success carries the spec fields; failure carries none", () => {
@@ -487,27 +394,19 @@ test("a /json/list answer that is not an array is cdp-unavailable, not a crash (
 // spellings became real measurements ("" -> 0% window, "0x10" -> 16,
 // "1e2" -> 100). Only plain decimal spellings are accepted now.
 test("parseSubscriptionQuota: non-decimal numeric spellings fail closed", () => {
-  // Each spelling costs its own window only (#2490) — the healthy
-  // sibling still exports — and every window drifted throws.
   for (const bad of ["", "   ", "0x10", "0b101", "0o17", "1e2", "1E2", "abc", "12,000", " 123", "123 ", "1023570000n"]) {
     for (const field of ["window_weighted_used", "window_weighted_limit", "window_duration_secs"]) {
       const payload = structuredClone(QUOTA);
       payload.subscription_quota[field] = bad;
-      assert.deepEqual(parseSubscriptionQuota(payload).windows.map((window) => window.name), ["weekly"], `${field}=${JSON.stringify(bad)}`);
+      assert.throws(() => parseSubscriptionQuota(payload), /not a finite|window_duration_secs/);
     }
   }
-  // The same spellings are rejected on the weekly fields too: only the
-  // short window survives.
+  // The same spellings are rejected on the weekly fields too.
   for (const bad of ["", "0x10", "1e2"]) {
     const payload = structuredClone(QUOTA);
     payload.subscription_quota.weekly_weighted_used = bad;
-    assert.deepEqual(parseSubscriptionQuota(payload).windows.map((window) => window.name), ["5h"]);
+    assert.throws(() => parseSubscriptionQuota(payload), /weeklyUsed/);
   }
-  // Both windows drifted: the export fails closed with the offending field named.
-  const bothBad = structuredClone(QUOTA);
-  bothBad.subscription_quota.window_weighted_used = "0x10";
-  bothBad.subscription_quota.weekly_weighted_used = "1e2";
-  assert.throws(() => parseSubscriptionQuota(bothBad), /windowUsed|weeklyUsed/);
 });
 
 test("parseSubscriptionQuota: empty-string reset on a used window drops only that window", () => {
@@ -644,16 +543,6 @@ test("parseArgs: no token is consumed twice (#3469)", () => {
   expectUsage(["--out-dir", "--cdp-port", "19222"], "--out-dir");
 });
 
-test("parseArgs: a repeated value flag is a usage error naming the flag (#16724)", () => {
-  // A duplicated flag used to silently retarget the run to the last value:
-  // --cdp-port 19222 --cdp-port 9222 probed the second port with no signal
-  // the first was ever passed. Now it is a usage error, raised by parseArgs
-  // before any directory creation or CDP call.
-  expectUsage(["--out-dir", "a", "--out-dir", "b"], "--out-dir");
-  expectUsage(["--cdp-port", "19222", "--cdp-port", "9222"], "--cdp-port");
-  expectUsage(["--team-id", "one", "--team-id", "two"], "--team-id");
-});
-
 test("parseArgs: --cdp-port must be a decimal integer in 1-65535 (#3469)", () => {
   for (const bad of ["banana", "", "0", "-1", "65536", "99999", "0x10", "1e2", "12.5", " 19222", "19222 "]) {
     expectUsage(["--cdp-port", bad], "--cdp-port");
@@ -672,8 +561,7 @@ test("parseArgs: unknown flags and bare positionals are usage errors (#3469)", (
 // Oracle: the declared argv grammar — a stream is zero or more
 // (value-flag, value) pairs; a value is a non-empty token not starting
 // with "--"; --cdp-port values must be decimal integers in 1-65535;
-// each flag appears at most once (a repeat is a usage error, #16724).
-// Streams are generated from
+// a repeated flag's last occurrence wins. Streams are generated from
 // that grammar (valid) or by injecting exactly one grammar violation
 // (malformed), so the expected outcome is known by construction,
 // independent of the parser under test. Deterministic seeded RNG:
@@ -688,17 +576,16 @@ function mulberry32(seed) {
   };
 }
 
-test("parseArgs property: generated valid streams parse, no token consumed twice (#3469)", () => {
+test("parseArgs property: generated valid streams parse, last value wins, no token consumed twice (#3469)", () => {
   const rand = mulberry32(0x3469a);
   const flags = ["--out-dir", "--cdp-port", "--team-id"];
   const plainValues = ["out", "a/b", "x", "-single", "team-1", "19222", "o u t"];
   const defaults = parseArgs([]);
   for (let iter = 0; iter < 250; iter++) {
     const pairs = [];
-    const shuffled = [...flags].sort(() => rand() - 0.5);
-    const n = Math.floor(rand() * (flags.length + 1));
+    const n = Math.floor(rand() * 6);
     for (let k = 0; k < n; k++) {
-      const flag = shuffled[k];
+      const flag = flags[Math.floor(rand() * flags.length)];
       const value = flag === "--cdp-port" ? String(1 + Math.floor(rand() * 65535)) : plainValues[Math.floor(rand() * plainValues.length)];
       pairs.push([flag, value]);
     }
@@ -719,7 +606,7 @@ test("parseArgs property: generated malformed streams are usage errors naming th
   const flags = ["--out-dir", "--cdp-port", "--team-id"];
   const badPorts = ["banana", "0", "65536", "99999", "12.5", "1e2", "-1", "0x10", " 80", "80 "];
   for (let iter = 0; iter < 250; iter++) {
-    const kind = Math.floor(rand() * 5);
+    const kind = Math.floor(rand() * 4);
     const flag = flags[Math.floor(rand() * flags.length)];
     if (kind === 0) {
       // Flag token in a value slot: that flag must be named.
@@ -732,12 +619,9 @@ test("parseArgs property: generated malformed streams are usage errors naming th
       // Unknown flag at a pair boundary.
       const bogus = "--bogus-" + Math.floor(rand() * 1000);
       expectUsage(["--out-dir", "out", bogus, "x"], bogus);
-    } else if (kind === 3) {
+    } else {
       // Out-of-grammar --cdp-port value.
       expectUsage(["--cdp-port", badPorts[Math.floor(rand() * badPorts.length)]], "--cdp-port");
-    } else {
-      // A repeated value flag is a usage error naming the flag (#16724).
-      expectUsage([flag, "x", flag, "y"], flag);
     }
   }
 });

@@ -29,7 +29,7 @@ Content-Type: application/json
 
 The endpoint checks credentials before dispatch. If the optional `AGENT_TOKENS` Worker secret is configured, it must be a non-empty JSON object mapping stable ids (letters, digits, `.`, `_`, `:`, `-`) to distinct bearer tokens at least 16 characters long. The matching token determines `agent_id`; request headers and MCP parameters cannot override it. In this mode `GATE_TOKEN` is not accepted on `/mcp`. Without `AGENT_TOKENS`, the legacy `GATE_TOKEN` resolves to `hosted-per-user`. Method is checked before authentication, so `GET /mcp` gets 405; missing or invalid POST credentials return HTTP 401 before JSON-RPC dispatch.
 
-Each valid MCP search emits a structured Worker log event (`event: atlas_mcp_query`) containing the authenticated `agent_id`, the enforced per-agent `ceiling`, SHA-256 of the normalized query (not its raw text), k, status, cache result, and timestamp. The backend request states that ceiling and the shared disclosure context `hosted-per-user`; the worker verifies the service-reported `effective_ceiling` equals the requested ceiling before the result may be cached, and refuses the answer otherwise. Per-agent ceilings (`shareable` or `personal`, defaulting to `personal`) and optional `corpora` allowlists (#16880, non-empty array of corpus ids; absent = unscoped) are configured via the optional `AGENT_POLICY` JSON secret (`src/mcp_policy.ts`). A malformed `AGENT_POLICY` fails `/mcp` closed with HTTP 500 (`policy_misconfigured`); when configured, `corpora` travels with the request (cache key, DO body, and service call) and the worker verifies `effective_corpora` before serving or caching. The four caller surfaces are not configured with distinct credentials by this code change alone.
+Each valid MCP search emits a structured Worker log event (`event: atlas_mcp_query`) containing the authenticated `agent_id`, the enforced per-agent `ceiling`, SHA-256 of the normalized query (not its raw text), k, status, cache result, and timestamp. The backend request states that ceiling and the shared disclosure context `hosted-per-user`; the worker verifies the service-reported `effective_ceiling` equals the requested ceiling before the result may be cached, and refuses the answer otherwise. Corpus scoping is the named #8625 follow-on (no corpus dimension exists in the branch queries yet). The four caller surfaces are not configured with distinct credentials by this code change alone.
 
 ## Methods
 
@@ -37,7 +37,7 @@ Exactly four methods are handled; everything else gets JSON-RPC error `-32601`.
 
 | Method       | Behaviour and result                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `initialize` | Negotiates the protocol version: echoes `params.protocolVersion` if it is a string in the supported list, otherwise returns `2025-03-26`. Result: `{ protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "atlas-search", version: "0.1.0" }, instructions: "Atlas search: one tool, \`search\`, over Drew's unified Atlas index under your agent ceiling (at most internal). Results are cached per query and ceiling; a repeat query is served from cache." }`. No client identity or capabilities from `params` are stored or used. |
+| `initialize` | Negotiates the protocol version: echoes `params.protocolVersion` if it is a string in the supported list, otherwise returns `2025-03-26`. Result: `{ protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "atlas-search", version: "0.1.0" }, instructions: "Atlas search: one tool, \`search\`, over Drew's unified Atlas index under your agent ceiling (at most personal). Results are cached per query and ceiling; a repeat query is served from cache." }`. No client identity or capabilities from `params` are stored or used. |
 | `ping`       | Result `{}`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `tools/list` | Result `{ tools: [ &lt;the search tool&gt; ] }` — exactly one tool, below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `tools/call` | Executes the `search` tool, below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
@@ -51,7 +51,7 @@ The base definition returned by `tools/list`:
 ```json
 {
   "name": "search",
-  "description": "Search the unified Atlas index — all of Drew's Atlas databases — for a natural-language query. Runs under your agent ceiling (at most internal) in the hosted-per-user disclosure context. Returns the search envelope: cache status, the result list with per-hit provenance, and the effective ceiling the service enforced.",
+  "description": "Search the unified Atlas index — all of Drew's Atlas databases — for a natural-language query. Runs under your agent ceiling (at most personal) in the hosted-per-user disclosure context. Returns the search envelope: cache status, the result list with per-hit provenance, and the effective ceiling the service enforced.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -62,16 +62,6 @@ The base definition returned by `tools/list`:
         "maximum": 50,
         "default": 10,
         "description": "Maximum number of results to return."
-      },
-      "no_cache": {
-        "type": "boolean",
-        "default": false,
-        "description": "Skip every cache read; the search runs and its result refreshes the cache entry."
-      },
-      "realtime": {
-        "type": "boolean",
-        "default": false,
-        "description": "Serve only a fresh cache entry; a stale (or unproven-fresh) entry is never served — the search runs and refreshes it."
       }
     },
     "required": ["query"]
@@ -87,7 +77,7 @@ The base definition returned by `tools/list`:
 
 After negotiating MCP `2025-06-18`, send `MCP-Protocol-Version: 2025-06-18` with `tools/list`. The search definition then includes an `outputSchema` for successful structured results. The schema requires `cache` (either `hit` or `miss`), `key` and `query` (strings), and `result` and `meta` (objects with service-defined contents). A tool error uses `isError: true` and has no structured payload. Requests carrying an earlier revision or omitting the header receive the base definition. The Worker reads the version from each request because the transport is stateless.
 
-Input rules: `query` is required and must be a string, non-empty after normalization (NFC, trim, collapse whitespace runs — the same normalization as the REST surface). `k` is an integer in the schema, 1–50, default 10; at execution it passes through the Worker's one `clampK`, so a non-number becomes 10, a number is floored, and the result is clamped to [1, 50] — see [The Worker HTTP API](worker-api.md). `no_cache` and `realtime` are booleans, both default `false`, with the cache semantics stated in their schema descriptions above; a non-boolean value for either is a `-32602` invalid-params error. Both have been accepted since #18629.
+Input rules: `query` is required and must be a string, non-empty after normalization (NFC, trim, collapse whitespace runs — the same normalization as the REST surface). `k` is an integer in the schema, 1–50, default 10; at execution it passes through the Worker's one `clampK`, so a non-number becomes 10, a number is floored, and the result is clamped to [1, 50] — see [The Worker HTTP API](worker-api.md).
 
 Execution validates the tool name, validates and normalizes the query, then calls the same search execution path as `POST /v1/search` under the caller's policy ceiling. Output, on success:
 
@@ -121,8 +111,6 @@ Framing and dispatch errors are returned as `{ "jsonrpc": "2.0", "id": &lt;id or
 | `tools/call` with an unknown tool name                          | 200                     | `-32602` | `unknown tool: &lt;name&gt;`                                                     |
 | `tools/call` `arguments.query` not a string                     | 200                     | `-32602` | `arguments.query must be a string`                                               |
 | `tools/call` `arguments.query` empty after normalization        | 200                     | `-32602` | `arguments.query must not be empty`                                              |
-| `tools/call` `arguments.no_cache` not a boolean                 | 200                     | `-32602` | `arguments.no_cache must be a boolean`                                           |
-| `tools/call` `arguments.realtime` not a boolean                 | 200                     | `-32602` | `arguments.realtime must be a boolean`                                           |
 
 In code terms: `-32700` is parse error, `-32600` is invalid request, `-32601` is method not found, and `-32602` is invalid params — the last covering both the unknown-tool and bad-`query` cases on `tools/call`.
 
