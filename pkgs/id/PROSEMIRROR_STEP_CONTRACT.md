@@ -364,6 +364,8 @@ set -eu
 git sparse-checkout add pkgs/id pkgs/id-explorer
 cd pkgs/id
 out=$(mktemp -d)
+export ID_GRAPH_COLLECTION="$out/collection"
+mkdir "$ID_GRAPH_COLLECTION"
 export ID_PM_FOLD_CLI="$PWD/web/src/test-fixtures/fold-graph-editor.ts"
 (
   cd web
@@ -378,12 +380,15 @@ ID_GRAPH_EDITOR_WRITE="$out/seed.json" ID_GRAPH_EDITOR_READ="$out/receipts.json"
   cargo test --locked -p id-web --lib collab::graph -- --include-ignored
 (cd web && ID_GRAPH_EDITOR_READ="$out/receipts.json" bun run test src/collab-graph-native.test.ts)
 cargo test --locked -p id-cli --lib test_cli_parse_cat
-cargo test --locked -p id --lib graph::document::tests
-cargo test --locked -p id --test collab_graph_cat
+cargo test --locked -p id --no-default-features --lib graph::document::tests
+ID_GRAPH_EDITOR_READ="$out/receipts.json" \
+  cargo test --locked -p id --no-default-features --test collab_graph_cat -- --include-ignored
 ```
 
 Each invocation of the editor exchange runs one direction. Require both
 directions and the native test in the same checkout. The input and receipt
-files must be new. The explicit native tests use a pinned editor fixture
+files and private collection must be new. The CLI reads the same closed
+collection by graph ID, signed name and revision pin. Its stdout must
+match the editor bytes exactly. A mismatched owner must get no bytes. The explicit native tests use a pinned editor fixture
 and synthetic signing identities. They neither publish a collection nor
 enable an HTTP endpoint.
