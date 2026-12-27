@@ -247,13 +247,16 @@ test("a lost acknowledgment after refund resumes once and the delivery stop also
   assert.ok(await delivery.read(record.proof, buyer.id));
   chargeback();
   const unwind = escrow.unwind;
+  let closed;
   env.MARKET_ESCROW = { ...escrow, async unwind(...args) {
     env.MARKET_ESCROW = escrow;
     await assert.rejects(delivery.read(record.proof, buyer.id));
-    await unwind(...args);
+    closed = await unwind(...args);
     throw Error("lost refund acknowledgment");
   } };
-  await assert.rejects(host.service.refresh(target.purchase_id), /lost refund acknowledgment/);
+  await assert.rejects(host.service.refresh(target.purchase_id), /^Error: purchase-unavailable$/);
+  assert.equal(closed?.order.state, "refunded");
+  assert.equal(closed.proof.refunded, "20");
   assert.equal((await ledger.account("escrow")).held, "0");
   const cold = await reopen();
   assert.equal((await cold.host.service.refresh(target.purchase_id)).status, "reversed");
