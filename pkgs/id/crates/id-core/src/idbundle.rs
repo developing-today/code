@@ -809,11 +809,10 @@ where
             .try_into()
             .map_err(|_| IdBundleError::DecodeError("entry name length".into()))?,
     ) as usize;
-    let media_type_len = u32::from_le_bytes(
-        lens[4..8]
-            .try_into()
-            .map_err(|_| IdBundleError::DecodeError("entry media type length".into()))?,
-    ) as u64;
+    let media_type_len =
+        u64::from(u32::from_le_bytes(lens[4..8].try_into().map_err(|_| {
+            IdBundleError::DecodeError("entry media type length".into())
+        })?));
     let framed_length = u64::from_le_bytes(
         lens[8..16]
             .try_into()
@@ -903,8 +902,10 @@ mod tests {
             .unwrap();
         let footer_start = encoded.len() - IDBUNDLE_V2_FOOTER_MAGIC.len();
         let index_len_start = footer_start - 8;
-        let index_len =
-            u64::from_le_bytes(encoded[index_len_start..footer_start].try_into().unwrap()) as usize;
+        let index_len = usize::try_from(u64::from_le_bytes(
+            encoded[index_len_start..footer_start].try_into().unwrap(),
+        ))
+        .unwrap();
         assert_eq!(index_start, footer_start - 8 - 32 - index_len);
         let index = &encoded[index_start..index_start + index_len];
         assert_eq!(u32::from_le_bytes(index[4..8].try_into().unwrap()), 1);
