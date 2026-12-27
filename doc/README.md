@@ -24,7 +24,7 @@ This page says where each kind of document lives in this repository and how it c
 
 ## Recent audit records
 
-- [AUDIT-7 Lane 4 slice 16 bounded continuation (#13879)](2026-12-14T06-54-00Z_merged-pr-audit_code-h-slice16/2026-12-14T06-54-00Z_merged-pr-audit_code-h-slice16.md) — eight exact PRs disposed and labelled; #1589/#1596 retain concrete unfiled findings, and the reported prior prefix requires reconciliation before cumulative completion.
+- [AUDIT-7 Lane 4 slice 16 bounded continuation (#13879)](2026-12-14T06-54-00Z_merged-pr-audit_code-h-slice16/2026-12-14T06-54-00Z_merged-pr-audit_code-h-slice16.md) — 12 exact PRs disposed and labelled, with follow-ups #25515/#25516 enqueued; 133 packet IDs remain unlabeled.
 
 ## Recent implementation records
 
