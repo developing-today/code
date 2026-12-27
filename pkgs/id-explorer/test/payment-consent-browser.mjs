@@ -77,12 +77,17 @@ try {
   const mint = await proposal(unit, "mint", [{ kind: "issuance", from: "issuance", to: alice.id, amount: "30",
     actor: { mode: "direct", principal: service.id, signer: service.id } }], [service]);
   assert.equal((await ledger.submit(mint)).status, "settled");
+  const permission = { unit, issuer: alice.id, delegate: release.id, id: "approved-debits", kinds: ["charge"],
+    app: release.id, world: release.world, path: release.path, parent: null, depth: 0,
+    per_tx: "15", total: "15", valid_until, conditions: [{ approval: { above: "5" } }] };
+  const accessChain = [{ grant: permission, signature: await sign(alice.key, "grant", permission) }];
   const reviews = [];
   const host = { env, app: () => release, user: () => alice.id, policy: () => policy, token: () => token,
+    capability: () => accessChain,
     signApp: (id, key, domain, data) => {
       assert.equal(id, release.id);
       assert.equal(key, app.id);
-      assert.equal(domain, "proposal");
+      assert.ok(["proposal", "intent"].includes(domain));
       return sign(app.key, domain, data);
     },
     confirm: async (account, intent, context) => {
@@ -99,7 +104,7 @@ try {
     await dialog.waitFor();
     assert.equal(await page.evaluate(() => window.paused === 1 && document.querySelector("main").inert), true);
     const text = await dialog.textContent();
-    for (const value of [alice.id, bob.id, release.world, release.id, "Sender pays11", "Recipient gets10", "Fee1"])
+    for (const value of [alice.id, name === "Approve charge" ? app.id : bob.id, release.world, release.id, "Sender pays11", "Recipient gets10", "Fee1"])
       assert.ok(text.includes(value));
     const button = dialog.getByRole("button", { name, exact: true });
     await button.evaluate(node => node.click());
@@ -129,28 +134,51 @@ try {
   const { intent, context } = reviews.at(-1);
   const forged = { ...context, role: "sender", proposal: { ...context.proposal, signature: "0".repeat(128) } };
   assert.equal(await sender.evaluate(args => window.wallet(...args), [alice.id, intent, forged]), null);
-  const settlement = JSON.parse(ledger.read("SELECT event FROM ledger_log ORDER BY seq DESC LIMIT 1").event);
-  const tx = ledger.transaction(settlement.record.tx_id);
-  const checkpoint = await ledger.record("checkpoint", { ...ledger.tip(), at: Date.now(), operator: service.id,
-    issuance: "-30", revoked: "0", escrow: "0", previous: null });
-  const bytes = new TextEncoder().encode(JSON.stringify(checkpoint));
-  checkpoint.binding = { target: descriptor({ kind: "file", format: "record", label: "id.ledger/checkpoint/v1",
-    size: bytes.length, hash: digest(bytes), sources: [] }), namespaceId: commitment("name", service.id),
-    claimId: commitment("claim", service.id),
-    name: "u-" + service.id + "/ledger/" + commitment("unit", unit).split(".").at(-1) + "/" + checkpoint.record.count };
-  const input = { tx, proposal: ledger.load("proposal:" + tx.tx_id), checkpoint, settlement, secret: bank.key };
+  async function latestEvidence() {
+    const settlement = JSON.parse(ledger.read("SELECT event FROM ledger_log ORDER BY seq DESC LIMIT 1").event);
+    const tx = ledger.transaction(settlement.record.tx_id);
+    const checkpoint = await ledger.record("checkpoint", { ...ledger.tip(), at: Date.now(), operator: service.id,
+      issuance: "-30", revoked: "0", escrow: "0", previous: null });
+    const bytes = new TextEncoder().encode(JSON.stringify(checkpoint));
+    checkpoint.binding = { target: descriptor({ kind: "file", format: "record", label: "id.ledger/checkpoint/v1",
+      size: bytes.length, hash: digest(bytes), sources: [] }), namespaceId: commitment("name", service.id),
+      claimId: commitment("claim", service.id),
+      name: "u-" + service.id + "/ledger/" + commitment("unit", unit).split(".").at(-1) + "/" + checkpoint.record.count };
+    return { tx, proposal: ledger.load("proposal:" + tx.tx_id), checkpoint, settlement, secret: bank.key };
+  }
+  const input = await latestEvidence();
   const signed = await createRecording(input);
   assert.deepEqual(signed.record.legs[0].proposal, intent.ops[0].proposal);
   input.proposal.proposals = [];
   await assert.rejects(createRecording(input));
+  assert.equal(ledger.tip().count, 6);
+  const charge = idempotency_key => methods.charge({ unit, amount: "11", idempotency_key, valid_until })
+    .catch(error => error.message);
+  const refused = charge("no-debit");
+  await answer(sender, "Approve charge", false);
+  assert.equal(await refused, "Currency request denied");
+  assert.equal(ledger.account(alice.id).available, "19");
+  const accepted = charge("yes-debit");
+  await answer(sender, "Approve charge", true);
+  assert.equal(await accepted, "success");
+  assert.equal(ledger.account(alice.id).available, "8");
+  assert.equal(ledger.account(app.id).available, "10");
+  assert.equal(ledger.account("fees").available, "2");
+  const debit = await latestEvidence();
+  assert.equal(debit.proposal.signatures.length, 2);
+  const receipt = await createRecording(debit);
+  assert.equal(receipt.record.legs[0].actor.capability_id, permission.id);
+  assert.equal(receipt.record.legs[0].actor.principal, alice.id);
+  debit.proposal.signatures = debit.proposal.signatures.filter(s => s.signer !== alice.id);
+  await assert.rejects(createRecording(debit));
   const abandoned = transfer("closed");
   await sender.getByRole("dialog").waitFor();
   await sender.evaluate(() => window.exitWallet());
   assert.equal(await abandoned, "Currency request denied");
   for (const page of [sender, recipient]) assert.equal(await page.evaluate(() => window.paused), 0);
-  assert.equal(ledger.tip().count, 6);
+  assert.equal(ledger.tip().count, 9);
   assert.deepEqual(errors, []);
-  console.log("PASS independent platform wallets, trusted taps, proposal proof, recipient veto, service debit and credit, recording and logout");
+  console.log("PASS independent platform wallets, trusted taps, proposal proof, recipient veto, hybrid debit and credit, signed recordings and logout");
 } finally {
   db.close();
   await browser.close();

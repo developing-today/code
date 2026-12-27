@@ -141,6 +141,10 @@ export async function createRecording({ tx, proposal, settlement, checkpoint, se
     intent_hash === commitment("intent", intent) && same(ops, intent.ops) &&
     tx_id === commitment("transaction", { unit, caller: intent.caller, nonce: intent.idempotency_key,
       intentHash: intent_hash }) && await verifies(authority, signature, "outputs", result));
+  // Scoped units bind the entire admission proof, including any extra
+  // signature required by the conditions in force at the time of charge.
+  if (result.proposal_hash !== undefined)
+    check(result.proposal_hash === commitment("proposal", snapshot.proposal));
   const required = new Set(ops.flatMap(op => op.kind === "transfer" ? [op.actor.signer, op.to] : [op.actor.signer]));
   const payers = new Set(ops.filter(op => op.kind === "charge" && op.actor.mode === "delegated")
     .map(op => op.actor.principal).filter(account => !required.has(account)));
