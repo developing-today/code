@@ -54,7 +54,7 @@ def inputs(plan):
     check(re.fullmatch("[a-zA-Z0-9_-]{1,128}", recipe["app"]))
     entry = "apps/" + recipe["app"] + "/web/main.roc"
     check(recipe["options"] == ["build", "--no-cache", "--jobs=1", entry, "--target=wasm32", "--wasm-memory=8454144",
-                                "--output=result.wasm"], "builder-options")
+                                "--output=/scratch/result.wasm"], "builder-options")
     profile = recipe["isolation"]
     check(profile["network"] is False and profile["hostAccess"] is False and
           profile["isolate"] == hashlib.sha256(PROFILE.read_bytes()).hexdigest(), "isolate-pin")
@@ -99,18 +99,17 @@ def stage(root, compiler, recipe, files):
         with dest.open("xb") as stream:
             stream.write(raw)
         dest.chmod(0o444)
-    # The output path cannot be removed or replaced by the compiler.
-    output = root / "result.wasm"
-    output.touch(exist_ok=False)
-    output.chmod(0o666)
     for parent, _, _ in os.walk(root):
         os.chmod(parent, 0o555)
     # Even with --no-cache Roc stages a relocatable object under its
     # per-version scratch directory. It is never reused or exported.
     scratch = root / "scratch"
     scratch.mkdir()
-    scratch.chmod(0o733)
-    return output
+    scratch.chown(65534, 65534)
+    scratch.chmod(0o700)
+    # wasm-ld writes a sibling temporary file and renames it atomically.
+    # Only this fixed path is consumed, and only after the child exits.
+    return scratch / "result.wasm"
 
 
 class Compare(c.Structure):
@@ -235,7 +234,7 @@ def monitor(pid, start, output, fd, limits):
     diagnostics = 0
     try:
         while True:
-            if not bounded_scratch(output.parent / "scratch"):
+            if not bounded_scratch(output.parent):
                 refused = "scratch"
                 break
             # Drain at most one bounded block per tick so a noisy child
@@ -245,7 +244,13 @@ def monitor(pid, start, output, fd, limits):
             except BlockingIOError:
                 block = None
             diagnostics += len(block or b"")
-            if diagnostics + output.stat().st_size > limits["outputBytes"]:
+            try:
+                info = output.lstat()
+                check(stat.S_ISREG(info.st_mode), "build-output")
+                output_size = info.st_size
+            except FileNotFoundError:
+                output_size = 0
+            if diagnostics + output_size > limits["outputBytes"]:
                 refused = "output-bytes"
                 break
             if status is not None:
@@ -289,7 +294,9 @@ def monitor(pid, start, output, fd, limits):
     check(code != -signal.SIGXFSZ, "output-bytes")
     check(code != 125, "isolation")
     check(code == 0, "compile")
-    data = output.read_bytes()
+    check(0 < output_size <= limits["outputBytes"], "build-output")
+    with os.fdopen(os.open(output, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+        data = stream.read(limits["outputBytes"] + 1)
     check(data.startswith(b"\0asm\1\0\0\0") and len(data) + diagnostics <= limits["outputBytes"], "build-output")
     return {"wasm": base64.b64encode(data).decode("ascii"),
             "used": {"timeMs": max(1, elapsed), "memoryBytes": usage.ru_maxrss * 1024,

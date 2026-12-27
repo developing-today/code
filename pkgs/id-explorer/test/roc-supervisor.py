@@ -48,7 +48,7 @@ def fixture(**limits):
         "compiler": sha(ELF.read_bytes()), "source": "source", "platform": "platform", "host": "host",
         "inputs": [{"path": path, "id": role, "sha256": sha(payloads[path])}
                    for path, role in zip(payloads, ("source", "platform", "host"))],
-        "options": ["build", "--no-cache", "--jobs=1", ENTRY, "--target=wasm32", "--wasm-memory=8454144", "--output=result.wasm"],
+        "options": ["build", "--no-cache", "--jobs=1", ENTRY, "--target=wasm32", "--wasm-memory=8454144", "--output=/scratch/result.wasm"],
         "isolation": {"network": False, "hostAccess": False, "isolate": sha(SCRIPT.read_bytes()),
                       "budget": dict({"timeMs": 5000, "work": 2000, "memoryBytes": 1 << 30,
                                       "outputBytes": 4096}, **limits)},
@@ -137,7 +137,8 @@ class Supervisor(unittest.TestCase):
                 denied(lambda: os.open(ENTRY, os.O_WRONLY), errno.EACCES)
                 denied(lambda: os.open("/extra", os.O_WRONLY | os.O_CREAT), errno.EACCES)
                 os.mkdir("/scratch/temporary")
-                denied(lambda: os.rename("result.wasm", "/scratch/swapped"), errno.EACCES)
+                denied(lambda: os.rename(ENTRY, "/scratch/swapped"), errno.EACCES)
+                self.assertIn("temporary", os.listdir("/scratch"))
                 denied(lambda: os.symlink("/roc", "/scratch/tool"), errno.EPERM)
                 denied(lambda: os.kill(os.getpid(), 0), errno.EPERM)
                 denied(lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM), errno.EPERM)
@@ -146,7 +147,8 @@ class Supervisor(unittest.TestCase):
                 if resource.getrlimit(resource.RLIMIT_FSIZE) != (4096, 4096) or os.read(0, 1):
                     os._exit(97)
                 os.write(2, b"diagnostic")
-                os.write(os.open("result.wasm", os.O_WRONLY), HEADER)
+                os.write(os.open("/scratch/link.tmp", os.O_WRONLY | os.O_CREAT), HEADER)
+                os.rename("/scratch/link.tmp", "/scratch/result.wasm")
 
             result = probe(inspect)
         self.assertEqual(base64.b64decode(result["wasm"]), HEADER)
@@ -159,7 +161,7 @@ class Supervisor(unittest.TestCase):
                 pass
 
         def oversized(*_):
-            fd = os.open("result.wasm", os.O_WRONLY)
+            fd = os.open("/scratch/result.wasm", os.O_WRONLY | os.O_CREAT)
             os.write(fd, HEADER)
             os.write(1, b"x" * 4090)
 
@@ -171,12 +173,14 @@ class Supervisor(unittest.TestCase):
             probe(oversized)
         with self.assertRaisesRegex(worker.Refusal, "build-output"):
             probe(lambda *_: None)
+        with self.assertRaisesRegex(worker.Refusal, "build-output"):
+            probe(lambda *_: os.mkdir("/scratch/result.wasm"))
 
     def test_excessive_scratch_is_refused(self):
         def many_files(*_):
             for index in range(260):
                 os.close(os.open("/scratch/" + str(index), os.O_CREAT | os.O_WRONLY))
-            os.write(os.open("result.wasm", os.O_WRONLY), HEADER)
+            os.write(os.open("/scratch/result.wasm", os.O_WRONLY | os.O_CREAT), HEADER)
         with self.assertRaisesRegex(worker.Refusal, "scratch"):
             probe(many_files)
 
