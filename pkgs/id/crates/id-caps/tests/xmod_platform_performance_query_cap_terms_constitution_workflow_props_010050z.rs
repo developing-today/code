@@ -477,13 +477,13 @@ proptest! {
 
         let served = serve_terms(&terms, &query, &snapshot, &Profile::INITIAL, ctx);
         if now_secs >= expires_at {
-            prop_assert_eq!(served, Err(TermsServeError::Cap(ServeError::Expired)));
+            prop_assert_eq!(served.err(), Some(TermsServeError::Cap(ServeError::Expired)));
         } else if !grant_mode.covers(req_mode) {
-            prop_assert_eq!(served, Err(TermsServeError::LiveNotGranted));
+            prop_assert_eq!(served.err(), Some(TermsServeError::LiveNotGranted));
         } else if !ns_match {
             prop_assert_eq!(
-                served,
-                Err(TermsServeError::ViewNamespace {
+                served.err(),
+                Some(TermsServeError::ViewNamespace {
                     cap: "alpha".to_owned(),
                     view: "beta".to_owned(),
                 })
