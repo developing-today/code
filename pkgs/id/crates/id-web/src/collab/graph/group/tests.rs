@@ -240,7 +240,7 @@ fn removing_a_member_also_cuts_separate_grants_and_their_descendants() -> Result
     Ok(())
 }
 
-// A fixed one-step editor isolates the actual GraphDocument admission,
+// A fixed insertion-only editor isolates the actual GraphDocument admission,
 // redb, author signatures, subscription and catch-up boundaries.
 #[tokio::test]
 async fn queued_updates_and_new_writes_stop_at_the_live_authority_change() -> Result<()> {
@@ -256,7 +256,7 @@ async fn queued_updates_and_new_writes_stop_at_the_live_authority_change() -> Re
         opening: Session,
         leaf: EnvelopeId,
         authority: String,
-        frame: Vec<u8>,
+        frames: [Vec<u8>; 2],
     }
 
     impl GraphHost for Host {
@@ -276,9 +276,10 @@ async fn queued_updates_and_new_writes_stop_at_the_live_authority_change() -> Re
         }
 
         fn fold(&self, _: &Descriptor, _: &Value, version: u64, frame: &[u8]) -> Result<Value> {
-            ensure!(version == 0 && frame == self.frame);
+            ensure!(self.frames.get(usize::try_from(version)?).is_some_and(|f| f == frame));
+            let text = if version == 0 { "a" } else { "aa" };
             Ok(json!({"type":"doc","content":[{"type":"paragraph",
-                "content":[{"type":"text","text":"a"}]}]}))
+                "content":[{"type":"text","text":text}]}]}))
         }
     }
 
@@ -298,7 +299,7 @@ async fn queued_updates_and_new_writes_stop_at_the_live_authority_change() -> Re
         opening: session.clone(),
         leaf,
         authority: d.owner.id.clone(),
-        frame: frame(0)?,
+        frames: [frame(0)?, frame(1)?],
     });
     let dir = tempfile::tempdir()?;
     let log = Arc::new(DocumentLog::open(dir.path().join("group.redb"))?);
@@ -309,10 +310,10 @@ async fn queued_updates_and_new_writes_stop_at_the_live_authority_change() -> Re
     let mut joining = doc.catch_up(key(6), None)?;
     let (_, mut reader) = doc.subscribe(key(6))?;
     let author = |n: u8| p2panda_core::SigningKey::from_bytes(&[n; 32]);
-    assert!(doc.accept(&log.sign(&session, &author(6), &host.authority, &host.frame)?).is_err());
+    assert!(doc.accept(&log.sign(&session, &author(6), &host.authority, &host.frames[0])?).is_err());
     let stale = format!("content/raw-blake3-256.{}", Hash::digest(b"other").to_hex());
-    assert!(doc.accept(&log.sign(&session, &author(2), &stale, &host.frame)?).is_err());
-    let accepted = doc.accept(&log.sign(&session, &author(2), &host.authority, &host.frame)?)?;
+    assert!(doc.accept(&log.sign(&session, &author(2), &stale, &host.frames[0])?).is_err());
+    let accepted = doc.accept(&log.sign(&session, &author(2), &host.authority, &host.frames[0])?)?;
     assert_eq!(accepted.author, hex_encode(&key(2)));
     {
         let mut gate = host.gate.lock().map_err(|_| anyhow::anyhow!("poisoned gate"))?;
@@ -323,9 +324,12 @@ async fn queued_updates_and_new_writes_stop_at_the_live_authority_change() -> Re
     assert!(joining.next_page().is_err());
     assert!(doc.catch_up(key(6), None).is_err());
     assert!(doc.subscribe(key(2)).is_err());
-    assert!(doc.accept(&log.sign(&session, &author(2), &host.authority, &frame(1)?)?).is_err());
+    assert!(doc.accept(&log.sign(&session, &author(2), &host.authority, &host.frames[1])?).is_err());
     let history = log.batches(&session, "internal")?;
     assert_eq!(history.len(), 1);
     assert_eq!(history[0].0, accepted);
+    // The same next frame is still admissible from an authorized writer.
+    let next = doc.accept(&log.sign(&session, &author(1), &host.authority, &host.frames[1])?)?;
+    assert_eq!(next.sequence, 1);
     Ok(())
 }
