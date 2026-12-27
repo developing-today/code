@@ -48,6 +48,11 @@ export interface Batch extends Position {
 }
 export type SavedDocument = { descriptor: Descriptor; snapshot: Snapshot; newVersion: string };
 type Save = { pm: unknown; snapshot: string };
+type SignedSubmission = { operation: string; author: string; submit(): Promise<Batch> };
+type Pending = SignedSubmission & Position & { frame: Uint8Array; steps: number };
+function sameFrame(a: Uint8Array, b: Uint8Array | null) {
+  return b !== null && a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
 type GraphFile = { format: "record"; hash: string; kind: "file"; label: string; size: number; sources: string[] };
 
 // The private host supplies graph/pack's digest and descriptor, a pinned
@@ -64,7 +69,9 @@ export interface GraphHost {
   create(request: Omit<Descriptor, "schema" | "origin"> & Save): Promise<SavedDocument>;
   checkpoint(request: Save & { doc: string; parent: string; through: Through }): Promise<Omit<SavedDocument, "descriptor">>;
   verifySnapshot(saved: SavedDocument, bytes: Uint8Array): Promise<boolean>;
-  accept(request: Position & { frame: Uint8Array; pm: unknown }): Promise<Batch>;
+  // Sign the assigned position without writing. submit() sends those very
+  // same signed bytes on each explicit retry, never a newly signed edit.
+  prepare(request: Position & { frame: Uint8Array; pm: unknown }): Promise<SignedSubmission>;
   verify(batch: Batch, frame: Uint8Array): Promise<boolean>;
 }
 
@@ -191,6 +198,7 @@ export async function openGraphEditor(editor: EditorInstance, saved: SavedDocume
   let parent = snapshot.head, pm = initial.pm, version = initial.version, through = resume;
   const authorTips = new Map<string, Batch>();
   let busy = false;
+  let pending: Pending | null = null;
   function current() {
     enabled(host);
     requireGraph(host.author === author && host.build === descriptor.editor.build &&
@@ -210,7 +218,17 @@ export async function openGraphEditor(editor: EditorInstance, saved: SavedDocume
     const at = position();
     requireGraph(index(at.sequence), "sequence overflow");
     const result = applyGraphFrame(descriptor.mode, pm, version, frame);
-    const batch = incoming ?? structuredClone(await host.accept({ ...at, frame: frame.slice(), pm: structuredClone(result.pm) }));
+    if (!incoming && !pending) {
+      const signed = await host.prepare({ ...at, frame: frame.slice(), pm: structuredClone(result.pm) });
+      current();
+      requireGraph(signed.author === author && hash(signed.operation) &&
+        sameFrame(frame, graphFrame(editor, result.steps.length)), "unrecognized signed prefix");
+      // The server may commit even if the acknowledgement never arrives.
+      // Pin this signature, position and extent before crossing that boundary.
+      pending = { ...at, author, operation: signed.operation, submit: signed.submit.bind(signed),
+        frame: frame.slice(), steps: result.steps.length };
+    }
+    const batch = incoming ?? structuredClone(await pending!.submit());
     exact(batch, "schema doc classification session host sequence previousBatch author authorSequence backlink operation authority baseVersion steps stepBytes frameBytes bodyHash encoding");
     const prior = authorTips.get(batch.author);
     requireGraph(batch.schema === "id.collab.steps/v1" && batch.encoding === "msgpack" &&
@@ -218,19 +236,30 @@ export async function openGraphEditor(editor: EditorInstance, saved: SavedDocume
       batch.host === node && batch.sequence === at.sequence && batch.previousBatch === at.previousBatch &&
       batch.baseVersion === version && hash(batch.author) && graph(batch.authority) && hash(batch.operation) &&
       index(batch.authorSequence) && (batch.authorSequence === 0 ? batch.backlink === null : hash(batch.backlink)) &&
-      (!prior || (batch.backlink === prior.operation && batch.authorSequence === prior.authorSequence + 1)) &&
+      // The author log spans sessions. The verifier checks any intervening
+      // entries on other sessions, which are absent from this editor stream.
+      (!prior || (batch.authorSequence > prior.authorSequence &&
+        (batch.authorSequence > prior.authorSequence + 1 || batch.backlink === prior.operation))) &&
       batch.steps === result.steps.length && batch.stepBytes === result.stepBytes && batch.frameBytes === frame.length &&
-      hash(batch.bodyHash) && "content/raw-blake3-256." + batch.bodyHash === host.digest(frame) &&
-      (incoming || (batch.author === author && result.clientID === editor.clientID)), "batch");
+      hash(batch.bodyHash) && "content/raw-blake3-256." + batch.bodyHash === host.digest(frame), "batch");
     requireGraph(await host.verify(structuredClone(batch), frame.slice()) === true, "batch authority");
     current();
-    // Only our exact authenticated submission confirms pending local steps.
-    // A peer can send the same random numeric client ID by coincidence.
-    const ids = result.steps.map(() => incoming ? -1 : editor.clientID);
+    const own = pending && pending.operation === batch.operation;
+    requireGraph(incoming || own, "unrelated acknowledgement");
+    if (pending && own) {
+      requireGraph(batch.author === pending.author && result.clientID === editor.clientID &&
+        batch.sequence === pending.sequence && batch.baseVersion === pending.baseVersion &&
+        batch.previousBatch === pending.previousBatch && batch.steps === pending.steps &&
+        sameFrame(frame, pending.frame) && sameFrame(frame, graphFrame(editor, pending.steps)), "changed signed prefix");
+    }
+    // A competing signed operation at this position wins even when its
+    // numeric client ID matches. Rebase the unsent edits over it as remote.
+    const ids = result.steps.map(() => own ? editor.clientID : -1);
     const state = editor.view.state;
     const transaction = receiveTransaction(state, result.steps, ids);
     editor.view.dispatch(transaction);
     requireGraph(getVersion(editor.view.state) === result.version, "editor refused batch");
+    pending = null;
     version = result.version;
     pm = result.pm;
     through = { session, sequence: at.sequence, operation: batch.operation, version };
@@ -242,7 +271,7 @@ export async function openGraphEditor(editor: EditorInstance, saved: SavedDocume
   return {
     doc,
     flush: () => locked(async () => {
-      const frame = graphFrame(editor);
+      const frame = pending?.frame ?? graphFrame(editor);
       return frame ? apply(frame) : null;
     }),
     observe: (batch: Batch, frame: Uint8Array) => locked(() => apply(new Uint8Array(frame), structuredClone(batch))),

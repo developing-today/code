@@ -112,11 +112,11 @@ it.skipIf(!read)("creates, confirms, checkpoints and replays the signed native e
       expect(saved.snapshot).toEqual(saved.snapshot.head === initial.head ? initial : checkpoint);
       return digest(bytes) === saved.snapshot.snapshot;
     },
-    async accept(request) {
+    async prepare(request) {
       expect([...request.frame]).toEqual(frame);
       expect(request).toMatchObject({ doc: initial.doc, host: opening.host, session: opening.session,
         sequence: 0, previousBatch: null, baseVersion: 0, pm });
-      return batch;
+      return { author: batch.author, operation: batch.operation, submit: async () => batch };
     },
     async verify(projection, body) {
       expect(projection).toEqual(batch);
@@ -144,4 +144,23 @@ it.skipIf(!read)("creates, confirms, checkpoints and replays the signed native e
     expect(savedPM(instance.view.state.doc.toJSON())).toEqual(savedPM(pm));
   }
   expect((await writer.checkpoint()).snapshot).toEqual(checkpoint);
+
+  // Repeat the write with the same authenticated native operation but lose
+  // its delivery receipt. Catch-up must confirm the local prefix only once.
+  const recovering = editor();
+  const reconnect = await openGraphEditor(recovering, receipt, opening, {
+    ...host, async prepare(request) {
+      const signed = await host.prepare(request);
+      return { ...signed, async submit() {
+        await signed.submit();
+        throw Error("lost acknowledgement");
+      } };
+    },
+  });
+  edit(recovering);
+  await expect(reconnect.flush()).rejects.toThrow(/lost acknowledgement/);
+  expect(await reconnect.observe(batch, committed)).toEqual(checkpoint.through);
+  expect(getSendableSteps(recovering.view)).toBeNull();
+  expect(savedPM(recovering.view.state.doc.toJSON())).toEqual(savedPM(pm));
+  expect(await reconnect.flush()).toBeNull();
 });

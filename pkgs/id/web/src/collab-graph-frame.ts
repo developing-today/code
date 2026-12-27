@@ -120,10 +120,10 @@ export function applyGraphFrame(mode: GraphMode, pm: unknown, version: number, f
   return { pm: draft.toJSON(), version: version + steps.length, steps, stepBytes, clientID };
 }
 
-export function graphFrame(editor: EditorInstance) {
+export function graphFrame(editor: EditorInstance, count?: number) {
   const pending = getSendableSteps(editor.view);
   if (!pending) return null;
-  const batch = planStepBatch(pending.steps, stepWireSize);
+  const batch = planStepBatch(pending.steps.slice(0, count), stepWireSize);
   requireGraph(batch.kind === "batch" && batch.steps.length > 0, "step exceeds wire budget");
   // Shared references in PM values must not become MessagePack extensions.
   return new Uint8Array(wire.pack([1, pending.version, batch.steps, pending.clientID]));

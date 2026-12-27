@@ -64,16 +64,20 @@ function fixture() {
     async verifySnapshot(saved, bytes) {
       return saved.snapshot.head === committed.snapshot.head && digest(bytes) === committed.snapshot.snapshot;
     },
-    async accept({ frame, pm: next, ...position }) {
+    async prepare({ frame, pm: next, ...position }) {
       const fold = applyGraphFrame(committed.descriptor.mode, pm, position.baseVersion, frame);
       expect(fold.pm).toEqual(next);
-      pm = next;
       const batch: Batch = { schema: "id.collab.steps/v1", ...position, classification: options.classification,
         author: host.author, authorSequence: log.length, backlink: log.at(-1)?.batch.operation ?? null,
         operation: hex(String(log.length + 5)), authority: graph("a"), steps: fold.steps.length,
         stepBytes: fold.stepBytes, frameBytes: frame.length, bodyHash: digest(frame).split(".")[1], encoding: "msgpack" };
-      log.push({ frame, batch });
-      return batch;
+      return { author: batch.author, operation: batch.operation, async submit() {
+        if (!log[batch.sequence]) {
+          pm = next;
+          log.push({ frame, batch });
+        }
+        return batch;
+      } };
     },
     async verify(batch, frame) {
       const stored = log[batch.sequence];
@@ -123,6 +127,96 @@ describe("#32506 private graph-mode editor", () => {
     expect(resume.read().version).toBe(3);
   });
 
+  for (const route of ["observe", "flush"] as const) {
+    it("recovers a lost acknowledgement via " + route + " without resubmitting a larger edit", async () => {
+      const { host, log } = fixture();
+      const source = editor(), view = source.view;
+      const saved = await createGraphDocument(source, options, host);
+      const prepare = host.prepare;
+      let lost = true;
+      const sign = vi.fn(async (request: Parameters<GraphHost["prepare"]>[0]) => {
+        const signed = await prepare(request);
+        return { ...signed, async submit() {
+          const committed = await signed.submit();
+          if (lost) {
+            lost = false;
+            throw Error("lost acknowledgement");
+          }
+          return committed;
+        } };
+      });
+      host.prepare = sign;
+      const session = await openGraphEditor(source, saved, opening, host);
+      view.dispatch(view.state.tr.insertText("!", 6));
+      await expect(session.flush()).rejects.toThrow(/lost acknowledgement/);
+      expect(log).toHaveLength(1);
+      if (route === "observe") {
+        await session.observe(log[0].batch, log[0].frame);
+        expect(view.state.doc.textContent).toBe("hello!");
+        expect(getSendableSteps(view)).toBeNull();
+        expect(await session.flush()).toBeNull();
+      } else {
+        view.dispatch(view.state.tr.insertText("?", 7));
+        await session.flush();
+        expect(view.state.doc.textContent).toBe("hello!?");
+        expect(getSendableSteps(view)?.steps).toHaveLength(1);
+      }
+      expect(sign).toHaveBeenCalledTimes(1);
+      expect(log).toHaveLength(1);
+      expect(session.read().version).toBe(1);
+      if (route === "flush") {
+        await session.flush();
+        expect(log[1].batch).toMatchObject({ baseVersion: 1, sequence: 1, steps: 1 });
+        expect(getSendableSteps(view)).toBeNull();
+        expect(session.read().pm).toEqual(view.state.doc.toJSON());
+      }
+    });
+  }
+
+  it("rebases over a different signed operation even with identical author, frame and client ID", async () => {
+    const { host, log } = fixture();
+    const source = editor(), view = source.view;
+    const saved = await createGraphDocument(source, options, host);
+    const prepare = host.prepare;
+    host.prepare = async request => {
+      const competing = await prepare(request);
+      return { author: host.author, operation: hex("c"), async submit() {
+        await competing.submit();
+        throw Error("lost position");
+      } };
+    };
+    const session = await openGraphEditor(source, saved, opening, host);
+    view.dispatch(view.state.tr.insertText("!", 6));
+    await expect(session.flush()).rejects.toThrow(/lost position/);
+    expect(log[0].batch.operation).not.toBe(hex("c"));
+    await session.observe(log[0].batch, log[0].frame);
+    expect(view.state.doc.textContent).toBe("hello!!");
+    expect(getSendableSteps(view)?.steps).toHaveLength(1);
+    host.prepare = prepare;
+    await session.flush();
+    expect(session.read().pm).toEqual(view.state.doc.toJSON());
+    expect(getSendableSteps(view)).toBeNull();
+  });
+
+  it("accepts verified author-log gaps from other sessions while keeping the host stream contiguous", async () => {
+    const { host, log } = fixture();
+    const instance = editor();
+    const saved = await createGraphDocument(instance, options, host);
+    const writer = await openGraphEditor(instance, saved, opening, host);
+    const reader = await openGraphEditor(editor(), saved, opening, host);
+    for (const pos of [6, 7]) {
+      instance.view.dispatch(instance.view.state.tr.insertText("!", pos));
+      await writer.flush();
+    }
+    await reader.observe(log[0].batch, log[0].frame);
+    // This host verifies the omitted author position in another session.
+    log[1].batch.authorSequence = 2;
+    log[1].batch.backlink = hex("b");
+    await expect(reader.observe({ ...log[1].batch, backlink: hex("c") }, log[1].frame)).rejects.toThrow();
+    await reader.observe(log[1].batch, log[1].frame);
+    expect(reader.read()).toEqual(writer.read());
+  });
+
   it("keeps markdown, plain and raw PM checkpoints independent of any text export", async () => {
     for (const mode of ["markdown", "plain", "raw"] as const) {
       const { host } = fixture();
@@ -153,7 +247,7 @@ describe("#32506 private graph-mode editor", () => {
     ]) await expect(openGraphEditor(source, invalid, opening, host)).rejects.toThrow();
     const session = await openGraphEditor(source, saved, opening, host);
     source.view.dispatch(source.view.state.tr.insertText("pending", 1));
-    host.accept = async () => { throw Error("Rust validator refused"); };
+    host.prepare = async () => { throw Error("Rust validator refused"); };
     await expect(session.flush()).rejects.toThrow(/validator/);
     expect(session.read()).toMatchObject({ version: 0, through: null });
     expect(getSendableSteps(source.view)?.steps).toHaveLength(1);
