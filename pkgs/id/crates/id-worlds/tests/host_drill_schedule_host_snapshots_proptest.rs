@@ -201,9 +201,9 @@ proptest! {
         prop_assert_eq!(back, valid);
 
         // Invalid active policies must be rejected.
-        prop_assert!(SnapshotPolicy { every_secs: too_short, keep, max_age_secs: max_age }.validate().is_err());
-        prop_assert!(SnapshotPolicy { every_secs, keep: 0, max_age_secs: max_age }.validate().is_err());
-        prop_assert!(SnapshotPolicy { every_secs, keep, max_age_secs: Some(0) }.validate().is_err());
+        prop_assert!(SnapshotPolicy { every_secs: too_short, keep, max_age_secs: max_age }.validate().is_err(), "too-short interval must be rejected");
+        prop_assert!(SnapshotPolicy { every_secs, keep: 0, max_age_secs: max_age }.validate().is_err(), "zero keep must be rejected");
+        prop_assert!(SnapshotPolicy { every_secs, keep, max_age_secs: Some(0) }.validate().is_err(), "zero max_age must be rejected");
         prop_assert!(!SNAPSHOT_DIR_NAME.is_empty());
         prop_assert!(SNAPSHOT_TICK_SECS >= 1);
     }
@@ -293,7 +293,7 @@ proptest! {
         };
         let parsed = parse_duration_secs(&format!(" {n}{suffix} ")).expect("valid duration");
         prop_assert_eq!(parsed, n * mult);
-        prop_assert!(parse_duration_secs(&format!("{n}w")).is_err());
+        prop_assert!(parse_duration_secs(&format!("{n}w")).is_err(), "unknown unit w must be rejected");
 
         let u1 = SnapshotUsage { sets: a_sets, bytes: a_bytes };
         let u2 = SnapshotUsage { sets: b_sets, bytes: b_bytes };
