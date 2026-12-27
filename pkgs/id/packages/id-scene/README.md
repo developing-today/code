@@ -35,7 +35,9 @@ pick_tile = |pixel| match Viewport.fit({ width: 8, height: 6 }, { width: 640, he
 | `Animation` | `sample(frames, duration, mode, elapsed)` and variable-duration `sample_timed(durations, mode, elapsed)` use total elapsed time from the start of the clip (`total_duration`, `timed_total`, `frame_remaining`, `timed_frame_remaining`, `is_finished`, `cycle_count`, `progress_thousandths`). Frames are zero-based. Ping-pong playback visits each endpoint once per reversal.                                                                                                                                                      |
 | `SpringEase` | Fixed-point milli-unit easing (`linear`, quadratic in/out/in-out, `smoothstep`), signed interpolation (`lerp_i64`), bounded stepping (`step_towards`), and settled-distance checks (`is_settled`). Easing inputs clamp to `0..1000`; `1000` represents one.                                                                                                                                                                                                                                                                 |
 
-All quantities use U64. Durations and elapsed values must share a unit.
+Geometry, frame timing and easing progress use U64. `SpringEase.lerp_i64`
+and `SpringEase.step_towards` use signed I64 endpoints. Durations and elapsed
+values must share a unit.
 For deterministic replay, record the accepted simulation steps or drive playback
 from a shared tick sequence. Rendering frequency remains a host choice.
 
