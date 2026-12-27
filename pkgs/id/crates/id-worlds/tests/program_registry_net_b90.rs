@@ -1,3 +1,9 @@
+//! ABI drift audit (2026-12-27): pure safe Rust integration test covering
+//! `REGISTRY_ALPN`, `MAX_LIST_RECORDS`, `MAX_BUNDLE_FILE_BYTES`, and JSON roundtrip /
+//! unknown-field rejection for `RegistryRequest` and `RegistryResponse`; contains zero
+//! `unsafe` blocks, zero FFI exports, and zero Roc host ABI shims. Checked against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`; zero ABI drift observed (Refs #20792, Refs #20785).
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use id_worlds::program_registry_net::{
