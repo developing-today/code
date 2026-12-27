@@ -7,6 +7,7 @@ use super::*;
 use super::super::tests::{check, group, key, projection, root, setup, signer};
 
 mod history;
+mod signed;
 
 fn fixture() -> Result<(GroupAuthority, Session, tempfile::TempDir)> {
     let (gate, mut session) = setup()?;
