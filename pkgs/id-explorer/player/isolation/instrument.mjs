@@ -120,9 +120,26 @@ function abi(r, types, functions, out, fuel) {
   }
 }
 
+// The Roc compiler vectorizes fixed-size copies and integer operations in
+// Checklist. Only accept those SIMD encodings. Original validation already
+// checks lane bounds, alignments and types. Never scan literal or shuffle
+// bytes as instructions, even when they resemble a branch or a loop.
+const vectorOps = new Set([
+  0x11, 0x12, 0x26, 0x39, 0x4e, 0x50, 0x52, 0x6e, 0x71, 0x87, 0xab, 0xad, 0xae,
+]);
+function vectorInstruction(r) {
+  const sub = r.uint();
+  if (sub === 0x0c || sub === 0x0d) r.take(16);
+  else if ([0x16, 0x17, 0x19, 0x1b, 0x1c, 0x1d, 0x1e].includes(sub)) r.byte();
+  else if ([0, 0x0b, 0x56, 0x5a, 0x5c, 0x5d].includes(sub)) {
+    check(r.uint() < 64);
+    r.uint();
+    if (sub === 0x56 || sub === 0x5a) r.byte();
+  } else check(vectorOps.has(sub));
+}
+
 // Consume exactly one instruction, or reject features outside our decoder.
-// Only scalar wasm32 and the bulk-memory subset used by the Roc platform.
-// In particular no exceptions, tail calls, SIMD, threads or table mutation.
+// No exceptions, tail calls, relaxed SIMD, threads or table mutation.
 function instruction(r, op) {
   if (op >= 2 && op <= 4) r.skipSigned(5);
   else if (op === 0x0c || op === 0x0d || op === 0x10 || (op >= 0x20 && op <= 0x24)) r.uint();
@@ -136,6 +153,7 @@ function instruction(r, op) {
   else if (op === 0x3f || op === 0x40) check(r.byte() === 0);
   else if (op === 0x41 || op === 0x42) r.skipSigned(op === 0x41 ? 5 : 10);
   else if (op === 0x43 || op === 0x44) r.take(op === 0x43 ? 4 : 8);
+  else if (op === 0xfd) vectorInstruction(r);
   else if (op === 0xfc) {
     const sub = r.uint();
     check(sub <= 11);
@@ -155,7 +173,7 @@ function instrumentBody(r, fuel, cap) {
   let locals = 0, controls = 0;
   for (let n = r.uint(); n > 0; --n) {
     locals += r.uint();
-    check(locals <= 50000 && [0x7f,0x7e,0x7d,0x7c].includes(r.byte()));
+    check(locals <= 50000 && [0x7f,0x7e,0x7d,0x7c,0x7b].includes(r.byte()));
   }
   out.put(r.bytes.subarray(0, r.at));
   // Charge the function that the browser will actually compile. Each debit
