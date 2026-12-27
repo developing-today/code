@@ -446,6 +446,7 @@ pub struct VerifiedAck {
 impl VerifiedAck {
     /// The assertion this ack makes: always `verified_present`.
     #[must_use]
+    #[allow(clippy::unused_self)] // per-instance accessor by design - see #30153
     pub const fn assertion(&self) -> &'static str {
         ASSERTION_VERIFIED_PRESENT
     }
