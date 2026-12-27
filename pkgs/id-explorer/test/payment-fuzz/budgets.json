@@ -7,6 +7,11 @@
     "resume": 1000,
     "quorum": 1000,
     "policy": 1000,
-    "race": 3000
-  }
+    "race": 3000,
+    "integrated-cycle": 3000,
+    "integrated-resume": 3000,
+    "integrated-join": 3000,
+    "integrated-revoke": 3000
+  },
+  "calibration": "Per backend, one synchronous lane. Gate nearest-rank p99 wall microseconds and elapsed wall milliseconds with no core multiplier. Record available cores and process CPU by phase to assess worker contention. The generated ceiling scales linearly above 4096 cases. The corpus ceiling stays fixed."
 }
