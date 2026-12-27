@@ -142,3 +142,20 @@ test("oracle: explicit graph.get, verified offline replay, no access via can-ask
   const hung = await refused("time", input, host({ hang: true }, { grants, budget: { timeMs: 1200 } }));
   assert.equal(hung.metering.effects, 1);
 });
+
+test("oracle: only a subscribed host tick can advance time and replay receives identical explicit inputs", async () => {
+  const input = await fixture();
+  const tick = { op: "tick", interval: 50, now: 1234 };
+  const actions = [tick, { op: "records" }];
+  const plain = await WebWasmApp.instantiate(original, input.seed);
+  plain.sendHostEvent({ cap: "time.tick", interval: tick.interval, now: tick.now });
+  const run = await runIsolated({ ...input, actions }, host());
+  assert.deepEqual(run.results, [plain.recordsRaw()]);
+  assert.equal(run.metering.effects, 1);
+  const replay = await runIsolated({ ...input, actions, replay: run.events }, host());
+  assert.deepEqual(replay.results, run.results);
+  assert.equal(replay.metering.fuel, run.metering.fuel);
+  await refused("capability", { ...input, actions: [{ ...tick, interval: 1 }] });
+  await refused("input", { ...input, actions: [tick, { ...tick, now: tick.now - 1 }] });
+  await refused("effects", { ...input, actions }, host({}, { budget: { effects: 0 } }));
+});

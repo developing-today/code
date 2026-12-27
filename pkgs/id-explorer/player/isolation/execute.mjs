@@ -1,11 +1,10 @@
 // Worker-only execution. Do not invoke from a UI thread. The outer watchdog
 // covers validation, transformation, compilation, guest and host operations.
-import { WebWasmApp, computeWasmSha256 } from "../../../id/examples/roc-web-wasm/web/runtime.mjs";
+import { WebWasmApp, computeWasmSha256, parseTickIntervals } from "../../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { digest } from "../../graph/pack.mjs";
 import { MAX_ANSWER, createGraphReader, validGraphRequest } from "../graph-read.mjs";
 import { check, instrument, Refusal } from "./instrument.mjs";
 
-const utf8 = new TextEncoder();
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const token = text => typeof text === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(text);
 
@@ -78,6 +77,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay 
     } finally { response.body?.cancel().catch(() => {}); }
   }
 
+  let intervals = [];
   function wants(app) {
     const value = JSON.parse(app.wantsRaw());
     const { subscribe = [], requests = [] } = value;
@@ -87,6 +87,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay 
       check(typeof name === "string" && /^time\.tick(:[1-9][0-9]{0,8})?$/.test(name) &&
         allowed.has("time.tick"), "capability");
     }
+    intervals = parseTickIntervals(value);
     const ids = new Set();
     for (const request of requests) {
       check(request?.cap === "graph.get" && token(request.id) && !ids.has(request.id) &&
@@ -124,6 +125,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay 
     const { instance } = await WebAssembly.instantiate(code, {});
     ex = instance.exports;
     ex._id_fuel.value = BigInt(remaining);
+    progress(counters());
     check(ex.web_abi_version() === 1, "abi");
     const app = new BoundedApp(ex, ex.web_init(seed), { seed, buildSha256: admission.buildSha256 });
     let pending = wants(app);
@@ -131,6 +133,12 @@ export async function execute({ bytes, seed, admission, actions, budget, replay 
       check(Date.now() < admission.expires, "revoked");
       debit(1);
       switch (action.op) {
+        case "tick":
+          // Only the recorded input sequence supplies time, never Date.now().
+          check(allowed.has("time.tick") && intervals.includes(action.interval), "capability");
+          spend("effects", 1);
+          app.sendHostEvent({ cap: "time.tick", interval: action.interval, now: action.now });
+          break;
         case "input":
         case "touch": app.update(action.participant, action.text); break;
         case "restore": app.restore(action.text); break;

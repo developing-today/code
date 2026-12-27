@@ -65,7 +65,7 @@ async function admit({ record, signature }, { authority, status, pins, grants },
   // Deny missing or stale decisions. A trusted host can abort the worker
   // when a new takedown arrives via its revocation signal.
   check(typeof status === "function" &&
-    await status(claim.app, claim.buildSha256, signal) === "active", "revoked");
+    await status(claim.app, claim.buildSha256, signal, record) === "active", "revoked");
   check(claim.expires > Date.now() && !signal.aborted, "revoked");
   return { buildSha256: claim.buildSha256, expires: claim.expires, allowed: [...allowed] };
 }
@@ -76,7 +76,14 @@ function boundedInput(input, budget) {
   check(typeof seed === "bigint" && seed >= 0n && seed <= 0xffffffffffffffffn, "input");
   check(Array.isArray(actions) && actions.length <= 4096, "input");
   let size = 0;
-  const commands = actions.map(({ op, text, participant }) => {
+  let clock = -1;
+  const commands = actions.map(({ op, text, participant, now, interval }) => {
+    if (op === "tick") {
+      check(Number.isSafeInteger(now) && now >= 0 && now >= clock &&
+        Number.isSafeInteger(interval) && interval > 0 && interval <= 999999999, "input");
+      clock = now;
+      return { op, now, interval };
+    }
     check(["input", "touch", "restore", "snapshot", "view", "records", "effects"].includes(op), "input");
     if (["input", "touch", "restore"].includes(op)) {
       check(typeof text === "string" && text.length <= budget.inputBytes, "input");
@@ -165,6 +172,8 @@ export async function runIsolated(input, host) {
   worker?.terminate();
   const metering = {
     ...counters, elapsedMs: performance.now() - start, source: budget?.source,
+    // A terminated worker can report only its last delivered counters.
+    partial: ["worker", "time", "cancelled", "revoked"].includes(result.reason),
     outcome: result.ok ? "complete" : result.reason,
   };
   // Never let reporting failure authorize execution or swallow a refusal.
