@@ -22,6 +22,7 @@ fn pm(text: &str) -> Value {
 struct Fixture {
     log: DocumentLog,
     key: SigningKey,
+    genesis: NoteWitness,
     owner: [u8; 32],
     doc: String,
     d: Descriptor,
@@ -41,7 +42,7 @@ impl Fixture {
         )?;
         let (d, w) = NoteWitness::create(&key, &template, &pm(text), [1; 32])?;
         log.save_verified(&d, &[], None, &pm(text), &w, owner, |_, _, _| Ok(()))?;
-        Ok(Self { log, key, owner, doc: d.id()?, d })
+        Ok(Self { log, key, genesis: w, owner, doc: d.id()?, d })
     }
 
     fn session(&self, id: &str, parent: &str) -> Session {
@@ -169,13 +170,23 @@ fn missing_steps_duplicate_operations_and_criss_cross_bases_refuse_review() -> R
     Ok(())
 }
 
-fn color_fork(path: &std::path::Path) -> Result<(Fixture, [String; 2])> {
-    let f = Fixture::with_text(path, "a brown cat")?;
+fn color_fork(path: &std::path::Path, offline: bool) -> Result<(Fixture, [String; 2])> {
+    let mut f = Fixture::with_text(path, "a brown cat")?;
+    let peer_path = path.with_extension("peer.redb");
+    let peer = if offline {
+        let log = DocumentLog::open(&peer_path)?;
+        log.save_verified(&f.d, &[], None, &pm("a brown cat"), &f.genesis, f.owner,
+            |_, _, _| Ok(()))?;
+        Some(Fixture { log, key: SigningKey::from_bytes(&[9; 32]), genesis: f.genesis.clone(),
+            owner: f.owner, doc: f.doc.clone(), d: f.d.clone() })
+    } else {
+        None
+    };
     let replace = |from: usize, to: usize, text: &str| json!({
         "stepType":"replace","from":from,"to":to,"slice":{"content":[{"type":"text","text":text}]}
     });
-    let side = |name: &str, steps: Vec<Value>, text: &str| -> Result<String> {
-        let session = f.session(name, &f.d.origin);
+    let side = |f: &Fixture, name: &str, steps: Vec<Value>, text: &str| -> Result<String> {
+        let session = f.session(if offline { "disconnected" } else { name }, &f.d.origin);
         let frame = rmp_serde::to_vec(&(1_u8, 0_u8, &steps, 7_u8))?;
         let signed = f.log.sign(&session, &f.key, &graph("c"), &frame)?;
         let b = f.log.accept(&session, &signed, |_| true, |decoded| {
@@ -184,9 +195,25 @@ fn color_fork(path: &std::path::Path) -> Result<(Fixture, [String; 2])> {
         })?;
         Ok(f.seal(&[f.d.origin.clone()], Some(b.through()), text)?.head)
     };
-    let left = side("blue", vec![replace(3, 8, "blue")], "a blue cat")?;
-    let right = side("green", vec![replace(3, 8, "green"), replace(12, 12, "!")], "a green cat!")?;
-    Ok((f, [left, right]))
+    let left = side(&f, "blue", vec![replace(3, 8, "blue")], "a blue cat")?;
+    let right = side(peer.as_ref().unwrap_or(&f), "green", vec![replace(3, 8, "green"), replace(12, 12, "!")], "a green cat!")?;
+    let parents = [left, right];
+    if let Some(peer) = peer {
+        offline_review(&f, &peer, &parents)?;
+        drop(peer);
+        drop(f.log);
+        f.log = DocumentLog::open_existing(path)?;
+        let remote = DocumentLog::open_existing(&peer_path)?;
+        for log in [&f.log, &remote] {
+            assert!(log.latest(&f.doc, "private").is_err());
+            for id in &parents {
+                let read = log.verified_snapshot(&f.doc, Some(id), f.owner, "private")?;
+                assert_eq!(&read.0.head, id);
+            }
+        }
+        println!("PASS bidirectional proof exchange, explicit collision and two cold signed tips");
+    }
+    Ok((f, parents))
 }
 
 fn expected(base: &str) -> ReviewedMerge {
@@ -230,7 +257,7 @@ fn editor(projection: &Divergence, catalog: &str, evidence: &str) -> Result<Revi
 fn resolved_color_preserves_punctuation_and_both_parents_through_cold_replay() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("review.redb");
-    let (f, parents) = color_fork(&path)?;
+    let (f, parents) = color_fork(&path, true)?;
     let build = graph("e");
     let auth = MergeAuthority { owner: f.owner, ceiling: "private", build: &build };
     let pins = [parents[0].as_str(), parents[1].as_str()];
@@ -302,7 +329,7 @@ fn resolved_color_preserves_punctuation_and_both_parents_through_cold_replay() -
 #[test]
 fn third_head_invalidates_a_review_before_admission() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let (f, parents) = color_fork(&dir.path().join("race.redb"))?;
+    let (f, parents) = color_fork(&dir.path().join("race.redb"), false)?;
     let review = expected(&f.d.origin);
     let w = NoteWitness::merge(&f.key, &f.d, &parents, &review)?;
     let third = f.seal(&[f.d.origin.clone()], None, "a third edit")?;
@@ -317,4 +344,85 @@ fn third_head_invalidates_a_review_before_admission() -> Result<()> {
         assert_eq!(&f.log.verified_snapshot(&f.doc, Some(head), f.owner, "private")?.0.head, head);
     }
     Ok(())
+}
+
+fn offline_review(
+    local: &Fixture, peer: &Fixture, parents: &[String; 2],
+) -> Result<()> {
+    use id_store::collab_graph::witness::exchange::ForkSync;
+    use id_store::collab_graph::DocumentConflict;
+    let build = graph("e");
+    let auth = MergeAuthority { owner: local.owner, ceiling: "private", build: &build };
+    let doc = &local.doc;
+    let session = local.session("disconnected", &local.d.origin);
+    let left = local.log.batches(&session, "private")?;
+    let right = peer.log.batches(&session, "private")?;
+    assert_eq!((left.len(), right.len()), (1, 1));
+    assert_eq!(left[0].0.author_sequence, right[0].0.author_sequence);
+    assert_eq!(left[0].0.author, right[0].0.author);
+    assert_ne!(left[0].0.operation, right[0].0.operation);
+    // Ordinary live delivery must continue to reject the equivocation.
+    let live = local.log.accept(&session, &right[0].1, |_| true, |_| Ok(())).unwrap_err();
+    assert!(matches!(live.downcast_ref::<DocumentConflict>(), Some(DocumentConflict { rebase_at: None })));
+    let allow = |b: &id_store::collab_graph::Batch| b.authority == graph("c");
+    let a = local.log.fork_proof(doc, &parents[0], &auth, allow)?;
+    let b = peer.log.fork_proof(doc, &parents[1], &auth, allow)?;
+    assert!(peer.log.fork_proof(doc, &parents[1], &auth, |_| false).is_err());
+    let invalid = String::from_utf8(b.clone())?.replace("a green cat!", "a black cat!");
+    assert_ne!(invalid.as_bytes(), b);
+    for body in [&b[..b.len() - 1], invalid.as_bytes(), &[0; 1]] {
+        assert!(local.log.sync_fork_proof(doc, body, &auth, allow, |_, _, _| Ok(pm("a green cat!"))).is_err());
+    }
+    let denied = MergeAuthority { owner: [7; 32], ..auth };
+    assert!(local.log.sync_fork_proof(doc, &b, &denied, allow, |_, _, _| Ok(pm("a green cat!"))).is_err());
+    assert!(local.log.sync_fork_proof(doc, &b, &auth, |_| false, |_, _, _| Ok(pm("a green cat!"))).is_err());
+    assert!(local.log.sync_fork_proof(doc, &b, &auth, allow, |_, _, _| Ok(pm("a green cat"))).is_err());
+    assert_eq!(local.log.latest(doc, "private")?.0.head, parents[0]);
+    assert!(local.log.snapshot(doc, &parents[1], "private").is_err());
+
+    let mut ordered = parents.to_vec();
+    ordered.sort();
+    for (host, incoming, mine, theirs, their_head, expected) in [
+        (local, &b, &left, &right, &parents[1], "a green cat!"),
+        (peer, &a, &right, &left, &parents[0], "a blue cat"),
+    ] {
+        for _ in 0..2 {
+            let report = host.log.sync_fork_proof(doc, incoming, &auth, allow, |d, base, ops| {
+                ensure!(base == &pm("a brown cat") && ops.len() == 1);
+                ensure!(ops[0].operation == theirs[0].0.operation && ops[0].frame == theirs[0].1.frame);
+                if std::env::var_os("ID_GRAPH_FORK_REPLAY").is_some() {
+                    return editor_fold(d, base, &ops[0]);
+                }
+                Ok(pm(expected))
+            })?;
+            let ForkSync::Divergent { heads, collisions } = report else {
+                anyhow::bail!("offline exchange silently selected a winner");
+            };
+            assert_eq!(heads, ordered);
+            assert_eq!(collisions.len(), 1);
+            assert_eq!(collisions[0].author, mine[0].0.author);
+            assert_eq!(collisions[0].sequence, 0);
+            assert_eq!(collisions[0].local, mine[0].0.operation);
+            assert_eq!(collisions[0].received, theirs[0].0.operation);
+            assert_eq!(host.log.batches(&session, "private")?, *mine);
+            assert!(host.log.latest(doc, "private").is_err());
+            assert_eq!(&host.log.fork_proof(doc, their_head, &auth, allow)?, incoming);
+        }
+    }
+    Ok(())
+}
+
+fn editor_fold(
+    d: &Descriptor, base: &Value, batch: &id_store::collab_graph::witness::divergence::MergeBatch,
+) -> Result<Value> {
+    use std::process::{Command, Stdio};
+    let mut child = Command::new("bun").arg("../../web/src/test-fixtures/fold-graph-editor.ts")
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    serde_json::to_writer(child.stdin.take().context("editor input")?, &json!({
+        "mode":d.mode, "pm":base, "version":batch.base_version, "frame":batch.frame,
+    }))?;
+    let result = child.wait_with_output()?;
+    ensure!(result.status.success(), "editor refused proof");
+    let value: Value = serde_json::from_slice(&result.stdout)?;
+    Ok(value["pm"].clone())
 }

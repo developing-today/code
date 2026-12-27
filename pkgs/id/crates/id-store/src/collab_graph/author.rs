@@ -149,7 +149,7 @@ impl SignedBatch {
         Ok((batch, frame.steps, frame.client))
     }
 
-    fn checked(&self) -> Result<(Session, Batch, wire::Frame)> {
+    pub(super) fn checked(&self) -> Result<(Session, Batch, wire::Frame)> {
         ensure!(self.header.len() <= id_core::frames::MAX_FRAME_BYTES
             && self.frame.len() <= id_core::frames::MAX_FRAME_BYTES, "oversize operation");
         // Follow chain::decode: AnyHeader performs strict signature checking
