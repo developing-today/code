@@ -100,6 +100,7 @@ async function fixture() {
   const trace = await history(), evidence = trace.byPurchase(first).recording;
   const service = { policy, trace, reversed: (purchase, issuance) => purchase === first && issuance === evidence };
   const book = { unit, env: { LEDGER_UNITS: { [unit]: live, [trueUnit]: { issuer: owner.id } },
+    CURRENCY_REGISTRY: { policy: name => name === unit && live },
     PROVISIONAL_UNITS: { [unit]: service } }, tip: () => checkpoint.record,
     load: key => key === "order-escrow:" + order && saved, hold: key => key === hold_id && hold,
     transaction: key => transactions.get(key) };
@@ -135,6 +136,9 @@ test("#32905 a mixed order returns open principal once, then cascades only the r
 test("#32905 stale or copied evidence, unknown orders and ambiguous reversal responses never authorize returns", async () => {
   const { book, trace, service, saved, hold } = await fixture();
   const attempt = () => escrowReturn(book, first, hold_id);
+  assert.throws(() => escrowReturn({ ...book, env: { ...book.env, CURRENCY_REGISTRY: null } }, first, hold_id));
+  const frozen = { policy: () => ({ ...book.env.LEDGER_UNITS[unit], currency_frozen: true }) };
+  assert.throws(() => escrowReturn({ ...book, env: { ...book.env, CURRENCY_REGISTRY: frozen } }, first, hold_id));
   assert.throws(() => escrowReturn(book, second, hold_id));
   assert.throws(() => escrowReturn(book, first, "other"));
   assert.throws(() => escrowReturn({ ...book, unit: trueUnit }, first, hold_id));
