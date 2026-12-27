@@ -23,7 +23,7 @@ use tokio::time::timeout;
 #[path = "collab_graph_authority/serve.rs"]
 mod serve;
 
-const MAX_EDITS: u64 = 6;
+const MAX_EDITS: u64 = 64;
 const MAX_REQUEST: u64 = 256 * 1024;
 
 fn key(seed: u8) -> SigningKey {
