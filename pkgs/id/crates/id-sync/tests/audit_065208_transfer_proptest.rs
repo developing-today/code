@@ -48,7 +48,7 @@ proptest! {
         prop_assert_eq!(receipt.outcome(), expected_outcome);
         prop_assert_eq!(receipt.pushed_bytes(), !already_present);
         prop_assert_eq!(receipt.is_renamed(), source_name != dest_name);
-        prop_assert_eq!(receipt.clone(), receipt);
+        prop_assert_eq!(receipt.clone(), receipt.clone());
 
         let label = receipt.outcome().as_str();
         let expected_label = match expected_outcome {
