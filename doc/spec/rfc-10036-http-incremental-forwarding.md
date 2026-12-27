@@ -32,10 +32,10 @@ RFC 10036 defines the `Incremental` HTTP header field to explicitly signal sende
 
 ## 3. Intermediary Rejection and Resource Controls (Section 4)
 
-| Scenario | Recommended HTTP Status | `Proxy-Status` Error Type | Rationale |
-| :--- | :--- | :--- | :--- |
-| **Permanent Rejection (Content Inspection / Policy)** | `501 Not Implemented` | `incremental_refused` | Intermediary requires full-body inspection for security and cannot stream incrementally. |
-| **Temporary Rejection (Concurrency Limit)** | `429 Too Many Requests` (RFC 6585) | `connection_limit_reached` (RFC 9209 Sec 2.3.12) | Intermediary enforces tighter concurrency limits for incremental requests to protect non-incremental capacity. |
+| Scenario                                              | Recommended HTTP Status            | `Proxy-Status` Error Type                        | Rationale                                                                                                      |
+| :---------------------------------------------------- | :--------------------------------- | :----------------------------------------------- | :------------------------------------------------------------------------------------------------------------- |
+| **Permanent Rejection (Content Inspection / Policy)** | `501 Not Implemented`              | `incremental_refused`                            | Intermediary requires full-body inspection for security and cannot stream incrementally.                       |
+| **Temporary Rejection (Concurrency Limit)**           | `429 Too Many Requests` (RFC 6585) | `connection_limit_reached` (RFC 9209 Sec 2.3.12) | Intermediary enforces tighter concurrency limits for incremental requests to protect non-incremental capacity. |
 
 - **Small-Packet Coalescing (Section 4.3):** To prevent small-packet DoS amplification, intermediaries MAY apply bounded coalescing (capped by both a maximum byte threshold and a maximum hold time). Data MUST NOT be held indefinitely; flush whenever either the byte limit or the time limit is reached.
 

@@ -19,11 +19,11 @@ RFC 10042 extends the Secure Shell (SSH) transport layer key exchange (RFC 4253 
 
 IANA registered three methods in the SSH **Key Exchange Method Names** registry, all with `OK to Implement: SHOULD`:
 
-| Method Name | Post-Quantum KEM | Traditional ECDH | `K_CL` Byte Array Size | Hash (`HASH`) |
-| --- | --- | --- | --- | --- |
-| `mlkem768nistp256-sha256` | ML-KEM-768 (FIPS 203) | NIST P-256 (`secp256r1`, RFC 5656) | 32 bytes | SHA-256 |
-| `mlkem1024nistp384-sha384` | ML-KEM-1024 (FIPS 203) | NIST P-384 (`secp384r1`, RFC 5656) | 48 bytes | SHA-384 |
-| `mlkem768x25519-sha256` | ML-KEM-768 (FIPS 203) | Curve25519 (`X25519`, RFC 7748 / RFC 8731) | 32 bytes | SHA-256 |
+| Method Name                | Post-Quantum KEM       | Traditional ECDH                           | `K_CL` Byte Array Size | Hash (`HASH`) |
+| -------------------------- | ---------------------- | ------------------------------------------ | ---------------------- | ------------- |
+| `mlkem768nistp256-sha256`  | ML-KEM-768 (FIPS 203)  | NIST P-256 (`secp256r1`, RFC 5656)         | 32 bytes               | SHA-256       |
+| `mlkem1024nistp384-sha384` | ML-KEM-1024 (FIPS 203) | NIST P-384 (`secp384r1`, RFC 5656)         | 48 bytes               | SHA-384       |
+| `mlkem768x25519-sha256`    | ML-KEM-768 (FIPS 203)  | Curve25519 (`X25519`, RFC 7748 / RFC 8731) | 32 bytes               | SHA-256       |
 
 ## 3. Protocol Messages and Validation Rules
 

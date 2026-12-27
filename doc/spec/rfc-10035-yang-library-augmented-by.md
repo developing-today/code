@@ -47,8 +47,8 @@ module: ietf-yang-library-augmentedby
 
 - **Direct Augment Only:** `augmented-by` records **only direct** augmentation relationships -- specifically, the direct parent module of the `augment` target node (RFC 7950 Section 7.17). Transitive/recursive schema-tree dependencies are out of scope for the server and MUST be computed by the client if needed.
 - **Worked Examples (Section 4.2.2):**
-  - *Example 1 (Fan-in):* Module B augments `/A:foo-a` and Module C augments `/A:foo-a` -> Module A lists `augmented-by: [B, C]`.
-  - *Example 2 (Chained):* Module B augments `/A:foo-a` with `foo-b`, and Module C augments `/A:foo-a/B:foo-b` with `leaf-c` -> Module A lists `augmented-by: [B]` only; Module B lists `augmented-by: [C]`.
+  - _Example 1 (Fan-in):_ Module B augments `/A:foo-a` and Module C augments `/A:foo-a` -> Module A lists `augmented-by: [B, C]`.
+  - _Example 2 (Chained):_ Module B augments `/A:foo-a` with `foo-b`, and Module C augments `/A:foo-a/B:foo-b` with `leaf-c` -> Module A lists `augmented-by: [B]` only; Module B lists `augmented-by: [C]`.
 
 ## 4. Operational, Security, and IANA Considerations (Sections 5 - 7)
 

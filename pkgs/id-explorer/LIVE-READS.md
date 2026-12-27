@@ -111,13 +111,13 @@ double-counting:
   `false` for top-level `/try/player/?app=...`, Android WebView, Super
   Arcade `/try/super/` cabinet iframes, and cross-origin embeds.
 - `shouldReportPlayerPresence(env = globalThis, { appId, edition = null,
-  hasOverride = false } = {})` requires `http:`/`https:`, a hosted player
+hasOverride = false } = {})` requires `http:`/`https:`, a hosted player
   (`data-launchpad` body attribute or `IDLaunchpadAndroid/` user agent),
   no `edition` or `hasOverride`, and `!isEmbeddedInStore(env)`.
 - `startPlayerPresence({ appId, env, fetchImpl, setIntervalImpl,
-  clearIntervalImpl, intervalMs = 30_000, apiPath = "/try/store/api",
-  profilePath = "/try/player/profile", edition = null,
-  hasOverride = false, now, uuid } = {})` resolves `profilePath` and runs
+clearIntervalImpl, intervalMs = 30_000, apiPath = "/try/store/api",
+profilePath = "/try/player/profile", edition = null,
+hasOverride = false, now, uuid } = {})` resolves `profilePath` and runs
   a `presenceClient` lease (`shard: 1`, 30 s renewals, keepalive `leave` on
   `stop()`) for signed-in `u-<64 hex>` accounts (rejecting the all-zero
   `u-000...000` guest sentinel), sends a single keepalive

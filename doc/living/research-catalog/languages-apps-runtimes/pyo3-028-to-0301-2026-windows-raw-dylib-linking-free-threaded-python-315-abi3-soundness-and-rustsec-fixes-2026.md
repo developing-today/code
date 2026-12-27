@@ -22,13 +22,13 @@ Across `0.28.0` through `0.30.1` (February–October 2026), [**PyO3**](https://g
 
 ## Release Timeline (Feb – Oct 2026)
 
-| Release | Date | Key Verified Changes |
-| :--- | :--- | :--- |
-| **`0.28.2`** | 2026-02-18 | Soundness fix for subclassing native types (e.g., `PyList`) with `abi3` targeting Python `3.12+` (`0.28.0`/`0.28.1` yanked); fixed `PyType_GetTypeDataSize` FFI def and `#[pyclass]` enum `__qualname__` ([Releases](https://github.com/pyo3/pyo3/releases)). |
-| **`0.28.3`** | 2026-04-02 | `Python::attach` and `Python::try_attach` now wait until the initializing thread finishes running `site.py` under `auto-initialize` ([Releases](https://github.com/pyo3/pyo3/releases)). |
-| **`0.29.0`** | 2026-06-11 | Switched Windows linking to `raw-dylib`; introduced `experimental-inspect` type stub generation; fixed two RustSec vulnerabilities (missing `Sync` bound on `PyCFunction::new_closure`, OOB read in `BoundTupleIterator::nth_back` / `BoundListIterator::nth_back`) ([Releases](https://github.com/pyo3/pyo3/releases)). |
-| **`0.29.1`–`0.29.3`** | 2026-06 – 2026-09-30 | Added/refined opt-out for Windows `raw-dylib` linking; fixed PyPy `3.11` `#[pyclass]` deletion crash, GraalPy `3.13` / CPython `3.15` build issues, and `#[pyclass]` internal memory leaks ([Releases](https://github.com/pyo3/pyo3/releases)). |
-| **`0.30.1`** | 2026-10-13 | Re-release of `0.30.0` after CI security changes broke crates.io publish; confirmed testing on **Python `3.15.0` final**; dropped Python `3.8`; bumped MSRV to **Rust `1.85`**; refined `experimental-inspect` type stubs ([Releases](https://github.com/pyo3/pyo3/releases)). |
+| Release               | Date                 | Key Verified Changes                                                                                                                                                                                                                                                                                                     |
+| :-------------------- | :------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`0.28.2`**          | 2026-02-18           | Soundness fix for subclassing native types (e.g., `PyList`) with `abi3` targeting Python `3.12+` (`0.28.0`/`0.28.1` yanked); fixed `PyType_GetTypeDataSize` FFI def and `#[pyclass]` enum `__qualname__` ([Releases](https://github.com/pyo3/pyo3/releases)).                                                            |
+| **`0.28.3`**          | 2026-04-02           | `Python::attach` and `Python::try_attach` now wait until the initializing thread finishes running `site.py` under `auto-initialize` ([Releases](https://github.com/pyo3/pyo3/releases)).                                                                                                                                 |
+| **`0.29.0`**          | 2026-06-11           | Switched Windows linking to `raw-dylib`; introduced `experimental-inspect` type stub generation; fixed two RustSec vulnerabilities (missing `Sync` bound on `PyCFunction::new_closure`, OOB read in `BoundTupleIterator::nth_back` / `BoundListIterator::nth_back`) ([Releases](https://github.com/pyo3/pyo3/releases)). |
+| **`0.29.1`–`0.29.3`** | 2026-06 – 2026-09-30 | Added/refined opt-out for Windows `raw-dylib` linking; fixed PyPy `3.11` `#[pyclass]` deletion crash, GraalPy `3.13` / CPython `3.15` build issues, and `#[pyclass]` internal memory leaks ([Releases](https://github.com/pyo3/pyo3/releases)).                                                                          |
+| **`0.30.1`**          | 2026-10-13           | Re-release of `0.30.0` after CI security changes broke crates.io publish; confirmed testing on **Python `3.15.0` final**; dropped Python `3.8`; bumped MSRV to **Rust `1.85`**; refined `experimental-inspect` type stubs ([Releases](https://github.com/pyo3/pyo3/releases)).                                           |
 
 ## Deep Dive: Dynamic Linking, Free-Threading, and ABI Boundaries
 
@@ -51,13 +51,13 @@ Under free-threaded CPython, holding a `Python<'py>` token no longer implies exc
 
 ## FFI Boundary Comparison for `developing-today/code`
 
-| Dimension | PyO3 `0.30.1` | UniFFI `0.32` | Diplomat `0.17` |
-| :--- | :--- | :--- | :--- |
-| **Target Ecosystem** | CPython `3.9`–`3.15`, PyPy `3.11`, GraalPy `3.13` | Kotlin/Android, Swift, Python, Ruby | C, C++, Kotlin, JS/Wasm, Dart |
-| **ABI Mechanism** | Direct CPython C API (`abi3` or per-minor; Windows `raw-dylib`) | C ABI + serialization buffer + scaffolding | Zero-IDL C ABI with explicit lifetimes |
-| **Zero-Copy / Low Overhead** | High (direct `PyObject` / buffer protocol access) | Medium (FFI lifting/lowering) | High (opaque pointers, borrowed slices) |
-| **Free-Threaded / Multi-Target** | Free-threaded Python supported (no `abi3`) | Multi-language mobile + desktop from one Rust core | Multi-language with Wasm & C++ ergonomics |
-| **Best Fit in This Repo** | High-throughput Python bindings for Rust tooling/ML/data crates | `id` Android (Kotlin) + Swift + shared mobile bindings | Zero-IDL C/Wasm/Kotlin library boundaries |
+| Dimension                        | PyO3 `0.30.1`                                                   | UniFFI `0.32`                                          | Diplomat `0.17`                           |
+| :------------------------------- | :-------------------------------------------------------------- | :----------------------------------------------------- | :---------------------------------------- |
+| **Target Ecosystem**             | CPython `3.9`–`3.15`, PyPy `3.11`, GraalPy `3.13`               | Kotlin/Android, Swift, Python, Ruby                    | C, C++, Kotlin, JS/Wasm, Dart             |
+| **ABI Mechanism**                | Direct CPython C API (`abi3` or per-minor; Windows `raw-dylib`) | C ABI + serialization buffer + scaffolding             | Zero-IDL C ABI with explicit lifetimes    |
+| **Zero-Copy / Low Overhead**     | High (direct `PyObject` / buffer protocol access)               | Medium (FFI lifting/lowering)                          | High (opaque pointers, borrowed slices)   |
+| **Free-Threaded / Multi-Target** | Free-threaded Python supported (no `abi3`)                      | Multi-language mobile + desktop from one Rust core     | Multi-language with Wasm & C++ ergonomics |
+| **Best Fit in This Repo**        | High-throughput Python bindings for Rust tooling/ML/data crates | `id` Android (Kotlin) + Swift + shared mobile bindings | Zero-IDL C/Wasm/Kotlin library boundaries |
 
 ## Actionable Recommendations for `developing-today/code`
 

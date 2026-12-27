@@ -30,37 +30,42 @@ Google's **Zanzibar** (Pang et al., USENIX ATC '19) established the modern **Rel
 ## Mechanics, Protocols & State Models
 
 ### Relation Tuples & Userset Rewrite Algebra
+
 - **Data Model**: Every permission fact is a relation tuple `<namespace>:<object_id>#<relation>@<user>` (where `<user>` is either a concrete user ID or an indirect userset `<object>#<relation>`).
 - **Namespace Configuration**: Declarative userset rewrite rules compose permissions using set algebra (`this`, `computed_userset`, `tuple_to_userset`, `union`, `intersection`, `exclusion`), enabling folder inheritance (`parent#viewer`) and role hierarchy (`owner` implies `editor` implies `viewer`).
 - **Optimistic Concurrency on Writes**: Read-modify-write ACL updates read a per-object `"lock"` tuple alongside existing tuples and commit conditionally only if the lock tuple is untouched, retrying on conflict.
 
 ### The "New Enemy" Problem & Zookie Protocol
+
 Without causal ordering between ACL revocations and content edits across distributed replicas or caches, two failure modes arise:
-1. **Stale ACL Applied to New Content**: Alice removes Bob from a shared folder (ACL write `T1`), then uploads a confidential document (content write `T2 > T1`). If Bob's `Check` evaluates against a replica snapshot `< T1`, Bob reads content written *after* his revocation.
+
+1. **Stale ACL Applied to New Content**: Alice removes Bob from a shared folder (ACL write `T1`), then uploads a confidential document (content write `T2 > T1`). If Bob's `Check` evaluates against a replica snapshot `< T1`, Bob reads content written _after_ his revocation.
 2. **Reordered ACL Updates**: Alice revokes Bob and then re-grants a narrower role; a replica observing out-of-order updates violates user intent.
 
 **How Zookies Solve It**:
+
 - Before saving a content modification, the application performs a content-change ACL check; Zanzibar returns an opaque **Zookie** encoding a global snapshot timestamp guaranteed `>=` all prior ACL writes.
 - The application stores the Zookie atomically alongside the content metadata and passes that Zookie on subsequent `Check`/`Read`/`Expand` calls as a **minimum snapshot-freshness floor** (`snapshot >= zookie`).
 - **Adaptive Default Staleness**: When no Zookie is supplied, Zanzibar avoids cross-region round trips by computing an adaptive default staleness bound using a binomial proportion confidence interval and two-proportion z-test over Spanner out-of-zone read hints—optimizing latency while never violating explicit Zookies.
 
 ### Leopard Index & Watch Streams
+
 - **Leopard**: Evaluates large, deeply nested group hierarchies (e.g., transitive Google Groups) by pre-computing flattened `GROUP2GROUP` and `MEMBER2GROUP` skip-lists in memory and tailing incremental Spanner changelogs. `Check` reduces deep graph traversal to a constant-time set intersection between an object's indirect groups and a user's transitive group set (`< 150 us` median, `< 1 ms` p99 in Google's 7-day production trace).
 - **Watch API & Heartbeat Zookies**: Consumers subscribe to ordered tuple mutations via `Watch`; Zanzibar periodically emits a **heartbeat zookie** so disconnected watchers can resume exactly where they left off without missing revocations.
 
 ## Benchmarks, Performance & Sizing Trade-Offs
 
-| Metric / Mechanism | Zanzibar Production Paper (USENIX ATC '19) | TrueTime-Free MVCC / HLC Equivalent (`SpiceDB` / `id`) | Design Implication |
-| --- | --- | --- | --- |
-| Stored Scale | `> 2 trillion` relation tuples | Millions–billions per CockroachDB/Postgres cluster | Partition by tenant/namespace early |
-| Throughput & Availability | `~4.2M` Check QPS, `~8.2M` Read QPS, `> 99.999%` avail (3 yr) | Scales horizontally via stateless `aclserver` replicas | Cache hot sub-expressions with Zookie-bounded TTLs |
-| End-to-End Check Latency | `> 95%` under `10 ms` | `< 5–15 ms` regional; `< 1 ms` with edge cache | Avoid synchronous cross-region Check on hot read paths |
-| Deep Group Check (`Leopard`) | `< 150 us` median, `< 1 ms` p99 | Incremental materialized closure / `SpiceDB Materialize` | Required once group nesting exceeds 4–5 hops |
-| Consistency Token | Spanner TrueTime Zookie | CockroachDB HLC timestamp / Postgres MVCC `xid` / CRDT causal vector (`at_least_rev`) | Never drop causal token when saving new content |
+| Metric / Mechanism           | Zanzibar Production Paper (USENIX ATC '19)                    | TrueTime-Free MVCC / HLC Equivalent (`SpiceDB` / `id`)                                | Design Implication                                     |
+| ---------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Stored Scale                 | `> 2 trillion` relation tuples                                | Millions–billions per CockroachDB/Postgres cluster                                    | Partition by tenant/namespace early                    |
+| Throughput & Availability    | `~4.2M` Check QPS, `~8.2M` Read QPS, `> 99.999%` avail (3 yr) | Scales horizontally via stateless `aclserver` replicas                                | Cache hot sub-expressions with Zookie-bounded TTLs     |
+| End-to-End Check Latency     | `> 95%` under `10 ms`                                         | `< 5–15 ms` regional; `< 1 ms` with edge cache                                        | Avoid synchronous cross-region Check on hot read paths |
+| Deep Group Check (`Leopard`) | `< 150 us` median, `< 1 ms` p99                               | Incremental materialized closure / `SpiceDB Materialize`                              | Required once group nesting exceeds 4–5 hops           |
+| Consistency Token            | Spanner TrueTime Zookie                                       | CockroachDB HLC timestamp / Postgres MVCC `xid` / CRDT causal vector (`at_least_rev`) | Never drop causal token when saving new content        |
 
 ## Design Trade-Offs & Failure Modes
 
-- **Missing Zookie Propagation (Silent New-Enemy Regression)**: The most common production bug in Zanzibar adopters is storing a Zookie/ZedToken on the *ACL write* but forgetting to persist and forward it on the *content write/read* path, silently reverting to stale default snapshots.
+- **Missing Zookie Propagation (Silent New-Enemy Regression)**: The most common production bug in Zanzibar adopters is storing a Zookie/ZedToken on the _ACL write_ but forgetting to persist and forward it on the _content write/read_ path, silently reverting to stale default snapshots.
 - **Hot-Spot Amplification ("Celebrity" Objects)**: A single public document or global group checked millions of times per second can hammer one replica shard. Zanzibar mitigates this with **request hedging**, **consistent-hashing dispatch** across `aclserver` nodes, and **in-flight deduplication (lock tables)** so concurrent identical checks collapse into one storage read.
 - **Config Skew Across Replicas**: Because `aclserver` nodes continuously reload namespace schemas from changelogs, two servers in the same cluster may briefly hold different schema versions during rollouts; every `Check` must pin a single config timestamp across fan-out sub-requests.
 - **Leopard Memory & Rebuild Lag**: Pre-computed transitive closures trade write amplification and RAM for sub-millisecond reads; if a changelog watcher falls behind, Leopard must signal staleness rather than serving silently outdated group memberships.
@@ -96,7 +101,7 @@ Without causal ordering between ACL revocations and content edits across distrib
 
 ## Primary Citations
 
-- [USENIX ATC '19 — Pang et al., *Zanzibar: Google's Consistent, Global Authorization System* (PDF)](https://www.usenix.org/system/files/atc19-pang.pdf)
+- [USENIX ATC '19 — Pang et al., _Zanzibar: Google's Consistent, Global Authorization System_ (PDF)](https://www.usenix.org/system/files/atc19-pang.pdf)
 - [AuthZed — The Google Zanzibar Paper (Annotated)](https://authzed.com/zanzibar)
-- [Bhupesh Kumar — *Zanzibar: How Google Made Authorization One String* (Sep 5, 2026)](https://www.bhupeshkumar.blog/blogs/google-zanzibar-authorization-explained)
-- [Vertex Frontier — *What Are Zookies in Google Zanzibar? Consistency Tokens Explained* (Dec 2026)](https://vertexfrontier.com/what-are-zookies-zanzibar-consistency-tokens/)
+- [Bhupesh Kumar — _Zanzibar: How Google Made Authorization One String_ (Sep 5, 2026)](https://www.bhupeshkumar.blog/blogs/google-zanzibar-authorization-explained)
+- [Vertex Frontier — _What Are Zookies in Google Zanzibar? Consistency Tokens Explained_ (Dec 2026)](https://vertexfrontier.com/what-are-zookies-zanzibar-consistency-tokens/)

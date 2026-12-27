@@ -40,12 +40,12 @@ To prevent routing loops and blackholes during incremental deployment with legac
 
 Because `0xffff` now signals strict unreachability when Bit `0` is universally supported in an area, RFC 10041 defines **`MaxReachableLinkMetric = 0xfffe`** (65534) and updates four RFCs:
 
-| Updated RFC | Mechanism | Required Change on Supporting Routers |
-| --- | --- | --- |
-| RFC 5443 | LDP IGP Synchronization | Advertise `0xfffe` (`MaxReachableLinkMetric`) instead of `0xffff` while waiting for LDP sync. |
-| RFC 6987 | OSPF Stub Router Advertisement | Advertise `0xfffe` (`MaxReachableLinkMetric`) on non-stub transit links when operating as a stub router. |
-| RFC 8379 | OSPF Graceful Link Shutdown | Advertise `0xfffe` (`MaxReachableLinkMetric`) instead of `0xffff` during graceful link shutdown. |
-| RFC 8770 | Host Router Support for OSPFv2 | Advertise `0xfffe` (`MaxReachableLinkMetric`) instead of `0xffff` for host router stub behavior. |
+| Updated RFC | Mechanism                      | Required Change on Supporting Routers                                                                    |
+| ----------- | ------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| RFC 5443    | LDP IGP Synchronization        | Advertise `0xfffe` (`MaxReachableLinkMetric`) instead of `0xffff` while waiting for LDP sync.            |
+| RFC 6987    | OSPF Stub Router Advertisement | Advertise `0xfffe` (`MaxReachableLinkMetric`) on non-stub transit links when operating as a stub router. |
+| RFC 8379    | OSPF Graceful Link Shutdown    | Advertise `0xfffe` (`MaxReachableLinkMetric`) instead of `0xffff` during graceful link shutdown.         |
+| RFC 8770    | Host Router Support for OSPFv2 | Advertise `0xfffe` (`MaxReachableLinkMetric`) instead of `0xffff` for host router stub behavior.         |
 
 Additionally, OSPF interface auto-costing (RFC 9129) MUST cap computed reachable link metrics at `0xfffe` so a normal high-cost link is never accidentally advertised as `LSLinkInfinity` (`0xffff`).
 

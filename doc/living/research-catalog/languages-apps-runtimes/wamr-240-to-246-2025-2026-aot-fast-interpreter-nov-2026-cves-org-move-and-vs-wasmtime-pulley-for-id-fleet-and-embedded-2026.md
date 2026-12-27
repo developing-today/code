@@ -18,17 +18,18 @@ Across the `WAMR-2.4.0` through `WAMR-2.4.6` (Nov 16, 2026) cycle, WAMR landed e
 ## 2. Architecture & Execution Modes
 
 WAMR is structured around three primary components:
+
 1. **`VMcore` (embeddable C library, `libiwasm`)**: Implements module loading, validation, linear memory/table/heap management, native C symbol registration (`wasm_runtime_register_natives`), and optional `wasm-c-api` compatibility.
 2. **`iwasm` (CLI host / mini-product)**: Standalone runner supporting Linux, Linux SGX, macOS, Windows (MSVC/MinGW), Android, and RTOS targets (Zephyr, ESP-IDF/FreeRTOS, NuttX, RT-Thread, VxWorks, AliOS-Things).
 3. **`wamrc` (LLVM-based AOT compiler)**: Cross-compiles `.wasm` modules into WAMR's custom `.aot` binary format (`AOT_CURRENT_VERSION`), enabling near-native execution without shipping LLVM or JIT `RWX` pages on the target device.
 
-| Execution Mode | Mechanism | Target Use Case | Key Trade-off |
-| :--- | :--- | :--- | :--- |
-| **Classic Interpreter** | Direct bytecode dispatch | Ultra-minimal RAM, broad arch portability | Slowest execution; avoids fast-interp two-pass constant table overhead |
-| **Fast Interpreter** | Two-pass pre-compiled internal IR (`WAMR_BUILD_FAST_INTERP=1`) | Fast startup on no-JIT targets without AOT | Higher peak dynamic RAM; historically larger loader attack surface (`CVE-2026-54912`) |
-| **AOT + XIP (`wamrc`)** | Pre-compiled native machine code loaded by WAMR's self-implemented ELF/AOT loader | Production embedded, MCU, Android W^X, SGX | Requires build-time target/CPU pinning and matching `AOT_CURRENT_VERSION` |
-| **Fast JIT** | Single-pass lightweight JIT | Fast compile-to-run on desktop/edge servers | Requires executable JIT memory (`W^X` / `MAP_JIT` / SELinux constraints) |
-| **LLVM JIT / Multi-tier JIT** | Fast JIT warm-up promoted to LLVM optimizing JIT | Long-lived compute-heavy workloads | Large runtime binary (~14.7–25.6 MB full `iwasm` bundles vs. ~234–244 KB GC+EH minimal builds) |
+| Execution Mode                | Mechanism                                                                         | Target Use Case                             | Key Trade-off                                                                                  |
+| :---------------------------- | :-------------------------------------------------------------------------------- | :------------------------------------------ | :--------------------------------------------------------------------------------------------- |
+| **Classic Interpreter**       | Direct bytecode dispatch                                                          | Ultra-minimal RAM, broad arch portability   | Slowest execution; avoids fast-interp two-pass constant table overhead                         |
+| **Fast Interpreter**          | Two-pass pre-compiled internal IR (`WAMR_BUILD_FAST_INTERP=1`)                    | Fast startup on no-JIT targets without AOT  | Higher peak dynamic RAM; historically larger loader attack surface (`CVE-2026-54912`)          |
+| **AOT + XIP (`wamrc`)**       | Pre-compiled native machine code loaded by WAMR's self-implemented ELF/AOT loader | Production embedded, MCU, Android W^X, SGX  | Requires build-time target/CPU pinning and matching `AOT_CURRENT_VERSION`                      |
+| **Fast JIT**                  | Single-pass lightweight JIT                                                       | Fast compile-to-run on desktop/edge servers | Requires executable JIT memory (`W^X` / `MAP_JIT` / SELinux constraints)                       |
+| **LLVM JIT / Multi-tier JIT** | Fast JIT warm-up promoted to LLVM optimizing JIT                                  | Long-lived compute-heavy workloads          | Large runtime binary (~14.7–25.6 MB full `iwasm` bundles vs. ~234–244 KB GC+EH minimal builds) |
 
 WAMR supports X86-64, X86-32, ARM/Thumb (Cortex-M7/A15 tested), AArch64 (Cortex-A53/A57 tested), RISC-V 32/64 (`LP64`/`LP64D`), Xtensa, MIPS, and ARC, with choice of `libc-builtin` (tiny embedded subset) or `libc-wasi` (WASI Preview 1 + `wasi-threads` + POSIX/Berkeley sockets + `wasi_ephemeral_nn`).
 
@@ -46,15 +47,16 @@ WAMR supports X86-64, X86-32, ARM/Thumb (Cortex-M7/A15 tested), AArch64 (Cortex-
 
 Because WAMR's core loader, validator, and WASI wrapper are written in C, untrusted `.wasm` ingestion carries a materially higher memory-corruption risk profile than Rust-based runtimes when running interpreter or WASI-socket workloads:
 
-| Advisory | Affected Versions / Config | Root Cause & Impact | Fix |
-| :--- | :--- | :--- | :--- |
-| **`CVE-2026-54912`** | `< 2.4.5` with `WAMR_BUILD_FAST_INTERP=1` | Two-pass fast interpreter loader (`core/iwasm/interpreter/wasm_loader.c`) makes inconsistent constant-table decisions between sizing and emitting passes, causing a **heap buffer overflow**. | `WAMR-2.4.5`+ (or disable fast interp) |
-| **`CVE-2026-54913`** | `< 2.4.5` default no-GC (`WASM_ENABLE_GC=0`), classic & fast interp | `load_init_expr` accepts non-reference heap-type bytes for `ref.null` while local `WASMValue cur_value` is not zero-initialized; **leaks host stack memory** to guest (4 bytes for `i64`/`f64`, up to 12 bytes per `v128` global). | `WAMR-2.4.5`+ |
-| **`CVE-2026-54914`** | `< 2.4.5` with `libc-wasi` | `wasi_poll_oneoff` in `core/iwasm/libraries/libc-wasi/libc_wasi_wrapper.c` allows a **heap buffer overflow** in the output buffer with partly attacker-controlled event data. | `WAMR-2.4.5`+ |
-| **`CVE-2025-64704`** | `< 2.4.4` classic interp | Insufficient validation on SIMD `v128.store` under per-instance running mode causes host `SIGSEGV` crash. | `WAMR-2.4.4`+ |
-| **`CVE-2025-64713`** | `< 2.4.4` fast interp | Unbalanced stack operation when validating special opcode combinations. | `WAMR-2.4.4`+ |
+| Advisory             | Affected Versions / Config                                          | Root Cause & Impact                                                                                                                                                                                                                | Fix                                    |
+| :------------------- | :------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------- |
+| **`CVE-2026-54912`** | `< 2.4.5` with `WAMR_BUILD_FAST_INTERP=1`                           | Two-pass fast interpreter loader (`core/iwasm/interpreter/wasm_loader.c`) makes inconsistent constant-table decisions between sizing and emitting passes, causing a **heap buffer overflow**.                                      | `WAMR-2.4.5`+ (or disable fast interp) |
+| **`CVE-2026-54913`** | `< 2.4.5` default no-GC (`WASM_ENABLE_GC=0`), classic & fast interp | `load_init_expr` accepts non-reference heap-type bytes for `ref.null` while local `WASMValue cur_value` is not zero-initialized; **leaks host stack memory** to guest (4 bytes for `i64`/`f64`, up to 12 bytes per `v128` global). | `WAMR-2.4.5`+                          |
+| **`CVE-2026-54914`** | `< 2.4.5` with `libc-wasi`                                          | `wasi_poll_oneoff` in `core/iwasm/libraries/libc-wasi/libc_wasi_wrapper.c` allows a **heap buffer overflow** in the output buffer with partly attacker-controlled event data.                                                      | `WAMR-2.4.5`+                          |
+| **`CVE-2025-64704`** | `< 2.4.4` classic interp                                            | Insufficient validation on SIMD `v128.store` under per-instance running mode causes host `SIGSEGV` crash.                                                                                                                          | `WAMR-2.4.4`+                          |
+| **`CVE-2025-64713`** | `< 2.4.4` fast interp                                               | Unbalanced stack operation when validating special opcode combinations.                                                                                                                                                            | `WAMR-2.4.4`+                          |
 
 **Operational failure modes:**
+
 - **AOT ABI version skew:** `AOT_CURRENT_VERSION` bumps (such as `#4511` for extended-const) break pre-compiled `.aot` artifacts; any cached `.aot` bundle must key on `(wamr_version, aot_version, target_triple, cpu_features)`.
 - **Fast-interpreter RAM spikes:** Pre-compiling Wasm bytecode into WAMR's internal fast-interp IR allocates transient and persistent tables that can exhaust SRAM on MCU targets.
 - **Unverified third-party `.aot` files:** Loading untrusted pre-compiled `.aot` native code bypasses Wasm bytecode validation—only `.aot` binaries compiled and signed by a trusted build pipeline (`wamrc`) should ever be loaded.
@@ -67,7 +69,7 @@ Because WAMR's core loader, validator, and WASI wrapper are written in C, untrus
   - Fast interpreter: **~58.9 KB**
   - `libc-wasi`: **~21.4 KB**; `libc-builtin`: **~3.7 KB**
   - Release artifact contrast (`WAMR-2.4.6`): minimal `iwasm-gc-eh` Linux x86_64 tarball is **234 KB**, whereas full multi-tier `iwasm` (with LLVM JIT) is **25.6 MB**.
-  - *Caveat:* These Cortex-M4F numbers are **upstream-reported** build-size measurements and exclude application heap, linear memory pages, and JIT code caches.
+  - _Caveat:_ These Cortex-M4F numbers are **upstream-reported** build-size measurements and exclude application heap, linear memory pages, and JIT code caches.
 - **Independent academic evaluation (`treVM`, Lavandier et al., IEEE DCOSS-IoT 2026, `arXiv:2604.27570v1`):**
   - Evaluated WAMR (classic), WAMR Fast, Wasmi, Wasmtime (Pulley / No-SIMD), Wasm Interpreter, and Wasefire across four constrained MCUs (`RP2350`, `ESP-WROOM-32`, `nRF52840`, `ESP32-C6`).
   - **Key verified finding:** While WAMR's static binary footprint is small, WAMR's **dynamic memory consumption peaks significantly higher than Wasmtime** on several workloads—specifically, WAMR's fast interpreter ran out of memory on the `nsichneu` benchmark on **every tested MCU except Raspberry Pi Pico 2 (`RP2350`)**.
@@ -82,14 +84,14 @@ Because WAMR's core loader, validator, and WASI wrapper are written in C, untrus
 
 ## 7. Comparison vs. Wasmtime 52 Pulley & Wasmer 7.2
 
-| Dimension | WAMR `2.4.6` | Wasmtime `52` (Pulley / Cranelift) | Wasmer `7.2` (WASIX / LLVM 21) |
-| :--- | :--- | :--- | :--- |
-| **Implementation Language** | C (VMcore) + C++/LLVM (`wamrc`) | Rust (memory-safe core + Pulley) | Rust + Cranelift/LLVM |
-| **Smallest Runtime Footprint** | ~29.4 KB AOT text (Cortex-M4F, upstream) | Larger static binary; lower peak RAM than WAMR Fast on MCU benchmarks (`treVM`) | Server/edge-sized binary |
-| **No-JIT / W^X Strategy** | `wamrc` AOT/XIP or Classic/Fast Interp | Pulley portable bytecode interpreter or pre-compiled `.cwasm` | Pre-compiled artifacts / Singlepass |
-| **WASI / Component Model** | WASI P1 + `wasi-threads` + `wasi_ephemeral_nn` | Full Component Model + WIT + WASI 0.2/0.3 async | WASI P1 + WASIX (`dylink.0` dynamic linking) |
-| **Untrusted Multi-Tenant Safety** | C memory-safety exposure (`CVE-2026-54912..54914`) | Rust memory safety + fuel/epoch + Pulley | Rust memory safety + WASIX isolation |
-| **Best Fit in `developing-today/code`** | MCU / ESP32-class firmware or ultra-tiny C/XIP Android AOT edge | Default plugin host for `id`, `fleet`, `roc`, and `launchpad` | Legacy POSIX-like Wasm apps needing WASIX |
+| Dimension                               | WAMR `2.4.6`                                                    | Wasmtime `52` (Pulley / Cranelift)                                              | Wasmer `7.2` (WASIX / LLVM 21)               |
+| :-------------------------------------- | :-------------------------------------------------------------- | :------------------------------------------------------------------------------ | :------------------------------------------- |
+| **Implementation Language**             | C (VMcore) + C++/LLVM (`wamrc`)                                 | Rust (memory-safe core + Pulley)                                                | Rust + Cranelift/LLVM                        |
+| **Smallest Runtime Footprint**          | ~29.4 KB AOT text (Cortex-M4F, upstream)                        | Larger static binary; lower peak RAM than WAMR Fast on MCU benchmarks (`treVM`) | Server/edge-sized binary                     |
+| **No-JIT / W^X Strategy**               | `wamrc` AOT/XIP or Classic/Fast Interp                          | Pulley portable bytecode interpreter or pre-compiled `.cwasm`                   | Pre-compiled artifacts / Singlepass          |
+| **WASI / Component Model**              | WASI P1 + `wasi-threads` + `wasi_ephemeral_nn`                  | Full Component Model + WIT + WASI 0.2/0.3 async                                 | WASI P1 + WASIX (`dylink.0` dynamic linking) |
+| **Untrusted Multi-Tenant Safety**       | C memory-safety exposure (`CVE-2026-54912..54914`)              | Rust memory safety + fuel/epoch + Pulley                                        | Rust memory safety + WASIX isolation         |
+| **Best Fit in `developing-today/code`** | MCU / ESP32-class firmware or ultra-tiny C/XIP Android AOT edge | Default plugin host for `id`, `fleet`, `roc`, and `launchpad`                   | Legacy POSIX-like Wasm apps needing WASIX    |
 
 ## 8. Concrete Relevance to `developing-today/code`
 
@@ -101,6 +103,7 @@ Because WAMR's core loader, validator, and WASI wrapper are written in C, untrus
 ## 9. Related Catalog Articles & Newly Queued Topics
 
 ### Cross-Linked Catalog Articles
+
 - [Wasmtime 52 & Dec 2026 Security Wave: Pulley, `.cwasm`, Fuel & WASI 0.3](./wasmtime-52-and-dec-2026-security-wave-pulley-cwasm-fuel-and-wasi-03-2026.md)
 - [Wasmer 6.0–7.2: WASIX Dynamic Linking (`dylink.0`), Cranelift Exceptions & LLVM 21](./wasmer-60-to-72-2025-2026-wasix-dynamic-linking-dylink0-cranelift-exceptions-llvm-21-vs-wasmtime-component-model-for-fleet-and-id-2026.md)
 - [WASI 0.3.3: Cooperative Threading, HTTP Filter World & Rust `wasm32-wasip3`](./wasi-033-cooperative-threading-http-filter-world-and-rust-1100-tier2-wasm32-wasip3-2026.md)
@@ -109,6 +112,7 @@ Because WAMR's core loader, validator, and WASI wrapper are written in C, untrus
 - [Android NDK r29–r31 Beta 1: API 37, Clang & LLDB/APK Fixes](./android-ndk-r29-to-r31-beta1-api37-clang-r574158c-ndk-stack-and-lldb-apk-fixes-2026.md)
 
 ### Newly Queued Follow-Up Topics
+
 - **`wasmi` (`wasmi-labs/wasmi`) & `treVM` Embedded Rust Wasm Runtimes (2026):** Deep-dive on `wasmi`'s register-machine interpreter, fuel metering, and `no_std` MCU/Android footprint vs. Wasmtime Pulley and WAMR AOT.
 - **`rustix` `1.0`–`1.1` Direct Linux Syscalls (`linux_raw`) vs. `libc` ABI Boundaries:** Evaluating `rustix` for eliminating glibc/musl FFI overhead and `io_uring` wrappers in `id` and `fleet`.
 - **`gobley` (`gobley.dev`) Kotlin Multiplatform + UniFFI Gradle Pipeline:** Evaluating `gobley` vs. `cargo-ndk` + `uniffi-bindgen-kotlin-jni` for `id` Android/KMP builds.
@@ -121,4 +125,4 @@ Because WAMR's core loader, validator, and WASI wrapper are written in C, untrus
 4. [CVE-2026-54913 (CVE.org Record)](https://www.cve.org/CVERecord?id=CVE-2026-54913) — Missing `ref.null` heap-type validation in `load_init_expr` leaking host stack memory when `WASM_ENABLE_GC=0` (fixed in `2.4.5`).
 5. [CVE-2026-54914 (CVE.org Record)](https://www.cve.org/CVERecord?id=CVE-2026-54914) — Heap buffer overflow in `wasi_poll_oneoff` output buffer (fixed in `2.4.5`).
 6. [CVE-2025-64704 (SentinelOne Vulnerability Database)](https://www.sentinelone.com/vulnerability-database/cve-2025-64704/) — SIMD `v128.store` crash in WAMR `< 2.4.4`.
-7. [A. Lavandier, B. Buil, C. Gaber, E. Baccelli, *treVM: Tiny Rust Embedded Virtual Machines with WASM on Variable Resource-Constrained Hardware* (IEEE DCOSS-IoT 2026, `arXiv:2604.27570v1`)](https://arxiv.org/html/2604.27570v1) — Independent MCU evaluation across RP2350, ESP-WROOM-32, nRF52840, and ESP32-C6 showing WAMR Fast peak dynamic RAM OOM on `nsichneu` vs. Wasmtime.
+7. [A. Lavandier, B. Buil, C. Gaber, E. Baccelli, _treVM: Tiny Rust Embedded Virtual Machines with WASM on Variable Resource-Constrained Hardware_ (IEEE DCOSS-IoT 2026, `arXiv:2604.27570v1`)](https://arxiv.org/html/2604.27570v1) — Independent MCU evaluation across RP2350, ESP-WROOM-32, nRF52840, and ESP32-C6 showing WAMR Fast peak dynamic RAM OOM on `nsichneu` vs. Wasmtime.

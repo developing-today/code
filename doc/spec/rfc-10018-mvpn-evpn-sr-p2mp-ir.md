@@ -32,11 +32,11 @@ RFC 10018 defines three SRv6 Endpoint behaviors for MVPN Multicast Service
 SIDs (mirroring `End.DT4`/`End.DT6` in RFC 8986, but looking up in multicast
 routing tables):
 
-| Code Point | Hex | Behavior | Allowed AFI/SAFI A-D Routes |
-| --- | --- | --- | --- |
-| `76` | `0x004C` | `End.DTMC4` | `1/129` (MVPN-IPv4) only |
-| `77` | `0x004D` | `End.DTMC6` | `2/129` (MVPN-IPv6) only |
-| `78` | `0x004E` | `End.DTMC46` | `1/129` (MVPN-IPv4) or `2/129` (MVPN-IPv6) |
+| Code Point | Hex      | Behavior     | Allowed AFI/SAFI A-D Routes                |
+| ---------- | -------- | ------------ | ------------------------------------------ |
+| `76`       | `0x004C` | `End.DTMC4`  | `1/129` (MVPN-IPv4) only                   |
+| `77`       | `0x004D` | `End.DTMC6`  | `2/129` (MVPN-IPv6) only                   |
+| `78`       | `0x004E` | `End.DTMC46` | `1/129` (MVPN-IPv4) or `2/129` (MVPN-IPv6) |
 
 ## 3. PMSI Tunnel Attribute (PTA) for SR P2MP P-Tunnels (Sections 3.2, 4.1)
 
@@ -94,10 +94,10 @@ routing tables):
 
 ## 6. IANA Registrations (Section 5)
 
-| Registry | Value | Meaning / Behavior | Reference |
-| --- | --- | --- | --- |
-| PMSI Tunnel Types | `0x0C` | SR-MPLS P2MP Tree | RFC 10018 |
-| PMSI Tunnel Types | `0x0D` | SRv6 P2MP Tree | RFC 10018 |
-| SRv6 Endpoint Behaviors | `76` (`0x004C`) | `End.DTMC4` | RFC 10018 |
-| SRv6 Endpoint Behaviors | `77` (`0x004D`) | `End.DTMC6` | RFC 10018 |
-| SRv6 Endpoint Behaviors | `78` (`0x004E`) | `End.DTMC46` | RFC 10018 |
+| Registry                | Value           | Meaning / Behavior | Reference |
+| ----------------------- | --------------- | ------------------ | --------- |
+| PMSI Tunnel Types       | `0x0C`          | SR-MPLS P2MP Tree  | RFC 10018 |
+| PMSI Tunnel Types       | `0x0D`          | SRv6 P2MP Tree     | RFC 10018 |
+| SRv6 Endpoint Behaviors | `76` (`0x004C`) | `End.DTMC4`        | RFC 10018 |
+| SRv6 Endpoint Behaviors | `77` (`0x004D`) | `End.DTMC6`        | RFC 10018 |
+| SRv6 Endpoint Behaviors | `78` (`0x004E`) | `End.DTMC46`       | RFC 10018 |

@@ -25,19 +25,21 @@ Between July and December 2026, three major milestones reshaped the practical de
 ## 1. Chunked OHTTP (`draft-ietf-ohai-chunked-ohttp-08`) & Rust `bhttp`/`ohttp`
 
 ### Architectural Delta vs. RFC 9458
+
 Standard OHTTP (`RFC 9458`) encapsulates an entire Binary HTTP (`RFC 9292`) request or response in a single HPKE message, forcing both gateway and client to buffer the entire payload before decrypting byte 0. That works for DNS-over-OHTTP or small DAP telemetry reports, but breaks latency-sensitive or large payloads (LLM/AI streaming, progressive asset fetches, `103 Early Hints` / `1xx` responses).
 
 [`draft-ietf-ohai-chunked-ohttp-08`](https://datatracker.ietf.org/doc/html/draft-ietf-ohai-chunked-ohttp-08) introduces new media types and incremental chunk encryption with four explicit design constraints:
 
-| Dimension | RFC 9458 (Single-Shot OHTTP) | `draft-ietf-ohai-chunked-ohttp-08` (RFC Ed Queue 296) |
-| :--- | :--- | :--- |
-| **Decryption Latency** | Full-message buffering required before first plaintext byte | Progressive chunk-by-chunk encryption and decryption |
-| **HTTP `1xx` Responses** | Not supported | Supported via incremental gateway response chunks |
-| **Inner Framing** | Known-Length or Indeterminate-Length BHTTP (`RFC 9292`) | Decoupled chunk boundaries (OHTTP chunks need not align with BHTTP chunks); Indeterminate-Length BHTTP (§3.2) enables streaming construction |
-| **Truncation Semantics** | Atomic fail-closed (message either decrypts completely or fails) | **Partial plaintext may be emitted before transport truncation**; applications must handle incomplete/truncated messages safely (§7) |
-| **Session Scope** | Stateless single request/response | Still **non-session**—explicitly not for long-lived stateful sessions or as a replacement for proxied TLS |
+| Dimension                | RFC 9458 (Single-Shot OHTTP)                                     | `draft-ietf-ohai-chunked-ohttp-08` (RFC Ed Queue 296)                                                                                        |
+| :----------------------- | :--------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Decryption Latency**   | Full-message buffering required before first plaintext byte      | Progressive chunk-by-chunk encryption and decryption                                                                                         |
+| **HTTP `1xx` Responses** | Not supported                                                    | Supported via incremental gateway response chunks                                                                                            |
+| **Inner Framing**        | Known-Length or Indeterminate-Length BHTTP (`RFC 9292`)          | Decoupled chunk boundaries (OHTTP chunks need not align with BHTTP chunks); Indeterminate-Length BHTTP (§3.2) enables streaming construction |
+| **Truncation Semantics** | Atomic fail-closed (message either decrypts completely or fails) | **Partial plaintext may be emitted before transport truncation**; applications must handle incomplete/truncated messages safely (§7)         |
+| **Session Scope**        | Stateless single request/response                                | Still **non-session**—explicitly not for long-lived stateful sessions or as a replacement for proxied TLS                                    |
 
 ### Rust Implementation State (`martinthomson/ohttp` & `bhttp 0.8.0`)
+
 - **`bhttp 0.8.0`** (released July 15, 2026, 17 releases total) migrated to **Rust 2024 edition** ([`lib.rs/crates/bhttp`](https://lib.rs/crates/bhttp)), providing `http` (parsing/generation) and `stream` (incremental reading, opt-in while stabilizing) features.
 - **`ohttp`** ([`github.com/martinthomson/ohttp`](https://github.com/martinthomson/ohttp)) exposes `client` and `server` defaults, mutually exclusive `rust-hpke` (default, pure Rust—Wasm/Android friendly) vs. `nss` backends, and an experimental `stream` feature for reading chunked OHTTP messages. Both `rust-bhttp` and `rust-ohttp` also saw fresh Debian/Ubuntu universe packaging updates on December 8, 2026.
 - **Cross-platform / Wasm / Android gap**: Pure-Rust `rust-hpke` + `bhttp` compiles cleanly to `wasm32` and Android targets, but because the `stream` feature in `ohttp` currently focuses on incremental reading and remains flagged as stabilizing, production `id` / `Launchpad` services should gate chunked-OHTTP streaming behind a feature flag and validate truncation handling before enabling it on untrusted networks.
@@ -47,29 +49,33 @@ Standard OHTTP (`RFC 9458`) encapsulates an entire Binary HTTP (`RFC 9292`) requ
 Previously, running an OHTTP deployment required operating both an independent **Oblivious Relay** (which sees client IPs but not plaintext) and an **Oblivious Gateway** (which holds HPKE keys and decrypts to plaintext, but never sees client IPs—e.g., Apple Private Cloud Compute or Flo Health Anonymous Mode).
 
 On **December 10–18, 2026**, Cloudflare made **Cloudflare OHTTP Gateway** generally available ([Cloudflare Changelog](https://developers.cloudflare.com/changelog/post/2026-12-10-ohttp-gateway-launch/); [Oct 2 Announcement](https://blog.cloudflare.com/announcing-cloudflare-ohttp-gateway)):
-- **Role Separation Warning (Critical Trust Boundary)**: Cloudflare now offers *both* **Cloudflare OHTTP Relay** (renamed from Privacy Gateway) and **Cloudflare OHTTP Gateway**. To preserve OHTTP's non-collusion unlinkability guarantee, a deployment **must not** run both the Relay and the Gateway under the same operator (Cloudflare); pair Cloudflare OHTTP Gateway with an independent relay (e.g., Fastly, a self-hosted `Fleet` relay, or an `iroh`/partner relay), or pair Cloudflare OHTTP Relay with a self-hosted `ohttp` Rust gateway on your origin.
+
+- **Role Separation Warning (Critical Trust Boundary)**: Cloudflare now offers _both_ **Cloudflare OHTTP Relay** (renamed from Privacy Gateway) and **Cloudflare OHTTP Gateway**. To preserve OHTTP's non-collusion unlinkability guarantee, a deployment **must not** run both the Relay and the Gateway under the same operator (Cloudflare); pair Cloudflare OHTTP Gateway with an independent relay (e.g., Fastly, a self-hosted `Fleet` relay, or an `iroh`/partner relay), or pair Cloudflare OHTTP Relay with a self-hosted `ohttp` Rust gateway on your origin.
 - **Commercial Economics**: **\$5 / million requests** with a **1 million requests/month free tier** on Pro, Business, and Enterprise CDN plans, enabled via Dashboard or API (`Zone Settings Write`). Origins receive plain HTTP with client IP addresses stripped.
 - **Scope Limitation**: The December 2026 GA launch explicitly cites **RFC 9458** (single-shot OHTTP); Chunked OHTTP (`draft-ietf-ohai-chunked-ohttp-08`) support in the managed gateway is not yet announced and should be treated as unverified until documented.
 
 ## 3. Post-Quantum Privacy Pass: UOV + VOLEitH & Project Quantum Leap (Nov–Dec 2026)
 
 ### Threat Model: Forgery Breaks, Unlinkability Holds
+
 Cloudflare's November 6, 2026 post ([`blog.cloudflare.com/vole-mole`](https://blog.cloudflare.com/vole-mole)) and independent technical analysis ([`appliedpqc.io`](https://appliedpqc.io/blog-privacy-pass-post-quantum.html)) draw a sharp cryptographic distinction for `RFC 9576`–`9578` Privacy Pass:
+
 - **Unlinkability is unconditionally private**: Even a cryptographically relevant quantum computer cannot link already-issued RSA blind-signature tokens back to their issuance sessions.
 - **Unforgeability fails under Shor's algorithm**: A quantum attacker could mint arbitrary valid tokens and bypass anonymous rate limits. Separately, a **classical** 2026 result from UC San Diego and Inria (`ePrint 2026/2131`) forged a **1024-bit** RSA signature by using a Privacy Pass issuer as a signing oracle—reinforcing why production deployments require at least **2048-bit RSA** today.
 
 ### Why UOV + VOLEitH Instead of Naive ML-DSA Blind Signatures
+
 While NIST's **ML-DSA-44** (`2,420`-byte signatures vs. `64`-byte ECDSA-P256) is Cloudflare's production signature choice today (already rolled out for 1.1.1.1 DNSSEC on Sep 10, 2026 and opt-in in Cloudflare Workers alongside ML-KEM on Oct 1, 2026; [Cloudflare Post-Quantum Tag](https://blog.cloudflare.com/tag/post-quantum/)), proving ML-DSA verification inside a zero-knowledge proof for blind credentials is expensive over prime fields.
 
 Instead, Cloudflare Research pairs **Unbalanced Oil and Vinegar (`uov-Ip`, Round-3 parameters)**—a multivariate quadratic signature over binary fields with a **135-byte signature**, **46,591-byte compressed public key** (cached once per issuer), and verification consisting of just **45 quadratic equations (952-bit witness)**—with **VOLE-in-the-head (VOLEitH, FAEST-EM-128s parameters)**, which proves degree-2 binary-field equations compactly:
 
-| Construction | Capability | Issuance Overhead | Presentation Overhead | Cryptographic Basis & Caveats |
-| :--- | :--- | :--- | :--- | :--- |
-| **PoMFRIT (with UOV)** | Post-quantum blind signature (Baum et al., USENIX Security 2026, `ePrint 2026/109`) | `< 1 KB` | `4.3 KB` (vs. `6.7 KB` with MAYO) | UOV + VOLEitH; optional hash-removal preimage masking relies on newer *one-more-UOV* assumption |
-| **VOLE-IHAT** | Issuer-hiding anonymous token (hides which issuer signed) | `5.6 KB` | `6.5 KB` | UOV + VOLEitH; prevents verifier from learning issuer identity |
-| **VOLE-ACT** | Anonymous credit token with hidden balance | `5.4 KB` | `12.0 KB` | UOV + VOLEitH; supports private rate-limit/credit accounting |
+| Construction           | Capability                                                                          | Issuance Overhead | Presentation Overhead             | Cryptographic Basis & Caveats                                                                   |
+| :--------------------- | :---------------------------------------------------------------------------------- | :---------------- | :-------------------------------- | :---------------------------------------------------------------------------------------------- |
+| **PoMFRIT (with UOV)** | Post-quantum blind signature (Baum et al., USENIX Security 2026, `ePrint 2026/109`) | `< 1 KB`          | `4.3 KB` (vs. `6.7 KB` with MAYO) | UOV + VOLEitH; optional hash-removal preimage masking relies on newer _one-more-UOV_ assumption |
+| **VOLE-IHAT**          | Issuer-hiding anonymous token (hides which issuer signed)                           | `5.6 KB`          | `6.5 KB`                          | UOV + VOLEitH; prevents verifier from learning issuer identity                                  |
+| **VOLE-ACT**           | Anonymous credit token with hidden balance                                          | `5.4 KB`          | `12.0 KB`                         | UOV + VOLEitH; supports private rate-limit/credit accounting                                    |
 
-*Empirical vs. research status*: The authors report that all three constructions run in **milliseconds** and compare replacing RSA blind signatures with PoMFRIT to replacing ECDSA with ML-DSA ([`appliedpqc.io`](https://appliedpqc.io/blog-privacy-pass-post-quantum.html)). However, the implementation is explicitly **experimental, unaudited research code** with unstable APIs and wire formats—not ready for production deployment. Meanwhile, Cloudflare's **Project Quantum Leap** (Dec 3, 2026) accelerated its full post-quantum migration target from 2029 to **2027** (73% of human connections PQ-encrypted today; Q1 2027 PQ Merkle Tree Certificates; Q2 2027 PQ JWTs and PQ-authenticated TLS/SSH) ([`blog.cloudflare.com/project-quantum-leap/`](https://blog.cloudflare.com/project-quantum-leap/)).
+_Empirical vs. research status_: The authors report that all three constructions run in **milliseconds** and compare replacing RSA blind signatures with PoMFRIT to replacing ECDSA with ML-DSA ([`appliedpqc.io`](https://appliedpqc.io/blog-privacy-pass-post-quantum.html)). However, the implementation is explicitly **experimental, unaudited research code** with unstable APIs and wire formats—not ready for production deployment. Meanwhile, Cloudflare's **Project Quantum Leap** (Dec 3, 2026) accelerated its full post-quantum migration target from 2029 to **2027** (73% of human connections PQ-encrypted today; Q1 2027 PQ Merkle Tree Certificates; Q2 2027 PQ JWTs and PQ-authenticated TLS/SSH) ([`blog.cloudflare.com/project-quantum-leap/`](https://blog.cloudflare.com/project-quantum-leap/)).
 
 ## Concrete Relevance to `developing-today/code`
 

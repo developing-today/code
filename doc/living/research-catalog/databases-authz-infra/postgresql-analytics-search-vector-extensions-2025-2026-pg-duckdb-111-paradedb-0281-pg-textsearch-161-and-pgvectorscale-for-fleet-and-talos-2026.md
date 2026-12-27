@@ -27,17 +27,17 @@ For `developing-today/code`, the cleanest split is: keep OLTP + moderate BM25 (`
 
 ## 2. Ecosystem Consolidation Matrix (Late 2026)
 
-| Pillar | Extension / Engine | Latest Verified Version | License | PG Compatibility | Managed Cloud Availability (Dec 2026) | Status |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Analytics (Embedded) | `duckdb/pg_duckdb` | `v1.1.1` (Dec 2025; DuckDB `1.4.3`; `main` adds PG 19) | MIT | PG 14–18 (`main`: PG 19) | Self-hosted CNPG, MotherDuck/Neon previews | Active (DuckDB `v2.x` experimental) |
-| Analytics (External Bridge) | `pg_clickhouse` | `0.11` (Oct 2026 benchmark) | Apache-2.0 | PG 17+ | Self-hosted + ClickHouse Cloud | Active |
-| Analytics (Discontinued) | `pg_mooncake` / `pg_analytics` / Hydra | `v0.1.2` (Feb 2025) / archived / 2024 | Various | Legacy | None | Stalled / Archived |
-| BM25 Search (Tantivy) | `ParadeDB pg_search` | `0.28.1` (Dec 15, 2026) | AGPL-3.0 / Commercial | PG 15–19 | Self-hosted CNPG, ParadeDB Cloud (Neon dropped Mar 2026) | Active |
-| BM25 Search (Native Pages) | `Tiger Data pg_textsearch` | `1.6.1` (Dec 5, 2026) | PostgreSQL License | PG 17+ | **GCP Cloud SQL (PG 17+)**, Tiger Cloud, Azure HorizonDB preview | Active |
-| BM25 Search (Legacy) | `VectorChord-bm25` | `0.3.0` (Dec 15, 2025) | AGPL-3.0 / Apache-2.0 | PG 14–18 (no PG 19) | Self-hosted only | Stale |
-| DiskANN Vector | `Tiger Data pgvectorscale` | Pre-1.0 (active Dec 2026 commits) | PostgreSQL License | PG 15–18+ (on top of `pgvector`) | Self-hosted CNPG, Tiger Cloud (**not on AWS RDS/Aurora**) | Active |
+| Pillar                      | Extension / Engine                     | Latest Verified Version                                | License               | PG Compatibility                 | Managed Cloud Availability (Dec 2026)                            | Status                              |
+| :-------------------------- | :------------------------------------- | :----------------------------------------------------- | :-------------------- | :------------------------------- | :--------------------------------------------------------------- | :---------------------------------- |
+| Analytics (Embedded)        | `duckdb/pg_duckdb`                     | `v1.1.1` (Dec 2025; DuckDB `1.4.3`; `main` adds PG 19) | MIT                   | PG 14–18 (`main`: PG 19)         | Self-hosted CNPG, MotherDuck/Neon previews                       | Active (DuckDB `v2.x` experimental) |
+| Analytics (External Bridge) | `pg_clickhouse`                        | `0.11` (Oct 2026 benchmark)                            | Apache-2.0            | PG 17+                           | Self-hosted + ClickHouse Cloud                                   | Active                              |
+| Analytics (Discontinued)    | `pg_mooncake` / `pg_analytics` / Hydra | `v0.1.2` (Feb 2025) / archived / 2024                  | Various               | Legacy                           | None                                                             | Stalled / Archived                  |
+| BM25 Search (Tantivy)       | `ParadeDB pg_search`                   | `0.28.1` (Dec 15, 2026)                                | AGPL-3.0 / Commercial | PG 15–19                         | Self-hosted CNPG, ParadeDB Cloud (Neon dropped Mar 2026)         | Active                              |
+| BM25 Search (Native Pages)  | `Tiger Data pg_textsearch`             | `1.6.1` (Dec 5, 2026)                                  | PostgreSQL License    | PG 17+                           | **GCP Cloud SQL (PG 17+)**, Tiger Cloud, Azure HorizonDB preview | Active                              |
+| BM25 Search (Legacy)        | `VectorChord-bm25`                     | `0.3.0` (Dec 15, 2025)                                 | AGPL-3.0 / Apache-2.0 | PG 14–18 (no PG 19)              | Self-hosted only                                                 | Stale                               |
+| DiskANN Vector              | `Tiger Data pgvectorscale`             | Pre-1.0 (active Dec 2026 commits)                      | PostgreSQL License    | PG 15–18+ (on top of `pgvector`) | Self-hosted CNPG, Tiger Cloud (**not on AWS RDS/Aurora**)        | Active                              |
 
-*Sources: [duckdb/pg_duckdb Releases](https://github.com/duckdb/pg_duckdb/releases), [ClickHouse Engineering (Oct 30, 2026)](https://clickhouse.com/resources/engineering/best-postgres-extensions-for-analytics-2026), [Vincent Schmalbach (Nov 17, 2026)](https://www.vincentschmalbach.com/how-to-get-bm25-relevance-ranking-in-postgresql-full-text-search-ts-rank-vs-bm25-extensions/), [Tiger Data Blog (Mar 31, 2026)](https://www.tigerdata.com/blog/pg-textsearch-bm25-full-text-search-postgres), [Miraheze Pgvectorscale (Dec 7, 2026)](https://ai.miraheze.org/wiki/Pgvectorscale).*
+_Sources: [duckdb/pg_duckdb Releases](https://github.com/duckdb/pg_duckdb/releases), [ClickHouse Engineering (Oct 30, 2026)](https://clickhouse.com/resources/engineering/best-postgres-extensions-for-analytics-2026), [Vincent Schmalbach (Nov 17, 2026)](https://www.vincentschmalbach.com/how-to-get-bm25-relevance-ranking-in-postgresql-full-text-search-ts-rank-vs-bm25-extensions/), [Tiger Data Blog (Mar 31, 2026)](https://www.tigerdata.com/blog/pg-textsearch-bm25-full-text-search-postgres), [Miraheze Pgvectorscale (Dec 7, 2026)](https://ai.miraheze.org/wiki/Pgvectorscale)._
 
 ## 3. Deep Dive: `pg_duckdb 1.0–1.1.1` vs. Dedicated Analytical Engines
 
@@ -46,12 +46,14 @@ For `developing-today/code`, the cleanest split is: keep OLTP + moderate BM25 (`
 `pg_duckdb` crossed its production milestone with **`v1.0.0`** on September 4, 2025 (MIT license, bundled DuckDB `1.3.2`), followed by **`v1.1.0`** (December 11, 2025) and **`v1.1.1`** (December 2025, bundled DuckDB `1.4.3`) ([`duckdb/pg_duckdb` Releases](https://github.com/duckdb/pg_duckdb/releases)). Unreleased `main` tracks PostgreSQL 19 support, while DuckDB `v2.x` integration remains marked experimental.
 
 Key engineering milestones across `v1.0.0`–`v1.1.1`:
+
 - **Execution & Packaging (`v1.0.0`)**: Parallel PostgreSQL heap scan conversion controlled by `duckdb.threads_for_postgres_scan` (`#762`), static linking of `libduckdb` (`#618`) to simplify custom CloudNativePG image builds, community extension support (`#647`), and transactional DDL (`#632`).
 - **Security & Semantic Parity Fixes (`v1.1.0`)**: Closed a view privilege-escalation bypass (`#949`), aligned `ORDER BY col DESC` default `NULLS FIRST` semantics with PostgreSQL (`#935`), fixed a timezone assign-hook crash outside active transactions (`#981`), and normalized `VARCHAR[]` to `TEXT[]` array mapping (`#979`).
 
 ### 3.2 Type-System & Security Caveats
 
 Even after `v1.1.1`, `pg_duckdb` is not a drop-in transparent accelerator for arbitrary PostgreSQL OLTP schemas:
+
 - **Unsupported / Lossy Types**: PostgreSQL `ENUM` columns are unsupported; `jsonb` values return as plain `json`; wide `numeric` types require explicit lossy opt-in to double precision.
 - **Role Boundary**: Execution requires superuser privileges unless the DBA explicitly grants `duckdb.postgres_role`. On multi-tenant CloudNativePG clusters, `duckdb.postgres_role` must be tightly scoped so analytical queries cannot bypass row-level security or read arbitrary local files.
 
@@ -83,12 +85,12 @@ Native PostgreSQL `tsvector` + GIN indexes compute per-document `ts_rank` withou
 
 > **Benchmark Provenance Note (Vendor Benchmark)**: The numbers below are from Tiger Data's benchmark published March 31, 2026 ([Tiger Data Blog](https://www.tigerdata.com/blog/pg-textsearch-bm25-full-text-search-postgres)) on the MS-MARCO corpus (`138,364,158` documents, warm cache) comparing `pg_textsearch` against `ParadeDB v0.21.6` (note that `ParadeDB` has since shipped `0.28.1` by December 2026, so ParadeDB latency/throughput may have improved since `v0.21.6`).
 
-| Metric (MS-MARCO, 138.36M docs, warm cache) | `Tiger Data pg_textsearch` | `ParadeDB pg_search` (`v0.21.6`) | Observed Ratio / Caveat |
-| :--- | :--- | :--- | :--- |
-| On-disk index size | `17 GB` | `23 GB` | `pg_textsearch` ~26% smaller |
-| Parallel index build time | `17m 37s` (15 workers) | **`8m 55s`** (14 workers) | ParadeDB `1.6–2x` faster builds via Tantivy I/O |
-| Weighted p50 query latency | **`40.6 ms`** | `94.4 ms` | `2.3x` faster (`11.7x` on 1-lexeme: `5.11 ms` vs. `59.83 ms`; `1.1x` at 7–8+ lexemes) |
-| 16-client `pgbench` throughput | **`198.7 TPS`** (`81 ms` avg) | `22.8 TPS` (`701 ms` avg) | `8.7x` higher throughput under concurrency (vendor test vs. older ParadeDB `0.21.6`) |
+| Metric (MS-MARCO, 138.36M docs, warm cache) | `Tiger Data pg_textsearch`    | `ParadeDB pg_search` (`v0.21.6`) | Observed Ratio / Caveat                                                               |
+| :------------------------------------------ | :---------------------------- | :------------------------------- | :------------------------------------------------------------------------------------ |
+| On-disk index size                          | `17 GB`                       | `23 GB`                          | `pg_textsearch` ~26% smaller                                                          |
+| Parallel index build time                   | `17m 37s` (15 workers)        | **`8m 55s`** (14 workers)        | ParadeDB `1.6–2x` faster builds via Tantivy I/O                                       |
+| Weighted p50 query latency                  | **`40.6 ms`**                 | `94.4 ms`                        | `2.3x` faster (`11.7x` on 1-lexeme: `5.11 ms` vs. `59.83 ms`; `1.1x` at 7–8+ lexemes) |
+| 16-client `pgbench` throughput              | **`198.7 TPS`** (`81 ms` avg) | `22.8 TPS` (`701 ms` avg)        | `8.7x` higher throughput under concurrency (vendor test vs. older ParadeDB `0.21.6`)  |
 
 ## 5. Deep Dive: `pgvectorscale` (StreamingDiskANN) & Operational Guardrails
 
@@ -102,16 +104,17 @@ Native PostgreSQL `tsvector` + GIN indexes compute per-document `ts_rank` withou
 
 ## 6. Architecture Recommendations for `developing-today/code`
 
-| Workload in `developing-today/code` | Recommended Stack | Rationale & Guardrail |
-| :--- | :--- | :--- |
-| **`fleet` / `launchpad` OLTP + Hybrid Full-Text Search (GCP Cloud SQL or Permissive Self-Hosted)** | **PostgreSQL 17/18 + `Tiger Data pg_textsearch 1.6.1`** | Permissive PostgreSQL License, native WAL/shared-buffer integration, and zero-friction parity between GCP Cloud SQL (PG 17+) and Talos CloudNativePG. |
-| **Internal Rich Faceted/Fuzzy Search (e.g., Catalog / Docs Explorer where AGPL-3.0 is acceptable)** | **CloudNativePG + `ParadeDB pg_search 0.28.1`** | Use only when multi-column field boosting, fuzzy matching, or phrase queries justify Tantivy and AGPL-3.0 compliance is verified (internal tooling or AGPL-compatible service). |
-| **Semantic / Hybrid Retrieval (`>1M` embeddings on Talos Homelab)** | **CloudNativePG + `pgvector` + `pgvectorscale` on LINSTOR NVMe** | Avoids standalone vector DB sprawl and HNSW RAM explosion; enforce `maintenance_work_mem` caps and post-build cache pre-warming. |
-| **Analytical Queries Over Historical Telemetry / Audit Logs** | **Parquet / DuckLake 1.1 on Cloudflare R2 + `pg_duckdb 1.1.1` (ad-hoc OLTP joins) or Standalone DuckDB 2.0 LTS (batch)** | Never point `pg_duckdb` at raw multi-GB Postgres heap tables expecting OLAP miracles; export cold partitions to R2 Parquet first so OLTP primaries stay protected. |
+| Workload in `developing-today/code`                                                                 | Recommended Stack                                                                                                        | Rationale & Guardrail                                                                                                                                                           |
+| :-------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **`fleet` / `launchpad` OLTP + Hybrid Full-Text Search (GCP Cloud SQL or Permissive Self-Hosted)**  | **PostgreSQL 17/18 + `Tiger Data pg_textsearch 1.6.1`**                                                                  | Permissive PostgreSQL License, native WAL/shared-buffer integration, and zero-friction parity between GCP Cloud SQL (PG 17+) and Talos CloudNativePG.                           |
+| **Internal Rich Faceted/Fuzzy Search (e.g., Catalog / Docs Explorer where AGPL-3.0 is acceptable)** | **CloudNativePG + `ParadeDB pg_search 0.28.1`**                                                                          | Use only when multi-column field boosting, fuzzy matching, or phrase queries justify Tantivy and AGPL-3.0 compliance is verified (internal tooling or AGPL-compatible service). |
+| **Semantic / Hybrid Retrieval (`>1M` embeddings on Talos Homelab)**                                 | **CloudNativePG + `pgvector` + `pgvectorscale` on LINSTOR NVMe**                                                         | Avoids standalone vector DB sprawl and HNSW RAM explosion; enforce `maintenance_work_mem` caps and post-build cache pre-warming.                                                |
+| **Analytical Queries Over Historical Telemetry / Audit Logs**                                       | **Parquet / DuckLake 1.1 on Cloudflare R2 + `pg_duckdb 1.1.1` (ad-hoc OLTP joins) or Standalone DuckDB 2.0 LTS (batch)** | Never point `pg_duckdb` at raw multi-GB Postgres heap tables expecting OLAP miracles; export cold partitions to R2 Parquet first so OLTP primaries stay protected.              |
 
 ### Custom CloudNativePG Image Strategy on Talos Linux
 
 CloudNativePG 1.26+ supports declarative extension images (`ImageVolume` / custom operand images). Rather than baking every extension into a single monolithic image, maintain two lean operand profiles:
+
 1. **`cnpg-oltp-search-vector`**: PostgreSQL 18 + `pgvector` + `pgvectorscale` + `pg_textsearch` (all permissive PostgreSQL License; zero AGPL obligations).
 2. **`cnpg-analytics-bridge`** (replica-only or dedicated analytics cluster): PostgreSQL 18 + `pg_duckdb 1.1.1` (statically linked `libduckdb`), with `duckdb.postgres_role` restricted to read-only analytics roles and R2 credentials injected via Kubernetes CSI secrets.
 

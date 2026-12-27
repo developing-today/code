@@ -22,11 +22,11 @@ RFC 10039 defines control-plane procedures for interconnecting Ethernet VPN (EVP
 
 ### 1.1 Interworking PE Roles
 
-| Role | Function |
-| --- | --- |
-| **Composite PE** | Connects to a single composite domain and advertises a local IP-VRF prefix simultaneously via both EVPN (SAFI 70) and IPVPN (SAFI 128) to Route Reflectors (RRs) or peers. |
-| **Gateway PE** | Interconnects two or more distinct routing domains; imports ISF routes into an IP-VRF and re-originates them into another domain using the same or a different ISF SAFI. |
-| **Composite/Gateway PE** | Performs both Composite PE and Gateway PE functions for an IP-VRF. |
+| Role                     | Function                                                                                                                                                                   |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Composite PE**         | Connects to a single composite domain and advertises a local IP-VRF prefix simultaneously via both EVPN (SAFI 70) and IPVPN (SAFI 128) to Route Reflectors (RRs) or peers. |
+| **Gateway PE**           | Interconnects two or more distinct routing domains; imports ISF routes into an IP-VRF and re-originates them into another domain using the same or a different ISF SAFI.   |
+| **Composite/Gateway PE** | Performs both Composite PE and Gateway PE functions for an IP-VRF.                                                                                                         |
 
 ## 2. BGP Domain Path (D-PATH) Attribute
 

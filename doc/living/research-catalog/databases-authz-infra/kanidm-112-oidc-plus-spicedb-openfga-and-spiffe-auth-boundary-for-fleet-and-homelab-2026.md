@@ -35,13 +35,13 @@ Putting per-document, per-repo, or per-room ACLs into Kanidm OIDC group claims q
 
 ## 3. Plane Boundary & Trust Handoff Matrix
 
-| Dimension | Plane 1: Kanidm `1.12.x` | Plane 2: SPIFFE/SPIRE | Plane 3: SpiceDB / OpenFGA |
-| --- | --- | --- | --- |
-| **Primary Principals** | Humans, SSH hosts, external OAuth2/CLI clients | Services, containers, `fleet` workers, CI runners | Subject IDs (`user:<uuid>`, `workload:<spiffe_id>`) |
-| **Credential Format** | WebAuthn/Passkeys, OIDC JWT (AES-256-GCM), TPM PAM | Short-lived X.509 SVIDs (mTLS), JWT-SVIDs | Relationship tuples + causal `ZedToken` |
-| **Source of Truth For** | Who the user/host is, MFA level, coarse admin groups | Which binary/pod is calling which service | Whether principal `S` can perform action `A` on object `O` |
-| **Must NOT Store** | Per-document/repo ACLs, high-churn tenant roles | Human passwords, business-level object permissions | Human credentials, MFA factors, session cookies |
-| **Failure Blast Radius** | New logins/SSH pause (TPM offline cache helps hosts) | New SVID renewals pause; existing SVIDs run until TTL | Protected APIs fail closed on AuthZ check timeout |
+| Dimension                | Plane 1: Kanidm `1.12.x`                             | Plane 2: SPIFFE/SPIRE                                 | Plane 3: SpiceDB / OpenFGA                                 |
+| ------------------------ | ---------------------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------------- |
+| **Primary Principals**   | Humans, SSH hosts, external OAuth2/CLI clients       | Services, containers, `fleet` workers, CI runners     | Subject IDs (`user:<uuid>`, `workload:<spiffe_id>`)        |
+| **Credential Format**    | WebAuthn/Passkeys, OIDC JWT (AES-256-GCM), TPM PAM   | Short-lived X.509 SVIDs (mTLS), JWT-SVIDs             | Relationship tuples + causal `ZedToken`                    |
+| **Source of Truth For**  | Who the user/host is, MFA level, coarse admin groups | Which binary/pod is calling which service             | Whether principal `S` can perform action `A` on object `O` |
+| **Must NOT Store**       | Per-document/repo ACLs, high-churn tenant roles      | Human passwords, business-level object permissions    | Human credentials, MFA factors, session cookies            |
+| **Failure Blast Radius** | New logins/SSH pause (TPM offline cache helps hosts) | New SVID renewals pause; existing SVIDs run until TTL | Protected APIs fail closed on AuthZ check timeout          |
 
 ### Recommended Request Flow
 

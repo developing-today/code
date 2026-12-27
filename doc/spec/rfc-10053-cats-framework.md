@@ -15,24 +15,26 @@
 RFC 10053 defines a single-service-provider **overlay architectural framework** for Computing-Aware Traffic Steering (CATS). Instead of dispatching client requests statically to the topologically nearest service site, CATS jointly evaluates **dynamic computing resource metrics** (compute, storage, load) and **underlay network metrics** (latency, congestion, topology) to steer service-specific flows across an overlay of encapsulated paths between **Ingress** and **Egress CATS-Forwarders**.
 
 Key scope boundaries:
+
 - Applies strictly to a **single administrative service provider** hosting CATS functional elements inside the provider network (client co-location and multi-provider federation are out of scope).
 - Underlay IP/MPLS core nodes (P routers per RFC 4026) do not need to be CATS-aware.
 - Specific path selection algorithms, protocol encodings, and service orchestration internals are intentionally left deployment-specific.
 
 ## 2. Core Identifiers and Domain Model
 
-| Concept / Identifier | Definition and Semantics |
-| --- | --- |
-| **CATS Service ID (`CS-ID`)** | Service-level identifier used by clients to invoke a service regardless of which site or replica serves it. Must be unambiguous within the CATS domain (not necessarily globally unique); may be resolved via DNS (RFC 1034) or another resolution system. |
-| **CATS Service Contact Instance ID (`CSCI-ID`)** | Identifier of a specific client-facing **service contact instance** (e.g., a unicast IP address). Structure is unconstrained by the framework. |
-| **Service Site** | A physical or logical location hosting one or more service instances. |
-| **Service Instance** | Orchestrated compute/storage resources realizing service logic; hidden from clients and CATS components behind a service contact instance. |
-| **Service Contact Instance** | Client-facing function (such as a local load balancer or gateway) reachable via at least one Egress CATS-Forwarder; hides internal multi-instance dispatching. |
-| **Flow** | Logical packet grouping over a time interval (typically 5-tuple, or header fields covering non-initial fragments / ESP RFC 4303, or composite multi-tuple such as RTP audio + video). |
+| Concept / Identifier                             | Definition and Semantics                                                                                                                                                                                                                                   |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **CATS Service ID (`CS-ID`)**                    | Service-level identifier used by clients to invoke a service regardless of which site or replica serves it. Must be unambiguous within the CATS domain (not necessarily globally unique); may be resolved via DNS (RFC 1034) or another resolution system. |
+| **CATS Service Contact Instance ID (`CSCI-ID`)** | Identifier of a specific client-facing **service contact instance** (e.g., a unicast IP address). Structure is unconstrained by the framework.                                                                                                             |
+| **Service Site**                                 | A physical or logical location hosting one or more service instances.                                                                                                                                                                                      |
+| **Service Instance**                             | Orchestrated compute/storage resources realizing service logic; hidden from clients and CATS components behind a service contact instance.                                                                                                                 |
+| **Service Contact Instance**                     | Client-facing function (such as a local load balancer or gateway) reachable via at least one Egress CATS-Forwarder; hides internal multi-instance dispatching.                                                                                             |
+| **Flow**                                         | Logical packet grouping over a time interval (typically 5-tuple, or header fields covering non-initial fragments / ESP RFC 4303, or composite multi-tuple such as RTP audio + video).                                                                      |
 
 ## 3. Three-Plane Architecture and Functional Components
 
 RFC 10053 partitions CATS into three planes:
+
 - **CATS Management Plane:** Configures, monitors, and supervises CATS network devices.
 - **CATS Control Plane:** Collects compute and network metrics, schedules services, computes paths, and programs steering decisions into the data plane.
 - **CATS Data Plane:** Classifies client packets, enforces flow affinity, encapsulates/decapsulates overlay traffic, and forwards packets to selected service contact instances.
@@ -55,11 +57,11 @@ RFC 10053 partitions CATS into three planes:
 
 ## 5. Deployment Models and Metric Processing
 
-| Model | Metric Distribution | Path Selection (`C-PS`) | Primary Trade-off |
-| --- | --- | --- | --- |
-| **Distributed** | Distributed protocols directly among CATS-Forwarders. | Co-located in Ingress CATS-Forwarder. | Low controller dependency; higher control-plane churn if unaggregated. |
-| **Centralized** | Collected by a central controller (PCE / SDN). | Centralized `C-PS` syncs rules to Ingress CATS-Forwarders. | Global view and reduced flooding; controller sync latency. |
-| **Hybrid** | Static capabilities distributed; fast-changing utilization centralized. | Central `C-PS`, Ingress `C-PS`, or both per policy. | Balances scalability and responsiveness. |
+| Model           | Metric Distribution                                                     | Path Selection (`C-PS`)                                    | Primary Trade-off                                                      |
+| --------------- | ----------------------------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------- |
+| **Distributed** | Distributed protocols directly among CATS-Forwarders.                   | Co-located in Ingress CATS-Forwarder.                      | Low controller dependency; higher control-plane churn if unaggregated. |
+| **Centralized** | Collected by a central controller (PCE / SDN).                          | Centralized `C-PS` syncs rules to Ingress CATS-Forwarders. | Global view and reduced flooding; controller sync latency.             |
+| **Hybrid**      | Static capabilities distributed; fast-changing utilization centralized. | Central `C-PS`, Ingress `C-PS`, or both per policy.        | Balances scalability and responsiveness.                               |
 
 - **Normalization and Aggregation:** Converting raw metrics into unitless scores (normalization) and summarizing per-instance metrics into per-site metrics (aggregation) improves scalability. RFC 10053 recommends placing **normalization at service contact instances** (to offload constrained forwarder-hosted `C-SMA`s) and **aggregation at `C-SMA` or service contact instances**. All participating multi-vendor components must enable the same standardized normalization and aggregation functions via exposed configuration parameters.
 - **Provisioning & OAM:** Incremental PE upgrade is supported. Provisioning (locators, `CS-ID`/`CSCI-ID` bindings, optimization policies, mutual-auth tunnel credentials, classification tables, correlated Ingress/Egress counters) can use NETCONF (RFC 6241), IPFIX (RFC 7011), RESTCONF (RFC 8040), or YANG Notifications (RFC 8639). Implementations must log error events and support path reachability/tracing OAM.

@@ -17,6 +17,7 @@
 Dynamic native plugins (`.so` / `.dylib` / `.dll`) fail in production for two recurring reasons: **ELF symbol interposition collisions** (where a plugin's bundled OpenSSL/SQLite/Rust-std symbols silently resolve against the host's copy, or vice versa) and **non-portable loader hacks** (`dlmopen`, `RTLD_DEEPBIND`). On Linux/glibc, `dlmopen(LM_ID_NEWLM, ...)` is GNU-specific, hard-capped at **16 namespaces**, and crashes with `SIGSEGV` if any object loaded inside a non-initial namespace calls `dlopen(..., RTLD_GLOBAL)` ([`dlopen(3)` — Linux Manual Page](https://man7.org/linux/man-pages/man3/dlopen.3.html), [`dlmopen(3)` Manual Page](https://man.archlinux.org/man/dlmopen.3.en)). Meanwhile, passing a custom GNU `--version-script` to a Rust `cdylib` collides with `rustc`'s auto-generated internal version script on GNU `ld` ([Rust Users: Linker Version Scripts in `cdylib`](https://users.rust-lang.org/t/how-to-use-linker-version-scripts-in-rust-1-54/64033)).
 
 For **Roc platforms** and **`id`/`Fleet` extensions**, the clean two-tier architecture is:
+
 1. **Trusted native plugins**: Export **exactly one versioned C entrypoint symbol** (`<host>_plugin_abi_v1`) from a Rust `cdylib` (letting `rustc` RFC 1510 hide all internal symbols automatically without fighting GNU `ld`), load strictly via POSIX `dlopen(..., RTLD_NOW | RTLD_LOCAL)`, require explicit allocator callbacks in the returned vtable, and enforce a CI dynamic-symbol gate (`nm -D --defined-only` / `readelf --dyn-syms`).
 2. **Untrusted third-party plugins**: Do **not** use ELF `.so` isolation at all—mandate the **WASI Component Model (`Wasmtime`, WASI 0.2 / Preview 2 + WIT)** as the memory- and capability-isolated execution boundary ([Wasmtime ADR 0006](https://github.com/arbsec/arbitraitor/blob/main/docs/adr/0006-wasmtime-component-model-plugins.md), [Zylos Wasm Sandboxing Analysis (2026)](https://zylos.ai/research/2026-03-12-wasm-sandboxing-ai-agent-runtime-isolation/)).
 
@@ -38,13 +39,13 @@ Trying to layer a hand-written ELF `DT_VERDEF` version script (`-Wl,--version-sc
 
 ## 3. Two-Tier Plugin Isolation Matrix
 
-| Dimension | Tier 1: Trusted Native (`cdylib` VTable) | Tier 2: Untrusted 3rd-Party (WASI Component Model) | Rejected: `dlmopen` / `RTLD_DEEPBIND` |
-| --- | --- | --- | --- |
-| **Security Isolation** | None (shared address space; plugin compromise = host compromise) | Linear memory bounds-checked, zero shared memory, capability-gated WASI 0.2 | Pseudo-isolation only; same process memory |
-| **ABI Contract** | Single `#[no_mangle] pub extern "C" fn <host>_plugin_abi_v1()` returning `#[repr(C)]` vtable | Machine-verifiable **WIT** interfaces via `wasmtime::component::bindgen!` | Fragile ELF symbol tables & GNU-only flags |
-| **Memory Ownership** | Explicit `alloc`/`free` function pointers in vtable (module frees its own allocations) | Canonical ABI copies/borrows across linear memory boundaries | Prone to cross-allocator heap corruption |
-| **Performance & Overhead** | Native 1.0x speed, ~0 startup overhead | ~`0.5x–0.9x` native compute, ~`3 ms` cold start, ~`15 MB` runtime footprint | Hard 16-namespace cap, duplicate libc/TLS overhead |
-| **Portability** | Linux (glibc/musl), macOS, Android, Windows | Identical `.wasm` component on Linux, macOS, Windows, Android, Browser | glibc Linux only |
+| Dimension                  | Tier 1: Trusted Native (`cdylib` VTable)                                                     | Tier 2: Untrusted 3rd-Party (WASI Component Model)                          | Rejected: `dlmopen` / `RTLD_DEEPBIND`              |
+| -------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------------------------------- |
+| **Security Isolation**     | None (shared address space; plugin compromise = host compromise)                             | Linear memory bounds-checked, zero shared memory, capability-gated WASI 0.2 | Pseudo-isolation only; same process memory         |
+| **ABI Contract**           | Single `#[no_mangle] pub extern "C" fn <host>_plugin_abi_v1()` returning `#[repr(C)]` vtable | Machine-verifiable **WIT** interfaces via `wasmtime::component::bindgen!`   | Fragile ELF symbol tables & GNU-only flags         |
+| **Memory Ownership**       | Explicit `alloc`/`free` function pointers in vtable (module frees its own allocations)       | Canonical ABI copies/borrows across linear memory boundaries                | Prone to cross-allocator heap corruption           |
+| **Performance & Overhead** | Native 1.0x speed, ~0 startup overhead                                                       | ~`0.5x–0.9x` native compute, ~`3 ms` cold start, ~`15 MB` runtime footprint | Hard 16-namespace cap, duplicate libc/TLS overhead |
+| **Portability**            | Linux (glibc/musl), macOS, Android, Windows                                                  | Identical `.wasm` component on Linux, macOS, Windows, Android, Browser      | glibc Linux only                                   |
 
 ## 4. Concrete CI Dynamic-Symbol Hygiene Gate & VTable Rules
 

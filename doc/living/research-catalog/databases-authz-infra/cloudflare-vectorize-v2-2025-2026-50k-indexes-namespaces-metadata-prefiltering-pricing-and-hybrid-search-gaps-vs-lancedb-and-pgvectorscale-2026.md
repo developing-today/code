@@ -20,16 +20,16 @@ For `developing-today/code` (`launchpad`, `atlas`, and Cloudflare-hosted `id` se
 
 ## Verified Platform Limits (Oct 30, 2026)
 
-| Feature | Workers Free | Workers Paid | Notes / Constraints |
-| :--- | :--- | :--- | :--- |
-| **Indexes per account** | 100 | Unlimited (50,000 default) | First 50,000 included; `$0.10/month` per additional index (empty indexes still count). |
-| **Vectors per index** | 20,000,000 | 20,000,000 | Legacy V1 indexes (deprecated) capped at 200,000. |
-| **Namespaces per index** | 1,000 | 50,000 | Max 64-byte namespace name; each vector belongs to at most one namespace. |
-| **Vector dimensions & precision** | 1,536 (`float32`) | 1,536 (`float32`) | Excludes 3,072-dim embeddings unless truncated via Matryoshka/PCA. |
-| **Distance metrics** | `cosine`, `euclidean` (L2), `dot-product` | `cosine`, `euclidean` (L2), `dot-product` | `dot-product` uses negative dot product ([Summary](https://www.developersdigest.tech/vector-databases/cloudflare-vectorize)). |
-| **Metadata per vector** | 10 KiB | 10 KiB | Max 10 metadata indexes per Vectorize index; 64 bytes indexed data per field per vector. |
-| **Max `topK` results** | 50 (with values/metadata) / 100 (IDs only) | 50 (with values/metadata) / 100 (IDs only) | Up from 20 in V1. |
-| **Upsert batch / upload** | 1,000 (Workers) / 5,000 (HTTP API) | 1,000 (Workers) / 5,000 (HTTP API) | Max 100 MB upload payload; `list-vectors` returns up to 1,000 per page. |
+| Feature                           | Workers Free                               | Workers Paid                               | Notes / Constraints                                                                                                           |
+| :-------------------------------- | :----------------------------------------- | :----------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- |
+| **Indexes per account**           | 100                                        | Unlimited (50,000 default)                 | First 50,000 included; `$0.10/month` per additional index (empty indexes still count).                                        |
+| **Vectors per index**             | 20,000,000                                 | 20,000,000                                 | Legacy V1 indexes (deprecated) capped at 200,000.                                                                             |
+| **Namespaces per index**          | 1,000                                      | 50,000                                     | Max 64-byte namespace name; each vector belongs to at most one namespace.                                                     |
+| **Vector dimensions & precision** | 1,536 (`float32`)                          | 1,536 (`float32`)                          | Excludes 3,072-dim embeddings unless truncated via Matryoshka/PCA.                                                            |
+| **Distance metrics**              | `cosine`, `euclidean` (L2), `dot-product`  | `cosine`, `euclidean` (L2), `dot-product`  | `dot-product` uses negative dot product ([Summary](https://www.developersdigest.tech/vector-databases/cloudflare-vectorize)). |
+| **Metadata per vector**           | 10 KiB                                     | 10 KiB                                     | Max 10 metadata indexes per Vectorize index; 64 bytes indexed data per field per vector.                                      |
+| **Max `topK` results**            | 50 (with values/metadata) / 100 (IDs only) | 50 (with values/metadata) / 100 (IDs only) | Up from 20 in V1.                                                                                                             |
+| **Upsert batch / upload**         | 1,000 (Workers) / 5,000 (HTTP API)         | 1,000 (Workers) / 5,000 (HTTP API)         | Max 100 MB upload payload; `list-vectors` returns up to 1,000 per page.                                                       |
 
 Source: [Cloudflare Vectorize Limits](https://developers.cloudflare.com/vectorize/platform/limits/) (updated Oct 30, 2026) and [Metadata Filtering](https://developers.cloudflare.com/vectorize/reference/metadata-filtering/) (updated Dec 8, 2026).
 
@@ -38,13 +38,15 @@ Source: [Cloudflare Vectorize Limits](https://developers.cloudflare.com/vectoriz
 ### 1. Multi-Tenancy: Namespaces vs. Dedicated Indexes
 
 Vectorize v2 supports two isolation patterns on Workers Paid:
-- **Namespace-per-tenant (up to 50,000 namespaces/index)**: Namespace filtering is applied *before* metadata filters and top-K ranking, isolating tenant queries inside a shared index ([Metadata Filtering](https://developers.cloudflare.com/vectorize/reference/metadata-filtering/)). A vector can belong to only one namespace.
+
+- **Namespace-per-tenant (up to 50,000 namespaces/index)**: Namespace filtering is applied _before_ metadata filters and top-K ranking, isolating tenant queries inside a shared index ([Metadata Filtering](https://developers.cloudflare.com/vectorize/reference/metadata-filtering/)). A vector can belong to only one namespace.
 - **Index-per-tenant (up to 50,000 indexes/account included)**: Useful when tenants require distinct embedding dimensions, distance metrics, or independent lifecycle deletion. Note that empty indexes still consume the 50,000-index allocation ([Pricing](https://developers.cloudflare.com/vectorize/platform/pricing/)).
 
 ### 2. Pre-Filtering & Schema-First Metadata Constraints
 
 Metadata filtering in Vectorize applies **pre-filtering** (matching vectors are filtered first, then `topK` is selected from the filtered set) across `string`, `number` (`float64` precision), and `boolean` properties ([Metadata Filtering](https://developers.cloudflare.com/vectorize/reference/metadata-filtering/)). Operational gotchas:
-- **Must declare before ingest**: Metadata indexes must be created *before* vectors are inserted; retroactively adding a metadata index does not backfill existing vectors.
+
+- **Must declare before ingest**: Metadata indexes must be created _before_ vectors are inserted; retroactively adding a metadata index does not backfill existing vectors.
 - **64-byte indexed value cap & 10-index cap**: Long URLs, file paths, or multi-tag arrays cannot be indexed verbatim inside a 64-byte metadata index slot—hash or normalize keys before upsert.
 - **Opaque underlying ANN algorithm**: Cloudflare's official limits, pricing, and create-index docs do not disclose the specific ANN index algorithm or expose recall/efSearch tuning knobs ([Independent Audit, Oct 18, 2026](https://www.developersdigest.tech/vector-databases/cloudflare-vectorize)).
 
@@ -56,6 +58,7 @@ Vectorize bills on two dimension-scaled meters ([Pricing](https://developers.clo
 - **Stored Vector Dimensions**: Workers Free includes **5M**; Workers Paid includes **10M**, then **`$0.05` per 100M** stored dimensions.
 
 Published Cloudflare cost examples (Workers Paid):
+
 - **Small (5,000 vectors, 384 dims, 10,000 queries/mo)**: `$0.06/mo` (covered by included tier).
 - **Production (50,000 vectors, 768 dims, 200,000 queries/mo)**: `$1.94/mo`.
 - **Large (250,000 vectors, 768 dims, 500,000 queries/mo)**: `$5.86/mo`.
@@ -63,18 +66,18 @@ Published Cloudflare cost examples (Workers Paid):
 
 ## Vector Store Comparison for `developing-today/code`
 
-| Dimension | Cloudflare Vectorize v2 | LanceDB / Lance `2.3` on R2 | PostgreSQL + `pgvectorscale` + `ParadeDB` | Spanner Graph Vector Search |
-| :--- | :--- | :--- | :--- | :--- |
-| **Deployment Model** | Serverless edge binding (Workers) | Embedded / object-storage lakehouse (R2/GCS) | Self-hosted on Talos/CNPG + LINSTOR | Managed GCP multi-region |
-| **Max Dimensions** | 1,536 (`float32`) | Arbitrary (plus quantization/bitpacking) | Arbitrary (DiskANN / StreamingDiskANN) | High-dim ANN + exact kNN |
-| **Native Hybrid (BM25 + Dense)** | Not documented (dense-only) | Yes (full-text + vector in Lance) | Yes (`ParadeDB`/`pg_textsearch` + `pgvectorscale`) | Yes (SQL/GQL full-text + vector) |
-| **Multi-Tenancy Ceiling** | 50k indexes × 50k namespaces | Per-prefix / per-table on R2 | Per-schema / RLS / tenant key | Per-tenant key prefix / interleaved |
-| **Best Fit in This Repo** | Edge RAG & lightweight semantic lookup in `launchpad` Workers | Offline/local + R2-backed `atlas` code/doc corpora with hybrid search | Transactional + hybrid search in self-hosted `fleet` / Talos Postgres | Global graph + vector joins in GCP `atlas` |
+| Dimension                        | Cloudflare Vectorize v2                                       | LanceDB / Lance `2.3` on R2                                           | PostgreSQL + `pgvectorscale` + `ParadeDB`                             | Spanner Graph Vector Search                |
+| :------------------------------- | :------------------------------------------------------------ | :-------------------------------------------------------------------- | :-------------------------------------------------------------------- | :----------------------------------------- |
+| **Deployment Model**             | Serverless edge binding (Workers)                             | Embedded / object-storage lakehouse (R2/GCS)                          | Self-hosted on Talos/CNPG + LINSTOR                                   | Managed GCP multi-region                   |
+| **Max Dimensions**               | 1,536 (`float32`)                                             | Arbitrary (plus quantization/bitpacking)                              | Arbitrary (DiskANN / StreamingDiskANN)                                | High-dim ANN + exact kNN                   |
+| **Native Hybrid (BM25 + Dense)** | Not documented (dense-only)                                   | Yes (full-text + vector in Lance)                                     | Yes (`ParadeDB`/`pg_textsearch` + `pgvectorscale`)                    | Yes (SQL/GQL full-text + vector)           |
+| **Multi-Tenancy Ceiling**        | 50k indexes × 50k namespaces                                  | Per-prefix / per-table on R2                                          | Per-schema / RLS / tenant key                                         | Per-tenant key prefix / interleaved        |
+| **Best Fit in This Repo**        | Edge RAG & lightweight semantic lookup in `launchpad` Workers | Offline/local + R2-backed `atlas` code/doc corpora with hybrid search | Transactional + hybrid search in self-hosted `fleet` / Talos Postgres | Global graph + vector joins in GCP `atlas` |
 
 ## Actionable Recommendations for `developing-today/code`
 
 1. **Use Vectorize v2 for Edge-Native `launchpad` Semantic Lookup**: Pair Workers + Vectorize v2 with 768-dim or Matryoshka-truncated 1,536-dim embeddings and namespace-per-tenant isolation when low-ops edge latency and `$0`–`$5/mo` economics matter more than custom ANN tuning.
-2. **Enforce Schema-First Metadata Migrations**: Wrap Vectorize index creation in declarative IaC/Wrangler scripts that create all required metadata indexes (≤10 fields, ≤64-byte normalized keys) *before* any ingestion worker runs.
+2. **Enforce Schema-First Metadata Migrations**: Wrap Vectorize index creation in declarative IaC/Wrangler scripts that create all required metadata indexes (≤10 fields, ≤64-byte normalized keys) _before_ any ingestion worker runs.
 3. **Pair with D1 FTS5 or Use LanceDB/Postgres for Code Search (`atlas`)**: Because Vectorize does not document native BM25/sparse hybrid search and caps dimensions at 1,536, do not use it alone for identifier-heavy code retrieval in `atlas`; fuse it with D1 FTS5 via Reciprocal Rank Fusion (RRF) on Workers, or use LanceDB on R2 / `pgvectorscale` + `ParadeDB` on Talos.
 
 ## Primary Sources
