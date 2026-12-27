@@ -52,7 +52,7 @@ export async function publishBootPack({
   const rows = [...members.keys()].sort().map(key => members.get(key));
   const bundle = rows.length ? await build(rows, { ...options, signal, target }) : null;
   await admit(signed, host, signal);
-  const plan = { variant, target, hash: bundle?.hash ?? null, rows };
+  const plan = { variant, target, hash: bundle?.hash ?? null, wireBytes: bundle?.bytes.length ?? 0, rows };
   return { plan, id: pin(plan), bundle, evidence: { trace, rounds, seed: String(seed),
     completeClosure: false, metering: run.metering } };
 }
@@ -142,6 +142,7 @@ export async function loadBootPack(options) {
     const end = performance.now();
     startup.fetch = { begin, end };
     transferredBytes = packet.bytes.length;
+    if (missing.length === rows.length) check(transferredBytes === options.plan.wireBytes, "size");
     await extractBundle({ ...options, ...packet, expectedObjects: missing });
     startup.verification = { begin: end, end: performance.now() };
   }
