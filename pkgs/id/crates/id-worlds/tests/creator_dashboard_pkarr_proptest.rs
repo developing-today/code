@@ -32,8 +32,7 @@ fn build_journal(
     torn_tail: bool,
 ) -> String {
     let mut out = format!(
-        "{}
-",
+        "{}\n",
         serde_json::json!({
             "entry": "created",
             "world_id": world_id,
@@ -52,8 +51,7 @@ fn build_journal(
             "issued_at": at
         });
         out.push_str(&line.to_string());
-        out.push('
-');
+        out.push('\n');
     }
     for (idx, at) in revoked_times.iter().enumerate() {
         let line = serde_json::json!({
@@ -62,11 +60,10 @@ fn build_journal(
             "revoked_at": at
         });
         out.push_str(&line.to_string());
-        out.push('
-');
+        out.push('\n');
     }
     if torn_tail {
-        out.push_str("{"entry":"issued","partial":true");
+        out.push_str("{\"entry\":\"issued\",\"partial\":true");
     }
     out
 }
@@ -185,8 +182,7 @@ proptest! {
         prop_assert!(matches!(wrong_res, Err(DashboardError::WrongWorld { .. })));
 
         let bad_ver_journal = format!(
-            "{}
-",
+            "{}\n",
             serde_json::json!({
                 "entry": "created",
                 "world_id": "world-bad-ver",
