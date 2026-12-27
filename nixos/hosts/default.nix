@@ -26,7 +26,6 @@ in
       "services/pm-stack"
       "services/lab-tunnel"
       "services/sandbox-link-tunnel"
-      "services/iroh-pilot"
       "services/pm-apps"
       "services/power-guard"
       "services/openai-cred-watchdog"
@@ -70,9 +69,6 @@ in
         # so self.rev is exactly the commit the census compares against.
         system.configurationRevision = inputs.self.rev or inputs.self.dirtyRev or null;
       }
-      # U3 (#14134): source the laptop CLI, Fleet brokers, and their
-      # active user-service consumers from the root flake package.
-      ../home/fleet-runtime.nix
       {
         services.id-mail = {
           transport = "worker";
@@ -86,7 +82,6 @@ in
           enable = true;
           projectorSocketActivation = true;
           aggregatorSocketActivation = true;
-          aggregatorDeployManaged = true;
           dispatchSocketActivation = true;
         };
       }
@@ -110,8 +105,8 @@ in
           enable = true;
           readyForAgentSocketActivation = true;
         };
-        # Power guard (code#1687): neutralize UPower's direct critical
-        # action and confirm sustained battery readings before sleep.
+        # Power guard (code#1687): confirm critical battery readings
+        # before UPower can hybrid-sleep the machine.
         services.power-guard.enable = true;
       }
       {
@@ -180,18 +175,6 @@ in
         home-manager.users.user = {
           imports = [ ../home/laptop-backups.nix ];
           services.laptop-backups.enable = true;
-          # The class-B mesh timer is installed on the laptop; report its
-          # latest cohort result independently of the incomplete restore matrix.
-          services.laptop-backups.watchdog.meshClassBEnable = true;
-        };
-      }
-      {
-        # Twice-weekly ID restore drills (#13744): run as the data owner,
-        # only after the host data root has been initialized.
-        home-manager.users.user = {
-          imports = [ ../home/id-host-drill.nix ];
-          services.id-host-drill.enable = true;
-          services.id-host-drill.package = inputs.self.packages.x86_64-linux.id-web;
         };
       }
       {
@@ -235,14 +218,6 @@ in
         home-manager.users.user = {
           imports = [ ../home/queue-coverage-reconcile.nix ];
           services.queue-coverage-reconcile.enable = true;
-        };
-      }
-      {
-        # Daily lane-share report (code#1657): refresh the eight-day
-        # document before the morning readout from the terminal ledger.
-        home-manager.users.user = {
-          imports = [ ../home/lane-share-daily.nix ];
-          services.lane-share-daily.enable = true;
         };
       }
       {
@@ -298,14 +273,12 @@ in
         };
       }
       {
-        # Dashboard backup: consolidated into pm-dashboard-backup
-        # (code#21059, option A). The older dashboard-backup job
-        # (code#1459) wrote the same archive at the same 04:30 minute;
-        # its sole extra coverage (meta-quota-export journal) now
-        # rides pm-dashboard-backup, so it is no longer enabled here.
+        # Dashboard backup, laptop leg (code#1459) — the older
+        # ~/tools job, distinct from pm-dashboard-backup above.
+        # Folded into the flake 2026-11-01 (code#3720).
         home-manager.users.user = {
           imports = [ ../home/dashboard-backup.nix ];
-          services.dashboard-backup.enable = false;
+          services.dashboard-backup.enable = true;
         };
       }
       {

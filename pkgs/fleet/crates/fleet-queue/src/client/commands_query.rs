@@ -50,13 +50,6 @@ fn parse_meta_pairs(values: &[String]) -> Result<Value, String> {
 }
 
 pub(super) fn cmd_meta(rest: &[String]) -> i32 {
-    // #18250: no subcommand (or an explicit help flag) prints usage
-    // instead of panicking on the &rest[1..] slice below — the same
-    // guard cmd_note and cmd_link already carry in this file.
-    if rest.is_empty() || is_help_arg(&rest[0]) {
-        println!("{}", usage("meta"));
-        return if rest.is_empty() { 2 } else { 0 };
-    }
     let verb = rest.first().map(String::as_str).unwrap_or("");
     let rest = &rest[1..];
     let args = parse_verb_args("meta", rest, &["json"], &[]);
@@ -138,87 +131,6 @@ pub(super) fn cmd_meta(rest: &[String]) -> i32 {
     0
 }
 
-/// Daily lane-share measurement (#1657): read the broker's
-/// `/lane-share-rows` terminal-task rows for an inclusive date
-/// range, tally them with the pure lane-share core, and print the
-/// `lane-share.json` document (per-day tallies, rolling 7-day
-/// executed share, below-floor alert dates with their miss breakdowns).
-/// `--from` and
-/// `--through` name the range; without them, `--days <n>` (default
-/// 8 — a full 7-day window plus the day it closes on) ending today
-/// (UTC) is used. `--out <path>` also writes the document to a
-/// file, which is how the daily producer publishes it. `--summary`
-/// prints a single current-window line for the morning readout/log.
-pub(super) fn cmd_lane_share(rest: &[String]) -> i32 {
-    let args = parse_verb_args(
-        "lane-share",
-        rest,
-        &["from", "through", "days", "out"],
-        &["summary"],
-    );
-    reject_extra_pos("lane-share", &args, 0);
-    let (from, through) = match (args.get("from"), args.get("through")) {
-        (Some(from), Some(through)) => (from, through),
-        (None, None) => {
-            let days: i64 = match args.get("days") {
-                Some(raw) => raw
-                    .parse()
-                    .unwrap_or_else(|_| die(2, "lane-share: --days must be a positive integer")),
-                None => 8,
-            };
-            if days < 1 {
-                die(2, "lane-share: --days must be at least 1");
-            }
-            let today = utcnow_iso();
-            let mut parts = today[..10].split('-');
-            let (Ok(y), Ok(m), Ok(d)) = (
-                parts.next().unwrap_or("").parse::<i64>(),
-                parts.next().unwrap_or("").parse::<i64>(),
-                parts.next().unwrap_or("").parse::<i64>(),
-            ) else {
-                die(3, "lane-share: could not determine today's date");
-            };
-            let end = days_from_civil(y, m, d);
-            let (fy, fm, fd) = civil_from_days(end - (days - 1));
-            (
-                format!("{fy:04}-{fm:02}-{fd:02}"),
-                format!("{y:04}-{m:02}-{d:02}"),
-            )
-        }
-        _ => die(
-            2,
-            "lane-share: pass --from and --through together, or --days",
-        ),
-    };
-    let resp = unwrap_ok(call(
-        "/lane-share-rows",
-        &json!({"from": from, "through": through}),
-    ));
-    let raw_rows = resp
-        .get("rows")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let rows: Vec<crate::lane_share::LedgerRow> = raw_rows
-        .iter()
-        .map(crate::lane_share::ledger_row_from_broker)
-        .collect();
-    let report = crate::lane_share::report_json(&rows, &from, &through);
-    if let Some(out) = args.get("out") {
-        let text = serde_json::to_string_pretty(&report)
-            .unwrap_or_else(|e| die(1, &format!("lane-share: serialize report: {e}")));
-        if let Err(e) = std::fs::write(&out, format!("{text}\n")) {
-            die(1, &format!("lane-share: write {out}: {e}"));
-        }
-    }
-    if args.has("summary") {
-        println!("{}", crate::lane_share::summary_line(&rows, &through));
-    } else {
-        print_json(&report);
-    }
-    0
-}
-
 /// Stewardship staleness read (#14170 Q8): one broker call returns the
 /// actionable tasks whose last history transition is older than the
 /// threshold plus the claims near their lease cap.
@@ -243,43 +155,9 @@ pub(super) fn cmd_staleness(rest: &[String]) -> i32 {
     if let Some(v) = args.get_i64("limit") {
         req["limit"] = json!(v);
     }
-    // Report the route this read actually used, including when the transport
-    // cannot return an envelope. Staleness has no replica or marker fallback;
-    // legs_store_down() would incorrectly name the latter as a served route.
-    let failure = match call_result("/staleness", &req) {
-        Ok(mut resp) if resp.get("ok").and_then(Value::as_bool) == Some(true) => {
-            attach_mode_line(&mut resp, "staleness", legs_served(true, true));
-            print_json(&resp);
-            return 0;
-        }
-        Ok(resp) => {
-            let code = resp
-                .get("exit")
-                .and_then(Value::as_i64)
-                .filter(|code| (1..=255).contains(code))
-                .unwrap_or(4) as i32;
-            let msg = resp
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("queue-broker /staleness returned no successful envelope")
-                .to_string();
-            (code, msg)
-        }
-        Err(failure) => failure,
-    };
-    let (code, msg) = failure;
-    let line = crate::work::degraded::ModeLine {
-        verb: "staleness",
-        mode: crate::work::degraded::Mode::DbDegraded,
-        route: "unavailable",
-    };
-    print_json(&json!({
-        "ok": false,
-        "exit": code,
-        "error": msg,
-        "mode_line": line.json_value(),
-    }));
-    code
+    let resp = unwrap_ok(call("/staleness", &req));
+    print_json(&resp);
+    0
 }
 
 /// Stewardship needs-user read (#14170 Q8): blocked/parked tasks with an
@@ -675,26 +553,6 @@ pub(super) fn cmd_list(rest: &[String]) -> i32 {
             break;
         }
     }
-    // #16874 (Decision 2 on the issue): an unscoped, unfiltered
-    // full listing IS the queue's coordination view — refresh
-    // the client replica's snapshot from the rows just fetched,
-    // so the snapshot stays as warm as the seat's own list
-    // traffic without any verb gaining a broker round trip. A
-    // scoped or filtered listing never replaces the snapshot:
-    // its rows are a partial view, and replacing with them would
-    // evict discovery the snapshot already holds. Best-effort —
-    // a failed refresh never fails the listing.
-    if queue.is_none()
-        && args.get("status").is_none()
-        && args.get("worker").is_none()
-        && args.get("lane").is_none()
-        && args.get("task").is_none()
-        && args.get("label").is_none()
-        && not_before.is_none()
-        && metadata_filter.as_object().is_some_and(|m| m.is_empty())
-    {
-        super::replica::refresh_client_snapshot(&rows, now_micros() / 1_000_000);
-    }
     if rows.is_empty() {
         println!("(no tasks)");
         return 0;
@@ -887,7 +745,6 @@ pub(super) fn cmd_show(rest: &[String]) -> i32 {
         "claim_model",
         "claim_variant",
         "claim_session_id",
-        "resume_session_id",
         "issue",
         "pr",
         "labels",
@@ -1631,38 +1488,6 @@ pub(super) fn rollup_served(rows: &[(i64, ModelKey, i64)]) -> Vec<(ModelKey, Ser
     map.into_iter().collect()
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(super) struct CompletionAttribution {
-    pub(super) completed: usize,
-    pub(super) attributed: usize,
-    pub(super) unattributed: usize,
-}
-
-/// Count unique completed task ids with and without a usable model stamp.
-/// Completion events form the denominator; only model_stamp events with
-/// both provider and model form the attributed numerator.
-pub(super) fn completion_attribution(
-    events: &[RollupEvent],
-    completed: &std::collections::BTreeSet<i64>,
-) -> CompletionAttribution {
-    let stamped: std::collections::BTreeSet<i64> = events
-        .iter()
-        .filter(|re| {
-            re.ev.kind == "model_stamp" && re.ev.provider.is_some() && re.ev.model.is_some()
-        })
-        .map(|re| re.task_id)
-        .collect();
-    let attributed = completed
-        .iter()
-        .filter(|task_id| stamped.contains(task_id))
-        .count();
-    CompletionAttribution {
-        completed: completed.len(),
-        attributed,
-        unattributed: completed.len().saturating_sub(attributed),
-    }
-}
-
 /// Format a unix-seconds instant in the ISO-8601 UTC shape
 /// the events store writes (created_at compares
 /// lexicographically, so the since floor is a text compare).
@@ -1694,17 +1519,14 @@ pub(super) fn iso_utc(secs: i64) -> String {
 /// "which tasks did model Y touch" across the fleet, over the
 /// link #9046 records (model_stamp / session_bound events in
 /// the queue store, joined to route_attempt by binding window).
-/// The report also includes unique completed-task counts with and
-/// without a usable provider/model stamp.
 /// Two sections: stamped — per (provider, model, variant) the
 /// distinct tasks + sessions its stamps touch and how many of
 /// those tasks completed in the window; served — per dominant
 /// serving leaf (the route actually used inside each binding
 /// window) the tasks, windows and provider calls. Needs the
 /// broker build whose /events-list makes task_id optional;
-/// against an older broker (whose verb errors the task-less
-/// call, so the envelope check fails) it says so and exits 3.
-/// The window clamps to the store's 30-day event retention.
+/// against an older broker it says so and exits 3. The window
+/// clamps to the store's 30-day event retention.
 /// `placement-load` (#15900): the read-only front door for the
 /// broker coordinator's `/placement-load` view (#13765) — observed
 /// GitHub load, active claims, and sweep freshness per owner,
@@ -1723,25 +1545,6 @@ pub(super) fn cmd_placement_load(rest: &[String]) -> i32 {
     print!("{out}");
     eprint(&err);
     code
-}
-
-/// The rows of one /events-list response, or None when the
-/// broker did not answer with the verb's envelope. Oracle: the
-/// broker contract — `verb_events_list` answers
-/// `{"ok": true, "row": {"rows": [...], "task_id": ...}}`, the
-/// shape `cmd_timeline` and `cmd_show` read (pinned broker-side
-/// by the `events_list_cross_task_window` source test). An older
-/// broker that hard-requires task_id errors the task-less call,
-/// so a non-ok envelope or a missing row.rows means the widened
-/// read is not live on the served broker yet.
-pub(super) fn events_list_rows(resp: &Value) -> Option<Vec<Value>> {
-    if resp.get("ok").and_then(Value::as_bool) != Some(true) {
-        return None;
-    }
-    resp.get("row")
-        .and_then(|r| r.get("rows"))
-        .and_then(Value::as_array)
-        .cloned()
 }
 
 pub(super) fn cmd_models(rest: &[String]) -> i32 {
@@ -1770,13 +1573,12 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
             "/events-list",
             &json!({"kind": kind, "since": since, "limit": 50_000}),
         );
-        // The broker answers /events-list with the standard
-        // verb envelope {"row": {"rows": [...]}} (the shape
-        // cmd_timeline reads). Any other envelope — an old
-        // broker's error for the task-less call, say — means the
-        // widened read is not live yet; say so instead of
-        // printing an empty rollup.
-        let Some(rows) = events_list_rows(&resp) else {
+        // The broker answers /events-list with a flat
+        // {"events": [...]} (the shape cmd_timeline reads). Any
+        // other envelope — an old broker's error for the
+        // task-less call, say — means the widened read is not
+        // live yet; say so instead of printing an empty rollup.
+        let Some(rows) = resp.get("events").and_then(|r| r.as_array()).cloned() else {
             eprint(
                 "repo-queue models: this broker does not serve cross-task \
                  /events-list yet — the rollup activates with the broker \
@@ -1849,7 +1651,6 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
     }
     let stamped = rollup_models(&flat, &completed);
     let served = rollup_served(&served_rows);
-    let completion_summary = completion_attribution(&flat, &completed);
     let disp = |k: &ModelKey| {
         let variant = k
             .variant
@@ -1864,11 +1665,6 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
         print_json(&json!({
             "since": since,
             "days": days,
-            "completion_attribution": {
-                "completed": completion_summary.completed,
-                "attributed": completion_summary.attributed,
-                "unattributed": completion_summary.unattributed,
-            },
             "stamped": stamped.iter().map(|(k, r)| {
                 let mut o = key_json(k);
                 o["tasks"] = json!(r.tasks.len());
@@ -1890,12 +1686,6 @@ pub(super) fn cmd_models(rest: &[String]) -> i32 {
         return 0;
     }
     println!("model rollup — last {days}d (since {since})");
-    println!(
-        "completion attribution: completed={} attributed={} unattributed={}",
-        completion_summary.completed,
-        completion_summary.attributed,
-        completion_summary.unattributed
-    );
     println!("stamped (claim/bind stamps):");
     if stamped.is_empty() {
         println!("  (none)");

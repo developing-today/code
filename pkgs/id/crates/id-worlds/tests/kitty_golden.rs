@@ -13,7 +13,7 @@
 use std::num::NonZeroU32;
 
 use id_worlds::kitty_graphics::{Action, GraphicsGate, PayloadClass};
-use id_worlds::kitty_still::{CellBudget, prepare_still};
+use id_worlds::kitty_still::{prepare_still, CellBudget};
 
 /// The bounded test-owned fixture: 16x8, 120 bytes, well under every cap.
 const FIXTURE_PNG: &[u8] = include_bytes!("fixtures/gradient-16x8.png");

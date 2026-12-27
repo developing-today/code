@@ -1,6 +1,6 @@
 // Push registry copy + hash-verify for the CF-5e (#15561) D1 refresh.
 //
-// The six registry tables move Turso fleet-platform -> D1 fleet-platform
+// The five registry tables move Turso fleet-platform -> D1 fleet-platform
 // (#14968 copy pattern: counts + hashes, evidence recorded on the issue).
 // copyPushRegistry reads every row of a table (keyset-paginated on the
 // registry key) and reproduces it in the destination; the rows travel
@@ -50,22 +50,6 @@ export const PUSH_REGISTRY_COPY_TABLES: readonly PushRegistryCopyTable[] = [
     columns: ["endpoint_id", "classes", "quiet", "delivery", "updated_at"],
   },
   {
-    table: "push_sends",
-    key: "id",
-    columns: [
-      "id",
-      "endpoint_id",
-      "class",
-      "object_ref",
-      "incident_id",
-      "outcome",
-      "push_status",
-      "sent_at",
-      "acted_on_at",
-      "group_ref",
-    ],
-  },
-  {
     table: "push_item_stages",
     key: "item_ref",
     columns: ["item_ref", "stage", "priority", "blocked_by_count", "entered_stage_at", "updated_at"],
@@ -86,39 +70,6 @@ for (const entry of PUSH_REGISTRY_COPY_TABLES) {
   if (PUSH_REGISTRY_TABLES[entry.table] !== entry.key || entry.columns[0] !== entry.key) {
     throw new Error(`push registry copy metadata disagrees with the registry contract: ${entry.table}`);
   }
-}
-
-/**
- * Registry tables a source store may legitimately not have yet. The
- * unified sends ledger (#14084 S2) is newer than the registry itself: a
- * Turso store last written by a pre-S2 aggregator has the other five
- * tables but never created `push_sends`, so it holds no sends. Only this
- * table may be absent on the SOURCE, where it reads as empty; any other
- * missing table, and any missing destination table, still fails loudly,
- * so a mistyped source can never be copied over D1 as an empty store.
- */
-export const OPTIONAL_SOURCE_TABLES: readonly string[] = ["push_sends"];
-
-/** True when `table` exists in the store (SQLite/libSQL/D1 catalogue). */
-async function tableExists(client: SqlClient, table: string): Promise<boolean> {
-  const rows = await client.query<{ name: unknown }>(
-    `select name from sqlite_master where type = 'table' and name = ${sqlStr(table)}`,
-  );
-  return rows.length > 0;
-}
-
-/** Rows of a source table, reading an absent optional table as empty. */
-async function readSourceRows(
-  source: SqlClient,
-  table: string,
-  key: string,
-  absent: string[],
-): Promise<Record<string, unknown>[]> {
-  if (OPTIONAL_SOURCE_TABLES.includes(table) && !(await tableExists(source, table))) {
-    absent.push(table);
-    return [];
-  }
-  return readAllRows(source, table, key);
 }
 
 /** Render a decoded row value as a SQLite literal. Rows arrive decoded
@@ -175,12 +126,11 @@ export async function copyPushRegistry(
   source: SqlClient,
   dest: SqlClient,
   ddl: readonly string[],
-  absentInSource: string[] = [],
 ): Promise<Record<string, number>> {
   for (const statement of ddl) await dest.query(statement);
   const counts: Record<string, number> = {};
   for (const { table, columns, key } of PUSH_REGISTRY_COPY_TABLES) {
-    const rows = await readSourceRows(source, table, key, absentInSource);
+    const rows = await readAllRows(source, table, key);
     counts[table] = rows.length;
     await dest.query(`delete from ${table}`);
     for (const row of rows) {
@@ -226,17 +176,11 @@ export interface PushRegistryTableHash {
 }
 
 /** Per-table count + SHA-256 over the canonical row vectors in key
- * order; identical data fingerprints identically on either transport.
- * `asSource` lets an absent OPTIONAL_SOURCE_TABLES table hash as the
- * empty table (recorded in `absent`); the destination never gets it. */
-export async function hashPushRegistry(
-  client: SqlClient,
-  asSource = false,
-  absent: string[] = [],
-): Promise<PushRegistryTableHash[]> {
+ * order; identical data fingerprints identically on either transport. */
+export async function hashPushRegistry(client: SqlClient): Promise<PushRegistryTableHash[]> {
   const out: PushRegistryTableHash[] = [];
   for (const { table, columns, key } of PUSH_REGISTRY_COPY_TABLES) {
-    const rows = asSource ? await readSourceRows(client, table, key, absent) : await readAllRows(client, table, key);
+    const rows = await readAllRows(client, table, key);
     const hasher = createHash("sha256");
     hasher.update(`${table}|${key}|${columns.join(",")}|${rows.length}\u0000`);
     for (const row of rows) {
@@ -259,18 +203,12 @@ export interface PushRegistryVerifyTable {
 export interface PushRegistryVerification {
   match: boolean;
   tables: PushRegistryVerifyTable[];
-  /** Optional tables the source does not have (compared as empty). */
-  absentInSource: string[];
 }
 
 /** Compare source and destination fingerprints; a missing destination
  * table or row fails closed, never a silent pass. */
 export async function verifyPushRegistryCopy(source: SqlClient, dest: SqlClient): Promise<PushRegistryVerification> {
-  const absentInSource: string[] = [];
-  const [sourceHashes, destHashes] = await Promise.all([
-    hashPushRegistry(source, true, absentInSource),
-    hashPushRegistry(dest),
-  ]);
+  const [sourceHashes, destHashes] = await Promise.all([hashPushRegistry(source), hashPushRegistry(dest)]);
   const destByTable = new Map(destHashes.map((entry) => [entry.table, entry]));
   const tables: PushRegistryVerifyTable[] = sourceHashes.map((src) => {
     const dst = destByTable.get(src.table);
@@ -283,5 +221,5 @@ export async function verifyPushRegistryCopy(source: SqlClient, dest: SqlClient)
       destHash: dst?.hash ?? "",
     };
   });
-  return { match: tables.every((entry) => entry.match), tables, absentInSource };
+  return { match: tables.every((entry) => entry.match), tables };
 }

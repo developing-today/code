@@ -12,10 +12,7 @@
 //! Slice 4 export reader (§2.5: Markdown+CSV archive, match ledger) lives
 //! in [`export`]; export-only degraded mode (§2.5) lives in
 //! [`export_only`].
-//! Slice 5 fidelity report generation (§6.4) lives in [`fidelity`];
-//! deterministic inventory diffing and move reconciliation for
-//! re-imports (§6.1–§6.2) live in [`reimport`]; the corpus-wide §8
-//! acceptance harness lives in [`harness`].
+//! Slice 5 fidelity report generation (§6.4) lives in [`fidelity`].
 
 pub mod comments;
 pub mod content;
@@ -23,7 +20,6 @@ pub mod databases;
 pub mod export;
 pub mod export_only;
 pub mod fidelity;
-pub mod harness;
 pub mod reimport;
 pub mod rows;
 
@@ -65,20 +61,14 @@ pub trait NotionApi {
     ) -> Result<serde_json::Value>;
     /// Return whether the comments endpoint can be queried for this page.
     fn comments_available(&mut self, page_id: &str) -> Result<bool>;
-    /// Fetch one page of comments for a page or an inventoried block
-    /// (`GET /v1/comments`, whose `block_id` parameter names a page or
-    /// a block). The list-comments endpoint returns only the comments
-    /// anchored to the queried ID — never a page's descendant blocks —
-    /// so comment conversion queries the page and each of its
-    /// inventoried descendant blocks separately, each paginating
-    /// independently (#22222). Only called for pages whose
-    /// [`NotionApi::comments_available`] returned `true`, and for that
-    /// page's descendant blocks. The default returns an empty list, so
-    /// transports and test doubles that predate slice 4 keep
-    /// compiling; a real transport must override it.
+    /// Fetch one page of comments for a page (`GET /v1/comments`).
+    /// Only called for pages whose [`NotionApi::comments_available`]
+    /// returned `true`. The default returns an empty list, so transports
+    /// and test doubles that predate slice 4 keep compiling; a real
+    /// transport must override it.
     fn comments(
         &mut self,
-        _block_id: &str,
+        _page_id: &str,
         _start_cursor: Option<&str>,
     ) -> Result<serde_json::Value> {
         Ok(serde_json::json!({"object":"list","results":[],"has_more":false}))

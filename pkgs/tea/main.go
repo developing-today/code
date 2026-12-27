@@ -12,12 +12,13 @@ import (
 	"syscall"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"charm.land/log/v2"
-	"charm.land/ssh"
-	"charm.land/wish/v2"
-	bm "charm.land/wish/v2/bubbletea"
-	lm "charm.land/wish/v2/logging"
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/log"
+	"github.com/charmbracelet/ssh"
+	"github.com/charmbracelet/wish"
+	bm "github.com/charmbracelet/wish/bubbletea"
+	lm "github.com/charmbracelet/wish/logging"
+	"github.com/muesli/termenv"
 )
 
 const (
@@ -82,9 +83,9 @@ func myCustomBubbleteaMiddleware() wish.Middleware {
 			height: pty.Window.Height,
 			time:   time.Now(),
 		}
-		return newProg(m, tea.WithInput(s), tea.WithOutput(s))
+		return newProg(m, tea.WithInput(s), tea.WithOutput(s), tea.WithAltScreen())
 	}
-	return bm.MiddlewareWithProgramHandler(teaHandler)
+	return bm.MiddlewareWithProgramHandler(teaHandler, termenv.ANSI256)
 }
 
 // Just a generic tea.Model to demo terminal information of ssh.
@@ -108,7 +109,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.height = msg.Height
 		m.width = msg.Width
-	case tea.KeyPressMsg:
+	case tea.KeyMsg:
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -117,12 +118,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m model) View() tea.View {
+func (m model) View() string {
 	s := "Your term is %s\n"
 	s += "Your window size is x: %d y: %d\n"
 	s += "Time: " + m.time.Format(time.RFC1123) + "\n\n"
 	s += "Press 'q' to quit\n"
-	v := tea.NewView(fmt.Sprintf(s, m.term, m.width, m.height))
-	v.AltScreen = true
-	return v
+	return fmt.Sprintf(s, m.term, m.width, m.height)
 }

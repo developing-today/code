@@ -1,5 +1,3 @@
-//! ID shape discriminator and strict version/profile parsing.
-//!
 //! ID shape discriminator and strict version/profile parsing
 //! (slice A9113-shape-types, issue #10180; parent #9113; settled
 //! design: `doc/2026-11-13T03-40-00Z_design_id-atlas-summit/
@@ -74,11 +72,8 @@
 //! or registry lookup (the no-map rule, S3.5).
 
 use std::fmt;
-use std::fmt::Write as _;
 
-/// The shape-encoding version this module reads and writes.
-///
-/// Adding
+/// The shape-encoding version this module reads and writes. Adding
 /// a shape or profile is additive within a version; a semantics
 /// change needs a new version, and parsers reject versions they do
 /// not know instead of guessing.
@@ -129,28 +124,28 @@ pub enum IdShape {
 
 impl IdShape {
     /// The binary shape tag.
-    pub const fn tag(self) -> u8 {
+    pub fn tag(self) -> u8 {
         match self {
-            Self::Content => SHAPE_TAG_CONTENT,
-            Self::Array => SHAPE_TAG_ARRAY,
-            Self::Derived => SHAPE_TAG_DERIVED,
+            IdShape::Content => SHAPE_TAG_CONTENT,
+            IdShape::Array => SHAPE_TAG_ARRAY,
+            IdShape::Derived => SHAPE_TAG_DERIVED,
         }
     }
 
     /// The text-form shape token.
-    pub const fn token(self) -> &'static str {
+    pub fn token(self) -> &'static str {
         match self {
-            Self::Content => "content",
-            Self::Array => "array",
-            Self::Derived => "derived",
+            IdShape::Content => "content",
+            IdShape::Array => "array",
+            IdShape::Derived => "derived",
         }
     }
 
-    const fn from_tag(tag: u8) -> Option<Self> {
+    fn from_tag(tag: u8) -> Option<Self> {
         match tag {
-            SHAPE_TAG_CONTENT => Some(Self::Content),
-            SHAPE_TAG_ARRAY => Some(Self::Array),
-            SHAPE_TAG_DERIVED => Some(Self::Derived),
+            SHAPE_TAG_CONTENT => Some(IdShape::Content),
+            SHAPE_TAG_ARRAY => Some(IdShape::Array),
+            SHAPE_TAG_DERIVED => Some(IdShape::Derived),
             _ => None,
         }
     }
@@ -174,44 +169,44 @@ pub enum HashProfile {
     /// UTF-8 chunk text; the observed Atlas snapshot profile. Its
     /// producer contract is unverified, so this profile is admitted
     /// for parsing/dispatch, distinct from the raw-byte profile.
-    /// Default admission is deliberate (#21557): verification always
-    /// recomputes this profile's digest, so a producer whose chunk
-    /// text differs fails closed as `DigestMismatch`.
     AtlasChunkSha256Utf8,
 }
 
 impl HashProfile {
     /// Every admitted profile, in tag order.
-    pub const ALL: [Self; 2] = [Self::RawBlake3_256, Self::AtlasChunkSha256Utf8];
+    pub const ALL: [HashProfile; 2] = [
+        HashProfile::RawBlake3_256,
+        HashProfile::AtlasChunkSha256Utf8,
+    ];
 
     /// The profile token used in text forms.
-    pub const fn token(self) -> &'static str {
+    pub fn token(self) -> &'static str {
         match self {
-            Self::RawBlake3_256 => "raw-blake3-256",
-            Self::AtlasChunkSha256Utf8 => "atlas-chunk-sha256-utf8",
+            HashProfile::RawBlake3_256 => "raw-blake3-256",
+            HashProfile::AtlasChunkSha256Utf8 => "atlas-chunk-sha256-utf8",
         }
     }
 
     /// Strict token parsing: exact match only, no prefix or
     /// case-folding heuristics.
     pub fn from_token(token: &str) -> Option<Self> {
-        Self::ALL
+        HashProfile::ALL
             .into_iter()
             .find(|profile| profile.token() == token)
     }
 
     /// The binary profile tag.
-    pub const fn tag(self) -> u8 {
+    pub fn tag(self) -> u8 {
         match self {
-            Self::RawBlake3_256 => PROFILE_TAG_RAW_BLAKE3_256,
-            Self::AtlasChunkSha256Utf8 => PROFILE_TAG_ATLAS_CHUNK_SHA256_UTF8,
+            HashProfile::RawBlake3_256 => PROFILE_TAG_RAW_BLAKE3_256,
+            HashProfile::AtlasChunkSha256Utf8 => PROFILE_TAG_ATLAS_CHUNK_SHA256_UTF8,
         }
     }
 
-    const fn from_tag(tag: u8) -> Option<Self> {
+    fn from_tag(tag: u8) -> Option<Self> {
         match tag {
-            PROFILE_TAG_RAW_BLAKE3_256 => Some(Self::RawBlake3_256),
-            PROFILE_TAG_ATLAS_CHUNK_SHA256_UTF8 => Some(Self::AtlasChunkSha256Utf8),
+            PROFILE_TAG_RAW_BLAKE3_256 => Some(HashProfile::RawBlake3_256),
+            PROFILE_TAG_ATLAS_CHUNK_SHA256_UTF8 => Some(HashProfile::AtlasChunkSha256Utf8),
             _ => None,
         }
     }
@@ -220,17 +215,17 @@ impl HashProfile {
     ///
     /// The Atlas profile is defined over UTF-8 text: non-UTF-8
     /// input is an invalid profile parameter, not a digest.
-    pub fn digest(self, bytes: &[u8]) -> Result<[u8; DIGEST_BYTES], IdShapeError> {
+    pub fn digest(&self, bytes: &[u8]) -> Result<[u8; DIGEST_BYTES], IdShapeError> {
         match self {
-            Self::RawBlake3_256 => Ok(*blake3::hash(bytes).as_bytes()),
-            Self::AtlasChunkSha256Utf8 => {
-                use sha2::Digest as _;
+            HashProfile::RawBlake3_256 => Ok(*blake3::hash(bytes).as_bytes()),
+            HashProfile::AtlasChunkSha256Utf8 => {
                 if std::str::from_utf8(bytes).is_err() {
                     return Err(IdShapeError::InvalidProfileParameters {
-                        profile: self,
+                        profile: *self,
                         detail: "atlas-chunk-sha256-utf8 is defined over UTF-8 text",
                     });
                 }
+                use sha2::Digest as _;
                 let digest = sha2::Sha256::digest(bytes);
                 let mut out = [0u8; DIGEST_BYTES];
                 out.copy_from_slice(&digest);
@@ -247,9 +242,7 @@ impl fmt::Display for HashProfile {
 }
 
 /// Configured profile selection for parsing (A-9113.2: profile
-/// dispatch is static/configured parsing).
-///
-/// A content ID whose
+/// dispatch is static/configured parsing). A content ID whose
 /// profile is not admitted rejects as
 /// [`IdShapeError::UnsupportedProfile`]; shapes and versions are
 /// not policy-gated.
@@ -269,7 +262,7 @@ impl ParsePolicy {
     };
 
     /// Admit exactly one content profile.
-    pub const fn only(profile: HashProfile) -> Self {
+    pub fn only(profile: HashProfile) -> Self {
         let mut policy = Self {
             raw_blake3_256: false,
             atlas_chunk_sha256_utf8: false,
@@ -282,7 +275,7 @@ impl ParsePolicy {
     }
 
     /// Whether this policy admits `profile`.
-    pub const fn admits(self, profile: HashProfile) -> bool {
+    pub fn admits(&self, profile: HashProfile) -> bool {
         match profile {
             HashProfile::RawBlake3_256 => self.raw_blake3_256,
             HashProfile::AtlasChunkSha256Utf8 => self.atlas_chunk_sha256_utf8,
@@ -290,10 +283,6 @@ impl ParsePolicy {
     }
 }
 
-/// The default admits every known profile ([`ParsePolicy::ALL`]).
-/// Admission is not trust in a producer (#21557): a content ID only
-/// ever verifies by recomputing its own profile's digest. Callers that
-/// must exclude a profile construct [`ParsePolicy::only`].
 impl Default for ParsePolicy {
     fn default() -> Self {
         Self::ALL
@@ -356,26 +345,26 @@ pub enum IdShapeError {
 impl fmt::Display for IdShapeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Malformed { detail } => {
+            IdShapeError::Malformed { detail } => {
                 write!(f, "malformed ID encoding: {detail}")
             }
-            Self::UnsupportedShape { tag } => {
+            IdShapeError::UnsupportedShape { tag } => {
                 write!(f, "unsupported ID shape tag 0x{tag:02x}")
             }
-            Self::UnsupportedVersion { shape, version } => {
+            IdShapeError::UnsupportedVersion { shape, version } => {
                 write!(f, "unsupported {shape} ID version {version}")
             }
-            Self::UnsupportedProfile { profile } => {
+            IdShapeError::UnsupportedProfile { profile } => {
                 write!(f, "unsupported content profile {profile}")
             }
-            Self::UnsupportedDerivedKind { tag } => {
+            IdShapeError::UnsupportedDerivedKind { tag } => {
                 write!(f, "unsupported derived ID kind tag 0x{tag:02x}")
             }
-            Self::DigestMismatch => f.write_str("content digest does not match the ID"),
-            Self::InvalidProfileParameters { profile, detail } => {
+            IdShapeError::DigestMismatch => f.write_str("content digest does not match the ID"),
+            IdShapeError::InvalidProfileParameters { profile, detail } => {
                 write!(f, "invalid parameters for profile {profile}: {detail}")
             }
-            Self::ResourceLimit { limit, actual } => {
+            IdShapeError::ResourceLimit { limit, actual } => {
                 write!(f, "resource limit exceeded: {limit} (actual {actual})")
             }
         }
@@ -401,7 +390,7 @@ pub struct ContentId {
 
 impl ContentId {
     /// Build a content ID from an explicit profile and digest.
-    pub const fn new(profile: HashProfile, digest: [u8; DIGEST_BYTES]) -> Self {
+    pub fn new(profile: HashProfile, digest: [u8; DIGEST_BYTES]) -> Self {
         Self { profile, digest }
     }
 
@@ -414,12 +403,12 @@ impl ContentId {
     }
 
     /// The hash profile this ID dispatches on.
-    pub const fn profile(&self) -> HashProfile {
+    pub fn profile(&self) -> HashProfile {
         self.profile
     }
 
     /// The raw digest bytes.
-    pub const fn digest(&self) -> &[u8; DIGEST_BYTES] {
+    pub fn digest(&self) -> &[u8; DIGEST_BYTES] {
         &self.digest
     }
 
@@ -438,7 +427,6 @@ impl ContentId {
 
 /// An array-addressed ID: an ordered list of slots, each null or
 /// bytes (the shape-level reference form of the #9118 array core).
-///
 /// `None` (null), `Some(vec![])` (empty bytes) and an absent slot
 /// are three distinct states.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -495,42 +483,42 @@ pub enum DerivedKind {
 
 impl DerivedKind {
     /// The kind token used in text forms.
-    pub const fn token(self) -> &'static str {
+    pub fn token(self) -> &'static str {
         match self {
-            Self::Name => "name",
-            Self::Numeric => "numeric",
-            Self::Stream => "stream",
-            Self::SignedWorld => "signed-world",
+            DerivedKind::Name => "name",
+            DerivedKind::Numeric => "numeric",
+            DerivedKind::Stream => "stream",
+            DerivedKind::SignedWorld => "signed-world",
         }
     }
 
     /// Strict token parsing: exact match only.
     pub fn from_token(token: &str) -> Option<Self> {
         match token {
-            "name" => Some(Self::Name),
-            "numeric" => Some(Self::Numeric),
-            "stream" => Some(Self::Stream),
-            "signed-world" => Some(Self::SignedWorld),
+            "name" => Some(DerivedKind::Name),
+            "numeric" => Some(DerivedKind::Numeric),
+            "stream" => Some(DerivedKind::Stream),
+            "signed-world" => Some(DerivedKind::SignedWorld),
             _ => None,
         }
     }
 
     /// The binary kind tag.
-    pub const fn tag(self) -> u8 {
+    pub fn tag(self) -> u8 {
         match self {
-            Self::Name => DERIVED_TAG_NAME,
-            Self::Numeric => DERIVED_TAG_NUMERIC,
-            Self::Stream => DERIVED_TAG_STREAM,
-            Self::SignedWorld => DERIVED_TAG_SIGNED_WORLD,
+            DerivedKind::Name => DERIVED_TAG_NAME,
+            DerivedKind::Numeric => DERIVED_TAG_NUMERIC,
+            DerivedKind::Stream => DERIVED_TAG_STREAM,
+            DerivedKind::SignedWorld => DERIVED_TAG_SIGNED_WORLD,
         }
     }
 
-    const fn from_tag(tag: u8) -> Option<Self> {
+    fn from_tag(tag: u8) -> Option<Self> {
         match tag {
-            DERIVED_TAG_NAME => Some(Self::Name),
-            DERIVED_TAG_NUMERIC => Some(Self::Numeric),
-            DERIVED_TAG_STREAM => Some(Self::Stream),
-            DERIVED_TAG_SIGNED_WORLD => Some(Self::SignedWorld),
+            DERIVED_TAG_NAME => Some(DerivedKind::Name),
+            DERIVED_TAG_NUMERIC => Some(DerivedKind::Numeric),
+            DERIVED_TAG_STREAM => Some(DerivedKind::Stream),
+            DERIVED_TAG_SIGNED_WORLD => Some(DerivedKind::SignedWorld),
             _ => None,
         }
     }
@@ -543,9 +531,7 @@ impl fmt::Display for DerivedKind {
 }
 
 /// A derived ID: a registered derived family plus its canonical
-/// payload bytes.
-///
-/// The payload's internal semantics belong to the
+/// payload bytes. The payload's internal semantics belong to the
 /// family's own slice; this layer carries it losslessly. A `Name`
 /// payload is a UTF-8 path by family rule and is validated as such.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -571,7 +557,7 @@ impl DerivedId {
     }
 
     /// The derived family.
-    pub const fn kind(&self) -> DerivedKind {
+    pub fn kind(&self) -> DerivedKind {
         self.kind
     }
 
@@ -595,34 +581,28 @@ pub enum Id {
 
 impl Id {
     /// The shape discriminator of this ID.
-    pub const fn shape(&self) -> IdShape {
+    pub fn shape(&self) -> IdShape {
         match self {
-            Self::Content(_) => IdShape::Content,
-            Self::Array(_) => IdShape::Array,
-            Self::Derived(_) => IdShape::Derived,
+            Id::Content(_) => IdShape::Content,
+            Id::Array(_) => IdShape::Array,
+            Id::Derived(_) => IdShape::Derived,
         }
     }
 
     /// The encoding version of this ID.
-    #[allow(clippy::unused_self)] // per-instance accessor by design - see #30153
-    pub const fn version(&self) -> u8 {
+    pub fn version(&self) -> u8 {
         ID_SHAPE_VERSION
     }
 
     /// Encode to the canonical binary form (see module docs).
-    // The wire format's length prefixes are u32. The lengths come from
-    // in-memory collections of an ID that is itself capped at
-    // MAX_ENCODED_BYTES (1 MiB) on parse, so no length can approach
-    // u32::MAX; `to_bytes` has no error channel to report one through.
-    #[allow(clippy::cast_possible_truncation)] // u32 length prefixes by format - see #30152
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = vec![self.shape().tag(), ID_SHAPE_VERSION];
         match self {
-            Self::Content(content) => {
+            Id::Content(content) => {
                 out.push(content.profile.tag());
                 out.extend_from_slice(&content.digest);
             }
-            Self::Array(array) => {
+            Id::Array(array) => {
                 out.extend_from_slice(&(array.slots.len() as u32).to_le_bytes());
                 for slot in &array.slots {
                     match slot {
@@ -635,7 +615,7 @@ impl Id {
                     }
                 }
             }
-            Self::Derived(derived) => {
+            Id::Derived(derived) => {
                 out.push(derived.kind.tag());
                 out.extend_from_slice(&(derived.payload.len() as u32).to_le_bytes());
                 out.extend_from_slice(&derived.payload);
@@ -647,13 +627,13 @@ impl Id {
     /// Parse the canonical binary form under the default policy
     /// (every known profile admitted).
     pub fn parse_bytes(bytes: &[u8]) -> Result<Self, IdShapeError> {
-        Self::parse_bytes_with(bytes, ParsePolicy::ALL)
+        Self::parse_bytes_with(bytes, &ParsePolicy::ALL)
     }
 
     /// Parse the canonical binary form under a configured profile
     /// policy. Strict: unknown critical tags, unknown versions,
     /// truncation and trailing bytes all reject.
-    pub fn parse_bytes_with(bytes: &[u8], policy: ParsePolicy) -> Result<Self, IdShapeError> {
+    pub fn parse_bytes_with(bytes: &[u8], policy: &ParsePolicy) -> Result<Self, IdShapeError> {
         if bytes.len() > MAX_ENCODED_BYTES {
             return Err(IdShapeError::ResourceLimit {
                 limit: "encoded ID bytes",
@@ -670,20 +650,19 @@ impl Id {
         let id = match shape {
             IdShape::Content => {
                 let profile_tag = reader.u8("profile tag")?;
-                let profile = HashProfile::from_tag(profile_tag).ok_or_else(|| {
-                    IdShapeError::UnsupportedProfile {
+                let profile =
+                    HashProfile::from_tag(profile_tag).ok_or(IdShapeError::UnsupportedProfile {
                         profile: format!("tag 0x{profile_tag:02x}"),
-                    }
-                })?;
+                    })?;
                 if !policy.admits(profile) {
                     return Err(IdShapeError::UnsupportedProfile {
-                        profile: profile.token().to_owned(),
+                        profile: profile.token().to_string(),
                     });
                 }
                 let digest_bytes = reader.take(DIGEST_BYTES, "content digest")?;
                 let mut digest = [0u8; DIGEST_BYTES];
                 digest.copy_from_slice(digest_bytes);
-                Self::Content(ContentId::new(profile, digest))
+                Id::Content(ContentId::new(profile, digest))
             }
             IdShape::Array => {
                 let count = reader.u32("array slot count")? as usize;
@@ -714,7 +693,7 @@ impl Id {
                         }
                     }
                 }
-                Self::Array(ArrayId { slots })
+                Id::Array(ArrayId { slots })
             }
             IdShape::Derived => {
                 let kind_tag = reader.u8("derived kind tag")?;
@@ -728,7 +707,7 @@ impl Id {
                     });
                 }
                 let payload = reader.take(len, "derived payload")?.to_vec();
-                Self::Derived(DerivedId::new(kind, payload)?)
+                Id::Derived(DerivedId::new(kind, payload)?)
             }
         };
         if reader.pos != bytes.len() {
@@ -740,7 +719,7 @@ impl Id {
 
 /// Design-shaped free-function spelling of [`Id::parse_bytes_with`]
 /// (A-9113.2 API: `parse_id(bytes, profile_policy) -> Id | IdError`).
-pub fn parse_id_bytes(bytes: &[u8], profile_policy: ParsePolicy) -> Result<Id, IdShapeError> {
+pub fn parse_id_bytes(bytes: &[u8], profile_policy: &ParsePolicy) -> Result<Id, IdShapeError> {
     Id::parse_bytes_with(bytes, profile_policy)
 }
 
@@ -777,12 +756,12 @@ impl Id {
     /// Encode to the canonical text form (see module docs).
     pub fn to_text(&self) -> String {
         match self {
-            Self::Content(content) => format!(
+            Id::Content(content) => format!(
                 "content/{}.{}",
                 content.profile.token(),
                 hex_encode(&content.digest)
             ),
-            Self::Array(array) => {
+            Id::Array(array) => {
                 let mut out = String::from("array");
                 for slot in &array.slots {
                     match slot {
@@ -795,7 +774,7 @@ impl Id {
                 }
                 out
             }
-            Self::Derived(derived) => format!(
+            Id::Derived(derived) => format!(
                 "derived/{}/v{}.{}",
                 derived.kind.token(),
                 ID_SHAPE_VERSION,
@@ -806,7 +785,7 @@ impl Id {
 
     /// Parse the canonical text form under the default policy.
     pub fn parse_text(text: &str) -> Result<Self, IdShapeError> {
-        Self::parse_text_with(text, ParsePolicy::ALL)
+        Self::parse_text_with(text, &ParsePolicy::ALL)
     }
 
     /// Parse the canonical text form under a configured profile
@@ -814,8 +793,7 @@ impl Id {
     /// uppercase hex, lowercase percent escapes, redundant escapes,
     /// unknown shape/profile/kind tokens and stray characters all
     /// reject.
-    #[allow(clippy::map_err_ignore)] // intentional discard - see #30150
-    pub fn parse_text_with(text: &str, policy: ParsePolicy) -> Result<Self, IdShapeError> {
+    pub fn parse_text_with(text: &str, policy: &ParsePolicy) -> Result<Self, IdShapeError> {
         if text.len() > MAX_ENCODED_BYTES {
             return Err(IdShapeError::ResourceLimit {
                 limit: "encoded ID bytes",
@@ -827,19 +805,19 @@ impl Id {
                 .split_once('.')
                 .ok_or_else(|| malformed("content text lacks the profile/digest '.'"))?;
             let profile =
-                HashProfile::from_token(token).ok_or_else(|| IdShapeError::UnsupportedProfile {
-                    profile: token.to_owned(),
+                HashProfile::from_token(token).ok_or(IdShapeError::UnsupportedProfile {
+                    profile: token.to_string(),
                 })?;
             if !policy.admits(profile) {
                 return Err(IdShapeError::UnsupportedProfile {
-                    profile: token.to_owned(),
+                    profile: token.to_string(),
                 });
             }
             let digest_vec = hex_decode(hex, "content digest")?;
             let digest: [u8; DIGEST_BYTES] = digest_vec
                 .try_into()
                 .map_err(|_| malformed("content digest is not 32 bytes"))?;
-            return Ok(Self::Content(ContentId::new(profile, digest)));
+            return Ok(Id::Content(ContentId::new(profile, digest)));
         }
         if text == "array" || text.starts_with("array/") {
             let rest = &text["array".len()..];
@@ -855,7 +833,7 @@ impl Id {
                     }
                 }
             }
-            return Ok(Self::Array(ArrayId::new(slots)?));
+            return Ok(Id::Array(ArrayId::new(slots)?));
         }
         if let Some(rest) = text.strip_prefix("derived/") {
             let (token, rest) = rest
@@ -880,7 +858,7 @@ impl Id {
                 }
             })?;
             let payload = hex_decode(hex, "derived payload")?;
-            return Ok(Self::Derived(DerivedId::new(kind, payload)?));
+            return Ok(Id::Derived(DerivedId::new(kind, payload)?));
         }
         Err(malformed(
             "text ID does not start with a known shape token (content/, array, derived/)",
@@ -890,7 +868,7 @@ impl Id {
 
 /// Design-shaped free-function spelling of [`Id::parse_text_with`]
 /// (A-9113.2 API: `parse_id(text, profile_policy) -> Id | IdError`).
-pub fn parse_id_text(text: &str, profile_policy: ParsePolicy) -> Result<Id, IdShapeError> {
+pub fn parse_id_text(text: &str, profile_policy: &ParsePolicy) -> Result<Id, IdShapeError> {
     Id::parse_text_with(text, profile_policy)
 }
 
@@ -901,18 +879,7 @@ pub fn format_id(id: &Id) -> String {
 }
 
 fn hex_encode(bytes: &[u8]) -> String {
-    // Table-driven, one allocation — the same encoding as
-    // `crate::hex::hex_encode`, spelled out here because this file is
-    // also included standalone by integration-test crates (via
-    // `#[path = "../src/id_shape.rs"]`), where `crate::hex` does not
-    // resolve.
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
-        encoded.push(char::from(HEX[usize::from(byte & 0x0f)]));
-    }
-    encoded
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn hex_decode(text: &str, what: &str) -> Result<Vec<u8>, IdShapeError> {
@@ -941,7 +908,7 @@ fn hex_value(byte: u8, what: &str) -> Result<u8, IdShapeError> {
 
 /// RFC 3986 unreserved octets — the only bytes the #9117 slot
 /// grammar spells literally.
-const fn is_unreserved(byte: u8) -> bool {
+fn is_unreserved(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~')
 }
 
@@ -951,7 +918,7 @@ fn percent_encode(bytes: &[u8]) -> String {
         if is_unreserved(byte) {
             out.push(byte as char);
         } else {
-            let _ = write!(out, "%{byte:02X}");
+            out.push_str(&format!("%{byte:02X}"));
         }
     }
     out

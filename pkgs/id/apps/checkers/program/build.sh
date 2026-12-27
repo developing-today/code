@@ -29,9 +29,7 @@ if [ -z "${WASM_OPT:-}" ]; then
   fi
 fi
 
-if [ ! -f ../../../examples/roc-world/targets/wasm32/host.wasm ]; then
-  (cd ../../../examples/roc-world && bash ./build-host.sh >/dev/null)
-fi
+(cd ../../../examples/roc-world && bash ./build-host.sh >/dev/null)
 "$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=checkers.wasm
 
 # Shrink the checked-in module (F11.15, #555): optimize with wasm-opt

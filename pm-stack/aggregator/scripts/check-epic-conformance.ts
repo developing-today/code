@@ -15,12 +15,11 @@ export function isEpicCandidate(issue: Pick<EpicIssue, "title" | "labels">): boo
   return labelNames(issue.labels).includes("epic") || /^epic(?:\s|\(|:)/i.test(issue.title.trim());
 }
 
-function hasProject4(items: unknown[] | undefined, projectId: string | undefined): boolean {
-  if (!projectId) return false;
+function hasProject4(items: unknown[] | undefined): boolean {
   return (items ?? []).some((item) => {
     if (!item || typeof item !== "object") return false;
-    const project = (item as { project?: { id?: unknown } }).project;
-    return project?.id === projectId;
+    const project = (item as { project?: { number?: unknown } }).project;
+    return project?.number === 4 || project?.number === "4";
   });
 }
 
@@ -32,13 +31,10 @@ function hasDefinitionOfDone(body: string): boolean {
 }
 
 function hasNamedOwner(body: string): boolean {
-  return /^[ \t]*owner[ \t]*:[ \t]*\S/im.test(body);
+  return /^\s*owner\s*:\s*\S/im.test(body);
 }
 
-export function epicConformanceFindings(
-  issue: EpicIssue,
-  opts: { canReadProjects?: boolean; projectId?: string } = {},
-): string[] {
+export function epicConformanceFindings(issue: EpicIssue, opts: { canReadProjects?: boolean } = {}): string[] {
   const labels = labelNames(issue.labels);
   const findings: string[] = [];
   if (!labels.includes("epic")) findings.push("missing epic label");
@@ -46,7 +42,7 @@ export function epicConformanceFindings(
   if (!labels.some((label) => label.startsWith("app/") && label.length > 4)) {
     findings.push("missing canonical app/<component> label");
   }
-  if (opts.canReadProjects !== false && !hasProject4(issue.projectItems, opts.projectId)) {
+  if (opts.canReadProjects !== false && !hasProject4(issue.projectItems)) {
     findings.push("not attached to org Project #4 (set Area, Horizon, and Kind=Epic there)");
   }
   if (!hasDefinitionOfDone(issue.body)) findings.push("missing Definition of done section");
@@ -95,26 +91,20 @@ export function runLiveAudit(): number {
     console.log("Project #4 membership was not checked: gh auth lacks read:project.");
   }
 
-  const projectId = canReadProjects
-    ? ghJson<{ id: string }>(["project", "view", "4", "--owner", "developing-today", "--format", "json"]).id
-    : undefined;
-
   let nonconforming = 0;
   for (const issue of [...candidates.values()].sort((a, b) => a.number - b.number)) {
     const project = canReadProjects
-      ? ghJson<{ data: { repository: { issue: { projectItems: { nodes: unknown[] } } } } }>([
-          "api",
-          "graphql",
-          "-f",
-          'query=query($number:Int!) { repository(owner:"developing-today", name:"code") { issue(number:$number) { projectItems(first:100) { nodes { project { id } } } } } }',
-          "-F",
-          `number=${issue.number}`,
+      ? ghJson<{ projectItems: unknown[] }>([
+          "issue",
+          "view",
+          String(issue.number),
+          "--repo",
+          "developing-today/code",
+          "--json",
+          "projectItems",
         ])
       : undefined;
-    const findings = epicConformanceFindings(
-      { ...issue, projectItems: project?.data.repository.issue.projectItems.nodes },
-      { canReadProjects, projectId },
-    );
+    const findings = epicConformanceFindings({ ...issue, projectItems: project?.projectItems }, { canReadProjects });
     if (findings.length) {
       nonconforming++;
       console.log(`#${issue.number} ${issue.title} — ${findings.join("; ")}`);

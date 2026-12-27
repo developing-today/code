@@ -5,10 +5,7 @@ per the design record
 `doc/2026-11-25T20-54-29Z_design_cen07_adapter_conformance_ci/`. The
 test target `tests/pmo_contract_conformance.rs` feeds them to the
 code that serves each contract on main. The venue is
-[`.github/workflows/pmo-contract-conformance.yml`](../../../../../../../.github/workflows/pmo-contract-conformance.yml)
-(**Surface 4**, `17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`,
-`45 min` timeout; tracked in
-[`doc/fleet-schedule-registry.md`](../../../../../../../doc/fleet-schedule-registry.md)).
+`.github/workflows/pmo-contract-conformance.yml` (nightly plus manual).
 
 `manifest.json` lists every family. A `landed` family names the exact
 tests that cover it; a `gated` family names its gating issue and has
@@ -23,7 +20,7 @@ same PR that lands its implementation.
 | `selector`                  | `selector/`                  | PRI-01 (#9478)          |
 | `authority.managed_section` | `authority/managed_section/` | AUTH-04 (#9431)         |
 | `receipt`                   | gated on REL-03 (#9513)      |                         |
-| `cursor`                    | `cursor/`                    | HYD-06 (#9508)          |
+| `cursor`                    | `cursor/`                     | HYD-06 (#9508)          |
 | `authority.field_ownership` | gated on AUTH-01 (#9429)     |                         |
 
 The fixtures are synthetic: no credentials, tokens, real comment

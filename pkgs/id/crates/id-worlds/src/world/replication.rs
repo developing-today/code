@@ -125,29 +125,12 @@ pub const SESSION_NONCE_BYTES: usize = 16;
 /// A position in a world's replicated journal: how many entries the chain
 /// has absorbed, and the rolling digest over their exact bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ReplicationCursor {
     /// Number of journal entries absorbed into the chain so far.
     pub ordinal: u64,
     /// Rolling BLAKE3 digest over the absorbed entry bytes, seeded by
     /// [`chain_base_cursor`].
     pub digest: [u8; 32],
-}
-
-impl ReplicationCursor {
-    /// Whether this cursor sits at the chain base (zero journal entries
-    /// absorbed so far).
-    #[must_use]
-    pub const fn is_base(&self) -> bool {
-        self.ordinal == 0
-    }
-
-    /// Number of journal entries by which `self` is ahead of `other`, or
-    /// `None` if `self` trails `other`.
-    #[must_use]
-    pub const fn entries_ahead_of(&self, other: &Self) -> Option<u64> {
-        self.ordinal.checked_sub(other.ordinal)
-    }
 }
 
 /// The chain base for one world's journal under one source and header
@@ -286,32 +269,9 @@ pub enum ReplicationKind {
     Terminal,
 }
 
-impl ReplicationKind {
-    /// Whether frames of this kind carry journal entries that advance the
-    /// replication cursor (`Snapshot` or `Tail`).
-    #[must_use]
-    pub const fn carries_journal_entries(self) -> bool {
-        matches!(self, Self::Snapshot | Self::Tail)
-    }
-
-    /// Whether frames of this kind carry sidecar chunks bound to an
-    /// already-reached cursor (`Directory` or `Module`).
-    #[must_use]
-    pub const fn is_sidecar_chunk(self) -> bool {
-        matches!(self, Self::Directory | Self::Module)
-    }
-
-    /// Whether this frame is the batch commit marker (`Terminal`).
-    #[must_use]
-    pub const fn is_terminal(self) -> bool {
-        matches!(self, Self::Terminal)
-    }
-}
-
 /// The unsigned replication envelope. Every field is bound by the
 /// signature in [`SignedReplicationEnvelope`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct ReplicationEnvelope {
     /// Envelope contract version; must equal
     /// [`REPLICATION_ENVELOPE_VERSION`].
@@ -646,9 +606,6 @@ fn validate_payload_journal_header(envelope: &ReplicationEnvelope) -> Result<(),
                     &envelope.source,
                     envelope.header_version,
                 );
-            if starts_at_base && !entries.first().is_some_and(|entry| header_matches(entry)) {
-                return Err(ReplicationError::InvalidJournalHeader);
-            }
             for (idx, entry) in entries.iter().enumerate() {
                 if !is_created(entry) {
                     continue;
@@ -785,7 +742,6 @@ fn validate_envelope_local(envelope: &ReplicationEnvelope) -> Result<(), Replica
 /// replication stream actually carries (as the payload of the transport
 /// framing, see [`crate::frames`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SignedReplicationEnvelope {
     /// The envelope; every field is signed.
     pub envelope: ReplicationEnvelope,
@@ -1042,29 +998,6 @@ impl ReplicationTracker {
             session_nonce,
             header_version,
             cursor: chain_base_cursor(world_id, &pinned_source, header_version),
-            last_frame_digest: [0; 32],
-        })
-    }
-
-    /// Resume a tail-only session from a cursor recomputed from a
-    /// committed journal under this exact world/source/header. Callers
-    /// must not accept a cursor supplied by an untrusted peer.
-    pub(crate) fn resume_from_verified_cursor(
-        world_id: &str,
-        pinned_source: [u8; 32],
-        header_version: u32,
-        session_nonce: [u8; SESSION_NONCE_BYTES],
-        cursor: ReplicationCursor,
-    ) -> Result<Self, ReplicationError> {
-        if !(JOURNAL_VERSION..=MAX_JOURNAL_VERSION).contains(&header_version) {
-            return Err(ReplicationError::UnsupportedJournalVersion(header_version));
-        }
-        Ok(Self {
-            world_id: world_id.to_string(),
-            pinned_source,
-            session_nonce,
-            header_version,
-            cursor,
             last_frame_digest: [0; 32],
         })
     }
@@ -2348,48 +2281,6 @@ mod tests {
         assert_eq!(receiver.cursor(), reached);
     }
 
-    #[test]
-    fn base_starting_tail_requires_matching_journal_header() {
-        let key = signing_key(1);
-        let source = source_of(&key);
-        let base = chain_base_cursor(WORLD, &source, 1);
-        let good = entry_payload();
-        let first_line_end = good.iter().position(|byte| *byte == b'\n').unwrap() + 1;
-
-        let headerless = good[first_line_end..].to_vec();
-        let foreign = journal_entry_line(&JournalEntry::Created {
-            world_id: "other-world".to_string(),
-            version: 1,
-        });
-        let wrong_version = journal_entry_line(&JournalEntry::Created {
-            world_id: WORLD.to_string(),
-            version: 2,
-        });
-
-        for payload in [headerless, foreign, wrong_version] {
-            let mut receiver = tracker(&key);
-            let frame = signed_tail_bypass(&key, base, [0; 32], payload);
-            assert_eq!(
-                receiver.accept(&frame),
-                Err(ReplicationError::InvalidJournalHeader)
-            );
-            assert_eq!(receiver.cursor(), base);
-        }
-
-        // Only a tail at the chain base carries entry zero. Once a valid
-        // snapshot has advanced the cursor, later tails may omit Created.
-        let mut receiver = tracker(&key);
-        let snapshot = signed_snapshot(&key, 1, [0; 32], good);
-        receiver.accept(&snapshot).unwrap();
-        let reached = receiver.cursor();
-        let mid_journal = journal_entry_line(&JournalEntry::CapsGranted {
-            granted: vec!["chat".to_string()],
-        });
-        let tail = signed_tail(&key, reached, frame_digest(&snapshot), mid_journal);
-        assert_eq!(receiver.accept(&tail).unwrap().kind, ReplicationKind::Tail);
-        assert!(receiver.cursor().ordinal > reached.ordinal);
-    }
-
     /// A payload mixing the version-1 entries with one entry that
     /// requires journal version 10 (a portal grant).
     fn over_version_payload() -> Vec<u8> {
@@ -2773,78 +2664,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn replication_cursor_and_kind_introspection_helpers() {
-        let key = signing_key(7);
-        let source = source_of(&key);
-        let base = chain_base_cursor(WORLD, &source, JOURNAL_VERSION);
-        assert!(base.is_base());
-        assert_eq!(base.entries_ahead_of(&base), Some(0));
-
-        let next = advance_cursor(base, b"{\"entry\":1}\n");
-        let after = advance_cursor(next, b"{\"entry\":2}\n");
-        assert!(!next.is_base());
-        assert_eq!(after.entries_ahead_of(&base), Some(2));
-        assert_eq!(after.entries_ahead_of(&next), Some(1));
-        assert_eq!(next.entries_ahead_of(&after), None);
-
-        assert!(ReplicationKind::Snapshot.carries_journal_entries());
-        assert!(ReplicationKind::Tail.carries_journal_entries());
-        assert!(!ReplicationKind::Directory.carries_journal_entries());
-        assert!(!ReplicationKind::Module.carries_journal_entries());
-        assert!(!ReplicationKind::Terminal.carries_journal_entries());
-
-        assert!(ReplicationKind::Directory.is_sidecar_chunk());
-        assert!(ReplicationKind::Module.is_sidecar_chunk());
-        assert!(!ReplicationKind::Snapshot.is_sidecar_chunk());
-        assert!(!ReplicationKind::Tail.is_sidecar_chunk());
-        assert!(!ReplicationKind::Terminal.is_sidecar_chunk());
-
-        assert!(ReplicationKind::Terminal.is_terminal());
-        assert!(!ReplicationKind::Tail.is_terminal());
-    }
-
-    #[test]
-    fn replication_serde_types_reject_unknown_fields() {
-        let key = signing_key(7);
-        let source = source_of(&key);
-        let base = chain_base_cursor(WORLD, &source, JOURNAL_VERSION);
-        let frame = signed_tail(&key, base, [0; 32], entry_payload());
-        let signed = SignedReplicationEnvelope::decode_frame(&frame).unwrap();
-
-        let mut cursor_val = serde_json::to_value(base).unwrap();
-        assert_eq!(
-            serde_json::from_value::<ReplicationCursor>(cursor_val.clone()).unwrap(),
-            base
-        );
-        cursor_val
-            .as_object_mut()
-            .unwrap()
-            .insert("unexpected".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<ReplicationCursor>(cursor_val).is_err());
-
-        let mut env_val = serde_json::to_value(&signed.envelope).unwrap();
-        assert_eq!(
-            serde_json::from_value::<ReplicationEnvelope>(env_val.clone()).unwrap(),
-            signed.envelope
-        );
-        env_val
-            .as_object_mut()
-            .unwrap()
-            .insert("shadow_source".to_owned(), serde_json::json!("spoof"));
-        assert!(serde_json::from_value::<ReplicationEnvelope>(env_val).is_err());
-
-        let mut signed_val = serde_json::to_value(&signed).unwrap();
-        assert_eq!(
-            serde_json::from_value::<SignedReplicationEnvelope>(signed_val.clone()).unwrap(),
-            signed
-        );
-        signed_val
-            .as_object_mut()
-            .unwrap()
-            .insert("unauthenticated_ext".to_owned(), serde_json::json!(1));
-        assert!(serde_json::from_value::<SignedReplicationEnvelope>(signed_val).is_err());
     }
 }

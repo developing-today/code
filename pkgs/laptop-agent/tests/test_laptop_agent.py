@@ -2,8 +2,7 @@
 """Tests for laptop-agent startup auth and bounded output capture.
 
 Run with: python3 -m unittest discover -s pkgs/laptop-agent/tests
-Wired in CI as the `laptop-agent-tests` workflow
-(.github/workflows/laptop-agent-tests.yml), #17729.
+Wired as the flake check `laptop-agent-tests` (Linux).
 """
 
 import contextlib

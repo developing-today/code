@@ -20,7 +20,6 @@ import {
 } from "../src/notifications.ts";
 import { renderNotificationPreferences } from "../src/render.ts";
 import { manifestRouteFor } from "../src/pages.ts";
-import { handleAlertPreferences } from "../src/server-alert-routes.ts";
 import type { Provenance } from "../src/model.ts";
 
 const ORIGIN = "https://amd-6.example.ts.net";
@@ -50,17 +49,12 @@ const row = (overrides: Partial<PushSubscriptionRow> = {}): PushSubscriptionRow 
 });
 
 function stubStore(subs: PushSubscriptionRow[]) {
-  const sends: { class: string; objectRef: string; outcome: string; endpointId?: string }[] = [];
+  const sends: { class: string; objectRef: string; outcome: string }[] = [];
   const gone: string[] = [];
   const alive: string[] = [];
   const store = {
     listSubscriptions: async () => subs,
-    logSend: async (e: {
-      class: string;
-      objectRef: string;
-      outcome: "sent" | "gone" | "error";
-      endpointId?: string;
-    }) => {
+    logSend: async (e: { class: string; objectRef: string; outcome: "sent" | "gone" | "error" }) => {
       sends.push(e);
     },
     noteSubscriptionGone: async (endpoint: string) => {
@@ -150,14 +144,7 @@ describe("per-class test sends honour the stored toggles", () => {
     expect(summary.eligible).toBe(1);
     expect(summary.sent).toBe(1);
     expect(summary.url).toBe(`${ORIGIN}/quota`);
-    expect(sends).toEqual([
-      {
-        class: "quota-wall",
-        objectRef: "test:quota-wall",
-        outcome: "sent",
-        endpointId: "99999999-8888-7777-6666-555555555555",
-      },
-    ]);
+    expect(sends).toEqual([{ class: "quota-wall", objectRef: "test:quota-wall", outcome: "sent" }]);
     expect(alive).toEqual(["https://push.example.test/send/abc"]);
   });
 
@@ -167,14 +154,7 @@ describe("per-class test sends honour the stored toggles", () => {
     const summary = await sendClassTestPush(store, ORIGIN, "digest", async () => ({ ok: true, status: 201 }));
     expect(summary.eligible).toBe(1);
     expect(summary.sent).toBe(1);
-    expect(sends).toEqual([
-      {
-        class: "digest",
-        objectRef: "test:digest",
-        outcome: "sent",
-        endpointId: "99999999-8888-7777-6666-555555555555",
-      },
-    ]);
+    expect(sends).toEqual([{ class: "digest", objectRef: "test:digest", outcome: "sent" }]);
   });
 
   test("a gone endpoint is logged gone and marked", async () => {
@@ -186,14 +166,7 @@ describe("per-class test sends honour the stored toggles", () => {
       error: "gone",
     }));
     expect(summary.gone).toBe(1);
-    expect(sends).toEqual([
-      {
-        class: "incident",
-        objectRef: "test:incident",
-        outcome: "gone",
-        endpointId: "99999999-8888-7777-6666-555555555555",
-      },
-    ]);
+    expect(sends).toEqual([{ class: "incident", objectRef: "test:incident", outcome: "gone" }]);
     expect(gone).toEqual(["https://push.example.test/send/abc"]);
   });
 });
@@ -256,11 +229,5 @@ describe("the preferences page", () => {
 
   test("the page is reachable in the manifest as a sub-route of /alerts", () => {
     expect(manifestRouteFor("/alerts/preferences")).toBe("/alerts");
-  });
-
-  test("the old aggregator preferences URL redirects to the console's canonical screen", async () => {
-    const response = await handleAlertPreferences("/alerts/preferences", () => PROV);
-    expect(response.status).toBe(302);
-    expect(response.headers.get("location")).toBe("https://pm.security.cab/console/#more/notify");
   });
 });
