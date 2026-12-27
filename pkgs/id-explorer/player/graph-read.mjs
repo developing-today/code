@@ -24,7 +24,8 @@ export function validGraphRequest(args) {
   const keys = Object.keys(args);
   if (Object.hasOwn(args, "ref")) return keys.length === 1 && typeof args.ref === "string" && REF.test(args.ref);
   return keys.every(key => key === "name" || key === "version") && typeof args.name === "string" &&
-    args.name.length > 0 && args.name.length <= 512 &&
+    args.name.length > 0 && (args.name.length <= 512 ||
+      /^content\/raw-blake3-256\.[0-9a-f]{64}\/.{1,445}$/.test(args.name)) &&
     (args.version === undefined || (typeof args.version === "string" && /^\d{1,9}(\.\d{1,9}){0,2}$/.test(args.version)));
 }
 

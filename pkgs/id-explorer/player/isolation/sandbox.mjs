@@ -118,7 +118,7 @@ function workerForRun() {
 /** One bounded run. No guest callback or synchronous guest work on the UI thread. */
 export async function runIsolated(input, host) {
   const start = performance.now(), controller = new AbortController();
-  let budget, worker, timer, finish, cancelled, reason, counters = {};
+  let budget, worker, timer, finish, cancelled, reason, releaseBytes, counters = {};
   const done = new Promise(resolve => { finish = resolve; });
   const stop = code => {
     if (reason) return;
@@ -127,10 +127,13 @@ export async function runIsolated(input, host) {
     worker?.terminate();
     finish({ ok: false, reason });
   };
+  const withdrawn = () => stop(host.releaseSignal.reason === "disconnected" ? "disconnected" : "revoked");
   try {
     budget = limits(host.budget);
     timer = setTimeout(() => stop("time"), budget.timeMs);
     cancelled = () => stop("cancelled");
+    if (host.releaseSignal?.aborted) withdrawn();
+    else host.releaseSignal?.addEventListener("abort", withdrawn, { once: true });
     if (host.signal?.aborted) cancelled();
     host.signal?.addEventListener("abort", cancelled, { once: true });
     if (!reason) {
@@ -159,21 +162,32 @@ export async function runIsolated(input, host) {
             if (!data.ok) return stop(data.reason);
             finish(data);
           };
-          worker.postMessage({ ...payload, admission, budget }, [payload.bytes.buffer]);
+          // Keep the bounded private snapshot only for a connected cache.
+          // Otherwise transfer ownership and avoid a second copy.
+          if (host.acceptRelease) releaseBytes = payload.bytes;
+          worker.postMessage({ ...payload, admission, budget }, releaseBytes ? [] : [payload.bytes.buffer]);
         }
       }
     }
   } catch (error) {
     stop(error instanceof Refusal ? error.code : "admission");
   }
-  const result = await done;
+  let result = await done;
+  // A withdrawal can race the microtask delivering a completed worker reply.
+  // Commit the connected cache and authorize delivery in this same turn.
+  if (result.ok && !reason && host.acceptRelease) {
+    try { if (host.acceptRelease(releaseBytes) !== true) stop("revoked"); }
+    catch { stop("disconnected"); }
+  }
+  if (reason && result.ok) result = { ok: false, reason };
   clearTimeout(timer);
+  host.releaseSignal?.removeEventListener("abort", withdrawn);
   host.signal?.removeEventListener("abort", cancelled);
   worker?.terminate();
   const metering = {
     ...counters, elapsedMs: performance.now() - start, source: budget?.source,
     // A terminated worker can report only its last delivered counters.
-    partial: ["worker", "time", "cancelled", "revoked"].includes(result.reason),
+    partial: ["worker", "time", "cancelled", "revoked", "disconnected"].includes(result.reason),
     outcome: result.ok ? "complete" : result.reason,
   };
   // Never let reporting failure authorize execution or swallow a refusal.
