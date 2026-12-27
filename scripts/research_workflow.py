@@ -1099,13 +1099,9 @@ def notes(args, package, root):
 
 
 def is_standalone_research(package):
-    """Recognize standalone Markdown records, never incomplete managed packages."""
-    records = (
-        package / f"{package.name}.md",
-        package / "README.md",
-    )
-    records = [record for record in records if record.is_file()]
-    if not records:
+    """Recognize dirname.md records, never incomplete managed packages."""
+    record = package / f"{package.name}.md"
+    if not record.is_file():
         return False
     if any(
         (package / artifact).exists()
@@ -1119,7 +1115,7 @@ def is_standalone_research(package):
         )
     ):
         return False
-    return not any(STATE.search(unfenced(record.read_text())) for record in records)
+    return not STATE.search(unfenced(record.read_text()))
 
 
 def main(argv=None):

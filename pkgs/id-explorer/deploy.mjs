@@ -106,19 +106,11 @@ if (verb === "status") {
   wrangler(["secret", "put", "ID_WEB_TOKEN"], value);
   out({ worker: WORKER, secret: "ID_WEB_TOKEN", set: true }, "ID_WEB_TOKEN secret set");
 } else {
-  const commit = execFileSync("git", ["rev-parse", "HEAD"], {
+  const commit = execFileSync("git", ["rev-parse", "--short=12", "HEAD"], {
     cwd: here,
     encoding: "utf8",
   }).trim();
-  const args = [
-    "deploy",
-    "--var",
-    `VERSION:${commit}`,
-    "--tag",
-    `git-${commit.slice(0, 12)}`,
-    "--message",
-    `git ${commit}`,
-  ];
+  const args = ["deploy", "--var", `VERSION:${commit}`];
 
   // Resolve ACCESS_AUD (see the header comment). An env override
   // wins; otherwise read the Access app record with the deploy's own

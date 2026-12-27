@@ -51,14 +51,9 @@
 //!   doc          Documents: publish a file, fetch its bytes; list events, frontier, history
 //!   claim        Tag claims on any subject (set, clear, list, search)
 //!   compact      Reclaim live-class event bytes with one retention pass
-//!   backup       Whole-node streaming IDBUNDLE/2 online backup, verification, restore, and hosted sync
-//!   restore      Atomically verify and restore an IDBUNDLE/2 whole-node backup archive
-//!   instance     Manage persistent game and utility instances (policies, auto-saves, deterministic replays)
-//!   graph        Evaluate app plans and share portable graph collections
 //!   nav          Navigate the typed object graph (neighbors, backlinks, threads, history, path)
 //!   talk         Talk pages: post on and list an object's discussion
 //!   hosted       Push to, pull from and read heads of a hosted instance over the bridge
-//!   atlas        Search Atlas, the hosted cross-database search surface, with the operator scope
 //!   writer-sets  Writer sets in the event store (show, expand, discover)
 //!   migrate-tags Migrate existing files to name/file auto-tags (alias: migrate)
 //! ```
@@ -124,12 +119,9 @@ use std::path::PathBuf;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 
-pub mod atlas;
-pub mod backup;
 pub mod claim;
 pub mod doc;
 pub mod gallery;
-pub mod graph;
 pub mod groups;
 pub mod host;
 pub mod hosted;
@@ -148,8 +140,6 @@ pub mod walk;
 pub mod world;
 pub mod writer_sets;
 
-pub use atlas::{AtlasCommand, AtlasTarget};
-pub use backup::{BackupCommand, InstanceCommand, RestoreArgs};
 pub use claim::{ClaimCommand, ClaimScope};
 pub use doc::DocCommand;
 pub use gallery::{GalleryArgs, GalleryCommand};
@@ -401,11 +391,6 @@ fn parse_world_partition(raw: &str) -> Result<String, String> {
     }
 }
 
-/// Keep the native world clock at one second unless the operator opts in.
-pub(crate) const DEFAULT_WORLD_MIN_TICK_MS: u64 = 1_000;
-/// Runtime and CLI callers share the per-subscription interval bounds.
-pub(crate) const WORLD_MIN_TICK_MS_RANGE: std::ops::RangeInclusive<u64> = 40..=60_000;
-
 /// The arguments of `id serve`, extracted from the `Command`
 /// variant into their own `Args` struct (#4751): clap's derive inlines
 /// a struct-style variant's argument construction into the parent
@@ -575,24 +560,6 @@ pub struct ServeArgs {
     /// for several.
     #[arg(long = "registry-key", value_name = "HEX", requires = "registry_lists")]
     pub registry_keys: Vec<String>,
-    /// Gossip the maintenance records (witness handovers, prune tombstones
-    /// and writer fences) of journals in this `GraphJournalStore` over
-    /// Iroh (`IDEA-0686`). Peers learn the rotations they missed. Every
-    /// record received is checked against its journal before it is held.
-    #[arg(
-        long = "journal-gossip-store",
-        value_name = "PATH",
-        requires = "journal_gossip_journals"
-    )]
-    pub journal_gossip_store: Option<PathBuf>,
-    /// A journal to gossip, as its 64-hex `raw-blake3-256` genesis ID.
-    /// Repeat for several.
-    #[arg(
-        long = "journal-gossip-journal",
-        value_name = "HEX",
-        requires = "journal_gossip_store"
-    )]
-    pub journal_gossip_journals: Vec<String>,
     /// Host a multiplayer world over Iroh (and `/ws/world` with `--web`).
     #[arg(long, requires = "world_admin_token")]
     pub world: bool,
@@ -639,18 +606,6 @@ pub struct ServeArgs {
     /// others keep their full history. `0` never trims.
     #[arg(long, default_value_t = 1000, requires = "world")]
     pub world_checkpoint_every: u64,
-    /// Shortest allowed time.tick interval in milliseconds for all served worlds.
-    ///
-    /// Accepts 40 to 60000 inclusive. Faster subscriptions are refused.
-    /// The guest still needs permission to use time.tick.
-    #[arg(
-        long,
-        value_name = "MS",
-        default_value_t = DEFAULT_WORLD_MIN_TICK_MS,
-        requires = "world",
-        value_parser = clap::value_parser!(u64).range(WORLD_MIN_TICK_MS_RANGE)
-    )]
-    pub world_min_tick_ms: u64,
     /// Most worlds open at once; idle durable worlds close to make room.
     #[arg(long, default_value_t = 256, requires = "world")]
     pub world_max_open: usize,
@@ -826,9 +781,6 @@ pub struct ServeArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Evaluate graph proposals, query local descriptors and share verified packs.
-    Graph(Box<graph::GraphArgs>),
-
     /// Start a server that accepts put/get requests from peers.
     ///
     /// This is the only command that hosts a world or serves stored
@@ -1152,19 +1104,6 @@ pub enum Command {
     /// ```
     #[command(aliases = ["output", "out"])]
     Cat {
-        /// Read one verified ProseMirror checkpoint from an authorized local graph collection.
-        /// Supply a descriptor ID, or a signed path with --document-owner.
-        #[arg(long, requires = "document_key", conflicts_with_all = ["stdin", "hash", "name_only", "no_relay"])]
-        document_store: Option<PathBuf>,
-        /// Pinned public key of the note owner in this local collection.
-        #[arg(long, requires = "document_store")]
-        document_key: Option<String>,
-        /// Exact signing public key for the bound document name.
-        #[arg(long, requires = "document_store")]
-        document_owner: Option<String>,
-        /// Pin a signed revision. Without a pin there must be exactly one head.
-        #[arg(long, requires = "document_store")]
-        document_head: Option<String>,
         /// Names or hashes to output.
         ///
         /// If first arg is a 64-char hex node ID, content is fetched
@@ -1769,26 +1708,6 @@ pub enum Command {
         /// How many of each author's most recent applied events are always kept.
         #[arg(long, default_value_t = crate::commands::compact::DEFAULT_RETAIN_RECENT)]
         retain_recent: u32,
-        /// Compact all node `redb` store files in place using `redb::Database::compact()`.
-        #[arg(long)]
-        redb: bool,
-        /// Node data directory to compact when `--redb` is set (defaults to `.`).
-        #[arg(long)]
-        data_dir: Option<PathBuf>,
-    },
-    /// Whole-node streaming `IDBUNDLE/2` online backup, verification, restore, and hosted sync (`#22035`).
-    Backup {
-        /// Backup action to perform.
-        #[command(subcommand)]
-        command: BackupCommand,
-    },
-    /// Atomically verify and restore an `IDBUNDLE/2` whole-node backup archive (`#22035`).
-    Restore(RestoreArgs),
-    /// Manage persistent game and utility instances (policies, auto-saves, deterministic replays).
-    Instance {
-        /// Instance persistence action to perform.
-        #[command(subcommand)]
-        command: InstanceCommand,
     },
     /// Walk a typed graph snapshot: neighbors, backlinks, threads,
     /// history, or a bounded path (native graph navigation, #7612).
@@ -1854,29 +1773,6 @@ pub enum Command {
         /// The hosted action to run.
         #[command(subcommand)]
         command: HostedCommand,
-    },
-    /// Search Atlas, the fleet's cross-database search surface,
-    /// through its hosted Worker.
-    ///
-    /// This is the operator scope: the call states no Launchpad
-    /// user, so the answer is the unscoped one the Worker pins for
-    /// gate-token callers — the same surface the PM search door
-    /// fans out to. The per-user Launchpad ceiling is enforced on
-    /// the door's `launchpad:search` route, never here.
-    ///
-    /// # Examples
-    ///
-    /// ```bash
-    /// id atlas search provider quota registry
-    /// ID_ATLAS_TOKEN=<gate token> id atlas search provider quota registry
-    /// ```
-    Atlas {
-        /// Print JSON instead of lines.
-        #[arg(long, global = true)]
-        json: bool,
-        /// The atlas action to run.
-        #[command(subcommand)]
-        command: AtlasCommand,
     },
     /// Writer sets stored in the event store: show one, expand it, or discover
     /// sets by scope (writer-set spec §§4–5; issue #6690).
@@ -2064,9 +1960,6 @@ pub enum Command {
         /// local network. This flag disables that.
         #[arg(long)]
         no_mdns: bool,
-        /// Enable BitTorrent Mainline DHT peer discovery (requires `--features dht`).
-        #[arg(long)]
-        dht: bool,
         /// Remote node ID to query (64-char hex).
         ///
         /// When set, queries this specific node instead of the

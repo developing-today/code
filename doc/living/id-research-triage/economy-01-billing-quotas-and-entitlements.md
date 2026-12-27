@@ -7,12 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21550`, `#6005`, `#6293`, `#6294`, `#3811`, `#2046`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`2026-12-27`, verified at `1d8725207c`)**: Packets E1-A and E1-D triaged above have landed in `pkgs/id/`:
->
-> - **`IDEA-0046`, `IDEA-0410`, `IDEA-0412`, & `IDEA-0413` (Packet E1-A)**: Metered fuel budget lifecycle (quote, reserve, execute, settle) landed in `pkgs/id/crates/id-caps/src/fuel_budget.rs` (1,002 lines; `FuelQuote`, `ExecutionOutcome`, `Measurement`, `SettlementReceipt`, `BudgetGrant`, `GrantBalance`, `BudgetRefusal`, `#22100`) alongside `pkgs/id/crates/id-caps/src/quota_cap/mod.rs` (1,030 lines); versioned host metering schedules and per-function metering landed in `pkgs/id/crates/id-caps/src/metering_schedule.rs` (836 lines; `WorkDimension`, `HostUnits`, `WorkSample`, `Priced`, `MeteringError`, `#23061`) with contract tests in `pkgs/id/crates/id-caps/tests/wants_protocol_metering_schedule_contract.rs`; and Tier 2 world-cache pins plus compile-credit charging/gating landed in `pkgs/id/crates/id-worlds/src/world_cache_pins.rs` (350 lines; `Pin`, `PinRefusal`, `PinLedger`, `#23061`) and `pkgs/id/crates/id-worlds/src/compile_credits.rs` (330 lines; `BucketLimits`, `Admission`, `CreditCharge`, `CreditLedger`, `#23061`).
-> - **`IDEA-0405` (Packet E1-D)**: Explicit platform contexts and mechanical capability ceiling checks for pure libraries landed in `pkgs/id/crates/id-caps/src/platform_context.rs` (389 lines; `PlatformTarget`, `CeilingTable`, `#23139`) with contract tests in `pkgs/id/crates/id-caps/tests/wants_protocol_platform_context_contract.rs`.
-> - **Still open**: Packet E1-B (`IDEA-0398`), Packet E1-C (`IDEA-0049`), Packet E1-E (`IDEA-0400`), and Packet E1-F (`IDEA-0395`, `IDEA-0407`).
-
 ## 1. Entry Accounting Table (14 Entries)
 
 | Entry ID    | Tier | Disposition                                  | Target Packet / Existing Issue / Reason                                                                                          |

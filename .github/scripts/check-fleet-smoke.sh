@@ -47,7 +47,7 @@ if [[ $# -eq 1 ]]; then
 else
   script_path="$(readlink -f "${BASH_SOURCE[0]}")" || script_path=""
   if [[ -z $script_path || ! -f $script_path ]]; then
-    printf 'check-fleet-smoke: cannot resolve script path: %q\n' "${BASH_SOURCE[0]}" >&2
+    echo "check-fleet-smoke: cannot resolve script path: ${BASH_SOURCE[0]}" >&2
     exit 2
   fi
   ROOT="$(cd "$(dirname "$script_path")/../.." && pwd)"
@@ -58,7 +58,7 @@ REGISTRY="$ROOT/.github/test-suite-registry.json"
 SUITE="$ROOT/pkgs/fleet/smoke.sh"
 
 if [ ! -d "$ROOT" ]; then
-  printf 'check-fleet-smoke: ROOT is not a directory: %q\n' "$ROOT" >&2
+  echo "check-fleet-smoke: ROOT is not a directory: $ROOT" >&2
   exit 2
 fi
 
@@ -128,8 +128,7 @@ elif ! printf '%s' "$branches_line" | grep -qE 'branches:[[:space:]]*\[[[:space:
   branch_entries="$(printf '%s\n' "$push_block" | awk '/^[[:space:]]+branches:[[:space:]]*$/{inb=1; next} inb && /^[[:space:]]+-/{print; next} inb{inb=0}')"
   if [ "$(printf '%s\n' "$branch_entries" | grep -cE '^[[:space:]]+-[[:space:]]+"?main"?[[:space:]]*$' || true)" -ne 1 ] ||
     [ "$(printf '%s\n' "$branch_entries" | grep -cE '^[[:space:]]+-' || true)" -ne 1 ]; then
-    printf -v escaped_branches '%q' "${branches_line#*branches:}"
-    err "push trigger branches filter does not name exactly main: $escaped_branches"
+    err "push trigger branches filter does not name exactly main: ${branches_line#*branches:}"
   fi
 fi
 # Path filters count only under the push trigger's own paths: list
@@ -237,7 +236,7 @@ if row.get("status") != "mapped" or venue.get("workflow") != ".github/workflows/
 PYEOF
 # The tier row itself, not a mention (#23978): "fleet-smoke was
 # removed" must not certify the policy leg.
-if ! grep -E '^\| fleet-smoke[[:space:]]*\|[[:space:]]*main push, path gated[[:space:]]*\|[[:space:]]*yes[[:space:]]*\|[[:space:]]*$' "$POLICY" >/dev/null; then
+if ! grep -E '^\| fleet-smoke[[:space:]]*\| main push, path gated \| yes[[:space:]]*\|[[:space:]]*$' "$POLICY" >/dev/null; then
   err "ci-policy.md names no tier row for fleet-smoke"
 fi
 

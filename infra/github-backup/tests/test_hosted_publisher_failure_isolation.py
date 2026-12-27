@@ -34,16 +34,17 @@ class PublisherFailureIsolationTests(unittest.TestCase):
         workflow = WORKFLOW.read_text()
         steps = re.split(r"(?m)^      - name: ", workflow)
         install = next(
-            step for step in steps if step.startswith("Install rclone for R2 bundles\n")
+            step
+            for step in steps
+            if step.startswith("Install rclone for R2 bundles\n")
         )
         upload = next(
             step for step in steps if step.startswith("Upload verified R2 bundles\n")
         )
 
         # Oracle: a plain-mirror failure is not a gate for this independent
-        # leg when explicitly selected and the reconstructed root and rclone
-        # are ready. Cancellation, a missing root, a failed install, and the
-        # default Drive destination all prevent the retired R2 upload.
+        # leg when the reconstructed root and rclone are ready. Cancellation,
+        # a missing root, or a failed install still prevents the upload.
         self.assertIn("id: install-rclone", install)
         self.assertRegex(
             install,
@@ -53,59 +54,29 @@ class PublisherFailureIsolationTests(unittest.TestCase):
         self.assertIsNotNone(upload_condition)
         self.assertEqual(
             upload_condition.group(1),
-            "${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' && (inputs.bundle_target == 'r2' || inputs.bundle_target == 'both') }}",
+            "${{ !cancelled() && steps.root.outputs.path != '' && steps.install-rclone.outcome == 'success' }}",
         )
         self.assertNotIn("steps.plain-mirror", upload_condition.group(1))
 
         # Truth-table examples for the asserted guard: an earlier mirror
-        # failure does not matter when R2 is explicitly selected and the
-        # root/install are ready; the scheduled/default Drive path skips R2.
-        def upload_runs(*, cancelled, root, install_outcome, bundle_target):
+        # failure does not matter when root/install are ready; an empty root
+        # does matter and skips upload.
+        def upload_runs(*, cancelled, root, install_outcome):
             return (
                 not cancelled
                 and root != ""
                 and install_outcome == "success"
-                and bundle_target in {"r2", "both"}
             )
 
         self.assertTrue(
-            upload_runs(
-                cancelled=False,
-                root="/tmp/backup",
-                install_outcome="success",
-                bundle_target="r2",
-            )
+            upload_runs(cancelled=False, root="/tmp/backup", install_outcome="success")
         )
-        self.assertTrue(
-            upload_runs(
-                cancelled=False,
-                root="/tmp/backup",
-                install_outcome="success",
-                bundle_target="both",
-            )
+        self.assertFalse(
+            upload_runs(cancelled=False, root="", install_outcome="success")
         )
         self.assertFalse(
             upload_runs(
-                cancelled=False,
-                root="/tmp/backup",
-                install_outcome="success",
-                bundle_target="drive",
-            )
-        )
-        self.assertFalse(
-            upload_runs(
-                cancelled=False,
-                root="",
-                install_outcome="success",
-                bundle_target="r2",
-            )
-        )
-        self.assertFalse(
-            upload_runs(
-                cancelled=False,
-                root="/tmp/backup",
-                install_outcome="failure",
-                bundle_target="r2",
+                cancelled=False, root="/tmp/backup", install_outcome="failure"
             )
         )
 

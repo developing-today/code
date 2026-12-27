@@ -14,14 +14,7 @@ if [[ $# -ne 0 ]]; then
   exit 2
 fi
 set -euo pipefail
-# Anchor on the resolved script path (#24250): invoking through a
-# symlink must use the real tree, never the symlink's decoy tree.
-script_path="$(readlink -f -- "$0" 2>/dev/null)" || script_path=""
-if [[ -z $script_path ]]; then
-  printf 'run-export-d1.sh: cannot resolve script path\n' >&2
-  exit 1
-fi
-FQ_DIR="$(cd "$(dirname "$script_path")/.." && pwd -P)"
+FQ_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 # --- run record (code#16990) -------------------------------------------------
 # Every real run (complete or failed) leaves one JSON record at
 # $FQ_RECORD: the artefact the laptop-backups watchdog's fleet-queue

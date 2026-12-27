@@ -132,10 +132,6 @@ crates/fleet-dispatch/      the dispatch domain (step 4): a THIN
                             the service directly (laptop seat) or
                             through its own CONNECT on the proxy
                             egress (sandbox seat).
-crates/fleet-release/       pure version algebra, tag grammar (§4),
-                            release-attestation:v1, orphan-ref ledger
-                            (refs/fleet/ledger), MBT concurrency model,
-                            and atomic git/gh release engine.
 crates/fleet/               the binary: multicall dispatch, capability
                             stubs, `version`, `capabilities`, help.
 default.nix                 the six variant packages (see below)
@@ -318,19 +314,18 @@ build forgot. The registered domains are `fleet queue`, `fleet serve`,
 `fleet proxy`, `fleet dispatch`, `fleet dispatch-test`,
 `fleet secrets`, `fleet gh`, `fleet bridge`, `fleet agent`,
 `fleet shell`, `fleet search`, `fleet laptop-agent`, `fleet cert`,
-`fleet actions`, `fleet host`, `fleet orgs`, `fleet kv`, `fleet deploy`, `fleet id`,
+`fleet actions`, `fleet host`, `fleet orgs`, `fleet kv`, `fleet id`,
 the pass-1 tool adapters `fleet opencode`, `fleet openchamber` and
 `fleet mcpx` (#10390), `fleet mcp` (#10405), `fleet remote` (#10393), and the
 laptop route forms (#13717): `fleet laptop` (tier T0, the generic
 tiered command), `fleet commander` (T1), `fleet http` (T2) and
 `fleet ssh` (T3), plus the
 built-ins `fleet init`, `fleet session`, `fleet version`,
-`fleet pre-release`, `fleet release`, `fleet build`,
 `fleet capabilities` and `fleet help`.
 
 The per-domain `subcommands` arrays are the top-level command inventory rendered by `fleet <domain> --help`. The argument grammar and nested leaves live in the domain handlers and are documented in [`docs/verbs.md`](docs/verbs.md). That reference covers all shipped Fleet domains, top-level verbs, nested queue and agent commands, and where to ask a leaf for exact usage.
 
-The queue client dispatches 45 top-level verbs, including `show`; grouped surfaces (`fallback`, `dispatch`, `session`, `surfaces`, `outbox`, and `stack`) document their nested commands and flags in the same reference. Before scripting an unfamiliar command, check `fleet capabilities` and the leaf's `--help`.
+The queue client dispatches 32 top-level verbs, including `show`; grouped surfaces (`fallback`, `dispatch`, `session`, `surfaces`, `outbox`, and `stack`) document their nested commands and flags in the same reference. Before scripting an unfamiliar command, check `fleet capabilities` and the leaf's `--help`.
 The same contract covers the book. [`book/`](book/) (mdBook sources,
 `book.toml` at this package's root) is the complete, self-contained
 reference for the binary — every domain, subcommand, flag, default and
@@ -600,20 +595,3 @@ and the transport chosen by seat: direct on the laptop, a CONNECT
 tunnel on the proxy egress from the sandbox. The steward cron's
 call sites move to these verbs only if they want them; no cron
 is rewritten by this epic (the evidence lives on #5432).
-
-## Recurring schedules (Workers & GitHub Actions)
-
-All recurring schedules owned by `pkgs/fleet` are tracked in the canonical
-[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md):
-
-- **Cloudflare Worker cron triggers (Surface 7):**
-  - `fleet-conductor-hosted` (`pkgs/fleet/conductor-hosted/wrangler.toml`): `*/15 * * * *` (every 15 min UTC — hosted driver cycle, `#16851`).
-  - `fleet-hosted` (`pkgs/fleet/hosted-worker/wrangler.toml`): `*/5 * * * *` (every 5 min UTC — feed builder, `#20764`).
-- **GitHub Actions scheduled workflows (Surface 4):**
-  - `.github/workflows/fleet-delivery.yml` (`7,37 * * * *`, every 30 min UTC fallback)
-  - `.github/workflows/fleet-sync-probe.yml` (`30 14 * * *`, daily 14:30 UTC)
-  - `.github/workflows/fleet-static-release.yml` (`41 5 * * *`, daily 05:41 UTC)
-  - `.github/workflows/fleet-rust-tests.yml` (`17 7 * * *`, daily 07:17 UTC)
-  - `.github/workflows/fleet-docs.yml` (`17 7 * * *`, daily 07:17 UTC)
-  - `.github/workflows/fleet-hosted-worker-tests.yml` (`29 7 * * *`, daily 07:29 UTC)
-  - `.github/workflows/placement-build.yml` (`23 7 * * *`, daily 07:23 UTC)

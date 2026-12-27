@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upload and verify R2 bundles for the four critical Fleet mirrors (legacy).
+"""Upload and verify one R2 bundle for every planned GitHub mirror.
 
 Command line: [--bucket NAME] [--root PATH]. Arguments are parsed before
 reading the plan or starting an upload. A failing repository does not prevent

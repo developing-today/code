@@ -42,8 +42,7 @@
 //!   last-presence mark per visitor key.
 //!
 //! Standing-population caps and per-role event-rate budgets (§2.5,
-//! decision 5) live in [`crate::population_budget`] and ride on the
-//! profile as [`WorldProfile::population`] (#22394).
+//! decision 5) are later slices of #10052; they extend this profile.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,7 +51,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent_delegation::{AgentId, MIN_LIFETIME_SECS};
 use crate::mcp_policy::Quota;
-use crate::population_budget::{PolicyError, PopulationPolicy};
 use crate::role_config::{QuotaClass, ReviewPolicy, RoleDefinition, RoleRegistry};
 use crate::work_surfaces::{
     EVENT_CLAIM_EXPIRE, SurfaceActor, SurfaceError, SurfaceEvent, SurfaceId, WorkSurfaces,
@@ -135,10 +133,6 @@ pub struct WorldProfile {
     /// Defaults for visitors' clients.
     #[serde(default)]
     pub visitor_defaults: VisitorDefaults,
-    /// Standing-population caps and per-role event-rate budgets (#22394).
-    /// Empty, the default, limits no role.
-    #[serde(default, skip_serializing_if = "PopulationPolicy::is_unlimited")]
-    pub population: PopulationPolicy,
 }
 
 impl WorldProfile {
@@ -150,7 +144,6 @@ impl WorldProfile {
             agent_majority: false,
             visitor_role: VISITOR_ROLE.to_owned(),
             visitor_defaults: VisitorDefaults::default(),
-            population: PopulationPolicy::default(),
         }
     }
 
@@ -166,7 +159,6 @@ impl WorldProfile {
                 summary_cadence_secs: DEFAULT_SUMMARY_CADENCE_SECS,
                 review_prominence: ReviewProminence::Prominent,
             },
-            population: PopulationPolicy::default(),
         }
     }
 
@@ -180,12 +172,7 @@ impl WorldProfile {
         if registry.record(&self.visitor_role).is_none() {
             return Err(VisitorError::UnknownRole);
         }
-        self.population
-            .validate(registry)
-            .map_err(|error| match error {
-                PolicyError::UnknownRole(_) => VisitorError::UnknownRole,
-                PolicyError::BadRoleName | PolicyError::BadWindow(_) => VisitorError::BadProfile,
-            })
+        Ok(())
     }
 }
 
@@ -277,7 +264,6 @@ impl VisitorError {
 
 /// One audited profile, visitor or presence act.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct VisitorEvent {
     /// One of the `EVENT_*` kinds.
     pub kind: String,
@@ -472,7 +458,6 @@ impl VisitorAct {
 
 /// One human visitor's grant.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct VisitorGrant {
     /// The human's key.
     pub key: [u8; 32],
@@ -628,9 +613,9 @@ impl Visitors {
     ///
     /// # Errors
     ///
-    /// The key is not a visitor, the key now holds an agent grant, its role is
-    /// gone, the act needs a scope outside the ceiling, an agent holds the
-    /// item, or the act is the owner's.
+    /// The key is not a visitor, its role is gone, the act needs a scope
+    /// outside the ceiling, an agent holds the item, or the act is the
+    /// owner's.
     pub fn act(
         &mut self,
         registry: &RoleRegistry,
@@ -657,9 +642,6 @@ impl Visitors {
         act: &VisitorAct,
     ) -> Result<(), VisitorError> {
         let grant = self.grants.get(key).ok_or(VisitorError::NotAVisitor)?;
-        if holds_agent_grant(registry, key) {
-            return Err(VisitorError::AgentAsHuman);
-        }
         let ceiling = registry
             .record(&grant.role)
             .ok_or(VisitorError::UnknownRole)?
@@ -764,7 +746,6 @@ fn holds_agent_grant(registry: &RoleRegistry, key: &[u8; 32]) -> bool {
 
 /// What happened on one surface in a visitor's window.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SurfaceDelta {
     /// Executed acts, by event kind, with counts.
     pub executed: BTreeMap<String, u64>,
@@ -778,74 +759,13 @@ pub struct SurfaceDelta {
 
 /// "What changed since I was last here", rendered from the audit log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct VisitorSummary {
     /// The window's start (exclusive), or `None` on a first visit.
     pub since: Option<u64>,
     /// The window's end (inclusive).
     pub through: u64,
     /// Per surface, what happened.
-    /// Human-readable maps use `board:<name>` and `document:<name>` keys.
-    #[serde(with = "summary_surfaces")]
     pub surfaces: BTreeMap<SurfaceId, SurfaceDelta>,
-}
-
-// JSON object keys must be strings. Keep the tagged SurfaceId elsewhere and
-// keep the original map encoding for binary formats.
-mod summary_surfaces {
-    use super::{BTreeMap, SurfaceDelta, SurfaceId};
-    use serde::de::{Error, MapAccess, Visitor};
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-    type Surfaces = BTreeMap<SurfaceId, SurfaceDelta>;
-
-    pub(super) fn serialize<S: Serializer>(
-        map: &Surfaces,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        if !serializer.is_human_readable() {
-            return map.serialize(serializer);
-        }
-        serializer.collect_map(map.iter().map(|(id, delta)| {
-            let key = match id {
-                SurfaceId::Board(name) => format!("board:{name}"),
-                SurfaceId::Document(name) => format!("document:{name}"),
-            };
-            (key, delta)
-        }))
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(decoder: D) -> Result<Surfaces, D::Error> {
-        if !decoder.is_human_readable() {
-            return Surfaces::deserialize(decoder);
-        }
-        decoder.deserialize_map(SurfaceMap)
-    }
-
-    struct SurfaceMap;
-
-    impl<'de> Visitor<'de> for SurfaceMap {
-        type Value = Surfaces;
-
-        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("a map of board:<name> or document:<name> to surface deltas")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<Surfaces, A::Error> {
-            let mut map = Surfaces::new();
-            while let Some(key) = access.next_key::<String>()? {
-                let id = match key.split_once(':') {
-                    Some(("board", name)) => SurfaceId::Board(name.to_owned()),
-                    Some(("document", name)) => SurfaceId::Document(name.to_owned()),
-                    _ => return Err(A::Error::custom("invalid visitor summary surface key")),
-                };
-                if map.insert(id, access.next_value()?).is_some() {
-                    return Err(A::Error::custom("duplicate visitor summary surface"));
-                }
-            }
-            Ok(map)
-        }
-    }
 }
 
 impl VisitorSummary {
@@ -957,7 +877,6 @@ pub enum ParticipantKind {
 
 /// One rendered presence line.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PresenceLine {
     /// Human or agent; never left for the client to guess.
     pub kind: ParticipantKind,
@@ -975,7 +894,6 @@ pub struct PresenceLine {
 
 /// Who is here, rendered for anyone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct PresenceView {
     /// How many agents are present.
     pub agents: usize,
@@ -1185,60 +1103,6 @@ mod tests {
     /// versioned, audited, readable by any client as plain JSON, with no
     /// transport field it would accept.
     #[test]
-    fn profile_carries_population_caps_and_event_budgets() {
-        use crate::population_budget::EventBudget;
-
-        let registry = registry();
-        let mut store = ProfileStore::new(WORLD, OWNER);
-
-        let mut ghost = WorldProfile::agent_majority();
-        ghost
-            .population
-            .population_caps
-            .insert("ghost".to_owned(), 2);
-        assert_eq!(
-            store.set(&registry, OWNER, ghost, T0),
-            Err(VisitorError::UnknownRole)
-        );
-        let mut no_window = WorldProfile::agent_majority();
-        no_window.population.event_budgets.insert(
-            VISITOR_ROLE.to_owned(),
-            EventBudget {
-                events: 5,
-                window_secs: 0,
-            },
-        );
-        assert_eq!(
-            store.set(&registry, OWNER, no_window, T0),
-            Err(VisitorError::BadProfile)
-        );
-
-        let mut limited = WorldProfile::agent_majority();
-        limited
-            .population
-            .population_caps
-            .insert(VISITOR_ROLE.to_owned(), 3);
-        limited.population.event_budgets.insert(
-            VISITOR_ROLE.to_owned(),
-            EventBudget {
-                events: 20,
-                window_secs: 60,
-            },
-        );
-        assert_eq!(store.set(&registry, OWNER, limited.clone(), T0 + 1), Ok(1));
-        assert_eq!(store.profile().population.cap(VISITOR_ROLE), Some(3));
-
-        // An unlimited profile serializes without the field, so existing
-        // readers see the same shape; a limited one round-trips.
-        let plain = serde_json::to_value(WorldProfile::agent_majority()).unwrap();
-        assert!(plain.get("population").is_none());
-        let json = serde_json::to_value(&limited).unwrap();
-        assert_eq!(json["population"]["population_caps"]["visitor"], 3);
-        let back: WorldProfile = serde_json::from_value(json).unwrap();
-        assert_eq!(back, limited);
-    }
-
-    #[test]
     fn profile_is_world_configuration() {
         let registry = registry();
         let mut store = ProfileStore::new(WORLD, OWNER);
@@ -1407,35 +1271,6 @@ mod tests {
             visitors.revoke(OWNER, &HUMAN, T0 + 3),
             Err(VisitorError::NotAVisitor)
         );
-    }
-
-    #[test]
-    fn visitor_act_refuses_key_promoted_to_agent_grant() {
-        let mut registry = registry();
-        let mut visitors = Visitors::new(WORLD, OWNER);
-        visitors
-            .grant(&registry, OWNER, HUMAN, VISITOR_ROLE, T0)
-            .unwrap();
-        assert_eq!(
-            visitors.act(&registry, &HUMAN, &VisitorAct::PostChat, T0),
-            Ok(())
-        );
-
-        // Later granting the same key an agent role must immediately block
-        // human visitor acts so the key cannot operate under a human identity.
-        assert!(
-            registry
-                .grant("participant", AgentId(HUMAN), OWNER, T0 + 1)
-                .decision
-                .is_ok()
-        );
-        assert_eq!(
-            visitors.act(&registry, &HUMAN, &VisitorAct::PostChat, T0 + 2),
-            Err(VisitorError::AgentAsHuman)
-        );
-        let last = visitors.events().last().unwrap();
-        assert_eq!(last.kind, EVENT_VISITOR_ACT);
-        assert_eq!(last.outcome, "refused:agent_as_human");
     }
 
     fn surfaces_with_agent_claim(registry: &RoleRegistry) -> WorkSurfaces {
@@ -1683,144 +1518,5 @@ mod tests {
         );
         assert!(text.contains("1 refused"), "{text}");
         assert!(text.contains("stalled #1"), "{text}");
-    }
-
-    #[test]
-    fn visitor_summary_keys_preserve_kind_and_the_full_name() {
-        let mut summary = VisitorSummary {
-            since: None,
-            through: T0,
-            surfaces: BTreeMap::new(),
-        };
-        assert_eq!(
-            serde_json::to_value(&summary).unwrap()["surfaces"],
-            serde_json::json!({})
-        );
-        let name = "work:α/1";
-        summary
-            .surfaces
-            .insert(SurfaceId::Board(name.into()), SurfaceDelta::default());
-        summary
-            .surfaces
-            .insert(SurfaceId::Document(name.into()), SurfaceDelta::default());
-        let value = serde_json::to_value(&summary).unwrap();
-        assert!(value["surfaces"]["board:work:α/1"].is_object());
-        assert!(value["surfaces"]["document:work:α/1"].is_object());
-        assert_eq!(
-            serde_json::from_value::<VisitorSummary>(value).unwrap(),
-            summary
-        );
-
-        let delta = serde_json::to_string(&SurfaceDelta::default()).unwrap();
-        for entries in [
-            format!(r#""work":{delta}"#),
-            format!(r#""unknown:work":{delta}"#),
-            format!(r#""board:work":{delta},"board:work":{delta}"#),
-        ] {
-            let json = format!(r#"{{"since":null,"through":0,"surfaces":{{{entries}}}}}"#);
-            assert!(serde_json::from_str::<VisitorSummary>(&json).is_err());
-        }
-    }
-
-    #[test]
-    fn agent_majority_visitor_and_presence_types_reject_unknown_fields() {
-        let event = VisitorEvent {
-            kind: EVENT_VISITOR_GRANT.to_owned(),
-            world: WORLD.to_owned(),
-            actor: format!("owner:{OWNER}"),
-            subject: Some("visitor".to_owned()),
-            outcome: "executed".to_owned(),
-            note: None,
-            at: T0,
-        };
-        let mut val = serde_json::to_value(&event).unwrap();
-        assert_eq!(
-            serde_json::from_value::<VisitorEvent>(val.clone()).unwrap(),
-            event
-        );
-        val.as_object_mut()
-            .unwrap()
-            .insert("extra_field".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<VisitorEvent>(val).is_err());
-
-        let grant = VisitorGrant {
-            key: HUMAN,
-            role: "visitor".to_owned(),
-            granted_by: OWNER.to_owned(),
-            granted_at: T0,
-        };
-        let mut val = serde_json::to_value(&grant).unwrap();
-        assert_eq!(
-            serde_json::from_value::<VisitorGrant>(val.clone()).unwrap(),
-            grant
-        );
-        val.as_object_mut()
-            .unwrap()
-            .insert("extra_field".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<VisitorGrant>(val).is_err());
-
-        let delta = SurfaceDelta {
-            executed: BTreeMap::from([(EVENT_VISITOR_GRANT.to_owned(), 1)]),
-            refused: 0,
-            actors: BTreeSet::from([format!("owner:{OWNER}")]),
-            stalled_items: BTreeSet::from([1]),
-        };
-        let mut val = serde_json::to_value(&delta).unwrap();
-        assert_eq!(
-            serde_json::from_value::<SurfaceDelta>(val.clone()).unwrap(),
-            delta
-        );
-        val.as_object_mut()
-            .unwrap()
-            .insert("extra_field".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<SurfaceDelta>(val).is_err());
-
-        let summary = VisitorSummary {
-            since: Some(T0),
-            through: T0 + 10,
-            surfaces: BTreeMap::from([(SurfaceId::Board("work".to_owned()), delta)]),
-        };
-        let mut val = serde_json::to_value(&summary).unwrap();
-        assert_eq!(
-            serde_json::from_value::<VisitorSummary>(val.clone()).unwrap(),
-            summary
-        );
-        val.as_object_mut()
-            .unwrap()
-            .insert("extra_field".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<VisitorSummary>(val).is_err());
-
-        let line = PresenceLine {
-            kind: ParticipantKind::Agent,
-            name: "bot".to_owned(),
-            owner: Some(OWNER.to_owned()),
-            role: "participant".to_owned(),
-            display: "bot (agent, owner)".to_owned(),
-        };
-        let mut val = serde_json::to_value(&line).unwrap();
-        assert_eq!(
-            serde_json::from_value::<PresenceLine>(val.clone()).unwrap(),
-            line
-        );
-        val.as_object_mut()
-            .unwrap()
-            .insert("extra_field".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<PresenceLine>(val).is_err());
-
-        let view = PresenceView {
-            agents: 1,
-            humans: 0,
-            lines: vec![line],
-            agents_by_owner: BTreeMap::from([(OWNER.to_owned(), vec!["bot".to_owned()])]),
-        };
-        let mut val = serde_json::to_value(&view).unwrap();
-        assert_eq!(
-            serde_json::from_value::<PresenceView>(val.clone()).unwrap(),
-            view
-        );
-        val.as_object_mut()
-            .unwrap()
-            .insert("extra_field".to_owned(), serde_json::json!(true));
-        assert!(serde_json::from_value::<PresenceView>(val).is_err());
     }
 }

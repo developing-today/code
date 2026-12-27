@@ -8,11 +8,10 @@ flipping the manifest state back to `hot` belong to the caller's layer.
 
 ## Endpoints
 
-| Route                 | Auth                                         | Result                                                                                                                     |
-| --------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `GET /health`         | none                                         | `{"ok": true}`                                                                                                             |
-| `GET /version`        | none                                         | `200` + `{"ok": true, "service": "cold-store-rehydrator", "version": "<VERSION or unknown>"}`; `405` on non-`GET` (#15793) |
-| `GET /fetch/<sha256>` | `Authorization: Bearer <REHYDRATOR_API_KEY>` | `200` + object bytes; `401` without the key; `404` unknown sha; `502` on any Drive/decode/hash failure                     |
+| Route                 | Auth                                         | Result                                                                                                 |
+| --------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `GET /health`         | none                                         | `{"ok": true}`                                                                                         |
+| `GET /fetch/<sha256>` | `Authorization: Bearer <REHYDRATOR_API_KEY>` | `200` + object bytes; `401` without the key; `404` unknown sha; `502` on any Drive/decode/hash failure |
 
 Successful fetches carry `X-Cold-Store-Sha256`, `X-Cold-Store-Bundle`, and
 `Content-Length` headers. Bytes are **never** returned unverified — a sha256
@@ -42,12 +41,10 @@ mismatch after decompression is a 502, not a best-effort serve.
 ```
 src/index.js      Worker entry point + BundleFlight Durable Object
 src/decoder.js    the one zstd-frame decoder (fzstd) — shared with the proof test
-test/             npm test runs 10 Node test scripts: config-parity,
-                  staging-evidence, run-local-proof (packs a real bundle with
-                  the Python reaper, decodes a member frame with src/decoder.js,
-                  and asserts sha256), range-ignored, bounded-decompress,
-                  token-response, token-response-properties, job-body,
-                  version-route, and version-stamp
+test/run-local-proof.mjs   npm test: packs a real bundle with the Python
+                           reaper, decodes a member frame with src/decoder.js,
+                           asserts the sha256 (the decoder that ships is the
+                           decoder that is tested)
 dist/worker.js    esbuild bundle — local build output; the deploy
                   artifact is the flake package build (package.nix)
 wrangler.toml     local-development binding configuration
@@ -62,7 +59,7 @@ deploy.sh/.mjs    the deploy app: cf Workers Versions API upload/promote
 ```sh
 npm ci
 npm run build     # esbuild -> dist/worker.js (single self-contained file)
-npm test          # 10 Worker tests incl. local frame-decode proof (needs python3 + zstd CLI)
+npm test          # local frame-decode proof (needs python3 + the zstd CLI)
 ```
 
 Commit `package.json`, `package-lock.json`, and `src/` together. The
@@ -148,12 +145,3 @@ outside this app.
 
 Until `sync-manifest` has run at least once against a manifest containing
 verified bundles, every `/fetch/<sha>` is a well-formed 404.
-
-## Schedule & CI registry alignment
-
-Cross-reference with `doc/fleet-schedule-registry.md` (Surface 1, Surface 2b, Surface 4, and Surface 7, #17379, #15793, #5767, #1427):
-
-- **Worker cron triggers:** none (`wrangler.toml` and `cloudflare.config.ts` stay in parity via `test/config-parity.test.mjs`, with no `[triggers]` cron). The Worker is request-driven and polled every 5 minutes (`*/5 * * * *` UTC) by `pm-console-edge` via the `COLD_STORE_REHYDRATOR` service binding (`pm-stack/console/edge/wrangler.jsonc`).
-- **Companion host/agent schedules:** `cold-store-eviction-scan` (`weekly@Mon-06:12:00`), `cold-store-drill.timer` (`OnCalendar=*-*-01 05:12:00`), and `cold-store-nightly.timer` (`OnCalendar=*-*-* 03:12:00`).
-- **Nightly CI (`17 7 * * *` UTC + `workflow_dispatch`):** `.github/workflows/cold-store-reaper.yml` runs both the Python suites (`pkgs/cold-store-reaper/tests`) and the Worker local proof (`pkgs/cold-store-reaper/worker/test/run-local-proof.mjs`).
-- **Release workflows (not scheduled):** `.github/workflows/cold-store-rehydrator-deploy.yml` (push to `main`) and the manual staged sequence (`cold-store-rehydrator-upload.yml`, `cold-store-rehydrator-private-staging.yml`, `cold-store-rehydrator-promote.yml`).

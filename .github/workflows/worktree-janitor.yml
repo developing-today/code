@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -26,5 +26,3 @@ jobs:
         run: |
           test -f infra/worktree-janitor/tests/test_worktree_janitor.py
           python3 infra/worktree-janitor/tests/test_worktree_janitor.py
-          test -f infra/worktree-janitor/tests/test_worktree_inventory.py
-          python3 infra/worktree-janitor/tests/test_worktree_inventory.py

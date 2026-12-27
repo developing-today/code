@@ -48,15 +48,14 @@
     ];
     environment = {
       PORT = "4801"; # PORT_QUEUE_BROKER, pkgs/fleet/crates/fleet-config
-      # "turso" names the Hrana transport. Keep the D1 gateway explicit
-      # even when rolling back to a package with a legacy default (#22556).
+      # Live since the Turso cutover (#6741): matches the
+      # 30-turso-queue.conf drop-in the running unit carries.
       QUEUE_BROKER_BACKEND = "turso";
-      QUEUE_BROKER_TURSO_URL = "https://d1-gateway.developing-today.workers.dev/db/fleet-queue";
     };
     # Names only — values are resolved by the secrets broker at
     # activation time (later slice); a definition never carries a value.
     secrets = [
-      "turso.fleet-queue-rw-token" # D1 gateway credential, legacy name
+      "turso.fleet-queue-rw-token" # the Turso backend token, by name
     ];
     user = "user";
     ports = [ 4801 ];

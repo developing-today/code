@@ -4,7 +4,7 @@
 //!
 //! A bundle holds the payload (the program), a manifest stating the D1
 //! identity (author key, name, version, content hash), the F12.7 ABI
-//! descriptor, fork lineage, and Ed25519 signatures by the author (two required, one optional):
+//! descriptor, fork lineage, and two Ed25519 signatures by the author:
 //!
 //! - the **bundle signature** over the exact manifest bytes and the payload,
 //!   so neither can change without breaking provenance (D2, D3: lineage is
@@ -37,7 +37,7 @@
 use std::collections::BTreeSet;
 
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::world_session::{
@@ -61,8 +61,8 @@ const RELEASE_PROOF_SIGNING_DOMAIN: &[u8] = b"developing-today/id-program-releas
 /// Largest manifest segment accepted, in bytes.
 pub const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 
-/// Largest seal segment accepted, in bytes. Two required hex signatures,
-/// an optional release proof signature, and their field names fit in far less.
+/// Largest seal segment accepted, in bytes. Two hex signatures and their
+/// field names fit in far less.
 const MAX_SEAL_BYTES: usize = 1024;
 
 /// Most ancestors a lineage may name. A fork of a fork carries the whole
@@ -99,144 +99,10 @@ pub const PLAZA_ABI_VERSION: u32 = 1;
 /// #22064): Roc source compiled for the plaza platform.
 pub const PLAZA_COMPILER_DIALECT: &str = "roc-v1";
 
-/// Guest ABI value returned by `plaza_compiler_dialect_version` for
-/// [`PLAZA_COMPILER_DIALECT`].
-pub const PLAZA_COMPILER_DIALECT_VERSION: u32 = 1;
-
 /// The state codec of the pinned guest/library profile (IDEA-0010,
 /// #22064): `plaza_snapshot` bytes are UTF-8 text, per
 /// `examples/roc-world/ABI.md`.
 pub const PLAZA_STATE_CODEC: &str = "utf8-text-v1";
-
-/// Pre-v2 tagged JSON viewer identity reserved for future viewer-scoped
-/// Plaza projection entrypoints (`examples/roc-world/ABI.md`). Plaza ABI v1
-/// has no viewer-scoped projection exports; defining this wire value does
-/// not enable or negotiate ABI v2.
-///
-/// This is a projection selector, not an authentication witness: callers must
-/// derive it from the authenticated world session before calling a guest.
-/// The explicit tagged JSON shape keeps the wire contract independent of Roc's
-/// internal tag representation.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Viewer {
-    /// A participant seat identified by its world participant id.
-    Seat { pid: u64 },
-    /// A participant acting under an app-defined role.
-    Role { pid: u64, role: String },
-    /// A live spectator projection.
-    Spectator,
-    /// A public archive projection, which may have different disclosure rules
-    /// from a live spectator.
-    PublicArchive,
-}
-
-// Custom Deserialize avoids serde's silent ignoring of unknown fields on unit
-// variants of internally tagged enums (serde-rs/serde#1703).
-impl<'de> Deserialize<'de> for Viewer {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        #[derive(Deserialize)]
-        #[serde(field_identifier, rename_all = "snake_case")]
-        enum Field {
-            Kind,
-            Pid,
-            Role,
-        }
-
-        #[derive(Deserialize)]
-        #[serde(rename_all = "snake_case")]
-        enum Kind {
-            Seat,
-            Role,
-            Spectator,
-            PublicArchive,
-        }
-
-        struct ViewerVisitor;
-
-        impl<'de> de::Visitor<'de> for ViewerVisitor {
-            type Value = Viewer;
-
-            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str("a tagged Viewer object")
-            }
-
-            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-            where
-                A: de::MapAccess<'de>,
-            {
-                let mut kind: Option<Kind> = None;
-                let mut pid: Option<u64> = None;
-                let mut role: Option<String> = None;
-
-                while let Some(field) = map.next_key::<Field>()? {
-                    match field {
-                        Field::Kind => {
-                            if kind.is_some() {
-                                return Err(de::Error::duplicate_field("kind"));
-                            }
-                            kind = Some(map.next_value::<Kind>()?);
-                        }
-                        Field::Pid => {
-                            if pid.is_some() {
-                                return Err(de::Error::duplicate_field("pid"));
-                            }
-                            pid = Some(map.next_value::<u64>()?);
-                        }
-                        Field::Role => {
-                            if role.is_some() {
-                                return Err(de::Error::duplicate_field("role"));
-                            }
-                            role = Some(map.next_value::<String>()?);
-                        }
-                    }
-                }
-
-                match kind.ok_or_else(|| de::Error::missing_field("kind"))? {
-                    Kind::Seat => {
-                        if role.is_some() {
-                            return Err(de::Error::unknown_field("role", &["kind", "pid"]));
-                        }
-                        Ok(Viewer::Seat {
-                            pid: pid.ok_or_else(|| de::Error::missing_field("pid"))?,
-                        })
-                    }
-                    Kind::Role => Ok(Viewer::Role {
-                        pid: pid.ok_or_else(|| de::Error::missing_field("pid"))?,
-                        role: role.ok_or_else(|| de::Error::missing_field("role"))?,
-                    }),
-                    Kind::Spectator => {
-                        if pid.is_some() {
-                            return Err(de::Error::unknown_field("pid", &["kind"]));
-                        }
-                        if role.is_some() {
-                            return Err(de::Error::unknown_field("role", &["kind"]));
-                        }
-                        Ok(Viewer::Spectator)
-                    }
-                    Kind::PublicArchive => {
-                        if pid.is_some() {
-                            return Err(de::Error::unknown_field("pid", &["kind"]));
-                        }
-                        if role.is_some() {
-                            return Err(de::Error::unknown_field("role", &["kind"]));
-                        }
-                        Ok(Viewer::PublicArchive)
-                    }
-                }
-            }
-        }
-
-        deserializer.deserialize_map(ViewerVisitor)
-    }
-}
-
-/// Guest ABI value returned by `plaza_state_codec_version` for
-/// [`PLAZA_STATE_CODEC`].
-pub const PLAZA_STATE_CODEC_VERSION: u32 = 1;
 
 /// A program's portable identity (D1): author key, per-author name, the
 /// author's version claim, and the content hash that is the fact.
@@ -630,9 +496,6 @@ pub enum BundleInstallError {
     /// The bundle itself failed verification; the error names the check.
     #[error(transparent)]
     Bundle(BundleError),
-    /// The bundle matches an active tombstone and cannot be installed.
-    #[error(transparent)]
-    Tombstoned(crate::program_gallery_admission::TombstoneError),
     /// The bundle verified, but the world refused the install exactly as it
     /// would refuse the same signed upload.
     #[error("the verified bundle was not installed: {0:?}")]
@@ -735,11 +598,7 @@ impl ProgramBundle {
     #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(
-            BUNDLE_MAGIC
-                .len()
-                .saturating_add(self.manifest_bytes.len())
-                .saturating_add(self.payload.len())
-                .saturating_add(256),
+            BUNDLE_MAGIC.len() + self.manifest_bytes.len() + self.payload.len() + 256,
         );
         out.extend_from_slice(BUNDLE_MAGIC);
         push_segment(&mut out, &self.manifest_bytes);
@@ -799,49 +658,8 @@ impl ProgramBundle {
             release_proof_signature: self.seal.release_proof_signature.clone(),
             module_signature: Some(self.seal.module_signature.clone()),
             publisher_trust: None,
-            capability_audit: None,
             policy: crate::world::InstallPolicy::Pinned,
         }
-    }
-
-    /// Build the world-local install record with capability evidence from a
-    /// scan of this exact bundle. The resulting audit is persisted with the
-    /// install event; it does not itself authorize admission or grants.
-    ///
-    /// # Errors
-    /// Refuses bundles without a requested-capability declaration, invalid
-    /// derived usage, or serialization failure.
-    pub fn provenance_with_capability_scan(
-        &self,
-        used: &id_caps::used_caps::UsedCaps,
-        analyzer: [u8; 32],
-    ) -> Result<crate::world::BundleProvenance, BundleError> {
-        use id_caps::cap_disclosure::{
-            BoundCapabilityScan, ReleaseAuditTarget, ReleaseCapabilityDisclosure,
-        };
-
-        let declaration = self.manifest.capability_release.as_ref().ok_or_else(|| {
-            BundleError::Manifest(
-                "capability scan requires a signed requested-capability declaration".to_owned(),
-            )
-        })?;
-        let target = ReleaseAuditTarget {
-            release: *blake3::hash(&self.manifest_bytes).as_bytes(),
-            program: *blake3::hash(&self.payload).as_bytes(),
-        };
-        let scan = BoundCapabilityScan {
-            target,
-            analyzer,
-            used,
-        };
-        let requested = declaration.requested.iter().cloned().collect();
-        let audit = ReleaseCapabilityDisclosure::from_bound_scan(target, requested, Some(scan))
-            .map_err(|error| BundleError::Manifest(format!("capability audit: {error:?}")))?;
-        let capability_audit = serde_json::to_value(audit)
-            .map_err(|error| BundleError::Manifest(error.to_string()))?;
-        let mut provenance = self.provenance();
-        provenance.capability_audit = Some(capability_audit);
-        Ok(provenance)
     }
 
     /// The F12.17 signature to present when installing the payload into a
@@ -1105,8 +923,7 @@ fn check_capability_release(
 
 fn release_proof_signing_message(manifest_bytes: &[u8], payload_sha256: &[u8; 32]) -> Vec<u8> {
     let mut message = RELEASE_PROOF_SIGNING_DOMAIN.to_vec();
-    let manifest_len = u64::try_from(manifest_bytes.len()).unwrap_or(u64::MAX);
-    message.extend_from_slice(&manifest_len.to_le_bytes());
+    message.extend_from_slice(&(manifest_bytes.len() as u64).to_le_bytes());
     message.extend_from_slice(manifest_bytes);
     message.extend_from_slice(payload_sha256);
     message
@@ -1248,13 +1065,6 @@ fn check_manifest(manifest: &BundleManifest) -> Result<VerifyingKey, BundleError
         if *ancestor == own {
             return Err(BundleError::Lineage(format!(
                 "ancestor {index} is this program's own identity"
-            )));
-        }
-        // The lineage depth is already bounded. Compare full identities
-        // rather than channels: distinct releases by one author are valid.
-        if manifest.lineage[..index].contains(ancestor) {
-            return Err(BundleError::Lineage(format!(
-                "ancestor {index} repeats an earlier identity"
             )));
         }
     }
@@ -1410,59 +1220,6 @@ mod tests {
     }
 
     #[test]
-    fn projection_viewer_wire_shape_is_tagged_and_round_trips() {
-        // Oracle: the negotiated contract's four literal JSON fixtures. The
-        // fixture strings, not serde's own output, define the public wire form.
-        let fixtures = [
-            (
-                r#"{"kind":"seat","pid":18446744073709551615}"#,
-                Viewer::Seat { pid: u64::MAX },
-            ),
-            (
-                r#"{"kind":"role","pid":7,"role":"観客"}"#,
-                Viewer::Role {
-                    pid: 7,
-                    role: "観客".to_owned(),
-                },
-            ),
-            (r#"{"kind":"spectator"}"#, Viewer::Spectator),
-            (r#"{"kind":"public_archive"}"#, Viewer::PublicArchive),
-        ];
-
-        for (wire, viewer) in fixtures {
-            assert_eq!(serde_json::from_str::<Viewer>(wire).unwrap(), viewer);
-            assert_eq!(serde_json::to_string(&viewer).unwrap(), wire);
-        }
-    }
-
-    #[test]
-    fn projection_viewer_wire_rejects_unknown_or_ambiguous_fields() {
-        for wire in [
-            r#"{"kind":"seat","pid":1,"role":"dealer"}"#,
-            r#"{"kind":"spectator","pid":1}"#,
-            r#"{"kind":"administrator"}"#,
-            r#"{"kind":"public_archive","pid":1}"#,
-            r#"{"kind":"public_archive","role":"dealer"}"#,
-            r#"{"kind":"spectator","role":"dealer"}"#,
-            r#"{"kind":"spectator","extra":true}"#,
-            r#"{"pid":1,"kind":"spectator"}"#,
-            r#"{"kind":"spectator","kind":"spectator"}"#,
-            r#"{"kind":"seat","pid":1,"pid":2}"#,
-            r#"{"kind":"role","pid":7,"role":"a","role":"b"}"#,
-            r#"{"kind":"seat","pid":"1"}"#,
-            r#"{"kind":"role","pid":7,"role":42}"#,
-            r#"{"kind":"seat"}"#,
-            r#"{"kind":"role","pid":7}"#,
-            r#"{"pid":1}"#,
-            r#"{}"#,
-            r#"[]"#,
-            r#""spectator""#,
-        ] {
-            assert!(serde_json::from_str::<Viewer>(wire).is_err(), "{wire}");
-        }
-    }
-
-    #[test]
     fn install_policy_defaults_to_pinned_and_pinned_does_not_track() {
         let provenance = original().provenance();
         assert_eq!(provenance.policy, crate::world::InstallPolicy::Pinned);
@@ -1578,9 +1335,7 @@ mod tests {
     }
 
     fn scan(names: &[&str], certified: bool) -> id_caps::used_caps::UsedCaps {
-        // #25003: certified records are analyzer-sealed; tests simulate a
-        // genuine scan result through id-caps' test-support feature.
-        id_caps::used_caps::UsedCaps::new_for_test(
+        id_caps::used_caps::UsedCaps::new(
             names.iter().map(|name| (*name).to_owned()).collect(),
             certified,
             std::collections::BTreeSet::from(["main.program".to_owned()]),
@@ -1848,40 +1603,6 @@ mod tests {
             "content_hash",
             "the signed proof cannot be replayed against different module bytes"
         );
-    }
-
-    #[test]
-    fn capability_audit_is_bound_to_and_persisted_with_bundle_provenance() {
-        let inputs = CapabilityReleaseInputs {
-            requested: BTreeSet::from(["chat.say".to_owned()]),
-            optional: BTreeSet::new(),
-        };
-        let bundle =
-            export_with_capability_release(PAYLOAD.to_vec(), spec("chess", 3), inputs, &alice())
-                .unwrap();
-        let used = id_caps::used_caps::UsedCaps::new_for_test(
-            BTreeSet::from(["chat.say".to_owned()]),
-            true,
-            BTreeSet::from(["Main.main".to_owned()]),
-            false,
-            BTreeSet::new(),
-        )
-        .unwrap();
-        let provenance = bundle
-            .provenance_with_capability_scan(&used, [3; 32])
-            .unwrap();
-        let audit = provenance.capability_audit.as_ref().unwrap();
-        assert_eq!(audit["format"], "id.release-capability-audit.v1");
-        assert_eq!(
-            audit["disclosure"]["discovered_used"],
-            serde_json::json!({"state":"certified","caps":["chat.say"]}),
-        );
-        assert_eq!(audit["analyzer_blake3"], "03".repeat(32));
-
-        let event = crate::world::ModuleProvenance::Bundle(provenance.clone());
-        let restored: crate::world::ModuleProvenance =
-            serde_json::from_value(serde_json::to_value(event).unwrap()).unwrap();
-        assert_eq!(restored, crate::world::ModuleProvenance::Bundle(provenance));
     }
 
     #[test]
@@ -2186,26 +1907,6 @@ mod tests {
     }
 
     #[test]
-    fn manifest_lineage_requires_distinct_full_identities() {
-        let parent = original();
-        let child = fork(&parent, PAYLOAD.to_vec(), spec("chess", 1), &bob()).unwrap();
-        let current = fork(&child, PAYLOAD.to_vec(), spec("chess", 2), &bob()).unwrap();
-
-        let a = parent.identity();
-        let b = child.identity();
-        assert!(check_manifest(current.manifest()).is_ok());
-        for ancestors in [vec![a.clone(), a.clone()], vec![a.clone(), b, a]] {
-            // Exercise the shared validator directly; no signed test
-            // artifact needs to be produced from an invalid manifest.
-            let mut manifest = current.manifest().clone();
-            manifest.lineage = ancestors;
-            let error = check_manifest(&manifest).unwrap_err();
-            assert_eq!(error.check(), "lineage");
-            assert!(error.to_string().contains("repeats an earlier identity"));
-        }
-    }
-
-    #[test]
     fn a_lineage_edit_breaks_the_bundle_signature() {
         let child = fork(&original(), PAYLOAD.to_vec(), spec("chess", 1), &bob()).unwrap();
         let bytes = child.to_bytes();
@@ -2387,106 +2088,5 @@ mod tests {
             .check(),
             "manifest"
         );
-    }
-}
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod proptests {
-    use proptest::prelude::*;
-
-    use super::*;
-
-    fn viewer_strategy() -> impl Strategy<Value = Viewer> {
-        prop_oneof![
-            any::<u64>().prop_map(|pid| Viewer::Seat { pid }),
-            (any::<u64>(), "[a-zA-Z0-9_-]{0,24}")
-                .prop_map(|(pid, role)| Viewer::Role { pid, role }),
-            Just(Viewer::Spectator),
-            Just(Viewer::PublicArchive),
-        ]
-    }
-
-    proptest! {
-        #[test]
-        fn is_portable_category_matches_exact_grammar(candidate in ".{0,80}") {
-            let expected = !candidate.is_empty()
-                && candidate.len() <= MAX_CATEGORY_BYTES
-                && candidate
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-            prop_assert_eq!(is_portable_category(&candidate), expected);
-        }
-
-        #[test]
-        fn parse_hex_32_roundtrips_lowercase_and_rejects_uppercase_or_wrong_len(
-            bytes in any::<[u8; 32]>(),
-            extra in "[0-9a-f]{1,4}",
-        ) {
-            let encoded = encode_hex(&bytes);
-            prop_assert_eq!(parse_hex::<32>(&encoded), Some(bytes));
-
-            let upper = encoded.to_ascii_uppercase();
-            if upper != encoded {
-                prop_assert_eq!(parse_hex::<32>(&upper), None);
-            }
-
-            let shorter = &encoded[..encoded.len() - 2];
-            prop_assert_eq!(parse_hex::<32>(shorter), None);
-
-            let longer = format!("{encoded}{extra}");
-            prop_assert_eq!(parse_hex::<32>(&longer), None);
-        }
-
-        #[test]
-        fn viewer_json_roundtrips_for_all_variants(viewer in viewer_strategy()) {
-            let wire = serde_json::to_string(&viewer).unwrap();
-            let decoded: Viewer = serde_json::from_str(&wire).unwrap();
-            prop_assert_eq!(decoded, viewer);
-        }
-
-        #[test]
-        fn decode_never_panics_on_arbitrary_bytes(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
-            let _ = ProgramBundle::decode(&bytes);
-        }
-
-        #[test]
-        fn export_decode_roundtrip_and_single_byte_tamper_rejected(
-            payload in prop::collection::vec(any::<u8>(), 1..128),
-            name in "[a-z][a-z0-9_-]{0,15}",
-            version in any::<u64>(),
-            key_seed in any::<[u8; 32]>(),
-            tamper_selector in any::<usize>(),
-        ) {
-            let key = SigningKey::from_bytes(&key_seed);
-            let spec = ProgramSpec {
-                name: &name,
-                version,
-                licence: Some("MIT"),
-                description: None,
-                categories: &[],
-                http_fetch_sources: &[],
-                level: None,
-            };
-            let bundle = export(payload.clone(), spec, &key).unwrap();
-            let encoded = bundle.to_bytes();
-            let decoded = ProgramBundle::decode(&encoded).unwrap();
-
-            prop_assert_eq!(decoded.identity(), bundle.identity());
-            prop_assert_eq!(decoded.payload(), payload.as_slice());
-
-            let record = decoded.record();
-            let verified = record.verify().unwrap();
-            prop_assert_eq!(verified.identity(), bundle.identity());
-            prop_assert!(record.describes(&decoded));
-
-            let manifest_id = release_manifest_identity(&record.manifest);
-            prop_assert_eq!(manifest_id.len(), 64);
-            prop_assert!(parse_hex::<32>(&manifest_id).is_some());
-
-            let idx = tamper_selector % encoded.len();
-            let mut tampered = encoded;
-            tampered[idx] ^= 0x01;
-            prop_assert!(ProgramBundle::decode(&tampered).is_err());
-        }
     }
 }

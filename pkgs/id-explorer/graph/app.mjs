@@ -1,5 +1,4 @@
 import { MAX_PACK, descriptor, digest, merge, pack, unpack } from "./pack.mjs";
-import { conversationURL, discussionURL } from "../community/discussion.mjs";
 import { hasOverride } from "../community/target.mjs";
 import { publicHost, loadPack, publishPack } from "./remote.mjs";
 
@@ -10,8 +9,6 @@ let state = blank();
 let selected;
 let busy = false;
 let dirty = false;
-// Local IDs stay private even when a public collection is in the same tab.
-const published = new Set();
 
 function status(message, error = false) {
   $("status").textContent = message;
@@ -182,11 +179,6 @@ function inspect(obj, links, properties) {
   }
   const ids = $("ids");
   ids.replaceChildren("Object ID", el("code", selected));
-  if (publicEnabled() && published.has(selected)) {
-    const discuss = el("a","Discuss this object ↗");
-    discuss.href = discussionURL(selected);
-    ids.append(discuss);
-  }
   if (obj.hash) ids.append("Content ID", el("code", obj.hash));
   for (const source of obj.sources || []) ids.append("Source", el("code", source));
   $("properties").replaceChildren();
@@ -375,45 +367,6 @@ function publicEnabled() {
   return publicHost(url) && !hasOverride(url.searchParams);
 }
 
-// Storage mode and account status are independent. Opening a local graph
-// must never send its title, IDs, file contents or URL to the profile API.
-if (document.body.hasAttribute("data-people") && !hasOverride(new URL(location.href).searchParams)) {
-  const statusBar=el("div","");
-  statusBar.className="graph-account";
-  document.querySelector("header").after(statusBar);
-  let epoch=0;
-  async function account() {
-    const request=++epoch;
-    const action=el("a","App account");
-    action.href="/try/store/?account=1";
-    statusBar.replaceChildren(el("span","Checking sign-in…"),action);
-    try {
-      const res=await fetch("/try/player/profile",{cache:"no-store",referrerPolicy:"no-referrer"});
-      if (!res.ok) throw Error();
-      const {id}=await res.json();
-      if (request!==epoch) return;
-      if (id===null) {
-        action.textContent="Sign in";
-        statusBar.replaceChildren(el("span","Signed out"),action);
-      } else if (/^u-[a-f0-9]{64}$/.test(id)) {
-        const {personBadge}=await import("../community/people.mjs");
-        if (request!==epoch) return;
-        action.href="/try/community/";
-        action.textContent="Profile & links";
-        statusBar.replaceChildren(el("span","Signed in"),personBadge(id,id),action);
-      } else throw Error();
-    } catch {
-      if(request!==epoch)return;
-      const retry=el("button","Check again");
-      retry.onclick=account;
-      statusBar.replaceChildren(el("span","Sign-in unavailable"),retry,action);
-    }
-  }
-  account();
-  document.addEventListener("visibilitychange",()=>{if(!document.hidden)account();});
-  window.addEventListener("pageshow",e=>{if(e.persisted)account();});
-}
-
 if (publicEnabled()) {
   $("public").hidden = false;
   const shared = new URL(location.href).searchParams.get("pack");
@@ -427,7 +380,6 @@ if (publicEnabled()) {
       if (!publicEnabled()) return;
       status("Fetching and verifying the collection…");
       const delta = await loadPack($("root").value.trim(), $("hydrate").checked);
-      for (const id of delta.objects.keys()) published.add(id);
       commit(delta, null, "Public collection verified and merged. Local changes stay in this tab.");
     });
   };
@@ -442,8 +394,6 @@ if (publicEnabled()) {
     $("permalink").hidden = true;
     status("Publishing the collection…");
     const root = await publishPack(state, full);
-    for (const id of state.objects.keys()) published.add(id);
-    render();
     const link = new URL("/try/graph/", location.origin);
     link.searchParams.set("pack", root);
     $("root").value = root;
@@ -452,53 +402,6 @@ if (publicEnabled()) {
     $("permalink").hidden = false;
     status(full ? "Complete collection published." : "References published. No file contents sent.");
   });
-  $("public-search-form").onsubmit = event => {
-    event.preventDefault();
-    const queryText = $("public-search-input").value.trim();
-    const box = $("public-search-results");
-    if (!queryText) {
-      box.replaceChildren();
-      return;
-    }
-    action(async () => {
-      if (!publicEnabled()) return;
-      status("Searching public graph…");
-      const res = await fetch("/try/graph/api?q=" + encodeURIComponent(queryText) + "&limit=12", {
-        cache: "no-store", referrerPolicy: "no-referrer",
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Search failed.");
-      box.replaceChildren();
-      if (!data.items?.length) {
-        box.append(el("p", "No public graph matches."));
-        status("Search finished.");
-        return;
-      }
-      for (const hit of data.items) {
-        const card = el("div", null);
-        const obj = hit.object || {};
-        const heading = obj.kind === "pack" ? "Collection · " + (obj.label || hit.id.slice(-12)) :
-          obj.label || obj.relation || obj.key || hit.id.slice(-12);
-        const btn = selectButton(hit.id, heading, (hit.room ? "#" + hit.room + " · " : "") + (hit.text || obj.note || hit.id.slice(-12)));
-        btn.onclick = () => {
-          if (obj.kind === "pack") {
-            $("root").value = hit.id;
-            action(async () => {
-              status("Fetching and verifying the collection…");
-              const delta = await loadPack(hit.id, $("hydrate").checked);
-              for (const oid of delta.objects.keys()) published.add(oid);
-              commit(delta, null, "Public collection verified and merged.");
-            });
-          } else if (hit.room) {
-            location.assign(conversationURL(hit.room, hit.id, hit.room === "forum"));
-          }
-        };
-        card.append(btn);
-        box.append(card);
-      }
-      status(data.items.length + " public match" + (data.items.length === 1 ? "" : "es") + " found.");
-    });
-  };
 }
 window.addEventListener("beforeunload", event => {
   if (dirty) { event.preventDefault(); event.returnValue = true; }

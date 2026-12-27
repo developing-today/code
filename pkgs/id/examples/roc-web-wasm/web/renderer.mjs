@@ -8,10 +8,6 @@
  * string injection).
  */
 
-// ABI contract (`../ABI.md`, `web_view`/`web_layout`; `../../roc-world/ABI.md`,
-// `plaza_view`/`plaza_layout`): consumes UTF-8 view payloads parsed by
-// `./runtime.mjs` (`parseView`) and caps nested semantic trees at
-// `MAX_SEMANTIC_DEPTH = 64` (matching `RocJson.max_nesting_depth`).
 import { parseView } from "./runtime.mjs";
 
 const MAX_SEMANTIC_DEPTH = 64;
@@ -234,17 +230,11 @@ export function isSafeUrl(url) {
     return !trimmed.startsWith("//") && !trimmed.startsWith("/\\");
   }
   const lower = trimmed.toLowerCase();
-  if (lower.startsWith("https://") || lower.startsWith("http://")) {
-    const rest = trimmed.slice(lower.indexOf("://") + 3);
-    const authority = rest.split(/[/?#]/, 1)[0];
-    return authority.length > 0 && !authority.includes("\\");
-  }
-  if (lower.startsWith("id:")) {
-    const body = trimmed.slice(3);
-    if (!body || body === "//") return false;
-    return !body.startsWith("\\");
-  }
-  return false;
+  return (
+    lower.startsWith("https:") ||
+    lower.startsWith("http:") ||
+    lower.startsWith("id:")
+  );
 }
 
 /**
@@ -497,9 +487,7 @@ export function renderPlainText(container, text, opts = {}) {
   const wrapper = docRef.createElement("div");
   wrapper.className = "plain-view";
 
-  // Tic-Tac-Toe's first line is its board; any lines after it are its
-  // scoreboard and help, kept in the plain text below the grid.
-  const tttMatch = /^([XO-]{9})\s+plays=(\d+)\s+(.*)$/.exec(str.trim().split("\n")[0]);
+  const tttMatch = /^([XO-]{9})\s+plays=(\d+)\s+(.*)$/.exec(str.trim());
   if (tttMatch) {
     const [, board, plays, status] = tttMatch;
     const grid = docRef.createElement("div");
@@ -1788,12 +1776,6 @@ export function renderForm(container, doc, opts = {}) {
  */
 export function renderWidget(container, doc, opts = {}) {
   const docRef = getDoc(container);
-  const active = container.getRootNode?.()?.activeElement ?? docRef.activeElement;
-  const activeId = active?.dataset?.controlId;
-  const preserveButton = active?.tagName === "BUTTON" && activeId &&
-    active.dataset.action && active.parentElement?.className === "world-widget-controls" &&
-    container.contains(active) &&
-    Array.from(active.parentElement.children).filter((child) => child.dataset.controlId === activeId).length === 1;
   const wrapper = docRef.createElement("div");
   wrapper.className = "world-widget";
 
@@ -1868,16 +1850,6 @@ export function renderWidget(container, doc, opts = {}) {
 
   wrapper.append(controlsEl);
   container.replaceChildren(wrapper);
-  if (preserveButton) {
-    const matches = Array.from(controlsEl.children).filter((child) => child.dataset.controlId === activeId);
-    const next = matches[0];
-    // An ID reused for a new action or kind is not the same control.
-    if (matches.length === 1 && next.tagName === "BUTTON" &&
-        next.className === active.className && next.dataset.action === active.dataset.action &&
-        !next.disabled) {
-      next.focus({ preventScroll: true });
-    }
-  }
 }
 
 /**
