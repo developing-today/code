@@ -8,6 +8,7 @@ import { classes, generate } from "./generate.mjs";
 import { integratedClasses, generateIntegrated, simulateIntegrated } from "./integrated.mjs";
 import { simulateLedger } from "./ledger-adapter.mjs";
 import { identity, readCorpus } from "./promote.mjs";
+import { measuredCase } from "./signed-cases.mjs";
 import { simulate } from "./simulate.mjs";
 
 export { identity, readCorpus };
@@ -46,10 +47,31 @@ function observedException(error) {
   return { threw: errors.has(error?.name) ? error.name : "Error" };
 }
 
-export function run({
+// The ordinary model and fault-injection probes stay synchronous. The
+// measured runner must also service signed rows on corpus replay.
+export function run(options = {}) {
+  const result = experiment(options, false).next();
+  if (!result.done) throw Error("signed host required for payment replay");
+  return result.value;
+}
+
+export async function runSigned(options, host) {
+  if (options.backend !== "integrated" || typeof host !== "function") throw Error("missing signed host");
+  const work = experiment(options, true);
+  let result = work.next();
+  while (!result.done) {
+    let observed;
+    try { observed = await host(result.value); }
+    catch (error) { observed = observedException(error); }
+    result = work.next(observed ?? { missing: true });
+  }
+  return result.value;
+}
+
+function* experiment({
   execute, backend = "model", corpus, seed = 32587, count = 4096,
   limits = budgets, now = () => performance.now(),
-} = {}) {
+}, signed) {
   if (!backends.includes(backend)) throw Error("unknown payment fuzzer backend");
   const adapter = adapters[backend];
   execute ??= adapter.execute;
@@ -66,15 +88,28 @@ export function run({
   const known = new Set(saved.filter(row => row.status === "unresolved").map(identity));
   const candidates = [], samples = new Map(), violations = [], occurrences = [];
   let failures = 0, example;
-  function check(row) {
+  const signedSamples = new Map();
+  function* check(row) {
     if (!adapter.classes.includes(row.kind)) throw Error("unbudgeted payment class");
     const input = structuredClone(row.input);
+    const sample = input.signed;
+    if (sample) delete input.signed;
     const start = now();
     let actual;
     try {
       actual = execute(input);
     } catch (error) {
       actual = observedException(error);
+    }
+    if (sample) {
+      const scenario = sample.scenario;
+      const before = now();
+      const observed = yield sample;
+      const duration = (now() - before) * 1000;
+      if (!Number.isFinite(duration) || duration < 0) throw Error("invalid signed measurement");
+      if (!signedSamples.has(scenario)) signedSamples.set(scenario, []);
+      signedSamples.get(scenario).push(duration);
+      if (actual && !actual.threw) actual = { ...actual, signed: observed };
     }
     const elapsed = (now() - start) * 1000;
     if (!Number.isFinite(elapsed) || elapsed < 0) throw Error("invalid measurement");
@@ -93,11 +128,12 @@ export function run({
     }
   }
 
-  for (const row of saved) check(row);
+  for (const row of saved) yield* check(row);
   const afterCorpus = now();
   const corpusCpuUs = process.cpuUsage(startCpu);
   const corpusFailures = failures;
-  for (let i = 0; i < count; ++i) check(adapter.generate((seed + i) >>> 0));
+  const generateRow = signed ? measuredCase : adapter.generate;
+  for (let i = 0; i < count; ++i) yield* check(generateRow((seed + i) >>> 0));
   const generatedMs = now() - afterCorpus, corpusMs = afterCorpus - start;
   const cpuUs = process.cpuUsage(startCpu);
   const generatedCpuUs = { user: cpuUs.user - corpusCpuUs.user, system: cpuUs.system - corpusCpuUs.system };
@@ -132,6 +168,8 @@ export function run({
     version: 1, backend, seed, count, saved: saved.length, failures, corpusFailures, systemic,
     candidateCount: systemic ? 0 : candidates.length,
     violations, timingsUs, corpusMs, generatedMs, generatedLimitMs, limits, budgetBreaches,
+    ...(signed && { signedTimingsUs: Object.fromEntries([...signedSamples].map(([kind, values]) =>
+      [kind, distribution(values)])) }),
     // This is a signal for investigation, never an automatic diagnosis.
     corpusGrowthSuspected: budgetBreaches.corpus && !budgetBreaches.generated && !budgetBreaches.classes.length,
     worker: { cores: availableParallelism(), node: process.versions.node,
