@@ -6,6 +6,7 @@
 - **Method**: Derived from `pkgs/id/crates/id-worlds/src/` and `pkgs/id/crates/id-events/src/`, cross-referenced against `pkgs/id/tests/operation-path-inventory.md` (`P-WR-02`, `P-WR-03`) and `pkgs/id/crates/id-store/src/admission.rs`.
 
 > **Status update (2026-12-27 at `2336a378b4`)**: Re-audited against `main` and `pkgs/id/tests/operation-path-inventory.md`:
+>
 > - **`graph_admission.rs` unit tests landed**: `pkgs/id/crates/id-events/src/graph_admission.rs` (218L) now contains a `#[cfg(test)]` module starting at line 154 (superseding the `a403639abd` "No unit tests" note).
 > - **AdmissionPipeline & inventory status unchanged**: `pkgs/id/crates/id-events/src/graph_admission.rs`, `pkgs/id/crates/id-events/src/event_sync.rs`, `pkgs/id/crates/id-worlds/src/world_export.rs`, `pkgs/id/crates/id-worlds/src/world_intent.rs`, and `pkgs/id/crates/id-worlds/src/world/replication_receiver.rs` still do not wire `AdmissionPipeline` and remain outside `operation-path-inventory.md` (which still covers only `P-WR-02` and `P-WR-03` for `id-events` and `id-worlds`).
 

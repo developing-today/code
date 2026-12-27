@@ -2,6 +2,7 @@
 # (`text.EditSpan`, `text.AsciiWords`); declares no `platform` header, host FFI
 # bindings, or `program` record and does not drift from `pkgs/id/examples/roc-world/ABI.md`,
 # `pkgs/id/examples/roc-web-wasm/ABI.md`, or `pkgs/id/examples/roc-stdio/platform.roc`.
+import text.LineWrap
 import text.EditSpan
 import text.AsciiWords
 
@@ -392,3 +393,7 @@ expect {
         }
     }))
 }
+
+expect LineWrap.next_column_after_word(3, 2, 6) == Ok({ wrapped: Bool.False, column: 6 })
+    and LineWrap.next_column_after_word(3, 2, 5) == Ok({ wrapped: Bool.True, column: 2 })
+expect LineWrap.line_count_for_len(5, 0) == Err(ZeroWidth)

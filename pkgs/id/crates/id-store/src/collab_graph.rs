@@ -3,7 +3,7 @@
 //! The host checks note access and the signed note revisions before entering
 //! this store. This database is intentionally separate from whole-node range
 //! sync. It stores exact PM bytes, signed author operations and the host's
-//! order index together. No cursor or roster is part of a document.
+//! order index together. The private session record alone holds its roster.
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -14,10 +14,14 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 mod author;
+mod close;
 mod chunks;
 mod wire;
 pub mod witness;
 pub use author::{Batch, DocumentConflict, Session, SignedBatch};
+pub use close::{ClosedSession, SessionClose, SessionRecord};
+pub use close::access::{AccessChange, AccessEvent, AccessOp};
+pub use close::merge::MergeChange;
 
 const RECORDS: TableDefinition<'static, &'static str, &'static [u8]> =
     TableDefinition::new("collab_records_v1");
@@ -287,6 +291,15 @@ impl DocumentLog {
         pm: &Value, create: Option<&Descriptor>,
         attest: impl FnOnce(&mut Rows<'_>, &Descriptor, &Snapshot, &[u8]) -> Result<()>,
     ) -> Result<Snapshot> {
+        self.save_with_proof(doc, head, parents, through, pm, create, None, attest)
+    }
+
+    fn save_with_proof(
+        &self, doc: &str, head: &str, parents: &[String], through: Option<Through>,
+        pm: &Value, create: Option<&Descriptor>,
+        proof: Option<&[SignedBatch]>,
+        attest: impl FnOnce(&mut Rows<'_>, &Descriptor, &Snapshot, &[u8]) -> Result<()>,
+    ) -> Result<Snapshot> {
         ensure!(key(head) && parents.len() <= 32 && !parents.iter().any(|p| p == head)
             && parents.iter().collect::<BTreeSet<_>>().len() == parents.len(), "invalid revision");
         let bytes = snapshot_bytes(pm)?;
@@ -305,18 +318,24 @@ impl DocumentLog {
         }
         let d = descriptor(&rows, doc, "sensitive")?;
         let ancestors = parents.iter().map(|p| revision(&rows, doc, p, &d)).collect::<Result<Vec<_>>>()?;
-        if let Some(last) = &through {
-            let session = author::verify_through(&rows, doc, last, &d.classification)?;
-            ensure!(ancestors.iter().any(|s| s.head == session.initial_head ||
-                s.through.as_ref().is_some_and(|p| p.session == last.session && p.sequence < last.sequence)),
-                "checkpoint is not descended from this session");
-        }
         let snapshot = Snapshot {
             schema: SNAPSHOT.into(), doc: doc.into(), classification: d.classification.clone(),
             head: head.into(), parents: parents.to_vec(), through,
             snapshot: digest(&bytes), bytes: u64::try_from(bytes.len())?,
             manifest: chunks::store(&tx, &bytes)?,
         };
+        if let Some(operations) = proof {
+            witness::exchange::stage(&mut rows, &snapshot, operations)?;
+        }
+        if let Some(last) = &snapshot.through {
+            let session = match witness::exchange::received(&rows, &snapshot)? {
+                Some(verified) => verified.opening,
+                None => author::verify_through(&rows, doc, last, &d.classification)?,
+            };
+            ensure!(ancestors.iter().any(|s| s.head == session.initial_head ||
+                s.through.as_ref().is_some_and(|p| p.session == last.session && p.sequence < last.sequence)),
+                "checkpoint is not descended from this session");
+        }
         if let Some(existing) = get::<Snapshot>(&rows, &position)? {
             ensure!(existing == snapshot, "revision already names different content");
         } else {
@@ -357,7 +376,9 @@ impl DocumentLog {
             }
         };
         let s = revision(&rows, doc, &head, &d)?;
-        if let Some(last) = &s.through {
+        if let Some(last) = &s.through
+            && witness::exchange::received(&rows, &s)?.is_none()
+        {
             author::verify_through(&rows, doc, last, &d.classification)?;
         }
         let bytes = chunks::load(tx, &s.snapshot, s.bytes, s.manifest.as_deref())?;

@@ -738,23 +738,6 @@
                   path = individualChecks.${member};
                 }) members
               );
-            ciBuildChecks = {
-              # python3 via variantFeaturesNativeBuildInputs: just build /
-              # just release run scripts/build.sh, which resolves the
-              # variant feature set with scripts/variant-features.sh
-              # (`python3 -I`, tomllib). The lean sandbox has no python3
-              # otherwise (id-release exit 127, #16350).
-              build = mkCheckWith {
-                name = "build";
-                justCmd = "build";
-                extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
-              };
-              release = mkCheckWith {
-                name = "release";
-                justCmd = "release";
-                extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
-              };
-            };
             # #29822: the full check compiled the identical release crash
             # binary five times. Keep all five recipes and their filters in
             # one build directory. A failure still runs the other recipes
@@ -778,6 +761,21 @@
               # instead of rerunning the full CI recipe in a second derivation.
 
               # Individual checks
+              # python3 via variantFeaturesNativeBuildInputs: just build /
+              # just release run scripts/build.sh, which resolves the
+              # variant feature set with scripts/variant-features.sh
+              # (`python3 -I`, tomllib). The lean sandbox has no python3
+              # otherwise (id-release exit 127, #16350).
+              build = mkCheckWith {
+                name = "build";
+                justCmd = "build";
+                extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
+              };
+              release = mkCheckWith {
+                name = "release";
+                justCmd = "release";
+                extraNativeBuildInputs = variantFeaturesNativeBuildInputs;
+              };
               cargo-fmt-check = mkCheckRustOnly "cargo-fmt-check" "cargo-fmt-check";
               web-fmt-check = mkCheckBiome "web-fmt-check" "web-fmt-check";
               clippy-lint = mkCheck "clippy-lint" "clippy-lint";
@@ -1389,7 +1387,7 @@
                 );
               }
             );
-            ciChecks = individualChecks // ciBuildChecks;
+            ciChecks = individualChecks;
           in
           individualChecks
           // {

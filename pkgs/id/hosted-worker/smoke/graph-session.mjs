@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import worker from "../src/worker.ts";
-import { verifyWorldCallerContext, WORLD_CALLER_CONTEXT_HEADER } from "../src/world-caller-context.ts";
+import { GraphSessionService } from "../src/graph-session-service.ts";
 
 const require = createRequire(new URL("../../../id-explorer/package.json", import.meta.url));
 const { WebSocket, WebSocketServer } = require("ws");
@@ -18,11 +18,13 @@ const maxPayload = 17 << 20;
 export async function hostedReplica(origin) {
   const proxy = createServer((_, response) => response.writeHead(404).end());
   const server = new WebSocketServer({ noServer: true, maxPayload, perMessageDeflate: false });
-  const local = new Map(), tickets = new Map(), active = new Set();
+  const local = new Map(), active = new Set();
+  const lifetime = new AbortController();
   const secret = random();
   const config = { issuer: "https://id.example", audience: "graph-proof", secret: new TextEncoder().encode(secret) };
   const nodes = [0, 1].map(() => ({ bindingId: random(16), token: random(), jurisdiction: "us" }));
   const counts = [0, 0];
+  const tickets = new GraphSessionService(config);
 
   const env = {
     FRONT_DOOR_CALLERS: JSON.stringify(nodes),
@@ -40,28 +42,7 @@ export async function hostedReplica(origin) {
         } };
       },
     },
-    GRAPH_SESSION_SERVICE: {
-      async fetch(request) {
-        const proof = await verifyWorldCallerContext(request.headers.get(WORLD_CALLER_CONTEXT_HEADER),
-          config, Math.floor(Date.now() / 1000));
-        const key = request.headers.get("x-id-graph-pair");
-        const ticket = tickets.get(key);
-        assert.ok(ticket && proof && proof.bindingId === nodes[ticket.sender].bindingId);
-        assert.equal(proof.jurisdiction, "us");
-        assert.equal(request.headers.has("authorization"), false);
-        assert.equal(request.headers.has("cookie"), false);
-        const channel = new URL(request.url).pathname.split("/").at(-1);
-        assert.ok(ticket.parts.delete(channel));
-        if (ticket.parts.size === 0) tickets.delete(key);
-        const endpoint = new URL(ticket.pair[channel]);
-        assert.equal(endpoint.protocol, "ws:");
-        assert.equal(endpoint.hostname, "127.0.0.1");
-        const webSocket = new WebSocket(endpoint.href, { origin, maxPayload, perMessageDeflate: false });
-        await once(webSocket, "open");
-        counts[ticket.sender]++;
-        return { status: 101, webSocket };
-      },
-    },
+    GRAPH_SESSION_SERVICE: tickets,
   };
 
   async function upgrade(req, transport, head) {
@@ -100,9 +81,24 @@ export async function hostedReplica(origin) {
   await once(proxy, "listening");
   return {
     issue(sender, pair) {
-      const key = random();
-      tickets.set(key, { pair, sender, parts: new Set(["data", "control"]) });
-      const grants = { target: pair.target };
+      const key = tickets.issue({
+        bindingId: nodes[sender].bindingId, jurisdiction: nodes[sender].jurisdiction,
+        signal: lifetime.signal,
+        current: () => !lifetime.signal.aborted && nodes[sender] !== undefined,
+        async open(channel, signal) {
+          const endpoint = new URL(pair[channel]);
+          assert.equal(endpoint.protocol, "ws:");
+          assert.equal(endpoint.hostname, "127.0.0.1");
+          const webSocket = new WebSocket(endpoint.href, { origin, maxPayload, perMessageDeflate: false });
+          const abort = () => webSocket.terminate();
+          signal.addEventListener("abort", abort, { once: true });
+          webSocket.once("close", () => signal.removeEventListener("abort", abort));
+          await once(webSocket, "open");
+          counts[sender]++;
+          return { status: 101, webSocket };
+        },
+      });
+      const grants = { target: pair.target, presence: pair.presence === true };
       for (const channel of ["data", "control"]) {
         const path = "/" + random();
         local.set(path, { sender, key, channel });
@@ -113,10 +109,11 @@ export async function hostedReplica(origin) {
     check() {
       assert.deepEqual(counts, [4, 6]);
       assert.equal(local.size, 0);
-      assert.equal(tickets.size, 0);
+      assert.equal(tickets.pending, 0);
       console.log("Hosted Worker accepted paired upgrades", counts);
     },
     close() {
+      lifetime.abort();
       for (const socket of active) socket.terminate();
       for (const socket of server.clients) socket.terminate();
       server.close();

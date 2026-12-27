@@ -143,7 +143,17 @@ jobs:
           set -euo pipefail
           python3 catalog.py --write
           for script in store/*.mjs player/*.mjs platforms/*.mjs; do node --check "$script"; done
-          node --experimental-transform-types --test test/*.test.mjs super/*.test.mjs ../id/peer-explorer/view.test.ts
+          # #32997. Measure the payment budgets without concurrent test
+          # workers, then run every other Node test even if a budget failed.
+          payment=test/payment-fuzz.test.mjs
+          remaining=()
+          for file in test/*.test.mjs super/*.test.mjs ../id/peer-explorer/view.test.ts; do
+            if [[ $file != "$payment" ]]; then remaining+=("$file"); fi
+          done
+          status=0
+          node --experimental-transform-types --test "$payment" || status=1
+          node --experimental-transform-types --test "${remaining[@]}" || status=1
+          if (( status )); then exit 1; fi
           bash ../id/examples/roc-web-wasm/test-build-deadline.sh
           python3 test/browser_shards_test.py
 

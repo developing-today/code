@@ -6,7 +6,7 @@
 //! No route is installed here. The owner supplies the independently verified
 //! target and checks current transport authorization on every exchange.
 
-use std::sync::Arc;
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -24,6 +24,7 @@ use tokio::time::timeout;
 
 use super::{Guard, IO_LIMIT, LiveCarrier, LiveReader, scope};
 use super::super::GraphDocument;
+use super::super::presence::{self, GossipPeer};
 use super::super::catchup::{Page, Resume, Start};
 use super::super::directory::{Carrier, Target};
 
@@ -152,20 +153,45 @@ impl Replies<'_> {
         self.current()
     }
 
+    fn cursor(&self, frame: &[u8]) -> Result<bool> {
+        let Some(msg) = presence::cursor(frame) else { return Ok(false) };
+        // Peer presence never transits the host's QUIC edit stream.
+        ensure!(self.guard.connection.is_none(), "unexpected peer cursor");
+        self.current()?;
+        let source = Arc::downgrade(&self.guard);
+        presence::publish(self.document, self.guard.peer, msg, move || {
+            source.upgrade().is_some_and(|guard| guard.check().is_ok())
+        })?;
+        Ok(true)
+    }
+
     async fn proposals(
         &self, mut input: Input, mut data: LiveReader, mut next: u64,
     ) -> Result<()> {
         loop {
             let cmd = tokio::select! {
                 command = input.command(&self.guard, IDLE) => command?,
-                _ = data.recv() => bail!("unexpected data or closed socket"),
+                frame = data.recv() => {
+                    ensure!(self.cursor(&frame?.context("closed socket")?)?, "unexpected data");
+                    continue;
+                }
             };
             let Command::Reserve { header } = cmd else {
                 bail!("expected reservation");
             };
             ensure!((1..=MAX_FRAME_BYTES).contains(&header.len()), "header length");
             self.send(Response::Reserved).await?;
-            let frame = timeout(JOIN_TIMEOUT, data.recv()).await??.context("transport lost")?;
+            // The binary and control channels are independently ordered.
+            // A cursor racing a reservation neither consumes its header nor
+            // restarts the proposal deadline.
+            let frame = timeout(JOIN_TIMEOUT, async {
+                loop {
+                    let frame = data.recv().await?.context("transport lost")?;
+                    if !self.cursor(&frame)? {
+                        return Ok::<_, anyhow::Error>(frame);
+                    }
+                }
+            }).await??;
             let signed = SignedBatch { header, frame };
             self.current()?;
             let accepted = tokio::task::block_in_place(|| {
@@ -304,6 +330,7 @@ impl SessionCarrier {
                 doc: &target.doc, host: hex_encode(&target.host),
                 session: &target.session, head: &target.head,
             };
+            document.admit_editor(viewer)?;
             let mut live_from = cursor.start().start;
             replies.send(Response::Start { target: route, start: cursor.start() }).await?;
             loop {
@@ -315,9 +342,22 @@ impl SessionCarrier {
                 live_from = page.end;
             }
             let mut updates = cursor.into_live()?;
+            let mut cursors = document.presence.sockets.subscribe();
             let outbound = async {
                 loop {
-                    let update = updates.recv().await?;
+                    let update = tokio::select! {
+                        biased;
+                        update = updates.recv() => update?,
+                        event = cursors.recv(), if target.carrier == Carrier::WebSocket => {
+                            if let Ok(notice) = event {
+                                replies.current()?;
+                                if let Some(frame) = notice.visible(document, viewer) {
+                                    writer.send(frame).await?;
+                                }
+                            }
+                            continue;
+                        }
+                    };
                     replies.send(Response::Evidence {
                         batch: &update.batch, header: &update.signed.header,
                     }).await?;
@@ -341,6 +381,17 @@ impl SessionCarrier {
     /// local identity must match the QUIC endpoint. The bridge has no log,
     /// cannot sign or fabricate acknowledgments and never follows redirects.
     pub async fn bridge(self, data: WebSocket, control: WebSocket, local: [u8; 32]) -> Result<()> {
+        self.bridge_with_presence(data, control, local, None).await
+    }
+
+    /// Bridge an authenticated browser to its own native gossip node. The
+    /// admission cut is observed on the host control stream before a single
+    /// presence frame may enter or leave the authorized browser context.
+    pub async fn bridge_with_presence(
+        self, data: WebSocket, control: WebSocket, local: [u8; 32],
+        gossip: Option<Arc<GossipPeer>>,
+    ) -> Result<()> {
+        ensure!(gossip.as_ref().is_none_or(|peer| peer.matches(local, &self.target)), "wrong presence peer");
         ensure!(self.dialer == Some(local) && self.target.carrier == Carrier::Iroh,
             "wrong local editor");
         let Self { live, mut input, mut output, .. } = self;
@@ -352,9 +403,18 @@ impl SessionCarrier {
         let mut responses = Output::Browser(response);
         // Four independent directions with at most one frame in flight
         // per direction. A close on either channel cancels the entire pair.
+        let joined = AtomicBool::new(false);
+        let mut events = gossip.as_ref().map(|node| node.subscribe());
         let edits = async {
             while let Some(message) = rx.next().await {
                 match message? {
+                    Message::Binary(frame) if presence::cursor(&frame).is_some() => {
+                        guard.check()?;
+                        ensure!(joined.load(Ordering::Acquire), "presence before join");
+                        if let Some(node) = &gossip {
+                            node.send(&frame).await?;
+                        }
+                    }
                     Message::Binary(frame) => writer.send(&frame).await?,
                     Message::Ping(_) | Message::Pong(_) => {}
                     Message::Text(text) if text.is_empty() => {}
@@ -365,7 +425,26 @@ impl SessionCarrier {
             Ok(())
         };
         let commits = async {
-            while let Some(frame) = reader.recv().await? {
+            loop {
+                let frame = tokio::select! {
+                    biased;
+                    edit = reader.recv() => {
+                        let Some(frame) = edit? else { break };
+                        ensure!(presence::cursor(&frame).is_none(), "unexpected peer cursor");
+                        frame
+                    }
+                    event = async {
+                        match events.as_mut() {
+                            Some(input) => input.recv().await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        let frame = event?;
+                        if !joined.load(Ordering::Acquire) { continue; }
+                        frame
+                    }
+                };
+                guard.check()?;
                 timeout(IO_LIMIT, tx.send(Message::Binary(frame.into()))).await??;
             }
             Ok(())
@@ -381,6 +460,10 @@ impl SessionCarrier {
             loop {
                 let bytes = input.read(RESPONSE).await?;
                 guard.check()?;
+                // This is the exact canonical, small, host-generated handoff.
+                if bytes.as_slice() == br#"{"type":"page","page":null}"# {
+                    joined.store(true, Ordering::Release);
+                }
                 responses.send(bytes).await?;
             }
         };

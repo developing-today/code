@@ -1,3 +1,3 @@
 # Zero-dependency focus plan arithmetic.
-package [Focus, WeekWindow]
+package [Focus, WeekWindow, RateBucket, TimeWindow]
     {}

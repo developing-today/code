@@ -20,7 +20,7 @@ related_items:
 
 Pure attribute-based access control (ABAC) struggles to traverse arbitrary multi-hop object graphs (folders, workspaces, org hierarchies, delegated shares), whereas pure relationship-based access control (ReBAC) bloats relationship tuples when encoding rich request context (tool-call budgets, IP allowlists, MFA freshness, branch-protection rules). Pairing **embedded Rust `Cedar`** (`cedar-policy` `4.13`–`4.16.0`, Cedar Language `4.7`) with **`SpiceDB`** (AuthZed's Google Zanzibar-inspired ReBAC engine) splits authorization cleanly into two orthogonal planes:
 
-1. **Relationship & Graph Plane (`SpiceDB`)**: Answers *who holds what relationship to which resource* (`CheckPermission`, `BulkCheckPermission`, `LookupResources`, `LookupSubjects`) with causal consistency guarded by opaque `ZedToken`s (`at_least_as_fresh`, `at_exact_snapshot`, `minimize_latency`, `fully_consistent`) to prevent the New Enemy Problem ([AuthZed — Consistency](https://authzed.com/docs/spicedb/concepts/consistency), [AuthZed — Google Zanzibar](https://authzed.com/docs/spicedb/concepts/zanzibar)).
+1. **Relationship & Graph Plane (`SpiceDB`)**: Answers _who holds what relationship to which resource_ (`CheckPermission`, `BulkCheckPermission`, `LookupResources`, `LookupSubjects`) with causal consistency guarded by opaque `ZedToken`s (`at_least_as_fresh`, `at_exact_snapshot`, `minimize_latency`, `fully_consistent`) to prevent the New Enemy Problem ([AuthZed — Consistency](https://authzed.com/docs/spicedb/concepts/consistency), [AuthZed — Google Zanzibar](https://authzed.com/docs/spicedb/concepts/zanzibar)).
 2. **Stateless Policy & Guardrail Plane (Embedded Rust `Cedar`)**: Evaluates fast, deterministic, deny-by-default (`Allow` / `Deny` / `NoDecision` with explicit `forbid` override) ABAC policies in-process—natively in Rust services (`Fleet`, `id`) or compiled to WebAssembly (`wasm32-unknown-unknown` / `wasm32-wasi`) at the edge (`Launchpad` / Cloudflare Workers)—and statically verifies policy diffs in CI via the **Symbolic Cedar Compiler (`cedar-policy-symcc` `v0.10.0`)** ([Cedar Releases](https://github.com/cedar-policy/cedar/releases), [cedar-policy-symcc Docs](https://docs.rs/cedar-policy-symcc/latest/cedar_policy_symcc/)).
 
 ## 2. History & Evolution (2023–Late 2026)
@@ -33,12 +33,12 @@ Pure attribute-based access control (ABAC) struggles to traverse arbitrary multi
 
 ### 3.1 Hybrid Request Evaluation Flow
 
-| Stage | Component | State & Consistency Model | Failure Behavior |
-| :--- | :--- | :--- | :--- |
-| 1. Causal Token Lookup | App / Resource DB | Stores `ZedToken` (`text` or `varchar(1024)`) updated on resource create, content change, or permission grant/revoke | Missing token falls back to `fully_consistent` (higher latency) or bounded quantization window |
-| 2. Graph Check | `SpiceDB` (gRPC) | `CheckPermission` with `at_least_as_fresh: ZedToken`; optional Caveats for tuple-level expiry/CIDR | Fail-closed (`Deny`); stale-read race prevented by `ZedToken` |
-| 3. Contextual Policy Check | Embedded `Cedar` (`Authorizer`) | Stateless per-request `Request` + bounded `Entities` slice + `Context` (tool args, payload hash, MFA age, rate tier) | Deny-by-default; explicit `forbid` always overrides `permit`; policy errors skip offending policy |
-| 4. CI Policy Diff Gate | `cedar-policy-symcc` + `cvc5 1.3.1` | Compiles `old_policies` and `new_policies` against `CompiledSchema` to SMT-LIB | Blocks PR if `check_implies(new, old)` fails, emitting concrete counterexample (`SymEnv`) |
+| Stage                      | Component                           | State & Consistency Model                                                                                            | Failure Behavior                                                                                  |
+| :------------------------- | :---------------------------------- | :------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------ |
+| 1. Causal Token Lookup     | App / Resource DB                   | Stores `ZedToken` (`text` or `varchar(1024)`) updated on resource create, content change, or permission grant/revoke | Missing token falls back to `fully_consistent` (higher latency) or bounded quantization window    |
+| 2. Graph Check             | `SpiceDB` (gRPC)                    | `CheckPermission` with `at_least_as_fresh: ZedToken`; optional Caveats for tuple-level expiry/CIDR                   | Fail-closed (`Deny`); stale-read race prevented by `ZedToken`                                     |
+| 3. Contextual Policy Check | Embedded `Cedar` (`Authorizer`)     | Stateless per-request `Request` + bounded `Entities` slice + `Context` (tool args, payload hash, MFA age, rate tier) | Deny-by-default; explicit `forbid` always overrides `permit`; policy errors skip offending policy |
+| 4. CI Policy Diff Gate     | `cedar-policy-symcc` + `cvc5 1.3.1` | Compiles `old_policies` and `new_policies` against `CompiledSchema` to SMT-LIB                                       | Blocks PR if `check_implies(new, old)` fails, emitting concrete counterexample (`SymEnv`)         |
 
 ### 3.2 CI Guardrails with `Cedar Analysis` (`cedar-policy-symcc`)
 
