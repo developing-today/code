@@ -34,11 +34,11 @@ LLVM BOLT originally targeted large x86-64 Linux datacenter monoliths linked wit
 
 ### 3.1 `--lite` vs. `--lite=0` vs. `--use-old-text` ELF Layout
 
-| BOLT Mode | Rewritten Functions | `.bolt.org.text` Runtime Status | ELF Size & Alignment Trade-Off | Release Audit Verdict |
-| --- | --- | --- | --- | --- |
-| `--lite` (default) | Profiled hot functions only (~10–20% of code) | **Executed at runtime** for all cold/unprofiled functions | Adds new aligned hot code segment (2 MB large pages by default) while keeping `.bolt.org.text` intact | Safest default for `fleet`/`id` servers where RAM/disk delta of 10–20% is acceptable |
-| `--lite=0` | All discoverable functions | Unused at runtime except skipped functions / ignored AArch64 jump tables | Roughly doubles text footprint on disk because `.bolt.org.*` remains in an allocatable `PT_LOAD` segment | Avoid for size-sensitive edge or container images until segment-reclamation lands |
-| `--use-old-text --lite=0 --no-huge-pages` | All functions emitted into original `.text` | Overwritten in place if new code fits | Frequently fails (`original .text too small to fit the new code using 0x10000 alignment`) due to block reordering/splitting | Fragile in CI; only viable if paired with padding or size-focused flags |
+| BOLT Mode                                 | Rewritten Functions                           | `.bolt.org.text` Runtime Status                                          | ELF Size & Alignment Trade-Off                                                                                              | Release Audit Verdict                                                                |
+| ----------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `--lite` (default)                        | Profiled hot functions only (~10–20% of code) | **Executed at runtime** for all cold/unprofiled functions                | Adds new aligned hot code segment (2 MB large pages by default) while keeping `.bolt.org.text` intact                       | Safest default for `fleet`/`id` servers where RAM/disk delta of 10–20% is acceptable |
+| `--lite=0`                                | All discoverable functions                    | Unused at runtime except skipped functions / ignored AArch64 jump tables | Roughly doubles text footprint on disk because `.bolt.org.*` remains in an allocatable `PT_LOAD` segment                    | Avoid for size-sensitive edge or container images until segment-reclamation lands    |
+| `--use-old-text --lite=0 --no-huge-pages` | All functions emitted into original `.text`   | Overwritten in place if new code fits                                    | Frequently fails (`original .text too small to fit the new code using 0x10000 alignment`) due to block reordering/splitting | Fragile in CI; only viable if paired with padding or size-focused flags              |
 
 ### 3.2 ARM64 BTI & `pac-ret` Control-Flow Invariants
 
@@ -71,15 +71,18 @@ BRay injects entry/exit trampolines via `llvm-bolt main -o main.bray --instrumen
 ## 6. Evidence Classification
 
 ### Verified Facts
+
 - Under `--lite`, BOLT duplicates only profiled functions (~10–20% of code) into new `.text` and executes cold code from `.bolt.org.text`; `.bolt.org.*` sits in an allocatable ELF segment and cannot be stripped via `llvm-strip`/`llvm-objcopy` ([LLVM BOLT `.bolt.org.*` Discussion](https://discourse.llvm.org/t/bolt-can-bolt-org-sections-be-removed-after-bolt/85873), [LLVM Issue #85796](https://github.com/llvm/llvm-project/issues/85796)).
 - Armv8.5-A BTI requires `bti c` for `BLR`, `bti j` for `BR xN` (non-`x16`/`x17`), and `bti jc` for both; BOLT parses the BTI ELF note (`#161206`), GNU `ld` emits `bti c` on all PLT entries while `lld` emits it only on indirectly-targeted PLTs, and BOLT's `PLTCall` workaround requires `-znow` ([RFC: Enabling BOLT to optimize BTI binaries](https://discourse.llvm.org/t/rfc-enabling-bolt-to-optimize-bti-binaries/88549)).
 - BRay (`--instrument=func-entry,func-exit`) resolves hooks via `.dynamic`/`GOT[1]`/`link_map` in `libbolt_rt_bray.a` and measured `8.59s` → `118.74s` (`13.8x` slowdown) on a fully instrumented Clang bootstrap ([RFC: BRay Post-Link Execution Tracing](https://discourse.llvm.org/t/rfc-bolt-tracing-bray-extending-bolt-instrumentation-for-post-link-execution-tracing/91844)).
 
 ### Vendor / Author Claims
+
 - The BRay RFC authors state that BRay offers a developer experience and performance profile similar to LLVM XRay when used selectively, and suggest future integration with `perf` load sampling for shadow-memory-free post-link MemProf.
 - BOLT RFC authors indicate that in-place PLT NOP-hole patching (potentially coordinated with GNU `ld` and `lld`) could eventually eliminate full PLT rewriting for BTI binaries.
 
 ### Speculation & Open Questions
+
 - Whether upstream LLVM will merge BRay directly into `llvm-bolt` or decouple it into a standalone tracing binary remains undecided in the RFC discussion.
 - Long-term `.bolt.org.*` segment elimination in full-rewrite mode remains experimental; `fleet` release automation should not assume zero size overhead from BOLT before 2027+.
 
@@ -91,8 +94,8 @@ BRay injects entry/exit trampolines via `llvm-bolt main -o main.bray --instrumen
 
 ## 8. Primary Citations
 
-1. Jinjie Huang et al., *[RFC][BOLT][Tracing] BRay: Extending BOLT Instrumentation for Post-Link Execution Tracing*, LLVM Discussion Forums (Sep 17, 2026): https://discourse.llvm.org/t/rfc-bolt-tracing-bray-extending-bolt-instrumentation-for-post-link-execution-tracing/91844
-2. Gergely Balint (`bgergely0`) & Paschalis Mpeis, *[RFC] Enabling BOLT to optimize BTI binaries*, LLVM Discussion Forums (Oct–Dec 2025): https://discourse.llvm.org/t/rfc-enabling-bolt-to-optimize-bti-binaries/88549
-3. Maksim Panchenko (`maksfb`) et al., *[BOLT] Can ".bolt.org.*" sections be removed after bolt?*, LLVM Discussion Forums (Apr–Aug 2025): https://discourse.llvm.org/t/bolt-can-bolt-org-sections-be-removed-after-bolt/85873
-4. LLVM Project, *[BOLT] About optionally emitting the .bolt.org.text segment (#85796)*, GitHub (2024–2025): https://github.com/llvm/llvm-project/issues/85796
-5. LLVM Project, *[BOLT][AArch64] Start && "Entry point function not found" (#136669, referencing `OpNegateRAState` #120064)*, GitHub (Apr 2025): https://github.com/llvm/llvm-project/issues/136669
+1. Jinjie Huang et al., _[RFC][BOLT][Tracing] BRay: Extending BOLT Instrumentation for Post-Link Execution Tracing_, LLVM Discussion Forums (Sep 17, 2026): https://discourse.llvm.org/t/rfc-bolt-tracing-bray-extending-bolt-instrumentation-for-post-link-execution-tracing/91844
+2. Gergely Balint (`bgergely0`) & Paschalis Mpeis, _[RFC] Enabling BOLT to optimize BTI binaries_, LLVM Discussion Forums (Oct–Dec 2025): https://discourse.llvm.org/t/rfc-enabling-bolt-to-optimize-bti-binaries/88549
+3. Maksim Panchenko (`maksfb`) et al., _[BOLT] Can ".bolt.org._" sections be removed after bolt?*, LLVM Discussion Forums (Apr–Aug 2025): https://discourse.llvm.org/t/bolt-can-bolt-org-sections-be-removed-after-bolt/85873
+4. LLVM Project, _[BOLT] About optionally emitting the .bolt.org.text segment (#85796)_, GitHub (2024–2025): https://github.com/llvm/llvm-project/issues/85796
+5. LLVM Project, _[BOLT][AArch64] Start && "Entry point function not found" (#136669, referencing `OpNegateRAState` #120064)_, GitHub (Apr 2025): https://github.com/llvm/llvm-project/issues/136669

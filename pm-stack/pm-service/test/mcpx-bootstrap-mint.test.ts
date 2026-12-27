@@ -85,12 +85,8 @@ test("POST /api/mcpx/bootstrap/mint enforces session, configuration, role, origi
 
   // 401 without session or with invalid session
   expect(
-    (
-      await handlePmServiceFetch(
-        new Request(origin + MCPX_BOOTSTRAP_MINT_PATH, { method: "POST", headers, body }),
-        env,
-      )
-    ).status,
+    (await handlePmServiceFetch(new Request(origin + MCPX_BOOTSTRAP_MINT_PATH, { method: "POST", headers, body }), env))
+      .status,
   ).toBe(401);
   expect(
     (
@@ -120,7 +116,9 @@ test("POST /api/mcpx/bootstrap/mint enforces session, configuration, role, origi
   ).toBe(404);
 
   // Direct handler guards
-  const canManage = { canManage: (p: ResolvedPrincipal) => p.accountId === owner.accountId && p.roles.includes("owner") };
+  const canManage = {
+    canManage: (p: ResolvedPrincipal) => p.accountId === owner.accountId && p.roles.includes("owner"),
+  };
   expect(
     (
       await handleMcpxBootstrapMint(

@@ -3,13 +3,7 @@
 // Keeping these paths on https://<PUBLIC_HOST> preserves __Host-pm_session
 // cookies, Origin checks, and full-screen Android TWA navigation.
 
-const FORWARDED_REQUEST_HEADERS = [
-  "content-type",
-  "origin",
-  "x-pm-mcpx-admin",
-  "accept",
-  "user-agent",
-] as const;
+const FORWARDED_REQUEST_HEADERS = ["content-type", "origin", "x-pm-mcpx-admin", "accept", "user-agent"] as const;
 
 const BODY_METHODS = new Set(["POST", "PATCH", "DELETE"]);
 

@@ -61,6 +61,9 @@ its own iroh (or paired-node) transport.
 - `tests/hw_shell_contract_1142z.rs`: capability-statement frame and
   exclusion pins (`join`/`form_result`, empty `providers_declared`,
   the four named exclusions) and `HwError::is_exclusion()` checks;
+- `tests/hw_shell_parity_1530z.rs`: capability-statement exclusion
+  parity, `HwError` classification, and `ThinClient` initial-state
+  parity checks;
 - `tests/live_wake.rs`: the behavioral check against a
   self-hosted world (in-process host): wake → presence + journal
   head → presented choice → confirm → the program records the
