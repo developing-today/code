@@ -277,3 +277,24 @@ test("oracle: an ordinary payment cannot reserve an exchange submission or deliv
   await checkDecision(decisions, order, await exchange.settle(order), "release");
   await released(order, false);
 });
+
+test("oracle: a canceled paired reservation voids the unused issuance, leaving the treasury empty", async t => {
+  const { authorize, decisions, exchange, take, give, treasury, buyer, checkDecision } = await fixture(t);
+  const order = await authorize("issuance");
+  const id = await decisions.begin(order);
+  const prepared = [await exchange.prepare(order, "take"), await exchange.prepare(order, "give")];
+  assert.equal((await give.account("issuance")).available, "-13");
+  assert.equal((await give.account("escrow")).held, "13");
+  const proof = await decisions.decide(id, prepared, "refund");
+  await exchange.apply(id, goods, "give");
+  await exchange.apply(id, platform, "take");
+  await checkDecision(decisions, order, proof, "refund");
+  assert.equal((await give.account("issuance")).available, "0");
+  assert.equal((await give.account("escrow")).held, "0");
+  assert.equal((await give.account(treasury.id)).available, "0");
+  assert.equal((await give.account(buyer.id)).available, "0");
+  assert.equal((await take.account(buyer.id)).available, "9");
+  assert.equal((await take.account("escrow")).held, "0");
+  const tx = await give.transaction((await give.log(0, 100)).at(-1).record.tx_id);
+  assert.deepEqual(tx.outputs.map(({ account, amount }) => [account, amount]), [["escrow", "-13"], ["issuance", "13"]]);
+});
