@@ -1119,6 +1119,7 @@ mod tests {
         let session = pool["sessions"].as_array().unwrap().iter()
             .find(|s| s["session_id"] == "sess-fault").unwrap();
         assert_eq!(session["status"], "faulted");
+        assert_eq!(session["tick_count"], original.tick_count);
         assert_eq!(session["wasm_src"], Value::Null);
         let router = create_router(state, WebSecurity::default());
         let (status, _, body) = send_req(&router, Request::builder()
