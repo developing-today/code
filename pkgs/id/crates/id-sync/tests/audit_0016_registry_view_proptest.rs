@@ -57,7 +57,7 @@ proptest! {
         prop_assert_eq!(&once, &twice);
         prop_assert_eq!(once.trim(), once.as_str());
         prop_assert!(!once.contains("  "));
-        prop_assert_eq!(once.to_ascii_lowercase(), once);
+        prop_assert_eq!(once.to_ascii_lowercase(), once.clone());
         let upper = raw.to_ascii_uppercase();
         prop_assert_eq!(normalized_name(&upper), once);
     }
