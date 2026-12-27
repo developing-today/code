@@ -1,10 +1,10 @@
 // #32507. Bind only an already authenticated socket from the private host.
-// Replica proofs travel out of band. Every WebSocket data frame here is the
-// original MessagePack steps message, with no new tags, wrapper or JSON.
+// Separate ephemeral tags 4/6 before consuming any signed step evidence.
 import { type GraphLink, type GraphUpdate } from "./collab-graph-live";
-import { requireGraph } from "./collab-graph-frame";
+import { cursorBytes, graphCursor, type GraphCursor, requireGraph } from "./collab-graph-frame";
 
 interface Replica {
+  presence?: boolean;
   reserve(header: Uint8Array, signal: AbortSignal): Promise<void>;
   evidence(sequence: number, signal: AbortSignal): Promise<{
     batch: GraphUpdate["batch"]; header: Uint8Array;
@@ -12,19 +12,21 @@ interface Replica {
 }
 
 export function graphSocket(socket: WebSocket, replica: Replica):
-    Pick<GraphLink, "signal" | "close" | "send" | "next"> {
+    Pick<GraphLink, "signal" | "close" | "send" | "next" | "presence"> {
   requireGraph(socket.readyState === WebSocket.OPEN, "socket is not open");
   socket.binaryType = "arraybuffer";
   const controller = new AbortController();
   const { signal } = controller;
   const queue: Uint8Array[] = [];
   const limit = 1 << 20;
+  let receive: ((cursor: GraphCursor) => void) | undefined;
   let bytes = 0, wake: (() => void) | undefined;
   function close() {
     if (signal.aborted) return;
     socket.removeEventListener("close", close);
     socket.removeEventListener("error", close);
     socket.removeEventListener("message", message);
+    receive = undefined;
     queue.length = bytes = 0;
     controller.abort();
     wake?.();
@@ -37,10 +39,21 @@ export function graphSocket(socket: WebSocket, replica: Replica):
     }
     // Backpressure by disconnecting. The replica still has the last
     // acknowledged cursor; replay starts at precisely the missed sequence.
-    if (!(data instanceof ArrayBuffer) || !data.byteLength || data.byteLength > limit ||
-        queue.length >= 32 || bytes + data.byteLength > 4 * limit) return close();
-    bytes += data.byteLength;
-    queue.push(new Uint8Array(data));
+    if (!(data instanceof ArrayBuffer) || !data.byteLength || data.byteLength > limit) return close();
+    const frame = new Uint8Array(data);
+    if (replica.presence) {
+      try {
+        const cursor = graphCursor(frame);
+        if (cursor) {
+          // Discard early/late presence. Never retain it for a future lease.
+          receive?.(cursor);
+          return;
+        }
+      } catch { return close(); }
+    }
+    if (queue.length >= 32 || bytes + frame.length > 4 * limit) return close();
+    bytes += frame.length;
+    queue.push(frame);
     wake?.();
   }
   socket.addEventListener("close", close);
@@ -48,6 +61,15 @@ export function graphSocket(socket: WebSocket, replica: Replica):
   socket.addEventListener("message", message);
   return {
     signal, close,
+    presence: replica.presence ? {
+      listen(fn) { if (!signal.aborted) receive = fn; },
+      send(client, head, anchor) {
+        // A busy or offline replica drops presence instead of delaying edits.
+        if (!receive || signal.aborted || socket.readyState !== WebSocket.OPEN ||
+            socket.bufferedAmount > 64 * 1024) return;
+        socket.send(cursorBytes(client, head, anchor));
+      },
+    } : undefined,
     async next(sequence) {
       requireGraph(!wake, "concurrent socket reader");
       if (!signal.aborted && !queue.length) {

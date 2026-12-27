@@ -215,3 +215,61 @@ listing, source descriptor, compiler arguments and closure. Changing a
 listing does not allow reuse of a previous listing's proof or cache.
 The supervisor independently checks the entry against its exact source
 descriptor. Source visibility remains a separate authorization decision.
+
+## Private connected service
+
+Use one dedicated MessagePort pair per named release and signed-in viewer.
+The private host owns both ends of this setup. It gives one port to
+`serveRelease` in `src/release-service.mjs` and the other to
+`openConnectedRelease` or `showConnectedRelease` in
+`player/isolation/release-client.mjs`. Never transfer either port to
+the guest. The player independently verifies the signed binding, admission,
+manifest, artifact, build evidence and demo descriptors before a run.
+`showConnectedRelease` requires a trusted top-level listing region.
+
+The service takes the authenticated Request, the catalog's storage and
+PublisherAccounts instance, the trusted namespace home, admission public
+key and exact library pins. Keep the following authorities server-side.
+
+- The synchronous policy supplies `ceiling(reader)`, `eligible(reader,
+namespace, name)`, `sourceAllowed(reader, sourceID)` and
+  `evidenceAllowed(reader, buildID)`. The latter authorizes release of the
+  signed build recipe and its dependency metadata to the trusted player.
+  It grants no source bytes. This adapter reads the local personal
+  namespace journal. Group or foreign authority needs separate provisioning.
+- The private archive supplies `read(reader, objectID, signal)`,
+  `buildEvidence(reader, buildID, signal)`, `admission(reader, artifactID,
+signal)` and `status(reader, app, buildSHA256, signal, record)`.
+  Each read must enforce the reader's current access before returning the
+  exact object. A lookup returns its file descriptor and bytes. An
+  admission returns a signed record. Only an explicit active decision
+  permits use. Never accept archive callbacks or keys from a listing.
+- The player gets its expected reader, home, authority key, library pins,
+  budget, observer and any wallet controls from the trusted host. The
+  service never receives the wallet, signing capability or observer.
+  Execution still uses the same isolated worker and metering rules.
+
+Opening selects one verified closure. The only subsequent calls are a
+fresh status check, a read of this release's separately authorized source
+and disconnect. The service caps each port at 4,096 requests and 64 MiB
+of object payload, including repeat source reads. The trusted client
+serializes up to eight queued requests, gives opening ten seconds and
+requires a status response within three seconds after one second idle.
+The server drops inactive ports after twelve seconds. Budget refusal,
+source denial and session loss never grant a fallback capability.
+
+Disconnect on an account switch or host teardown. An effective catalog
+withdrawal interrupts the channel through the committed revision watcher.
+A hide followed by a restore requires a new connection. Session loss,
+changed approval, a stale name, lost evidence access, an expired reply or
+a replayed response invalidate the live cache. Independently stored offline
+copies remain local. This transport does not provision an endpoint, issuer,
+archive or compiler. It adds no public route or upload execution.
+
+On Fleet, run `node --experimental-transform-types --test
+test/release-service.test.mjs test/named-release.test.mjs
+test/connected-release.test.mjs test/roc-build.test.mjs`. The service
+tests use temporary signing keys, real SQLite transactions, MessagePorts
+and worker threads. The service-Roc fixture signs the ABI vector through
+the archive verifier. The separate supervisor proof exercises the actual
+compiler.

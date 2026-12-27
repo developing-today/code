@@ -15,5 +15,4 @@ Pure Roc hashes and checksums with no imports: MD5 (RFC 1321), SHA-1 and SHA-256
 
 ## Tests
 
-- **Test entry list (`tests/package.roc`)**: `package [Consumer] { hashes: "../package.roc" }`.
-- **Additional test modules in `tests/`**: `Crc32Combine0526z.roc`, `HashBoundary1629z.roc`, `HashVectors1925z.roc`, and `ShaMd5Edge0716z.roc` exist in `tests/` but are not yet listed in `tests/package.roc`.
+- [Consumer tests](tests/package.roc) include `Crc32Combine0526z`, `HashBoundary1629z`, `HashVectors1925z` and `ShaMd5Edge0716z`.

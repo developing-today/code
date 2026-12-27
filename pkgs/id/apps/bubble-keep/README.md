@@ -56,25 +56,35 @@ word typed in a text box / terminal (`Left`, `Jump`, `Bubble`, `Restart`,
 
 ## Manifest & Wants Contract (`app.toml`)
 
-- **App:** `id = "bubble-keep"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "platformer"]`
+- **App:** `id = "bubble-keep"`, `name = "Bubble Keep"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "platformer"]`
 - **Program & web interface:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/bubble-keep"`
 - **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle:** `default_surface = "screen"`, `line_mode = false`, `wasm_bundle = "web/bubble-keep-web.wasm"`
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`. While `phase == "playing"` and neither paused nor showing help, `Game.program.wants` subscribes to `time.tick:<ms>` starting at `240` ms and stepping down by `(loop - 1) * 25 + (stage - 1) * 8 + (30 if ghost_active)` to a `110` ms floor; otherwise it emits `{}`.
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`. In `game/Game.roc:2031-2040` (`wants = |m|` at line 2032), while `phase == "playing"` and neither `paused` nor `show_help`, `Game.program.wants` emits `{"v":1,"subscribe":["time.tick:<ms>"],"requests":[]}` starting at `240` ms and stepping down by `(loop - 1) * 25 + (stage - 1) * 8 + (30 if ghost_active)` to a `110` ms floor; otherwise it emits `"{}"`.
+
+## Host ABI & Platform Contracts
+
+This app targets the canonical Roc host ABI and capability contracts documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md), [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md), and [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md):
+
+- **World host (`program/main.roc`):** binds `Game.program` against `examples/roc-world/platform.roc`; `program/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to produce `program/bubble-keep.wasm`.
+- **Web WASM adapter (`web/main.roc`):** binds `Game.program` against `examples/roc-web-wasm/platform.roc` (`route = "/bubble-keep"`, `mode = "adapter"`); `web/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to produce `web/bubble-keep-web.wasm`.
+- **Stdio host (`stdio/main.roc`):** wraps `Game.program` with `Inspect.stdio(Game.program)` via `packages/id-midway-kit/package.roc`; `stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh` to produce `stdio/bubble-keep-stdio`.
 
 ## Build & Test
 
+From the repository root inside the pinned `pkgs/id` Nix shell:
+
 ```bash
-roc check pkgs/id/apps/bubble-keep/game/Game.roc
-roc check pkgs/id/apps/bubble-keep/game/main.roc
-roc check pkgs/id/apps/bubble-keep/program/main.roc
-roc check pkgs/id/apps/bubble-keep/stdio/main.roc
-roc check pkgs/id/apps/bubble-keep/web/main.roc
-roc test pkgs/id/apps/bubble-keep/game/main.roc
-roc test pkgs/id/apps/bubble-keep/stdio/main.roc
-bash pkgs/id/apps/bubble-keep/program/build.sh
-bash pkgs/id/apps/bubble-keep/web/build.sh
-bash pkgs/id/apps/bubble-keep/stdio/build.sh
+nix develop ./pkgs/id --command roc check pkgs/id/apps/bubble-keep/game/Game.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/bubble-keep/game/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/bubble-keep/program/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/bubble-keep/stdio/main.roc
+nix develop ./pkgs/id --command roc check pkgs/id/apps/bubble-keep/web/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/bubble-keep/game/main.roc
+nix develop ./pkgs/id --command roc test pkgs/id/apps/bubble-keep/stdio/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/bubble-keep/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/bubble-keep/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/bubble-keep/stdio/build.sh
 ```
 
-`program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`; `game/Game.roc` contains 46 inline `expect` checks and `stdio/main.roc` contains 4 inline `expect` checks.
+`program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`; `game/Game.roc` contains `46` inline `expect` checks and `stdio/main.roc` contains `4` inline `expect` checks (`50` total).
