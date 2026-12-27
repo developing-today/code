@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    Descriptor, DocumentLog, GRAPH, RECORDS, Rows, Snapshot, Through, author, descriptor, get,
+    Descriptor, DocumentLog, GRAPH, RECORDS, Rows, Session, Snapshot, Through, author, descriptor, get,
     key, put, revision, snapshot_bytes,
 };
 use crate::chain::{self, ChainExt};
@@ -151,7 +151,50 @@ fn slot(doc: &str, head: &str) -> String {
     format!("{doc}/admitted/{head}")
 }
 
+fn admitted(
+    rows: &impl ReadableTable<&'static str, &'static [u8]>,
+    d: &Descriptor, s: &Snapshot, owner: [u8; 32],
+) -> Result<AppliedNote> {
+    let signed: NoteWitness = get(rows, &slot(&s.doc, &s.head))?
+        .context("checkpoint has no verified note witness")?;
+    let content = DocumentRef {
+        media_type: "application/json".into(),
+        content: hash(s.snapshot.strip_prefix(GRAPH).context("bad content ID")?)?,
+        size: s.bytes,
+    };
+    let event = signed.check(d, &s.parents, s.through.as_ref(), content, owner)?;
+    ensure!(event.id == hash(&s.head)?, "note ID mismatch");
+    Ok(event)
+}
+
 impl DocumentLog {
+    /// Check an exact cached checkpoint against an already authenticated,
+    /// replayed session without loading historical blobs or granting access.
+    /// The caller pins the same owner used when opening the live session.
+    /// This is not an opening or a substitute for `verified_snapshot`.
+    /// The opening point has no frontier in this session even when the
+    /// signed revision includes operations from a previous session.
+    pub fn resume_checkpoint(
+        &self, session: &Session, ceiling: &str, cached: &Snapshot, owner: Option<[u8; 32]>,
+    ) -> Result<Option<Through>> {
+        let tx = self.db.begin_read()?;
+        let rows = tx.open_table(RECORDS)?;
+        let d = descriptor(&rows, &session.doc, ceiling)?;
+        let s = revision(&rows, &session.doc, &cached.head, &d)?;
+        ensure!(s == *cached, "checkpoint mismatch");
+        if let Some(key) = owner {
+            admitted(&rows, &d, &s, key)?;
+        }
+        if s.head == session.initial_head {
+            return Ok(None);
+        }
+        let through = s.through.context("missing checkpoint frontier")?;
+        ensure!(through.session == session.session
+            && author::verify_through(&rows, &s.doc, &through, &d.classification)? == *session,
+            "checkpoint outside session");
+        Ok(Some(through))
+    }
+
     /// Save the witness and its exact projection atomically. The caller pins the
     /// namespace authority and rechecks the live grant and complete PM fold in
     /// `verify`, including on retry. The callback must not write to this store.
@@ -231,15 +274,7 @@ impl DocumentLog {
             if !seen.insert(s.head.clone()) {
                 continue;
             }
-            let signed: NoteWitness = get(rows, &slot(&s.doc, &s.head))?
-                .context("checkpoint has no verified note witness")?;
-            let content = DocumentRef {
-                media_type: "application/json".into(),
-                content: hash(s.snapshot.strip_prefix(GRAPH).context("bad content ID")?)?,
-                size: s.bytes,
-            };
-            let event = signed.check(d, &s.parents, s.through.as_ref(), content, owner)?;
-            ensure!(event.id == hash(&s.head)?, "note ID mismatch");
+            let event = admitted(rows, d, &s, owner)?;
             if let Some(through) = &s.through {
                 let opening = author::verify_through(rows, &s.doc, through, &d.classification)?;
                 // Even a correctly signed owner's checkpoint cannot import a

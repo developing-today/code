@@ -48,7 +48,7 @@ export interface Batch extends Position {
 }
 export type SavedDocument = { descriptor: Descriptor; snapshot: Snapshot; newVersion: string };
 type Save = { pm: unknown; snapshot: string };
-type SignedSubmission = { operation: string; author: string; submit(): Promise<Batch> };
+type SignedSubmission = { operation: string; author: string; submit(): Promise<Batch | null> };
 type Pending = SignedSubmission & Position & { frame: Uint8Array; steps: number };
 function sameFrame(a: Uint8Array, b: Uint8Array | null) {
   return b !== null && a.length === b.length && a.every((byte, i) => byte === b[i]);
@@ -229,6 +229,12 @@ export async function openGraphEditor(editor: EditorInstance, saved: SavedDocume
         frame: frame.slice(), steps: result.steps.length };
     }
     const batch = incoming ?? structuredClone(await pending!.submit());
+    // A live transport acknowledges on its ordered stream. Queueing bytes
+    // must not consume any unconfirmed steps or release the signed prefix.
+    if (batch === null) {
+      current();
+      return null;
+    }
     exact(batch, "schema doc classification session host sequence previousBatch author authorSequence backlink operation authority baseVersion steps stepBytes frameBytes bodyHash encoding");
     const prior = authorTips.get(batch.author);
     requireGraph(batch.schema === "id.collab.steps/v1" && batch.encoding === "msgpack" &&

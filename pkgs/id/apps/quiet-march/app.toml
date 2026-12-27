@@ -3,8 +3,8 @@ id = "quiet-march"
 name = "Quiet March"
 version = "0.1.0"
 description = "Two caravans race for one bridge with sealed plans: each round both seal two moves and a bid from a shrinking purse, and the higher bid takes a contested bridge."
-primary_genre = "indie"
-genres = ["indie", "strategy"]
+primary_genre = "strategy"
+genres = ["strategy", "tactics"]
 
 [program]
 kind = "roc-world"

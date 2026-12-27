@@ -26,11 +26,11 @@ pub const MAX_LEASE_MS: u64 = 120_000;
 /// Upper bound including framing and signature, independent of the step cap.
 pub const MAX_HINT_BYTES: usize = 2048;
 
-fn hash(s: &str) -> bool {
+pub(super) fn hash(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn graph(s: &str) -> bool {
+pub(super) fn graph(s: &str) -> bool {
     s.strip_prefix("content/raw-blake3-256.").is_some_and(hash)
 }
 
@@ -204,6 +204,8 @@ pub enum Carrier {
 /// Routing information only. Reauthorize the join and every protected read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
+    /// Exact descriptor ID independently selected by the caller.
+    pub doc: String,
     /// Configured transport.
     pub carrier: Carrier,
     /// Pinned host key.
@@ -327,7 +329,7 @@ impl Directory {
             return Lookup::Stale;
         }
         Lookup::Found(Target {
-            carrier, host: pin, session: live.session.clone(),
+            doc: hint.doc.clone(), carrier, host: pin, session: live.session.clone(),
             head: live.head.clone(), roster: live.roster.clone(),
         })
     }

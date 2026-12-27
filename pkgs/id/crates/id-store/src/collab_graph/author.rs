@@ -230,6 +230,8 @@ fn read(
 ) -> Result<(Batch, SignedBatch)> {
     let position = format!("{}/{sequence}", slot(&session.doc, &session.session));
     let row = rows.get(position.as_str())?.context("missing batch")?;
+    // Two bounded byte strings and their postcard lengths, before allocation.
+    ensure!(row.value().len() <= 2 * id_core::frames::MAX_FRAME_BYTES + 20, "oversize batch");
     let (signed, tail) = postcard::take_from_bytes::<SignedBatch>(row.value())?;
     ensure!(tail.is_empty(), "trailing operation data");
     let (opening, b, _) = signed.checked()?;
@@ -347,6 +349,58 @@ impl DocumentLog {
         drop(rows);
         tx.commit()?;
         Ok(batch)
+    }
+
+    /// Read a bounded suffix after an exact, inclusive cursor. The host pins
+    /// the current durable tip under its version lock. A stale host must
+    /// reopen rather than subscribe at a watermark it did not commit.
+    ///
+    /// At most 32 batches and 4 MiB of signed bytes. Zero limit verifies
+    /// only the bounds. Recheck historical authority on the cursor itself
+    /// and each returned operation. The caller separately gates viewer access.
+    pub fn batch_range(
+        &self, session: &Session, ceiling: &str, after: Option<&Through>,
+        tip: Option<&Through>, limit: usize, mut authorized: impl FnMut(&Batch) -> bool,
+    ) -> Result<Vec<(Batch, SignedBatch)>> {
+        ensure!(limit <= 32, "document page too large");
+        let tx = self.db.begin_read()?;
+        let rows = tx.open_table(RECORDS)?;
+        let (end, classification) = current(&rows, session, ceiling)?;
+        let pinned = match tip {
+            Some(t) => t.session == session.session && t.sequence.checked_add(1) == Some(end.sequence)
+                && Some(&t.operation) == end.previous.as_ref() && t.version == end.version,
+            None => end.sequence == 0,
+        };
+        ensure!(pinned, "session tip changed");
+        let mut cursor = Cursor::new(session);
+        if let Some(anchor) = after {
+            ensure!(anchor.session == session.session && anchor.sequence < end.sequence,
+                "invalid document cursor");
+            let (batch, _) = read(&rows, session, &classification, anchor.sequence)?;
+            ensure!(batch.through() == *anchor && authorized(&batch), "unverified document cursor");
+            cursor.sequence = anchor.sequence + 1;
+            cursor.previous = Some(batch.operation);
+            cursor.version = anchor.version;
+        }
+        let mut result = Vec::new();
+        let mut available = 4 * 1024 * 1024;
+        while cursor.sequence < end.sequence && result.len() < limit {
+            let (batch, signed) = read(&rows, session, &classification, cursor.sequence)?;
+            let cost = signed.header.len() + signed.frame.len();
+            if cost > available {
+                ensure!(!result.is_empty(), "oversize document batch");
+                break;
+            }
+            cursor.advance(&batch)?;
+            ensure!(authorized(&batch), "historical authority missing");
+            available -= cost;
+            result.push((batch, signed));
+        }
+        if cursor.sequence == end.sequence {
+            ensure!(cursor.previous == end.previous && cursor.version == end.version,
+                "broken session tip");
+        }
+        Ok(result)
     }
 
     /// Read a complete host stream in accepted order, checking signatures,

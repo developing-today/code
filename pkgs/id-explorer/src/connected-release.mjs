@@ -90,7 +90,10 @@ export function connectedRelease(catalog, { app, publisher, buildSha256 }, host)
         "review", "provenance", "size"];
       const reason = lease.signal.aborted ? lease.signal.reason : controls.signal?.aborted ? "cancelled" :
         error instanceof Refusal && safe.includes(error.code) ? error.code : "admission";
-      const metering = { outcome: reason, partial: true, elapsedMs: performance.now() - start,
+      // Only interruptions leave a partial result. A final preflight refusal
+      // has no worker counters, but the decision itself is known.
+      const partial = ["revoked", "cancelled", "disconnected"].includes(reason);
+      const metering = { outcome: reason, partial, elapsedMs: performance.now() - start,
         source: controls.budget?.source };
       try { Promise.resolve(controls.observe?.(structuredClone(metering))).catch(() => {}); } catch {}
       return { ok: false, reason, metering };

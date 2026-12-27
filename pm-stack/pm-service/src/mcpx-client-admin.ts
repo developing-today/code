@@ -9,7 +9,7 @@ type AdminRegistry = Pick<
   McpxClientRegistry,
   "canManage" | "create" | "list" | "audit" | "rotate" | "revoke" | "replacePolicy"
 >;
-const response = (body: unknown, status = 200): Response =>
+export const response = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), {
     status,
     headers: {
@@ -22,7 +22,7 @@ const only = (body: Obj, keys: readonly string[]): boolean => Object.keys(body).
 const validRevision = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
-function mutationAllowed(req: Request, origin: string): boolean {
+export function mutationAllowed(req: Request, origin: string): boolean {
   return (
     req.headers.get("origin") === origin &&
     req.headers.get("x-pm-mcpx-admin") === "1" &&
@@ -30,7 +30,7 @@ function mutationAllowed(req: Request, origin: string): boolean {
   );
 }
 
-async function loadBody(req: Request): Promise<Obj | null> {
+export async function loadBody(req: Request): Promise<Obj | null> {
   const stream = req.body?.getReader();
   if (!stream) return null;
   const decoder = new TextDecoder("utf-8", { fatal: true });

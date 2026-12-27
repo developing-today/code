@@ -13,6 +13,9 @@ const controls = ["suspend", "revoke", "appeal", "reinstate", "deny"];
 const operatorActions = ["suspend", "reinstate", "deny"];
 const registration = action => action === "bind" || action === "rotate";
 const requireShape = ok => requireLedger(ok, "bad-binding");
+// Local wakeups only. Every action still checks the authoritative head.
+// A reader and writer may use different facades on the same storage lane.
+const watchers = new WeakMap();
 
 function field(value, name) {
   const d = Object.getOwnPropertyDescriptor(value, name);
@@ -170,6 +173,22 @@ export class AppBindings {
     return unpack(row) && graphRecord(row.data);
   }
 
+  // One notification for the next committed transition of this app.
+  // Remote subscribers additionally need their server withdrawal signal.
+  watchBinding(app, invalidate) {
+    requireShape(graphId(app) && typeof invalidate === "function");
+    const storage = this.#storage.sql;
+    let apps = watchers.get(storage);
+    if (!apps) watchers.set(storage, apps = new Map());
+    let listeners = apps.get(app);
+    if (!listeners) apps.set(app, listeners = new Set());
+    listeners.add(invalidate);
+    return () => {
+      listeners.delete(invalidate);
+      if (!listeners.size && apps.get(app) === listeners) apps.delete(app);
+    };
+  }
+
   async commit(input) {
     const { record, signature } = snapshot(input);
     const { app, action } = record;
@@ -180,7 +199,8 @@ export class AppBindings {
     const binding = Object.fromEntries(bindingFields.map(key => [key, source[key]]));
     const issuer = operatorActions.includes(action) ? this.#operator : binding.publisher;
     requireLedger(await verifies(issuer, signature, "app-binding", record), "bad-binding-signature");
-    return this.#storage.transactionSync(() => {
+    let inserted = false;
+    const accepted = this.#storage.transactionSync(() => {
       // Another commit or a namespace transfer can land during verification.
       const current = this.head(app);
       if (current?.signature === signature && JSON.stringify(record) === JSON.stringify(current.record)) return current;
@@ -196,7 +216,19 @@ export class AppBindings {
       const id = graphRecord(data).id;
       this.#storage.sql.exec(`INSERT INTO app_binding_log(app,id,registered_key,publisher,accepted,data)
         VALUES(?,?,?,?,?,?)`, app, id, registration(action) ? binding.key : null, binding.publisher, at, data);
+      inserted = true;
       return this.head(app);
     });
+    const apps = watchers.get(this.#storage.sql);
+    const listeners = inserted && apps?.get(app);
+    if (listeners) {
+      // Detach before dispatch. Reentrancy cannot extend the current pass.
+      // Never turn a committed transition into a failed response.
+      apps.delete(app);
+      for (const invalidate of [...listeners]) {
+        try { Promise.resolve(invalidate()).catch(() => {}); } catch {}
+      }
+    }
+    return accepted;
   }
 }

@@ -16,11 +16,15 @@ Pure, zero-I/O, escape-free line-mode design (`<= 78` columns, zero `0x1B` bytes
 - `stdio/main.roc` — `roc-stdio` line-oriented native host entrypoint (`Game.stdio_program`, with `"records"` toggle for raw JSON export).
 - Zero permissions (`permissions = []`, `purity = "pure"`).
 
-## Manifest & Capabilities
+## Host ABI & Platform Contracts
 
-`app.toml` declares app ID `daily-lexicon` (`name = "Daily Lexicon"`, `version = "0.1.0"`, `primary_genre = "word"`, `genres = ["word", "daily", "replay-overlay"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/daily-lexicon` (`mode = "adapter"`, `wasm_bundle = "web/daily-lexicon-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms.
+`app.toml` declares `id = "daily-lexicon"`, `name = "Daily Lexicon"`, `version = "0.1.0"`, `primary_genre = "word"`, `genres = ["word", "daily", "replay-overlay"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/daily-lexicon"`, `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/daily-lexicon-web.wasm"`, `purity = "pure"`, and `permissions = []`.
 
-`game/Game.roc` returns `"{}"` from `wants` (pure; no host clock or capability requests), and `layout` delegates directly to `view`.
+- **Source & WANTS contract:** `game/Game.roc` (59 inline `expect` checks) implements `wants = |_m| "{}"` at `game/Game.roc:1664` (pure; no host clock or capability requests) and delegates `layout` directly to `view`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:**
+  - `program/main.roc` (`roc-world`): binds `Game.program`
+  - `web/main.roc` (`roc-web-wasm`, bundle `web/daily-lexicon-web.wasm`): binds `Game.program`
+  - `stdio/main.roc` (`roc-stdio`): binds `Game.stdio_program`
 
 ## Features
 
@@ -101,9 +105,9 @@ nix develop ./pkgs/id --command roc test pkgs/id/apps/daily-lexicon/game/main.ro
 nix develop ./pkgs/id --command roc check pkgs/id/apps/daily-lexicon/program/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/daily-lexicon/web/main.roc
 nix develop ./pkgs/id --command roc check pkgs/id/apps/daily-lexicon/stdio/main.roc
-bash pkgs/id/apps/daily-lexicon/program/build.sh
-bash pkgs/id/apps/daily-lexicon/web/build.sh
-bash pkgs/id/apps/daily-lexicon/stdio/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/daily-lexicon/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/daily-lexicon/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/daily-lexicon/stdio/build.sh
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app daily-lexicon
 ```
 
