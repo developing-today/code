@@ -40,22 +40,35 @@ Type `challenge` (or tap `[challenge]` in the idle Buttons row) to start a 6-rou
 - **Rejections:** empty input, unknown commands, invalid answers, repeated hints, mid-game `next`, extra words (`answer 2 junk`), and unknown/duplicated/non-boolean `connect` params are all rejected loudly with `ERROR: <code> DANGER: …` plus the current Buttons row, without advancing state. `disconnect` with no session is `ERROR: not_connected`.
 - **Persistence:** challenge state is included in `records`/`snapshot` only while a challenge is active or carried hint debt/run count remains (additive `variant`/`hint_round`/`hint_debt`/`runs` keys; a nonzero `seed` key is appended only when seeded), so fresh idle seed-0 records and snapshots are byte-identical to the viewer-only format and legacy snapshots restore exactly (challenge idle, no debt). Restored challenge state is clamped to reachable values (level ≤ 20, score ≤ 975×level, lives/streaks/hints bounded, debt ≤ 3000, `won` only for a finished ≥4/6 run), and a disconnected snapshot cannot restore as verified/raw-PTY.
 
-## Platforms and build
+## Manifest, Platforms & Build
 
-`app.toml` declares `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["net.connect"]`, and `wasm_bundle = "web/ssh-viewer-web.wasm"`.
+- **Manifest:** `pkgs/id/apps/ssh-viewer/app.toml` (`id = "ssh-viewer"`, `name = "SSH Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at `route = "/ssh-viewer"`).
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/ssh-viewer-web.wasm"`).
+- **Purity & permissions (code-level discrepancy):** `app.toml` declares `purity = "impure"` and `permissions = ["net.connect"]`, whereas `core/App.roc:157` unconditionally returns `wants = |_model| "{}"` with zero runtime `net.connect` capability requests.
+- **Entrypoints, build outputs & tests:** `program/build.sh` emits `program/ssh-viewer.wasm`, `web/build.sh` emits `web/ssh-viewer-web.wasm`, and `stdio/build.sh` emits `stdio/ssh-viewer-stdio`; `core/App.roc` carries 17 inline `expect` checks (including full button-only challenge win/lose paths, S/D/F grades, hint cost/capped debt surviving restart/off/next, state-aware Buttons-row commands verbatim, extra-word rejection, seed-rotated question/option order, forged-snapshot clamping, `next`-after-game-over banking, restart preserving level/banked, failed-connect zero-state-change, mid-challenge and carried-debt snapshot round-trips, and legacy snapshot restore).
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root using the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/ssh-viewer/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/ssh-viewer/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ssh-viewer/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ssh-viewer/stdio/build.sh
 ```
 
-## Manifest & Platforms
+## Host ABI & Platform Contracts
 
-- **Manifest:** `pkgs/id/apps/ssh-viewer/app.toml` (`id = "ssh-viewer"`, `name = "SSH Viewer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at `route = "/ssh-viewer"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/ssh-viewer-web.wasm"`)
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["net.connect"]` (note: `core/App.roc` currently emits `wants = |_model| "{}"` without issuing runtime `net.connect` capability requests)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (17 `expect` checks via `roc test pkgs/id/apps/ssh-viewer/core/main.roc`, including full button-only challenge win/lose paths, S/D/F grades, hint cost/capped debt surviving restart/off/next, state-aware Buttons-row commands verbatim, extra-word rejection, seed-rotated question/option order, forged-snapshot clamping, `next`-after-game-over banking, restart preserving level/banked, failed-connect zero-state-change, mid-challenge and carried-debt snapshot round-trips, and legacy snapshot restore)
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
