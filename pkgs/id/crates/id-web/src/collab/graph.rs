@@ -15,11 +15,12 @@ use id_store::collab_graph::{
     snapshot_id,
 };
 use serde_json::Value;
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use super::{ContentMode, DocModel, StepSchema, check_steps_in_doc};
 
 pub mod carrier;
+pub mod catchup;
 pub mod directory;
 
 /// Authorization requests presented only to the trusted embedding host.
@@ -87,7 +88,7 @@ pub struct View {
 }
 
 /// A committed update, with its original author signature and exact frame.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct Update {
     /// Verified operation projection.
     pub batch: Batch,
@@ -100,6 +101,7 @@ pub struct Reader<'a> {
     document: &'a GraphDocument,
     viewer: [u8; 32],
     updates: broadcast::Receiver<Arc<Update>>,
+    termination: watch::Receiver<Option<catchup::EndReason>>,
     closed: bool,
 }
 
@@ -121,7 +123,11 @@ impl Reader<'_> {
 
     async fn receive(&mut self) -> Result<Arc<Update>> {
         self.document.readable(&self.viewer)?;
-        let update = self.updates.recv().await?;
+        let update = tokio::select! {
+            biased;
+            _ = self.termination.changed() => return Err(anyhow!("document session ended")),
+            next = self.updates.recv() => next?,
+        };
         self.document.readable(&self.viewer)?;
         Ok(update)
     }
@@ -133,12 +139,14 @@ pub struct GraphDocument {
     host: Arc<dyn GraphHost>,
     descriptor: Descriptor,
     session: Session,
+    opening: Snapshot,
     mode: ContentMode,
     // This private note profile requires the independently trusted collection
     // owner, even if the outer session host would grant broader permissions.
     owner: Option<[u8; 32]>,
     state: Mutex<View>,
     updates: broadcast::Sender<Arc<Update>>,
+    termination: watch::Sender<Option<catchup::EndReason>>,
 }
 
 impl fmt::Debug for GraphDocument {
@@ -300,10 +308,12 @@ impl GraphDocument {
             host: Arc::clone(&host),
             descriptor: descriptor.clone(),
             session: session.clone(),
+            opening: initial.clone(),
             mode,
             owner,
             state: Mutex::new(state),
             updates: broadcast::channel(16).0,
+            termination: watch::channel(None).0,
         };
         let mut state = document.lock()?;
         for (batch, signed) in batches {
@@ -330,10 +340,13 @@ impl GraphDocument {
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, View>> {
-        self.state.lock().map_err(|_| anyhow!("reopen document"))
+        let state = self.state.lock().map_err(|_| anyhow!("reopen document"))?;
+        self.running()?;
+        Ok(state)
     }
 
     fn readable(&self, viewer: &[u8; 32]) -> Result<()> {
+        self.running()?;
         ensure!(
             self.owner.is_none_or(|owner| &owner == viewer)
                 && self.host.authorize(&self.descriptor, Access::Read(&self.session, viewer)),
@@ -347,13 +360,18 @@ impl GraphDocument {
     pub fn subscribe(&self, viewer: [u8; 32]) -> Result<(View, Reader<'_>)> {
         let state = self.lock()?;
         self.readable(&viewer)?;
-        let reader = Reader {
+        Ok((state.clone(), self.reader(viewer)))
+    }
+
+    // Call only under the same lock as accept, end_session and checkpoint.
+    fn reader(&self, viewer: [u8; 32]) -> Reader<'_> {
+        Reader {
             document: self,
             viewer,
             updates: self.updates.subscribe(),
+            termination: self.termination.subscribe(),
             closed: false,
-        };
-        Ok((state.clone(), reader))
+        }
     }
 
     fn fold(&self, state: &View, batch: &Batch, steps: &[Value], frame: &[u8]) -> Result<Value> {
