@@ -86,7 +86,7 @@ proptest! {
             limits: req.limits,
         };
         let wrong = replay(journal.as_bytes(), &closures, &wrong_req, &StaticAuthority(true));
-        prop_assert!(matches!(wrong, Err(TransparencyError::WrongWorld { .. })));
+        prop_assert!(matches!(wrong, Err(TransparencyError::WrongWorld { .. })), "expected WrongWorld");
 
         let first = replay(journal.as_bytes(), &closures, &req, &StaticAuthority(true));
         let second = replay(journal.as_bytes(), &closures, &req, &StaticAuthority(true));
@@ -168,7 +168,7 @@ proptest! {
                     None => format!("id://{target_id}"),
                 };
                 prop_assert!(line.contains(&expected_ref));
-                prop_assert!(line.contains(&format!("({relation})")));
+                prop_assert!(line.contains(&format!("({})", relation)), "line must contain the relation");
 
                 match state {
                     LinkState::Disputed => prop_assert!(line.ends_with(" [disputed]")),
