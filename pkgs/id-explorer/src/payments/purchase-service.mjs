@@ -44,6 +44,7 @@ function receipt(row, redirect = false) {
 export class PurchaseService {
   #storage; #registry; #policy; #methods; #catalog; #authority; #issue; #issued; #reverse; #now;
   #pending = new Map();
+  #polling = new Map();
 
   constructor(storage, { registry, policy, methods, catalog, authority, issue, issued, reverse, now = Date.now }) {
     check(isProvisionalPolicy(policy) && publicKey(authority) &&
@@ -63,6 +64,12 @@ export class PurchaseService {
       terms TEXT NOT NULL, signature TEXT NOT NULL, state TEXT NOT NULL, reference TEXT, url TEXT,
       tx_id TEXT UNIQUE, issued_at INTEGER, reversal TEXT UNIQUE, reason TEXT,
       UNIQUE(buyer,nonce), UNIQUE(method,reference))`);
+    this.#sql(`CREATE TABLE IF NOT EXISTS purchase_reports(
+      method TEXT PRIMARY KEY, cursor TEXT NOT NULL, scanned INTEGER NOT NULL)`);
+    this.#sql(`CREATE TABLE IF NOT EXISTS purchase_checks(
+      seq INTEGER PRIMARY KEY AUTOINCREMENT, method TEXT NOT NULL, id TEXT NOT NULL UNIQUE)`);
+    this.#sql("CREATE INDEX IF NOT EXISTS purchase_check_order ON purchase_checks(method,seq)");
+    this.#sql("CREATE INDEX IF NOT EXISTS purchase_by_method ON hosted_purchases(method)");
     this.#sql(`CREATE TRIGGER IF NOT EXISTS immutable_purchase BEFORE UPDATE ON hosted_purchases
       WHEN OLD.id!=NEW.id OR OLD.buyer!=NEW.buyer OR OLD.nonce!=NEW.nonce OR OLD.method!=NEW.method OR
         OLD.terms!=NEW.terms OR OLD.signature!=NEW.signature OR
@@ -314,4 +321,68 @@ export class PurchaseService {
   }
 
   refresh(id) { return this.#run(id, () => this.#check(id)); }
+
+  // Private alarm entry. A report points to work, never to a payment
+  // outcome. Bounded round-robin polling also covers browser abandonment,
+  // an ambiguous capture response, or an incomplete provider report.
+  async reconcile(method, since, limit = 16) {
+    const adapter = this.#method(method);
+    const timestamp = s => typeof s === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s) &&
+      Number.isFinite(Date.parse(s)) && new Date(s).toISOString() === s.slice(0, -1) + ".000Z";
+    check(timestamp(since) && Number.isSafeInteger(limit) && limit > 0 && limit <= 64);
+    if (this.#polling.has(method)) return this.#polling.get(method);
+    const run = this.#poll(adapter, method, since, limit, timestamp);
+    this.#polling.set(method, run);
+    try { return await run; }
+    finally { if (this.#polling.get(method) === run) this.#polling.delete(method); }
+  }
+
+  async #poll(adapter, method, since, limit, timestamp) {
+    this.#sql("INSERT OR IGNORE INTO purchase_reports VALUES(?,?,0)", method, since);
+    const head = () => this.#sql("SELECT cursor,scanned FROM purchase_reports WHERE method=?", method)[0];
+    const { cursor } = head();
+    let next = cursor, ids = [], unavailable = false;
+    if (typeof adapter.report === "function") {
+      try {
+        const report = structuredClone(await adapter.report(cursor));
+        check(timestamp(report.next) && report.next >= cursor && Array.isArray(report.purchases) &&
+          report.purchases.length <= 1000 && report.purchases.every(graph));
+        ids = report.purchases;
+        next = report.next;
+      } catch { unavailable = true; }
+    }
+    const queue = id => this.#sql("INSERT OR IGNORE INTO purchase_checks(method,id) VALUES(?,?)", method, id);
+    const pending = row => row.reference && row.method === method &&
+      (["pending", "confirmed", "reconciling", "reversing"].includes(row.state) ||
+        (row.state === "issued" && !row.reason &&
+          provisionalWindow(this.#policy, method, row.issued_at, this.#now()).reversible));
+    this.#storage.transactionSync(() => {
+      const checkpoint = head();
+      check(checkpoint.cursor === cursor);
+      for (const id of new Set(ids)) {
+        const row = this.#sql("SELECT * FROM hosted_purchases WHERE id=? AND method=?", id, method)[0];
+        if (row && pending(row)) queue(id);
+      }
+      const rows = this.#sql("SELECT rowid,* FROM hosted_purchases WHERE method=? AND rowid>? ORDER BY rowid LIMIT ?",
+        method, checkpoint.scanned, limit);
+      for (const row of rows) if (pending(row)) queue(row.id);
+      this.#sql("UPDATE purchase_reports SET cursor=?,scanned=? WHERE method=?",
+        next, rows.length < limit ? 0 : rows.at(-1).rowid, method);
+    });
+    let checked = 0, failed = 0;
+    const batch = this.#sql("SELECT seq,id FROM purchase_checks WHERE method=? ORDER BY seq LIMIT ?", method, limit);
+    for (const { seq, id } of batch) {
+      let retry = false;
+      try {
+        if (pending(this.#read(id))) { await this.refresh(id); checked++; }
+      } catch { retry = true; failed++; }
+      // A crash before deletion simply replays the idempotent check.
+      // A failing ID moves behind other work and cannot block its peers.
+      this.#storage.transactionSync(() => {
+        this.#sql("DELETE FROM purchase_checks WHERE seq=? AND id=?", seq, id);
+        if (retry) queue(id);
+      });
+    }
+    return Object.freeze({ checked, failed, unavailable });
+  }
 }
