@@ -55,19 +55,15 @@ describe("PM-core schedule registry coverage (#16056)", () => {
     expect(row).toContain("live aggregator process only");
   });
 
-  test("Surface 6 records the legacy timers as retired after live-disablement verification", () => {
-    // Intent (#8570): Surface 6 must say what happened to the duplicate
-    // systemd timers. On 2026-12-04 verification confirmed the in-process
-    // quota tick and the timer's retirement, so the section records
-    // "retired" (not the older pending wording).
+  test("Surface 6 records coexistence with the legacy timers pending live-disablement verification", () => {
     const section = surface6();
     expect(section).toContain("quota-gatherer.timer");
     expect(section).toContain("fleet-feed-collector.timer");
-    expect(section).toContain("retired");
+    expect(section).toContain("retirement");
     const legacyQuota = rowFor(REGISTRY, "quota-gatherer.timer");
-    expect(legacyQuota).toContain("retired");
+    expect(legacyQuota).toContain("retirement pending");
     const legacyFeed = rowFor(REGISTRY, "fleet-feed-collector.timer");
-    expect(legacyFeed).toContain("retired");
+    expect(legacyFeed).toContain("retirement pending");
   });
 
   test("the wiring still refreshes both jobs immediately at startup", () => {

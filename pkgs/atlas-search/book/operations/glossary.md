@@ -34,7 +34,7 @@ A vector side store holding chunks beyond the main corpus file: in the local bac
 
 ### Durable Object cache
 
-The Worker's live cache: one Cloudflare **Durable Object** (the `QueryCache` class) per distinct cache key, each holding exactly one SQLite row — the normalized query, its embedding, the verbatim result, and bookkeeping (timestamps, embed/search milliseconds, hit count). The whole check-and-fill runs inside the object, so concurrent misses for one key serialize and the laptop fan-out executes once. Entries move absent → embedded → complete, with the embedding persisted before the search runs. The cache **retains entries indefinitely** on the unthreaded path — no TTL, no eviction in v1 (#6805); the only deletion is an explicit per-key purge. Entries filled under a threaded cache authorization (tenant plus policy epoch, #10166) are bounded instead: they serve only while the object's control record admits them, are stored only when admitted and at most 256 KiB, and are deleted by an idle alarm after 7 days. This is not the service temp store, which is in memory and lives 10 minutes.
+The Worker's live cache: one Cloudflare **Durable Object** (the `QueryCache` class) per distinct cache key, each holding exactly one SQLite row — the normalized query, its embedding, the verbatim result, and bookkeeping (timestamps, embed/search milliseconds, hit count). The whole check-and-fill runs inside the object, so concurrent misses for one key serialize and the laptop fan-out executes once. Entries move absent → embedded → complete, with the embedding persisted before the search runs. The cache **retains entries indefinitely** — no TTL, no eviction in v1 (#6805); the only deletion is an explicit per-key purge. This is not the service temp store, which is in memory and lives 10 minutes.
 
 ### executeSearch
 
@@ -107,7 +107,3 @@ A vector side store of additional chunks staged on top of the main corpus file: 
 ### vec table
 
 The per-model table holding one vector per chunk, shaped `(chunk_id INTEGER PRIMARY KEY, vec BLOB NOT NULL)` in SQLite-shaped stores, the blob being little-endian float32 in dimension order. Atlas has exactly two named vec tables: the production **`vec_snowflake_m_v2_768_f32`** (Snowflake Arctic m-v2.0, 768 dimensions; in the Turso publish it is typed `F32_BLOB(768)` with the vector index named `vec_snowflake_m_v2_768_f32_idx`) and the dormant fallback `vec_bge_small_384_f32` (bge-small, 384 dimensions). The table name is the embedding space's address: a query vector from one table's space is meaningless against the other, which is why the Worker pins the table name into its cache key and refuses any embedding that does not name the production space.
-
-### watermark coordinator
-
-The Worker's second SQLite-backed Cloudflare **Durable Object** (`WatermarkCoordinator`, binding `WATERMARK`, migration `v2`, `worker/src/watermark_do.ts`, #18630): a single named instance per deployment holding one row (`id = 1`, `corpus_watermark`) in its `watermark` table. The search path posts each service response's `versions.corpus_watermark` to internal `POST /observe` (monotonic apply; lower values are refused and logged as `ignored-lower`) and reads the kept watermark via internal `GET /current`.

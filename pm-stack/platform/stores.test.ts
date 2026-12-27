@@ -1,7 +1,7 @@
-// The migration target list against the code that names them.
+// The list of Turso stores against the code that names them.
 //
 // Oracles: the source itself. Every store the tracked code addresses
-// by a runtime URL has to be in the list under that name, and the
+// by its Turso hostname has to be in the list under that name, and the
 // list may name nothing the code does not address. Each token the list
 // names has to be named in the code too. So a store added or renamed in
 // the code without the list being told fails here (in the nightly run of

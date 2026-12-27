@@ -43,10 +43,6 @@ use std::path::Path;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::error::{Error, Result};
-use crate::metadata::{
-    ItemMetadataV1Input, canonical_sensitivity_for_tier, compatibility_extras,
-    write_item_metadata_v1,
-};
 use crate::shards::Tier;
 use crate::stage::{check_stage_schema, chunk_artifact_text, open, sha256_hex};
 
@@ -228,7 +224,7 @@ fn stage_note_file_in_transaction(
     check_stage_schema(conn)?;
     let chunks = chunk_artifact_text(&file.text);
     let source = file.source_ref();
-    let legacy_metadata = serde_json::json!({
+    let meta = serde_json::json!({
         "corpus": ZETTELKASTEN_UNIT,
         "agent": None::<String>,
         "source_ref": source,
@@ -238,21 +234,8 @@ fn stage_note_file_in_transaction(
         "rel_path": file.rel_path,
         "staged_at": now,
         "chunks": chunks.len(),
-    });
-    let meta = write_item_metadata_v1(
-        ItemMetadataV1Input {
-            unit_id,
-            source: &source,
-            text: &file.text,
-            kind: "prose",
-            sensitivity: canonical_sensitivity_for_tier(file.sensitivity),
-            chunking_strategy: "boundary-safe",
-            chunk_count: chunks.len(),
-            producer: "notes",
-            staged_at: now,
-        },
-        &legacy_metadata,
-    )?;
+    })
+    .to_string();
     let existing = conn
         .query_row(
             "SELECT id, text, sensitivity, meta FROM items \
@@ -281,10 +264,12 @@ fn stage_note_file_in_transaction(
                 && sensitivity == file.sensitivity.name()
                 && old_meta
                     .as_deref()
-                    .and_then(|raw| compatibility_extras(raw.as_bytes()))
+                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
                     .is_some_and(|old| {
-                        old.get("updated_at") == legacy_metadata.get("updated_at")
-                            && old.get("sensitivity") == legacy_metadata.get("sensitivity")
+                        let new: serde_json::Value =
+                            serde_json::from_str(&meta).unwrap_or_default();
+                        old.get("updated_at") == new.get("updated_at")
+                            && old.get("sensitivity") == new.get("sensitivity")
                     });
             if unchanged {
                 return Ok((id, false));

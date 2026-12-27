@@ -11,9 +11,9 @@ state directory for the latest log and append-only run history.
 in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md);
 update it in the same change as any deployed schedule.
 
-| Job                       | Route                      | Cadence                                                          | State                                                                                 |
-| ------------------------- | -------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `quota-freshness-summary` | `opencode-route/workhorse` | `OnCalendar=hourly` (`RandomizedDelaySec=5m`, `Persistent=true`) | enabled 2026-11-21 after explicit pilot decision; first hourly firing observed exit 0 |
+| Job                       | Route                      | Cadence | State                                                                                 |
+| ------------------------- | -------------------------- | ------- | ------------------------------------------------------------------------------------- |
+| `quota-freshness-summary` | `opencode-route/workhorse` | hourly  | enabled 2026-11-21 after explicit pilot decision; first hourly firing observed exit 0 |
 
 The pilot reads `~/.local/state/pm-aggregator/quota-current.json`, but
 `summarize.py` passes only provider names, status, timestamps, and window
@@ -72,9 +72,3 @@ provider tokens. The install command leaves timer state unchanged unless `--enab
 service start tests execution only; record a scheduled firing as observed
 only after the explicitly enabled timer fires on its cadence and
 `latest.log`/`history.jsonl` agree.
-
-Nightly CI runs `bash pm-stack/opencode-scheduled-jobs/test.sh` via
-[`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)
-(`17 7 * * *` daily 07:17 UTC + `workflow_dispatch`, job `test`, step
-`Test the OpenCode scheduled jobs contract`, `#18092`), catalogued under
-**Surface 4** in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md).

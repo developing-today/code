@@ -4,20 +4,14 @@
 // three things only a Worker on the hostname's own route has: the object
 // that holds the state, the app's files, and the host behind the tunnel.
 //
-// Except for browser authentication, if anything here throws, the request goes to the host exactly as it
+// If anything here throws, the request goes to the host exactly as it
 // did before this Worker existed. The worst this layer can do is add
 // nothing.
 import { DurableObject } from "cloudflare:workers";
 import { Edge } from "./edge.ts";
-import { browserAuthRoute } from "./browser-auth.ts";
-import { pmServiceProxyRoute } from "./pm-service-proxy.ts";
-import { route, stripTailscaleIdentity } from "./entry.ts";
-import { targetRouteForPath } from "./route-manifest.ts";
-import { routeState } from "./route-state.ts";
-import { handleDeployRouteFlip } from "./deploy-route-flip.ts";
+import { route } from "./entry.ts";
 import { runCheckRound, type WorkerBinding } from "./worker-checks.ts";
-import { decisionEventsSource } from "./questions.ts";
-import { QUEUE_BROKER_URL } from "./queue-transport.ts";
+import { fetchQueueTransport } from "./queue-transport.ts";
 import { unread } from "../../src/timed.ts";
 
 interface Env {
@@ -26,17 +20,10 @@ interface Env {
   PUBLIC_HOST: string;
   VERSION?: string;
   DEPLOYED_AT?: string;
-  /** The full tree of the commit VERSION names, stamped beside it at
-   * release: what the edge compares a machine's reported tree with
-   * (#13833). Absent on a deploy that did not stamp it. */
-  TREE?: string;
   /** What lets the edge do the core itself. The tokens are Worker
    * secrets, put there by scripts/expose.py on a machine that holds the
    * secret store; the flag is the switch, off unless it reads `on`. */
   GITHUB_TOKEN?: string;
-  GITHUB_APP_ID?: string;
-  GITHUB_APP_PRIVATE_KEY?: string;
-  GITHUB_APP_INSTALLATION_ID?: string;
   QUEUE_TOKEN?: string;
   EDGE_DIRECT?: string;
   /** The message bridge, by service binding (#14373), and the PM
@@ -53,7 +40,6 @@ interface Env {
    * that is not configured simply leaves that Worker out of the
    * round; the bindings are declared in wrangler.jsonc. */
   PM_SERVICE?: { fetch(request: Request): Promise<Response> };
-  PM_DISPATCH_HOSTED?: { fetch(request: Request): Promise<Response> };
   DECISION_EVENTS?: { fetch(request: Request): Promise<Response> };
   /** The rest of the roster (#15793): every other Worker
    * pm-stack/platform/workers.json says is in service, each by its
@@ -63,14 +49,12 @@ interface Env {
    * console tests hold it to workers.json and to wrangler.jsonc. */
   PM_NOTIFY?: WorkerBinding;
   MCPX?: WorkerBinding;
+  QUEUE_TRANSPORT_ALERT?: WorkerBinding;
   GITHUB_CI?: WorkerBinding;
   VOICE_LINE?: WorkerBinding;
   MUSE_AGENT_HANDOFF?: WorkerBinding;
   DESKTOP_COMMANDER?: WorkerBinding;
   FLEET_HOSTED?: WorkerBinding;
-  FLEET_CONDUCTOR_HOSTED?: WorkerBinding;
-  DRIVE_DOOR?: WorkerBinding;
-  ID_EXPLORER?: WorkerBinding;
   ATLAS_SEARCH?: WorkerBinding;
   D1_GATEWAY?: WorkerBinding;
   COLD_STORE_REHYDRATOR?: WorkerBinding;
@@ -79,28 +63,13 @@ interface Env {
   PKARR?: WorkerBinding;
   LAB_OPS_HUB?: WorkerBinding;
   CF_CONTAINER_HELLO?: WorkerBinding;
-  /** The queue transport watch (#13503 slice 2, #16242): the broker's
-   * public route (a var; the platform's own address unless a run says
-   * another) and the Cloudflare Access service token that may ask it
-   * (Worker secrets, put there by infra/pm-cloudflare's apply by name
-   * from the vault — the same named Access token the retired
-   * queue-transport-alert Worker's deploy used, provisioned by name,
-   * never copied off it). With the token, the object probes the
-   * broker itself on the scheduled tick; without it, the probe is
-   * skipped, never an alert. */
-  QUEUE_BROKER_URL?: string;
-  QUEUE_BROKER_ACCESS_ID?: string;
-  QUEUE_BROKER_ACCESS_SECRET?: string;
   /** The decision-events Worker (#13491): its address and the shared
    * secret its reads take, the secret a Worker secret like the two
    * tokens. With both, the edge reads the Questions discovery section
    * (the sets the Worker holds, and each set's state) itself, with no
    * machine; without either, that section stays a machine's. */
   DECISION_EVENTS_URL?: string;
-  /** Server-side credential for authenticated decision page/read routes. */
   DECISION_EVENTS_SECRET?: string;
-  /** Opt-in only after the #14865 cutover gate and credential read probe. */
-  DECISION_PAGES?: string;
   /** The fleet-platform ledger the hosted M4 ledger surfaces read
    * (#14968), and their opt-in flag: off unless it reads `on`, and
    * only after the #14865 gate check recorded on #14968. Which store
@@ -174,7 +143,6 @@ export class PmEdge extends DurableObject<Env> {
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     const bridge = env.BRIDGE;
     this.edge = new Edge({
-      ownTree: env.TREE ?? null,
       fetchImpl: keysFetch(env),
       kv: {
         get: (key) => ctx.storage.get(key),
@@ -186,16 +154,12 @@ export class PmEdge extends DurableObject<Env> {
       direct: {
         enabled: env.EDGE_DIRECT === "on",
         githubToken: env.GITHUB_TOKEN,
-        githubAppId: env.GITHUB_APP_ID,
-        githubAppPrivateKey: env.GITHUB_APP_PRIVATE_KEY,
-        githubAppInstallationId: env.GITHUB_APP_INSTALLATION_ID,
         queueToken: env.QUEUE_TOKEN,
         bridgeToken: env.BRIDGE_TOKEN,
-        // Questions (#13491) are read from decision-events: over the
-        // internet where its address is given, otherwise through the
-        // service binding the decision pages use (#13503: the console
-        // binds to decision-events as a service), with the same secret.
-        decisionEvents: decisionEventsSource(env),
+        decisionEvents:
+          env.DECISION_EVENTS_URL && env.DECISION_EVENTS_SECRET
+            ? { url: env.DECISION_EVENTS_URL, secret: env.DECISION_EVENTS_SECRET }
+            : undefined,
         // The binding's fetch, shaped as the fetch the classes take:
         // not to be called as a method, like the platform's own.
         bridgeFetch: bridge
@@ -204,23 +168,6 @@ export class PmEdge extends DurableObject<Env> {
         githubApi: env.GITHUB_API_ORIGIN,
         queueDb: env.QUEUE_DB_ORIGIN,
         fetchImpl: fetch,
-      },
-      decisionEvents:
-        env.DECISION_PAGES === "on"
-          ? {
-              secret: env.DECISION_EVENTS_SECRET,
-              fetch: async (request) => {
-                if (!env.DECISION_EVENTS) throw new Error("decision-events binding unavailable");
-                return env.DECISION_EVENTS.fetch(request);
-              },
-            }
-          : undefined,
-      // The queue transport watch (#13503 slice 2): the object probes
-      // the broker itself with these, on the scheduled tick.
-      transport: {
-        brokerUrl: env.QUEUE_BROKER_URL ?? QUEUE_BROKER_URL,
-        accessId: env.QUEUE_BROKER_ACCESS_ID,
-        accessSecret: env.QUEUE_BROKER_ACCESS_SECRET,
       },
       ledgerPages:
         env.LEDGER_PAGES === "on"
@@ -322,7 +269,7 @@ async function ask(request: Request, ms: number, origin?: string): Promise<Respo
     // On the hostname's own route, fetching the request is asking the host.
     const url = new URL(request.url);
     const target = origin ? new Request(`${origin}${url.pathname}${url.search}`, request) : request;
-    const res = await fetch(new Request(stripTailscaleIdentity(target), { redirect: "manual", signal: abort.signal }));
+    const res = await fetch(new Request(target, { redirect: "manual", signal: abort.signal }));
     if (fromHost(res)) return res;
     const never = neverReached(res);
     // Not the host's, and not read: let go of, so nothing is left open.
@@ -340,79 +287,12 @@ async function host(request: Request, ms: number, origin?: string): Promise<Resp
   return answer === "unreached" ? null : answer;
 }
 
-async function hosted(request: Request, env: Env, ms: number): Promise<Response | null> {
-  const target = targetRouteForPath(new URL(request.url).pathname);
-  const binding =
-    target?.home === "pm-service" || target?.home === "Sibling Worker or pm-service"
-      ? env.PM_SERVICE
-      : target?.home === "decision-events"
-        ? env.DECISION_EVENTS
-        : undefined;
-  if (!binding) return null;
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), ms);
-  try {
-    return await binding.fetch(new Request(request, { signal: abort.signal }));
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    const auth = await browserAuthRoute(request, env.PUBLIC_HOST, env.PM_SERVICE);
-    if (auth) return auth;
-    const pmProxy = await pmServiceProxyRoute(request, env.PUBLIC_HOST, env.PM_SERVICE);
-    if (pmProxy) return pmProxy;
     ctx.passThroughOnException();
     const stub = env.PM.get(env.PM.idFromName("pm"));
-    const deployFlip = await handleDeployRouteFlip(request, {
-      publicHost: env.PUBLIC_HOST,
-      version: env.VERSION,
-      flip: async (surfaces, tier) => {
-        const response = await stub.fetch(
-          new Request("https://pm.internal/internal/deploy-route-flip", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ surfaces, tier }),
-          }),
-        );
-        if (!response.ok) throw new Error("M1 route flip was not persisted");
-        return (await response.json()) as unknown;
-      },
-    });
-    if (deployFlip) return deployFlip;
     return route(request, {
       state: (r) => stub.fetch(r),
-      routes: async () => {
-        const response = await stub.fetch(new Request("https://pm.internal/internal/routes"));
-        if (!response.ok) throw new Error("route state is unavailable");
-        const body = (await response.json().catch(() => null)) as { routes?: unknown } | null;
-        return routeState(body?.routes);
-      },
-      hosted: (r, ms) => hosted(r, env, ms),
-      recordReadFailure: async (surface, method, at) => {
-        const response = await stub.fetch(
-          new Request("https://pm.internal/internal/route-read-failure", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ surface, method, at }),
-          }),
-        );
-        if (!response.ok) throw new Error("route fall could not be recorded");
-      },
-      recordHostedSuccess: async (surface) => {
-        const response = await stub.fetch(
-          new Request("https://pm.internal/internal/route-hosted-success", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ surface }),
-          }),
-        );
-        if (!response.ok) throw new Error("route recovery could not be recorded");
-      },
       asset: (path) => env.ASSETS.fetch(new Request(`https://assets.internal${path}`)),
       host: (r, ms) => host(r, ms, env.HOST_ORIGIN),
       act: (r, ms) => ask(r, ms, env.HOST_ORIGIN),
@@ -445,14 +325,28 @@ export default {
         }),
       ),
     );
-    // The queue transport's health (#13503 slice 2, #16242): the
-    // object probes the broker itself — the retired
-    // queue-transport-alert Worker's job, taken over. The object
-    // holds the probe state and the Access token, so the tick only
-    // asks it to run one pass; the verdict it leaves is what its
-    // health answer shows and its alarm tells the owner from. A
-    // probe that cannot authenticate itself is skipped inside the
-    // pass and keeps nothing new.
-    ctx.waitUntil(stub.fetch(new Request("https://pm.internal/internal/queue-transport-probe", { method: "POST" })));
+    // The queue transport's health (#13503 slice 1): read the alert
+    // Worker's /status over the existing binding and hand the verdict
+    // to the object to keep. The Worker stays the probe; a Worker with
+    // no binding configured leaves the transport out of the round, and
+    // an answer that names no verdict keeps nothing.
+    const transportBinding = env.QUEUE_TRANSPORT_ALERT;
+    if (transportBinding !== undefined) {
+      const verdict = await fetchQueueTransport(
+        (request: Request) => transportBinding.fetch(request),
+        askedAt,
+      );
+      if (verdict !== null) {
+        ctx.waitUntil(
+          stub.fetch(
+            new Request("https://pm.internal/internal/queue-transport", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(verdict),
+            }),
+          ),
+        );
+      }
+    }
   },
 };

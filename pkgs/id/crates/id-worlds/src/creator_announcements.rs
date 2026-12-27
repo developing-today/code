@@ -855,25 +855,6 @@ fn check_announcement(announcement: &Announcement) -> Result<(), AnnouncementErr
 }
 
 fn append_line(path: &Path, line: &AnnouncementLine) -> Result<(), AnnouncementError> {
-    append_line_with_parent_sync(path, line, |dir| std::fs::File::open(dir)?.sync_all())
-}
-
-/// [`append_line`] with the parent-directory sync step supplied by the
-/// caller, so a test can inject the post-create sync failure that must be
-/// reported as [`AnnouncementError::Storage`] instead of acknowledged as
-/// durable. Appends to an existing file are durable once the file data is
-/// synced, but a freshly created announcements log is a new directory
-/// entry: without a parent sync after creation, a crash can lose the
-/// whole log even though `append_line` reported success — and
-/// [`AnnouncementLog::load`] treats the missing file as an empty log, so
-/// the announcement would disappear. The creation path therefore syncs
-/// the parent and propagates a failure, which also keeps the in-memory
-/// log unchanged (`append` pushes only after this returns).
-fn append_line_with_parent_sync(
-    path: &Path,
-    line: &AnnouncementLine,
-    sync_parent: impl FnOnce(&Path) -> std::io::Result<()>,
-) -> Result<(), AnnouncementError> {
     let dir = path
         .parent()
         .ok_or_else(|| AnnouncementError::Storage(format!("{} has no parent", path.display())))?;
@@ -881,24 +862,13 @@ fn append_line_with_parent_sync(
     let mut bytes =
         serde_json::to_vec(line).map_err(|e| AnnouncementError::Storage(e.to_string()))?;
     bytes.push(b'\n');
-    let created = !path.exists();
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(path)
         .map_err(|e| storage(path, &e))?;
     std::io::Write::write_all(&mut file, &bytes).map_err(|e| storage(path, &e))?;
-    file.sync_all().map_err(|e| storage(path, &e))?;
-    if created {
-        sync_parent(dir).map_err(|e| {
-            AnnouncementError::Storage(format!(
-                "{}: {e} (after create; the new file at {} is not durable)",
-                dir.display(),
-                path.display()
-            ))
-        })?;
-    }
-    Ok(())
+    file.sync_all().map_err(|e| storage(path, &e))
 }
 
 fn storage(path: &Path, error: &std::io::Error) -> AnnouncementError {
@@ -930,8 +900,6 @@ mod tests {
                 licence: None,
                 description: None,
                 categories: &[],
-                http_fetch_sources: &[],
-                level: None,
             },
             &author(),
         )
@@ -1465,216 +1433,6 @@ mod tests {
                 .collect();
             for forbidden in ["audience", "recipients", "views", "opens", "clicks"] {
                 assert!(!keys.contains(forbidden));
-            }
-        }
-    }
-
-    fn announcement_line(sequence: u64) -> AnnouncementLine {
-        AnnouncementLine {
-            sequence,
-            event: AnnouncementEvent::Cancelled {
-                id: format!("announcement-{sequence}"),
-                at_ms: NOW,
-            },
-        }
-    }
-
-    // Oracle (#16704): creating announcements.jsonl is a new directory
-    // entry and needs a parent-directory sync after the file sync;
-    // appending to an existing log does not (the file-data sync already
-    // covers it).
-    #[test]
-    fn append_line_syncs_the_parent_only_when_it_creates_the_log() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(ANNOUNCEMENTS_FILE);
-
-        let syncs = std::cell::Cell::new(0_u32);
-        append_line_with_parent_sync(&path, &announcement_line(1), |synced_dir| {
-            assert_eq!(synced_dir, dir.path());
-            assert!(path.exists(), "sync ran before the file was created");
-            syncs.set(syncs.get() + 1);
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(syncs.get(), 1, "creation must sync the parent directory");
-
-        append_line_with_parent_sync(&path, &announcement_line(2), |_| {
-            syncs.set(syncs.get() + 1);
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(syncs.get(), 1, "append to an existing log must not re-sync");
-
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(text.lines().count(), 2);
-    }
-
-    // Oracle (#16704): a parent-directory sync failure on first creation
-    // is returned to the caller as a storage error, not acknowledged as a
-    // durable append — and `append` pushes to the in-memory log only
-    // after the append returns, so a failed append leaves it unchanged.
-    #[test]
-    fn a_parent_sync_failure_on_creation_is_not_acknowledged() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(ANNOUNCEMENTS_FILE);
-        let error = append_line_with_parent_sync(&path, &announcement_line(1), |_| {
-            Err(std::io::Error::other("injected directory sync failure"))
-        })
-        .unwrap_err();
-        assert!(
-            matches!(&error, AnnouncementError::Storage(message) if message.contains("not durable")),
-            "creation sync failure must propagate, got {error:?}"
-        );
-    }
-
-    mod proptest_invariants {
-        use proptest::prelude::*;
-
-        use super::*;
-
-        fn non_blank_message() -> impl Strategy<Value = String> {
-            "[a-zA-Z0-9][a-zA-Z0-9 _.,!-]{0,63}"
-        }
-
-        proptest! {
-            #[test]
-            fn prop_announcement_id_deterministic_and_serde_roundtrip(
-                world_id in "[a-z0-9-]{1,24}",
-                message in non_blank_message(),
-                scheduled_at_ms in 0u64..1_000_000_000,
-                delay_ms in 0u64..1_000_000,
-            ) {
-                let announcement = Announcement {
-                    subject: AnnouncementSubject::World { world_id },
-                    message,
-                    due_at_ms: scheduled_at_ms.saturating_add(delay_ms),
-                    scheduled_at_ms,
-                };
-                let id1 = announcement.id().unwrap();
-                let id2 = announcement.id().unwrap();
-                prop_assert_eq!(&id1, &id2);
-                prop_assert_eq!(id1.len(), 64);
-
-                let json = serde_json::to_string(&announcement).unwrap();
-                let decoded: Announcement = serde_json::from_str(&json).unwrap();
-                prop_assert_eq!(decoded, announcement);
-            }
-
-            #[test]
-            fn prop_schedule_rejects_due_before_now(
-                message in non_blank_message(),
-                now_ms in 1u64..1_000_000_000,
-                back_ms in 1u64..100_000,
-            ) {
-                let (records, published, _draft) = quiz_hall();
-                let worlds = author_worlds(&records);
-                let mut log = AnnouncementLog::new();
-                let due = now_ms.saturating_sub(back_ms);
-                prop_assume!(due < now_ms);
-                let res = log.schedule(
-                    program_subject(&published),
-                    &message,
-                    due,
-                    &worlds,
-                    now_ms,
-                    None,
-                );
-                prop_assert!(matches!(res, Err(AnnouncementError::Malformed(_))));
-                prop_assert!(log.is_empty());
-            }
-
-            #[test]
-            fn prop_evaluate_respects_due_time_lateness_and_idempotency(
-                message in non_blank_message(),
-                scheduled_at_ms in 1_000u64..1_000_000_000,
-                delay_ms in 1u64..1_000_000,
-                lateness_ms in 0u64..1_000_000,
-            ) {
-                let (records, published, _draft) = quiz_hall();
-                let worlds = author_worlds(&records);
-                let mut log = AnnouncementLog::new();
-                let due_at_ms = scheduled_at_ms.saturating_add(delay_ms);
-                let id = log
-                    .schedule(
-                        program_subject(&published),
-                        &message,
-                        due_at_ms,
-                        &worlds,
-                        scheduled_at_ms,
-                        None,
-                    )
-                    .unwrap();
-
-                let mut channel = Recorder::default();
-                let before = log
-                    .evaluate(due_at_ms.saturating_sub(1), &worlds, &mut channel, None)
-                    .unwrap();
-                prop_assert!(before.is_empty());
-                prop_assert_eq!(log.get(&id).unwrap().state.clone(), AnnouncementState::Scheduled);
-
-                let fire_at = due_at_ms.saturating_add(lateness_ms);
-                let outcomes = log.evaluate(fire_at, &worlds, &mut channel, None).unwrap();
-                prop_assert_eq!(
-                    outcomes,
-                    vec![EvaluationOutcome::FiredAndDelivered {
-                        id: id.clone(),
-                        late_by_ms: lateness_ms,
-                    }]
-                );
-                prop_assert_eq!(
-                    log.get(&id).unwrap().state.clone(),
-                    AnnouncementState::Fired {
-                        fired_at_ms: fire_at,
-                        late_by_ms: lateness_ms,
-                        delivered_at_ms: Some(fire_at),
-                    }
-                );
-
-                // Second evaluation is a no-op; cancelling after fire is rejected.
-                let again = log
-                    .evaluate(fire_at.saturating_add(1), &worlds, &mut channel, None)
-                    .unwrap();
-                prop_assert!(again.is_empty());
-                prop_assert!(matches!(
-                    log.cancel(&id, fire_at.saturating_add(2), None),
-                    Err(AnnouncementError::NotScheduled { .. })
-                ), "expected NotScheduled");
-            }
-
-            #[test]
-            fn prop_cancel_before_due_is_terminal_and_reloads_identically(
-                message in non_blank_message(),
-                scheduled_at_ms in 1_000u64..1_000_000_000,
-                delay_ms in 2u64..1_000_000,
-            ) {
-                let root = tempfile::tempdir().unwrap();
-                let dir = Some(root.path());
-                let (records, published, _draft) = quiz_hall();
-                let worlds = author_worlds(&records);
-                let mut log = AnnouncementLog::new();
-                let due_at_ms = scheduled_at_ms.saturating_add(delay_ms);
-                let id = log
-                    .schedule(
-                        program_subject(&published),
-                        &message,
-                        due_at_ms,
-                        &worlds,
-                        scheduled_at_ms,
-                        dir,
-                    )
-                    .unwrap();
-                let cancel_at = scheduled_at_ms.saturating_add(1);
-                log.cancel(&id, cancel_at, dir).unwrap();
-
-                let mut channel = Recorder::default();
-                let outcomes = log
-                    .evaluate(due_at_ms.saturating_add(100), &worlds, &mut channel, dir)
-                    .unwrap();
-                prop_assert!(outcomes.is_empty());
-                prop_assert!(channel.delivered.is_empty());
-
-                let reloaded = AnnouncementLog::load(root.path()).unwrap();
-                prop_assert_eq!(reloaded, log);
             }
         }
     }
