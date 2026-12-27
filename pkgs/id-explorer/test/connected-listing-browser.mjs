@@ -48,9 +48,10 @@ try {
   });
   await page.goto("https://connected.test/");
   const chunks = [];
-  client.on("message", packet => {
-    const encoded = JSON.stringify(packet, (_, value) => value instanceof Uint8Array
+  const encodePacket = packet => JSON.stringify(packet, (_, value) => value instanceof Uint8Array
       ? { octets: Buffer.from(value).toString("base64") } : value instanceof Map ? { entriesOfMap: [...value] } : value);
+  client.on("message", packet => {
+    const encoded = encodePacket(packet);
     assert.doesNotMatch(encoded, /archive-only|__Host-launchpad|sessionHash|privateKey/);
     chunks.push(Buffer.byteLength(encoded));
     page.evaluate(text => window.deliver(text), encoded).catch(err => errors.push(String(err)));
@@ -67,10 +68,11 @@ try {
     const channel = new MessageChannel();
     let meter;
     channel.port2.onmessage = event => window.sendPacket(event.data);
-    window.deliver = text => {
-      const packet = JSON.parse(text, (_, value) =>
+    window.decodePacket = text => JSON.parse(text, (_, value) =>
         value?.octets ? Uint8Array.from(atob(value.octets), c => c.charCodeAt(0)) :
           value?.entriesOfMap ? new Map(value.entriesOfMap) : value);
+    window.deliver = text => {
+      const packet = window.decodePacket(text);
       if (packet.seq === 1) {
         const tags = demoMeterScope(packet.value.admission.record);
         meter = createRunMeter({ ...tags, source: budget.source, cache: "warm" });
@@ -79,7 +81,11 @@ try {
     };
     window.report = () => meter.report();
     const runtime = { reader, home, authority, pins: new Map(), budget, interactive: {
-      observe: (...args) => meter.observe(...args),
+      observe: (...args) => {
+        meter.observe(...args);
+        // Neither the first view nor later updates depend on delivery.
+        throw Error("meter transport unavailable");
+      },
     } };
     await showConnectedRelease(document.querySelector("main"), channel.port1, query, runtime);
   }, { home, reader, budget, pub, query: f.query });
@@ -100,8 +106,8 @@ try {
   await command.fill("add one Milk");
   await command.press("Enter");
   await ready();
-  assert.match(await output.textContent(), /Milk/);
   const unchecked = await output.textContent();
+  assert.match(unchecked, /Milk/);
   await command.fill("check one");
   await button("Send touch").tap();
   await ready();
@@ -133,6 +139,40 @@ try {
   assert.equal(await listing.textContent(), "");
   assert.ok(await page.evaluate(() => window.prior.every(el => el.textContent === "")));
   assert.equal(service.signal.aborted, true);
+  // A fresh, unprivileged session with insufficient fuel reports a refusal,
+  // keeps input disabled and disconnects immediately when the host closes it.
+  f.hide(false);
+  const second = f.pair();
+  await page.exposeBinding("sendLimited", ({ frame }, packet) => {
+    assert.equal(frame, page.mainFrame());
+    second.client.postMessage(packet);
+  });
+  second.client.on("message", packet => {
+    page.evaluate(text => window.limited(text), encodePacket(packet)).catch(err => errors.push(String(err)));
+  });
+  await page.evaluate(async ({ home, reader, budget, pub, query }) => {
+    const { showConnectedRelease } = await import("./host.mjs");
+    const authority = await crypto.subtle.importKey("raw", Uint8Array.from(pub), "Ed25519", false, ["verify"]);
+    const channel = new MessageChannel();
+    channel.port2.onmessage = event => window.sendLimited(event.data);
+    window.limited = text => channel.port2.postMessage(window.decodePacket(text));
+    window.limits = [];
+    await showConnectedRelease(document.querySelector("main"), channel.port1, query, {
+      reader, home, authority, pins: new Map(), budget: { ...budget, fuel: 1 },
+      interactive: { observe: receipt => window.limits.push(receipt.outcome) },
+    });
+  }, { home, reader, budget, pub, query: f.query });
+  await button("Start app").tap();
+  await player.getByText("The host stopped this run.", { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.limits), ["fuel"]);
+  assert.equal(await command.isDisabled(), true);
+  assert.equal(await output.textContent(), "");
+  await button("End session").tap();
+  await player.waitFor({ state: "detached" });
+  assert.equal(await listing.textContent(), "");
+  if (!second.service.signal.aborted)
+    await new Promise(resolve => second.service.signal.addEventListener("abort", resolve, { once: true }));
+  assert.equal(second.service.signal.aborted, true);
   assert.ok(requests.every(url => url.startsWith("https://connected.test/")));
   assert.deepEqual(errors, []);
   console.log("PASS connected Checklist", JSON.stringify({ build: sha(bytes), moduleBytes: bytes.length,
