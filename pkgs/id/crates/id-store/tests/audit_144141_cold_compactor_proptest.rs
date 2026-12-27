@@ -88,13 +88,13 @@ proptest! {
         prop_assert!(matches!(
             SubjectBloom::decode(&h_bad),
             Err(SubjectBloomDecodeError::InvalidHashCount { .. })
-        ));
+        ), "expected SubjectBloomDecodeError::InvalidHashCount");
 
         let truncated = &base[..base.len() - 1];
         prop_assert!(matches!(
             SubjectBloom::decode(truncated),
             Err(SubjectBloomDecodeError::LengthMismatch { .. })
-        ));
+        ), "expected SubjectBloomDecodeError::LengthMismatch");
     }
 
     #[test]

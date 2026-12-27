@@ -191,7 +191,7 @@ proptest! {
                 refusal: Refusal::Unavailable,
                 ..
             }]
-        ));
+        ), "expected HostFrame::Refused");
 
         let reg = adapter
             .handle_client_bytes(
@@ -209,7 +209,7 @@ proptest! {
                 .unwrap(),
             )
             .unwrap();
-        prop_assert!(matches!(reg.first(), Some(HostFrame::Registered { .. })));
+        prop_assert!(matches!(reg.first(), Some(HostFrame::Registered { .. })), "expected HostFrame::Registered");
         prop_assert!(matches!(
             reg.get(1),
             Some(HostFrame::SnapshotPage {
@@ -218,7 +218,7 @@ proptest! {
                 complete: true,
                 ..
             }) if rows.len() == visible_count && watermark.policy_epoch == 4
-        ));
+        ), "expected HostFrame::SnapshotPage");
 
         let hidden_commit = index
             .commit_batch(
@@ -247,6 +247,6 @@ proptest! {
             &visible_dispatch.frames[0].1[0],
             HostFrame::Delta { batch, .. }
                 if matches!(batch.ops.as_slice(), [DeltaOp::Insert { .. }])
-        ));
+        ), "expected HostFrame::Delta");
     }
 }

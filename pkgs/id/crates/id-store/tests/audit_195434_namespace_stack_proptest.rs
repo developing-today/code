@@ -122,7 +122,7 @@ proptest! {
                 EnvelopeId::new([v2; 32]),
             );
             let err = manifest.insert(conflicting).expect_err("conflicting pin must fail");
-            prop_assert!(matches!(err, NamespaceStackError::ConflictingPin { .. }));
+            prop_assert!(matches!(err, NamespaceStackError::ConflictingPin { .. }), "expected NamespaceStackError::ConflictingPin");
         }
 
         // Opposite comparison profile on identical normalized key fails closed.
@@ -137,7 +137,7 @@ proptest! {
                 err,
                 NamespaceStackError::ProfileMismatch { requested, stored }
                     if requested == other_profile && stored == profile
-            ));
+            ), "expected NamespaceStackError::ProfileMismatch");
         }
     }
 
@@ -170,7 +170,7 @@ proptest! {
             err,
             NamespaceStackError::NamespaceMismatch { expected, found }
                 if expected == foreign_ns && found == ns
-        ));
+        ), "expected NamespaceStackError::NamespaceMismatch");
 
         let mut manifest = PinnedBuildManifest::new(ns);
         manifest.pin_binding(&binding).expect("same-namespace pin_binding succeeds");

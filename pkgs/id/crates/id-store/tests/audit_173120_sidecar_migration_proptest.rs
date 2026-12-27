@@ -69,14 +69,14 @@ proptest! {
         let mut altered = bytes.clone();
         altered.push(b' ');
         let err_reads = LegacySourceView::from_double_read(&bytes, &altered).unwrap_err();
-        prop_assert!(matches!(err_reads, MigrationError::InconsistentReads { .. }));
+        prop_assert!(matches!(err_reads, MigrationError::InconsistentReads { .. }), "expected MigrationError::InconsistentReads");
         prop_assert_eq!(err_reads.class(), "inconsistent_source");
 
         // Wrong attested digest must fail with DigestMismatch.
         let mut wrong_digest = digest;
         wrong_digest[0] ^= 0x01;
         let err_digest = LegacySourceView::attested(&bytes, &wrong_digest).unwrap_err();
-        prop_assert!(matches!(err_digest, MigrationError::DigestMismatch { .. }));
+        prop_assert!(matches!(err_digest, MigrationError::DigestMismatch { .. }), "expected MigrationError::DigestMismatch");
         prop_assert_eq!(err_digest.class(), "digest_mismatch");
     }
 
@@ -105,11 +105,11 @@ proptest! {
 
         // Source views refuse internally inconsistent timestamps.
         let err_double = LegacySourceView::from_double_read(&bytes, &bytes).unwrap_err();
-        prop_assert!(matches!(err_double, MigrationError::InconsistentTag { .. }));
+        prop_assert!(matches!(err_double, MigrationError::InconsistentTag { .. }), "expected MigrationError::InconsistentTag");
         prop_assert_eq!(err_double.class(), "inconsistent_source");
 
         let err_att = LegacySourceView::attested(&bytes, &digest).unwrap_err();
-        prop_assert!(matches!(err_att, MigrationError::InconsistentTag { .. }));
+        prop_assert!(matches!(err_att, MigrationError::InconsistentTag { .. }), "expected MigrationError::InconsistentTag");
     }
 
     #[test]
@@ -141,7 +141,7 @@ proptest! {
         );
 
         let absent = view_a.subject_view("missing.md").unwrap_err();
-        prop_assert!(matches!(absent, MigrationError::SubjectAbsent { .. }));
+        prop_assert!(matches!(absent, MigrationError::SubjectAbsent { .. }), "expected MigrationError::SubjectAbsent");
         prop_assert_eq!(absent.class(), "subject_absent");
     }
 

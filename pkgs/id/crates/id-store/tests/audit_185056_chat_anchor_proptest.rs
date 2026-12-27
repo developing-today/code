@@ -112,7 +112,7 @@ proptest! {
         prop_assert!(matches!(
             check_chat_anchor("chat.message.v1", &ok_part),
             Err(AnchorError::KindMismatch { .. })
-        ));
+        ), "expected AnchorError::KindMismatch");
 
         for rel in [
             AnchorRelation::About,

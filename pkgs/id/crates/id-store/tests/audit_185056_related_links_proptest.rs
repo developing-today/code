@@ -63,14 +63,14 @@ proptest! {
         // Leading slash, empty segment, '.', and '..' are rejected.
         let leading = format!("/{joined}");
         let err_lead = PathRef::new(&leading).unwrap_err();
-        prop_assert!(matches!(err_lead, LinkError::InvalidPathRef { .. }));
+        prop_assert!(matches!(err_lead, LinkError::InvalidPathRef { .. }), "expected LinkError::InvalidPathRef");
         prop_assert_eq!(err_lead.class(), "invalid_path_ref");
 
         for bad in ["", "a//b", "./a", "a/./b", "../a", "a/../b"] {
             prop_assert!(matches!(
                 PathRef::new(bad),
                 Err(LinkError::InvalidPathRef { .. })
-            ));
+            ), "expected LinkError::InvalidPathRef");
         }
 
         // Over MAX_PATH_REF_BYTES fails with ResourceLimit.
@@ -82,7 +82,7 @@ proptest! {
                 limit: MAX_PATH_REF_BYTES,
                 ..
             }
-        ));
+        ), "expected LinkError::ResourceLimit");
         prop_assert_eq!(err_cap.class(), "resource_limit");
 
         // Exact vs NFC distinction on composed vs decomposed e-acute.

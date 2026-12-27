@@ -153,7 +153,7 @@ proptest! {
         prop_assert!(matches!(
             SubjectBloom::decode(&base),
             Err(SubjectBloomDecodeError::LengthMismatch { .. })
-        ));
+        ), "expected SubjectBloomDecodeError::LengthMismatch");
     }
 
     #[test]

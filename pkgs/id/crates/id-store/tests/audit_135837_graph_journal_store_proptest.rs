@@ -113,7 +113,7 @@ proptest! {
         prop_assert!(matches!(
             replay.status,
             JournalStatus::Clean { head_seq, .. } if head_seq == expected_head
-        ));
+        ), "expected JournalStatus::Clean");
     }
 
     #[test]
@@ -164,7 +164,7 @@ proptest! {
         prop_assert!(matches!(
             replay.status,
             JournalStatus::Clean { head_seq: 2, .. }
-        ));
+        ), "expected JournalStatus::Clean");
     }
 
     #[test]

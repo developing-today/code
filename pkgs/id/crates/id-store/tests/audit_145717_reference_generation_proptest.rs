@@ -150,7 +150,7 @@ proptest! {
         prop_assert!(matches!(
             auth.delete_object(&key0, &stale, fenced_tick + grace_ticks, grace_ticks),
             Err(GenerationError::StaleFence { .. })
-        ));
+        ), "expected GenerationError::StaleFence");
 
         prop_assert_eq!(
             auth.delete_object(&key0, &fence0, fenced_tick + grace_ticks - 1, grace_ticks)

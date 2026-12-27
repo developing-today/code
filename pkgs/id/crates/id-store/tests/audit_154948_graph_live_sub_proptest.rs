@@ -293,12 +293,15 @@ proptest! {
 
         bridge.bump_policy_epoch(&vis);
         let gap_event = bridge.poll(sub_id).unwrap();
-        prop_assert!(matches!(
-            gap_event,
-            SubEvent::GapReset {
-                reason: GapReason::PolicyEpoch
-            }
-        ));
+        prop_assert!(
+            matches!(
+                gap_event,
+                SubEvent::GapReset {
+                    reason: GapReason::PolicyEpoch
+                }
+            ),
+            "expected GapReset with PolicyEpoch"
+        );
 
         view.clear();
         bridge.resnapshot(sub_id).unwrap();

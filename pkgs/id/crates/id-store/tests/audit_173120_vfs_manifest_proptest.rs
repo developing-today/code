@@ -46,11 +46,11 @@ proptest! {
 
         // Rank 0 with nonzero sequence must be rejected.
         let bad_snap = format!("{:020}.0.{:020}", a.generation, 1u64);
-        prop_assert!(matches!(EpochKey::parse(&bad_snap), Err(ManifestError::Field { .. })));
+        prop_assert!(matches!(EpochKey::parse(&bad_snap), Err(ManifestError::Field { .. })), "expected ManifestError::Field");
 
         // Rank 2 must be rejected.
         let bad_rank = format!("{:020}.2.{:020}", a.generation, 0u64);
-        prop_assert!(matches!(EpochKey::parse(&bad_rank), Err(ManifestError::Field { .. })));
+        prop_assert!(matches!(EpochKey::parse(&bad_rank), Err(ManifestError::Field { .. })), "expected ManifestError::Field");
     }
 
     #[test]
@@ -198,11 +198,11 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&[]),
             Err(ManifestError::Chain { position: 0, .. })
-        ));
+        ), "expected ManifestError::Chain");
         prop_assert!(matches!(
             verify_chain(&[m1.clone()]),
             Err(ManifestError::Chain { position: 0, .. })
-        ));
+        ), "expected ManifestError::Chain");
 
         let mut broken = m1;
         if let Some(prev) = broken.body.previous.as_mut() {
@@ -211,6 +211,6 @@ proptest! {
         prop_assert!(matches!(
             verify_chain(&[m0, broken]),
             Err(ManifestError::Chain { position: 1, .. })
-        ));
+        ), "expected ManifestError::Chain");
     }
 }

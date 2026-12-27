@@ -179,11 +179,11 @@ proptest! {
         prop_assert!(matches!(
             check_note_op(CREATE_KIND, &valid_op),
             Err(NoteError::KindMismatch { .. })
-        ));
+        ), "expected NoteError::KindMismatch");
         prop_assert!(matches!(
             check_note_op(REVISE_KIND, &valid_op),
             Err(NoteError::KindMismatch { .. })
-        ));
+        ), "expected NoteError::KindMismatch");
 
         // Exceeding MAX_PARENTS is rejected.
         let too_many_op = NoteOp::SetAccess {

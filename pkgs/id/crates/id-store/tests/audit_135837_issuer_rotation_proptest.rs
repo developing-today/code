@@ -119,7 +119,7 @@ proptest! {
         prop_assert!(matches!(
             conflicted.status,
             ChainStatus::Conflicted { generation: 1, ref candidates } if candidates.len() == 2
-        ));
+        ), "expected ChainStatus::Conflicted");
 
         let dispute_start = Some(event_id(compromise_marker));
         let rot_rec = proven_rotation(
