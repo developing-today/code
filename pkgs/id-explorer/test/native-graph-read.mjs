@@ -5,7 +5,7 @@ import { storeChunkedObject } from "../graph/chunks.mjs";
 import { digest } from "../graph/pack.mjs";
 import { createPullSource, pullResponse, webPull } from "../graph/read-pull.mjs";
 import { createGraphStreamHost, READ_WINDOW } from "../player/graph-stream.mjs";
-import { journalRef } from "../player/isolation/reads.mjs";
+import { journalRef, workerPolicy } from "../player/isolation/reads.mjs";
 
 const bytes = new Uint8Array(384 << 10).fill(83);
 bytes.fill(105, 256 << 10);
@@ -24,9 +24,10 @@ const source = createPullSource({
   authorize: id => id === object, lookup: () => ({ file, store }), maxObjectBytes: bytes.length,
 });
 const pull = webPull("https://id.test/internal/pull", (url, options) => pullResponse(new Request(url, options), source));
+const policy = workerPolicy({ publisher: "probe", app: "fixture", buildSha256: "a".repeat(64) }, "worker-grant-v1");
 async function observe(start, end) {
   const host = createGraphStreamHost({
-    policy: "worker-grant-v1", authorize: binding => binding.object === object, budget, pull,
+    policy, authorize: binding => binding.object === object, budget, pull,
   });
   const range = host.open({ object, file, start, end });
   const frames = [];

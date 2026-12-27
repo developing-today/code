@@ -43,10 +43,19 @@ pub struct Grant<'a> {
     pub object: &'a str,
     /// Pinned chunked file descriptor.
     pub file: &'a Value,
-    /// Same app/build/viewer policy token used in the web range binding.
+    /// Publisher from the verified admission.
+    pub publisher: &'a str,
+    /// App from the verified admission.
+    pub app: &'a str,
+    /// Exact admitted build, as lower-case SHA-256 hex.
+    pub build_sha256: &'a str,
+    /// Viewer policy token provided by the host.
     pub policy: &'a str,
     /// Recheck local classification, grant, cancellation and deadline.
     pub active: &'a dyn Fn() -> bool,
+    /// Report cumulative pull attempts and charged body bytes when reserving
+    /// and settling each pull, even if the probe eventually fails.
+    pub observe: &'a dyn Fn(usize, usize),
     /// Run ceilings.
     pub limits: Limits,
 }
@@ -130,6 +139,8 @@ pub struct Journal {
     entries: Vec<Entry>,
     /// Body bytes charged, including interrupted fragment reservations.
     pub bandwidth: usize,
+    /// Fragment pull attempts, including retries.
+    pub pulls: usize,
     /// Number of chunks verified before guest delivery.
     pub verified_chunks: usize,
     /// Host event bytes delivered to the guest.
@@ -160,6 +171,14 @@ fn want(program: &mut dyn WorldProgram) -> Result<Request> {
     let raw = program.wants()?.context("missing graph request")?;
     let mut wants = parse_wants(&raw)?;
     ensure!(wants.requests.len() == 1 && wants.subscribe.is_empty(), "single read required");
+    // parse_wants bounds the document and rejects duplicate keys. It
+    // deliberately tolerates extensions, while this probe accepts none.
+    let envelope: Value = serde_json::from_str(&raw)?;
+    ensure!(
+        envelope["requests"][0].as_object().is_some_and(|fields| fields.len() == 3
+            && fields.keys().all(|name| matches!(name.as_str(), "cap" | "id" | "args"))),
+        "unsupported graph request fields"
+    );
     let request = wants.requests.pop().context("missing graph request")?;
     ensure!(request.cap == "graph.get" && token(&request.id), "unsupported request");
     Ok(request)
@@ -179,7 +198,10 @@ impl<'a, 'g> Run<'a, 'g> {
         let args = &request.args;
         ensure!(
             args.as_object().is_some_and(|a| a.len() == 3)
-                && args["ref"] == grant.object && token(grant.policy) && (grant.active)(),
+                && args["ref"] == grant.object && token(grant.policy) && (grant.active)()
+                && token(grant.publisher) && token(grant.app)
+                && grant.build_sha256.len() == 64
+                && grant.build_sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
             "graph grant denied"
         );
         let start = args["start"].as_u64().context("range start")?;
@@ -200,19 +222,23 @@ impl<'a, 'g> Run<'a, 'g> {
                 && file["label"] == "id.chunked/v1" && file["sources"].as_array().is_some_and(|s| s.len() == 1),
             "graph descriptor"
         );
+        let policy = cid(&serde_json::to_vec(&[
+            grant.publisher, grant.app, grant.build_sha256, grant.policy,
+        ])?);
         let binding = Binding {
             schema: "id.graph.range/v1",
             object: grant.object.to_owned(),
             content: file["hash"].as_str().context("content hash")?.to_owned(),
             start,
             end,
-            policy: grant.policy.to_owned(),
+            policy: digest(&policy)?.to_owned(),
         };
         let journal = Journal {
             binding,
             id: request.id.clone(),
             entries: Vec::new(),
             bandwidth: 0,
+            pulls: 0,
             verified_chunks: 0,
             input: 0,
         };
@@ -265,6 +291,7 @@ impl<'a, 'g> Run<'a, 'g> {
             participant_id: 0,
             kind: WorldEventKind::System { event },
         })?;
+        ensure!((self.grant.active)(), "grant withdrawn during guest update");
         self.journal.entries.push(Entry {
             offset: self.offset,
             hash: cid(bytes),
@@ -300,6 +327,9 @@ impl Run<'_, '_> {
                 let remaining = self.grant.limits.bandwidth - self.journal.bandwidth;
                 ensure!(count <= remaining, "graph bandwidth limit");
                 self.journal.bandwidth += count;
+                self.journal.pulls += 1;
+                (self.grant.observe)(self.journal.pulls, self.journal.bandwidth);
+                ensure!((self.grant.active)(), "graph read stopped");
                 let frame = match source(Pull { object: self.grant.object, kind, index, offset, count }) {
                     Ok(frame) => frame,
                     Err(e) if retry == 0 && e.kind() == io::ErrorKind::Interrupted => continue 'attempt,
@@ -313,6 +343,7 @@ impl Run<'_, '_> {
                     "invalid graph fragment"
                 );
                 self.journal.bandwidth -= count - frame.bytes.len();
+                (self.grant.observe)(self.journal.pulls, self.journal.bandwidth);
                 length = frame.length;
                 ensure!(length - offset <= remaining, "graph bandwidth limit");
                 if kind != "chunk" {
@@ -508,11 +539,22 @@ pub fn replay(
             && run.request.id == journal.id && journal.entries.len() <= grant.limits.effects,
         "untrusted replay"
     );
+    let mut offset = journal.binding.start;
+    let empty = offset == journal.binding.end;
+    ensure!(!journal.entries.is_empty() && (!empty || journal.entries.len() == 1), "missing replay");
     for entry in &journal.entries {
-        ensure!(entry.offset == run.offset && cid(&entry.bytes) == entry.hash, "invalid replay");
+        ensure!(
+            entry.offset == offset && entry.bytes.len() <= FRAME && entry.bytes.is_empty() == empty
+                && cid(&entry.bytes) == entry.hash,
+            "invalid replay"
+        );
+        offset += entry.bytes.len() as u64;
+        ensure!(offset <= journal.binding.end, "excess replay");
+    }
+    ensure!(offset == journal.binding.end, "incomplete replay");
+    for entry in &journal.entries {
         run.deliver(&entry.bytes)?;
     }
-    ensure!(run.offset == journal.binding.end, "incomplete replay");
     Ok(())
 }
 
@@ -521,6 +563,8 @@ mod tests {
     use std::cell::Cell;
     use std::path::Path;
     use std::process::Command;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use serde_json::json;
 
@@ -575,8 +619,12 @@ mod tests {
             Grant {
                 object: &self.object,
                 file: &self.file,
+                publisher: "probe",
+                app: "fixture",
+                build_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 policy: "worker-grant-v1",
                 active: &|| true,
+                observe: &|_, _| {},
                 limits: Limits {
                     object: SIZE as u64,
                     in_flight: WINDOW,
@@ -613,6 +661,7 @@ mod tests {
                     "args":{"ref":self.object,"start":start,"end":end}
                 }]}).to_string(),
                 events: Vec::new(),
+                revoke_on_final: None,
             }
         }
     }
@@ -620,6 +669,7 @@ mod tests {
     struct Guest {
         wants: String,
         events: Vec<String>,
+        revoke_on_final: Option<Arc<AtomicBool>>,
     }
 
     impl WorldProgram for Guest {
@@ -633,6 +683,11 @@ mod tests {
                 bail!("unexpected event")
             };
             assert!(event.len() <= MAX_EVENT_BYTES);
+            if let Some(active) = &self.revoke_on_final {
+                if event.contains(r#""done":true"#) {
+                    active.store(false, Ordering::SeqCst);
+                }
+            }
             self.events.push(event.clone());
             Ok(())
         }
@@ -663,9 +718,10 @@ mod tests {
         replay(&mut offline, &grant, &journal, &reference)?;
         assert_eq!(guest.events, offline.events);
         let mut denied = fixture.guest(0, SIZE);
-        journal.entries[0].bytes[0] ^= 1;
+        let last = journal.entries.len() - 1;
+        journal.entries[last].bytes[0] ^= 1;
         assert!(replay(&mut denied, &grant, &journal, &reference).is_err());
-        journal.entries[0].hash = cid(&journal.entries[0].bytes);
+        journal.entries[last].hash = cid(&journal.entries[last].bytes);
         assert!(replay(&mut denied, &grant, &journal, &reference).is_err());
         assert!(denied.events.is_empty());
         Ok(())
@@ -678,8 +734,11 @@ mod tests {
             let mut guest = fixture.guest(7, 26);
             let active = Cell::new(true);
             let check = || active.get();
+            let charges = Cell::new((0, 0));
+            let observe = |pulls, bytes| charges.set((pulls, bytes));
             let mut grant = fixture.grant();
             grant.active = &check;
+            grant.observe = &observe;
             if fault == "budget" {
                 grant.limits.bandwidth = MAX - 1;
             }
@@ -702,6 +761,7 @@ mod tests {
             });
             assert!(result.is_err(), "{fault}");
             assert!(guest.events.is_empty());
+            assert!(charges.get().0 > 0 && charges.get().1 > 0);
         }
         Ok(())
     }
@@ -716,9 +776,18 @@ mod tests {
         assert_eq!(journal.verified_chunks, 1);
         assert_eq!(journal.bandwidth, MAX + fixture.root.1.len() + fixture.group.1.len());
         assert!(journal.bandwidth < SIZE);
-        grant.policy = "different-viewer";
         let mut denied = fixture.guest(7, 26);
-        assert!(replay(&mut denied, &grant, &journal, &journal.reference()?).is_err());
+        let reference = journal.reference()?;
+        for field in ["viewer", "publisher", "app", "build"] {
+            let mut changed = fixture.grant();
+            match field {
+                "viewer" => changed.policy = "different-viewer",
+                "publisher" => changed.publisher = "other-publisher",
+                "app" => changed.app = "other-app",
+                _ => changed.build_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            }
+            assert!(replay(&mut denied, &changed, &journal, &reference).is_err(), "{field}");
+        }
         grant.object = &fixture.group.0;
         let mut calls = 0;
         assert!(read(&mut denied, &grant, &mut |q| {
@@ -727,6 +796,30 @@ mod tests {
         }).is_err());
         assert_eq!(calls, 0);
         assert!(denied.events.is_empty());
+        let mut raw: Value = serde_json::from_str(&denied.wants)?;
+        raw["requests"][0]["endpoint"] = json!("https://other.invalid");
+        denied.wants = raw.to_string();
+        assert!(read(&mut denied, &fixture.grant(), &mut |q| fixture.pull(q)).is_err());
+        assert!(denied.events.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn test_revocation_in_final_guest_update_prevents_commit_on_read_and_replay() -> Result<()> {
+        let fixture = Fixture::new()?;
+        let mut original = fixture.guest(7, 26);
+        let journal = read(&mut original, &fixture.grant(), &mut |q| fixture.pull(q))?;
+        let active = Arc::new(AtomicBool::new(true));
+        let check = || active.load(Ordering::SeqCst);
+        let mut grant = fixture.grant();
+        grant.active = &check;
+        let mut guest = fixture.guest(7, 26);
+        guest.revoke_on_final = Some(Arc::clone(&active));
+        assert!(read(&mut guest, &grant, &mut |q| fixture.pull(q)).is_err());
+        assert!(!check());
+        active.store(true, Ordering::SeqCst);
+        assert!(replay(&mut guest, &grant, &journal, &journal.reference()?).is_err());
+        assert!(!check());
         Ok(())
     }
 
