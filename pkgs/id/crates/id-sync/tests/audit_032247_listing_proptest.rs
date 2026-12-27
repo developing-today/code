@@ -118,7 +118,7 @@ proptest! {
         prop_assert_eq!(listing.world_id(), expected_world_id);
         prop_assert_eq!(listing.content_address, expected_addr);
         prop_assert_eq!(listing.subject, ListingSubject::World { node_id: expected_node_id });
-        prop_assert_eq!(listing.facts, ListingFacts::Verified(record));
+        prop_assert_eq!(listing.facts.clone(), ListingFacts::Verified(record));
         prop_assert_eq!(listing.operator(), Some(&expected_op));
     }
 
@@ -140,12 +140,12 @@ proptest! {
 
         let reg_err =
             verify_listing(&announcement, None, ListingSource::Registry, BASE_NOW).unwrap_err();
-        prop_assert_eq!(reg_err, ListingRefusal::UnlistedInRegistry);
+        prop_assert_eq!(reg_err.clone(), ListingRefusal::UnlistedInRegistry);
         prop_assert_eq!(reg_err.code(), "listing.unlisted_in_registry");
 
         let direct_ok =
             verify_listing(&announcement, None, ListingSource::Direct, BASE_NOW).unwrap();
-        prop_assert_eq!(direct_ok.facts, ListingFacts::Unbound);
+        prop_assert_eq!(direct_ok.facts.clone(), ListingFacts::Unbound);
         prop_assert_eq!(direct_ok.operator(), None);
     }
 
@@ -171,12 +171,12 @@ proptest! {
         );
         let missing =
             verify_listing(&bound_ann, None, ListingSource::Registry, BASE_NOW).unwrap_err();
-        prop_assert_eq!(missing, ListingRefusal::FactsMissing);
+        prop_assert_eq!(missing.clone(), ListingRefusal::FactsMissing);
         prop_assert_eq!(missing.code(), "listing.facts_missing");
 
         let mismatch = verify_listing(&bound_ann, Some(&record_b), ListingSource::Registry, BASE_NOW)
             .unwrap_err();
-        prop_assert_eq!(mismatch, ListingRefusal::FactsMismatch);
+        prop_assert_eq!(mismatch.clone(), ListingRefusal::FactsMismatch);
         prop_assert_eq!(mismatch.code(), "listing.facts_mismatch");
 
         let unbound_ann = make_announcement(
@@ -223,7 +223,7 @@ proptest! {
         let err =
             verify_listing(&announcement, Some(&record), ListingSource::Registry, BASE_NOW)
                 .unwrap_err();
-        prop_assert_eq!(err, ListingRefusal::FactsSignature);
+        prop_assert_eq!(err.clone(), ListingRefusal::FactsSignature);
         prop_assert_eq!(err.code(), "listing.facts_signature");
     }
 
@@ -251,7 +251,7 @@ proptest! {
                 content_hash: [content_byte; 32],
             }
         );
-        prop_assert_eq!(listing.facts, ListingFacts::Unbound);
+        prop_assert_eq!(listing.facts.clone(), ListingFacts::Unbound);
         prop_assert_eq!(listing.operator(), None);
 
         let record = make_facts(operator_seed, 1, "app-world");
@@ -266,7 +266,7 @@ proptest! {
         );
         let err = verify_listing(&app_bound, Some(&record), ListingSource::Registry, BASE_NOW)
             .unwrap_err();
-        prop_assert_eq!(err, ListingRefusal::FactsOnApp);
+        prop_assert_eq!(err.clone(), ListingRefusal::FactsOnApp);
         prop_assert_eq!(err.code(), "listing.facts_on_app");
     }
 
