@@ -54,6 +54,9 @@ export function initializeDormancy(sql) {
     recipient TEXT NOT NULL, reason TEXT NOT NULL, created INTEGER NOT NULL, delivered INTEGER)`);
   sql(`CREATE UNIQUE INDEX IF NOT EXISTS dormancy_followup ON namespace_dormancy_notices(detection)
     WHERE reason='notice'`);
+  for (const table of ["namespace_dormancy", "namespace_dormancy_requests", "namespace_dormancy_approvals"])
+    for (const op of ["UPDATE", "DELETE"]) sql(`CREATE TRIGGER IF NOT EXISTS immutable_${table}_${op}
+      BEFORE ${op} ON ${table} BEGIN SELECT RAISE(ABORT,'immutable dormancy record'); END`);
 }
 
 // All eras contribute to use. A grant or revocation has no path and
@@ -95,12 +98,11 @@ export function dormantList(sql, ceiling, operator, trust, now, { after = 0, lim
   if (operator !== true || !canReadNamespace("internal", ceiling)) return [];
   check(instant(after) && instant(now) && Number.isSafeInteger(limit) && limit >= 1 && limit <= 100);
   const timers = policy(trust);
-  const page = sql(`SELECT d.* FROM namespace_dormancy d WHERE d.seq>? AND NOT EXISTS(
-    SELECT 1 FROM namespace_dormancy n WHERE n.namespace=d.namespace AND n.seq>d.seq)
-    ORDER BY d.seq LIMIT ?`, after, limit + 1);
+  const page = sql("SELECT * FROM namespace_dormancy WHERE seq>? ORDER BY seq LIMIT ?", after, limit + 1);
   const rows = [];
   for (const row of page.slice(0, limit)) {
-    if (!canReadNamespace(row.classification, ceiling) || row.listed > now) continue;
+    if (!canReadNamespace(row.classification, ceiling) || row.listed > now ||
+      sql("SELECT 1 FROM namespace_dormancy WHERE namespace=? AND seq>? LIMIT 1", row.namespace, row.seq).length) continue;
     const root = catalogRoot(sql, row.namespace);
     if (!root || !canReadNamespace(root.classification, ceiling) || root.era !== row.era ||
         !matches(row, root, status(sql, root, trust, now, timers), timers)) continue;

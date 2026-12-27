@@ -1,4 +1,4 @@
-// Private #32495 catalog operations. Claim velocity and standing are
+// Private #32495 catalog operations. Claim rate and standing are
 // independent. Neither operation counts the namespaces an account owns.
 import { validPersonID } from "./linked-ids.mjs";
 import { stableId } from "./namespace-registry.mjs";
@@ -8,18 +8,19 @@ const graphId = value => typeof value === "string" && stableId.test(value);
 const positive = new Set(["age", "activity", "verification", "good-use"]);
 
 function check(ok, code = "standing") {
-  if (!ok) throw Object.assign(Error("Namespace standing refused"), { code });
+  if (!ok) throw Object.assign(Error("Namespace " + code + " refused"), { code });
 }
 
 function fields(value, keys, optional = false) {
-  check(value && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value)));
+  const code = optional ? "rate-policy" : "standing";
+  check(value && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value)), code);
   const actual = Reflect.ownKeys(value);
-  check(optional || actual.length === keys.length);
+  check(optional || actual.length === keys.length, code);
   const row = {};
   for (const key of actual) {
-    check(keys.includes(key));
+    check(keys.includes(key), code);
     const field = Object.getOwnPropertyDescriptor(value, key);
-    check(field?.enumerable && Object.hasOwn(field, "value") && field.value !== undefined);
+    check(field?.enumerable && Object.hasOwn(field, "value") && field.value !== undefined, code);
     row[key] = field.value;
   }
   return row;
