@@ -946,6 +946,7 @@
         "pkgs/id/crates/id-caps/src/preflight.rs",
         "pkgs/id/crates/id-caps/src/platform_performance.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/catchup.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/tests/presence.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/session.rs"
       ],
       "invocation": "cd pkgs/id && cargo test --all-features --lib",
@@ -1841,7 +1842,7 @@
         "workflow": ".github/workflows/mcpx-worker-tests.yml",
         "job_step": "Run Worker tests",
         "state": "active",
-        "dispatchable": true
+        "dispatchable": false
       },
       "status": "mapped",
       "notes": "The active workflow runs npm test in pkgs/mcpx/worker; that package script executes this Vitest test."
@@ -4725,7 +4726,7 @@
         "workflow": ".github/workflows/mcpx-worker-tests.yml",
         "job_step": "test / Run Worker tests",
         "state": "active",
-        "dispatchable": true
+        "dispatchable": false
       },
       "status": "mapped",
       "notes": "The Worker Vitest configuration includes test/**/*.test.ts. The release-version suite has its own row."
