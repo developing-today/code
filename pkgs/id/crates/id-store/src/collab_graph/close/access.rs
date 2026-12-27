@@ -13,7 +13,7 @@ use super::{
     ChangeKind, ChangelogEntry, Checkpoint, DocumentLog, EntryDraft, EntryRef, GRAPH, MAX_INDEX,
     PROFILE, RECORDS, SignedEntry, descriptor, get, history, key, object_id, put, store_entry,
 };
-use crate::collab_graph::{Descriptor, level};
+use crate::collab_graph::{Descriptor, graph, level};
 
 const SCHEMA: &str = "id.collab.access/v1";
 const MAX_RECORD: usize = 1024 * 1024;
@@ -77,6 +77,7 @@ fn registration(doc: &str) -> String {
 pub(super) fn registered(
     rows: &impl ReadableTable<&'static str, &'static [u8]>, doc: &str, ceiling: &str,
 ) -> Result<Descriptor> {
+    ensure!(graph(doc), "invalid document ID");
     if rows.get(doc)?.is_some() {
         return descriptor(rows, doc, ceiling);
     }
@@ -111,6 +112,11 @@ fn group_frame(bytes: &[u8], d: &Descriptor, actor: &[u8; 32]) -> Result<()> {
 
 impl Record {
     fn new(d: &Descriptor, op: &AccessOp, actor: [u8; 32]) -> Result<Self> {
+        match op {
+            AccessOp::Membership(bytes) => ensure!(bytes.len() <= MAX_RECORD, "group event budget"),
+            AccessOp::Grant(e) | AccessOp::Revoke(e) =>
+                ensure!(e.payload.len() <= 64 * 1024, "grant payload budget"),
+        }
         let (kind, bytes) = match op {
             AccessOp::Grant(envelope) => ("grant", envelope.canonical_bytes()?),
             AccessOp::Revoke(envelope) => ("revoke", envelope.canonical_bytes()?),
@@ -237,7 +243,8 @@ impl DocumentLog {
         if rows.get(k.as_str())?.is_some() {
             let prior = past.access.last().context("missing access commitment")?;
             let seq = usize::try_from(prior.entry.signed().seq())?;
-            let before = seq.checked_sub(1).map(|i| past.entries[i].checkpoint()).transpose()?;
+            let before = seq.checked_sub(1).and_then(|i| past.entries.get(i))
+                .map(ChangelogEntry::checkpoint).transpose()?;
             ensure!(prior.actor == actor && prior.op == op && prior.at_ms == change.at_ms
                 && (change.expected_head == before || change.expected_head == past.head),
                 "conflicting access retry");
