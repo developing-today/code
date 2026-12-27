@@ -2,6 +2,7 @@
 // separate. A currency-library token is a handle to its exact signed chain,
 // never a request-controlled actor or a permission to sign for the account.
 import { BoundedBodyError, readBoundedJson } from "../bounded-body.mjs";
+import { appPolicy } from "./app-policy.mjs";
 import { graphId, instrument } from "./evidence.mjs";
 import { cloudflareLedger } from "./ledger-core.mjs";
 import { mayReview } from "./receipt-queue.mjs";
@@ -133,6 +134,17 @@ async function handle(request, env) {
     check(utf8.encode(JSON.stringify(body)).length <= 120 << 10, 413);
   }
   const caller = await authorize(request, env, unit, policy, scope);
+  let binding;
+  try {
+    binding = appPolicy(env, unit, { account: caller.account, proposal: scope === "submit" ? body : null });
+  } catch {
+    throw new Refusal(403);
+  }
+  const read = async pending => {
+    const value = await pending;
+    check(binding.current(), 403);
+    return value;
+  };
   const ledger = cloudflareLedger(env, unit);
   if (scope === "escalations") {
     check(mayReview(policy, caller.account) &&
@@ -140,13 +152,13 @@ async function handle(request, env) {
   }
   if (paged.includes(scope)) {
     const { after, limit } = page(url.searchParams);
-    return reply(await ledger[scope](caller.account, after, limit));
+    return reply(await read(ledger[scope](caller.account, after, limit)));
   }
   switch (scope) {
-    case "account": return reply(await ledger.account(caller.account));
+    case "account": return reply(await read(ledger.account(caller.account)));
     case "hold-read": {
       check(identifier(arg));
-      const hold = await ledger.hold(arg);
+      const hold = await read(ledger.hold(arg));
       check(hold && [hold.owner, hold.beneficiary].includes(caller.account), 404);
       return reply(hold);
     }

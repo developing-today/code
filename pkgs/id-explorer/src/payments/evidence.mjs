@@ -1,6 +1,7 @@
 // Result signatures and decisions are later links in the *same* authority
 // journal. Never edit an output, its signature, or the original entry.
 import { commitment, verifies } from "./signing.mjs";
+import { appPolicy } from "./app-policy.mjs";
 import { identifier, publicKey, requireLedger } from "./stage.mjs";
 
 export const graphId = value => typeof value === "string" && /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(value);
@@ -86,6 +87,7 @@ export async function attest(ledger, action, body) {
     graphId(record.digest) && identifier(record.idempotency_key) && Number.isSafeInteger(record.valid_until) &&
     !ledger.policy.disabled_keys?.includes(record.account), "bad-proof");
   const { account, tx_id, idempotency_key: nonce } = record;
+  const admission = appPolicy(ledger.env, ledger.unit, { account }, at);
   const tx = verification(ledger, tx_id, at);
   requireLedger(tx && record.digest === tx.digest, "wrong-result");
   const fields = ["unit", "tx_id", "account", "digest", "idempotency_key", "valid_until"];
@@ -117,6 +119,7 @@ export async function attest(ledger, action, body) {
   requireLedger(at < record.valid_until, "expired");
   const party = tx.receipts.find(item => item.account === account);
   const detail = { record, signature };
+  if (admission.bindings.length) detail.app_bindings = admission.bindings;
   let thaw;
   if (action === "after") {
     requireLedger(party && tx.policy.class !== "C" && !party.evidence, "unexpected-signature");
@@ -139,6 +142,7 @@ export async function attest(ledger, action, body) {
   const event = { ...entry, hash: commitment("entry", entry) };
   await ledger.schedule(at);
   ledger.storage.transactionSync(() => {
+    requireLedger(admission.current(), "app-binding-changed");
     ledger.sql.exec("INSERT INTO ledger_nonce VALUES (?,?,?)", account, nonce, event.hash);
     ledger.sql.exec("INSERT INTO ledger_log VALUES (?,?,?)", count + 1, event.hash, JSON.stringify(event));
     ledger.sql.exec("INSERT INTO ledger_evidence VALUES (?,?)", tx_id, count + 1);

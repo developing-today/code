@@ -1,6 +1,7 @@
 import { BoundedBodyError, readBoundedJson } from "../bounded-body.mjs";
 import { escalate, escalations, queue } from "./receipt-queue.mjs";
 import { hasBacklog, publishRecordings } from "./publish-recordings.mjs";
+import { appPolicy } from "./app-policy.mjs";
 import { publishCheckpoint } from "./checkpoints.mjs";
 import { attest, receiptPolicy, statement, verification } from "./evidence.mjs";
 import { authorityKey, commitment, sign, verifyParties } from "./signing.mjs";
@@ -115,7 +116,7 @@ export class CurrencyLedger {
     if (await this.storage.getAlarm() === null) await this.storage.setAlarm(at + checkpointInterval);
   }
 
-  async submit(proposal) {
+  async submit(proposal, invalidated = false) {
     const intent = proposal?.intent;
     requireLedger(intent?.unit === this.unit && publicKey(intent.caller) &&
       identifier(intent.idempotency_key) && identifier(intent.submission_id) &&
@@ -133,10 +134,13 @@ export class CurrencyLedger {
     const failed = this.transaction(requestId);
     if (failed) return failed;
     const at = Date.now();
-    let authenticated = false, reason, staged;
+    let authenticated = false, reason, staged, admission;
     const spent = new Map();
     try {
-      const usage = await verifyParties(proposal, this.policy, at);
+      requireLedger(!invalidated, "app-binding-changed");
+      admission = appPolicy(this.env, this.unit, { proposal }, at);
+      requireLedger(admission.policy.authority === this.policy.authority, "authority-changed");
+      const usage = await verifyParties(proposal, admission.policy, at);
       if (original?.intent_hash === intentHash) return original;
       requireLedger(!retry, "idempotency-conflict");
       requireLedger(!this.read("SELECT 1 FROM ledger_submission WHERE submission=?", submission_id),
@@ -148,7 +152,7 @@ export class CurrencyLedger {
         requireLedger(n <= cap, "cumulative-cap");
         spent.set(id, String(n));
       }
-      staged = stage(intent.ops, this, at, this.policy.fees, transactionId);
+      staged = stage(intent.ops, this, at, admission.policy.fees, transactionId);
     } catch (error) {
       if (!(error instanceof LedgerError)) throw error;
       reason = error.message;
@@ -159,8 +163,9 @@ export class CurrencyLedger {
     const outputs = staged?.outputs ?? [];
     const result = await this.record("outputs", { tx_id, submission_id, intent_hash: intentHash, at,
       status, reason: reason ?? null, outputs,
-      ...(staged && this.policy.bindings && { proposal_hash: requestId }),
-      ...(staged && { receipt: receiptPolicy(intent.ops, at, this.policy) }),
+      ...(staged && admission.policy.bindings && { proposal_hash: requestId }),
+      ...(staged && admission.bindings.length && { app_bindings: admission.bindings }),
+      ...(staged && { receipt: receiptPolicy(intent.ops, at, admission.policy) }),
       ...(staged?.instruments?.length && { instruments: staged.instruments }),
       ...(staged?.obligations?.length && { obligations: staged.obligations }) });
     const tx = { ...result.record, signature: result.signature, ops: intent.ops };
@@ -181,7 +186,10 @@ export class CurrencyLedger {
     // Schedule before commit. A crash here can produce an empty alarm,
     // never a committed transaction that has no checkpoint wake-up.
     await this.schedule(at);
-    this.storage.transactionSync(() => {
+    const committed = this.storage.transactionSync(() => {
+      // Signing and scheduling yield. Pin the same active registry heads
+      // inside the final write, including app proposals on direct transfers.
+      if (staged && !admission.current()) return false;
       if (staged) {
         for (const [id, row] of staged.accounts) this.save("account:" + id, row);
         for (const [id, row] of staged.holds) this.save("hold:" + id, row);
@@ -196,7 +204,11 @@ export class CurrencyLedger {
       this.sql.exec("INSERT INTO ledger_tx VALUES (?,?)", tx_id, JSON.stringify(tx));
       for (const event of journal)
         this.sql.exec("INSERT INTO ledger_log VALUES (?,?,?)", event.record.seq, event.hash, JSON.stringify(event));
+      return true;
     });
+    // On a race, no write occurred. Keep the serial lane and record the
+    // failed authorization without consuming a nonce or spending a cap.
+    if (committed === false) return this.submit(proposal, true);
     return tx;
   }
 

@@ -1,6 +1,7 @@
 // Private host boundary. Give an isolated app only the methods of .app.
 // The wallet, caller tokens, key custody and confirmation UI stay in host code.
 import { paymentAuthority, paymentTokenHash } from "./authority.mjs";
+import { appPolicy } from "./app-policy.mjs";
 import { appBinding, checkScope } from "./capability-conditions.mjs";
 import { graphId } from "./evidence.mjs";
 import { commitment, evaluateCapability, verifies, verifyParties } from "./signing.mjs";
@@ -62,16 +63,18 @@ export function createCurrencyLibrary(host) {
   async function current(unit, needsApp = true, needsUser = true) {
     const app = needsApp ? clone(await host.app()) : null;
     const user = needsUser ? await host.user() : null;
-    const policy = clone(await host.policy(unit));
-    check(publicKey(policy?.authority) && Object.hasOwn(host.env.LEDGER_UNITS, unit) &&
-      same(policy, host.env.LEDGER_UNITS[unit]));
+    const base = clone(await host.policy(unit));
+    check(publicKey(base?.authority) && Object.hasOwn(host.env.LEDGER_UNITS, unit) &&
+      same(base, host.env.LEDGER_UNITS[unit]));
+    const live = appPolicy(host.env, unit, { app, account: user });
+    const policy = clone(live.policy);
     if (needsUser) check(publicKey(user) && !policy.disabled_keys?.includes(user) &&
       !Object.hasOwn(policy.apps ?? {}, user));
     if (needsApp) {
       check(app?.active === true);
       checkScope(appBinding(policy, app.key), app.id, app.world, app.path);
     }
-    return { app, user, unit, policy };
+    return { app, user, unit, policy, bindings: live.bindings };
   }
 
   async function refresh(ctx, expiry) {
