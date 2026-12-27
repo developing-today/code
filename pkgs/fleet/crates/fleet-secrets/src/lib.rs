@@ -14,7 +14,11 @@
 //!      unchanged `bws` CLI fallback;
 //!   3. the **`bws` CLI fallback** — `bws secret list` + `get`, the
 //!      same shape the secrets broker itself uses to fill its cache;
-//!   4. the **`op` CLI**, where a vault is named
+//!   4. the **1Password Connect REST source**, when explicitly
+//!      enabled in config, with a named vault, Connect URL, and
+//!      token-file path; it is read-only and falls through on any
+//!      unavailable response;
+//!   5. the **`op` CLI**, where a vault is named
 //!      (`FLEET_OP_VAULT`): `op read op://<vault>/<name>/<field>`.
 //!      A seat that keeps its secrets in 1Password resolves the same
 //!      names without a broker or a Bitwarden token ([`OpSource`]).
@@ -831,6 +835,9 @@ impl Resolver {
                 .with_retry_policy(broker_retry),
         ));
         push_bws_sources(&mut sources, config, None);
+        if let Some(connect) = OpConnectSource::from_config(config, None) {
+            sources.push(Box::new(connect));
+        }
         if let Some(op) = OpSource::from_config_or_discovery(config) {
             sources.push(Box::new(op));
         }
@@ -902,6 +909,9 @@ impl Resolver {
             StoreKind::Auto => {
                 let mut sources = broker_legs;
                 push_bws_sources(&mut sources, config, None);
+                if let Some(connect) = OpConnectSource::from_config(config, None) {
+                    sources.push(Box::new(connect));
+                }
                 if let Some(op) = OpSource::from_config_or_discovery(config) {
                     sources.push(Box::new(op));
                 }
@@ -916,9 +926,16 @@ impl Resolver {
                 let vault = selection
                     .vault
                     .clone()
-                    .or_else(|| std::env::var(OpSource::VAULT_ENV).ok());
-                let field = std::env::var(OpSource::FIELD_ENV).ok();
-                let sources: Vec<Box<dyn SecretSource>> = match OpSource::from_values(
+                    .or_else(|| std::env::var(OpSource::VAULT_ENV).ok())
+                    .or_else(|| config.secrets_op_vault());
+                let field = std::env::var(OpSource::FIELD_ENV)
+                    .ok()
+                    .or_else(|| config.secrets_op_field());
+                let mut sources: Vec<Box<dyn SecretSource>> = Vec::new();
+                if let Some(connect) = OpConnectSource::from_config(config, vault.as_deref()) {
+                    sources.push(Box::new(connect));
+                }
+                if let Some(op) = OpSource::from_values(
                     vault.as_deref(),
                     field.as_deref(),
                     // Self-loaded token (#14151), same as the default
@@ -926,9 +943,8 @@ impl Resolver {
                     // need a shell wrapper either.
                     Box::new(OpTokenRunner::from_environment()),
                 ) {
-                    Some(op) => vec![Box::new(op)],
-                    None => Vec::new(),
-                };
+                    sources.push(Box::new(op));
+                }
                 Resolver::new(sources)
             }
         }
