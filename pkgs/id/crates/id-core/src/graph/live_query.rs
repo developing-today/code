@@ -930,7 +930,7 @@ impl FeedDriver {
         &mut self,
         host: &mut LiveSubHost,
         added: Vec<query::StoredAssertion>,
-        removed: Vec<query::StoredAssertion>,
+        removed: &[query::StoredAssertion],
     ) -> Vec<Result<FeedOutcome, FeedError>> {
         if !removed.is_empty() {
             let removed: BTreeSet<_> = removed.iter().map(assertion_identity).collect();
@@ -965,7 +965,7 @@ impl FeedDriver {
     /// changed (an authority generation moved, a graph became readable
     /// or unreadable) and the views must catch up.
     pub fn refresh_all(&mut self, host: &mut LiveSubHost) -> Vec<Result<FeedOutcome, FeedError>> {
-        self.commit(host, Vec::new(), Vec::new())
+        self.commit(host, Vec::new(), &[])
     }
 }
 
