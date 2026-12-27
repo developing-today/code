@@ -428,3 +428,18 @@ offline editor. The driver rejects changed bytes and author mismatches and
 compares the reopened database to the final editor state. A run without the
 peer helper covers WebSocket only. A run without the authority helper uses
 an in-memory replica. These are private loopback checks with fixture keys.
+
+### Private graph editor admission (#32507)
+
+The trusted shell hands the ID app an existing snapshot, its opening
+record, a revocable local replica and a function that mints a fresh
+connection for each join. A graph document cannot select a transport.
+The replica authenticates the signed directory hint and returns a target
+plus a pair of single-use endpoints. Control carries the range cursor,
+signed evidence and reservations. Only the existing binary step protocol
+and heartbeat use the data socket. Losing either closes the pair.
+
+Keep the editor private until admission and catch-up succeed. A dropped
+connection preserves the same editor and unconfirmed edits for explicit
+rejoin. Revoking the launch destroys the view. Never route the private
+contents through ordinary file saves, tag lookup or draft recovery.
