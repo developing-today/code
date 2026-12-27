@@ -45,7 +45,7 @@ proptest! {
         prop_assert!(tv.is_utf8());
         prop_assert_eq!(tv.as_str(), Some(text.as_str()));
         prop_assert_eq!(tv.as_bytes(), text.as_bytes());
-        prop_assert_eq!(tv.display_lossy(), text);
+        prop_assert_eq!(tv.display_lossy(), text.clone());
 
         let truncated = tv.display_truncated(max_len);
         prop_assert!(std::str::from_utf8(truncated.as_bytes()).is_ok());
@@ -79,7 +79,8 @@ proptest! {
         n_from in 1_usize..=5,
         n_other in 0_usize..=4,
     ) {
-        prop_assert!(is_internal_tag(&format!(".{from}")));
+        let dot_from = format!(".{from}");
+        prop_assert!(is_internal_tag(&dot_from));
         prop_assert!(!is_internal_tag(&from));
 
         let mut doc = MetaDoc::default();
