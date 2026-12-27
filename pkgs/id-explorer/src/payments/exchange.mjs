@@ -74,6 +74,19 @@ export class ExchangeSettlement {
     await this.#decisions.begin(order);
     const { id, record } = order;
     const owner = isOwnerExchange(order), converting = owner && side === "take";
+    // A signed request alone cannot reserve the platform mint. Only
+    // the provisional participant can attest the live purchase hold.
+    if (owner && side === "give") {
+      await this.#unit(record.take.unit, async ledger => {
+        const saved = ledger.load(storedKey(id, "take"));
+        const hold = ledger.hold(holdId(id, "take"));
+        check(saved?.prepared && !saved.completed && saved.exchange_id === id &&
+          saved.purchase_id === record.purchase_id && saved.issuance === record.issuance &&
+          ledger.load("exchange:pending")?.order === id && hold?.state === "open" &&
+          hold.remaining === record.take.amount && hold.owner === record.buyer &&
+          hold.beneficiary === record.issuer && hold.conditions === "id.fx/v1/" + id);
+      });
+    }
     const { unit, amount, funding } = record[side];
     const from = side === "give" ? record.issuer : record.buyer;
     const to = side === "give" ? record.buyer : record.issuer;
