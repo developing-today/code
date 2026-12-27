@@ -2125,9 +2125,10 @@ mod download_header_tests {
         fn generated_names_keep_download_headers_safe(name in any::<String>()) {
             let sanitized = sanitize_download_basename(&name);
             prop_assert!(!sanitized.is_empty());
-            prop_assert!(!sanitized.chars().any(|ch| {
-                ch.is_control() || matches!(ch, '"' | '\'' | '/' | '\\')
-            }));
+            let contains_unsafe = sanitized
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '"' | '\'' | '/' | '\\'));
+            prop_assert!(!contains_unsafe);
 
             let disposition = download_disposition(&name);
             prop_assert!(disposition.is_ascii());
