@@ -158,29 +158,44 @@ impl Journal {
             .iter()
             .map(|e| (&self.id, &e.hash, &self.binding, e.offset))
             .collect();
-        Ok(cid(&serde_json::to_vec(&("id.graph.worker-journal/v1", rows))?))
+        Ok(cid(&serde_json::to_vec(&(
+            "id.graph.worker-journal/v1",
+            rows,
+        ))?))
     }
 }
 
 fn token(value: &str) -> bool {
     (1..=128).contains(&value.len())
-        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
 fn want(program: &mut dyn WorldProgram) -> Result<Request> {
     let raw = program.wants()?.context("missing graph request")?;
     let mut wants = parse_wants(&raw)?;
-    ensure!(wants.requests.len() == 1 && wants.subscribe.is_empty(), "single read required");
+    ensure!(
+        wants.requests.len() == 1 && wants.subscribe.is_empty(),
+        "single read required"
+    );
     // parse_wants bounds the document and rejects duplicate keys. It
     // deliberately tolerates extensions, while this probe accepts none.
     let envelope: Value = serde_json::from_str(&raw)?;
     ensure!(
-        envelope["requests"][0].as_object().is_some_and(|fields| fields.len() == 3
-            && fields.keys().all(|name| matches!(name.as_str(), "cap" | "id" | "args"))),
+        envelope["requests"][0]
+            .as_object()
+            .is_some_and(|fields| fields.len() == 3
+                && fields
+                    .keys()
+                    .all(|name| matches!(name.as_str(), "cap" | "id" | "args"))),
         "unsupported graph request fields"
     );
     let request = wants.requests.pop().context("missing graph request")?;
-    ensure!(request.cap == "graph.get" && token(&request.id), "unsupported request");
+    ensure!(
+        request.cap == "graph.get" && token(&request.id),
+        "unsupported request"
+    );
     Ok(request)
 }
 
@@ -198,10 +213,16 @@ impl<'a, 'g> Run<'a, 'g> {
         let args = &request.args;
         ensure!(
             args.as_object().is_some_and(|a| a.len() == 3)
-                && args["ref"] == grant.object && token(grant.policy) && (grant.active)()
-                && token(grant.publisher) && token(grant.app)
+                && args["ref"] == grant.object
+                && token(grant.policy)
+                && (grant.active)()
+                && token(grant.publisher)
+                && token(grant.app)
                 && grant.build_sha256.len() == 64
-                && grant.build_sha256.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+                && grant
+                    .build_sha256
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
             "graph grant denied"
         );
         let start = args["start"].as_u64().context("range start")?;
@@ -210,20 +231,31 @@ impl<'a, 'g> Run<'a, 'g> {
         let size = file["size"].as_u64().context("file size")?;
         let limits = grant.limits;
         ensure!(
-            start <= end && end <= size && size <= limits.object
-                && size <= (1_u64 << 40) && (WINDOW..=16 << 20).contains(&limits.in_flight)
-                && end - start <= limits.output as u64 && (1..=256).contains(&limits.effects)
-                && limits.bandwidth <= 4 << 20 && limits.output <= 4 << 20
+            start <= end
+                && end <= size
+                && size <= limits.object
+                && size <= (1_u64 << 40)
+                && (WINDOW..=16 << 20).contains(&limits.in_flight)
+                && end - start <= limits.output as u64
+                && (1..=256).contains(&limits.effects)
+                && limits.bandwidth <= 4 << 20
+                && limits.output <= 4 << 20
                 && limits.input <= 1 << 20,
             "graph read limit"
         );
         ensure!(
-            validate(file)? == grant.object && file["kind"] == "file" && file["format"] == "bytes"
-                && file["label"] == "id.chunked/v1" && file["sources"].as_array().is_some_and(|s| s.len() == 1),
+            validate(file)? == grant.object
+                && file["kind"] == "file"
+                && file["format"] == "bytes"
+                && file["label"] == "id.chunked/v1"
+                && file["sources"].as_array().is_some_and(|s| s.len() == 1),
             "graph descriptor"
         );
         let policy = cid(&serde_json::to_vec(&[
-            grant.publisher, grant.app, grant.build_sha256, grant.policy,
+            grant.publisher,
+            grant.app,
+            grant.build_sha256,
+            grant.policy,
         ])?);
         let binding = Binding {
             schema: "id.graph.range/v1",
@@ -242,7 +274,13 @@ impl<'a, 'g> Run<'a, 'g> {
             verified_chunks: 0,
             input: 0,
         };
-        Ok(Self { program, grant, request, journal, offset: start })
+        Ok(Self {
+            program,
+            grant,
+            request,
+            journal,
+            offset: start,
+        })
     }
 
     fn deliver(&mut self, bytes: &[u8]) -> Result<()> {
@@ -260,11 +298,16 @@ impl<'a, 'g> Run<'a, 'g> {
         let binding = &self.journal.binding;
         let next = self.offset + bytes.len() as u64;
         ensure!(
-            bytes.len() <= FRAME && next <= binding.end && (next > self.offset || binding.start == binding.end)
+            bytes.len() <= FRAME
+                && next <= binding.end
+                && (next > self.offset || binding.start == binding.end)
                 && self.journal.entries.len() < self.grant.limits.effects,
             "graph event limit"
         );
-        ensure!(want(self.program)? == self.request && (self.grant.active)(), "read withdrawn");
+        ensure!(
+            want(self.program)? == self.request && (self.grant.active)(),
+            "read withdrawn"
+        );
         let value = Answer {
             object: &binding.object,
             content: &binding.content,
@@ -281,7 +324,8 @@ impl<'a, 'g> Run<'a, 'g> {
             serde_json::to_string(&value)?
         );
         ensure!(
-            event.len() <= MAX_EVENT_BYTES && event.len() <= self.grant.limits.input - self.journal.input
+            event.len() <= MAX_EVENT_BYTES
+                && event.len() <= self.grant.limits.input - self.journal.input
                 && (self.grant.active)(),
             "graph delivery refused"
         );
@@ -330,14 +374,26 @@ impl Run<'_, '_> {
                 self.journal.pulls += 1;
                 (self.grant.observe)(self.journal.pulls, self.journal.bandwidth);
                 ensure!((self.grant.active)(), "graph read stopped");
-                let frame = match source(Pull { object: self.grant.object, kind, index, offset, count }) {
+                let frame = match source(Pull {
+                    object: self.grant.object,
+                    kind,
+                    index,
+                    offset,
+                    count,
+                }) {
                     Ok(frame) => frame,
-                    Err(e) if retry == 0 && e.kind() == io::ErrorKind::Interrupted => continue 'attempt,
+                    Err(e) if retry == 0 && e.kind() == io::ErrorKind::Interrupted => {
+                        continue 'attempt;
+                    }
                     Err(_) => bail!("graph source unavailable"),
                 };
                 ensure!(
-                    (self.grant.active)() && frame.index == index && frame.offset == offset
-                        && frame.hash == hash && frame.length <= limit && frame.length > offset
+                    (self.grant.active)()
+                        && frame.index == index
+                        && frame.offset == offset
+                        && frame.hash == hash
+                        && frame.length <= limit
+                        && frame.length > offset
                         && (frame.length == length || (offset == 0 && kind != "chunk"))
                         && frame.bytes.len() == count.min(frame.length - offset),
                     "invalid graph fragment"
@@ -375,7 +431,10 @@ fn metadata<T: serde::de::DeserializeOwned + Serialize>(
         "graph metadata digest"
     );
     let node: T = serde_json::from_slice(bytes)?;
-    ensure!(serde_json::to_vec(&node)?.as_slice() == bytes, "noncanonical graph metadata");
+    ensure!(
+        serde_json::to_vec(&node)?.as_slice() == bytes,
+        "noncanonical graph metadata"
+    );
     Ok(node)
 }
 
@@ -406,9 +465,13 @@ impl Manifest {
     fn check(&self, hash: &str, size: u64) -> Result<()> {
         let c = &self.chunker;
         ensure!(
-            self.schema == MANIFEST && self.hash == hash && self.size == size
-                && c.algorithm == "fastcdc-gear32-v1" && c.min == MIN
-                && c.avg == 64 << 10 && c.max == MAX
+            self.schema == MANIFEST
+                && self.hash == hash
+                && self.size == size
+                && c.algorithm == "fastcdc-gear32-v1"
+                && c.min == MIN
+                && c.avg == 64 << 10
+                && c.max == MAX
                 && self.count as u64 <= size.div_ceil(MIN as u64)
                 && self.groups.len() == self.count.div_ceil(GROUP),
             "invalid manifest"
@@ -497,11 +560,15 @@ pub fn read(
             let next = cursor + *n as u64;
             if next > start {
                 ensure!(
-                    run.journal.entries.len() < grant.limits.effects && want(run.program)? == run.request,
+                    run.journal.entries.len() < grant.limits.effects
+                        && want(run.program)? == run.request,
                     "read stopped"
                 );
                 let data = run.unit(source, "chunk", i * GROUP + j, hash, *n)?;
-                ensure!(cid(&data) == *hash && canonical_chunk(&data, next == size), "invalid chunk");
+                ensure!(
+                    cid(&data) == *hash && canonical_chunk(&data, next == size),
+                    "invalid chunk"
+                );
                 if let Some(hasher) = &mut whole {
                     hasher.update(&data);
                     if next == size {
@@ -535,16 +602,23 @@ pub fn replay(
 ) -> Result<()> {
     let mut run = Run::open(program, grant)?;
     ensure!(
-        journal.reference()? == trusted_reference && run.journal.binding == journal.binding
-            && run.request.id == journal.id && journal.entries.len() <= grant.limits.effects,
+        journal.reference()? == trusted_reference
+            && run.journal.binding == journal.binding
+            && run.request.id == journal.id
+            && journal.entries.len() <= grant.limits.effects,
         "untrusted replay"
     );
     let mut offset = journal.binding.start;
     let empty = offset == journal.binding.end;
-    ensure!(!journal.entries.is_empty() && (!empty || journal.entries.len() == 1), "missing replay");
+    ensure!(
+        !journal.entries.is_empty() && (!empty || journal.entries.len() == 1),
+        "missing replay"
+    );
     for entry in &journal.entries {
         ensure!(
-            entry.offset == offset && entry.bytes.len() <= FRAME && entry.bytes.is_empty() == empty
+            entry.offset == offset
+                && entry.bytes.len() <= FRAME
+                && entry.bytes.is_empty() == empty
                 && cid(&entry.bytes) == entry.hash,
             "invalid replay"
         );
@@ -591,28 +665,46 @@ mod tests {
             original[MAX..].fill(105);
             let chunks = [original[..MAX].to_vec(), original[MAX..].to_vec()]
                 .map(|bytes| (cid(&bytes), bytes));
-            let group = node(CHUNKS, serde_json::to_vec(&Group {
-                schema: CHUNKS.to_owned(),
-                chunks: chunks.iter().map(|(hash, bytes)| (hash.clone(), bytes.len())).collect(),
-            })?)?;
-            let root = node(MANIFEST, serde_json::to_vec(&Manifest {
-                schema: MANIFEST.to_owned(),
-                chunker: Chunker {
-                    algorithm: "fastcdc-gear32-v1".to_owned(),
-                    min: MIN,
-                    avg: 64 << 10,
-                    max: MAX,
-                },
-                hash: cid(&original),
-                size: SIZE as u64,
-                count: 2,
-                groups: vec![(group.0.clone(), SIZE, 2)],
-            })?)?;
-            let file = file(
-                &cid(&original), SIZE as u64, "id.chunked/v1",
-                &[format!("id:chunks/v1/{}", root.0)], "bytes",
+            let group = node(
+                CHUNKS,
+                serde_json::to_vec(&Group {
+                    schema: CHUNKS.to_owned(),
+                    chunks: chunks
+                        .iter()
+                        .map(|(hash, bytes)| (hash.clone(), bytes.len()))
+                        .collect(),
+                })?,
             )?;
-            Ok(Self { object: validate(&file)?, file, root, group, chunks })
+            let root = node(
+                MANIFEST,
+                serde_json::to_vec(&Manifest {
+                    schema: MANIFEST.to_owned(),
+                    chunker: Chunker {
+                        algorithm: "fastcdc-gear32-v1".to_owned(),
+                        min: MIN,
+                        avg: 64 << 10,
+                        max: MAX,
+                    },
+                    hash: cid(&original),
+                    size: SIZE as u64,
+                    count: 2,
+                    groups: vec![(group.0.clone(), SIZE, 2)],
+                })?,
+            )?;
+            let file = file(
+                &cid(&original),
+                SIZE as u64,
+                "id.chunked/v1",
+                &[format!("id:chunks/v1/{}", root.0)],
+                "bytes",
+            )?;
+            Ok(Self {
+                object: validate(&file)?,
+                file,
+                root,
+                group,
+                chunks,
+            })
         }
 
         fn grant(&self) -> Grant<'_> {
@@ -659,7 +751,8 @@ mod tests {
                 wants: json!({"requests":[{
                     "cap":"graph.get", "id":"read0",
                     "args":{"ref":self.object,"start":start,"end":end}
-                }]}).to_string(),
+                }]})
+                .to_string(),
                 events: Vec::new(),
                 revoke_on_final: None,
             }
@@ -712,7 +805,10 @@ mod tests {
         })?;
         assert_eq!(starts, [0, 1, 1]);
         assert_eq!(journal.verified_chunks, 2);
-        assert_eq!(journal.bandwidth, SIZE + fixture.root.1.len() + fixture.group.1.len() + 2 * FRAME);
+        assert_eq!(
+            journal.bandwidth,
+            SIZE + fixture.root.1.len() + fixture.group.1.len() + 2 * FRAME
+        );
         let reference = journal.reference()?;
         let mut offline = fixture.guest(0, SIZE);
         replay(&mut offline, &grant, &journal, &reference)?;
@@ -730,7 +826,14 @@ mod tests {
     #[test]
     fn test_partial_or_corrupt_covering_chunk_never_reaches_guest() -> Result<()> {
         let fixture = Fixture::new()?;
-        for fault in ["offset", "digest", "interrupt", "metadata", "revoked", "budget"] {
+        for fault in [
+            "offset",
+            "digest",
+            "interrupt",
+            "metadata",
+            "revoked",
+            "budget",
+        ] {
             let mut guest = fixture.guest(7, 26);
             let active = Cell::new(true);
             let check = || active.get();
@@ -774,7 +877,10 @@ mod tests {
         let journal = read(&mut guest, &grant, &mut |q| fixture.pull(q))?;
         assert_eq!(journal.entries[0].bytes, [83; 19]);
         assert_eq!(journal.verified_chunks, 1);
-        assert_eq!(journal.bandwidth, MAX + fixture.root.1.len() + fixture.group.1.len());
+        assert_eq!(
+            journal.bandwidth,
+            MAX + fixture.root.1.len() + fixture.group.1.len()
+        );
         assert!(journal.bandwidth < SIZE);
         let mut denied = fixture.guest(7, 26);
         let reference = journal.reference()?;
@@ -784,16 +890,25 @@ mod tests {
                 "viewer" => changed.policy = "different-viewer",
                 "publisher" => changed.publisher = "other-publisher",
                 "app" => changed.app = "other-app",
-                _ => changed.build_sha256 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                _ => {
+                    changed.build_sha256 =
+                        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                }
             }
-            assert!(replay(&mut denied, &changed, &journal, &reference).is_err(), "{field}");
+            assert!(
+                replay(&mut denied, &changed, &journal, &reference).is_err(),
+                "{field}"
+            );
         }
         grant.object = &fixture.group.0;
         let mut calls = 0;
-        assert!(read(&mut denied, &grant, &mut |q| {
-            calls += 1;
-            fixture.pull(q)
-        }).is_err());
+        assert!(
+            read(&mut denied, &grant, &mut |q| {
+                calls += 1;
+                fixture.pull(q)
+            })
+            .is_err()
+        );
         assert_eq!(calls, 0);
         assert!(denied.events.is_empty());
         let mut raw: Value = serde_json::from_str(&denied.wants)?;
@@ -857,20 +972,31 @@ mod tests {
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../id-explorer/test/native-graph-read.mjs");
         let output = Command::new("node").arg(script).output()?;
-        ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         let web: Value = serde_json::from_slice(&output.stdout)?;
         let fixture = Fixture::new()?;
         assert_eq!(web["object"], fixture.object);
         for (label, start, end) in [("full", 0, SIZE), ("range", 7, 26)] {
             let mut guest = fixture.guest(start, end);
             let journal = read(&mut guest, &fixture.grant(), &mut |q| fixture.pull(q))?;
-            let hashes: Vec<_> = guest.events.iter().map(|event| cid(event.as_bytes())).collect();
+            let hashes: Vec<_> = guest
+                .events
+                .iter()
+                .map(|event| cid(event.as_bytes()))
+                .collect();
             assert_eq!(web[label]["frames"], json!(hashes));
             assert_eq!(web[label]["journal"], journal.reference()?);
             assert_eq!(web[label]["bandwidth"], json!(journal.bandwidth));
             eprintln!(
                 "web/native {label} match: {} bytes, {} frames, {} verified chunks, {} transfer bytes",
-                end - start, hashes.len(), journal.verified_chunks, journal.bandwidth
+                end - start,
+                hashes.len(),
+                journal.verified_chunks,
+                journal.bandwidth
             );
         }
         Ok(())
@@ -888,7 +1014,10 @@ mod tests {
         let expected = read(&mut oracle, &grant, &mut |q| fixture.pull(q))?;
         let path = std::env::var_os("ID_GRAPH_NATIVE_GUEST").context("missing native fixture")?;
         let mut native = NativeProgram::new(
-            Path::new(&path), 13, NativeLimits::default(), Some(&oracle.wants),
+            Path::new(&path),
+            13,
+            NativeLimits::default(),
+            Some(&oracle.wants),
         )?;
         let actual = read(&mut native, &grant, &mut |q| fixture.pull(q))?;
         assert_eq!(actual.reference()?, expected.reference()?);
