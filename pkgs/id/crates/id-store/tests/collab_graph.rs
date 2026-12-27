@@ -172,7 +172,7 @@ fn rebase_only_a_concurrent_author_on_the_same_frontier() -> Result<()> {
         assert_eq!(error.to_string(), "conflicting signed document operation");
         assert_eq!(error.downcast_ref::<DocumentConflict>().unwrap().rebase_at, expected);
     }
-    assert_eq!(log.batches(&session, "private")?, vec![(winner, first)]);
+    assert_eq!(log.batches(&session, "private")?, vec![(winner, first.clone())]);
     frame[2] = 2;
     let next = log.sign(&session, &bob, &graph("b"), &frame)?;
     let accepted = log.accept(&session, &next, |_| true, |_| Ok(()))?;
