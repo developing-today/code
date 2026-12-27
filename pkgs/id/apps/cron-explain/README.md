@@ -103,17 +103,34 @@ extensions, and seconds or year fields in cron lines.
 
 ## Platforms and build
 
-`app.toml` declares `[app]` (`id = "cron-explain"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/cron-explain"`), and `[platforms]` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` with `wants = |_model| "{}"`, and `wasm_bundle = "web/cron-explain-web.wasm"`).
+`app.toml` declares `[app]` (`id = "cron-explain"`, `name = "Cron & systemd Timer Explainer"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/cron-explain"`), and `[platforms]` (`supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` with `core/App.roc:97` defining `wants = |_model| "{}"`, and `wasm_bundle = "web/cron-explain-web.wasm"`). All three build scripts (`program/build.sh`, `web/build.sh`, and `stdio/build.sh`) are standalone build scripts.
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+From the repository root inside the pinned `pkgs/id` Nix development shell:
 
 ```sh
-roc test core/main.roc        # 51 expect checks in core/App.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/cron-explain/core/main.roc  # 51 expect checks in core/App.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/cron-explain/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cron-explain/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/cron-explain/stdio/build.sh
+node pkgs/id/apps/cron-explain/test-web.mjs
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
 
 ## Lane XF note
 

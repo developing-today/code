@@ -38,3 +38,12 @@ bash stdio/build.sh
 - `program/build.sh` builds, optimizes (`wasm-opt -Os --all-features`), strips, and validates `program/bridge.wasm` (`--target=wasm32 --wasm-memory=8454144`).
 - `web/build.sh` builds, optimizes, strips, validates, and checks `wasm_size_budget` on `web/bridge-web.wasm` (`--target=wasm32 --wasm-memory=8454144`).
 - `stdio/build.sh` builds `stdio/bridge-stdio` (`--target=x64musl`).
+
+## Scheduled CI coverage
+
+Nightly CI runs `roc test` on [`program/main.roc`](program/main.roc) inside the
+[`id roc game`](../../../../.github/workflows/id-roc-game.yml) workflow's
+`board-games` job (scheduled daily at `17 7 * * *` UTC plus `workflow_dispatch`,
+`timeout-minutes: 60`; tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
+Local Wasm builds use [`program/build.sh`](program/build.sh).

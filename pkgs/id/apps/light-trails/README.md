@@ -54,8 +54,13 @@ cd program
 ROC=/path/to/roc ZIG=zig ./build.sh
 ```
 
-CI builds and tests it with the pinned Roc toolchain in the `id roc game`
-workflow's board-games job.
+CI builds and tests it with the pinned Roc toolchain in the
+[`id roc game`](../../../../.github/workflows/id-roc-game.yml) workflow's
+`board-games` job (scheduled daily at `17 7 * * *` UTC plus
+`workflow_dispatch`, `timeout-minutes: 60`, running
+`roc test` on [`program/main.roc`](program/main.roc) and
+`bash` on [`program/build.sh`](program/build.sh); tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
 
 ## Platforms and build
 
