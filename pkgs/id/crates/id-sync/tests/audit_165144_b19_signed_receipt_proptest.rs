@@ -314,10 +314,13 @@ proptest! {
         // 2. Unbound key fails as Binding error even when signature is corrupted and now is expired
         let mut bad_sig = signed.clone();
         bad_sig.signature[sig_flip_idx] ^= sig_flip_mask;
-        prop_assert!(matches!(
-            verify(&empty_registry, &bad_sig, 999),
-            Err(ReceiptError::Binding(BindingError::UnboundKey { .. }))
-        ));
+        prop_assert!(
+            matches!(
+                verify(&empty_registry, &bad_sig, 999),
+                Err(ReceiptError::Binding(BindingError::UnboundKey { .. }))
+            ),
+            "expected Binding UnboundKey"
+        );
 
         // 3. Bound key with corrupted signature fails as BadSignature before NotYetValid/Expired
         let mut bound_registry = BindingRegistry::new();
