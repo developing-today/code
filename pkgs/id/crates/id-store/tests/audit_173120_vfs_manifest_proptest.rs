@@ -75,9 +75,15 @@ proptest! {
         let skey = layout.snapshot_object_key(epoch);
 
         prop_assert!(mkey.starts_with(&prefix));
-        prop_assert!(mkey.ends_with(&format!("{}/manifest.json", epoch.to_text())));
+        prop_assert!(
+            mkey.ends_with(&format!("{}/manifest.json", epoch.to_text())),
+            "manifest key must end with the epoch manifest path"
+        );
         prop_assert!(skey.starts_with(&prefix));
-        prop_assert!(skey.ends_with(&format!("vfs_locations-{}.parquet", epoch.to_text())));
+        prop_assert!(
+            skey.ends_with(&format!("vfs_locations-{}.parquet", epoch.to_text())),
+            "snapshot key must end with the epoch parquet path"
+        );
     }
 
     #[test]
