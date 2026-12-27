@@ -1,7 +1,7 @@
 {
   "schema": "id.vm-bench-suite/v1",
   "schemaVersion": 1,
-  "generatedAtUtc": "2026-12-27T10:53:43Z",
+  "generatedAtUtc": "2026-12-27T16:23:48Z",
   "results": [
     {
       "schema": "id.vm-bench-result/v1",
@@ -36,31 +36,31 @@
         "memoryBytes": 16788353024,
         "osKernel": "Linux 6.18.65 x64",
         "runnerVersion": "node v22.23.5",
-        "gitRevision": "333cfc95c",
-        "startTimeUtc": "2026-12-27T10:53:43Z"
+        "gitRevision": "9b5c41b4b",
+        "startTimeUtc": "2026-12-27T16:23:48Z"
       },
       "timings": {
-        "coldLaunchMs": 19.266644,
-        "validateMs": 7.165356,
+        "coldLaunchMs": 14.683622,
+        "validateMs": 5.073056,
         "compileMs": 0,
-        "warmFrameP50Ms": 0.264406,
-        "warmFrameP95Ms": 3.378705,
-        "warmFrameP99Ms": 7.218556,
-        "warmFrameMaxMs": 17.490264,
-        "guestMs": 0.448979,
-        "guestP95Ms": 1.810151,
-        "abiMs": 0.002121,
-        "renderMs": 0.232276,
-        "snapshotMs": 12.962683,
-        "restoreMs": 3.582686,
-        "inputToVisibleMs": 0.684874,
+        "warmFrameP50Ms": 0.240575,
+        "warmFrameP95Ms": 2.783698,
+        "warmFrameP99Ms": 5.460051,
+        "warmFrameMaxMs": 14.462753,
+        "guestMs": 0.389171,
+        "guestP95Ms": 2.553621,
+        "abiMs": 0.001888,
+        "renderMs": 0.205679,
+        "snapshotMs": 13.671165,
+        "restoreMs": 2.358793,
+        "inputToVisibleMs": 0.601731,
         "audioUnderruns": 0,
         "frameDeadlineMisses": 0,
         "peakMemoryBytes": 32768,
         "fuelUsed": 171,
         "fuelLimit": 250000,
         "artifactBytes": 2403,
-        "firstPlayableMs": 33.846836,
+        "firstPlayableMs": 29.146375,
         "cpuWallRatio": null
       },
       "remotePhases": {
@@ -83,9 +83,9 @@
       },
       "repetitions": 3,
       "p95SamplesMs": [
-        5.153001,
-        1.866346,
-        0.436405
+        3.024976,
+        2.924094,
+        2.406105
       ],
       "privacy": {
         "sanitized": true,
