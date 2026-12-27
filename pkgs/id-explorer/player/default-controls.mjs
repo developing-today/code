@@ -762,6 +762,24 @@ export function deckBox(value, width, height, stick = false) {
   return { size, dx, dy, left: 8 + unit(value?.x) * dx, top: top + unit(value?.y) * dy };
 }
 
+// Only the generic deck switches between a stick and directional buttons.
+// Arcade inputs have independent lifetimes and may include two players.
+export function deckControl(el) {
+  const has = name => el.classList.contains(name);
+  if (has("virtual-stick") || has("thumbstick")) {
+    const player = has("arcade-stick-p1") ? 1 : has("arcade-stick-p2") ? 2 : 0;
+    return {
+      el, stick: true,
+      key: player ? "stick:p" + player : "stick",
+      label: player ? "Player " + player + " joystick" : "Joystick",
+    };
+  }
+  return {
+    el, stick: false, key: "key:" + el.dataset.key,
+    label: el.getAttribute("aria-label") || el.textContent || el.dataset.key,
+  };
+}
+
 export function installDeckLayout(id, release) {
   const get = key => document.getElementById(key);
   const keys = get("keys"), open = get("layout-open"), editor = get("deck-editor");
@@ -771,13 +789,8 @@ export function installDeckLayout(id, release) {
   const save = get("deck-save"), storageKey = "id.deck.v1." + id;
   let saved = {}, draft, entries, selected;
   try { saved = JSON.parse(localStorage.getItem(storageKey)) || {}; } catch {}
-  const controls = () => [...keys.querySelectorAll(".virtual-stick, button[data-key]")].map(el => {
-    const stick = el.classList.contains("virtual-stick");
-    return {
-      el, stick, key: stick ? "stick" : "key:" + el.dataset.key,
-      label: stick ? "Joystick" : el.getAttribute("aria-label") || el.textContent || el.dataset.key,
-    };
-  });
+  const controls = () => [...keys.querySelectorAll(".virtual-stick, .thumbstick, button[data-key]")]
+    .map(el => deckControl(el));
   function position(el, value, stick) {
     const box = deckBox(value, innerWidth, innerHeight, stick);
     for (const prop of ["left", "top", "size"]) el.style.setProperty("--deck-" + prop, box[prop] + "px");
@@ -876,8 +889,8 @@ export function installDeckLayout(id, release) {
     document.body.dataset.editDeck = "true";
     draft = { ...saved.items };
     const unique = new Set();
-    entries = controls().filter(({ stick, el, key }) => {
-      if (stick && keys.dataset.padStyle !== "stick") return false;
+    entries = controls().filter(({ el, key }) => {
+      if (keys.dataset.padStyle === "dpad" && el.closest(".virtual-stick-slot")) return false;
       if (el.dataset.dir && keys.dataset.padStyle === "stick") return false;
       if (unique.has(key)) return false;
       unique.add(key);

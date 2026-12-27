@@ -1454,7 +1454,11 @@ body:has(#hud-bottom > button:not([hidden])) :is(#controls, #keys) {
     margin-bottom: 54px;
   }
 }
-body:has(#compose:not([hidden])) #hud-bottom,
+/* Keep the dock measurable while the keyboard changes viewport height.
+   The touch layout uses its top edge even while chat hides the controls. */
+body:has(#compose:not([hidden])) #hud-bottom {
+  visibility: hidden;
+}
 [data-layout-hidden] {
   display: none !important;
 }
