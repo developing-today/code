@@ -26,7 +26,12 @@
 //! Oversize is refused at the header, before any bytes move: a reference naming more
 //! than [`MAX_MEDIA_BYTES`] (decision 2: 256 MiB, a code constant beside the event
 //! cap) is refused as `bad_args` + `oversize`. A device or link with a lower ceiling
-//! refuses earlier with its own ceiling (`outside_ceiling`).
+//! refuses earlier with its own ceiling (`outside_ceiling`). The stream helper
+//! ([`MediaStream`]) applies the same ceiling cumulatively during assembly: a
+//! frame that would carry the assembled bytes over [`MAX_MEDIA_BYTES`] is
+//! refused with the same `oversize` error before its frame credit is consumed,
+//! so the bytes a caller retains during assembly are bounded by the artifact
+//! ceiling, not only checked when the stream finishes.
 
 use p2panda_core::Hash;
 use serde::{Deserialize, Serialize};
@@ -365,7 +370,8 @@ pub enum StreamError {
 
 /// One `media.stream` subscription, subscriber side: frames of at most
 /// [`MAX_STREAM_FRAME_BYTES`] arrive under a credit window, and the stream ends
-/// with exactly one explicit end — into an artifact or discarded.
+/// with exactly one explicit end — into an artifact or discarded. The assembled
+/// bytes are bounded by the artifact ceiling throughout assembly.
 #[derive(Clone, Debug)]
 pub struct MediaStream {
     sort: MediaSort,
@@ -375,6 +381,10 @@ pub struct MediaStream {
     duration_ms: Option<u64>,
     created_at: u64,
     credit: usize,
+    /// The cumulative artifact ceiling on the bytes this stream may assemble:
+    /// [`MAX_MEDIA_BYTES`] for a stream opened by [`MediaStream::new`]. Tests
+    /// lower it to exercise the boundary without assembling 256 MiB.
+    ceiling: u64,
     buffered: Vec<u8>,
     end: Option<StreamEnd>,
 }
@@ -400,6 +410,7 @@ impl MediaStream {
             duration_ms,
             created_at,
             credit: credit_window,
+            ceiling: MAX_MEDIA_BYTES,
             buffered: Vec::new(),
             end: None,
         }
@@ -417,14 +428,19 @@ impl MediaStream {
     }
 
     /// Accepts one frame. The frame is checked against the ceiling before the
-    /// window, so an oversize frame is refused even by a closed window.
+    /// window, so an oversize frame is refused even by a closed window. The
+    /// cumulative artifact ceiling is checked at the same point: a frame that
+    /// would carry the assembled bytes over the ceiling is refused before its
+    /// credit is consumed and before the buffer grows.
     ///
     /// # Errors
     ///
     /// Returns [`StreamError::AlreadyEnded`] after the end frame,
     /// [`StreamError::FrameTooLarge`] for a frame over
-    /// [`MAX_STREAM_FRAME_BYTES`], and [`StreamError::Backpressure`] when the
-    /// credit window is closed.
+    /// [`MAX_STREAM_FRAME_BYTES`], [`StreamError::Media`] with
+    /// [`MediaError::Oversize`] for a frame that would carry the assembled
+    /// bytes over the artifact ceiling, and [`StreamError::Backpressure`]
+    /// when the credit window is closed.
     pub fn push_frame(&mut self, frame: &[u8]) -> Result<(), StreamError> {
         if self.end.is_some() {
             return Err(StreamError::AlreadyEnded);
@@ -434,6 +450,14 @@ impl MediaStream {
                 size: frame.len(),
                 max: MAX_STREAM_FRAME_BYTES,
             });
+        }
+        let assembled = len_of(&self.buffered) + len_of(frame);
+        if assembled > self.ceiling {
+            return Err(MediaError::Oversize {
+                named: assembled,
+                max: self.ceiling,
+            }
+            .into());
         }
         if self.credit == 0 {
             return Err(StreamError::Backpressure);
@@ -666,6 +690,41 @@ mod tests {
         stream.grant_credit(1);
         assert!(stream.push_frame(b"two").is_ok());
         assert_eq!(stream.buffered_bytes(), b"onetwo");
+    }
+
+    #[test]
+    fn test_a_stream_refuses_the_frame_that_crosses_the_artifact_ceiling() {
+        // A small synthetic ceiling stands in for MAX_MEDIA_BYTES so the
+        // boundary is exercised without assembling 256 MiB.
+        let mut stream = MediaStream::new(MediaSort::Audio, "audio/ogg", None, None, None, 0, 4);
+        stream.ceiling = 10;
+        stream.push_frame(b"12345678").unwrap();
+        // A frame that would carry the assembly over the ceiling is refused
+        // with the artifact oversize refusal; the bytes and credit do not move.
+        assert_eq!(
+            stream.push_frame(b"xyz"),
+            Err(StreamError::Media(MediaError::Oversize {
+                named: 11,
+                max: 10,
+            }))
+        );
+        assert_eq!(stream.buffered_bytes(), b"12345678");
+        assert_eq!(stream.credit(), 3);
+        // An exact fit is admitted.
+        stream.push_frame(b"90").unwrap();
+        assert_eq!(stream.buffered_bytes(), b"1234567890");
+        // At the ceiling, one more byte is refused the same way.
+        assert_eq!(
+            stream.push_frame(b"x"),
+            Err(StreamError::Media(MediaError::Oversize {
+                named: 11,
+                max: 10,
+            }))
+        );
+        assert_eq!(stream.credit(), 2);
+        // The admitted prefix still finalizes into an artifact.
+        let media = stream.finish_artifact().unwrap();
+        assert!(media.verify_content(b"1234567890").is_ok());
     }
 
     #[test]
