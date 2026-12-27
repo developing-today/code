@@ -280,7 +280,7 @@ pub fn run(args: GraphArgs) -> Result<()> {
             value,
         } => {
             let value = parse_json_without_duplicate_keys(&value)?;
-            println!("{}", store.insert(property(&subject, &key, value)?)?);
+            println!("{}", store.insert(property(&subject, &key, &value)?)?);
         }
         Cmd::Path {
             from,

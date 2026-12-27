@@ -851,7 +851,8 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
         maxMemoryBytes: descriptor.limits.maxMemoryBytes,
         profileId: descriptor.profileId,
       }),
-    load(bytes, meta = {}) {
+    load(bytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const res = compileAndInstantiate(bytes);
       if (res.ok) {
         loadedCartId =
@@ -878,7 +879,8 @@ export function createMicrow8Adapter(systemDescriptor = MICROW8_SYSTEM_DESCRIPTO
       if (!loaded || !active) return { ok: false, frameCount: 0 };
       return { ok: true, frameCount: active.frameCount };
     },
-    setInput(input = {}) {
+    setInput(rawInput) {
+      const input = rawInput !== null && typeof rawInput === "object" ? rawInput : {};
       if (!loaded || !active) return;
       if (typeof input.buttons === "number") active.buttons = input.buttons & 0xff;
       if (typeof input.mouseX === "number") active.mouseX = input.mouseX | 0;

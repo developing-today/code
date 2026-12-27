@@ -552,7 +552,9 @@ export function createCartridgeCatalog(entries = [], registry = null) {
       frozenList.filter(
         (e) => e.systemId === systemId && (profileId === null || e.profileId === profileId)
       ),
-    search: ({ systemId = null, profileId = null, query = "" } = {}) => {
+    search: (rawFilter) => {
+      const { systemId = null, profileId = null, query = "" } =
+        rawFilter !== null && typeof rawFilter === "object" ? rawFilter : {};
       const q = typeof query === "string" ? query.trim().toLowerCase() : "";
       return frozenList.filter((e) => {
         if (systemId && e.systemId !== systemId) return false;

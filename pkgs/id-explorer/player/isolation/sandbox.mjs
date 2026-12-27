@@ -9,11 +9,12 @@ const token = value => typeof value === "string" && /^[a-zA-Z0-9._-]{1,128}$/.te
 const max = {
   timeMs: 60_000, fuel: 10_000_000_000, pages: 1024, moduleBytes: 24 << 20,
   inputBytes: 1 << 20, outputBytes: 4 << 20, bandwidthBytes: 4 << 20, effects: 256,
+  maxObjectBytes: 2 ** 40, maxOpen: 16, inFlightBytes: 16 << 20,
 };
 export const defaultBudget = Object.freeze({
   source: "launchpad-probe-v1", timeMs: 5000, fuel: 500_000_000, pages: 1024,
   moduleBytes: 24 << 20, inputBytes: 256 << 10, outputBytes: 1 << 20,
-  bandwidthBytes: 1 << 20, effects: 16,
+  bandwidthBytes: 1 << 20, effects: 16, maxObjectBytes: 64 << 20, maxOpen: 2, inFlightBytes: 2 << 20,
 });
 function limits(policy) {
   const budget = { ...defaultBudget, ...policy };
@@ -25,7 +26,7 @@ function limits(policy) {
   return Object.freeze(budget);
 }
 
-async function admit({ record, signature }, { authority, status, pins, grants }, signal) {
+export async function admit({ record, signature }, { authority, status, pins, grants }, signal) {
   check(typeof record === "string" && record.length <= 65536 &&
     signature instanceof Uint8Array && signature.length === 64, "admission");
   const verified = await crypto.subtle.verify("Ed25519", authority, signature, encode(record));
@@ -67,7 +68,8 @@ async function admit({ record, signature }, { authority, status, pins, grants },
   check(typeof status === "function" &&
     await status(claim.app, claim.buildSha256, signal, record) === "active", "revoked");
   check(claim.expires > Date.now() && !signal.aborted, "revoked");
-  return { buildSha256: claim.buildSha256, expires: claim.expires, allowed: [...allowed] };
+  return { app: claim.app, publisher: claim.publisher, buildSha256: claim.buildSha256,
+    expires: claim.expires, allowed: [...allowed] };
 }
 
 function boundedInput(input, budget) {
@@ -101,11 +103,21 @@ function boundedInput(input, budget) {
   if (replay !== undefined) {
     check(Array.isArray(replay) && replay.length <= budget.effects, "replay");
     let total = 0;
-    recorded = replay.map(({ id, ref: key, bytes: data }) => {
+    recorded = replay.map(({ id, ref: key, bytes: data, binding, offset }) => {
       check(token(id) && ref(key) && data instanceof Uint8Array, "replay");
       total += data.length;
       check(total <= budget.outputBytes, "replay");
-      return { id, ref: key, bytes: new Uint8Array(data) };
+      const entry = { id, ref: key, bytes: new Uint8Array(data) };
+      if (binding !== undefined) {
+        const { schema, object, content, start, end, policy } = binding ?? {};
+        check(schema === "id.graph.range/v1" && Object.keys(binding).length === 6 &&
+          ref(object) && ref(content) && token(policy) && Number.isSafeInteger(start) &&
+          Number.isSafeInteger(end) && Number.isSafeInteger(offset) && start >= 0 &&
+          start <= offset && offset <= end && data.length <= end - offset, "replay");
+        entry.binding = { schema, object, content, start, end, policy };
+        entry.offset = offset;
+      }
+      return entry;
     });
   }
   return { bytes: new Uint8Array(bytes), actions: commands, seed, replay: recorded };
@@ -115,10 +127,52 @@ function workerForRun() {
   return new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" });
 }
 
+// One port per run. Only trusted worker code can use it. Keep the viewer,
+// transport configuration and all policy callbacks outside the worker.
+function publicReads(host, admission, signal, replay, permissions) {
+  const { policy, resolve, pull, replayRef } = host.publicGraph;
+  check(token(policy) && typeof resolve === "function", "capability");
+  const { app, publisher, buildSha256, expires, allowed } = admission;
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = async ({ data: { object, fragment } }) => {
+    const active = () => !signal.aborted && Date.now() < expires && ref(object) &&
+      ((allowed.includes(object) && host.grants?.has(object)) || permissions?.allows(object));
+    try {
+      check(active() && host.publicGraph.policy === policy, "capability");
+      // A local policy lookup over the host's pinned inventory, including
+      // on replay. A digest by itself grants no access to a descriptor.
+      const row = await resolve({ app, publisher, buildSha256, policy, object, replay }, signal);
+      check(active() && host.publicGraph.policy === policy && row?.visibility === "public", "capability");
+      if (!fragment) {
+        if (!row.file) return port1.postMessage({ file: null });
+        const { kind, format, label, hash, size, sources } = row.file;
+        check(kind === "file" && format === "bytes" && label === "id.chunked/v1" && ref(hash) &&
+          Number.isSafeInteger(size) && size >= 0 && Array.isArray(sources) && sources.length === 1 &&
+          typeof sources[0] === "string" && sources[0].startsWith("id:chunks/v1/") &&
+          ref(sources[0].slice("id:chunks/v1/".length)), "bad_content");
+        port1.postMessage({ file: { kind, format, label, hash, size, sources: [sources[0]] } });
+        return;
+      }
+      check(!replay && typeof pull === "function" && fragment.object === object, "capability");
+      const { index, hash, length, offset, bytes, encoding } = await pull(fragment, signal);
+      check(active() && host.publicGraph.policy === policy, "capability");
+      check(!encoding && ref(hash) && [index, length, offset].every(Number.isSafeInteger) &&
+        bytes instanceof Uint8Array && bytes.length <= fragment.count, "bad_content");
+      // Never transfer an underlying store buffer (including adjacent bytes).
+      const copy = new Uint8Array(bytes);
+      port1.postMessage({ frame: { index, hash, length, offset, bytes: copy } }, [copy.buffer]);
+    } catch (error) {
+      if (!signal.aborted) port1.postMessage({ error: error instanceof Refusal ? error.code :
+        error?.code === "interrupted" ? "interrupted" : "unavailable" });
+    }
+  };
+  return { port1, port2, policy, replayRef: replay && ref(replayRef) ? replayRef : null };
+}
+
 /** One bounded run. No guest callback or synchronous guest work on the UI thread. */
 export async function runIsolated(input, host) {
   const start = performance.now(), controller = new AbortController();
-  let budget, worker, timer, finish, cancelled, reason, releaseBytes, counters = {};
+  let budget, worker, timer, finish, cancelled, reason, releaseBytes, reads, permissions, counters = {};
   const done = new Promise(resolve => { finish = resolve; });
   const stop = code => {
     if (reason) return;
@@ -165,7 +219,20 @@ export async function runIsolated(input, host) {
           // Keep the bounded private snapshot only for a connected cache.
           // Otherwise transfer ownership and avoid a second copy.
           if (host.acceptRelease) releaseBytes = payload.bytes;
-          worker.postMessage({ ...payload, admission, budget }, releaseBytes ? [] : [payload.bytes.buffer]);
+          const transfer = releaseBytes ? [] : [payload.bytes.buffer];
+          // Replay never opens a live decision channel. One channel and
+          // one use table live only for the existing, timed worker run.
+          if (host.openPermissions && payload.replay === undefined) {
+            permissions = host.openPermissions(admission.allowed, controller.signal);
+            payload.permissionPort = permissions.port;
+            transfer.push(permissions.port);
+          }
+          if (host.publicGraph) {
+            reads = publicReads(host, admission, controller.signal, payload.replay !== undefined, permissions);
+            payload.graph = { port: reads.port2, policy: reads.policy, replayRef: reads.replayRef };
+            transfer.push(reads.port2);
+          }
+          worker.postMessage({ ...payload, admission, budget }, transfer);
         }
       }
     }
@@ -183,6 +250,9 @@ export async function runIsolated(input, host) {
   clearTimeout(timer);
   host.releaseSignal?.removeEventListener("abort", withdrawn);
   host.signal?.removeEventListener("abort", cancelled);
+  reads?.port1.close();
+  reads?.port2.close();
+  permissions?.close();
   worker?.terminate();
   const metering = {
     ...counters, elapsedMs: performance.now() - start, source: budget?.source,
