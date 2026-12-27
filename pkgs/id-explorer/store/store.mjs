@@ -3890,7 +3890,7 @@ function allowanceEditor() {
   return section;
 }
 
-function groups() {
+function groups(page = data) {
   const box = $("#form"), group = el("input"), member = el("input");
   group.id = "group"; member.id = "member";
   group.placeholder = "g-studio"; member.placeholder = "u-…";
@@ -3905,7 +3905,12 @@ function groups() {
     el("p","Grant an ID permission to publish and update all releases in a group. Removing access leaves existing releases available."),
     a,b,button("Grant access",()=>change("grant",group.value.trim(),member.value.trim()),"grant","primary"),error);
   if (data.privateAllowances && data.actor.admin) box.append(allowanceEditor());
-  for (const team of data.groups) {
+  if (page !== data) box.append(button("First grants",()=>groups()));
+  if (page.grantCursor) box.append(button("Next grants",async ()=>{
+    const result = await api({op:"publisher_grants",cursor:page.grantCursor});
+    if (box.contains(group) && $("#modal").open) groups(result);
+  }));
+  for (const team of page.groups) {
     box.append(el("h3",team.namespace));
     for (const id of team.members) {
       const who = el("small",null,"path");
@@ -4137,7 +4142,7 @@ async function start() {
     catch { $("#copy").textContent = "Clipboard unavailable"; }
   };
   $("#manage").hidden = !data.actor.admin;
-  $("#manage").onclick = groups;
+  $("#manage").onclick = ()=>groups();
   const sharedAudio = getSharedAudio();
   const audioButton = $("#audio-prefs");
   if (audioButton) {

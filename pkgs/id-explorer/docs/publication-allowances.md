@@ -28,3 +28,17 @@ object with nonnegative whole numbers in `apps`, `storageBytes` and
 `uploadsPerMinute`. Set `limits` to `null` to restore defaults.
 The private server returns `defaults`, `limits`, `usage`, `overridden`
 and the UTC observation time. Public Launchpad does not enable these commands.
+
+## Admission and group membership
+
+The private host initializes the visible catalog index in a transaction before
+accepting writes. Publication checks that namespace's current metadata budget
+(512 KiB, at most 64 KiB per manifest), including on rollback. The number of
+other publishers' releases and their aggregate manifest bytes do not affect
+that decision. Other package, upload and storage limits still apply.
+
+**Groups** returns at most 40 grants at once, ordered by namespace and member.
+Administrators can continue with **Next grants** or return to **First grants**.
+The membership budget of 4,096 applies independently to each member's own
+list of group namespaces. Adding a different member remains possible.
+The public store retains its separate capacity policy.

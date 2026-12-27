@@ -1268,6 +1268,18 @@ export async function authenticateStoreToken(storage, authorizationHeader) {
 // Schema setup and seed indexing belong to the Durable Object lifetime.
 // The authenticated actor and request bindings remain request-local.
 const catalogs = new WeakMap();
+// Private policy is a property of the binding. Do not mutate a shared
+// public Catalog handle even if a caller reuses a test storage object.
+const privateCatalogs = new WeakMap();
+function privateStoreCatalog(storage) {
+  let catalog = privateCatalogs.get(storage);
+  if (!catalog) {
+    catalog = new Catalog(storage.sql, seeds);
+    storage.transactionSync(() => catalog.enablePrivateAllowances());
+    privateCatalogs.set(storage,catalog);
+  }
+  return catalog;
+}
 
 // The connected host sees the same committed publication revisions as
 // downloads and moderation. Never retain a request or actor in this cache.
@@ -1288,9 +1300,8 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     "content-security-policy":"default-src 'none'; sandbox"};
   try {
     check(actor?.id,"Sign in to open the store",403);
-    const catalog = storeCatalog(storage);
+    const catalog = options.privatePages === true ? privateStoreCatalog(storage) : storeCatalog(storage);
     if (options.privatePages === true) {
-      catalog.enablePrivateAllowances();
       headers["x-private-publication-allowances"] = "1";
     }
     if (request.method === "PUT") {
@@ -1364,6 +1375,10 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     }
     const command = await parse(request, actor);
     checkTokenScope(actor, command.op);
+    if (command.op === "publisher_grants") {
+      check(options.privatePages === true, "Private store required.", 403);
+      return Response.json(catalog.publisherGrants(actor,command.cursor), { headers });
+    }
     if (command.op === "allowance" || command.op === "set_allowance") {
       check(options.privatePages === true, "Private store required.", 403);
       const result = storage.transactionSync(() => catalog.publicationAllowance(actor, command));

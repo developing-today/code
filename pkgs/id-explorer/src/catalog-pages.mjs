@@ -110,9 +110,9 @@ function insert(catalog, rows) {
       json_extract(value,'$[3]'),json_extract(value,'$[4]') FROM json_each(?)`, JSON.stringify(hits));
 }
 
-function prepare(catalog, visible) {
+export function preparePageIndex(catalog, visible) {
   if (indexed(catalog)) return;
-  // The first private page runs in transactionSync. Existing installations
+  // The private host initializes this in transactionSync before writes. Legacy installations
   // had at most 256 publisher rows. Migrate in bounded manifest batches.
   catalog.rows(`CREATE TABLE catalog_hits (term TEXT NOT NULL, id TEXT NOT NULL,
     apps INTEGER, versions INTEGER, variants INTEGER, PRIMARY KEY(term,id)) WITHOUT ROWID`);
@@ -156,7 +156,7 @@ export function refreshPageIndex(catalog, id, visible) {
 
 export function selectPage(catalog, query, visible, now, includeBundled = false) {
   const { terms, key, limit, encode } = parse(query);
-  prepare(catalog, visible);
+  preparePageIndex(catalog, visible);
   const builtins = bundled(catalog.seeds);
   const counts = terms.map(term => {
     const sum = catalog.one("SELECT * FROM catalog_tallies WHERE term=?", term) ?? zero();
