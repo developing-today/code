@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { graphCursor } from "./collab-graph-frame";
 import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error The shared browser graph pack is implemented in plain JS.
 import { descriptor, digest } from "../../../id-explorer/graph/pack.mjs";
@@ -81,6 +83,54 @@ async function fixture(cursors = false) {
 }
 
 describe("private #32507 replica handoff", () => {
+  // Fleet passes the actual output of gossip_only_cursor_remove_and_revocation.
+  // The in-memory link has no sockets. Measure the editor decoration itself.
+  const frames = process.env.ID_GRAPH_GOSSIP_FRAMES;
+  it.runIf(frames)("fades, hides and removes native gossip cursors without a WebSocket", async () => {
+    const wire = JSON.parse(readFileSync(frames!, "utf8")) as number[][];
+    const [position, removal] = wire.map(bytes => graphCursor(Uint8Array.from(bytes)));
+    if (position?.tag !== 4 || removal?.tag !== 6) throw Error("missing native gossip frames");
+    expect(position.id).toBe(removal.id);
+    expect(position.name).toBeUndefined();
+    expect(position.idle).toBeUndefined();
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    try {
+      const { live, first, editor, sent, sign } = await fixture(true);
+      const listen = vi.fn();
+      first.presence = { listen, send: vi.fn() };
+      await live.connect();
+      const receive = listen.mock.calls[0][0];
+      const widget = () => editor.view.dom.querySelector<HTMLElement>(".collab-cursor");
+      const opacity = () => Number(widget()?.style.getPropertyValue("--base-opacity"));
+      const before = live.read();
+      receive(position);
+      expect(opacity()).toBe(1);
+      vi.advanceTimersByTime(30_000);
+      expect(opacity()).toBe(1);
+      vi.advanceTimersByTime(15_000);
+      expect(opacity()).toBeCloseTo(0.65);
+      vi.advanceTimersByTime(15_000);
+      expect(opacity()).toBeCloseTo(0.3);
+      vi.advanceTimersByTime(239_999);
+      expect(widget()).not.toBeNull();
+      vi.advanceTimersByTime(1);
+      expect(widget()).toBeNull();
+      receive(position);
+      expect(opacity()).toBe(1);
+      receive(removal);
+      vi.advanceTimersByTime(4_999);
+      expect(opacity()).toBeCloseTo(0.3);
+      vi.advanceTimersByTime(2);
+      expect(widget()).toBeNull();
+      expect(cursorPluginKey.getState(editor.view.state)!.cursors.has(position.id)).toBe(false);
+      expect(live.read()).toEqual(before);
+      expect(sent).toEqual([]);
+      expect(sign).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps a cursor that beats its edit inside the last text block", async () => {
     const { live, first, editor, sent, sign } = await fixture(true);
     const listen = vi.fn();
