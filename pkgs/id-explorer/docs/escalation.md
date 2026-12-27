@@ -15,8 +15,9 @@ marker blocks all scopes beyond the launch set before user policy runs.
 For eligible scopes outside both declared sets, the host displays its own
 warning and sets the signed out-of-ceiling bit.
 
-Keep one `escalationState` per authenticated user across runs and load
-persisted permanent denials into it. The defaults allow four requests per
+Keep one `escalationState` per authenticated user across runs. The private
+denial journal below supplies this state and restores permanent denials
+before presenting a request. The defaults allow four requests per
 minute per publisher and app, with a five-minute per-scope cooldown after
 denial. A duplicate gets pending. Adjacent requests share a static dialog
 only if the user's policy explicitly returns `share` for each. Without
@@ -34,7 +35,73 @@ descriptor ID from `retain` only after durable storage. Treat the returned
 grant as evidence for host-side enforcement. A guest echoing its contents
 has no authority.
 
-Activation still needs the Roc effect bridge, use accounting and revocation
-enforcement on every access, durable private storage and denial restore,
-full user condition evaluation, app key binding and native host UI.
-The DOM contract test does not establish browser or APK compositor behavior.
+## Private worker integration (#32438)
+
+Only the trusted launch host opts in by supplying `host.escalation` with
+`appKey`, shared `state`, `pause`, `prompt`, `retain` and optional policy
+controls. The launch policy supplies the wallet signer, identity, verifier
+and the original host ceiling. No channel opens for replay. Without this
+opt-in the worker continues to refuse permission effects.
+
+The app emits a request in its ABI v1 wants list. The worker settles it in
+an effects round and sends one participant-zero result for that request
+ID. A subsequent wants list can contain the granted operation. Permission
+effects settle serially, with no worker-side batching. The original fuel,
+byte, effect and wall budgets include consent and waiting. A timeout or
+withdrawal closes the channel and signals the private retention callback.
+
+The launch host tracks each new session or one-off grant privately by
+exact object or tick. It charges one use per attempted scalar read,
+range window or tick, checks live authorization before starting and
+before delivery, and clears the table when the run ends. This profile
+refuses standing choices and overlapping launch permissions. The general
+decision module retains its explicit standing option for future hosts.
+
+Activation still needs durable private grant storage, full user condition
+evaluation, app key binding, native UI and the authoring surface. Replay
+of a permission effect remains unsupported.
+
+## Private permanent denials (#32793)
+
+Create one [denial journal](../player/isolation/denial-store.mjs) per
+authenticated wallet session. The host supplies its user ID, trusted
+wallet verification key and logout signal. For each release bind the
+publisher, app and pinned app key from the trusted host. Pass the same
+logout signal to the launch host and abort it before switching accounts.
+
+```js
+const bind = denialJournal({ actor: user, publicKey: keys.publicKey, signal, report })
+const escalation = {
+  ...bind({ publisher, app, appKey, prompt: webEscalationPrompt(surface), retain }),
+  pause,
+}
+const host = { ...controls, signal, escalation }
+```
+
+The adapter stores only signed `never` records in the private host
+origin's IndexedDB. The original `retain` still handles fresh grants
+and ordinary denials. A suppressed request may produce a signed ordinary
+denial in that writer. The app receives the same `deny` response.
+The journal stores neither guest explanations nor private keys.
+
+An exact lookup binds wallet, publisher, app and either the tick operation
+or an exact graph reference. Before showing a prompt, the adapter checks
+the descriptor, content digest, signed envelope and scope. It restores
+only suppression in the wallet's in-memory state. Build changes and app
+key rotation preserve the refusal. A changed wallet signing key requires
+trusted recovery of the prior verification key or migration.
+
+Concurrent tabs append separate signed records. The adapter rechecks
+for a committed denial before and after retaining a new grant. This
+leaves previously issued grants subject to their own revocation rules.
+Read or verification failures block the request. Failed writes leave the
+local suppression in memory and cannot promise persistence after logout.
+Use the private `report` callback to surface `denial-unavailable` to the
+wallet. Clearing site data removes this device's history. The journal
+does not synchronize across devices or detect deletion of an entire row.
+
+An injected private `store` must implement `read(pair, signal)`, returning
+a signed graph item or `null` for a missing pair, and
+`append(pair, item, signal)`, returning the item ID only after commit.
+Both operations honor abort. The Fleet checks in `pkgs/id-explorer` are
+`node --test test/denial-store.test.mjs` and `node test/denial-store-browser.mjs`.

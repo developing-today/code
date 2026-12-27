@@ -55,7 +55,7 @@ export function webEscalationPrompt(surface) {
         const choice = add(add(row, "label", "Access "), "select");
         for (const [value, label] of [["deny", "Deny"], ["never", "Do not ask again"],
           ["once", "Allow once"], ["session", "Allow this session"], ["standing", "Keep this grant"]])
-          add(choice, "option", label).value = value;
+          if (value !== "standing" || model.allowStanding !== false) add(choice, "option", label).value = value;
         const uses = add(add(row, "label", " Maximum uses "), "input");
         uses.type = "number";
         uses.min = "1";

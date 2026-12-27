@@ -9,7 +9,7 @@ import { journalRef, rangeArgs, sameRequest, workerReads } from "./reads.mjs";
 const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const token = text => typeof text === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(text);
 
-export async function execute({ bytes, seed, admission, actions, budget, replay, graph }, progress, send = fetch) {
+export async function execute({ bytes, seed, admission, actions, budget, replay, graph, permissionPort }, progress, send = fetch) {
   // One worker clock. Publish only finished stages, including on refusal.
   const started = performance.now();
   const used = { inputBytes: 0, outputBytes: 0, bandwidthBytes: 0, effects: 0, moduleBytes: bytes.length };
@@ -80,6 +80,25 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     } finally { response.body?.cancel().catch(() => {}); }
   }
 
+  // This set permits parsing a newly requested operation. Only the host
+  // table can authorize each actual use. No guest-provided grant fields.
+  const additional = new Set(), answered = new Set();
+  const known = key => allowed.has(key) || additional.has(key);
+  const permission = request => request?.cap === "permission.request";
+  function askHost(message) {
+    return new Promise((resolve, reject) => {
+      permissionPort.onmessage = ({ data }) => {
+        permissionPort.onmessage = null;
+        if (data.error) reject(new Refusal(data.error));
+        else resolve(data);
+      };
+      permissionPort.postMessage(message);
+    });
+  }
+  async function authorize(op, key) {
+    const reply = await askHost({ op, key });
+    check(Date.now() < reply.expires && Date.now() < admission.expires, "capability");
+  }
   let intervals = [];
   function wants(app) {
     const raw = app.wantsRaw();
@@ -91,31 +110,53 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
       subscribe.length <= 64 && requests.length <= 256, "wants");
     for (const name of subscribe) {
       check(typeof name === "string" && /^time\.tick:[1-9][0-9]{0,8}$/.test(name) &&
-        allowed.has("time.tick"), "capability");
+        known("time.tick"), "capability");
     }
     intervals = parseTickIntervals(value);
     const ids = new Set();
     for (const request of requests) {
-      check(request?.cap === "graph.get" && token(request.id) && !ids.has(request.id) &&
-        (validGraphRequest(request.args) || (reads && rangeArgs(request.args))) && allowed.has(request.args.ref) &&
+      check(token(request?.id) && !ids.has(request.id) &&
         Object.keys(request).every(k => ["cap", "id", "args"].includes(k)), "capability");
+      if (permission(request)) {
+        check(!replay, "replay");
+        check(permissionPort && request.args && JSON.stringify(request).length <= 4096, "capability");
+      } else {
+        check(request.cap === "graph.get" &&
+          (validGraphRequest(request.args) || (reads && rangeArgs(request.args))) &&
+          known(request.args.ref), "capability");
+      }
       ids.add(request.id);
     }
-    reads?.reconcile(requests);
-    return requests;
+    reads?.reconcile(requests.filter(r => !permission(r)));
+    return requests.filter(r => !permission(r) || !answered.has(r.id));
   }
 
   async function answer(app, request) {
-    const { id, args: { ref } } = request;
+    const { id } = request;
     spend("effects", 1);
     debit(256);
     progress(counters());
+    if (permission(request)) {
+      // No guest code runs during this wait. The outer watchdog continues.
+      const value = await askHost({ op: "request", effect: request });
+      check(Date.now() < admission.expires, "revoked");
+      if (value.status === "grant") {
+        const { scope } = value.capability;
+        additional.add(scope.op === "graph.get" ? scope.ref : scope.op);
+      }
+      answered.add(id);
+      app.sendHostEvent({ cap: "result", id, ok: true, value });
+      return;
+    }
+    const { ref } = request.args;
+    if (additional.has(ref)) await authorize("begin", ref);
     const recorded = replay?.[events.length];
     if (rangeArgs(request.args)) {
       if (replay) check(recorded?.binding && recorded.id === id, "replay");
       const event = await reads.next(request);
       spend("outputBytes", event.value.size);
       debit(event.value.size);
+      if (additional.has(ref)) await authorize("deliver", ref);
       check(Date.now() < admission.expires, "revoked");
       app.sendHostEvent(event);
       events.push(null); // splice in the stream journal at its original position
@@ -133,6 +174,7 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     });
     const value = await read({ ref });
     if (reads) await reads.scalar(ref);
+    if (additional.has(ref)) await authorize("deliver", ref);
     check(Date.now() < admission.expires, "revoked");
     app.sendHostEvent({ cap: "result", id, ok: true, value });
     events.push({ id, ref, bytes: data });
@@ -162,8 +204,14 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
       switch (action.op) {
         case "tick":
           // Only the recorded input sequence supplies time, never Date.now().
-          check(allowed.has("time.tick") && intervals.includes(action.interval), "capability");
+          check(known("time.tick") && intervals.includes(action.interval), "capability");
           spend("effects", 1);
+          if (additional.has("time.tick")) {
+            debit(256);
+            progress(counters());
+            await authorize("begin", "time.tick");
+            await authorize("deliver", "time.tick");
+          }
           app.sendHostEvent({ cap: "time.tick", interval: action.interval, now: action.now });
           break;
         case "input":
@@ -180,7 +228,8 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
         case "effects": {
           // One settlement round. Re-check outstanding grants after each result.
           for (const request of pending) {
-            if (!wants(app).some(r => sameRequest(r, request))) continue;
+            if (!wants(app).some(r => r.cap === request.cap && (permission(r) ?
+              JSON.stringify(r) === JSON.stringify(request) : sameRequest(r, request)))) continue;
             await answer(app, request);
           }
           break;
@@ -205,5 +254,6 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
   } finally {
     reads?.reconcile([]);
     graph?.port.close();
+    permissionPort?.close();
   }
 }
