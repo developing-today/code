@@ -1,0 +1,49 @@
+# Transaction notification preferences
+
+The private harness owns the #32438 transaction notification controls.
+Mount `showTransactionNotifications(region, { user, label, signal, store })`
+from [notification-view.mjs](../player/isolation/notification-view.mjs)
+in a dedicated region of the trusted top-level document. Supply the stable
+authenticated wallet ID as `user` and an optional display label. The label
+is plain text and never a storage key. Keep the adapter and account data
+out of the guest. Abort the signal on sign-out or withdrawal. Mounting
+another account in the same region closes the previous view.
+
+A new account starts with notifications enabled for all transactions. The
+master switch retains the selection when turned off. Choose one class
+and tap **Save preferences** to commit.
+
+| Class | Trusted condition while enabled |
+| --- | --- |
+| All transactions | Any transaction |
+| Failures only | The transaction failed |
+| Multi-stage transactions | The transaction has multiple stages |
+| Transactions with an offline party | At least one party is known to be offline |
+
+[notification-policy.mjs](../player/isolation/notification-policy.mjs)
+exposes `transactionNotifications({ user, signal, store })`. Use its
+`read()` snapshot with `save(snapshot, { enabled, mode })`. The pure
+`matchesTransaction(snapshot, { failed, multiStage, offlineParty })`
+predicate consumes trusted flags. Unknown presence does not imply offline.
+The harness does not inspect payments, sign anything or deliver notices.
+Delivery and classification checks belong to #32561.
+
+## Persistence and withdrawal
+
+The default private adapter stores one record per wallet in IndexedDB
+on the host origin. Persistence is local to this browser profile. Clearing
+site data removes these records. There is no cross-device synchronization.
+A concurrent tab must reload after a conflicting update.
+
+An injected host adapter must bind operations to the active authenticated
+account. Its `read(user, signal)` returns the stored record, or `undefined`
+only for an absent row. Its `commit(user, revision, next, signal)` checks
+the current revision and writes the next record atomically. Revision zero
+represents absence. Return true only after commit. Abort pending work on
+withdrawal. A completed commit survives sign-out. The panel hides stale
+controls on failure and requires a reload before another save.
+
+Run the private checks on Fleet from `pkgs/id-explorer` with
+`node --test test/notification-policy.test.mjs` and
+`node test/notification-policy-browser.mjs`. The Chromium exercise uses
+a test origin and accepts `CHROME_BIN` when needed.
