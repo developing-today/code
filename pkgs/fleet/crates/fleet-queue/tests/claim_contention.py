@@ -159,7 +159,196 @@ def sample(fixture_size, concurrency, eligible_count):
         }
 
 
+def candidate_status_seek_oracle():
+    """Use exact production pick SQL and existing hosted/D1 index in SQLite."""
+
+    def rust_string(value):
+        return re.sub(r"\\\n\s*", "", value)
+
+    def constant(name):
+        match = re.search(r"\bconst " + name + r': &str = "(.*?)";', RUST, re.S)
+        assert match, name
+        return rust_string(match[1])
+
+    def formatted_function(name, **fields):
+        match = re.search(
+            r"fn " + name + r'\(\) -> String \{\s*(?:let .*?;\s*)*format!\(\s*"(.*?)"',
+            RUST,
+            re.S,
+        )
+        assert match, name
+        return rust_string(match[1]).format(**fields)
+
+    req = constant("REQUIRED_BUDGET_EXPR")
+    predicate = formatted_function(
+        "default_pick_predicate",
+        bypass=formatted_function("budget_bypass_sql", REQUIRED_BUDGET_EXPR=req),
+        gate=formatted_function("budget_gate_sql", REQUIRED_BUDGET_EXPR=req),
+        PARKED_TERM_EXCLUSION=constant("PARKED_TERM_EXCLUSION"),
+        HANDOFF_SQL=constant("HANDOFF_SQL"),
+    )
+    handoff = formatted_function(
+        "handoff_pick_predicate", HANDOFF_SQL=constant("HANDOFF_SQL")
+    )
+    lifecycle = (SRC / "turso_queue/lifecycle.rs").read_text()
+    statuses = re.search(
+        r'let pick_status = if handoff_pick \{\s*"(.*?)"\s*\} else \{\s*"(.*?)"',
+        lifecycle,
+        re.S,
+    )
+    select = re.search(
+        r'let pick_sql = format!\(\s*"(.*?)",\s*scope\.sql', lifecycle, re.S
+    )
+    assert statuses and select
+    hosted = (SRC.parents[2] / "hosted-worker/src/libsql-queue-store.ts").read_text()
+    index = re.search(
+        r"\x60(CREATE INDEX IF NOT EXISTS tasks_status_lease\s+ON tasks\(status, lease_until\))\x60",
+        hosted,
+    )[1]
+    db = sqlite3.connect(":memory:")
+    db.execute(production_schema()[0])
+    db.execute(index)
+    db.execute(
+        "CREATE TABLE repo_task_lane_ledger(task_id INTEGER UNIQUE, platform_limit TEXT, platform_limit_reason TEXT)"
+    )
+    db.execute(
+        "INSERT INTO repo_task_lane_ledger VALUES (5,'other-platform','assigned')"
+    )
+    past = "2026-12-27T17:00:00Z"
+    now = "2026-12-27T18:00:00Z"
+    future = "2026-12-27T19:00:00Z"
+    packet = '{"job":1}'
+    rows = [
+        # Reversed status/index order tie: smaller id is the parked row.
+        (1, "one", "parked", 2, past, past, 0, 0, None, None, None, packet, None),
+        (2, "one", "queued", 2, past, None, 0, 0, None, None, None, packet, None),
+        (
+            3,
+            "one",
+            "handed_off",
+            None,
+            past,
+            None,
+            0,
+            0,
+            None,
+            None,
+            '{"lane":"opencode"}',
+            packet,
+            None,
+        ),
+        (
+            4,
+            "one",
+            "handed_off",
+            0,
+            past,
+            None,
+            0,
+            0,
+            None,
+            None,
+            '{"lane":"opencode","session_id":"bound"}',
+            packet,
+            None,
+        ),
+        (5, "one", "queued", 0, past, None, 0, 0, None, None, None, packet, None),
+        (6, "one", "parked", 1, past, future, 0, 0, "capacity", None, None, packet, 60),
+        (7, "one", "queued", 0, past, None, 0, 1, None, None, None, packet, None),
+        (
+            8,
+            "one",
+            "parked",
+            0,
+            past,
+            past,
+            0,
+            0,
+            None,
+            '{"kind":"task_terminal"}',
+            None,
+            packet,
+            None,
+        ),
+        (9, "one", "queued", 0, past, None, 1, 0, None, None, None, packet, None),
+        (10, "two", "queued", 3, past, None, 0, 0, None, None, None, packet, None),
+        (11, "one", "claimed", 0, past, None, 0, 0, None, None, None, packet, None),
+        (12, "one", "queued", 0, past, None, 0, 0, None, None, None, "{}", None),
+        (13, "one", "queued", 4, past, future, 0, 0, None, None, None, packet, None),
+        (
+            14,
+            "one",
+            "handed_off",
+            0,
+            past,
+            None,
+            0,
+            0,
+            None,
+            None,
+            '{"lane":"direct"}',
+            packet,
+            None,
+        ),
+        (15, "one", "queued", 2, future, None, 0, 0, None, None, None, packet, None),
+    ]
+    db.executemany(
+        "INSERT INTO tasks (id,queue,status,priority,created_at,not_before,manual_only,attempts,"
+        "wait_kind,ready_condition,progress,payload,required_budget_minutes,max_attempts,updated_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,1,'fixture')",
+        rows,
+    )
+    db.executemany(
+        "INSERT INTO tasks(id,queue,status,priority,created_at,updated_at,payload) VALUES(?,'one','done',0,?,'fixture',?)",
+        ((i, past, packet) for i in range(16, 27016)),
+    )
+    for handoff_only, budget, family, queue, expected in [
+        (False, None, None, None, [1, 2, 15, 10, 3]),
+        (False, 60, None, "one", [6, 1, 2, 15, 3]),
+        (False, None, "other-platform", "one", [5, 1, 2, 15, 3]),
+        (False, None, None, "missing", []),
+        (True, None, None, None, [3]),
+    ]:
+        status = statuses[1 if handoff_only else 2]
+        sql = rust_string(select[1]).format(
+            " AND queue = ?" if queue is not None else "",
+            pick_status=status,
+            pick_predicate=handoff if handoff_only else predicate,
+            PLATFORM_LIMIT_PICK_CLAUSE=constant("PLATFORM_LIMIT_PICK_CLAUSE"),
+        )
+        assert sql.endswith("id ASC LIMIT 1")
+        control = sql.replace(" WHERE " + status, " WHERE 1=1", 1).replace(
+            ", id ASC LIMIT", " LIMIT", 1
+        )
+        params = (() if handoff_only else (now, now, budget, budget)) + (family, family)
+        if queue is not None:
+            params += (queue,)
+        for query in (sql, control):
+            assert db.execute(query, params).fetchall() == [(n,) for n in expected[:1]]
+            all_rows = db.execute(
+                query.removesuffix("LIMIT 1") + "LIMIT 100", params
+            ).fetchall()
+            assert [row[0] for row in all_rows] == expected, (
+                handoff_only,
+                budget,
+                family,
+                queue,
+                all_rows,
+            )
+        if queue is None and not handoff_only:
+            old_plan = str(
+                db.execute("EXPLAIN QUERY PLAN " + control, params).fetchall()
+            )
+            plan = str(db.execute("EXPLAIN QUERY PLAN " + sql, params).fetchall())
+            assert "SCAN tasks" in old_plan, old_plan
+            assert "SEARCH tasks USING INDEX tasks_status_lease (status=?)" in plan, (
+                plan
+            )
+    db.close()
+
+
 def verify():
+    candidate_status_seek_oracle()
     # Both fixture sizes and claim shapes are covered by the smoke oracle.
     results = [
         sample(size, callers, eligible)
