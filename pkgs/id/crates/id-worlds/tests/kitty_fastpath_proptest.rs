@@ -119,7 +119,8 @@ proptest! {
             let seq = res.map_err(|e| TestCaseError::fail(e.to_string()))?;
             prop_assert!(seq.starts_with("\x1b_Ga=f,"));
             prop_assert!(seq.ends_with("\x1b\\"));
-            prop_assert!(seq.contains(&format!("i={image_id},x={x},y={y},s={w},v={h};{payload}")));
+            let frame_header = format!("i={image_id},x={x},y={y},s={w},v={h};{payload}");
+            prop_assert!(seq.contains(&frame_header), "sequence missing frame header");
         } else {
             prop_assert!(matches!(res, Err(FastpathError::InvalidRect(_))));
         }

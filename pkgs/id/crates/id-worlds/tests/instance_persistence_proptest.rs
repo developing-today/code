@@ -125,12 +125,18 @@ proptest! {
         user in "[a-z]{1,8}",
         query in "[a-z0-9=]{1,12}",
     ) {
-        prop_assert!(validate_hosted_backup_url(&format!("http://{host}")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("https://{user}:secret@{host}")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("https://{host}?{query}")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("https://{host}#frag")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("ftp://{host}")).is_err());
-        prop_assert!(validate_hosted_backup_url(&format!("https://{host}\\bad")).is_err());
+        let cleartext_url = format!("http://{host}");
+        prop_assert!(validate_hosted_backup_url(&cleartext_url).is_err(), "cleartext url accepted");
+        let creds_url = format!("https://{user}:secret@{host}");
+        prop_assert!(validate_hosted_backup_url(&creds_url).is_err(), "url with credentials accepted");
+        let query_url = format!("https://{host}?{query}");
+        prop_assert!(validate_hosted_backup_url(&query_url).is_err(), "url with query accepted");
+        let frag_url = format!("https://{host}#frag");
+        prop_assert!(validate_hosted_backup_url(&frag_url).is_err(), "url with fragment accepted");
+        let ftp_url = format!("ftp://{host}");
+        prop_assert!(validate_hosted_backup_url(&ftp_url).is_err(), "ftp url accepted");
+        let bad_url = format!("https://{host}\\bad");
+        prop_assert!(validate_hosted_backup_url(&bad_url).is_err(), "url with backslash accepted");
         prop_assert!(validate_hosted_backup_url("   ").is_err());
     }
 

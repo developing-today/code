@@ -56,7 +56,8 @@ proptest! {
         };
         prop_assert_eq!(info.clone(), info);
         prop_assert_eq!(info.version, version);
-        prop_assert!(!format!("{info:?}").is_empty());
+        let info_dbg = format!("{info:?}");
+        prop_assert!(!info_dbg.is_empty(), "empty lock info debug");
 
         let test_res = LockTest {
             locked,
@@ -66,7 +67,8 @@ proptest! {
         prop_assert_eq!(test_res.clone(), test_res);
         prop_assert_eq!(test_res.locked, locked);
         prop_assert_eq!(test_res.admitted, admitted);
-        prop_assert!(!format!("{test_res:?}").is_empty());
+        let test_res_dbg = format!("{test_res:?}");
+        prop_assert!(!test_res_dbg.is_empty(), "empty lock test debug");
 
         let signed = Authority::Signed("aa".repeat(32));
         prop_assert_ne!(Authority::Admin, signed);

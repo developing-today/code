@@ -214,12 +214,12 @@ proptest! {
     ) {
         let mut asm_bad = InputAssembler::default();
         let bad_res = asm_bad.push(&[invalid_lead], Instant::now());
-        prop_assert!(matches!(bad_res, Err(AssemblyError::InvalidUtf8 { .. })));
+        prop_assert!(matches!(bad_res, Err(AssemblyError::InvalidUtf8 { .. })), "expected InvalidUtf8");
 
         // Double ESC is always MalformedEscape.
         let mut asm_esc = InputAssembler::default();
         let esc_res = asm_esc.push(&[0x1b, 0x1b], Instant::now());
-        prop_assert!(matches!(esc_res, Err(AssemblyError::MalformedEscape { .. })));
+        prop_assert!(matches!(esc_res, Err(AssemblyError::MalformedEscape { .. })), "expected MalformedEscape");
 
         // Arbitrary byte stream never panics.
         let mut asm_any = InputAssembler::default();

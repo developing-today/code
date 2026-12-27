@@ -50,7 +50,7 @@ proptest! {
         let artifact = make_artifact(&iface, &module);
 
         let res = reg.publish(&user, &func, &artifact, InstantiateOutcome::Ready);
-        prop_assert!(matches!(res, Err(RejectionReason::NoExpectation { .. })));
+        prop_assert!(matches!(res, Err(RejectionReason::NoExpectation { .. })), "expected NoExpectation");
         prop_assert!(reg.published(&user, &func).is_empty());
         prop_assert!(reg.resolve(&user, &func).is_none());
         prop_assert!(reg.pending(&user, &func).is_none());

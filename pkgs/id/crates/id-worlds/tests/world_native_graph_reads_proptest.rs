@@ -311,7 +311,8 @@ proptest! {
         prop_assert_eq!(copied.output, output);
         prop_assert_eq!(copied.input, input);
         prop_assert_eq!(copied.effects, effects);
-        prop_assert!(!format!("{copied:?}").is_empty());
+        let copied_dbg = format!("{copied:?}");
+        prop_assert!(!copied_dbg.is_empty(), "empty limits debug");
 
         let pull = Pull {
             object: "obj-1",
@@ -321,7 +322,8 @@ proptest! {
             count: bytes.len(),
         };
         prop_assert_eq!(pull.count, bytes.len());
-        prop_assert!(!format!("{pull:?}").is_empty());
+        let pull_dbg = format!("{pull:?}");
+        prop_assert!(!pull_dbg.is_empty(), "empty pull debug");
 
         let frag = Fragment {
             index: 0,
@@ -331,6 +333,7 @@ proptest! {
             bytes,
         };
         prop_assert_eq!(frag.length, frag.bytes.len());
-        prop_assert!(!format!("{frag:?}").is_empty());
+        let frag_dbg = format!("{frag:?}");
+        prop_assert!(!frag_dbg.is_empty(), "empty fragment debug");
     }
 }

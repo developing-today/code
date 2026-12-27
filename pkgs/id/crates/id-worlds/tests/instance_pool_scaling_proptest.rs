@@ -241,12 +241,12 @@ proptest! {
         let p_target = pool
             .route_participant("arena", ParticipantRole::Player, 0, 100, now_ms)
             .map_err(|e| TestCaseError::fail(format!("route player: {e}")))?;
-        prop_assert!(matches!(p_target, RouteTarget::SpawnedLocalInstance { .. }));
+        prop_assert!(matches!(p_target, RouteTarget::SpawnedLocalInstance { .. }), "expected SpawnedLocalInstance");
 
         // Spectator placement respects supports_spectators flag.
         let s_res = pool.route_participant("arena", ParticipantRole::Spectator, 0, 100, now_ms);
         if supports_spectators {
-            prop_assert!(matches!(s_res, Ok(RouteTarget::LocalInstance { .. })));
+            prop_assert!(matches!(s_res, Ok(RouteTarget::LocalInstance { .. })), "expected LocalInstance");
         } else {
             prop_assert_eq!(s_res, Err(PoolError::SpectatorsNotSupported("arena".to_owned())));
         }

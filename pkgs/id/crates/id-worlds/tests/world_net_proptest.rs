@@ -119,7 +119,9 @@ proptest! {
 
         let json_frame = HostFrame::Json(json!({ "seq": current_sequence }));
         let bin_frame = HostFrame::Binary(payload);
-        prop_assert!(!format!("{json_frame:?}").is_empty());
-        prop_assert!(!format!("{bin_frame:?}").is_empty());
+        let json_frame_dbg = format!("{json_frame:?}");
+        prop_assert!(!json_frame_dbg.is_empty(), "empty json frame debug");
+        let bin_frame_dbg = format!("{bin_frame:?}");
+        prop_assert!(!bin_frame_dbg.is_empty(), "empty binary frame debug");
     }
 }
