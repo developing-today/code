@@ -7,7 +7,7 @@
 //! transitions, constitutional appeal authority boundaries and level escalation,
 //! and opt-in `PreApprovalQueue` distinct-reviewer quorums.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 
 use id_caps::constitution::{Charter, MAX_APPEAL_LEVELS, Power};
 use id_caps::constitution_workflow::{
@@ -60,11 +60,11 @@ proptest! {
 
         prop_assert!(!parcel_id_valid(""));
         prop_assert!(!parcel_id_valid(&"a".repeat(MAX_PARCEL_ID_BYTES + 1)));
-        prop_assert!(!parcel_id_valid(&format!("{pid}/bad")));
+        prop_assert!(!parcel_id_valid(&format!("{}/bad", pid)));
 
         prop_assert!(!room_id_valid(""));
         prop_assert!(!room_id_valid(&"r".repeat(MAX_ROOM_ID_BYTES + 1)));
-        prop_assert!(!room_id_valid(&format!("{rid} space")));
+        prop_assert!(!room_id_valid(&format!("{} space", rid)));
 
         prop_assert!(!account_key_valid(&key[..63]));
         let upper = key.to_ascii_uppercase();
@@ -120,7 +120,7 @@ proptest! {
         prop_assert!(matches!(
             ParcelMap::new(vec![parent.clone(), child, overlap_sib]),
             Err(ParcelError::Overlap { .. })
-        ));
+        ), "expected Overlap");
 
         // Outside parent is refused.
         let outside_child = ParcelRecord {
@@ -132,7 +132,7 @@ proptest! {
         prop_assert!(matches!(
             ParcelMap::new(vec![parent, outside_child]),
             Err(ParcelError::OutsideParent { .. })
-        ));
+        ), "expected OutsideParent");
 
         // Self-cycle is refused.
         let cyclic = ParcelRecord {
@@ -312,7 +312,7 @@ proptest! {
         };
         prop_assert_eq!(deps.pins().len(), 2);
 
-        let mut store = BTreeMap::new();
+        let mut store = HashMap::new();
         store.insert(cid_a, bytes_a.clone());
         store.insert(cid_b, bytes_b.clone());
 
@@ -372,7 +372,7 @@ proptest! {
         let mut tampered = payload;
         tampered[0] ^= 0x01;
         prop_assert_eq!(
-            deps.verify(&prog_cid_a, &dispatch, |_| Some(tampered)),
+            deps.verify(&prog_cid_a, &dispatch, |_| Some(tampered.clone())),
             Err(PinnedDepError::Mismatch {
                 name: dep_name.clone()
             })
@@ -574,7 +574,8 @@ proptest! {
         let Ok(closure) = deps.verify(&prog_cid, &ProfileDispatch::default(), |_| Some(dep_bytes.clone())) else {
             return Err(TestCaseError::fail("verified closure"));
         };
-        prop_assert_eq!(closure.dep_read().by_name("core"), Some(dep_bytes.as_slice()));
+        let reader = closure.dep_read();
+        prop_assert_eq!(reader.by_name("core"), Some(dep_bytes.as_slice()));
 
         let parcel = ParcelRecord {
             id: parcel_id,
