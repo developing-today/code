@@ -230,7 +230,7 @@ impl DeclarationId {
 
     /// Lower-case hexadecimal, as used in logs and references.
     pub fn to_hex(self) -> String {
-        self.0.iter().map(|b| format!("{b:02x}")).collect()
+        crate::hex::hex_encode(&self.0)
     }
 }
 
@@ -507,13 +507,13 @@ pub fn effective(
     // A participant with no source restriction accepts any source, so only
     // restricted participants take part in the source intersection.
     let (mut accepted_sources, mut source_scope): (Option<BTreeSet<String>>, Option<&ScopeRef>) =
-        if !first.body.evidence_req.accepted_sources.is_empty() {
+        if first.body.evidence_req.accepted_sources.is_empty() {
+            (None, None)
+        } else {
             (
                 Some(first.body.evidence_req.accepted_sources.clone()),
                 Some(&first.body.scope),
             )
-        } else {
-            (None, None)
         };
 
     for participant in &participants[1..] {

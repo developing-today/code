@@ -3,7 +3,7 @@
 A platform-agnostic Roc Asteroids arcade game built on deterministic fixed-point integer physics (zero floating-point state).
 Features 16-heading integer thrust/rotation, toroidal arena wraparound (`4000x2000`), hyperspace jump (`h`), and large -> medium -> small asteroid splitting.
 
-- Deterministic fixed-point simulation logic: `game/Game.roc` (`app.toml` declares `id = "asteroids"`, `version = "0.1.0"`, `purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "screen"`, `line_mode = true`, `[interfaces.web] mode = "adapter"`, `route = "/asteroids"`; `wants` emits `{"v":1,"subscribe":["time.tick:33"],"requests":[]}`)
+- Deterministic fixed-point simulation logic: `game/Game.roc` (`app.toml` declares `id = "asteroids"`, `name = "Asteroids"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/asteroids"`, `[platforms]` `default_surface = "screen"`, `line_mode = true`, `wasm_bundle = "web/asteroids-web.wasm"`, `purity = "impure"`, `permissions = ["time.tick"]`; `game/Game.roc:1287-1288` emits `{"v":1,"subscribe":["time.tick:33"],"requests":[]}`)
 - `roc-world` target: `program/main.roc` (`program/build.sh`)
 - `roc-web-wasm` target: `web/main.roc` (`web/build.sh` -> `web/asteroids-web.wasm`)
 - `roc-stdio` target: `stdio/main.roc` (`stdio/build.sh`)
@@ -48,6 +48,12 @@ can wrap across the edge. Large rocks yield two medium rocks. Each medium
 rock yields two small ones. Clear the field to start another wave.
 
 See the [collision and replay design](docs/2026-12-13T01-27-32Z_feature_asteroids_flight/2026-12-13T01-27-32Z_feature_asteroids_flight.md).
+
+## Host ABI & Platform Contracts
+
+- **Host ABI specifications:** `program/main.roc` (`line 10`: `program = Game.program`) targets `roc-world` ([`ABI.md`](../../examples/roc-world/ABI.md)); `web/main.roc` (`line 10`: `program = Game.program`) targets `roc-web-wasm` ([`ABI.md`](../../examples/roc-web-wasm/ABI.md)); `stdio/main.roc` (`line 16`: `program = { init, update, view }`) implements a custom 3-callback native line-protocol adapter over `Game.program`.
+- **Capability wants contract:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) — `game/Game.roc:1287-1288` unconditionally returns `{"v":1,"subscribe":["time.tick:33"],"requests":[]}`, matching `purity = "impure"` and `permissions = ["time.tick"]` in `app.toml`.
+- **Build pipelines:** `program/build.sh` builds `program/asteroids.wasm` and `web/build.sh` builds `web/asteroids-web.wasm` via `roc build --target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, and `wasm-tools strip`/`validate` (with `web/build.sh` also enforcing `wasm_size_budget`); `stdio/build.sh` builds the native `stdio/asteroids-stdio` binary via `--target=x64musl`.
 
 ## Build and test
 

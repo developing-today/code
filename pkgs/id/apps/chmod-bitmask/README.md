@@ -39,5 +39,11 @@ node test-web.mjs
 - **App & Program:** `id = "chmod-bitmask"` (`name = "chmod and umask Helper"`), `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`
 - **Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "semantic"`, `line_mode = true`
-- **Web Interface:** `mode = "adapter"`, `route = "/chmod-bitmask"`, `wasm_bundle = "web/chmod-bitmask-web.wasm"`
-- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 30 inline `expect` checks in `core/App.roc`)
+- **Web Interface (`[interfaces.web]`):** `mode = "adapter"`, `route = "/chmod-bitmask"` (with `wasm_bundle = "web/chmod-bitmask-web.wasm"` declared under `[platforms]`)
+- **Purity, Permissions & Tests:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` at `core/App.roc:36-37` and 30 inline `expect` checks in `core/App.roc`)
+
+## Host ABI & Platform Contracts
+
+- **Host ABI specifications:** `program/main.roc` (`line 10`: `program = App.program`) targets `roc-world` ([`ABI.md`](../../examples/roc-world/ABI.md)); `web/main.roc` (`line 10`: `program = App.program`) targets `roc-web-wasm` ([`ABI.md`](../../examples/roc-web-wasm/ABI.md)); `stdio/main.roc` (`lines 12-19`: `program = Inspect.stdio_full(..., "chmod-bitmask")` with `App.stdio_program.view`) wraps `App.program` for `roc-stdio`.
+- **Capability wants contract:** [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) — `core/App.roc:36-37` returns `"{}"` (`wants = |_model| "{}"`), matching `purity = "pure"` and `permissions = []` in `app.toml`.
+- **Build pipelines:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` are zero-argument scripts (exiting with status `2` on unexpected arguments): `program/build.sh` and `web/build.sh` build `program/chmod-bitmask.wasm` and `web/chmod-bitmask-web.wasm` via `roc build --target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, and `wasm-tools strip`/`validate` (with `web/build.sh` also enforcing `wasm_size_budget`), while `stdio/build.sh` builds `stdio/chmod-bitmask-stdio` via `--target=x64musl`.
