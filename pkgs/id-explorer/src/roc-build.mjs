@@ -65,8 +65,16 @@ export async function prepareRocBuild(source, service) {
         world || /^(?:apps|packages)\/(?:[a-zA-Z0-9_-]+\/){1,12}[a-zA-Z0-9_-]+\.roc$/.test(path)), "source-path");
       const text = decode.decode(bytes);
       requireBuild(text.trim() && !text.includes("\0"), "source-text");
-      if (id === source) requireBuild(path === "apps/" + app + "/web/main.roc" &&
-        /^\s*(?:#[^\n]*\n\s*)*app\s*\[/.test(text), "roc-entry");
+      if (id === source) {
+        requireBuild(path === "apps/" + app + "/web/main.roc", "roc-entry");
+        // Restrict the initial web profile to the owned platform binding.
+        // A comment, a package string or merely staging the platform cannot
+        // cause an unrelated entry to receive a platform attestation.
+        const header = /^\s*(?:#[^\n]*\n\s*)*app\s*\[\s*program\s*\]\s*\{\s*pf\s*:\s*platform\s*"([^"]+)"\s*([^\{\}]*)\}/.exec(text);
+        requireBuild(header && header[1] === "../../../" + platformPath &&
+          /^(?:,\s*(?!pf\s*:)[a-z][a-zA-Z0-9_]*\s*:\s*"[a-zA-Z0-9_./-]+\.roc"\s*)*,?\s*$/.test(header[2]),
+        "roc-entry");
+      }
     }
     requireBuild(!paths.has(path), "path-collision");
     paths.add(path);
@@ -91,7 +99,7 @@ export async function prepareRocBuild(source, service) {
   inputs.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   const recipe = {
     schema: "id.roc.recipe/v1", app, publisher, scope, source, inputs, platform, host, abi, compiler,
-    options: ["build", "apps/" + app + "/web/main.roc", "--target=wasm32", "--wasm-memory=8454144",
+    options: ["build", "--no-cache", "--jobs=1", "apps/" + app + "/web/main.roc", "--target=wasm32", "--wasm-memory=8454144",
       "--output=result.wasm"],
     isolation: { isolate, builder, network: false, hostAccess: false, budget },
   };

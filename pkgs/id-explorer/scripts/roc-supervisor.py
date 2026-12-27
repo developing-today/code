@@ -53,7 +53,7 @@ def inputs(plan):
     check(recipe["schema"] == "id.roc.recipe/v1" and recipe["abi"] == "id.roc-web-wasm/v1")
     check(re.fullmatch("[a-zA-Z0-9_-]{1,128}", recipe["app"]))
     entry = "apps/" + recipe["app"] + "/web/main.roc"
-    check(recipe["options"] == ["build", entry, "--target=wasm32", "--wasm-memory=8454144",
+    check(recipe["options"] == ["build", "--no-cache", "--jobs=1", entry, "--target=wasm32", "--wasm-memory=8454144",
                                 "--output=result.wasm"], "builder-options")
     profile = recipe["isolation"]
     check(profile["network"] is False and profile["hostAccess"] is False and
