@@ -164,3 +164,20 @@ test("the same eligible account may hold many independent namespaces without a q
   assert.equal(count(), 32);
   assert.equal(new Set(items.map(result => result.genesis.id)).size, 32);
 });
+
+test("a stamp minted across a clock tick is current, an expired commit stamp is refused", async t => {
+  let now = 1000;
+  t.mock.method(Date, "now", () => now);
+  const { authority, options, count } = await fixture(t);
+  let reads = 0;
+  const claims = new NamedClaims(authority, { ...options, evidence(...args) {
+    now++;
+    const stamp = options.evidence(...args);
+    if (++reads === 4) stamp.expires = now;
+    return stamp;
+  } });
+  assert.equal((await claims.claim(alice, "new")).claim.event.timestamp, 1001);
+  await assert.rejects(claims.claim(alice, "expired"), { code: "evidence" });
+  assert.equal(reads, 4);
+  assert.equal(count(), 1);
+});
