@@ -92,6 +92,23 @@ test("oracle: only authority-signed exact builds with approved pins, status, eff
   assert.equal((await runIsolated(pinned, host({}, { pins: new Map([["priv", hash]]) }))).ok, true);
 });
 
+test("oracle: fixed vector immediates cannot hide a loop or authorize other SIMD", async () => {
+  const vector = [0xfd,0x0c, ...Array(4).fill([3,0x40,0x0c,0]).flat()];
+  const body = (...ops) => buildSyntheticRocWasmBytes({}, {
+    initBody: [1,1,0x7b, ...vector, 0x21,1, ...ops, 0x41,1,0x0b],
+  });
+  const copy = [
+    0x41,0, 0x20,1, 0xfd,0x0b,4,0, // store
+    0x41,0, 0xfd,0,4,0, 0x20,1, 0xfd,0xae,1, // load and i32x4.add
+    0xfd,0x1b,3, 0x1a, // extract and drop
+  ];
+  const run = await runIsolated(await fixture(body(...copy)), host());
+  assert.equal(run.ok, true, run.reason);
+  await refused("fuel", await fixture(body(...copy, 3,0x40,0x0c,0,0x0b)),
+    host({}, { budget: { fuel: 1000 } }));
+  await refused("profile", await fixture(body(0x20,1, 0xfd,0x4d, 0x1a))); // v128.not
+});
+
 test("oracle: the compiler weight limit includes every generated control block", () => {
   // 4096 declared i32 locals. Each nop ends a metered block, as does the final end.
   const limit = Math.floor(12_000_000 / 4097);
