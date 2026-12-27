@@ -29,6 +29,7 @@ async function fixture(t) {
   const open = () => new ContractBook(storage, {
     now: () => state.at,
     active: () => !state.revoked,
+    inFlight: id => state.inFlight?.(id),
     execute: order => { state.single.push(order); apply([order]); },
     join: async orders => {
       state.joins.push(orders);
@@ -186,4 +187,39 @@ test("#32579 failed joint write rolls back both frontiers, and the next joined s
     assert.equal(book.head(id).counters.attempts, 1);
     assert.equal(book.head(id).status, "exhausted");
   }
+});
+
+test("#32579 a signed nested stop invalidates every joined write without granting standalone execution", async t => {
+  const { a, b, x, y, book, create, share, state } = await fixture(t);
+  const left = await create(x, { limits: { attempts: 2 }, template: { mode: "all-atomic", stages: [
+    { mode: "stage-atomic", stages: [{ ops: [leg(a, b)] }, { ops: [leg(b, a)] }] },
+  ] } });
+  const right = await create(y);
+  const join = [left, right];
+  const first = await share(left, x, join);
+  state.prepare = async orders => {
+    const [order] = orders;
+    state.inFlight = id => id === left ? { order: order.id, epoch: order.epoch,
+      index: order.index, attempt: order.attempt, path: [0, 1] } : null;
+    const stop = await share(left, x, null, "stop");
+    await book.submit(stop);
+    state.inFlight = null;
+    assert.ok(orders.every(item => !item.current()));
+    throw Error("joined order stopped");
+  };
+  await assert.rejects(book.submit([first, await share(right, y, join)]), /joined order stopped/);
+  const stopped = book.head(left);
+  assert.deepEqual(stopped.counters, { attempts: 1, successes: 0, conditionFailures: 0, legFailures: 0 });
+  assert.equal(stopped.halt, null);
+  assert.equal(stopped.running, false);
+  assert.deepEqual(stopped.outputs, []);
+  assert.deepEqual(book.history(left).at(-1).detail.inputs[0].path, [0, 1]);
+  assert.equal(book.head(right).held.length, 0);
+  assert.equal(book.head(right).counters.attempts, 0);
+  await assert.rejects(book.submit(first), /stale-contract-join/);
+  state.prepare = null;
+  await book.submit([await share(left, x, join), await share(right, y, join)]);
+  assert.equal(book.head(left).counters.attempts, 2);
+  assert.equal(book.head(right).counters.attempts, 1);
+  assert.equal(state.single.length, 0);
 });

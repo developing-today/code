@@ -170,6 +170,13 @@ function command(s, { action, actor, nonce, at, join, valid_until = deadline(s.t
   return snapshot(body);
 }
 
+function executionSlot(s, action, rows) {
+  const attempt = s.counters.attempts + (s.running ? 0 : 1);
+  const id = commitment("contract-execution", { contract: s.id, epoch: s.epoch, index: s.index,
+    attempt, action, submissions: rows.map(row => row.id) });
+  return { id, attempt };
+}
+
 function start(record, signature, id) {
   const ops = legs(record);
   const parties = unique(ops.flatMap(op => [op.from, op.to])).sort();
@@ -548,8 +555,13 @@ export class ContractBook {
         const command = s.running ? "continue" : s.halt ? "resume" : "execute";
         const held = s.held.filter(row => row.signed.record.action === command);
         const automatic = s.running && !held.length && s.terms.scope === "per-unit";
-        const order = this.#order(snapshot(s), command, automatic ? s.execution : held, automatic);
-        check(order.id === pending.order && order.attempt === pending.attempt);
+        // Stopping authenticates an existing in-flight slot. Never mint a
+        // standalone execution capability from a joined component's rows.
+        const shares = automatic ? s.execution : held;
+        const slot = executionSlot(s, command, shares);
+        check(slot.id === pending.order && slot.attempt === pending.attempt &&
+          required(s, command, proofs(shares).map(principal)) &&
+          shares.every(row => rowLive(row, at, this.#trust.active)) && !denied(s, command, shares, at));
         inputs = [pending];
         if (!s.running) {
           s.counters.attempts++;
@@ -638,9 +650,7 @@ export class ContractBook {
     const submissions = proofs(rows);
     const { terms, epoch, index } = s;
     const actors = submissions.map(row => row.record.actor);
-    const attempt = s.counters.attempts + (s.running ? 0 : 1);
-    const data = { contract: s.id, epoch, index, attempt, action, submissions: rows.map(row => row.id) };
-    const id = commitment("contract-execution", data);
+    const { id, attempt } = executionSlot(s, action, rows);
     const proof = { record: terms, signature: s.signature, approvals: s.approvals, submissions,
       prior: rows[0]?.prior ?? null };
     const active = (state, at) => {
