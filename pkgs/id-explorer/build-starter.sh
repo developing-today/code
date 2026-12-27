@@ -73,6 +73,10 @@ wall=../id/examples/tutorials/notes-wall/web
 bash "$wall/build.sh"
 cp "$wall/notes-wall-web.wasm" "$web/web/apps/"
 mkdir -p "$dest/player/apps" "$dest/player/replays"
+# Isolated execution is staged for admission checks only. No upload becomes runnable here.
+mkdir -p "$dest/player/isolation"
+cp player/isolation/{instrument,sandbox}.mjs "$dest/player/isolation/"
+node_modules/.bin/esbuild player/isolation/worker.mjs --bundle --format=esm --outfile="$dest/player/isolation/worker.mjs"
 cp player/replays/{index.html,library.css,evidence.mjs,library.mjs} "$dest/player/replays/"
 cp src/replay-library.mjs "$dest/player/"
 node_modules/.bin/esbuild graph/remote.mjs --bundle --format=esm --outfile="$dest/player/replay-graph.mjs"

@@ -41,17 +41,20 @@ Scoring: `100` per fruit, combo/dash/graze/bonus-star points, and a clear bonus 
 
 Snapshots keep legacy `RR1` replay compatibility for classic Stage 1 saves — `RR1` is only emitted when replaying the recorded path reproduces the state exactly, so pause/resume and help-close states (whose `resume` cue is not in the path) emit exact `RR2` instead — and emit bounded, overflow-safe `RR2` JSON snapshots for full multi-stage state. `RR2` gained additive `hints`/`notice` fields; older `RR2` saves without them restore with defaults. Restore clamps out-of-range fields to reachable states, rejects >18-digit/negative numbers without trapping, sanitizes paths (truncated to `turns`)/cues (known-cue allowlist, deduped)/notices, caps lives by stage number, fruit/combo/grazes by turns/fruit, cooldowns/shield/bonus-TTL to their real maxima, `bonus_pts` to per-stage legit maxima (`450`/`2200`/`4000`, carried-only at stage entry), tail length to `3 + fruit` with unique non-rock segments touching the head, the bonus star to its stage spawn tile after fruit 3, and the Stage 3 stalker to a present non-rock tile; a `turns == 0` save is coerced to stage-entry shape, live heads are sanitized out of rocks/fruit/hazards, and inconsistent phases coerce to live play — a claimed `won` without the fruit or `lost` with lives and time left is downgraded, and `lives == 0` coerces to `phase = "lost"`. (`RR2` is unsigned, so restore bounds forgery to consistent states rather than eliminating it.)
 
-## Hosts and checks
+## Host ABI & Platform Contracts
 
-`app.toml` registers `id = "ribbon-rush"`, `name = "Ribbon Rush"` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/ribbon-rush"`) for `roc-world`, `roc-web-wasm`, and `roc-stdio`, using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/ribbon-rush-web.wasm"`, `purity = "impure"`, and `permissions = ["time.tick"]`.
+Declared in `pkgs/id/apps/ribbon-rush/app.toml` and verified against `game/Game.roc` and the host adapters (see the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md)):
 
-`wants` subscribes to `time.tick` (`600` / `420` / `300` ms) only when `turns > 0 and phase == "in_progress" and !paused and !show_help`.
+- **Manifest & Routing:** `id = "ribbon-rush"`, `name = "Ribbon Rush"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/ribbon-rush"`), `wasm_bundle = "web/ribbon-rush-web.wasm"`.
+- **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`).
+- **Purity & Permissions:** `purity = "impure"`, `permissions = ["time.tick"]`, matching `wants` at `game/Game.roc:105` (`RocCap.beat_subscription(active, tick_ms(m))` subscribing to `time.tick` at `600` / `420` / `300` ms only when `m.turns > 0 and m.phase == "in_progress" and !m.paused and !m.show_help`; 58 inline `expect` tests).
+- **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = Game.program`; `stdio/main.roc` exports `program = Inspect.stdio(Game.program)`.
 
-From `pkgs/id/apps/ribbon-rush` (`game/Game.roc` carries 58 inline `expect` tests):
+Build and test commands (from repository root):
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/ribbon-rush/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/ribbon-rush/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ribbon-rush/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ribbon-rush/stdio/build.sh
 ```

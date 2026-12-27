@@ -89,6 +89,7 @@ use id_store::talk_page::{
 use p2panda_core::Hash;
 
 mod errors;
+pub mod graph;
 mod notes;
 pub use errors::{PublishCheckpointError, SessionEntryError, StepsRejected};
 pub use notes::{

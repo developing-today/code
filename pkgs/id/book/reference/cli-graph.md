@@ -2,7 +2,7 @@
 
 Source: `pkgs/id/crates/id-cli/src/cli/graph.rs`, `pkgs/id/crates/id-cli/src/commands/graph_journal.rs`, `pkgs/id/crates/id-cli/src/cli/mod.rs`, `pkgs/id/src/graph/mod.rs` and `pkgs/id/crates/id-core/src/portable_graph.rs` under https://github.com/developing-today/code/blob/main/pkgs/id/ — provenance only; this chapter is complete without following it.
 
-`id graph` works on portable graph collections: descriptors, files and links addressed by content ID, held in one private collection directory the host names explicitly. It defines one top-level command with 26 commands: the original 24 landed across #24388, peer-sync (#24458), federated (#24500), expression (#24532) and indexed-namespace (#24588), `query-ir` added direct `GraphIndex` execution, and `journal` groups the journal maintenance subcommands. The library underneath is the facade's `graph` module (the portable local graph host) over `id_core::portable_graph` (portable graph descriptors and graph-pack bytes, without storage or network access); see [The id facade crate](../library/facade.md) and [The crates](../library/crates.md).
+`id graph` works on portable graph collections: descriptors, files and links addressed by content ID, held in one private collection directory the host names explicitly. It defines one top-level command with 27 commands: the original 24 landed across #24388, peer-sync (#24458), federated (#24500), expression (#24532) and indexed-namespace (#24588), `query-ir` added direct `GraphIndex` execution, `journal` groups the journal maintenance subcommands, and `fork` groups signed lineage operations. The library underneath is the facade's `graph` module (the portable local graph host) over `id_core::portable_graph` (portable graph descriptors and graph-pack bytes, without storage or network access); see [The id facade crate](../library/facade.md) and [The crates](../library/crates.md).
 
 The discipline is host-selected scope: a store represents one caller-authorized scope, and a graph plan can add descriptors within it but cannot select a store, read a file or fetch bytes. Only the host supplies paths to the separate transfer methods. Pure evaluation (`eval`, `snapshot`) needs no store at all.
 
@@ -17,10 +17,11 @@ id graph [--store <DIR>] [--inline <BYTES>] <COMMAND>
 | `--store`  | `DIR`    | none    | Private graph collection directory. Commands other than pure evaluation use the directory named here. |
 | `--inline` | `BYTES`  | `4096`  | Inline payload threshold in bytes. Zero stores nonempty files in the bucket.                          |
 
-## The 26 commands
+## The 27 commands
 
 | Command                            | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `fork --binding <ID> <ACTION>`     | Manage signed branches of one exact owner binding in this collection (`start`, `inspect`, `compare`, `create`, `update`, `merge`, `pin`, `follow`, `replay`). No operation rebinds a name.                                                                                                                                                                                                                                                            |
 | `eval`                             | Evaluate an explicit snapshot and app operations from JSON on stdin, without storage.                                                                                                                                                                                                                                                                                                                                                                  |
 | `apply`                            | Apply an app proposal from stdin as a single transaction.                                                                                                                                                                                                                                                                                                                                                                                              |
 | `snapshot`                         | Print a JSON descriptor map for pure evaluation.                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -63,6 +64,22 @@ Failure shapes:
 - `share` and `offer` with `--expect-pin` refuse to export or offer a selection whose reference inventory changed since preview; `--properties` conflicts with `--key`, and namespace (`--owner`) selection rejects `--root`, `--match`, `--aliases`, `--properties`, and `--key`.
 - `unpack` with `--expect-pin` refuses a pack whose reference inventory does not match the pin; `--requested` refuses anything short of a full reply to the saved request.
 - `fetch` trusts exactly one ticket and one expected sender (`--from`); a selection arriving from anyone else is not imported.
+
+## Fork lineage subcommands (`id graph fork`)
+
+`id graph fork --binding <ID> <ACTION>` (`crates/id-cli/src/cli/graph.rs`) manages signed branches of one exact owner binding inside the caller-authorized portable graph collection. `--binding <ID>` requires the signed name assertion ID returned by `graph bind` (never a bare name), and no fork action rebinds a name:
+
+| Action | Arguments and flags |
+| ------ | ------------------- |
+| `start` | Optional `--public` (owner explicitly attests that this lineage root is publicly readable). |
+| `inspect <TARGET>` | Exact revision descriptor ID; shows parents, children, provenance, and binding history. |
+| `compare <LEFT> <RIGHT>` | Compare two revisions by ID, retaining line endings and positions. |
+| `create <PARENT> <SOURCE>` | Branch from an exact revision (including an older head) with new bytes in `<SOURCE>`; optional `--public` and `--nominate` (`--nominate` requires `--public`). |
+| `update <PARENT> <SOURCE>` | Add a new revision with an explicit parent descriptor ID; optional `--public` and `--nominate` (`--nominate` requires `--public`). |
+| `merge <BASE> <LEFT> <RIGHT>` | Preview a three-way merge; commit only with `--review <ID>` confirming the immutable preview ID, optional `--resolutions <PATH>` (JSON array of conflict resolutions, requires `--review`), plus optional `--public` and `--nominate` (`--nominate` requires `--public`). |
+| `pin <PARENT> <CHILD>` | Record an immutable choice of one direct child descriptor with required `--reason <TEXT>`. |
+| `follow <PARENT> <RANKING>` | Record the nominated child selected by a private captured ranking JSON file, with required `--expect <CID>`, `--policy <ID>`, and `--reason <TEXT>`. |
+| `replay <CHOICE>` | Read a signed choice property ID without consulting live ranking. |
 
 ## Journal maintenance subcommands (`id graph journal`)
 

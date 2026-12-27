@@ -12,11 +12,29 @@ V or `[Level]` before building picks the level (moving the cursor or asking for 
 
 A crossing scores 1000 plus 10 for every unit of budget left and grades S/A/B/C/D for keeping at least 40/30/20/10/0% of the budget (the view shows the provisional grade while building); a fall scores 50 per segment and grades E past halfway, else F. After a result, `[Next]`/`next` deals a new gap — one level harder after a win (capped at Hard), the same level after a fall. `[Reset]`/`reset` (also `retry`/`repair`) while building clears the gap; after a launch — rolling, won or lost — it returns to building with the design kept and broken members whole again, so a collapse is repaired rather than rebuilt and a win can be retried for a better score. `[Undo]`/`undo` removes the last build input. Saves hold the seed, the level and every accepted build/move/launch/beat input, at most 900, and restore replays them; the transient hint/feedback note is not saved.
 
-## Manifest & Platforms
+## Host ABI & Platform Contracts
 
-- **Manifest:** `pkgs/id/apps/bridge-builder/app.toml` (`id = "bridge-builder"`, `name = "Bridge Builder"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/bridge-builder"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/bridge-builder-web.wasm"`)
-- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:460` `wants` calls `RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)` for a 250 ms beat while the truck is running and `in_progress`)
-- **Entrypoints, builds & tests:** `program/main.roc` (`program/build.sh`), `web/main.roc` (`web/build.sh`), `stdio/main.roc` (`stdio/build.sh`) — each `build.sh` delegates to `pkgs/id/scripts/build-midway.sh` — and `game/Game.roc` (44 `expect` checks via `roc test pkgs/id/apps/bridge-builder/game/main.roc`)
+Declared in `pkgs/id/apps/bridge-builder/app.toml` and `game/Game.roc`:
+
+- **App metadata:** `id = "bridge-builder"`, `name = "Bridge Builder"`, `version = "0.1.0"`, `primary_genre = "simulation"`, `genres = ["simulation", "sandbox"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"` / `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/bridge-builder"`
+- **Supported platforms (3):** `roc-world`, `roc-web-wasm`, `roc-stdio` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/bridge-builder-web.wasm"`)
+- **Source & WANTS contract:** `purity = "impure"`, `permissions = ["time.tick"]`; `game/Game.roc` (44 inline `expect` checks) defines `wants` at `game/Game.roc:460` via `RocCap.beat_subscription(m.running and m.phase == "in_progress", 250)` (250 ms beat while the truck is running and `in_progress`), conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:**
+  - `program/main.roc` (`roc-world`): binds `Game.program`
+  - `web/main.roc` (`roc-web-wasm`, bundle `web/bridge-builder-web.wasm`): binds `Game.program`
+  - `stdio/main.roc` (`roc-stdio`): binds `Inspect.stdio(Game.program)` via `id-midway-kit`
+- **Build scripts:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
+
+## Build and test
+
+From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 44 inline `expect` checks):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/bridge-builder/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/bridge-builder/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/bridge-builder/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/bridge-builder/stdio/build.sh
+```
 
 Buttons/words (`[send]`, `[Hint]`, `[Next]`, `[Reset]`, `[Undo]`, `[Level]`, `[member-up]`, arrows) canonicalise to the same actions as the keys, for the button deck, the text box and the terminal alike. The snapshot format (`BB1` seed/level/tape) is unchanged, so legacy saves restore as before.

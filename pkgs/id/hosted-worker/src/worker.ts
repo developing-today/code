@@ -99,7 +99,9 @@ import { HDR_BLOB_HOLDER } from "./blob-holder-do.ts";
 import { holderTick, type HolderDriverEnv } from "./blob-holder-backfill.ts";
 import { HDR_METER_ROLLUP, meterTick, type MeterDriverEnv } from "./meter-rollup.ts";
 
-interface Env extends CapabilitiesEnv {
+import { graphSessionFetch, isGraphSessionPath, type GraphSessionEnv } from "./graph-session.ts";
+
+interface Env extends CapabilitiesEnv, GraphSessionEnv {
   USERS: ObjectNamespaceLike;
   /** Workers for Platforms namespace containing one script per D1
    * tenant. The script name is derived only from the registry id. */
@@ -242,7 +244,7 @@ async function tenantOpsFetch(
  * export stays open); everything else is a write. The bridge
  * WebSocket counts as a write: a session can push. */
 function isDataPlaneRead(method: string, path: string): boolean {
-  if (method === "GET" || method === "HEAD") return path !== "/v1/bridge/ws" && path !== "/ws/world";
+  if (method === "GET" || method === "HEAD") return path !== "/v1/bridge/ws" && path !== "/ws/world" && !isGraphSessionPath(path);
   return method === "POST" && path === "/v1/bridge/pull";
 }
 
@@ -447,7 +449,7 @@ function registryCacheableRoute(pathname: string): boolean {
   if (pathname === "/v1/tenant" || pathname.startsWith("/v1/tenant/")) return false;
   if (pathname === "/v1/publications" || pathname.startsWith("/v1/publications/")) return false;
   if (pathname.startsWith("/v1/internal/")) return false;
-  return !isWorldSessionPath(pathname);
+  return !isWorldSessionPath(pathname) && !isGraphSessionPath(pathname);
 }
 
 /** Whether a request's body, if any, can be held for one retry: no
@@ -663,6 +665,9 @@ const frontDoor = {
       // above stay open so the state stays readable in every state.
       const lifecycleRefusal = tenantStateRefusal(binding.tenantState ?? null, req.method, url.pathname);
       if (lifecycleRefusal !== null) throw lifecycleRefusal;
+      if (isGraphSessionPath(url.pathname)) {
+        return await graphSessionFetch(req, env, { ...caller, jurisdiction });
+      }
       if (isWorldSessionPath(url.pathname)) {
         return await worldSessionFetch(req, env, caller, jurisdiction);
       }
