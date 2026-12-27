@@ -376,28 +376,54 @@ export function snapshotRowValues(r: SnapshotRecord): string {
 }
 
 export function createTursoSnapshotsRemote(getClient: GetClient = getTursoStoreClient): SnapshotsRemote {
+  // Scope dashboard caching to the actual connection (never share across
+  // stores/tenants), with no stale-on-error or cache on explicit history reads.
+  const dashboards = new WeakMap<SqlClient, { expires: number; read: Promise<SnapshotRecord[]> }>();
+  const fetchAll = async (db: SqlClient): Promise<SnapshotRecord[]> => {
+    const rows = await db.query<Record<string, unknown>>(
+      `select snapshot_key, ts, service_id, metric_id, unit, source, value, limit_value, resets_at, observed_by ` +
+        `from public.agg_usage_snapshots order by ts asc`,
+    );
+    return rows.map(snapshotFromRow);
+  };
   return {
     async readAll(): Promise<SnapshotRecord[]> {
+      return fetchAll(await requireClient(getClient));
+    },
+
+    async readDashboard(): Promise<SnapshotRecord[]> {
       const db = await requireClient(getClient);
-      const rows = await db.query<Record<string, unknown>>(
-        `select snapshot_key, ts, service_id, metric_id, unit, source, value, limit_value, resets_at, observed_by ` +
-          `from public.agg_usage_snapshots order by ts asc`,
-      );
-      return rows.map(snapshotFromRow);
+      const hit = dashboards.get(db);
+      if (hit && hit.expires > performance.now()) return structuredClone(await hit.read);
+      const entry = { expires: Number.POSITIVE_INFINITY, read: fetchAll(db) };
+      dashboards.set(db, entry);
+      try {
+        const rows = await entry.read;
+        entry.expires = performance.now() + 20_000;
+        return structuredClone(rows);
+      } catch (error) {
+        if (dashboards.get(db) === entry) dashboards.delete(db);
+        throw error;
+      }
     },
 
     async append(records: readonly SnapshotRecord[]): Promise<number> {
       if (records.length === 0) return 0;
       const db = await requireClient(getClient);
       let inserted = 0;
-      for (const chunk of chunks(records)) {
-        const rows = await db.query<Record<string, unknown>>(
-          `insert into public.agg_usage_snapshots ` +
-            `(snapshot_key, ts, service_id, metric_id, unit, source, value, limit_value, resets_at, observed_by) values\n` +
-            `${chunk.map(snapshotRowValues).join(",\n")}\n` +
-            `on conflict (snapshot_key) do nothing returning snapshot_key`,
-        );
-        inserted += rows.length;
+      try {
+        for (const chunk of chunks(records)) {
+          const rows = await db.query<Record<string, unknown>>(
+            `insert into public.agg_usage_snapshots ` +
+              `(snapshot_key, ts, service_id, metric_id, unit, source, value, limit_value, resets_at, observed_by) values\n` +
+              `${chunk.map(snapshotRowValues).join(",\n")}\n` +
+              `on conflict (snapshot_key) do nothing returning snapshot_key`,
+          );
+          inserted += rows.length;
+        }
+      } finally {
+        // A later chunk can fail after an earlier one committed.
+        dashboards.delete(db);
       }
       return inserted;
     },
