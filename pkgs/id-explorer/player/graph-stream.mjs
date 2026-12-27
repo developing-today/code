@@ -9,7 +9,8 @@ import { MAX_ANSWER } from "./graph-read.mjs";
 const token = value => typeof value === "string" && /^[a-zA-Z0-9._-]{1,128}$/.test(value);
 const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: true });
 const encode = x => encoder.encode(JSON.stringify(x));
-// At most one covering chunk, its verified slice, and two frame copies.
+// Base reservation for one covering chunk, its verified slice and two
+// frame copies. Larger metadata nodes grow the reservation before allocation.
 export const READ_WINDOW = CDC.max * 2 + MAX_ANSWER * 2;
 const toBase64 = data => {
   let binary = "";
@@ -56,32 +57,56 @@ export function createGraphStreamHost({ budget, policy, authorize, pull, pageSou
     signal?.throwIfAborted();
     return frame;
   }
-  function remoteStore(binding, signal) {
+  function remoteStore(binding, signal, reserveMetadata) {
     const ask = (kind, index, offset, count) => receive(binding, signal, kind, count,
       () => pull({ kind, object: binding.object, index, offset, count }, signal));
+    async function retryOnce(receiveUnit) {
+      try { return await receiveUnit(); }
+      catch (error) {
+        signal.throwIfAborted();
+        if (error.code !== "interrupted") throw error;
+        // Discard all unverified fragments of this unit, never a committed prefix.
+        used.retries++;
+        return receiveUnit();
+      }
+    }
     return {
-      async getNode(_id, limit, group) {
-        return (await ask(group === null ? "manifest" : "group", group ?? 0, 0, Math.min(MAX_ANSWER, limit))).bytes;
-      },
-      async getChunk(hash, length, index) {
-        for (let attempt = 0; ; attempt++) {
-          const accept = chunkAccumulator(index, hash, length);
-          try {
-            for (let offset = 0; offset < length; offset += MAX_ANSWER) {
-              const count = Math.min(MAX_ANSWER, length - offset);
-              const frame = await ask("chunk", index, offset, count);
-              requireRead(frame.bytes.length === count);
-              const complete = accept(frame);
-              if (complete) return complete;
+      getNode(id, limit, group) {
+        const kind = group === null ? "manifest" : "group", index = group ?? 0;
+        return retryOnce(async () => {
+          let bytes;
+          for (let offset = 0; ; offset += MAX_ANSWER) {
+            const count = Math.min(MAX_ANSWER, (bytes?.length ?? limit) - offset);
+            const frame = await ask(kind, index, offset, count);
+            requireRead(frame.hash === id && frame.index === index && frame.offset === offset &&
+              natural(frame.length) && frame.length > offset && frame.length <= limit &&
+              (!bytes || frame.length === bytes.length) &&
+              frame.bytes.length === Math.min(count, frame.length - offset), "metadata");
+            if (!bytes) {
+              requireRead(frame.length - frame.bytes.length <= limits.bandwidthBytes - used.bandwidthBytes,
+                "bandwidthBytes");
+              reserveMetadata(frame.length);
+              bytes = new Uint8Array(frame.length);
             }
-            requireRead(false);
-          } catch (error) {
-            signal.throwIfAborted();
-            if (attempt || error.code !== "interrupted") throw error;
-            // Only the current chunk restarts, never a committed prefix.
-            used.retries++;
+            bytes.set(frame.bytes, offset);
+            // The object reader verifies the entire graph descriptor and
+            // canonical encoding before using a single group or chunk ID.
+            if (offset + frame.bytes.length === bytes.length) return bytes;
           }
-        }
+        });
+      },
+      getChunk(hash, length, index) {
+        return retryOnce(async () => {
+          const accept = chunkAccumulator(index, hash, length);
+          for (let offset = 0; offset < length; offset += MAX_ANSWER) {
+            const count = Math.min(MAX_ANSWER, length - offset);
+            const frame = await ask("chunk", index, offset, count);
+            requireRead(frame.bytes.length === count);
+            const complete = accept(frame);
+            if (complete) return complete;
+          }
+          requireRead(false);
+        });
       },
     };
   }
@@ -109,8 +134,15 @@ export function createGraphStreamHost({ budget, policy, authorize, pull, pageSou
     const pinned = structuredClone(file);
     const binding = Object.freeze({ schema: "id.graph.range/v1", object, content: pinned.hash, start, end, policy });
     const release = reserve(READ_WINDOW);
+    let extra = 0;
+    function reserveMetadata(size) {
+      const needed = size - MAX_ANSWER;
+      if (needed <= extra) return;
+      spend("inFlightBytes", needed - extra);
+      extra = needed;
+    }
     const controller = new AbortController(), { signal } = controller;
-    const chunks = replay ? null : readChunkedObject(remoteStore(binding, signal), object, pinned,
+    const chunks = replay ? null : readChunkedObject(remoteStore(binding, signal, reserveMetadata), object, pinned,
       { start, end, maxBytes: limits.maxObjectBytes, signal });
     let pending, offset = start, busy = false, closed = false, released = false;
     function close() {
@@ -120,6 +152,7 @@ export function createGraphStreamHost({ budget, policy, authorize, pull, pageSou
         released = true;
         pending = null;
         void chunks?.return().catch(() => {});
+        used.inFlightBytes -= extra;
         release();
       }
     }
