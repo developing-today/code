@@ -143,10 +143,7 @@ fn optional_provider_keeps_its_required_string_field() {
         &fixture("{ url: \"https://example.invalid/fixture\" }"),
     );
     println!("Required field compiler result:\n{output}");
-    assert!(
-        passed && output.contains("All (1) tests passed"),
-        "{output}"
-    );
+    assert!(passed && output.contains("All (1) tests passed"), "{output}");
 
     for (case, record) in [
         ("required-field-absent", "{ other: \"not the URL field\" }"),
@@ -182,20 +179,11 @@ fn typed_result_compiles_and_requires_refusal_branch() {
         )
     };
     let (passed, output) = run_roc(
-        &compiler,
-        &root.join("result-exhaustive"),
-        &fixture("    Refused(_) => Bool.False\n"),
+        &compiler, &root.join("result-exhaustive"), &fixture("    Refused(_) => Bool.False\n"),
     );
     println!("Typed result compiler success:\n{output}");
-    assert!(
-        passed && output.contains("All (1) tests passed"),
-        "{output}"
-    );
-    let (passed, output) = run_roc(
-        &compiler,
-        &root.join("result-missing-refusal"),
-        &fixture(""),
-    );
+    assert!(passed && output.contains("All (1) tests passed"), "{output}");
+    let (passed, output) = run_roc(&compiler, &root.join("result-missing-refusal"), &fixture(""));
     println!("Missing refusal compiler result:\n{output}");
     assert!(!passed && output.contains("Refused"), "{output}");
 }

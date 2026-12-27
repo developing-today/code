@@ -1,9 +1,3 @@
-//! Build script for the native `roc-stdio` host shim (`libhost.a`).
-//!
-//! ABI contract (`../platform.roc`, `targets.x64musl`; `../../roc-world/ABI.md`):
-//! compiles `src/stdio_host.zig` as a static `x86_64-linux-musl` archive linked
-//! into native stdio executables (distinct from the wasm32 `plaza_*` ABI).
-
 const std = @import("std");
 
 pub fn build(b: *std.Build) void {

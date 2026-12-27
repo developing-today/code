@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import test from "node:test";
-import {TOMBSTONE_SWEEP_STEP, routeSaves, saveInternal, savePath, serveSaves, sweepSaves} from "../src/save-objects.mjs";
+import {routeSaves, saveInternal, savePath, serveSaves, sweepSaves} from "../src/save-objects.mjs";
 import {catalogDb} from "./catalog-db.mjs";
 import {worker, origin, signIn} from "./launchpad-fixture.mjs";
 
@@ -55,10 +55,6 @@ test("private save ingress requires the active account and never adds public obj
   assert.equal(item.deleted,false);
   assert.ok(Number.isSafeInteger(item.updated));
   assert.deepEqual(await send(list),{items:[item],cursor:null});
-  const timed=await send({...list,includeServerTime:true});
-  assert.deepEqual(timed.items,[item]);
-  assert.ok(Number.isSafeInteger(timed.serverTime)&&timed.serverTime>=item.updated);
-  await send({...list,includeServerTime:true,owner:b.actor},403);
   assert.deepEqual(await send(write,200,payload),{item});
   assert.deepEqual(await send(list,200,undefined,b),empty);
   const read = {op:"read",name,rev:item.rev};
@@ -91,50 +87,16 @@ test("private save ingress requires the active account and never adds public obj
   // A large binary goes through R2 with the identical privacy contract.
   const bulk = new Uint8Array(MiB+4096).fill(217);
   const flight = {...write,kind:"flight",hash:digest(bulk)};
-  // Keep the signed-in rejection on the HTTP bridge small. Exercise the
-  // large, header-only rejection directly at the router below.
-  await send({...flight,hash:"invalid"},400,payload);
-  assert.deepEqual(await send({...list,kind:"flight"}),empty);
+  await send({...flight,hash:undefined},400,bulk);
   const large = (await send(flight,200,bulk)).item;
   assert.equal(large.size,bulk.length);
   assert.equal(large.hash,digest(bulk));
   const get = {...read,kind:"flight",rev:large.rev};
   assert.deepEqual(await send(get,409,undefined,b),{item:null});
   assert.equal(digest(await send(get)),flight.hash);
-  assert.deepEqual(await send({...list,kind:"flight"},200,undefined,b),empty);
-  const afterUpload = await mf.dispatchFetch(origin + "/try/graph/api?feed=recent");
-  assert.equal(afterUpload.status,200);
-  assert.deepEqual((await afterUpload.json()).items,[]);
   const replaced = (await send({...write,kind:"flight",base:large.rev},200,payload)).item;
   assert.deepEqual(await send(get,409),{item:replaced});
   assert.deepEqual(await send({...get,rev:replaced.rev}),payload);
-});
-
-test("private save size and identity checks reject before reading a large body or selecting a tenant", async () => {
-  // Miniflare can finish an early response while Undici is still writing
-  // the body. A real Request here lets us also prove it remained unread.
-  const actor = {id:"u-" + "a".repeat(64),guest:false};
-  const store = {idFromName(){ assert.fail("Rejected save reached tenant selection"); }};
-  const write = {owner:actor.id,kind:"flight",op:"write",name:"pilot",base:null};
-  const bulk = new Uint8Array(MiB+4096).fill(217);
-  async function reject(body,fields,status,error,size=body.byteLength) {
-    const request = new Request(origin + savePath, {
-      method:"POST", body, headers:{
-        ...headers, "content-length":String(size), "x-id-save":encoded({...write,...fields}),
-      },
-    });
-    const response = await routeSaves(request,store,actor);
-    assert.equal(request.bodyUsed,false);
-    assert.equal(response.status,status);
-    assert.equal(response.headers.get("cache-control"),"private, no-store");
-    assert.equal(response.headers.has("access-control-allow-origin"),false);
-    assert.deepEqual(await response.json(),{error});
-  }
-  await reject(bulk.subarray(0,MiB+1),{},400,"Invalid save request.");
-  await reject(bulk,{},400,"Invalid save request.");
-  await reject(bulk,{owner:"u-" + "b".repeat(64)},403,"Save ID changed. Reload to continue.");
-  // The declared limit is checked independently of the digest requirement.
-  await reject(bulk,{hash:digest(bulk)},413,"Unexpected save size.",32*MiB+1);
 });
 
 function fixture(t, bucket) {
@@ -147,10 +109,6 @@ function fixture(t, bucket) {
     getAlarm:async ()=>alarm, setAlarm:async time=>{ alarm=time; }, deleteAlarm:async ()=>{ alarm=null; },
   });
   const state = {id:"private-saves-v1-"+id,storage};
-  // One object stands in for the owner's saves, as for owners placed before
-  // sharding (#27758), so record that placement before the first request.
-  storage.sql.exec("CREATE TABLE IF NOT EXISTS save_placement (slot INTEGER PRIMARY KEY, mode TEXT NOT NULL)");
-  storage.sql.exec("INSERT OR REPLACE INTO save_placement VALUES(1,'legacy')");
   const store = {
     idFromName:name=>name,
     get:tenant=>{
@@ -243,28 +201,4 @@ test("out-of-order large writes cannot replace the winner and only unreferenced 
   await sweepSaves(state,bucket);
   assert.equal(objects.size,0);
   assert.equal(await state.storage.getAlarm(),null);
-});
-
-test("each sweep reclaims a bounded batch of aged tombstones and re-arms until none remain", async t => {
-  // Oracle: a count of seeded tombstones. Every alarm stays within its step
-  // and the alarm is cleared once the last batch is gone.
-  const {send,state,sql} = fixture(t,{delete:async ()=>{}});
-  assert.equal((await send({op:"write",name:"keep",base:null},bytes("keep"))).status,200);
-  await state.storage.put("private-save-tenant",true);
-  const total = TOMBSTONE_SWEEP_STEP*2 + 5, aged = Date.now() - 400*24*3600*1000;
-  const rows = Array.from({length:total},(_,i)=>`('app','gone/${i}','00000000-0000-4000-9000-${String(i).padStart(12,"0")}',NULL,'${digest(new Uint8Array())}',0,${aged},1)`);
-  for (let i = 0; i < rows.length; i += 1000)
-    sql.exec(`INSERT INTO save_heads(kind,name,rev,prior,hash,size,updated,deleted) VALUES ${rows.slice(i,i+1000).join(",")}`);
-  sql.exec("UPDATE save_usage SET names = names + ?", total);
-  const left = () => sql.exec("SELECT count(*) AS n FROM save_heads WHERE deleted=1").toArray()[0].n;
-  const counts = [];
-  for (let sweep = 0; sweep < 4 && left() > 0; sweep++) {
-    const now = Date.now();
-    assert.equal(await sweepSaves(state,{delete:async ()=>{}},now),true);
-    counts.push(left());
-    if (left() > 0) assert.equal(await state.storage.getAlarm(), now + 60000);
-  }
-  assert.deepEqual(counts,[total - TOMBSTONE_SWEEP_STEP, 5, 0]);
-  assert.equal(await state.storage.getAlarm(),null);
-  assert.equal((await send({op:"quota"})).quota.tombstones,0);
 });

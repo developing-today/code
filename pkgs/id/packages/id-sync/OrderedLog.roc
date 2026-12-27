@@ -61,60 +61,6 @@ OrderedLog := {}.{
             }
         }
     }
-
-    ## Whether any entry in `entries` carries identity `target`.
-    contains_key : List(entry), (entry -> Str), Str -> Bool
-    contains_key = |entries, key, target| List.any(entries, |item| key(item) == target)
-
-    ## Distinct entry identities in first-seen order without mutating replay order.
-    unique_keys : List(entry), (entry -> Str) -> List(Str)
-    unique_keys = |entries, key| {
-        # Match merge_all by avoiding Set(Str) on the pinned Wasm compiler.
-        var $seen = Dict.empty()
-        var $keys = []
-        for item in entries {
-            id = key(item)
-            if !Dict.contains($seen, id) {
-                $seen = Dict.insert($seen, id, Bool.True)
-                $keys = List.append($keys, id)
-            }
-        }
-        $keys
-    }
-
-    ## Whether `entries` already satisfies the caller's replay order `before`
-    ## without allocating or sorting.
-    is_sorted : List(entry), (entry, entry -> Bool) -> Bool
-    is_sorted = |entries, before| is_sorted_from(entries, before, 0)
-
-    ## Whether two or more entries in `entries` share the same identity.
-    has_duplicates : List(entry), (entry -> Str) -> Bool
-    has_duplicates = |entries, key| List.len(OrderedLog.unique_keys(entries, key)) < List.len(entries)
-
-    ## Look up the first entry in `entries` carrying identity `target`.
-    find_by_key : List(entry), (entry -> Str), Str -> Try(entry, [NotFound])
-    find_by_key = |entries, key, target| {
-        List.fold_until(entries, Err(NotFound), |acc, item|
-            if key(item) == target { Break(Ok(item)) } else { Continue(acc) })
-    }
-
-    ## Return entries from `remote` whose identities are absent from `local`,
-    ## preserving `remote` order. Uses Dict(Str, Bool) for Wasm compiler safety.
-    diff_new : List(entry), List(entry), (entry -> Str) -> List(entry)
-    diff_new = |local, remote, key| {
-        if List.is_empty(local) { remote }
-        else if List.is_empty(remote) { [] }
-        else {
-            known = Dict.from_list(List.map(local, |item| (key(item), Bool.True)))
-            List.keep_if(remote, |item| !Dict.contains(known, key(item)))
-        }
-    }
-
-    ## Whether `entries` has no duplicate identities and already satisfies `before`.
-    is_normalized : List(entry), (entry -> Str), (entry, entry -> Bool) -> Bool
-    is_normalized = |entries, key, before| {
-        !OrderedLog.has_duplicates(entries, key) and OrderedLog.is_sorted(entries, before)
-    }
 }
 
 # Advance an input on every step. Comparisons do not allocate list slices.
@@ -141,58 +87,4 @@ sorted = |entries, before| {
         right = sorted(List.drop_first(entries, middle), before)
         weave(left, right, before, 0, 0, List.with_capacity(size))
     }
-}
-
-is_sorted_from : List(entry), (entry, entry -> Bool), U64 -> Bool
-is_sorted_from = |entries, before, index| match (List.get(entries, index), List.get(entries, index + 1)) {
-    (Ok(first), Ok(second)) =>
-        if before(first, second) {
-            is_sorted_from(entries, before, index + 1)
-        } else {
-            Bool.False
-        }
-    _ => Bool.True
-}
-
-expect {
-    items = [{ id: "b", seq: 2.U64 }, { id: "a", seq: 1.U64 }, { id: "b", seq: 9.U64 }]
-    OrderedLog.contains_key(items, |e| e.id, "a")
-        and !OrderedLog.contains_key(items, |e| e.id, "c")
-        and OrderedLog.unique_keys(items, |e| e.id) == ["b", "a"]
-        and !OrderedLog.is_sorted(items, |x, y| x.seq <= y.seq)
-}
-
-expect {
-    empty : List(U64)
-    empty = []
-    normalized = OrderedLog.normalize(
-        [{ id: "b", seq: 2.U64 }, { id: "a", seq: 1.U64 }, { id: "b", seq: 9.U64 }],
-        |e| e.id,
-        |x, y| x.seq <= y.seq,
-    )
-    OrderedLog.is_sorted(normalized, |x, y| x.seq <= y.seq)
-        and OrderedLog.unique_keys(normalized, |e| e.id) == ["a", "b"]
-        and OrderedLog.is_sorted(empty, |x, y| x <= y)
-}
-expect {
-    raw = [{ id: "b", seq: 2.U64 }, { id: "a", seq: 1.U64 }, { id: "b", seq: 9.U64 }]
-    clean = [{ id: "a", seq: 1.U64 }, { id: "b", seq: 2.U64 }]
-    remote = [{ id: "b", seq: 9.U64 }, { id: "c", seq: 3.U64 }]
-    found_a = match OrderedLog.find_by_key(clean, |e| e.id, "a") {
-        Ok(entry) => entry.seq == 1.U64
-        Err(_) => Bool.False
-    }
-    missing_z = match OrderedLog.find_by_key(clean, |e| e.id, "z") {
-        Err(NotFound) => Bool.True
-        Ok(_) => Bool.False
-    }
-    fresh = OrderedLog.diff_new(clean, remote, |e| e.id)
-    OrderedLog.has_duplicates(raw, |e| e.id)
-        and !OrderedLog.has_duplicates(clean, |e| e.id)
-        and !OrderedLog.is_normalized(raw, |e| e.id, |x, y| x.seq <= y.seq)
-        and OrderedLog.is_normalized(clean, |e| e.id, |x, y| x.seq <= y.seq)
-        and found_a
-        and missing_z
-        and List.len(fresh) == 1
-        and OrderedLog.contains_key(fresh, |e| e.id, "c")
 }

@@ -1,10 +1,8 @@
-// Pure-JS Node test oracle for `./engine.mjs`; invokes no Wasm guest ABI
-// exports (see `../../roc-web-wasm/ABI.md` for `roc-web-wasm` ABI v1).
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {performance} from "node:perf_hooks";
 import {
-  WIDTH, HEIGHT, MAX_BIRDS, MAX_CENTERS, createFlock, stepFlock, stepScene, settleScene, bodyDiameter,
+  WIDTH, HEIGHT, MAX_BIRDS, MAX_CENTERS, createFlock, stepFlock,
   resizeFlock, resetFlock, validateConfig,
 } from "./engine.mjs";
 
@@ -219,137 +217,5 @@ test("dense oracle: every bird advances within bounds at the input limit", () =>
         assert.fail("Bird still in spawn disk " + i / 4);
       }
     }
-  }
-});
-
-// Deliberately independent of the production grid. Check every pair,
-// including birds that happen to share a flock or identical coordinates.
-function separated(flocks) {
-  const points = [];
-  for (const f of flocks) {
-    bounded(f);
-    for (let i = 0; i < f.data.length; i += 4) points.push([f.data[i], f.data[i+1]]);
-  }
-  const d = bodyDiameter(points.length);
-  for (let i = 0; i < points.length; i++) for (let j = 0; j < i; j++) {
-    const dx = points[i][0] - points[j][0], dy = points[i][1] - points[j][1];
-    if (dx*dx + dy*dy < d*d) assert.fail("Overlap at " + i + ", " + j);
-  }
-}
-
-test("scene oracle: identical seeds, wall starts and zero soft separation still exclude bodies", () => {
-  for (let seed = 0; seed < 8; seed++) {
-    const start = {x: seed % 2 ? WIDTH : 0, y: seed % 3 ? HEIGHT : 0};
-    const flocks = Array.from({length: 3}, () => createFlock(config({
-      seed, count: 36, start, spread: 5, separation: 0, speed: 300,
-      mode: ["orbit", "route", "split"][seed % 3],
-    })));
-    settleScene(flocks);
-    separated(flocks);
-    const saved = structuredClone(flocks);
-    settleScene(saved);
-    assert.deepEqual(flocks, saved, "settling an already valid save changes nothing");
-    for (let tick = 0; tick < 120; tick++) {
-      stepScene(flocks);
-      separated(flocks);
-      stepScene(saved);
-    }
-    assert.deepEqual(flocks, saved, "deterministic continuation with fresh scratch state");
-  }
-});
-
-test("scene oracle: opposed flights yield sideways, isolated birds keep ideal steering", () => {
-  const one = () => createFlock(config({count: 1, pull: 0, alignment: 0, cohesion: 0, separation: 0}));
-  const a = one(), b = one(), far = one();
-  a.data.set([590,375,160,0]);
-  b.data.set([610,375,-160,0]);
-  far.data.set([100,100,40,0]);
-  const ideal = structuredClone(far);
-  const flocks = [a,b,far];
-  for (let i = 0; i < 10; i++) {
-    stepScene(flocks);
-    stepFlock(ideal);
-    separated(flocks);
-    assert.deepEqual(far, ideal);
-  }
-  assert.ok(a.data[1] !== 375 || b.data[1] !== 375, "a crossing changed course");
-});
-
-test("scene oracle: dense coincident legacy stack becomes valid, empty state does not leak", () => {
-  const f = createFlock(config({count: 1600}));
-  f.data.fill(0);
-  settleScene([f]);
-  separated([f]);
-  stepScene([f]);
-  separated([f]);
-});
-
-test("encounter oracle: head-on and crossing birds bank before contact within and across flocks",()=>{
-  for(const together of [false,true])for(const crossing of [false,true]){
-    const one=count=>createFlock(config({count,pull:0,alignment:0,cohesion:0,separation:0}))
-    const birds=together?[one(2)]:[one(1),one(1)]
-    const a=birds[0].data.subarray(0,4), b=birds.at(-1).data.subarray(together?4:0)
-    a.set([565,375,150,0])
-    b.set(crossing?[600,340,0,150]:[635,375,-150,0])
-    let closest=Infinity
-    for(let tick=0;tick<36;tick++){
-      const before=[a[2],a[3],b[2],b[3]]
-      stepScene(birds)
-      if(!tick)assert.ok(Math.abs(a[3])>1,"bank on approach, not after impact")
-      assert.ok(Math.hypot(a[2]-before[0],a[3]-before[1])<19)
-      assert.ok(Math.hypot(b[2]-before[2],b[3]-before[3])<19)
-      closest=Math.min(closest,Math.hypot(a[0]-b[0],a[1]-b[1]))
-      separated(birds)
-    }
-    assert.ok(closest>bodyDiameter(2)*1.22,"preserve air gap: "+closest)
-    console.log({together,crossing,closest,ax:a[0],bx:b[0],by:b[1]})
-    assert.ok(a[0]>620 && (crossing?b[1]>395:b[0]<580),"pass without stopping or reversing")
-  }
-})
-
-test("default flight oracle: two crossing flocks stay separated and mobile through twelve seconds",()=>{
-  const defaults={pull:.76,alignment:1.12,cohesion:.84,separation:1.37,spread:145}
-  const birds=[createFlock(config({...defaults,seed:137,count:196,speed:130,radius:104,
-    start:{x:212,y:298},centers:[{x:696,y:136},{x:1031,y:337},{x:305,y:451}]})),
-    createFlock(config({...defaults,seed:870,count:92,speed:99,radius:140,mode:"orbit",
-      start:{x:938,y:232},centers:[{x:590,y:349}]}))]
-  settleScene(birds)
-  let stops=0, snaps=0
-  for(let tick=0;tick<720;tick++){
-    const prior=birds.map(f=>f.data.slice())
-    stepScene(birds)
-    if(tick%10===0)separated(birds)
-    birds.forEach(({data:a,config:c},index)=>{
-      for(let k=0;k<a.length;k+=4){
-        if(!a[k+2]&&!a[k+3])stops++
-        if(Math.hypot(a[k+2]-prior[index][k+2],a[k+3]-prior[index][k+3])>c.speed*.5)snaps++
-      }
-    })
-  }
-  console.log({stops,snaps,samples:720*288})
-  assert.ok(stops<720*288*.003 && snaps<720*288*.007)
-})
-
-test("formation oracle: leaders vacate their old positions without forcing followers to turn", () => {
-  // A five-bird line in free flight. Every bird except the leader would
-  // touch its predecessor's old position, even though the line is opening.
-  for (const order of [[0,1,2,3,4], [4,3,2,1,0], [1,4,2,0,3]]) {
-    const line = order.map(slot => {
-      const f = createFlock(config({count: 1, speed: 300, pull: 0, alignment: 0, cohesion: 0, separation: 0}));
-      f.data.set([500 + slot * 16, 330, 300, 0]);
-      return f;
-    });
-    const replay = structuredClone(line);
-    for (let frame = 0; frame < 12; frame++) {
-      stepScene(line);
-      stepScene(replay);
-      separated(line);
-      for (const {data} of line) {
-        assert.equal(data[1], 330);
-        assert.equal(data[3], 0);
-        assert.ok(data[2] > 250, "a moving leader should not make a follower brake");
-      }
-    }
-    assert.deepEqual(line, replay);
   }
 });

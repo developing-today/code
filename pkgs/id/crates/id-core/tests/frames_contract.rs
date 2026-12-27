@@ -30,7 +30,7 @@ fn frame_encode_and_incremental_buffer_decode() {
 #[test]
 fn frame_buffer_reports_oversized_and_binary_marker_round_trip() {
     let mut buf = FrameBuffer::default();
-    let too_big = u32::try_from(MAX_FRAME_BYTES).unwrap() + 1;
+    let too_big = (MAX_FRAME_BYTES as u32) + 1;
     buf.push(&too_big.to_be_bytes());
     assert_eq!(buf.next_frame(), Some(Decoded::Oversized));
 

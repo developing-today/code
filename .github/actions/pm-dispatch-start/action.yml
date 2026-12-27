@@ -99,7 +99,7 @@ runs:
             https://*) ;;
             *) echo "::error::pm-dispatch-start: prompt-url must be an https URL, got: $INPUT_PROMPT_URL" >&2; exit 1 ;;
           esac
-          if ! resolved_prompt="$(curl -fsS --connect-timeout 10 --max-time 60 "$INPUT_PROMPT_URL")"; then
+          if ! resolved_prompt="$(curl -fsS "$INPUT_PROMPT_URL")"; then
             echo "::error::pm-dispatch-start: failed to fetch prompt-url: $INPUT_PROMPT_URL" >&2
             exit 1
           fi
@@ -148,9 +148,7 @@ runs:
         fi
         # POST /v1/sessions with bounded retries on transient gateway
         # failures. dispatch.security.cab sits behind a gateway that
-        # intermittently answers 502/503/504/530 (530 = Cloudflare origin
-        # error, e.g. error 1033 when the tunnel origin is unreachable)
-        # or drops the connection
+        # intermittently answers 502/503/504 (or drops the connection)
         # while the service itself is healthy: run 42225301529 failed a
         # daily workflow on a single 502 with no retry (issue #6650),
         # while interleaved runs on the identical config succeeded.

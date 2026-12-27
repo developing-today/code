@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 # Usage: build.sh takes no arguments.
-if [[ $# -ne 0 ]]; then
-  echo "Usage: build.sh" >&2
-  exit 2
-fi
+if [[ $# -ne 0 ]]; then echo "Usage: build.sh" >&2; exit 2; fi
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -19,5 +16,3 @@ mv sky-courier-web.wasm.opt sky-courier-web.wasm
 $WASM_TOOLS strip sky-courier-web.wasm -o sky-courier-web.wasm.stripped
 mv sky-courier-web.wasm.stripped sky-courier-web.wasm
 $WASM_TOOLS validate sky-courier-web.wasm
-source ../../../examples/wasm-size-budget.sh
-wasm_size_budget sky-courier sky-courier-web.wasm

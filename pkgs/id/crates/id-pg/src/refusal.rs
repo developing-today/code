@@ -26,18 +26,12 @@ pub enum RefusalCode {
 
 impl RefusalCode {
     /// The stable wire name of the code.
-    pub const fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::QueryShapeRefused => "query_shape_refused",
-            Self::LimitExceeded => "limit_exceeded",
-            Self::NotAvailable => "not_available",
+            RefusalCode::QueryShapeRefused => "query_shape_refused",
+            RefusalCode::LimitExceeded => "limit_exceeded",
+            RefusalCode::NotAvailable => "not_available",
         }
-    }
-
-    /// Whether this code represents a query-shape refusal rather than a
-    /// limit cap or collapsed availability outcome.
-    pub const fn is_shape_error(self) -> bool {
-        matches!(self, Self::QueryShapeRefused)
     }
 }
 
@@ -71,26 +65,25 @@ pub enum Feature {
 
 impl Feature {
     /// The stable feature name as it appears in the error (§3.2).
-    pub const fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::JoinUnsupported => "join_unsupported",
-            Self::BooleanUnsupported => "boolean_unsupported",
-            Self::TextPatternUnsupported => "text_pattern_unsupported",
-            Self::OffsetUnsupported => "offset_unsupported",
-            Self::CountUnsupported => "count_unsupported",
-            Self::RpcUnsupported => "rpc_unsupported",
-            Self::WriteUnsupported => "write_unsupported",
-            Self::DiscoveryUnsupported => "discovery_unsupported",
-            Self::FieldUnsupported => "field_unsupported",
-            Self::SqlUnsupported => "sql_unsupported",
-            Self::LimitExceeded => "limit_exceeded",
+            Feature::JoinUnsupported => "join_unsupported",
+            Feature::BooleanUnsupported => "boolean_unsupported",
+            Feature::TextPatternUnsupported => "text_pattern_unsupported",
+            Feature::OffsetUnsupported => "offset_unsupported",
+            Feature::CountUnsupported => "count_unsupported",
+            Feature::RpcUnsupported => "rpc_unsupported",
+            Feature::WriteUnsupported => "write_unsupported",
+            Feature::DiscoveryUnsupported => "discovery_unsupported",
+            Feature::FieldUnsupported => "field_unsupported",
+            Feature::SqlUnsupported => "sql_unsupported",
+            Feature::LimitExceeded => "limit_exceeded",
         }
     }
 }
 
 /// A query refused before any network call.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Refusal {
     /// The stable error code.
     pub code: RefusalCode,
@@ -102,128 +95,48 @@ pub struct Refusal {
 
 impl Refusal {
     /// A `query_shape_refused` refusal naming `feature`.
-    pub const fn shape(feature: Feature) -> Self {
-        Self {
+    pub fn shape(feature: Feature) -> Self {
+        Refusal {
             code: RefusalCode::QueryShapeRefused,
             feature: Some(feature),
         }
     }
 
     /// The `limit_exceeded` refusal (§3.2, §6.2).
-    pub const fn limit_exceeded() -> Self {
-        Self {
+    pub fn limit_exceeded() -> Self {
+        Refusal {
             code: RefusalCode::LimitExceeded,
             feature: Some(Feature::LimitExceeded),
         }
     }
 
     /// The collapsed `not_available` refusal.
-    pub const fn not_available() -> Self {
-        Self {
+    pub fn not_available() -> Self {
+        Refusal {
             code: RefusalCode::NotAvailable,
             feature: None,
         }
-    }
-
-    /// Whether this refusal is the collapsed `not_available` outcome
-    /// (carrying no feature name so withheld and absent targets stay
-    /// indistinguishable).
-    pub const fn is_collapsed(&self) -> bool {
-        matches!(self.code, RefusalCode::NotAvailable) && self.feature.is_none()
     }
 
     /// The stable grantee-visible error body. It is a function of the
     /// code and feature name only, so two refusals with the same code
     /// and feature are byte-identical no matter what the query named.
     pub fn body(&self) -> String {
-        self.to_string()
+        match self.feature {
+            Some(feature) => format!(
+                "{{\"code\":\"{}\",\"feature\":\"{}\"}}",
+                self.code.name(),
+                feature.name()
+            ),
+            None => format!("{{\"code\":\"{}\"}}", self.code.name()),
+        }
     }
 }
 
 impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.feature {
-            Some(feature) => write!(
-                f,
-                "{{\"code\":\"{}\",\"feature\":\"{}\"}}",
-                self.code.name(),
-                feature.name()
-            ),
-            None => write!(f, "{{\"code\":\"{}\"}}", self.code.name()),
-        }
+        f.write_str(&self.body())
     }
 }
 
 impl std::error::Error for Refusal {}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn display_and_body_are_byte_identical_across_all_refusals() {
-        let features = [
-            Feature::JoinUnsupported,
-            Feature::BooleanUnsupported,
-            Feature::TextPatternUnsupported,
-            Feature::OffsetUnsupported,
-            Feature::CountUnsupported,
-            Feature::RpcUnsupported,
-            Feature::WriteUnsupported,
-            Feature::DiscoveryUnsupported,
-            Feature::FieldUnsupported,
-            Feature::SqlUnsupported,
-            Feature::LimitExceeded,
-        ];
-        for feature in features {
-            let refusal = Refusal::shape(feature);
-            let expected = format!(
-                "{{\"code\":\"query_shape_refused\",\"feature\":\"{}\"}}",
-                feature.name()
-            );
-            assert_eq!(refusal.body(), expected);
-            assert_eq!(format!("{refusal}"), expected);
-            assert!(refusal.code.is_shape_error());
-            assert!(!refusal.is_collapsed());
-        }
-
-        let limit = Refusal::limit_exceeded();
-        assert_eq!(
-            limit.body(),
-            r#"{"code":"limit_exceeded","feature":"limit_exceeded"}"#
-        );
-        assert_eq!(format!("{limit}"), limit.body());
-        assert!(!limit.code.is_shape_error());
-        assert!(!limit.is_collapsed());
-
-        let collapsed = Refusal::not_available();
-        assert_eq!(collapsed.body(), r#"{"code":"not_available"}"#);
-        assert_eq!(format!("{collapsed}"), collapsed.body());
-        assert!(!collapsed.code.is_shape_error());
-        assert!(collapsed.is_collapsed());
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_deny_unknown_fields_tests {
-    use super::*;
-
-    #[test]
-    fn refusal_roundtrips_canonical_and_rejects_unknown_fields() {
-        let canonical = Refusal::not_available();
-        let mut val = serde_json::to_value(&canonical).unwrap();
-        let roundtrip: Refusal = serde_json::from_value(val.clone()).unwrap();
-        assert_eq!(roundtrip, canonical);
-
-        val.as_object_mut()
-            .unwrap()
-            .insert("detail".to_string(), serde_json::json!("leaked_relation"));
-        let err = serde_json::from_value::<Refusal>(val).unwrap_err();
-        assert!(
-            err.to_string().contains("unknown field"),
-            "unexpected error: {err}"
-        );
-    }
-}

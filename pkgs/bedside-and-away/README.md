@@ -20,9 +20,3 @@ The private Tailscale Serve listener feeds a loopback gateway that verifies allo
 ## Scope boundaries
 
 Manual steering creates a versioned request and separate reviewed proposal; it does not contact Archer automatically. Market research briefs and product/receipt intake are user-reviewed, not automated browsing or receipt OCR. Source records remain private unless their store access allows disclosure. The browser keeps a random installation ID, not a fingerprint or an authentication token. Live guest linking, external sign-ins, original cart recovery and live provider refresh need their own integration evidence. Do not call this build fully accepted or deployed solely because tests pass.
-
-## Scheduling and CI release posture
-
-- **Worker scheduling:** `bedside-and-away-backend` (`external/cf-build.mjs`, no Wrangler config) declares zero Cloudflare Cron Triggers and requires no Surface 7 cron row in `doc/fleet-schedule-registry.md`.
-- **Release workflow (`.github/workflows/bedside-and-away-release.yml`):** Manual `workflow_dispatch` only (`dry-run`, `upload`, or `promote` across separate protected environments; no push or cron triggers), tracked in `pm-stack/platform/workers.json` (`#28195`).
-- **Nightly package test workflow (`.github/workflows/scripts-test.yml`):** Scheduled daily at `17 7 * * *` (07:17 UTC) plus manual `workflow_dispatch` (catalogued under Surface 4 in `doc/fleet-schedule-registry.md`); job `update-nixpkgs-inputs-contract` runs step `Run bedside-and-away package tests (#18070)` in `working-directory: pkgs/bedside-and-away` (`test -f scripts/test.mjs && npm test`).

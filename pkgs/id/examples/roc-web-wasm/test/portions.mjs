@@ -1,6 +1,4 @@
-// Run after building both web bundles (`../ABI.md` `web_*` ABI v1: `web_init`,
-// `web_update`, `web_view`, `web_records`, `web_snapshot`, `web_restore`,
-// aligned with `../../roc-world/ABI.md`). No network or live account required.
+// Run after building both web bundles. No network or live account required.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { WebWasmApp } from "../web/runtime.mjs";
@@ -37,17 +35,8 @@ for (const cents of [0, 1, 5, 99, 4250, 99999999]) {
 const snapshot = bill.snapshot();
 bill.update(1, "split 12.00 0 0");
 assert.equal(bill.records().ok, false);
-// Panel.keep_status preserves the rejection without changing the saved split.
-const rejected = bill.snapshot();
-assert.match(snapshot, /\n#status 1 [^\n]*$/);
-assert.match(rejected, /\n#status 0 [^\n]*$/);
-const body = text => text.slice(0, text.lastIndexOf("\n#status "));
-assert.equal(body(rejected), body(snapshot));
-bill.restore(rejected);
-assert.equal(bill.records().ok, false);
-assert.equal(bill.snapshot(), rejected);
+assert.equal(bill.snapshot(), snapshot);
 bill.restore(snapshot);
-assert.equal(bill.records().ok, true);
 assert.equal(bill.snapshot(), snapshot);
 
 // Oracle: scaling back must recover the original quantities after

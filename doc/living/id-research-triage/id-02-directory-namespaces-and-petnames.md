@@ -7,11 +7,6 @@
 - **Dedupe evidence**: Checked GitHub issues (`id-directory OR keyset OR seitan OR petname`, open `#21508`, `#21481`, `#194`, closed `#16715`, `#18852`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`2026-12-27`, verified at `1d8725207c`)**: Packet I2-B (`IDEA-0009`) has landed in `pkgs/id/`:
->
-> - **`IDEA-0009` (Packet I2-B, `#22060` / `#10257`)**: Versioned namespace registry state, resolution cache, owned resolution snapshots, and local-adapter write-policy enforcement landed across `pkgs/id/crates/id-store/src/namespace_registry.rs` (1,450 lines; `MutationKind`, `MutationContext`), `pkgs/id/crates/id-core/src/port.rs` (635 lines; `CapabilityId`, `PortKind`, `PortDescriptor`), and `pkgs/id/crates/id-store/src/port_adapter.rs` (356 lines; `AtomicScope`, `StoreProfile`), verified by lifecycle oracle suites in `pkgs/id/crates/id-store/tests/namespace_resolution_cache.rs`, `pkgs/id/crates/id-store/tests/namespace_resolution_context.rs`, and `pkgs/id/crates/id-store/tests/namespace_local_adapter_write_policy.rs`.
-> - **Still open**: Packet I2-A (`IDEA-0122`, `IDEA-0123`, `IDEA-0124`, `IDEA-0144` directory replication/session persistence/TOFU pinning) and Packet I2-C (`IDEA-0143` open discovery v4 signed curation verdicts).
-
 ## 1. Entry Accounting Table (9 Entries)
 
 | Entry ID    | Tier | Disposition                                                    | Target Packet / Existing Issue / Reason                                                                                                                    |

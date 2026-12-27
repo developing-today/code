@@ -1766,7 +1766,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
         // A checkpoint carrying a non-bootstrap lease also requires
         // version 7; one without a lease keeps its existing version.
         // A checkpoint whose lease history carries stamped positions
@@ -1868,7 +1868,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
         // Wire shape round-trips.
         let entry = append_stamp("native-1", 3, 7);
         let json = serde_json::to_string(&entry).unwrap();
@@ -2084,7 +2084,7 @@ mod tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
         // Wire shape round-trips.
         let entry = mirror_receipt(7, 3, "native-1");
         let json = serde_json::to_string(&entry).unwrap();
@@ -5058,77 +5058,10 @@ mod tests {
                 event: presence_event(1, "ann", false),
             }
         );
-        assert_eq!(restored.recovery_events, vec![last.clone()]);
 
         let closed =
             WorldCore::restore("presence", WorldLimits::default(), entries[..4].to_vec()).unwrap();
         assert_eq!(closed.replay.len(), 2, "a closed join needs no extra leave");
-        assert!(closed.recovery_events.is_empty());
-    }
-
-    // Oracle: appending the reported recovery leaves makes writer and replica
-    // replay identical, with no further recovery on the next writer restart,
-    // for every generated set of participants present at process death.
-    #[test]
-    fn journaled_presence_recovery_is_idempotent_and_replica_equivalent() {
-        use proptest::prelude::*;
-
-        proptest!(|(present in proptest::collection::vec(any::<bool>(), 0..16))| {
-            let mut core = WorldCore::new("presence-property", WorldLimits::default()).unwrap();
-            let mut entries = Vec::new();
-            for (index, is_present) in present.iter().enumerate() {
-                let name = format!("participant-{index}");
-                let (participant, _) = core
-                    .issue_capability(&name, WorldScopes::GUEST, CapabilityBounds::default())
-                    .unwrap();
-                entries.push(core.issued_entry(participant.id).unwrap());
-                for joined in std::iter::once(true).chain((!is_present).then_some(false)) {
-                    entries.push(JournalEntry::System {
-                        event: WorldEvent {
-                            sequence: 0,
-                            participant_id: 0,
-                            kind: WorldEventKind::System {
-                                event: presence_event(participant.id, &name, joined),
-                            },
-                        },
-                    });
-                }
-            }
-            // The header names the version the entries require, as the
-            // store's append path leaves it: live-minted `Issued` entries
-            // carry `issued_at`, which requires the join-times version
-            // (#11960), so a version-1 header over them is a journal no
-            // writer produces and restore rightly refuses it.
-            let version = entries
-                .iter()
-                .map(journal_version_required_by)
-                .max()
-                .unwrap_or(JOURNAL_VERSION);
-            entries.insert(
-                0,
-                JournalEntry::Created {
-                    world_id: "presence-property".to_owned(),
-                    version,
-                },
-            );
-            let restored = WorldCore::restore(
-                "presence-property", WorldLimits::default(), entries.clone(),
-            ).unwrap();
-            prop_assert_eq!(restored.recovery_events.len(), present.iter().filter(|p| **p).count());
-            let expected_replay = restored.replay;
-            entries.extend(restored.recovery_events.into_iter().map(|event| JournalEntry::System { event }));
-            let reopened = WorldCore::restore(
-                "presence-property", WorldLimits::default(), entries.clone(),
-            ).unwrap();
-            let replica = WorldCore::restore_replica(
-                "presence-property", WorldLimits::default(), entries,
-            ).unwrap();
-            prop_assert!(reopened.recovery_events.is_empty());
-            prop_assert!(replica.recovery_events.is_empty());
-            prop_assert!(replica.presence.is_empty());
-            prop_assert_eq!(&reopened.replay, &expected_replay);
-            prop_assert_eq!(reopened.replay, replica.replay);
-        });
     }
 
     #[test]
@@ -7514,7 +7447,7 @@ mod tests {
         );
         // Version 25 (#18853, safety reports and operator blocks)
         // has since landed and is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
 
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["entry"], "chat_refused");
@@ -13124,153 +13057,6 @@ mod schedule_tests {
         assert_eq!(*journal.appends.lock().unwrap(), 0);
     }
 
-    // #28258 item 3 / #22924 oracle: driving N immediately ready unsigned
-    // Input commands through the real `WorldActor::run` loop coalesces them
-    // into ONE `append_batch` call (1 stamp + N entries, 0 plain appends),
-    // produces the exact same WorldCore state as sequential one-by-one
-    // `handle(...)` execution, and holds the first trailing non-Input command
-    // in `pending` so FIFO order is preserved.
-    #[tokio::test]
-    async fn actor_run_coalesces_queued_inputs_into_single_batch_matching_sequential_oracle() {
-        let inputs: Vec<Vec<u8>> = (1..=5).map(|i| format!("msg-{i}").into_bytes()).collect();
-
-        // Sequential oracle: execute each input one-by-one via `handle`.
-        let (mut oracle_actor, oracle_token, oracle_journal) =
-            batch_actor("coalesce-seq", CapabilityBounds::default());
-        let mut oracle_events = Vec::new();
-        for input in &inputs {
-            let (reply, response) = tokio::sync::oneshot::channel();
-            oracle_actor
-                .handle(WorldCommand::Input {
-                    token: oracle_token.clone(),
-                    input: input.clone(),
-                    session_id: None,
-                    caller_account: None,
-                    device_input: None,
-                    signed_move: None,
-                    reply,
-                })
-                .await;
-            oracle_events.push(response.await.unwrap().unwrap());
-        }
-        let restore_bumped = |entries: Vec<JournalEntry>| {
-            let mut entries = entries;
-            let required = entries
-                .iter()
-                .map(crate::world::journal_version_required_by)
-                .max()
-                .unwrap_or(JOURNAL_VERSION);
-            if let Some(JournalEntry::Created { version, .. }) = entries.first_mut() {
-                *version = (*version).max(required);
-            }
-            WorldCore::restore("coalesce-seq", WorldLimits::default(), entries).unwrap()
-        };
-        let oracle_restored = restore_bumped(oracle_journal.entries.lock().unwrap().clone());
-
-        // Batched path through the real `WorldActor::run` loop.
-        let (actor, token, journal) = batch_actor("coalesce-seq", CapabilityBounds::default());
-        let (sender, receiver) = tokio::sync::mpsc::channel(32);
-        let mut responses = Vec::new();
-        for input in &inputs {
-            let (reply, response) = tokio::sync::oneshot::channel();
-            sender
-                .try_send(WorldCommand::Input {
-                    token: token.clone(),
-                    input: input.clone(),
-                    session_id: None,
-                    caller_account: None,
-                    device_input: None,
-                    signed_move: None,
-                    reply,
-                })
-                .unwrap();
-            responses.push(response);
-        }
-        // A trailing non-Input command must stop the drain and execute in FIFO
-        // order immediately after the batch, observing sequence == inputs.len().
-        let (page_reply, page_response) = tokio::sync::oneshot::channel();
-        sender
-            .try_send(WorldCommand::EventsAfter {
-                token: token.clone(),
-                sequence: 0,
-                reply: page_reply,
-            })
-            .unwrap();
-        let (shutdown_reply, shutdown_response) = tokio::sync::oneshot::channel();
-        sender
-            .try_send(WorldCommand::Shutdown {
-                reply: shutdown_reply,
-            })
-            .unwrap();
-        drop(sender);
-
-        actor.run(receiver, false).await;
-
-        let mut actual_events = Vec::new();
-        for response in responses {
-            actual_events.push(response.await.unwrap().unwrap());
-        }
-        assert_eq!(actual_events, oracle_events);
-        let page = page_response.await.unwrap().unwrap();
-        assert_eq!(page.current_sequence, inputs.len() as u64);
-        assert_eq!(page.events, oracle_events);
-        shutdown_response.await.unwrap();
-
-        assert_eq!(*journal.batches.lock().unwrap(), vec![inputs.len() + 1]);
-        assert_eq!(*journal.appends.lock().unwrap(), 0);
-        let actual_restored = restore_bumped(journal.entries.lock().unwrap().clone());
-        assert_eq!(actual_restored.core.sequence, oracle_restored.core.sequence);
-        assert_eq!(actual_restored.replay, oracle_restored.replay);
-    }
-
-    // #28258 item 3 / #22924 oracle: draining queued unsigned Inputs in
-    // `WorldActor::run` stops at `MAX_INPUT_BATCH` (64), emitting bounded
-    // `append_batch` calls `[65, 4]` with zero plain appends and exact FIFO
-    // sequences `1..=67`.
-    #[tokio::test]
-    async fn actor_run_respects_max_input_batch_cap() {
-        let max_batch = crate::world::actor::MAX_INPUT_BATCH;
-        let total = max_batch + 3;
-        let (actor, token, journal) = batch_actor("coalesce-cap", CapabilityBounds::default());
-        let (sender, receiver) = tokio::sync::mpsc::channel(total + 4);
-        let mut responses = Vec::new();
-        for i in 1..=total {
-            let (reply, response) = tokio::sync::oneshot::channel();
-            sender
-                .try_send(WorldCommand::Input {
-                    token: token.clone(),
-                    input: format!("cap-{i}").into_bytes(),
-                    session_id: None,
-                    caller_account: None,
-                    device_input: None,
-                    signed_move: None,
-                    reply,
-                })
-                .unwrap();
-            responses.push(response);
-        }
-        let (shutdown_reply, shutdown_response) = tokio::sync::oneshot::channel();
-        sender
-            .try_send(WorldCommand::Shutdown {
-                reply: shutdown_reply,
-            })
-            .unwrap();
-        drop(sender);
-
-        actor.run(receiver, false).await;
-
-        let mut sequences = Vec::with_capacity(total);
-        for response in responses {
-            sequences.push(response.await.unwrap().unwrap().sequence);
-        }
-        shutdown_response.await.unwrap();
-
-        let expected_sequences: Vec<u64> = (1..=total as u64).collect();
-        assert_eq!(sequences, expected_sequences);
-        assert_eq!(*journal.batches.lock().unwrap(), vec![max_batch + 1, 4]);
-        assert_eq!(*journal.appends.lock().unwrap(), 0);
-    }
-
     // #8239 oracle: staging stops at the first program rejection - the
     // staged prefix commits, the rejected input is answered with the
     // rejection the single path produces, and the input after it is
@@ -13339,11 +13125,9 @@ mod schedule_tests {
         assert!(results[2].is_ok(), "{:?}", results[2]);
         assert!(actor.program_healthy);
         assert_eq!(journal.committed().len(), 2);
-        // The staged prefix commits as one batch (stamp + event1), and the
-        // trailing single-command `persist()` also commits as one batch
-        // (stamp + event2, #28258 item 1) with zero plain `append` calls.
-        assert_eq!(*journal.batches.lock().unwrap(), vec![2, 2]);
-        assert_eq!(*journal.appends.lock().unwrap(), 0);
+        // The staged prefix commits as one batch: its append stamp
+        // plus the one staged event (#13938 item 1).
+        assert_eq!(*journal.batches.lock().unwrap(), vec![2]);
     }
 
     /// A program that refuses host (system) events at the account's
@@ -14422,103 +14206,6 @@ mod schedule_tests {
             1,
             "deleting an absent blob journals nothing"
         );
-    }
-
-    #[tokio::test]
-    async fn blob_put_from_session_verifies_content_and_reuses_the_put_path() {
-        let (mut actor, _clock, token, journal) =
-            scheduling_actor("blob-session-put", &["blob.put", "blob.get"], false);
-        let bytes = b"session blob".to_vec();
-        let hash = blob_id(&bytes);
-        let encoded = blob_encode(&bytes);
-
-        let (stored, size) = actor
-            .blob_put_from_session(
-                token.clone(),
-                hash.clone(),
-                encoded.clone(),
-                SessionId::new(9),
-                None,
-            )
-            .expect("the joined session stores the blob");
-        assert_eq!(stored, hash);
-        assert_eq!(size, bytes.len());
-        assert_eq!(actor.core.blobs[&hash], bytes);
-
-        let before = journal.entries().len();
-        let (stored_again, _) = actor
-            .blob_put_from_session(
-                token.clone(),
-                hash.clone(),
-                encoded.clone(),
-                SessionId::new(9),
-                None,
-            )
-            .expect("a duplicate address is idempotent");
-        assert_eq!(stored_again, hash);
-        assert_eq!(
-            journal.entries().len(),
-            before,
-            "a duplicate address journals nothing"
-        );
-        assert_eq!(
-            journal
-                .entries()
-                .iter()
-                .filter(|entry| matches!(entry, JournalEntry::BlobStored { .. }))
-                .count(),
-            1
-        );
-
-        let wrong = blob_id(b"other content");
-        let error = actor
-            .blob_put_from_session(
-                token.clone(),
-                wrong,
-                encoded.clone(),
-                SessionId::new(9),
-                None,
-            )
-            .expect_err("a claimed address that does not match the bytes is refused");
-        assert!(
-            format!("{error:#}").contains("hash does not match"),
-            "{error:#}"
-        );
-
-        // The stored bytes are reachable through the existing world read.
-        ask(
-            &mut actor,
-            &token,
-            serde_json::json!({"requests": [
-                {"id": "g", "cap": "blob.get", "args": {"hash": hash}},
-            ]}),
-        )
-        .await;
-        assert_eq!(
-            schedule_result(&actor, "g").unwrap()["value"]["data"],
-            encoded
-        );
-    }
-
-    #[tokio::test]
-    async fn blob_put_from_session_refuses_without_the_blob_put_grant() {
-        let (mut actor, _clock, token, journal) =
-            scheduling_actor("blob-session-denied", &["blob.get"], false);
-        let bytes = b"denied content".to_vec();
-        let hash = blob_id(&bytes);
-        let before = journal.entries().len();
-        let error = actor
-            .blob_put_from_session(
-                token,
-                hash.clone(),
-                blob_encode(&bytes),
-                SessionId::new(3),
-                None,
-            )
-            .expect_err("a session without blob.put stores nothing");
-        assert!(!error.to_string().is_empty());
-        assert!(!actor.core.blobs.contains_key(&hash));
-        assert_eq!(journal.entries().len(), before, "nothing is journaled");
     }
 
     struct DenyBlobGate;
@@ -15782,7 +15469,7 @@ mod schedule_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
     }
 
     #[tokio::test]
@@ -17219,39 +16906,28 @@ mod schedule_tests {
         assert_eq!(seen_a.lock().unwrap().len(), 1);
     }
 
-    /// Oracle: a portal message to oneself is refused even with a
-    /// self-grant in the book. The id-caps kernel refuses
-    /// self-portals outright (security commit 4b78d3e116, "refuse
-    /// self/blank portals"), so the mutual check never treats the
-    /// sender's own book as both halves; the refusal is audited as
-    /// sender-not-granted and nothing is delivered. This replaces
-    /// the PR #10840-era `portal_self_send_delivers` oracle, which
-    /// predated that kernel rule and failed on main (code#30394).
+    /// Oracle (PR #10840 CodeRabbit regression): a world can send
+    /// a portal message to itself - its own grant book is both
+    /// halves of the mutual check, and the delivery is processed
+    /// because the send does not hold the actor loop while waiting.
     #[tokio::test]
-    async fn portal_self_send_refused() {
+    async fn portal_self_send_delivers() {
         let (a, _b, seen_a, _seen_b) = portal_pair().await;
         a.admin_set_portal_grant("world-a".to_owned(), true)
             .await
             .unwrap();
-        let error = tokio::time::timeout(
+        tokio::time::timeout(
             std::time::Duration::from_secs(15),
             a.send_portal_message("world-a".to_owned(), "note to self".to_owned()),
         )
         .await
         .expect("self portal send must not deadlock")
-        .unwrap_err();
-        assert_eq!(
-            error,
-            PortalSendError::Refused(id_caps::portal::PortalRefusal::SenderNotGranted {
-                peer: "world-a".to_owned()
-            })
-        );
-        assert!(seen_a.lock().unwrap().is_empty());
-        let sends = portal_audit(&a, "portal.send");
-        assert_eq!(sends.len(), 1);
-        assert_eq!(sends[0].outcome, "refused");
-        assert_eq!(sends[0].parameters["refusal"], "portal.sender_not_granted");
-        assert_eq!(portal_audit(&a, "portal.deliver"), [] as [AuditRecord; 0]);
+        .unwrap();
+        let seen = seen_a.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1);
+        let event: serde_json::Value = serde_json::from_str(&seen[0]).unwrap();
+        assert_eq!(event["from"], "world-a");
+        assert_eq!(event["message"], "note to self");
     }
 
     /// Oracle (PR #10840 CodeRabbit regression): a peer whose
@@ -18628,7 +18304,7 @@ mod template_roles_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
     }
 
     #[test]
@@ -18780,7 +18456,7 @@ mod http_fetch_sources_journal_tests {
         // (#18993, `http.fetch` captures) have since landed; version 24
         // (#18853, chat refusals) has since landed; version 25
         // (#18853, safety reports and operator blocks) is newer still.
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
     }
 
     #[test]
@@ -19168,7 +18844,7 @@ mod safety_records_journal_tests {
     #[test]
     fn safety_record_entries_require_version_25_and_it_is_the_newest() {
         assert_eq!(JOURNAL_VERSION_SAFETY_RECORDS, 25);
-        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_CONSTITUTION);
+        assert_eq!(MAX_JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS);
         let report = report_entry();
         assert_eq!(
             journal_version_required_by(&report),

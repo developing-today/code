@@ -12,14 +12,13 @@ use tokio::time::timeout;
 // of response data, so avoid sharing the much larger lifetime quota here.
 const IN_FLIGHT: usize = 8;
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct Reservations(Mutex<BTreeSet<String>>);
 
 impl Reservations {
     /// After authorization and before forwarding, atomically reserve an ID
     /// for the entire host lifetime. Never hold the guard over an await.
     pub(super) fn reserve(&self, id: String) -> Result<()> {
-        ensure!(!id.trim().is_empty(), "empty query id");
         let mut seen = self
             .0
             .lock()
@@ -40,20 +39,20 @@ pub(super) async fn serve<T, F>(
 where
     F: Future<Output = Result<()>>,
 {
-    let mut attempted: usize = 0;
-    let mut served: usize = 0;
+    let mut attempted = 0;
+    let mut served = 0;
     let run = async {
         let pending = incoming
             .take(budget)
             .map(|request| {
-                attempted = attempted.saturating_add(1);
+                attempted += 1;
                 timeout(Duration::from_secs(125), handle(request))
             })
             .buffer_unordered(IN_FLIGHT);
         tokio::pin!(pending);
         while let Some(outcome) = pending.next().await {
             match outcome {
-                Ok(Ok(())) => served = served.saturating_add(1),
+                Ok(Ok(())) => served += 1,
                 Ok(Err(e)) => tracing::debug!(error=%e,"refused graph request"),
                 Err(_) => tracing::debug!("graph request timed out"),
             }
@@ -148,16 +147,6 @@ mod tests {
         )
         .await;
         assert_eq!(counts, (4, 2));
-    }
-
-    #[test]
-    fn empty_or_whitespace_query_ids_are_refused() {
-        let reservations = Reservations::default();
-        for bad in ["", " ", "\t\n"] {
-            assert!(reservations.reserve(bad.to_owned()).is_err());
-        }
-        assert!(reservations.reserve("valid-query-id".to_owned()).is_ok());
-        assert!(reservations.reserve("valid-query-id".to_owned()).is_err());
     }
 
     proptest! {

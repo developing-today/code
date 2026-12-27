@@ -1,6 +1,5 @@
 import { WebWasmApp } from "../runtime.mjs";
 import { cavern, portrait, uniforms } from "./cavern.mjs";
-import { getSharedAudio } from "../community/audio.mjs";
 
 const $ = selector => document.querySelector(selector);
 const saveStorage = () => globalThis.idSaveStorage ?? localStorage;
@@ -122,7 +121,7 @@ function persist() {
       saved = raw;
     }
   } catch { saveIssue = "Browser storage is unavailable. Download a save before leaving."; }
-  $("#autosave").textContent = saveIssue || "Cached locally · syncs on Launchpad";
+  $("#autosave").textContent = saveIssue || "Saved on this device";
 }
 function chime(celebrate) {
   if (!sound || !window.AudioContext) return;
@@ -422,7 +421,7 @@ function orderButton(key, image, name, effect) {
 }
 function selectCoat(i) {
   coat = i;
-  let message = uniforms[coat][0] + " · Cached locally.";
+  let message = uniforms[coat][0] + " · Saved on this device.";
   try { saveStorage().setItem(liverySlot, String(i)); }
   catch { message = uniforms[coat][0] + " · Browser storage unavailable. Colors last for this visit."; }
   $("#coatInfo").textContent = message;
@@ -478,7 +477,7 @@ function openCamp() {
     });
   }
   showBeacon(f, paused);
-  $("#coatInfo").textContent = "Dress the crew and change the hall flag (cached locally; syncs on Launchpad).";
+  $("#coatInfo").textContent = "Dress the crew and change the hall flag on this device.";
   $("#liveries").replaceChildren(...uniforms.map(([name],i) => {
     const button = el("button");
     button.dataset.coat = i;
@@ -519,20 +518,13 @@ for (const b of document.querySelectorAll("[data-close]")) b.onclick = () => b.c
 $("#menu").onclick = () => {
   if (!app) return;
   $("#save-info").textContent = saveIssue || (globalThis.idSaveStorage
-    ? "Every decision caches locally and syncs privately to Cloudflare when signed in to Launchpad."
-    : "Cached locally after every decision; syncs when signed in to Launchpad. Use a file to continue elsewhere.");
+    ? "Every decision saves locally. Launchpad backs up your trail privately when sync is on."
+    : "Saved after every decision on this device. Use a file to continue elsewhere.");
   $("#file-status").textContent = "";
   $("#settings").showModal();
 };
 $("#sound").onclick = () => {
-  const shared = getSharedAudio();
   sound = !sound;
-  if (sound) {
-    audio = shared.unlock() ?? audio;
-    shared.startMusic("cavern", { stage: 1, intensity: 0.18, force: true });
-  } else {
-    shared.stopMusic();
-  }
   chime(true);
   $("#sound").textContent = sound ? "Sound on" : "Sound off";
   $("#sound").setAttribute("aria-pressed", String(sound));

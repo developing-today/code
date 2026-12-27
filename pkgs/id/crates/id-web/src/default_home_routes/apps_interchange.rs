@@ -27,7 +27,6 @@ use super::apps_knowledge_io::{
 const MAX_INTERCHANGE_ID_CHARS: usize = 128;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct InterchangeObject {
     id: String,
     namespace: String,
@@ -43,7 +42,6 @@ struct InterchangeObject {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct InterchangeSignedEvent {
     object_id: String,
     #[serde(default)]
@@ -51,7 +49,6 @@ struct InterchangeSignedEvent {
 }
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct InterchangeInner {
     #[serde(default)]
     objects: BTreeMap<String, InterchangeObject>,
@@ -105,7 +102,6 @@ pub(crate) fn router() -> Router<AppState> {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct InterchangeAttachmentIn {
     name: String,
     #[serde(alias = "data")]
@@ -113,7 +109,6 @@ struct InterchangeAttachmentIn {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct InterchangeObjectPostReq {
     id: String,
     namespace: Option<String>,
@@ -232,7 +227,6 @@ async fn api_interchange_object_post(
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct InterchangeEventPostReq {
     event_id: Option<String>,
     object_id: String,
@@ -309,7 +303,6 @@ async fn api_interchange_event_post(
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct InterchangeExportReq {
     actor: Option<String>,
     out_dir: String,
@@ -422,7 +415,6 @@ async fn api_interchange_export(
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct InterchangeImportReq {
     in_dir: String,
 }
@@ -476,7 +468,6 @@ async fn api_interchange_import(Json(req): Json<InterchangeImportReq>) -> Respon
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct NativeExportReq {
     actor: Option<String>,
     out_dir: String,
@@ -629,7 +620,6 @@ async fn api_interchange_native_export(
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct NativeImportReq {
     archive: Value,
     signature: String,
@@ -737,55 +727,6 @@ mod tests {
     }
 
     #[test]
-    fn interchange_checkpoint_keeps_revision_and_reference_order() -> serde_json::Result<()> {
-        let fixture = json!({
-            "objects": {
-                "note": {
-                    "id": "note",
-                    "namespace": "fixture",
-                    "title": "Field notes",
-                    "body": "A durable draft",
-                    "tags": ["draft", "notes"],
-                    "owner": "fixture-author",
-                    "object_policy": {},
-                    "revision": "rev-2",
-                    "attachment": ["sample.txt", "fixture-attachment"]
-                },
-                "outline": {
-                    "id": "outline",
-                    "namespace": "fixture",
-                    "title": "Outline",
-                    "body": "",
-                    "owner": "fixture-author",
-                    "object_policy": {},
-                    "revision": "rev-1"
-                }
-            },
-            "signed_events": [
-                {"object_id": "note", "refs": ["outline", "earlier"]},
-                {"object_id": "note", "refs": ["outline", "later"]}
-            ],
-            "restored": [
-                {"object_id": "note", "source_revision": "rev-1"},
-                {"object_id": "note", "source_revision": "rev-2"}
-            ]
-        });
-        let input = serde_json::to_vec(&fixture)?;
-        let state = InterchangeState::from_persisted_bytes(&input)?;
-        let first = state.snapshot_json_bytes()?;
-        let reopened = InterchangeState::from_persisted_bytes(&first)?;
-        let second = reopened.snapshot_json_bytes()?;
-
-        let mut expected = fixture;
-        expected["objects"]["outline"]["tags"] = json!([]);
-        expected["objects"]["outline"]["attachment"] = json!(null);
-        let observed: Value = serde_json::from_slice(&first)?;
-        assert_eq!(observed, expected);
-        assert_eq!(second, first);
-        Ok(())
-    }
-
-    #[test]
     fn connected_export_objects_follow_reverse_cycles_and_duplicate_edges() {
         let events = vec![
             event("other", &["another"]),
@@ -807,127 +748,5 @@ mod tests {
             HashSet::from(["first", "alone", "unknown", "unresolved"])
         );
         assert!(connected_objects(&HashSet::new(), &events).is_empty());
-    }
-
-    #[test]
-    fn connected_export_objects_are_order_independent_across_selected_components() {
-        fn component(prefix: &str, count: usize) -> Vec<String> {
-            (0..count)
-                .map(|index| format!("{prefix}-{index:03}"))
-                .collect()
-        }
-
-        let first = component("first", 120);
-        let second = component("second", 90);
-        let unrelated = component("unrelated", 64);
-        let mut events = Vec::new();
-        for chain in [&first, &second, &unrelated] {
-            for (offset, pair) in chain.windows(2).enumerate() {
-                let (from, to) = if offset % 2 == 0 {
-                    (pair[1].as_str(), pair[0].as_str())
-                } else {
-                    (pair[0].as_str(), pair[1].as_str())
-                };
-                events.push(event(from, &[to, to, from]));
-            }
-        }
-
-        let seeds = HashSet::from([first[64].as_str(), second[0].as_str(), "isolated"]);
-        // The fixture defines membership independently of the edge order.
-        let expected: HashSet<_> = first
-            .iter()
-            .chain(&second)
-            .map(String::as_str)
-            .chain(std::iter::once("isolated"))
-            .collect();
-        assert_eq!(expected.len(), 211);
-        assert_eq!(connected_objects(&seeds, &events), expected);
-        events.reverse();
-        assert_eq!(connected_objects(&seeds, &events), expected);
-        let shift = events.len() / 3;
-        events.rotate_left(shift);
-        assert_eq!(connected_objects(&seeds, &events), expected);
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
-mod serde_deny_unknown_fields_tests {
-    use super::*;
-
-    #[test]
-    fn interchange_persisted_structs_reject_unknown_fields() {
-        let obj_err = serde_json::from_str::<InterchangeObject>(
-            r#"{
-                "id": "o1",
-                "namespace": "ns",
-                "title": "t",
-                "body": "b",
-                "owner": "alice",
-                "object_policy": {},
-                "revision": "r1",
-                "extra": 1
-            }"#,
-        )
-        .unwrap_err();
-        assert!(obj_err.to_string().contains("unknown field"));
-
-        let evt_err = serde_json::from_str::<InterchangeSignedEvent>(
-            r#"{"object_id": "o1", "refs": [], "extra": true}"#,
-        )
-        .unwrap_err();
-        assert!(evt_err.to_string().contains("unknown field"));
-
-        let state_err = InterchangeState::from_persisted_bytes(
-            br#"{"objects": {}, "signed_events": [], "restored": [], "rogue": 1}"#,
-        )
-        .unwrap_err();
-        assert!(state_err.to_string().contains("unknown field"));
-    }
-
-    #[test]
-    fn interchange_request_structs_reject_unknown_fields() {
-        let alias_ok: InterchangeAttachmentIn =
-            serde_json::from_str(r#"{"name": "a.txt", "data": "hello"}"#).unwrap();
-        assert_eq!(alias_ok.body, "hello");
-
-        let att_err = serde_json::from_str::<InterchangeAttachmentIn>(
-            r#"{"name": "a.txt", "body": "hello", "extra": 1}"#,
-        )
-        .unwrap_err();
-        assert!(att_err.to_string().contains("unknown field"));
-
-        let obj_req_err =
-            serde_json::from_str::<InterchangeObjectPostReq>(r#"{"id": "o1", "unexpected": true}"#)
-                .unwrap_err();
-        assert!(obj_req_err.to_string().contains("unknown field"));
-
-        let evt_req_err = serde_json::from_str::<InterchangeEventPostReq>(
-            r#"{"object_id": "o1", "unexpected": true}"#,
-        )
-        .unwrap_err();
-        assert!(evt_req_err.to_string().contains("unknown field"));
-
-        let exp_req_err = serde_json::from_str::<InterchangeExportReq>(
-            r#"{"out_dir": "out", "unexpected": true}"#,
-        )
-        .unwrap_err();
-        assert!(exp_req_err.to_string().contains("unknown field"));
-
-        let imp_req_err =
-            serde_json::from_str::<InterchangeImportReq>(r#"{"in_dir": "in", "unexpected": true}"#)
-                .unwrap_err();
-        assert!(imp_req_err.to_string().contains("unknown field"));
-
-        let nexp_err =
-            serde_json::from_str::<NativeExportReq>(r#"{"out_dir": "out", "unexpected": true}"#)
-                .unwrap_err();
-        assert!(nexp_err.to_string().contains("unknown field"));
-
-        let nimp_err = serde_json::from_str::<NativeImportReq>(
-            r#"{"archive": {}, "signature": "sig", "pubkey": "pk", "unexpected": true}"#,
-        )
-        .unwrap_err();
-        assert!(nimp_err.to_string().contains("unknown field"));
     }
 }

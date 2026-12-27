@@ -3,23 +3,16 @@
 A platform-agnostic Roc Geometry Wars Pacifism / Shepard arcade game built on deterministic fixed-point integer physics.
 No weapons: fly through the center of explosive gates to detonate pursuing chasers and chain your multiplier while avoiding lethal gate posts.
 
-- App manifest (`app.toml`): `id = "pacifism"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/pacifism"`, `wasm_bundle = "web/pacifism-web.wasm"`
-- Deterministic fixed-point simulation logic: `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`), with `purity = "impure"`, `permissions = ["time.tick"]`, `default_surface = "screen"`, `line_mode = false`; `wants` returns `"{}"` when `model.paused or model.phase != "playing"` and `{"v":1,"subscribe":["time.tick:100"],"requests":[]}` during active play
-- Living specifications: conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`time.tick:100` subscription matching `purity = "impure"` and `permissions = ["time.tick"]`)
-- `roc-world` target: `program/main.roc` (`program = Game.program`)
-- `roc-web-wasm` target: `web/main.roc` (`program = Game.program`, `web/pacifism-web.wasm`)
-- `roc-stdio` target: `stdio/main.roc` (`Inspect.stdio_resettable(Game.program)`; `stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`)
-- Additional declared gateway targets in `app.toml`: `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- Pure game logic: `game/Game.roc`
+- `roc-world` target: `program/main.roc`
+- `roc-web-wasm` target: `web/main.roc`
 
 ## Run settings
 
 Open **Settings** above the arena to choose **Safe walls** or **Lethal posts**.
 Changing the rule starts a new run with the same seed and pilot. Moving the
 stick starts the clock. A restart or checkpoint load preserves the run’s rule.
-Older checkpoints retain lethal posts if no wall setting was recorded.
-New browser runs start with slower chasers and fewer new arrivals, reaching
-the original spawn rate after ten seconds and speed after eighteen seconds.
-Existing saves and seed links without a difficulty profile keep their old behavior.
+Older checkpoints retain lethal posts.
 
 - Red gate posts end a classic run. Mint rings are safe to touch in Safe walls.
 - Cross the gold beam between posts to score in either mode.
@@ -31,15 +24,14 @@ Every response uses the same speed limit. These choices also work offline.
 Select **Full screen** to expand the arena and **Exit** to return. In landscape,
 the two controls sit on opposite sides of the arena.
 
-**Copy starting link** in hosted play shares the seed, wall setting and difficulty profile (when set).
+**Copy starting link** in hosted play shares the seed and wall setting only.
 Opening a starting link leaves your usual automatic checkpoint alone. Use
 **Save here** to keep that run in your manual slot.
 
 A host can reproduce the opening by instantiating the game with the decimal
 `records.seed` and sending `records.initial` as player 1’s first event.
-For example, `{"action":"pacifism.start","walls":"safe","curve":"ramp-v1"}`
-starts a fresh run with the gentler opening. Omit `curve` for legacy pacing.
-Existing replays using `"cap"` instead of `"action"` still load. This is a local game action, not a host capability. Use `"classic"` for lethal posts. Malformed rules are ignored. The settings
+For example, `{"cap":"pacifism.start","walls":"safe"}` starts a fresh run.
+Use `"classic"` for lethal posts. Malformed rules are ignored. The settings
 slot is `id.pacifism.settings.v1`. Only the start event affects gameplay rules.
 
 ## Choose a pilot
@@ -54,16 +46,6 @@ Press **C** to change the pilot and **V** to change the palette. The portrait an
 
 Your choices survive a restart and travel with the checkpoint. Older saves open with the pilot in the grove palette. The game allows only compatible heroes from [ID Sprites](../../packages/id-sprites). The portrait leaves the collision positions, score and random stream alone.
 
-For verification on Fleet, run `roc test game/main.roc` (16 inline `expect` tests in `game/Game.roc`), build `program/build.sh`, `web/build.sh`, and `stdio/build.sh`, then run `node test-pilots.mjs` from this directory.
+For verification on Fleet, run `roc test program/main.roc`, build both `web/build.sh` and `program/build.sh`, then run `node test-pilots.mjs` from this directory.
 
 A host may also pass one complete IDSP1 JSON string as a player event to install a Studio skin. Use a stock hero as the base, keep the eight frames, use indexed colors and limit the serialized patch to 24 KiB. C returns to the built-in collection. The game saves a custom patch with the checkpoint and verifies it against the installed catalog on restore.
-
-## Quarters, pause, next run, warnings
-
-Each quarter has a score goal — 3000 in quarter 1 (the opening gate alone scores 2250, so a win takes at least a second beam), then 2000 more per quarter. The HUD and the side strip show live `score/goal` and points left. Reaching the goal wins the quarter (`phase = "won"`, records outcome `"won"`); dying on the winning press still loses. A legacy endless save already past the goal clears its quarter on the next contact, not on load.
-
-`Enter`/`continue`, `next`/`n` and `rematch`/`again` start the next quarter: fresh seed, same mode, walls, curve, pilot and palette, but a higher goal, one extra opening chaser, faster chasers (+3 speed per quarter) and faster spawns. `restart`/`reset`/`replay`/`r` replays the same quarter and seed. Enter during play only explains itself; it never skips a live quarter. Quarter and the last notice are checkpoint fields only when non-default, so a quarter-1 checkpoint with no notice is byte-identical to the legacy format, and older checkpoints load as quarter 1.
-
-`pause`/`resume`/`p` freezes the clock (the tick subscription drops while paused, won or lost; the checkpoint carries the pause). Restart, next, pilot, palette, mode and help all still work while paused; only flight is frozen. Aliases canonicalise in any common casing: `shepard`/`herd`, `pacifism`, `m`/`mode` toggles herding, `c`/`pilot`, `v`/`theme`/`palette`, `h`/`help`/`hint`/`?`, and `up`/`north`, `down`/`south`, `left`/`west`, `right`/`east` alongside WASD/arrows. Unknown buttons answer with a notice instead of silence.
-
-Keyboard flight resolves gate/post/chaser contact on the press, like the stick. The footer and side strip always show the buttons (`[wasd]`, `[p] pause`, `[n] next`, `[r] reset`, `[h] hint`, `[m] mode`, `[c] pilot`, `[v] theme`), a `thread | / dodge o/* / hit goal` hint, and state feedback: gate points and blast count, spawn arrivals, pause/mode/palette changes, and why a run ended. Warnings escalate in the footer: `DANGER!` for a chaser within three cells, `Near post!` beside a lethal post (classic walls only), and `SWARM` at twelve or more chasers.

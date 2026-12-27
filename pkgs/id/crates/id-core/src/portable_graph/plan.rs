@@ -82,7 +82,6 @@ pub enum Operation {
 const NODE_TYPE: &str = "id.graph.node.v1";
 
 /// Produce a portable JSON document and its descriptor for a named node.
-///
 /// Other apps can read the document using existing file and graph-pack APIs.
 /// Attach mutable facts as separate assertions or links to preserve the ID.
 pub fn node(namespace: &str, name: &str) -> Result<(Value, Vec<u8>)> {
@@ -145,7 +144,7 @@ impl Plan {
     }
 
     /// Documents supplied by the app, never paths to read on its behalf.
-    /// To stage all content including generated nodes, use [`Self::payloads`].
+    /// To stage all content including generated nodes, use [Self::payloads].
     pub fn documents(&self) -> impl Iterator<Item = &[u8]> {
         self.operations.iter().filter_map(|op| match op {
             Operation::Document { text, .. } => Some(text.as_bytes()),
@@ -154,7 +153,7 @@ impl Plan {
     }
 
     /// Source payloads in operation order, including generated node documents.
-    /// Call [`Self::build`] before staging to validate the complete proposal.
+    /// Call [Self::build] before staging to validate the complete proposal.
     pub fn payloads(&self) -> impl Iterator<Item = Result<Cow<'_, [u8]>>> {
         self.operations.iter().filter_map(|op| match op {
             Operation::Document { text, .. } => Some(Ok(Cow::Borrowed(text.as_bytes()))),
@@ -220,7 +219,7 @@ impl Plan {
                     subject,
                     key,
                     value,
-                } => property(resolve(subject, &ids)?, key, value)?,
+                } => property(resolve(subject, &ids)?, key, value.clone())?,
             };
             let id = validate(&object)?;
             writes.insert(id.clone(), object);
@@ -245,9 +244,7 @@ struct Evaluation {
     path: Option<super::path::PathQuery>,
 }
 
-/// Apply proposals to the supplied snapshot without I/O.
-///
-/// IDs in the input
+/// Apply proposals to the supplied snapshot without I/O. IDs in the input
 /// must already form a valid closed inventory. Supply a structured `query`
 /// or a MATCH `pattern` for rows, or `path` for a shortest route. Path endpoints
 /// may name operations in this batch using the same `$0` reference syntax.
@@ -411,7 +408,7 @@ mod tests {
         };
         let (objects, ids) = plan.preview(Objects::new())?;
         let file_id = validate(&file(&cid(b"hello"), 5, "note", &[], "text")?)?;
-        let flag_id = validate(&property(&file_id, "public", &json!(false))?)?;
+        let flag_id = validate(&property(&file_id, "public", json!(false))?)?;
         assert_eq!(ids, [file_id, flag_id]);
         let wire = serde_json::to_value(&plan)?;
         assert_eq!(evaluate(&wire)?, json!({"objects":objects,"ids":ids}));

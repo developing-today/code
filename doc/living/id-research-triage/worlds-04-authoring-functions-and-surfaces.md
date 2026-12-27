@@ -7,11 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21535`, `#21537`, `#21484`, `#5541`, `#5964`, `#5996`) and `pkgs/id/crates/id-worlds/src/world_dev.rs:46`, `pkgs/id/crates/id-core/src/presentation_policy.rs:35`, `pkgs/id/crates/id-worlds/src/world_session/gesture.rs:27`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (2026-12-27 at `785d29835c`)**: Major portions of Packets **W4-A**, **W4-B**, and **W4-C** have landed on `main` since the `d1e7f23763` triage snapshot:
-> - **Packet W4-A (`IDEA-0260`, `IDEA-0277`, `IDEA-0456`)**: The `id world dev` local scratch-world harness is implemented in `pkgs/id/crates/id-worlds/src/world_dev.rs` (`DevSources`, `DevScratchWorld`, `FixtureGate`, `DevReport`, `run_dev_once`); `<3000ms` p95 save-to-active optimization (`#5541`) and interactive journal time-travel stepping (`IDEA-0456`) remain open.
-> - **Packet W4-B (`IDEA-0254`, `IDEA-0264`)**: Versioned dynamic function registration, tick-boundary hot-swap, budgeted execution, and tick driving are implemented in `pkgs/id/crates/id-worlds/src/world_functions.rs` (`FunctionRegistry`, `publish`, `tick_boundary`, `Swap`), `pkgs/id/crates/id-worlds/src/world_function_host.rs` (`FunctionHost`, `TickBudget`, `BudgetScope`, `FunctionInvocation`), and `pkgs/id/crates/id-worlds/src/world_function_tick.rs` (`FunctionTickDriver`, `BindingRecord`, `FunctionTickLog`).
-> - **Packet W4-C (`IDEA-0251`, `IDEA-0263`, `IDEA-0266`, `IDEA-0267`)**: World entity handoff coordination is implemented in `pkgs/id/crates/id-worlds/src/world/coordinator.rs` (`EntityOwner`, `HandoffStage`, `ActiveHandoff`, `HandoffCompletion`, `ReconcileOutcome`) and the presentation rung fallback resolver is implemented in `pkgs/id/crates/id-core/src/presentation_fallback.rs` (`RenderedArt`, `FallbackCandidate`, `FallbackPlan::resolve`, `ResolvedFallback`); `pkgs/id/crates/id-worlds/src/world_session/gesture.rs` still returns `multi_touch_deferred` (`IDEA-0263`), and Packet **W4-D** (`IDEA-0275`, 6-app 33-transition renderer-independent transcript suite) remains open.
-
 ## 1. Entry Accounting Table (10 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                      |

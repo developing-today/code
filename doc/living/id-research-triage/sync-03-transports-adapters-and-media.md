@@ -7,12 +7,6 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21531`, `#21548`, `#21549`, `#5814`, `#6300`, `#13926`, `#13929`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`b8e17472fa`, 2026-12-27):** Core `id-sync` transport-negotiation and WGPS confidential-sync modules tracked in this triage file have landed in `pkgs/id/`:
->
-> - **Packet Y3-A (`IDEA-0217`, `Refs #23083`, per-peer transport negotiation):** Transport negotiation and fallback ordering with per-peer memory (`FallbackPolicy`, `PeerMemory`, `remember_success`, `remember_failure`, `fresh_success`, `ready_at`, `plan`, `Probe`, `ProbeResult`, `NegotiationState`, `Negotiation`, `start`, `next_probe`, `report`) has landed in `pkgs/id/crates/id-sync/src/transport_negotiation.rs` (491 lines), backed by property-based invariant tests in `pkgs/id/crates/id-sync/tests/transport_negotiation_audit_20261225_131022_proptest.rs` (250 lines). The `#5814` §7 adapter certification fixture pack (`IDEA-0033`) and `CarrierMode::HttpsLongPoll` (`IDEA-0460`) remain open.
-> - **Deduped `#21531` (`IDEA-0573`, WGPS Confidential Sync first slice):** Private Interest Overlap and range-based set reconciliation (`Interest`, `BindHash`, `read_cap_hash`, `bind_hash`, `PioAnnouncement`, `overlap`, `Fingerprint`, `Reconciliation`, `reconcile`) have landed in `pkgs/id/crates/id-sync/src/pio.rs` (398 lines).
-> - **Remaining scope:** Packets **Y3-B** (`IDEA-0595`, `IDEA-0203`, `IDEA-0189`), **Y3-C** (`IDEA-0644`), and **Y3-D** (`IDEA-0194`) remain open, and the corrupted trailing indented duplicate accounting table from the initial export has been removed.
-
 ## 1. Entry Accounting Table (11 Entries)
 
 | Entry ID    | Tier | Disposition                          | Target Packet / Existing Issue / Reason                                                                                                                                        |
