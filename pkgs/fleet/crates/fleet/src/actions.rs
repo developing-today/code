@@ -1846,6 +1846,77 @@ fn r2_put(
 mod tests {
     use super::*;
 
+    // Oracle: run the exact broker text with the agent's Bash -c
+    // invocation. Clear the environment and use only synthetic data.
+    fn runner_stdout(words: &[String]) -> Vec<u8> {
+        let text = exec_command_text(words).unwrap();
+        let output = Command::new("bash")
+            .args(["-c", &text])
+            .env_clear()
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    }
+
+    #[test]
+    fn exec_keeps_one_script_and_rejects_a_missing_command() {
+        let script = "  value=one; printf '%s' \"$value\" | tr a-z A-Z\n";
+        let words = [script.to_string()];
+        assert_eq!(exec_command_text(&words).as_deref(), Some(script));
+        assert_eq!(runner_stdout(&words), b"ONE");
+        assert!(exec_command_text(&[]).is_none());
+        assert!(exec_command_text(&["  ".into()]).is_none());
+        assert!(exec_command_text(&["".into(), "printf".into()]).is_none());
+    }
+
+    #[test]
+    fn exec_quotes_the_program_and_simple_arguments() {
+        let words = ["printf", "%s %s", "hello", "world"].map(String::from);
+        assert_eq!(runner_stdout(&words), b"hello world");
+        let assignment = ["x=one", "printf", "two"].map(String::from);
+        assert_eq!(
+            exec_command_text(&assignment).unwrap(),
+            "'x=one' 'printf' 'two'"
+        );
+    }
+
+    #[test]
+    fn exec_preserves_literal_argv_through_bash() {
+        // The explicit script prints each positional argument with a NUL
+        // terminator. A lost boundary or an extra expansion changes bytes.
+        let data = [
+            "a b",
+            "",
+            "'single' and \"double\"",
+            "back\\slash",
+            "two\nlines",
+            "--timeout",
+            "--",
+            "*",
+            "$(printf expanded)",
+            "x; printf unexpected",
+            "♥",
+        ];
+        let args = [
+            "--timeout",
+            "20",
+            "--",
+            "bash",
+            "-c",
+            r#"printf '%s\0' "$@""#,
+            "probe",
+        ]
+        .into_iter()
+        .chain(data)
+        .map(String::from)
+        .collect::<Vec<_>>();
+        let flags = parse_flags(&args, &["timeout"], &[]).unwrap();
+        assert_eq!(flags.seconds("timeout").unwrap(), Some(20));
+        let expected = data.join("\0") + "\0";
+        assert_eq!(runner_stdout(&flags.positional), expected.as_bytes());
+    }
+
     fn launch_options(args: &[&str]) -> Flags {
         let args = args.iter().map(|v| v.to_string()).collect::<Vec<_>>();
         parse_flags(
@@ -1862,7 +1933,7 @@ mod tests {
             &["hide-logs", "detach"],
         )
         .unwrap()
-    };
+    }
 
     #[test]
     fn default_dispatch_is_scoped_to_the_known_code_workflow() {
