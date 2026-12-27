@@ -49,3 +49,16 @@ node test-web.mjs
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`wants` subscribes to `time.tick`, 400 ms in round 1 tightening to 280 ms; 26 `expect` tests in `game/Game.roc`, including scripted match win and match loss played to completion)
 
 Host tick advances both snakes while a round is live; buttons / WASD / arrows steer+step. Text input stays; ~ pops out the terminal.
+## Host ABI & Platform Contracts
+
+This app targets the `id` host ABI contracts and exposes three thin platform wrappers over `game/Game.roc`:
+
+- **Platform ABI Specs**:
+  - [`roc-world` ABI](../../examples/roc-world/ABI.md) — native host entry point in `program/main.roc` exporting `Game.program` (`[program] kind = "roc-world"`, `source = "program/"`).
+  - [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md) — browser WebAssembly entry point in `web/main.roc` exporting `Game.program`, built to `web/snake-arena-web.wasm` and served via web adapter route `/snake-arena`.
+  - **`roc-stdio`** — CLI inspection/REPL entry point in `stdio/main.roc` exporting `Inspect.stdio_full(Game.program, "snake-arena")`.
+- **Manifest & Surface Contract (`app.toml`)**:
+  - `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
+  - `default_surface = "text"`, `line_mode = true`
+  - `purity = "impure"`, `permissions = ["time.tick"]`
+- **Host Effect Subscriptions (`wants`)**: `game/Game.roc` returns `{"v":1,"subscribe":["time.tick:<interval>"],"requests":[]}` with `<interval>` set to `400` ms (`round <= 1`), `360` ms (`round == 2`), `320` ms (`round == 3`), or `280` ms (`round >= 4`), matching `purity = "impure"` / `permissions = ["time.tick"]` with zero runtime ABI drift.

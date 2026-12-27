@@ -40,7 +40,7 @@ All arithmetic is in whole cubic centimetres. Cubic metres are shown to two deci
 
 ## Platforms and build
 
-`app.toml` declares `[app]` (`id = "moving-load-estimator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/moving-load-estimator"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/moving-load-estimator-web.wasm"`). In `core/App.roc`, `wants = |_model| "{}"` and 90 inline `expect` checks verify the volume math, vehicle classes, checklists, and the challenge game.
+`app.toml` declares `[app]` (`id = "moving-load-estimator"`, `name = "Moving Load Estimator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`), `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/moving-load-estimator"`), and `[platforms]` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/moving-load-estimator-web.wasm"`). In `core/App.roc:83`, `wants = |_model| "{}"` and 90 inline `expect` checks verify the volume math, vehicle classes, checklists, and the challenge game.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -51,3 +51,11 @@ bash web/build.sh
 bash stdio/build.sh
 node test-web.mjs
 ```
+## Host ABI & Platform Contract
+
+`moving-load-estimator` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `[interfaces.web]` `mode = "adapter"` on route `/moving-load-estimator` (`wasm_bundle = "web/moving-load-estimator-web.wasm"`).
+
+- **`roc-world` native host (`program/main.roc` -> `App.program`):** exports the 10-function `RocStr` host ABI specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `App.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` line host (`stdio/main.roc` -> `App.stdio_program`):** binds to the newline-delimited stdin/stdout host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`wants` capability contract (`core/App.roc:83`):** returns `"{}"` (no host subscriptions or capability requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.

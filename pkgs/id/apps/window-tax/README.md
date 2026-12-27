@@ -14,7 +14,7 @@ A solve inside the budget scores 500, plus 25 for every shutter press under twic
 
 ## Platforms and build
 
-`app.toml` declares `id = "window-tax"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/window-tax` (`mode = "adapter"`), and all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/window-tax-web.wasm"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, and 48 inline `expect` tests in `game/Game.roc`.
+`app.toml` declares `id = "window-tax"`, `name = "Window Tax"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/window-tax` (`mode = "adapter"`), and all 8 platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/window-tax-web.wasm"`, `purity = "pure"`, `permissions = []`, `wants = |_m| "{}"`, and 48 inline `expect` tests in `game/Game.roc`.
 
 Run these commands in the pinned ID build environment, starting in this app's directory:
 
@@ -26,3 +26,10 @@ bash stdio/build.sh
 ```
 
 The state-aware `Buttons:` row lists only lowercase commands that act in the current state. Live score is 25 per satisfied row/column with a grade at the end; `h` helps at a cost of three presses, capped at three a facade; the press budget is three times the shutter count with a `DANGER` warning past par; reset refunds nothing, `next` banks and escalates after a win, eases after a loss, and keeps the banked points either way.
+
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program`; `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) wraps `Game.program` with `Inspect.stdio(Game.program)` from `id-midway-kit`.
+- **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc:466-467` (`wants = |_m| "{}"`).
+- **Build wrapper contract:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` enforce a zero-argument interface (exiting with status `2` on unexpected arguments) and delegate to [`../../scripts/build-midway.sh`](../../scripts/build-midway.sh).

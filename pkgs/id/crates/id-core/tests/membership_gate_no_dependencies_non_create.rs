@@ -51,7 +51,7 @@ fn all_non_create_actions_without_dependencies_are_rejected() {
 
     for (idx, action) in actions.into_iter().enumerate() {
         let op = AuthOperation {
-            id: Hash::digest([30 + idx as u8]),
+            id: Hash::digest([30 + u8::try_from(idx).unwrap()]),
             author: key(1),
             authorization_actor: None,
             dependencies: vec![],

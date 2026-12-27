@@ -83,10 +83,14 @@ teeth today:
    written by its author, or the build is red.
 2. **The `.#atlas-docs` Nix build.** From the repository root,
    `nix build .#atlas-docs` builds the rendered site exactly as it
-   will be deployed. The `atlas-docs.yml` workflow runs that build, and
-   the book ships through the combined GitHub Pages deploy alongside
-   the repository's other books, at
-   https://developing-today.github.io/code/atlas/.
+   will be deployed. The `.github/workflows/atlas-docs.yml` workflow
+   (`timeout-minutes: 30`) runs that build on pushes to `main`, on the
+   daily `17 7 * * *` UTC schedule, and via `workflow_dispatch`, and
+   the book ships through the combined GitHub Pages deploy
+   (`.github/workflows/mcpx-docs.yml`, deploying on `main` pushes and
+   `workflow_dispatch`; both inventoried in
+   `doc/fleet-schedule-registry.md`) alongside the repository's other
+   books, at https://developing-today.github.io/code/atlas/.
 
 An honest limitation, recorded so nobody over-trusts the gates: fleet's
 contract has a third part Atlas does not have yet — a machine check (a

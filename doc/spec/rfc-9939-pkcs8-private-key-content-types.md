@@ -15,11 +15,11 @@ RFC 9939 defines Cryptographic Message Syntax (CMS, RFC 5652) content types for 
 
 ## 2. CMS Content Type Identifiers (Sections 2 - 3)
 
-| Name | OID | IANA Registry | Decimal | Encapsulated ASN.1 Type |
-| --- | --- | --- | --- | --- |
-| `id-ct-privateKeyInfo` | `1.2.840.113549.1.9.16.1.52` | SMI Security for S/MIME CMS Content Type | `52` | `PrivateKeyInfo` (RFC 5958) |
-| `id-ct-encrPrivateKeyInfo` | `1.2.840.113549.1.9.16.1.53` | SMI Security for S/MIME CMS Content Type | `53` | `EncryptedPrivateKeyInfo` (RFC 5958) |
-| `id-mod-pkcs8ContentType` | `1.2.840.113549.1.9.16.0.85` | SMI Security for S/MIME Module Identifier | `85` | ASN.1 module `PrivateKeyInfoContentTypes` |
+| Name                       | OID                          | IANA Registry                             | Decimal | Encapsulated ASN.1 Type                   |
+| -------------------------- | ---------------------------- | ----------------------------------------- | ------- | ----------------------------------------- |
+| `id-ct-privateKeyInfo`     | `1.2.840.113549.1.9.16.1.52` | SMI Security for S/MIME CMS Content Type  | `52`    | `PrivateKeyInfo` (RFC 5958)               |
+| `id-ct-encrPrivateKeyInfo` | `1.2.840.113549.1.9.16.1.53` | SMI Security for S/MIME CMS Content Type  | `53`    | `EncryptedPrivateKeyInfo` (RFC 5958)      |
+| `id-mod-pkcs8ContentType`  | `1.2.840.113549.1.9.16.0.85` | SMI Security for S/MIME Module Identifier | `85`    | ASN.1 module `PrivateKeyInfoContentTypes` |
 
 ## 3. ASN.1 Module Structure
 

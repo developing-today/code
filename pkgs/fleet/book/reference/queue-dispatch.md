@@ -162,3 +162,12 @@ $ fleet queue surfaces | head -30
   "surfaces": [ … ]
 }
 ```
+
+## Placement environment variables
+
+| Variable               | Default                                                   | Meaning                                                                                                                              |
+| ---------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `FLEET_PLACE_REGISTRY` | resolution order (see `surfaces`)                         | Explicit path to the placement registry JSON file (overridden by `--registry`).                                                      |
+| `FLEET_PLACE_REMOTE`   | broker mirror                                             | Set to `off` to disable the broker session mirror (`NullRemote` in `placement/remote.rs`, `#13146`) for local-only session behavior. |
+| `FLEET_PLACE_STATE`    | `$HOME/.local/state/fleet-place`                          | Override the local placement session state directory (`placement/store.rs`).                                                         |
+| `FLEET_PAPERWORK`      | `$HOME/git/code/infra/fleet-paperwork/fleet_paperwork.py` | Override the `fleet_paperwork.py` helper path invoked by placement GitHub operations (`placement/gh.rs`).                            |

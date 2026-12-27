@@ -2,16 +2,23 @@
 
 Look up HTTP status codes and common headers without a network connection. `status 404` reads "404 Not Found, client error, retrying unchanged is pointless", and `header Cache-Control: max-age=60` explains a 60-second freshness lifetime.
 
-## Host & Manifest Contract
+## Manifest & Platforms
 
-From `app.toml`:
+Declared in `app.toml`:
 
 - **Identity:** `id = "http-status-ref"`, `name = "HTTP Status & Header Reference"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/http-status-ref"`
-- **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/http-status-ref-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (no network or filesystem access; matches `wants = |_model| "{}"` in `core/App.roc`, covered by 99 inline `expect` tests)
-- **Build & test:** `roc test apps/http-status-ref/core/main.roc`, `program/build.sh` (`program/http-status-ref.wasm`), `web/build.sh` (`web/http-status-ref-web.wasm`), `stdio/build.sh` (`stdio/http-status-ref-stdio`), and `node apps/http-status-ref/test-web.mjs`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/http-status-ref-web.wasm"`)
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (no network or filesystem access; `core/App.roc:32` declares `wants = |_model| "{}"`; 99 inline `expect` checks in `core/App.roc`)
+- **Build & test:** From the repository root:
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/http-status-ref/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/http-status-ref/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/http-status-ref/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/http-status-ref/stdio/build.sh
+node pkgs/id/apps/http-status-ref/test-web.mjs
+```
 
 ## Commands & Input Limits
 

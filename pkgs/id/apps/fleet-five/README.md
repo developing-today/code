@@ -55,3 +55,12 @@ Build and test commands (from `pkgs/id/`):
 - `apps/fleet-five/program/build.sh` — builds the `roc-world` target.
 - `apps/fleet-five/web/build.sh` — builds `web/fleet-five-web.wasm`.
 - `apps/fleet-five/stdio/build.sh` — builds the `roc-stdio` binary.
+
+## Host ABI & Platform Contracts
+
+`fleet-five` targets three Roc platform bindings sharing `game/Game.roc` (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `route = "/fleet-five"`, `wasm_bundle = "web/fleet-five-web.wasm"`, `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []`):
+
+- **Server / multi-surface host (`program/main.roc` -> `Game.program`)**: implements the `roc-world` host ABI documented in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) for `roc-world`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
+- **Browser WebAssembly (`web/main.roc` -> `Game.program`)**: implements the `roc-web-wasm` browser ABI documented in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md) (`mode = "adapter"`).
+- **Line-oriented stdio (`stdio/main.roc` -> `Inspect.stdio(Game.program)`)**: exposes the `roc-stdio` interface backed by the same `game/Game.roc` state machine (plus the `records` inspection command).
+- **Host subscriptions & capability requests**: `game/Game.roc` defines `wants = |_m| "{}"` (no host subscriptions or outbound requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.

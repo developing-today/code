@@ -150,6 +150,8 @@ const fn prototype(c: char) -> Option<&'static str> {
     })
 }
 
+/// The UTS #39 skeleton of `name`.
+///
 /// The UTS #39 skeleton of `name`: confusables replaced by their
 /// prototypes, format characters (general category Cf, per
 /// [`crate::unicode::is_format_char`]) removed, and the remainder

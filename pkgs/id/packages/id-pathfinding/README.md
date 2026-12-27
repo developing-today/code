@@ -124,3 +124,19 @@ If the map changes, validate the route again against current costs.
   - `GridPath.walk_fits_budget(summary)` — whether `summary.stop` is `WalkStop.Fits`.
   - `GridPath.budget_shortfall(summary)` — additional budget required for the first unaffordable entry, or `0` when the full walk fits.
 - **Exported nominal types**: `Bounds`, `Cell`, `Failure`, `WeightedFailure`, `WeightedPath`, `Reach`, `Direction`, `Flow`, `MultiFailure`, `FlowRouteFailure`, `BatchRouteFailure`, `RouteCostFailure`, `WalkStop`, and `WalkBudget`.
+
+## Verification
+
+Run with the repository-pinned Roc compiler on Fleet:
+
+```sh
+roc test pkgs/id/packages/id-pathfinding/tests/package.roc
+```
+
+- `package.roc` exports one zero-dependency module: `GridPath`.
+- `Heuristic.roc` (12 `expect` assertions) is present on disk in the package root but is not yet exported by `package.roc`; it defines `Cell` and admissible 2D integer grid heuristics (`abs_diff`, `manhattan`, `chebyshev`, `octile_scaled`, `squared_euclidean`, `weighted_manhattan`, `is_adjacent_4`, `is_adjacent_8`).
+- `tests/package.roc` currently exports three consumer test modules (`Consumer`, `MultiFlowConsumer`, `AstarConsumer`; 55 `expect` assertions total).
+- Three additional test modules are present under `tests/` but are not yet wired into `tests/package.roc`, so `roc test` does not execute them until wired:
+  - `tests/GridPathEdge1925z.roc` (4 `expect` assertions; imports `routes.GridPath`).
+  - `tests/GridPathFlow0716z.roc` (4 `expect` assertions; imports `routes.GridPath` and `routes.Heuristic`, requiring `Heuristic` to be exported).
+  - `tests/Heuristic2320z.roc` (4 `expect` assertions; imports `routes.Heuristic`, requiring `Heuristic` to be exported).

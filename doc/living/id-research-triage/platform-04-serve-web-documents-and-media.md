@@ -7,6 +7,11 @@
 - **Dedupe evidence**: Checked live open GitHub issues (`#21555`, `#2146`, `#7569`, `#1794`, `#5800`) and `pkgs/id/book/research/idea-inventory.toml`.
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
+> **Status update (`295cb6898d`, 2026-12-27):** The `id-platform-html` website-equivalents serving leg tracked by deduped `#21555` (`IDEA-0605`) has landed in `pkgs/id/`:
+>
+> - **Deduped `#21555` (`IDEA-0605`, semantic HTML5 platform & public-anonymous website serving):** `pkgs/id/crates/id-platform-html/src/lib.rs` (748 lines; `site_equivalents`, `to_render_doc`, `render_view_to_html`, `HtmlAppDriver`, `HtmlPlatformState`, `html_platform_router`, `serve_html`) and `pkgs/id/crates/id-platform-html/src/site_equivalents.rs` (417 lines; `MetadataError`, `SiteMetadata`, `effective_og_type`, `render_head`, `GuestAction`, `AnonymousError`, `AnonymousAccess`, `spectator`, `allows_read_route`, `authorize`).
+> - **Remaining scope:** Packets **P4-A** through **P4-E** (`IDEA-0289`–`IDEA-0335`) remain open, and the corrupted trailing indented duplicate accounting table from the initial export has been removed.
+
 ## 1. Entry Accounting Table (16 Entries)
 
 | Entry ID    | Tier | Disposition                  | Target Packet / Existing Issue / Reason                                                                                          |
@@ -73,21 +78,3 @@
 - **Acceptance criteria**:
   1. Specify intermittent-signature chain guarantees for ephemeral live data.
   2. Specify small-group direct mesh with member-hosted selective forwarder escalation for larger groups.
-     | Entry ID | Tier | Disposition | Target Packet / Existing Issue / Reason |
-     | --- | --- | --- | --- |
-     | `IDEA-0289` | 3 | **Clustered -> Packet P4-C** | Document events written from ProseMirror live collab snapshots on explicit save and idle close. |
-     | `IDEA-0290` | 3 | **Clustered -> Packet P4-C** | Represent documents as a session frame pair for web/CLI parity. |
-     | `IDEA-0293` | 3 | **Clustered -> Packet P4-E** | Ephemeral live data (presence, cursors, media) with intermittent-signature chains and explicit weaker guarantee. |
-     | `IDEA-0299` | 3 | **Clustered -> Packet P4-C** | Focus preservation across view refreshes and stale-activation rejection fixture. |
-     | `IDEA-0314` | 3 | **Clustered -> Packet P4-E** | P2P media topology: direct mesh for small groups, member acting as selective forwarder (SFU) at scale. |
-     | `IDEA-0317` | 3 | **Clustered -> Packet P4-C** | Pinned-quote branching fixture (pinned revision offsets never silently retargeted across forks). |
-     | `IDEA-0318` | 3 | **Clustered -> Packet P4-C** | Resolve `presence.set` MCP tool mismatch (pinned in v1 list but refused with `NoFrameMapping`, WEB-13). |
-     | `IDEA-0320` | 3 | **Clustered -> Packet P4-A** | Programs as websites in `id serve` (`#2146`): web listener bindings and dynamic publication runtime. |
-     | `IDEA-0321` | 3 | **Clustered -> Packet P4-A** | Proper read-only web view page at `/view/*name` (replacing redirect-to-editor stub). |
-     | `IDEA-0322` | 3 | **Clustered -> Packet P4-A** | Publications slice 3: live-listener wiring, operator meta-protocol control surface, and CLI `publish`/`unpublish`/`list`. |
-     | `IDEA-0324` | 3 | **Clustered -> Packet P4-B** | Receiving-side serving caps for public shares (`#5800 §5`) enforced at snapshot-chunk and update boundaries. |
-     | `IDEA-0328` | 3 | **Clustered -> Packet P4-D** | IIIF-style rendition recipe contract (source version, upright crop, dimensions, color/alpha, transform revision; never a grant). |
-     | `IDEA-0329` | 3 | **Clustered -> Packet P4-A** | Route `id serve` web-binding content targets (`#2146` carried/validated in phase 1, not yet routed). |
-     | `IDEA-0334` | 3 | **Clustered -> Packet P4-B** | Serve-proxy later slices (`#7569`): broker-side stream mapping, priority scheduling, typed `PING` keepalive, resumption. |
-     | `IDEA-0335` | 3 | **Clustered -> Packet P4-B** | Server-to-server file sending (`#1794`). |
-     | `IDEA-0605` | 3 | **Deduped -> open `#21555`** | Bidirectional website equivalents (SSG/SPA ingestion tiers + public-anonymous ID web serving) is verbatim `#21555`. |

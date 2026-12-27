@@ -65,12 +65,12 @@ Run `roc test apps/aurora-reach/core/main.roc` from `pkgs/id` on Fleet. After `b
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface and input:** `default_surface = "semantic"`, `line_mode = true`
 - **Web bundle:** `web/aurora-reach-web.wasm`
-- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:140` returns `wants = |_model| "{}"`)
+- **Purity and permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc:23` sets `program.wants = |_m| "{}"` and `core/App.roc:236-237` defines `wants = |_model| "{}"`)
 
 ## Build and test
 
-From `pkgs/id`, inside `nix develop` on Fleet (`30` `expect` checks across `core/App.roc` [18],
-`core/Rescue.roc` [7], and `core/Surf.roc` [5]):
+From `pkgs/id`, inside `nix develop` on Fleet (`36` `expect` checks across `core/App.roc` [18],
+`core/Rescue.roc` [7], and `core/Surf.roc` [11]):
 
 ```sh
 roc test apps/aurora-reach/core/main.roc
@@ -102,3 +102,10 @@ Free Sail
 Rescue `Buttons: [w] [a] [s] [d] [.] [W] [A] [S] [D] [rescue]
 [ocean]` (upgrade and end screens swap in their own rows), and
 Wake Rush `Buttons: [dash] [restart] [ocean]` while playing.
+
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `App.program` (`core/App.roc:21-25`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `App.stdio_program` (`core/App.roc:32-40`).
+- **Capability declarations:** `app.toml` declares `purity = "pure"` and `permissions = []`, matching `core/App.roc:23` (`wants: |_m| "{}"`) and `core/App.roc:236-237` (`wants = |_model| "{}"`).
+- **Build scripts & outputs:** `program/build.sh` (`program/aurora-reach.wasm`), `web/build.sh` (`web/aurora-reach-web.wasm`, checked via `wasm_size_budget aurora-reach aurora-reach-web.wasm`), and `stdio/build.sh` (`stdio/aurora-reach-stdio`) enforce a zero-argument interface and exit with status `2` on unexpected arguments.

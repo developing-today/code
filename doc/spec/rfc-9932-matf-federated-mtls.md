@@ -42,23 +42,23 @@ RFC 9932 specifies **MATF (Mutually Authenticating TLS in Federations)**, a trus
 
 Schema dialect: JSON Schema Draft 2020-12; metadata schema version `1.0.0`.
 
-| Scope | Field | Requirement | Type / Constraint |
-| --- | --- | --- | --- |
-| Top-level | `iat` | REQUIRED | NumericDate (seconds since Unix epoch) |
-| Top-level | `exp` | REQUIRED | NumericDate; peers MUST reject expired metadata regardless of cache |
-| Top-level | `iss` | REQUIRED | URI identifying the Federation Operator |
-| Top-level | `version` | REQUIRED | SemVer string matching `^\d+\.\d+\.\d+$` |
-| Top-level | `cache_ttl` | OPTIONAL | Non-negative integer (seconds) |
-| Top-level | `entities` | REQUIRED | Non-empty array of Entity objects |
-| Entity | `entity_id` | REQUIRED | Unique URI identifying the member entity |
-| Entity | `organization` | OPTIONAL | Human-readable organization name |
-| Entity | `issuers` | REQUIRED | Array of `{ "x509certificate": "<PEM wrapped at 64 chars>" }` |
-| Entity | `servers` | OPTIONAL | Array of Server Endpoint objects |
-| Entity | `clients` | OPTIONAL | Array of Client Endpoint objects |
-| Endpoint | `pins` | REQUIRED | Non-empty array of `{ "alg": "sha256", "digest": "<Base64 SPKI SHA-256>" }` |
-| Endpoint | `base_uri` | REQUIRED (servers) / OPTIONAL (clients) | Absolute URI |
-| Endpoint | `description` | OPTIONAL | String description |
-| Endpoint | `tags` | OPTIONAL | Array of strings matching `^[a-z0-9]{1,64}$` |
+| Scope     | Field          | Requirement                             | Type / Constraint                                                           |
+| --------- | -------------- | --------------------------------------- | --------------------------------------------------------------------------- |
+| Top-level | `iat`          | REQUIRED                                | NumericDate (seconds since Unix epoch)                                      |
+| Top-level | `exp`          | REQUIRED                                | NumericDate; peers MUST reject expired metadata regardless of cache         |
+| Top-level | `iss`          | REQUIRED                                | URI identifying the Federation Operator                                     |
+| Top-level | `version`      | REQUIRED                                | SemVer string matching `^\d+\.\d+\.\d+$`                                    |
+| Top-level | `cache_ttl`    | OPTIONAL                                | Non-negative integer (seconds)                                              |
+| Top-level | `entities`     | REQUIRED                                | Non-empty array of Entity objects                                           |
+| Entity    | `entity_id`    | REQUIRED                                | Unique URI identifying the member entity                                    |
+| Entity    | `organization` | OPTIONAL                                | Human-readable organization name                                            |
+| Entity    | `issuers`      | REQUIRED                                | Array of `{ "x509certificate": "<PEM wrapped at 64 chars>" }`               |
+| Entity    | `servers`      | OPTIONAL                                | Array of Server Endpoint objects                                            |
+| Entity    | `clients`      | OPTIONAL                                | Array of Client Endpoint objects                                            |
+| Endpoint  | `pins`         | REQUIRED                                | Non-empty array of `{ "alg": "sha256", "digest": "<Base64 SPKI SHA-256>" }` |
+| Endpoint  | `base_uri`     | REQUIRED (servers) / OPTIONAL (clients) | Absolute URI                                                                |
+| Endpoint  | `description`  | OPTIONAL                                | String description                                                          |
+| Endpoint  | `tags`         | OPTIONAL                                | Array of strings matching `^[a-z0-9]{1,64}$`                                |
 
 ## 5. Security & IANA Considerations (Sections 9-10)
 
