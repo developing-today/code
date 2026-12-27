@@ -54,9 +54,9 @@ async function fixture(t) {
   const core = unit => cores.get(unit);
   const actor = unit => actors.get(unit);
   let host, nonce = 0;
-  const restart = async (afterApply = () => {}) => {
+  const restart = async (afterApply = () => {}, now = Date.now) => {
     if (host) for (const unit of units) actors.set(unit, new CurrencyLedger(actor(unit).ctx, env));
-    host = cycleContracts(storage, { ledger: actor, afterApply });
+    host = cycleContracts(storage, { ledger: actor, afterApply, now });
     env.CYCLE = host.decisions;
     for (const unit of units) await actor(unit).open(unit);
   };
@@ -85,8 +85,9 @@ async function fixture(t) {
     assert.equal(host.book.head(id).status, "armed");
     return id;
   }
-  async function order(id, party, action = "execute") {
-    const record = host.book.command(id, { actor: direct(party.id), action, nonce: "order-" + ++nonce });
+  async function order(id, party, action = "execute", valid_until) {
+    const record = host.book.command(id, { actor: direct(party.id), action, nonce: "order-" + ++nonce,
+      ...(valid_until !== undefined && { valid_until }) });
     const signed = { record, signature: await sign(party.key, "contract-order", record) };
     if (record.prior) signed.receipt = await sign(party.key, "contract-receipt", host.book.results(id));
     return signed;
@@ -95,13 +96,15 @@ async function fixture(t) {
   const balances = () => Promise.all(units.map(unit =>
     Promise.all([a, b, c].map(async party => (await core(unit).account(party.id)).available))));
   const tips = () => units.map(unit => actor(unit).tip());
-  async function checkCycle(id, ops, signers) {
+  async function checkCycle(id, ops, signers, position = 0, length = 1) {
     const { book, decisions } = host;
     const events = book.history(id).filter(event => ["settled", "advanced"].includes(event.type));
-    assert.equal(events.length, 1);
-    const event = events[0].detail;
+    assert.equal(events.length, length);
+    const event = events[position].detail;
+    assert.equal(event.stage, position);
+    const command = event.submissions[0].record;
     const cycle = event.inputs.transaction;
-    assert.equal(cycle, commitment("cycle", { contract: id, order: event.order, position: 0, attempt: 1 }));
+    assert.equal(cycle, commitment("cycle", { contract: id, order: event.order, position, attempt: 1 }));
     const decision = decisions.decision(cycle);
     assert.equal(decision.contract, id);
     assert.equal(decision.digest, event.output);
@@ -129,14 +132,18 @@ async function fixture(t) {
       const { record } = JSON.parse(text);
       assert.equal(record.cycle, cycle);
       assert.equal(record.digest, commitment("outputs", proof.record));
-      assert.deepEqual(record.contract, { id, order: event.order, epoch: event.submissions[0].record.epoch,
-        action: "execute", attempt: 1, position: 0, actors: signers.map(p => direct(p.id)), unbounded: false });
+      assert.deepEqual(record.contract, { id, order: event.order, epoch: command.epoch + position - command.index,
+        action: position ? "continue" : "execute", attempt: 1, position,
+        actors: signers.map(p => direct(p.id)), unbounded: false });
       assert.equal(record.policy.class, "B");
       assert.deepEqual(record.bundle, tx.bundle);
       assert.deepEqual(record.postings, tx.outputs);
       assert.deepEqual(record.legs, local.map(({ conditions, ...op }) => ({ ...op, recipient: direct(op.to) })));
       assert.equal(text.includes(conditions), false);
-      for (const share of event.submissions) assert.equal(text.includes(share.signature), false);
+      for (const share of event.submissions) {
+        assert.equal(text.includes(share.signature), false);
+        if (share.receipt) assert.equal(text.includes(share.receipt), false);
+      }
     }
     return decision;
   }
@@ -299,4 +306,41 @@ test("#32579 a signed ordinary intent cannot occupy either side of a reserved cy
   }
   assert.deepEqual(await balances(), before);
   assert.deepEqual(tips(), initial);
+});
+
+test("#32579 renewed per-unit continue signs the first result once and authenticates both remaining stages", async t => {
+  const { a, b, c, x, y, z, ring, host, create, restart, order, balances, checkCycle } = await fixture(t);
+  let at = Date.now();
+  const now = () => at;
+  await restart(() => { throw Error("interrupt first delivery"); }, now);
+  const reverse = [pay(b, a, "11"), pay(c, b, "5", red), pay(a, c, "9", blue)];
+  const id = await create({ stages: [{ ops: ring }, { ops: reverse }, { ops: ring }] });
+  const initial = await Promise.all([x, y].map(p => order(id, p, "execute", at + 1)));
+  await assert.rejects(host().book.submit(initial), /interrupt first delivery/);
+  at++;
+  await restart(undefined, now);
+  const { book, recover, decisions } = host();
+  // Delivery is irrevocable. The expired approval can no longer drive
+  // step two, even though step one's signed movements must be recovered.
+  await assert.rejects(recover(id), /inactive-contract/);
+  assert.deepEqual(decisions.pending(id), []);
+  assert.deepEqual(await balances(), after);
+  const prior = book.results(id);
+  assert.equal(prior.index, 1);
+  assert.equal(prior.outputs.length, 1);
+  assert.deepEqual(book.head(id).counters, { ...counts, attempts: 1 });
+  const fresh = await Promise.all([y, z].map(p => order(id, p, "continue")));
+  for (const share of fresh) {
+    assert.equal(share.record.prior, commitment("contract-receipt", prior));
+    assert.ok(share.receipt);
+  }
+  await book.submit(fresh);
+  assert.deepEqual(await balances(), after);
+  const events = book.history(id).filter(e => ["advanced", "settled"].includes(e.type));
+  assert.deepEqual(events.map(e => e.detail.submissions), [initial, fresh, fresh]);
+  assert.deepEqual(book.head(id).outputs, events.map(e => e.detail.output));
+  const first = await checkCycle(id, ring, [x, y], 0, 3);
+  const second = await checkCycle(id, reverse, [y, z], 1, 3);
+  const third = await checkCycle(id, ring, [y, z], 2, 3);
+  assert.equal(new Set([first.id, second.id, third.id]).size, 3);
 });
