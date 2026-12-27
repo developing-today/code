@@ -240,3 +240,24 @@ test("a confirmed provider reversal blocks delivery across an interrupted unwind
     [target.tx_id, row.funding, row.settlement, reversed.reversal_tx_id]);
   await unchanged(currency, buyer, owner);
 });
+
+test("a lost acknowledgment after refund resumes once and the delivery stop also covers reads", async t => {
+  const { id, target, env, host, escrow, buyer, delivery, deliver, ledger, chargeback, reopen } = await checkout(t, false);
+  const { record } = await deliver("first");
+  assert.ok(await delivery.read(record.proof, buyer.id));
+  chargeback();
+  const unwind = escrow.unwind;
+  env.MARKET_ESCROW = { ...escrow, async unwind(...args) {
+    env.MARKET_ESCROW = escrow;
+    await assert.rejects(delivery.read(record.proof, buyer.id));
+    await unwind(...args);
+    throw Error("lost refund acknowledgment");
+  } };
+  await assert.rejects(host.service.refresh(target.purchase_id), /lost refund acknowledgment/);
+  assert.equal((await ledger.account("escrow")).held, "0");
+  const cold = await reopen();
+  assert.equal((await cold.host.service.refresh(target.purchase_id)).status, "reversed");
+  const outcome = (await cold.escrow.verifyPool(ledger.unit)).order(id);
+  assert.deepEqual(outcome.entries.map(row => row.kind), ["hold", "refund"]);
+  assert.equal((await ledger.account("revoked")).available, "30");
+});
