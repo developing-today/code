@@ -123,6 +123,13 @@ async fn gossip_only_cursor_remove_and_revocation() -> Result<()> {
         let (ga, ra) = route(&a);
         let (gb, rb) = route(&b);
         let grant = GossipGrant::rotate(&doc, &[editor(10), editor(11)], [2;32])?;
+        // Even an outsider given the same session hint cannot subscribe
+        // to the private topic or read the classified document.
+        let outsider = endpoint(12)?.bind().await?;
+        let (gc, rc) = route(&outsider);
+        assert!(GossipPeer::join(grant.clone(), &gc, &outsider).await.is_err());
+        assert!(doc.subscribe(editor(12)).is_err());
+        rc.shutdown().await?;
         let (alice, bob) = tokio::try_join!(
             GossipPeer::join(grant.clone(), &ga, &a),
             GossipPeer::join(grant, &gb, &b),
@@ -131,11 +138,13 @@ async fn gossip_only_cursor_remove_and_revocation() -> Result<()> {
         let mut from_bob = alice.subscribe();
         assert!(alice.send(&insert(0,1,"!")?).await.is_err());
         alice.send(&spoof().encode()).await?;
+        let position = events.recv().await?;
         let Some(CollabMessage::Cursor { client_id, head: 2, anchor: 1, name: None, idle_secs: None }) =
-            cursor(&events.recv().await?) else { anyhow::bail!("invalid cursor") };
+            cursor(&position) else { anyhow::bail!("invalid cursor") };
         assert_ne!(client_id, 0);
         alice.send(&[0x92, 6, 0]).await?;
-        assert_eq!(events.recv().await?, CollabMessage::CursorRemove { client_id }.encode());
+        let removal = events.recv().await?;
+        assert_eq!(removal, CollabMessage::CursorRemove { client_id }.encode());
         bob.send(&[0x94, 4, 1, 2, 1]).await?;
         assert!(matches!(cursor(&from_bob.recv().await?), Some(CollabMessage::Cursor { client_id: id, .. }) if id != client_id));
         alice.send(&spoof().encode()).await?;
@@ -156,6 +165,12 @@ async fn gossip_only_cursor_remove_and_revocation() -> Result<()> {
         drop((alice,bob,replacement));
         ra.shutdown().await?;
         rb.shutdown().await?;
+        // Only the two synthetic, post-verification frames cross the test
+        // boundary. Never export a topic, identity, key or editor state.
+        if let Some(path) = std::env::var_os("ID_GRAPH_GOSSIP_FRAMES") {
+            let out = std::fs::File::create_new(path)?;
+            serde_json::to_writer(out, &(position, removal))?;
+        }
         Ok::<_,anyhow::Error>(())
     }).await?
 }
