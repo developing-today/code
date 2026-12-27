@@ -15,7 +15,8 @@ Declared in `app.toml` (`id = "lemming-rescue"`, `name = "Lemming Rescue"`, `ver
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/lemming-rescue-web.wasm"`
 - **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]`
-- **Host capability subscription (`wants`):** `game/Game.roc` calls `RocCap.beat_subscription(m.started and m.phase == "in_progress", 250)`, subscribing to `time.tick:250` once the hatch opens while `m.phase == "in_progress"`.
+- **Host capability subscription (`wants`):** `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and calls `RocCap.beat_subscription(m.started and m.phase == "in_progress", 250)`, subscribing to `time.tick:250` once the hatch opens while `m.phase == "in_progress"`.
+- **Living specifications:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (`time.tick:250` subscription matching `purity = "impure"` and `permissions = ["time.tick"]`); `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh`.
 - **Inline tests:** `game/Game.roc` includes 49 inline `expect` tests.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
