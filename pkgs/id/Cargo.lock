@@ -4823,6 +4823,7 @@ name = "id-caps"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "ed25519-dalek 3.0.0",
  "id-core",
  "proptest",
