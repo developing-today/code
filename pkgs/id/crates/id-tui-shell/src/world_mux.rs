@@ -228,6 +228,7 @@ const fn status_tag(status: SessionStatus) -> &'static str {
     match status {
         SessionStatus::Foreground => "FG",
         SessionStatus::Background => "BG",
+        SessionStatus::Faulted => "FLT",
         SessionStatus::Detached => "DET",
         SessionStatus::Destroyed => "END",
     }
@@ -744,6 +745,23 @@ impl ChildPaneSession {
         self.tick_count = self.tick_count.saturating_add(1);
         self.last_active_at = clock_tick;
         Ok(())
+    }
+
+    /// Move this pane to `Faulted` after a world fault (design
+    /// #21484 crash containment): the slot, rect and lease are kept,
+    /// the fault is recorded on `last_error`, and the projected
+    /// lines become the host-drawn placeholder (title, fault
+    /// reason, fault restarts used, the `Restart` action) — never
+    /// drawn by the part itself.
+    pub fn mark_faulted(&mut self, error: &str) {
+        let reason = escape_free(error);
+        self.status = SessionStatus::Faulted;
+        self.last_error = Some(reason.clone());
+        self.last_surface = None;
+        self.last_lines = sanitize_lines(&format!(
+            "{}\nfaulted: {reason}\nrestarts: {}\n[Restart]",
+            self.title, self.restart_count
+        ));
     }
 
     /// Build a [`SessionDescriptor`] for Tier 0–3 layout introspection redaction.
@@ -1294,14 +1312,18 @@ impl WorldPaneMux {
                         s.mode,
                     );
                     s.slot_id = Some(slot_id.clone());
-                    s.status = SessionStatus::Foreground;
+                    if s.status != SessionStatus::Faulted {
+                        s.status = SessionStatus::Foreground;
+                    }
                     if prev_focused_sid.as_deref() == Some(sid.as_str()) {
                         new_focused_slot = Some(slot_id.clone());
                     }
                 }
             } else if let Some(s) = self.sessions.get_mut(&sid) {
                 s.slot_id = None;
-                s.status = SessionStatus::Background;
+                if s.status != SessionStatus::Faulted {
+                    s.status = SessionStatus::Background;
+                }
                 if self.input_target == InputTarget::ChildPane(sid) {
                     self.input_target = InputTarget::Shell;
                 }
@@ -1352,7 +1374,9 @@ impl WorldPaneMux {
             clear_leaf_binding(&mut self.workspace_tree, &slot_id);
         }
         if let Some(s) = self.sessions.get_mut(session_id) {
-            s.status = SessionStatus::Background;
+            if s.status != SessionStatus::Faulted {
+                s.status = SessionStatus::Background;
+            }
             s.slot_id = None;
         }
         if self.input_target == InputTarget::ChildPane(session_id.to_owned()) {
@@ -1401,7 +1425,9 @@ impl WorldPaneMux {
                     &s.title,
                     s.mode,
                 );
-                s.status = SessionStatus::Foreground;
+                if s.status != SessionStatus::Faulted {
+                    s.status = SessionStatus::Foreground;
+                }
                 s.slot_id = Some(dest_slot.clone());
             }
         }
@@ -1472,9 +1498,17 @@ impl WorldPaneMux {
 
     /// Send bare UTF-8 bytes directly to `session_id` without appending `\n`/`\r`.
     ///
+    /// Crash containment (design #21484): a world fault on input or
+    /// on the post-input view refresh no longer propagates. The
+    /// pane is moved to `Faulted`, the fault is recorded on its
+    /// `last_error`, and this returns `Ok` — siblings and the host
+    /// are untouched. Input addressed to an already-`Faulted` pane
+    /// is dropped with `Ok` (routing falls back to the host until
+    /// the pane is restarted).
+    ///
     /// # Errors
     ///
-    /// Returns an error if `session_id` is unknown or input delivery fails.
+    /// Returns an error only if `session_id` is unknown.
     pub async fn send_input_bytes(
         &mut self,
         session_id: &str,
@@ -1494,7 +1528,78 @@ impl WorldPaneMux {
             .sessions
             .get_mut(session_id)
             .ok_or_else(|| anyhow!("unknown session `{session_id}`"))?;
-        session.send_input(bytes, pane_vp, tick).await
+        if session.status == SessionStatus::Faulted {
+            return Ok(());
+        }
+        match session.send_input(bytes, pane_vp, tick).await {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                session.mark_faulted(&err.to_string());
+                Ok(())
+            }
+        }
+    }
+
+    /// Restart a `Faulted` pane (design #21484): reopen its world
+    /// by name through the hub — the same rebuild path a fresh
+    /// launch takes — and remount the slot with its lease replaced.
+    /// `restart_count` counts these fault restarts only; layout,
+    /// page and breakpoint changes never increment it. A restart
+    /// whose first refresh faults again returns the pane to
+    /// `Faulted` and still returns `Ok` (the fault is contained).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `session_id` is unknown, the pane is not
+    /// `Faulted`, or the world cannot be reopened.
+    pub async fn restart_faulted_pane(
+        &mut self,
+        session_id: &str,
+        viewport: (u16, u16),
+    ) -> anyhow::Result<()> {
+        let (world_name, app_id, slot_id) = {
+            let session = self
+                .sessions
+                .get(session_id)
+                .ok_or_else(|| anyhow!("unknown session `{session_id}`"))?;
+            if session.status != SessionStatus::Faulted {
+                bail!("session `{session_id}` is not faulted");
+            }
+            (
+                session.world_name.clone(),
+                session.app_id.clone(),
+                session.slot_id.clone(),
+            )
+        };
+        let wasm_bytes = self.catalog.load_wasm(&app_id)?;
+        let _ = self.hub.close(&world_name).await;
+        self.opener.closed(&world_name);
+        let (lease, capability) = self
+            .spawn_installed_world(&world_name, &app_id, wasm_bytes)
+            .await?;
+        let pane_vp = slot_id
+            .as_deref()
+            .map_or(viewport, |slot_id| self.slot_viewport(slot_id, viewport));
+        self.clock_tick = self.clock_tick.saturating_add(1);
+        let tick = self.clock_tick;
+        let session = self
+            .sessions
+            .get_mut(session_id)
+            .ok_or_else(|| anyhow!("unknown session `{session_id}`"))?;
+        session.lease = lease;
+        session.capability = capability;
+        session.restart_count = session.restart_count.saturating_add(1);
+        session.last_sequence = 0;
+        session.last_error = None;
+        session.status = if session.slot_id.is_some() {
+            SessionStatus::Foreground
+        } else {
+            SessionStatus::Background
+        };
+        if let Err(err) = session.refresh_view(pane_vp, tick).await {
+            session.mark_faulted(&err.to_string());
+        }
+        Ok(())
     }
 
     /// Send bare UTF-8 text (without appending `\n` or `\r`) to `session_id`.
@@ -1578,7 +1683,9 @@ impl WorldPaneMux {
     /// page switches while preserving `slot_id`, `WorldLease`, and `restart_count == 0`.
     pub fn sync_page_visibility(&mut self, explore_graph_visible: bool) {
         for session in self.sessions.values_mut() {
-            if session.slot_id.is_some() {
+            // A faulted pane keeps its status across page switches
+            // (design #21484): visibility sync must not resurrect it.
+            if session.slot_id.is_some() && session.status != SessionStatus::Faulted {
                 session.status = if explore_graph_visible {
                     SessionStatus::Foreground
                 } else {
@@ -1842,7 +1949,9 @@ impl WorldPaneMux {
             .filter(|sid| exclude != Some(sid.as_str()) && self.sessions.contains_key(sid));
         if let Some(sid) = prev {
             if let Some(s) = self.sessions.get_mut(&sid) {
-                s.status = SessionStatus::Background;
+                if s.status != SessionStatus::Faulted {
+                    s.status = SessionStatus::Background;
+                }
                 s.slot_id = None;
             }
             if self.input_target == InputTarget::ChildPane(sid) {
