@@ -1283,6 +1283,7 @@ mod tests {
             .unwrap_err()
             .contains("needs a recorded follow_up")
         );
+
     }
 
     #[test]
