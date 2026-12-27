@@ -34,12 +34,20 @@ The game runs on `roc-world`, in the browser (`roc-web-wasm`) and in the termina
 
 ```sh
 nix develop ./pkgs/id --command roc test pkgs/id/apps/quiet-march/game/main.roc
-node pkgs/id/apps/quiet-march/test-web.mjs   # after bash pkgs/id/apps/quiet-march/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/quiet-march/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/quiet-march/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/quiet-march/stdio/build.sh
+node pkgs/id/apps/quiet-march/test-web.mjs
 ```
 
 ## Manifest & Platforms
 
 - **Manifest:** `pkgs/id/apps/quiet-march/app.toml` (`id = "quiet-march"`, `name = "Quiet March"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`, `[program] kind = "roc-world"` with `source = "program/"`, `[interfaces.web] mode = "adapter"` at `route = "/quiet-march"`)
 - **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "screen"`, `line_mode = true`, `wasm_bundle = "web/quiet-march-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc` `wants = |_m| "{}"`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`game/Game.roc:573` returns `wants = |_m| "{}"`)
 - **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `game/Game.roc` (20 `expect` checks via `roc test pkgs/id/apps/quiet-march/game/main.roc`)
+## Host ABI & Platform Contracts
+
+- **Core entrypoint & purity:** `game/Game.roc` exports `Game.program` with `wants = |_m| "{}"` (`game/Game.roc:573`), matching `app.toml` (`purity = "pure"`, `permissions = []`).
+- **Host adapters & builds:** `program/main.roc` (`roc-world`) and `web/main.roc` (`roc-web-wasm`, bundle `web/quiet-march-web.wasm`) bind `Game.program`; `stdio/main.roc` (`roc-stdio`) binds `Inspect.stdio(Game.program)` via `id-midway-kit`. `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
+- **Web & text-protocol routing:** `[interfaces.web]` declares `mode = "adapter"` at `route = "/quiet-march"`, and the remaining declared adapters (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) serve the same deterministic `screen` surface (`line_mode = true`).
