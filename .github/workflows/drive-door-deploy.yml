@@ -10,7 +10,6 @@ on:
     paths:
       - "pkgs/fleet/drive-door/**"
       - ".github/workflows/drive-door-deploy.yml"
-  workflow_dispatch: {}
 
 permissions:
   contents: write

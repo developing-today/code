@@ -94,16 +94,18 @@ fn arb_kind() -> impl Strategy<Value = BlobLineageKind> {
             max_decode_bytes: max,
         }),
         prop_oneof![Just("en"), Just("es")].prop_map(|language| BlobLineageKind::CaptionFor {
-            language: language.to_owned(),
+            language: language.to_string(),
         }),
     ]
 }
 
 fn arb_edge() -> impl Strategy<Value = BlobLineageEdge> {
-    (arb_content_id(), arb_content_id(), arb_kind()).prop_map(|(from, to, kind)| BlobLineageEdge {
-        from: EnvelopeId::from_content_id(from),
-        to: EnvelopeId::from_content_id(to),
-        kind,
+    (arb_content_id(), arb_content_id(), arb_kind()).prop_map(|(from, to, kind)| {
+        BlobLineageEdge {
+            from: EnvelopeId::from_content_id(from),
+            to: EnvelopeId::from_content_id(to),
+            kind,
+        }
     })
 }
 

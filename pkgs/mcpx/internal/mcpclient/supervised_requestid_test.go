@@ -104,27 +104,6 @@ func TestSupervisorTracksChildRequestIDsAcrossOutputChunks(t *testing.T) {
 	}
 }
 
-// terminateWhenDetached retries TerminateSupervisorSocket only while the
-// supervisor is still processing the async detach of the attachment the test
-// just closed. Close returns as soon as the client socket closes, while the
-// supervisor clears the attachment from its pumpStdin goroutine, and
-// handleTerminate deliberately refuses during that window. A non-refusal
-// error or a refusal past the deadline is still fatal, so a supervisor
-// genuinely stuck attached fails the test instead of being retried away.
-func terminateWhenDetached(sock string) error {
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		err := TerminateSupervisorSocket(sock)
-		if err == nil {
-			return nil
-		}
-		if !IsSupervisorRefusal(err) || !time.Now().Before(deadline) {
-			return err
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
 func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 	// Oracle: after a server request and then a client request reach a persistent
 	// child, each successor attachment starts above both observed IDs.
@@ -135,7 +114,7 @@ func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 		runDone <- RunSupervisor(SupervisorOptions{
 			SocketPath: sock,
 			Command:    "sh",
-			Args:       []string{"-c", `printf '%s\n' '{"jsonrpc":"2.0","id":9001,"method":"sampling/createMessage"}'; while IFS= read -r line; do printf '%s\n' "$line"; done`},
+			Args:       []string{"-c", `printf '%s\n' '{"jsonrpc":"2.0","id":9001,"method":"sampling/createMessage"}'; exec cat`},
 		})
 	}()
 	defer func() {
@@ -147,7 +126,7 @@ func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 			return
 		default:
 		}
-		if err := terminateWhenDetached(sock); err != nil {
+		if err := TerminateSupervisorSocket(sock); err != nil {
 			t.Errorf("terminate supervisor: %v", err)
 		}
 		select {
@@ -160,7 +139,7 @@ func TestSupervisorPreservesRequestIDBaseAcrossAttachments(t *testing.T) {
 		}
 	}()
 
-	opts := SupervisedOptions{Name: "test", StateDir: dir, Command: "sh", Args: []string{"-c", `printf '%s\n' '{"jsonrpc":"2.0","id":9001,"method":"sampling/createMessage"}'; while IFS= read -r line; do printf '%s\n' "$line"; done`}}
+	opts := SupervisedOptions{Name: "test", StateDir: dir, Command: "sh", Args: []string{"-c", `printf '%s\n' '{"jsonrpc":"2.0","id":9001,"method":"sampling/createMessage"}'; exec cat`}}
 	attach := func() *SupervisedTransport {
 		t.Helper()
 		deadline := time.Now().Add(3 * time.Second)

@@ -1,4 +1,4 @@
-use idp_provider::rustc_emit_verifier::{EmitRule, parse_dep_info, verify_build_graph};
+use idp_provider::rustc_emit_verifier::{parse_dep_info, verify_build_graph, EmitRule};
 
 fn rules(findings: &[idp_provider::rustc_emit_verifier::EmitFinding]) -> Vec<EmitRule> {
     findings.iter().map(|f| f.rule).collect()

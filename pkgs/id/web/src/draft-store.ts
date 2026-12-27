@@ -16,10 +16,6 @@
  *   record in the adapter's `drafts` namespace. Every write is a
  *   single `commitBatch` under a fresh operation ID, so a retried
  *   write dedupes through the port contract instead of duplicating.
- * - Quota rescue (#26291): when a save is rejected for storage
- *   quota, older drafts are evicted oldest-first and the save is
- *   retried, so a full store loses superseded drafts before it can
- *   lose the newest one.
  * - `draftSyncDecision`: the store layer's sync rule. A draft may be
  *   pushed through the normal `/api/save` path only when the server
  *   version it was written against is still the current version;
@@ -66,17 +62,10 @@ export function parseDraft(raw: string | undefined): DraftRecord | null {
   } catch {
     return null;
   }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  if (typeof value !== "object" || value === null) return null;
   const record = value as Record<string, unknown>;
   if (typeof record.name !== "string" || typeof record.baseHash !== "string") return null;
-  if (
-    typeof record.updatedAt !== "number" ||
-    !Number.isFinite(record.updatedAt) ||
-    record.updatedAt < 0 ||
-    !("doc" in record)
-  ) {
-    return null;
-  }
+  if (typeof record.updatedAt !== "number" || !("doc" in record)) return null;
   return {
     name: record.name,
     baseHash: record.baseHash,
@@ -139,64 +128,18 @@ export async function restoreOfflineDraftState(options: RestoreDraftUiOptions): 
   return { decision, restored: true, draft };
 }
 
-/**
- * True when a store failure is a storage-quota rejection (#26291).
- * IndexedDB surfaces quota as a `QuotaExceededError` DOMException
- * (legacy code 22); other adapters may only carry it in the message.
- */
-export function isQuotaExceededError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  const candidate = error as { name?: unknown; code?: unknown; message?: unknown };
-  if (candidate.name === "QuotaExceededError" || candidate.code === 22) return true;
-  return typeof candidate.message === "string" && /quota/i.test(candidate.message);
-}
-
-export interface DraftStoreOptions {
-  /**
-   * Non-blocking notice that quota eviction dropped older drafts to
-   * make room for a save (#26291). Called once if drafts were removed,
-   * in eviction order, even if the newest draft still could not be saved.
-   */
-  onQuotaEviction?: (evictedNames: string[], latestSaved: boolean) => void;
-}
-
-/** Tell the editor what happened without exposing document names or contents. */
-export function showDraftQuotaNotice(doc: Document, evictedCount: number, latestSaved: boolean): void {
-  if (evictedCount < 1 || !doc.body) return;
-  let notice = doc.querySelector<HTMLElement>("[data-id-draft-quota-notice]");
-  if (!notice) {
-    notice = doc.createElement("p");
-    notice.dataset.idDraftQuotaNotice = "";
-    notice.setAttribute("role", "status");
-    notice.setAttribute("aria-live", "polite");
-    notice.className = "alert alert-warning";
-    doc.body.prepend(notice);
-  }
-  const removed =
-    evictedCount === 1
-      ? "This browser removed 1 older local draft."
-      : "This browser removed " + evictedCount + " older local drafts.";
-  notice.textContent =
-    removed +
-    (latestSaved
-      ? " Your latest draft was saved on this device."
-      : " Your latest draft could not be saved on this device.");
-}
-
 export class DraftStore {
   private readonly port: RecordStorePort;
-  private readonly options: DraftStoreOptions;
   private opCounter = 0;
 
-  constructor(port: RecordStorePort, options: DraftStoreOptions = {}) {
+  constructor(port: RecordStorePort) {
     this.port = port;
-    this.options = options;
   }
 
   /** Open the production store: the IndexedDB adapter, `drafts` namespace. */
-  static async open(options: DraftStoreOptions = {}): Promise<DraftStore> {
+  static async open(): Promise<DraftStore> {
     const store = await IndexedDbStore.open(DRAFT_DB_NAME, [DRAFT_NAMESPACE]);
-    return new DraftStore(store, options);
+    return new DraftStore(store);
   }
 
   private opId(kind: string, name: string, at: number): string {
@@ -207,59 +150,10 @@ export class DraftStore {
   /** Persist (or replace) the draft for `name` in one atomic batch. */
   async saveDraft(name: string, baseHash: string, doc: unknown, now = Date.now()): Promise<DraftRecord> {
     const record: DraftRecord = { name, baseHash, doc, updatedAt: now };
-    const write: StoreWrite = { namespace: DRAFT_NAMESPACE, id: name, value: JSON.stringify(record) };
-    try {
-      await this.port.commitBatch(this.opId("save", name, now), [write]);
-      return record;
-    } catch (error) {
-      if (!isQuotaExceededError(error)) throw error;
-      return this.saveWithQuotaEviction(name, write, record, now, error);
-    }
-  }
-
-  /**
-   * Quota rescue (#26291): a full store must never lose the newest
-   * draft to older, superseded ones. Evict other drafts oldest-first
-   * (by `updatedAt`), retrying the save after each eviction, and stop
-   * as soon as the save lands. The draft being saved is never a
-   * victim. When nothing is left to evict and the save still fails,
-   * the original quota error propagates — the store stays best-effort
-   * and callers already treat a rejected save as logged-and-skipped.
-   */
-  private async saveWithQuotaEviction(
-    name: string,
-    write: StoreWrite,
-    record: DraftRecord,
-    now: number,
-    originalError: unknown,
-  ): Promise<DraftRecord> {
-    const victims = (await this.listDrafts())
-      .filter((draft) => draft.name !== name)
-      .sort((a, b) => a.updatedAt - b.updatedAt || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    const evicted: string[] = [];
-    let latestSaved = false;
-    try {
-      for (const victim of victims) {
-        await this.clearDraft(victim.name, now);
-        evicted.push(victim.name);
-        try {
-          await this.port.commitBatch(this.opId("save", name, now), [write]);
-          latestSaved = true;
-          return record;
-        } catch (error) {
-          if (!isQuotaExceededError(error)) throw error;
-        }
-      }
-      throw originalError;
-    } finally {
-      if (evicted.length > 0) {
-        try {
-          this.options.onQuotaEviction?.(evicted, latestSaved);
-        } catch {
-          // A presentation failure cannot change the storage outcome.
-        }
-      }
-    }
+    await this.port.commitBatch(this.opId("save", name, now), [
+      { namespace: DRAFT_NAMESPACE, id: name, value: JSON.stringify(record) },
+    ]);
+    return record;
   }
 
   /** Read the draft for `name`; null when absent or malformed. */

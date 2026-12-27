@@ -7,12 +7,6 @@
 - **Dedupe evidence**: Checked GitHub issues (`recovery OR shamir OR social-recovery OR guardian id`, `id-directory OR keyset OR seitan OR petname`, closed `#2380`, `#2381`, `#2382`, `#2060`, `#11759`, open `#13710`, `#7938`) and `pkgs/id/crates/id-directory/src/` (`recovery.rs`, `keyset_file.rs`).
 - **Producer verification**: `compiled_by_producer: false` (`statically_audited_only`).
 
-> **Status update (`295cb6898d`, 2026-12-27):** Core `id-store` fork-recovery and multi-device delegation modules tracked in this triage file have landed in `pkgs/id/`:
->
-> - **Packet I1-C (`IDEA-0126`, `#22190`, fork recovery freeze/removal/re-enrolment):** `pkgs/id/crates/id-store/src/fork_recovery.rs` (422 lines; `ForkProof`, `ChainState`, `ApplyDecision`, `event_decision`, `is_frozen`, `ManagerRemoval`, `Reenrolment`, `RecoveryStep`, `ReenrolmentError`, `ForkRecovery`, `record_removal`, `record_reenrolment`). Full multi-step recovery lifecycle conformance fixtures (`IDEA-0147`) and repeatable lost-laptop drills (`IDEA-0632`) remain open.
-> - **Multi-device delegations (`IDEA-0137`, `#22201`, signed `device.add` / `device.revoke`):** `pkgs/id/crates/id-store/src/device_delegations.rs` (432 lines; `DeviceDelegationKind`, `DeviceDelegation`, `add`, `revoke`, `is_account_signed`, `DelegationOutcome`, `DeviceSet`, `apply`, `is_authorised`, `device_count`, `remove_account`).
-> - **Remaining scope:** Packets **I1-A** (`IDEA-0638`, `IDEA-0120` KERI pre-rotation & CONIKS head consistency) and **I1-B** (`IDEA-0130`, `IDEA-0153` recovery-code commitments & threshold-objection cancellation) remain open, and the corrupted trailing indented duplicate accounting table from the initial export has been removed.
-
 ## 1. Entry Accounting Table (12 Entries)
 
 | Entry ID    | Tier | Disposition                                       | Target Packet / Existing Issue / Reason                                                                                                                                                 |

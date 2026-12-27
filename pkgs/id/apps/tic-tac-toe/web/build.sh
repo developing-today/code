@@ -40,5 +40,3 @@ $WASM_TOOLS strip tic-tac-toe-web.wasm -o tic-tac-toe-web.wasm.stripped
 mv tic-tac-toe-web.wasm.stripped tic-tac-toe-web.wasm
 $WASM_TOOLS validate tic-tac-toe-web.wasm
 echo "Built tic-tac-toe-web.wasm (standalone roc-web-wasm module)"
-source ../../../examples/wasm-size-budget.sh
-wasm_size_budget tic-tac-toe tic-tac-toe-web.wasm

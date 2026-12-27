@@ -1,4 +1,4 @@
-use idp_provider::toml_conformance_lint::{TomlRule, lint_toml};
+use idp_provider::toml_conformance_lint::{lint_toml, TomlRule};
 
 fn rules(doc: &str) -> Vec<TomlRule> {
     lint_toml(doc).iter().map(|f| f.rule).collect()

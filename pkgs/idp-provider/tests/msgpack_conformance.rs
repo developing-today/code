@@ -1,6 +1,6 @@
 use idp_provider::msgpack_conformance::{
-    Family, MAX_NANOS, MsgpackError, Timestamp, decode_bytes_header, decode_int, encode_int,
-    encode_uint, expect_family,
+    decode_bytes_header, decode_int, encode_int, encode_uint, expect_family, Family, MsgpackError,
+    Timestamp, MAX_NANOS,
 };
 
 #[test]

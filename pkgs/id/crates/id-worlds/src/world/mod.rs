@@ -47,7 +47,6 @@ mod metrics;
 pub mod native_handoff;
 pub mod overload;
 mod provider_broker;
-mod release_change;
 mod replica;
 mod replication;
 mod replication_receiver;
@@ -57,15 +56,12 @@ pub mod spill_gate;
 pub mod spill_pool;
 mod upgrade;
 mod util;
-mod ws_client;
 
 #[cfg(test)]
 mod tests;
 
 #[cfg(test)]
 mod admission_lock_tests;
-#[cfg(test)]
-mod charter_tests;
 #[cfg(test)]
 mod governance_grant_tests;
 
@@ -103,13 +99,12 @@ pub use id_caps::portal::{PortalGrantState, PortalGrants, PortalRefusal};
 pub use journal::{
     CoordinatorJournalEntry, JOURNAL_VERSION, JOURNAL_VERSION_ADMISSION_LOCKS,
     JOURNAL_VERSION_APPEND_STAMP, JOURNAL_VERSION_BLOB, JOURNAL_VERSION_CHAT_REFUSAL,
-    JOURNAL_VERSION_CHECKPOINT_PARTS, JOURNAL_VERSION_CONSTITUTION,
-    JOURNAL_VERSION_EXECUTION_PROFILE, JOURNAL_VERSION_GOVERNANCE_GRANTS,
-    JOURNAL_VERSION_HTTP_FETCH_CAPTURE, JOURNAL_VERSION_HTTP_FETCH_SOURCES,
-    JOURNAL_VERSION_INSTALL_POLICY, JOURNAL_VERSION_JOIN_TIMES, JOURNAL_VERSION_KV,
-    JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MEMBERSHIP, JOURNAL_VERSION_MIRROR_RECEIPT,
-    JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE, JOURNAL_VERSION_PORTALS,
-    JOURNAL_VERSION_PRESENTATION_POLICY, JOURNAL_VERSION_PROGRAM_BUNDLE,
+    JOURNAL_VERSION_CHECKPOINT_PARTS, JOURNAL_VERSION_EXECUTION_PROFILE,
+    JOURNAL_VERSION_GOVERNANCE_GRANTS, JOURNAL_VERSION_HTTP_FETCH_CAPTURE,
+    JOURNAL_VERSION_HTTP_FETCH_SOURCES, JOURNAL_VERSION_INSTALL_POLICY, JOURNAL_VERSION_JOIN_TIMES,
+    JOURNAL_VERSION_KV, JOURNAL_VERSION_LEASE_POSITION, JOURNAL_VERSION_MEMBERSHIP,
+    JOURNAL_VERSION_MIRROR_RECEIPT, JOURNAL_VERSION_NOTIFY, JOURNAL_VERSION_OPEN_PRESENCE,
+    JOURNAL_VERSION_PORTALS, JOURNAL_VERSION_PRESENTATION_POLICY, JOURNAL_VERSION_PROGRAM_BUNDLE,
     JOURNAL_VERSION_PROGRAM_UPGRADE, JOURNAL_VERSION_REGION_HANDOFF,
     JOURNAL_VERSION_SAFETY_RECORDS, JOURNAL_VERSION_SCHEDULE_RECURRENCE,
     JOURNAL_VERSION_SIGNED_PLAY, JOURNAL_VERSION_TEMPLATE_ROLES, JOURNAL_VERSION_WORLD_BUDGET,
@@ -118,9 +113,8 @@ pub use journal::{
     TrustDecision, WorldJournal, journal_version_required_by,
 };
 pub use metrics::{
-    HistogramSnapshot, HostCapacitySnapshot, MemoryBudgetSnapshot, MetricsSnapshot,
-    OutboundSnapshot, RegionWrites, SendTicket, SessionQueueMetrics, WorldMetrics,
-    WriteLocalitySnapshot,
+    HistogramSnapshot, HostCapacitySnapshot, MetricsSnapshot, OutboundSnapshot, RegionWrites,
+    SendTicket, SessionQueueMetrics, WorldMetrics, WriteLocalitySnapshot,
 };
 pub use native_handoff::{
     HandoffFrame, HandoffRefusal, NativeHandoffPeer, NativeLink, NativeListener,
@@ -132,17 +126,10 @@ pub use overload::{
     OverloadSignal,
 };
 pub(crate) use provider_broker::{BeginRequest, ProviderBroker};
-pub use release_change::{
-    ActivationRecord, DowngradePlan, DowngradeRefusal, ReleaseChange, ReleaseId,
-    classify_release_change, plan_downgrade,
-};
 pub use replica::{
-    PROMOTION_POLICY_NEVER_PROMOTE, PromotionPolicy, ReplicaCursor, ReplicaFreshness, ReplicaLag,
-    ReplicaLagState, ReplicaRestore, ReplicaStaleness, ReplicaStatus, WriterHead,
-    inspect_replica_cursor, parse_replica_journal, restore_replica_entries,
-    restore_replica_entries_with_runtime, restore_replica_journal,
-    restore_replica_journal_with_runtime, serve_replica, serve_replica_with_admission,
-    serve_replica_with_status,
+    ReplicaCursor, ReplicaFreshness, ReplicaRestore, parse_replica_journal,
+    restore_replica_entries, restore_replica_entries_with_runtime, restore_replica_journal,
+    restore_replica_journal_with_runtime, serve_replica,
 };
 pub use replication::{
     AcceptedFrame, MAX_REPLICATION_FRAME_BYTES, MAX_REPLICATION_PAYLOAD_BYTES, REPLICATION_DOMAIN,
@@ -1576,10 +1563,6 @@ pub struct RestoredWorld {
     /// Inputs committed after the install or checkpoint, in order, to replay
     /// through it.
     pub replay: Vec<WorldEvent>,
-    /// Writer-recovery leaves synthesized from open journal presence. The
-    /// durable writer-open path must append these before exposing replication;
-    /// replica restore leaves this empty and preserves journaled presence.
-    pub recovery_events: Vec<WorldEvent>,
     /// Live presence reconstructed from journaled `players` events. Writer
     /// restore clears it after synthesizing the process-restart leaves;
     /// replica restore retains it at the verified cursor.

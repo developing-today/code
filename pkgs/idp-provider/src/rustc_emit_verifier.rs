@@ -141,7 +141,9 @@ pub fn verify_build_graph(
                 if !produced.iter().any(|p| *p == expected) {
                     out.push(finding(
                         EmitRule::MissingArtifact,
-                        format!("--emit {kind} requested but dep-info produces no {expected}"),
+                        format!(
+                            "--emit {kind} requested but dep-info produces no {expected}"
+                        ),
                     ));
                 }
             }

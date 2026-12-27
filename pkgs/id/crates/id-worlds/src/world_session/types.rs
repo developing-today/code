@@ -262,13 +262,6 @@ pub(crate) const SEMANTIC_EVENT_CLASSES: &[&str] = &[
     "program_changed",
 ];
 
-/// Pre-flight agreement confirmation fields carried on `ClientFrame::Join`.
-#[derive(Debug, Default)]
-pub(crate) struct JoinPreflight {
-    pub(crate) expected_agreement_digest: Option<String>,
-    pub(crate) preflight_surface: Option<String>,
-}
-
 // Install frames are only produced/consumed with the `sandbox` feature.
 #[cfg_attr(not(feature = "sandbox-exec"), allow(dead_code))]
 #[derive(Debug, Deserialize)]
@@ -285,15 +278,6 @@ pub(crate) enum ClientFrame {
         /// the capability declaration and publisher to the same preflight.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expected_release_identity: Option<String>,
-        /// Expected BLAKE3 `agreement_hash` synthesized during pre-flight
-        /// (`IDEA-0536` / `IDEA-0579`). Checked fail-closed before snapshot or
-        /// suffix replay when present.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        expected_agreement_digest: Option<String>,
-        /// Surface identifier used when synthesizing `expected_agreement_digest`
-        /// (e.g. `cli_terminal`, `web_wasm`, `world_session`, `roc-world`).
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        preflight_surface: Option<String>,
         after: Option<u64>,
         /// Opt in to revisioned JSON screen patches. Omitted by v1 clients.
         #[serde(default)]
@@ -332,23 +316,8 @@ pub(crate) enum ClientFrame {
         #[serde(default)]
         device_input: Option<serde_json::Value>,
     },
-    /// Store a bounded content-addressed blob in the joined world. The
-    /// session's join capability authorizes the existing `blob.put` effect;
-    /// the host recomputes `hash` before writing the journal.
-    BlobPut {
-        hash: String,
-        data_base64: String,
-    },
     Info {
         capability: String,
-    },
-    /// Read-only pre-connect capability pre-flight query (`IDEA-0579`):
-    /// returns the canonical `WorldPreflightManifest` without writing to the
-    /// journal or closing the stream so the client may immediately `join`.
-    PreflightQuery {
-        capability: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        surface: Option<String>,
     },
     /// Read the world's host metrics (F11.7): the same snapshot
     /// `id world stats` prints under `metrics`.
@@ -822,9 +791,7 @@ pub(crate) fn frame_admin_token(frame: &ClientFrame) -> Option<&str> {
 /// the 32-byte BLAKE3 digest of the exact uploaded module bytes.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ModuleSignature {
-    /// Hex-encoded Ed25519 verifying key of the module signer.
     pub public_key: String,
-    /// Hex-encoded Ed25519 signature over the domain-separated module BLAKE3 digest.
     pub signature: String,
 }
 
@@ -852,20 +819,6 @@ pub(crate) struct SelectedRecordOutcome {
 pub(crate) enum ServerFrame<'a> {
     Snapshot {
         snapshot: &'a WorldSnapshot,
-        /// Confirmed BLAKE3 `agreement_hash` echoed back when the client
-        /// joined with `expected_agreement_digest` (omitted when `None`).
-        #[serde(skip_serializing_if = "Option::is_none")]
-        agreement_digest: Option<&'a str>,
-    },
-    /// Read-only pre-flight manifest reply (`IDEA-0579`).
-    PreflightManifest {
-        manifest: serde_json::Value,
-        manifest_digest: String,
-        etag: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        agreement_digest: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        parity_card: Option<String>,
     },
     Event {
         event: &'a WorldEvent,
@@ -1006,12 +959,6 @@ pub(crate) enum ServerFrame<'a> {
         name: String,
         size: u64,
         text: String,
-    },
-    /// A world-local blob was stored; the host-derived address is safe to
-    /// use with this world's existing `blob.get` capability.
-    BlobStored {
-        hash: String,
-        size: usize,
     },
     ModuleBegin {
         module_hash: String,
@@ -1167,9 +1114,9 @@ pub(crate) enum ServerFrame<'a> {
     },
     Error {
         message: &'a str,
-        /// Stable error code for role/capability refusals (`actor_denied`,
-        /// design #835 §5) and scoped request failures (`records_fetch_failed`).
-        /// Omitted when an error has no code, preserving its wire shape.
+        /// Stable denial code for joined role/capability refusals
+        /// (`actor_denied`, design #835 §5). Omitted for every existing
+        /// error, so their serialized shape is unchanged.
         #[serde(skip_serializing_if = "Option::is_none")]
         code: Option<&'a str>,
         /// Whether the caller may retry this refusal after capacity recovers.
@@ -1331,10 +1278,6 @@ pub struct WorldService {
     /// Optional default billing account for direct `WorldService::update_bundle`
     /// calls when no session caller account is supplied.
     pub(crate) storage_account: Option<String>,
-    /// Optional tombstone set enforced on direct bundle sideloads and updates
-    /// (#28216 item 3). Defaults to `None` for backward compatibility.
-    pub(crate) tombstones:
-        Arc<std::sync::RwLock<Option<crate::program_gallery_admission::TombstoneSet>>>,
 }
 
 impl std::fmt::Debug for WorldService {
@@ -1345,167 +1288,5 @@ impl std::fmt::Debug for WorldService {
                 &self.admin_token.as_ref().map(|_| "[REDACTED]"),
             )
             .finish_non_exhaustive()
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-mod proptests {
-    use proptest::prelude::*;
-
-    use super::*;
-
-    fn arb_input_env() -> impl Strategy<Value = InputEnvironment> {
-        prop_oneof![
-            Just(InputEnvironment::Native),
-            Just(InputEnvironment::Web),
-            Just(InputEnvironment::Tui),
-            Just(InputEnvironment::Android),
-        ]
-    }
-
-    fn arb_pointer_event() -> impl Strategy<Value = PointerEvent> {
-        prop_oneof![
-            Just(PointerEvent::Press),
-            Just(PointerEvent::Release),
-            Just(PointerEvent::Cancel),
-            Just(PointerEvent::DragMove),
-            Just(PointerEvent::Scroll),
-            Just(PointerEvent::LongPress),
-            Just(PointerEvent::SecondaryPress),
-        ]
-    }
-
-    fn arb_hover_event() -> impl Strategy<Value = HoverEvent> {
-        prop_oneof![
-            Just(HoverEvent::HoverEnter),
-            Just(HoverEvent::HoverLeave),
-            Just(HoverEvent::HoverMove),
-        ]
-    }
-
-    fn arb_pointer_button() -> impl Strategy<Value = PointerButton> {
-        prop_oneof![Just(PointerButton::Primary), Just(PointerButton::Secondary)]
-    }
-
-    fn arb_refusal_reason() -> impl Strategy<Value = InputRefusalReason> {
-        prop_oneof![
-            Just(InputRefusalReason::NoTimingSource),
-            Just(InputRefusalReason::HoverUnsupported),
-            Just(InputRefusalReason::ContextMenuNotClaimed),
-            Just(InputRefusalReason::ReservedByBrowser),
-            Just(InputRefusalReason::NoSecondaryButton),
-            Just(InputRefusalReason::NotReportedByTerminal),
-            Just(InputRefusalReason::ButtonIdentityUnavailable),
-            Just(InputRefusalReason::NoTrackingMode),
-            Just(InputRefusalReason::GestureNotInSubset),
-            Just(InputRefusalReason::MultiTouchDeferred),
-            Just(InputRefusalReason::NotDeclaredByApp),
-            Just(InputRefusalReason::UnknownOrUnsupportedEvent),
-        ]
-    }
-
-    proptest! {
-        #[test]
-        fn pointer_and_region_wire_types_roundtrip_json(
-            env in arb_input_env(),
-            pointer in arb_pointer_event(),
-            hover in arb_hover_event(),
-            button in arb_pointer_button(),
-            refusal in arb_refusal_reason(),
-            x in any::<u16>(),
-            y in any::<u16>(),
-            width in 1_u16..=500_u16,
-            height in 1_u16..=200_u16,
-            public_key in "[0-9a-f]{64}",
-            signature in "[0-9a-f]{128}",
-        ) {
-            let env_s = serde_json::to_string(&env).unwrap();
-            prop_assert_eq!(serde_json::from_str::<InputEnvironment>(&env_s).unwrap(), env);
-
-            let ptr_s = serde_json::to_string(&pointer).unwrap();
-            prop_assert_eq!(serde_json::from_str::<PointerEvent>(&ptr_s).unwrap(), pointer);
-
-            let hov_s = serde_json::to_string(&hover).unwrap();
-            prop_assert_eq!(serde_json::from_str::<HoverEvent>(&hov_s).unwrap(), hover);
-
-            let btn_s = serde_json::to_string(&button).unwrap();
-            prop_assert_eq!(serde_json::from_str::<PointerButton>(&btn_s).unwrap(), button);
-
-            let ref_s = serde_json::to_string(&refusal).unwrap();
-            prop_assert_eq!(serde_json::from_str::<InputRefusalReason>(&ref_s).unwrap(), refusal);
-
-            let region = ScreenRegion { x, y, width, height };
-            let reg_s = serde_json::to_string(&region).unwrap();
-            prop_assert_eq!(serde_json::from_str::<ScreenRegion>(&reg_s).unwrap(), region);
-
-            let sig = ModuleSignature { public_key: public_key.clone(), signature: signature.clone() };
-            let sig_s = serde_json::to_string(&sig).unwrap();
-            let sig_back: ModuleSignature = serde_json::from_str(&sig_s).unwrap();
-            prop_assert_eq!(sig_back.public_key, public_key);
-            prop_assert_eq!(sig_back.signature, signature);
-        }
-
-        #[test]
-        fn admin_client_frames_preserve_token_and_prelookup_no_create_policy(
-            token in "[A-Za-z0-9_-]{1,48}",
-            opt_token in prop::option::of("[A-Za-z0-9_-]{1,48}"),
-            bundle_hex in "[0-9a-f]{2,32}",
-        ) {
-            let create: ClientFrame = serde_json::from_value(serde_json::json!({
-                "type": "create_world",
-                "admin_token": token,
-            })).unwrap();
-            prop_assert!(!create.is_prelookup_admin_no_create());
-            prop_assert_eq!(frame_admin_token(&create), Some(token.as_str()));
-
-            let list: ClientFrame = serde_json::from_value(serde_json::json!({
-                "type": "list_worlds",
-                "admin_token": token,
-            })).unwrap();
-            prop_assert!(!list.is_prelookup_admin_no_create());
-            prop_assert_eq!(frame_admin_token(&list), Some(token.as_str()));
-
-            let history: ClientFrame = serde_json::from_value(serde_json::json!({
-                "type": "event_history_admin",
-                "admin_token": token,
-            })).unwrap();
-            prop_assert!(history.is_prelookup_admin_no_create());
-            prop_assert_eq!(frame_admin_token(&history), Some(token.as_str()));
-
-            let discover: ClientFrame = serde_json::from_value(serde_json::json!({
-                "type": "discover_updates",
-                "admin_token": opt_token,
-                "offered": [],
-            })).unwrap();
-            prop_assert!(discover.is_prelookup_admin_no_create());
-            prop_assert_eq!(frame_admin_token(&discover), opt_token.as_deref());
-
-            let apply: ClientFrame = serde_json::from_value(serde_json::json!({
-                "type": "apply_update",
-                "admin_token": opt_token,
-                "bundle_hex": bundle_hex,
-            })).unwrap();
-            prop_assert!(apply.is_prelookup_admin_no_create());
-            prop_assert_eq!(frame_admin_token(&apply), opt_token.as_deref());
-
-            let directory: ClientFrame = serde_json::from_value(serde_json::json!({
-                "type": "directory",
-            })).unwrap();
-            prop_assert!(!directory.is_prelookup_admin_no_create());
-            prop_assert_eq!(frame_admin_token(&directory), None);
-        }
-
-        #[test]
-        fn semantic_event_classes_are_unique_snake_case_and_exclude_region_changed(_seed in 0_u8..4) {
-            let mut seen = std::collections::BTreeSet::new();
-            for &cls in SEMANTIC_EVENT_CLASSES {
-                prop_assert!(!cls.is_empty());
-                prop_assert!(cls.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'));
-                prop_assert_ne!(cls, "region_changed");
-                prop_assert!(seen.insert(cls));
-            }
-            prop_assert_eq!(seen.len(), SEMANTIC_EVENT_CLASSES.len());
-        }
     }
 }

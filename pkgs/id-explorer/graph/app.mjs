@@ -1,5 +1,5 @@
 import { MAX_PACK, descriptor, digest, merge, pack, unpack } from "./pack.mjs";
-import { conversationURL, discussionURL } from "../community/discussion.mjs";
+import { discussionURL } from "../community/discussion.mjs";
 import { hasOverride } from "../community/target.mjs";
 import { publicHost, loadPack, publishPack } from "./remote.mjs";
 
@@ -185,6 +185,8 @@ function inspect(obj, links, properties) {
   if (publicEnabled() && published.has(selected)) {
     const discuss = el("a","Discuss this object ↗");
     discuss.href = discussionURL(selected);
+    discuss.target = "_blank";
+    discuss.rel = "noopener noreferrer";
     ids.append(discuss);
   }
   if (obj.hash) ids.append("Content ID", el("code", obj.hash));
@@ -386,6 +388,8 @@ if (document.body.hasAttribute("data-people") && !hasOverride(new URL(location.h
     const request=++epoch;
     const action=el("a","App account");
     action.href="/try/store/?account=1";
+    action.target="_blank";
+    action.rel="noopener noreferrer";
     statusBar.replaceChildren(el("span","Checking sign-in…"),action);
     try {
       const res=await fetch("/try/player/profile",{cache:"no-store",referrerPolicy:"no-referrer"});
@@ -398,8 +402,7 @@ if (document.body.hasAttribute("data-people") && !hasOverride(new URL(location.h
       } else if (/^u-[a-f0-9]{64}$/.test(id)) {
         const {personBadge}=await import("../community/people.mjs");
         if (request!==epoch) return;
-        action.href="/try/community/";
-        action.textContent="Profile & links";
+        action.textContent="Account";
         statusBar.replaceChildren(el("span","Signed in"),personBadge(id,id),action);
       } else throw Error();
     } catch {
@@ -452,53 +455,6 @@ if (publicEnabled()) {
     $("permalink").hidden = false;
     status(full ? "Complete collection published." : "References published. No file contents sent.");
   });
-  $("public-search-form").onsubmit = event => {
-    event.preventDefault();
-    const queryText = $("public-search-input").value.trim();
-    const box = $("public-search-results");
-    if (!queryText) {
-      box.replaceChildren();
-      return;
-    }
-    action(async () => {
-      if (!publicEnabled()) return;
-      status("Searching public graph…");
-      const res = await fetch("/try/graph/api?q=" + encodeURIComponent(queryText) + "&limit=12", {
-        cache: "no-store", referrerPolicy: "no-referrer",
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Search failed.");
-      box.replaceChildren();
-      if (!data.items?.length) {
-        box.append(el("p", "No public graph matches."));
-        status("Search finished.");
-        return;
-      }
-      for (const hit of data.items) {
-        const card = el("div", null);
-        const obj = hit.object || {};
-        const heading = obj.kind === "pack" ? "Collection · " + (obj.label || hit.id.slice(-12)) :
-          obj.label || obj.relation || obj.key || hit.id.slice(-12);
-        const btn = selectButton(hit.id, heading, (hit.room ? "#" + hit.room + " · " : "") + (hit.text || obj.note || hit.id.slice(-12)));
-        btn.onclick = () => {
-          if (obj.kind === "pack") {
-            $("root").value = hit.id;
-            action(async () => {
-              status("Fetching and verifying the collection…");
-              const delta = await loadPack(hit.id, $("hydrate").checked);
-              for (const oid of delta.objects.keys()) published.add(oid);
-              commit(delta, null, "Public collection verified and merged.");
-            });
-          } else if (hit.room) {
-            location.assign(conversationURL(hit.room, hit.id, hit.room === "forum"));
-          }
-        };
-        card.append(btn);
-        box.append(card);
-      }
-      status(data.items.length + " public match" + (data.items.length === 1 ? "" : "es") + " found.");
-    });
-  };
 }
 window.addEventListener("beforeunload", event => {
   if (dirty) { event.preventDefault(); event.returnValue = true; }

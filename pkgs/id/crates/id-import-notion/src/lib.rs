@@ -13,9 +13,7 @@
 //! in [`export`]; export-only degraded mode (§2.5) lives in
 //! [`export_only`].
 //! Slice 5 fidelity report generation (§6.4) lives in [`fidelity`];
-//! deterministic inventory diffing and move reconciliation for
-//! re-imports (§6.1–§6.2) live in [`reimport`]; the corpus-wide §8
-//! acceptance harness lives in [`harness`].
+//! the corpus-wide §8 acceptance harness lives in [`harness`].
 
 pub mod comments;
 pub mod content;

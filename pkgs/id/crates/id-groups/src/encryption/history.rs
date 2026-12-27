@@ -31,7 +31,6 @@ pub const HISTORY_WAIT: Duration = Duration::from_secs(30);
 /// A joiner's request for group secrets. It names the secrets its held messages need and no key
 /// it does not need, and it names the requester, whose identity key the answer is sealed to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct HistoryRequest {
     pub(super) requester: VerifyingKey,
     /// The secrets asked for, by ID, sorted.
@@ -42,36 +41,11 @@ impl HistoryRequest {
     pub(super) const fn new(requester: VerifyingKey, wanted: Vec<GroupSecretId>) -> Self {
         Self { requester, wanted }
     }
-
-    /// The identity key of the joiner requesting history secrets.
-    #[must_use]
-    pub const fn requester(&self) -> VerifyingKey {
-        self.requester
-    }
-
-    /// The sorted group secret IDs requested by the joiner.
-    #[must_use]
-    pub fn wanted(&self) -> &[GroupSecretId] {
-        &self.wanted
-    }
-
-    /// Number of group secrets requested.
-    #[must_use]
-    pub fn wanted_count(&self) -> usize {
-        self.wanted.len()
-    }
-
-    /// Whether the request asks for zero secrets.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.wanted.is_empty()
-    }
 }
 
 /// A member's answer: the secrets it holds among those asked for, sealed to the requester's
 /// identity key. Only the requester can open it, and only for the request it answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct HistoryAnswer {
     sealed: HpkeCiphertext,
 }
@@ -98,29 +72,6 @@ pub enum HistoryError {
         "no member would answer: the requester is not in the group, or no member holds the secrets asked for"
     )]
     Refused,
-}
-
-impl HistoryError {
-    /// Stable machine-readable error code for structured logs and telemetry.
-    #[must_use]
-    pub const fn code(&self) -> &'static str {
-        match self {
-            Self::Timeout(_) => "timeout",
-            Self::Refused => "refused",
-        }
-    }
-
-    /// Whether the request failed because no member answered before the deadline.
-    #[must_use]
-    pub const fn is_timeout(&self) -> bool {
-        matches!(self, Self::Timeout(_))
-    }
-
-    /// Whether the request was refused by the responding member.
-    #[must_use]
-    pub const fn is_refused(&self) -> bool {
-        matches!(self, Self::Refused)
-    }
 }
 
 /// Sends `request` through `ask`, and waits up to `wait` for the answer.
@@ -170,17 +121,6 @@ pub enum HistoryModeError {
     EmptyWindow,
 }
 
-impl HistoryModeError {
-    /// Stable machine-readable error code for structured logs and telemetry.
-    #[must_use]
-    pub const fn code(&self) -> &'static str {
-        match self {
-            Self::Unknown(_) => "unknown_history_mode",
-            Self::EmptyWindow => "empty_window",
-        }
-    }
-}
-
 impl HistoryMode {
     /// A window of the newest `epochs` secrets.
     pub const fn recent(epochs: u32) -> Result<Self, HistoryModeError> {
@@ -200,42 +140,13 @@ impl HistoryMode {
         }
     }
 
-    /// Whether this mode welcomes joiners with the full secret history.
-    #[must_use]
-    pub const fn is_full(self) -> bool {
-        matches!(self, Self::Full)
-    }
-
-    /// The epoch window size when this mode is [`Self::Recent`], or `None` for [`Self::Full`].
-    #[must_use]
-    pub const fn recent_epochs(self) -> Option<u32> {
-        match self {
-            Self::Full => None,
-            Self::Recent(epochs) => Some(epochs),
-        }
-    }
-
     /// The bundle a welcome carries under this mode: every secret in `secrets` for `Full`, and the
     /// newest `n` for `Recent(n)`.
     pub fn welcome_bundle(self, secrets: &SecretBundleState) -> SecretBundleState {
         let mut newest: Vec<GroupSecret> = secrets.secrets().cloned().collect();
-        match self {
-            Self::Recent(epochs) => {
-                let limit = usize::try_from(epochs).unwrap_or(usize::MAX);
-                if limit == 0 {
-                    return SecretBundle::init();
-                }
-                if limit < newest.len() {
-                    newest.select_nth_unstable_by_key(limit, |secret| {
-                        Reverse((secret.timestamp(), secret.id()))
-                    });
-                    newest.truncate(limit);
-                }
-                newest.sort_by_key(|secret| Reverse((secret.timestamp(), secret.id())));
-            }
-            Self::Full => {
-                newest.sort_by_key(|secret| Reverse((secret.timestamp(), secret.id())));
-            }
+        newest.sort_by_key(|secret| Reverse((secret.timestamp(), secret.id())));
+        if let Self::Recent(epochs) = self {
+            newest.truncate(usize::try_from(epochs).unwrap_or(usize::MAX));
         }
         SecretBundle::from_secrets(newest)
     }
@@ -348,26 +259,5 @@ mod tests {
         let (_, held) = generated(2);
         let welcome = HistoryMode::Recent(RECENT_LARGE).welcome_bundle(&held);
         assert_eq!(welcome.len(), 2);
-    }
-
-    #[test]
-    fn history_wire_types_reject_unknown_fields() {
-        let requester = p2panda_core::SigningKey::from_bytes(&[7_u8; 32]).verifying_key();
-        let req = HistoryRequest::new(requester, Vec::new());
-
-        let mut value = serde_json::to_value(&req).unwrap();
-        let rt: HistoryRequest = serde_json::from_value(value.clone()).unwrap();
-        assert_eq!(rt, req);
-
-        value
-            .as_object_mut()
-            .unwrap()
-            .insert("injected_bypass".to_owned(), serde_json::json!(true));
-        let req_err = serde_json::from_value::<HistoryRequest>(value).unwrap_err();
-        assert!(req_err.to_string().contains("unknown field"), "{req_err}");
-
-        let ans_err = serde_json::from_str::<HistoryAnswer>(r#"{"injected_secret_override":true}"#)
-            .unwrap_err();
-        assert!(ans_err.to_string().contains("unknown field"), "{ans_err}");
     }
 }

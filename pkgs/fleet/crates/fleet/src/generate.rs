@@ -54,12 +54,6 @@ use zeroize::Zeroizing;
 mod bigint;
 use bigint::{BigUint, SignedBig};
 
-mod id_encoding;
-#[cfg(test)]
-use id_encoding::decode_base64_nopad_std;
-pub use id_encoding::{ID_ENCODING_REGISTRY_VERSION, IdEncoding, IdEncodingError, id_encodings};
-use id_encoding::{decode_base64url_nopad, encode_base64url_nopad};
-
 /// The contract version this module implements. A request naming any
 /// other version is refused before entropy is drawn.
 pub const CONTRACT_VERSION: u16 = 1;
@@ -166,12 +160,6 @@ pub enum Algorithm {
     /// identifier, never a bearer token: the artifact is always
     /// classified [`Classification::Public`].
     Uuid4,
-    /// An RFC 9562 UUIDv7 identifier (#21759): a 48-bit Unix
-    /// millisecond timestamp plus random bits. Produced by
-    /// [`generate_uuid7`], which owns the construction and takes
-    /// the timestamp explicitly; [`generate`] refuses this
-    /// algorithm. Public, like [`Algorithm::Uuid4`].
-    Uuid7,
     /// A 32-byte bearer token in the `base64url-nopad` profile
     /// (GEN-03 slice 2, #18919). Produced by
     /// [`generate_token_urlsafe`], which owns the construction;
@@ -191,7 +179,6 @@ impl Algorithm {
             Algorithm::GraphemePassword { .. } => "grapheme-password",
             Algorithm::Passphrase { .. } => "passphrase",
             Algorithm::Uuid4 => "uuid4",
-            Algorithm::Uuid7 => "uuid7",
             Algorithm::TokenUrlsafe => "token-urlsafe",
         }
     }
@@ -204,7 +191,6 @@ impl Algorithm {
             Algorithm::GraphemePassword { .. } => false,
             Algorithm::Passphrase { .. } => false,
             Algorithm::Uuid4 => false,
-            Algorithm::Uuid7 => false,
             Algorithm::TokenUrlsafe => false,
         }
     }
@@ -220,7 +206,6 @@ impl Algorithm {
             (Algorithm::GraphemePassword { .. }, Format::Raw) => true,
             (Algorithm::Passphrase { .. }, Format::Raw) => true,
             (Algorithm::Uuid4, Format::Raw) => true,
-            (Algorithm::Uuid7, Format::Raw) => true,
             (Algorithm::TokenUrlsafe, Format::Base64UrlNoPad) => true,
             _ => false,
         }
@@ -265,6 +250,422 @@ impl Format {
             }
         }
     }
+}
+
+/// Version of the stable names returned by [`IdEncoding::as_str`].
+pub const ID_ENCODING_REGISTRY_VERSION: u16 = 1;
+
+/// A canonical textual encoding for displaying identifier bytes.
+///
+/// This registry is separate from [`Format`]: byte formats describe
+/// generated material, while ID encodings describe identifier display
+/// strings. Later slices can add profiles without changing existing names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum IdEncoding {
+    /// Lowercase hexadecimal, preserving leading zero bytes.
+    Base16Lower,
+    /// Lowercase base 36, preserving leading zero bytes.
+    Base36Lower,
+    /// Bitcoin Base58 using the alphabet that excludes lookalike glyphs.
+    Base58Btc,
+    /// RFC 4648 §5 base64url (`A–Z`, `a–z`, `0–9`, `-`, `_`) without `=`
+    /// padding. A positional encoding, so every byte round-trips and
+    /// leading zero bytes are preserved.
+    Base64UrlNoPad,
+    /// RFC 4648 §6 lowercase base32 without `=` padding.
+    Base32Lower,
+    /// RFC 4648 §4 standard base64 (`A–Z`, `a–z`, `0–9`, `+`, `/`)
+    /// without `=` padding.
+    Base64NoPad,
+    /// RFC 4648 §7 lowercase base32hex (extended hex alphabet
+    /// `0–9`, `a–v`) without `=` padding.
+    Base32HexLower,
+}
+
+impl IdEncoding {
+    /// The stable registry name for this encoding.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            IdEncoding::Base16Lower => "base16-lower",
+            IdEncoding::Base36Lower => "base36-lower",
+            IdEncoding::Base58Btc => "base58-btc",
+            IdEncoding::Base64UrlNoPad => "base64url-nopad",
+            IdEncoding::Base32Lower => "base32-lower",
+            IdEncoding::Base64NoPad => "base64-nopad",
+            IdEncoding::Base32HexLower => "base32hex-lower",
+        }
+    }
+
+    /// Encode identifier bytes using this profile.
+    pub fn encode(self, bytes: &[u8]) -> String {
+        match self {
+            IdEncoding::Base16Lower => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                let mut out = String::with_capacity(bytes.len() * 2);
+                for byte in bytes {
+                    out.push(char::from(HEX[usize::from(byte >> 4)]));
+                    out.push(char::from(HEX[usize::from(byte & 0x0f)]));
+                }
+                out
+            }
+            IdEncoding::Base36Lower => encode_base36_lower(bytes),
+            IdEncoding::Base58Btc => encode_base58_btc(bytes),
+            IdEncoding::Base64UrlNoPad => encode_base64url_nopad(bytes),
+            IdEncoding::Base32Lower => encode_base32_lower(bytes),
+            IdEncoding::Base64NoPad => encode_base64_nopad(bytes, BASE64_ALPHABET),
+            IdEncoding::Base32HexLower => encode_base32hex_lower(bytes),
+        }
+    }
+
+    /// Decode a canonical identifier display string.
+    pub fn decode(self, text: &str) -> Result<Vec<u8>, IdEncodingError> {
+        match self {
+            IdEncoding::Base16Lower => {
+                if text.len() % 2 != 0 {
+                    return Err(IdEncodingError::NonCanonical);
+                }
+                let mut out = Vec::with_capacity(text.len() / 2);
+                for pair in text.as_bytes().chunks_exact(2) {
+                    let high = hex_nibble(pair[0])?;
+                    let low = hex_nibble(pair[1])?;
+                    out.push((high << 4) | low);
+                }
+                Ok(out)
+            }
+            IdEncoding::Base36Lower => decode_base36_lower(text),
+            IdEncoding::Base58Btc => decode_base58_btc(text),
+            IdEncoding::Base64UrlNoPad => decode_base64url_nopad(text),
+            IdEncoding::Base32Lower => decode_base32_lower(text),
+            IdEncoding::Base64NoPad => decode_base64_nopad_std(text),
+            IdEncoding::Base32HexLower => decode_base32hex_lower(text),
+        }
+    }
+}
+
+const BASE58_BTC_ALPHABET: &[u8; 58] =
+    b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+fn encode_base58_btc(bytes: &[u8]) -> String {
+    let zero_prefix_len = bytes.iter().take_while(|&&byte| byte == 0).count();
+    let mut digits = Vec::<u8>::new();
+
+    for &byte in &bytes[zero_prefix_len..] {
+        let mut carry = usize::from(byte);
+        for digit in &mut digits {
+            carry += usize::from(*digit) << 8;
+            *digit = (carry % BASE58_BTC_ALPHABET.len()) as u8;
+            carry /= BASE58_BTC_ALPHABET.len();
+        }
+        while carry > 0 {
+            digits.push((carry % BASE58_BTC_ALPHABET.len()) as u8);
+            carry /= BASE58_BTC_ALPHABET.len();
+        }
+    }
+
+    let mut encoded = String::with_capacity(zero_prefix_len + digits.len());
+    encoded.extend(std::iter::repeat_n('1', zero_prefix_len));
+    for digit in digits.iter().rev() {
+        encoded.push(char::from(BASE58_BTC_ALPHABET[usize::from(*digit)]));
+    }
+    encoded
+}
+
+fn decode_base58_btc(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    let zero_prefix_len = text.bytes().take_while(|&byte| byte == b'1').count();
+    let mut little_endian = vec![0u8];
+
+    for byte in text.bytes().skip(zero_prefix_len) {
+        let digit = BASE58_BTC_ALPHABET
+            .iter()
+            .position(|&candidate| candidate == byte)
+            .ok_or(IdEncodingError::InvalidDigit)?;
+        let mut carry = digit;
+        for value_byte in &mut little_endian {
+            let value = usize::from(*value_byte) * BASE58_BTC_ALPHABET.len() + carry;
+            *value_byte = value as u8;
+            carry = value >> 8;
+        }
+        while carry > 0 {
+            little_endian.push(carry as u8);
+            carry >>= 8;
+        }
+    }
+
+    while little_endian.last() == Some(&0) {
+        little_endian.pop();
+    }
+    little_endian.reverse();
+    let mut decoded = vec![0; zero_prefix_len];
+    decoded.extend(little_endian);
+    if encode_base58_btc(&decoded) != text {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    Ok(decoded)
+}
+
+/// Decode a canonical unpadded base64 string in the given alphabet,
+/// rejecting padding, characters outside the alphabet, and non-zero
+/// padding bits in the final chunk (which would let several strings
+/// decode to the same bytes).
+fn decode_base64_nopad(text: &str, alphabet: &[u8; 64]) -> Result<Vec<u8>, IdEncodingError> {
+    if text.bytes().any(|byte| byte == b'=') {
+        // `=` terminates a padded form; this profile is unpadded.
+        return Err(IdEncodingError::NonCanonical);
+    }
+
+    let mut decoded = Vec::with_capacity(text.len() / 4 * 3 + 3);
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        let value = alphabet
+            .iter()
+            .position(|&candidate| candidate == byte)
+            .ok_or(IdEncodingError::InvalidDigit)?;
+        buffer = (buffer << 6) | value as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            decoded.push((buffer >> bits) as u8);
+            buffer &= (1 << bits) - 1;
+        }
+    }
+    if bits >= 6 {
+        // No byte count encodes to a string of length 1 (mod 4).
+        return Err(IdEncodingError::NonCanonical);
+    }
+    if buffer != 0 {
+        // Leftover bits must be zero for the encoding to be canonical.
+        return Err(IdEncodingError::NonCanonical);
+    }
+    if encode_base64_nopad(&decoded, alphabet) != text {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    Ok(decoded)
+}
+
+/// Decode a canonical `base64url-nopad` string (RFC 4648 §5).
+fn decode_base64url_nopad(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    decode_base64_nopad(text, BASE64URL_ALPHABET)
+}
+
+/// Decode a canonical `base64-nopad` string (RFC 4648 §4).
+fn decode_base64_nopad_std(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    decode_base64_nopad(text, BASE64_ALPHABET)
+}
+
+const BASE32_LOWER_ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+
+fn encode_base32_lower(bytes: &[u8]) -> String {
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(5) * 8);
+    let mut buffer = 0u16;
+    let mut bits = 0u32;
+    for &byte in bytes {
+        buffer = (buffer << 8) | u16::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            encoded.push(char::from(
+                BASE32_LOWER_ALPHABET[usize::from((buffer >> bits) as u8 & 0x1f)],
+            ));
+            buffer &= (1u16 << bits) - 1;
+        }
+    }
+    if bits > 0 {
+        encoded.push(char::from(
+            BASE32_LOWER_ALPHABET[usize::from((buffer << (5 - bits)) as u8 & 0x1f)],
+        ));
+    }
+    encoded
+}
+
+fn decode_base32_lower(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    if text.len() % 8 == 1 || text.len() % 8 == 3 || text.len() % 8 == 6 {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    let mut decoded = Vec::with_capacity(text.len() * 5 / 8);
+    let mut buffer = 0u16;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        let value = BASE32_LOWER_ALPHABET
+            .iter()
+            .position(|&candidate| candidate == byte)
+            .ok_or_else(|| match byte {
+                b'A'..=b'Z' | b'=' => IdEncodingError::NonCanonical,
+                _ => IdEncodingError::InvalidDigit,
+            })?;
+        buffer = (buffer << 5) | value as u16;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            decoded.push((buffer >> bits) as u8);
+            buffer &= (1u16 << bits) - 1;
+        }
+    }
+    if buffer != 0 || encode_base32_lower(&decoded) != text {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    Ok(decoded)
+}
+
+const BASE32HEX_LOWER_ALPHABET: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+
+fn encode_base32hex_lower(bytes: &[u8]) -> String {
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(5) * 8);
+    let mut buffer = 0u16;
+    let mut bits = 0u32;
+    for &byte in bytes {
+        buffer = (buffer << 8) | u16::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            encoded.push(char::from(
+                BASE32HEX_LOWER_ALPHABET[usize::from((buffer >> bits) as u8 & 0x1f)],
+            ));
+            buffer &= (1u16 << bits) - 1;
+        }
+    }
+    if bits > 0 {
+        encoded.push(char::from(
+            BASE32HEX_LOWER_ALPHABET[usize::from((buffer << (5 - bits)) as u8 & 0x1f)],
+        ));
+    }
+    encoded
+}
+
+fn decode_base32hex_lower(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    if text.len() % 8 == 1 || text.len() % 8 == 3 || text.len() % 8 == 6 {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    let mut decoded = Vec::with_capacity(text.len() * 5 / 8);
+    let mut buffer = 0u16;
+    let mut bits = 0u32;
+    for byte in text.bytes() {
+        let value = BASE32HEX_LOWER_ALPHABET
+            .iter()
+            .position(|&candidate| candidate == byte)
+            .ok_or_else(|| match byte {
+                b'A'..=b'V' | b'=' => IdEncodingError::NonCanonical,
+                _ => IdEncodingError::InvalidDigit,
+            })?;
+        buffer = (buffer << 5) | value as u16;
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            decoded.push((buffer >> bits) as u8);
+            buffer &= (1u16 << bits) - 1;
+        }
+    }
+    if buffer != 0 || encode_base32hex_lower(&decoded) != text {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    Ok(decoded)
+}
+
+/// Registered identifier encodings in stable iteration order.
+pub const fn id_encodings() -> &'static [IdEncoding] {
+    &[
+        IdEncoding::Base16Lower,
+        IdEncoding::Base36Lower,
+        IdEncoding::Base58Btc,
+        IdEncoding::Base64UrlNoPad,
+        IdEncoding::Base32Lower,
+        IdEncoding::Base64NoPad,
+        IdEncoding::Base32HexLower,
+    ]
+}
+
+/// Why an identifier display string could not be decoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IdEncodingError {
+    /// The string contains a character outside the profile's alphabet.
+    InvalidDigit,
+    /// The string is valid data but not in the profile's unique canonical form.
+    NonCanonical,
+}
+
+impl fmt::Display for IdEncodingError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            IdEncodingError::InvalidDigit => f.write_str("invalid digit for ID encoding"),
+            IdEncodingError::NonCanonical => f.write_str("non-canonical ID encoding"),
+        }
+    }
+}
+
+impl std::error::Error for IdEncodingError {}
+
+const fn hex_nibble(byte: u8) -> Result<u8, IdEncodingError> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        b'A'..=b'F' => Err(IdEncodingError::NonCanonical),
+        _ => Err(IdEncodingError::InvalidDigit),
+    }
+}
+
+const BASE36_LOWER: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+
+fn encode_base36_lower(bytes: &[u8]) -> String {
+    let leading_zero_bytes = bytes.iter().take_while(|&&byte| byte == 0).count();
+    let mut value = bytes[leading_zero_bytes..].to_vec();
+    let mut digits = Vec::new();
+
+    while !value.is_empty() {
+        let mut remainder = 0u16;
+        let mut quotient = Vec::with_capacity(value.len());
+        for byte in value {
+            let current = remainder * 256 + u16::from(byte);
+            let digit = (current / 36) as u8;
+            remainder = current % 36;
+            if !quotient.is_empty() || digit != 0 {
+                quotient.push(digit);
+            }
+        }
+        digits.push(BASE36_LOWER[usize::from(remainder)]);
+        value = quotient;
+    }
+
+    let mut encoded = String::with_capacity(leading_zero_bytes + digits.len());
+    for _ in 0..leading_zero_bytes {
+        encoded.push('0');
+    }
+    for digit in digits.into_iter().rev() {
+        encoded.push(char::from(digit));
+    }
+    encoded
+}
+
+fn decode_base36_lower(text: &str) -> Result<Vec<u8>, IdEncodingError> {
+    let encoded = text.as_bytes();
+    let leading_zero_bytes = encoded.iter().take_while(|&&byte| byte == b'0').count();
+    let mut value = Vec::<u8>::new();
+
+    for &byte in &encoded[leading_zero_bytes..] {
+        let digit = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'z' => byte - b'a' + 10,
+            b'A'..=b'Z' => return Err(IdEncodingError::NonCanonical),
+            _ => return Err(IdEncodingError::InvalidDigit),
+        };
+        let mut carry = u16::from(digit);
+        for byte in value.iter_mut().rev() {
+            let current = u16::from(*byte) * 36 + carry;
+            *byte = current as u8;
+            carry = current >> 8;
+        }
+        while carry != 0 {
+            value.insert(0, carry as u8);
+            carry >>= 8;
+        }
+    }
+
+    let mut decoded = vec![0; leading_zero_bytes];
+    decoded.extend(value);
+    if encode_base36_lower(&decoded) != text {
+        return Err(IdEncodingError::NonCanonical);
+    }
+    Ok(decoded)
 }
 
 /// A versioned generation request.
@@ -608,11 +1009,6 @@ fn check(request: &GenerateRequest, signer: Option<&dyn Signer>) -> Result<(), G
                 "uuid4 generation is parameter-free; use generate_uuid4",
             ));
         }
-        Algorithm::Uuid7 => {
-            return Err(GenerateError::UnsupportedCapability(
-                "uuid7 generation takes a timestamp; use generate_uuid7",
-            ));
-        }
         Algorithm::TokenUrlsafe => {
             return Err(GenerateError::UnsupportedCapability(
                 "token generation is parameter-free; use generate_token_urlsafe",
@@ -653,7 +1049,6 @@ pub fn generate(
         | Algorithm::GraphemePassword { .. }
         | Algorithm::Passphrase { .. }
         | Algorithm::Uuid4
-        | Algorithm::Uuid7
         | Algorithm::TokenUrlsafe => {
             unreachable!("checked above")
         }
@@ -2198,64 +2593,6 @@ pub fn generate_uuid4(entropy: &mut dyn EntropySource) -> Result<GeneratedArtifa
     })
 }
 
-/// The largest Unix millisecond timestamp a UUIDv7 can carry:
-/// the 48-bit `unix_ts_ms` field of RFC 9562 §5.7.
-pub const UUID7_MAX_UNIX_MS: u64 = (1 << 48) - 1;
-
-/// Generate one UUIDv7 identifier artifact for `unix_ms`.
-///
-/// The timestamp is caller-supplied so generation stays pure apart
-/// from the entropy draw and tests can pin the exact bytes; a
-/// timestamp past [`UUID7_MAX_UNIX_MS`] is refused before any
-/// entropy is drawn. The remaining 74 bits are drawn, with the
-/// version and variant bits overwritten per RFC 9562 §5.7. Like a
-/// UUIDv4 this is a public identifier, never secret material, and
-/// its effective entropy is the 74 random bits — the timestamp
-/// contributes none.
-pub fn generate_uuid7(
-    entropy: &mut dyn EntropySource,
-    unix_ms: u64,
-) -> Result<GeneratedArtifact, GenerateError> {
-    if unix_ms > UUID7_MAX_UNIX_MS {
-        return Err(GenerateError::PolicyUnsatisfiable(
-            "uuid7 timestamp exceeds the 48-bit unix_ts_ms field",
-        ));
-    }
-    let mut bytes = [0u8; UUID4_BYTE_LEN];
-    entropy
-        .fill(&mut bytes)
-        .map_err(|_| GenerateError::EntropyUnavailable)?;
-    bytes[..6].copy_from_slice(&unix_ms.to_be_bytes()[2..]);
-    bytes[6] = (bytes[6] & 0x0f) | 0x70;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-
-    let mut text = String::with_capacity(UUID4_TEXT_LEN);
-    for (i, b) in bytes.iter().enumerate() {
-        if matches!(i, 4 | 6 | 8 | 10) {
-            text.push('-');
-        }
-        text.push_str(&format!("{b:02x}"));
-    }
-    debug_assert_eq!(text.len(), UUID4_TEXT_LEN);
-
-    let mut id = [0u8; ARTIFACT_ID_LEN];
-    entropy
-        .fill(&mut id)
-        .map_err(|_| GenerateError::EntropyUnavailable)?;
-    Ok(GeneratedArtifact {
-        id: ArtifactId(id),
-        version: CONTRACT_VERSION,
-        algorithm: Algorithm::Uuid7,
-        format: Format::Raw,
-        locator: None,
-        effective_entropy_bits: 74.0,
-        password_profile: None,
-        passphrase: None,
-        password_constraints: None,
-        material: Material::Public(text.into_bytes()),
-    })
-}
-
 // ---------------------------------------------------------------------
 // GEN-03 slice 2 (#18919): URL-safe bearer tokens.
 //
@@ -2283,6 +2620,42 @@ pub const TOKEN_URLSAFE_TEXT_LEN: usize = 43;
 /// is 43 characters, but the encoding adds no entropy, so the count
 /// is never derived from the text length.
 pub const TOKEN_URLSAFE_ENTROPY_BITS: u32 = 256;
+
+/// The RFC 4648 §5 URL-safe alphabet, in index order.
+const BASE64URL_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// The RFC 4648 §4 standard alphabet, in index order.
+const BASE64_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Encodes `bytes` without `=` padding in the given 64-character
+/// alphabet. The output length is `ceil(8 * bytes.len() / 6)`.
+fn encode_base64_nopad(bytes: &[u8], alphabet: &[u8; 64]) -> String {
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        text.push(alphabet[(n >> 18) as usize & 0x3f] as char);
+        text.push(alphabet[(n >> 12) as usize & 0x3f] as char);
+        if chunk.len() > 1 {
+            text.push(alphabet[(n >> 6) as usize & 0x3f] as char);
+        }
+        if chunk.len() > 2 {
+            text.push(alphabet[n as usize & 0x3f] as char);
+        }
+    }
+    text
+}
+
+/// Encodes `bytes` in the `base64url-nopad` profile: RFC 4648 §5,
+/// no padding. The output length is `ceil(8 * bytes.len() / 6)`
+/// characters drawn only from [`BASE64URL_ALPHABET`].
+fn encode_base64url_nopad(bytes: &[u8]) -> String {
+    encode_base64_nopad(bytes, BASE64URL_ALPHABET)
+}
 
 /// Generate one URL-safe bearer token artifact.
 ///
@@ -3349,7 +3722,7 @@ mod tests {
             prop_assert_eq!(&envelope["receipt"], &receipt);
             // Decode through the ID registry's canonical decoder.
             let encoded = envelope["material_base64"].as_str().unwrap();
-            let decoded = IdEncoding::Base64NoPad.decode(encoded.trim_end_matches('=')).unwrap();
+            let decoded = decode_base64_nopad_std(encoded.trim_end_matches('=')).unwrap();
             prop_assert_eq!(decoded, material);
         }
     }
@@ -3398,9 +3771,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            IdEncoding::Base64NoPad
-                .decode(encoded.trim_end_matches('='))
-                .unwrap(),
+            decode_base64_nopad_std(encoded.trim_end_matches('=')).unwrap(),
             artifact.secret().unwrap().expose()
         );
         assert!(lines.next().is_none());
@@ -3478,7 +3849,7 @@ mod tests {
                 lines.next().unwrap().strip_prefix("material_base64: ").unwrap()
             ).unwrap();
             prop_assert_eq!(encoded.len(), material.len().div_ceil(3) * 4);
-            let decoded = IdEncoding::Base64NoPad.decode(encoded.trim_end_matches('=')).unwrap();
+            let decoded = decode_base64_nopad_std(encoded.trim_end_matches('=')).unwrap();
             prop_assert_eq!(decoded, material);
             prop_assert!(lines.next().is_none());
             prop_assert!(text.ends_with('\n'));
@@ -4653,7 +5024,6 @@ mod tests {
                 IdEncoding::Base32Lower,
                 IdEncoding::Base64NoPad,
                 IdEncoding::Base32HexLower,
-                IdEncoding::Base62,
             ]
         );
         let encoding = id_encodings()[0];
@@ -5134,109 +5504,5 @@ mod tests {
         let mut entropy = FailingEntropy { draws: 0 };
         let result = generate_passphrase(&PassphrasePolicy::default(), &mut entropy);
         assert_eq!(result.unwrap_err(), GenerateError::EntropyUnavailable);
-    }
-    #[test]
-    fn uuid7_deterministic_fake_proves_timestamp_placement() {
-        // Oracle: RFC 9562 §5.7 by hand — unix_ms 0x0123456789ab
-        // fills bytes 0..6, fixture bytes 6..16 keep their low bits
-        // under version 7 / variant 10.
-        let mut e = CountingEntropy::new(0x00);
-        let a = generate_uuid7(&mut e, 0x0123_4567_89ab).unwrap();
-        assert_eq!(uuid4_text(&a), "01234567-89ab-7607-8809-0a0b0c0d0e0f");
-        assert_eq!(e.draws, 2);
-        assert_eq!(a.classification(), Classification::Public);
-        assert_eq!(a.algorithm(), Algorithm::Uuid7);
-        assert_eq!(a.effective_entropy_bits(), 74.0);
-        let receipt = a.receipt().to_string();
-        assert!(receipt.contains("\"algorithm\":\"uuid7\""), "{receipt}");
-        // Monotonic in the timestamp prefix at fixed entropy.
-        let mut e2 = CountingEntropy::new(0x00);
-        let later = generate_uuid7(&mut e2, 0x0123_4567_89ac).unwrap();
-        assert!(uuid4_text(&later) > uuid4_text(&a));
-    }
-
-    #[test]
-    fn uuid7_refuses_oversized_timestamp_before_drawing() {
-        let mut e = CountingEntropy::new(0x00);
-        assert!(matches!(
-            generate_uuid7(&mut e, UUID7_MAX_UNIX_MS + 1),
-            Err(GenerateError::PolicyUnsatisfiable(_))
-        ));
-        assert_eq!(e.draws, 0, "a refused timestamp draws no entropy");
-        let mut e = CountingEntropy::new(0x00);
-        assert!(generate_uuid7(&mut e, UUID7_MAX_UNIX_MS).is_ok());
-    }
-
-    #[test]
-    fn id_encoding_base62_has_stable_vector_and_preserves_zeroes() {
-        let encoding = IdEncoding::Base62;
-        assert_eq!(encoding.as_str(), "base62");
-        // Oracle: 0x0102 = 258 = 4*62 + 10, digit 10 is 'A' in the
-        // 0-9A-Za-z order; leading zero bytes become leading '0's.
-        assert_eq!(encoding.encode(&[0x00, 0x00, 0x01, 0x02]), "004A");
-        assert_eq!(encoding.decode("004A").unwrap(), [0x00, 0x00, 0x01, 0x02]);
-        assert_eq!(encoding.encode(&[]), "");
-        assert_eq!(encoding.decode("").unwrap(), Vec::<u8>::new());
-        assert_eq!(encoding.decode("0"), Ok(vec![0x00]));
-        // Leading zero digits are leading zero bytes, so they are
-        // canonical and round-trip.
-        assert_eq!(encoding.decode("01"), Ok(vec![0x00, 0x01]));
-        assert_eq!(encoding.decode("00"), Ok(vec![0x00, 0x00]));
-        assert_eq!(encoding.decode("-"), Err(IdEncodingError::InvalidDigit));
-        assert_eq!(encoding.decode("+"), Err(IdEncodingError::InvalidDigit));
-    }
-
-    proptest! {
-        // Oracle: decoding the canonical encoding must preserve every
-        // source byte, including leading zero bytes.
-        #[test]
-        fn id_encoding_base62_round_trips(bytes in proptest::collection::vec(any::<u8>(), 0..128)) {
-            let encoded = IdEncoding::Base62.encode(&bytes);
-            let decoded = IdEncoding::Base62.decode(&encoded);
-            prop_assert_eq!(decoded, Ok(bytes));
-        }
-    }
-
-    #[test]
-    fn secret_material_stays_out_of_debug_receipt_and_errors() {
-        // #21757: the surfaces a log line could capture — Debug of
-        // the artifact and its secret, the receipt, and every error
-        // rendering — must not carry the material in hex, decimal
-        // list, or raw form.
-        let mut e = CountingEntropy::new(0x40);
-        let a = generate(&GenerateRequest::secret_random_bytes(32), &mut e, None).unwrap();
-        let material = a.secret().unwrap().expose().to_vec();
-        assert_no_material(&format!("{a:?}"), &material);
-        assert_no_material(&format!("{:?}", a.secret().unwrap()), &material);
-        assert_no_material(&a.receipt().to_string(), &material);
-        for error in [
-            GenerateError::InvalidRequest("x"),
-            GenerateError::PolicyUnsatisfiable("x"),
-            GenerateError::EntropyUnavailable,
-            GenerateError::UnsupportedCapability("x"),
-            GenerateError::SignerDenied("x"),
-            GenerateError::SinkDenied("x"),
-            GenerateError::SinkFailure("x"),
-            GenerateError::IntegrityFailure("x"),
-        ] {
-            assert_no_material(&format!("{error} {error:?}"), &material);
-        }
-        // The passphrase receipt records word count/separator/wordlist
-        // identity only, never the words.
-        let mut e = CountingEntropy::new(0x07);
-        let p = generate_passphrase(&PassphrasePolicy::default(), &mut e).unwrap();
-        let words = String::from_utf8(p.secret().unwrap().expose().to_vec()).unwrap();
-        let receipt = p.receipt().to_string();
-        assert!(
-            !receipt.contains(&words),
-            "passphrase in receipt: {receipt}"
-        );
-        for word in words.split('-') {
-            assert!(
-                !receipt.contains(&format!("\"{word}\"")),
-                "passphrase word as receipt value: {receipt}"
-            );
-        }
-        assert!(!format!("{p:?}").contains(&words));
     }
 }

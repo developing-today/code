@@ -2,14 +2,6 @@
 
 Find a remembered note, inspect its match and permitted one-hop links, and open its exact revision. The browser and terminal read one unpacked app manifest and call the same local service. With the `id-atlas-notes-access` helper beside the launcher, the service uses live `DirectoryAuth` sessions and a `GrantSet`; without it, the existing synthetic-reader fixture remains available. The manifest declares its CLI and direct HTTP interfaces. The app uses the local-service launcher; the roster’s Roc platform column consequently has no declared Roc hosts.
 
-## Manifest (`app.toml`)
-
-- **App**: `id = "atlas-notes"`, `version = "0.1.0"`, `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`
-- **Program**: `kind = "local-service"`, `source = "serve.py"`
-- **CLI Interface**: 34 commands (`reader`, `publish`, `grant`, `revoke`, `search`, `inspect`, `open`, `date`, `save-date`, `cancel-date`, `export`, `graph`, `cite`, `resolve`, `card`, `review`, `confirm`, `cancel`, `cards`, `reveal`, `deck`, `copy-answer`, `forget`, `remember`, `miss`, `day`, `progress`, `challenge`, `answer`, `hint`, `next`, `restart`, `challenge-snapshot`, `challenge-restore`)
-- **Web Interface**: `mode = "direct"`, `route = "/atlas-notes"`, `assets = ["web/index.html", "web/ui.js"]`
-- **Resources & Platforms**: `files = ["notebook.json", "basic_html.py", "citation.py", "study_transfer.py", "provider.py", "stdio/main.py", "challenge.py"]`, `supported = []`
-
 ## Run the app
 
 Use Python 3.11+, the `id-atlas-notes` executable from `id-core`, and its sibling `id-atlas-notes-access` executable from `id-directory`. The real-session mode does not require Atlas Search. Run from the repository root or `pkgs/id`, or set `ID_APPS_DIR` to the directory containing the unpacked app.
@@ -27,49 +19,6 @@ id-atlas-notes text --port 18690
 In the browser, keep the Reader A ID session selected and choose **Create Reader A sample notes**. In the terminal, enter `publish`. Both actions require a current Reader A session and publish `note-a@r2` and `note-b@r1`. Reader A can grant Reader B access to `note-a@r2` with **Grant note-a@r2 to Reader B** or the terminal command `grant`. Search for `orchard`, inspect the first hit and open it. Reader A sees both revisions. Switch to Reader B and search again: the grant makes `note-a@r2` visible while `note-b@r1` stays hidden. Reader A can revoke the grant in the browser or with the terminal command `revoke`; Reader B's old result then refuses to open, and a fresh search returns no revisions. The opened note reads “The orchard ledger records spring grafts.” Searching for `quasarzz` returns an empty list.
 
 Build the launcher and its session authority with `cargo build --locked -p id-core --bin id-atlas-notes -p id-directory --bin id-atlas-notes-access`. The Atlas workspace builds the optional search service with `cargo build --locked -p atlas-search --bin atlas-search`. To install the launcher from a source checkout, install both `id-atlas-notes` and `id-atlas-notes-access` and retain the unpacked app directory. Run the builds through Fleet when working in this repository.
-
-
-## Arcade challenge
-
-A local eight-round quiz about the access model above — grants, revocation,
-citations, Study Card reveal and plaintext copies. It never touches your
-notes, session or grants, so the tool above works exactly as before whether
-or not a game is running.
-
-**GOAL: survive all eight rounds.** A wrong answer costs a life (and never
-reveals the accepted answer); the last life is flagged `DANGER`. Points
-escalate per round plus a streak bonus, and either ending reports a letter
-grade (S–F). Winning and typing `challenge` again starts the next level —
-fewer lives, points multiplied; losing retries the same level. `restart`
-replays the current level at any time.
-
-Hints are capped at three per game. Each hint costs 25 points immediately
-(the score can go into debt) and halves that round; the debt carries across
-`restart`, retry and rematch, so a hint is never refunded.
-
-Every game view ends with a `Buttons:` row whose labels are the exact typed
-commands for that state. In the browser the buttons carry those same labels
-(`challenge`, `answer`, `hint`, `next`, `restart`, `challenge-snapshot`,
-`challenge-restore`); type your answer in the box and press `answer`. In the
-terminal:
-
-    challenge
-    answer TEXT
-    next
-    hint
-    restart
-    challenge-snapshot
-    challenge-restore JSON
-
-Commands are case-insensitive and extra words are refused with a notice
-that changes nothing (`restart junk` does not restart); a bare `answer`
-costs no life. `challenge-snapshot` writes the game as JSON and
-`challenge-restore JSON` resumes it, including legacy snapshots that only
-carry `score` (and optionally `round`). Restored snapshots are repaired
-into a state a real game could reach, so unearned score, lives or wins do
-not survive a restore. Run `python3 verify_challenge.py` for the win, lose,
-button-label, invalid-input, hint-cap/debt, snapshot and legacy-restore
-checks.
 
 ## Write and reopen a local notebook
 
@@ -271,31 +220,3 @@ collection names and IDs without reading any source. If the page includes
 with `--collection ID` (without `--collections`) to list that collection's
 opaque citation IDs. This does not grant access to the source or export the
 shelf. Collection names are private metadata.
-
-## Scheduled CI coverage
-
-Scheduled and manual verification runs in the
-[`id-check.yml`](../../../../.github/workflows/id-check.yml) workflow
-(`41 8 * * *` UTC and `workflow_dispatch`):
-
-- `guard` job (`timeout-minutes: 10`, runs on schedule and `workflow_dispatch`):
-  runs `python3` on [`verify_shelf.py`](verify_shelf.py) and
-  [`verify_web_annotation.py`](verify_web_annotation.py).
-- `atlas-notes-hosts` job (`timeout-minutes: 60`, `workflow_dispatch` only):
-  runs `bash` on [`verify_hosts.sh`](verify_hosts.sh).
-
-See [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
-for the repository-wide schedule inventory.
-
-## Host ABI & Platform Contract
-
-- Declares `[program] kind = "local-service"` (`source = "serve.py"`) with
-  `[platforms] supported = []` in `app.toml`, explicitly opting out of the
-  world-pane mux's legacy `roc-world` fallback.
-- Exposes direct CLI (34 commands) and direct HTTP (`route = "/atlas-notes"`,
-  `assets = ["web/index.html", "web/ui.js"]`) interfaces via the `id-atlas-notes`
-  local-service launcher rather than a Roc Wasm or stdio guest module.
-- Distinct from the Wasm guest contracts in
-  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md) (Plaza ABI v1)
-  and [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md)
-  (Web Wasm ABI v1).

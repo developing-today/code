@@ -19,9 +19,10 @@ fn open_checkpoints_batch_opens_valid_and_reports_failing_index() {
     let journal_id = EnvelopeId::from_content_id(raw_content_id(b"genesis-cp-batch"));
     let dispatch = ProfileDispatch::default();
 
-    assert_eq!(
-        open_checkpoints_batch(Vec::new(), &dispatch).unwrap(),
-        [] as [id_core::graph::journal::OpenedJournalCheckpoint; 0]
+    assert!(
+        open_checkpoints_batch(Vec::new(), &dispatch)
+            .unwrap()
+            .is_empty()
     );
 
     let e1 = EnvelopeId::from_content_id(raw_content_id(b"e1"));

@@ -78,22 +78,16 @@ test("canonical digest ignores object property order", () => {
   expect(requestDigest("repo", { a: 1, b: { x: 2, y: 3 } })).toBe(requestDigest("repo", { b: { y: 3, x: 2 }, a: 1 }));
 });
 
-test("pm-dispatch-start passes one idempotency key to the retrying request script", () => {
+test("pm-dispatch-start reuses one idempotency key inside its retry loop", () => {
   const action = readFileSync(
     new URL("../../../.github/actions/pm-dispatch-start/action.yml", import.meta.url),
     "utf8",
   );
-  const request = readFileSync(
-    new URL("../../../.github/actions/pm-dispatch-start/post-session.sh", import.meta.url),
-    "utf8",
-  );
   const generated = action.indexOf('idempotency_key="$(python3 -c');
-  const requestInvocation = action.indexOf('IDEMPOTENCY_KEY="$idempotency_key"', generated);
-  const retryLoop = request.indexOf("while :; do");
-  const requestHeader = request.indexOf('-H "Idempotency-Key: $IDEMPOTENCY_KEY"', retryLoop);
+  const retryLoop = action.indexOf("while :; do", generated);
+  const requestHeader = action.indexOf('-H "Idempotency-Key: $idempotency_key"', retryLoop);
 
   expect(generated).toBeGreaterThan(-1);
-  expect(requestInvocation).toBeGreaterThan(generated);
-  expect(retryLoop).toBeGreaterThan(-1);
+  expect(retryLoop).toBeGreaterThan(generated);
   expect(requestHeader).toBeGreaterThan(retryLoop);
 });

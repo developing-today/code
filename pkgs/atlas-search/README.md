@@ -25,25 +25,18 @@ package's front door.
 - `crates/atlas-embed` — the embedding library (Snowflake
   arctic-embed-m-v2.0, native ONNX, parity-certified against the
   Python reference).
-- `crates/atlas-core` — the engine (corpus stores, staging and
-  promotion, classification, retrieval, evaluation, feedback) and
-  maintenance/evaluation binaries under `src/bin/`: `atlas-classify`,
-  `atlas-eval`, `atlas-sweep`, `atlas-github-comments`,
-  `atlas-github-objects`, `atlas-chats`, `atlas-graph-embed`,
-  `atlas-cold-roundtrip-verify`, `atlas-latency-bench`, and
-  `atlas-series-diff`.
+- `crates/atlas-core` — the engine: corpus stores, staging and
+  promotion, classification, retrieval, evaluation, feedback.
 - `crates/atlas-proto` — the wire contract shared by the CLI, the
   service and the Worker (including `query-parameters-v1.json`, the
   defaults contract).
-- `crates/atlas-search` — the primary binaries: `atlas-search` (search,
-  get-chunk, serve, init, fetch-model, traces, feedback) and
-  `atlas-stage`.
+- `crates/atlas-search` — the binaries: `atlas-search` (search,
+  get-chunk, serve, init, fetch-model, traces, feedback), `atlas-stage`,
+  `atlas-classify`, `atlas-eval`, `atlas-sweep`,
+  `atlas-github-comments`.
 - `worker/` — the Cloudflare Worker: the hosted REST API and the
-  Atlas MCP server, with Durable Objects for per-query caching
-  (`QueryCache`, `v1`) and corpus watermark coordination
-  (`WatermarkCoordinator`, `v2`, `#18630`), a D1 hot-cache tier
-  (`HOT_CACHE` / `atlas-hot-cache`, default off via `HOT_CACHE_ENABLED`),
-  and `CF_VERSION_METADATA` version reporting (`#18610`).
+  Atlas MCP server, with a per-query Durable Object cache and a D1
+  hot-cache tier.
 - `atlas_search.py` — the Python reference implementation the Rust
   was certified against; kept for parity. This in-repo copy (1,639
   lines at 2026-11-23) is not the same file version as the
@@ -114,22 +107,3 @@ The service uses its configured client tokens and sensitivity ceilings. Use
 `mode: "fts"` for keyword search without an embedding model. This option opens
 the database read-only and uses only its embedded labels and vectors for the
 monolithic backend. With no `--local-db`, the service uses Turso.
-
-## Scheduled CI and maintenance
-
-Alongside `atlas-docs.yml`, `atlas-search` has three recurring scheduled jobs
-inventoried in `doc/fleet-schedule-registry.md` (Surfaces 4 and 7):
-
-- **Rust checks (`.github/workflows/atlas-search-pr.yml`):** runs daily at 07:17 UTC
-  (`17 7 * * *`) and on `workflow_dispatch` (30-minute timeout, basic-tier Rust
-  checks; despite the historical `-pr` filename suffix, there is no `pull_request`
-  trigger).
-- **Worker test suite (`.github/workflows/atlas-search-worker-tests.yml`):** runs
-  daily at 07:17 UTC (`17 7 * * *`) and on `workflow_dispatch` (15-minute timeout,
-  main-tier vitest suite under `pkgs/atlas-search/worker/test/`).
-- **Worker retention cron (`pkgs/atlas-search/worker/wrangler.toml`):** runs every
-  6 hours at `:17` UTC (`17 */6 * * *`) to run the scheduled retention cycle when
-  the `RETAINED` binding is configured.
-
-Update `doc/fleet-schedule-registry.md` (Surfaces 4 and 7) in the same pass whenever
-these schedules or entrypoints change.
