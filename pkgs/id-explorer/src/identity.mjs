@@ -1,3 +1,4 @@
+import { NamespaceAuthority } from "./namespace-registry.mjs";
 import { LinkedIDs, LINK_RELATIONS, inverseLinkRelation, normalizeLinkNote, validPersonID } from "./linked-ids.mjs";
 import { androidPresenters, GoogleSignInError, validClientId, verifyGoogleClaims } from "./google.mjs";
 import { BoundedBodyError, readBoundedJson } from "./bounded-body.mjs";
@@ -48,6 +49,7 @@ export class PublisherAccounts {
     this.clientId = validClientId(googleClientId) ? googleClientId : null;
     this.onRevoke = typeof onRevoke === "function" ? onRevoke : null;
     this.links = new LinkedIDs(storage);
+    this.namespaces = new NamespaceAuthority(storage);
     this.sql = (query,...params)=>storage.sql.exec(query,...params).toArray();
     this.sql("CREATE TABLE IF NOT EXISTS login_nonce (ticket TEXT PRIMARY KEY, challenge TEXT, flow TEXT, expires INTEGER)");
     this.sql("CREATE TABLE IF NOT EXISTS passkeys (credential TEXT PRIMARY KEY, publisher TEXT UNIQUE, pub BLOB, counter INTEGER)");
@@ -253,6 +255,9 @@ export class PublisherAccounts {
         this.sql("DELETE FROM android_grants WHERE ticket=?",key);
         const active=this.links.identity(row.session);
         if (active?.root!==row.owner || active.id!==row.owner) return changed();
+        await this.namespaces.primary(row.owner);
+        const current = this.links.identity(row.session);
+        if (current?.root !== row.owner || current.id !== row.owner) return changed();
         this.capSessions(row.owner);
         this.sql("INSERT INTO web_sessions VALUES(?,?,?)",hash,row.owner,Date.now()+lifetime*1000);
         return reply({id:row.owner},200,{"set-cookie":cookie(token,lifetime)});
@@ -490,6 +495,7 @@ export class PublisherAccounts {
             return reply({ code: "step_up_required", error: "Verify your account before completing this link." }, 409);
           }
         }
+        await this.namespaces.primary(row.device);
         // Revalidate after WebCrypto and consume once, even for racing
         // confirmations. Both existing sessions retain their active IDs.
         if (!direct(session,owner) || !direct(row.browser_hash,row.browser_id) ||
@@ -652,6 +658,9 @@ export class PublisherAccounts {
         publisher = "u-"+response.id;
       }
       if (!publisher || publisher === guest.id) throw new Error();
+      // Authentication succeeded. Materialize exactly one private primary
+      // before a session or a link approval can expose this account.
+      await this.namespaces.primary(publisher);
       if (context) {
         const active = this.links.identity(session);
         if (!active || active.id!==context.owner || active.root!==context.owner) return changed();

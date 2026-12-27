@@ -3312,7 +3312,7 @@ async function read(db,bucket,p,viewer,request=null,queryBudget=null) {
 
 // Names live on one shard so that a name has a single newest binding.
 const NAME_PARAMS = ["name", "names", "history", "version", "limit", "before"];
-async function graphNames(request, env, p, viewer) {
+async function graphNames(request, env, p, viewer, authority) {
   for (const key of p.keys()) check(NAME_PARAMS.includes(key) && p.getAll(key).length === 1, "Invalid name parameters");
   const db = resolveGraphShard(env, "names", { write: request.method === "POST" }).db;
   await init(db);
@@ -3335,7 +3335,7 @@ async function graphNames(request, env, p, viewer) {
       }
       return false;
     };
-    return json(await bindName(db, message, viewer, Date.now(), { check, exists }), 201);
+    return json(await bindName(db, message, viewer, Date.now(), { check, exists, authority }), 201);
   }
   const limit = number(p.get("limit") ?? "25", 50);
   const before = number(p.get("before") ?? String(Number.MAX_SAFE_INTEGER), Number.MAX_SAFE_INTEGER);
@@ -3360,7 +3360,7 @@ async function resolveReadShardForQuery(env, p) {
   return cfg.shards.map(s => s.db);
 }
 
-export async function graphResponse(request,env,actor=null,admit=null,committed=null) {
+export async function graphResponse(request,env,actor=null,admit=null,committed=null,authority=null) {
   try {
     const url=new URL(request.url), viewer=actor && !actor.guest?actor.id:null;
     const write=request.method==="POST";
@@ -3401,7 +3401,7 @@ export async function graphResponse(request,env,actor=null,admit=null,committed=
     check(env.GRAPH,"Public graph unavailable",503);
     // Gallery searches also filter by name. Only a query without a room is a graph name.
     if (url.searchParams.has("names") || (url.searchParams.has("name") && !url.searchParams.has("room"))) {
-      const result=await graphNames(request,env,url.searchParams,viewer);
+      const result=await graphNames(request,env,url.searchParams,viewer,authority);
       return actor?result:anonymous(result);
     }
     if (url.searchParams.has("directory")) {

@@ -689,6 +689,7 @@ export class PublicLaunchpad {
         await this.accounts.actor(request),
         (id: string, max?: number, bytes?: number, maxBytes?: number) => this.admitGraph(id, max, bytes, maxBytes),
         (room: string) => this.state.waitUntil(notifyChat(this.env.STORE, room)),
+        this.accounts.namespaces,
       );
     }
     // Explorer can invoke this object over its private binding after verifying

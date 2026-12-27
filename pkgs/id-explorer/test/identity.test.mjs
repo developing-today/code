@@ -31,10 +31,14 @@ test("Ed25519 proof, session, logout and independent publishers",async t=>{
       const command = {op:"finish",ticket,response:{id,signature}};
       const other = await (await post({op:"key"})).json();
       assert.equal((await post({...command,ticket:other.ticket})).status,401);
+      const primaries = () => storage.sql.exec("SELECT actor,id FROM primary_namespaces WHERE actor=?", "u-" + id).toArray();
+      assert.equal(primaries().length, j === 0 ? 0 : 1);
       const result = await post(command);
       assert.equal(result.status,200);
       const cookie = result.headers.get("set-cookie").split(";")[0];
       assert.equal((await who(cookie)).id,"u-"+id);
+      assert.equal(primaries().length, 1);
+      assert.equal(primaries()[0].id, (await accounts.namespaces.primary("u-" + id)).genesis.id);
       assert.equal((await who(cookie)).admin,false);
       assert.equal((await post({op:"key",automatic:true},cookie)).status,409);
       assert.equal((await post({...command,automatic:true},cookie)).status,409);
