@@ -48,10 +48,16 @@ function part(input, objects) {
   return Object.freeze(op);
 }
 
+export function bundleParts(input) {
+  const objects = new Set();
+  const ops = list(input, 64, item => part(item, objects));
+  check(ops.length > 0);
+  return ops;
+}
+
 export function bundleIntent(input) {
   const intent = exact(input, ["unit", "caller", "idempotency_key", "submission_id", "valid_until", "ops"]);
-  const objects = new Set();
-  intent.ops = list(intent.ops, 64, item => part(item, objects));
+  intent.ops = bundleParts(intent.ops);
   check(identifier(intent.unit) && publicKey(intent.caller) && identifier(intent.idempotency_key) &&
     identifier(intent.submission_id) && time(intent.valid_until) && intent.valid_until > 0 &&
     intent.ops.some(op => op.from === intent.caller));
