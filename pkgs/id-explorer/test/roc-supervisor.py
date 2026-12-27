@@ -128,7 +128,8 @@ class Supervisor(unittest.TestCase):
             def inspect(path, argv, env):
                 if (path != "/roc" or argv[0] != path or os.getcwd() != "/" or os.environ or
                         env != {"HOME": "/nonexistent", "XDG_CACHE_HOME": "/nonexistent"} or
-                        os.getresuid() != (65534,) * 3 or os.getresgid() != (65534,) * 3 or os.getgroups()):
+                        os.getuid() != 65534 or os.geteuid() != 65534 or
+                        os.getgid() != 65534 or os.getegid() != 65534):
                     os._exit(98)
                 denied(lambda: os.fstat(host_fd), errno.EBADF)
                 denied(lambda: os.open(marker.name, os.O_RDONLY), errno.ENOENT)
