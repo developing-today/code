@@ -6,6 +6,7 @@ import { build } from "esbuild";
 import { descriptor, digest, pack } from "../graph/pack.mjs";
 import { createGraphReader, httpUpstream } from "../player/graph-read.mjs";
 import { splitName, versionRank } from "../src/graph-names.mjs";
+import { verifyPrimaryClaim } from "../src/namespace-registry.mjs";
 
 const require = createRequire(import.meta.url);
 const { Miniflare, convertV4MiniflareOptions } = createRequire(require.resolve("wrangler"))("miniflare");
@@ -93,10 +94,36 @@ test("any account can name any object, move the name and keep its history", asyn
   await bind(ann, { name: hat, target: digest(new Uint8Array([9])) }, 404);
   await bind(ann, { name: hat, target: red.id, version: "latest" }, 400);
 
-  await bind(ann, { name: hat, target: red.id });
+  // Oracle: accounts are private until public use. A pre-registry name
+  // migrates on first bind with its original sequence and content intact.
+  const db = await mf.getD1Database("GRAPH");
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM graph_namespaces").first()).n, 0);
+  await db.prepare("INSERT INTO graph_names(namespace,path,version,rank,target,created) VALUES(?,'old','','',?,1)")
+    .bind(ann.actor, blue.id).run();
+  const old = await get({ name: ann.actor + "/old" });
+  const primary = await bind(ann, { name: hat, target: red.id });
   assert.equal((await get({ name: hat })).target, red.id);
+  const stable = primary.namespaceId + "/art/hat";
+  assert.equal((await get({ name: stable })).target, red.id);
+  assert.equal((await get({ name: primary.namespaceId + "/old" })).seq, old.seq);
+  await bind(bob, { name: stable, target: blue.id }, 403);
+  assert.equal((await db.prepare("SELECT count(*) AS n FROM graph_namespaces").first()).n, 1);
+  const record = await db.prepare("SELECT * FROM graph_namespaces WHERE owner=?").bind(ann.actor).first();
+  assert.equal(record.id, primary.namespaceId);
+  const genesis = await get({ id: record.id });
+  assert.equal(descriptor(genesis.object), record.id);
+  const claim = await (await mf.dispatchFetch(api + "?blob=" + primary.claimId)).json();
+  assert.ok(await verifyPrimaryClaim(claim, record.home));
+  assert.equal(claim.event.namespace, record.id);
+  assert.equal(claim.event.actor, ann.actor);
+  assert.equal(claim.event.raw, ann.actor);
+  assert.equal(claim.event.normalized, ann.actor);
+  assert.equal(claim.event.claimClass, "primary");
+  assert.doesNotMatch(JSON.stringify(claim), /email|cookie|session|credential|secret/i);
+  await assert.rejects(db.prepare("UPDATE graph_namespaces SET owner=? WHERE id=?").bind(bob.actor, record.id).run());
+  await assert.rejects(db.prepare("DELETE FROM graph_namespaces WHERE id=?").bind(record.id).run());
   await bind(ann, { name: hat, target: blue.id, version: "1.9" });
-  await bind(ann, { name: hat, target: green.id, version: "1.10" });
+  await bind(ann, { name: stable, target: green.id, version: "1.10" });
   // A fix to an old version, and even an unversioned move, does not displace 1.10.
   await bind(ann, { name: hat, target: red.id, version: "1.2" });
   await bind(ann, { name: hat, target: blue.id });
@@ -108,19 +135,30 @@ test("any account can name any object, move the name and keep its history", asyn
   // Saying the same thing twice adds nothing.
   const again = await bind(ann, { name: hat, target: green.id, version: "1.10" });
   assert.equal(again.seq, newest.seq);
-  const first = await get({ name: hat, history: "1", limit: "3" });
+  const first = await get({ name: stable, history: "1", limit: "3" });
   const rest = await get({ name: hat, history: "1", limit: "3", before: String(first.next) });
   assert.deepEqual([...first.items, ...rest.items].map(b => b.version), [null, "1.2", "1.10", "1.9", null]);
 
   // Many names, from different accounts, for one object.
   await bind(bob, { name: bob.actor + "/favourites/hat", target: green.id });
   assert.deepEqual((await get({ names: green.id })).items.map(b => b.name), [bob.actor + "/favourites/hat", hat]);
-  assert.deepEqual((await get({ names: blue.id })).items, [], "a name that moved on is not listed");
+  assert.deepEqual((await get({ names: blue.id })).items.map(b => b.name), [ann.actor + "/old"],
+    "a name that moved on is not listed");
 
   // The same reader that serves apps, over HTTP, ends at exact bytes.
   const read = createGraphReader({ digest, descriptor, upstreams: [httpUpstream(api, (url, init) => mf.dispatchFetch(url, { headers: init.headers }))] });
   const value = await read({ name: hat });
   assert.deepEqual([value.data, value.ref, value.version], ["green hat", green.file.hash, "1.10"]);
+  // Oracle: every previously legal path remains addressable by genesis ID,
+  // including through graph.get when the longer namespace exceeds 512.
+  const path = "a".repeat(63).concat("/").repeat(6) + "x".repeat(61);
+  const longest = ann.actor + "/" + path, byId = primary.namespaceId + "/" + path;
+  assert.equal(longest.length, 512);
+  assert.equal(splitName(longest + "x"), null);
+  assert.equal(splitName(byId + "x"), null);
+  await bind(ann, { name: longest, target: red.id });
+  assert.equal((await read({ name: byId })).ref, red.file.hash);
+  assert.equal((await get({ name: byId, history: "1" })).items[0].name, longest);
   await assert.rejects(read({ name: ann.actor + "/art/nothing" }), error => error.code === "not_found");
   // Gallery searches by sprite name still work.
   await get({ room: "sprites", name: "hero/scout" });
