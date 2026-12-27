@@ -299,7 +299,7 @@ proptest! {
 
         let wz = dash.world("world-z").expect("world-z row");
         prop_assert_eq!(wz.torn_tail, torn);
-        prop_assert_eq!(wz.active_module, last_mod);
+        prop_assert_eq!(wz.active_module.clone(), last_mod);
         prop_assert_eq!(wz.last_activity_ms, max_ts);
 
         // No-surveillance invariant: visitor display names never appear in JSON.
@@ -336,19 +336,19 @@ proptest! {
         prop_assert!(matches!(
             builder.add_world(&world_id, Cursor::new(empty.as_bytes()), &Records::new()),
             Err(DashboardError::MissingHeader { .. })
-        ));
+        ), "expected MissingHeader");
 
         let wrong = journal_header(&other_world, 1);
         prop_assert!(matches!(
             builder.add_world(&world_id, Cursor::new(wrong.as_bytes()), &Records::new()),
             Err(DashboardError::WrongWorld { .. })
-        ));
+        ), "expected WrongWorld");
 
         let bad_ver = journal_header(&world_id, 0);
         prop_assert!(matches!(
             builder.add_world(&world_id, Cursor::new(bad_ver.as_bytes()), &Records::new()),
             Err(DashboardError::UnsupportedJournalVersion { .. })
-        ));
+        ), "expected UnsupportedJournalVersion");
 
         let ok = journal_header(&world_id, 1);
         builder
