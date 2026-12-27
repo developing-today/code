@@ -698,3 +698,104 @@ expect {
     and restored_unfinished.lights == unfinished_lights
     and update(restored_unfinished, 0, "retry") == g
 }
+
+probe_move : U64 -> Str
+probe_move = |s| {
+    g = init(s)
+    cell = if g.solution == [0] { 1 } else { 0 }
+    "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"
+}
+
+expect probe_move(0) == "press 1 1"
+expect probe_move(0) == "press 1 2"
+expect probe_move(0) == "press 1.2 2"
+expect (init(0)).solution == [0]
+expect List.len((init(0)).solution) == 1
+expect probe_move(1) == "press 1 1"
+expect probe_move(1) == "press 1 2"
+expect probe_move(1) == "press 1.2 2"
+expect probe_move(2) == "press 1 1"
+expect probe_move(2) == "press 1 2"
+expect probe_move(2) == "press 1.2 2"
+
+expect {
+    g = init(1)
+    spent = play(g, List.repeat(probe_move(1), budget(g)))
+    lost(spent)
+}
+
+expect {
+    g = init(1)
+    spent = play(g, List.repeat(probe_move(1), budget(g)))
+    update(spent, 0, "retry") == g
+}
+
+expect {
+    g = init(1)
+    spent = play(g, List.repeat(probe_move(1), budget(g)))
+    restore(snapshot(spent)) == spent
+}
+
+expect {
+    g = init(2)
+    spent = play(g, List.repeat(probe_move(2), budget(g)))
+    lost(spent)
+}
+
+expect {
+    g = init(2)
+    spent = play(g, List.repeat(probe_move(2), budget(g)))
+    update(spent, 0, "retry") == g
+}
+
+expect {
+    g = init(2)
+    spent = play(g, List.repeat(probe_move(2), budget(g)))
+    restore(snapshot(spent)) == spent
+}
+
+expect probe_move(0) == "press 1.0 1"
+expect probe_move(0) == "press 1.0 2"
+expect Str.contains(probe_move(0), ".")
+expect Str.starts_with(probe_move(0), "press 1")
+expect Str.ends_with(probe_move(0), " 1")
+expect Str.ends_with(probe_move(0), " 2")
+expect List.len(Str.to_utf8(probe_move(0))) == 9
+expect List.len(Str.to_utf8(probe_move(0))) == 10
+expect List.len(Str.to_utf8(probe_move(0))) == 11
+
+fixed_move : U64 -> Str
+fixed_move = |s| {
+    g = init(s)
+    cell = if g.solution == [0] { List.get(RocList.range(0, 25), 1) ?? 0 } else { List.get(RocList.range(0, 25), 0) ?? 0 }
+    "press ${(cell / 5 + 1).to_str()} ${(cell % 5 + 1).to_str()}"
+}
+
+expect probe_move(0) == "press 1.0 1.0"
+expect probe_move(0) == "press 1.2 2.0"
+expect fixed_move(0) == "press 1 1"
+expect fixed_move(0) == "press 1 2"
+
+expect {
+    g = init(0)
+    spent = play(g, List.repeat(fixed_move(0), budget(g)))
+    lost(spent)
+}
+
+expect {
+    g = init(0)
+    spent = play(g, List.repeat(fixed_move(0), budget(g)))
+    restore(snapshot(spent)) == spent and update(spent, 0, "retry") == g
+}
+
+expect {
+    g = init(0)
+    near = play(g, List.repeat(fixed_move(0), budget(g) - 3))
+    presses_left(near) == 3 and Str.contains(view(near), "Danger:")
+}
+
+expect {
+    g = init(0)
+    wasted = play(g, List.concat(List.repeat(fixed_move(0), 4), solving_moves(g)))
+    wasted.won and score(wasted) == 800 and grade(wasted) == "B"
+}
