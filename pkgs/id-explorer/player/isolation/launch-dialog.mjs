@@ -1,0 +1,112 @@
+// Web host only. Call from the trusted top-level document before creating
+// the guest worker. No app-provided HTML, CSS, focus management or timers.
+const day = 86_400_000;
+const describe = key => key === "time.tick" ? "Receive clock ticks" : "Read public graph object " + key;
+const clean = text => text.slice(0, 512).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
+
+export function launchDialog(surface) {
+  const doc = surface.ownerDocument;
+  if (doc.defaultView !== doc.defaultView.top || surface === doc.body || !surface.isConnected)
+    throw Error("trusted-host-required");
+
+  return (model, signal) => new Promise((resolve, reject) => {
+    if (signal.aborted) return resolve(null);
+    if (doc.querySelector("dialog:modal")) return reject(Error("prompt-pending"));
+    const dialog = doc.createElement("dialog");
+    dialog.setAttribute("aria-label", "App permissions");
+    dialog.style.cssText = "max-inline-size:min(32rem,85vw);max-block-size:80vh;overflow:auto;overflow-wrap:anywhere";
+    function add(parent, tag, text) {
+      const node = doc.createElement(tag);
+      if (text !== undefined) node.textContent = text;
+      parent.append(node);
+      return node;
+    }
+    add(dialog, "h2", model.reason === "first" ? "App permissions" :
+      model.reason === "changed" ? "Permissions changed" : "Review permissions again");
+    add(dialog, "p", "App " + model.app + " · Publisher " + model.publisher);
+    add(dialog, "small", "Verified build " + model.buildSha256);
+    if (model.explanation) {
+      const quote = add(dialog, "aside");
+      quote.style.cssText = "border-inline-start:3px solid currentColor;padding-inline-start:1em;margin-block:1em";
+      add(quote, "strong", "Explanation from the app");
+      add(add(quote, "p"), "bdi", clean(model.explanation));
+    }
+    if (model.libraries.length) {
+      add(dialog, "h3", "Pinned privileged libraries");
+      for (const library of model.libraries) add(dialog, "p", library);
+    }
+    const boxes = new Map();
+    function toggles(parent, keys, checked) {
+      for (const key of keys) {
+        const label = add(add(parent, "p"), "label");
+        const input = add(label, "input");
+        input.type = "checkbox";
+        input.checked = checked;
+        boxes.set(key, input);
+        add(label, "span", describe(key));
+      }
+    }
+    if (model.added.length) {
+      add(dialog, "h3", model.reason === "first" ? "Requested access" : "Added access");
+      toggles(dialog, model.added, false);
+    }
+    if (model.removed.length) {
+      add(dialog, "h3", "Removed access");
+      for (const key of model.removed) add(dialog, "p", describe(key));
+    }
+    if (model.retained.length) {
+      const retained = add(dialog, "details");
+      add(retained, "summary", "Previously allowed (" + model.retained.length + ")");
+      toggles(retained, model.retained, true);
+    }
+    add(dialog, "p", model.noAdditional ? "This app cannot ask for additional access." :
+      "Additional access requires a separate decision. Declared for later requests " + model.laterCount + ".");
+    const label = add(dialog, "label", "Allow access for ");
+    const period = add(label, "select");
+    const days = model.windowMs / day;
+    add(period, "option", days + (days === 1 ? " day" : " days")).value = "default";
+    if (days > 1) add(period, "option", "1 day").value = String(day);
+    add(period, "option", "Only this run").value = "once";
+    add(period, "option", "Until I revoke").value = "until-revoked";
+    if (!boxes.size) label.hidden = true;
+    const actions = add(dialog, "p");
+    const deny = add(actions, "button", "Open without access");
+    deny.autofocus = true;
+    const accept = add(actions, "button", "Open with selected access");
+    accept.hidden = !boxes.size;
+    const inert = surface.inert, filter = surface.style.filter;
+    let finished = false;
+    function finish(answer, error) {
+      if (finished) return;
+      finished = true;
+      signal.removeEventListener("abort", dismiss);
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      surface.inert = inert;
+      surface.style.filter = filter;
+      if (error) reject(error);
+      else resolve(answer);
+    }
+    function dismiss() { finish(null); }
+    deny.onclick = event => { if (event.isTrusted) dismiss(); };
+    dialog.oncancel = event => {
+      event.preventDefault();
+      if (event.isTrusted) dismiss();
+    };
+    dialog.onclose = () => { if (!dialog.open) finish(null, Error("prompt-closed")); };
+    accept.onclick = event => {
+      if (!event.isTrusted) return;
+      finish({
+        selected: [...boxes].filter(([, input]) => input.checked).map(([key]) => key),
+        duration: period.value === String(day) ? day : period.value,
+      });
+    };
+    signal.addEventListener("abort", dismiss, { once: true });
+    try {
+      surface.inert = true;
+      surface.style.filter = "brightness(55%)";
+      doc.body.append(dialog);
+      dialog.showModal();
+    } catch (error) { finish(null, error); }
+  });
+}
