@@ -86,6 +86,7 @@ export async function verifyActionReceipt(claim, home) {
   return verifyReceipt(claim, home, event => ({
     schema: "id.namespace.authorization/v1", home, action: event.action, chain: event.chain,
     member: event.member, classification: event.classification, key: event.key, timestamp: event.timestamp,
+    ...(event.underDispute === true ? { underDispute: true } : {}),
   }));
 }
 
@@ -132,10 +133,10 @@ export class NamespaceAuthority {
 
   // A private catalog attestation commits to the exact actor proof and
   // grant ancestry reviewed for this act. Only a committed action is live.
-  async attestAction(action, chain, member, classification, key, at) {
+  async attestAction(action, chain, member, classification, key, at, disputed = false) {
     const { home, key: signer } = await this.#signer();
     const event = { schema: "id.namespace.authorization/v1", home, action, chain,
-      member, classification, key, timestamp: at };
+      member, classification, key, timestamp: at, ...(disputed ? { underDispute: true } : {}) };
     if (!actionFields(event)) throw new Error("Invalid namespace authorization");
     return signClaim(home, signer, event);
   }
