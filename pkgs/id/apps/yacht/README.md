@@ -90,3 +90,10 @@ id serve --world --world-admin-token "$WORLD_ADMIN" --world-module program/yacht
 id world invite HOST_NODE --admin-token "$WORLD_ADMIN" --name Ada
 id world join HOST_NODE --capability TOKEN       # then: /input 726f6c6c  (roll)
 ```
+## Host ABI & Platform Contracts
+
+- **Canonical ABI specs:** [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md)
+- **Manifest (`app.toml`):** `id = "yacht"`, `version = "0.1.0"`, `[program] kind = "roc-world"` (`source = "program/"`), `[interfaces.web] mode = "adapter"` (`route = "/yacht"`), `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/yacht-web.wasm"`
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
+- **Target bindings:** `program/main.roc` (`Game.program` on `roc-world`), `web/main.roc` (`Game.program` on `roc-web-wasm`), and `stdio/main.roc` (custom `roc-stdio` wrapper over `Game.State`)
+- **Purity & host wants:** `purity = "pure"`, `permissions = []`; `game/Game.roc` declares `wants = |_model| "{}"` (no host capability requests or runtime ABI drift)
