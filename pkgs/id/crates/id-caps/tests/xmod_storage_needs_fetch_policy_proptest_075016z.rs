@@ -74,7 +74,7 @@ proptest! {
                         retention: Retention::Days(d),
                         ..
                     } if d == days
-                ));
+                ), "expected DurableJournal");
             }
         }
 
@@ -169,17 +169,17 @@ proptest! {
         prop_assert!(matches!(
             policy.admit("GET", &collision_url),
             Err(FetchRefusal::NotAllowed { .. })
-        ));
+        ), "expected NotAllowed");
 
         // Disallowed method or scheme is refused.
         prop_assert!(matches!(
             policy.admit("POST", &child_url),
             Err(FetchRefusal::NotAllowed { .. })
-        ));
+        ), "expected NotAllowed");
         prop_assert!(matches!(
             policy.admit("GET", &format!("http://{domain}/{seg}")),
             Err(FetchRefusal::NotAllowed { .. })
-        ));
+        ), "expected NotAllowed");
 
         // SSRF private/local addresses are always closed.
         prop_assert!(matches!(
@@ -267,7 +267,7 @@ proptest! {
         prop_assert!(matches!(
             check_response_size(&rule, max_bytes.saturating_add(1)),
             Err(FetchRefusal::TooLarge { .. })
-        ));
+        ), "expected TooLarge");
 
         let mut store = RecordingStore::new();
         let rec1 = store.record(&rule, "GET", &start_url, 200, &body, fetched_at);

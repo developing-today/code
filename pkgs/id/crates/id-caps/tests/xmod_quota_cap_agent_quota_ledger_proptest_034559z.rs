@@ -197,7 +197,7 @@ proptest! {
                     program_invocations: 0,
                 }
             )
-            .is_ok());
+            .is_ok(), "expected Quota");
 
         // Stale close must return false and leave fresh_handle checked out.
         prop_assert!(!store.close(stale_handle));

@@ -230,7 +230,7 @@ proptest! {
                     store: "shared".to_owned(),
                     need_bytes: extra_bytes,
                     remaining_bytes: 0,
-                }));
+                }), "expected CapacityExceeded");
             }
             other => {
                 return Err(TestCaseError::fail(format!(

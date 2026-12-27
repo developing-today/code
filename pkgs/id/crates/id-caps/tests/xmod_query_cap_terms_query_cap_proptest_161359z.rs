@@ -115,7 +115,7 @@ proptest! {
         if new_exp > expires_at {
             prop_assert!(matches!(res, Err(TermsAttenuateError::Expiry(_))));
         } else if !freshness_narrows(req_freshness, parent_freshness) {
-            prop_assert!(matches!(res, Err(TermsAttenuateError::LooserFreshness { .. })));
+            prop_assert!(matches!(res, Err(TermsAttenuateError::LooserFreshness { .. })), "expected LooserFreshness");
         } else if !parent_mode.covers(req_mode) {
             prop_assert_eq!(res, Err(TermsAttenuateError::WiderMode));
         } else {

@@ -278,7 +278,7 @@ proptest! {
             |_| false,
             expired_now,
         );
-        prop_assert!(matches!(expired, Err(QuotaCapError::LeaseExpired { .. })));
+        prop_assert!(matches!(expired, Err(QuotaCapError::LeaseExpired { .. })), "expected LeaseExpired");
     }
 
     #[test]
@@ -324,7 +324,7 @@ proptest! {
             &holder_key,
             leaf_pk,
         );
-        prop_assert!(matches!(err_limit, Err(QuotaCapError::LimitWidening { .. })));
+        prop_assert!(matches!(err_limit, Err(QuotaCapError::LimitWidening { .. })), "expected LimitWidening");
 
         let err_ttl = root.attenuate(
             "tok-wide-ttl",
@@ -334,7 +334,7 @@ proptest! {
             &holder_key,
             leaf_pk,
         );
-        prop_assert!(matches!(err_ttl, Err(QuotaCapError::TtlWidening { .. })));
+        prop_assert!(matches!(err_ttl, Err(QuotaCapError::TtlWidening { .. })), "expected TtlWidening");
 
         let err_scope = root.attenuate(
             "tok-escape-scope",
@@ -344,7 +344,7 @@ proptest! {
             &holder_key,
             leaf_pk,
         );
-        prop_assert!(matches!(err_scope, Err(QuotaCapError::ScopeWidening { .. })));
+        prop_assert!(matches!(err_scope, Err(QuotaCapError::ScopeWidening { .. })), "expected ScopeWidening");
 
         let window = LocalLeaseWindow::new(1_000, lease_ttl)
             .map_err(|err| TestCaseError::fail(format!("window: {err:?}")))?;
@@ -359,7 +359,7 @@ proptest! {
             |_| true,
             1_500,
         );
-        prop_assert!(matches!(revoked, Err(QuotaCapError::LeaseRevoked { .. })));
+        prop_assert!(matches!(revoked, Err(QuotaCapError::LeaseRevoked { .. })), "expected LeaseRevoked");
     }
 
     #[test]

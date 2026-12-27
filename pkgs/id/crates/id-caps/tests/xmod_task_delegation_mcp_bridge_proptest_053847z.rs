@@ -196,14 +196,14 @@ proptest! {
         prop_assert!(matches!(
             verify_err,
             Err(BridgeError::DefinitionChanged { expected, actual }) if expected == pinned && actual != pinned
-        ));
+        ), "expected DefinitionChanged");
         prop_assert!(session.is_terminated());
 
         // Re-presenting the original definitions must never un-terminate the session.
         prop_assert!(matches!(
             session.verify_definitions(&defs),
             Err(BridgeError::DefinitionChanged { .. })
-        ));
+        ), "expected DefinitionChanged");
         prop_assert_eq!(
             session.tool_action("world.join", &json!({})),
             Err(BridgeError::Terminated)

@@ -168,7 +168,7 @@ proptest! {
             stale_dec,
             FreshnessDecision::Refuse(FreshnessRefusal::Stale { age_secs, max_age_secs: lim })
                 if age_secs == max_age_secs + over_age && lim == max_age_secs
-        ));
+        ), "expected Stale");
 
         let future_pos = PolicyPosition::confirmed(Frontier::default(), confirmed_at + skew);
         let future_dec = contracts.decide("ns.strict", &future_pos, confirmed_at);

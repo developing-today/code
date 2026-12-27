@@ -86,7 +86,7 @@ proptest! {
                 &mut store,
                 NOW,
             );
-            prop_assert!(matches!(res, Err(JoinRefusal::WrongWorld { .. })));
+            prop_assert!(matches!(res, Err(JoinRefusal::WrongWorld { .. })), "expected WrongWorld");
         }
 
         for idx in 1u8..=(cap as u8) {
@@ -112,7 +112,7 @@ proptest! {
                 &mut store,
                 NOW,
             );
-            prop_assert!(matches!(over, Err(JoinRefusal::RoleAtCap { .. })));
+            prop_assert!(matches!(over, Err(JoinRefusal::RoleAtCap { .. })), "expected RoleAtCap");
         }
 
         // Leaving frees a slot.

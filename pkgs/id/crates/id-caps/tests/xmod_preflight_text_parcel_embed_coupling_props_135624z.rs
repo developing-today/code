@@ -219,7 +219,7 @@ proptest! {
         prop_assert!(matches!(
             ParcelMap::new(vec![parent.clone(), outside_child]),
             Err(ParcelError::OutsideParent { .. })
-        ));
+        ), "expected OutsideParent");
 
         // Overlap: two siblings under the same parent both claim r1.
         let sib_id = format!("{child_id}-sib");
@@ -227,7 +227,7 @@ proptest! {
         prop_assert!(matches!(
             ParcelMap::new(vec![parent, child, sib]),
             Err(ParcelError::Overlap { .. })
-        ));
+        ), "expected Overlap");
 
         // ParentCycle: a -> b -> a.
         let cyc_a = make_parcel(&parent_id, Some(&child_id), &[&r1], ParcelPolicy::default());
@@ -332,7 +332,7 @@ proptest! {
         prop_assert!(vp.admitted());
         prop_assert_eq!(vp.kind, EmbedKind::ViewportOnly);
         prop_assert_eq!(vp.host_reducer_level, profile_purity_level(&host, &PROVIDER_REGISTRY));
-        prop_assert!(matches!(vp.disclosure, EmbedDisclosure::Separate { .. }));
+        prop_assert!(matches!(vp.disclosure, EmbedDisclosure::Separate { .. }), "expected Separate");
         prop_assert!(vp.exfiltration_warnings.is_empty());
 
         let coupled = evaluate_embed(
@@ -345,7 +345,7 @@ proptest! {
         prop_assert!(coupled.admitted());
         prop_assert_eq!(coupled.kind, EmbedKind::DataCoupled);
         prop_assert_eq!(coupled.host_reducer_level, coupled.envelope_level);
-        prop_assert!(matches!(coupled.disclosure, EmbedDisclosure::Union { .. }));
+        prop_assert!(matches!(coupled.disclosure, EmbedDisclosure::Union { .. }), "expected Union");
     }
 
     // 7. embed_coupling: exfiltration warning fires iff host data reaches egress-capable child.
@@ -415,17 +415,17 @@ proptest! {
         if !host_certified {
             prop_assert!(eval.refusals.contains(&EmbedRefusal::UncertifiedScan {
                 side: "host".to_owned(),
-            }));
+            }), "expected UncertifiedScan");
         }
         if !child_certified {
             prop_assert!(eval.refusals.contains(&EmbedRefusal::UncertifiedScan {
                 side: "child".to_owned(),
-            }));
+            }), "expected UncertifiedScan");
         }
         if !waive_it {
             prop_assert!(eval.refusals.contains(&EmbedRefusal::UnannotatedProviders {
                 names: BTreeSet::from([unknown_cap]),
-            }));
+            }), "expected UnannotatedProviders");
         }
     }
 

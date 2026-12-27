@@ -208,7 +208,7 @@ proptest! {
             observed,
             ok_floor,
         );
-        prop_assert!(matches!(sampled_ok, Ok(PerformanceBudgetStatus::MeetsBudget { .. })));
+        prop_assert!(matches!(sampled_ok, Ok(PerformanceBudgetStatus::MeetsBudget { .. })), "expected MeetsBudget");
 
         let strict_samples_floor = PerformanceSamplingFloor {
             samples: two_u32,

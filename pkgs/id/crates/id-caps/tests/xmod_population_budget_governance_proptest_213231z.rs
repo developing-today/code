@@ -35,7 +35,7 @@ proptest! {
                 prop_assert!(pop.contains("visitor", &key));
                 prop_assert_eq!(pop.count("visitor"), before + 1);
             } else {
-                prop_assert!(matches!(res, Err(PopulationRefusal::CapReached { .. })));
+                prop_assert!(matches!(res, Err(PopulationRefusal::CapReached { .. })), "expected CapReached");
                 prop_assert_eq!(pop.count("visitor"), before);
             }
         }

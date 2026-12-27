@@ -159,8 +159,8 @@ proptest! {
         );
 
         if now >= expires_at {
-            prop_assert!(matches!(q_serve, Err(ServeError::Expired { .. })));
-            prop_assert!(matches!(c_serve, Err(CeilingServeError::Expired { .. })));
+            prop_assert!(matches!(q_serve, Err(ServeError::Expired { .. })), "expected Expired");
+            prop_assert!(matches!(c_serve, Err(CeilingServeError::Expired { .. })), "expected Expired");
         } else {
             prop_assert!(q_serve.is_ok());
             if obs_seq <= ceiling_seq {

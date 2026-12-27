@@ -62,14 +62,14 @@ proptest! {
 
         // Neither side granted -> SenderNotGranted.
         let r0 = check_portal_message(&sender, &receiver, &from_world, &to_world, bytes);
-        prop_assert!(matches!(r0, Err(PortalRefusal::SenderNotGranted { .. })));
+        prop_assert!(matches!(r0, Err(PortalRefusal::SenderNotGranted { .. })), "expected SenderNotGranted");
 
         // Sender grants peer, receiver not yet granted -> PeerNotGranted.
         sender.grant(&to_world);
         prop_assert!(sender.allows(&to_world));
         prop_assert_eq!(sender.state(&to_world), Some(PortalGrantState::Granted));
         let r1 = check_portal_message(&sender, &receiver, &from_world, &to_world, bytes);
-        prop_assert!(matches!(r1, Err(PortalRefusal::PeerNotGranted { .. })));
+        prop_assert!(matches!(r1, Err(PortalRefusal::PeerNotGranted { .. })), "expected PeerNotGranted");
 
         // Bilateral grant -> allowed iff bytes <= MAX_PORTAL_MESSAGE_BYTES.
         receiver.grant(&from_world);
@@ -83,7 +83,7 @@ proptest! {
             prop_assert_eq!(send_audit.outcome, "accepted");
             prop_assert_eq!(deliver_audit.outcome, "accepted");
         } else {
-            prop_assert!(matches!(r2, Err(PortalRefusal::MessageTooLarge { .. })));
+            prop_assert!(matches!(r2, Err(PortalRefusal::MessageTooLarge { .. })), "expected MessageTooLarge");
             if let Err(ref refusal) = r2 {
                 let ref_audit = audit_for_refusal(PORTAL_SEND_ACTION, refusal, &from_world, &to_world, bytes);
                 prop_assert_eq!(ref_audit.outcome, "refused");
@@ -96,7 +96,7 @@ proptest! {
         prop_assert!(!sender.allows(&to_world));
         prop_assert_eq!(sender.state(&to_world), Some(PortalGrantState::Revoked));
         let r3 = check_portal_message(&sender, &receiver, &from_world, &to_world, 1);
-        prop_assert!(matches!(r3, Err(PortalRefusal::SenderRevoked { .. })));
+        prop_assert!(matches!(r3, Err(PortalRefusal::SenderRevoked { .. })), "expected SenderRevoked");
 
         // restore_state(None) clears the entry back to ungranted.
         sender.restore_state(&to_world, None);
@@ -116,7 +116,7 @@ proptest! {
             prop_assert_eq!(window.admitted(), i + 1);
         }
         let limited = window.admit(base_ms);
-        prop_assert!(matches!(limited, Err(PortalRefusal::RateLimited { .. })));
+        prop_assert!(matches!(limited, Err(PortalRefusal::RateLimited { .. })), "expected RateLimited");
 
         // Once PORTAL_RATE_WINDOW_MS has elapsed, a fresh window opens.
         let next_window_ms = base_ms.saturating_add(PORTAL_RATE_WINDOW_MS).saturating_add(extra_ms);

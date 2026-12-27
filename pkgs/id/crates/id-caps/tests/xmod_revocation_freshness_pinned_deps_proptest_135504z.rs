@@ -39,14 +39,14 @@ proptest! {
             prop_assert!(matches!(
                 decision.refusal(),
                 Some(FreshnessRefusal::ConfirmedInFuture { .. })
-            ));
+            ), "expected ConfirmedInFuture");
             if let Some(refusal) = decision.refusal() {
                 prop_assert!(refusal.is_temporal());
                 prop_assert!(!refusal.is_frontier_mismatch());
             }
         } else if now - confirmed_at > max_age {
             prop_assert!(decision.is_refused());
-            prop_assert!(matches!(decision.refusal(), Some(FreshnessRefusal::Stale { .. })));
+            prop_assert!(matches!(decision.refusal(), Some(FreshnessRefusal::Stale { .. })), "expected Stale");
         } else {
             prop_assert!(decision.is_served());
             if let Some(read_pos) = decision.position() {
@@ -74,7 +74,7 @@ proptest! {
                 prop_assert!(dec.is_served());
             } else {
                 prop_assert!(dec.is_refused());
-                prop_assert!(matches!(dec.refusal(), Some(FreshnessRefusal::Behind { .. })));
+                prop_assert!(matches!(dec.refusal(), Some(FreshnessRefusal::Behind { .. })), "expected Behind");
                 if let Some(refusal) = dec.refusal() {
                     prop_assert!(refusal.is_frontier_mismatch());
                     prop_assert!(!refusal.is_temporal());
@@ -139,7 +139,7 @@ proptest! {
 
                 // Missing dependency bytes -> PinnedDepError::Missing.
                 let missing = deps.verify(&prog_id, &dispatch, |_| None);
-                prop_assert!(matches!(missing, Err(PinnedDepError::Missing { .. })));
+                prop_assert!(matches!(missing, Err(PinnedDepError::Missing { .. })), "expected Missing");
 
                 // Tampered dependency bytes -> PinnedDepError::Mismatch.
                 let mut tampered = dep_bytes.clone();
@@ -147,7 +147,7 @@ proptest! {
                 let mismatch = deps.verify(&prog_id, &dispatch, |cid| {
                     if *cid == dep_id { Some(tampered.clone()) } else { None }
                 });
-                prop_assert!(matches!(mismatch, Err(PinnedDepError::Mismatch { .. })));
+                prop_assert!(matches!(mismatch, Err(PinnedDepError::Mismatch { .. })), "expected Mismatch");
 
                 // UrlImport starts DeclaredNotChecked, fails closed on tampered bytes,
                 // and transitions to Verified only on matching bytes.
@@ -159,7 +159,7 @@ proptest! {
                     prop_assert_eq!(import.url(), url.as_str());
                     prop_assert_eq!(import.status(), RequirementStatus::DeclaredNotChecked);
                     let bad = import.verify(&dispatch, &tampered);
-                    prop_assert!(matches!(bad, Err(PinnedDepError::Mismatch { .. })));
+                    prop_assert!(matches!(bad, Err(PinnedDepError::Mismatch { .. })), "expected Mismatch");
                     prop_assert_eq!(import.status(), RequirementStatus::DeclaredNotChecked);
                     let ok = import.verify(&dispatch, &dep_bytes);
                     prop_assert!(ok.is_ok());

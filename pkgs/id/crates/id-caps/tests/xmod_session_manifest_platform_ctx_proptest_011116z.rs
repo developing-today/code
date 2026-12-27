@@ -158,7 +158,7 @@ proptest! {
             v,
             CeilingViolation::AboveCeiling { target: t, capability: c }
                 if t == &target && c == &extra_cap
-        )));
+        )), "expected AboveCeiling");
         prop_assert!(violations.iter().any(|v| matches!(
             v,
             CeilingViolation::UnknownTarget(t) if t == &unknown_target

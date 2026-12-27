@@ -384,7 +384,7 @@ proptest! {
         prop_assert!(!freshness_narrows(
             FreshnessContract::ServeAndName,
             FreshnessContract::RequireFreshProof { max_age_ms }
-        ));
+        ), "expected RequireFreshProof");
     }
 
     /// Property 5: `QueryCapTerms::attenuate` is strictly monotone across expiry,
@@ -434,7 +434,7 @@ proptest! {
             prop_assert!(matches!(
                 result,
                 Err(TermsAttenuateError::LooserFreshness { .. })
-            ));
+            ), "expected LooserFreshness");
         } else {
             prop_assert_eq!(result, Err(TermsAttenuateError::WiderMode));
         }

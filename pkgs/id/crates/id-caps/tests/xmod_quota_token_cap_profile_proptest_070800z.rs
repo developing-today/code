@@ -232,7 +232,7 @@ proptest! {
             |_| true,
             ok_now,
         );
-        prop_assert!(matches!(revoked, Err(QuotaCapError::LeaseRevoked { .. })));
+        prop_assert!(matches!(revoked, Err(QuotaCapError::LeaseRevoked { .. })), "expected LeaseRevoked");
 
         // AccountQuotas monotonicity: if root fits, attenuated child also fits.
         let quotas = AccountQuotas {
@@ -360,7 +360,7 @@ proptest! {
             &holder,
             child_holder_pk,
         );
-        prop_assert!(matches!(wide_res, Err(QuotaCapError::LimitWidening { .. })));
+        prop_assert!(matches!(wide_res, Err(QuotaCapError::LimitWidening { .. })), "expected LimitWidening");
 
         // TTL widening rejected.
         let ttl_res = root.attenuate(
@@ -371,6 +371,6 @@ proptest! {
             &holder,
             child_holder_pk,
         );
-        prop_assert!(matches!(ttl_res, Err(QuotaCapError::TtlWidening { .. })));
+        prop_assert!(matches!(ttl_res, Err(QuotaCapError::TtlWidening { .. })), "expected TtlWidening");
     }
 }
