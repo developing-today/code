@@ -307,7 +307,8 @@ proptest! {
         prop_assert!(
             vec_b1
                 .breaches
-                .contains(&EmbedBreach::SharedWritableChannel { channel })
+                .contains(&EmbedBreach::SharedWritableChannel { channel }),
+            "expected SharedWritableChannel breach"
         );
     }
 
@@ -349,11 +350,14 @@ proptest! {
         prop_assert!(!vec_b2.escalated_to_integrate);
         prop_assert!(vec_b2.self_level >= PurityLevel::L4GraphContained);
         prop_assert!(vec_b2.self_level <= vec_b2.envelope_level);
-        prop_assert!(vec_b2.breaches.iter().any(|breach| matches!(
-            breach,
-            EmbedBreach::LayoutIntrospectionEscalation { capabilities }
-                if capabilities.contains(B2_CAPS[b2_idx])
-        )));
+        prop_assert!(
+            vec_b2.breaches.iter().any(|breach| matches!(
+                breach,
+                EmbedBreach::LayoutIntrospectionEscalation { capabilities }
+                    if capabilities.contains(B2_CAPS[b2_idx])
+            )),
+            "expected LayoutIntrospectionEscalation breach"
+        );
 
         let mut b3_parent_set = base_parent;
         b3_parent_set.insert(B3_CAPS[b3_idx].to_owned());
@@ -367,11 +371,14 @@ proptest! {
         );
         prop_assert!(vec_b3.escalated_to_integrate);
         prop_assert_eq!(vec_b3.self_level, vec_b3.envelope_level);
-        prop_assert!(vec_b3.breaches.iter().any(|breach| matches!(
-            breach,
-            EmbedBreach::CrossSlotPayloadProxy { capabilities }
-                if capabilities.contains(B3_CAPS[b3_idx])
-        )));
+        prop_assert!(
+            vec_b3.breaches.iter().any(|breach| matches!(
+                breach,
+                EmbedBreach::CrossSlotPayloadProxy { capabilities }
+                    if capabilities.contains(B3_CAPS[b3_idx])
+            )),
+            "expected CrossSlotPayloadProxy breach"
+        );
     }
 
     /// 8. `build_ledgers` never enables `grant_on_use`, keeps `Embed` ledgers
