@@ -120,7 +120,7 @@ cd pkgs/id && python3 scripts/board-games-two-player.py --id-bin target/debug/id
 
 A later slice of #14862 adds the three-machine demonstration.
 
-## Build and test
+## Host ABI & Platform Contracts
 
 `app.toml` declares `id = "checkers"`, `name = "Checkers"`, `version = "0.1.0"`,
 `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program] kind = "roc-world"`,
@@ -129,13 +129,23 @@ A later slice of #14862 adds the three-machine demonstration.
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio",
 "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 (`default_surface = "screen"`, `line_mode = true`, `purity = "impure"`,
-`permissions = ["players"]`). All 111 inline `expect` unit tests live in
-`game/Game.roc`:
+`permissions = ["players"]`).
+
+- **Source & WANTS contract:** `game/Game.roc` (111 inline `expect` checks) implements `wants = |_model| "{\"v\":1,\"subscribe\":[\"players\"],\"requests\":[]}"` at `game/Game.roc:1659`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:**
+  - `program/main.roc` (`roc-world`): binds `Game.program`
+  - `web/main.roc` (`roc-web-wasm`, bundle `web/checkers-web.wasm`): binds `Game.program`
+  - `stdio/main.roc` (`roc-stdio`): local `{ init, update, view }` adapter wrapping `Game.program` (joins two synthetic players `Red` and `Black` in `init`)
+
+## Build and test
+
+From the repository root (remote CI is the supported verification path; all 111 inline `expect` unit tests live in `game/Game.roc`):
 
 ```sh
-roc test game/main.roc
-(cd program && ROC=/path/to/roc ZIG=zig ./build.sh)
-(cd stdio && ROC=/path/to/roc ZIG=zig ./build.sh)
+nix develop ./pkgs/id --command roc test pkgs/id/apps/checkers/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/checkers/stdio/build.sh
 ```
 
 ## Run
