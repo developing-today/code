@@ -164,7 +164,7 @@ proptest! {
         prop_assert!(matches!(
             d_unauth,
             GateDecision::Refuse(GateRefusal::NotAuthorized { .. })
-        ));
+        ), "expected NotAuthorized refusal");
         prop_assert_eq!(d_unauth.refusal().unwrap().code(), "not_authorized");
         prop_assert_eq!(gate.forwarded(), 0);
 
