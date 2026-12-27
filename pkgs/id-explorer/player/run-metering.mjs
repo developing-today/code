@@ -168,6 +168,17 @@ export function runReport({ receipts, frames, ...window }) {
   return { ...window, ...summary, fps };
 }
 
+export function runScope({ appId, buildSha256, variantHash, cache, source }) {
+  requireValid(tag(appId) && hash(buildSha256) && hash(variantHash) && tag(source) &&
+    ["cold", "warm", "unknown"].includes(cache));
+  return Object.freeze({ appId, buildSha256, variantHash, cache, source });
+}
+
+export function runFrame(frameMs) {
+  requireValid(milliseconds(frameMs) && frameMs > 0 && Number.isFinite(1000 / frameMs));
+  return { frameMs };
+}
+
 /**
  * Trusted tags come from admission, the pinned dependency/settings variant,
  * the measured cache state and the host budget. Observe receives exactly the
@@ -176,14 +187,12 @@ export function runReport({ receipts, frames, ...window }) {
  * Receipt timestamps are host ingestion times in epoch ms. Read windows
  * exclude the lower bound and include the upper bound.
  */
-export function createRunMeter({ appId, buildSha256, variantHash, cache, source },
+export function createRunMeter(input,
   { now = Date.now, retentionMs = 900_000, capacity = 512, frameCapacity = 4096 } = {}) {
-  requireValid(tag(appId) && hash(buildSha256) && hash(variantHash) && tag(source) &&
-    ["cold", "warm", "unknown"].includes(cache));
+  const tags = runScope(input);
   requireValid(count(capacity) && capacity > 0 && capacity <= 4096 &&
     count(frameCapacity) && frameCapacity > 0 && frameCapacity <= 65536 &&
     count(retentionMs) && retentionMs > 0 && retentionMs <= 86_400_000 && typeof now === "function");
-  const tags = Object.freeze({ appId, buildSha256, variantHash, cache, source });
   const runs = ring(capacity, retentionMs), frames = ring(frameCapacity, retentionMs);
   let last = 0, droppedRuns = 0, droppedFrames = 0;
   function clock() {
@@ -204,8 +213,7 @@ export function createRunMeter({ appId, buildSha256, variantHash, cache, source 
   }
   function frame(frameMs) {
     try {
-      requireValid(milliseconds(frameMs) && frameMs > 0 && Number.isFinite(1000 / frameMs));
-      frames.push({ frameMs, at: clock() });
+      frames.push({ ...runFrame(frameMs), at: clock() });
       return true;
     } catch {
       ++droppedFrames;

@@ -1,7 +1,7 @@
 // #32474. One SQLite Durable Object per principal and release variant.
 // Its host chooses the opaque partition and access policy after admission.
 // No shared user directory, client-selected SQL, or public read endpoint.
-import { createRunMeter, runObservation, runReport } from "../player/run-metering.mjs";
+import { runFrame, runObservation, runReport, runScope } from "../player/run-metering.mjs";
 
 const day = 86_400_000;
 function check(value) {
@@ -20,7 +20,7 @@ export function runMeterStore({ storage, scope, tags: input, allowed, now = Date
     check(integer(value) && value > 0 && value <= capacityLimit[kind]);
 
   // Reuse the host's exact scope validation and discard any unrelated tags.
-  const tags = createRunMeter(input, { now: () => 0, capacity: 1, frameCapacity: 1 }).read().tags;
+  const tags = runScope(input);
   const policy = JSON.stringify([scope, tags, retentionMs, capacity, frameCapacity]);
   const sql = (q, ...params) => storage.sql.exec(q, ...params).toArray();
   const permitted = action => allowed(action, scope, tags) === true;
@@ -28,11 +28,13 @@ export function runMeterStore({ storage, scope, tags: input, allowed, now = Date
   // Do not let a reader or untrusted writer squat on an uninitialized scope.
   storage.transactionSync(() => {
     sql("CREATE TABLE IF NOT EXISTS run_config(id INTEGER PRIMARY KEY, policy TEXT NOT NULL, last_at INTEGER NOT NULL)");
-    if (!settings()) {
-      check(permitted("write"));
-      sql("INSERT INTO run_config VALUES(1,?,0)", policy);
+    const config = settings();
+    if (config) {
+      check(config.policy === policy);
+      return;
     }
-    check(settings().policy === policy);
+    check(permitted("write"));
+    sql("INSERT INTO run_config VALUES(1,?,0)", policy);
     sql("CREATE TABLE IF NOT EXISTS run_sample(seq INTEGER PRIMARY KEY, kind TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL)");
     sql("CREATE INDEX IF NOT EXISTS run_by_kind ON run_sample(kind,seq)");
     sql("CREATE INDEX IF NOT EXISTS run_by_time ON run_sample(at)");
@@ -50,7 +52,7 @@ export function runMeterStore({ storage, scope, tags: input, allowed, now = Date
     return at;
   }
 
-  function write(kind, build) {
+  function write(kind, build, weight = 1) {
     try {
       if (!permitted("write")) return false;
       const records = build();
@@ -71,7 +73,7 @@ export function runMeterStore({ storage, scope, tags: input, allowed, now = Date
       // A metering error cannot authorize an effect or relax a budget.
       try {
         if (permitted("write") && settings().policy === policy)
-          sql("UPDATE run_loss SET dropped=dropped+1 WHERE kind=?", kind);
+          sql("UPDATE run_loss SET dropped=dropped+? WHERE kind=?", weight, kind);
       } catch { /* Storage may itself be unavailable. */ }
       return false;
     }
@@ -81,12 +83,8 @@ export function runMeterStore({ storage, scope, tags: input, allowed, now = Date
   // retain full precision. Timestamps are server ingestion times.
   const frames = values => write("frames", () => {
     check(Array.isArray(values) && values.length > 0 && values.length <= 256);
-    return Array.from(values, frameMs => {
-      check(Number.isFinite(frameMs) && frameMs > 0 && frameMs <= Number.MAX_SAFE_INTEGER &&
-        Number.isFinite(1000 / frameMs));
-      return { frameMs };
-    });
-  });
+    return Array.from(values, runFrame);
+  }, Array.isArray(values) && values.length ? values.length : 1);
 
   function snapshot(action, windowMs = retentionMs) {
     check(permitted(action) && integer(windowMs) && windowMs > 0 && windowMs <= retentionMs);

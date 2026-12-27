@@ -140,7 +140,7 @@ test("oracle: reject malformed data without widening cardinality or inventing me
     { droppedRuns: 11, droppedFrames: 1, overwrittenRuns: 0, overwrittenFrames: 0 });
 });
 
-test("oracle: receipts match the isolation worker, and a dropped receipt cannot authorize a run", async () => {
+test("oracle: receipts match the isolation worker, and a dropped receipt cannot authorize a run", async t => {
   const bytes = buildSyntheticRocWasmBytes({}, { wants: "{}" });
   const buildSha256 = sha(bytes);
   const keys = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
@@ -173,6 +173,26 @@ test("oracle: receipts match the isolation worker, and a dropped receipt cannot 
   assert.equal(lost.reason, refusal.reason);
   assert.equal(meter.report().lifetimeLoss.droppedRuns, 1);
   assert.equal(meter.report().n, 2);
+
+  // A real isolated worker terminates before its async telemetry write.
+  // Hold only the observer's completion, never the enforcement decision.
+  const call = await sqliteMeter(t);
+  const pinned = { ...tags, buildSha256 };
+  const writes = [];
+  const store = roles => receipt => {
+    writes.push(call("observe", [receipt], { tags: pinned, roles }));
+  };
+  const accepted = await run(2, store(["write"]));
+  assert.equal(accepted.ok, true);
+  await Promise.all(writes);
+  const denied = await run(1, store(["write"]));
+  assert.equal(denied.reason, "outputBytes");
+  const missing = await run(1, store([]));
+  assert.equal(missing.reason, denied.reason);
+  assert.deepEqual(await Promise.all(writes), [true, true, false]);
+  const stored = await call("read", [], { tags: pinned, roles: ["receipts"] });
+  assert.deepEqual(stored.receipts.map(({ at, ...receipt }) => ({ ...receipt, source })),
+    [accepted.metering, denied.metering]);
 });
 
 test("oracle: signed demo runs and retries aggregate only under the exact build, pins and settings", async () => {
@@ -351,7 +371,7 @@ test("SQLite collection rejects malformed batches atomically and keeps interrupt
   const window = await call("read", []);
   assert.deepEqual(window.frames, []);
   assert.deepEqual(window.receipts, []);
-  assert.equal(window.lifetimeLoss.droppedFrames, 2);
+  assert.equal(window.lifetimeLoss.droppedFrames, 260);
   assert.equal(window.lifetimeLoss.droppedRuns, 1);
   assert.equal(await call("observe", [{ ...complete, outcome: "time", partial: true }]), true);
   const report = await call("report", []);
