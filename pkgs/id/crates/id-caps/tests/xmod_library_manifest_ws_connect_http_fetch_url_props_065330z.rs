@@ -158,11 +158,16 @@ proptest! {
         prop_assert!(validate_http_fetch_url(&bad_scheme_url).is_err());
         prop_assert!(!http_fetch_entry_admits(&host, &bad_scheme_url));
 
-        prop_assert!(validate_http_fetch_entry(&format!("*.{}", host)).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("https://{}", host)).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{}/path", host)).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!("{}@{}", user, host)).is_err());
-        prop_assert!(validate_http_fetch_entry(&format!(" {}", host)).is_err());
+        let wildcard_entry = format!("*.{host}");
+        prop_assert!(validate_http_fetch_entry(&wildcard_entry).is_err());
+        let scheme_entry = format!("https://{host}");
+        prop_assert!(validate_http_fetch_entry(&scheme_entry).is_err());
+        let path_entry = format!("{host}/path");
+        prop_assert!(validate_http_fetch_entry(&path_entry).is_err());
+        let cred_entry = format!("{user}@{host}");
+        prop_assert!(validate_http_fetch_entry(&cred_entry).is_err());
+        let spaced_entry = format!(" {host}");
+        prop_assert!(validate_http_fetch_entry(&spaced_entry).is_err());
         prop_assert!(validate_http_fetch_entry("").is_err());
     }
 
@@ -334,7 +339,8 @@ proptest! {
         // Bare host without port must never admit a raw socket.
         prop_assert!(!net_entry_admits(&host, &target));
         let other_port = if port == 65535 { 1 } else { port + 1 };
-        prop_assert!(!net_entry_admits(&format!("{}:{}", host, other_port), &target));
+        let other_entry = format!("{host}:{other_port}");
+        prop_assert!(!net_entry_admits(&other_entry, &target));
 
         // Invalid ports and unknown protocols fail closed.
         prop_assert_eq!(

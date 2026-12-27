@@ -60,11 +60,13 @@ proptest! {
 
         prop_assert!(!parcel_id_valid(""));
         prop_assert!(!parcel_id_valid(&"a".repeat(MAX_PARCEL_ID_BYTES + 1)));
-        prop_assert!(!parcel_id_valid(&format!("{}/bad", pid)));
+        let bad_pid = format!("{pid}/bad");
+        prop_assert!(!parcel_id_valid(&bad_pid));
 
         prop_assert!(!room_id_valid(""));
         prop_assert!(!room_id_valid(&"r".repeat(MAX_ROOM_ID_BYTES + 1)));
-        prop_assert!(!room_id_valid(&format!("{} space", rid)));
+        let bad_rid = format!("{rid} space");
+        prop_assert!(!room_id_valid(&bad_rid));
 
         prop_assert!(!account_key_valid(&key[..63]));
         let upper = key.to_ascii_uppercase();
