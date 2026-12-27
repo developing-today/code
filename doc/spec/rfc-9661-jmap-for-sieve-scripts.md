@@ -2,17 +2,17 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9661 |
-| Title | The JSON Meta Application Protocol (JMAP) for Sieve Scripts |
-| Category | Standards Track (Proposed Standard) |
-| Published | September 2024 |
-| Author | K. Murchison (Fastmail US LLC) |
+| Field                | Value                                                                    |
+| -------------------- | ------------------------------------------------------------------------ |
+| RFC Number           | RFC 9661                                                                 |
+| Title                | The JSON Meta Application Protocol (JMAP) for Sieve Scripts              |
+| Category             | Standards Track (Proposed Standard)                                      |
+| Published            | September 2024                                                           |
+| Author               | K. Murchison (Fastmail US LLC)                                           |
 | Working Group / Area | JSON Mail Access Protocol (JMAP) / Applications and Real-Time Area (ART) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9661 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9661/ |
+| Stream               | IETF                                                                     |
+| DOI                  | 10.17487/RFC9661                                                         |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9661/                                 |
 
 ## 1. Overview and Scope
 
@@ -32,12 +32,12 @@ RFC 9661 defines a JMAP (RFC 8620) data model and API methods for managing Sieve
 
 ## 3. `SieveScript` Data Type (Sections 2.1-2.2)
 
-| Property | Type | Normative Rules |
-| --- | --- | --- |
-| `id` | `Id` | Immutable, server-set. |
-| `name` | `String|null` | Optional, unique per account. If non-null, Net-Unicode (RFC 5198), `>= 1` char, `<= maxSizeScriptName` octets. MUST reject `U+0000-U+001F`, `U+007F-U+009F`, `U+2028`, and `U+2029`. |
-| `blobId` | `Id` | Blob ID of the raw UTF-8 Sieve script (`>= 1` char), uploaded/downloaded via RFC 8620 Sections 6.1-6.2 or JMAP Blob (RFC 9404). |
-| `isActive` | `Boolean` | Server-set, default `false`. At most one script per account may be active at a time. |
+| Property   | Type      | Normative Rules                                                                                                                 |
+| ---------- | --------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `id`       | `Id`      | Immutable, server-set.                                                                                                          |
+| `name`     | `String   | null`                                                                                                                           | Optional, unique per account. If non-null, Net-Unicode (RFC 5198), `>= 1` char, `<= maxSizeScriptName` octets. MUST reject `U+0000-U+001F`, `U+007F-U+009F`, `U+2028`, and `U+2029`. |
+| `blobId`   | `Id`      | Blob ID of the raw UTF-8 Sieve script (`>= 1` char), uploaded/downloaded via RFC 8620 Sections 6.1-6.2 or JMAP Blob (RFC 9404). |
+| `isActive` | `Boolean` | Server-set, default `false`. At most one script per account may be active at a time.                                            |
 
 Scripts MUST NOT `require` extensions absent from `sieveExtensions` (unless guarded inside an `ihave` test when `ihave`, RFC 5463, is supported).
 

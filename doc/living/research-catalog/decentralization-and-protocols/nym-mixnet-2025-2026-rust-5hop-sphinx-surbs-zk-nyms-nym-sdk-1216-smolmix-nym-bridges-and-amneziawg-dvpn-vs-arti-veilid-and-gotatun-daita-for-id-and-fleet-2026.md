@@ -53,15 +53,15 @@ Community production testing (`nymdial` and `mixpool`, Oct–Nov 2026) documente
 
 ## 3. Comparative Matrix: Nym Mixnet vs. Arti (Tor), Veilid & Mullvad GotaTun/DAITA
 
-| Dimension | Nym Mixnet + NymVPN (`v2026.23` / `nym-sdk 1.21.6`) | Arti (`1.4`–`2.9`, Rust Tor) | Veilid (`0.5`–`0.6`) | Mullvad GotaTun + DAITA / Rosenpass |
-| --- | --- | --- | --- | --- |
-| Primary Threat Model | **Global passive observer** (timing + volume correlation) | Local/ISP observer & onion-service location hiding | Decentralized P2P private routes + DHT without central relays | ISP/local observer + AI traffic-fingerprinting defense (DAITA) |
-| Hop Topology & Mixing | **5-hop stratified mixnet** (per-hop Poisson delays + cover traffic) or 2-hop AmneziaWG | 3-hop (6-hop onion service) low-latency circuits, no mixing delays | Multi-hop P2P private routes over UDP/TCP/WS | 1- or 2-hop WireGuard (GotaTun Rust) + constant-size DAITA padding |
-| Latency Profile | High (hundreds of ms to seconds; messaging/broadcasts) | Medium (interactive web/RPC) | Medium (P2P RPC/messaging) | Low (wire-speed interactive VPN) |
-| Anonymous Access / Auth | **`zk-nyms`** (BLS12-381 blind credentials, token-backed) | None (free volunteer network) | None (peer-contributed routing) | Account-number / PQ-PSK (Rosenpass) |
-| Rust In-Process Embedding | `nym-sdk` + `nym-smolmix` (`Apache-2.0`, heavy ~80-crate tree) | `arti-client` (`MIT OR Apache-2.0`) | `veilid-core` (`MPL-2.0`) | `gotatun` (`GPL-3.0`) |
-| Wasm & Android | `mixFetch` (WASM) + Android APK/F-Droid (`net.nymtech.nymvpn`) | Android via FFI; no browser Wasm | Android/iOS + Wasm (WS) | Android/iOS/Desktop (no browser Wasm) |
-| License Boundary | **Libs `Apache-2.0`/`MIT`**; **binaries/VPN `GPL-3.0`** | `MIT OR Apache-2.0` | `MPL-2.0` | `GPL-3.0` |
+| Dimension                 | Nym Mixnet + NymVPN (`v2026.23` / `nym-sdk 1.21.6`)                                     | Arti (`1.4`–`2.9`, Rust Tor)                                       | Veilid (`0.5`–`0.6`)                                          | Mullvad GotaTun + DAITA / Rosenpass                                |
+| ------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Primary Threat Model      | **Global passive observer** (timing + volume correlation)                               | Local/ISP observer & onion-service location hiding                 | Decentralized P2P private routes + DHT without central relays | ISP/local observer + AI traffic-fingerprinting defense (DAITA)     |
+| Hop Topology & Mixing     | **5-hop stratified mixnet** (per-hop Poisson delays + cover traffic) or 2-hop AmneziaWG | 3-hop (6-hop onion service) low-latency circuits, no mixing delays | Multi-hop P2P private routes over UDP/TCP/WS                  | 1- or 2-hop WireGuard (GotaTun Rust) + constant-size DAITA padding |
+| Latency Profile           | High (hundreds of ms to seconds; messaging/broadcasts)                                  | Medium (interactive web/RPC)                                       | Medium (P2P RPC/messaging)                                    | Low (wire-speed interactive VPN)                                   |
+| Anonymous Access / Auth   | **`zk-nyms`** (BLS12-381 blind credentials, token-backed)                               | None (free volunteer network)                                      | None (peer-contributed routing)                               | Account-number / PQ-PSK (Rosenpass)                                |
+| Rust In-Process Embedding | `nym-sdk` + `nym-smolmix` (`Apache-2.0`, heavy ~80-crate tree)                          | `arti-client` (`MIT OR Apache-2.0`)                                | `veilid-core` (`MPL-2.0`)                                     | `gotatun` (`GPL-3.0`)                                              |
+| Wasm & Android            | `mixFetch` (WASM) + Android APK/F-Droid (`net.nymtech.nymvpn`)                          | Android via FFI; no browser Wasm                                   | Android/iOS + Wasm (WS)                                       | Android/iOS/Desktop (no browser Wasm)                              |
+| License Boundary          | **Libs `Apache-2.0`/`MIT`**; **binaries/VPN `GPL-3.0`**                                 | `MIT OR Apache-2.0`                                                | `MPL-2.0`                                                     | `GPL-3.0`                                                          |
 
 ## 4. Concrete Relevance to `developing-today/code` (`id`, `fleet`, `super`, `launchpad`)
 
@@ -80,10 +80,10 @@ Community production testing (`nymdial` and `mixpool`, Oct–Nov 2026) documente
 
 ## 6. Primary Sources
 
-1. Nym Technologies, *[`nymtech/nym` Repository, Architecture & Licensing](https://github.com/nymtech/nym)* and *[Releases (`v2026.23-jakarta`)](https://github.com/nymtech/nym/releases)*.
-2. Nym Technologies, *[`nymtech/nym-vpn-client` Repository (`GPL-3.0`)](https://github.com/nymtech/nym-vpn-client)* and *[Releases (`v2026.18.1`)](https://github.com/nymtech/nym-vpn-client/releases)*.
-3. Nym Technologies, *[`nymtech/nym-bridges` (`MIT OR Apache-2.0`)](https://github.com/nymtech/nym-bridges)* and *[CHANGELOG](https://github.com/nymtech/nym-bridges/blob/main/CHANGELOG.md)*.
-4. Nym Docs, *[Traffic Flow, Sphinx & SURBs](https://nymtech.net/docs/architecture/traffic-flow.html)* (updated Nov 30, 2026) and *[Node Operator FAQ](https://nymtech.net/operators/faq/smoosh-faq.html)* (Oct 21, 2026).
-5. Docs.rs, *[`nym-sdk` `1.21.6` (`Apache-2.0`, Oct 27, 2026)](https://docs.rs/nym-sdk/latest/nym_sdk/mixnet/index.html)*.
-6. Zcash × Nym, *[Implementation Guidance for Wallet Developers (`nym-smolmix`, `nym-smol-dvpn`, `mixFetch`)](https://zcash-sdk.nym.com/guidance/)*.
-7. Nym Community Forum, *[Nymdial: In-Process TCP/TLS Through the Nym Mixnet on `nym-smolmix` & IPR Stall Analysis](https://forum.nym.com/t/nymdial-in-process-tcp-tls-through-the-nym-mixnet-for-rust-wallets-on-nym-smolmix-plus-why-ipr-tunnels-stall-and-a-measured-fix/2775)* (Nov 9, 2026).
+1. Nym Technologies, _[`nymtech/nym` Repository, Architecture & Licensing](https://github.com/nymtech/nym)_ and _[Releases (`v2026.23-jakarta`)](https://github.com/nymtech/nym/releases)_.
+2. Nym Technologies, _[`nymtech/nym-vpn-client` Repository (`GPL-3.0`)](https://github.com/nymtech/nym-vpn-client)_ and _[Releases (`v2026.18.1`)](https://github.com/nymtech/nym-vpn-client/releases)_.
+3. Nym Technologies, _[`nymtech/nym-bridges` (`MIT OR Apache-2.0`)](https://github.com/nymtech/nym-bridges)_ and _[CHANGELOG](https://github.com/nymtech/nym-bridges/blob/main/CHANGELOG.md)_.
+4. Nym Docs, _[Traffic Flow, Sphinx & SURBs](https://nymtech.net/docs/architecture/traffic-flow.html)_ (updated Nov 30, 2026) and _[Node Operator FAQ](https://nymtech.net/operators/faq/smoosh-faq.html)_ (Oct 21, 2026).
+5. Docs.rs, _[`nym-sdk` `1.21.6` (`Apache-2.0`, Oct 27, 2026)](https://docs.rs/nym-sdk/latest/nym_sdk/mixnet/index.html)_.
+6. Zcash × Nym, _[Implementation Guidance for Wallet Developers (`nym-smolmix`, `nym-smol-dvpn`, `mixFetch`)](https://zcash-sdk.nym.com/guidance/)_.
+7. Nym Community Forum, _[Nymdial: In-Process TCP/TLS Through the Nym Mixnet on `nym-smolmix` & IPR Stall Analysis](https://forum.nym.com/t/nymdial-in-process-tcp-tls-through-the-nym-mixnet-for-rust-wallets-on-nym-smolmix-plus-why-ipr-tunnels-stall-and-a-measured-fix/2775)_ (Nov 9, 2026).

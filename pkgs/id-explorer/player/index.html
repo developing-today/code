@@ -57,7 +57,9 @@
         </button>
         <button type="button" id="pause" hidden>Pause</button>
         <button type="button" id="step" hidden>Step</button>
-        <button type="button" id="layout-open" aria-haspopup="dialog" hidden>Layout</button>
+        <button type="button" id="layout-open" aria-haspopup="dialog" hidden>
+          Layout
+        </button>
         <button type="button" id="restart" disabled>Restart</button>
       </header>
       <div id="player-card"></div>
@@ -107,17 +109,45 @@
       </details>
       <section id="surface" tabindex="0" aria-label="Running app"></section>
       <section id="controls" aria-label="App controls" hidden>
-        <div class="session-tabs" id="session-tabs" role="radiogroup" aria-label="Session panels">
-          <button type="button" role="radio" data-session-tab="all" aria-checked="true">
+        <div
+          class="session-tabs"
+          id="session-tabs"
+          role="radiogroup"
+          aria-label="Session panels"
+        >
+          <button
+            type="button"
+            role="radio"
+            data-session-tab="all"
+            aria-checked="true"
+          >
             All
           </button>
-          <button type="button" role="radio" data-session-tab="play" aria-checked="false" tabindex="-1">
+          <button
+            type="button"
+            role="radio"
+            data-session-tab="play"
+            aria-checked="false"
+            tabindex="-1"
+          >
             Play
           </button>
-          <button type="button" role="radio" data-session-tab="saves" aria-checked="false" tabindex="-1">
+          <button
+            type="button"
+            role="radio"
+            data-session-tab="saves"
+            aria-checked="false"
+            tabindex="-1"
+          >
             Saves
           </button>
-          <button type="button" role="radio" data-session-tab="share" aria-checked="false" tabindex="-1">
+          <button
+            type="button"
+            role="radio"
+            data-session-tab="share"
+            aria-checked="false"
+            tabindex="-1"
+          >
             Multiplayer &amp; Share
           </button>
         </div>
@@ -276,7 +306,13 @@
     <dialog id="deck-editor" aria-label="Customize controls">
       <div class="deck-tools">
         <select id="deck-item" aria-label="Control"></select>
-        <input type="range" id="deck-size" min="44" max="192" aria-label="Control size" />
+        <input
+          type="range"
+          id="deck-size"
+          min="44"
+          max="192"
+          aria-label="Control size"
+        />
         <button type="button" id="deck-hide">Hide</button>
         <select id="deck-bar" aria-label="Toolbar position">
           <option value="top">Top bar</option>

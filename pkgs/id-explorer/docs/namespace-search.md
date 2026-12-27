@@ -51,15 +51,15 @@ to all scope fields. They are `namespace`, `home`, `era`, `bindingEra`,
 `name`, `path`, `binding`, `target`, `policy` and the object `id` being
 checked. The target is the exact root throughout traversal.
 
-| Stamp fields | Required host evidence |
-| --- | --- |
-| `status`, `classification`, `expires` | Verified and public, with an exclusive expiry in milliseconds |
+| Stamp fields                                     | Required host evidence                                                                                          |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `status`, `classification`, `expires`            | Verified and public, with an exclusive expiry in milliseconds                                                   |
 | `authority`, `provenance`, `custody`, `verifier` | Graph IDs of verified binding authority, publication evidence, durable custody and the tested verification path |
-| `file`, `bytes` | Graph descriptor and exact file bytes as a Uint8Array |
-| `complete`, `retained` | Both true, including authorization and retention for all required dependencies |
-| `dependencies`, `dynamic`, `effects` | Complete arrays of exact graph IDs, including empty arrays |
-| `executable` | Boolean, with `approved: true` and an exact `build` ID for every executable |
-| `kind`, `signature` | Verified type and exact signature of the root, or null for an absent signature |
+| `file`, `bytes`                                  | Graph descriptor and exact file bytes as a Uint8Array                                                           |
+| `complete`, `retained`                           | Both true, including authorization and retention for all required dependencies                                  |
+| `dependencies`, `dynamic`, `effects`             | Complete arrays of exact graph IDs, including empty arrays                                                      |
+| `executable`                                     | Boolean, with `approved: true` and an exact `build` ID for every executable                                     |
+| `kind`, `signature`                              | Verified type and exact signature of the root, or null for an absent signature                                  |
 
 The bridge verifies graph descriptors and file bytes and walks the
 approved build, static dependencies, dynamic dependencies, effects and

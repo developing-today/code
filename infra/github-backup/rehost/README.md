@@ -83,7 +83,7 @@ git clone https://git.security.cab/…  ──▶ Worker fleet-git-rehost
 
 ## JSON query API (`/api/v1/*`, `worker/src/api.js`)
 
-Read-only `GET` endpoints (`#32234`, `#32332`) returning freshness-tagged
+Read-only `GET` endpoints (`#32234`, `#32332`, `#32402`) returning freshness-tagged
 JSON (`stale_after_seconds` defaults to `3600` for `github-hosted-sync`,
 else `93600`; `Cache-Control: public, max-age=15` on `200`, `no-store` on
 errors):
@@ -105,6 +105,21 @@ errors):
   `pulls` when absent).
 - `GET /api/v1/<owner>/<repo>/pulls/<number>` — single PR entry from
   `pulls.json`, or `404` `pull_not_found`.
+- `GET /api/v1/<owner>/<repo>/pulls/<number>/comments` — paginated issue
+  and inline review comments from `<owner>/<repo>/pulls-meta/<number>.json`
+  (`kind=all|issue|review`, `cursor`, `limit` default `50`, max `100`;
+  returns `completeness: "unavailable"` and `source: "unavailable"` with
+  empty `comments` when absent).
+- `GET /api/v1/<owner>/<repo>/pulls/<number>/reviews` — paginated PR
+  reviews from `<owner>/<repo>/pulls-meta/<number>.json` (`cursor`,
+  `limit` default `50`, max `100`).
+- `GET /api/v1/<owner>/<repo>/pulls/<number>/checks` — paginated
+  head-SHA-bound check summaries from `<owner>/<repo>/pulls-meta/<number>.json`
+  (optional `head_sha` 7–40 hex prefix or full SHA, `cursor`, `limit`
+  default `50`, max `100`; reports `head_sha_mismatch: true` with empty
+  `checks` when `head_sha` does not match the mirrored `head_sha`). Exported
+  by `../bin/export_pr_metadata.py`; full contract in
+  [`../docs/PR-METADATA-API.md`](../docs/PR-METADATA-API.md).
 
 ## Operations
 

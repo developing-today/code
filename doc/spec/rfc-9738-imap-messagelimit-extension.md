@@ -2,17 +2,17 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9738 |
-| Title | IMAP MESSAGELIMIT Extension |
-| Category | Experimental |
-| Published | March 2025 |
-| Authors | A. Melnikov (Isode), A. P. Achuthan (Yahoo), V. Nagulakonda (Yahoo), L. Alves |
-| Working Group / Area | EXTRA / Applications and Real-Time (ART) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9738 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9738/ |
+| Field                | Value                                                                         |
+| -------------------- | ----------------------------------------------------------------------------- |
+| RFC Number           | RFC 9738                                                                      |
+| Title                | IMAP MESSAGELIMIT Extension                                                   |
+| Category             | Experimental                                                                  |
+| Published            | March 2025                                                                    |
+| Authors              | A. Melnikov (Isode), A. P. Achuthan (Yahoo), V. Nagulakonda (Yahoo), L. Alves |
+| Working Group / Area | EXTRA / Applications and Real-Time (ART)                                      |
+| Stream               | IETF                                                                          |
+| DOI                  | 10.17487/RFC9738                                                              |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9738/                                      |
 
 ## 1. Overview and Scope
 
@@ -56,6 +56,7 @@ RFC 9738 adds two `SEARCH` criteria that simplify converting a single UID bounda
 - **`UIDBEFORE <uid>`**: Equivalent to `UID 1:<uid>-1` (or empty set if `<uid>` is `1`).
 
 Extension interactions:
+
 - **`SEARCHRES` (RFC 5182) / IMAP4rev2**: When `SEARCH RETURN (SAVE)` hits `MESSAGELIMIT`, the server MUST truncate the `$` saved result set to the `<N>` processed messages.
 - **`SORT` and `THREAD` (RFC 5256)**: Servers advertising `MESSAGELIMIT N` cannot run `THREAD` on mailboxes with `> N` messages, and cannot run `SORT` unless maintaining dedicated sort indices.
 

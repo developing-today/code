@@ -7,7 +7,8 @@ using the [shared object model](chunk-object-model.md).
 
 ```js
 const tree = await storeChunkedObject([bundle.bytes], partialStore(origin), {
-  maxBytes: 40 << 20, expectedHash: bundle.hash,
+  maxBytes: 40 << 20,
+  expectedHash: bundle.hash,
 });
 ```
 
@@ -26,8 +27,19 @@ scope for that workspace and for the extraction policy.
 ```js
 const scratch = createBundleScratch(scope);
 const result = await repairBundle({
-  tree, hash, receipt, trust, scope, scratch, store,
-  authorizeTransfer, authorize, pull, report, signal, budget,
+  tree,
+  hash,
+  receipt,
+  trust,
+  scope,
+  scratch,
+  store,
+  authorizeTransfer,
+  authorize,
+  pull,
+  report,
+  signal,
+  budget,
 });
 ```
 

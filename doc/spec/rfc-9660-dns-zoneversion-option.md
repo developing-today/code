@@ -2,17 +2,17 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9660 |
-| Title | The DNS Zone Version (ZONEVERSION) Option |
-| Category | Standards Track (Proposed Standard) |
-| Published | October 2024 |
-| Authors | H. Salgado (NIC Chile), M. Vergara (DigitalOcean), D. Wessels (Verisign) |
-| Working Group / Area | Domain Name System Operations (DNSOP) / Operations and Management (OPS) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9660 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9660/ |
+| Field                | Value                                                                    |
+| -------------------- | ------------------------------------------------------------------------ |
+| RFC Number           | RFC 9660                                                                 |
+| Title                | The DNS Zone Version (ZONEVERSION) Option                                |
+| Category             | Standards Track (Proposed Standard)                                      |
+| Published            | October 2024                                                             |
+| Authors              | H. Salgado (NIC Chile), M. Vergara (DigitalOcean), D. Wessels (Verisign) |
+| Working Group / Area | Domain Name System Operations (DNSOP) / Operations and Management (OPS)  |
+| Stream               | IETF                                                                     |
+| DOI                  | 10.17487/RFC9660                                                         |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9660/                                 |
 
 ## 1. Overview and Scope
 
@@ -45,13 +45,13 @@ In loosely coherent DNS deployments using IP anycast (RFC 4786) or load-balanced
 
 The sole `ZONEVERSION` type defined by RFC 9660 is `SOA-SERIAL`:
 
-| Field | Normative Value |
-| --- | --- |
-| `TYPE` | `0` |
-| Mnemonic | `SOA-SERIAL` |
-| `OPTION-LENGTH` in response | MUST be `6` (1-byte `LABELCOUNT` + 1-byte `TYPE` + 4-byte `VERSION`) |
-| `VERSION` | Copy of the unsigned 32-bit `SOA` `SERIAL` field (RFC 1035 Section 3.3.13) |
-| Presentation Format | `SOA-SERIAL` + unsigned decimal integer |
+| Field                       | Normative Value                                                            |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `TYPE`                      | `0`                                                                        |
+| Mnemonic                    | `SOA-SERIAL`                                                               |
+| `OPTION-LENGTH` in response | MUST be `6` (1-byte `LABELCOUNT` + 1-byte `TYPE` + 4-byte `VERSION`)       |
+| `VERSION`                   | Copy of the unsigned 32-bit `SOA` `SERIAL` field (RFC 1035 Section 3.3.13) |
+| Presentation Format         | `SOA-SERIAL` + unsigned decimal integer                                    |
 
 Servers whose zones are synchronized via mechanisms where `SOA` `SERIAL` is not meaningful SHOULD NOT include `TYPE=0` (`SOA-SERIAL`).
 

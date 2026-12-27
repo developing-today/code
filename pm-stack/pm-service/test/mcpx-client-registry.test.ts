@@ -6,13 +6,19 @@ import type { BrowserOAuthD1Database } from "../src/browser-oauth-storage.ts";
 import type { Catalog } from "../src/mcpx-client-policy.ts";
 
 const migration = await Bun.file(new URL("../migrations/0002_mcpx_clients.sql", import.meta.url)).text();
-const owner = { accountId: "owner-account", bindingId: "owner-binding", issuer: "https://example.invalid", providerSub: "trusted-subject" };
+const owner = {
+  accountId: "owner-account",
+  bindingId: "owner-binding",
+  issuer: "https://example.invalid",
+  providerSub: "trusted-subject",
+};
 const principal: ResolvedPrincipal = { ...owner, roles: ["owner"], tokenId: "not-a-recorded-session-id" };
 const catalog: Catalog = new Map([
   ["fleet.status", { scopes: ["fleet:read"], params: ["handle"], required: ["handle"] }],
 ]);
 const policy = {
-  name: "Build observer", scopes: ["fleet:read"],
+  name: "Build observer",
+  scopes: ["fleet:read"],
   aliases: [{ name: "observe_build", tool: "fleet.status", params: { handle: { kind: "forward" } } }],
 };
 function setup() {
@@ -23,14 +29,23 @@ function setup() {
       return {
         bind(...values: (string | number | null)[]) {
           return {
-            async all<T>() { return { success: true, results: db.query(sql).all(...values) as T[] }; },
+            async all<T>() {
+              return { success: true, results: db.query(sql).all(...values) as T[] };
+            },
           };
         },
       };
     },
   } as BrowserOAuthD1Database;
   let now = 1800000000;
-  return { db, adapter, registry: new McpxClientRegistry(adapter, owner, catalog, () => now), advance: (n: number) => { now += n; } };
+  return {
+    db,
+    adapter,
+    registry: new McpxClientRegistry(adapter, owner, catalog, () => now),
+    advance: (n: number) => {
+      now += n;
+    },
+  };
 }
 
 test("the exact verified owner can issue and see metadata; others and wrong resource cannot", async () => {
@@ -54,8 +69,11 @@ test("the exact verified owner can issue and see metadata; others and wrong reso
   expect(JSON.stringify(await registry.list(principal))).not.toMatch(/secret|digest/);
   expect(await registry.authenticate(id, issued.secret, "https://other.invalid/mcp")).toBeNull();
   expect(await registry.authenticate(id, "a".repeat(43), MCPX_RESOURCE)).toBeNull();
-  expect(await registry.authenticate(id, issued.secret, MCPX_RESOURCE)).toMatchObject({ revision: 1, resource: MCPX_RESOURCE });
-  expect((await registry.audit(principal, id))?.map(row => row.kind)).toEqual(["created"]);
+  expect(await registry.authenticate(id, issued.secret, MCPX_RESOURCE)).toMatchObject({
+    revision: 1,
+    resource: MCPX_RESOURCE,
+  });
+  expect((await registry.audit(principal, id))?.map((row) => row.kind)).toEqual(["created"]);
 });
 
 test("rotation and policy changes invalidate outstanding grants and reject stale revision writes", async () => {
@@ -78,7 +96,12 @@ test("rotation and policy changes invalidate outstanding grants and reject stale
   expect(await registry.livePolicy(third)).toBeNull();
   expect(await registry.authenticate(id, rotated.secret, MCPX_RESOURCE)).toBeNull();
   expect(await registry.rotate(principal, id, 4)).toBeNull();
-  expect((await registry.audit(principal, id))?.map(row => row.kind)).toEqual(["revoked", "policy_changed", "rotated", "created"]);
+  expect((await registry.audit(principal, id))?.map((row) => row.kind)).toEqual([
+    "revoked",
+    "policy_changed",
+    "rotated",
+    "created",
+  ]);
 });
 
 test("only metadata is retained for usage; expiry and cross-owner review fail closed", async () => {

@@ -31,18 +31,18 @@ identity. Conversion records an exchange.
 `verifyRecording({id,file,bytes}, options)` needs the following independently
 sourced inputs.
 
-* Supply the expected `tx_id`, `unit`, operator signer `operator` and
+- Supply the expected `tx_id`, `unit`, operator signer `operator` and
   authority key `authority`. Obtain the keys from the trusted operator
   namespace. Never derive the pins from the file under inspection.
-* `resolve(name)` returns `{record,signature,binding}` for the actual
+- `resolve(name)` returns `{record,signature,binding}` for the actual
   checkpoint in that namespace. Preserve the exact JSON field order.
   The binding must include the resolved `target`, `name`, `namespaceId`
   and `claimId`.
-* `lookup(unit, tx_id)` returns the current public verification response
+- `lookup(unit, tx_id)` returns the current public verification response
   including `recording`, the descriptor ID. Use the authoritative lookup
   for freshness. A previously copied response cannot prove that no later
   signatures or contestations exist.
-* Optionally supply `now` in Unix milliseconds for receipt deadlines.
+- Optionally supply `now` in Unix milliseconds for receipt deadlines.
 
 Inspect `elements` to distinguish content, authority, checkpoint, lookup,
 outputs, amounts, counter-signatures and contests. Missing evidence may

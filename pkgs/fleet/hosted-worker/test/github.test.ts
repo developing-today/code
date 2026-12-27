@@ -642,7 +642,13 @@ test("#32361: cooldowns are isolated per legKey even when two Apps share the sam
     const auth = new Headers(init.headers).get("authorization") ?? "";
     if (url.endsWith("/access_tokens")) {
       const jwtPayload = JSON.parse(
-        atob(auth.replace(/^Bearer /, "").split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/")),
+        atob(
+          auth
+            .replace(/^Bearer /, "")
+            .split(".")[1]!
+            .replace(/-/g, "+")
+            .replace(/_/g, "/"),
+        ),
       ) as { iss: string };
       const tok = `tok-app-${jwtPayload.iss}`;
       jwtIssToToken.set(jwtPayload.iss, tok);
@@ -668,4 +674,3 @@ test("#32361: cooldowns are isolated per legKey even when two Apps share the sam
   assert.equal(second.meta.identity?.legKey, "app:devtoday:777");
   assert.deepEqual(calledTokens, ["tok-app-2"]);
 });
-

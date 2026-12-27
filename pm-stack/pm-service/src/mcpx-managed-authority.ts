@@ -15,7 +15,10 @@ const MAX_TOKEN_SECONDS = 300;
 const MAX_ACTIVE_PER_REVISION = 12;
 const MAX_ARG_BYTES = 16 * 1024;
 type AuthorityRegistry = Pick<McpxClientRegistry, "authenticate" | "livePolicy" | "recordUsage">;
-type Deny = { ok: false; reason: "invalid_client" | "invalid_scope" | "invalid_token" | "not_allowed" | "invalid_arguments" | "unavailable" };
+type Deny = {
+  ok: false;
+  reason: "invalid_client" | "invalid_scope" | "invalid_token" | "not_allowed" | "invalid_arguments" | "unavailable";
+};
 interface TokenRow {
   client_id: string;
   revision: number;
@@ -26,11 +29,22 @@ interface TokenRow {
 
 function makeToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return "pmat_" + btoa(String.fromCharCode(...bytes)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+  return (
+    "pmat_" +
+    btoa(String.fromCharCode(...bytes))
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "")
+  );
 }
 function parseScopes(value: unknown): Set<string> | null {
-  if (!Array.isArray(value) || !value.length || value.length > 32 ||
-      !value.every((x): x is string => typeof x === "string" && SCOPE.test(x))) return null;
+  if (
+    !Array.isArray(value) ||
+    !value.length ||
+    value.length > 32 ||
+    !value.every((x): x is string => typeof x === "string" && SCOPE.test(x))
+  )
+    return null;
   const scopes = new Set(value);
   return scopes.size === value.length ? scopes : null;
 }
@@ -49,69 +63,109 @@ export class McpxManagedAuthority {
     return result.results;
   }
   async exchange(
-    clientId: unknown, clientSecret: unknown, resource: unknown, requested?: unknown,
+    clientId: unknown,
+    clientSecret: unknown,
+    resource: unknown,
+    requested?: unknown,
   ): Promise<Deny | { ok: true; accessToken: string; tokenType: "Bearer"; expiresIn: number; scopes: string[] }> {
-    if (typeof clientId !== "string" || !CLIENT.test(clientId) ||
-        typeof clientSecret !== "string" || !SECRET.test(clientSecret) ||
-        resource !== MCPX_RESOURCE) return { ok: false, reason: "invalid_client" };
+    if (
+      typeof clientId !== "string" ||
+      !CLIENT.test(clientId) ||
+      typeof clientSecret !== "string" ||
+      !SECRET.test(clientSecret) ||
+      resource !== MCPX_RESOURCE
+    )
+      return { ok: false, reason: "invalid_client" };
     try {
       const grant = await this.registry.authenticate(clientId, clientSecret, resource);
       if (!grant) return { ok: false, reason: "invalid_client" };
       const policy = await this.registry.livePolicy(grant);
       if (!policy) return { ok: false, reason: "invalid_client" };
       const scopes = requested === undefined ? policy.scopes : parseScopes(requested);
-      if (!scopes || ![...scopes].every(scope => policy.scopes.has(scope))) {
+      if (!scopes || ![...scopes].every((scope) => policy.scopes.has(scope))) {
         return { ok: false, reason: "invalid_scope" };
       }
       const raw = makeToken();
       const now = this.now();
       // A write to the primary rechecks the revision and active-token cap
       // atomically; a concurrent owner mutation cannot mint an old grant.
-      const [token] = await this.all<{ expires_at: number }>(`
+      const [token] = await this.all<{ expires_at: number }>(
+        `
         INSERT INTO pm_mcpx_access_token(token_digest,client_id,revision,resource,scopes_json,expires_at)
         SELECT ?, c.client_id, c.revision, ?, ?, MIN(c.expires_at,?)
         FROM pm_mcpx_client c
         WHERE c.client_id=? AND c.revision=? AND c.revoked_at IS NULL AND c.expires_at>?
           AND (SELECT count(*) FROM pm_mcpx_access_token t WHERE
             t.client_id=c.client_id AND t.revision=c.revision AND t.expires_at>?) < ?
-        RETURNING expires_at`, await digestSecret(raw), resource, JSON.stringify([...scopes]), now + MAX_TOKEN_SECONDS,
-        grant.clientId, grant.revision, now, now, MAX_ACTIVE_PER_REVISION);
+        RETURNING expires_at`,
+        await digestSecret(raw),
+        resource,
+        JSON.stringify([...scopes]),
+        now + MAX_TOKEN_SECONDS,
+        grant.clientId,
+        grant.revision,
+        now,
+        now,
+        MAX_ACTIVE_PER_REVISION,
+      );
       if (!token) return { ok: false, reason: "invalid_client" };
-      return { ok: true, accessToken: raw, tokenType: "Bearer", expiresIn: token.expires_at - now, scopes: [...scopes] };
-    } catch { return { ok: false, reason: "unavailable" }; }
+      return {
+        ok: true,
+        accessToken: raw,
+        tokenType: "Bearer",
+        expiresIn: token.expires_at - now,
+        scopes: [...scopes],
+      };
+    } catch {
+      return { ok: false, reason: "unavailable" };
+    }
   }
   private async resolveToken(raw: unknown, resource: unknown) {
     if (typeof raw !== "string" || !TOKEN.test(raw) || resource !== MCPX_RESOURCE) return null;
     const now = this.now();
     // Do not construct this authority with an unconstrained replica session.
-    const [token] = await this.all<TokenRow>(`
+    const [token] = await this.all<TokenRow>(
+      `
       SELECT t.client_id,t.revision,t.resource,t.scopes_json,t.expires_at
       FROM pm_mcpx_access_token t JOIN pm_mcpx_client c ON c.client_id=t.client_id
       WHERE t.token_digest=? AND t.resource=? AND t.expires_at>? AND c.expires_at>?
-        AND c.revoked_at IS NULL AND c.revision=t.revision`, await digestSecret(raw), resource, now, now);
+        AND c.revoked_at IS NULL AND c.revision=t.revision`,
+      await digestSecret(raw),
+      resource,
+      now,
+      now,
+    );
     if (!token) return null;
     const grant: ManagedGrant = { clientId: token.client_id, revision: token.revision, resource: token.resource };
     const scopes = parseScopes(JSON.parse(token.scopes_json));
     const policy = await this.registry.livePolicy(grant);
     return scopes && policy ? { grant, scopes, policy } : null;
   }
-  async discover(raw: unknown, resource: unknown): Promise<Deny | { ok: true; aliases: string[]; tools: { alias: string; tool: string; params: string[] }[] }> {
+  async discover(
+    raw: unknown,
+    resource: unknown,
+  ): Promise<Deny | { ok: true; aliases: string[]; tools: { alias: string; tool: string; params: string[] }[] }> {
     try {
       const authorized = await this.resolveToken(raw, resource);
       if (!authorized) return { ok: false, reason: "invalid_token" };
       const aliases = visibleMcpxAliases(authorized.policy, authorized.scopes);
-      const tools = aliases.flatMap(name => {
+      const tools = aliases.flatMap((name) => {
         const entry = authorized.policy.aliases.get(name);
         if (!entry) return [];
         const params = [...entry.rules].filter(([, rule]) => rule.kind !== "fixed").map(([key]) => key);
         return [{ alias: name, tool: entry.tool, params }];
       });
       return { ok: true, aliases, tools };
-    } catch { return { ok: false, reason: "unavailable" }; }
+    } catch {
+      return { ok: false, reason: "unavailable" };
+    }
   }
   /** The trusted gateway must validate the canonical provider schema before invoking the result. */
   async authorize(
-    raw: unknown, resource: unknown, name: unknown, args: unknown,
+    raw: unknown,
+    resource: unknown,
+    name: unknown,
+    args: unknown,
   ): Promise<Deny | { ok: true; alias: string; tool: string; args: Record<string, Scalar> }> {
     try {
       const authorized = await this.resolveToken(raw, resource);
@@ -127,18 +181,23 @@ export class McpxManagedAuthority {
         await this.registry.recordUsage(grant, null, "denied");
         return routed;
       }
-      if (!await this.registry.recordUsage(grant, routed.alias, "allowed")) {
+      if (!(await this.registry.recordUsage(grant, routed.alias, "allowed"))) {
         return { ok: false, reason: "not_allowed" };
       }
       return { ...routed, args: Object.fromEntries(Object.entries(routed.args)) };
-    } catch { return { ok: false, reason: "unavailable" }; }
+    } catch {
+      return { ok: false, reason: "unavailable" };
+    }
   }
   /** Offline/maintenance only; never perform unbounded cleanups during a tool call. */
   async pruneExpired(): Promise<number> {
-    const results = await this.all<{ token_digest: string }>(`
+    const results = await this.all<{ token_digest: string }>(
+      `
       DELETE FROM pm_mcpx_access_token WHERE token_digest IN (
         SELECT token_digest FROM pm_mcpx_access_token WHERE expires_at<=? ORDER BY expires_at LIMIT 200
-      ) RETURNING token_digest`, this.now());
+      ) RETURNING token_digest`,
+      this.now(),
+    );
     return results.length;
   }
 }
