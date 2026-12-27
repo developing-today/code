@@ -80,7 +80,7 @@ proptest! {
     ) {
         prop_assume!(hash_a != hash_b);
 
-        // Empty registry -> ResolutionRefusal::MissingManifest -> GateOutcome::ResolutionRefused.
+        // Empty registry -> ResolutionRefusal::UnknownManifest -> GateOutcome::ResolutionRefused.
         let empty = MapRegistry::new();
         let req = ImportRequest {
             importing_world: world.clone(),
@@ -91,7 +91,7 @@ proptest! {
         };
         let rec = resolve_import(&empty, &req, None);
         prop_assert!(!rec.is_resolved());
-        prop_assert!(matches!(rec.refusal(), Some(ResolutionRefusal::MissingManifest { .. })));
+        prop_assert!(matches!(rec.refusal(), Some(ResolutionRefusal::UnknownManifest { .. })), "expected UnknownManifest");
 
         let inputs = GateInputs {
             platform_surface: BTreeSet::new(),
@@ -104,13 +104,13 @@ proptest! {
         prop_assert!(matches!(verdict.outcome, GateOutcome::ResolutionRefused(_)));
         prop_assert!(verdict.diagnostic.is_none());
 
-        // Direct 2-node cycle A -> B -> A must be refused as DependencyCycle.
+        // Direct 2-node cycle A -> B -> A must be refused as a Cycle.
         let mut cyc = MapRegistry::new();
         cyc.insert(make_manifest(&lib_name, &hash_a, &[]), vec![hash_b.clone()]);
         cyc.insert(make_manifest("dep_b", &hash_b, &[]), vec![hash_a.clone()]);
         let cyc_rec = resolve_import(&cyc, &req, None);
         prop_assert!(!cyc_rec.is_resolved());
-        prop_assert!(matches!(cyc_rec.refusal(), Some(ResolutionRefusal::DependencyCycle { .. })));
+        prop_assert!(matches!(cyc_rec.refusal(), Some(ResolutionRefusal::Cycle { .. })), "expected Cycle");
     }
 
     #[test]
@@ -138,7 +138,7 @@ proptest! {
         prop_assert_eq!(rec.closure_len(), 1);
         prop_assert!(matches!(rec.outcome, ResolutionOutcome::Resolved));
 
-        // Certified empty used set -> Permitted.
+        // Certified empty used set -> Accepted.
         let ok_inputs = GateInputs {
             platform_surface: BTreeSet::new(),
             world_requested: BTreeSet::new(),
@@ -147,7 +147,7 @@ proptest! {
             require_checked: true,
         };
         let ok_verdict = check_import(&rec, &PROVIDER_REGISTRY, &ok_inputs);
-        prop_assert_eq!(ok_verdict.outcome, GateOutcome::Permitted);
+        prop_assert_eq!(ok_verdict.outcome, GateOutcome::Accepted);
         prop_assert!(ok_verdict.diagnostic.is_none());
 
         // Uncertified used set -> Refused with UncertifiedUsedSet.
