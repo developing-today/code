@@ -52,6 +52,7 @@ impl GroupAuthority {
     ) -> Result<Delivery<'a>> {
         let group = groups.group(&self.group).context("group unavailable")?;
         ensure!(group.is_active() && group.members == self.members
+            && self.policy.as_ref() == Some(&group.policy)
             && opening.doc == self.doc && super::super::directory::graph(authority),
             "stale group or document");
         let classification = self.descriptor.classification.as_str();
@@ -151,10 +152,10 @@ impl Delivery<'_> {
     /// Recheck audience and writer before processing the application
     /// message. Withheld or out-of-order data requires a new verified sync.
     pub fn open(
-        &self, packet: &Packet, reader: &Key, cipher: Option<&mut Cipher>,
+        &self, packet: &Packet, position: Position<'_>, reader: &Key, cipher: Option<&mut Cipher>,
     ) -> Result<SignedBatch> {
         self.join(reader, cipher.as_deref())?;
-        let (opening, batch) = packet.audit(self.encrypted())?;
+        let (opening, batch) = packet.audit_at(self.encrypted(), position)?;
         self.writer(opening, batch)?;
         let frame = match (&packet.body, cipher) {
             (Body::Encrypted { messages, .. }, Some(cipher)) => {
@@ -217,7 +218,19 @@ fn check_header(bytes: &[u8], opening: &Session, batch: &Batch) -> Result<()> {
         && raw.backlink.map(|h| h.to_hex()) == batch.backlink
         && raw.payload_hash.context("missing commitment")?.to_hex() == batch.body_hash
         && u64::from(raw.payload_size) == batch.frame_bytes
+        && (1..=1000).contains(&batch.steps)
+        && batch.step_bytes >= batch.steps && batch.step_bytes < batch.frame_bytes
         && batch.frame_bytes <= u64::try_from(MAX_FRAME_BYTES)?
+        && matches!(batch.classification.as_str(), "public" | "internal" | "private" | "sensitive")
+        && super::super::directory::graph(&batch.doc)
+        && super::super::directory::graph(&batch.authority)
+        && super::super::directory::hash(&opening.initial_head)
+        && super::super::directory::hash(&opening.host)
+        && (1..=512).contains(&opening.session.len())
+        && (batch.sequence == 0) == batch.previous_batch.is_none()
+        && batch.previous_batch.as_deref().is_none_or(super::super::directory::hash)
+        && (batch.author_sequence == 0) == batch.backlink.is_none()
+        && (batch.sequence != 0 || batch.base_version == opening.initial_version)
         && batch.doc == opening.doc && batch.session == opening.session
         && batch.host == opening.host && batch.schema == "id.collab.steps/v1"
         && batch.encoding == "msgpack", "incorrect signed projection");

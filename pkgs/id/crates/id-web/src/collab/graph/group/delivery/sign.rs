@@ -9,8 +9,8 @@ use ed25519_dalek::SigningKey;
 use id_core::frames::MAX_FRAME_BYTES;
 use id_core::hex::hex_encode;
 use id_events::groups::Role;
-use id_store::collab_graph::{Batch, SignedBatch};
-use p2panda_core::Header;
+use id_store::collab_graph::{Batch, Session, SignedBatch};
+use p2panda_core::{Hash, Header};
 use serde::{Deserialize as _, de::IgnoredAny};
 use serde_json::{Value, json};
 
@@ -57,6 +57,56 @@ fn measure(bytes: &[u8]) -> Result<(u64, u64, u64)> {
     Ok((base, count, input.position() - start))
 }
 
+struct Links {
+    sequence: u64,
+    previous: Option<String>,
+    seq_num: u32,
+    backlink: Option<Hash>,
+}
+
+impl Position<'_> {
+    fn links(
+        self, opening: &Session, classification: &str, actor: [u8; 32], version: u64,
+    ) -> Result<Links> {
+        let (sequence, previous) = if let Some(last) = self.session {
+            ensure!(last.doc == opening.doc && last.host == opening.host && last.session == opening.session
+                && last.classification == classification
+                && last.base_version.checked_add(last.steps) == Some(version)
+                && (last.author != hex_encode(&actor) || self.author == Some(last)),
+                "stale document tip");
+            (last.sequence.checked_add(1).context("session limit")?, Some(last.operation.clone()))
+        } else {
+            ensure!(opening.initial_version == version, "opening mismatch");
+            (0, None)
+        };
+        let (seq_num, backlink) = if let Some(last) = self.author {
+            ensure!(last.doc == opening.doc && last.author == hex_encode(&actor)
+                && last.classification == classification
+                && (last.session != opening.session || last.sequence < sequence), "stale author tip");
+            let hash = super::super::super::super::parse_note_hash(&last.operation).context("author link")?;
+            (u32::try_from(last.author_sequence)?.checked_add(1).context("author limit")?, Some(hash))
+        } else {
+            (0, None)
+        };
+        Ok(Links { sequence, previous, seq_num, backlink })
+    }
+}
+
+impl super::Packet {
+    /// Verify both the cross-author session order and the per-author
+    /// sequence against independently retained tips, without body keys.
+    pub fn audit_at(
+        &self, require_encryption: bool, position: Position<'_>,
+    ) -> Result<(&Session, &Batch)> {
+        let (opening, batch) = self.audit(require_encryption)?;
+        let links = position.links(opening, &batch.classification, super::author(batch)?, batch.base_version)?;
+        ensure!(batch.sequence == links.sequence && batch.previous_batch == links.previous
+            && batch.author_sequence == u64::from(links.seq_num)
+            && batch.backlink == links.backlink.map(|h| h.to_hex()), "wrong relay position");
+        Ok((opening, batch))
+    }
+}
+
 impl Delivery<'_> {
     /// Sign an in-memory operation before encryption, verifying the two
     /// pinned tips and the original step frame. This does not commit it.
@@ -68,26 +118,8 @@ impl Delivery<'_> {
             "document edit denied");
         let (version, count, bytes) = measure(frame)?;
         let opening = self.opening;
-        let (sequence, previous) = if let Some(last) = position.session {
-            ensure!(last.doc == opening.doc && last.host == opening.host && last.session == opening.session
-                && last.classification == self.classification
-                && last.base_version.checked_add(last.steps) == Some(version)
-                && (last.author != hex_encode(&actor) || position.author == Some(last)),
-                "stale document tip");
-            (last.sequence.checked_add(1).context("session limit")?, Some(&last.operation))
-        } else {
-            ensure!(opening.initial_version == version, "opening mismatch");
-            (0, None)
-        };
-        let (seq_num, backlink) = if let Some(last) = position.author {
-            ensure!(last.doc == opening.doc && last.author == hex_encode(&actor)
-                && last.classification == self.classification
-                && (last.session != opening.session || last.sequence < sequence), "stale author tip");
-            let hash = super::super::super::super::parse_note_hash(&last.operation).context("author link")?;
-            (u32::try_from(last.author_sequence)?.checked_add(1).context("author limit")?, Some(hash))
-        } else {
-            (0, None)
-        };
+        let Links { sequence, previous, seq_num, backlink } =
+            position.links(opening, self.classification, actor, version)?;
         let extension = json!({
             "schema":"id.collab.steps/v1", "doc":opening.doc, "classification":self.classification,
             "session":opening.session, "host":opening.host, "initialHead":opening.initial_head,

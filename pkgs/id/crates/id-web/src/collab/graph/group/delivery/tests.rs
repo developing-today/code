@@ -67,8 +67,8 @@ fn private_bodies_cross_an_opaque_relay_and_rekey_on_removal() -> Result<()> {
     std::fs::write(&relay, &bytes)?;
     let mut stored = Packet::decode(&std::fs::read(relay)?, true)?;
     assert_eq!(stored.audit(true)?.1.author, hex_encode(&key(1)));
-    assert_eq!(scope.open(&stored, &key(2), Some(member))?, first);
-    assert_eq!(scope.open(&stored, &key(3), Some(reader))?, first);
+    assert_eq!(scope.open(&stored, Position::default(), &key(2), Some(member))?, first);
+    assert_eq!(scope.open(&stored, Position::default(), &key(3), Some(reader))?, first);
     let batch = first.decode()?.0;
     assert_eq!(&batch, stored.audit(true)?.1);
 
@@ -105,9 +105,12 @@ fn private_bodies_cross_an_opaque_relay_and_rekey_on_removal() -> Result<()> {
     assert_ne!(epoch, writer.epoch());
     assert_eq!(writer.epoch(), reader.epoch());
     let next = scope.protect(&second, &signer(1), Some(writer))?;
-    assert_eq!(next.audit(true)?.1.previous_batch.as_ref(), Some(&batch.operation));
-    assert!(scope.open(&next, &key(2), Some(member)).is_err());
-    assert_eq!(scope.open(&next, &key(3), Some(reader))?, second);
+    assert_eq!(next.audit_at(true, position)?.1.previous_batch.as_ref(), Some(&batch.operation));
+    assert!(next.audit_at(true, Position::default()).is_err());
+    assert!(Packet::decode(&bytes, true)?.audit_at(true, position).is_err());
+    assert!(scope.open(&next, Position::default(), &key(3), Some(reader)).is_err());
+    assert!(scope.open(&next, position, &key(2), Some(member)).is_err());
+    assert_eq!(scope.open(&next, position, &key(3), Some(reader))?, second);
     // Even delivering the raw ciphertext outside the gate releases no PM bytes.
     let Body::Encrypted { messages, .. } = next.body else { anyhow::bail!("unprotected") };
     let held = member.process(messages.last().context("application")?)?;
@@ -131,7 +134,7 @@ fn guest_keys_are_read_only_and_expiry_requires_rotation() -> Result<()> {
     let first = scope.sign(&signer(1), Position::default(), &frame(0)?)?;
     assert!(scope.sign(&signer(6), Position::default(), &frame(0)?).is_err());
     let packet = scope.protect(&first, &signer(1), Some(writer))?;
-    assert_eq!(scope.open(&packet, &key(6), Some(guest))?, first);
+    assert_eq!(scope.open(&packet, Position::default(), &key(6), Some(guest))?, first);
     let expired = gate.delivery(&groups, &opening, &auth, 90, cleared)?;
     assert!(!expired.audience().members.contains_key(&key(6)));
     assert!(expired.join(&key(6), Some(guest)).is_err());
@@ -159,10 +162,13 @@ fn internal_delivery_requires_encryption_only_on_signed_opt_in() -> Result<()> {
     let first = log.sign(&opening, &writer, &auth, &frame(0)?)?;
     assert_eq!(public.sign(&signer(1), Position::default(), &frame(0)?)?, first);
     let packet = public.protect(&first, &signer(1), None)?;
-    assert_eq!(public.open(&packet, &key(2), None)?, first);
+    assert_eq!(public.open(&packet, Position::default(), &key(2), None)?, first);
     let policy = Some(Scheme { name: encryption::DATASCHEME.into(), version: 1 });
+    let unencrypted = groups;
     let groups = super::super::tests::projection_with(&[], policy)?;
+    assert!(gate.delivery(&groups, &opening, &auth, 31, |_, _| true).is_err());
     gate.membership(&groups);
+    assert!(gate.delivery(&unencrypted, &opening, &auth, 31, |_, _| true).is_err());
     let private = gate.delivery(&groups, &opening, &auth, 31, |_, _| true)?;
     assert!(private.encrypted());
     assert!(private.protect(&first, &signer(1), None).is_err());
