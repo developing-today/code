@@ -945,6 +945,8 @@
         "pkgs/id/crates/id-worlds/src/world_session/tilt.rs",
         "pkgs/id/crates/id-caps/src/preflight.rs",
         "pkgs/id/crates/id-caps/src/platform_performance.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/group/tests.rs",
+        "pkgs/id/crates/id-web/src/collab/graph/group/tests/access_history.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/catchup.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/presence.rs",
         "pkgs/id/crates/id-web/src/collab/graph/tests/recorded.rs",
@@ -5002,6 +5004,18 @@
         "pkgs/id/crates/id-store/tests/sidecar_snapshot.rs",
         "pkgs/id/crates/id-store/tests/stream_subscribe.rs"
       ],
+      "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
+      "venue": {
+        "workflow": ".github/workflows/id-check.yml",
+        "job_step": "full-flake-check / Run full nix flake check",
+        "state": "active",
+        "dispatchable": true
+      },
+      "status": "mapped"
+    },
+    {
+      "id": "id.rust.id-directory.integration",
+      "paths": ["pkgs/id/crates/id-directory/tests/derived_visibility.rs"],
       "invocation": "nix flake check ./pkgs/id (check test-sandbox runs cargo nextest --all-features for default workspace members)",
       "venue": {
         "workflow": ".github/workflows/id-check.yml",

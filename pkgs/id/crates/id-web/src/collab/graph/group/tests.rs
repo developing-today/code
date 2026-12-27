@@ -7,6 +7,8 @@ use id_grants::Operation::{Append, Read, Subscribe, Write};
 
 use super::*;
 
+mod access_history;
+
 fn signer(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
 }
@@ -19,7 +21,7 @@ fn group() -> Hash {
     Hash::digest(b"verified create")
 }
 
-fn projection(changes: &[MemberOp]) -> Result<Projection> {
+fn events(changes: &[MemberOp]) -> Result<Vec<Event>> {
     let mut events = vec![Event {
         id: group(),
         group: None,
@@ -46,7 +48,11 @@ fn projection(changes: &[MemberOp]) -> Result<Projection> {
         });
         prior = id;
     }
-    fold(&events).map_err(|err| anyhow::anyhow!("group projection failed {err:?}"))
+    Ok(events)
+}
+
+fn projection(changes: &[MemberOp]) -> Result<Projection> {
+    fold(&events(changes)?).map_err(|err| anyhow::anyhow!("group projection failed {err:?}"))
 }
 
 fn setup() -> Result<(GroupAuthority, Session)> {

@@ -91,6 +91,9 @@ try {
   }, { home, reader, budget, pub, query: f.query });
 
   const listing = page.locator("main");
+  await listing.getByText("Expected download", { exact: true }).waitFor();
+  assert.ok((await listing.innerText()).includes(bytes.length.toLocaleString("en-US") +
+    " bytes for the app before compression. Excludes boot packs, additional assets, source, demos and metadata."));
   const player = page.getByRole("region", { name: "Isolated app" });
   const button = name => player.getByRole("button", { name, exact: true });
   const command = player.getByRole("textbox", { name: "App command" });

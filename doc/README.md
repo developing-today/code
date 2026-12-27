@@ -8,6 +8,7 @@ This page says where each kind of document lives in this repository and how it c
 - [A signed session close for a private graph document (#32508)](2026-12-27T21-52-00Z_design_graph_session_close/2026-12-27T21-52-00Z_design_graph_session_close.md)
 - [Verified document ancestry for merge review (#32509)](2026-12-27T22-13-08Z_feature_graph_document_ancestry/2026-12-27T22-13-08Z_feature_graph_document_ancestry.md)
 - [Signed document replay (#32511)](2026-12-27T23-13-53Z_feature_signed_document_replay/2026-12-27T23-13-53Z_feature_signed_document_replay.md)
+- [Group document access history (#32510)](2026-12-27T22-55-33Z_feature_group_document_access_history/2026-12-27T22-55-33Z_feature_group_document_access_history.md)
 - [Exchanging conflicting offline document revisions (#32509)](2026-12-27T22-34-59Z_feature_offline_document_exchange/2026-12-27T22-34-59Z_feature_offline_document_exchange.md)
 - [Private graph editing on two machines (#34280)](2026-12-27T21-38-46Z_feature_graph_distinct_nodes/2026-12-27T21-38-46Z_feature_graph_distinct_nodes.md)
 - [Roc WebAssembly execution gate (#32438, #32474)](2026-12-27T09-00-00Z_feature_roc_wasm_limits/2026-12-27T09-00-00Z_feature_roc_wasm_limits.md)

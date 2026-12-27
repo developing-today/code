@@ -19,7 +19,12 @@ export async function sqliteMeter(t, tags) {
         async fetch(req) {
           const { action, scope, tags, at, roles, args, options, durable, failSchedule } = await req.json();
           try {
-            const now = at === null ? Date.now : () => at;
+            const readings = [];
+            const now = () => {
+              const value = at === null ? Date.now() : at;
+              readings.push(value);
+              return value;
+            };
             if (action === "inspect") {
               const stats = this.storage.sql.exec("SELECT count(*) AS rows,min(at) AS oldest FROM run_sample").one();
               return Response.json({ ...stats, deadline: await this.storage.getAlarm() });
@@ -36,6 +41,10 @@ export async function sqliteMeter(t, tags) {
                 getAlarm: () => this.storage.getAlarm(), setAlarm: () => Promise.reject(Error("outage")) },
             };
             const meter = durable ? durableRunMeter(ctx, config) : runMeterStore(config);
+            if (action === "timed") {
+              const accepted = await meter.observe(...args);
+              return Response.json({ accepted, readings });
+            }
             if (action === "span") return Response.json(await meter.writer(args[0])(args[1]));
             return Response.json(await meter[action](...args));
           } catch { return new Response(null, { status: 403 }); }

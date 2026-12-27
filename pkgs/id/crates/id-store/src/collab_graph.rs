@@ -21,6 +21,7 @@ mod wire;
 pub mod witness;
 pub use author::{Batch, DocumentConflict, Session, SignedBatch};
 pub use close::{ClosedSession, SessionClose, SessionRecord};
+pub use close::access::{AccessChange, AccessEvent, AccessOp};
 pub use close::merge::MergeChange;
 
 const RECORDS: TableDefinition<'static, &'static str, &'static [u8]> =

@@ -103,6 +103,89 @@ class ImplementationRepoSQL(unittest.TestCase):
                 matches,
             )
 
+    def test_idle_claim_counts_use_existing_status_index_without_changing_counts(self):
+        lifecycle = (_SRC_DIR / "lifecycle.rs").read_text()
+        pattern = r'fn no_claim_counts_sql\(scope_sql: &str\) -> String \{\s*format!\(\s*"(.*?)"\s*\)'
+        raw = re.search(pattern, lifecycle, re.S).group(1)
+        optimized = re.sub(r"\\\n\s*", "", raw).format(
+            PARKED_TERM_EXCLUSION=constant("PARKED_TERM_EXCLUSION"),
+            scope_sql="",
+        )
+        guard = "status IN ('queued', 'parked') AND "
+        self.assertEqual(optimized.count(guard), 1)
+        control = optimized.replace(guard, "", 1)
+
+        hosted = (
+            _SRC_DIR.parents[3] / "hosted-worker/src/libsql-queue-store.ts"
+        ).read_text()
+        status_index = re.search(
+            r"\x60(CREATE INDEX IF NOT EXISTS tasks_status_lease\s+ON tasks\(status, lease_until\))\x60",
+            hosted,
+        ).group(1)
+
+        with sqlite3.connect(":memory:") as db:
+            db.execute(
+                "CREATE TABLE tasks(status TEXT, attempts INTEGER, max_attempts INTEGER, "
+                "not_before TEXT, wait_kind TEXT, ready_condition TEXT, payload TEXT, "
+                "queue TEXT, lease_until TEXT)"
+            )
+            db.execute(status_index)
+            db.executemany(
+                "INSERT INTO tasks VALUES('done', 0, 1, NULL, NULL, NULL, ?, ?, NULL)",
+                [('{"task":1}', "one")] * 27000,
+            )
+            now = "2026-12-27T18:00:00Z"
+            past = "2026-12-27T17:00:00Z"
+            future = "2026-12-27T19:00:00Z"
+            rows = [
+                ("queued", 0, None, None, None, '{"task":1}', "one"),
+                ("queued", 0, future, None, None, '{"task":1}', "one"),
+                ("queued", 1, future, None, None, '{"task":1}', "one"),
+                ("queued", 0, now, None, None, '{"task":1}', "one"),
+                ("queued", 0, None, None, None, '{"task":1}', "two"),
+                ("queued", 0, None, None, None, "{}", "one"),
+                ("queued", 0, None, None, None, "", "one"),
+                ("queued", 0, None, None, None, None, "one"),
+                ("parked", 0, past, None, None, '{"task":1}', "one"),
+                ("parked", 0, now, None, None, '{"task":1}', "one"),
+                ("parked", 0, future, "capacity", None, '{"task":1}', "one"),
+                (
+                    "parked",
+                    0,
+                    past,
+                    None,
+                    '{"kind":"task_terminal"}',
+                    '{"task":1}',
+                    "one",
+                ),
+                ("parked", 0, future, None, None, '{"task":1}', "one"),
+                ("claimed", 0, None, None, None, '{"task":1}', "one"),
+                (None, 0, None, None, None, '{"task":1}', "one"),
+            ]
+            db.executemany("INSERT INTO tasks VALUES(?,?,1,?,?,?,?,?,NULL)", rows)
+            baseline = db.execute(control, (now, now)).fetchone()
+            self.assertEqual(baseline, (5, 1, 1, 3))
+            self.assertEqual(db.execute(optimized, (now, now)).fetchone(), baseline)
+            for scope, expected in [("one", (4, 1, 1, 3)), ("empty", (0, 0, 0, 0))]:
+                args = (now, now, scope)
+                self.assertEqual(
+                    db.execute(control + " AND queue = ?", args).fetchone(), expected
+                )
+                self.assertEqual(
+                    db.execute(optimized + " AND queue = ?", args).fetchone(), expected
+                )
+
+            def plan(sql):
+                return " ".join(
+                    r[3] for r in db.execute("EXPLAIN QUERY PLAN " + sql, (now, now))
+                )
+
+            self.assertIn("SCAN tasks", plan(control))
+            self.assertIn(
+                "SEARCH tasks USING INDEX tasks_status_lease (status=?)",
+                plan(optimized),
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
