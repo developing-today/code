@@ -1,7 +1,8 @@
 # Killer Sudoku
 
-A deterministic single-player number-placement puzzle for `roc-world`,
-`roc-web-wasm` and line-oriented `roc-stdio` (#26165).
+A deterministic single-player number-placement puzzle targeting all eight
+platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`,
+`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`, #26165).
 
 Fill the 9×9 grid so every row, column and 3×3 box holds the digits 1 to 9
 once each, and the digits in each dashed cage add up to the cage's total
@@ -65,11 +66,14 @@ right. Undoing a hint or a mistake does not refund either.
 
 ## Platform contract, state, and records
 
-`app.toml` registers `killer-sudoku` on `/killer-sudoku` (`mode = "adapter"`)
-for `roc-world`, `roc-web-wasm` (`wasm_bundle = "web/killer-sudoku-web.wasm"`),
-`roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and
-`roc-ssh` with `default_surface = "text"`, `line_mode = true`,
-`purity = "pure"`, and `permissions = []`. `wants` returns `"{}"`.
+`app.toml` registers `id = "killer-sudoku"` (`name = "Killer Sudoku"`,
+`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`,
+`[program]` `kind = "roc-world"`, `source = "program/"`) on `/killer-sudoku`
+(`mode = "adapter"`) for `roc-world`, `roc-web-wasm`
+(`wasm_bundle = "web/killer-sudoku-web.wasm"`), `roc-stdio`, `roc-html`,
+`roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with
+`default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and
+`permissions = []`. `game/Game.roc:888` returns `wants = |_model| "{}"`.
 
 `snapshot` emits JSON `{"version":1,"seed":...,"level":...,"givens":[...],"history":[...],"cells":[...],"mistakes":...,"hints":...,"won":...}` (hint moves replay from `history` as `hint <row> <col> <digit>`; `hints` is optional on restore, so snapshots written before hints existed still restore; the ephemeral notice line is not stored)
 (with `givens` and `cells` as 9-row strings of digits and `.`). `restore`

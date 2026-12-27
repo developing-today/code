@@ -1,4 +1,4 @@
-//! AccessPolicy oracle: open policy permits any peer.
+//! `AccessPolicy` oracle: open policy permits any peer.
 //!
 //! Refs #10192
 

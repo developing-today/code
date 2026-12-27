@@ -6,10 +6,10 @@ session's public identity on the ID plane — and moves bytes to ID
 peers under the design's mode rule. The registry summary's older
 wording ("proxy, postcard, stream and serve-ws verbs land as later
 slices") is historical: `session-key`, `proxy-mode` and `proxy` have
-landed (slices 1–2, #15430/#15434), and `serve-ws` has landed
-(slice 5, #15399); the initiator verbs served by
-`fleet id postcard` / `fleet id stream` are the mode-3 surface the
-proxy verb names, not this domain's own verbs yet.
+landed (slices 1–2, #15430/#15434), `id_postcard` and `id_stream` have
+landed as library layers (slices 3–4, #15435/#15436), and `serve-ws`
+has landed (slice 5, #15399); the initiator CLI verbs
+`fleet id postcard` / `fleet id stream` are not yet wired in `main.rs`.
 
 ## The session key contract (§4.1)
 
@@ -57,34 +57,39 @@ Exit codes: 0 ok · 2 usage.
 ## fleet id proxy-mode
 
 ```
-fleet id proxy-mode [--raw] [--opaque] [--alpn <alpn>] [--mode <1|2|3|name>]
+fleet id proxy-mode [--raw] [--raw-endpoint] [--opaque] [--alpn <alpn>] [--mode <1|2|3|name>]
 ```
 
 Reports the §4.2 mode a proxy invocation would take, under the mode
-rule below. This is the selection half of `fleet id proxy`, usable on
-its own to see which mode a target/flag combination resolves to.
+rule below (`--raw-endpoint` simulates an explicit raw endpoint target).
+This is the selection half of `fleet id proxy`, usable on its own to see
+which mode a target/flag combination resolves to.
 
 ## fleet id proxy
 
 ```
-fleet id proxy [--raw | --opaque | --mode <1|2|3>] [--alpn <alpn>]
+fleet id proxy [--raw | --opaque | --mode <1|2|3|name>] [--alpn <alpn>]
                [--relay <url>] [--expect-node-id <hex>] <target>
 ```
 
 Byte-move to an ID peer under the §4.2 mode rule (first match wins):
-`--mode` overrides all; `--raw` or a raw endpoint path → mode 1 (raw
-proxy); `--opaque` or an ALPN fleet does not know → mode 2
-(relay-aware proxy); otherwise mode 3 (initiator, served by
-`fleet id postcard` / `fleet id stream`, not this verb).
+`--mode` overrides all (accepts `1`, `2`, `3`, `raw`, `relay-aware`, or
+`initiator`); `--raw` or a raw endpoint path → mode 1 (raw proxy);
+`--opaque` or an ALPN fleet does not know → mode 2 (relay-aware proxy);
+otherwise mode 3 (initiator, served by `fleet id postcard` /
+`fleet id stream`, not this verb).
 
-- `<target>` — mode 1: TCP/Unix endpoint; mode 2: peer NodeId
+- `<target>` — mode 1: TCP/Unix endpoint (`tcp://host:port`,
+  `unix:///path`, `host:port`, or `/path`); mode 2: peer NodeId
   (64 hex).
 - `--alpn <alpn>` — target protocol (required for mode 2; fleet
   knows `/iroh-meta/3`).
-- `--relay <url>` — HTTPS relay URL for the mode-2 dial;
+- `--relay <url>` — HTTPS relay URL (`https://…`), required for mode 2
+  (exit 2 if missing or invalid; refused with exit 2 in mode 1);
   `HTTP(S)_PROXY` env vars configure the CONNECT proxy.
-- `--expect-node-id <hex>` — pin the peer NodeId for the mode-2
-  dial; a mismatch fails closed (exit 72), never downgrades.
+- `--expect-node-id <hex>` — pin the peer NodeId (64 hex), required for
+  mode 2 (exit 2 if missing or malformed; refused with exit 2 in
+  mode 1); a mismatch fails closed (exit 72), never downgrades.
 
 Mode 1 splices this process's stdin/stdout to the target, byte for
 byte; fleet parses nothing. Mode 2 dials the pinned peer through the

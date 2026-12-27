@@ -194,7 +194,8 @@ function applyCmd(m, c) {
   switch (c.k) {
     case "reset": {
       const next = { ...puzzleModel(m.seed, m.puzzle, m.level, m.bank), history: m.history, message: `Reset: same puzzle at level ${m.level}, bank ${m.bank} kept${m.won ? " (unbanked score given up)" : ""}.` };
-      return same(next, m) ? { model: m, tape: "" } : { model: next, tape: "reset" };
+      // A reset of an untouched puzzle says so but is not taped.
+      return same({ ...next, message: m.message, history: m.history }, m) ? { model: next, tape: "" } : { model: next, tape: "reset" };
     }
     case "new": {
       const banked = m.won ? score(m) : 0;

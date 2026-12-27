@@ -94,13 +94,14 @@ Declared in `app.toml`:
 - **Program:** `[program]` (`kind = "roc-world"`, `source = "program/"`)
 - **Platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & Input:** `default_surface = "text"`, `line_mode = true`
-- **Web Interface:** `route = "/eights"`, `wasm_bundle = "web/eights-web.wasm"`
-- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` and 103 inline `expect` tests in `game/Game.roc`)
+- **Web Interface:** `[interfaces.web]` `mode = "adapter"`, `route = "/eights"`, `wasm_bundle = "web/eights-web.wasm"`
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []` (matches `wants = |_model| "{}"` at `game/Game.roc:865` and 103 inline `expect` tests in `game/Game.roc`)
 
-Build and check from `pkgs/id/apps/eights/` (note: `stdio/main.roc` exists, while `stdio/build.sh` is currently absent):
+Build and check from `pkgs/id/apps/eights/`:
 
 ```sh
 roc test game/main.roc
 bash program/build.sh
 bash web/build.sh
+bash stdio/build.sh
 ```

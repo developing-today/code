@@ -1,4 +1,4 @@
-//! AccessPolicy oracle: runtime allow() shares state across clones.
+//! `AccessPolicy` oracle: runtime `allow()` shares state across clones.
 //!
 //! Refs #10192
 

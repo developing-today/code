@@ -1432,7 +1432,8 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
         boardCount: res.boards.length,
       };
     },
-    load(rawBytes, meta = {}) {
+    load(rawBytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const bytes = toBytes(rawBytes);
       if (!bytes) {
         return { ok: false, code: "invalid_input", reason: "ZZT world must be Uint8Array or ArrayBuffer" };
@@ -1454,7 +1455,8 @@ export function createZztAdapter(systemDescriptor = ZZT_SYSTEM_DESCRIPTOR) {
       }
       return { ok: true, ticked: true, frameCount: state.frameCount };
     },
-    setInput(input = {}) {
+    setInput(rawInput) {
+      const input = rawInput !== null && typeof rawInput === "object" ? rawInput : {};
       if (!loaded || !state) return;
       if (input.dir === "up" || input.dir === "north") state.pendingDir = [0, -1];
       else if (input.dir === "down" || input.dir === "south") state.pendingDir = [0, 1];

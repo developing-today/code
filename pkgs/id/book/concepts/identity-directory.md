@@ -4,7 +4,7 @@
 
 Every node holds two identities: a server identity and a client identity. `id id` prints the server identity; `id id --client` prints the client identity. Each identity is an Ed25519 keypair in its own key file. The file names are constants from `id-core`: `KEY_FILE = ".iroh-key"` for the server key and `CLIENT_KEY_FILE = ".iroh-key-client"` for the client key, both relative to the data directory. The node ID that other commands take as a remote target is the 64-hex form of the identity key; parsers reject a value that is not 64 hex characters with `invalid node ID: must be 64 hex characters`.
 
-Almost every identity command takes `--client` to act on the client identity instead of the server identity. The one recorded exception is `id keyset recovery status`, which takes no `--client` flag (CLI survey §1.8).
+Almost every identity command takes `--client` to act on the client identity instead of the server identity. The exceptions are `id keyset recovery status` and `id keyset enrol-accept` (which reads the joining device's key file directly), neither of which takes `--client`.
 
 ## Keys: export, import, seed phrases
 
@@ -19,7 +19,7 @@ The failure shapes are exact: a short passphrase fails with `passphrase must be 
 
 ## Keysets and guardians
 
-A keyset turns one identity into a set of device keys under an authorization log. Keyset records live in JSONL files: `.id-keyset.jsonl` for the server identity and `.id-keyset-client.jsonl` for the client identity. Every `id keyset` subcommand takes `--client` except `recovery status`. The commands are `show`, `enrol <DEVICE_KEY_FILE> --label <NAME>` (the label is required), `revoke <DEVICE_KEY>` with `--reason <TEXT>` defaulting to `revoked`, `rotate <NEW_ADMIN_KEY_FILE>`, `guardians <GUARDIANS>... --threshold <N>` (the threshold is required), and `checkpoint`.
+A keyset turns one identity into a set of device keys under an authorization log. Keyset records live in JSONL files: `.id-keyset.jsonl` for the server identity and `.id-keyset-client.jsonl` for the client identity. Every `id keyset` subcommand takes `--client` except `recovery status` and `enrol-accept`. The commands are `show`, `explain [--key <HEX>]`, `enrol <DEVICE_KEY_FILE> --label <NAME>` (the label is required), `enrol-offer --label <NAME>`, `enrol-accept <OFFER> <DEVICE_KEY_FILE>`, `enrol-complete <ACCEPT>`, `device-qr`, `revoke <DEVICE_KEY>` with `--reason <TEXT>` defaulting to `revoked`, `rotate <NEW_ADMIN_KEY_FILE>`, `guardians <GUARDIANS>... --threshold <N>` (the threshold is required), `recovery`, and `checkpoint`.
 
 First keyset use migrates a single-key account through a genesis record. The identity ID does not change in the migration.
 

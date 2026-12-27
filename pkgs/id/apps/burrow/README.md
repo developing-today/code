@@ -14,12 +14,12 @@ Stage 1 (`burrow/detour-to-exit`) runs on a 4x3 underground board where you clea
 ## Architecture & platforms
 
 - Pure game logic: `game/Game.roc` (exported via `game/main.roc`)
-- `roc-world` target: `program/main.roc`
-- `roc-web-wasm` target: `web/main.roc` (bundle: `web/burrow-web.wasm`, web adapter route: `/burrow`)
+- `roc-world` target: `program/main.roc` (`[program] kind = "roc-world"`, `source = "program/"`)
+- `roc-web-wasm` target: `web/main.roc` (bundle: `web/burrow-web.wasm`, `[interfaces.web] mode = "adapter"`, route: `/burrow`)
 - `roc-stdio` line target: `stdio/main.roc`
 - Supported platforms (`app.toml`): `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - Identity & genres (`app.toml`): `id = "burrow"`, `name = "Burrow"`, `version = "0.1.0"`, `primary_genre = "roguelike"`, `genres = ["roguelike", "adventure"]`
-- Surface & manifest metadata: `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (106 inline `expect` checks in `game/Game.roc`)
+- Surface & manifest metadata: `default_surface = "screen"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (108 inline `expect` checks in `game/Game.roc`)
 
 ## Controls & commands
 

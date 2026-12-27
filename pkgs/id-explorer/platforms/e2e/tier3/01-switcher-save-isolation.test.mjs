@@ -46,6 +46,17 @@ async function buildPairwiseSwitcher(systemIds) {
     const primary = fixtures.positive.find((f) => f.bytes instanceof Uint8Array);
     assert.ok(primary, `${sysId}: expected a positive fixture on disk`);
 
+    assert.equal(
+      loaded.descriptor.runtimeKind,
+      "cartridge-machine",
+      `${sysId}: expected runtimeKind === "cartridge-machine"`,
+    );
+    assert.equal(
+      loaded.descriptor.rocAppPlatform,
+      false,
+      `${sysId}: expected rocAppPlatform === false`,
+    );
+
     descriptors.push(loaded.descriptor);
     adapterFactories[sysId] = await createSwitcherAdapterFactory(root, sysId);
     if (primary.entry) {
@@ -577,6 +588,123 @@ test(
     assert.equal(switcher.getState().system.systemId, "wasm4");
     assert.equal(frameDigest(switcher.getState().adapter.getFrame()), beforeDigest);
     assert.equal(saveStore.size(), 0);
+    assert.equal(switcher.ejectActive().ok, true);
+  },
+);
+
+test(
+  oracleName(
+    "ORA-SWI-ATOMIC",
+    "pairwise switcher + saveStore isolates pyxel <-> liko12 <-> lowres-nx saves and preserves cartridge-machine classification",
+  ),
+  async () => {
+    const { switcher, saveStore, primaries } = await buildPairwiseSwitcher([
+      "pyxel",
+      "liko12",
+      "lowres-nx",
+    ]);
+
+    const digests = {};
+    for (const sysId of ["pyxel", "liko12", "lowres-nx"]) {
+      const sw = switcher.switchTo({
+        systemId: sysId,
+        cartridgeId: primaries[sysId].cartridgeId,
+        romBytes: primaries[sysId].fixture.bytes,
+      });
+      assert.equal(sw.ok, true, `${sysId} switch failed: ${sw.code} ${sw.reason}`);
+      assert.equal(sw.restored, false);
+      const state = switcher.getState();
+      assert.equal(state.system.runtimeKind, "cartridge-machine");
+      assert.equal(state.system.rocAppPlatform, false);
+      assert.equal(state.adapter.describe().runtimeKind, "cartridge-machine");
+      assert.equal(state.adapter.describe().rocAppPlatform, false);
+
+      assert.equal(state.adapter.runFrame().ok, true);
+      assert.equal(state.adapter.runFrame().ok, true);
+      const frame = state.adapter.getFrame();
+      assertCompactTypedFrame(frame, primaries[sysId].descriptor, sysId);
+      digests[sysId] = frameDigest(frame);
+    }
+
+    assert.equal(switcher.saveActive().ok, true);
+    assert.equal(saveStore.size(), 3);
+    assert.deepEqual(
+      saveStore.keys(),
+      [
+        primaries.pyxel.expectedSaveKey,
+        primaries.liko12.expectedSaveKey,
+        primaries["lowres-nx"].expectedSaveKey,
+      ].sort(),
+    );
+
+    for (const sysId of ["pyxel", "liko12", "lowres-nx"]) {
+      const ret = switcher.switchTo({
+        systemId: sysId,
+        cartridgeId: primaries[sysId].cartridgeId,
+        romBytes: primaries[sysId].fixture.bytes,
+      });
+      assert.equal(ret.ok, true, `${sysId} return switch failed: ${ret.code} ${ret.reason}`);
+      assert.equal(ret.restored, true, `${sysId} save must auto-restore cleanly on return`);
+      assert.equal(switcher.getState().adapter.describe().runtimeKind, "cartridge-machine");
+      assert.equal(switcher.getState().adapter.describe().rocAppPlatform, false);
+      assert.equal(frameDigest(switcher.getState().adapter.getFrame()), digests[sysId]);
+    }
+
+    assert.equal(switcher.ejectActive().ok, true);
+  },
+);
+
+test(
+  oracleName(
+    "ORA-RETRO-HOMEBREW",
+    "pairwise switcher + saveStore isolates gb <-> gbc shared-core saves without cross-profile bleed and preserves cartridge-machine classification",
+  ),
+  async () => {
+    const { switcher, saveStore, primaries } = await buildPairwiseSwitcher(["gb", "gbc"]);
+
+    const digests = {};
+    for (const sysId of ["gb", "gbc"]) {
+      const sw = switcher.switchTo({
+        systemId: sysId,
+        cartridgeId: primaries[sysId].cartridgeId,
+        romBytes: primaries[sysId].fixture.bytes,
+      });
+      assert.equal(sw.ok, true, `${sysId} switch failed: ${sw.code} ${sw.reason}`);
+      assert.equal(sw.restored, false);
+      const state = switcher.getState();
+      assert.equal(state.system.runtimeKind, "cartridge-machine");
+      assert.equal(state.system.rocAppPlatform, false);
+      assert.equal(state.adapter.describe().runtimeKind, "cartridge-machine");
+      assert.equal(state.adapter.describe().rocAppPlatform, false);
+
+      assert.equal(state.adapter.runFrame().ok, true);
+      assert.equal(state.adapter.runFrame().ok, true);
+      const frame = state.adapter.getFrame();
+      assertCompactTypedFrame(frame, primaries[sysId].descriptor, sysId);
+      digests[sysId] = frameDigest(frame);
+    }
+
+    assert.equal(switcher.saveActive().ok, true);
+    assert.equal(saveStore.size(), 2);
+    assert.notEqual(primaries.gb.expectedSaveKey, primaries.gbc.expectedSaveKey);
+    assert.deepEqual(
+      saveStore.keys(),
+      [primaries.gb.expectedSaveKey, primaries.gbc.expectedSaveKey].sort(),
+    );
+
+    for (const sysId of ["gb", "gbc"]) {
+      const ret = switcher.switchTo({
+        systemId: sysId,
+        cartridgeId: primaries[sysId].cartridgeId,
+        romBytes: primaries[sysId].fixture.bytes,
+      });
+      assert.equal(ret.ok, true, `${sysId} return switch failed: ${ret.code} ${ret.reason}`);
+      assert.equal(ret.restored, true, `${sysId} save must auto-restore cleanly on return`);
+      assert.equal(switcher.getState().adapter.describe().runtimeKind, "cartridge-machine");
+      assert.equal(switcher.getState().adapter.describe().rocAppPlatform, false);
+      assert.equal(frameDigest(switcher.getState().adapter.getFrame()), digests[sysId]);
+    }
+
     assert.equal(switcher.ejectActive().ok, true);
   },
 );

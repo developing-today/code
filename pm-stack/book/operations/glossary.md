@@ -46,7 +46,7 @@ The PM vocabulary, defined as the surveys and the code use the terms. Where a te
 
 **Kind.** The Project #4 single-select with exactly two values in PM code: `Task` and `Epic` (`aggregator/src/model.ts`).
 
-**Ledger (decisions ledger).** The Muse-side record of raised questions that decision sets mirror. Resolutions recorded in the aggregator are applied back to the ledger per question by the dropped-thread catcher. Not to be confused with the coverage ledger of the book programme, or with the Turso store named `voice-line-ledger`.
+**Ledger (decisions ledger).** The Muse-side record of raised questions that decision sets mirror. Resolutions recorded in the aggregator are applied back to the ledger per question by the dropped-thread catcher. Not to be confused with the coverage ledger of the book programme, or with the Cloudflare D1 database named `voice-line-ledger` (accessed via `VoiceLineGateway`; former Turso store retired under #16852).
 
 **Needs-Drew / needs-you tier.** The attention tier of items waiting on the owner, built by the census in `aggregator/src/needs-drew.ts` and split into hands, review, and agent-decides sets by `needsDrewWait`. The console renames the buckets for the phone: Questions, Only you can do, Reviews, Escalated (D13).
 
@@ -72,7 +72,7 @@ The PM vocabulary, defined as the surveys and the code use the terms. Where a te
 
 **Session.** A recorded unit of agent work in the session registry (`/sessions`, twin `/api/registry.json`): who ran what, with token counts and task links. Dispatch and the claimant create sessions; the registry is the record a reader follows an item's work through.
 
-**Shared schema.** The contract layer in `pm-stack/shared-schema/`: migrations, guards, and the orchestration writer for the shared Turso stores, indexed by `pm-stack/SHARED-SCHEMA-MAP.md`.
+**Shared schema.** The contract layer in `pm-stack/shared-schema/`: migrations, guards, and the orchestration writer for the shared Cloudflare D1 `fleet-platform` store accessed via `d1-gateway` over Hrana/libSQL (formerly Turso), indexed by `pm-stack/SHARED-SCHEMA-MAP.md`.
 
 **Stack token.** The token exchanged through `POST /api/stack-token/exchange` for service-to-service calls against stack targets (`kaneo`, `pad`, `grist`). The break-glass path beside it lives in `aggregator/src/break-glass.ts`.
 

@@ -1180,6 +1180,8 @@ export class RunSession {
       };
       handles.push({
         request: canonicalClone(request),
+        // False once a restart, an ending or a reply has retired this call.
+        waiting: () => this._pending.get(request.id) === request && this._lifecycle !== "ended",
         resolve: value => settle("resolve", value),
         reject: error => settle("reject", error),
         cancel: () => settle("cancel"),

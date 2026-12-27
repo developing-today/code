@@ -1270,7 +1270,8 @@ export function createNesAdapter(options = {}) {
       }
       return res;
     },
-    load(bytes, meta = {}) {
+    load(bytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const t0 = performance.now();
       // Snapshot caller ROM bytes FIRST before reading ANY property on meta (eliminates TOCTOU).
       const romSnap = snapshotBytes(bytes, descriptor.limits.maxRomBytes);

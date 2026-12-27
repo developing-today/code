@@ -11,7 +11,7 @@ Pure civil-date calculation and local event data. No timezone conversion, alarms
 | `Yearly`        | Preview civil yearly intervals with explicit leap-day handling. See [Yearly](YEARLY.md).                                           |
 | `DateSet`       | Combine materialized civil dates and additions, deduplicate, and apply exclusions. No recurrence or iCalendar parsing is implied.  |
 | `CivilDay`      | Convert civil-day indexes, shift days or months, and build week/month display grids across Gregorian years 1–9999.                 |
-| `Ordinal`       | Checked zero-based civil-day ordinals (`0001-01-01`..=`9999-12-31`), year-start ordinals, and bounds validation.                  |
+| `Ordinal` *(unexported)* | Present on disk (`Ordinal.roc`) for checked zero-based civil-day ordinals (`0001-01-01`..=`9999-12-31`), year-start ordinals, and bounds validation; not yet exported in `package.roc`. |
 | `Journal`       | Replay typed edits into event state.                                                                                               |
 | `Agenda`        | Derive dated entries from journal state over a caller-specified window.                                                            |
 | `AgendaText`    | Format agenda results as text.                                                                                                     |
@@ -135,7 +135,7 @@ The package also exports the following top-level entry points across its core
 modules (see `DAILY.md`, `YEARLY.md`, and `INTERVALS.md` for `Daily`, `Monthly`,
 and `Yearly` interval helpers):
 
-- `Ordinal` exports `Ordinal.max_index` (`9999-12-31`),
+- `Ordinal` *(internal on disk, not yet exported in `package.roc`)* defines `Ordinal.max_index` (`9999-12-31`),
   `Ordinal.is_valid_index(index)` (`Bool`), `Ordinal.checked_date_at(index)`
   (`Try(Recurrence.Date, [Outside])`), `Ordinal.from_date(date)`
   (`Try(U64, [InvalidDate])`), and `Ordinal.year_start(year)`

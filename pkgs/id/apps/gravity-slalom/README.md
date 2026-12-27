@@ -102,7 +102,7 @@ with total 0. The snapshot format itself is unchanged.
 
 ## Platforms & Manifest
 
-Declared in `app.toml` (`id = "gravity-slalom"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, web route `/gravity-slalom`):
+Declared in `app.toml` (`id = "gravity-slalom"`, `name = "Gravity Slalom"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/gravity-slalom"`):
 
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface & bundle**: `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/gravity-slalom-web.wasm"`
@@ -120,3 +120,10 @@ Declared in `app.toml` (`id = "gravity-slalom"`, `version = "0.1.0"`, `primary_g
   WASM and in an independent model, requires one to three pulse-free winning
   launches per course, flies the winner by clicks, and compares seeded
   flights with pulses tick by tick.
+
+## Host ABI & Platform Contracts
+
+- **Host & capability specs:** Conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md), the [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md), and the [`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md) capability contract.
+- **Adapter entrypoints:** `program/main.roc` (`../../../examples/roc-world/platform.roc`) and `web/main.roc` (`../../../examples/roc-web-wasm/platform.roc`) expose `Game.program` (`game/Game.roc:74`); `stdio/main.roc` (`../../../examples/roc-stdio/platform.roc`) exposes `Game.stdio_program` (`game/Game.roc:80`).
+- **Capability declarations:** `app.toml` declares `purity = "impure"` and `permissions = ["time.tick"]`, matching `game/Game.roc:762-763` (`wants` emits `{"v":1,"subscribe":["time.tick:50"],"requests":[]}` while `m.phase == "flying" and !m.paused` and `"{}"` otherwise).
+- **Build scripts & outputs:** `program/build.sh` (`program/gravity-slalom.wasm`), `web/build.sh` (`web/gravity-slalom-web.wasm`, checked via `wasm_size_budget gravity-slalom gravity-slalom-web.wasm`), and `stdio/build.sh` (`stdio/gravity-slalom-stdio`) enforce a zero-argument interface and exit with status `2` on unexpected arguments.

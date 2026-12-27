@@ -52,9 +52,11 @@ Implements the fleet architecture spec v0.3
   post-quantum age recipient and write an age v1 encrypted file; no raw
   private-key export is supported. `restore` requires the matching
   age identity file plus the explicit key algorithm, validates the
-  decrypted PKCS#8 key, and writes a new owner-only DER file. The
-  integration tests use generated keys and identities only; production
-  root escrow remains behind the #9155 custody gate. `rotate` checks
+  decrypted PKCS#8 key, and writes a new owner-only DER file. Drive escrow destination overrides
+  (`FLEET_CERT_ESCROW_DRIVE_FOLDER`, `FLEET_CERT_ESCROW_DRIVE_ROOT`) are
+  read from the environment when uploading encrypted escrow artifacts.
+  The integration tests use generated keys and identities only;
+  production root escrow remains behind the #9155 custody gate. `rotate` checks
   that the `--in` key loads under
   `--algorithm`, then writes a fresh key of that algorithm to a new
   owner-only `--out` file and reports both public-key fingerprints;
@@ -119,7 +121,10 @@ Implements the fleet architecture spec v0.3
   `FLEET_PKI_R2_ACCESS_KEY_ID`, and `FLEET_PKI_R2_SECRET_ACCESS_KEY`,
   injected from Fleet secrets `cloudflare.r2-endpoint`,
   `cloudflare.r2-access-key-id`, and `cloudflare.r2-secret-access-key`, never
-  command arguments. Tests exercise the live paths only against synthetic
+  command arguments; optional environment overrides `FLEET_PKI_R2_BUCKET`
+  (default `pki-artifacts`), `FLEET_PKI_REPO_URL` (default
+  `https://github.com/developing-today/pki.git`), and
+  `FLEET_PKI_REPO_BRANCH` (default `main`) customize target destinations. Tests exercise the live paths only against synthetic
   bundles and local fake services; no production publication or certificate
   issuance was performed.
   `publish status --bundle <dir> --staging-dir <dir> [--json]` checks that mirror
@@ -132,8 +137,7 @@ Implements the fleet architecture spec v0.3
 - Text and `--json` output; fleet exit-code contract (0/2/1).
 
 Not yet built (tracked as child issues under #9157): `revoke`/`crl`,
-`dns`, `key` escrow/restore and private export,
-profile validate/scaffold, algorithm benchmark/doctor,
+`dns`, profile validate/scaffold, algorithm benchmark/doctor,
 `batch`, bundle pack/unpack/diff/migrate. Live publication backends
 are implemented behind explicit flags; the integration tests use synthetic
 bundles and local fake services only, and no production CA issuance or

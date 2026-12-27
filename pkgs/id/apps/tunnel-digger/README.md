@@ -119,18 +119,25 @@ DANGER and notices, rematch-cycle escalation/easing, and legacy and forged
 snapshots. `test-web.mjs` checks the web build over seeded runs, host
 ticks, clicks, text commands and snapshot round trips.
 
-## Platforms and build
+## Host ABI & Platform Contracts
 
-`app.toml` registers `id = "tunnel-digger"` (`version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "maze"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/tunnel-digger"`) for `roc-world`, `roc-web-wasm`, and `roc-stdio` with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `wasm_bundle = "web/tunnel-digger-web.wasm"`.
+Declared in [`app.toml`](app.toml) and verified against `game/Game.roc` and the platform adapters:
 
-In `game/Game.roc`, `wants` returns `{"subscribe":["time.tick:400"]}` while `m.phase == "play"` and `{}` otherwise (omitting optional `v` and `requests` per `WANTS_PROTOCOL.md`). `game/Game.roc` contains 35 inline `expect` tests.
+- **Identity & genres:** `id = "tunnel-digger"`, `name = "Tunnel Digger"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action", "maze"]`
+- **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/tunnel-digger"`)
+- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`
+- **Surface & input:** `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/tunnel-digger-web.wasm"`
+- **Purity & permissions:** `purity = "impure"`, `permissions = ["time.tick"]` (`wants` at `game/Game.roc:633` returns `{"subscribe":["time.tick:400"]}` while `m.phase == "play"` and `{}` otherwise, omitting optional `v` and `requests` per `WANTS_PROTOCOL.md`; 35 inline `expect` checks)
+- **Adapter bindings:** `program/main.roc` and `web/main.roc` export `Game.program`; `stdio/main.roc` exports `Game.stdio_program`
 
-From this app's directory inside the `pkgs/id` Nix development shell:
+## Build and checks
+
+From the repository root, through Fleet:
 
 ```sh
-roc test game/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
-node test-web.mjs
+nix develop ./pkgs/id --command roc test pkgs/id/apps/tunnel-digger/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/tunnel-digger/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/tunnel-digger/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/tunnel-digger/stdio/build.sh
+nix develop ./pkgs/id --command node pkgs/id/apps/tunnel-digger/test-web.mjs
 ```

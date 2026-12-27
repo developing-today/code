@@ -1,17 +1,17 @@
 # fleet-hosted
 
-The hosted fleet front door: one Cloudflare Worker putting twelve live
+The hosted fleet front door: one Cloudflare Worker putting thirteen live
 front doors over one shared auth/tenancy plumbing layer — the five
 original component-C doors (`stamping`, `query`, `queue`, `ingestion`,
 `sync`) plus `actions-exec` (#18230), `bridge` (#14373), `kv` (#13316),
-`kv-upload` (#13318), `secrets` (#17180), `decisions` (#18224), and
-`feed` (#18229) (inventory of record: `HOSTED_DOORS` in
-`src/capabilities.ts`).
+`kv-upload` (#13318), `secrets` (#17180), `decisions` (#18224),
+`feed` (#18229), and `mcp-tools` (#32235, #32398) (inventory of record:
+`HOSTED_DOORS` in `src/capabilities.ts`).
 
 Design: `doc/2026-11-22T14-28-45Z_design_fleet-tool-workers-edition`
 (component C of epic #9078, design issue #9081), §3.1. Started as the
-service skeleton from #12583; all twelve doors are now implemented (see
-`## What is a stub` below).
+service skeleton from #12583; all thirteen doors are now implemented
+(see `## What is a stub` below).
 
 ## Read-only live identity and RP verification (#16086)
 
@@ -359,6 +359,17 @@ session_closed`, malformed ids `400 invalid_session_id`. An agent
   that returns `{ route: "fleet-config-ainventory-sources", batches }` and
   fails closed with `503 ainventory_source_store_not_configured` or
   `503 ainventory_source_read_failed` when unconfigured or unreadable.
+- **MCP tools door** (#32235, #32398, `src/routes/mcp-tools.ts`,
+  `src/mcp-tools.ts`, `src/mcp-audit-store.ts`): serves the hosted MCP
+  tool catalog and invocation surface via `GET /v1/mcp/tools`
+  (authenticated; optional comma-separated `scopes`, `repos`, and
+  `capabilities` query filters) and `POST /v1/mcp/tools/call`
+  (authenticated; JSON object body, returning `401 missing_token` when
+  unauthenticated and `400 invalid_body` on a non-object body). Audit
+  entries write through `D1McpAuditStore` backed by `QUEUE_D1` when
+  bound, and GitHub-backed tool calls fail closed with
+  `503 github_not_configured` when `GITHUB_APP_*` credentials are
+  absent.
 
 ## What is a stub
 
@@ -371,7 +382,7 @@ exercises both end to end.
 Stamp signing (#12586, `src/stamp-sig.ts`) is implemented and wired
 into the stamping and query paths above. The session registry
 (#12584) is real, above — it is a §4.2 service surface rather than
-one of the twelve `HOSTED_DOORS` entries in `src/capabilities.ts`,
+one of the thirteen `HOSTED_DOORS` entries in `src/capabilities.ts`,
 so it does not appear in the capabilities `doors` list.
 
 ## Seams left for later slices

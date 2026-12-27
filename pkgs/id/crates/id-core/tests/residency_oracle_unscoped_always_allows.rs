@@ -1,4 +1,4 @@
-//! Residency oracle: Scope::Unscoped always allows.
+//! Residency oracle: `Scope::Unscoped` always allows.
 //!
 //! Refs #10192
 

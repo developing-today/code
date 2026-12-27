@@ -34,3 +34,12 @@ fleet deploy registry check --repo . --format json
   reported as `unmapped` and is never silently skipped (`conservative` selects
   affected/all units with status `unmapped-conservative`; `block` exits 3).
 - Format JSON consistently with `biome.json` (2-space indent, lineWidth 120).
+
+## Scheduled delivery and registry checks
+
+[`.github/workflows/fleet-delivery.yml`](../.github/workflows/fleet-delivery.yml)
+validates `deploy/units.json` (`fleet deploy registry check --registry deploy/units.json`)
+and orchestrates `main` delivery on `push: [main]`, `workflow_call`, `workflow_dispatch`,
+and a missed-event fallback schedule at `7,37 * * * *` (every 30 min UTC; `gate` ≤ 5 min).
+This schedule is inventoried in [`doc/fleet-schedule-registry.md`](../doc/fleet-schedule-registry.md)
+under Surface 4.

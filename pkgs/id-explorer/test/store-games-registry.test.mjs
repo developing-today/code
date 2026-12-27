@@ -27,6 +27,8 @@ async function extractStoreCategorizer() {
   const isGameCatMatch = src.match(/function isGameCategory\(x\) \{[\s\S]*?\n\}/);
   assert.ok(isGameCatMatch, "Expected isGameCategory() in store/store.mjs");
 
+  const gameMatch = src.match(/function isGame\(x\) \{[\s\S]*?\n\}/);
+  assert.ok(gameMatch);
   const code = `
     ${src.slice(start, end)}
     const RACE_TITLES = ${raceTitlesMatch[1]};
@@ -35,7 +37,8 @@ async function extractStoreCategorizer() {
     ${categoryMatch[0]}
     ${groupMatch[0]}
     ${isGameCatMatch[0]}
-    export { CATEGORY_TREE, FIXTURE_APP_IDS, HOSTED_GAME_IDS, LEGACY_GAME_GENRES, category, categoryGroup, isGameCategory, recommendable };
+    ${gameMatch[0]}
+    export { isGame, CATEGORY_TREE, FIXTURE_APP_IDS, HOSTED_GAME_IDS, LEGACY_GAME_GENRES, category, categoryGroup, isGameCategory, recommendable };
   `;
   const mod = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
   return { src, ...mod };
@@ -154,6 +157,20 @@ test("oracle: store.mjs derives Games from packaged.json category without stale 
   assert.ok(src.includes('x.hasProgression === true'), "Expected Progression badge check");
   assert.ok(src.includes('x.hasReplayOverlay === true'), "Expected Replay badge check");
   assert.ok(src.includes('x.qualityTier === "arcade"'), "Expected Arcade tier badge check");
+});
+
+test("oracle: playable examples belong to both shelves, without treating runtime samples as games", async () => {
+  const { category, isGame } = await extractStoreCategorizer();
+  const packaged = JSON.parse(readFileSync(resolve(PKG_DIR, "src/packaged.json"), "utf8"));
+  for (const id of ["burrow", "cells", "colony", "orbit"]) {
+    const item = { ...packaged.find(x => x.id === id), namespace: "id", kind: "app" };
+    assert.equal(category(item), "Examples & Fixtures", id);
+    assert.equal(isGame(item), true, id);
+    for (const kind of ["fixture-subset", "platform", "cartridge-machine"])
+      assert.equal(isGame({ ...item, kind }), false, id);
+    assert.equal(isGame({ ...item, hidden: true }), false, id);
+    assert.equal(isGame({ ...item, namespace: "other" }), false, id);
+  }
 });
 
 test("oracle: super/arcade-games.mjs covers all packaged games while rejecting CLI and unknown terminals", () => {
