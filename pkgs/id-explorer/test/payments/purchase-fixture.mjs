@@ -91,6 +91,7 @@ export async function purchaseFixture(t) {
     returnUrl: "https://example.test/purchases", catalog: sku => sku === "pack" && product,
     buyer: id => id === buyer.id && { steamId, ip: "192.0.2.43" },
     async fetch(url, init) {
+      const transid = state.transid ?? "18446744073709551598";
       const endpoint = new URL(url);
       assert.equal(endpoint.origin, "https://partner.steam-api.com");
       const fields = new URLSearchParams(init.body ?? endpoint.search);

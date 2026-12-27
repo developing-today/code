@@ -204,6 +204,7 @@ export class EscrowDelivery {
     const order = this.#orders.head(r.order);
     matches(order, r);
     // Once payment completes the ordinary entitlement path takes over.
+    check(evidence.deliverable(r.order, r.milestone));
     check(["funded", "delivered"].includes(order.state) && order.head === this.#verified.get(id));
     return { receipt: graph, objects: this.#source(order, r, buyer) };
   }

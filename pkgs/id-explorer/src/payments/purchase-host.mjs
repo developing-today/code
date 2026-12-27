@@ -24,7 +24,12 @@ export function purchaseHost(storage, { env, policy, methods, catalog, sign, obj
     return row;
   };
   live();
-  const projection = { policy, commerce };
+  // A provider return may touch several orders. Persist every stop before
+  // submitting the first refund, including across lost replies and restarts.
+  const sql = (query, ...args) => storage.sql.exec(query, ...args).toArray();
+  sql("CREATE TABLE IF NOT EXISTS purchase_returns(hold_id TEXT PRIMARY KEY,purchase_id TEXT NOT NULL)");
+  const returning = id => sql("SELECT purchase_id FROM purchase_returns WHERE hold_id=?", id)[0]?.purchase_id ?? null;
+  const projection = { policy, commerce, exchange, treasury, returning };
   async function post(ops, key) {
     live();
     const intent = { unit, caller, ops, idempotency_key: key, submission_id: key, valid_until: Number.MAX_SAFE_INTEGER };
@@ -79,7 +84,28 @@ export function purchaseHost(storage, { env, policy, methods, catalog, sign, obj
       const entry = trace.byPurchase(purchase_id);
       check(entry);
       const plan = trace.plan(purchase_id);
-      check(!plan.held.length && plan.exchanged === "0");
+      check(plan.exchanged === "0");
+      const pending = sql("SELECT hold_id FROM purchase_returns WHERE purchase_id=? ORDER BY hold_id LIMIT 1",
+        purchase_id)[0];
+      if (plan.held.length || pending) {
+        check(projection.reversed(purchase_id, entry.recording) === true &&
+          provisionalWindow(policy, entry.method, entry.at, now()).reversible);
+        storage.transactionSync(() => {
+          for (const { hold_id } of plan.held) {
+            sql("INSERT OR IGNORE INTO purchase_returns VALUES(?,?)", hold_id, purchase_id);
+            check(returning(hold_id) === purchase_id);
+          }
+        });
+        projection.trace = trace;
+        // A posted refund can disappear from the plan before its market
+        // order acknowledged it. Drive that order to completion first.
+        const { hold_id } = pending ?? plan.held[0];
+        const result = await env.MARKET_ESCROW.unwind(purchase_id, hold_id, unit);
+        check(result.proof.state === "closed" && result.order.state === "refunded" &&
+          (await ledger.hold(hold_id))?.remaining === "0");
+        sql("DELETE FROM purchase_returns WHERE hold_id=? AND purchase_id=?", hold_id, purchase_id);
+        continue;
+      }
       if (!plan.balances.length) {
         // Includes a lost response after the final debit was published.
         check(plan.revoked === entry.amount);

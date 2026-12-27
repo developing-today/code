@@ -1,6 +1,7 @@
 // #32540. Private host for the reference LedgerCore participant. The
 // payment lane owns every hold and its settlement progress. Signed graph
 // events authorize actions but never serve as a second balance sheet.
+import { escrowReturn } from "./escrow-return.mjs";
 import { escrowAudit } from "./escrow-audit.mjs";
 import { EscrowEvidence } from "./escrow-evidence.mjs";
 import { escrowFundable, escrowResolution, verifyEscrowTerms } from "./escrow-terms.mjs";
@@ -54,11 +55,13 @@ export function marketEscrow(storage, { env, actor, market, operator, sign, veri
     return book;
   };
   const read = order => participant(order.unit).load(key(order.id));
+  const returning = (order, agreement) =>
+    env.PROVISIONAL_UNITS?.[order.unit]?.returning?.(agreement.hold_id);
   const evidence = new EscrowEvidence(storage, { authority: operator, operator, sign, now, verify,
     terms: id => terms.get(id),
     open(agreement, milestone) {
       const order = orders.head(agreement.order), saved = read(order);
-      return !!saved && saved.agreement === agreement.id && ["funded", "delivered", "disputed"].includes(order.state)
+      return !!saved && !returning(order, agreement) && saved.agreement === agreement.id && ["funded", "delivered", "disputed"].includes(order.state)
         && !saved.settled.some(item => item.milestone === milestone);
     } });
   async function attach(id, signed) {
@@ -81,8 +84,10 @@ export function marketEscrow(storage, { env, actor, market, operator, sign, veri
       ["funded", "delivered", "disputed"].includes(order.state));
     const hold = book.hold(agreement.hold_id);
     check(hold?.order_id === order.id && hold.conditions === agreement.id && hold.custodian === "escrow");
-    const snapshot = evidence.snapshot(order.id);
-    const [step] = escrowResolution(agreement, { now: now(), remaining: hold.remaining, snapshot, settled: saved.settled });
+    const purchase = returning(order, agreement);
+    const step = purchase ? escrowReturn(book, purchase, hold.hold_id, now()) :
+      escrowResolution(agreement, { now: now(), remaining: hold.remaining,
+        snapshot: evidence.snapshot(order.id), settled: saved.settled })[0];
     if (!step) return null;
     return { step, intent: closing(order, agreement, saved, step,
       registeredPolicy(env, order.unit, true), book.tip().tip) };
@@ -101,7 +106,9 @@ export function marketEscrow(storage, { env, actor, market, operator, sign, veri
     const record = { order: id, listing: order.listing ? order.listing_id : null, buyer, seller, amount, fee, fees, purpose };
     const escrow = { agreement: agreement.id, terms: order.terms, hold_id: agreement.hold_id,
       expires: agreement.expires, on_expiry: agreement.on_expiry, milestone: step?.milestone ?? null,
-      evidence: step?.evidence ?? null, reason: step?.reason ?? null };
+      evidence: step?.evidence ?? null, reason: step?.reason ?? null,
+      ...(step?.reason === "purchase-reversal" && {
+        purchase_id: step.purchase_id, exposure: step.exposure, checkpoint: step.checkpoint }) };
     const current = () => {
       try {
         return env.MARKET_ESCROW === api && orders.current(order) &&
@@ -132,6 +139,7 @@ export function marketEscrow(storage, { env, actor, market, operator, sign, veri
       }
     }
     const audit = await escrowAudit({ unit, operator, authority: registeredPolicy(env, unit).authority,
+      provisional: env.PROVISIONAL_UNITS?.[unit],
       checkpoint, journal, recordings, resolve, lookup: (name, id) => cloudflareLedger(env, name).verify(id) });
     if ((audits.get(unit)?.count ?? 0) < audit.count) audits.set(unit, audit);
     return audit;
@@ -217,7 +225,16 @@ export function marketEscrow(storage, { env, actor, market, operator, sign, veri
     try { return await job; }
     finally { if (job === jobs.get(id)) jobs.delete(id); }
   }
-  const api = Object.freeze({ evidence, attach, settle, admit, authorize, verifyPool, audit: unit => audits.get(unit),
+  async function unwind(purchase_id, hold_id, unit) {
+    const book = participant(unit), hold = book.hold(hold_id);
+    check(hold?.order_id && env.PROVISIONAL_UNITS[unit].returning(hold_id) === purchase_id);
+    if (hold.remaining !== "0") escrowReturn(book, purchase_id, hold_id, now());
+    const result = await settle(hold.order_id);
+    const end = result.proof.entries.at(-1);
+    check(result.order.unit === unit && end.reason === "purchase-reversal" && end.purchase_id === purchase_id);
+    return result;
+  }
+  const api = Object.freeze({ evidence, attach, settle, admit, authorize, verifyPool, unwind, audit: unit => audits.get(unit),
     funding(id, request) {
       const agreement = terms.get(id), order = orders.head(id);
       check(!read(order) && orders.canFund(order) && escrowFundable(agreement, now()));
