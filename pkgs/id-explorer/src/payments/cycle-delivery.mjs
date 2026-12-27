@@ -25,7 +25,7 @@ function apply(ledger, decision, { unit, tx_id, hash }) {
   for (const [account, row] of accounts) ledger.save("account:" + account, row);
   for (const [hold, row] of holds) {
     ledger.save("hold:" + hold, row);
-    ledger.save("cycle-hold:" + hold, decision.contract);
+    ledger.save("cycle-hold:" + hold, new Map(write.origins ?? []).get(hold) ?? decision.contract);
   }
   for (const { object, hash, to } of tx.bundle.objects)
     ledger.save("bundle-owner:" + object, { object, hash, owner: to, provenance: tx_id, unit });

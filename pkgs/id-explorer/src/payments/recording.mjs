@@ -3,7 +3,7 @@
 import { descriptor, digest } from "../../graph/pack.mjs";
 import { bundleIntent, bundleParts } from "./bundle-terms.mjs";
 import { checkCycle, cycleLeg } from "./cycle-legs.mjs";
-import { cycleId, verifyContractProof } from "./contract-proof.mjs";
+import { cycleId, joinedContract, verifyContractProof } from "./contract-proof.mjs";
 import { graphId, receiptPolicy } from "./evidence.mjs";
 import { commitment, sign, verifies } from "./signing.mjs";
 import { amountOf, identifier, publicKey } from "./stage.mjs";
@@ -315,7 +315,10 @@ function shape(record) {
     "settlement", "checkpoint", ...(bundled ? ["bundle"] : []),
     ...(Object.hasOwn(record, "contract") ? ["contract"] : []),
     ...(Object.hasOwn(record, "cycle") ? ["cycle"] : [])]);
-  if (Object.hasOwn(record, "contract")) {
+  if (record.contract && Object.hasOwn(record.contract, "components")) {
+    const joined = joinedContract(record.contract.components);
+    check(bundled && record.cycle === cycleId(joined) && same(record.contract, joined));
+  } else if (Object.hasOwn(record, "contract")) {
     const { id, order, attempt, position, epoch: version, action, actors, unbounded } = record.contract;
     keys(record.contract, ["id", "order", "attempt", "position", "epoch", "action", "actors", "unbounded"]);
     check(bundled && graphId(id) && graphId(order) && epoch(attempt) && attempt > 0 &&
