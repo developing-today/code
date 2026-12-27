@@ -131,23 +131,57 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
     return requests.filter(r => !permission(r) || !answered.has(r.id));
   }
 
+  function chargeEffects(count) {
+    spend("effects", count);
+    debit(256 * count);
+    progress(counters());
+  }
+
+  function permissionResult(app, id, value) {
+    check(Date.now() < admission.expires, "revoked");
+    if (value.status === "grant") {
+      const { scope } = value.capability;
+      additional.add(scope.op === "graph.get" ? scope.ref : scope.op);
+    }
+    answered.add(id);
+    app.sendHostEvent({ cap: "result", id, ok: true, value });
+  }
+
+  const outstanding = (current, request) => current.some(r => r.cap === request.cap && (permission(r) ?
+    JSON.stringify(r) === JSON.stringify(request) : sameRequest(r, request)));
+
+  async function permissions(app, pending, index, current) {
+    // The private port can only preflight a bounded prefix. No prompt,
+    // signature or grant is possible until every grouped effect is paid.
+    const effects = [];
+    const limit = Math.min(8, budget.effects - used.effects);
+    for (let i = index; i < pending.length && effects.length < limit; ++i) {
+      const next = pending[i];
+      if (!permission(next) || !outstanding(current, next)) break;
+      effects.push(next);
+    }
+    const { count } = effects.length > 1 ? await askHost({ op: "plan", effects }) : { count: 0 };
+    check(Number.isInteger(count) && count >= 0 && count <= effects.length, "capability");
+    if (count < 2) {
+      chargeEffects(1);
+      const effect = pending[index];
+      permissionResult(app, effect.id, await askHost({ op: "request", effect }));
+      return 1;
+    }
+    chargeEffects(count);
+    check((await askHost({ op: "present" })).count === count, "capability");
+    for (const [i, effect] of effects.slice(0, count).entries()) {
+      // Never deliver or install a withdrawn or substituted permission.
+      if (i && !outstanding(wants(app), effect)) continue;
+      const { id } = effect;
+      permissionResult(app, id, await askHost({ op: "collect", id }));
+    }
+    return count;
+  }
+
   async function answer(app, request) {
     const { id } = request;
-    spend("effects", 1);
-    debit(256);
-    progress(counters());
-    if (permission(request)) {
-      // No guest code runs during this wait. The outer watchdog continues.
-      const value = await askHost({ op: "request", effect: request });
-      check(Date.now() < admission.expires, "revoked");
-      if (value.status === "grant") {
-        const { scope } = value.capability;
-        additional.add(scope.op === "graph.get" ? scope.ref : scope.op);
-      }
-      answered.add(id);
-      app.sendHostEvent({ cap: "result", id, ok: true, value });
-      return;
-    }
+    chargeEffects(1);
     const { ref } = request.args;
     if (additional.has(ref)) await authorize("begin", ref);
     const recorded = replay?.[events.length];
@@ -227,10 +261,11 @@ export async function execute({ bytes, seed, admission, actions, budget, replay,
         case "records": results.push(app.recordsRaw()); continue;
         case "effects": {
           // One settlement round. Re-check outstanding grants after each result.
-          for (const request of pending) {
-            if (!wants(app).some(r => r.cap === request.cap && (permission(r) ?
-              JSON.stringify(r) === JSON.stringify(request) : sameRequest(r, request)))) continue;
-            await answer(app, request);
+          for (let i = 0; i < pending.length; ++i) {
+            const current = wants(app), request = pending[i];
+            if (!outstanding(current, request)) continue;
+            if (permission(request)) i += await permissions(app, pending, i, current) - 1;
+            else await answer(app, request);
           }
           break;
         }
