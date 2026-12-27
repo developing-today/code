@@ -326,7 +326,7 @@ proptest! {
 
         // Unlimited role is always allowed and untracked.
         let unlim = meter.charge(&policy, "unlimited-role", base_secs);
-        prop_assert_eq!(unlim, Charge::Unlimited);
+        prop_assert_eq!(unlim.clone(), Charge::Unlimited);
         prop_assert!(unlim.is_allowed());
         prop_assert!(!unlim.is_exhausted());
         prop_assert_eq!(meter.remaining(&policy, "unlimited-role", base_secs), None);
@@ -338,7 +338,7 @@ proptest! {
         for i in 0..events {
             let res = meter.charge(&policy, "visitor", base_secs);
             prop_assert_eq!(
-                res,
+                res.clone(),
                 Charge::Charged {
                     remaining: events - (i + 1),
                 }
