@@ -134,6 +134,10 @@ export async function verifyParties(proposal, policy, now) {
     } else {
       requireLedger((mode === "delegated" && signer !== principal && !Object.hasOwn(policy.apps ?? {}, principal)) ||
         (mode === "app-self" && signer === principal), "bad-mode");
+      // An intermediate delegate may be a user, but only a bound app key
+      // may act as the leaf. A chain alone cannot establish that binding.
+      requireLedger(Object.hasOwn(policy.apps ?? {}, signer) && publicKey(policy.apps[signer]),
+        "unbound-app");
       const root = mode === "app-self" ? policy.apps?.[principal] : principal;
       requireLedger(live(policy, root), "untrusted-root");
       await walk(actor, grants.get(chain_hash), root, op, intent, policy, now, use);
@@ -149,7 +153,8 @@ export async function verifyParties(proposal, policy, now) {
         // The escrow policy engine (#32540) attests the condition decision.
         // No end user may release or redirect a hold by signing alone.
         requireLedger(mode === "direct" && principal === policy.operator && identifier(capability_id) &&
-          capability_id === policy.operator_capability && identifier(op.rationale), "operator-only");
+          capability_id === policy.operator_capability && !policy.revoked_grants?.includes(capability_id) &&
+          identifier(op.rationale), "operator-only");
         break;
       case "transfer":
         requireLedger(mode === "direct" && capability_id === undefined && signed.has(op.to), "transfer-consent");

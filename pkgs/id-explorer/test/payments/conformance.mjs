@@ -180,6 +180,21 @@ export async function conformance(t, create) {
     const accepted = await ledger.submit(await proposal(unit, "mixed", batch, [issuer, app], { chains: [spend, treasury] }));
     assert.equal(accepted.status, "settled");
     assert.equal((await ledger.account(bob.id)).available, "8");
+    // A valid signature and spend grant do not make the intermediate
+    // delegate an app. A rejected request must not consume the shared cap.
+    const unbound = op("charge", alice, [root], "1");
+    unbound.actor.signer = delegate.id;
+    const denied = await ledger.submit(await proposal(unit, "unbound", [unbound], [delegate],
+      { chains: [[root]] }));
+    assert.equal(denied.reason, "unbound-app");
+    assert.deepEqual(denied.outputs, []);
+    // The last leg fails after the delegated debit has been staged. Both
+    // balance and grant usage must roll back so the final charge can settle.
+    const aborted = await ledger.submit(await proposal(unit, "abort",
+      [op("charge", alice, spend, "2"), transfer(bob, carol, "11")],
+      [app, bob, carol], { chains: [spend] }));
+    assert.equal(aborted.reason, "insufficient-funds");
+    assert.equal((await ledger.account(bob.id)).available, "8");
     const charge = async (n, chain, amount = "1") => ledger.submit(await proposal(unit, n,
       [op("charge", alice, chain, amount)], [app], { chains: [chain] }));
     assert.equal((await charge("cap", spend, "5")).reason, "cumulative-cap");
