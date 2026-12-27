@@ -78,12 +78,12 @@ jobs:
           echo "Selected checks: $checks"
           echo "checks=$checks" >> "$GITHUB_OUTPUT"
 
-  # Build shared id-web package once into magic-nix-cache before the VM
+  # Build shared id-web-unchecked package once into magic-nix-cache before the VM
   # matrix fans out so the 5 nixos-* checks do not race cold on the same
   # derivation. Best-effort (continue-on-error) so a transient failure here
   # never suppresses per-check verdicts in the matrix below.
   warmup:
-    name: "warmup: pre-populate magic-nix-cache (id-web)"
+    name: "warmup: pre-populate magic-nix-cache (id-web-unchecked)"
     needs: select-checks
     if: contains(needs.select-checks.outputs.checks, 'nixos-')
     runs-on: ubuntu-24.04
@@ -108,14 +108,14 @@ jobs:
           use-flakehub: false
           use-gha-cache: true
 
-      - name: Warm shared id-web derivation into magic-nix-cache
+      - name: Warm shared id-web-unchecked derivation into magic-nix-cache
         continue-on-error: true
-        run: nix build "./pkgs/id#packages.x86_64-linux.id-web" --no-link -L
+        run: nix build "./pkgs/id#packages.x86_64-linux.id-web-unchecked" --no-link -L
 
   check:
     name: "heavy: ${{ matrix.check }}"
     needs: [select-checks, warmup]
-    if: always() && needs.select-checks.result == 'success'
+    if: "!cancelled() && needs.select-checks.result == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
