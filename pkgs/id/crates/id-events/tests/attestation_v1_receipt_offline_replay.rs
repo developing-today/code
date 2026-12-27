@@ -11,10 +11,10 @@ use id_events::attestation::v1::receipt::{
 };
 use id_events::attestation::v1::{V1SignError, VERSION};
 use id_events::attestation::{GenesisAgreement, PlayerId, player_id};
-use p2panda_core::{Hash, PrivateKey, SigningKey};
+use p2panda_core::{Hash, SigningKey};
 
 fn key_from_seed(seed: u8) -> SigningKey {
-    PrivateKey::from_bytes(&[seed; 32]).into()
+    SigningKey::from_bytes(&[seed; 32])
 }
 
 fn digest(label: &str) -> Hash {
@@ -184,7 +184,7 @@ fn sign_receipt_and_sign_closure_enforce_issuer_identity_version_and_agreement_b
         at_secs: 1_700_000_500,
     };
     let event = sign_receipt(&key_issuer, 0, None, &ag, &receipt, Vec::new())?;
-    assert_eq!(event.kind, RECEIPT_KIND);
+    assert_eq!(event.header.extensions.kind, RECEIPT_KIND);
 
     // Witness or player cannot impersonate the receipt issuer.
     assert!(matches!(
@@ -217,8 +217,8 @@ fn sign_receipt_and_sign_closure_enforce_issuer_identity_version_and_agreement_b
         decision: digest("decision-w"),
         closed_at_secs: 1_700_004_100,
     };
-    let closure_event = sign_closure(&key_issuer, 1, Some(event.hash), &ag, &closure, Vec::new())?;
-    assert_eq!(closure_event.kind, CLOSURE_KIND);
+    let closure_event = sign_closure(&key_issuer, 1, Some(event.id), &ag, &closure, Vec::new())?;
+    assert_eq!(closure_event.header.extensions.kind, CLOSURE_KIND);
     assert!(matches!(
         sign_closure(&key_w, 0, None, &ag, &closure, Vec::new()),
         Err(V1SignError::NotReceiptIssuer)

@@ -50,7 +50,7 @@ fn plane_sections_and_link_carriers_match_design_contract() {
         PeerOperation::SyncSend
     ));
     assert!(id_config::planes::class_allows(
-        PeerClass::Trusted,
+        PeerClass::FullyTrusted,
         PeerOperation::SyncSend
     ));
 }
@@ -62,7 +62,7 @@ fn decide_separates_peer_authorization_from_link_carrier_availability() {
   "peers": [
     {
       "peer_id": "peer-alpha",
-      "class": "trusted",
+      "class": "fully_trusted",
       "operations": ["sync_send"]
     }
   ]"#;
@@ -92,7 +92,7 @@ fn decide_separates_peer_authorization_from_link_carrier_availability() {
   "peers": [
     {
       "peer_id": "peer-alpha",
-      "class": "trusted",
+      "class": "fully_trusted",
       "operations": ["sync_send"]
     }
   ],

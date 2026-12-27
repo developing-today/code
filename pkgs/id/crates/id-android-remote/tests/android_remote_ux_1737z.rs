@@ -70,7 +70,7 @@ fn shared_capability_reads_valid_invite_and_rejects_malformed_frames() -> Result
 #[test]
 fn remote_key_text_and_resize_frames_enforce_contract_bounds() -> Result<(), Box<dyn std::error::Error>> {
     let expected_keys = [
-        (0, RemoteKey::Enter, b"".as_slice(), "0d"),
+        (0, RemoteKey::Enter, b"\r".as_slice(), "0d"),
         (1, RemoteKey::Backspace, &[0x7f][..], "7f"),
         (2, RemoteKey::Tab, b"	".as_slice(), "09"),
         (3, RemoteKey::Escape, &[0x1b][..], "1b"),
