@@ -80,7 +80,7 @@ describe("private Launchpad catalog provider", () => {
     const [url, init] = fetchCatalog.mock.calls[0]!;
     expect(url).toBe("https://id-launchpad.developing-today.workers.dev/try/player/catalog.json");
     expect(init.method).toBe("GET");
-    expect(init.redirect).toBe("error");
+    expect(init.redirect).toBe("manual");
     expect(new Headers(init.headers).get("accept")).toBe("application/json");
     expect(new Headers(init.headers).has("cookie")).toBe(false);
     expect(new Headers(init.headers).has("authorization")).toBe(false);
@@ -104,10 +104,14 @@ describe("private Launchpad catalog provider", () => {
     expect(result.results[11]?.launch_path).toBe("/try/player/?app=game-11");
   });
 
-  it("fails closed on redirect, invalid JSON/schema and oversized response, including without length", async () => {
+  it("fails closed on redirect (301/302/307/308), invalid JSON/schema and oversized response, including without length", async () => {
     const headers = { "content-type": "application/json" };
     for (const response of [
       Response.redirect("https://example.test/catalog"),
+      new Response(null, { status: 301, headers: { location: "https://example.test/301" } }),
+      new Response(null, { status: 302, headers: { location: "https://example.test/302" } }),
+      new Response(null, { status: 307, headers: { location: "https://example.test/307" } }),
+      new Response(null, { status: 308, headers: { location: "https://example.test/308" } }),
       new Response("[]", { headers: { "content-type": "text/html" } }),
       new Response("[", { headers }),
       fixtureResponse({ listings: [seed] }),

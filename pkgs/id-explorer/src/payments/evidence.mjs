@@ -1,6 +1,7 @@
 // Result signatures and decisions are later links in the *same* authority
 // journal. Never edit an output, its signature, or the original entry.
 import { commitment, verifies } from "./signing.mjs";
+import { appPolicy } from "./app-policy.mjs";
 import { identifier, publicKey, requireLedger } from "./stage.mjs";
 
 export const graphId = value => typeof value === "string" && /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(value);
@@ -26,23 +27,28 @@ export function receiptPolicy(ops, at, policy) {
 export function statement(ledger, { account, after, limit }) {
   requireLedger(publicKey(account) && Number.isSafeInteger(after) && after >= 0 &&
     Number.isInteger(limit) && limit > 0 && limit <= 100, "bad-page");
+  const physical = key => ledger.postingAccount ? ledger.postingAccount(key) : key;
+  const owner = physical(account);
+  const mine = key => key === account || (publicKey(key) && physical(key) === owner);
   const rows = ledger.sql.exec(`
     SELECT tx.rowid AS seq, tx.id FROM ledger_tx AS tx
     WHERE tx.rowid > ? AND (
       EXISTS (SELECT 1 FROM ledger_nonce n WHERE n.caller = ? AND n.id = tx.id)
-      OR (json_extract(tx.data, '$.status') = 'settled' AND EXISTS (
-        SELECT 1 FROM json_each(tx.data, '$.ops') leg
+      OR (json_extract(tx.data, '$.status') = 'settled' AND (
+        EXISTS (SELECT 1 FROM json_each(tx.data, '$.outputs') line
+          WHERE json_extract(line.value,'$.account') = ?)
+        OR EXISTS (SELECT 1 FROM json_each(tx.data, '$.ops') leg
         WHERE ? IN (json_extract(leg.value,'$.from'), json_extract(leg.value,'$.to'),
                     json_extract(leg.value,'$.actor.principal'))
-      ))) ORDER BY tx.rowid LIMIT ?`, after, account, account, limit + 1).toArray();
+      )))) ORDER BY tx.rowid LIMIT ?`, after, account, owner, account, limit + 1).toArray();
   const items = rows.slice(0, limit).map(({ id }) => {
     const tx = ledger.transaction(id);
-    const legs = tx.ops.filter(op => [op.from, op.to, op.actor.principal].includes(account));
+    const legs = tx.ops.filter(op => [op.from, op.to, op.actor.principal].some(mine));
     const counterparties = [...new Set(legs.flatMap(op => [op.from, op.to])
-      .filter(other => publicKey(other) && other !== account))];
+      .filter(other => publicKey(other) && !mine(other)))];
     return { tx_id: id, at: tx.at, status: tx.status, reason: tx.reason, counterparties,
-      ops: legs, outputs: tx.outputs.filter(line => line.account === account),
-      obligations: (tx.obligations ?? []).filter(item => [item.from, item.to].includes(account)),
+      ops: legs, outputs: tx.outputs.filter(line => line.account === owner),
+      obligations: (tx.obligations ?? []).filter(item => [item.from, item.to].some(mine)),
       reversed_by: tx.reversed_by ?? null };
   });
   return { items, next: rows.length > limit ? rows[limit - 1].seq : null };
@@ -86,6 +92,7 @@ export async function attest(ledger, action, body) {
     graphId(record.digest) && identifier(record.idempotency_key) && Number.isSafeInteger(record.valid_until) &&
     !ledger.policy.disabled_keys?.includes(record.account), "bad-proof");
   const { account, tx_id, idempotency_key: nonce } = record;
+  const admission = appPolicy(ledger.env, ledger.unit, { account }, at);
   const tx = verification(ledger, tx_id, at);
   requireLedger(tx && record.digest === tx.digest, "wrong-result");
   const fields = ["unit", "tx_id", "account", "digest", "idempotency_key", "valid_until"];
@@ -117,6 +124,7 @@ export async function attest(ledger, action, body) {
   requireLedger(at < record.valid_until, "expired");
   const party = tx.receipts.find(item => item.account === account);
   const detail = { record, signature };
+  if (admission.bindings.length) detail.app_bindings = admission.bindings;
   let thaw;
   if (action === "after") {
     requireLedger(party && tx.policy.class !== "C" && !party.evidence, "unexpected-signature");
@@ -139,6 +147,7 @@ export async function attest(ledger, action, body) {
   const event = { ...entry, hash: commitment("entry", entry) };
   await ledger.schedule(at);
   ledger.storage.transactionSync(() => {
+    requireLedger(admission.current(), "app-binding-changed");
     ledger.sql.exec("INSERT INTO ledger_nonce VALUES (?,?,?)", account, nonce, event.hash);
     ledger.sql.exec("INSERT INTO ledger_log VALUES (?,?,?)", count + 1, event.hash, JSON.stringify(event));
     ledger.sql.exec("INSERT INTO ledger_evidence VALUES (?,?)", tx_id, count + 1);

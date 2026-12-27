@@ -10,6 +10,7 @@
 // The list is bounded to 32 keys per event. "both" requires both audiences.
 // Both reads use the statement cursor format, with no account selector.
 import { graphId, verification } from "./evidence.mjs";
+import { appPolicy } from "./app-policy.mjs";
 import { commitment, verifies } from "./signing.mjs";
 import { identifier, publicKey, requireLedger } from "./stage.mjs";
 
@@ -109,6 +110,7 @@ export async function escalate(ledger, body) {
   requireLedger(exact(record, ["unit", "tx_id", "account", "digest", "idempotency_key", "valid_until", "target"]),
     "bad-escalation");
   const { account, tx_id, idempotency_key: nonce, target } = record;
+  const admission = appPolicy(ledger.env, ledger.unit, { account });
   requireLedger(record.unit === ledger.unit && active(ledger.policy, account) &&
     graphId(tx_id) && graphId(record.digest) && identifier(nonce) && Number.isSafeInteger(record.valid_until) &&
     ["site", "world", "both"].includes(target) && await verifies(account, signature, "escalate", record),
@@ -136,10 +138,12 @@ export async function escalate(ledger, body) {
   }
   const { count, tip } = ledger.tip();
   const entry = await ledger.record("event", { seq: count + 1, previous: tip, at, tx_id, state: "escalate",
-    detail: { record, signature, site: admin, world: owners } });
+    detail: { record, signature, site: admin, world: owners,
+      ...(admission.bindings.length && { app_bindings: admission.bindings }) } });
   const event = { ...entry, hash: commitment("entry", entry) };
   await ledger.schedule(at);
   ledger.storage.transactionSync(() => {
+    requireLedger(admission.current(), "app-binding-changed");
     ledger.sql.exec("INSERT INTO ledger_nonce VALUES (?,?,?)", account, nonce, event.hash);
     ledger.sql.exec("INSERT INTO ledger_log VALUES (?,?,?)", count + 1, event.hash, JSON.stringify(event));
     ledger.sql.exec("INSERT INTO ledger_escalation VALUES (?,?,?)", tx_id, account, count + 1);

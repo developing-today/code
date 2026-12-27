@@ -406,7 +406,18 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     expect(list.status).toBe(200);
     const body = await list.json() as { result: { tools: Array<{ name: string }>; _meta: unknown } };
     expect(body.result.tools.map((tool) => tool.name)).toEqual(["fleet.enrollment.status"]);
-    expect(body.result._meta).toEqual({ bridge_tools_error: "bridge_tools_unavailable" });
+    expect(body.result._meta).toEqual({
+      bridge_tools_error: "bridge_tools_unavailable",
+      providers: [
+        {
+          provider: "bridge",
+          status: "degraded",
+          error: "bridge_tools_unavailable",
+          ...(bridgeFailure === 503 ? { http_status: 503 } : { http_status: 502 }),
+        },
+        { provider: "fleet", status: "ok" },
+      ],
+    });
     expect(bridgeCalls).toHaveLength(4);
     const call = await worker.fetch(
       mcpPost({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "fleet.enrollment.status", arguments: {} } }, token),
@@ -1344,6 +1355,28 @@ describe("mcpx fleet.* MCP routing (M6 / F28)", () => {
     expect(callRes.status).toBe(403);
     expect(bridgeCalls.length).toBe(beforeBridge);
     expect(fleetCalls.filter((c) => c.url.includes("/call"))).toHaveLength(0);
+  });
+
+  it("authorizes issue lookup only with read scope, lookup capability and the repository grant", () => {
+    const tool = "fleet.repo.issues.get";
+    const repo = "developing-today/code";
+    const token: TokenRecord = {
+      client_id: "fixture",
+      agent_id: "agt_fixture",
+      seat: "fixture",
+      resource: RESOURCE,
+      scope: "fleet:read",
+      repos: [repo],
+      installations: [],
+      capabilities: [tool],
+      family_id: "fam_fixture",
+      issued_at: 0,
+      expires_at: 9999999999,
+    };
+    expect(authorizeFleetToolCall(token, tool, { repo, number: 91 }).ok).toBe(true);
+    expect(authorizeFleetToolCall(token, tool, { repo: "other-org/private", number: 91 }).ok).toBe(false);
+    expect(authorizeFleetToolCall({ ...token, scope: "fleet:test" }, tool, { repo, number: 91 }).ok).toBe(false);
+    expect(authorizeFleetToolCall({ ...token, capabilities: ["fleet.repo.issues.list"] }, tool, { repo, number: 91 }).ok).toBe(false);
   });
 
   it("PBT: authorizeFleetToolCall matches exact permission model across 1000 random combinations [oracle: IC-2/IC-3 authorization model]", () => {

@@ -101,6 +101,8 @@ interface CodeRecord {
 export interface TokenRecord {
   /** Set only by an Access-verified, explicitly approved catalog grant. */
   launchpad_owner_grant?: true;
+  /** Set only by an Access-verified, explicitly approved id.nav grant. */
+  id_owner_grant?: true;
   client_id: string;
   agent_id: string;
   seat: string;

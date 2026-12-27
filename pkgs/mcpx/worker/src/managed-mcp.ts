@@ -3,6 +3,7 @@ import {
   LAUNCHPAD_CATALOG_SCHEMA, LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL,
   searchLaunchpadCatalog,
 } from "./launchpad-mcp";
+import { MCP_TOOLS_CAPABILITY, negotiateProtocolVersion } from "./fleet-mcp";
 
 export const MANAGED_RESOURCE = "https://mcpx.security.cab/mcp";
 const ACCESS = /^pmat_[A-Za-z0-9_-]{43}$/;
@@ -111,14 +112,14 @@ export function managedBearer(request: Request): string | undefined {
 }
 
 const rpc = (id: unknown, result: unknown) => json({ jsonrpc:"2.0", id, result });
-const rpcError = (id: unknown, code: number, message: string, status: number) =>
-  json({ jsonrpc:"2.0", id, error:{code,message} }, status, status === 401 ? authHeader : {});
+const rpcError = (id: unknown, code: number, message: string, error: string, status: number) =>
+  json({ jsonrpc:"2.0", id, error:{code,message,data:{error,status}} }, status, status === 401 ? authHeader : {});
 
 function authorityFailure(id: unknown, reason: string): Response {
-  if (reason === "invalid_token") return rpcError(id, -32001, "Invalid managed token.", 401);
-  if (reason === "unavailable") return rpcError(id, -32003, "Managed authorization unavailable.", 503);
-  if (reason === "invalid_arguments") return rpcError(id, -32602, "Arguments not allowed by this client policy.", 400);
-  return rpcError(id, -32004, "Tool not allowed by this client policy.", 403);
+  if (reason === "invalid_token") return rpcError(id, -32001, "Invalid managed token.", "invalid_token", 401);
+  if (reason === "unavailable") return rpcError(id, -32003, "Managed authorization unavailable.", "unavailable", 503);
+  if (reason === "invalid_arguments") return rpcError(id, -32602, "Arguments not allowed by this client policy.", "invalid_arguments", 400);
+  return rpcError(id, -32004, "Tool not allowed by this client policy.", "forbidden_capability", 403);
 }
 
 export async function handleManagedMcp(
@@ -127,16 +128,16 @@ export async function handleManagedMcp(
   authority: PmManagedAuthorityBinding | undefined,
   search = searchLaunchpadCatalog,
 ): Promise<Response> {
-  if (!authority || !ACCESS.test(bearer)) return rpcError(null,-32001,"Invalid managed token.",401);
-  if (new URL(request.url).search) return rpcError(null,-32602,"Managed requests cannot select another upstream.",400);
-  if (request.method !== "POST") return rpcError(null,-32600,"Use POST for managed MCP requests.",405);
+  if (!authority || !ACCESS.test(bearer)) return rpcError(null,-32001,"Invalid managed token.","invalid_token",401);
+  if (new URL(request.url).search) return rpcError(null,-32602,"Managed requests cannot select another upstream.","invalid_params",400);
+  if (request.method !== "POST") return rpcError(null,-32600,"Use POST for managed MCP requests.","method_not_allowed",405);
   const text = await limitedText(request, MAX_TOOL_BODY);
   let message: unknown;
   try { message = text !== null ? JSON.parse(text) : null; } catch { message = null; }
   if (!record(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string" ||
       (message.id !== undefined && message.id !== null && typeof message.id !== "string" &&
         !(typeof message.id === "number" && Number.isSafeInteger(message.id)))) {
-    return rpcError(null,-32600,"Expected a single JSON-RPC request.",400);
+    return rpcError(null,-32600,"Expected a single JSON-RPC request.","invalid_request",400);
   }
   const { method, params } = message;
   const id = message.id ?? null;
@@ -144,7 +145,7 @@ export async function handleManagedMcp(
     if (method === "tools/call") {
       if (id === null || !record(params) || typeof params.name !== "string" || !ALIAS.test(params.name) ||
           Object.keys(params).some(key => !["name","arguments"].includes(key))) {
-        return rpcError(id,-32602,"Expected a named tool alias and its arguments.",400);
+        return rpcError(id,-32602,"Expected a named tool alias and its arguments.","invalid_params",400);
       }
       const grant = await authority.authorize(bearer,MANAGED_RESOURCE,params.name,params.arguments);
       if (!grant.ok) return authorityFailure(id,grant.reason);
@@ -160,11 +161,10 @@ export async function handleManagedMcp(
     const grant = await authority.discover(bearer,MANAGED_RESOURCE);
     if (!grant.ok) return authorityFailure(id,grant.reason);
     if (method === "notifications/initialized" && id === null) return new Response(null,{status:202,headers:{"cache-control":"no-store"}});
-    if (id === null) return rpcError(null,-32600,"A request ID is required.",400);
+    if (id === null) return rpcError(null,-32600,"A request ID is required.","invalid_request",400);
     if (method === "initialize") {
-      const supplied = record(params) ? params.protocolVersion : null;
-      return rpc(id,{ protocolVersion: supplied === "2025-03-26" || supplied === "2025-06-18" ? supplied : "2025-11-25",
-        capabilities:{tools:{}}, serverInfo:{name:"mcpx-managed",version:"1"} });
+      return rpc(id,{ protocolVersion: negotiateProtocolVersion(params),
+        capabilities:{tools: MCP_TOOLS_CAPABILITY}, serverInfo:{name:"mcpx-managed",version:"1"} });
     }
     if (method === "ping") return rpc(id,{});
     if (method === "tools/list") {
@@ -177,6 +177,6 @@ export async function handleManagedMcp(
       });
       return rpc(id,{tools});
     }
-    return rpcError(id,-32601,"Method not available for managed clients.",404);
+    return rpcError(id,-32601,"Method not available for managed clients.","method_not_found",404);
   } catch { return authorityFailure(id,"unavailable"); }
 }
