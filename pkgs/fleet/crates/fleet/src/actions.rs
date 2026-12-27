@@ -67,6 +67,9 @@ Live short-lived exec sessions inside GitHub Actions runners
              Run one command on the session's runner; streams its
              output and exits with the command's exit code. <ref>
              is a handle or the portable OWNER/REPO#RUN_ID form.
+             For run and once, pass one Bash script after -- or
+             pass a program and its arguments as separate words.
+             Fleet quotes each word in the latter form.
   exec once [--repo OWNER/REPO] [--target-repo OWNER/REPO]
              [--lease S] [--max-lifespan S] [--timeout S]
              [--broker-url URL] [--context TEXT] [--hide-logs]
@@ -666,6 +669,25 @@ fn list_sessions() -> Vec<(String, Value)> {
     out
 }
 
+/// The broker carries one string and the agent runs it with Bash -c.
+/// A sole argument is a script. For argv, quote even the program name
+/// so an assignment or a shell keyword cannot change the command.
+fn exec_command_text(words: &[String]) -> Option<String> {
+    if words.first()?.trim().is_empty() {
+        return None;
+    }
+    if let [script] = words {
+        return Some(script.clone());
+    }
+    Some(
+        words
+            .iter()
+            .map(|word| crate::shell_quote(word))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
+}
+
 /// The one-shot sugar (#13774): find a live session for the host
 /// repo in the local store or start one with `exec start --detach`
 /// (same lease discipline, same #13765 claim, same handoff), then
@@ -691,13 +713,12 @@ fn exec_once(config: &Config, args: &[String]) -> i32 {
         Ok(f) => f,
         Err(e) => return fail_out(EXIT_USAGE, &e),
     };
-    let command_text = flags.positional.join(" ");
-    if command_text.trim().is_empty() {
+    let Some(command_text) = exec_command_text(&flags.positional) else {
         return fail_out(
             EXIT_USAGE,
             "usage: fleet actions exec once [options] -- <command...>",
         );
-    }
+    };
     let host_repo = flags.get("repo").unwrap_or(DEFAULT_HOST_REPO);
     let cmd_timeout_s = match flags.seconds("timeout") {
         Ok(v) => v.unwrap_or(600),
@@ -896,10 +917,9 @@ fn exec_command(_config: &Config, args: &[String]) -> i32 {
             "usage: fleet actions exec run <ref> [--timeout S] -- <command...>",
         );
     };
-    let command_text = flags.positional[1..].join(" ");
-    if command_text.trim().is_empty() {
+    let Some(command_text) = exec_command_text(&flags.positional[1..]) else {
         return fail_out(EXIT_USAGE, "exec run needs a command (after --)");
-    }
+    };
     let timeout_s = match flags.seconds("timeout") {
         Ok(v) => v.unwrap_or(600),
         Err(e) => return fail_out(EXIT_USAGE, &e),
@@ -1779,6 +1799,77 @@ fn r2_put(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Oracle: run the exact broker text with the agent's Bash -c
+    // invocation. Clear the environment and use only synthetic data.
+    fn runner_stdout(words: &[String]) -> Vec<u8> {
+        let text = exec_command_text(words).unwrap();
+        let output = Command::new("bash")
+            .args(["-c", &text])
+            .env_clear()
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    }
+
+    #[test]
+    fn exec_keeps_one_script_and_rejects_a_missing_command() {
+        let script = "  value=one; printf '%s' \"$value\" | tr a-z A-Z\n";
+        let words = [script.to_string()];
+        assert_eq!(exec_command_text(&words).as_deref(), Some(script));
+        assert_eq!(runner_stdout(&words), b"ONE");
+        assert!(exec_command_text(&[]).is_none());
+        assert!(exec_command_text(&["  ".into()]).is_none());
+        assert!(exec_command_text(&["".into(), "printf".into()]).is_none());
+    }
+
+    #[test]
+    fn exec_quotes_the_program_and_simple_arguments() {
+        let words = ["printf", "%s %s", "hello", "world"].map(String::from);
+        assert_eq!(runner_stdout(&words), b"hello world");
+        let assignment = ["x=one", "printf", "two"].map(String::from);
+        assert_eq!(
+            exec_command_text(&assignment).unwrap(),
+            "'x=one' 'printf' 'two'"
+        );
+    }
+
+    #[test]
+    fn exec_preserves_literal_argv_through_bash() {
+        // The explicit script prints each positional argument with a NUL
+        // terminator. A lost boundary or an extra expansion changes bytes.
+        let data = [
+            "a b",
+            "",
+            "'single' and \"double\"",
+            "back\\slash",
+            "two\nlines",
+            "--timeout",
+            "--",
+            "*",
+            "$(printf expanded)",
+            "x; printf unexpected",
+            "♥",
+        ];
+        let args = [
+            "--timeout",
+            "20",
+            "--",
+            "bash",
+            "-c",
+            r#"printf '%s\0' "$@""#,
+            "probe",
+        ]
+        .into_iter()
+        .chain(data)
+        .map(String::from)
+        .collect::<Vec<_>>();
+        let flags = parse_flags(&args, &["timeout"], &[]).unwrap();
+        assert_eq!(flags.seconds("timeout").unwrap(), Some(20));
+        let expected = data.join("\0") + "\0";
+        assert_eq!(runner_stdout(&flags.positional), expected.as_bytes());
+    }
 
     #[test]
     fn prepend_path_puts_the_helper_dir_first() {
