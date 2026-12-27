@@ -41,7 +41,8 @@ fn surface_grants_enforces_known_providers_and_reports_missing_surfaces()
     assert!(full.missing().is_empty());
     assert_eq!(full.labels(), vec!["render", "input", "audio_out"]);
 
-    let partial = SurfaceGrants::from_granted_names(&["Screen".to_owned(), "Key".to_owned()])?;
+    let partial = SurfaceGrants::from_granted_names(&["Screen".to_owned(), "Key".to_owned()])
+        .map_err(|e| format!("from_granted_names refused known providers: {e:?}"))?;
     assert!(partial.allows(Surface::Render));
     assert!(partial.allows(Surface::Input));
     assert!(!partial.allows(Surface::AudioOut));

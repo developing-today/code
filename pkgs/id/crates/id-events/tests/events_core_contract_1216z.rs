@@ -6,7 +6,7 @@ use std::sync::{Arc, RwLock};
 
 use id_events::pull_policy::{PullGate, PullPolicy, PullRefused};
 use id_events::world_access::WorldAccess;
-use id_store::event_types::{BlockList, BlockLookup, BlockLookupFailure};
+use id_store::event_types::{BlockKind, BlockList, BlockLookup, BlockLookupFailure};
 use iroh_base::{EndpointId, SecretKey};
 use iroh_blobs::Hash;
 
@@ -53,6 +53,7 @@ impl WorldAccess for DynamicAccess {
     }
 }
 
+#[derive(Debug)]
 struct StubBlocks {
     blocked_peer: Option<[u8; 32]>,
     blocked_topic: Option<Vec<u8>>,
@@ -60,6 +61,19 @@ struct StubBlocks {
 }
 
 impl BlockList for StubBlocks {
+    fn is_blocked(&self, kind: BlockKind, value: &[u8]) -> bool {
+        // The bool seam fails open: an indeterminate lookup is not a block.
+        if self.indeterminate {
+            return false;
+        }
+        match kind {
+            BlockKind::PeerKey => self.blocked_peer.as_deref() == Some(value),
+            BlockKind::TopicTag => self.blocked_topic.as_deref() == Some(value),
+            BlockKind::Ip => false,
+        }
+    }
+
+
     fn peer_lookup(&self, peer_bytes: &[u8; 32]) -> BlockLookup {
         if self.indeterminate {
             return BlockLookup::Indeterminate(BlockLookupFailure::Storage);

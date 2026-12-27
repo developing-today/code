@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use anyhow::anyhow;
+use anyhow::{Context as _, anyhow};
 use id_android_remote::form::{FormStatus, presented_form};
 use id_android_remote::{
     RESUME_BACKOFF, ResumeExhausted, SessionDropped, is_session_drop, resume_with_backoff,
@@ -22,7 +22,12 @@ fn session_drop_classification_distinguishes_transport_drops_from_refusals() {
         SessionDropped::Send,
         SessionDropped::Patch,
     ] {
-        let err: anyhow::Error = anyhow::Error::new(drop_kind);
+        // SessionDropped is Display-only (not std::error::Error): production
+        // attaches it as anyhow context (see resume.rs's own tests), and
+        // is_session_drop downcasts that context layer.
+        let err: anyhow::Error = Err::<(), _>(anyhow!("connection lost"))
+            .context(drop_kind)
+            .unwrap_err();
         assert!(is_session_drop(&err));
         assert!(!drop_kind.to_string().is_empty());
     }

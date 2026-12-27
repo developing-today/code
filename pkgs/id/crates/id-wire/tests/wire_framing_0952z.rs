@@ -41,26 +41,30 @@ fn snapshot_join_and_display_strip_enforce_exact_mcu_bounds() {
         strip_index: 0,
         strip_count: 1,
         y_offset: 0,
-        pixels: vec![0u8; THIN_MAX_DISPLAY_STRIP_BYTES + 1],
+        width: 1,
+        height: 1,
+        rgb565_bytes: vec![0u8; THIN_MAX_DISPLAY_STRIP_BYTES + 1],
     };
     assert_eq!(
         validate_message(&over_strip),
-        Err(ThinWireError::DisplayStripTooLarge)
+        Err(ThinWireError::Oversized(
+            THIN_MAX_DISPLAY_STRIP_BYTES + 1
+        ))
     );
 }
 
 #[test]
 fn push_varint_and_empty_frame_decode_behave_predictably() {
     let mut buf = Vec::new();
-    push_varint(&mut buf, 0);
+    push_varint(0, &mut buf);
     assert_eq!(buf, vec![0]);
 
     buf.clear();
-    push_varint(&mut buf, 127);
+    push_varint(127, &mut buf);
     assert_eq!(buf, vec![127]);
 
     buf.clear();
-    push_varint(&mut buf, 128);
+    push_varint(128, &mut buf);
     assert_eq!(buf.len(), 2);
 
     assert!(decode_thin_frame(&[]).is_err());

@@ -96,7 +96,7 @@ fn pull_gate_consults_membership_and_blocklist_live_on_each_check() {
         block_topic: AtomicBool::new(false),
     });
     let open_gate = PullGate::new(PullPolicy::Open, "world-0649z", Arc::clone(&access))
-        .with_blocks(Arc::clone(&blocks));
+        .with_blocks(blocks.clone());
     assert!(open_gate.has_blocks());
     assert!(open_gate.admits(&peer));
 

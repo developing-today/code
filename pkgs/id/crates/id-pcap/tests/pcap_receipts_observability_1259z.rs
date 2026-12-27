@@ -49,7 +49,7 @@ fn protocol_constants_and_cid_strict_lowercase_parsing_contract() -> Result<(), 
 
     assert!(Visibility::Public.is_public());
     assert!(!Visibility::Scoped.is_public());
-    assert!(RedactionMode::Scoped.is_scoped());
+    assert!(RedactionMode::ScopedReplayable.is_scoped());
     assert!(Outcome::Ok.is_ok());
     Ok(())
 }

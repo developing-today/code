@@ -22,10 +22,10 @@ fn pcap_constants_enum_tokens_and_cid_round_trip() -> Result<(), Box<dyn Error>>
     assert_eq!(MAX_RECORD_BYTES, 16 << 20);
     assert_eq!(MAX_RECEIPTS_BYTES, 16 << 20);
 
-    assert_eq!(RedactionMode::None.as_str(), "none");
-    assert!(!RedactionMode::None.is_scoped());
-    assert_eq!(RedactionMode::Scoped.as_str(), "scoped");
-    assert!(RedactionMode::Scoped.is_scoped());
+    assert_eq!(RedactionMode::PublicReplayable.as_str(), "public_replayable");
+    assert!(!RedactionMode::PublicReplayable.is_scoped());
+    assert_eq!(RedactionMode::ScopedReplayable.as_str(), "scoped_replayable");
+    assert!(RedactionMode::ScopedReplayable.is_scoped());
 
     assert_eq!(Visibility::Public.as_str(), "public");
     assert!(Visibility::Public.is_public());

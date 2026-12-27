@@ -108,7 +108,7 @@ fn keyset_translation_limit_cap_and_snapshot_store_invariants() -> Result<(), St
     }];
     query.pagination = Pagination::Keyset {
         cursor: vec![
-            Value::String("2026-12-27T13:00:00Z".to_owned()),
+            Value::Text("2026-12-27T13:00:00Z".to_owned()),
             Value::Int(42),
         ],
     };

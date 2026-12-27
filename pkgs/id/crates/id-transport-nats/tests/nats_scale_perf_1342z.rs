@@ -99,9 +99,7 @@ fn dedup_window_boundary_zero_window_capability_and_payload_limit() -> Result<()
 
     let has_idempotent = stream
         .descriptor()
-        .capabilities
-        .iter()
-        .any(|c| *c == CapabilityId::IDEMPOTENT_APPEND);
+        .advertises(CapabilityId::IDEMPOTENT_APPEND);
     if !has_idempotent {
         return Err("expected IDEMPOTENT_APPEND when duplicate_window_ms > 0".to_owned());
     }
@@ -145,9 +143,7 @@ fn dedup_window_boundary_zero_window_capability_and_payload_limit() -> Result<()
     let no_dedup_stream = NatsStream::new(no_dedup_cfg, "tenant:cloud-scale-1342z");
     if no_dedup_stream
         .descriptor()
-        .capabilities
-        .iter()
-        .any(|c| *c == CapabilityId::IDEMPOTENT_APPEND)
+        .advertises(CapabilityId::IDEMPOTENT_APPEND)
     {
         return Err("zero duplicate_window_ms must not advertise IDEMPOTENT_APPEND".to_owned());
     }

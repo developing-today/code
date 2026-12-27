@@ -44,8 +44,8 @@ fn id_entity_map_updates_position_on_reinsert_and_handles_bulk_removal() {
             .spawn((
                 WorldName(format!("node-{idx}")),
                 WorldPosition {
-                    x: idx as f32,
-                    y: -(idx as f32),
+                    x: idx as f64,
+                    y: -(idx as f64),
                 },
             ))
             .id();

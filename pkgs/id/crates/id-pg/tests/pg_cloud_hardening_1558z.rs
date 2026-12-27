@@ -66,7 +66,7 @@ fn network_and_load_failures_preserve_retryable_codes_for_both_audiences() {
 
 #[test]
 fn refusal_constructors_expose_stable_codes_and_collapse_semantics() {
-    let shape = Refusal::shape(Feature::Rpc);
+    let shape = Refusal::shape(Feature::RpcUnsupported);
     assert_eq!(shape.code, RefusalCode::QueryShapeRefused);
     assert!(shape.code.is_shape_error());
     assert!(!shape.is_collapsed());

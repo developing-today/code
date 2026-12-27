@@ -67,13 +67,12 @@ fn config_document_rejects_unadvertised_storage_adapter_and_durability() {
         }
     }"#;
     let doc = ConfigDocument::parse(bad_adapter).expect("parses");
-    assert_eq!(
+    // ConfigError carries no PartialEq: match the variant and fields.
+    assert!(matches!(
         doc.validate(),
-        Err(ConfigError::UnadvertisedStorageAdapter {
-            store: "local_store",
-            adapter: "sqlite".to_owned(),
-        })
-    );
+        Err(ConfigError::UnadvertisedStorageAdapter { store: "local_store", adapter })
+        if adapter == "sqlite"
+    ));
 
     let bad_durability = r#"{
         "schema_version": 1,
@@ -82,14 +81,11 @@ fn config_document_rejects_unadvertised_storage_adapter_and_durability() {
         }
     }"#;
     let doc = ConfigDocument::parse(bad_durability).expect("parses");
-    assert_eq!(
+    assert!(matches!(
         doc.validate(),
-        Err(ConfigError::UnadvertisedDurability {
-            store: "event_log",
-            adapter: "redb".to_owned(),
-            durability: "relaxed".to_owned(),
-        })
-    );
+        Err(ConfigError::UnadvertisedDurability { store: "event_log", adapter, durability })
+        if adapter == "redb" && durability == "relaxed"
+    ));
 }
 
 #[test]
@@ -101,7 +97,10 @@ fn config_document_rejects_empty_retention_class_and_unadvertised_object_store()
         }
     }"#;
     let doc = ConfigDocument::parse(empty_retention).expect("parses");
-    assert_eq!(doc.validate(), Err(ConfigError::EmptyRetentionClass));
+    assert!(matches!(
+        doc.validate(),
+        Err(ConfigError::EmptyRetentionClass)
+    ));
 
     let unadvertised_obj = r#"{
         "schema_version": 1,
@@ -110,5 +109,9 @@ fn config_document_rejects_empty_retention_class_and_unadvertised_object_store()
         }
     }"#;
     let doc = ConfigDocument::parse(unadvertised_obj).expect("parses");
-    assert!(matches!(doc.validate(), Err(ConfigError::UnadvertisedObjectStoreAdapter(_))));
+    assert!(matches!(
+        doc.validate(),
+        Err(ConfigError::UnadvertisedStorageAdapter { store: "object_store", adapter })
+        if adapter == "r2"
+    ));
 }

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use id_pcap::{
     Abi, Archive, Cid, DepEntry, GraphPhaseObject, HASH_PROFILE, InputSlot, Inputs, Kernel,
-    Manifest, Outcome, OutputEntry, PCAP_MAGIC, PHASE_OBJECT_KIND, PcapError, PhaseEntry,
+    Manifest, Outcome, OutputEntry, Outputs, PCAP_MAGIC, PHASE_OBJECT_KIND, PcapError, PhaseEntry,
     PhaseRecord, RedactionMode, RuntimeProfile, SCHEMA, Visibility, blob_cid,
     compute_dep_closure_cid, compute_input_bundle_cid, compute_output_bundle_cid, derive_run_id,
     genesis_anchor_cid, provenance_digest, read_archive, validate_chain, write_archive,

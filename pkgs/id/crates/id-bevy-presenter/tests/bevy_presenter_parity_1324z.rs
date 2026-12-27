@@ -27,8 +27,8 @@ fn provider_manifest_and_partial_surface_grants_gate_capabilities() -> Result<()
     assert!(all.allows(Surface::AudioOut));
     assert_eq!(all.labels().len(), 3);
 
-    let render_input =
-        SurfaceGrants::from_granted_names(&["Screen".to_owned(), "Key".to_owned()])?;
+    let render_input = SurfaceGrants::from_granted_names(&["Screen".to_owned(), "Key".to_owned()])
+        .map_err(|e| format!("from_granted_names refused known providers: {e:?}"))?;
     assert!(render_input.allows(Surface::Render));
     assert!(render_input.allows(Surface::Input));
     assert!(!render_input.allows(Surface::AudioOut));

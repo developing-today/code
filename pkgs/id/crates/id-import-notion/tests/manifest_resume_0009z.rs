@@ -70,6 +70,6 @@ fn manifest_atomic_save_and_reload_preserves_identity_and_acquisition_flags() {
     assert_eq!(loaded.notion_version, NOTION_API_VERSION);
     assert!(!loaded.acquisition.api);
     assert!(loaded.acquisition.export);
-    assert_ne!(Stage::Inventory, Stage::Done);
+    assert_ne!(Stage::Inventory, Stage::Report);
     assert_eq!(Outcome::Clean, Outcome::Clean);
 }

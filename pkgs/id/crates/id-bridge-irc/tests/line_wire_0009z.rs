@@ -7,7 +7,7 @@ use id_bridge_irc::line::{
 
 #[test]
 fn parse_and_wire_roundtrip_preserves_tags_prefix_and_trailing() {
-    let raw = "@id=msg-42;reply=a\sb\:c :alice!u@host.example PRIVMSG #dev :hello world\r\n";
+    let raw = "@id=msg-42;reply=a\\sb\\:c :alice!u@host.example PRIVMSG #dev :hello world\r\n";
     let line = parse(raw).unwrap();
     assert_eq!(line.command, "PRIVMSG");
     assert_eq!(line.source_nick(), Some("alice"));
@@ -52,8 +52,8 @@ fn parse_and_wire_reject_empty_control_chars_missing_command_and_oversize() {
 fn rfc1459_fold_channel_validation_and_tag_escaping() {
     assert_eq!(MAX_CHANNEL_LEN, 50);
     assert_eq!(MAX_NICK_LEN, 32);
-    assert_eq!(fold("Alice[Bot]\~"), "alice{bot}|^");
-    assert_eq!(escape_tag_value("a;b c\\d\r\n"), "a\:b\sc\\d\r\n");
+    assert_eq!(fold(r"Alice[Bot]\~"), "alice{bot}|^");
+    assert_eq!(escape_tag_value("a;b c\\d\r\n"), r"a\:b\sc\\d\r\n");
 
     let ch1 = Channel::new("#Dev[Ops]").unwrap();
     let ch2 = Channel::new("#dev{ops}").unwrap();

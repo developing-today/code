@@ -4,7 +4,7 @@
 use id_hw_shell::{
     CONTRACT_NAME, CONTRACT_VERSION, HwError, HwShell, HwUpdate, capability_statement,
 };
-use serde_json::json;
+use serde_json::{Map, json};
 
 #[test]
 fn hw_shell_capability_statement_and_initial_wake_state() -> Result<(), String> {
@@ -67,7 +67,7 @@ fn hw_shell_capability_statement_and_initial_wake_state() -> Result<(), String> 
 #[test]
 fn hw_shell_refuses_confirm_without_choice_and_flags_exclusion_errors() -> Result<(), String> {
     let shell = HwShell::new();
-    let no_choice = shell.confirm("submit", &[]);
+    let no_choice = shell.confirm("submit", &Map::new());
     if no_choice != Err(HwError::NoChoicePresented) {
         return Err(format!("expected NoChoicePresented, got {no_choice:?}"));
     }

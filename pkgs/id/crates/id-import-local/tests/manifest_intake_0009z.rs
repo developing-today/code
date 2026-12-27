@@ -45,7 +45,7 @@ fn manifest_rejects_traversal_absolute_drive_prefixed_empty_and_duplicate_paths(
         ".",
         "/",
         "/etc/passwd",
-        "\\server\share",
+        "\\\\server\\share",
         "C:/secret.txt",
         "d:\\notes.txt",
         "a/../b.txt",
