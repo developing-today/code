@@ -200,10 +200,13 @@ proptest! {
         prop_assert_eq!(resp.hostile_incident_count(), 1);
         prop_assert_eq!(blast.record_count(), 1);
         prop_assert_eq!(blast.object_count(), 1);
-        prop_assert!(matches!(
-            resp.record("r-bad").unwrap().status,
-            RecordStatus::Quarantined { .. }
-        ));
+        prop_assert!(
+            matches!(
+                resp.record("r-bad").unwrap().status,
+                RecordStatus::Quarantined { .. }
+            ),
+            "expected Quarantined"
+        );
 
         // Duplicate incident id rejected.
         prop_assert_eq!(
