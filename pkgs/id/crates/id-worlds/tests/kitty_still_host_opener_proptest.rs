@@ -39,13 +39,13 @@ fn build_binary_ppm(width: u32, height: u32, fill: [u8; 3]) -> Vec<u8> {
 }
 
 struct MapStillSource {
-    entries: BTreeMap<blake3::Hash, Vec<u8>>,
+    entries: BTreeMap<[u8; 32], Vec<u8>>,
 }
 
 impl StillSource for MapStillSource {
     fn still_asset(&self, content: &blake3::Hash) -> Option<Cow<'_, [u8]>> {
         self.entries
-            .get(content)
+            .get(content.as_bytes())
             .map(|bytes| Cow::Borrowed(bytes.as_slice()))
     }
 }
@@ -254,7 +254,7 @@ proptest! {
         let missing_hash = blake3::hash(b"definitely-not-stored-key");
 
         let mut entries = BTreeMap::new();
-        entries.insert(expected_hash, payload.clone());
+        entries.insert(*expected_hash.as_bytes(), payload.clone());
         let source = MapStillSource { entries };
 
         let found = lookup_still(&source, &expected_hash).expect("exact hash must succeed");
@@ -271,7 +271,7 @@ proptest! {
         corrupted.push(tamper_byte);
         let actual_hash = blake3::hash(&corrupted);
         let mut bad_entries = BTreeMap::new();
-        bad_entries.insert(expected_hash, corrupted);
+        bad_entries.insert(*expected_hash.as_bytes(), corrupted);
         let bad_source = MapStillSource {
             entries: bad_entries,
         };
