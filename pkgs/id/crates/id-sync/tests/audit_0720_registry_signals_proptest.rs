@@ -164,9 +164,9 @@ proptest! {
             return Err(TestCaseError::fail("expected history for both registries"));
         };
         prop_assert!(hist_a.relisted());
-        prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { announcement_seq: 2, .. })));
+        prop_assert!(matches!(hist_a.current(), Some(HistoryState::Listed { announcement_seq: 2, .. })), "expected Listed at announcement_seq 2");
         prop_assert!(!hist_b.relisted());
-        prop_assert!(matches!(hist_b.current(), Some(HistoryState::Delisted { .. })));
+        prop_assert!(matches!(hist_b.current(), Some(HistoryState::Delisted { .. })), "expected Delisted");
     }
 
     #[test]
