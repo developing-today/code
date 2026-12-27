@@ -85,7 +85,7 @@ async function fixture(t, routed = false) {
     valid_until: at + 300_000 };
   const spend = await link(user, { ...cap, id: "shop", kinds: ["charge"], per_tx: "6", total: "8" });
   const balance = await link(user, { ...cap, id: "read", kinds: ["balance.read"] });
-  const host = { env, policy: () => policy, user: () => user.id, app: () => boundApp(registry, app),
+  const host = { env, policy: () => env.LEDGER_UNITS[unit], user: () => user.id, app: () => boundApp(registry, app),
     token: ({ account }) => tokens.get(account),
     capability: ({ kind }) => kind === "balance.read" ? balance : spend,
     signApp: (id, key, domain, body) => {
