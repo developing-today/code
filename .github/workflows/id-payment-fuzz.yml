@@ -31,6 +31,7 @@ on:
       - ".github/workflows/id-payment-fuzz.yml"
       - ".github/scripts/id-payment-*.sh"
       - ".github/scripts/id-payment-scope.py"
+      - ".github/actions/id-payment-revision/action.yml"
   workflow_dispatch:
     inputs:
       occurrence:
@@ -71,6 +72,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     outputs:
+      matrix: ${{ steps.revisions.outputs.matrix }}
       revisions: ${{ steps.revisions.outputs.revisions }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,53 +116,69 @@ jobs:
 
   simulate:
     needs: commits
+    name: ${{ matrix.label }}
     strategy:
       fail-fast: false
       max-parallel: 4
-      matrix:
-        revision: ${{ fromJSON(needs.commits.outputs.revisions) }}
+      matrix: ${{ fromJSON(needs.commits.outputs.matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    env:
+      PAYMENT_FUZZ_SIGNIFICANT_WIP: ${{ inputs.significant_wip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ matrix.revision }}
           persist-credentials: false
           sparse-checkout: |
-            pkgs/id-explorer
-            pkgs/id/packages/id-sprites/web
+            .github/actions/id-payment-revision
+            .github/scripts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        id: runtime
         with:
           node-version: 24.13.0
           package-manager-cache: false
-      - name: Replay permanent corpus and run all generation budgets
-        env:
-          PAYMENT_FUZZ_COMMIT: ${{ matrix.revision }}
-          PAYMENT_FUZZ_SIGNIFICANT_WIP: ${{ inputs.significant_wip }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$PAYMENT_FUZZ_COMMIT"
-          dest="$RUNNER_TEMP/payments"
-          mkdir "$dest"
-          RUNNER_TEMP="$dest" node --test pkgs/id-explorer/test/payment-fuzz.test.mjs
-          for backend in model ledger integrated; do
-            if ! compgen -G "$dest/payment-report-*-$backend.json" > /dev/null; then
-              echo "::error::Missing $backend report for $PAYMENT_FUZZ_COMMIT. Check harness compatibility before assessing transaction results."
-              exit 1
-            fi
-            jq -e --arg sha "$PAYMENT_FUZZ_COMMIT" --arg backend "$backend" \
-              '.commit == $sha and .backend == $backend and .assessmentRequired == false' \
-              "$dest"/payment-report-*-"$backend".json > /dev/null
-          done
-      - if: failure()
-        run: |
-          echo "::error::Assessment required for this occurrence. See #32587 and the attached distributions."
-          echo "Record the assessment with the run ID, attempt, revision, cause and evidence on #32587." >> "$GITHUB_STEP_SUMMARY"
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # Each action has its own checkout, test process and immutable artifact.
+      # A failed step stays red. The other SHAs still run in this same attempt.
+      - name: simulate (${{ matrix.slot0 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot0 != '' }}
+        uses: ./.github/actions/id-payment-revision
         with:
-          name: payment-${{ matrix.revision }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/payments/payment-*
-          if-no-files-found: error
+          revision: ${{ matrix.slot0 }}
+      - name: simulate (${{ matrix.slot1 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot1 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot1 }}
+      - name: simulate (${{ matrix.slot2 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot2 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot2 }}
+      - name: simulate (${{ matrix.slot3 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot3 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot3 }}
+      - name: simulate (${{ matrix.slot4 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot4 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot4 }}
+      - name: simulate (${{ matrix.slot5 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot5 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot5 }}
+      - name: simulate (${{ matrix.slot6 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot6 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot6 }}
+      - name: simulate (${{ matrix.slot7 }})
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' && matrix.slot7 != '' }}
+        uses: ./.github/actions/id-payment-revision
+        with:
+          revision: ${{ matrix.slot7 }}
 
   # A separate clean runner executes main's promotion code only. No checkout
   # of a WIP, no execution of downloaded files and no main writes.

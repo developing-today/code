@@ -9,6 +9,7 @@ format='^([1-9][0-9]*)/([1-9][0-9]*)/([0-9a-f]{40})/(model|ledger|integrated|run
 run=${BASH_REMATCH[1]}
 attempt=${BASH_REMATCH[2]}
 sha=${BASH_REMATCH[3]}
+backend=${BASH_REMATCH[4]}
 [[ $EVIDENCE =~ [[:alnum:]] && ${#EVIDENCE} -le 4000 ]]
 case "$CLASSIFICATION" in
 true-regression | budget-too-tight | ci-unreliability | worker-noise) ;;
@@ -18,10 +19,18 @@ endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt"
 gh api "$endpoint" | jq -e '
   .path == ".github/workflows/id-payment-fuzz.yml" and .conclusion == "failure"
 ' >/dev/null
+# Old attempts and singleton jobs name the revision directly. In a group,
+# require a failed step for this SHA, never the failure of its neighbour.
 job=$(gh api --paginate "$endpoint/jobs?per_page=100" |
-  jq -ser --arg sha "$sha" '[.[].jobs[] |
-    select(.name == ("simulate ("+$sha+")") and (.conclusion == "failure" or .conclusion == "timed_out")) |
-    .id] | if length == 1 then .[0] else error("no unique failed payment job") end')
+  jq -ser --arg sha "$sha" --arg backend "$backend" '
+    def failed: .conclusion == "failure" or .conclusion == "timed_out";
+    ("simulate ("+$sha+")") as $name |
+    [.[].jobs[] | select(failed) |
+      select(.name == $name or
+        ((.name | test("^simulate group [1-9][0-9]{0,2}$")) and
+         any(.steps[]?; .name == $name and
+           (failed or ($backend == "runner" and (.conclusion == "skipped" or .conclusion == "cancelled")))))) |
+      .id] | if length == 1 then .[0] else error("no unique failed payment job") end')
 [[ $job =~ ^[1-9][0-9]*$ ]]
 target="https://github.com/$GITHUB_REPOSITORY/actions/runs/$run/job/$job"
 body="$RUNNER_TEMP/payment-assessment.md"
