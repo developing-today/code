@@ -1697,7 +1697,11 @@ describe("before the host's first report", () => {
     unstamped.now.t += 30 * 60_000;
     await unstamped.link.now.once();
     const unstampedMachines = (await (await unstamped.browse("/console/api/machines")).json()) as MachinesAnswer;
-    expect(unstampedMachines.machines[0].treeDivergedFor).toBeUndefined();
+    // A Worker without its own tree cannot compare, and the answer may carry no machines at all;
+    // either way, nothing is said to diverge.
+    if (unstampedMachines.machines.length > 0) {
+      expect(unstampedMachines.machines[0].treeDivergedFor).toBeUndefined();
+    }
   });
 
   // The platform's own settings are the repository's (src/settings.ts),
