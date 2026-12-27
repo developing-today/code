@@ -50,7 +50,7 @@
 //! too, not the rows already returned. Format-v2 offset cursors are
 //! refused.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 
 use super::cursor::{
@@ -586,10 +586,10 @@ impl Snapshot {
 
     /// Whether two graph-qualified assertions share one feed support id.
     pub(super) fn has_duplicate_supports(&self) -> bool {
-        let mut seen = HashMap::with_capacity(self.assertions.len());
+        let mut seen = HashSet::with_capacity(self.assertions.len());
         self.assertions.iter().any(|(_, assertion)| {
             let key = (*assertion.record.content_id().digest(), assertion.index);
-            seen.insert(key, ()).is_some()
+            !seen.insert(key)
         })
     }
 
