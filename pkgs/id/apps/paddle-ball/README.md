@@ -62,12 +62,13 @@ with `mode = "adapter"` and `route = "/paddle-ball"`,
 `supported = ["roc-world", "roc-web-wasm", "roc-stdio"]`,
 `default_surface = "text"`, `line_mode = false`,
 `wasm_bundle = "web/paddle-ball-web.wasm"`, `purity = "impure"`, and
-`permissions = ["time.tick"]` (`wants` subscribes to `time.tick` while active
-and unpaused, returning `{}` when paused or over):
+`permissions = ["time.tick"]` (`game/Game.roc:448` `wants` subscribes to
+`time.tick:<pace_ms(model)>` while active and unpaused, returning `{}` when
+paused or over):
 
 - `roc-world` target: `program/main.roc` (`program/build.sh` -> `program/paddle-ball.wasm`)
 - `roc-web-wasm` target: `web/main.roc` (`web/build.sh` -> `web/paddle-ball-web.wasm`)
-- `roc-stdio` target: `stdio/main.roc` (note: standalone `stdio/build.sh` is not checked in yet)
+- `roc-stdio` target: `stdio/main.roc` (`stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`)
 
 ## Build and test
 
