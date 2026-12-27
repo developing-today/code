@@ -7,19 +7,25 @@ use id_grants::Operation::{Append, Read, Subscribe, Write};
 
 use super::*;
 
-fn signer(n: u8) -> SigningKey {
+pub(super) fn signer(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
 }
 
-fn key(n: u8) -> Key {
+pub(super) fn key(n: u8) -> Key {
     signer(n).verifying_key().to_bytes()
 }
 
-fn group() -> Hash {
+pub(super) fn group() -> Hash {
     Hash::digest(b"verified create")
 }
 
-fn projection(changes: &[MemberOp]) -> Result<Projection> {
+pub(super) fn projection(changes: &[MemberOp]) -> Result<Projection> {
+    projection_with(changes, None)
+}
+
+pub(super) fn projection_with(
+    changes: &[MemberOp], scheme: Option<id_events::groups::Scheme>,
+) -> Result<Projection> {
     let mut events = vec![Event {
         id: group(),
         group: None,
@@ -28,7 +34,7 @@ fn projection(changes: &[MemberOp]) -> Result<Projection> {
         at: Some(1),
         body: Body::Create(Create {
             template: Template::Custom,
-            policy: Policy::default(),
+            policy: Policy { scheme, ..Policy::default() },
             members: vec![(key(2), Role::Write), (key(3), Role::Read), (key(4), Role::Pull)],
             admins_on_create: false,
         }),
@@ -49,7 +55,7 @@ fn projection(changes: &[MemberOp]) -> Result<Projection> {
     fold(&events).map_err(|err| anyhow::anyhow!("group projection failed {err:?}"))
 }
 
-fn setup() -> Result<(GroupAuthority, Session)> {
+pub(super) fn setup() -> Result<(GroupAuthority, Session)> {
     let owner = format!("content/raw-blake3-256.{}", group().to_hex());
     let descriptor = Descriptor::new(&"11".repeat(32), "group", &owner, "rich", &owner, "private")?;
     let session = Session {
@@ -64,11 +70,11 @@ fn setup() -> Result<(GroupAuthority, Session)> {
     Ok((access, session))
 }
 
-fn check(now: u64) -> Check<'static> {
+pub(super) fn check(now: u64) -> Check<'static> {
     Check { now, ceiling: "private" }
 }
 
-fn root() -> Result<GrantV2> {
+pub(super) fn root() -> Result<GrantV2> {
     Ok(GrantV2 {
         grant: delegation::Grant {
             space: SpaceAddress::for_key(key(1))?,

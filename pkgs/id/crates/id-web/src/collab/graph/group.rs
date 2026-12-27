@@ -25,6 +25,8 @@ use id_grants::{Delegation, Duration, Grant, GrantId, GrantSet, Operation, Reque
 use id_store::collab_graph::{Descriptor, Session};
 use p2panda_core::Hash;
 
+pub mod delivery;
+
 /// Per-document resource bounds. Never evict a nonce or revocation to fit more.
 const MAX_GRANTS: usize = 4096;
 const MAX_PAYLOAD: usize = 64 * 1024;

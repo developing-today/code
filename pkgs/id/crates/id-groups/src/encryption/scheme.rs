@@ -325,6 +325,12 @@ impl Session {
         })
     }
 
+    /// Device key for binding the local session to a signed operation.
+    #[must_use]
+    pub fn local_device(&self) -> Key {
+        key_of(self.me)
+    }
+
     /// Whether this device has created or joined the group.
     pub fn is_welcomed(&self) -> bool {
         self.state.as_ref().is_some_and(|y| y.is_welcomed)
@@ -886,6 +892,15 @@ fn publish(mut y: Group, output: OperationOutput<VerifyingKey, Hash, Roster>) ->
 
 /// The associated text of every history answer, so an answer opens only as one (P4.6).
 pub(super) const HISTORY_INFO: &[u8] = b"id/history-answer/v1";
+
+/// Generate a fresh device identity and initial pre-key for enrollment.
+/// Keep both returned secrets with the private device state.
+pub fn enroll_device() -> Result<(SecretKey, KeyManagerState), SchemeError> {
+    let rng = Rng::default();
+    let identity = SecretKey::from_rng(&rng).map_err(crate_error)?;
+    let keys = new_keys(&identity, Lifetime::default(), &rng)?;
+    Ok((identity, keys))
+}
 
 /// A device's long-term keys: its identity and one pre-key.
 pub fn new_keys(
