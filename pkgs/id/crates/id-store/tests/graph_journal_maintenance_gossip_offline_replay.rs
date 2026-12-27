@@ -17,7 +17,6 @@ use id_core::graph::journal::{
     JournalCheckpoint, JournalCheckpointPolicy, JournalEntry, JournalGenesis, JournalMode,
     JournalPayload, JournalScope, OpenedJournalCheckpoint, OpenedJournalEntry,
     OpenedJournalGenesis, WitnessAttestation, WriterSetSpec, advance_chain_acc, genesis_chain_acc,
-    witness_preimage,
 };
 use id_core::graph::journal_gossip::{GossipLimits, GossipLog, GossipRecord};
 use id_core::graph::journal_handover::{
@@ -29,6 +28,16 @@ use id_core::signed_envelope::{EnvelopeId, LogicalGraphId};
 
 use id_store::graph_journal_maintenance::JournalMaintenanceError;
 use id_store::graph_journal_store::GraphJournalStore;
+
+/// Mirror of `id_core::graph::journal`'s `pub(crate)` `witness_preimage`:
+/// the witness attestation domain separator followed by the checkpoint digest.
+/// Production verification recomputes this preimage, so a drift here fails tests.
+fn witness_preimage(checkpoint_digest: &[u8; DIGEST_BYTES]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"id/journal-witness/v1\0");
+    out.extend_from_slice(checkpoint_digest);
+    out
+}
 
 fn key_from_seed(seed: u8) -> SigningKey {
     let mut bytes = [0u8; 32];
