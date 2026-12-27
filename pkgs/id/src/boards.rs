@@ -4923,14 +4923,27 @@ mod tests {
         board: ArtifactHash,
         genesis: &str,
     ) -> SignedBoardObject {
+        wasm_game_post_object_with_roles_and_genesis(
+            author, opponent, board, genesis, "x", "o",
+        )
+    }
+
+    fn wasm_game_post_object_with_roles_and_genesis(
+        author: &SigningKey,
+        opponent: &SigningKey,
+        board: ArtifactHash,
+        genesis: &str,
+        author_role: &str,
+        opponent_role: &str,
+    ) -> SignedBoardObject {
         let participants = vec![
             GameParticipant {
                 author: hex_encode(&author.verifying_key().to_bytes()),
-                role: "x".to_owned(),
+                role: author_role.to_owned(),
             },
             GameParticipant {
                 author: hex_encode(&opponent.verifying_key().to_bytes()),
-                role: "o".to_owned(),
+                role: opponent_role.to_owned(),
             },
         ];
         SignedBoardObject::sign(
@@ -5288,16 +5301,27 @@ mod tests {
         turns: &[(&str, &str)],
         genesis: &str,
     ) -> (BoardGraph, ArtifactHash, ArtifactHash) {
+        wasm_game_lineage_with_participant_roles(turns, genesis, "x", "o")
+    }
+
+    fn wasm_game_lineage_with_participant_roles(
+        turns: &[(&str, &str)],
+        genesis: &str,
+        creator_role: &str,
+        opponent_role: &str,
+    ) -> (BoardGraph, ArtifactHash, ArtifactHash) {
         let creator = key(71);
         let opponent = key(72);
         let mut graph = BoardGraph::default();
         let root_hash = graph.insert(board(&creator)).unwrap();
         let game_hash = graph
-            .insert(wasm_game_post_object_with_genesis(
+            .insert(wasm_game_post_object_with_roles_and_genesis(
                 &creator,
                 &opponent,
                 root_hash.clone(),
                 genesis,
+                creator_role,
+                opponent_role,
             ))
             .unwrap();
         graph
@@ -6951,9 +6975,15 @@ mod tests {
     #[test]
     fn game_replay_rejects_non_turn_actions_that_change_snapshot() {
         // Hint and Auto change the snapshot without consuming one signed
-        // player's cell turn. Reset after a real move also changes the
-        // snapshot, but is not a signed two-player turn.
-        for actions in [vec!["Hint"], vec!["Auto"], vec!["0", "Reset"], vec!["Cpu"]] {
+        // player's cell turn. Reset after a real move and Next after a
+        // win also change the snapshot, but neither is a signed turn.
+        for actions in [
+            vec!["Hint"],
+            vec!["Auto"],
+            vec!["0", "Reset"],
+            vec!["Cpu"],
+            vec!["0", "4", "1", "3", "2", "Next"],
+        ] {
             let (graph, game_hash, head) = wasm_game_lineage(&actions);
             let error = graph
                 .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
@@ -6969,8 +6999,12 @@ mod tests {
 
     #[test]
     fn game_replay_rejects_a_move_signed_for_the_wrong_package_turn() {
-        let (graph, game_hash, head) =
-            wasm_game_lineage_with_roles_and_genesis(&[("o", "0")], "---------");
+        let (graph, game_hash, head) = wasm_game_lineage_with_participant_roles(
+            &[("o", "0")],
+            "---------",
+            "o",
+            "x",
+        );
         let error = graph
             .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
             .unwrap_err();
