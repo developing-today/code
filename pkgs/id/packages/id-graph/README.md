@@ -11,15 +11,10 @@ Run with the repository-pinned Roc compiler on Fleet:
 
     roc test pkgs/id/packages/id-graph/tests/package.roc
 
-The fixture (`tests/package.roc`) currently exports only `[Consumer]`
-(`tests/Consumer.roc`, 66 `expect` assertions), which imports the package and
-checks typed decoded rows, invalid row inputs, and the deliberate distinction
-between removal and reset. It sends no requests and does not test a live graph.
-Three additional on-disk test modules — `tests/BackupManifest0400z.roc` (3
-`expect` assertions), `tests/GraphBoundary1629z.roc` (7 `expect` assertions),
-and `tests/RunGraph0808z.roc` (5 `expect` assertions) — are present under
-`tests/` but are not yet exported by `tests/package.roc`, so `roc test` does
-not execute them until they are wired into `tests/package.roc`.
+The [consumer suite](tests/package.roc) checks typed decoded rows, invalid row
+inputs and the distinction between removal and reset. It also runs
+`BackupManifest0400z`, `GraphBoundary1629z` and `RunGraph0808z`. These tests
+use local fixtures and send no requests to a live graph.
 
 Build a typed query with `Graph.query(descriptor, decode_row)` and decode
 frames with `Graph.decode_delta`, `Graph.decode_batch`, or

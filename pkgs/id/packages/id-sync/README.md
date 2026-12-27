@@ -74,7 +74,8 @@ See [consumer tests](tests/Consumer.roc) for imports, boundary cases and
 exhaustive combinations over small sets. Run `roc test packages/id-sync/tests/package.roc`
 from the ID root on a Fleet runner with the pinned compiler.
 
-`tests/package.roc` currently exports `[Consumer, ConvergenceModel]` (73 + 3 = 76 `expect` assertions across `tests/Consumer.roc` and `tests/ConvergenceModel.roc`). `tests/SyncFlow2009z.roc` (4 `expect` assertions covering `Backpressure` and `CreditFlow`) is present in `tests/` but is not currently wired into `tests/package.roc`.
+The [test manifest](tests/package.roc) runs `Consumer`, `ConvergenceModel` and
+`SyncFlow2009z`, including backpressure and credit flow checks.
 
 ## Merging replica histories
 
