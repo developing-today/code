@@ -309,3 +309,31 @@ test("revoke forces a new wallet choice for the same warm connected artifact", a
   assert.deepEqual(journal.map(r => JSON.parse(r.record).decision), ["grant", "revoke", "deny"]);
   for (const receipt of journal) assert.ok(await verifyDecision(wallet.publicKey, receipt));
 });
+
+test("the run meter retains final wallet refusals and counts interruption separately", async t => {
+  const { input, proof, hooks, release, meter, hide } = await setup(t);
+  denied(await release.run({ ...input, signature: new Uint8Array(64) }), "admission");
+  denied(await release.run(proof), "size");
+  denied(await release.run({ ...input, bytes: Uint8Array.of(0) }), "artifact");
+  assert.deepEqual([hooks.workers, hooks.prompts], [0, 0]);
+  const before = meter.report();
+  assert.deepEqual(before.outcomes, { admission: 1, size: 1, artifact: 1 });
+  assert.equal(before.n, 3);
+  assert.equal(before.partial, 0);
+  assert.equal(before.metrics.elapsedMs.n, 3);
+  for (const key of ["fuel", "memoryBytes", "effects", "bandwidthBytes"]) {
+    assert.equal(before.metrics[key].n, 0, "no worker measurement for " + key);
+  }
+  hooks.prompt = () => {
+    hide();
+    return new Promise(() => {});
+  };
+  denied(await release.run(input), "revoked");
+  const report = meter.report();
+  assert.equal(report.n, 4);
+  assert.equal(report.partial, 1);
+  assert.equal(report.outcomes.revoked, 1);
+  assert.equal(report.lifetimeLoss.droppedRuns, 0);
+  assert.equal(hooks.workers, 0);
+  assert.equal(release.hasArtifact(), false);
+});
