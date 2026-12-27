@@ -844,7 +844,8 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
         maxRomBytes: descriptor.limits.maxRomBytes,
         profileId: descriptor.profileId,
       }),
-    load(bytes, meta = {}) {
+    load(bytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const res = initFromRom(bytes);
       if (res.ok) {
         loadedCartId =
@@ -1030,7 +1031,8 @@ export function createUxnAdapter(systemDescriptor = UXN_SYSTEM_DESCRIPTOR) {
       if (!loaded || !state) return { ok: false, frameCount: 0 };
       return { ok: true, frameCount: state.frameCount };
     },
-    setInput(input = {}) {
+    setInput(rawInput) {
+      const input = rawInput !== null && typeof rawInput === "object" ? rawInput : {};
       if (!loaded || !state) return;
       if (typeof input.buttons === "number") {
         const next = input.buttons & 0xff;

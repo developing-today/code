@@ -3,8 +3,8 @@
 //! Property-based tests for `id_sync::serving_limits` (Refs #5802, #14841).
 
 use id_sync::serving_limits::{
-    FetchCap, FetchPage, LimitsError, OwnerAggregateLimits, OwnerAggregateTracker,
-    RATE_WINDOW_MS, RateLimiter, ServingGate, ServingRefusal, ShareServingLimits, plan_fetch,
+    FetchCap, FetchPage, LimitsError, OwnerAggregateLimits, OwnerAggregateTracker, RATE_WINDOW_MS,
+    RateLimiter, ServingGate, ServingRefusal, ShareServingLimits, plan_fetch,
 };
 use proptest::prelude::*;
 

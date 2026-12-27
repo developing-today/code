@@ -26,10 +26,10 @@ Extending [bao-tree BLAKE3 Verified Streaming Storage Internals & Willow'25 / Ea
 
 `iroh-blobs` separates raw blob bytes from Merkle verification metadata so files remain directly `mmap`-able and zero-copy exportable (`FsStore` + `ExportMode::TryReference`) ([Iroh Blob Store Design Challenges](https://www.iroh.computer/blog/blob-store-design-challenges), [Iroh Blobs Docs](https://docs.iroh.computer/protocols/blobs)):
 
-| Parameter / Artifact | `iroh-blobs` Design | Engineering Impact |
-| :------------------- | :------------------ | :----------------- |
-| **Chunk-Group Size** | **16 KiB** (`obao4` = $2^4 	imes 1	ext{ KiB}$ BLAKE3 chunks) | Cuts outboard size by ~16× vs. raw 1 KiB `bao` leaves while detecting corrupt data within at most 16 KiB |
-| **Inline Threshold** | **16 KiB** default for inline data & inline outboard | Blobs `<= 16 KiB` require **zero** outboard file; larger blobs store external `<BLAKE3_HEX>.obao4` files |
+| Parameter / Artifact     | `iroh-blobs` Design                                          | Engineering Impact                                                                                                                        |
+| :----------------------- | :----------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- |
+| **Chunk-Group Size**     | **16 KiB** (`obao4` = $2^4 imes 1 ext{ KiB}$ BLAKE3 chunks)  | Cuts outboard size by ~16× vs. raw 1 KiB `bao` leaves while detecting corrupt data within at most 16 KiB                                  |
+| **Inline Threshold**     | **16 KiB** default for inline data & inline outboard         | Blobs `<= 16 KiB` require **zero** outboard file; larger blobs store external `<BLAKE3_HEX>.obao4` files                                  |
 | **Bitfield Persistence** | `<hash>.bitfield` alongside `<hash>.data` and `<hash>.obao4` | Avoids scanning every 16 KiB group via `bao_tree::valid_ranges` on node restart (which takes minutes on multi-GB ML weights or VM images) |
 
 ### 2.2 Ordered-`fsync` Crash-Consistency Algorithm
@@ -45,23 +45,23 @@ Persisting a validity bitfield introduces a dangerous invariant: a bit in `<hash
 
 Rather than adopting Earthstar 11 as a transport stack, `id` can run **Willow'25 Confidential Sync** directly over `iroh::Endpoint` + `iroh::Router` using a dedicated ALPN (e.g., `/developing-today/id-willow25/1`), assigning each Willow logical channel to a QUIC stream ([Willow Confidential Sync Spec](https://willowprotocol.org/specs/confidential-sync/index.html), [Iroh Blobs Docs](https://docs.iroh.computer/protocols/blobs)):
 
-| Willow Channel ID & Name | Key Messages | Role in 3D `(subspace, path, timestamp)` Sync |
-| :----------------------- | :----------- | :-------------------------------------------- |
-| **0 — `ReconciliationChannel`** | `ReconciliationSendFingerprint` (`RangeInfo`, `Fingerprint`) | Exchanges fingerprints of `LengthyAuthorisedEntries` across intersecting `AreasOfInterest` to bisect differing 3D ranges |
-| **1 — `DataChannel`** | `ReconciliationAnnounceEntries` (`is_empty`, `want_response`, `will_sort`), `ReconciliationSendEntry` (`entry`, `offset`) | Transfers missing entries and payload chunks; setting `will_sort: true` (ascending by `subspace_id`, then lexicographic `path`) lets the receiver omit already-held entries from its reply in **constant memory (`O(1)`)** |
-| **2 — `OverlapChannel`** | Overlap handle bindings | Binds intersecting `AreasOfInterest` between initiator (`Alfie`) and responder (`Betty`) |
-| **3 — `CapabilityChannel`** | Capability handle bindings | Negotiates scoped read/write authorizations (e.g., Meadowcap) per namespace/area |
-| **4 — `PayloadRequestChannel`** | Payload request handle bindings | Requests specific payload chunks outside range reconciliation (integrating cleanly with `bao-tree` 16 KiB verified ranges) |
+| Willow Channel ID & Name        | Key Messages                                                                                                              | Role in 3D `(subspace, path, timestamp)` Sync                                                                                                                                                                              |
+| :------------------------------ | :------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **0 — `ReconciliationChannel`** | `ReconciliationSendFingerprint` (`RangeInfo`, `Fingerprint`)                                                              | Exchanges fingerprints of `LengthyAuthorisedEntries` across intersecting `AreasOfInterest` to bisect differing 3D ranges                                                                                                   |
+| **1 — `DataChannel`**           | `ReconciliationAnnounceEntries` (`is_empty`, `want_response`, `will_sort`), `ReconciliationSendEntry` (`entry`, `offset`) | Transfers missing entries and payload chunks; setting `will_sort: true` (ascending by `subspace_id`, then lexicographic `path`) lets the receiver omit already-held entries from its reply in **constant memory (`O(1)`)** |
+| **2 — `OverlapChannel`**        | Overlap handle bindings                                                                                                   | Binds intersecting `AreasOfInterest` between initiator (`Alfie`) and responder (`Betty`)                                                                                                                                   |
+| **3 — `CapabilityChannel`**     | Capability handle bindings                                                                                                | Negotiates scoped read/write authorizations (e.g., Meadowcap) per namespace/area                                                                                                                                           |
+| **4 — `PayloadRequestChannel`** | Payload request handle bindings                                                                                           | Requests specific payload chunks outside range reconciliation (integrating cleanly with `bao-tree` 16 KiB verified ranges)                                                                                                 |
 
 ## 4. Benchmark Plan & Trade-Offs for `id` / `fleet`
 
 ### 4.1 Proposed Benchmark Matrix
 
-| Benchmark Suite | Workload | Metrics to Capture | Decision Threshold |
-| :-------------- | :------- | :----------------- | :----------------- |
-| **B1 — Cold-Start Partial Resume** | 10 × 4 GiB partial blobs (50% complete) on NVMe + SATA SSD | Cold-start time-to-first-request (`<hash>.bitfield` vs. full `bao_tree::valid_ranges` BLAKE3 scan) | Confirm `< 50 ms` bitfield load vs. multi-second/minute full scan |
-| **B2 — Checkpoint Interval Overhead** | Streaming 2 GiB blob over local QUIC with barrier `fsync` every `1 s` vs. `5 s` vs. `64 MiB` | Throughput (MB/s), p99 write stall (ms), max re-download loss on `SIGKILL` | Pick default checkpoint cadence with `< 3%` throughput penalty |
-| **B3 — Willow'25 3D RBSR over Iroh** | 10k / 100k entries across 16 subspaces with 0.1%, 1%, and 10% divergence (`will_sort: true` vs. `false`) | Round trips, bytes transferred, peak RSS, and wall time vs. flat `HashSeq` / Negentropy 1D sync | Quantify overhead of 3D bisection when subspace/path prefix pruning is active |
+| Benchmark Suite                       | Workload                                                                                                 | Metrics to Capture                                                                                 | Decision Threshold                                                            |
+| :------------------------------------ | :------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------- |
+| **B1 — Cold-Start Partial Resume**    | 10 × 4 GiB partial blobs (50% complete) on NVMe + SATA SSD                                               | Cold-start time-to-first-request (`<hash>.bitfield` vs. full `bao_tree::valid_ranges` BLAKE3 scan) | Confirm `< 50 ms` bitfield load vs. multi-second/minute full scan             |
+| **B2 — Checkpoint Interval Overhead** | Streaming 2 GiB blob over local QUIC with barrier `fsync` every `1 s` vs. `5 s` vs. `64 MiB`             | Throughput (MB/s), p99 write stall (ms), max re-download loss on `SIGKILL`                         | Pick default checkpoint cadence with `< 3%` throughput penalty                |
+| **B3 — Willow'25 3D RBSR over Iroh**  | 10k / 100k entries across 16 subspaces with 0.1%, 1%, and 10% divergence (`will_sort: true` vs. `false`) | Round trips, bytes transferred, peak RSS, and wall time vs. flat `HashSeq` / Negentropy 1D sync    | Quantify overhead of 3D bisection when subspace/path prefix pruning is active |
 
 ### 4.2 Failure Modes & Cross-Platform / Wasm / Android Implications
 

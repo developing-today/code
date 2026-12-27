@@ -549,7 +549,10 @@ fn parse_status(doc: &Value, requested_repo: &str) -> Result<ReplicaStatus, Cens
     );
     Ok(ReplicaStatus {
         repo: opt_string(doc, "repo").unwrap_or_else(|| requested_repo.to_string()),
-        read_only: doc.get("read_only").and_then(Value::as_bool).unwrap_or(true),
+        read_only: doc
+            .get("read_only")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
         offline_mode: doc
             .get("offline_mode")
             .and_then(Value::as_bool)
@@ -871,7 +874,8 @@ impl RehostCensusClient {
             match page.next_cursor {
                 None => break,
                 Some(next) => {
-                    if !seen_cursors.insert(next.clone()) || cursor.as_deref() == Some(next.as_str())
+                    if !seen_cursors.insert(next.clone())
+                        || cursor.as_deref() == Some(next.as_str())
                     {
                         return Err(CensusError::CyclicCursor { cursor: next });
                     }
@@ -956,7 +960,8 @@ impl RehostCensusClient {
             match page.next_cursor {
                 None => break,
                 Some(next) => {
-                    if !seen_cursors.insert(next.clone()) || cursor.as_deref() == Some(next.as_str())
+                    if !seen_cursors.insert(next.clone())
+                        || cursor.as_deref() == Some(next.as_str())
                     {
                         return Err(CensusError::CyclicCursor { cursor: next });
                     }
@@ -1152,7 +1157,10 @@ mod tests {
         assert!(r503.stale);
         assert!(r503.status.is_none());
         assert!(
-            r503.error.as_deref().unwrap().contains("manifest_unavailable"),
+            r503.error
+                .as_deref()
+                .unwrap()
+                .contains("manifest_unavailable"),
             "{r503:?}"
         );
 

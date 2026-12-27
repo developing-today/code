@@ -20,8 +20,21 @@ function loadBaselineClone() {
   );
 }
 
+const activeTempDirs = new Set();
+process.on("exit", () => {
+  for (const dir of activeTempDirs) {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // best-effort cleanup
+    }
+  }
+  activeTempDirs.clear();
+});
+
 function runRegressionWithPayload(payloadOrRawJson, extraArgs = []) {
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "e2e-reg-bounds-"));
+  activeTempDirs.add(tmpDir);
   try {
     const resPath = path.join(tmpDir, "results.json");
     const content =
@@ -31,6 +44,7 @@ function runRegressionWithPayload(payloadOrRawJson, extraArgs = []) {
     writeFileSync(resPath, content, "utf8");
     return runCli("python3", [
       "-I",
+      "-B",
       repoPath("pkgs/id/benchmarks/vm/check_regression.py"),
       "--results",
       resPath,
@@ -41,6 +55,7 @@ function runRegressionWithPayload(payloadOrRawJson, extraArgs = []) {
       ...extraArgs,
     ]);
   } finally {
+    activeTempDirs.delete(tmpDir);
     rmSync(tmpDir, { recursive: true, force: true });
   }
 }
@@ -86,7 +101,7 @@ test(
       ["--results", "a.json", "--results", "b.json", "--baseline", "b.json", "--thresholds", "t.json"],
       ["--results", "a.json", "stray"],
     ]) {
-      const res = runCli("python3", ["-I", script, ...args]);
+      const res = runCli("python3", ["-I", "-B", script, ...args]);
       assert.equal(
         res.status,
         2,
@@ -140,11 +155,20 @@ test(
     "check_regression.py exits 1 on NaN/Infinity constants, wallEqualsCpuClaimed=true, and non-null unknown remotePhases",
   ),
   () => {
-    const rawNan = readFileSync(repoPath("pkgs/id/benchmarks/vm/baselines.json"), "utf8").replace(
-      '"warmFrameP50Ms": 0.009163',
-      '"warmFrameP50Ms": NaN',
-    );
-    assert.equal(runRegressionWithPayload(rawNan).status, 1, "NaN JSON constant must fail");
+    const baselineText = readFileSync(repoPath("pkgs/id/benchmarks/vm/baselines.json"), "utf8");
+    for (const nonFinite of ["NaN", "Infinity", "-Infinity"]) {
+      const mutated = baselineText.replace(/("warmFrameP50Ms":\s*)[0-9.]+/, `$1${nonFinite}`);
+      assert.notEqual(
+        mutated,
+        baselineText,
+        `expected warmFrameP50Ms numeric token to be mutated to ${nonFinite}`,
+      );
+      assert.equal(
+        runRegressionWithPayload(mutated).status,
+        1,
+        `${nonFinite} JSON constant must fail`,
+      );
+    }
 
     const wallEqCpu = loadBaselineClone();
     wallEqCpu.results[0].remotePhases.wallEqualsCpuClaimed = true;

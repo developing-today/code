@@ -8,7 +8,7 @@
 //! (#3399) persists [`MigrationRecord`], the routing guards (#3400) ask
 //! [`MigrationRecord::admit_write`] before admitting a mutation, and the
 //! migration worker (#3402) drives the phases through
-//! [`MigrationRecord::apply`]. Later integrations — WebSockets, alarms, RPC
+//! [`MigrationRecord::apply`]. Later integrations — `WebSockets`, alarms, RPC
 //! and bridges — all consult this same decision, so no path can honour a
 //! weaker fence than another.
 //!
@@ -319,7 +319,9 @@ pub enum MigrationError {
 }
 
 /// The durable control-plane record for one account's jurisdiction
-/// migration. Persisted by the directory; reconstructed verbatim on resume,
+/// migration.
+///
+/// Persisted by the directory; reconstructed verbatim on resume,
 /// including the fencing-token counter, so no token is ever reissued.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1304,7 +1306,10 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<Lease>(lease_val)
             .expect_err("Lease must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
 
         let last_tx = LastTransition {
             id: TransitionId("tx-1".to_owned()),
@@ -1324,7 +1329,10 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<LastTransition>(tx_val)
             .expect_err("LastTransition must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
 
         let record = MigrationRecord::begin(
             MigrationId("mig-serde".to_owned()),
@@ -1348,6 +1356,9 @@ mod tests {
             .insert("unexpected_extra".to_owned(), serde_json::json!(true));
         let err = serde_json::from_value::<MigrationRecord>(rec_val)
             .expect_err("MigrationRecord must reject unknown fields");
-        assert!(err.to_string().contains("unknown field"), "unexpected error: {err}");
+        assert!(
+            err.to_string().contains("unknown field"),
+            "unexpected error: {err}"
+        );
     }
 }

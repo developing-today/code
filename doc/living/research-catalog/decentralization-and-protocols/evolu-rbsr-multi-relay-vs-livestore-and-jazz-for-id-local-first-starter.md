@@ -17,33 +17,36 @@ Comparing **Evolu** (`evoluhq/evolu`, MIT-licensed, production in Trezor Suite a
 
 ## 2. Architectural Comparison (`Evolu` vs. `LiveStore` vs. `Jazz` vs. `id`)
 
-| Dimension | Evolu (`evoluhq/evolu`) | LiveStore (`0.4.0+`) | Jazz (`CoValues`) | `id` Target Synthesis |
-| :--- | :--- | :--- | :--- | :--- |
-| **Local Storage** | On-device SQLite (Wasm browser, native RN) with full queryable history | Dual-SQLite event log + materialized state | CoValue CRDT graph | Local SQLite/redb + content-addressed blobs |
-| **Sync Protocol** | Binary **RBSR** (stateless relays, zero per-client cursors) | Git-like push/pull to Cloudflare DO / Electric | Sync mesh / Jazz Cloud | **Negentropy-style 1D RBSR** over `(updated_at, blake3_id)` + Iroh blobs |
-| **Multi-Relay Portability** | Native multi-relay; clients bridge changes across relays ([Evolu Comparison](https://www.evolu.dev/docs/comparison)) | Single authoritative sync backend per store | Managed Jazz Cloud or self-hosted sync server | Multi-relay (Cloudflare Worker/DO + homelab `Super` + Iroh P2P) |
-| **Encryption & PQC** | Always-on **256-bit symmetric E2EE** (no public-key exchange or sigs; PQC-resistant) | Plaintext events on server/DO by default | E2EE CoValues with group key rotation | 256-bit symmetric for personal vaults; PQ-MLS/Keyhive for shared spaces |
-| **Identity Model** | Keys, not accounts (mnemonic + Passkey / Keychain / Keystore) | App-defined auth / server sessions | Cryptographic accounts & groups | Device-local keys + Passkey/Keystore + delegated capabilities |
-| **License & Governance** | **MIT** (client + Evolu Relay); single lead maintainer | Size-gated source-available tracked for `0.4.0+` | Permissive client / commercial cloud | Permissive open-source core (`id` / `Super`) |
+| Dimension                   | Evolu (`evoluhq/evolu`)                                                                                              | LiveStore (`0.4.0+`)                             | Jazz (`CoValues`)                             | `id` Target Synthesis                                                    |
+| :-------------------------- | :------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------- | :-------------------------------------------- | :----------------------------------------------------------------------- |
+| **Local Storage**           | On-device SQLite (Wasm browser, native RN) with full queryable history                                               | Dual-SQLite event log + materialized state       | CoValue CRDT graph                            | Local SQLite/redb + content-addressed blobs                              |
+| **Sync Protocol**           | Binary **RBSR** (stateless relays, zero per-client cursors)                                                          | Git-like push/pull to Cloudflare DO / Electric   | Sync mesh / Jazz Cloud                        | **Negentropy-style 1D RBSR** over `(updated_at, blake3_id)` + Iroh blobs |
+| **Multi-Relay Portability** | Native multi-relay; clients bridge changes across relays ([Evolu Comparison](https://www.evolu.dev/docs/comparison)) | Single authoritative sync backend per store      | Managed Jazz Cloud or self-hosted sync server | Multi-relay (Cloudflare Worker/DO + homelab `Super` + Iroh P2P)          |
+| **Encryption & PQC**        | Always-on **256-bit symmetric E2EE** (no public-key exchange or sigs; PQC-resistant)                                 | Plaintext events on server/DO by default         | E2EE CoValues with group key rotation         | 256-bit symmetric for personal vaults; PQ-MLS/Keyhive for shared spaces  |
+| **Identity Model**          | Keys, not accounts (mnemonic + Passkey / Keychain / Keystore)                                                        | App-defined auth / server sessions               | Cryptographic accounts & groups               | Device-local keys + Passkey/Keystore + delegated capabilities            |
+| **License & Governance**    | **MIT** (client + Evolu Relay); single lead maintainer                                                               | Size-gated source-available tracked for `0.4.0+` | Permissive client / commercial cloud          | Permissive open-source core (`id` / `Super`)                             |
 
 ## 3. Answering the Three Core `id` Design Questions
 
 ### 3.1 Evolu RBSR vs. Negentropy 1D RBSR over `(updated_at, blake3_id)`
+
 - **Shared Core Principle**: Both Evolu's binary RBSR protocol and Negentropy (`NIP-77`) partition sorted timestamp+ID keyspaces into recursive fingerprint ranges so two peers discover missing items in `O(log N)` round trips with **zero per-client cursor state** on the relay ([Evolu Comparison](https://www.evolu.dev/docs/comparison), [Negentropy RBSR](./negentropy-rbsr-set-reconciliation-nip77-rust-2026.md)).
 - **Trade-Off**: Evolu's RBSR is tightly coupled to its TypeScript/SQLite CRDT message table schema, whereas implementing a clean Rust Negentropy-style 1D RBSR over `(hlc_timestamp, blake3_id)` lets `id` reuse one stateless reconciliation engine across SQLite metadata, Cloudflare Workers/DO relays, and Iroh QUIC streams with predictable 1–3 RTT convergence when deltas are small.
 
 ### 3.2 Full-History SQLite Growth & Compaction Strategy
+
 - **Unbounded History Risk**: Evolu intentionally retains every overwritten value in synced tables so devices offline for months merge safely and support time-travel queries ([Evolu Comparison](https://www.evolu.dev/docs/comparison)). Over 100K+ edits (especially text or telemetry writes), retaining every historical row without checkpoints inflates both local SQLite size and relay storage, and Evolu publishes no large-dataset compaction benchmarks ([FAUN 2026 Review](https://faun.dev/toolbox/evolu-vs-sqlite-sync/)).
 - **`id` Mitigation**: Keep full history for compact structured records (identity, contacts, bookmarks, settings), but enforce **epochal snapshot compaction + retention horizons** for high-churn tables and offload large binary payloads to content-addressed `iroh-blobs` rather than inline SQLite change rows.
 
 ### 3.3 Combining Symmetric Per-Owner E2EE with Multi-User Spaces
+
 - **Why Pure Symmetric Breaks Down for Teams**: Evolu's post-quantum advantage comes from never transmitting its 256-bit symmetric owner keys over public-key cryptography and omitting digital signatures ([Evolu Comparison](https://www.evolu.dev/docs/comparison)). That is ideal for single-owner multi-device vaults (e.g., Trezor Suite), where every device is trusted equally, but cannot support member revocation or untrusted-peer attribution in shared multi-user spaces.
 - **Hybrid Two-Tier Keying for `id`**: Use Evolu-style **256-bit symmetric keys** (Passkey/Keystore-wrapped) for personal single-owner namespaces (zero PQC key-exchange overhead, tiny ciphertexts), and switch to **PQ-MLS (`0x0011`) or Keyhive** only for explicitly shared multi-user spaces where revocation and per-author provenance are required.
 
 ## 4. Trade-Offs, Failure Modes & Cross-Platform Implications
 
 - **Zero-Knowledge Relay Limits**: Because relays cannot read payloads, server-side SQL filtering, full-text search, and server-enforced row-level ACLs are impossible by design—every authorized device must sync the owner/space's encrypted change set locally.
-- **API Churn & Bus Factor**: Independent 2026 review notes Evolu has one primary maintainer and frequent breaking API revisions since 2022 despite production use in Trezor Suite and Linky ([Evolu Home](https://www.evolu.dev/), [FAUN 2026 Review](https://faun.dev/toolbox/evolu-vs-sqlite-sync/)). Adopt Evolu's *architectural patterns* (RBSR, multi-relay, Passkey/Keystore local auth, MIT relay simplicity) rather than taking a hard dependency on its TypeScript runtime.
+- **API Churn & Bus Factor**: Independent 2026 review notes Evolu has one primary maintainer and frequent breaking API revisions since 2022 despite production use in Trezor Suite and Linky ([Evolu Home](https://www.evolu.dev/), [FAUN 2026 Review](https://faun.dev/toolbox/evolu-vs-sqlite-sync/)). Adopt Evolu's _architectural patterns_ (RBSR, multi-relay, Passkey/Keystore local auth, MIT relay simplicity) rather than taking a hard dependency on its TypeScript runtime.
 - **Wasm & Android**: Browser clients run SQLite over Wasm with Passkey-protected owner secrets; Android/iOS use native SQLite with Android Keystore / iOS Keychain. In `id`, compiling the RBSR + AEAD core in Rust for both `wasm32` (`Launchpad`) and Android JNI/UniFFI avoids duplicating TypeScript sync logic.
 
 ## 5. Epistemic Classification

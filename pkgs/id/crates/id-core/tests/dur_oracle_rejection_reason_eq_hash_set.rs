@@ -1,4 +1,4 @@
-//! Rejection reason oracle: Eq, Copy, and HashSet behavior.
+//! Rejection reason oracle: Eq, Copy, and `HashSet` behavior.
 //!
 //! Refs #10192
 

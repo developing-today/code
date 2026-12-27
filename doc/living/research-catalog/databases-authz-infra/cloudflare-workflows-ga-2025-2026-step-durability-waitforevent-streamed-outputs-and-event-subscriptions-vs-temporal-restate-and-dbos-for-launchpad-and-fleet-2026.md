@@ -43,12 +43,12 @@ Key verified releases from GA (April 2025) through 2026 ([Workflows Release Note
 
 ## 3. Comparison Matrix: Cloudflare Workflows vs. Temporal, Restate & DBOS
 
-| Engine | Execution Model | Infrastructure Footprint | Best Fit in `developing-today/code` |
-|---|---|---|---|
-| **Cloudflare Workflows (GA)** | Step-based durable execution on `workerd` | Zero ops (managed on Cloudflare Workers) | `Launchpad` edge webhooks, R2/D1 pipelines, human-in-the-loop approvals, and lightweight async jobs |
-| **Restate** | Lightweight Rust journal-based replay | Single binary / small K8s deployment or Restate Cloud | Self-hosted `Fleet` / homelab services on Talos Kubernetes needing portable durable execution without Temporal's cluster weight |
-| **Temporal** | Enterprise journal-based replay | Heavyweight cluster (frontend, history, matching, persistence DB) | Large multi-service `Super` orchestration or multi-month agent workflows with strict compliance/tooling needs |
-| **DBOS** | Postgres-backed durable execution | Zero extra infra beyond existing PostgreSQL | `Fleet` / `Super` services already running `CloudNativePG` (PostgreSQL 18/19) that want transactional workflow durability in-DB |
+| Engine                        | Execution Model                           | Infrastructure Footprint                                          | Best Fit in `developing-today/code`                                                                                             |
+| ----------------------------- | ----------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| **Cloudflare Workflows (GA)** | Step-based durable execution on `workerd` | Zero ops (managed on Cloudflare Workers)                          | `Launchpad` edge webhooks, R2/D1 pipelines, human-in-the-loop approvals, and lightweight async jobs                             |
+| **Restate**                   | Lightweight Rust journal-based replay     | Single binary / small K8s deployment or Restate Cloud             | Self-hosted `Fleet` / homelab services on Talos Kubernetes needing portable durable execution without Temporal's cluster weight |
+| **Temporal**                  | Enterprise journal-based replay           | Heavyweight cluster (frontend, history, matching, persistence DB) | Large multi-service `Super` orchestration or multi-month agent workflows with strict compliance/tooling needs                   |
+| **DBOS**                      | Postgres-backed durable execution         | Zero extra infra beyond existing PostgreSQL                       | `Fleet` / `Super` services already running `CloudNativePG` (PostgreSQL 18/19) that want transactional workflow durability in-DB |
 
 ## 4. Cross-Platform, Wasm & Android Implications
 

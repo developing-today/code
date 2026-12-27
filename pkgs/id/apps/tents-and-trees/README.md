@@ -23,8 +23,9 @@ Declared in `app.toml` (`id = "tents-and-trees"`, `name = "Tents and Trees"`, `v
 | `roc-web-wasm` | `web/main.roc`     | `bash web/build.sh`     | `web/tents-and-trees-web.wasm` |
 | `roc-stdio`    | `stdio/main.roc`   | `bash stdio/build.sh`   | `stdio/tents-and-trees-stdio`  |
 
-All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text grid. Run unit tests with:
+All three build scripts delegate to `../../scripts/build-midway.sh`. In `roc-stdio`, sending `records` prints the JSON `records` output instead of the text grid. Run unit and web WASM tests with:
 
 ```sh
 (source ../../examples/roc-toolchain.sh && "$ROC" test game/Game.roc)
+node pkgs/id/apps/tents-and-trees/test-web.mjs
 ```

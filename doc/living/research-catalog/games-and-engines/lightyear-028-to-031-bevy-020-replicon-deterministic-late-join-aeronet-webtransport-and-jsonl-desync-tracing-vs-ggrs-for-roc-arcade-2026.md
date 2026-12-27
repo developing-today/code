@@ -18,40 +18,43 @@ Our existing `ROC Arcade` multiplayer research focuses on pure deterministic pee
 
 ## 2. Release Evolution (`0.26` → `0.31.0`, Jan–Dec 2026)
 
-| Lightyear Version | Release Date | Bevy Target | Key Architectural Milestones |
-| :--- | :--- | :--- | :--- |
-| **`0.26`–`0.27`** | Jan–Jun 2026 | Bevy `0.18` | Modular workspace split under `crates/` (`io`, `inputs`, `transport`, `integration`, `deterministic`, `tools`); `aeronet` transports (WebTransport, WebSocket, Steam). |
-| **`0.28.0`** | Jun 26, 2026 | Bevy `0.19` | **Switched replication backend to `bevy_replicon`** (removed `ReplicationGroup`); **`Tick` widened from `u16` to `u32`**; **structured `lightyear_debug` JSONL tracing**; **deterministic late-join catch-up** via one-time Replicon-filtered state snapshot; optional **LZ4 packet compression**. |
-| **`0.29.0`–`0.30.1`** | Aug–Sep 2026 | Bevy `0.19` | **Deterministic input-only P2P** (fixed peer count); `CorrectionEase` curves (`Linear`, `Smoothstep`, `EaseOutCubic`, `EaseInOutCubic`, `Exponential`); hierarchy propagation fixes; `LightyearAvianPlugin` Position/Rotation interpolation cleanup; `Persistent` marker on `ReplicationReceiver`. |
-| **`0.31.0` + Dec 2026 `main`** | Oct 21 – Dec 2026 | Bevy `0.20` | Full Bevy `0.20` upgrade (Rust `1.97.1+`, `leafwing-input-manager 0.22`); Dec 2026 commits: standalone `netcode` connect-token generation without Bevy (`#1825`) and Avian stale collider removal after rollback (`#1792`). |
+| Lightyear Version              | Release Date      | Bevy Target | Key Architectural Milestones                                                                                                                                                                                                                                                                       |
+| :----------------------------- | :---------------- | :---------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`0.26`–`0.27`**              | Jan–Jun 2026      | Bevy `0.18` | Modular workspace split under `crates/` (`io`, `inputs`, `transport`, `integration`, `deterministic`, `tools`); `aeronet` transports (WebTransport, WebSocket, Steam).                                                                                                                             |
+| **`0.28.0`**                   | Jun 26, 2026      | Bevy `0.19` | **Switched replication backend to `bevy_replicon`** (removed `ReplicationGroup`); **`Tick` widened from `u16` to `u32`**; **structured `lightyear_debug` JSONL tracing**; **deterministic late-join catch-up** via one-time Replicon-filtered state snapshot; optional **LZ4 packet compression**. |
+| **`0.29.0`–`0.30.1`**          | Aug–Sep 2026      | Bevy `0.19` | **Deterministic input-only P2P** (fixed peer count); `CorrectionEase` curves (`Linear`, `Smoothstep`, `EaseOutCubic`, `EaseInOutCubic`, `Exponential`); hierarchy propagation fixes; `LightyearAvianPlugin` Position/Rotation interpolation cleanup; `Persistent` marker on `ReplicationReceiver`. |
+| **`0.31.0` + Dec 2026 `main`** | Oct 21 – Dec 2026 | Bevy `0.20` | Full Bevy `0.20` upgrade (Rust `1.97.1+`, `leafwing-input-manager 0.22`); Dec 2026 commits: standalone `netcode` connect-token generation without Bevy (`#1825`) and Avian stale collider removal after rollback (`#1792`).                                                                        |
 
 ## 3. Core Architecture & Design Trade-Offs
 
 ### 3.1 `bevy_replicon` Backend Migration: Gains vs. Missing Parity
+
 In `0.28.0`, Lightyear replaced its bespoke replication layer with **`bevy_replicon`** (~25K SLoC in `lightyear_replication`), keeping Lightyear focused on prediction, interpolation, authority metadata, `RoomPlugin` spatial interest management, `ReplicateLike`/`ReplicateLikeChildren` hierarchy propagation, and zero-latency `PreSpawned::for_client` predicted spawns (e.g., projectiles).
 
 - **Verified Gains**: Marker-specific replication rules, flexible Replicon visibility filters, and mutation/checkpoint tracking shared with the broader Bevy ecosystem.
 - **Explicit Trade-Offs / Current Gaps**: Because `bevy_replicon` is **server-to-client centric**, client-to-server replication and distributed authority are now **unsupported**, `ReplicationGroup` was removed, and several legacy Lightyear features are **not yet at parity** (component-level delta compression, authority switching, per-component priority, and advanced multi-sender/receiver topologies).
 
 ### 3.2 Deterministic Replication, Late-Join Catch-Up & `u32` Ticks
+
 - **Deterministic Late-Join Catch-Up**: Historically, joining a deterministic input-replicated match mid-game meant replaying every historical input from tick 0. Lightyear `0.28+` combines deterministic input replication with a **one-time state snapshot gated through Replicon visibility filters**, allowing late joiners (or spectators) to resume pure deterministic simulation from the snapshot tick onward.
 - **Deterministic Input-Only P2P**: Supported since `0.29` without an authoritative server, **currently limited to a fixed number of peers** (verify before using for dynamic drop-in P2P lobbies).
 - **`u32` Simulation Ticks**: Widening `Tick` from `u16` to `u32` removes tick-wraparound edge cases in long sessions; Replicon's tick acts strictly as a transport/checkpoint index mapped back to Lightyear's authoritative `Tick`.
 
 ### 3.3 `lightyear_debug` JSONL Tracing & Transport Stack
+
 - **LLM- & Automation-Friendly Desync Debugging (`lightyear_tools`)**: `lightyear_debug` emits structured **JSONL** events across stable categories (`timeline`, `prediction`, `interpolation`, `input`, `sync`, `messages`, `entities`, `transport`, `components`, `manual`), explicitly designed for automated and LLM-assisted desync investigation.
 - **Transport, Serialization & Compression**: Pluggable IO backends (`UDP`, `crossbeam`, and **`aeronet`** for **WebTransport**, **WebSocket**, and **Steam**), `postcard` default serialization, packet fragmentation (> ~1200B), and optional **LZ4 transport compression** (leaving packet headers uncompressed, enforcing decompressed payload limits, and respecting MTU).
 - **Physics & Input Ecosystem**: First-class **`LightyearAvianPlugin`** rollback integration (with active stale-collider fixes), plus native input buffering and packet-loss redundancy for **`leafwing-input-manager` (`0.22`)** and **`bevy-enhanced-input`**.
 
 ## 4. Comparison: Lightyear `0.31.0` vs. `GGRS` + `Matchbox` for `ROC Arcade`
 
-| Dimension | Lightyear `0.31.0` (`bevy_replicon` + `aeronet`) | `GGRS` + `Matchbox` (WebRTC) |
-| :--- | :--- | :--- |
-| **Primary Topology** | Server-authoritative (prediction + interpolation + lag compensation), `HostClient`, plus fixed-size deterministic P2P | Peer-to-peer GGPO deterministic rollback (2–4+ peers) |
-| **Engine Coupling** | Tightly integrated with **Bevy `0.20`** (standalone `netcode` tokens decoupled in Dec 2026 `#1825`) | Engine-agnostic Rust (works with Bevy, SDL3, Sokol, Wasm-4, or pure-Roc hosts) |
-| **Browser / Wasm Transport** | **WebTransport** (and WebSocket) via `aeronet` | **WebRTC DataChannels** via `matchbox` (universal Safari/browser fallback) |
-| **Late-Join & Spectators** | Built-in deterministic **one-time state snapshot catch-up** + `RoomPlugin` visibility filters | Must build custom state-snapshot sync outside `GGRS` |
-| **Desync Debugging** | Structured **`lightyear_debug` JSONL** across timeline/prediction/rollback/transport | BLAKE3 frame state checksums + byte-diff harnesses |
+| Dimension                    | Lightyear `0.31.0` (`bevy_replicon` + `aeronet`)                                                                      | `GGRS` + `Matchbox` (WebRTC)                                                   |
+| :--------------------------- | :-------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------- |
+| **Primary Topology**         | Server-authoritative (prediction + interpolation + lag compensation), `HostClient`, plus fixed-size deterministic P2P | Peer-to-peer GGPO deterministic rollback (2–4+ peers)                          |
+| **Engine Coupling**          | Tightly integrated with **Bevy `0.20`** (standalone `netcode` tokens decoupled in Dec 2026 `#1825`)                   | Engine-agnostic Rust (works with Bevy, SDL3, Sokol, Wasm-4, or pure-Roc hosts) |
+| **Browser / Wasm Transport** | **WebTransport** (and WebSocket) via `aeronet`                                                                        | **WebRTC DataChannels** via `matchbox` (universal Safari/browser fallback)     |
+| **Late-Join & Spectators**   | Built-in deterministic **one-time state snapshot catch-up** + `RoomPlugin` visibility filters                         | Must build custom state-snapshot sync outside `GGRS`                           |
+| **Desync Debugging**         | Structured **`lightyear_debug` JSONL** across timeline/prediction/rollback/transport                                  | BLAKE3 frame state checksums + byte-diff harnesses                             |
 
 ## 5. Cross-Platform, Wasm, and Concrete `ROC Arcade` / `Fleet` Relevance
 

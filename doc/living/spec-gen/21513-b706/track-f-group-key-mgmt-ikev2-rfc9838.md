@@ -1,7 +1,7 @@
 # Track F (F934-F936): Group Key Management Using IKEv2 (G-IKEv2) (RFC 9838)
 
 - **Batch**: `21513-b706` (`offset-producer-seat`)
-- **Primary Source**: [RFC 9838](https://www.rfc-editor.org/info/rfc9838/) (*Group Key Management Using the Internet Key Exchange Protocol Version 2 (IKEv2)*, Proposed Standard, November 2025, IETF IPSECME; V. Smyslov, B. Weis; obsoletes RFC 6407)
+- **Primary Source**: [RFC 9838](https://www.rfc-editor.org/info/rfc9838/) (_Group Key Management Using the Internet Key Exchange Protocol Version 2 (IKEv2)_, Proposed Standard, November 2025, IETF IPSECME; V. Smyslov, B. Weis; obsoletes RFC 6407)
 - **Tracking**: `Refs #21513`, `Refs #18437`, `Refs #20785`
 
 ## F934: Protocol Architecture, Exchanges, and Payloads

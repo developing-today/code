@@ -85,3 +85,13 @@ node smoke-test.mjs   # shell round-trip for stage 1; end-to-end runs for stages
 
 #1941 should wire `smoke-test.mjs` into the docs CI pipeline; until then
 it is the recorded smoke check for this component.
+
+## Related CI Schedules & Registry
+
+The `pkgs/mcpx/docs/**` tree is validated, staged, and published on a daily
+schedule by [`.github/workflows/mcpx-docs.yml`](../../../../.github/workflows/mcpx-docs.yml)
+(`17 7 * * *` daily 07:17 UTC + `workflow_dispatch`, 10–30 min per-job timeout;
+tracked under `#10956`, with `#1941` tracking wiring `smoke-test.mjs` into the
+docs CI pipeline). The canonical inventory of repository and fleet schedules is
+maintained in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+(`#17379`).

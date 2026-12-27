@@ -93,5 +93,5 @@ Declared in `app.toml` (`id = "street-brawler"`, `name = "Street Brawler"`, `ver
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
 - **Web WASM bundle:** `web/street-brawler-web.wasm`
-- **Capabilities:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{}"` in `game/Game.roc`)
+- **Capabilities:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{}"` at `game/Game.roc:2098`)
 - **Build scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh` (delegating to `pkgs/id/scripts/build-midway.sh`)

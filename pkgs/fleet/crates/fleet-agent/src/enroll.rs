@@ -570,7 +570,10 @@ fn is_loopback_authority(authority: &str) -> bool {
         Some((h, p)) => (h, Some(p)),
         None => (authority, None),
     };
-    let host_ok = matches!(host.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost");
+    let host_ok = matches!(
+        host.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost"
+    );
     host_ok && port.is_none_or(is_valid_port)
 }
 
@@ -600,9 +603,7 @@ pub fn validate_mcp_exchange_url(raw: &str) -> R<String> {
         || lower.contains("refresh_token")
         || lower.contains("token=")
     {
-        return Err(usage(
-            "--mcp-exchange-url must not carry tokens in the URL",
-        ));
+        return Err(usage("--mcp-exchange-url must not carry tokens in the URL"));
     }
     let (is_https, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
         (true, r)
@@ -655,7 +656,9 @@ pub fn build_mcp_bootstrap_request(
 ) -> R<Value> {
     let token = bootstrap_token.trim();
     if token.is_empty() || token.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err(usage("bootstrap token must be non-empty without whitespace or control characters"));
+        return Err(usage(
+            "bootstrap token must be non-empty without whitespace or control characters",
+        ));
     }
     let mut body = json!({ "bootstrap_token": token });
     if let Some(cid) = client_id.map(str::trim).filter(|s| !s.is_empty()) {
@@ -733,9 +736,7 @@ pub fn parse_mcp_exchange_response(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .ok_or_else(|| {
-            AgentError::Down(
-                "the MCP bootstrap exchange answer named no agent_id".to_string(),
-            )
+            AgentError::Down("the MCP bootstrap exchange answer named no agent_id".to_string())
         })?
         .to_string();
     let seat = v
@@ -1022,7 +1023,9 @@ pub fn enroll(world: &dyn World, args: &[String]) -> R<(Value, i32)> {
     let token_store_ref_flag = a.last("--token-store-ref");
 
     if bootstrap_flag.is_some() && bootstrap_env_flag.is_some() {
-        return Err(usage("pass either --bootstrap or --bootstrap-env, not both"));
+        return Err(usage(
+            "pass either --bootstrap or --bootstrap-env, not both",
+        ));
     }
     let has_mcp_opt = mcp_exchange_url_flag.is_some()
         || mcp_resource_flag.is_some()

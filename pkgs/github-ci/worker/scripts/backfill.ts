@@ -41,11 +41,7 @@
  * Output is one JSON summary line per repo plus a totals line.
  */
 import { readFileSync, writeFileSync } from "node:fs";
-import {
-  EtagCache,
-  computeRateLimitWaitMs,
-  parseBackfillArgs,
-} from "../src/github_http";
+import { EtagCache, computeRateLimitWaitMs, parseBackfillArgs } from "../src/github_http";
 import {
   backfillStampStmt,
   bodyHashOf,
@@ -140,8 +136,7 @@ const retry = async <T>(label: string, fn: () => Promise<T>): Promise<T> => {
       if (e instanceof HttpStatusError && e.status < 500 && e.retryWaitMs === null) throw e;
       lastErr = e;
       if (attempt < 5) {
-        const waitMs =
-          e instanceof HttpStatusError && e.retryWaitMs !== null ? e.retryWaitMs : 500 * 2 ** attempt;
+        const waitMs = e instanceof HttpStatusError && e.retryWaitMs !== null ? e.retryWaitMs : 500 * 2 ** attempt;
         if (e instanceof HttpStatusError && e.retryWaitMs !== null) currentRateLimitWaits++;
         await new Promise((r) => setTimeout(r, waitMs));
       }

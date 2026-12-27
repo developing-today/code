@@ -14,7 +14,18 @@ Multi-platform Roc IRC / ID Chat app (`roc-world`, `roc-web-wasm`, `roc-stdio`, 
 
 `app.toml` declares app ID `irc` (`name = "Chat"`, `version = "0.1.0"`, `primary_genre = "social"`, `genres = ["social", "collaboration"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/irc` (`mode = "adapter"`, `wasm_bundle = "web/irc-web.wasm"`), `default_surface = "semantic"`, `line_mode = true`, `purity = "impure"`, `permissions = ["chat.say", "chat.history", "players", "layout.self"]`, and supported platforms `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh`.
 
-`core/App.roc` emits the `wants` envelope `{"v":1,"subscribe":["players","chat.history"],"requests":[]}` and carries 6 inline `expect` checks. Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), and `web/` (`main.roc`, `build.sh`).
+`core/App.roc` emits the `wants` envelope `{"v":1,"subscribe":["players","chat.history"],"requests":[]}` and carries 6 inline `expect` checks (per `pkgs/id/crates/id-caps/WANTS_PROTOCOL.md`, `"players"` parses as `Subscription::Players`, whereas `"chat.history"` is defined as a Request capability and parses as `Subscription::Unknown("chat.history")` in `subscribe`; `"chat.say"` and `"layout.self"` are declared in `app.toml` `permissions` but not currently emitted in `wants`). Source layout: `core/` (`App.roc`, `main.roc`), `program/` (`main.roc`, `build.sh`), `stdio/` (`main.roc`, `build.sh`), and `web/` (`main.roc`, `build.sh`).
+
+## Build & Test
+
+From `pkgs/id/apps/irc/` inside the `pkgs/id` Nix development shell:
+
+```sh
+roc test core/main.roc
+bash program/build.sh
+bash web/build.sh
+bash stdio/build.sh
+```
 
 ## Reference bridge core
 

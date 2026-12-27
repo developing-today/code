@@ -28,12 +28,12 @@ While our existing Lane 4 notes cover **LINSTOR/Piraeus CSI inside Kubernetes** 
 
 ## 2. Comparison: LINSTOR Gateway + DRBD Reactor vs. Piraeus/Talos CSI vs. XOSTOR
 
-| Dimension | LINSTOR Gateway `v2.0+` + DRBD Reactor | Piraeus Operator (`2.12`) on Talos Linux | XCP-ng `8.3` XOSTOR |
-| --- | --- | --- | --- |
-| **Target OS / Control Plane** | Traditional `systemd` Linux (EL/AlmaLinux, Ubuntu, Debian, Proxmox VE) | Immutable Kubernetes OS (**Talos Linux** — no `systemd`, no SSH, no Ansible) | Xen hypervisor (`XAPI` integrated LINSTOR/DRBD) |
-| **Exposed Protocols** | **HA NVMe-oF (TCP/RDMA), iSCSI, NFS** (+ HA LINSTOR controller) | Kubernetes CSI (RWO block, RWX via NFS/CSI) | XCP-ng Storage Repository (SR) for Xen VMs |
-| **HA Orchestration** | **DRBD Reactor** (`systemd` overrides + DRBD quorum; no Corosync) | Kubernetes scheduler + Piraeus HA Controller | XAPI + LINSTOR/DRBD quorum |
-| **Deployment Automation** | **LINBIT Deployment Tool `1.0.2`** (SSH + bundled `ansible-core`) or manual packages | GitOps / Helm / `talm` / Sidero Omni | `xo-cli` / Xen Orchestra |
+| Dimension                     | LINSTOR Gateway `v2.0+` + DRBD Reactor                                               | Piraeus Operator (`2.12`) on Talos Linux                                     | XCP-ng `8.3` XOSTOR                             |
+| ----------------------------- | ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- | ----------------------------------------------- |
+| **Target OS / Control Plane** | Traditional `systemd` Linux (EL/AlmaLinux, Ubuntu, Debian, Proxmox VE)               | Immutable Kubernetes OS (**Talos Linux** — no `systemd`, no SSH, no Ansible) | Xen hypervisor (`XAPI` integrated LINSTOR/DRBD) |
+| **Exposed Protocols**         | **HA NVMe-oF (TCP/RDMA), iSCSI, NFS** (+ HA LINSTOR controller)                      | Kubernetes CSI (RWO block, RWX via NFS/CSI)                                  | XCP-ng Storage Repository (SR) for Xen VMs      |
+| **HA Orchestration**          | **DRBD Reactor** (`systemd` overrides + DRBD quorum; no Corosync)                    | Kubernetes scheduler + Piraeus HA Controller                                 | XAPI + LINSTOR/DRBD quorum                      |
+| **Deployment Automation**     | **LINBIT Deployment Tool `1.0.2`** (SSH + bundled `ansible-core`) or manual packages | GitOps / Helm / `talm` / Sidero Omni                                         | `xo-cli` / Xen Orchestra                        |
 
 ## 3. Verified Failure Modes & Operational Guardrails
 
@@ -57,11 +57,11 @@ While our existing Lane 4 notes cover **LINSTOR/Piraeus CSI inside Kubernetes** 
 
 ## References
 
-1. [LINBIT Blog — *Meeting Your HA, DR, & SDS Goals with LINBIT Software* (Aug 31, 2026)](https://linbit.com/blog/meeting-your-ha-dr-sds-goals-with-linbit-software/)
-2. [LINBIT Blog — *Create a Highly Available iSCSI Target Using a LINSTOR Gateway Cluster* (`v2.0.0` port `8337` changelog, Feb 16, 2026)](https://linbit.com/blog/create-a-highly-available-iscsi-target-using-linstor-gateway/)
-3. [LINBIT Blog — *Highly Available NFS for Proxmox With LINSTOR Gateway* (`nfs-server.service` disable & `--resource-group`, Feb 16, 2026)](https://linbit.com/blog/highly-available-nfs-for-proxmox-with-linstor-gateway/)
+1. [LINBIT Blog — _Meeting Your HA, DR, & SDS Goals with LINBIT Software_ (Aug 31, 2026)](https://linbit.com/blog/meeting-your-ha-dr-sds-goals-with-linbit-software/)
+2. [LINBIT Blog — _Create a Highly Available iSCSI Target Using a LINSTOR Gateway Cluster_ (`v2.0.0` port `8337` changelog, Feb 16, 2026)](https://linbit.com/blog/create-a-highly-available-iscsi-target-using-linstor-gateway/)
+3. [LINBIT Blog — _Highly Available NFS for Proxmox With LINSTOR Gateway_ (`nfs-server.service` disable & `--resource-group`, Feb 16, 2026)](https://linbit.com/blog/highly-available-nfs-for-proxmox-with-linstor-gateway/)
 4. [GitHub — `LINBIT/linstor-gateway` (`check-health`, HA iSCSI/NFS/NVMe-oF)](https://github.com/LINBIT/linstor-gateway)
-5. [LINBIT Blog — *High Availability with DRBD Reactor & Promoter* (`systemd` overrides, DRBD quorum, `ocf.ra@`, HA LINSTOR controller)](https://linbit.com/blog/drbd-reactor-promoter/)
-6. [LINBIT Community — *Release Announcements* (`drbd-reactor v1.11.0-rc.1`, `linstor-proxmox v8.2.0-rc.1`, `WinDRBD 1.2.7`, Feb 2026)](https://forums.linbit.com/c/release-announcements/9?page=1)
-7. [LINBIT Community — *LINBIT Deployment Tool 1.0 release* (Jun 15, 2026)](https://forums.linbit.com/t/linbit-deployment-tool-1-0-release/1228)
-8. [LINBIT Community — *LINBIT Deployment Tool — Release 1.0.2* (Backup encryption master passphrase, Jun 23, 2026)](https://forums.linbit.com/t/linbit-deployment-tool-release-1-0-2/1231)
+5. [LINBIT Blog — _High Availability with DRBD Reactor & Promoter_ (`systemd` overrides, DRBD quorum, `ocf.ra@`, HA LINSTOR controller)](https://linbit.com/blog/drbd-reactor-promoter/)
+6. [LINBIT Community — _Release Announcements_ (`drbd-reactor v1.11.0-rc.1`, `linstor-proxmox v8.2.0-rc.1`, `WinDRBD 1.2.7`, Feb 2026)](https://forums.linbit.com/c/release-announcements/9?page=1)
+7. [LINBIT Community — _LINBIT Deployment Tool 1.0 release_ (Jun 15, 2026)](https://forums.linbit.com/t/linbit-deployment-tool-1-0-release/1228)
+8. [LINBIT Community — _LINBIT Deployment Tool — Release 1.0.2_ (Backup encryption master passphrase, Jun 23, 2026)](https://forums.linbit.com/t/linbit-deployment-tool-release-1-0-2/1231)

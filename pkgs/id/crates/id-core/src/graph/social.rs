@@ -146,11 +146,11 @@ pub(super) const fn entry_cost(object: &SocialObject) -> usize {
 /// The authorized objects by ID, and each one's authorized children
 /// in [`ref_order_key`] order. Unauthorized objects take no part; a
 /// repeated listing of one ID keeps the first.
-pub(super) fn authorized_index<'a>(
-    objects: &'a [SocialObject],
+pub(super) fn authorized_index(
+    objects: &[SocialObject],
     authorized: impl Fn(&SocialObject) -> bool,
 ) -> (
-    HashMap<ObjectRef, &'a SocialObject>,
+    HashMap<ObjectRef, &SocialObject>,
     HashMap<ObjectRef, Vec<ObjectRef>>,
 ) {
     let mut by_id: HashMap<ObjectRef, &SocialObject> = HashMap::new();
@@ -537,12 +537,20 @@ impl FeedLedger {
             })
     }
 
+    // Cursor position is the lexicographic pair (last_projection_seq,
+    // last_entry_id) by design: the tie-break compares the entry's id
+    // against the cursor's recorded `last_entry_id` (the cursor has no
+    // `entry_id` field).
+    #[allow(clippy::suspicious_operation_groupings)]
     fn after(entry: &FeedEntry, cursor: &FeedCursor) -> bool {
         entry.last_projection_seq > cursor.last_projection_seq
             || (entry.last_projection_seq == cursor.last_projection_seq
                 && entry.entry_id > cursor.last_entry_id)
     }
 
+    // Same deliberate cursor tie-break as `after`: the entry's id is
+    // compared against the cursor's `last_entry_id` by design.
+    #[allow(clippy::suspicious_operation_groupings)]
     fn is_before_frontier(entry: &FeedEntry, cursor: &FeedCursor) -> bool {
         entry.last_projection_seq < cursor.last_projection_seq
             || (entry.last_projection_seq == cursor.last_projection_seq

@@ -36,13 +36,13 @@ off-path packet forwarding attacks.
 - **IANA Registry**: `TLS RRC Message Types` (Registration Policy: Expert
   Review):
 
-| Value | Name | DTLS-Only | Recommended |
-| --- | --- | --- | --- |
-| 0 | `path_challenge` | Y | Y |
-| 1 | `path_response` | Y | Y |
-| 2 | `path_drop` | Y | Y |
-| 3-253 | Unassigned | - | - |
-| 254-255 | Private Use | - | - |
+| Value   | Name             | DTLS-Only | Recommended |
+| ------- | ---------------- | --------- | ----------- |
+| 0       | `path_challenge` | Y         | Y           |
+| 1       | `path_response`  | Y         | Y           |
+| 2       | `path_drop`      | Y         | Y           |
+| 3-253   | Unassigned       | -         | -           |
+| 254-255 | Private Use      | -         | -           |
 
 - **Cookie Format**: Every RRC message carries an 8-byte (`uint64`) `Cookie`
   generated with a cryptographically secure pseudorandom number generator
@@ -53,10 +53,12 @@ off-path packet forwarding attacks.
 ## 4. Path Validation Procedures (Section 5)
 
 ### 4.1 Anti-Amplification Limit
+
 Until a newly observed peer address is validated, a sender MUST NOT transmit
 more than **3x** the number of bytes received from that unvalidated address.
 
 ### 4.2 Basic RRC (Section 5.1)
+
 1. Upon observing authenticated traffic from a new peer address, send a
    `path_challenge` containing a fresh 64-bit `Cookie` to the new address.
 2. Start validation timer `T` (`3 * RTT` if RTT is known, otherwise `1s`).
@@ -64,8 +66,10 @@ more than **3x** the number of bytes received from that unvalidated address.
    `path_response` carrying the exact `Cookie` from the challenged address.
 
 ### 4.3 Enhanced RRC (Section 5.2)
+
 Defeats off-path packet forwarding races where an attacker forwards legitimate
 packets from a spoofed source address:
+
 1. First probe the **old** peer address with `path_challenge` and timer `T`.
 2. If a valid `path_response` arrives from the old path, retain the old
    address binding and discard the migration attempt.
@@ -73,6 +77,7 @@ packets from a spoofed source address:
    path, fall back to Basic RRC against the new address.
 
 ### 4.4 Pacing, PMTU, and Responder Rules
+
 - **Backup Challenges**: Re-transmissions are paced at 1 per RTT, bounded by
   the 3x anti-amplification limit.
 - **PMTU Probing**: Optional DTLS record padding may be applied to RRC

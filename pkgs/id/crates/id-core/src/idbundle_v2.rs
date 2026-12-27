@@ -1151,7 +1151,10 @@ mod serde_deny_unknown_fields_tests {
             .unwrap()
             .insert("injected".to_owned(), serde_json::json!(true));
         let entry_err = serde_json::from_value::<NodeBackupManifestEntry>(entry_val).unwrap_err();
-        assert!(entry_err.to_string().contains("unknown field"), "{entry_err}");
+        assert!(
+            entry_err.to_string().contains("unknown field"),
+            "{entry_err}"
+        );
 
         let manifest = NodeBackupManifest::build(
             "node-1",
@@ -1172,8 +1175,7 @@ mod serde_deny_unknown_fields_tests {
             .as_object_mut()
             .unwrap()
             .insert("injected".to_owned(), serde_json::json!(true));
-        let manifest_err =
-            serde_json::from_value::<NodeBackupManifest>(manifest_val).unwrap_err();
+        let manifest_err = serde_json::from_value::<NodeBackupManifest>(manifest_val).unwrap_err();
         assert!(
             manifest_err.to_string().contains("unknown field"),
             "{manifest_err}"

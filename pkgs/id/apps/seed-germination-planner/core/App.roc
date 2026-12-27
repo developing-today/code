@@ -58,7 +58,7 @@ ShiftResult : { ok : Bool, value : Recurrence.Date }
 
 title = "Seed Germination Planner"
 app_id = "seed-germination-planner"
-help = "plan LAST-FROST WEEKS GERMINATION-DAYS MATURITY-DAYS SEEDS VIABILITY AGE (e.g. plan 2026-04-15 8 7 65 50 85 2). challenge: 3 rounds, 6 moves each, seed budgets 60/110/220; plan/example/more-seeds/fresh/earlier/hasten/hint count as moves, hint costs 15 pts, premature next costs 10 pts and a move; unpaid penalties become debt repaid from the next bank and kept across reset/retry. Bank 100/150/200 minus 10 per extra move (min 25); win at 200+ (S 400+, A 300+, B 200+, C 125+, D 75+, E 25+, F under 25). Aliases (any case): start, bank, clue, more. reset keeps your plan and forfeits the challenge."
+help = "plan LAST-FROST WEEKS GERMINATION-DAYS MATURITY-DAYS SEEDS VIABILITY AGE (e.g. plan 2026-04-15 8 7 65 50 85 2). challenge: 3 rounds, 6 moves each, seed budgets 60/110/220; plan/example/more-seeds/fresh/earlier/hasten/hint count as moves, hint costs 15 pts, premature next costs 10 pts and a move; unpaid penalties become debt repaid from the next bank and kept across reset/retry, and hint/premature next are refused once debt reaches 60+ pts until a bank repays it. Bank 100/150/200 minus 10 per extra move (min 25); win by banking round 3 at 200+ (S 400+, A 300+, B 200+, C 125+, D 75+, E 25+, F under 25). A win rotates the next run to the next goal variant, a loss eases it toward the legacy variant, however the finished run is cleared. Aliases (any case): start, play, bank, clue, more, sow. reset keeps your plan and forfeits the challenge; resetting a live run at score 0 adds 10 pts of debt per move already spent, so wasted moves cannot be laundered."
 
 ## Seed 0 is the legacy goal set; seeds 1 and 2 (mod 3) tighten
 ## different clauses, so a memorised tray sequence is not enough.
@@ -96,71 +96,73 @@ view : Model -> Str
 view = |model| layout(model, 80, 24)
 
 ## Verbatim, state-aware button row: every label is an exact
-## arg-less command the update accepts in this phase (no dead
-## challenge/next/adjust buttons), so the deck, text box and
-## terminal all agree. Panel labels below are the same strings.
-button_row : Model -> Str
-button_row = |model| {
-    if model.challenge_done {
-        "Buttons: [challenge] [example] [help] [reset]"
-    } else if model.challenge_round > 0 and !model.planned {
-        "Buttons: [example] [hint] [next] [help] [reset]"
-    } else if model.challenge_round > 0 {
-        "Buttons: [example] [more-seeds] [fresh] [earlier] [hasten] [hint] [next] [help] [reset]"
-    } else if model.planned {
-        "Buttons: [challenge] [example] [more-seeds] [fresh] [earlier] [hasten] [help] [reset]"
+## arg-less command the update accepts in this state, so the deck,
+## text box and terminal all agree. Tray buttons at their cap or
+## over the seed budget, a hint/premature next refused at the debt
+## cap, and every move button once the sixth move has met the
+## target are omitted rather than listed dead. Panel labels below
+## are the same strings, built from the same verb list.
+adjust_legal : Model, Str -> Bool
+adjust_legal = |model, verb| {
+    if !model.planned {
+        Bool.False
+    } else if in_challenge(model) and model.challenge_round_attempts >= 6 and target_met(model) {
+        Bool.False
+    } else if verb == "more-seeds" and in_challenge(model) and model.seed_count + 50 > seed_budget(model.challenge_round) {
+        Bool.False
+    } else if verb == "more-seeds" and model.seed_count + 50 > 100000 {
+        Bool.False
+    } else if verb == "fresh" and model.viability_percent >= 100 and model.age_years == 0 {
+        Bool.False
+    } else if verb == "earlier" and model.indoor_weeks + 2 > 52 {
+        Bool.False
+    } else if verb == "hasten" and in_challenge(model) and model.maturity_days <= 55 {
+        Bool.False
+    } else if verb == "hasten" and model.maturity_days == 0 {
+        Bool.False
     } else {
-        "Buttons: [challenge] [example] [help]"
+        Bool.True
     }
 }
 
+hint_legal : Model -> Bool
+hint_legal = |model| in_challenge(model) and model.challenge_round_attempts < 6 and !(model.challenge_score < 15 and model.challenge_debt >= 60)
+
+next_legal : Model -> Bool
+next_legal = |model| in_challenge(model) and (target_met(model) or !(model.challenge_score < 10 and model.challenge_debt >= 60))
+
+example_legal : Model -> Bool
+example_legal = |model| !(in_challenge(model) and model.challenge_round_attempts >= 6 and target_met(model))
+
+button_verbs : Model -> List(Str)
+button_verbs = |model| {
+    if model.challenge_done {
+        ["challenge", "example", "help", "reset"]
+    } else if model.challenge_round > 0 and !model.planned {
+        with_example = if example_legal(model) { ["example"] } else { [] }
+        with_hint = if hint_legal(model) { List.append(with_example, "hint") } else { with_example }
+        with_next = if next_legal(model) { List.append(with_hint, "next") } else { with_hint }
+        List.concat(with_next, ["help", "reset"])
+    } else if model.challenge_round > 0 {
+        tray = List.keep_if(["more-seeds", "fresh", "earlier", "hasten"], |verb| adjust_legal(model, verb))
+        with_example = if example_legal(model) { List.concat(["example"], tray) } else { tray }
+        with_hint = if hint_legal(model) { List.append(with_example, "hint") } else { with_example }
+        with_next = if next_legal(model) { List.append(with_hint, "next") } else { with_hint }
+        List.concat(with_next, ["help", "reset"])
+    } else if model.planned {
+        tray = List.keep_if(["more-seeds", "fresh", "earlier", "hasten"], |verb| adjust_legal(model, verb))
+        List.concat(List.concat(["challenge", "example"], tray), ["help", "reset"])
+    } else {
+        ["challenge", "example", "help"]
+    }
+}
+
+button_row : Model -> Str
+button_row = |model| "Buttons: ${Str.join_with(List.map(button_verbs(model), |verb| "[${verb}]"), " ")}"
+
 layout : Model, U64, U64 -> Str
 layout = |model, _width, _height| {
-    buttons = if model.challenge_done {
-        [
-            { id: "challenge", action: "challenge", label: "challenge" },
-            { id: "example", action: "example", label: "example" },
-            { id: "help", action: "help", label: "help" },
-            { id: "reset", action: "reset", label: "reset" },
-        ]
-    } else if model.challenge_round > 0 and !model.planned {
-        [
-            { id: "example", action: "example", label: "example" },
-            { id: "hint", action: "hint", label: "hint" },
-            { id: "next", action: "next", label: "next" },
-            { id: "help", action: "help", label: "help" },
-            { id: "reset", action: "reset", label: "reset" },
-        ]
-    } else if model.challenge_round > 0 {
-        [
-            { id: "example", action: "example", label: "example" },
-            { id: "more-seeds", action: "more-seeds", label: "more-seeds" },
-            { id: "fresh", action: "fresh", label: "fresh" },
-            { id: "earlier", action: "earlier", label: "earlier" },
-            { id: "hasten", action: "hasten", label: "hasten" },
-            { id: "hint", action: "hint", label: "hint" },
-            { id: "next", action: "next", label: "next" },
-            { id: "help", action: "help", label: "help" },
-            { id: "reset", action: "reset", label: "reset" },
-        ]
-    } else if model.planned {
-        [
-            { id: "challenge", action: "challenge", label: "challenge" },
-            { id: "example", action: "example", label: "example" },
-            { id: "more-seeds", action: "more-seeds", label: "more-seeds" },
-            { id: "fresh", action: "fresh", label: "fresh" },
-            { id: "earlier", action: "earlier", label: "earlier" },
-            { id: "hasten", action: "hasten", label: "hasten" },
-            { id: "help", action: "help", label: "help" },
-            { id: "reset", action: "reset", label: "reset" },
-        ]
-    } else {
-        [
-            { id: "challenge", action: "challenge", label: "challenge" },
-            { id: "example", action: "example", label: "example" },
-            { id: "help", action: "help", label: "help" },
-        ]
-    }
+    buttons = List.map(button_verbs(model), |verb| { id: verb, action: verb, label: verb })
     data = panel(model)
     Panel.render({ ..data, lines: List.append(data.lines, button_row(model)) }, buttons)
 }
@@ -193,7 +195,7 @@ challenge_lines = |model| {
     if model.challenge_round == 0 {
         []
     } else if model.challenge_done {
-        verdict = if model.challenge_score >= 200 { "You win! Type challenge to play again, or reset." } else { "You lose this time. Type challenge to retry." }
+        verdict = if run_won(model) { "You win! Type challenge to play again, or reset." } else { "You lose this time. Type challenge to retry." }
         [
             "Challenge complete: score ${model.challenge_score.to_str()} pts, grade ${grade_text(model.challenge_score)}",
             "DANGER: unpaid penalty debt ${model.challenge_debt.to_str()} pts is repaid from the next bank, even after reset/retry.",
@@ -325,6 +327,20 @@ grade_text = |score| {
     else { "F" }
 }
 
+## A win is banking round 3 at 200+, not merely holding 200+ pts:
+## banking two rounds then running out of moves in round 3 leaves
+## a B-grade score on a lost run, and the verdict must say so.
+run_won : Model -> Bool
+run_won = |model| model.challenge_done and model.challenge_round == 3 and model.challenge_score >= 200 and target_met({ ..model, challenge_done: Bool.False })
+
+## The next run is never an identical replay: a win rotates to the
+## next goal variant, a loss eases one step toward the legacy
+## variant 0. Applied however a finished run is cleared (retry,
+## reset, or editing the tray), exactly once, so the rotation
+## cannot be laundered; deliberate losses still carry their debt.
+rotated_variant : Model -> U64
+rotated_variant = |model| if run_won(model) { (model.seed_variant + 1) % 3 } else if model.seed_variant > 0 { model.seed_variant - 1 } else { 0 }
+
 ## Penalties are never floored away: what the score cannot pay
 ## becomes debt, repaid from the next bank and kept across
 ## reset/retry, so hint/premature-next farming cannot go free.
@@ -364,18 +380,29 @@ update = |model, _process_id, raw| match Commands.read(raw, 160) {
 }
 
 ## Reset forfeits any challenge run but preserves the plan (setup)
-## and any penalty debt, so it can never bank, refund or erase a
-## score/debt that still counts.
+## and any penalty debt, so it can never bank or refund a score.
+## Resetting a live run at score 0 also converts the moves already
+## spent this round into debt at 10 pts each (the same rate the
+## bank would have deducted), so hint/premature-next information
+## and wasted moves cannot be laundered into a full-price retry;
+## a live run holding a banked score already forfeits that score.
+## Resetting a finished run rotates the variant for the next run.
 reset_model : Model -> Model
 reset_model = |model| {
-    ..model,
-    challenge_round: 0,
-    challenge_score: 0,
-    challenge_attempts: 0,
-    challenge_round_attempts: 0,
-    challenge_done: Bool.False,
-    ok: Bool.True,
-    message: if model.planned { "Reset: challenge forfeited, plan kept, debt ${model.challenge_debt.to_str()} pts kept. Type challenge for a fresh tray, or plan to change it." } else { "Reset: nothing to clear, debt ${model.challenge_debt.to_str()} pts kept. Type example or challenge." },
+    forfeit_debt = if in_challenge(model) and model.challenge_score == 0 { model.challenge_debt + model.challenge_round_attempts * 10 } else { model.challenge_debt }
+    capped_debt = if forfeit_debt > 90 { 90 } else { forfeit_debt }
+    {
+        ..model,
+        challenge_round: 0,
+        challenge_score: 0,
+        challenge_attempts: 0,
+        challenge_round_attempts: 0,
+        challenge_done: Bool.False,
+        challenge_debt: capped_debt,
+        seed_variant: if model.challenge_done { rotated_variant(model) } else { model.seed_variant },
+        ok: Bool.True,
+        message: if model.planned { "Reset: challenge forfeited, plan kept, debt ${capped_debt.to_str()} pts kept. Type challenge for a fresh tray, or plan to change it." } else { "Reset: nothing to clear, debt ${capped_debt.to_str()} pts kept. Type example or challenge." },
+    }
 }
 
 example : Model -> Model
@@ -406,11 +433,11 @@ start_challenge = |model| {
             challenge_round_attempts: 0,
             challenge_done: Bool.False,
             challenge_debt: model.challenge_debt,
-            seed_variant: model.seed_variant,
+            seed_variant: if model.challenge_done { rotated_variant(model) } else { model.seed_variant },
             ok: Bool.True,
             message: "",
         }
-        { ..fresh, message: "Challenge round 1/3, fresh tray. GOAL: ${goal_text(fresh)}. DANGER: 6 moves this round; debt ${fresh.challenge_debt.to_str()} pts repaid from the first bank. Press example or enter a plan." }
+        { ..fresh, message: "Challenge round 1/3, fresh tray (goal variant ${fresh.seed_variant.to_str()}). GOAL: ${goal_text(fresh)}. DANGER: 6 moves this round; debt ${fresh.challenge_debt.to_str()} pts repaid from the first bank. Press example or enter a plan." }
     }
 }
 
@@ -450,6 +477,8 @@ next_round = |model| {
         Commands.fail(model, "No challenge yet. Type challenge to start round 1. State unchanged.")
     } else if model.challenge_done {
         { ..model, ok: Bool.True, message: "Challenge complete: grade ${grade_text(model.challenge_score)}. Type challenge to retry, or reset (keeps plan)." }
+    } else if !target_met(model) and model.challenge_score < 10 and model.challenge_debt >= 60 {
+        Commands.fail(model, "DANGER: penalty debt is capped at 60+ pts until a bank repays it; premature next refused. Make a tray move instead. State unchanged, no move spent.")
     } else if !target_met(model) {
         missing = if model.planned { missing_text(model) } else { "no tray yet - press example or enter a plan; " }
         spent_base = charge_points(model, 10)
@@ -558,7 +587,8 @@ adjust = |model, verb| {
                 challenge_attempts: if in_challenge(model) { model.challenge_attempts + 1 } else if model.challenge_done { 0 } else { model.challenge_attempts },
                 challenge_round_attempts: if in_challenge(model) { model.challenge_round_attempts + 1 } else if model.challenge_done { 0 } else { model.challenge_round_attempts },
                 challenge_done: if model.challenge_done { Bool.False } else { model.challenge_done },
-                message: if model.challenge_done { "Tray adjusted (${verb}); finished challenge cleared, debt ${model.challenge_debt.to_str()} pts kept." } else { "Tray adjusted (${verb})." },
+                seed_variant: if model.challenge_done { rotated_variant(model) } else { model.seed_variant },
+                message: if model.challenge_done { "Tray adjusted (${verb}); finished challenge cleared, debt ${model.challenge_debt.to_str()} pts kept, next run uses goal variant ${rotated_variant(model).to_str()}." } else { "Tray adjusted (${verb})." },
                 ok: Bool.True,
             })
         }
@@ -633,8 +663,8 @@ apply = |model, words| {
                     challenge_round_attempts: if in_challenge(model) { model.challenge_round_attempts + 1 } else if model.challenge_done { 0 } else { model.challenge_round_attempts },
                     challenge_done: if model.challenge_done { Bool.False } else { model.challenge_done },
                     challenge_debt: model.challenge_debt,
-                    seed_variant: model.seed_variant,
-                    message: if model.challenge_done { "Finished challenge cleared by the new plan; debt ${model.challenge_debt.to_str()} pts kept. Current viability is the packet's estimated germination rate at its recorded age." } else { "Current viability is the packet's estimated germination rate at its recorded age." },
+                    seed_variant: if model.challenge_done { rotated_variant(model) } else { model.seed_variant },
+                    message: if model.challenge_done { "Finished challenge cleared by the new plan; debt ${model.challenge_debt.to_str()} pts kept, next run uses goal variant ${rotated_variant(model).to_str()}. Current viability is the packet's estimated germination rate at its recorded age." } else { "Current viability is the packet's estimated germination rate at its recorded age." },
                     ok: Bool.True,
                 })
             }
@@ -786,10 +816,14 @@ snapshot = |model| {
 ## score 0, variant is 0-2; at most 6 moves in the current round and
 ## total attempts fit the rounds played; a surviving 6-move round
 ## must have met its target; rounds 2-3 always carry a tray; a tray
-## in round 1 cost at least one move; an early finish is an
-## out-of-moves loss; a score past the pre-final cap (250) must sit
-## on a tray that actually meets round 3. A round-0 suffix carries
-## only debt/variant. Forged grades/scores fall back to idle.
+## in round 1 cost at least one move; a live round 2/3 tray with no
+## moves spent this round is the tray carried over from banking the
+## previous round, so it must meet that round's target; an early
+## finish is an out-of-moves loss, except a finished round 3 with
+## moves to spare, which banked the final round and so must sit on
+## a tray meeting round 3 (as must any score past the pre-final
+## cap of 250). A round-0 suffix carries only debt/variant. Forged
+## grades/scores fall back to idle.
 plausible_challenge : Model -> Bool
 plausible_challenge = |model| {
     score_cap = if model.challenge_done and model.challenge_round == 3 { 450 } else if model.challenge_round <= 1 { 0 } else if model.challenge_round == 2 { 100 } else { 250 }
@@ -800,8 +834,9 @@ plausible_challenge = |model| {
     attempts_ok = model.challenge_round == 0 or (model.challenge_round_attempts <= 6 and model.challenge_attempts >= (model.challenge_round - 1) + model.challenge_round_attempts and model.challenge_attempts <= (model.challenge_round - 1) * 6 + model.challenge_round_attempts)
     tray_ok = (model.challenge_round <= 1 or model.planned) and (!model.planned or model.challenge_round != 1 or model.challenge_round_attempts >= 1)
     tray_meets = target_met({ ..model, challenge_done: Bool.False })
-    finish_ok = (!model.challenge_done or model.challenge_round == 3 or model.challenge_round_attempts >= 6) and (!model.challenge_done or model.challenge_score < 200 or model.planned) and (model.challenge_score <= 250 or tray_meets) and (model.challenge_done or model.challenge_round_attempts < 6 or tray_meets)
-    round_ok and score_ok and debt_ok and attempts_ok and tray_ok and finish_ok
+    carried_ok = (model.challenge_round != 2 or model.challenge_round_attempts > 0 or target_met({ ..model, challenge_round: 1, challenge_done: Bool.False })) and (model.challenge_round != 3 or model.challenge_round_attempts > 0 or model.challenge_done or target_met({ ..model, challenge_round: 2, challenge_done: Bool.False }))
+    finish_ok = (!model.challenge_done or model.challenge_round == 3 or model.challenge_round_attempts >= 6) and (!model.challenge_done or model.challenge_score < 200 or model.planned) and (model.challenge_score <= 250 or tray_meets) and (model.challenge_done or model.challenge_round_attempts < 6 or tray_meets) and (!model.challenge_done or model.challenge_round != 3 or model.challenge_round_attempts >= 6 or tray_meets)
+    round_ok and score_ok and debt_ok and attempts_ok and tray_ok and carried_ok and finish_ok
 }
 
 with_challenge_fields : Model, List(Str), U64 -> Model
@@ -1046,7 +1081,7 @@ expect snapshot(restore(snapshot(challenge_won))) == snapshot(challenge_won)
 ## Second pass: state-aware verbatim buttons in every phase, with
 ## GOAL and DANGER lines while a round is live.
 expect Str.contains(stdio_view(fixture), "Buttons: [challenge] [example] [more-seeds] [fresh] [earlier] [hasten] [help] [reset]")
-expect Str.contains(stdio_view(btn_tray), "Buttons: [example] [more-seeds] [fresh] [earlier] [hasten] [hint] [next] [help] [reset]")
+expect Str.contains(stdio_view(btn_tray), "Buttons: [example] [fresh] [earlier] [hasten] [hint] [next] [help] [reset]")
 expect Str.contains(stdio_view(btn_won), "Buttons: [challenge] [example] [help] [reset]")
 expect Str.contains(stdio_view(challenge_start), "GOAL: 40+ seedlings")
 expect Str.contains(stdio_view(challenge_start), "DANGER: 6 moves this round")
@@ -1072,15 +1107,17 @@ d_lose6 = update(d_lose5, 1, "plan 2026-04-15 2 7 65 10 40 5")
 expect d_lose6.challenge_done
 expect grade_text(d_lose6.challenge_score) == "D"
 
-## Debt survives reset, retry and snapshot/restore; hints are
+## Debt survives reset, retry and snapshot/restore, and resetting
+## the hinted live run adds 10 pts for the move spent (15 + 10 =
+## 25, so the retry nets the same 75 as continuing); hints are
 ## refused once debt hits the cap until a bank repays it.
 hinted_reset = update(hinted, 1, "reset")
-expect hinted_reset.challenge_debt == 15
-expect snapshot(hinted_reset) == "challenge 0 0 0 0 0 15 0"
-expect restore(snapshot(hinted_reset)).challenge_debt == 15
+expect hinted_reset.challenge_debt == 25
+expect snapshot(hinted_reset) == "challenge 0 0 0 0 0 25 0"
+expect restore(snapshot(hinted_reset)).challenge_debt == 25
 debt_retry = update(hinted_reset, 1, "challenge")
-expect debt_retry.challenge_debt == 15
-expect update(update(debt_retry, 1, "example"), 1, "next").challenge_score == 85
+expect debt_retry.challenge_debt == 25
+expect update(update(debt_retry, 1, "example"), 1, "next").challenge_score == 75
 expect spam6.challenge_debt == 60
 spam_retry = update(spam6, 1, "challenge")
 expect spam_retry.challenge_debt == 60
@@ -1144,7 +1181,7 @@ expect snapshot(restore(snapshot(v2_won))) == snapshot(v2_won)
 ## kept), so a winning score can never be snapshotted over a
 ## tray that did not earn it.
 expect update(challenge_won, 1, "example").challenge_round == 0
-expect snapshot(update(challenge_won, 1, "example")) == "plan 2026-04-15 8 7 65 50 85 2"
+expect snapshot(update(challenge_won, 1, "example")) == "plan 2026-04-15 8 7 65 50 85 2 challenge 0 0 0 0 0 0 1"
 expect update(btn_won, 1, "fresh").challenge_round == 0
 
 ## Forged snapshots past the reachable-state bounds fall to idle:
@@ -1158,3 +1195,82 @@ expect snapshot(restore("plan 2026-04-15 8 7 65 50 85 2 challenge 2 100 7 0 0"))
 expect snapshot(restore("plan 2026-04-15 8 7 65 50 85 2 challenge 2 100 1 0 0 15 0")) == ""
 expect snapshot(restore("challenge 1 0 0 0 0 0 3")) == ""
 expect snapshot(restore("challenge 0 0 0 0 0 15 0")) == "challenge 0 0 0 0 0 15 0"
+
+## Third pass: no dead buttons. A tray button at its cap or over
+## the seed budget is omitted (btn_tray above omits more-seeds),
+## as are hint/next at the debt cap and every move button once
+## the sixth move has met the target.
+freshest = update(init(0), 1, "plan 2026-04-15 8 7 65 50 100 0")
+expect Str.contains(stdio_view(freshest), "Buttons: [challenge] [example] [more-seeds] [earlier] [hasten] [help] [reset]")
+expect Str.contains(stdio_view(spam_retry), "Buttons: [example] [help] [reset]")
+ex_met1 = update(challenge_start, 1, "example")
+ex_met2 = update(ex_met1, 1, "earlier")
+ex_met3 = update(ex_met2, 1, "earlier")
+ex_met4 = update(ex_met3, 1, "earlier")
+ex_met5 = update(ex_met4, 1, "earlier")
+ex_met6 = update(ex_met5, 1, "earlier")
+expect ex_met6.challenge_round_attempts == 6
+expect target_met(ex_met6)
+expect Str.contains(stdio_view(ex_met6), "Buttons: [next] [help] [reset]")
+expect !update(ex_met6, 1, "hint").ok
+expect snapshot(update(ex_met6, 1, "example")) == snapshot(ex_met6)
+expect update(ex_met6, 1, "next").challenge_round == 2
+
+## Premature next is refused at the debt cap, like hint, so the
+## cap cannot be farmed for free penalties.
+expect !update(spam_retry, 1, "next").ok
+expect update(spam_retry, 1, "next").challenge_attempts == 0
+expect update(spam_retry, 1, "next").challenge_debt == 60
+expect snapshot(update(spam_retry, 1, "next")) == snapshot(spam_retry)
+
+## Resetting a live run at score 0 prices the moves spent at
+## 10 pts each; resetting before any move stays free.
+expect update(weak_plan, 1, "reset").challenge_debt == 10
+expect update(weak5, 1, "reset").challenge_debt == 50
+expect update(challenge_start, 1, "reset").challenge_debt == 0
+expect snapshot(update(challenge_start, 1, "reset")) == ""
+
+## No identical replay: a win rotates the next run to the next
+## goal variant and a loss eases toward legacy, exactly once,
+## however the finished run is cleared.
+won_retry = update(btn_won, 1, "challenge")
+expect won_retry.seed_variant == 1
+expect Str.contains(stdio_view(won_retry), "GOAL: 40+ seedlings, 80%+ viability, 10+ weeks indoors")
+expect !target_met(update(won_retry, 1, "example"))
+won_reset = update(btn_won, 1, "reset")
+expect won_reset.seed_variant == 1
+expect update(won_reset, 1, "challenge").seed_variant == 1
+expect update(btn_won, 1, "fresh").seed_variant == 1
+v2_spam1 = update(v2_start, 1, "next")
+v2_spam2 = update(v2_spam1, 1, "next")
+v2_spam3 = update(v2_spam2, 1, "next")
+v2_spam4 = update(v2_spam3, 1, "next")
+v2_spam5 = update(v2_spam4, 1, "next")
+v2_spam6 = update(v2_spam5, 1, "next")
+expect v2_spam6.challenge_done
+expect v2_spam6.seed_variant == 2
+expect update(v2_spam6, 1, "challenge").seed_variant == 1
+expect update(v2_spam6, 1, "challenge").challenge_debt == 60
+expect update(v2_spam6, 1, "reset").seed_variant == 1
+
+## Banking two rounds then running out of moves in round 3 is a
+## loss with a B-grade score, never a win by score alone.
+r3_weak1 = update(btn_round3, 1, "plan 2026-04-15 2 7 65 10 40 5")
+r3_weak2 = update(r3_weak1, 1, "plan 2026-04-15 2 7 65 10 40 5")
+r3_weak3 = update(r3_weak2, 1, "plan 2026-04-15 2 7 65 10 40 5")
+r3_weak4 = update(r3_weak3, 1, "plan 2026-04-15 2 7 65 10 40 5")
+r3_weak5 = update(r3_weak4, 1, "plan 2026-04-15 2 7 65 10 40 5")
+r3_weak6 = update(r3_weak5, 1, "plan 2026-04-15 2 7 65 10 40 5")
+expect r3_weak6.challenge_done
+expect r3_weak6.challenge_score == 240
+expect !run_won(r3_weak6)
+expect Str.contains(stdio_view(r3_weak6), "Challenge complete: score 240 pts, grade B")
+expect Str.contains(stdio_view(r3_weak6), "You lose this time")
+expect !Str.contains(stdio_view(r3_weak6), "You win!")
+
+## Forged carried trays and early finishes fall to idle, while
+## real carried trays restore byte-identically.
+expect snapshot(restore("plan 2026-04-15 2 7 65 10 40 5 challenge 2 100 1 0 0")) == ""
+expect snapshot(restore("plan 2026-04-15 2 7 65 10 40 5 challenge 3 100 2 0 1")) == ""
+expect snapshot(restore(snapshot(btn_round2))) == snapshot(btn_round2)
+expect snapshot(restore(snapshot(btn_round3))) == snapshot(btn_round3)

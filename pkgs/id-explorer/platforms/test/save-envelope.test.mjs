@@ -655,3 +655,68 @@ test("save-envelope reads opts.migrations strictly once and handles revoked Prox
   assert.equal(valRes.ok, false);
   assert.equal(valRes.code, "system_mismatch");
 });
+
+test("save-envelope rejects unsafe integer stateVersion, currentVersion, and maxEntries immediately without infinite loop (oracle: Contract #4 safe-integer DoS guard)", () => {
+  const unsafeStart = Number.MAX_SAFE_INTEGER + 1; // 9007199254740992 (2**53)
+  const unsafeTarget = Number.MAX_SAFE_INTEGER + 3; // 9007199254740994 (2**53 + 2)
+
+  assert.throws(
+    () =>
+      createSaveEnvelope({
+        systemId: "wasm4",
+        profileId: "wasm4-v1",
+        cartId: "wasm4/unsafe-ver",
+        sha256: SHA_A,
+        stateVersion: unsafeStart,
+        payload: { ok: true },
+      }),
+    /safe integer/i,
+  );
+
+  const unsafeBlob = {
+    schema: SAVE_SCHEMA,
+    systemId: "wasm4",
+    profileId: "wasm4-v1",
+    cartId: "wasm4/unsafe-ver",
+    sha256: SHA_A,
+    stateVersion: unsafeStart,
+    payload: { ok: true },
+  };
+  const valRes = validateSaveEnvelope(unsafeBlob);
+  assert.equal(valRes.ok, false);
+  assert.equal(valRes.code, "invalid_state_version");
+
+  const t0 = performance.now();
+  let calls = 0;
+  const migFromUnsafe = migrateSaveEnvelope(unsafeBlob, {
+    currentVersion: unsafeTarget,
+    migrations: {
+      [String(unsafeStart)]: (p) => {
+        calls += 1;
+        return p;
+      },
+    },
+  });
+  assert.equal(migFromUnsafe.ok, false);
+  assert.equal(migFromUnsafe.code, "invalid_state_version");
+  assert.equal(calls, 0);
+
+  const safeEnv = createSaveEnvelope({
+    systemId: "wasm4",
+    profileId: "wasm4-v1",
+    cartId: "wasm4/safe-ver",
+    sha256: SHA_A,
+    stateVersion: 1,
+    payload: { ok: true },
+  });
+  const migToUnsafe = migrateSaveEnvelope(safeEnv, {
+    currentVersion: unsafeTarget,
+    migrations: {},
+  });
+  const elapsedMs = performance.now() - t0;
+  assert.equal(migToUnsafe.ok, false);
+  assert.equal(migToUnsafe.code, "invalid_target_version");
+  assert.ok(elapsedMs < 100, `safe-integer rejection took too long: ${elapsedMs}ms`);
+
+  assert.throws(() => createMemorySaveStore({ maxEntries: unsafeStart }), RangeError);
+});

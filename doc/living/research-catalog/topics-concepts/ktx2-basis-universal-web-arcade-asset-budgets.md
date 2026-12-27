@@ -23,13 +23,13 @@ Browser and mobile WebGPU/WebGL2 games face two distinct bottlenecks: **network 
 
 ## 2. Mode Comparison: `ETC1S` vs. `UASTC + Zstd` vs. Lossless `PNG`/`WebP`
 
-| Dimension | `ETC1S` (`--encode basis-lz`) | `UASTC` (`--encode uastc --zstd`) | `PNG` / `WebP` (2D / Uncompressed GPU) |
-| :--- | :--- | :--- | :--- |
-| **GPU VRAM (Opaque)** | `~0.5 B/px` (`BC1`/`ETC1`); **`8×` smaller** than `RGBA8` | `~1.0 B/px` (`BC7`/`ASTC 4×4`); **`4×` smaller** than `RGBA8` | `4.0 B/px` (`RGBA8` after browser decode) |
-| **VRAM for `2048×2048` + Mipmaps** | `~2.8 MB` | `~5.6 MB` | `~22 MB` |
-| **Transfer Size** | Smallest (often smaller than JPEG; e.g., `3,017 B` vs `8,077 B` PNG on a `512×512` crate) | Medium (requires `--zstd` supercompression) | Small on wire (`WebP`/indexed `PNG`), zero VRAM savings |
-| **Visual Fidelity** | Visible block artifacts on gradients, normals, crisp edges, and fine text | High fidelity; preserves normal maps, PBR roughness/metallic, hero art, and UI | Lossless (`PNG`) or crisp 2D (`WebP`); zero 4×4 block bleeding |
-| **Best Use Cases** | Base color/albedo with flat areas, ambient occlusion, large 3D environments | Normal maps, metallic-roughness, hero sprites, detailed UI/text | Crisp low-res **pixel art** (`16×16`–`64×64` sprites), bitmap fonts, `< 512×512` 2D atlases |
+| Dimension                          | `ETC1S` (`--encode basis-lz`)                                                             | `UASTC` (`--encode uastc --zstd`)                                              | `PNG` / `WebP` (2D / Uncompressed GPU)                                                      |
+| :--------------------------------- | :---------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------ |
+| **GPU VRAM (Opaque)**              | `~0.5 B/px` (`BC1`/`ETC1`); **`8×` smaller** than `RGBA8`                                 | `~1.0 B/px` (`BC7`/`ASTC 4×4`); **`4×` smaller** than `RGBA8`                  | `4.0 B/px` (`RGBA8` after browser decode)                                                   |
+| **VRAM for `2048×2048` + Mipmaps** | `~2.8 MB`                                                                                 | `~5.6 MB`                                                                      | `~22 MB`                                                                                    |
+| **Transfer Size**                  | Smallest (often smaller than JPEG; e.g., `3,017 B` vs `8,077 B` PNG on a `512×512` crate) | Medium (requires `--zstd` supercompression)                                    | Small on wire (`WebP`/indexed `PNG`), zero VRAM savings                                     |
+| **Visual Fidelity**                | Visible block artifacts on gradients, normals, crisp edges, and fine text                 | High fidelity; preserves normal maps, PBR roughness/metallic, hero art, and UI | Lossless (`PNG`) or crisp 2D (`WebP`); zero 4×4 block bleeding                              |
+| **Best Use Cases**                 | Base color/albedo with flat areas, ambient occlusion, large 3D environments               | Normal maps, metallic-roughness, hero sprites, detailed UI/text                | Crisp low-res **pixel art** (`16×16`–`64×64` sprites), bitmap fonts, `< 512×512` 2D atlases |
 
 _Worked 3D Asset Budget Example_: A 3D asset with four `2048×2048` PBR maps consumes **`~90 MB`** of GPU VRAM when shipped as PNG/WebP (`4 × ~22 MB`), versus **`~17 MB`** when encoded as KTX2 (`2 × 2.8 MB` ETC1S color/occlusion + `2 × 5.6 MB` UASTC normal/metal-rough) ([KTX2 Texture Compression Guide, Nov 2026](https://threejsresources.com/guides/ktx2-texture-compression)).
 

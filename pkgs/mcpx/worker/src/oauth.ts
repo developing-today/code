@@ -1,3 +1,5 @@
+import { LAUNCHPAD_CATALOG_SCOPE, LAUNCHPAD_CATALOG_TOOL } from "./launchpad-mcp";
+
 // OAuth 2.1 authorization-server front for the mcpx
 // Worker (#13657). Hosted MCP clients (Claude, ChatGPT) connect to
 // https://mcpx.security.cab/mcp from their own servers, so they
@@ -17,7 +19,10 @@
 // tokens and refresh tokens are stored under the SHA-256 of the
 // presented value, never in the clear.
 
+import { exchangeManagedClient, readManagedEnabledTokenForm, type PmManagedAuthorityBinding } from "./managed-mcp";
+
 export interface OAuthEnv {
+  PM_MANAGED_AUTHORITY?: PmManagedAuthorityBinding;
   OAUTH_KV: KVNamespace;
   // Audience (AUD) of the Access application scoped to /authorize.
   ACCESS_AUD: string;
@@ -37,6 +42,7 @@ export const SCOPES_SUPPORTED = [
   "fleet:test",
   "fleet:pr:write",
   "fleet:pr:merge",
+  LAUNCHPAD_CATALOG_SCOPE,
 ] as const;
 export const OWNER_EMAIL = "drewrypope@gmail.com";
 
@@ -75,6 +81,8 @@ interface PendingRecord {
 }
 
 interface CodeRecord {
+  /** Set only by an Access-verified, explicitly approved catalog grant. */
+  launchpad_owner_grant?: true;
   client_id: string;
   redirect_uri: string;
   code_challenge: string;
@@ -91,6 +99,8 @@ interface CodeRecord {
 }
 
 export interface TokenRecord {
+  /** Set only by an Access-verified, explicitly approved catalog grant. */
+  launchpad_owner_grant?: true;
   client_id: string;
   agent_id: string;
   seat: string;
@@ -124,6 +134,8 @@ export interface AgentRecord {
 }
 
 interface BootstrapRecord {
+  /** Set only by an Access-verified, explicitly approved catalog grant. */
+  launchpad_owner_grant?: true;
   client_id: string;
   agent_id: string;
   seat: string;
@@ -317,9 +329,7 @@ function validateRepos(raw: unknown): { ok: true; repos: string[] } | { ok: fals
   return { ok: true, repos: parsed.items };
 }
 
-function validateInstallations(
-  raw: unknown,
-): { ok: true; installations: string[] } | { ok: false; error: string } {
+function validateInstallations(raw: unknown): { ok: true; installations: string[] } | { ok: false; error: string } {
   const parsed = parseListInput(raw);
   if (!parsed.ok) return { ok: false, error: `invalid installations: ${parsed.error}` };
   if (parsed.items.length > 50) return { ok: false, error: "installations list exceeds maximum of 50 entries" };
@@ -333,15 +343,21 @@ function validateInstallations(
 
 function isValidCapability(cap: string): boolean {
   if (cap === "*" || cap === "ns:*" || cap.includes("..")) return false;
-  if (cap === "mcpx:discovery" || cap === "mcpx:bridge:*") return true;
+  if (cap === LAUNCHPAD_CATALOG_TOOL || cap === "mcpx:discovery" || cap === "mcpx:bridge:*") return true;
   if (CAPABILITY_NS_PATTERN.test(cap)) return true;
   if (CAPABILITY_FLEET_PATTERN.test(cap) && cap !== "fleet") return true;
   return false;
 }
 
-function validateCapabilities(
-  raw: unknown,
-): { ok: true; capabilities: string[] } | { ok: false; error: string } {
+function hasLaunchpadGrantPair(scope: string, capabilities: readonly string[]): boolean {
+  return scope.split(/\s+/).includes(LAUNCHPAD_CATALOG_SCOPE) && capabilities.includes(LAUNCHPAD_CATALOG_TOOL);
+}
+
+function hasMismatchedLaunchpadGrant(scope: string, capabilities: readonly string[]): boolean {
+  return scope.split(/\s+/).includes(LAUNCHPAD_CATALOG_SCOPE) !== capabilities.includes(LAUNCHPAD_CATALOG_TOOL);
+}
+
+function validateCapabilities(raw: unknown): { ok: true; capabilities: string[] } | { ok: false; error: string } {
   const parsed = parseListInput(raw);
   if (!parsed.ok) return { ok: false, error: `invalid capabilities: ${parsed.error}` };
   if (parsed.items.length > 100) return { ok: false, error: "capabilities list exceeds maximum of 100 entries" };
@@ -374,9 +390,7 @@ function validateSeat(
   return { ok: true, seat: trimmed };
 }
 
-function validateAgentId(
-  raw: unknown,
-): { ok: true; agent_id: string | undefined } | { ok: false; error: string } {
+function validateAgentId(raw: unknown): { ok: true; agent_id: string | undefined } | { ok: false; error: string } {
   if (raw === null || raw === undefined || raw === "") {
     return { ok: true, agent_id: undefined };
   }
@@ -420,7 +434,7 @@ export function protectedResourceMetadata(): Response {
   });
 }
 
-export function authorizationServerMetadata(): Response {
+export function authorizationServerMetadata(hasManaged = false): Response {
   return json({
     issuer: ISSUER,
     authorization_endpoint: `${ISSUER}/authorize`,
@@ -429,9 +443,9 @@ export function authorizationServerMetadata(): Response {
     revocation_endpoint: `${ISSUER}/revoke`,
     revocation_endpoint_auth_methods_supported: ["none"],
     response_types_supported: ["code"],
-    grant_types_supported: ["authorization_code", "refresh_token"],
+    grant_types_supported: hasManaged ? ["authorization_code", "refresh_token", "client_credentials"] : ["authorization_code", "refresh_token"],
     code_challenge_methods_supported: ["S256"],
-    token_endpoint_auth_methods_supported: ["none"],
+    token_endpoint_auth_methods_supported: hasManaged ? ["none", "client_secret_basic", "client_secret_post"] : ["none"],
     scopes_supported: [...SCOPES_SUPPORTED],
     resource: RESOURCE,
     service_documentation: "https://github.com/developing-today/code/issues/32235",
@@ -624,12 +638,7 @@ function redirectWithParams(redirectUri: string, params: Record<string, string>)
   });
 }
 
-async function burnFamily(
-  env: OAuthEnv,
-  familyId: string,
-  agentId: string | undefined,
-  reason: string,
-): Promise<void> {
+async function burnFamily(env: OAuthEnv, familyId: string, agentId: string | undefined, reason: string): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
   if (familyId) {
     const marker: RevokedMarker = { revoked_at: now, agent_id: agentId, family_id: familyId, reason };
@@ -733,6 +742,9 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   if (!capabilitiesResult.ok) {
     return authorizeErrorPage(400, capabilitiesResult.error);
   }
+  if (hasMismatchedLaunchpadGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
+    return authorizeErrorPage(400, "Launchpad requires both its exact catalog scope and tool capability.");
+  }
   const ttlResult = validateTtlSeconds(params.get("ttl_seconds"), ACCESS_TOKEN_TTL_S, MAX_ACCESS_TOKEN_TTL_S);
   if (!ttlResult.ok) {
     return authorizeErrorPage(400, ttlResult.error);
@@ -762,8 +774,7 @@ export async function authorizeGet(request: Request, env: OAuthEnv): Promise<Res
   const installationsDisplay = pending.installations.length > 0 ? pending.installations.join(", ") : "none";
   const capabilitiesDisplay =
     pending.capabilities.length > 0 ? pending.capabilities.join(", ") : "none (discovery only)";
-  const hasWildcardWarning =
-    pending.capabilities.includes("mcpx:bridge:*") || pending.capabilities.includes("fleet.*");
+  const hasWildcardWarning = pending.capabilities.includes("mcpx:bridge:*") || pending.capabilities.includes("fleet.*");
   const warningHtml = hasWildcardWarning
     ? `<p style="color: #9a3412; font-weight: 600;">Warning: this grant includes wildcard capabilities.</p>`
     : "";
@@ -838,6 +849,7 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
 
   const code = randomToken(32);
   const record: CodeRecord = {
+    ...(hasLaunchpadGrantPair(pending.scope, pending.capabilities) ? { launchpad_owner_grant: true as const } : {}),
     client_id: pending.client_id,
     redirect_uri: pending.redirect_uri,
     code_challenge: pending.code_challenge,
@@ -860,6 +872,8 @@ export async function authorizePost(request: Request, env: OAuthEnv): Promise<Re
 // Token endpoint (F18, F19, F21).
 
 interface TokenGrant {
+  /** Set only by an Access-verified, explicitly approved catalog grant. */
+  launchpad_owner_grant?: true;
   client_id: string;
   agent_id: string;
   seat: string;
@@ -878,6 +892,9 @@ async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Prom
   const accessToken = randomToken(32);
   const refreshToken = randomToken(32);
   const baseFields = {
+    ...(grant.launchpad_owner_grant === true && hasLaunchpadGrantPair(grant.scope, grant.capabilities)
+      ? { launchpad_owner_grant: true as const }
+      : {}),
     client_id: grant.client_id,
     agent_id: grant.agent_id,
     seat: grant.seat,
@@ -922,13 +939,15 @@ async function issueTokens(env: OAuthEnv, grant: TokenGrant, status = 200): Prom
 }
 
 export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Response> {
-  let form: FormData;
+  let form: FormData | null;
   try {
-    form = await request.formData();
+    form = env.PM_MANAGED_AUTHORITY ? await readManagedEnabledTokenForm(request) : await request.formData();
   } catch {
-    return oauthError("invalid_request", "request body must be application/x-www-form-urlencoded");
+    form = null;
   }
+  if (form === null) return oauthError("invalid_request", "request body must be application/x-www-form-urlencoded");
   const grantType = form.get("grant_type");
+  if (grantType === "client_credentials") return exchangeManagedClient(request, form, env.PM_MANAGED_AUTHORITY);
 
   if (grantType === "authorization_code") {
     const code = form.get("code");
@@ -1005,6 +1024,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       capabilities: record.capabilities,
       family_id: record.family_id,
       token_ttl_s: record.token_ttl_s,
+      launchpad_owner_grant: record.launchpad_owner_grant,
     });
   }
 
@@ -1087,6 +1107,7 @@ export async function tokenEndpoint(request: Request, env: OAuthEnv): Promise<Re
       seat: record.seat,
       resource: record.resource,
       scope: nextScope,
+      launchpad_owner_grant: record.launchpad_owner_grant,
       repos: record.repos ?? [],
       installations: record.installations ?? [],
       capabilities: record.capabilities ?? [],
@@ -1127,7 +1148,10 @@ export async function revokeEndpoint(request: Request, env: OAuthEnv): Promise<R
     try {
       form = await request.formData();
     } catch {
-      return oauthError("invalid_request", "request body must be application/x-www-form-urlencoded or application/json");
+      return oauthError(
+        "invalid_request",
+        "request body must be application/x-www-form-urlencoded or application/json",
+      );
     }
     token = form.get("token");
     tokenTypeHint = form.get("token_type_hint");
@@ -1172,10 +1196,7 @@ export async function revokeEndpoint(request: Request, env: OAuthEnv): Promise<R
   return json({ ok: true }, 200, { "cache-control": "no-store" });
 }
 
-export async function logoutEndpoint(
-  request: Request,
-  env: OAuthEnv & { MACHINE_BEARER?: string },
-): Promise<Response> {
+export async function logoutEndpoint(request: Request, env: OAuthEnv & { MACHINE_BEARER?: string }): Promise<Response> {
   // Path 1: Owner Cloudflare Access JWT may revoke a specific agent_id.
   const claims = await verifyAccessAssertion(request, env);
   if (claims) {
@@ -1267,6 +1288,10 @@ export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Pr
   const agentIdResult = validateAgentId(body.agent_id);
   if (!agentIdResult.ok) return oauthError("invalid_request", agentIdResult.error);
 
+  if (hasMismatchedLaunchpadGrant(scopeResult.scope, capabilitiesResult.capabilities)) {
+    return oauthError("invalid_scope", "Launchpad requires both its exact catalog scope and tool capability.");
+  }
+
   const bootTtlResult = validateTtlSeconds(body.ttl_seconds, BOOTSTRAP_DEFAULT_TTL_S, BOOTSTRAP_MAX_TTL_S);
   if (!bootTtlResult.ok) return oauthError("invalid_request", bootTtlResult.error);
 
@@ -1301,6 +1326,7 @@ export async function bootstrapMintEndpoint(request: Request, env: OAuthEnv): Pr
   await env.OAUTH_KV.put(`agent:${agentId}`, JSON.stringify(agentRecord));
 
   const record: BootstrapRecord = {
+    ...(hasLaunchpadGrantPair(scopeResult.scope, capabilitiesResult.capabilities) ? { launchpad_owner_grant: true as const } : {}),
     client_id: clientId,
     agent_id: agentId,
     seat: seatResult.seat,
@@ -1409,8 +1435,12 @@ export async function bootstrapExchangeEndpoint(request: Request, env: OAuthEnv)
       ? body.client_id.trim()
       : record.client_id;
 
+  if (record.launchpad_owner_grant === true && clientId !== record.client_id) {
+    return oauthError("invalid_grant", "client_id does not match the private bootstrap grant");
+  }
   return issueTokens(env, {
     client_id: clientId,
+    launchpad_owner_grant: record.launchpad_owner_grant,
     agent_id: record.agent_id,
     seat: record.seat,
     resource: record.resource,

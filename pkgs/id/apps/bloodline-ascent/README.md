@@ -125,5 +125,13 @@ roc test pkgs/id/apps/bloodline-ascent/game/main.roc
 roc check pkgs/id/apps/bloodline-ascent/program/main.roc
 roc check pkgs/id/apps/bloodline-ascent/web/main.roc
 roc check pkgs/id/apps/bloodline-ascent/stdio/main.roc
+bash pkgs/id/apps/bloodline-ascent/program/build.sh
+bash pkgs/id/apps/bloodline-ascent/web/build.sh
+bash pkgs/id/apps/bloodline-ascent/stdio/build.sh
+node pkgs/id/apps/bloodline-ascent/test-web.mjs
 python3 -I pkgs/id/scripts/roc_app_census.py --check --app bloodline-ascent
 ```
+
+- `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each delegate to `pkgs/id/scripts/build-midway.sh`.
+- `roc test pkgs/id/apps/bloodline-ascent/game/main.roc` runs the 57 inline `expect` checks in `game/Game.roc`.
+- `node pkgs/id/apps/bloodline-ascent/test-web.mjs` verifies web WASM movement, canonical `BA1` snapshot taping, and restore across instances against `web/bloodline-ascent-web.wasm`.

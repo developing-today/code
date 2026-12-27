@@ -101,7 +101,7 @@ Whether any other watchdog covers total laptop silence is UNVERIFIED in the surv
 2. `aggregator/scripts/stack-sentinel.ts` fires on the 3-consecutive-failure transition.
 3. `pm-stack/health-hooks/run.py` runs a read-only diagnosis, appends a JSONL incident, and posts to the alert throat on a best-effort basis.
 4. `POST /api/alerts` in `aggregator/src/server.ts` accepts the post under the intake bearer token, resolved by the secret name `pm-aggregator.alerts-intake-token`.
-5. `aggregator/src/alerts.ts` writes the incident row in the Turso-backed alerts tables and runs the tick: class `incident`, breakthrough, dedupe applied.
+5. `aggregator/src/alerts.ts` writes the incident row in the `fleet-platform` alerts tables (Cloudflare D1 via `d1-gateway` by default through `getTursoStoreClient()`, with `FLEET_PLATFORM_URL` override for Turso rollback) and runs the tick: class `incident`, breakthrough, dedupe applied.
 6. `aggregator/src/push.ts` sends the push.
 7. The phone service worker shows the notification. The tap opens `/alerts#incident-…`.
 8. The `notification_sends` log records the attempt, and the `/notifications` page rolls it into the sent-vs-acted-on measurement.

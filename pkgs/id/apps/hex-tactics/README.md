@@ -35,9 +35,9 @@ Saves use `HistorySave` (`id-midway-kit`) and `records` emits `match` `app_resul
 
 ## Hosts and checks
 
-Declared in `app.toml` (`id = "hex-tactics"`, `version = "0.1.0"`, `primary_genre = "tactics"`, `genres = ["tactics", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/hex-tactics"`): supports all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/hex-tactics-web.wasm"`, `purity = "pure"`, and `permissions = []`. In `game/Game.roc`, `wants = |_m| "{}"` (no runtime capability subscriptions or requests).
+Declared in `app.toml` (`id = "hex-tactics"`, `name = "Hex Tactics"`, `version = "0.1.0"`, `primary_genre = "tactics"`, `genres = ["tactics", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/hex-tactics"`): supports all eight platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`), using `default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/hex-tactics-web.wasm"`, `purity = "pure"`, and `permissions = []`. In `game/Game.roc`, `wants = |_m| "{}"` (no runtime capability subscriptions or requests).
 
-From `pkgs/id/apps/hex-tactics`:
+From `pkgs/id/apps/hex-tactics` (`game/Game.roc` carries 19 inline `expect` tests and `game/HexRules.roc` carries 29 inline `expect` tests — 48 total):
 
 ```sh
 roc test game/main.roc

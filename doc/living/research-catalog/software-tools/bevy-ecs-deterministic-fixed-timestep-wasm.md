@@ -14,38 +14,43 @@
 ## 2. Architecture & Rollback Loop Mechanics
 
 ### 2.1 `bevy_ggrs` Schedule Mapping & Entity Identity
+
 In `bevy_ggrs`, a single system (`run_ggrs_schedules`, running in `PreUpdate` by default) accumulates real-world delta time into a fixed-timestep accumulator, polls the active GGRS `Session` for remote inputs, and drives three dedicated Bevy schedules per `GgrsRequest` ([`bevy_ggrs` Architecture](https://github.com/gschup/bevy_ggrs/blob/main/docs/architecture.md)):
 
-| GGRS Request | `bevy_ggrs` Schedule | Responsibility |
-| :--- | :--- | :--- |
-| `SaveGameState` | `SaveWorld` | Snapshots registered components/resources; computes per-entity `ChecksumPart` hashes and XORs into `Checksum` |
-| `LoadGameState` | `LoadWorld` | Rewinds world state, reconciles spawned/despawned entities via `RollbackEntityMap`, and remaps stale `Entity` handles |
-| `AdvanceFrame` | `AdvanceWorld` | Swaps `Time<()>` to `Time<GgrsTime>`, runs user systems in `GgrsSchedule`, then restores `Time<Virtual>` |
+| GGRS Request    | `bevy_ggrs` Schedule | Responsibility                                                                                                        |
+| :-------------- | :------------------- | :-------------------------------------------------------------------------------------------------------------------- |
+| `SaveGameState` | `SaveWorld`          | Snapshots registered components/resources; computes per-entity `ChecksumPart` hashes and XORs into `Checksum`         |
+| `LoadGameState` | `LoadWorld`          | Rewinds world state, reconciles spawned/despawned entities via `RollbackEntityMap`, and remaps stale `Entity` handles |
+| `AdvanceFrame`  | `AdvanceWorld`       | Swaps `Time<()>` to `Time<GgrsTime>`, runs user systems in `GgrsSchedule`, then restores `Time<Virtual>`              |
 
 Because Bevy `Entity` IDs are **not stable across despawn/respawn cycles**, `bevy_ggrs` introduces three core primitives ([`bevy_ggrs` Architecture](https://github.com/gschup/bevy_ggrs/blob/main/docs/architecture.md), [`bevy_ggrs` on crates.io](https://crates.io/crates/bevy_ggrs)):
+
 - **`Rollback`** (often attached via `#[require(Rollback)]`): marker component whose `on_add` hook assigns a stable `RollbackId`.
 - **`RollbackId` & `RollbackOrdered`**: immutable logical key and insertion-ordered registry used both as snapshot map keys and for deterministic checksum iteration order.
 - **Pluggable Snapshot Strategies**: `ComponentSnapshotPlugin<S>` / `ResourceSnapshotPlugin<S>` support fast `Copy`/`Clone` strategies (`rollback_component_with_copy`, `rollback_component_with_clone`) down to slower `Reflect + FromWorld` dynamic reflection.
 
 ### 2.2 Cross-Platform Determinism & Physics (`Rapier` / `glam`)
+
 Even with a fixed timestep (`RapierPhysicsPlugin::in_fixed_schedule()`), Rapier's Bevy determinism guide enumerates four mandatory constraints for cross-architecture (x86_64, ARM64 Android, `wasm32`) agreement ([Rapier Bevy Determinism Guide](https://rapier.rs/docs/user_guides/bevy_plugin/determinism)):
-1. **Enable `enhanced-determinism` and disable `simd8`**: `simd8` changes SIMD lane width and creates its own determinism domain; conversely, `parallel` (Rayon) *can* be combined with `enhanced-determinism` without thread-count drift.
+
+1. **Enable `enhanced-determinism` and disable `simd8`**: `simd8` changes SIMD lane width and creates its own determinism domain; conversely, `parallel` (Rayon) _can_ be combined with `enhanced-determinism` without thread-count drift.
 2. **IEEE 754-2008 Compliance**: Rely on strict IEEE 754-2008 hardware/Wasm arithmetic for `+`, `-`, `*`, `/`.
-3. **Deterministic Transcendentals (`libm` / `nalgebra`)**: Standard `f32::sin`/`cos` and Bevy's default `Quat::from_rotation_y` are *not* cross-platform deterministic unless Bevy's `libm` feature is enabled and physics setup calls `nalgebra::ComplexField` / `RealField` traits instead of `std`.
+3. **Deterministic Transcendentals (`libm` / `nalgebra`)**: Standard `f32::sin`/`cos` and Bevy's default `Quat::from_rotation_y` are _not_ cross-platform deterministic unless Bevy's `libm` feature is enabled and physics setup calls `nalgebra::ComplexField` / `RealField` traits instead of `std`.
 4. **Canonical Spawn & Modification Order**: Entities with physics components must be spawned, mutated, and despawned in identical order across peers so internal sets match.
 
 ## 3. Benchmarks, Wasm32 Bundle Size & WebGPU/WebGL2 Trade-Offs
 
-| Build Stage (Small 2D Bevy Game) | Wasm32 Size | Transfer / Runtime Notes |
-| :--- | :--- | :--- |
-| **Default Bevy features** | ~31 MB uncompressed | Unsuitable for instant-load browser/mobile arcade sessions |
-| **Unused features disabled** (`default-features = false`) | ~14 MB uncompressed | Largest single lever; keep only `bevy_render`, `bevy_core_pipeline`, `bevy_sprite`, `bevy_winit`, `webgl2` |
-| **`opt-level = "z"` + LTO + `wasm-opt -Oz`** | ~9 MB uncompressed | Typical stripped Bevy 2D floor (5–15 MB range) |
-| **Brotli on the wire** | **~2.6 MB** (vs. ~3.7 MB gzipped in community reports) | Still ~50–200× larger than a pure-Roc / WASM-4 cartridge |
+| Build Stage (Small 2D Bevy Game)                          | Wasm32 Size                                            | Transfer / Runtime Notes                                                                                   |
+| :-------------------------------------------------------- | :----------------------------------------------------- | :--------------------------------------------------------------------------------------------------------- |
+| **Default Bevy features**                                 | ~31 MB uncompressed                                    | Unsuitable for instant-load browser/mobile arcade sessions                                                 |
+| **Unused features disabled** (`default-features = false`) | ~14 MB uncompressed                                    | Largest single lever; keep only `bevy_render`, `bevy_core_pipeline`, `bevy_sprite`, `bevy_winit`, `webgl2` |
+| **`opt-level = "z"` + LTO + `wasm-opt -Oz`**              | ~9 MB uncompressed                                     | Typical stripped Bevy 2D floor (5–15 MB range)                                                             |
+| **Brotli on the wire**                                    | **~2.6 MB** (vs. ~3.7 MB gzipped in community reports) | Still ~50–200× larger than a pure-Roc / WASM-4 cartridge                                                   |
 
-*Sources*: [Building a Game with Bevy for the Web](http://www.webassembly-wasm.com/production-wasm-workloads-and-deployment/graphics-games-and-simulation/building-a-game-with-bevy-for-the-web/), [r/bevy Wasm binary size report](https://www.reddit.com/r/bevy/comments/1bok7pr/wasm_binary_sizes/).
+_Sources_: [Building a Game with Bevy for the Web](http://www.webassembly-wasm.com/production-wasm-workloads-and-deployment/graphics-games-and-simulation/building-a-game-with-bevy-for-the-web/), [r/bevy Wasm binary size report](https://www.reddit.com/r/bevy/comments/1bok7pr/wasm_binary_sizes/).
 
 ### WebGPU vs. WebGL2 & Mobile Browser Constraints
+
 - **Single-Threaded ECS in Wasm**: Bevy's ECS runs single-threaded in standard Wasm32 builds (browser threads require `SharedArrayBuffer`, atomics, and Cross-Origin Isolation headers).
 - **WebGPU vs. WebGL2**: WebGPU unlocks Bevy's full renderer and compute shaders on modern Chromium/desktop browsers, whereas **WebGL2** remains mandatory as a fallback for universal mobile Safari/Firefox reach (trading away compute shaders and some texture formats).
 - **Browser Lifecycle Traps**: Games must pause their fixed-step accumulator on `visibilitychange` to prevent massive catch-up simulation jumps on backgrounded tabs, and gate Web Audio behind a click-to-play user gesture.
