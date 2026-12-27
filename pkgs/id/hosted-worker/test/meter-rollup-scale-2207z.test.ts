@@ -41,11 +41,14 @@ describe("meter-rollup scale & hardening (2207z)", () => {
   });
 
   it("sanitizes negative/NaN rollup counters and routes active tenant workers with internal headers", async () => {
+    const bindingId = "a".repeat(32);
+    const databaseId = "A1B2C3D4-E5F6-47AB-88CD-123456789ABC";
     let seenReq: Request | null = null;
     const tenantEnv: MeterDriverEnv = {
       TENANT_WORKERS: {
-        get: (_name: string) => ({
+        get: (name: string) => ({
           fetch: async (req: Request) => {
+            assert.equal(name, `tenant-d1-${databaseId.toLowerCase()}`);
             seenReq = req;
             return new Response(
               JSON.stringify({
@@ -67,9 +70,9 @@ describe("meter-rollup scale & hardening (2207z)", () => {
     };
     const fakeRegistry = {
       binding: async () => ({
-        tenantJurisdiction: "default",
-        tenantDatabaseId: "DB-ABC",
-        tenantWorkerActivation: { databaseId: "db-abc" },
+        tenantJurisdiction: "us",
+        tenantDatabaseId: databaseId,
+        tenantWorkerActivation: { databaseId: databaseId.toLowerCase() },
       }),
     } as unknown as TenancyRegistry;
 
@@ -78,7 +81,7 @@ describe("meter-rollup scale & hardening (2207z)", () => {
       () => {
         throw new Error("should route through TENANT_WORKERS");
       },
-      "bind-001",
+      bindingId,
       "2026-12-25",
       fakeRegistry,
     );
@@ -86,14 +89,14 @@ describe("meter-rollup scale & hardening (2207z)", () => {
     assert.ok(seenReq !== null);
     assert.equal(new URL((seenReq as Request).url).pathname, METER_ROLLUP_PATH);
     assert.equal((seenReq as Request).headers.get(HDR_METER_ROLLUP), "1");
-    assert.equal((seenReq as Request).headers.get(HDR_BINDING), "bind-001");
-    assert.equal((seenReq as Request).headers.get(HDR_JURISDICTION), "default");
+    assert.equal((seenReq as Request).headers.get(HDR_BINDING), bindingId);
+    assert.equal((seenReq as Request).headers.get(HDR_JURISDICTION), "us");
     assert.equal((seenReq as Request).headers.get(HDR_ROUTED), "restricted");
-    assert.equal((seenReq as Request).headers.get(HDR_TENANT_DATABASE_ID), "DB-ABC");
+    assert.equal((seenReq as Request).headers.get(HDR_TENANT_DATABASE_ID), databaseId);
 
     assert.equal(rollup.v, 1);
     assert.equal(rollup.day, "2026-12-25");
-    assert.equal(rollup.binding_id, "bind-001");
+    assert.equal(rollup.binding_id, bindingId);
     assert.equal(rollup.requests, 42);
     assert.equal(rollup.storage_bytes, 0);
     assert.equal(rollup.kv_count, 0);

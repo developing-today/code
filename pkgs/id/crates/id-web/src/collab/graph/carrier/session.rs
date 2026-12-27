@@ -228,6 +228,21 @@ impl SessionCarrier {
         authorize: impl Fn([u8; 32]) -> bool + Send + Sync + 'static,
     ) -> Result<Self> {
         let live = LiveCarrier::connect(node, address, target, authorize).await?;
+        Self::pair(node, target, live).await
+    }
+
+    /// Explicitly use the owned relay with a relay-only endpoint. No URL
+    /// from the document, peer or directory is accepted.
+    pub async fn connect_operator(
+        node: &Endpoint, target: &Target,
+        authorize: impl Fn([u8; 32]) -> bool + Send + Sync + 'static,
+    ) -> Result<Self> {
+        let address = super::operator_address(node, target.host)?;
+        let live = LiveCarrier::dial(node, address, target, authorize).await?;
+        Self::pair(node, target, live).await
+    }
+
+    async fn pair(node: &Endpoint, target: &Target, live: LiveCarrier) -> Result<Self> {
         let connection = live.reader.guard.connection.as_ref().context("missing connection")?;
         let pin = scope(target)?;
         let (tx, rx) = timeout(IO_LIMIT, async {

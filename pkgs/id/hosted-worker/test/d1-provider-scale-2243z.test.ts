@@ -15,7 +15,7 @@ const ACCOUNT_ID = "0123456789abcdef0123456789abcdef";
 test("CloudflareD1Provider constructor and env builder fail closed on invalid config", () => {
   assert.throws(() => new CloudflareD1Provider({ accountId: "short", apiToken: "tok" }), Error);
   assert.throws(() => new CloudflareD1Provider({ accountId: ACCOUNT_ID, apiToken: "   " }), Error);
-  assert.throws(() => new CloudflareD1Provider({ accountId: ACCOUNT_ID, apiToken: "badtoken" }), Error);
+  assert.throws(() => new CloudflareD1Provider({ accountId: ACCOUNT_ID, apiToken: "bad\rtoken" }), Error);
   assert.throws(() => new CloudflareD1Provider({ accountId: ACCOUNT_ID, apiToken: "tok", timeoutMs: 0 }), RangeError);
   assert.throws(
     () => new CloudflareD1Provider({ accountId: ACCOUNT_ID, apiToken: "tok", maxLookupPages: 0 }),
@@ -32,8 +32,7 @@ test("CloudflareD1Provider constructor and env builder fail closed on invalid co
     null,
   );
   assert.equal(
-    cloudflareD1ProviderFromEnv({ D1_PROVISIONING_ACCOUNT_ID: ACCOUNT_ID, D1_PROVISIONING_API_TOKEN: "a
-b" }),
+    cloudflareD1ProviderFromEnv({ D1_PROVISIONING_ACCOUNT_ID: ACCOUNT_ID, D1_PROVISIONING_API_TOKEN: "a\nb" }),
     null,
   );
   assert.ok(
