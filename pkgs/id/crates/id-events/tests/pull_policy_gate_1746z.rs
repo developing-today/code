@@ -119,7 +119,7 @@ fn operator_block_list_narrows_open_and_members_gates_live() {
     assert!(gate.has_blocks());
     assert!(gate.admits(&peer_a));
     assert!(gate.admits(&peer_b));
-    assert_eq!(gate.peer_lookup(&peer_a), Some(BlockLookup::NotBlocked));
+    assert_eq!(gate.peer_lookup(&peer_a), Some(BlockLookup::Unblocked));
 
     // Blocking a peer by key refuses that peer even under Open policy.
     blocks.block_peer(&peer_a);
