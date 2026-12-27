@@ -89,12 +89,6 @@ const sectionPhase = (heading: string): Phase | null => {
 /** The section a phase asked for lives in: work in progress sits under Now. */
 const homeOf = (to: Phase): Phase => (to === "doing" ? "now" : to);
 
-/** The status cell that reads back as the phase asked for. parseRoadmap
- * gives a row's status precedence over its section, so a row put under
- * Now must say in-progress to read back as doing, and a row moved out of
- * Now must drop that status or it keeps reading as doing. */
-const statusFor = (to: Phase): string => (to === "doing" ? "in-progress" : to === "built" ? "shipped" : "planned");
-
 const SECTION_WORD: Record<Phase, string> = {
   doing: "Now",
   now: "Now",
@@ -201,14 +195,15 @@ export function applyRoadmapChange(markdown: string, change: RoadmapChange): str
   const sections = scan(lines);
   switch (change.action) {
     case "add": {
-      const requested = change.to ?? "next";
-      const to = homeOf(requested);
+      const to = homeOf(change.to ?? "next");
       const table = tableFor(sections, to);
       const values = table.columns.map((c) =>
         c === "title"
           ? (change.title as string)
           : c === "status"
-            ? statusFor(requested)
+            ? to === "built"
+              ? "shipped"
+              : "planned"
             : c === "intent"
               ? (change.intent ?? "")
               : c === "links"
@@ -222,16 +217,10 @@ export function applyRoadmapChange(markdown: string, change: RoadmapChange): str
     }
     case "move": {
       const { row } = oneRow(sections, change.row as string);
-      const to = change.to as Phase;
-      const values = cells(lines[row.line]);
+      const text = lines[row.line];
       lines.splice(row.line, 1);
-      const table = tableFor(scan(lines), homeOf(to));
-      if (table.columns.includes("status")) {
-        const at = table.columns.indexOf("status");
-        while (values.length <= at) values.push("");
-        values[at] = statusFor(to);
-      }
-      lines.splice(insertAt(lines, table), 0, rowLine(values));
+      const table = tableFor(scan(lines), homeOf(change.to as Phase));
+      lines.splice(insertAt(lines, table), 0, text);
       break;
     }
     case "built": {

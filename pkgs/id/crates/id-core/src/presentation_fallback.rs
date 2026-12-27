@@ -33,7 +33,7 @@ pub struct FallbackCandidate {
 impl FallbackCandidate {
     /// Build an asset candidate for the rich, static, or tileset rung.
     #[must_use]
-    pub const fn asset(
+    pub fn asset(
         reference: AssetRef,
         retained_tags: BTreeSet<String>,
         retained_filters: Vec<FilterRef>,
@@ -166,12 +166,12 @@ fn validate_candidate(
     if !kind_matches {
         return Err(FallbackError::WrongOutputKind(rung));
     }
-    if let RenderedArt::Glyph(glyph) = &candidate.art
-        && (glyph.as_str().trim().is_empty() || glyph.as_str() == "?")
-    {
-        return Err(FallbackError::BlankOrUnknownGlyph(
-            glyph.as_str().to_owned(),
-        ));
+    if let RenderedArt::Glyph(glyph) = &candidate.art {
+        if glyph.as_str().trim().is_empty() || glyph.as_str() == "?" {
+            return Err(FallbackError::BlankOrUnknownGlyph(
+                glyph.as_str().to_owned(),
+            ));
+        }
     }
     if let Some(tag) = candidate.retained_tags.difference(source_tags).next() {
         return Err(FallbackError::AddsUnknownTag(tag.clone()));
@@ -282,14 +282,11 @@ mod tests {
             assert_eq!(resolved.rung, expected_rung);
             match start_at {
                 Rung::Rich => {
-                    assert_eq!(resolved.dropped_tags, [] as [std::string::String; 0]);
-                    assert_eq!(
-                        resolved.dropped_filters,
-                        [] as [crate::presentation_asset::FilterRef; 0]
-                    );
+                    assert!(resolved.dropped_tags.is_empty());
+                    assert!(resolved.dropped_filters.is_empty());
                 }
                 Rung::Static => {
-                    assert_eq!(resolved.dropped_tags, [] as [std::string::String; 0]);
+                    assert!(resolved.dropped_tags.is_empty());
                     assert_eq!(resolved.dropped_filters, source_filters);
                 }
                 Rung::Tileset => {
@@ -353,7 +350,8 @@ mod tests {
             let start_at = rungs[usize::from(start_idx)];
             let expected = (usize::from(start_idx)..rungs.len())
                 .find(|idx| *idx == 3 || has(*idx))
-                .map_or(Rung::Glyph, |idx| rungs[idx]);
+                .map(|idx| rungs[idx])
+                .unwrap_or(Rung::Glyph);
             let expected_art = match expected {
                 Rung::Rich => RenderedArt::Asset(asset("rich@1")),
                 Rung::Static => RenderedArt::Asset(asset("static@1")),

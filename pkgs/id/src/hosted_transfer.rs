@@ -204,15 +204,11 @@ impl TransferPlan {
             if sha256_hex(&blob.bytes) != blob.hash {
                 return Err(TransferError::Export(ExportError::BlobHashMismatch));
             }
-            if !carried.insert(blob.hash.clone()) {
-                return Err(TransferError::Export(ExportError::DuplicateBlob));
-            }
+            carried.insert(blob.hash.clone());
         }
         for cited in &reachable {
             if !carried.contains(cited) {
-                return Err(TransferError::MissingBlob {
-                    hash: cited.clone(),
-                });
+                return Err(TransferError::MissingBlob { hash: cited.clone() });
             }
         }
         for blob in &export.blobs {
@@ -253,56 +249,6 @@ impl TransferPlan {
             .iter()
             .filter(|entry| entry.state == EntryState::Pending)
             .count()
-    }
-
-    /// Entries currently in [`EntryState::Copied`].
-    #[must_use]
-    pub fn copied_count(&self) -> usize {
-        self.entries
-            .iter()
-            .filter(|entry| entry.state == EntryState::Copied)
-            .count()
-    }
-
-    /// Entries currently in [`EntryState::Verified`].
-    #[must_use]
-    pub fn verified_count(&self) -> usize {
-        self.entries
-            .iter()
-            .filter(|entry| entry.state == EntryState::Verified)
-            .count()
-    }
-
-    /// Whether every planned entry has been copied (or verified).
-    #[must_use]
-    pub fn is_copy_complete(&self) -> bool {
-        self.pending_count() == 0
-    }
-
-    /// Total content bytes across all entries in this plan (saturating).
-    #[must_use]
-    pub fn total_bytes(&self) -> u64 {
-        self.entries
-            .iter()
-            .fold(0u64, |acc, entry| acc.saturating_add(entry.size))
-    }
-
-    /// Content bytes already copied or verified (saturating).
-    #[must_use]
-    pub fn completed_bytes(&self) -> u64 {
-        self.entries
-            .iter()
-            .filter(|entry| entry.state != EntryState::Pending)
-            .fold(0u64, |acc, entry| acc.saturating_add(entry.size))
-    }
-
-    /// Content bytes still pending copy (saturating).
-    #[must_use]
-    pub fn remaining_bytes(&self) -> u64 {
-        self.entries
-            .iter()
-            .filter(|entry| entry.state == EntryState::Pending)
-            .fold(0u64, |acc, entry| acc.saturating_add(entry.size))
     }
 }
 
@@ -372,26 +318,6 @@ pub struct CleanupReport {
     /// Blob hashes retained because another store in the
     /// jurisdiction still reaches them, sorted.
     pub retained_shared: Vec<String>,
-}
-
-impl CleanupReport {
-    /// Number of entries deleted from the source bucket.
-    #[must_use]
-    pub fn deleted_count(&self) -> usize {
-        self.deleted.len()
-    }
-
-    /// Number of shared blobs retained in the source bucket.
-    #[must_use]
-    pub fn retained_shared_count(&self) -> usize {
-        self.retained_shared.len()
-    }
-
-    /// Whether every planned source entry was deleted with no shared blobs retained.
-    #[must_use]
-    pub fn is_fully_deleted(&self) -> bool {
-        self.retained_shared.is_empty()
-    }
 }
 
 /// What a resumed coordinator should do next, from the record's
@@ -719,7 +645,6 @@ impl TransferCoordinator {
             binding: export.binding.clone(),
             rebind_records: export.rebind_records.clone(),
             service_public_key: export.service_public_key.clone(),
-            state: export.state.clone(),
         };
         verify_import(&rebuilt, confirm_untrusted)?;
         for entry in &mut self.journal.plan.entries {
@@ -830,7 +755,9 @@ impl TransferCoordinator {
         let entries = self.journal.plan.entries.clone();
         for entry in &entries {
             if entry.kind == EntryKind::Blob
-                && fresh_scan.reachable_from_other_stores.contains(&entry.hash)
+                && fresh_scan
+                    .reachable_from_other_stores
+                    .contains(&entry.hash)
             {
                 retained_shared.push(entry.hash.clone());
                 continue;
@@ -966,7 +893,10 @@ mod tests {
         }
     }
 
-    fn envelope(key: &SigningKey, ext: crate::chain::ChainExt) -> crate::chain::Event {
+    fn envelope(
+        key: &SigningKey,
+        ext: crate::chain::ChainExt,
+    ) -> crate::chain::Event {
         crate::chain::sign(&panda_key(key), 0, None, None, ext).unwrap()
     }
 
@@ -1137,12 +1067,13 @@ mod tests {
 
         // Corrupt one target entry after the copy.
         let blob_hash = export.blobs[0].hash.clone();
-        target
-            .entries
-            .insert(blob_hash.clone(), b"tampered".to_vec());
+        target.entries.insert(blob_hash.clone(), b"tampered".to_vec());
         assert!(matches!(
             coord.verify(&export, &target, false),
-            Err(TransferError::CorruptEntry { side: "target", .. })
+            Err(TransferError::CorruptEntry {
+                side: "target",
+                ..
+            })
         ));
         // The switch refuses on the unverified journal.
         assert_eq!(
@@ -1290,60 +1221,12 @@ mod tests {
         ));
         // Carried but not cited.
         let mut unreferenced = sample_export();
-        unreferenced.blobs.push(ExportBlob::new(b"orphan".to_vec()));
+        unreferenced
+            .blobs
+            .push(ExportBlob::new(b"orphan".to_vec()));
         assert!(matches!(
             TransferPlan::from_export(&record, &unreferenced),
             Err(TransferError::UnreferencedBlob { .. })
         ));
-    }
-
-    #[test]
-    fn plan_byte_accounting_and_cleanup_report_helpers_track_lifecycle() {
-        let export = sample_export();
-        let source = seeded_source(&export);
-        let mut target = MemoryBucket::default();
-        let mut coord = coordinator(&export);
-
-        let total = coord.journal.plan.total_bytes();
-        assert!(total > 0);
-        assert!(!coord.journal.plan.is_copy_complete());
-        assert_eq!(coord.journal.plan.copied_count(), 0);
-        assert_eq!(coord.journal.plan.verified_count(), 0);
-        assert_eq!(coord.journal.plan.completed_bytes(), 0);
-        assert_eq!(coord.journal.plan.remaining_bytes(), total);
-
-        coord.copy_all(&source, &mut target).unwrap();
-        assert!(coord.journal.plan.is_copy_complete());
-        assert_eq!(
-            coord.journal.plan.copied_count(),
-            coord.journal.plan.entries.len()
-        );
-        assert_eq!(coord.journal.plan.verified_count(), 0);
-        assert_eq!(coord.journal.plan.completed_bytes(), total);
-        assert_eq!(coord.journal.plan.remaining_bytes(), 0);
-
-        coord.verify(&export, &target, false).unwrap();
-        assert_eq!(coord.journal.plan.copied_count(), 0);
-        assert_eq!(
-            coord.journal.plan.verified_count(),
-            coord.journal.plan.entries.len()
-        );
-        assert_eq!(coord.journal.plan.completed_bytes(), total);
-
-        coord.switch().unwrap();
-        let mut mutable_source = seeded_source(&export);
-        let report = coord
-            .cleanup(
-                &mut mutable_source,
-                &scan(1, &[]),
-                &CleanupProof {
-                    scan_version: 1,
-                    retention_satisfied: true,
-                },
-            )
-            .unwrap();
-        assert_eq!(report.deleted_count(), coord.journal.plan.entries.len());
-        assert_eq!(report.retained_shared_count(), 0);
-        assert!(report.is_fully_deleted());
     }
 }

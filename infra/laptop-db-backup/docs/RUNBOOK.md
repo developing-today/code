@@ -7,7 +7,7 @@
    records the covering leg per database; check the covering script
    itself, not just the inventory — coverage claims go stale).
 2. Create the home in the fleet's Turso group:
-   `turso db create laptop-backup-<name> --group great-star-lord --tursodb -w`
+   `turso db create laptop-backup-<name> --group great-star-lord -w`
 3. Mint the home's token and file it in Bitwarden Secrets by name:
    `turso db tokens create laptop-backup-<name>`, stored as
    `turso.laptop-backup-<name>-rw-token` with a `[sync-metadata v1]`
@@ -16,11 +16,9 @@
 4. Add the leg's wrapper (`systemd/run-<leg>-import.sh`, a copy of
    the pm-projector wrapper with the source path, home URL, and
    token name changed), its `.service`/`.timer` pair (weekly,
-   `Persistent=true`, `RandomizedDelaySec=30m`, staggered against
-   the other mesh timers), enrollment in `systemd/install-units.sh`,
-   and a row in the README's leg table and in
-   `doc/fleet-schedule-registry.md` — all in the implementation PR.
-   Verify wiring parity with `python3 -I tests/test_leg_wiring.py`.
+   staggered against the other mesh timers), and a row in the
+   README's leg table and in `doc/fleet-schedule-registry.md` — all
+   in the implementation PR.
 5. After the PR merges: clone (or update) the service-owned
    checkout at `~/.local/share/laptop-db-backup/repo`, run
    `systemd/install-units.sh` from it, start the service once for

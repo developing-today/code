@@ -7,10 +7,7 @@
 //!   databases, each candidate's `atlas_manifest` table is the
 //!   self-description that is read and cross-checked against the
 //!   name (manifest fan-out at startup). New shards join by
-//!   existing, never by code change. Physical enumeration is
-//!   candidate discovery only: with [`DiscoveryOptions::catalog`]
-//!   set, the #6057 §6.3 gate serves exactly the committed
-//!   generation's manifest list (see [`catalog`]). The registry-of-record
+//!   existing, never by code change. The registry-of-record
 //!   alternative (a registry DB) is deliberately not used: the pilot
 //!   registry DB was deleted in the 2026-11-06 spike cleanup and the
 //!   staging-tier registry (#5669) tracks *staging units*, not scan
@@ -26,7 +23,6 @@
 //! * **Fan-out** ([`scan`]): exact cosine scan, top-k per shard, in
 //!   parallel, merged by distance with internal shards winning ties.
 
-pub mod catalog;
 pub mod content;
 pub mod local;
 pub mod scan;
@@ -38,7 +34,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 
@@ -47,16 +42,12 @@ use crate::filters::Sensitivity;
 use crate::turso::{HttpTransport, PipelineTransport};
 use crate::types::Stmt;
 
-pub use catalog::{CATALOG_FORMAT, CommittedCatalog, CommittedShard};
 pub use content::{
     ContentStore, ContentStores, content_store_name, discover_content_stores,
     parse_content_store_name,
 };
-pub use local::{DirLister, LocalShardTransport, ReplicaHomeLister, replica_home_targets};
-pub use scan::{
-    FanoutBranch, FanoutQuery, FanoutResult, MultiFanoutQuery, ShardHit, ShardedBackend,
-    fanout_scan, fanout_scan_multi, fuse_model_branches, merge_top_k,
-};
+pub use local::{DirLister, LocalShardTransport};
+pub use scan::{FanoutQuery, FanoutResult, ShardHit, ShardedBackend, fanout_scan, merge_top_k};
 
 /// Name prefix shared by every core-tier database (scan shards and
 /// content stores).
@@ -66,8 +57,7 @@ pub const SHARD_PREFIX: &str = "atlas-core-";
 
 /// A physical sensitivity level (design 4.2): separate databases,
 /// separate credentials.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Tier {
     Public,
     Internal,
@@ -154,9 +144,9 @@ pub struct TierCeiling(pub Tier);
 impl TierCeiling {
     pub fn from_sensitivity(s: Sensitivity) -> TierCeiling {
         TierCeiling(match s {
-            Sensitivity::Public => Tier::Public,
-            Sensitivity::Internal | Sensitivity::Private => Tier::Internal,
-            Sensitivity::Sensitive => Tier::Secret,
+            Sensitivity::Shareable => Tier::Public,
+            Sensitivity::Personal | Sensitivity::LocalOnly => Tier::Internal,
+            Sensitivity::SecretBearing => Tier::Secret,
         })
     }
 
@@ -355,21 +345,6 @@ impl TierCredentials {
     pub fn has(&self, tier: Tier) -> bool {
         self.tokens.contains_key(&tier)
     }
-
-    /// The token source for [`crate::turso::ReplicaTransport::open`]:
-    /// the tier's own read-only token. Secret tier is refused here too,
-    /// even if a secret token is held, so a replica never receives one.
-    pub fn replica_token(&self, tier: Tier) -> Result<String> {
-        if tier == Tier::Secret {
-            return Err(Error::fatal(crate::turso::REPLICA_SECRET_TIER_REFUSED));
-        }
-        self.tokens.get(&tier).cloned().ok_or_else(|| {
-            Error::fatal(format!(
-                "replica: no {tier}-tier credential ({})",
-                tier.token_env()
-            ))
-        })
-    }
 }
 
 /// The production connector: Turso shards over HTTPS with the
@@ -443,12 +418,6 @@ pub struct Manifest {
     /// written before the key existed); discovery refuses `None`
     /// in strict mode (#7646).
     pub embedding_model: Option<String>,
-    /// The `source_unit` key: the staging unit (corpus) whose
-    /// promotion wrote this shard (#16880). `None` when the key is
-    /// absent — a shard no promotion stamped is unattributed, and
-    /// corpus scoping treats unattributed as outside every scope
-    /// (fail closed), never as part of all of them.
-    pub source_unit: Option<String>,
 }
 
 impl Manifest {
@@ -470,7 +439,6 @@ impl Manifest {
             expected_chunks: pairs.get("expected_chunks").and_then(|p| p.parse().ok()),
             metric: need("metric")?,
             embedding_model: pairs.get("embedding_model").cloned(),
-            source_unit: pairs.get("source_unit").cloned(),
         })
     }
 
@@ -503,11 +471,6 @@ pub struct ShardInfo {
     pub expected_chunks: Option<u64>,
     /// The shard's validated `embedding_model` identity (#7646).
     pub embedding_model: String,
-    /// The corpus (staging unit) whose promotion wrote this shard,
-    /// from the manifest's `source_unit` key (#16880). `None` =
-    /// unattributed: corpus scoping excludes such shards whenever
-    /// a scope is present.
-    pub source_unit: Option<String>,
     /// `count(*)` of `chunks` at discovery time.
     pub chunks: u64,
     pub endpoint: ShardEndpoint,
@@ -530,10 +493,6 @@ pub struct ShardSet {
     /// service's maximum). Per-caller ceilings can only narrow it.
     discovery_ceiling: TierCeiling,
     pub rejections: Vec<Rejection>,
-    /// The committed catalog generation this set is pinned to, if
-    /// discovery ran through the #6057 §6.3 visibility gate. `None`
-    /// means physical enumeration only (ungated legacy path).
-    catalog: Option<CommittedCatalog>,
 }
 
 impl ShardSet {
@@ -565,25 +524,6 @@ impl ShardSet {
         ceiling: TierCeiling,
         topics: Option<&[String]>,
     ) -> Result<Vec<&ShardInfo>> {
-        self.select_scoped(ceiling, topics, None)
-    }
-
-    /// [`ShardSet::select`] with a corpus scope (#16880): when
-    /// `corpora` is present, only shards whose recorded
-    /// `source_unit` names one of the scoped corpora are selected.
-    /// The scope applies here — at shard selection, before any
-    /// branch query runs — exactly where the ceiling applies, so a
-    /// scoped caller's branches never touch an out-of-scope shard.
-    /// A shard with no `source_unit` is unattributed and is
-    /// excluded under any scope: unknown provenance is not
-    /// membership (fail closed, the same rule discovery applies to
-    /// a missing `embedding_model`).
-    pub fn select_scoped(
-        &self,
-        ceiling: TierCeiling,
-        topics: Option<&[String]>,
-        corpora: Option<&[String]>,
-    ) -> Result<Vec<&ShardInfo>> {
         if !self.discovery_ceiling.admits(ceiling.0) {
             return Err(Error::fatal(format!(
                 "shard fan-out: ceiling `{}` is above what this consumer was opened for \
@@ -596,9 +536,6 @@ impl ShardSet {
             .iter()
             .filter(|s| ceiling.admits(s.tier))
             .filter(|s| topics.is_none_or(|ts| ts.iter().any(|t| t == &s.topic)))
-            .filter(|s| {
-                corpora.is_none_or(|cs| s.source_unit.as_ref().is_some_and(|u| cs.contains(u)))
-            })
             .collect())
     }
 
@@ -609,15 +546,7 @@ impl ShardSet {
         let mut lines: Vec<String> = self
             .shards
             .iter()
-            .map(|s| {
-                format!(
-                    "{}\t{}\t{}\t{}",
-                    s.name,
-                    s.tier,
-                    s.chunks,
-                    s.source_unit.as_deref().unwrap_or("")
-                )
-            })
+            .map(|s| format!("{}\t{}\t{}", s.name, s.tier, s.chunks))
             .collect();
         lines.sort();
         lines.join("\n")
@@ -628,20 +557,6 @@ impl ShardSet {
         let mut h = Sha256::new();
         h.update(self.snapshot_material().as_bytes());
         h.finalize().iter().map(|b| format!("{b:02x}")).collect()
-    }
-
-    /// The committed generation this set is pinned to (`None` when
-    /// discovery ran ungated).
-    pub fn catalog_generation(&self) -> Option<u64> {
-        self.catalog.as_ref().map(|c| c.generation)
-    }
-
-    /// The committed-generation snapshot id (design #6057 §6.3): the
-    /// id a fresh fan-out pins at query start and result-cache keying
-    /// must consume. `None` when discovery ran ungated, in which case
-    /// only the physical [`ShardSet::snapshot_id`] exists.
-    pub fn catalog_snapshot_id(&self) -> Option<String> {
-        self.catalog.as_ref().map(|c| c.snapshot_id())
     }
 }
 
@@ -656,27 +571,12 @@ pub struct DiscoveryOptions {
     /// with; shards recording a different (or no) identity are
     /// refused at probe (#7646). Defaults to the mandated model.
     pub embedding_model: String,
-    /// Mixed-model sets (#18634): when true, a shard recording a
-    /// *different* (but present) `embedding_model` is admitted, its
-    /// identity recorded on the `ShardInfo`; the query path then
-    /// embeds per model and fuses by rank. A missing key is still
-    /// refused — provenance unknown is not provenance shared.
-    /// Defaults to false: the #7646 single-model refusal stands.
-    pub allow_mixed_models: bool,
     pub vec_table: String,
     /// Integrity failures (unreadable manifest, manifest disagreeing
     /// with the shard name, wrong metric) normally abort discovery
     /// so a search never silently covers fewer shards than the
     /// corpus has. `lenient` records them as [`Rejection`]s instead.
     pub lenient: bool,
-    /// Opt-in #6057 §6.3 visibility gate: when set, discovery serves
-    /// exactly this generation's committed manifest list. A physical
-    /// shard absent from the catalog is refused before probing, a
-    /// committed shard missing from the listing is reported, and a
-    /// manifest disagreeing with its committed entry is refused.
-    /// `None` (the default) keeps the legacy physical-enumeration
-    /// behavior unchanged.
-    pub catalog: Option<CommittedCatalog>,
 }
 
 impl DiscoveryOptions {
@@ -684,10 +584,8 @@ impl DiscoveryOptions {
         DiscoveryOptions {
             ceiling,
             embedding_model: EMBEDDING_MODEL_ID.to_string(),
-            allow_mixed_models: false,
             vec_table: crate::types::DEFAULT_VEC_TABLE.to_string(),
             lenient: false,
-            catalog: None,
         }
     }
 }
@@ -703,8 +601,6 @@ fn probe(
     connector: &dyn ShardConnector,
     c: &Candidate,
     expected_embedding_model: &str,
-    committed: Option<&CommittedShard>,
-    allow_mixed_models: bool,
 ) -> Result<(ShardInfo, Arc<dyn ShardTransport>)> {
     let t = connector.connect(&c.endpoint, c.tier)?;
     let m = Manifest::read(t.as_ref())
@@ -741,40 +637,13 @@ fn probe(
                 c.endpoint.name
             )));
         }
-        Some(got) if got != expected_embedding_model && !allow_mixed_models => {
+        Some(got) if got != expected_embedding_model => {
             return Err(Error::fatal(format!(
                 "shard {}: embedding_model `{got}` does not match this consumer's `{expected_embedding_model}`; vectors from different embedding models are not comparable",
                 c.endpoint.name
             )));
         }
         _ => {}
-    }
-    // #6057 §6.3 gate: the manifest must agree with the committed
-    // generation entry. A mismatch means the prepare and the commit
-    // disagree, so reconciliation (§6.4) must quarantine first; the
-    // shard is refused rather than served or silently dropped.
-    if let Some(entry) = committed {
-        if entry.expected_chunks != m.expected_chunks {
-            return Err(Error::fatal(format!(
-                "shard {}: manifest expected_chunks `{}` disagrees with committed generation entry `{}`",
-                c.endpoint.name,
-                m.expected_chunks
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| "-".to_string()),
-                entry
-                    .expected_chunks
-                    .map(|n| n.to_string())
-                    .unwrap_or_else(|| "-".to_string()),
-            )));
-        }
-        if entry.embedding_model != m.embedding_model {
-            return Err(Error::fatal(format!(
-                "shard {}: manifest embedding_model `{}` disagrees with committed generation entry `{}`",
-                c.endpoint.name,
-                m.embedding_model.as_deref().unwrap_or("-"),
-                entry.embedding_model.as_deref().unwrap_or("-"),
-            )));
-        }
     }
     let n = t
         .pipeline(&[Stmt::new("SELECT COUNT(*) AS n FROM chunks", vec![])])?
@@ -793,7 +662,6 @@ fn probe(
             part: m.part.unwrap_or(c.part),
             expected_chunks: m.expected_chunks,
             embedding_model: m.embedding_model.clone().unwrap_or_default(),
-            source_unit: m.source_unit.clone(),
             chunks: n.max(0) as u64,
             endpoint: c.endpoint.clone(),
         },
@@ -865,75 +733,10 @@ pub fn discover(
         ))
     });
 
-    // #6057 §6.3 visibility gate: physical enumeration above is
-    // candidate discovery only. When a committed catalog is pinned,
-    // an uncommitted physical shard is refused before probing (an
-    // incomplete prepare has no commit record and stays invisible),
-    // and a committed shard absent from the listing is reported
-    // rather than silently skipped (never serve fewer shards than
-    // the committed generation names).
-    if let Some(cat) = &opts.catalog {
-        let mut gated = Vec::with_capacity(candidates.len());
-        for c in candidates {
-            if cat.lookup(&c.endpoint.name).is_none() {
-                let reason = format!(
-                    "not in committed catalog generation {}; physical existence is not a visibility commit",
-                    cat.generation
-                );
-                if opts.lenient {
-                    rejections.push(Rejection {
-                        name: c.endpoint.name.clone(),
-                        reason,
-                    });
-                } else {
-                    return Err(Error::fatal(format!("shard {}: {reason}", c.endpoint.name)));
-                }
-            } else {
-                gated.push(c);
-            }
-        }
-        candidates = gated;
-        for entry in &cat.shards {
-            if !opts.ceiling.admits(entry.tier) || !connector.can_open(entry.tier) {
-                continue;
-            }
-            let seen = candidates.iter().any(|c| c.endpoint.name == entry.name)
-                || rejections.iter().any(|r| r.name == entry.name);
-            if !seen {
-                let reason = format!(
-                    "committed in catalog generation {} but not listed; refusing a fan-out over fewer shards than committed",
-                    cat.generation
-                );
-                if opts.lenient {
-                    rejections.push(Rejection {
-                        name: entry.name.clone(),
-                        reason,
-                    });
-                } else {
-                    return Err(Error::fatal(format!("shard {}: {reason}", entry.name)));
-                }
-            }
-        }
-    }
-
     let probed: Vec<Result<(ShardInfo, Arc<dyn ShardTransport>)>> = std::thread::scope(|scope| {
         let handles: Vec<_> = candidates
             .iter()
-            .map(|c| {
-                scope.spawn(move || {
-                    let entry = opts
-                        .catalog
-                        .as_ref()
-                        .and_then(|cat| cat.lookup(&c.endpoint.name));
-                    probe(
-                        connector,
-                        c,
-                        &opts.embedding_model,
-                        entry,
-                        opts.allow_mixed_models,
-                    )
-                })
-            })
+            .map(|c| scope.spawn(move || probe(connector, c, &opts.embedding_model)))
             .collect();
         handles
             .into_iter()
@@ -965,7 +768,6 @@ pub fn discover(
         vec_table: opts.vec_table.clone(),
         discovery_ceiling: opts.ceiling,
         rejections,
-        catalog: opts.catalog.clone(),
     })
 }
 
@@ -977,11 +779,6 @@ pub const DEFAULT_TURSO_ORG: &str = "dezren39";
 /// row-level ceiling is `ceiling`:
 ///
 /// * `dir:<path>` — local `atlas-core-*.db` files (no credentials);
-/// * `replica:<path>` — a replica home (#11213 slice 3): local
-///   replica files named by the shards they replicate, each
-///   validated as a [`crate::turso::ReplicaTarget`] before
-///   discovery; a secret-tier replica file fails the open with
-///   `REPLICA_SECRET_TIER_REFUSED`, whatever the ceiling;
 /// * `turso` / `turso:<org>` — hosted shards: names from the Turso
 ///   platform API (`TURSO_API_TOKEN`), per-tier read-only tokens from
 ///   `ATLAS_TURSO_TOKEN_{PUBLIC,INTERNAL,SECRET}`.
@@ -990,34 +787,11 @@ pub const DEFAULT_TURSO_ORG: &str = "dezren39";
 /// (personal) never lists, connects to, or needs a credential for the
 /// secret tier.
 pub fn open_from_spec(spec: &str, ceiling: TierCeiling, vec_table: &str) -> Result<Arc<ShardSet>> {
-    open_from_spec_with_options(spec, ceiling, vec_table, false)
-}
-
-/// [`open_from_spec`] with the mixed-model discovery opt-in
-/// (#18634): shards recording a different `embedding_model` are
-/// admitted with their identity recorded, for the per-model query
-/// path in `shards::scan::fanout_scan_multi`.
-pub fn open_from_spec_with_options(
-    spec: &str,
-    ceiling: TierCeiling,
-    vec_table: &str,
-    allow_mixed_models: bool,
-) -> Result<Arc<ShardSet>> {
     let mut opts = DiscoveryOptions::new(ceiling);
     opts.vec_table = vec_table.to_string();
-    opts.allow_mixed_models = allow_mixed_models;
     let set = if let Some(dir) = spec.strip_prefix("dir:") {
         discover(
             &DirLister { dir: dir.into() },
-            &StdConnector::local_files(),
-            &opts,
-        )?
-    } else if let Some(dir) = spec.strip_prefix("replica:") {
-        discover(
-            &ReplicaHomeLister {
-                dir: dir.into(),
-                org: DEFAULT_TURSO_ORG.to_string(),
-            },
             &StdConnector::local_files(),
             &opts,
         )?
@@ -1033,7 +807,7 @@ pub fn open_from_spec_with_options(
         )?
     } else {
         return Err(Error::fatal(format!(
-            "shard spec `{spec}` is not `dir:<path>`, `replica:<path>` or `turso[:<org>]`"
+            "shard spec `{spec}` is not `dir:<path>` or `turso[:<org>]`"
         )));
     };
     Ok(Arc::new(set))

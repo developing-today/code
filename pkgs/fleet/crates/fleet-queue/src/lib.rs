@@ -81,11 +81,7 @@ mod tcp_http;
 // BT-3 (#14401): broker TLS Phase 1 — the server half serves
 // the queue broker's TCP leg; the client half validates it
 // against the BT-2 trust store.
-#[cfg(any(
-    feature = "client",
-    feature = "queue-broker",
-    feature = "secrets-broker"
-))]
+#[cfg(any(feature = "client", feature = "queue-broker"))]
 pub mod broker_tls;
 #[cfg(feature = "queue-broker")]
 pub mod turso_queue;

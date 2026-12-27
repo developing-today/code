@@ -3,7 +3,6 @@
   "files": {
     "includes": [
       "**/*.ts",
-      "pkgs/id-explorer/store/sw.js",
       "**/*.css",
       "**/*.json",
       "!**/dist",

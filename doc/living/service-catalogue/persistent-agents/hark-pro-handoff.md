@@ -1,1 +1,0 @@
-../agent-platforms/hark-pro-handoff.md

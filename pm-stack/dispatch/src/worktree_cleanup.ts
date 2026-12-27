@@ -209,13 +209,6 @@ export interface SessionEvidence {
   reason: string;
 }
 
-/** A session scan may be a compatibility array or a bounded async page stream. */
-export type SessionListSource = () => Promise<unknown> | AsyncIterable<unknown>;
-
-function isAsyncIterable(value: unknown): value is AsyncIterable<unknown> {
-  return typeof value === "object" && value !== null && Symbol.asyncIterator in value;
-}
-
 /** The directory a raw session object runs in (the v2 envelope is
  * already unwrapped by the client; the object carries either
  * `directory` or `location.directory`, like sessionStatusView). */
@@ -261,7 +254,7 @@ function containsPath(dir: string, treeReal: string): boolean {
 export async function worktreeSessionEvidence(args: {
   record: Pick<WorktreeRecord, "sessionId" | "worktree">;
   getSession: (sessionId: string) => Promise<unknown>;
-  listSessions: SessionListSource;
+  listSessions: () => Promise<unknown>;
   confirmedTerminated?: boolean;
 }): Promise<SessionEvidence> {
   if (args.confirmedTerminated !== true && args.record.sessionId != null) {
@@ -283,9 +276,10 @@ export async function worktreeSessionEvidence(args: {
   }
   try {
     const sessions = await args.listSessions();
-    if (!Array.isArray(sessions) && !isAsyncIterable(sessions)) {
+    if (!Array.isArray(sessions)) {
       return { terminated: false, reason: "session list returned an ambiguous shape; retained" };
     }
+    const list = sessions;
     let treeReal = args.record.worktree;
     try {
       treeReal = realpathSync(args.record.worktree);
@@ -293,7 +287,7 @@ export async function worktreeSessionEvidence(args: {
       /* tree already gone: any session directory still inside the
        * recorded path (compared literally) counts as an occupant */
     }
-    for await (const raw of sessions as Iterable<unknown> | AsyncIterable<unknown>) {
+    for (const raw of list) {
       const dir = sessionDirectory(raw);
       if (dir === null || dir.trim() === "") {
         return { terminated: false, reason: "session list contains an entry without a usable directory; retained" };
@@ -411,7 +405,7 @@ export async function cleanupDispatchWorktree(args: {
   record: WorktreeRecord;
   registry: WorktreeRegistry;
   getSession: (sessionId: string) => Promise<unknown>;
-  listSessions: SessionListSource;
+  listSessions: () => Promise<unknown>;
   confirmedTerminated?: boolean;
   git?: GitRunner;
   isOccupied?: (worktree: string) => boolean;
@@ -511,7 +505,7 @@ export async function cleanupDispatchWorktree(args: {
 export async function sweepDispatchWorktrees(args: {
   registry: WorktreeRegistry;
   getSession: (sessionId: string) => Promise<unknown>;
-  listSessions: SessionListSource;
+  listSessions: () => Promise<unknown>;
   git?: GitRunner;
   isOccupied?: (worktree: string) => boolean;
 }): Promise<CleanupOutcome[]> {

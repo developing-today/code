@@ -26,14 +26,7 @@ describe("matchCharges", () => {
     ];
     const { rows } = matchCharges(candidates, SERVICES);
     expect(rows).toEqual([
-      {
-        at: "2026-10-28",
-        label: "METAPAY*UC5DPA22Y4 US",
-        amountUsd: 20,
-        method: "Visa •7535",
-        source: "Plaid",
-        billingType: "unknown",
-      },
+      { at: "2026-10-28", label: "METAPAY*UC5DPA22Y4 US", amountUsd: 20, method: "Visa •7535", source: "Plaid" },
     ]);
   });
 

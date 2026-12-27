@@ -1,5 +1,4 @@
 {
-  config,
   lib,
   inputs,
   stateVersion,
@@ -18,7 +17,6 @@
         pkgs
         system
         ;
-      hostName = config.networking.hostName;
     })
     # OpenClaw gateway (peer intelligence source) — home/openclaw.
     (import (lib.from-root "home/openclaw") {
@@ -28,7 +26,6 @@
         pkgs
         system
         ;
-      hostName = config.networking.hostName;
     })
     # The merged files' flake-module imports, gathered. lib.merge is
     # a recursiveUpdate fold, which keeps only ONE `imports` list —

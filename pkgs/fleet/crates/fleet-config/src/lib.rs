@@ -131,17 +131,6 @@ pub struct GhConfig {
     /// rule. On the laptop itself localhost IS the laptop, so the
     /// same localhost-then-laptop order serves both machines.
     pub cache_laptop: Option<String>,
-    /// Cloudflare token endpoint base URL (tier 3 of the
-    /// `fleet gh` fallback chain, code#16826): the client requests
-    /// `<cache_cf_url>/token`. Unset means tier 3 is skipped —
-    /// no Worker URL is ever compiled in as a guess.
-    /// `FLEET_GH_CACHE_CF_URL` beats this per process.
-    pub cache_cf_url: Option<String>,
-    /// The secrets-broker NAME of the tier-3 bearer, resolved by
-    /// name at call time. The bearer value never appears in this
-    /// file, the environment, logs, or status output.
-    /// `FLEET_GH_CACHE_CF_TOKEN_NAME` beats this per process.
-    pub cache_cf_token_name: Option<String>,
     /// The persistent rotation order: entries in the `FLEET_GH_ORDER`
     /// grammar (`personal`, built-in `app:<owner>`,
     /// `devtoday:<owner>`, `backup:<owner>`, or configured
@@ -222,101 +211,15 @@ pub const DEFAULT_BRIDGE_FLEET_TOKEN_NAME: &str = "message-bridge.fleet-token";
 /// with no section fleet falls through to the tool's standard local
 /// endpoint. Resolution order for every tool is flag → this setting →
 /// env (`FLEET_<TOOL>_ENDPOINT`) → standard local endpoint (see
-/// [`resolve_tool_endpoint`]). The per-service standards live in
-/// [`Pass1Tool::standard_local_endpoint`] (confirmed values from the
-/// pass-1 design record; [`resolve_pass1_tool_endpoint`] runs the full
-/// chain for one tool).
+/// [`resolve_tool_endpoint`]). The standard endpoints themselves are
+/// still TBD pending per-service confirmation — the next slice fills
+/// them in; this slice lands the mechanism plus its tests.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ToolEndpointConfig {
     /// Explicit endpoint (`host[:port]`, socket path or base URL);
     /// overrides the standard local endpoint for this tool.
     pub endpoint: Option<String>,
-    /// `[<tool>.subprograms.<name>]` — named paths under the tool's
-    /// base endpoint (design #10390 §4 "Raw mode and per-subprogram
-    /// customization", slice S3). A subprogram adds a path; it never
-    /// changes the base endpoint. Names are looked up exactly; nothing
-    /// is inferred from a display name.
-    pub subprograms: BTreeMap<String, SubprogramConfig>,
-}
-
-/// One named subprogram of a pass-1 tool (#10390 S3). Each field is an
-/// opaque string from config, used raw: no joining, trimming or
-/// normalisation.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct SubprogramConfig {
-    /// The subprogram's API path, e.g. `/api/session`.
-    pub path: Option<String>,
-    /// The subprogram's home page path, e.g. `/`.
-    pub homepage: Option<String>,
-    /// A path carrying a service-issued id, e.g. `/api/<id>`.
-    pub unique_id_path: Option<String>,
-}
-
-/// Which field of a [`SubprogramConfig`] a caller wants.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SubprogramField {
-    Path,
-    Homepage,
-    UniqueIdPath,
-}
-
-impl SubprogramField {
-    /// Parse the command-line spelling (`path`, `homepage`,
-    /// `unique-id-path`).
-    pub fn parse(value: &str) -> Option<SubprogramField> {
-        match value {
-            "path" => Some(SubprogramField::Path),
-            "homepage" => Some(SubprogramField::Homepage),
-            "unique-id-path" => Some(SubprogramField::UniqueIdPath),
-            _ => None,
-        }
-    }
-
-    /// The config key spelling.
-    pub fn key(self) -> &'static str {
-        match self {
-            SubprogramField::Path => "path",
-            SubprogramField::Homepage => "homepage",
-            SubprogramField::UniqueIdPath => "unique_id_path",
-        }
-    }
-}
-
-impl ToolEndpointConfig {
-    /// The configured value of one subprogram field, exactly as written.
-    /// Errors name the tool section and, for an unknown name, the
-    /// configured names, so a typo fails clearly.
-    pub fn subprogram_path(
-        &self,
-        section: &str,
-        name: &str,
-        field: SubprogramField,
-    ) -> Result<&str, String> {
-        let Some(sub) = self.subprograms.get(name) else {
-            let known: Vec<&str> = self.subprograms.keys().map(String::as_str).collect();
-            return Err(if known.is_empty() {
-                format!("no subprogram '{name}': [{section}.subprograms] is empty")
-            } else {
-                format!(
-                    "no subprogram '{name}' under [{section}.subprograms]; configured: {}",
-                    known.join(", ")
-                )
-            });
-        };
-        let value = match field {
-            SubprogramField::Path => sub.path.as_deref(),
-            SubprogramField::Homepage => sub.homepage.as_deref(),
-            SubprogramField::UniqueIdPath => sub.unique_id_path.as_deref(),
-        };
-        value.ok_or_else(|| {
-            format!(
-                "subprogram '{name}' under [{section}.subprograms] sets no {}",
-                field.key()
-            )
-        })
-    }
 }
 
 /// Env var holding an explicit OpenCode endpoint (between the
@@ -328,83 +231,6 @@ pub const OPENCHAMBER_ENDPOINT_ENV: &str = "FLEET_OPENCHAMBER_ENDPOINT";
 pub const FLEET_ID_ENDPOINT_ENV: &str = "FLEET_ID_ENDPOINT";
 /// Env var holding an explicit mcpx endpoint.
 pub const MCPX_ENDPOINT_ENV: &str = "FLEET_MCPX_ENDPOINT";
-
-/// Confirmed standard-local OpenCode endpoint (design mill #10389,
-/// pass 1 #10390): the existing fleet session-probe fallback, adopted
-/// by the pass-1 design record
-/// (`doc/2026-11-24_design_id10390_fleet-subcommands-pass1.md` §4) as
-/// OpenCode's standard-local target. Evidence in code:
-/// `pkgs/fleet/crates/fleet/src/session_state.rs`
-/// (`resolve_opencode_base_url` falls back to this value).
-pub const OPENCODE_STANDARD_LOCAL_ENDPOINT: &str = "http://127.0.0.1:13420";
-
-/// Pass-1 tool identity for standard-local endpoint lookup (#10390).
-/// The standard-local target is adapter-owned, never guessed by the
-/// generic resolver: OpenCode has a confirmed HTTP standard above;
-/// OpenChamber, ID and mcpx have none — fleet delegates to the
-/// installed native CLI / the tool's own socket and endpoint
-/// resolution (design record §4 table; open question §8.1 for a
-/// future OpenChamber standalone base).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pass1Tool {
-    /// OpenCode: standard-local HTTP endpoint confirmed.
-    OpenCode,
-    /// OpenChamber: no fleet-owned standard; use the installed CLI.
-    OpenChamber,
-    /// ID tool: no single global HTTP endpoint; explicit node/world
-    /// addressing through the installed CLI.
-    Id,
-    /// mcpx: no fleet-guessed endpoint; the daemon client owns local
-    /// socket and remote `ssh://` resolution.
-    Mcpx,
-}
-
-impl Pass1Tool {
-    /// Env var holding an explicit endpoint for this tool (between the
-    /// `[tool]` setting and the standard local endpoint).
-    pub fn endpoint_env(self) -> &'static str {
-        match self {
-            Pass1Tool::OpenCode => OPENCODE_ENDPOINT_ENV,
-            Pass1Tool::OpenChamber => OPENCHAMBER_ENDPOINT_ENV,
-            Pass1Tool::Id => FLEET_ID_ENDPOINT_ENV,
-            Pass1Tool::Mcpx => MCPX_ENDPOINT_ENV,
-        }
-    }
-
-    /// Confirmed standard-local target for this tool, or `None` where
-    /// the design record establishes no fleet-owned standard. `None`
-    /// is a deliberate delegation marker, not a gap: callers must not
-    /// substitute a guessed port or another service's endpoint.
-    pub fn standard_local_endpoint(self) -> Option<&'static str> {
-        match self {
-            Pass1Tool::OpenCode => Some(OPENCODE_STANDARD_LOCAL_ENDPOINT),
-            Pass1Tool::OpenChamber | Pass1Tool::Id | Pass1Tool::Mcpx => None,
-        }
-    }
-}
-
-/// Resolve one pass-1 tool endpoint end to end through the #10390
-/// chain: flag → `[tool]` setting → `FLEET_<TOOL>_ENDPOINT` env →
-/// the tool's confirmed standard-local target. Blank levels count as
-/// unset (see [`resolve_tool_endpoint`]). Returns `None` where the
-/// tool has no fleet-owned standard and nothing explicit was given —
-/// the caller then delegates to the native CLI instead of dialling a
-/// guessed endpoint.
-pub fn resolve_pass1_tool_endpoint(
-    tool: Pass1Tool,
-    flag: Option<&str>,
-    setting: Option<&str>,
-    env: Option<&str>,
-) -> Option<String> {
-    for candidate in [flag, setting, env] {
-        if let Some(value) = candidate {
-            if !value.trim().is_empty() {
-                return Some(value.to_string());
-            }
-        }
-    }
-    tool.standard_local_endpoint().map(str::to_string)
-}
 
 /// Resolve one pass-1 tool endpoint in flag → setting → env → standard
 /// order (#10390). Blank levels (empty or whitespace-only) count as
@@ -617,22 +443,6 @@ pub const DEFAULT_BROKER_TOKEN_FILE: &str = "tools/laptop-agent-token";
 /// files, read per request, never stored, never logged).
 pub const DEFAULT_SECRETS_TOKEN_FILE: &str = "tools/secrets-broker-token";
 
-/// The fleet-hosted Worker's base URL: the Cloudflare secrets
-/// door's compiled-in home (#17181), used when `[secrets]
-/// cloudflare_door_url` does not name another door.
-pub const DEFAULT_SECRETS_DOOR_URL: &str = "https://fleet-hosted.developing-today.workers.dev";
-
-/// The default per-attempt ceiling, in seconds, on one Cloudflare
-/// secrets-door exchange (#19391). Measured seat-to-Cloudflare
-/// latency ran 14-25s+ (2026-12-02), so the historical compiled-in
-/// 10s ceiling made the door leg permanently ineffective from this
-/// seat; 30s covers the measured band while still failing over to
-/// the next chain leg in bounded time. `[secrets]
-/// cloudflare_door_timeout_secs` overrides it, and the
-/// `FLEET_SECRETS_DOOR_TIMEOUT_SECS` environment variable overrides
-/// both.
-pub const DEFAULT_SECRETS_DOOR_TIMEOUT_SECS: u64 = 30;
-
 /// pm-dispatch's port on the laptop (pm-stack/dispatch: the intake
 /// service binds loopback + the tailnet address there).
 pub const PORT_DISPATCH: u16 = 4879;
@@ -770,43 +580,11 @@ pub struct SecretsConfig {
     /// Path of the secrets-broker token file (handed to the session
     /// broker per request; fleet never opens it).
     pub token_file: Option<String>,
-    /// Base URL of the Cloudflare secrets door (#17181): the
-    /// fleet-hosted Worker's `/v1/secrets/lookup` door (#17180).
-    /// Unset is the compiled-in fleet-hosted Worker URL
-    /// ([`DEFAULT_SECRETS_DOOR_URL`]); the door leg joins the
-    /// resolution chain only when `cloudflare_door_token_file`
-    /// is also set.
-    pub cloudflare_door_url: Option<String>,
-    /// Path of the door-scoped service-token file for the
-    /// Cloudflare secrets door (#17181). Unlike the broker token
-    /// file above (named per request, never opened by fleet), the
-    /// door has no broker to read a file for us: fleet-secrets
-    /// reads this file itself and sends the value as the door's
-    /// Bearer token, in memory only, never logged or persisted.
-    /// Setting it is what inserts the door leg into the chain.
-    pub cloudflare_door_token_file: Option<String>,
-    /// Per-attempt ceiling, in seconds, on one Cloudflare
-    /// secrets-door exchange (#19391): connect + write + read for
-    /// a single lookup. Unset is
-    /// [`DEFAULT_SECRETS_DOOR_TIMEOUT_SECS`]; the
-    /// `FLEET_SECRETS_DOOR_TIMEOUT_SECS` environment variable
-    /// overrides it. `0` is rejected at load: a zero ceiling would
-    /// disable the door leg silently instead of naming the
-    /// misconfiguration.
-    pub cloudflare_door_timeout_secs: Option<u64>,
     /// Bitwarden Secrets Manager project id that secret writes
     /// (`fleet-secrets`' store path, used by `fleet bridge exchange`)
     /// create into (#14370). The `FLEET_BWS_PROJECT_ID` environment
     /// variable overrides it. Reads never need it.
     pub bws_project_id: Option<String>,
-    /// Organization ID used by the opt-in embedded Bitwarden SDK read
-    /// source. Required when `bws_embedded_read` is enabled; it is
-    /// public routing metadata, not a credential.
-    pub bws_organization_id: Option<String>,
-    /// Add the official Bitwarden Rust SDK read source before the `bws`
-    /// CLI fallback. Off by default; the CLI chain is unchanged unless
-    /// explicitly enabled.
-    pub bws_embedded_read: bool,
     /// The secret-name prefix this instance works inside (#10358, D2
     /// to D5): `get alpha` reads `<prefix>.alpha`. The
     /// `FLEET_SECRETS_PREFIX` environment variable overrides it; an
@@ -826,25 +604,6 @@ pub struct SecretsConfig {
     /// as unset. Setting a vault with no store is a load-time parse
     /// error.
     pub vault: Option<String>,
-    /// 1Password vault the client-side [`OpSource`](fleet_secrets::OpSource)
-    /// reads through (`op read op://<vault>/<name>/<field>`, #14151).
-    /// Env `FLEET_OP_VAULT` beats this file value when both are set.
-    /// The generalized `[secrets] store`/`vault` (#10358) covers the
-    /// same ground; this alias stays so the #14151 packet's
-    /// documented spelling keeps working.
-    pub op_vault: Option<String>,
-    /// 1Password item field holding the value (`credential` when
-    /// unset). Env `FLEET_OP_FIELD` beats this file value.
-    pub op_field: Option<String>,
-    /// Opt in to a read-only 1Password Connect REST source before the
-    /// existing `op` CLI fallback. Disabled by default.
-    pub op_connect_read: bool,
-    /// Base URL of a Connect server. Only HTTPS and loopback HTTP are
-    /// accepted because the provider sends a bearer token.
-    pub op_connect_url: Option<String>,
-    /// Path to the Connect access-token file. The token value is read
-    /// at runtime and never belongs in fleet.toml.
-    pub op_connect_token_file: Option<String>,
 }
 
 /// `[<role>]` — a broker role's local transport view (#6215,
@@ -1073,33 +832,6 @@ fn resolve_under_home(path: &str) -> PathBuf {
     resolve_under(&home_dir(), &PathBuf::from(path))
 }
 
-/// Whether a Connect base URL is safe to pair with its bearer token.
-/// Remote servers require HTTPS; plain HTTP is limited to loopback
-/// Connect instances used on the same host.
-pub fn op_connect_url_is_safe(value: &str) -> bool {
-    let Ok(url) = url::Url::parse(value.trim()) else {
-        return false;
-    };
-    if url.username() != ""
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || url.path() != "/"
-    {
-        return false;
-    }
-    match url.scheme() {
-        "https" => url.host_str().is_some(),
-        "http" => url.host_str().is_some_and(|host| {
-            host.eq_ignore_ascii_case("localhost")
-                || host
-                    .parse::<std::net::IpAddr>()
-                    .is_ok_and(|address| address.is_loopback())
-        }),
-        _ => false,
-    }
-}
-
 /// The transport a fleet client should use to reach a broker role
 /// on this host (#6218, from the #5699 design adopted 2026-11-05):
 /// the role's Unix socket, or its TCP listener. Selected by
@@ -1300,12 +1032,6 @@ impl Config {
         // and is the same misspelling class — `active < 0` is false
         // for every count, so 0 makes every execution home
         // permanently ineligible instead of meaning "no limit".
-        if self.secrets.cloudflare_door_timeout_secs == Some(0) {
-            return Err(reject(
-                "[secrets] cloudflare_door_timeout_secs",
-                DEFAULT_SECRETS_DOOR_TIMEOUT_SECS,
-            ));
-        }
         if self.dispatch_test.threshold == Some(0) {
             return Err(reject(
                 "[dispatch-test] threshold",
@@ -1330,37 +1056,16 @@ impl Config {
             (&self.proxy.cf_access_file, "[proxy] cf_access_file"),
             (&self.proxy.connect_udp_listen, "[proxy] connect_udp_listen"),
             (&self.secrets.token_file, "[secrets] token_file"),
-            (
-                &self.secrets.cloudflare_door_url,
-                "[secrets] cloudflare_door_url",
-            ),
-            (
-                &self.secrets.cloudflare_door_token_file,
-                "[secrets] cloudflare_door_token_file",
-            ),
-            (&self.secrets.op_vault, "[secrets] op_vault"),
-            (&self.secrets.op_field, "[secrets] op_field"),
-            (&self.secrets.op_connect_url, "[secrets] op_connect_url"),
-            (
-                &self.secrets.op_connect_token_file,
-                "[secrets] op_connect_token_file",
-            ),
             (&self.dispatch.url, "[dispatch] url"),
             (&self.dispatch.token_name, "[dispatch] token_name"),
             (&self.gh.cache_local, "[gh] cache_local"),
             (&self.gh.cache_laptop, "[gh] cache_laptop"),
-            (&self.gh.cache_cf_url, "[gh] cache_cf_url"),
-            (&self.gh.cache_cf_token_name, "[gh] cache_cf_token_name"),
             (&self.bridge.url, "[bridge] url"),
             (&self.bridge.agent, "[bridge] agent"),
             (&self.bridge.owner_token_name, "[bridge] owner_token_name"),
             (&self.bridge.fleet_token_name, "[bridge] fleet_token_name"),
             (&self.bridge.notes_token_name, "[bridge] notes_token_name"),
             (&self.secrets.bws_project_id, "[secrets] bws_project_id"),
-            (
-                &self.secrets.bws_organization_id,
-                "[secrets] bws_organization_id",
-            ),
         ] {
             if blank(value) {
                 return Err(ConfigError::Parse {
@@ -1368,50 +1073,6 @@ impl Config {
                     message: format!(
                         "{field} must not be empty or blank; omit the field for the default"
                     ),
-                });
-            }
-        }
-        let valid_uuid = |value: &str| {
-            value.len() == 36
-                && value.bytes().enumerate().all(|(index, byte)| match index {
-                    8 | 13 | 18 | 23 => byte == b'-',
-                    _ => byte.is_ascii_hexdigit(),
-                })
-        };
-        if self
-            .secrets
-            .bws_organization_id
-            .as_deref()
-            .is_some_and(|id| !valid_uuid(id))
-        {
-            return Err(ConfigError::Parse {
-                path: path.to_path_buf(),
-                message: "[secrets] bws_organization_id must be a UUID".to_string(),
-            });
-        }
-        if self.secrets.bws_embedded_read && self.secrets.bws_organization_id.is_none() {
-            return Err(ConfigError::Parse {
-                path: path.to_path_buf(),
-                message: "[secrets] bws_embedded_read requires bws_organization_id".to_string(),
-            });
-        }
-        if self.secrets.op_connect_read {
-            let Some(op_connect_url) = self.secrets.op_connect_url.as_deref() else {
-                return Err(ConfigError::Parse {
-                    path: path.to_path_buf(),
-                    message: "[secrets] op_connect_read requires op_connect_url".to_string(),
-                });
-            };
-            if self.secrets.op_connect_token_file.is_none() {
-                return Err(ConfigError::Parse {
-                    path: path.to_path_buf(),
-                    message: "[secrets] op_connect_read requires op_connect_token_file".to_string(),
-                });
-            }
-            if !op_connect_url_is_safe(op_connect_url) {
-                return Err(ConfigError::Parse {
-                    path: path.to_path_buf(),
-                    message: "[secrets] op_connect_url must be HTTPS or loopback HTTP without credentials, path, query, or fragment".to_string(),
                 });
             }
         }
@@ -2168,10 +1829,8 @@ impl Config {
     /// The gh credential-cache daemon addresses to try, in order
     /// (code#10742): `FLEET_GH_CACHE` (comma list, first wins per
     /// position) beats `[gh] cache_local` / `[gh] cache_laptop`
-    /// beats the localhost-then-laptop defaults. Every TCP
-    /// address without a port gets [`DEFAULT_GH_CACHE_PORT`];
-    /// `https://` entries (the code#16826 tier-3 kind) pass
-    /// through verbatim for the gh layer to classify. All are
+    /// beats the localhost-then-laptop defaults. Every address
+    /// without a port gets [`DEFAULT_GH_CACHE_PORT`]. All are
     /// preferences between working routes: an unreachable daemon
     /// falls back to in-process resolution with a visible note.
     pub fn gh_cache_addrs(&self) -> Vec<String> {
@@ -2180,18 +1839,7 @@ impl Config {
                 .split(',')
                 .map(|s| s.trim())
                 .filter(|s| !s.is_empty())
-                // A URL entry (the code#16826 tier-3 `https://`
-                // kind, or an `http://` entry the gh layer will
-                // reject loudly) passes through verbatim: the
-                // default-port rule is a TCP-address rule and
-                // would mangle a URL's scheme colon.
-                .map(|s| {
-                    if s.starts_with("https://") || s.starts_with("http://") {
-                        s.to_string()
-                    } else {
-                        Self::with_default_port(s)
-                    }
-                })
+                .map(Self::with_default_port)
                 .collect();
             if !addrs.is_empty() {
                 return addrs;
@@ -2218,47 +1866,6 @@ impl Config {
         } else {
             vec![local, laptop]
         }
-    }
-
-    /// The tier-3 (Cloudflare) token endpoint base URL for the
-    /// `fleet gh` fallback chain (code#16826):
-    /// `FLEET_GH_CACHE_CF_URL` beats `[gh] cache_cf_url`; blank
-    /// everywhere means tier 3 is not configured and is skipped.
-    /// No default exists — a Worker URL is never guessed.
-    pub fn gh_cache_cf_url(&self) -> Option<String> {
-        Self::gh_env_beats_file(
-            std::env::var("FLEET_GH_CACHE_CF_URL").ok().as_deref(),
-            self.gh.cache_cf_url.as_deref(),
-        )
-    }
-
-    /// The secrets-broker NAME of the tier-3 bearer (code#16826):
-    /// `FLEET_GH_CACHE_CF_TOKEN_NAME` beats
-    /// `[gh] cache_cf_token_name`. This is a name only; the value
-    /// is resolved at call time through the broker and never
-    /// stored in config.
-    pub fn gh_cache_cf_token_name(&self) -> Option<String> {
-        Self::gh_env_beats_file(
-            std::env::var("FLEET_GH_CACHE_CF_TOKEN_NAME")
-                .ok()
-                .as_deref(),
-            self.gh.cache_cf_token_name.as_deref(),
-        )
-    }
-
-    /// One env-beats-file scalar: a non-blank env value wins; a
-    /// blank env value counts as unset and falls through to the
-    /// file value; blank everywhere is `None`. Pure, so the
-    /// precedence is testable without env mutation races.
-    fn gh_env_beats_file(env: Option<&str>, file: Option<&str>) -> Option<String> {
-        env.map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .or_else(|| {
-                file.map(|s| s.trim())
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
-            })
     }
 
     /// The persistent gh rotation order (code#10311 ask (a)):
@@ -2351,100 +1958,6 @@ impl Config {
         }
     }
 
-    /// The Cloudflare secrets door's base URL (#17181): the
-    /// `[secrets] cloudflare_door_url` value (trailing slashes
-    /// trimmed) or the compiled-in fleet-hosted Worker URL.
-    pub fn secrets_cloudflare_door_url(&self) -> String {
-        match &self.secrets.cloudflare_door_url {
-            Some(u) => u.trim().trim_end_matches('/').to_string(),
-            None => DEFAULT_SECRETS_DOOR_URL.to_string(),
-        }
-    }
-
-    /// The Cloudflare secrets door's service-token *file path*
-    /// (#17181), resolved under $HOME like the broker token file,
-    /// or `None` when the door leg is not configured — the chain
-    /// inserts the door source only for `Some`. The file's
-    /// contents are the door-scoped service token; fleet-secrets
-    /// reads them at resolve time (see
-    /// [`Config::secrets_cloudflare_door_url`]).
-    pub fn secrets_cloudflare_door_token_file(&self) -> Option<PathBuf> {
-        self.secrets
-            .cloudflare_door_token_file
-            .as_deref()
-            .map(resolve_under_home)
-    }
-
-    /// The per-attempt ceiling, in seconds, on one Cloudflare
-    /// secrets-door exchange (#19391). The
-    /// `FLEET_SECRETS_DOOR_TIMEOUT_SECS` environment variable
-    /// overrides `[secrets] cloudflare_door_timeout_secs`, which
-    /// overrides [`DEFAULT_SECRETS_DOOR_TIMEOUT_SECS`]. An env
-    /// value that does not parse as a positive integer is ignored
-    /// (the config value stands), matching how this crate treats
-    /// unparseable env overrides elsewhere; a configured `0` never
-    /// reaches here — load rejects it.
-    pub fn secrets_cloudflare_door_timeout_secs(&self) -> u64 {
-        if let Ok(raw) = std::env::var("FLEET_SECRETS_DOOR_TIMEOUT_SECS") {
-            if let Ok(secs) = raw.trim().parse::<u64>() {
-                if secs > 0 {
-                    return secs;
-                }
-            }
-        }
-        self.secrets
-            .cloudflare_door_timeout_secs
-            .unwrap_or(DEFAULT_SECRETS_DOOR_TIMEOUT_SECS)
-    }
-
-    /// The 1Password vault for the client-side op source (#14151),
-    /// if the operator named one in `[secrets]`. Env
-    /// `FLEET_OP_VAULT` beats this value; see
-    /// `fleet_secrets::OpSource::from_config`.
-    pub fn secrets_op_vault(&self) -> Option<String> {
-        self.secrets
-            .op_vault
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_string)
-    }
-
-    /// The 1Password item field for the client-side op source
-    /// (#14151), if the operator named one in `[secrets]`. Env
-    /// `FLEET_OP_FIELD` beats this value.
-    pub fn secrets_op_field(&self) -> Option<String> {
-        self.secrets
-            .op_field
-            .as_deref()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_string)
-    }
-
-    /// Whether the read-only 1Password Connect leg is enabled.
-    pub fn secrets_op_connect_read(&self) -> bool {
-        self.secrets.op_connect_read
-    }
-
-    /// Validated Connect server base URL from fleet.toml.
-    pub fn secrets_op_connect_url(&self) -> Option<String> {
-        self.secrets
-            .op_connect_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-    }
-
-    /// Connect bearer-token file path, resolved under $HOME.
-    pub fn secrets_op_connect_token_file(&self) -> Option<PathBuf> {
-        self.secrets
-            .op_connect_token_file
-            .as_deref()
-            .map(resolve_under_home)
-    }
-
     /// `~/.local/state/fleet` (or `$XDG_STATE_HOME/fleet`).
     pub fn state_dir() -> PathBuf {
         Self::state_dir_from(env_xdg_base("XDG_STATE_HOME"), &home_dir())
@@ -2516,117 +2029,6 @@ mod tests {
         assert_eq!(parse_tailnet_proxy_env("HTTP_PROXY=http://x\n"), None);
         assert_eq!(parse_tailnet_proxy_env("export HTTPS_PROXY=\n"), None);
         assert_eq!(parse_tailnet_proxy_env(""), None);
-    }
-
-    #[test]
-    fn embedded_bws_read_config_is_off_by_default_and_accepts_valid_opt_in() {
-        // Oracle (#13950): absent config leaves the embedded source off;
-        // a valid opt-in plus organization UUID is accepted.
-        let (_dir, path) = write_temp("");
-        let cfg = Config::load_from(&path).unwrap();
-        assert!(!cfg.secrets.bws_embedded_read);
-
-        let (_dir, path) = write_temp(
-            "[secrets]\nbws_embedded_read = true\nbws_organization_id = \"00000000-0000-0000-0000-000000000001\"\n",
-        );
-        let cfg = Config::load_from(&path).unwrap();
-        assert!(cfg.secrets.bws_embedded_read);
-    }
-
-    #[test]
-    fn embedded_bws_read_config_rejects_invalid_opt_in() {
-        // Oracle (#13950): strict config rejects a non-boolean flag,
-        // enabling without an org id, and a malformed organization id.
-        let (_dir, path) = write_temp("[secrets]\nbws_embedded_read = \"true\"\n");
-        assert!(Config::load_from(&path).is_err());
-
-        let (_dir, path) = write_temp("[secrets]\nbws_embedded_read = true\n");
-        assert!(
-            Config::load_from(&path)
-                .unwrap_err()
-                .to_string()
-                .contains("bws_organization_id")
-        );
-
-        let (_dir, path) = write_temp("[secrets]\nbws_organization_id = \"not-a-uuid\"\n");
-        assert!(
-            Config::load_from(&path)
-                .unwrap_err()
-                .to_string()
-                .contains("bws_organization_id")
-        );
-    }
-
-    #[test]
-    fn op_connect_read_config_is_off_by_default_and_accepts_explicit_opt_in() {
-        // Oracle (#13950): the embedded Connect reader is opt-in; a
-        // valid URL and token-file path enable only the read source.
-        let (_dir, path) = write_temp("");
-        let cfg = Config::load_from(&path).unwrap();
-        assert!(!cfg.secrets.op_connect_read);
-
-        let (_dir, path) = write_temp(
-            "[secrets]\nop_connect_read = true\nop_connect_url = \"https://connect.example\"\nop_connect_token_file = \".config/1password/connect-token\"\n",
-        );
-        let cfg = Config::load_from(&path).unwrap();
-        assert!(cfg.secrets.op_connect_read);
-        assert_eq!(
-            cfg.secrets.op_connect_url.as_deref(),
-            Some("https://connect.example")
-        );
-        assert_eq!(
-            cfg.secrets.op_connect_token_file.as_deref(),
-            Some(".config/1password/connect-token")
-        );
-    }
-
-    #[test]
-    fn op_connect_read_config_requires_a_safe_url_and_token_file() {
-        // Oracle (#13950): opt-in fails closed unless it has both
-        // connection inputs; remote plaintext Connect URLs are refused.
-        for (config, expected) in [
-            (
-                "[secrets]\nop_connect_read = true\nop_connect_token_file = \"token\"\n",
-                "op_connect_url",
-            ),
-            (
-                "[secrets]\nop_connect_read = true\nop_connect_url = \"https://connect.example\"\n",
-                "op_connect_token_file",
-            ),
-            (
-                "[secrets]\nop_connect_read = true\nop_connect_url = \"http://connect.example\"\nop_connect_token_file = \"token\"\n",
-                "HTTPS",
-            ),
-        ] {
-            let (_dir, path) = write_temp(config);
-            assert!(
-                Config::load_from(&path)
-                    .unwrap_err()
-                    .to_string()
-                    .contains(expected),
-                "configuration should reject missing/unsafe Connect input: {config}"
-            );
-        }
-    }
-
-    #[test]
-    fn cloudflare_door_timeout_secs_parses_validates_and_defaults() {
-        // Oracle (#19391 acceptance): the config value is the
-        // effective door timeout; unset is the documented 30s
-        // default; 0 is a load-time parse error naming the field.
-        let (_dir, path) = write_temp("[secrets]\ncloudflare_door_timeout_secs = 45\n");
-        let cfg = Config::load_from(&path).unwrap();
-        assert_eq!(cfg.secrets_cloudflare_door_timeout_secs(), 45);
-        let (_dir, path) = write_temp("");
-        let cfg = Config::load_from(&path).unwrap();
-        assert_eq!(
-            cfg.secrets_cloudflare_door_timeout_secs(),
-            DEFAULT_SECRETS_DOOR_TIMEOUT_SECS
-        );
-        assert_eq!(DEFAULT_SECRETS_DOOR_TIMEOUT_SECS, 30);
-        let (_dir, path) = write_temp("[secrets]\ncloudflare_door_timeout_secs = 0\n");
-        let err = Config::load_from(&path).unwrap_err().to_string();
-        assert!(err.contains("cloudflare_door_timeout_secs"), "{err}");
     }
 
     fn write_temp(contents: &str) -> (tempfile_dir::Dir, PathBuf) {
@@ -2737,139 +2139,6 @@ mod tests {
     }
 
     #[test]
-    fn subprograms_parse_raw_and_leave_the_base_alone() {
-        let (_dir, path) = write_temp(
-            "[opencode]\nendpoint = \"http://127.0.0.1:13420\"\n\
-             [opencode.subprograms.sessions]\npath = \"/api/session\"\n\
-             [openchamber.subprograms.home]\nhomepage = \"/\"\n\
-             [openchamber.subprograms.custom]\nunique_id_path = \" /api/<service-issued-id>//\"\n",
-        );
-        let cfg = Config::load_from(path.as_path()).unwrap();
-        assert_eq!(
-            cfg.opencode.endpoint.as_deref(),
-            Some("http://127.0.0.1:13420")
-        );
-        assert_eq!(
-            cfg.opencode
-                .subprogram_path("opencode", "sessions", SubprogramField::Path)
-                .unwrap(),
-            "/api/session"
-        );
-        assert_eq!(
-            cfg.openchamber
-                .subprogram_path("openchamber", "home", SubprogramField::Homepage)
-                .unwrap(),
-            "/"
-        );
-        // Read exactly as configured: no trimming or normalisation.
-        assert_eq!(
-            cfg.openchamber
-                .subprogram_path("openchamber", "custom", SubprogramField::UniqueIdPath)
-                .unwrap(),
-            " /api/<service-issued-id>//"
-        );
-        // The base endpoint is unchanged by any subprogram.
-        assert!(cfg.openchamber.endpoint.is_none());
-        // Unknown names list what is configured; an unset field is named.
-        let err = cfg
-            .openchamber
-            .subprogram_path("openchamber", "Home", SubprogramField::Homepage)
-            .unwrap_err();
-        assert!(
-            err.contains("'Home'") && err.contains("custom, home"),
-            "{err}"
-        );
-        let err = cfg
-            .opencode
-            .subprogram_path("opencode", "sessions", SubprogramField::Homepage)
-            .unwrap_err();
-        assert!(err.contains("sets no homepage"), "{err}");
-        let err = cfg
-            .mcpx
-            .subprogram_path("mcpx", "x", SubprogramField::Path)
-            .unwrap_err();
-        assert!(err.contains("[mcpx.subprograms] is empty"), "{err}");
-    }
-
-    #[test]
-    fn subprogram_unknown_keys_are_rejected() {
-        let (_dir, path) = write_temp("[opencode.subprograms.sessions]\nurl = \"/x\"\n");
-        assert!(Config::load_from(path.as_path()).is_err());
-    }
-
-    #[test]
-    fn subprogram_field_spellings() {
-        assert_eq!(SubprogramField::parse("path"), Some(SubprogramField::Path));
-        assert_eq!(
-            SubprogramField::parse("homepage"),
-            Some(SubprogramField::Homepage)
-        );
-        assert_eq!(
-            SubprogramField::parse("unique-id-path"),
-            Some(SubprogramField::UniqueIdPath)
-        );
-        assert_eq!(SubprogramField::parse("unique_id_path"), None);
-    }
-
-    #[test]
-    fn standard_endpoints_match_pass1_design_record() {
-        // Oracle: doc/2026-11-24_design_id10390_fleet-subcommands-pass1.md
-        // §4 table. OpenCode's standard is the existing session-probe
-        // fallback (pkgs/fleet/crates/fleet/src/session_state.rs); the
-        // other three tools have no fleet-owned standard URL — they
-        // delegate to the native CLI / the tool's own resolution, so a
-        // guessed port or a reused credential must never appear here.
-        assert_eq!(
-            Pass1Tool::OpenCode.standard_local_endpoint(),
-            Some(OPENCODE_STANDARD_LOCAL_ENDPOINT)
-        );
-        assert_eq!(OPENCODE_STANDARD_LOCAL_ENDPOINT, "http://127.0.0.1:13420");
-        assert_eq!(Pass1Tool::OpenChamber.standard_local_endpoint(), None);
-        assert_eq!(Pass1Tool::Id.standard_local_endpoint(), None);
-        assert_eq!(Pass1Tool::Mcpx.standard_local_endpoint(), None);
-    }
-
-    #[test]
-    fn standard_endpoints_resolve_through_precedence() {
-        // The confirmed standards resolve through the same flag →
-        // setting → env → standard chain: nothing set falls through to
-        // the standard, and every explicit level still wins in order.
-        let cfg = Config::default();
-        assert_eq!(
-            resolve_pass1_tool_endpoint(Pass1Tool::OpenCode, None, None, None),
-            Some(OPENCODE_STANDARD_LOCAL_ENDPOINT.to_string())
-        );
-        assert_eq!(
-            resolve_pass1_tool_endpoint(
-                Pass1Tool::OpenCode,
-                None,
-                cfg.opencode.endpoint.as_deref(),
-                Some("http://env:13420"),
-            ),
-            Some("http://env:13420".to_string())
-        );
-        assert_eq!(
-            resolve_pass1_tool_endpoint(
-                Pass1Tool::OpenCode,
-                Some("http://flag:13420"),
-                Some("http://file:13420"),
-                Some("http://env:13420"),
-            ),
-            Some("http://flag:13420".to_string())
-        );
-        // No fleet-owned standard and nothing explicit: no guessed
-        // endpoint — the caller delegates to the native CLI.
-        assert_eq!(
-            resolve_pass1_tool_endpoint(Pass1Tool::Mcpx, None, None, None),
-            None
-        );
-        assert_eq!(
-            resolve_pass1_tool_endpoint(Pass1Tool::Id, None, None, Some("http://env:1"),),
-            Some("http://env:1".to_string())
-        );
-    }
-
-    #[test]
     fn connect_udp_is_dark_by_default() {
         // #6109: the spike capability must not listen anywhere
         // a config has not deliberately enabled it.
@@ -2967,68 +2236,6 @@ mod tests {
             match Config::load_from(&path) {
                 Err(ConfigError::Parse { message, .. }) => {
                     assert!(message.contains("[gh]"), "{message}");
-                }
-                other => panic!("expected Parse error for {contents:?}, got {other:?}"),
-            }
-        }
-    }
-
-    #[test]
-    fn gh_cf_tier_config_parses_and_env_beats_file() {
-        // Oracle: code#16826 design §8 — `[gh] cache_cf_url` /
-        // `cache_cf_token_name` carry the tier-3 endpoint and the
-        // broker NAME of its bearer; the FLEET_GH_CACHE_CF_*
-        // env vars beat the file; unset everywhere is None
-        // (tier 3 skipped, never a guessed URL).
-        let (_dir, path) = write_temp(
-            "[gh]\ncache_cf_url = \"https://fleet-gh-cache.example.workers.dev\"\ncache_cf_token_name = \"fleet-gh-cache.bearer\"\n",
-        );
-        let cfg = Config::load_from(&path).unwrap();
-        assert_eq!(
-            Config::gh_env_beats_file(None, cfg.gh.cache_cf_url.as_deref()).as_deref(),
-            Some("https://fleet-gh-cache.example.workers.dev")
-        );
-        assert_eq!(
-            Config::gh_env_beats_file(
-                Some("https://other.example.workers.dev"),
-                cfg.gh.cache_cf_url.as_deref()
-            )
-            .as_deref(),
-            Some("https://other.example.workers.dev")
-        );
-        assert_eq!(
-            cfg.gh.cache_cf_token_name.as_deref(),
-            Some("fleet-gh-cache.bearer")
-        );
-        // Blank env falls through to the file; blank everywhere
-        // is unset.
-        assert_eq!(
-            Config::gh_env_beats_file(Some("  "), cfg.gh.cache_cf_url.as_deref()).as_deref(),
-            Some("https://fleet-gh-cache.example.workers.dev")
-        );
-        assert_eq!(Config::gh_env_beats_file(None, None), None);
-        assert_eq!(Config::gh_env_beats_file(Some(""), Some(" ")), None);
-        // With no [gh] CF keys at all, both accessors are None
-        // (the accessors read env too; the test env carries no
-        // FLEET_GH_CACHE_CF_* in the harness).
-        let cfg = Config::default();
-        assert_eq!(cfg.gh_cache_cf_url(), None);
-        assert_eq!(cfg.gh_cache_cf_token_name(), None);
-    }
-
-    #[test]
-    fn gh_blank_cf_fields_are_loud_errors() {
-        // Oracle: the #6405 blank-scalar rule, extended to the
-        // tier-3 fields (code#16826) — a blank CF URL or bearer
-        // name is a misspelling-class error naming the field.
-        for contents in [
-            "[gh]\ncache_cf_url = \"\"\n",
-            "[gh]\ncache_cf_token_name = \"   \"\n",
-        ] {
-            let (_dir, path) = write_temp(contents);
-            match Config::load_from(&path) {
-                Err(ConfigError::Parse { message, .. }) => {
-                    assert!(message.contains("[gh] cache_cf_"), "{message}");
                 }
                 other => panic!("expected Parse error for {contents:?}, got {other:?}"),
             }
@@ -3833,10 +3040,6 @@ socket = "rel/s.sock"
             ),
             ("[secrets]\ntoken_file = \"\"\n", "[secrets] token_file"),
             ("[secrets]\ntoken_file = \"  \"\n", "[secrets] token_file"),
-            ("[secrets]\nop_vault = \"\"\n", "[secrets] op_vault"),
-            ("[secrets]\nop_vault = \"  \"\n", "[secrets] op_vault"),
-            ("[secrets]\nop_field = \"\"\n", "[secrets] op_field"),
-            ("[secrets]\nop_field = \"  \"\n", "[secrets] op_field"),
             ("[dispatch]\nurl = \"\"\n", "[dispatch] url"),
             ("[dispatch]\nurl = \"  \"\n", "[dispatch] url"),
             ("[dispatch]\ntoken_name = \"\"\n", "[dispatch] token_name"),
@@ -3930,20 +3133,6 @@ socket = "rel/s.sock"
             }
             other => panic!("expected Parse error for unknown store, got {other:?}"),
         }
-    }
-
-    #[test]
-    fn secrets_op_vault_and_field_parse() {
-        // #14151: the op backend selection is visible in fleet.toml.
-        let (_dir, path) = write_temp("[secrets]\nop_vault = \"Dev\"\nop_field = \"password\"\n");
-        let cfg = Config::load_from(&path).unwrap();
-        assert_eq!(cfg.secrets_op_vault().as_deref(), Some("Dev"));
-        assert_eq!(cfg.secrets_op_field().as_deref(), Some("password"));
-        // Omitted keeps the op source off.
-        let (_dir2, path2) = write_temp("");
-        let cfg2 = Config::load_from(&path2).unwrap();
-        assert_eq!(cfg2.secrets_op_vault(), None);
-        assert_eq!(cfg2.secrets_op_field(), None);
     }
 
     // ---- [host] manifest + location resolution (#6770, #5687) ----
