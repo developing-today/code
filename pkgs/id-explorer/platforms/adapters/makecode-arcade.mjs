@@ -948,7 +948,8 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
       if (!res.ok) return res;
       return { ok: true, digest: res.digest, sizeBytes: res.sizeBytes, profileId: descriptor.profileId, title: res.title };
     },
-    load(rawBytes, meta = {}) {
+    load(rawBytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const bytes = toBytes(rawBytes);
       if (!bytes) return { ok: false, code: "invalid_input", reason: "bundle must be Uint8Array or ArrayBuffer" };
       const cloned = new Uint8Array(bytes);
@@ -999,7 +1000,8 @@ export function createMakeCodeArcadeAdapter(systemDescriptor = MAKECODE_ARCADE_S
       if (!loaded || !state || paused || state.halted) return { ok: true, ticked: false, paused };
       return { ok: true, ticked: true, frameCount: state.frameCount };
     },
-    setInput(input = {}) {
+    setInput(rawInput) {
+      const input = rawInput !== null && typeof rawInput === "object" ? rawInput : {};
       if (!loaded || !state) return;
       if (typeof input.buttons === "number") state.buttons = input.buttons & 0x3f;
     },
