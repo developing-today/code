@@ -76,6 +76,11 @@ async function exercise(browsers, peer) {
   http.listen(0, "127.0.0.1");
   await once(http, "listening");
   const origin = "http://127.0.0.1:" + http.address().port;
+  // Optional Worker acceptance uses the authenticated front door for
+  // both upgrades. The iroh run always remains independent of it.
+  const hosted = !peer && process.env.ID_GRAPH_HOSTED === "1"
+    ? await (await import("../../hosted-worker/smoke/graph-session.mjs")).hostedReplica(origin)
+    : null;
   const native = helper(process.env.ID_GRAPH_AUTHORITY, ["--serve"]);
   const pages = [];
   const joins = [[], []], ranges = [[], []], errors = [];
@@ -101,8 +106,10 @@ async function exercise(browsers, peer) {
           for (const update of msg.page.batches) ranges[sender].push(update.batch.sequence);
         }
       }));
-      await page.exposeFunction("connectReplica", () =>
-        native.request({ action: "connect", sender, stale }));
+      await page.exposeFunction("connectReplica", async () => {
+        const pair = await native.request({ action: "connect", sender, stale });
+        return hosted ? hosted.issue(sender, pair) : pair;
+      });
       await page.exposeFunction("signFrame", async frame => {
         const reply = await native.request({ action: "sign", sender, frame });
         // Hold the signed proposals until both independent nodes have
@@ -185,11 +192,13 @@ async function exercise(browsers, peer) {
     }
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
+    hosted?.check();
     completed = true;
     console.log("ID app editors converged", { carrier: peer ? "iroh" : "WS",
       joins, ranges, staleRefused: true, concurrent: arrivals.size, reopened: reopened.version, revoked: true });
   } finally {
     for (const page of pages) await page.context().close();
+    hosted?.close();
     http.closeAllConnections();
     http.close();
     await native.close().catch(e => { if (completed) throw e; });
