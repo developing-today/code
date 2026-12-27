@@ -279,8 +279,11 @@ impl GraphCurrencyClient {
         for (_, agreement) in
             self.decoded::<SwapAgreement>(SWAP_AGREEMENT_KIND, None, SwapAgreement::from_body)
         {
+            if agreement.offer != *offer {
+                continue;
+            }
             let id = agreement.id()?;
-            if agreement.offer == *offer && except != Some(&id) && seen.insert(id) {
+            if except != Some(&id) && seen.insert(id) {
                 agreements.push(agreement);
             }
         }
