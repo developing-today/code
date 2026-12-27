@@ -1,6 +1,7 @@
 // SQL and all mutations stay synchronous. The owning Durable Object wraps
 // each write or download in storage.transactionSync, including quota checks.
 import { refreshPageIndex, selectPage } from "./catalog-pages.mjs";
+import { PublicationAllowances } from "./publication-allowances.mjs";
 import { DEFAULT_ALIASES } from "./default-aliases.mjs";
 
 const PERSONAL = /^u-[a-f0-9]{64}$/;
@@ -120,6 +121,7 @@ export class Catalog {
   #sql;
   #localPackageDecision;
   #counted = false;
+  #allowances;
   #retiredKeys;
   #replaysRefreshed = null;
 
@@ -436,6 +438,33 @@ export class Catalog {
     });
   }
 
+  // Enabled only by the trusted private store host, never a request field.
+  enablePrivateAllowances() {
+    this.#allowances ??= new PublicationAllowances(this);
+  }
+
+  publicationAllowance(actor, command, now = Date.now()) {
+    checkActor(actor);
+    const { namespace, op, limits } = command;
+    requireValue(this.#allowances && !actor.guest && !actor.apiToken, "Private membership required.", 403);
+    requireValue(typeof namespace === "string" && (personal(namespace) || GROUP.test(namespace)),
+      "Choose a personal or group namespace.");
+    if (op === "set_allowance") {
+      requireValue(actor.admin === true, "Administrator required.", 403);
+      this.#allowances.configure(namespace, limits);
+    } else {
+      requireValue(op === "allowance", "Unknown allowance command.");
+      requireValue(actor.admin === true || actor.id === namespace || (GROUP.test(namespace) &&
+        this.one("SELECT 1 FROM publishers WHERE namespace=? AND member=?", namespace, actor.id)),
+      "Publisher membership required.", 403);
+    }
+    return this.#allowances.describe(namespace, now);
+  }
+
+  reservePublication(namespace, name, size, now) {
+    this.#allowances?.admit(namespace, name, size, now, true);
+  }
+
   checkPublisher(actor, listing, token = "") {
     checkActor(actor);
     requireValue(!actor.guest, "Sign in to publish.", 403);
@@ -484,7 +513,9 @@ export class Catalog {
       coalesce(sum(length(CAST(manifest AS BLOB))), 0) AS bytes,
       coalesce(sum(length(CAST(manifest AS BLOB))) FILTER(WHERE namespace = ?), 0) AS ownedBytes
       FROM releases WHERE id != ?`, namespace, namespace, id);
-    requireValue(usage.total < 256 && usage.owned < 64 && usage.ownedBytes + size <= 524288 && usage.bytes + size <= 4194304,
+    this.#allowances?.admit(namespace, name, totalSize, now, !token);
+    requireValue(usage.total < 256 && (this.#allowances || usage.owned < 64) &&
+      usage.ownedBytes + size <= 524288 && usage.bytes + size <= 4194304,
       "Catalog capacity reached.", 409);
     // Invalidate before writing. A rollback costs one cold read, never an
     // uncommitted view. Both inline publication and finalized R2 uploads pass here.
@@ -560,6 +591,7 @@ export class Catalog {
     requireValue(target, "Release version not found.", 404);
     this.#checkPackage(target.sha256);
     const targetManifest = JSON.parse(target.manifest);
+    this.#allowances?.admit(current.namespace, current.name, target.size, now, false);
     this.checkPublisher(actor, {
       namespace: current.namespace,
       name: current.name,
@@ -759,7 +791,7 @@ export class Catalog {
         actor.id, id, version, digest);
       return {id, saved:true, version, digest};
     }
-    if (op === "publish") return this.publish(actor, command);
+    if (op === "publish") return this.publish(actor, command, undefined, now);
     if (["grant", "revoke", "feature", "alias", "hide"].includes(op)) {
       requireValue(actor.admin === true, "Administrator required.", 403);
     }

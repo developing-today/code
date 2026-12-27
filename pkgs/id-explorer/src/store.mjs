@@ -1289,6 +1289,10 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
   try {
     check(actor?.id,"Sign in to open the store",403);
     const catalog = storeCatalog(storage);
+    if (options.privatePages === true) {
+      catalog.enablePrivateAllowances();
+      headers["x-private-publication-allowances"] = "1";
+    }
     if (request.method === "PUT") {
       checkTokenScope(actor, "PUT");
       return Response.json(await putPackage(request,catalog,storage,actor,bucket), {headers});
@@ -1340,6 +1344,11 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
     }
     const command = await parse(request, actor);
     checkTokenScope(actor, command.op);
+    if (command.op === "allowance" || command.op === "set_allowance") {
+      check(options.privatePages === true, "Private store required.", 403);
+      const result = storage.transactionSync(() => catalog.publicationAllowance(actor, command));
+      return Response.json(result, { headers });
+    }
     if (command.op === "open") {
       if (typeof options?.admitOpen === "function") {
         const bucketKey = request.headers.get("x-catalog-bucket") || actor.id;
