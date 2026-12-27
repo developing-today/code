@@ -151,7 +151,8 @@ const extraFields = {
   transfer: ["fee", "proposal"],
   grant: ["fee", "path", "purpose"],
   charge: ["fee", "path", "purpose"],
-  hold: ["hold_id", "custodian", "conditions", "expires", "on_expiry", "path"],
+  conversion: ["hold_id", "purchase_id", "issuance", "exchange_id", "target_unit", "rationale"],
+  hold: ["hold_id", "minted", "purchase_id", "issuance", "exchange_id", "custodian", "conditions", "expires", "on_expiry", "path"],
   refund: ["hold_id", "rationale"],
   release: ["hold_id", "rationale"],
   freeze: ["rationale"],
@@ -222,6 +223,7 @@ export async function verifyParties(proposal, policy, now) {
       case "freeze":
       case "revocation":
       case "reversal":
+      case "conversion":
       case "refund":
       case "release":
         // The escrow policy engine (#32540) attests the condition decision.
