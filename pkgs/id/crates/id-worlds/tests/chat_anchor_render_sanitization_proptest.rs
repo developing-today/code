@@ -155,7 +155,8 @@ proptest! {
         )
         .ok_or_else(|| TestCaseError::fail("Disputed state must render"))?;
 
-        prop_assert_eq!(disputed, format!("{current} [disputed]"));
+        let expected_disputed = format!("{current} [disputed]");
+        prop_assert_eq!(disputed, expected_disputed);
     }
 
     /// When `surface` is `None` on non-tombstoned states, `part_label` is

@@ -171,10 +171,12 @@ proptest! {
         let root = Path::new("/tmp/root");
         let mdir = migrations_dir(root);
         prop_assert_eq!(mdir, root.join(".migrations"));
-        prop_assert_eq!(source_record_path(root, &world), mdir.join(format!("{world}.json")));
+        let world_json = format!("{world}.json");
+        prop_assert_eq!(source_record_path(root, &world), mdir.join(world_json));
+        let world_inbound_json = format!("{world}.inbound.json");
         prop_assert_eq!(
             inbound_marker_path(root, &world),
-            mdir.join(format!("{world}.inbound.json"))
+            mdir.join(world_inbound_json)
         );
         prop_assert_eq!(
             default_export_path(root, &world, &mid),

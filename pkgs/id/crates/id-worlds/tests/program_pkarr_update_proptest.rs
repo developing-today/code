@@ -68,8 +68,10 @@ proptest! {
         // Oversized or malformed TXT strings must be rejected by decode().
         let oversized = "a".repeat(PKARR_MAX_PACKET_BYTES + 1);
         prop_assert!(GalleryPkarrPointer::decode(&oversized).is_err());
-        prop_assert!(GalleryPkarrPointer::decode(&format!("{encoded};extra=1")).is_err());
-        prop_assert!(GalleryPkarrPointer::decode(&format!("{encoded};v=1")).is_err());
+        let with_extra = format!("{encoded};extra=1");
+        prop_assert!(GalleryPkarrPointer::decode(&with_extra).is_err());
+        let with_dup_v = format!("{encoded};v=1");
+        prop_assert!(GalleryPkarrPointer::decode(&with_dup_v).is_err());
     }
 
     #[test]

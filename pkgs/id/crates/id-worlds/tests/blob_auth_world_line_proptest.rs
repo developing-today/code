@@ -264,9 +264,11 @@ proptest! {
             _ => WorldLine::Flush,
         };
         prop_assert_eq!(parse_line(verb), Some(expected.clone()));
-        prop_assert_eq!(parse_line(&format!("{verb} {suffix}")), Some(expected));
+        let verb_suffix = format!("{verb} {suffix}");
+        prop_assert_eq!(parse_line(&verb_suffix), Some(expected));
+        let verb_joined = format!("{verb}{suffix}");
         prop_assert_eq!(
-            parse_line(&format!("{verb}{suffix}")),
+            parse_line(&verb_joined),
             Some(WorldLine::Message("unknown command; type /help".to_owned()))
         );
         prop_assert_eq!(

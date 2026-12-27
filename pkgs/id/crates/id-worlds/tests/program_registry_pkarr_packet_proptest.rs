@@ -61,7 +61,8 @@ proptest! {
         prop_assert_eq!(decoded, expected);
 
         // Trailing semicolon creates an empty part with no '=' and must fail.
-        prop_assert!(GalleryPkarrPointer::decode(&format!("{txt};")).is_err());
+        let trailing_semi = format!("{txt};");
+        prop_assert!(GalleryPkarrPointer::decode(&trailing_semi).is_err());
 
         // Missing version tag must fail.
         let missing_v = format!("author={author};name={name};version={version};hash={content_hash}");

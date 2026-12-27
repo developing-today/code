@@ -85,7 +85,8 @@ proptest! {
         prop_assert_eq!(recovered.pending(), frames.as_slice());
         prop_assert_eq!(recovered.state(), expected_state);
         prop_assert_eq!(recovered.next_seq(), first_seq + (frames.len() as u64));
-        prop_assert!(format!("{recovered:?}").contains("CaptureRing"));
+        let recovered_dbg = format!("{recovered:?}");
+        prop_assert!(recovered_dbg.contains("CaptureRing"));
     }
 
     #[test]
