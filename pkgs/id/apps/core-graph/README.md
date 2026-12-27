@@ -116,7 +116,7 @@ quit
 - **Web interface:** `mode = "adapter"`, `route = "/core-graph"`
 - **Platforms:** `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/core-graph-web.wasm"`
-- **Capabilities:** `purity = "impure"`, `permissions = ["graph", "graph.read"]` (note: `core/App.roc` `wants` currently subscribes only to `"graph"` with `"requests": []`)
+- **Capabilities:** `purity = "impure"`, `permissions = ["graph", "graph.read"]` (note: `core/App.roc:919` `wants` currently subscribes only to `"graph"` with `"requests": []`)
 
 ## Build and test
 
