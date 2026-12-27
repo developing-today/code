@@ -127,7 +127,7 @@ export function decideTransfer({ policy, expectedVersion, authority, inputs: raw
   if (!sizes.length) return decide("none", "empty");
   if (options.partial && objectBytes > 0 && diffBytes / objectBytes < settings.diff)
     return decide("partial", "diff");
-  const veto = settings.loadVeto !== null && load >= settings.loadVeto;
+  const veto = settings.loadVeto !== null && load > settings.loadVeto;
   if (options.reusable && inputs.covered.length && coverage >= settings.cover &&
       wasteBytes / bundleBytes <= settings.waste) {
     if (!veto && options.custom.bytes < options.reusable.bytes && costsMs.custom < costsMs.reusable)

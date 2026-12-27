@@ -42,7 +42,8 @@ test("cold release, scarce bandwidth and a measured load veto use the same cost 
   assert.equal(compressed.costsMs.custom, 5060);
   assert.equal(compressed.costsMs.reusable, 7020);
   const hot = measured({ loadVeto: 0.9 });
-  const fallback = decide(slow, hot);
+  assert.equal(decide(slow, hot).strategy, "custom", "equality does not exceed the host limit");
+  const fallback = decide({ ...slow, load: 0.91 }, hot);
   assert.equal(fallback.strategy, "reusable");
   assert.equal(fallback.reason, "load-veto");
   assert.notEqual(fallback.policy, compressed.policy);

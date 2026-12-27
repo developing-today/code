@@ -52,7 +52,7 @@ The residual items always use the ordinary link.
 4. Small miss sets go individually. When an assembly floor is set, this
    guard also requires total bytes strictly below that floor.
 5. The remaining sets use a custom bundle unless a measured load veto
-   applies. At or above that veto an eligible reusable bundle wins at
+   applies. Above that veto an eligible reusable bundle wins at
    step 3 and other sets go individually.
 
 The initial policy accepts 0.80 coverage, 0.35 waste, a 0.70 difference
