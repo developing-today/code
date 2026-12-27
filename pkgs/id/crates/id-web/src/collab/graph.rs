@@ -283,10 +283,37 @@ impl GraphDocument {
         current_head: &str, ceiling: &str, viewer: [u8; 32],
     ) -> Result<View> {
         let doc = Self::restore(log, host, session, current_head, ceiling, None)?;
-        doc.readable(&viewer)?;
-        ensure!(doc.log.session_close(&doc.session, ceiling)?.is_some(), "missing session close");
-        let view = doc.lock()?.clone();
-        doc.readable(&viewer)?;
+        doc.closed_view(current_head, ceiling, viewer)
+    }
+
+    /// Replay a closed private note for its independently authenticated
+    /// owner. Both checkpoint witnesses and every signed edit must match
+    /// that owner. A witness error cannot select the projection-only path.
+    pub fn replay_closed_witnessed(
+        log: Arc<DocumentLog>, host: Arc<dyn GraphHost>, session: Session,
+        current_head: &str, ceiling: &str, owner: [u8; 32], viewer: [u8; 32],
+    ) -> Result<View> {
+        ensure!(owner == viewer, "owner required");
+        let doc = Self::restore(log, host, session, current_head, ceiling, Some(owner))?;
+        doc.closed_view(current_head, ceiling, viewer)
+    }
+
+    fn closed_view(&self, current_head: &str, ceiling: &str, viewer: [u8; 32]) -> Result<View> {
+        self.readable(&viewer)?;
+        let closed = self.log.session_close(&self.session, ceiling)?
+            .ok_or_else(|| anyhow!("missing session close"))?;
+        // The fold and the signed close use different read transactions.
+        // A final writer could have won in between. Never release a shorter
+        // view or substitute another checkpoint for the caller's exact pin.
+        let view = self.lock()?.clone();
+        ensure!(view.checkpoint.head == current_head && match (&view.through, &closed.record.op_log) {
+            (None, None) => view.version == closed.record.initial_version,
+            (Some(tip), Some(span)) => tip.sequence.checked_add(1) == Some(span.count)
+                && tip.operation == id_core::hex::hex_encode(&span.last)
+                && tip.session == closed.record.session && tip.version == view.version,
+            _ => false,
+        }, "replay does not match signed close");
+        self.readable(&viewer)?;
         Ok(view)
     }
 
@@ -299,6 +326,7 @@ impl GraphDocument {
         owner: Option<[u8; 32]>,
     ) -> Result<Self> {
         let descriptor = log.descriptor(&session.doc, ceiling)?;
+        ensure!(owner.is_some() || !log.has_note_witness(&session.doc, ceiling)?, "owner pin required");
         let mode = mode(&descriptor)?;
         let snapshot = |head: &str| match owner {
             Some(key) => log.verified_snapshot(&session.doc, Some(head), key, ceiling),
@@ -356,6 +384,7 @@ impl GraphDocument {
                 matched = true;
             }
         }
+        ensure!(owner.is_some() || !document.log.has_note_witness(&session.doc, ceiling)?, "owner pin required");
         ensure!(matched && granted(), "unverified session head");
         drop(state);
         Ok(document)
