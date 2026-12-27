@@ -316,6 +316,43 @@ pub struct BoardGraph {
     objects: BTreeMap<ArtifactHash, SignedBoardObject>,
 }
 
+/// Optional package-owned receipt for replay-certified turn handling.
+/// Packages without this record retain the snapshot-transition check;
+/// packages that publish `signed_turn` opt in to the stronger contract.
+#[cfg(feature = "sandbox-exec")]
+#[derive(Debug, serde::Deserialize)]
+struct SignedTurnReceipt {
+    version: u64,
+    snapshot_valid: bool,
+    next_mark: String,
+    accepted: bool,
+}
+
+#[cfg(feature = "sandbox-exec")]
+fn signed_turn_receipt(
+    instance: &mut crate::sandbox::Sandbox,
+) -> Result<Option<SignedTurnReceipt>> {
+    let Some(bytes) = instance.records()? else {
+        return Ok(None);
+    };
+    // Structured records are optional for a game package. An export that
+    // is not JSON, or JSON without this contract, does not opt in.
+    let Ok(records) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return Ok(None);
+    };
+    let Some(receipt) = records.get("signed_turn") else {
+        return Ok(None);
+    };
+    let receipt: SignedTurnReceipt = serde_json::from_value(receipt.clone())
+        .context("game package's signed_turn receipt is malformed")?;
+    ensure!(
+        receipt.version == 1,
+        "unsupported game package signed_turn receipt version {}",
+        receipt.version
+    );
+    Ok(Some(receipt))
+}
+
 impl BoardGraph {
     /// Verify and add an object after its referenced graph facts are present.
     ///
@@ -1578,26 +1615,22 @@ impl BoardGraph {
     /// snapshot.
     ///
     /// Transition validity (Codex P1 on PR #8327): every turn must
-    /// actually transition the package state. A package may ignore an
-    /// action it considers invalid (an occupied cell, a move after
-    /// the game is won, an out-of-range cell in the pinned tic-tac-toe
-    /// package) and return its model unchanged; counting such a call
-    /// as a consumed turn would desynchronize the signed turn order
-    /// from the executed move order — the next participant's action
-    /// would execute as the previous player's move. A lineage whose
-    /// turn leaves the state snapshot unchanged is therefore refused:
-    /// signed roles can never drift from executed moves.
+    /// actually transition the package state. Packages may also publish
+    /// a versioned `signed_turn` receipt in structured records. When
+    /// present, replay checks the package's next mark before the call
+    /// and requires the receipt to say exactly one signed player turn
+    /// was accepted afterwards. This distinguishes a move from
+    /// snapshot-changing controls such as Hint, Auto, Cpu, and Reset.
+    /// Packages without that opt-in retain the state-change check.
     ///
     /// Genesis alignment (Codex P2 on PR #8327): the signed-turn
     /// schedule is defined from the package's initial state — graph
     /// validation binds turn index 0 to the first participant. A
-    /// genesis that restores to any other state is a mid-game state,
-    /// and which participant it hands the move to is package-internal
-    /// (the pinned tic-tac-toe package derives it from the restored
-    /// mark count) with no generic read through the sandbox
-    /// interface. Replay therefore refuses a genesis that does not
-    /// restore to the package's initial state rather than execute a
-    /// signed turn under a possibly wrong participant.
+    /// package that publishes a signed-turn receipt also says whether
+    /// restore accepted the exact input; replay refuses malformed input
+    /// that the UI restore path intentionally converts to a fresh game.
+    /// Any accepted non-initial genesis is still refused because the
+    /// signed schedule starts at turn zero.
     #[cfg(feature = "sandbox-exec")]
     pub fn replay_game_lineage(
         &self,
@@ -1629,7 +1662,9 @@ impl BoardGraph {
         // signed-turn schedule (participants by turn index, from 0)
         // is defined from.
         let mut fresh_instance = sandbox.instantiate(0)?;
-        let initial_snapshot = fresh_instance.snapshot()?;
+        let initial_snapshot = fresh_instance
+            .snapshot()?
+            .context("game package exposes no state snapshot")?;
         let mut instance = sandbox.instantiate(0)?;
         let genesis_bytes = match &post_body.genesis {
             serde_json::Value::String(text) => text.clone().into_bytes(),
@@ -1638,15 +1673,21 @@ impl BoardGraph {
         if !genesis_bytes.is_empty() {
             instance.restore(&genesis_bytes)?;
         }
-        let mut previous_snapshot = instance.snapshot()?;
+        let mut previous_snapshot = instance
+            .snapshot()?
+            .context("game package exposes no state snapshot")?;
         if !genesis_bytes.is_empty() {
-            if let (Some(initial), Some(restored)) = (&initial_snapshot, &previous_snapshot) {
+            if let Some(receipt) = signed_turn_receipt(&mut instance)? {
                 ensure!(
-                    initial == restored,
-                    "game genesis state is not the package's initial state: \
-                     replay cannot align the signed turn schedule with a restored mid-game state"
+                    receipt.snapshot_valid,
+                    "game package rejected the game genesis snapshot as invalid or noncanonical"
                 );
             }
+            ensure!(
+                initial_snapshot == previous_snapshot,
+                "game genesis state is not the package's initial state: \
+                 replay cannot align the signed turn schedule with a restored mid-game state"
+            );
         }
         for (hash, turn) in &lineage {
             let signed = self
@@ -1703,18 +1744,44 @@ impl BoardGraph {
                 serde_json::Value::String(text) => text.clone().into_bytes(),
                 other => serde_json::to_vec(other)?,
             };
-            instance.update(participant, &action_bytes)?;
-            let current_snapshot = instance.snapshot()?;
-            if let (Some(before), Some(after)) = (&previous_snapshot, &current_snapshot) {
+            if let Some(receipt) = signed_turn_receipt(&mut instance)? {
                 ensure!(
-                    before != after,
-                    "game turn {} was ignored by the package (state unchanged):                      replayed roles would drift from executed moves",
+                    receipt.snapshot_valid,
+                    "game package reports an invalid snapshot before turn {}",
+                    turn.turn_index
+                );
+                ensure!(
+                    receipt.next_mark.eq_ignore_ascii_case(&turn.role),
+                    "game turn {} signed role does not match the package's next mark: signed {}, package expects {}",
+                    turn.turn_index,
+                    turn.role,
+                    receipt.next_mark
+                );
+            }
+            instance.update(participant, &action_bytes)?;
+            let current_snapshot = instance
+                .snapshot()?
+                .context("game package exposes no state snapshot")?;
+            ensure!(
+                previous_snapshot != current_snapshot,
+                "game turn {} was ignored by the package (state unchanged): replayed roles would drift from executed moves",
+                turn.turn_index
+            );
+            if let Some(receipt) = signed_turn_receipt(&mut instance)? {
+                ensure!(
+                    receipt.snapshot_valid,
+                    "game package reports an invalid snapshot after turn {}",
+                    turn.turn_index
+                );
+                ensure!(
+                    receipt.accepted,
+                    "game turn {} package did not accept exactly one signed player turn",
                     turn.turn_index
                 );
             }
             previous_snapshot = current_snapshot;
         }
-        previous_snapshot.context("game package exposes no state snapshot")
+        Ok(previous_snapshot)
     }
 
     /// Every hash in one board's replication set: the board root plus
@@ -4782,6 +4849,25 @@ mod tests {
 
     const TIC_TAC_TOE_WASM: &[u8] = include_bytes!("../apps/tic-tac-toe/program/tic-tac-toe.wasm");
 
+    #[cfg(feature = "sandbox-exec")]
+    fn wasm_game_records(snapshot: &[u8]) -> serde_json::Value {
+        let sandbox = crate::sandbox::Sandbox::compile(
+            TIC_TAC_TOE_WASM,
+            crate::sandbox::SandboxLimits::default(),
+        )
+        .unwrap();
+        let mut instance = sandbox.instantiate(0).unwrap();
+        instance.restore(snapshot).unwrap();
+        assert_eq!(instance.snapshot().unwrap().as_deref(), Some(snapshot));
+        serde_json::from_slice(
+            &instance
+                .records()
+                .unwrap()
+                .expect("tic-tac-toe exports structured records"),
+        )
+        .unwrap()
+    }
+
     fn game_acceptance_object(
         key: &SigningKey,
         seq: u64,
@@ -4837,14 +4923,27 @@ mod tests {
         board: ArtifactHash,
         genesis: &str,
     ) -> SignedBoardObject {
+        wasm_game_post_object_with_roles_and_genesis(
+            author, opponent, board, genesis, "x", "o",
+        )
+    }
+
+    fn wasm_game_post_object_with_roles_and_genesis(
+        author: &SigningKey,
+        opponent: &SigningKey,
+        board: ArtifactHash,
+        genesis: &str,
+        author_role: &str,
+        opponent_role: &str,
+    ) -> SignedBoardObject {
         let participants = vec![
             GameParticipant {
                 author: hex_encode(&author.verifying_key().to_bytes()),
-                role: "x".to_owned(),
+                role: author_role.to_owned(),
             },
             GameParticipant {
                 author: hex_encode(&opponent.verifying_key().to_bytes()),
-                role: "o".to_owned(),
+                role: opponent_role.to_owned(),
             },
         ];
         SignedBoardObject::sign(
@@ -5142,10 +5241,10 @@ mod tests {
                         player,
                         root_hash.clone(),
                         game_hash.clone(),
-                        role,
+                        *role,
                         u64::try_from(index).unwrap(),
                         prev,
-                        action,
+                        *action,
                     ))
                     .unwrap(),
             );
@@ -5154,7 +5253,15 @@ mod tests {
         let state = graph
             .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
             .unwrap();
-        assert_eq!(state, b"XXXOO----");
+        assert_eq!(state, b"T2XXXOO----1001XD");
+        let records = wasm_game_records(&state);
+        assert_eq!(records["board"], "XXXOO----");
+        assert_eq!(records["plays"].as_u64(), Some(5));
+        assert_eq!(records["winner"], "X");
+        assert_eq!(records["x_wins"].as_u64(), Some(1));
+        assert_eq!(records["o_wins"].as_u64(), Some(0));
+        assert_eq!(records["draws"].as_u64(), Some(0));
+        assert_eq!(records["round"].as_u64(), Some(1));
         // The same signed lineage and the same bytes replay to the
         // same state, every time.
         let replayed = graph
@@ -5182,16 +5289,39 @@ mod tests {
         actions: &[&str],
         genesis: &str,
     ) -> (BoardGraph, ArtifactHash, ArtifactHash) {
+        let turns: Vec<(&str, &str)> = actions
+            .iter()
+            .enumerate()
+            .map(|(index, action)| (if index % 2 == 0 { "x" } else { "o" }, *action))
+            .collect();
+        wasm_game_lineage_with_roles_and_genesis(&turns, genesis)
+    }
+
+    fn wasm_game_lineage_with_roles_and_genesis(
+        turns: &[(&str, &str)],
+        genesis: &str,
+    ) -> (BoardGraph, ArtifactHash, ArtifactHash) {
+        wasm_game_lineage_with_participant_roles(turns, genesis, "x", "o")
+    }
+
+    fn wasm_game_lineage_with_participant_roles(
+        turns: &[(&str, &str)],
+        genesis: &str,
+        creator_role: &str,
+        opponent_role: &str,
+    ) -> (BoardGraph, ArtifactHash, ArtifactHash) {
         let creator = key(71);
         let opponent = key(72);
         let mut graph = BoardGraph::default();
         let root_hash = graph.insert(board(&creator)).unwrap();
         let game_hash = graph
-            .insert(wasm_game_post_object_with_genesis(
+            .insert(wasm_game_post_object_with_roles_and_genesis(
                 &creator,
                 &opponent,
                 root_hash.clone(),
                 genesis,
+                creator_role,
+                opponent_role,
             ))
             .unwrap();
         graph
@@ -5203,11 +5333,11 @@ mod tests {
             ))
             .unwrap();
         let mut prev: Option<ArtifactHash> = None;
-        for (index, action) in actions.iter().enumerate() {
-            let (player, role) = if index % 2 == 0 {
-                (&creator, "x")
+        for (index, (role, action)) in turns.iter().enumerate() {
+            let player = if *role == creator_role {
+                &creator
             } else {
-                (&opponent, "o")
+                &opponent
             };
             prev = Some(
                 graph
@@ -6825,7 +6955,68 @@ mod tests {
             graph
                 .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
                 .unwrap(),
-            b"XXXOO----"
+            b"T2XXXOO----1001XD"
+        );
+    }
+
+    #[test]
+    fn game_replay_rejects_malformed_genesis_that_package_recovers_from() {
+        // UI restore intentionally falls back to a fresh game for an
+        // impossible legacy board. The replay receipt must distinguish
+        // that fallback from an explicitly valid initial snapshot.
+        let (graph, game_hash, head) = wasm_game_lineage_with_genesis(&["1"], "XX-------");
+        let error = graph
+            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("package rejected the game genesis snapshot"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn game_replay_rejects_non_turn_actions_that_change_snapshot() {
+        // Hint and Auto change the snapshot without consuming one signed
+        // player's cell turn. Reset after a real move and Next after a
+        // win also change the snapshot, but neither is a signed turn.
+        for actions in [
+            vec!["Hint"],
+            vec!["Auto"],
+            vec!["0", "Reset"],
+            vec!["Cpu"],
+            vec!["0", "4", "1", "3", "2", "Next"],
+        ] {
+            let (graph, game_hash, head) = wasm_game_lineage(&actions);
+            let error = graph
+                .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+                .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("package did not accept exactly one signed player turn"),
+                "actions {actions:?}: {error:#}"
+            );
+        }
+    }
+
+    #[test]
+    fn game_replay_rejects_a_move_signed_for_the_wrong_package_turn() {
+        let (graph, game_hash, head) = wasm_game_lineage_with_participant_roles(
+            &[("o", "0")],
+            "---------",
+            "o",
+            "x",
+        );
+        let error = graph
+            .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("signed role does not match the package's next mark"),
+            "{error:#}"
         );
     }
 
@@ -6868,7 +7059,7 @@ mod tests {
             graph
                 .replay_game_lineage(&game_hash, &head, TIC_TAC_TOE_WASM)
                 .unwrap(),
-            b"-X-------"
+            b"T2-X-------0001XD"
         );
     }
 
@@ -6978,7 +7169,10 @@ mod tests {
             match tic_tac_toe_oracle(&owned) {
                 Ok(expected) => {
                     let state = replayed.unwrap();
-                    prop_assert_eq!(String::from_utf8(state).unwrap(), expected);
+                    let records = wasm_game_records(&state);
+                    prop_assert_eq!(records["board"].as_str(), Some(expected.as_str()));
+                    prop_assert_eq!(records["plays"].as_u64(), Some(owned.len() as u64));
+                    prop_assert_eq!(records["mode"].as_str(), Some("duo"));
                 }
                 Err(()) => {
                     prop_assert!(replayed.is_err());
