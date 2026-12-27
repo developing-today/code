@@ -9,6 +9,7 @@ import { splitName, versionRank } from "./graph-names.mjs";
 import { actionId, chainId, recordId, verifyActor } from "./namespace-delegates.mjs";
 import { canReadNamespace } from "./namespace-policy.mjs";
 import { stableId, verifyActionReceipt } from "./namespace-registry.mjs";
+import { admitAppRelease } from "./payments/app-admission.mjs";
 import { digest as sha256 } from "./run-evidence.mjs";
 
 const schema = "id.roc.release/v1";
@@ -179,7 +180,18 @@ export async function resolveRelease(input, host) {
   catch { throw unavailable(); }
 }
 
-async function open(input, host) {
+// Use this entry point in the authenticated publisher host. Keep the broker
+// here: only its restricted named release goes to the listing. Guests get
+// sandbox commands, never a signing callback, key or secret challenge.
+export async function admitNamedRelease(input, host, trusted) {
+  try {
+    requireRelease(typeof trusted?.registry?.watchBinding === "function" &&
+      typeof host.catalog?.publicationRevision === "function");
+    return await open(input, host, { ...trusted });
+  } catch { throw unavailable(); }
+}
+
+async function open(input, host, trusted) {
   const { projection: slot, event, current: bound } = await authorizedName(input, host);
   const stop = new AbortController();
   requireRelease(host.releaseSignal instanceof AbortSignal);
@@ -211,34 +223,67 @@ async function open(input, host) {
   }
   const source = (await sourceAccess(host, manifest, claim, sourcePath, approved))?.id ?? null;
   await approval(host, manifest, slot.target, signal);
-  let timer;
+  let timer, broker, unwatch;
   function current() {
     try {
-      if (approved() && (!source || host.sourceAllowed(source) === true)) return true;
+      if (approved() && (!source || host.sourceAllowed(source) === true) &&
+          (!broker || trusted.registry.resolve(broker.binding.app)?.id === broker.binding.id)) return true;
     } catch {}
     stop.abort("revoked");
     return false;
   }
   function disconnect() { stop.abort("disconnected"); }
   requireRelease(current());
-  const connection = connectedRelease({
+  const lens = {
     publicationRevision: () => revision,
     published: current,
     watchPublication: (id, refresh) => catalog.watchPublication(id, refresh),
-  }, identity, {
+  };
+  const controls = {
     ...host, releaseSignal: signal, demoIds: new Set(demos),
     async status(...args) {
       if (!current()) return "revoked";
-      const state = await host.status(...args);
-      if (state !== "active") stop.abort("revoked");
-      return current() ? state : "revoked";
+      try {
+        // Broker actions include asynchronous signatures and redemptions.
+        // Check for a replaced approval even with unchanged Wasm bytes.
+        if (trusted) await fresh();
+        if (await host.status(...args) === "active" && current()) return "active";
+      } catch {}
+      stop.abort("revoked");
+      return "revoked";
     },
-  });
+  };
+  if (trusted) {
+    broker = await admitAppRelease(lens, await fresh(), controls, {
+      ...trusted,
+      async namespaceOf(publisher, listing) {
+        const scope = structuredClone(await trusted.namespaceOf(publisher, listing));
+        // Another namespace can bind a name to this release but cannot
+        // provision or borrow its publisher's delegate identity.
+        requireRelease(scope.namespace === slot.namespace && current());
+        return scope;
+      },
+      async signPublisher(request) {
+        await fresh();
+        const signature = await trusted.signPublisher(request);
+        await fresh();
+        return signature;
+      },
+    });
+  }
+  const connection = trusted ? broker.release : connectedRelease(lens, identity, controls);
   function cleanup() {
     clearTimeout(timer);
+    unwatch?.();
     connection.disconnect();
   }
-  if (signal.aborted) { cleanup(); throw unavailable(); }
+  try {
+    if (broker) unwatch = trusted.registry.watchBinding(broker.binding.app, () => stop.abort("revoked"));
+    requireRelease(current());
+  } catch {
+    cleanup();
+    throw unavailable();
+  }
   signal.addEventListener("abort", cleanup, { once: true });
   timer = setTimeout(() => stop.abort("expired"), Math.min(expires - Date.now(), 2_147_483_647));
   timer.unref?.();
@@ -248,7 +293,9 @@ async function open(input, host) {
       requireRelease(current());
       const signed = await approval(host, manifest, slot.target, signal);
       requireRelease(current());
-      return { ...signed, bytes: result.bytes };
+      // #32871 pins the exact opening admission, not a renewed packet.
+      // Renewals may confirm its variant but cannot extend its lifetime.
+      return { ...(trusted ? first : signed), bytes: result.bytes };
     } catch {
       stop.abort("revoked");
       throw unavailable();
@@ -285,5 +332,5 @@ async function open(input, host) {
     },
   });
   verified.add(release);
-  return release;
+  return broker ? Object.freeze({ ...broker, release }) : release;
 }
