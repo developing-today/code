@@ -17,6 +17,7 @@ const env: Env = {
   ACCESS_AUD: AUD,
   ACCESS_TEAM_DOMAIN: TEAM_DOMAIN,
   OAUTH_KV: kv as unknown as KVNamespace,
+  REGISTRATION_LIMITER: { limit: async () => ({ success: true }) },
 };
 
 // A real RSA keypair stands in for the Access team's signing key: the
@@ -214,6 +215,53 @@ describe("dynamic client registration", () => {
       );
       expect(res.status).toBe(400);
     }
+  });
+
+  it("rejects oversized registration metadata without writing a client record", async () => {
+    const before = kv.keys().filter((key) => key.startsWith("client:")).length;
+    for (const metadata of [
+      { redirect_uris: Array.from({ length: 9 }, (_, i) => `https://client-${i}.example.com/callback`) },
+      { redirect_uris: [REDIRECT_URI], client_name: "x".repeat(129) },
+      { redirect_uris: [REDIRECT_URI], unused: "x".repeat(9000) },
+    ]) {
+      const res = await worker.fetch(
+        new Request("https://commander.security.cab/register", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(metadata),
+        }),
+        env,
+      );
+      expect(res.status).toBe(400);
+    }
+    expect(kv.keys().filter((key) => key.startsWith("client:")).length).toBe(before);
+  });
+
+  it("rejects registrations over the source quota without additional KV writes", async () => {
+    const limitedKv = new MemoryKV();
+    let accepted = 0;
+    const limitedEnv: Env = {
+      ...env,
+      OAUTH_KV: limitedKv as unknown as KVNamespace,
+      REGISTRATION_LIMITER: {
+        limit: async () => {
+          accepted += 1;
+          return { success: accepted <= 2 };
+        },
+      },
+    };
+    const makeRequest = () =>
+      new Request("https://commander.security.cab/register", {
+        method: "POST",
+        headers: { "content-type": "application/json", "cf-connecting-ip": "192.0.2.10" },
+        body: JSON.stringify({ redirect_uris: [REDIRECT_URI] }),
+      });
+
+    expect((await worker.fetch(makeRequest(), limitedEnv)).status).toBe(201);
+    expect((await worker.fetch(makeRequest(), limitedEnv)).status).toBe(201);
+    const writesBeforeRejection = limitedKv.keys().filter((key) => key.startsWith("client:")).length;
+    expect((await worker.fetch(makeRequest(), limitedEnv)).status).toBe(429);
+    expect(limitedKv.keys().filter((key) => key.startsWith("client:")).length).toBe(writesBeforeRejection);
   });
 });
 
