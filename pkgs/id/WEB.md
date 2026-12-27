@@ -12,7 +12,6 @@ nix develop
 just web
 # or:
 just web-assets
-just web-build
 
 # Build and run with web interface on port 3000
 just serve
@@ -78,12 +77,12 @@ The Nix dev shell provides all required tools:
 
 ```bash
 # Build for production (minified)
-# or: just web-assets
-just web-build
+just web
+# or:
+just web-assets
 
 # Watch mode for development
 just web-assets-dev
-just web-dev
 ```
 
 ### Project Structure
@@ -171,8 +170,8 @@ e2e/
 ### Justfile Commands
 
 ```bash
-just web-build           # Build web assets with Bun
-just web-dev             # Watch mode for development
+just web-assets          # Build web assets with Bun (alias: just web)
+just web-assets-dev      # Watch mode for development
 just build               # Build Rust with embedded web UI
 just serve               # Build and run with web on port 3000
 just test-e2e            # Run Playwright tests (chromium + firefox)
@@ -537,7 +536,7 @@ Browser paths are configured via environment variables for nix compatibility:
 Ensure web assets are built before compiling Rust:
 
 ```bash
-just web-build && cargo build --features web
+just web-assets && cargo build --features web
 ```
 
 ### WebSocket connection failed
