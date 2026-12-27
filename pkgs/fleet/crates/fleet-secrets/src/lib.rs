@@ -772,6 +772,20 @@ fn push_bws_sources(
     }));
 }
 
+fn push_op_sources(
+    sources: &mut Vec<Box<dyn SecretSource>>,
+    config: &fleet_config::Config,
+    selected_vault: Option<&str>,
+    cli: Option<OpSource>,
+) {
+    if let Some(connect) = OpConnectSource::from_config(config, selected_vault) {
+        sources.push(Box::new(connect));
+    }
+    if let Some(op) = cli {
+        sources.push(Box::new(op));
+    }
+}
+
 impl Resolver {
     pub fn new(sources: Vec<Box<dyn SecretSource>>) -> Resolver {
         Resolver { sources }
@@ -835,12 +849,12 @@ impl Resolver {
                 .with_retry_policy(broker_retry),
         ));
         push_bws_sources(&mut sources, config, None);
-        if let Some(connect) = OpConnectSource::from_config(config, None) {
-            sources.push(Box::new(connect));
-        }
-        if let Some(op) = OpSource::from_config_or_discovery(config) {
-            sources.push(Box::new(op));
-        }
+        push_op_sources(
+            &mut sources,
+            config,
+            None,
+            OpSource::from_config_or_discovery(config),
+        );
         Resolver::new(sources)
     }
 
@@ -909,12 +923,12 @@ impl Resolver {
             StoreKind::Auto => {
                 let mut sources = broker_legs;
                 push_bws_sources(&mut sources, config, None);
-                if let Some(connect) = OpConnectSource::from_config(config, None) {
-                    sources.push(Box::new(connect));
-                }
-                if let Some(op) = OpSource::from_config_or_discovery(config) {
-                    sources.push(Box::new(op));
-                }
+                push_op_sources(
+                    &mut sources,
+                    config,
+                    None,
+                    OpSource::from_config_or_discovery(config),
+                );
                 Resolver::new(sources)
             }
             StoreKind::Bitwarden => {
@@ -926,19 +940,15 @@ impl Resolver {
                 let (vault, field) =
                     OpSource::configured_vault_field(config, selection.vault.as_deref());
                 let mut sources: Vec<Box<dyn SecretSource>> = Vec::new();
-                if let Some(connect) = OpConnectSource::from_config(config, vault.as_deref()) {
-                    sources.push(Box::new(connect));
-                }
-                if let Some(op) = OpSource::from_values(
+                let cli = OpSource::from_values(
                     vault.as_deref(),
                     field.as_deref(),
                     // Self-loaded token (#14151), same as the default
                     // chain: an explicit 1Password selection must not
                     // need a shell wrapper either.
                     Box::new(OpTokenRunner::from_environment()),
-                ) {
-                    sources.push(Box::new(op));
-                }
+                );
+                push_op_sources(&mut sources, config, vault.as_deref(), cli);
                 Resolver::new(sources)
             }
         }
