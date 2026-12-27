@@ -60,3 +60,11 @@ atomically (returning `Err(SaltTooShort)` if any seat's salt falls
 below 16 bytes), and `HiddenView.reveal_all(commitments, payloads, hash)`
 verifies every seat in order (returning `Err(RevealMismatch)` on a
 count mismatch or any failing seat without partial reveals).
+
+## Scheduled CI coverage
+
+Nightly CI checks [`HiddenView.roc`](HiddenView.roc) (`commit_checked_all :` witness,
+#26103) in [`scripts-test.yml`](../../../../.github/workflows/scripts-test.yml)
+(scheduled daily at `17 7 * * *` UTC plus `workflow_dispatch`, tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
+Local package tests run via `roc test` against [`tests/package.roc`](tests/package.roc).
