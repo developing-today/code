@@ -129,3 +129,27 @@ test("private host exposes usage to its form and refuses public, guest and token
   assert.equal((await call(admin,{ ...op,limits:null })).status,200);
   assert.equal((await publish("Other")).status,200);
 });
+
+test("an admin can raise the default, freeze a namespace and restore defaults without eviction", t => {
+  const { save, get, set, db, catalog } = fixture(t);
+  set(alice.id, { ...defaults, apps:65, uploadsPerMinute:70 });
+  for (let i = 0; i < 65; i++) save(alice, "Listing " + i, 2);
+  assert.equal(get(alice.id).usage.apps, 65);
+  assert.throws(() => save(alice,"Listing 65",2), { status:409 });
+  assert.equal(get(alice.id).usage.uploadsPerMinute,65);
+  set(alice.id, { ...defaults, apps:0 });
+  assert.equal(get(alice.id).usage.storageBytes,130);
+  assert.throws(() => save(alice,"Listing 0",1), { status:409 });
+  set(alice.id, null);
+  assert.equal(get(alice.id).limits.apps,64);
+  assert.equal(get(alice.id).usage.apps,65);
+  assert.throws(() => db.transactionSync(() => {
+    catalog.publicationAllowance(admin, { op:"set_allowance", namespace:alice.id,
+      limits:{ ...defaults,apps:100,uploadsPerMinute:100 } }, now);
+    catalog.publish(alice,project(alice.id,"Temporary",3),undefined,now);
+    throw Error("abort");
+  }), /abort/);
+  assert.equal(get(alice.id).usage.apps,65);
+  assert.equal(get(alice.id).usage.uploadsPerMinute,65);
+  assert.equal(get(alice.id).overridden,false);
+});
