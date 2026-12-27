@@ -111,8 +111,10 @@ proptest! {
         other_digest in "[0-9a-f]{1,12}",
     ) {
         prop_assert_eq!(record.validate(), Ok(()));
-        prop_assert_eq!(record.original_digest.as_str(), digest_hex(&record.original_bytes).as_str());
-        prop_assert_eq!(record.result_digest.as_str(), digest_hex(&record.result_bytes).as_str());
+        let original_digest = digest_hex(&record.original_bytes);
+        prop_assert_eq!(record.original_digest.as_str(), original_digest.as_str());
+        let result_digest = digest_hex(&record.result_bytes);
+        prop_assert_eq!(record.result_digest.as_str(), result_digest.as_str());
         prop_assert!(record.traces_result(&record.result_digest));
         if other_digest != record.result_digest {
             prop_assert!(!record.traces_result(&other_digest));
