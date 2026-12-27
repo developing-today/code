@@ -1,3 +1,8 @@
+//! ABI drift audit (2026-12-27): pure safe Rust unit test verifying `parse_bootstrap_hints`
+//! extraction, deduplication, and unknown-token handling on `BootstrapHints`; contains zero
+//! `unsafe` blocks, zero FFI exports, and zero Roc host ABI shims. Checked against
+//! `pkgs/id/examples/roc-world/ABI.md`, `pkgs/id/examples/roc-web-wasm/ABI.md`, and
+//! `pkgs/id/examples/roc-stdio/platform.roc`; zero ABI drift observed (Refs #20792, Refs #20785).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,

@@ -1,0 +1,21 @@
+[workspace]
+
+[package]
+name = "id-brotli-decoder"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+brotli-decompressor = "=6.4.2"
+alloc-stdlib = "=0.3.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

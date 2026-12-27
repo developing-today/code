@@ -53,4 +53,4 @@ Pure cross-platform adaptive split-pane and master-detail divider geometry with 
 
 ## Verification
 
-Consumer tests live under `tests/` (`Consumer.roc`, `package.roc`).
+Consumer tests live under `tests/` (`Consumer.roc`, wired in `tests/package.roc`). `FocusTrap.roc` is present in the package directory but not yet exported in `package.roc`, and `tests/FocusRing0014z.roc` is present on disk but not yet wired into `tests/package.roc`.

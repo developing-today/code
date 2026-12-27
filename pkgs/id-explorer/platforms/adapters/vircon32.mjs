@@ -938,7 +938,8 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
         title: res.title,
       };
     },
-    load(rawBytes, meta = {}) {
+    load(rawBytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       const bytes = toBytes(rawBytes);
       if (!bytes) {
         return { ok: false, code: "invalid_input", reason: "ROM must be Uint8Array or ArrayBuffer" };
@@ -1040,7 +1041,8 @@ export function createVircon32Adapter(systemDescriptor = VIRCON32_SYSTEM_DESCRIP
       }
       return { ok: true, ticked: true, frameCount: state.frameCount };
     },
-    setInput(input = {}) {
+    setInput(rawInput) {
+      const input = rawInput !== null && typeof rawInput === "object" ? rawInput : {};
       if (!loaded || !state) return;
       if (typeof input.buttons === "number") {
         state.padButtons = input.buttons & 0x3ff;
