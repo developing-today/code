@@ -12,6 +12,7 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail, ensure};
 use id_core::hex::hex_encode;
 use id_store::collab_graph::{Batch, Descriptor, DocumentLog, Session, SignedBatch, Snapshot, Through};
+use id_web::graph::directory::{Access as Membership, Carrier, Directory, Lookup, SignedHint};
 use id_web::graph::catchup::{EndReason, Resume, Start};
 use id_web::graph::{Access, GraphDocument, GraphHost, Reader, Update};
 use p2panda_core::{Hash, SigningKey};
@@ -121,13 +122,14 @@ struct Cursor {
 enum Request {
     Sign { sender: usize, frame: Vec<u8> },
     Accept { sender: usize, frame: Vec<u8>, header: Vec<u8> },
-    Join { sender: usize, resume: Box<Cursor> },
+    Join { sender: usize, resume: Box<Cursor>, peer: bool },
     Verify { sender: usize, batch: Box<Batch>, frame: Vec<u8>, header: Vec<u8> },
     Restart,
 }
 
 #[derive(Serialize)]
 struct Joined<'a> {
+    head: &'a str,
     start: &'a Start,
     updates: Vec<Update>,
 }
@@ -150,7 +152,7 @@ fn reply(value: &impl Serialize) -> Result<()> {
 }
 
 fn open(log: &Arc<DocumentLog>, policy: &Arc<Policy>) -> Result<GraphDocument> {
-    let host: Arc<dyn GraphHost> = Arc::clone(policy) as Arc<dyn GraphHost>;
+    let host: Arc<dyn GraphHost> = policy.clone();
     GraphDocument::open(
         Arc::clone(log), host, policy.session.clone(), &policy.descriptor.origin, "private",
     )
@@ -210,15 +212,38 @@ async fn main() -> Result<()> {
     let doc = open(&log, &policy)?;
     let authors = members.map(|id| hex_encode(&id));
     reply(&json!({"opening":opening, "authors":authors}))?;
+    let host = ed25519_dalek::SigningKey::from_bytes(&[91; 32]);
+    let pin = host.verifying_key().to_bytes();
+    let mut directory = Directory::default();
+    let mut serial = 0_u64;
+    let mut last = policy.session.initial_head.clone();
     let mut readers: [Option<Reader<'_>>; 2] = [None, None];
     let deadline = Duration::from_secs(2);
     while let Some(command) = request::<Request>(&mut input)? {
         match command {
-            Request::Join { sender, resume } => {
+            Request::Join { sender, resume, peer } => {
                 let viewer = policy.member(sender)?;
-                let mut cursor = doc.catch_up(viewer, Some(Resume {
+                // Publish from the commit stream. Observe independently from
+                // the authorized document view and recheck under its lock.
+                serial += 1;
+                let session = &policy.session;
+                let hint = SignedHint::issue(
+                    &host, session, &last, &graph(b"roster"), serial, 100, 1_000,
+                )?;
+                directory.ingest(&session.doc, pin, &hint.wire()?, 110)?;
+                let view = doc.subscribe(viewer)?.0;
+                let observed = view.through.as_ref()
+                    .map_or(session.initial_head.as_str(), |tip| tip.operation.as_str());
+                let carrier = if peer { Carrier::Iroh } else { Carrier::WebSocket };
+                let Lookup::Found(target) = directory.lookup(
+                    &session.doc, pin, Some((&session.session, observed)), 110,
+                    Membership::Member, carrier,
+                ) else {
+                    bail!("verified session not found");
+                };
+                let mut cursor = doc.catch_up_routed(viewer, Some(Resume {
                     snapshot: &resume.snapshot, through: resume.through.as_ref(),
-                }))?;
+                }), &target)?;
                 let mut updates = Vec::new();
                 while let Some(page) = cursor.next_page()? {
                     ensure!(page.end <= MAX_EDITS && page.start == cursor.start().start
@@ -226,7 +251,7 @@ async fn main() -> Result<()> {
                     updates.extend(page.batches);
                 }
                 ensure!(cursor.start().end == cursor.start().start + u64::try_from(updates.len())?);
-                reply(&Joined { start: cursor.start(), updates })?;
+                reply(&Joined { head: &target.head, start: cursor.start(), updates })?;
                 readers[sender] = Some(cursor.into_live()?);
             }
             Request::Sign { sender, frame } => {
@@ -244,6 +269,7 @@ async fn main() -> Result<()> {
                 ensure!(doc.accept(&signed)? == batch, "wrong accepted operation");
                 let update = Update { batch, signed };
                 if before.is_none_or(|tip| tip.sequence < update.batch.sequence) {
+                    last.clone_from(&update.batch.operation);
                     for reader in readers.iter_mut().flatten() {
                         let sent = timeout(deadline, reader.recv()).await??;
                         ensure!(sent.batch == update.batch && sent.signed == update.signed,

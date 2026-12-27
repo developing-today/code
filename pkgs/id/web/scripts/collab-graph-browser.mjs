@@ -63,7 +63,7 @@ function fixtureHost() {
   return createPrivateKey({ key: der, format: "der", type: "pkcs8" });
 }
 
-async function exercise(browser, peer, native) {
+async function exercise(browsers, peer, native) {
   const server = createServer((request, response) => {
     if (request.url === "/") response.writeHead(200, { "content-type": "text/html" })
       .end('<!doctype html><main></main><script type="module" src="/client.mjs"></script>');
@@ -159,7 +159,8 @@ async function exercise(browser, peer, native) {
         head: log.at(-1)?.batch.operation ?? opening.initialHead };
       let start = { ...input, start: from, end: log.length };
       if (native) {
-        const result = await native.request({ action, sender: nodes.indexOf(node), resume: input });
+        const result = await native.request({ action, sender: nodes.indexOf(node), resume: input, peer: !!peer });
+        assert.equal(result.head, target.head);
         assert.deepEqual(result.start.snapshot, snapshot);
         assert.deepEqual(result.start.through, input.through);
         assert.deepEqual([result.start.start, result.start.end], [from, log.length]);
@@ -198,7 +199,7 @@ async function exercise(browser, peer, native) {
       authors.push(...init.authors);
     }
     for (const node of nodes) {
-      const page = await (await browser.newContext()).newPage();
+      const page = await (await browsers[pages.length].newContext()).newPage();
       pages.push(page);
       page.setDefaultTimeout(12_000);
       page.on("pageerror", error => errors.push(error));
@@ -279,15 +280,18 @@ async function exercise(browser, peer, native) {
   }
 }
 
-const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined,
-  args: ["--no-proxy-server"] });
+const browsers = [];
 try {
+  for (let i = 0; i < 2; ++i) {
+    browsers.push(await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined,
+      args: ["--no-proxy-server"] }));
+  }
   for (const path of [null, ...[process.env.ID_GRAPH_BROWSER_BRIDGE].filter(Boolean)]) {
     const peer = path ? helper(path) : null;
     const native = process.env.ID_GRAPH_AUTHORITY ? helper(process.env.ID_GRAPH_AUTHORITY) : null;
-    try { await exercise(browser, peer, native); }
+    try { await exercise(browsers, peer, native); }
     finally { await Promise.all([native?.close(), peer?.close()]); }
   }
 } finally {
-  await browser.close();
+  await Promise.all(browsers.map(browser => browser.close()));
 }
