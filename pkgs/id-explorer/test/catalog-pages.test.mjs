@@ -240,3 +240,30 @@ test("only explicit authorized moderation can page through hidden listings", t =
     }
   }
 });
+
+test("pre-publisher indexes upgrade atomically without reviving hidden apps or counting a write twice", t => {
+  const { catalog, db, publish, write, page } = fixture(t);
+  const existing = publish("Existing","1");
+  const hidden = publish("Private","1");
+  write({op:"hide",id:hidden,hidden:true});
+  page();
+  // Reproduce the schema and postings from before publisher windows.
+  catalog.rows("DELETE FROM catalog_hits WHERE term GLOB 'publisher:*'");
+  catalog.rows("DELETE FROM catalog_tallies WHERE term GLOB 'publisher:*'");
+  catalog.rows("DROP TABLE catalog_index_features");
+  const fresh = publish("New","2");
+  const query = { mode:"publisher", publisher:member.id };
+  const read = () => catalog.storeWindow(member,query,now);
+  assert.throws(()=>db.transactionSync(()=>{
+    assert.equal(read().window.counts.atLeast.apps,2);
+    throw Error("rollback upgrade");
+  }),/rollback upgrade/);
+  assert.equal(catalog.one("SELECT count(*) AS n FROM catalog_hits WHERE term GLOB 'publisher:*'").n,1);
+  for (let i=0;i<2;i++) {
+    const result = db.transactionSync(read);
+    assert.deepEqual(result.listings.map(row=>row.id),[existing,fresh].sort());
+    assert.deepEqual(result.window.counts.atLeast,{listings:2,apps:2,versions:2,variants:2});
+  }
+  write({op:"hide",id:hidden,hidden:false});
+  assert.equal(db.transactionSync(read).window.counts.atLeast.apps,3);
+});
