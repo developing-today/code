@@ -44,3 +44,11 @@ Run the SQLite and access fixtures on Fleet from pkgs/id-explorer with
 `node --test test/transfer-meter.test.mjs`. They run the code on workerd
 with a test-only adapter. The bundle encoder supplies a measured assembly
 and compression sample. Other series use controlled observations.
+
+For strategy replay, keep the separately authorized policy record pinned by
+its version. The decision includes the indices covered by a reusable bundle,
+so a remaining individual request can be costed from the same inputs without
+revealing object names. A fully held set records a zero-byte decision. The
+completed flag distinguishes interrupted transfers from successful deliveries.
+The tests exercise batch delivery inside workerd, retrieve the redacted record
+in a new call and replay against both matching and changed policies.
