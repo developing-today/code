@@ -62,7 +62,7 @@ proptest! {
     #[test]
     fn sign_then_decode_round_trips_for_valid_extensions(
         key_bytes in any::<[u8; 32]>(),
-        seq_num in 0u64..10_000u64,
+        seq_num in 0u32..10_000u32,
         backlink_seed in any::<[u8; 8]>(),
         has_group in any::<bool>(),
         group_seed in any::<[u8; 8]>(),
@@ -95,7 +95,7 @@ proptest! {
     #[test]
     fn sign_rejects_backlink_and_seq_mismatch(
         key_bytes in any::<[u8; 32]>(),
-        nonzero_seq in 1u64..100_000u64,
+        nonzero_seq in 1u32..100_000u32,
         backlink_seed in any::<[u8; 8]>(),
         kind in custom_kind_strategy(),
     ) {

@@ -38,7 +38,7 @@ fn location_state_strategy() -> impl Strategy<Value = LocationState> {
 fn access_class_strategy() -> impl Strategy<Value = AccessClass> {
     prop_oneof![
         Just(AccessClass::Public),
-        Just(AccessClass::Private),
+        Just(AccessClass::Scope),
     ]
 }
 
@@ -128,14 +128,14 @@ proptest! {
         let rows: Vec<VfsRow> = specs
             .iter()
             .enumerate()
-            .map(|(i, (cid, obs, gen, access, state, opts))| {
+            .map(|(i, (cid, obs, generation, access, state, opts))| {
                 make_row(
                     NS,
                     TENANT,
                     format!("cid-{cid:02}"),
                     format!("loc-{i:02}"),
                     *obs,
-                    *gen,
+                    *generation,
                     *access,
                     *state,
                     *opts,
@@ -193,10 +193,13 @@ proptest! {
             false,
         )];
         let manifest = make_manifest(NS, TENANT, EpochKey::snapshot(1), &rows);
-        prop_assert!(matches!(
-            export_snapshot(&layout, &manifest, &rows),
-            Err(SnapshotError::ScopeMismatch { .. })
-        ));
+        prop_assert!(
+            matches!(
+                export_snapshot(&layout, &manifest, &rows),
+                Err(SnapshotError::ScopeMismatch { .. })
+            ),
+            "expected ScopeMismatch"
+        );
     }
 
     #[test]

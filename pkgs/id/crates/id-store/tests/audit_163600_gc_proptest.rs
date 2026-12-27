@@ -120,7 +120,7 @@ proptest! {
         prop_assert_eq!(report.fenced, 0);
         prop_assert_eq!(report.total_reclaimed(), 0);
         prop_assert_eq!(report.total_reclaimed_bytes(), 0);
-        prop_assert_eq!(report.would_reclaim, candidates.len());
+        prop_assert_eq!(manifest.pending_count(), candidates.len());
         prop_assert_eq!(report.would_reclaim_bytes, initial_bytes);
         prop_assert!(store.deletes_issued().is_empty());
         prop_assert_eq!(store.stored_bytes(), initial_bytes);

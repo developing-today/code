@@ -99,38 +99,53 @@ proptest! {
 
         // Namespace mismatch.
         let wrong_ns = format!("{}{suffix}\t{pred}\t1", other_app.prefix());
-        prop_assert!(matches!(
-            parse_app_graph_records(app, &wrong_ns),
-            Err(AppGraphSyncError::NamespaceMismatch { .. })
-        ));
+        prop_assert!(
+            matches!(
+                parse_app_graph_records(app, &wrong_ns),
+                Err(AppGraphSyncError::NamespaceMismatch { .. })
+            ),
+            "expected NamespaceMismatch"
+        );
 
         // Bad field count.
         let bad_fields = format!("{}{suffix}\t{pred}", app.prefix());
-        prop_assert!(matches!(
-            parse_app_graph_records(app, &bad_fields),
-            Err(AppGraphSyncError::BadFieldCount { line: 1 })
-        ));
+        prop_assert!(
+            matches!(
+                parse_app_graph_records(app, &bad_fields),
+                Err(AppGraphSyncError::BadFieldCount { line: 1 })
+            ),
+            "expected BadFieldCount"
+        );
 
         // Empty field.
         let empty_field = format!("{}{suffix}\t\t1", app.prefix());
-        prop_assert!(matches!(
-            parse_app_graph_records(app, &empty_field),
-            Err(AppGraphSyncError::EmptyField { line: 1 })
-        ));
+        prop_assert!(
+            matches!(
+                parse_app_graph_records(app, &empty_field),
+                Err(AppGraphSyncError::EmptyField { line: 1 })
+            ),
+            "expected EmptyField"
+        );
 
         // Disallowed control character.
         let ctrl_line = format!("{}{suffix}\x07\t{pred}\t1", app.prefix());
-        prop_assert!(matches!(
-            parse_app_graph_records(app, &ctrl_line),
-            Err(AppGraphSyncError::ControlChar { line: 1 })
-        ));
+        prop_assert!(
+            matches!(
+                parse_app_graph_records(app, &ctrl_line),
+                Err(AppGraphSyncError::ControlChar { line: 1 })
+            ),
+            "expected ControlChar"
+        );
 
         // Invalid JSON.
         let bad_json = format!("{}{suffix}\t{pred}\t{{not-json", app.prefix());
-        prop_assert!(matches!(
-            parse_app_graph_records(app, &bad_json),
-            Err(AppGraphSyncError::InvalidJson { line: 1, .. })
-        ));
+        prop_assert!(
+            matches!(
+                parse_app_graph_records(app, &bad_json),
+                Err(AppGraphSyncError::InvalidJson { line: 1, .. })
+            ),
+            "expected InvalidJson"
+        );
     }
 
     #[test]
