@@ -51,9 +51,7 @@ mod tests {
         let response = leptos_axum::ResponseOptions::default();
         response.append_header(SET_COOKIE, cookie);
         assert_eq!(
-            response.0.read().unwrap().headers[SET_COOKIE]
-                .to_str()
-                .unwrap(),
+            response.0.read().headers[SET_COOKIE].to_str().unwrap(),
             "darkmode=true"
         );
     }
@@ -70,9 +68,7 @@ mod tests {
         assert!(matches!(result, std::task::Poll::Ready(false)));
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
         assert_eq!(
-            response.0.read().unwrap().headers[SET_COOKIE]
-                .to_str()
-                .unwrap(),
+            response.0.read().headers[SET_COOKIE].to_str().unwrap(),
             "darkmode=false"
         );
     }
