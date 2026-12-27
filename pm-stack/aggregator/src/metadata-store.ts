@@ -308,3 +308,148 @@ export function parsePmMetadata(input: unknown): ParsePmMetadataResult {
 
   return { ok: true, value: { schemaVersion: version as number, metadata: input, extras, indexes } };
 }
+
+// ---------------------------------------------------------------------------
+// Section 15 query surface + divergence reporting (issue #9074).
+//
+// The metadata DB is a first-class query surface alongside GitHub: the
+// filters below are the section 13 query path, served entirely from the
+// extracted, indexed fields. GitHub remains the system of record for the
+// items themselves; DB rows are rebuildable projections of body Metadata
+// blocks, so a body-vs-DB divergence is a healing target — reported by
+// diffPmMetadata, never silently overwritten in the wrong direction
+// (body wins on content; heal by upserting the body-parsed record).
+// ---------------------------------------------------------------------------
+
+export interface PmMetadataFilter {
+  directParentRepo?: string;
+  directParentNumber?: number;
+  sessionId?: string;
+  lane?: string;
+  host?: string;
+  queueId?: string;
+  linkStatus?: string;
+  linkRelation?: string;
+}
+
+/**
+ * List stored Metadata rows matching every given filter field (AND).
+ * The direct-parent filter takes repo and number together — a parent is
+ * an exact item identity, not a repo prefix. Link filters match rows
+ * having at least one derived link row with the given status/relation.
+ * Results are ordered by (repo, item number, artifact id) so consumers
+ * get a stable read path. Oracle: the hand-checked sample in
+ * test/metadata-store.test.ts, where each filter's expected artifact set
+ * is written out by hand from the sample bodies.
+ */
+export function queryPmMetadata(db: Database, filter: PmMetadataFilter): PmMetadataRow[] {
+  const clauses: string[] = [];
+  const params: (string | number)[] = [];
+  const stringClause = (column: string, value: string | undefined): void => {
+    if (value === undefined) return;
+    if (!nonempty(value)) throw new Error(`filter ${column} must be a non-empty string`);
+    clauses.push(`${column} = ?`);
+    params.push(value.trim());
+  };
+
+  if ((filter.directParentRepo === undefined) !== (filter.directParentNumber === undefined)) {
+    throw new Error("direct parent filter requires both directParentRepo and directParentNumber");
+  }
+  if (filter.directParentRepo !== undefined && filter.directParentNumber !== undefined) {
+    if (!nonempty(filter.directParentRepo)) {
+      throw new Error("filter directParentRepo must be a non-empty string");
+    }
+    if (!positiveInteger(filter.directParentNumber)) {
+      throw new Error("filter directParentNumber must be a positive integer");
+    }
+    clauses.push("direct_parent_repo = ? AND direct_parent_number = ?");
+    params.push(filter.directParentRepo.trim(), filter.directParentNumber);
+  }
+  stringClause("session_id", filter.sessionId);
+  stringClause("lane", filter.lane);
+  stringClause("host", filter.host);
+  stringClause("queue_id", filter.queueId);
+
+  const linkClauses: string[] = [];
+  if (filter.linkStatus !== undefined) {
+    if (!nonempty(filter.linkStatus)) throw new Error("filter linkStatus must be a non-empty string");
+    linkClauses.push("status = ?");
+    params.push(filter.linkStatus.trim());
+  }
+  if (filter.linkRelation !== undefined) {
+    if (!nonempty(filter.linkRelation)) throw new Error("filter linkRelation must be a non-empty string");
+    linkClauses.push("relation = ?");
+    params.push(filter.linkRelation.trim());
+  }
+  if (linkClauses.length > 0) {
+    clauses.push(
+      `EXISTS (SELECT 1 FROM pm_metadata_links WHERE pm_metadata_links.artifact_id = pm_metadata_items.artifact_id AND ${linkClauses.join(" AND ")})`,
+    );
+  }
+
+  const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
+  const ids = db
+    .query(`SELECT artifact_id FROM pm_metadata_items${where} ORDER BY repo, item_number, artifact_id`)
+    .all(...params) as { artifact_id: string }[];
+  const rows: PmMetadataRow[] = [];
+  for (const id of ids) {
+    const row = getPmMetadata(db, id.artifact_id);
+    if (row) rows.push(row);
+  }
+  return rows;
+}
+
+export interface PmMetadataFieldDivergence {
+  field: string;
+  dbValue: unknown;
+  bodyValue: unknown;
+}
+
+export interface PmMetadataDivergence {
+  artifactId: string;
+  fields: PmMetadataFieldDivergence[];
+}
+
+const stableStringify = (value: unknown): string => {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "undefined";
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const entries = Object.entries(value as JsonObject).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([key, entryValue]) => `${JSON.stringify(key)}:${stableStringify(entryValue)}`).join(",")}}`;
+};
+
+const parentProjection = (indexes: MetadataIndexes): { repo: string; number?: number } | null =>
+  indexes.directParentRepo === undefined
+    ? null
+    : { repo: indexes.directParentRepo, number: indexes.directParentNumber };
+
+/**
+ * Compare a freshly body-parsed record against its stored DB row and
+ * report every divergent aspect, or null when the row matches the body.
+ * A missing row is reported as a `presence` divergence. The body is the
+ * content authority: the heal for any reported divergence is
+ * `upsertPmMetadata(db, record)` (rebuild the row from the body), after
+ * which this function returns null for that record.
+ */
+export function diffPmMetadata(db: Database, record: PmMetadataRecord): PmMetadataDivergence | null {
+  const stored = getPmMetadata(db, record.artifactId);
+  if (!stored) {
+    return {
+      artifactId: record.artifactId,
+      fields: [{ field: "presence", dbValue: "missing", bodyValue: "present" }],
+    };
+  }
+  const fields: PmMetadataFieldDivergence[] = [];
+  const compare = (field: string, dbValue: unknown, bodyValue: unknown): void => {
+    if (stableStringify(dbValue) !== stableStringify(bodyValue)) fields.push({ field, dbValue, bodyValue });
+  };
+  compare("schemaVersion", stored.schemaVersion, record.parsed.schemaVersion);
+  compare("metadata", stored.metadata, record.parsed.metadata);
+  compare("extras", stored.extras, record.parsed.extras);
+  compare("directParent", parentProjection(stored.indexes), parentProjection(record.parsed.indexes));
+  compare("sessionId", stored.indexes.sessionId ?? null, record.parsed.indexes.sessionId ?? null);
+  compare("lane", stored.indexes.lane ?? null, record.parsed.indexes.lane ?? null);
+  compare("host", stored.indexes.host ?? null, record.parsed.indexes.host ?? null);
+  compare("queueId", stored.indexes.queueId ?? null, record.parsed.indexes.queueId ?? null);
+  compare("links", stored.indexes.links, record.parsed.indexes.links);
+  return fields.length > 0 ? { artifactId: record.artifactId, fields } : null;
+}
