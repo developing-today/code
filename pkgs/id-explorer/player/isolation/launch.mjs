@@ -3,6 +3,7 @@
 // These signed receipts are evidence, never bearer credentials.
 import { check } from "./instrument.mjs";
 import { admit, defaultBudget, runIsolated } from "./sandbox.mjs";
+import { permissionChannel } from "./permission-channel.mjs";
 
 const utf8 = new TextEncoder();
 const DAY = 86_400_000;
@@ -191,7 +192,7 @@ export function createLaunchPolicy({ user, keys, prompt, append, now = Date.now,
       const authorized = () => !signal.aborted && (!grant || live(grant, now())) &&
         JSON.stringify(declaration(claim, host)) === JSON.stringify(declared) &&
         claim.libraries.every(({ id, sha256 }) => host.pins?.get(id) === sha256);
-      const result = await runIsolated({ ...input, ...snapshot, bytes }, {
+      const run = {
         ...host, grants, releaseSignal: signal,
         async status(...args) {
           const status = await host.status(...args);
@@ -200,7 +201,18 @@ export function createLaunchPolicy({ user, keys, prompt, append, now = Date.now,
         acceptRelease(verified) {
           return authorized() && (!host.acceptRelease || host.acceptRelease(verified) === true);
         },
-      });
+      };
+      // Privileged opt-in belongs to the authenticated launch host. Keep
+      // the full host ceiling separate from the initial user selection.
+      const extra = host.escalation;
+      run.openPermissions = extra ? (starting, abort) => permissionChannel(snapshot, {
+        actor: user, keys, now, appKey: extra.appKey, state: extra.state,
+        retain: extra.retain, pause: extra.pause, prompt: extra.prompt, classify: extra.classify,
+        timeoutMs: extra.timeoutMs, cooldownMs: extra.cooldownMs, maxRequests: extra.maxRequests,
+        windowMs: extra.windowMs, authority: run.authority, pins: run.pins, status: run.status,
+        grants: host.grants, verifiedLaunch, signDecision, verifyDecision,
+      }, starting, abort) : undefined;
+      const result = await runIsolated({ ...input, ...snapshot, bytes }, run);
       if (result.ok && grant && !signal.aborted && live(grant, now())) {
         grant.lastUsed = now();
         grant.uses++;

@@ -48,7 +48,8 @@ function narrow(ask, choice, now, session) {
     lifetime: action, session: action === "standing" ? null : session });
 }
 
-async function journal(host, event) {
+async function journal(host, event, signal) {
+  signal.throwIfAborted();
   const expected = JSON.stringify(event);
   const proof = await host.signDecision(host.keys, event);
   if (proof.record !== expected || !(proof.signature instanceof Uint8Array) ||
@@ -57,7 +58,8 @@ async function journal(host, event) {
   const bytes = text.encode(JSON.stringify({ record: proof.record, signature: hex(proof.signature) }));
   const file = { kind: "file", format: "record", label: event.schema, hash: digest(bytes), size: bytes.length, sources: [] };
   const id = descriptor(file);
-  if (await host.retain({ id, file, bytes }) !== id) throw Error("decision not retained");
+  signal.throwIfAborted();
+  if (await host.retain({ id, file, bytes }, signal) !== id) throw Error("decision not retained");
   return id;
 }
 
@@ -91,7 +93,8 @@ export async function createEscalation(input, host) {
   async function decide(item, choice) {
     await current(item.ask);
     const { ask, pair } = item, at = now();
-    const grant = narrow(ask, choice, at, session);
+    const grant = choice?.action === "standing" && host.allowStanding === false
+      ? null : narrow(ask, choice, at, session);
     const permanent = choice?.action === "never";
     if (!grant) state.denials.set(pair, permanent ? "never" : at + cooldownMs);
     const event = {
@@ -100,7 +103,14 @@ export async function createEscalation(input, host) {
       requested: { expires: ask.expires, maxUses: ask.maxUses },
       outOfCeiling: !!ask.warning, decision: grant ? "grant" : permanent ? "never" : "deny", grant,
     };
-    const id = await journal(host, event);
+    let cancel;
+    const aborted = new Promise((_, reject) => {
+      cancel = () => reject(Error("withdrawn"));
+      signal.addEventListener("abort", cancel, { once: true });
+    });
+    let id;
+    try { id = await Promise.race([journal(host, event, signal), aborted]); }
+    finally { signal.removeEventListener("abort", cancel); }
     await current(ask);
     return grant && grant.expires > now() ? { status: "grant", capability: { id, ...grant } } : denied;
   }
@@ -108,11 +118,21 @@ export async function createEscalation(input, host) {
   async function present(batch) {
     await current();
     const model = Object.freeze({
-      app, publisher, buildSha256, priv,
+      app, publisher, buildSha256, priv, allowStanding: host.allowStanding !== false,
       requests: Object.freeze(batch.map(item => item.ask)),
     });
     const resume = host.pause();
     if (typeof resume !== "function") throw Error("host must pause execution");
+    // Release the host even when its storage adapter stalls. The run
+    // watchdog can revoke the entire channel at any point during signing.
+    let paused = true;
+    function release() {
+      if (!paused) return;
+      paused = false;
+      signal.removeEventListener("abort", release);
+      resume();
+    }
+    signal.addEventListener("abort", release, { once: true });
     try {
       signal.throwIfAborted();
       const remaining = admission.expires - now();
@@ -127,7 +147,7 @@ export async function createEscalation(input, host) {
         try { item.result = await decide(item, valid ? choices[index] : null); }
         catch { item.result = denied; }
       }
-    } finally { resume(); }
+    } finally { release(); }
   }
 
   async function drain() {
