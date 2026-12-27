@@ -208,9 +208,9 @@ proptest! {
             vec![String::from("world-alpha")],
             MAX_LIFETIME_SECS,
         )
-        .map_err(|err| TestCaseError::fail(format!("role: {err}")))?;
+        .map_err(|err| TestCaseError::fail(format!("role: {err:?}")))?;
         let binding = RoleBinding::bind(&owner, "world-alpha", &role, agent_id)
-            .map_err(|err| TestCaseError::fail(format!("bind: {err}")))?;
+            .map_err(|err| TestCaseError::fail(format!("bind: {err:?}")))?;
         let delegation = Delegation::issue(
             &owner,
             &binding,
@@ -218,7 +218,7 @@ proptest! {
             issued_at,
             lifetime_secs,
         )
-        .map_err(|err| TestCaseError::fail(format!("delegation: {err}")))?;
+        .map_err(|err| TestCaseError::fail(format!("delegation: {err:?}")))?;
 
         let digest_a = agent_delegation_scope_digest(&binding, &delegation);
         let digest_b = agent_delegation_scope_digest(&binding, &delegation);
@@ -690,7 +690,7 @@ proptest! {
     fn prop_query_cap_budgeted_serve_refusals_precede_charging_and_exhaustion_journals(
         g_byte in 1_u8..=150_u8,
         val_byte in 1_u8..=200_u8,
-        max_pages in 1_u64..=3_u64,
+        max_pages in 1_u32..=3_u32,
         expires_at in 50_u64..10_000_u64,
     ) {
         let snap = Snapshot::new(vec![test_assertion(g_byte, 1, val_byte)]);
@@ -718,7 +718,7 @@ proptest! {
             &mut journal,
         );
         prop_assert_eq!(exp_res, Err(BudgetedServeError::Cap(ServeError::Expired)));
-        prop_assert!(journal.records().is_empty());
+        prop_assert_eq!(journal.records().count(), 0);
 
         // Consume all `max_pages` pages validly.
         let now = expires_at.saturating_sub(1);
@@ -752,7 +752,7 @@ proptest! {
             next,
             Err(BudgetedServeError::Budget(BudgetedError::Exhausted(_)))
         ));
-        prop_assert!(!journal.records().is_empty());
+        prop_assert!(journal.records().count() > 0);
     }
 
     /// Suite 7 (`creation_cap.rs`): `Namespace`, `ObjectKind`, `CreationRights`,
@@ -1103,7 +1103,7 @@ proptest! {
                 &expired_ctx,
             ),
             Err(LeasePolicyError::LeaseExpired { .. })
-        ));
+        ), "expected LeaseExpired");
         prop_assert_eq!(
             serve(&qcap, &query, &snap, &Profile::INITIAL, expires_at),
             Err(ServeError::Expired)
