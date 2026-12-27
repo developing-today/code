@@ -53,9 +53,16 @@ program : {
 same text that `RunEnvelope.encode_wants(RunEnvelope.wants_none)` gives; the
 `v`, `subscribe` and `requests` keys may all be left out when empty.
 `init` takes a seed and must not read a clock or entropy. `update` takes
-the participant id and one line or JSON event. `snapshot` and `restore` must
-round-trip: `restore(snapshot(m))` gives back `m`, and any text that does
-not save back to itself restores `init(0)`.
+the participant id and one line or JSON event. Canonical T2/T3 snapshots
+round-trip durable state:
+`snapshot(restore(snapshot(m))) == snapshot(m)`. Valid legacy
+nine-character board inputs are still accepted and canonicalized to T2,
+so byte equality is not the oracle for that compatibility path. Transient
+feedback and host receipts are not snapshot data, so whole-model equality
+is not the round-trip oracle. Invalid or noncanonical inputs fall back to
+`init(0)`; a package used for signed replay must expose an explicit
+validation receipt when the host needs to distinguish that fallback from
+an accepted initial snapshot.
 
 ## Host entrypoints
 
