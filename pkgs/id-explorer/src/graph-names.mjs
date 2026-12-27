@@ -32,10 +32,13 @@ export function versionRank(version) {
 }
 
 export function splitName(name) {
-  if (typeof name !== "string" || name.length > 512) return null;
+  // Preserve all 445 path characters of a 512-character primary name when
+  // callers replace the 66-character spelling with its 87-character ID.
+  if (typeof name !== "string" || name.length > 533) return null;
   const cut = name.indexOf("/", name.startsWith("content/") ? "content/".length : 0);
   const namespace = name.slice(0, cut), path = name.slice(cut + 1);
-  return cut > 0 && (OWNER.test(namespace) || stableId.test(namespace)) && PATH.test(path) ? { namespace, path } : null;
+  return cut > 0 && path.length <= 445 && (OWNER.test(namespace) || stableId.test(namespace)) &&
+    PATH.test(path) ? { namespace, path } : null;
 }
 
 // Project the current spelling at read time. Bindings and reverse indexes
@@ -44,7 +47,8 @@ export function splitName(name) {
 const publicRows = `SELECT n.*, s.raw, s.claim_id FROM graph_names n
   LEFT JOIN graph_namespaces s ON s.id=n.namespace
   WHERE (s.visibility IN ('public','unlisted') OR (s.id IS NULL AND n.namespace GLOB 'u-*'))`;
-const scope = ` AND n.namespace=coalesce((SELECT id FROM graph_namespaces WHERE normalized=?1),?1)
+const scope = ` AND n.namespace=CASE WHEN ?1 GLOB 'content/*' THEN ?1
+  ELSE coalesce((SELECT id FROM graph_namespaces WHERE normalized=?1),?1) END
   AND n.path=?2`;
 const row = r => ({
   name: (r.raw ?? r.namespace) + "/" + r.path, version: r.version || null, target: r.target,

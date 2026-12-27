@@ -55,6 +55,31 @@ test("a different account authority or changed claim never validates", async t =
   assert.equal(await verifyPrimaryClaim({ ...a.claim, receipt: b.claim.receipt }, trusted), false);
 });
 
+test("a partial restore cannot create divergent homes or permanently store a broken receipt", async t => {
+  // Oracle: the first immutable primary pins the original home. No second
+  // enrollment succeeds until the exact signing material has been restored.
+  const storage = catalogDb(), other = catalogDb();
+  t.after(storage.close);
+  t.after(other.close);
+  const authority = new NamespaceAuthority(storage);
+  const original = await authority.primary(account(1));
+  await new NamespaceAuthority(other).primary(account(1));
+  const signer = db => db.sql.exec("SELECT home,secret FROM namespace_signer").toArray()[0];
+  const saved = signer(storage), foreign = signer(other);
+  storage.sql.exec("DELETE FROM namespace_signer");
+  const restarted = new NamespaceAuthority(storage);
+  await assert.rejects(restarted.primary(account(2)), /original namespace signer/);
+  assert.equal(signer(storage), undefined);
+  storage.sql.exec("INSERT INTO namespace_signer VALUES(1,?,?)", foreign.home, foreign.secret);
+  await assert.rejects(restarted.primary(account(2)), /original namespace signer/);
+  storage.sql.exec("UPDATE namespace_signer SET home=?", saved.home);
+  await assert.rejects(restarted.primary(account(2)), /Invalid namespace signer/);
+  assert.deepEqual(storage.sql.exec("SELECT actor FROM primary_namespaces").toArray(), [{ actor: account(1) }]);
+  storage.sql.exec("UPDATE namespace_signer SET secret=?", saved.secret);
+  assert.deepEqual(await restarted.primary(account(1)), original);
+  assert.equal((await restarted.primary(account(2))).claim.event.home, saved.home);
+});
+
 test("a projected spelling or owner change preserves ID lookup and private rows stay hidden", async t => {
   const storage = catalogDb();
   t.after(storage.close);
@@ -77,6 +102,10 @@ test("a projected spelling or owner change preserves ID lookup and private rows 
     const result = await resolve();
     assert.deepEqual([result.namespaceId, result.name, result.target], [id, "Art" + i + "/art", target]);
   }
+  // Even a conflicting projected spelling cannot redirect a literal ID.
+  query("INSERT INTO graph_namespaces VALUES(?,?,?,?,?,'standard',?,1,'public')",
+    target, account(41), "a".repeat(64), id, id, digest(new Uint8Array([4])));
+  assert.equal((await resolve()).namespaceId, id);
   assert.throws(() => query("UPDATE graph_namespaces SET id=?", target), /immutable/);
   assert.throws(() => query("DELETE FROM graph_namespaces"), /reused/);
   query("UPDATE graph_namespaces SET visibility='private'");

@@ -149,6 +149,16 @@ test("any account can name any object, move the name and keep its history", asyn
   const read = createGraphReader({ digest, descriptor, upstreams: [httpUpstream(api, (url, init) => mf.dispatchFetch(url, { headers: init.headers }))] });
   const value = await read({ name: hat });
   assert.deepEqual([value.data, value.ref, value.version], ["green hat", green.file.hash, "1.10"]);
+  // Oracle: every previously legal path remains addressable by genesis ID,
+  // including through graph.get when the longer namespace exceeds 512.
+  const path = "a".repeat(63).concat("/").repeat(6) + "x".repeat(61);
+  const longest = ann.actor + "/" + path, byId = primary.namespaceId + "/" + path;
+  assert.equal(longest.length, 512);
+  assert.equal(splitName(longest + "x"), null);
+  assert.equal(splitName(byId + "x"), null);
+  await bind(ann, { name: longest, target: red.id });
+  assert.equal((await read({ name: byId })).ref, red.file.hash);
+  assert.equal((await get({ name: byId, history: "1" })).items[0].name, longest);
   await assert.rejects(read({ name: ann.actor + "/art/nothing" }), error => error.code === "not_found");
   // Gallery searches by sprite name still work.
   await get({ room: "sprites", name: "hero/scout" });

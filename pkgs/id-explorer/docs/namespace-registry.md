@@ -2,9 +2,10 @@
 
 The Launchpad account authority creates an immutable genesis and a signed
 claim for each authenticated account before issuing its first session.
-Returning sign-ins reuse both records. Pre-registry sessions provision on
-their first authorized public bind. An account link keeps both primary
-roots. Save-only credentials and guests cannot claim a namespace.
+Returning sign-ins reuse both records. Active pre-registry sessions provision
+on their first authenticated lookup or bind. A switched session retains a
+separate private primary for each proven ID. Save-only credentials and
+guests cannot claim a namespace.
 
 The stable namespace ID is the graph descriptor ID of a canonical
 `id.namespace.genesis/v1` record file. Its compact UTF-8 JSON contains the
@@ -23,7 +24,9 @@ Ed25519 receipt attests automatic primary assignment by the server. It
 makes no assertion of a separate signature by the account holder. Passkeys
 and Google accounts do not supply a common user signing key. A verifier must
 pin the trusted home key independently. A caller-provided key or an imported
-graph file cannot authorize a claim.
+graph file cannot authorize a claim. Restoring an existing registry requires
+its original signing material. Missing or mismatched material blocks new
+enrollment before an immutable claim can be written under a different home.
 
 The private account registry retains the graph records until public use.
 An authenticated public bind projects only its unlisted genesis and public

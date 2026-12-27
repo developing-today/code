@@ -60,6 +60,11 @@ export class NamespaceAuthority {
   async #signer() {
     const load = () => this.sql("SELECT home,secret FROM namespace_signer WHERE slot=1")[0];
     let saved = load();
+    // The first immutable receipt pins the home across restarts. A partial
+    // restore must not silently start a second set of primary roots.
+    const first = this.sql("SELECT claim FROM primary_namespaces LIMIT 1")[0];
+    if (first && (!saved || JSON.parse(first.claim).event.home !== saved.home))
+      throw new Error("Restore the original namespace signer");
     if (!saved) {
       const pair = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
       const home = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
@@ -82,11 +87,16 @@ export class NamespaceAuthority {
       const signature = hex(await crypto.subtle.sign("Ed25519", key, signedBytes(event)));
       const receipt = { algorithm: "Ed25519", issuer: home, signature };
       const claim = { schema: "id.namespace.provenance/v1", event, receipt };
+      // Detect a mismatched private key before inserting an immutable row.
+      if (!await verifyPrimaryClaim(claim, home) ||
+          this.sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home !== home)
+        throw new Error("Invalid namespace signer");
       this.sql("INSERT OR IGNORE INTO primary_namespaces VALUES(?,?,?,?,?)",
         actor, event.namespace, primaryGenesis(home, actor).bytes.buffer, graphRecord(claim).id, JSON.stringify(claim));
       record = load();
     }
-    const home = this.sql("SELECT home FROM namespace_signer WHERE slot=1")[0].home;
+    const home = this.sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
+    if (!isHome(home)) throw new Error("Restore the original namespace signer");
     const claim = JSON.parse(record.claim);
     const genesis = primaryGenesis(home, actor), proof = graphRecord(claim);
     if (claim.event.actor !== actor || record.id !== genesis.id || proof.id !== record.claim_id ||

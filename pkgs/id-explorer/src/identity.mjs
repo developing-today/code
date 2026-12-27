@@ -138,19 +138,30 @@ export class PublisherAccounts {
     const token = request.headers.get("cookie")?.match(/(?:^|;\s*)__Host-launchpad=([a-f0-9]{64})(?:;|$)/)?.[1];
     return token ? digest(token) : "";
   }
+  async #liveSession(hash) {
+    if (!hash) return null;
+    const load = () => this.sql(`SELECT s.publisher AS root, coalesce(l.peer,s.publisher) AS id, s.expires,
+      EXISTS(SELECT 1 FROM primary_namespaces WHERE actor=s.publisher) AS has_root,
+      l.peer IS NULL OR EXISTS(SELECT 1 FROM primary_namespaces WHERE actor=l.peer) AS has_peer
+      FROM web_sessions s LEFT JOIN active_ids a ON a.hash=s.hash
+      LEFT JOIN id_links l ON l.owner=s.publisher AND l.peer=a.chosen
+      WHERE s.hash=? AND s.expires>?`,hash,Date.now())[0];
+    const row = load();
+    if (!row || (row.has_root && row.has_peer)) return row;
+    // Pre-registry sessions may still be active, including switched IDs.
+    // Enroll only the authenticated principals, without publishing either.
+    if (!row.has_root) await this.namespaces.primary(row.root);
+    if (!row.has_peer) await this.namespaces.primary(row.id);
+    const current = load();
+    return current?.root === row.root && current.id === row.id ? current : null;
+  }
   async actor(request) {
-    const hash = await this.session(request);
-    if (!hash) return guest;
-    const row = this.links.identity(hash);
+    const row = await this.#liveSession(await this.session(request));
     return row ? {id:row.id,root:row.root,switched:row.id!==row.root,admin:false,guest:false} : guest;
   }
   async sessionInfo(request) {
     const hash = await this.session(request);
-    if (!hash) return null;
-    const row = this.sql(`SELECT s.publisher AS root, coalesce(l.peer,s.publisher) AS id, s.expires
-      FROM web_sessions s LEFT JOIN active_ids a ON a.hash=s.hash
-      LEFT JOIN id_links l ON l.owner=s.publisher AND l.peer=a.chosen
-      WHERE s.hash=? AND s.expires>?`,hash,Date.now())[0];
+    const row = await this.#liveSession(hash);
     return row ? {id:row.id,root:row.root,sessionHash:hash,expires:row.expires} : null;
   }
   async handle(request, admit = null, bucket = "") {
@@ -257,7 +268,8 @@ export class PublisherAccounts {
         if (active?.root!==row.owner || active.id!==row.owner) return changed();
         await this.namespaces.primary(row.owner);
         const current = this.links.identity(row.session);
-        if (current?.root !== row.owner || current.id !== row.owner) return changed();
+        if (current?.root !== row.owner || current.id !== row.owner ||
+            (who && this.links.identity(session)?.id !== who.id)) return changed();
         this.capSessions(row.owner);
         this.sql("INSERT INTO web_sessions VALUES(?,?,?)",hash,row.owner,Date.now()+lifetime*1000);
         return reply({id:row.owner},200,{"set-cookie":cookie(token,lifetime)});
