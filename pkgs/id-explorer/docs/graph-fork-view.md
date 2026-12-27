@@ -31,6 +31,14 @@ custom text. **Preview resolved merge** remains disabled until every
 conflict has a choice. Publication requires a fresh host preview with no
 remaining conflict and a verified output descriptor distinct from all
 three inputs. Document heads use the catalog's document merge adapter.
+The private host supplies `graphDocumentMerge(resolve)` from
+`pkgs/id/web/src/collab-graph-fork.ts` as `trust.documentMerge`. Resolve
+the authenticated actor's exact three IDs against the registered note
+pins and `DocumentLog::verified_divergence`. Convert each verified frame
+to a Uint8Array. Recheck the mapping on each call. A document preview
+shows step types, operation IDs, offsets, original step JSON and ranges
+in the common checkpoint. Choose left or right on overlaps. An
+untransformable step requires an edit to its branch before publication.
 The line editor cannot rewrite their contents. A missing adapter cannot
 produce a publishable preview.
 
@@ -83,3 +91,15 @@ the signed sibling branches, ranking selection, evidence and publication
 controls at desktop and touch widths. It reopens the signed journal,
 replays the earlier ranked choice after the winner changes, verifies
 that replay makes no ranking calls and checks inactive-session refusal.
+
+For the signed document scenario, also build the isolated synthetic
+projection in `pkgs/id/web` on Fleet and launch the Explorer test with
+`ID_GRAPH_DOCUMENT_FORK=1`. It exercises the real merge adapter, catalog
+signatures and Chromium review. The private host separately seals the
+resulting note.
+
+```sh
+bun build src/test-fixtures/document-fork.ts --target=node --outfile=dist/graph-fork-fixture.mjs
+cd ../../id-explorer
+ID_GRAPH_DOCUMENT_FORK=1 node test/fork-view-browser.mjs
+```

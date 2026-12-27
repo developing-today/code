@@ -64,6 +64,21 @@ function revisionText(object) {
   return el("pre", source(object) ?? "Preview unavailable for this format or size.");
 }
 
+function documentChanges(changes) {
+  const node = box("Document steps");
+  for (const side of ["left", "right"]) {
+    node.append(el("h4", side === "left" ? "Left changes" : "Right changes"));
+    for (const edit of changes[side]) {
+      const item = el("details");
+      const label = edit.step.stepType + " · base range [" + edit.from + ", " + edit.to + ")";
+      item.append(el("summary", label), evidence("Operation", edit.operation),
+        evidence("Step offset", edit.offset), el("pre", JSON.stringify(edit.step, null, 2)));
+      node.append(item);
+    }
+  }
+  return node;
+}
+
 function diff(left, right) {
   const node = box("Revision comparison");
   node.append(line(version("From", left.id), version("To", right.id)));
@@ -441,12 +456,14 @@ export function mountForkView(root, host) {
         board.append(columns);
         const changes = el("details");
         changes.append(el("summary", "Changes from the common parent"), diff(object, l.object), diff(object, r.object));
-        show(board, changes, diff(l.object, r.object), resolution);
+        if (object.document) show(board, resolution);
+        else show(board, changes, diff(l.object, r.object), resolution);
         if (!host.preview || !host.commit) return;
 
         async function preview(resolutions) {
           const plan = await host.preview({ ...ids, resolutions });
           if (!current() || !panel.contains(resolution)) return;
+          const steps = plan.changes && object.document ? [documentChanges(plan.changes)] : [];
           if (plan.conflicts.length) {
             const form = box(plan.conflicts.length + " unresolved " + (plan.conflicts.length === 1 ? "conflict" : "conflicts"));
             const controls = [];
@@ -458,9 +475,16 @@ export function mountForkView(root, host) {
                 value.append(el("strong", key), el("pre", problem[key]));
                 region.append(value);
               }
+              if (problem.reason === "transform") {
+                form.append(evidence("Step could not be transformed", problem.conflict), region,
+                  el("p", "Repair this edit on its branch before merging.", "gf-error"));
+                resolution.replaceChildren(...steps, form);
+                return;
+              }
               const label = el("label", "Resolve conflict " + (i + 1)), select = el("select");
               for (const [value, title] of [["", "Choose a resolution"], ["left", "Keep left"],
                 ["right", "Keep right"], ["base", "Restore base"], ["edit", "Custom text"]]) {
+                if (object.document && ["base", "edit"].includes(value)) continue;
                 const option = el("option", title);
                 option.value = value;
                 select.append(option);
@@ -481,7 +505,7 @@ export function mountForkView(root, host) {
             apply.disabled = true;
             form.addEventListener("change", () => { apply.disabled = [...form.querySelectorAll("select")].some(s => !s.value); });
             form.append(apply);
-            resolution.replaceChildren(form);
+            resolution.replaceChildren(...steps, form);
           } else {
             check(plan.output && exact(plan.proof));
             const merged = box("Resolved preview");
@@ -490,7 +514,7 @@ export function mountForkView(root, host) {
             if (Object.values(ids).includes(target)) merged.append(el("p", "This result already exists. Choose a different resolution to create a new object."));
             else merged.append(publish("merge", { base: id, parents: [ids.left, ids.right],
               proof: plan.proof, resolutions }, plan.output, classification));
-            resolution.replaceChildren(merged);
+            resolution.replaceChildren(...steps, merged);
           }
         }
         await preview([]);

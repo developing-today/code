@@ -126,7 +126,9 @@ export function mergeGraphDocument(input: GraphDivergence, resolutions: GraphRes
   const seen = new Set<string>();
   const branches = [replay(input, "left", draft.content.size, seen), replay(input, "right", draft.content.size, seen)];
   const { conflicts, discard } = review(key, branches.flat(), resolutions);
-  const pins = { doc, base: base.head, parents: [left.head, right.head] };
+  const changes = (branch: Edit[]) => branch.map(({ range, step }) => ({ ...range, step: step.toJSON() }));
+  const pins = { doc, base: base.head, parents: [left.head, right.head],
+    changes: { left: changes(branches[0]), right: changes(branches[1]) } };
   if (conflicts.length) return { ...pins, conflicts, output: null };
 
   const applied: { source: Range; mapped: Step }[] = [];
