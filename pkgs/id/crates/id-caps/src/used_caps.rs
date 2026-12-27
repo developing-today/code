@@ -48,10 +48,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::world_caps::{
-    ImpurityKind, PROVIDER_REGISTRY, ProviderRegistry, PurityClass, PurityLevel, Subscription,
-    UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION, is_known,
-};
+use crate::world_caps::{Subscription, UNKNOWN_CAP_USAGE_KEY, WANTS_VERSION, is_known};
 
 /// Where the scan reads Roc sources from. Tests use an in-memory map;
 /// the tool reads the file system.
@@ -76,30 +73,6 @@ impl RocSources for BTreeMap<PathBuf, String> {
     }
 }
 
-/// Purity partition derived from a [`UsedCaps`] scan against a
-/// [`ProviderRegistry`].
-///
-/// Structural purity requires BOTH `certified == true` (whole-world scan with
-/// no dynamically constructed capability names) AND `used_impure.is_empty()`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PurityPartition {
-    /// Used capabilities classified as [`PurityClass::Pure`].
-    pub used_pure: BTreeSet<String>,
-    /// Used capabilities classified as [`PurityClass::Impure`] (including
-    /// `<unknown>` or any unregistered name, which fail closed here).
-    pub used_impure: BTreeSet<String>,
-    /// Impurity kind for every entry in `used_impure`.
-    pub impurities: BTreeMap<String, ImpurityKind>,
-    /// Whether the underlying [`UsedCaps`] scan was certified.
-    pub certified: bool,
-    /// True iff `certified && used_impure.is_empty()`.
-    pub certified_pure: bool,
-    /// Derived Track G [`PurityLevel`] (`IDEA-0615`): lattice join of
-    /// `registry.min_purity_level_for_name(name)` across `used`, forced to
-    /// [`PurityLevel::UnscopedImpure`] whenever `!certified`.
-    pub derived_level: PurityLevel,
-}
-
 /// The derived used-set (§6.1). Built only through [`UsedCaps::new`],
 /// which enforces the spec's invariants.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,51 +85,11 @@ pub struct UsedCaps {
 }
 
 impl UsedCaps {
-    /// Build an uncertified record, refusing one that breaks a §6.1
-    /// invariant: every name is a catalog name or `<unknown>`, and at
-    /// least one entry point. A `certified` request is refused outright
-    /// (#25003): certification is sealed by the analyzer, so callers
-    /// cannot mark an arbitrary capability set as analyzer-certified
-    /// through this public constructor.
+    /// Build a record, refusing one that breaks a §6.1 invariant: every
+    /// name is a catalog name or `<unknown>`, `<unknown>` only when
+    /// uncertified, a partial record never certified, and at least one
+    /// entry point.
     pub fn new(
-        used: BTreeSet<String>,
-        certified: bool,
-        entry_points: BTreeSet<String>,
-        partial: bool,
-        unreachable_refs: BTreeSet<String>,
-    ) -> Result<Self, UsedCapsError> {
-        if certified {
-            return Err(UsedCapsError::InvalidRecord(
-                "certified records are sealed by the analyzer: only derive_used_caps                  (or a record it produced) may carry certified = true (#25003)"
-                    .to_owned(),
-            ));
-        }
-        Self::new_analyzer(used, false, entry_points, partial, unreachable_refs)
-    }
-
-    /// Test-support constructor (#25003): builds a record with the
-    /// analyzer-sealed `certified` flag set, for downstream unit tests
-    /// that simulate a genuine scan result. Enabled only by the
-    /// `test-support` cargo feature, which no production build enables;
-    /// it is not analyzer evidence and must never be used to persist a
-    /// certified record.
-    #[cfg(feature = "test-support")]
-    pub fn new_for_test(
-        used: BTreeSet<String>,
-        certified: bool,
-        entry_points: BTreeSet<String>,
-        partial: bool,
-        unreachable_refs: BTreeSet<String>,
-    ) -> Result<Self, UsedCapsError> {
-        Self::new_analyzer(used, certified, entry_points, partial, unreachable_refs)
-    }
-
-    /// Full §6.1 validation, including the analyzer-sealed `certified`
-    /// flag. Crate-private: only the analyzer (`derive_used_caps`) and
-    /// the persisted-record reader (`parse_record`, restoring a record
-    /// the analyzer itself produced via `to_record`) may mint or
-    /// restore a certified record (#25003).
-    pub(crate) fn new_analyzer(
         used: BTreeSet<String>,
         certified: bool,
         entry_points: BTreeSet<String>,
@@ -227,91 +160,6 @@ impl UsedCaps {
         &self.unreachable_refs
     }
 
-    /// Partition `self.used()` into pure and impure capabilities against
-    /// [`PROVIDER_REGISTRY`].
-    #[must_use]
-    pub fn partition_by_purity(&self) -> PurityPartition {
-        self.partition_by_purity_with(&PROVIDER_REGISTRY)
-    }
-
-    /// Partition `self.used()` into pure and impure capabilities against an
-    /// explicit `registry`.
-    ///
-    /// Unregistered names and `<unknown>` fail closed into `used_impure` with
-    /// [`ImpurityKind::Unknown`].
-    #[must_use]
-    pub fn partition_by_purity_with(&self, registry: &ProviderRegistry) -> PurityPartition {
-        let mut used_pure = BTreeSet::new();
-        let mut used_impure = BTreeSet::new();
-        let mut impurities = BTreeMap::new();
-        let mut derived_level = if self.certified {
-            PurityLevel::L1Pure
-        } else {
-            PurityLevel::UnscopedImpure
-        };
-        for name in &self.used {
-            derived_level = derived_level.join(registry.min_purity_level_for_name(name));
-            match registry.purity_for_name(name) {
-                PurityClass::Pure => {
-                    used_pure.insert(name.clone());
-                }
-                PurityClass::Impure(kind) => {
-                    used_impure.insert(name.clone());
-                    impurities.insert(name.clone(), kind);
-                }
-            }
-        }
-        let certified_pure = self.certified && used_impure.is_empty();
-        PurityPartition {
-            used_pure,
-            used_impure,
-            impurities,
-            certified: self.certified,
-            certified_pure,
-            derived_level,
-        }
-    }
-
-    /// Used capabilities classified as [`PurityClass::Pure`] in
-    /// [`PROVIDER_REGISTRY`].
-    #[must_use]
-    pub fn used_pure(&self) -> BTreeSet<String> {
-        self.partition_by_purity().used_pure
-    }
-
-    /// Used capabilities classified as [`PurityClass::Pure`] in `registry`.
-    #[must_use]
-    pub fn used_pure_with(&self, registry: &ProviderRegistry) -> BTreeSet<String> {
-        self.partition_by_purity_with(registry).used_pure
-    }
-
-    /// Used capabilities classified as [`PurityClass::Impure`] in
-    /// [`PROVIDER_REGISTRY`].
-    #[must_use]
-    pub fn used_impure(&self) -> BTreeSet<String> {
-        self.partition_by_purity().used_impure
-    }
-
-    /// Used capabilities classified as [`PurityClass::Impure`] in `registry`.
-    #[must_use]
-    pub fn used_impure_with(&self, registry: &ProviderRegistry) -> BTreeSet<String> {
-        self.partition_by_purity_with(registry).used_impure
-    }
-
-    /// True iff this scan is certified AND reaches zero impure capabilities in
-    /// [`PROVIDER_REGISTRY`].
-    #[must_use]
-    pub fn is_certified_pure(&self) -> bool {
-        self.partition_by_purity().certified_pure
-    }
-
-    /// True iff this scan is certified AND reaches zero impure capabilities in
-    /// `registry`.
-    #[must_use]
-    pub fn is_certified_pure_with(&self, registry: &ProviderRegistry) -> bool {
-        self.partition_by_purity_with(registry).certified_pure
-    }
-
     /// The §6.2 registry record for `subject` (for example
     /// `worlds/roc-chat`), as a JSON value with a fixed key order.
     #[must_use]
@@ -348,10 +196,6 @@ impl UsedCaps {
 
     /// Parse a §6.2 record. Duplicate keys are refused (#6520), as is a
     /// record that breaks an invariant. Returns the subject and the set.
-    /// This is the persisted-record boundary (#25003): it restores the
-    /// `certified` flag of a record the analyzer itself produced via
-    /// `to_record`; constructing a certified record from scratch goes
-    /// through the analyzer, never through [`UsedCaps::new`].
     pub fn parse_record(text: &str) -> Result<(String, Self), UsedCapsError> {
         let bad = |detail: &str| UsedCapsError::InvalidRecord(detail.to_owned());
         let value = id_core::json_unique::parse_json_without_duplicate_keys(text)
@@ -388,7 +232,7 @@ impl UsedCaps {
             Some("partial") => true,
             _ => return Err(bad("scope must be whole-world or partial")),
         };
-        let record = Self::new_analyzer(
+        let record = Self::new(
             set("used")?,
             certified,
             set("entry_points")?,
@@ -519,16 +363,11 @@ enum Tok {
     /// A string literal: its text when it has no interpolation. The
     /// interpolated expressions follow as ordinary tokens.
     Str(Option<String>),
-    /// Literal text with interpolation holes, followed by the hole
-    /// expressions as ordinary tokens.
-    InterpolatedStr(String),
     /// A number or character literal.
     Lit,
     /// Punctuation or an operator.
     Op(&'static str),
 }
-
-const INTERPOLATION_MARKER: &str = "__id_caps_interpolation_4f77a1__";
 
 #[derive(Debug, Clone)]
 struct Token {
@@ -677,10 +516,7 @@ impl<'a> Lexer<'a> {
             } else if c == '.'
                 && self.peek(1).is_some_and(is_ident_start)
                 && self.out.last().is_some_and(|t| {
-                    matches!(
-                        t.tok,
-                        Tok::Op(")" | "]" | "}") | Tok::Str(_) | Tok::InterpolatedStr(_) | Tok::Lit
-                    )
+                    matches!(t.tok, Tok::Op(")" | "]" | "}") | Tok::Str(_) | Tok::Lit)
                 })
             {
                 self.bump();
@@ -749,7 +585,6 @@ impl<'a> Lexer<'a> {
                 self.bump();
                 self.bump();
                 interpolated = true;
-                text.push_str(INTERPOLATION_MARKER);
                 let saved = std::mem::take(&mut self.out);
                 let saved_last = self.last_line;
                 self.run(true)?;
@@ -785,15 +620,7 @@ impl<'a> Lexer<'a> {
                 None => return Err(self.err("unterminated string literal")),
             }
         }
-        self.push(
-            if interpolated {
-                Tok::InterpolatedStr(text)
-            } else {
-                Tok::Str(Some(text))
-            },
-            line,
-            col,
-        );
+        self.push(Tok::Str((!interpolated).then_some(text)), line, col);
         for mut t in inner {
             t.line_start = false;
             self.out.push(t);
@@ -979,22 +806,7 @@ fn parse_module(path: &Path, text: &str) -> Result<Module, UsedCapsError> {
     if let Some(kw @ ("app" | "package" | "platform" | "module")) = ident(tokens.first()) {
         module.kind = Some(kw.to_owned());
         i = 1;
-        // The header runs until the first depth-0 column-0 token past
-        // its opening line. Depth matters: a multi-line header whose
-        // closing brace sits in column 0 (the starter apps' `app`
-        // headers, which add package entries beside `pf: platform`)
-        // is still header, not a top-level item.
-        let mut depth = 0isize;
-        while i < tokens.len() {
-            let t = &tokens[i];
-            if depth == 0 && i > 1 && t.line_start && t.col == 0 {
-                break;
-            }
-            match t.tok {
-                Tok::Op("(" | "[" | "{") => depth += 1,
-                Tok::Op(")" | "]" | "}") => depth -= 1,
-                _ => {}
-            }
+        while i < tokens.len() && !(tokens[i].line_start && tokens[i].col == 0) {
             i += 1;
         }
         module.header = tokens[..i].to_vec();
@@ -1176,7 +988,7 @@ fn header_package_entries(header: &[Token]) -> Vec<(String, String, bool)> {
         .filter_map(|part| {
             let alias = ident(part.first())?;
             let path = part.iter().find_map(|t| match &t.tok {
-                Tok::Str(Some(s)) if !s.contains(INTERPOLATION_MARKER) => Some(s.clone()),
+                Tok::Str(Some(s)) => Some(s.clone()),
                 _ => None,
             })?;
             let platform = part.iter().any(|t| ident(Some(t)) == Some("platform"));
@@ -1434,7 +1246,7 @@ impl<'c> Scanner<'c> {
                         tok: Tok::Str(Some(s)),
                         ..
                     },
-                ] if !s.contains(INTERPOLATION_MARKER) => Some(Some(s.clone())),
+                ] => Some(Some(s.clone())),
                 [one] if own_cap_param && ident(Some(one)) == Some("cap") => Some(None),
                 _ => None,
             }
@@ -1469,7 +1281,6 @@ impl<'c> Scanner<'c> {
                                 match cap_expr(arg) {
                                     Some(Some(lit)) => use_name(&mut facts, lit)?,
                                     Some(None) => {}
-                                    None if matches!(arg, [Token { tok: Tok::Lit, .. }]) => {}
                                     None => facts.dynamic = true,
                                 }
                             }
@@ -1490,9 +1301,6 @@ impl<'c> Scanner<'c> {
                     )?;
                 }
                 Tok::Str(Some(text)) => {
-                    Self::serialized_document(text, &mut facts, &mut use_name)?;
-                }
-                Tok::InterpolatedStr(text) => {
                     Self::serialized_document(text, &mut facts, &mut use_name)?;
                 }
                 _ => {}
@@ -1595,9 +1403,6 @@ impl<'c> Scanner<'c> {
         if let Some(Value::Array(requests)) = doc.get("requests") {
             for request in requests {
                 match request.get("cap") {
-                    Some(Value::String(cap)) if cap.contains(INTERPOLATION_MARKER) => {
-                        facts.dynamic = true;
-                    }
                     Some(Value::String(cap)) => use_name(facts, cap.clone())?,
                     _ => use_name(facts, request.to_string())?,
                 }
@@ -1607,17 +1412,7 @@ impl<'c> Scanner<'c> {
             for spec in subscribe {
                 match spec {
                     Value::String(spec) => {
-                        if spec.contains(INTERPOLATION_MARKER) {
-                            if let Some((cap, _)) = spec.split_once(':')
-                                && matches!(cap, "time.tick" | "loc.watch")
-                            {
-                                use_name(facts, cap.to_owned())?;
-                            } else {
-                                facts.dynamic = true;
-                            }
-                        } else {
-                            use_name(facts, Subscription::parse(spec).cap().to_owned())?;
-                        }
+                        use_name(facts, Subscription::parse(spec).cap().to_owned())?;
                     }
                     other => use_name(facts, other.to_string())?,
                 }
@@ -1625,26 +1420,6 @@ impl<'c> Scanner<'c> {
         }
         Ok(())
     }
-}
-
-/// A token slice that is exactly one dotted reference (`Game.program`,
-/// `init`), as its dotted name; `None` for anything else.
-fn dotted_name(tokens: &[Token]) -> Option<String> {
-    if tokens.is_empty() || tokens.len() % 2 == 0 {
-        return None;
-    }
-    let mut name = String::new();
-    for (idx, token) in tokens.iter().enumerate() {
-        if idx % 2 == 1 {
-            if !op(Some(token), ".") {
-                return None;
-            }
-            name.push('.');
-        } else {
-            name.push_str(ident(Some(token))?);
-        }
-    }
-    Some(name)
 }
 
 /// The platform's declared exports for an app (the fields of its
@@ -1686,49 +1461,19 @@ fn declared_entry_points(
                     app.path.display()
                 ))
             })?;
-            // The program record may be written inline, or the app may
-            // re-export a package module's record with one reference
-            // (`program = Game.program` — the starter apps' shape, whose
-            // game package owns the record). Follow that one hop; the
-            // record's fields then resolve in the record's own module.
-            let mut record_module = 0usize;
-            let mut record_def = value.clone();
             let record = match program.body.as_slice() {
                 [open, inside @ .., close]
                     if open.tok == Tok::Op("{") && close.tok == Tok::Op("}") =>
                 {
-                    inside.to_vec()
+                    inside
                 }
-                body => {
-                    let reference = dotted_name(body);
-                    let node = reference
-                        .as_deref()
-                        .and_then(|name| scanner.resolve(0, name).ok().flatten());
-                    let Some(node) = node else {
-                        return Err(UsedCapsError::EntryPoints(format!(
-                            "{}.{value} is not a record literal",
-                            app.stem
-                        )));
-                    };
-                    let target = &scanner.closure.modules[node.0].defs[&node.1];
-                    match target.body.as_slice() {
-                        [open, inside @ .., close]
-                            if open.tok == Tok::Op("{") && close.tok == Tok::Op("}") =>
-                        {
-                            record_module = node.0;
-                            record_def = node.1.clone();
-                            inside.to_vec()
-                        }
-                        _ => {
-                            return Err(UsedCapsError::EntryPoints(format!(
-                                "{}.{value} is not a record literal",
-                                app.stem
-                            )));
-                        }
-                    }
+                _ => {
+                    return Err(UsedCapsError::EntryPoints(format!(
+                        "{}.{value} is not a record literal",
+                        app.stem
+                    )));
                 }
             };
-            let record = record.as_slice();
             let mut given: BTreeMap<String, Option<Node>> = BTreeMap::new();
             for part in split_commas(record) {
                 let Some(field) = ident(part.first()) else {
@@ -1741,7 +1486,7 @@ fn declared_entry_points(
                 };
                 let target = match expr {
                     [one] => ident(Some(one))
-                        .map(|name| scanner.resolve(record_module, name))
+                        .map(|name| scanner.resolve(0, name))
                         .transpose()
                         .map_err(|reference| UsedCapsError::UnresolvedReference {
                             definition: qname(&app.stem, &value),
@@ -1761,9 +1506,7 @@ fn declared_entry_points(
                 })?;
                 // A field set to an inline expression seeds at the whole
                 // program record (an over-approximation).
-                let node = target
-                    .clone()
-                    .unwrap_or_else(|| (record_module, record_def.clone()));
+                let node = target.clone().unwrap_or_else(|| (0, value.clone()));
                 out.insert(scanner.label(&node), node);
             }
         }
@@ -1850,13 +1593,6 @@ pub fn derive_used_caps(
             continue;
         }
         let facts = scanner.facts(&node)?;
-        #[cfg(test)]
-        if facts.dynamic {
-            eprintln!(
-                "reachable dynamic capability position: {}",
-                scanner.label(&node)
-            );
-        }
         used.extend(facts.names);
         dynamic |= facts.dynamic;
         queue.extend(facts.edges.into_iter().filter(|n| !seen.contains(n)));
@@ -1877,7 +1613,7 @@ pub fn derive_used_caps(
     if dynamic {
         used.insert(UNKNOWN_CAP_USAGE_KEY.to_owned());
     }
-    UsedCaps::new_analyzer(
+    UsedCaps::new(
         used,
         !dynamic && !partial,
         seeds.into_keys().collect(),
@@ -1979,28 +1715,6 @@ Cap := { next : U64 }.{
         list.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    // #25003 regression (oracle: acceptance criteria 1+3): the public
-    // constructor cannot mint a certified record, so a caller-built set
-    // can never be persisted as certified evidence; a genuine analyzer
-    // scan still certifies.
-    #[test]
-    fn public_constructor_refuses_certified_records() {
-        let forged = UsedCaps::new(
-            names(&["chat.say"]),
-            true,
-            names(&["Main.main"]),
-            false,
-            BTreeSet::new(),
-        );
-        assert!(matches!(forged, Err(UsedCapsError::InvalidRecord(_))));
-        let genuine = scan("init = |_seed| Cap.chat_request(\"r0\")\n").unwrap();
-        assert!(genuine.certified());
-        let (subject, restored) =
-            UsedCaps::parse_record(&genuine.to_record_string("worlds/fixture")).unwrap();
-        assert_eq!(subject, "worlds/fixture");
-        assert!(restored.certified());
-    }
-
     // §9.1
     #[test]
     fn direct_use_through_a_transitive_helper() {
@@ -2013,57 +1727,6 @@ Cap := { next : U64 }.{
             used.entry_points(),
             &names(&["main.init", "main.update", "main.wants"])
         );
-    }
-
-    // The starter apps' header shape: multi-line, a package entry
-    // beside `pf: platform`, and the closing brace in column 0. The
-    // header skip must consume that brace as header, not fail on it
-    // as an unrecognised top-level item (#18877 fixture evidence).
-    #[test]
-    fn multiline_app_header_with_package_entry_scans() {
-        let mut files = tree(&app("init = |_seed| 0\n"));
-        files.insert(
-            PathBuf::from("/fx/app/main.roc"),
-            "app [program] {\n    pf: platform \"../pf/platform.roc\",\n    lib: \"../lib/main.roc\",\n}\n\nimport pf.Cap\nimport lib.Lib\n\nprogram = { init, update, wants }\n\ninit = |_seed| Lib.greet(Cap.read_request(\"r0\"))\n\nupdate = |model, _pid, _ev| model\n\nwants = |_model| \"{}\"\n"
-                .to_owned(),
-        );
-        files.insert(
-            PathBuf::from("/fx/lib/main.roc"),
-            "package [Lib] {}\n".to_owned(),
-        );
-        files.insert(
-            PathBuf::from("/fx/lib/Lib.roc"),
-            "greet = |n| n\n".to_owned(),
-        );
-        let used = derive_used_caps(&files, Path::new("/fx/app/main.roc"), None).unwrap();
-        assert_eq!(used.used(), &names(&["records.read"]));
-        assert!(used.certified());
-    }
-
-    // The starter apps' entry shape: the app module only re-exports
-    // its game package's program record (`program = Game.program`).
-    // Entry-point derivation follows that one reference and seeds
-    // from the record in the package module.
-    #[test]
-    fn program_record_reached_through_a_package_reference_scans() {
-        let mut files = tree(&app("init = |_seed| 0\n"));
-        files.insert(
-            PathBuf::from("/fx/app/main.roc"),
-            "app [program] {\n    pf: platform \"../pf/platform.roc\",\n    lib: \"../lib/main.roc\",\n}\n\nimport lib.Lib\n\nprogram = Lib.program\n"
-                .to_owned(),
-        );
-        files.insert(
-            PathBuf::from("/fx/lib/main.roc"),
-            "package [Lib] {}\n".to_owned(),
-        );
-        files.insert(
-            PathBuf::from("/fx/lib/Lib.roc"),
-            "program = { init, update, wants }\n\ninit = |_seed| 0\n\nupdate = |model, _pid, _ev| model\n\nwants = |_model| \"{\\\"subscribe\\\":[\\\"players\\\"]}\"\n"
-                .to_owned(),
-        );
-        let used = derive_used_caps(&files, Path::new("/fx/app/main.roc"), None).unwrap();
-        assert_eq!(used.used(), &names(&["players"]));
-        assert!(used.certified());
     }
 
     // §9.2
@@ -2142,16 +1805,6 @@ Cap := { next : U64 }.{
     }
 
     #[test]
-    fn numeric_argument_to_a_numeric_cap_parameter_is_not_a_dynamic_capability() {
-        let used = scan(
-            "init = |_seed| clamp_u64(500, 1000)\n\nclamp_u64 : U64, U64 -> U64\nclamp_u64 = |n, cap| if n > cap { cap } else { n }\n",
-        )
-        .unwrap();
-        assert!(used.used().is_empty());
-        assert!(used.certified());
-    }
-
-    #[test]
     fn a_lambda_argument_does_not_shift_the_cap_position() {
         let used = scan(
             "init = |_seed| twice(|a, b| a, \"chat.say\")\n\ntwice = |f, cap| Cap.issue(Cap.empty, cap)\n",
@@ -2179,7 +1832,7 @@ Cap := { next : U64 }.{
     #[test]
     fn pairing_reports_both_sides_and_suppresses_over_declared_when_uncertified() {
         let declared = names(&["chat.say", "time.now"]);
-        let certified = UsedCaps::new_analyzer(
+        let certified = UsedCaps::new(
             names(&["chat.say", "records.read"]),
             true,
             names(&["main.init"]),
@@ -2192,7 +1845,7 @@ Cap := { next : U64 }.{
         assert_eq!(pairing.over_declared, Some(names(&["time.now"])));
         assert!(!pairing.unknown_use);
 
-        let uncertified = UsedCaps::new_analyzer(
+        let uncertified = UsedCaps::new(
             names(&["chat.say", "records.read", UNKNOWN_CAP_USAGE_KEY]),
             false,
             names(&["main.init"]),
@@ -2280,18 +1933,6 @@ Cap := { next : U64 }.{
                 literal: "time.tick:soon".to_owned(),
             }
         );
-    }
-
-    // Oracle: a statically spelled subscription capability remains in the
-    // derived set when only its runtime interval is interpolated.
-    #[test]
-    fn interpolated_serialized_subscription_keeps_its_static_capability() {
-        let used = scan(
-            "init = |_seed| 0\n\nwants = |pace_ms| \"{\\\"v\\\":1,\\\"subscribe\\\":[\\\"time.tick:${pace_ms.to_str()}\\\"],\\\"requests\\\":[]}\"\n",
-        )
-        .unwrap();
-        assert_eq!(used.used(), &names(&["time.tick"]));
-        assert!(used.certified());
     }
 
     #[test]
@@ -2420,129 +2061,6 @@ Cap := { next : U64 }.{
             let used = example(world);
             assert!(used.used().is_empty(), "{world}");
             assert!(used.certified(), "{world}");
-            assert!(used.is_certified_pure(), "{world}");
         }
-        assert!(!chat.is_certified_pure());
-        assert_eq!(chat.used_impure(), names(&["chat.history", "chat.say"]));
-        assert!(chat.used_pure().is_empty());
-    }
-
-    #[test]
-    fn purity_partition_classifies_pure_impure_dynamic_and_partial_scans() {
-        // 1. Pure-only capabilities: certified pure.
-        let pure_used = UsedCaps::new_analyzer(
-            names(&["layout.self", "embed.slot"]),
-            true,
-            names(&["main.init", "main.wants"]),
-            false,
-            BTreeSet::new(),
-        )
-        .unwrap();
-        let part = pure_used.partition_by_purity();
-        assert_eq!(part.used_pure, names(&["layout.self", "embed.slot"]));
-        assert!(part.used_impure.is_empty());
-        assert!(part.impurities.is_empty());
-        assert!(part.certified);
-        assert!(part.certified_pure);
-        assert!(pure_used.is_certified_pure());
-
-        // 2. Mixed pure + impure capabilities: not certified pure.
-        let mixed = UsedCaps::new_analyzer(
-            names(&["layout.self", "layout.inspect.page", "exec.python"]),
-            true,
-            names(&["main.init", "main.wants"]),
-            false,
-            BTreeSet::new(),
-        )
-        .unwrap();
-        let mixed_part = mixed.partition_by_purity();
-        assert_eq!(mixed_part.used_pure, names(&["layout.self"]));
-        assert_eq!(
-            mixed_part.used_impure,
-            names(&["layout.inspect.page", "exec.python"])
-        );
-        assert_eq!(
-            mixed_part.impurities.get("layout.inspect.page"),
-            Some(&ImpurityKind::AmbientRead)
-        );
-        assert_eq!(
-            mixed_part.impurities.get("exec.python"),
-            Some(&ImpurityKind::ExternalIo)
-        );
-        assert!(!mixed_part.certified_pure);
-        assert!(!mixed.is_certified_pure());
-
-        // 3. Dynamic `<unknown>` usage fails closed as impure & uncertified.
-        let dynamic = UsedCaps::new_analyzer(
-            names(&["layout.self", UNKNOWN_CAP_USAGE_KEY]),
-            false,
-            names(&["main.init"]),
-            false,
-            BTreeSet::new(),
-        )
-        .unwrap();
-        let dyn_part = dynamic.partition_by_purity();
-        assert_eq!(dyn_part.used_pure, names(&["layout.self"]));
-        assert_eq!(dyn_part.used_impure, names(&[UNKNOWN_CAP_USAGE_KEY]));
-        assert_eq!(
-            dyn_part.impurities.get(UNKNOWN_CAP_USAGE_KEY),
-            Some(&ImpurityKind::Unknown)
-        );
-        assert!(!dyn_part.certified);
-        assert!(!dyn_part.certified_pure);
-
-        // 4. Partial-scope scan with zero impure caps is STILL not certified_pure!
-        let partial = UsedCaps::new_analyzer(
-            names(&["layout.self"]),
-            false,
-            names(&["main.init"]),
-            true,
-            BTreeSet::new(),
-        )
-        .unwrap();
-        assert!(partial.used_impure().is_empty());
-        assert!(!partial.certified());
-        assert!(!partial.is_certified_pure());
-
-        // 5. Custom registry missing a cap fails closed to Impure(Unknown).
-        let empty_registry = ProviderRegistry::new(&[]);
-        assert!(!pure_used.is_certified_pure_with(&empty_registry));
-        assert_eq!(
-            pure_used.used_impure_with(&empty_registry),
-            names(&["layout.self", "embed.slot"])
-        );
-        assert_eq!(
-            pure_used
-                .partition_by_purity_with(&empty_registry)
-                .derived_level,
-            PurityLevel::UnscopedImpure
-        );
-
-        // 6. Track G derived_level lattice join and invariant check (IDEA-0615).
-        assert_eq!(
-            pure_used.partition_by_purity().derived_level,
-            PurityLevel::L1Pure
-        );
-        assert_eq!(mixed_part.derived_level, PurityLevel::UnscopedImpure);
-        assert_eq!(dyn_part.derived_level, PurityLevel::UnscopedImpure);
-        assert_eq!(
-            partial.partition_by_purity().derived_level,
-            PurityLevel::UnscopedImpure
-        );
-        let l5_used = UsedCaps::new_analyzer(
-            names(&["layout.self", "time.now", "http.fetch"]),
-            true,
-            names(&["main.init"]),
-            false,
-            BTreeSet::new(),
-        )
-        .unwrap();
-        let l5_part = l5_used.partition_by_purity();
-        assert_eq!(l5_part.derived_level, PurityLevel::L5FetchImpure);
-        assert!(!l5_part.certified_pure);
-        assert_eq!(
-            l5_part.certified_pure,
-            l5_part.certified && l5_part.derived_level == PurityLevel::L1Pure
-        );
     }
 }

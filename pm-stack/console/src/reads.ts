@@ -25,9 +25,10 @@ export async function platformRead(
   if (seg.length === 1) {
     switch (seg[0]) {
       case "queue":
-        // Counts and the filtered page are independent reads of the same
-        // store: one round trip answers both (#20876).
-        return ops.queuePage(query.get("status") ?? "queued", query.get("q"), query.get("limit"));
+        return {
+          counts: await ops.queueCounts(),
+          tasks: await ops.queueList(query.get("status") ?? "queued", query.get("q"), query.get("limit")),
+        };
       case "priorities":
         return ops.priorities();
       case "prs":
@@ -46,9 +47,6 @@ export async function platformRead(
       // answers as not answering; the others still show.
       case "stores":
         return ops.platformStores();
-      // The last migration started from here, per store (#14256).
-      case "store-migrations":
-        return ops.storeMigrations();
       case "roadmaps":
         return plan.capabilities();
       case "roadmap":

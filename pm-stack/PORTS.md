@@ -3,10 +3,7 @@
 One row per port claimed, reserved, or observed on the laptop.
 This file is the source of truth for "who owns port N on amd":
 before any service claims a new port, check here first, and add
-its row in the same change that claims it. For the companion
-inventory of laptop systemd timers and PM-stack process intervals
-(Surface 2b and Surface 6), see
-[doc/fleet-schedule-registry.md](../doc/fleet-schedule-registry.md).
+its row in the same change that claims it.
 
 Audit: 2026-11-05 (pm-stack overhaul, Phase A). Method: every
 row's _Source of truth_ is a committed repo file (path:line at
@@ -54,13 +51,6 @@ fleet-config default (see the CONNECT-UDP rows).
 | 7777 | Pad (Docker, `pm-pad`, v0.18.1)          | loopback + tailnet                     | `pm-stack/pad/compose.yml:26-31` (`PAD_PORT 7777`); `nixos/services/pm-apps/default.nix:103-108`                                                                                                                            | live            |
 | 7801 | pm-projector (+ link registry)           | loopback                               | `pm-stack/projector/src/config.ts:1` (`DEFAULT_PORT 7801`); `nixos/services/pm-stack/default.nix:100`                                                                                                                       | live            |
 | 8484 | Grist (Docker, `pm-grist`)               | loopback + tailnet                     | `pm-stack/grist/compose.yml:30-31`; `nixos/services/pm-apps/default.nix:92-93`                                                                                                                                              | live            |
-
-Port **16056** is reserved for ready-for-agent's private loopback backend
-(`services.pm-apps.readyForAgentBackendPort` in
-`nixos/services/pm-apps/default.nix`). It is used only when
-`readyForAgentSocketActivation` is enabled (default off); public loopback
-and tailnet endpoints remain on **6056**. This is a reservation, not a
-claim of live activation or restart verification (#1822).
 
 ## Fleet (brokers, laptop-agent, CONNECT-UDP)
 

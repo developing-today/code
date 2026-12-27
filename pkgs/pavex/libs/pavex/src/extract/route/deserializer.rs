@@ -39,7 +39,6 @@ use serde::{
 
 use crate::extract::route::errors::{ErrorKind, PathDeserializationError};
 
-#[collapse_debuginfo(yes)]
 macro_rules! unsupported_type {
     ($trait_fn:ident) => {
         fn $trait_fn<V>(self, _: V) -> Result<V::Value, Self::Error>
@@ -229,7 +228,6 @@ struct KeyDeserializer<'a> {
     key: Cow<'a, str>,
 }
 
-#[collapse_debuginfo(yes)]
 macro_rules! parse_key {
     ($trait_fn:ident) => {
         fn $trait_fn<V>(self, visitor: V) -> Result<V::Value, Self::Error>
@@ -262,7 +260,6 @@ impl<'de> Deserializer<'de> for KeyDeserializer<'de> {
     }
 }
 
-#[collapse_debuginfo(yes)]
 macro_rules! parse_value {
     ($trait_fn:ident, $visit_fn:ident, $ty:literal) => {
         fn $trait_fn<V>(mut self, visitor: V) -> Result<V::Value, Self::Error>
@@ -642,7 +639,6 @@ mod tests {
         );
     }
 
-    #[collapse_debuginfo(yes)]
     macro_rules! test_parse_error {
         (
             $params:expr,
@@ -658,7 +654,6 @@ mod tests {
         };
     }
 
-    #[collapse_debuginfo(yes)]
     macro_rules! check_single_value {
         ($ty:ty, $value_str:literal) => {
             #[allow(clippy::bool_assert_comparison)]

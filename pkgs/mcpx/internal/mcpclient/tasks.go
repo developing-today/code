@@ -3,7 +3,6 @@ package mcpclient
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 )
@@ -170,15 +169,12 @@ func taskCallContext(ctx context.Context, deadline time.Time) (context.Context, 
 
 // taskPollError classifies a failed task-loop request: the caller's own
 // cancellation wins, then the task deadline, then the request's error.
-// callErr is the per-request context error captured before cancelling it,
-// so a deadline-derived context that fires marginally ahead of time.Now()
-// still classifies as a TTL expiry rather than leaking raw DeadlineExceeded.
-func (c *Client) taskPollError(ctx context.Context, callErr error, tool, taskID string, deadline time.Time, err error) error {
+func (c *Client) taskPollError(ctx context.Context, tool, taskID string, deadline time.Time, err error) error {
 	if ctx.Err() != nil {
 		c.cancelTask(taskID)
 		return ctx.Err()
 	}
-	if !deadline.IsZero() && (errors.Is(callErr, context.DeadlineExceeded) || !time.Now().Before(deadline)) {
+	if !deadline.IsZero() && !time.Now().Before(deadline) {
 		c.cancelTask(taskID)
 		return fmt.Errorf("mcpx: tool %s: task %s did not finish within its TTL", tool, taskID)
 	}
@@ -262,10 +258,9 @@ func (c *Client) callToolAsLegacyTask(ctx context.Context, name string, args any
 			var raw json.RawMessage
 			rctx, rcancel := taskCallContext(ctx, deadline)
 			err := c.call(rctx, "tasks/result", getParams, &raw)
-			callErr := rctx.Err()
 			rcancel()
 			if err != nil {
-				return nil, c.taskPollError(ctx, callErr, name, task.TaskID, deadline, err)
+				return nil, c.taskPollError(ctx, name, task.TaskID, deadline, err)
 			}
 			if task.Status == taskStatusCompleted {
 				c.checkToolOutput(ctx, name, raw)
@@ -287,10 +282,9 @@ func (c *Client) callToolAsLegacyTask(ctx context.Context, name string, args any
 		var snap legacyTask
 		gctx, gcancel := taskCallContext(ctx, deadline)
 		err := c.call(gctx, "tasks/get", getParams, &snap)
-		callErr := gctx.Err()
 		gcancel()
 		if err != nil {
-			return nil, c.taskPollError(ctx, callErr, name, task.TaskID, deadline, err)
+			return nil, c.taskPollError(ctx, name, task.TaskID, deadline, err)
 		}
 		if snap.TaskID == "" {
 			return nil, fmt.Errorf("mcpx: tool %s: malformed tasks/get response: no taskId", name)
@@ -412,10 +406,9 @@ func (c *Client) finishModernTask(ctx context.Context, name string, raw json.Raw
 		var snap modernTaskResult
 		gctx, gcancel := taskCallContext(ctx, deadline)
 		err := c.call(gctx, "tasks/get", getParams, &snap)
-		callErr := gctx.Err()
 		gcancel()
 		if err != nil {
-			return nil, c.taskPollError(ctx, callErr, name, task.TaskID, deadline, err)
+			return nil, c.taskPollError(ctx, name, task.TaskID, deadline, err)
 		}
 		if snap.TaskID == "" {
 			return nil, fmt.Errorf("mcpx: tool %s: malformed tasks/get response: no taskId", name)

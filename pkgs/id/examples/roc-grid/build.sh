@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Build roc-grid.wasm against ../roc-world/platform.roc (Plaza guest ABI v1:
-# ../roc-world/ABI.md — import-free Wasm32 guest module contract).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export ROC="${ROC:-roc}"
@@ -31,7 +29,7 @@ if [ -z "${WASM_OPT:-}" ]; then
     fi
   fi
 fi
-(cd ../roc-world && bash ./build-host.sh >/dev/null)
+(cd ../roc-world && ./build-host.sh >/dev/null)
 "$ROC" build main.roc --target=wasm32 --wasm-memory=8454144 --output=roc-grid.wasm
 
 # Shrink the checked-in module (F11.15, #555): optimize with wasm-opt

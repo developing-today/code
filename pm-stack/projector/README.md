@@ -219,21 +219,21 @@ local source you don't commit.
 
 ### Endpoints
 
-| Route                                         | Method | Auth   | Purpose                                                                                                                      |
-| --------------------------------------------- | ------ | ------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `/health`                                     | GET    | none   | ok + cached row counts (`HEALTH_REFRESH_MS = 15_000` in `src/server.ts`, #9850; tracked in `doc/fleet-schedule-registry.md`) |
-| `/github/webhook`                             | POST   | HMAC   | GitHub App webhook intake                                                                                                    |
-| `/items?refs=a/b#1,c/d#2`                     | GET    | none   | items (or `?repo=`, `?state=`, `?kind=`, `?limit=`)                                                                          |
-| `/comments?refs=…`                            | GET    | none   | unified comment stream, newest first                                                                                         |
-| `/comments?subject=…`                         | GET    | none   | comment stream across everything linked to a subject                                                                         |
-| `/links?subject=…`                            | GET    | none   | registry rows (or `?ref=`)                                                                                                   |
-| `/links`                                      | POST   | bearer | create/update a link                                                                                                         |
-| `/links?subject=…&ref=…`                      | DELETE | bearer | remove a link                                                                                                                |
-| `/subjects/<subject>`                         | GET    | none   | joined view: links + live item state + activity                                                                              |
-| `/hot?after=<seq>&limit=<n>&high_water=<seq>` | GET    | none   | hot-list page (ascending, exclusive cursor) + issued `high_water`                                                            |
-| `/hot/checkpoints?consumer=<id>`              | GET    | none   | a consumer's acked checkpoint cursor                                                                                         |
-| `/hot/checkpoints`                            | POST   | bearer | ack a checkpoint `{consumer, cursor, highWater}`                                                                             |
-| `/reconcile`                                  | POST   | bearer | trigger a reconciliation poll                                                                                                |
+| Route                                         | Method | Auth   | Purpose                                                           |
+| --------------------------------------------- | ------ | ------ | ----------------------------------------------------------------- |
+| `/health`                                     | GET    | none   | ok + row counts                                                   |
+| `/github/webhook`                             | POST   | HMAC   | GitHub App webhook intake                                         |
+| `/items?refs=a/b#1,c/d#2`                     | GET    | none   | items (or `?repo=`, `?state=`, `?kind=`, `?limit=`)               |
+| `/comments?refs=…`                            | GET    | none   | unified comment stream, newest first                              |
+| `/comments?subject=…`                         | GET    | none   | comment stream across everything linked to a subject              |
+| `/links?subject=…`                            | GET    | none   | registry rows (or `?ref=`)                                        |
+| `/links`                                      | POST   | bearer | create/update a link                                              |
+| `/links?subject=…&ref=…`                      | DELETE | bearer | remove a link                                                     |
+| `/subjects/<subject>`                         | GET    | none   | joined view: links + live item state + activity                   |
+| `/hot?after=<seq>&limit=<n>&high_water=<seq>` | GET    | none   | hot-list page (ascending, exclusive cursor) + issued `high_water` |
+| `/hot/checkpoints?consumer=<id>`              | GET    | none   | a consumer's acked checkpoint cursor                              |
+| `/hot/checkpoints`                            | POST   | bearer | ack a checkpoint `{consumer, cursor, highWater}`                  |
+| `/reconcile`                                  | POST   | bearer | trigger a reconciliation poll                                     |
 
 ### Integrated queue/PM view — machine + human faces (#7078, #2072 slice 3)
 
@@ -334,20 +334,18 @@ pm-stack/projector/
 │   └── setup-deps.sh      # offline @libsql/client provisioning
 ├── fixtures/              # realistic webhook payload sequence (E2E proof)
 ├── src/
-│   ├── index.ts                # entry point
-│   ├── cli.ts                  # one-off reconcile + queue-view CLI
-│   ├── config.ts               # env/runtime configuration parsing
-│   ├── server.ts               # HTTP routes + HMAC-gated webhook + 15s health refresh (#9850)
-│   ├── webhook.ts              # HMAC-SHA256 verification (edge-gateway pattern)
-│   ├── operation-forwarder.ts  # webhook operation forwarding
-│   ├── projector.ts            # event -> store rows (pure)
-│   ├── reconcile.ts            # GitHub API reconciliation
-│   ├── github.ts               # App JWT + installation token + pagination
-│   ├── queue-view.ts           # integrated queue/PM JSON read model (#7078)
-│   ├── queue-view-html.ts      # integrated queue/PM standalone HTML renderer
-│   ├── store.ts                # libSQL store + queries
-│   └── bun.d.ts                # Bun type declarations
-└── test/                       # 20 test suites (store, projector, e2e, hot, queue-view, health-isolation, webhook, reconcile, bounds)
+│   ├── index.ts           # entry point
+│   ├── cli.ts             # one-off reconcile
+│   ├── server.ts          # HTTP routes + HMAC-gated webhook
+│   ├── webhook.ts         # HMAC-SHA256 verification (edge-gateway pattern)
+│   ├── projector.ts       # event -> store rows (pure)
+│   ├── reconcile.ts       # GitHub API reconciliation
+│   ├── github.ts          # App JWT + installation token + pagination
+│   └── store.ts           # libSQL store + queries
+└── test/
+    ├── store.test.ts
+    ├── projector.test.ts
+    └── e2e.test.ts        # fixture webhook sequence -> registry + read model
 ```
 
 ## Dependency provisioning (offline)
@@ -377,36 +375,3 @@ fallback). Kaneo/Grist board projection is out of scope (Session K reads those
 directly). The Cloudflare Worker packaging for the webhook receiver is a
 follow-up; the receiver here follows the same HMAC discipline and is a
 drop-in for that edge gateway's `/github/webhook` route.
-
-## Process intervals
-
-While the projector process is alive, `serve()` in `pm-stack/projector/src/server.ts`
-owns one recurring background interval inventoried in
-[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 6,
-#9850, #17644):
-
-- **Health-snapshot refresh (`HEALTH_REFRESH_MS = 15_000`):** executes an immediate
-  refresh at process start and polls every 15 seconds via an unref'd `setInterval`
-  (`healthTimer`), updating the cached counts served by `GET /health` (snapshots older
-  than `HEALTH_SNAPSHOT_STALE_MS = 120_000` return HTTP `503`).
-
-Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 6) in the same pass whenever
-this cadence or entrypoint changes.
-
-## Scheduled CI workflows
-
-Two GitHub Actions workflows exercise the projector on a nightly schedule and on
-`workflow_dispatch` (inventoried in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 4;
-neither runs on `push` or `pull_request`):
-
-- **PMO contract conformance ([`.github/workflows/pmo-contract-conformance.yml`](../../.github/workflows/pmo-contract-conformance.yml)):**
-  runs daily at 07:17 UTC (`17 7 * * *`) with a 45-minute timeout, verifying
-  manifest-driven projector selection (`.github/scripts/test_pmo_projector_selection.py`)
-  and running `pmo_contract_conformance` with `PMO_CONFORMANCE_REQUIRE_PROJECTOR=1`.
-- **pm-stack tests ([`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)):** runs daily at
-  07:17 UTC (`17 7 * * *`) with 5–20 minute per-job timeouts; job `test` runs
-  `bun install --frozen-lockfile` (`Install projector dependencies`) and `bun test`
-  (`Test projector`) in `pm-stack/projector`.
-
-Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever
-these schedules or entrypoints change.

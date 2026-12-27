@@ -1,8 +1,8 @@
 # Storage program (P8)
 
-> **RATIFIED — ratified by Drew 2026-11-30, as written. Drafted by the fleet 2026-11-12 from Drew's reprioritization order; not Drew's own words.**
+> **DRAFT — drafted by the fleet 2026-11-12 from Drew's reprioritization order; awaiting Drew's ratification. Not Drew's own words.**
 
-- Living document · Status: RATIFIED 2026-11-30 · Program: P8 Storage (band 40) · Register entries: X6, X19, X1, X17 · Tracking epic: developing-today/code#8805 · Milestone: "Storage program" · Label: `epic/storage`
+- Living document · Status: DRAFT · Program: P8 Storage (band 40) · Register entries: X6, X19, X1, X17 · Tracking epic: developing-today/code#8805 · Milestone: "Storage program" · Label: `epic/storage`
 
 ## Purpose
 
@@ -23,7 +23,7 @@ The fleet's storage grew store by store: a cold-store on Google Drive, R2 bucket
 1. **Tier table (the policy in one place):**
    | Tier                | Home                                   | Holds                                              | Rule                                                                 |
    | ------------------- | -------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------- |
-   | Hot ledger          | Turso                                  | coordination, registries, mirrors, Atlas hot set   | named DB per domain; `scaler` plan active (#5468 superseded; #13844) |
+   | Hot ledger          | Turso                                  | coordination, registries, mirrors, Atlas hot set   | named DB per domain; size watched (T5)                               |
    | Relational platform | Supabase Postgres (muse-dev)           | agent/ci/ideas/ainventory schemas                  | $30 ceiling; DIY backups on                                          |
    | Edge operational    | R2 (per-tenant buckets)                | backups in flight, cache nars, snapshots, payloads | buckets stay separate; no cold bulk by default                       |
    | Binary cache        | R2 `nix-cache-nars` via nix-cache      | nix nars/narinfo                                   | retention GC required (deliverable)                                  |
@@ -37,7 +37,7 @@ The fleet's storage grew store by store: a cold-store on Google Drive, R2 bucket
 
 ## Deliverables
 
-- [x] This design ratified or amended by Drew (ratified as written 2026-11-30).
+- [ ] This design ratified or amended by Drew.
 - [ ] Storage inventory v1: every store/bucket/DB above with bytes, growth, cost, backup path, last restore proof.
 - [ ] nix-cache retention/LRU GC designed and landed (C1 follow-up), with the deletion rule stated in this doc.
 - [ ] X17 provisioning decisions (code#8584) taken and the three backup forms stood up or explicitly re-parked by Drew.

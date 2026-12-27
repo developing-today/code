@@ -27,12 +27,12 @@ use crate::model::{
     ParentRef, RootCreateRequest,
 };
 use crate::naming::{GenerationPartition, slugify};
-use crate::profile::{KeyCustody, SanPolicy, check_broker_sans, resolve_profile};
+use crate::profile::{check_broker_sans, resolve_profile, KeyCustody, SanPolicy};
 use crate::timeparse::Rfc3339;
 use rcgen::{
     BasicConstraints, CertificateParams, DnType, DnValue, IsCa, Issuer, KeyPair, KeyUsagePurpose,
-    PKCS_ECDSA_P256_SHA256, PKCS_ECDSA_P384_SHA384, PKCS_ED25519, PKCS_ML_DSA_44, PKCS_ML_DSA_65,
-    PKCS_ML_DSA_87, PKCS_RSA_SHA256, RsaKeySize, SerialNumber,
+    PKCS_ECDSA_P256_SHA256, PKCS_ED25519, PKCS_ML_DSA_44, PKCS_RSA_SHA256, RsaKeySize,
+    SerialNumber,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -44,24 +44,14 @@ pub fn generate_key(algo: AlgorithmId) -> Result<KeyPair> {
     let key = match algo {
         AlgorithmId::Ed25519 => KeyPair::generate_for(&PKCS_ED25519)?,
         AlgorithmId::P256 => KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)?,
-        AlgorithmId::P384 => KeyPair::generate_for(&PKCS_ECDSA_P384_SHA384)?,
         AlgorithmId::MlDsa44 => KeyPair::generate_for(&PKCS_ML_DSA_44)?,
-        AlgorithmId::MlDsa65 => KeyPair::generate_for(&PKCS_ML_DSA_65)?,
-        AlgorithmId::MlDsa87 => KeyPair::generate_for(&PKCS_ML_DSA_87)?,
         AlgorithmId::Rsa4096 => KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_4096)?,
         AlgorithmId::Rsa2048 => KeyPair::generate_rsa_for(&PKCS_RSA_SHA256, RsaKeySize::_2048)?,
-        AlgorithmId::Rsa8192 => {
-            return Err(CertError::engine(
-                "rsa-8192 is registered but UNSUPPORTED in this build: \
-                 rcgen generates at most 4096-bit RSA keys",
-            ));
-        }
     };
     Ok(key)
 }
 
-/// An ML-DSA signer wrapping aws-lc-rs directly, for any of the
-/// three FIPS 204 parameter sets (44/65/87).
+/// An ML-DSA-44 signer wrapping aws-lc-rs directly.
 ///
 /// rcgen 0.14 generates ML-DSA keys but cannot *reload* them: its
 /// PKCS#8 loaders have no PQ branch (the typed loader panics, the
@@ -70,62 +60,26 @@ pub fn generate_key(algo: AlgorithmId) -> Result<KeyPair> {
 /// a reloaded `PqdsaKeyPair` through the same `Issuer` machinery as
 /// every classical key — one TBS builder, one extension profile,
 /// no second certificate engine.
-pub struct MlDsaSigner {
-    algo: AlgorithmId,
+pub struct MlDsa44Signer {
     key: aws_lc_rs::signature::PqdsaKeyPair,
     public_key: Vec<u8>,
 }
 
-/// The aws-lc-rs signing algorithm for an ML-DSA parameter set.
-fn ml_dsa_signing(
-    algo: AlgorithmId,
-) -> Result<&'static aws_lc_rs::signature::PqdsaSigningAlgorithm> {
-    match algo {
-        AlgorithmId::MlDsa44 => Ok(&aws_lc_rs::signature::ML_DSA_44_SIGNING),
-        AlgorithmId::MlDsa65 => Ok(&aws_lc_rs::signature::ML_DSA_65_SIGNING),
-        AlgorithmId::MlDsa87 => Ok(&aws_lc_rs::signature::ML_DSA_87_SIGNING),
-        other => Err(CertError::engine(format!(
-            "{} is not an ML-DSA algorithm",
-            other.name()
-        ))),
-    }
-}
-
-/// The rcgen signature algorithm for an ML-DSA parameter set.
-fn ml_dsa_rcgen(algo: AlgorithmId) -> Result<&'static rcgen::SignatureAlgorithm> {
-    match algo {
-        AlgorithmId::MlDsa44 => Ok(&PKCS_ML_DSA_44),
-        AlgorithmId::MlDsa65 => Ok(&PKCS_ML_DSA_65),
-        AlgorithmId::MlDsa87 => Ok(&PKCS_ML_DSA_87),
-        other => Err(CertError::engine(format!(
-            "{} is not an ML-DSA algorithm",
-            other.name()
-        ))),
-    }
-}
-
-impl MlDsaSigner {
-    pub fn from_pkcs8(algo: AlgorithmId, der: &[u8]) -> Result<Self> {
-        let key = aws_lc_rs::signature::PqdsaKeyPair::from_pkcs8(ml_dsa_signing(algo)?, der)
-            .map_err(|e| {
-                CertError::engine(format!("{} key load failed: {e}", algo.display_name()))
-            })?;
+impl MlDsa44Signer {
+    pub fn from_pkcs8(der: &[u8]) -> Result<Self> {
+        let key = aws_lc_rs::signature::PqdsaKeyPair::from_pkcs8(
+            &aws_lc_rs::signature::ML_DSA_44_SIGNING,
+            der,
+        )
+        .map_err(|e| CertError::engine(format!("ML-DSA-44 key load failed: {e}")))?;
         let public_key = aws_lc_rs::signature::KeyPair::public_key(&key)
             .as_ref()
             .to_vec();
-        Ok(MlDsaSigner {
-            algo,
-            key,
-            public_key,
-        })
+        Ok(MlDsa44Signer { key, public_key })
     }
 
     pub fn public_key(&self) -> &[u8] {
         &self.public_key
-    }
-
-    pub fn algorithm_id(&self) -> AlgorithmId {
-        self.algo
     }
 }
 
@@ -134,9 +88,7 @@ impl MlDsaSigner {
 /// result, which is the metadata boundary used by `key inspect`.
 pub fn inspect_key(algo: AlgorithmId, pkcs8: &[u8]) -> Result<Vec<u8>> {
     match algo {
-        AlgorithmId::MlDsa44 | AlgorithmId::MlDsa65 | AlgorithmId::MlDsa87 => {
-            Ok(MlDsaSigner::from_pkcs8(algo, pkcs8)?.public_key().to_vec())
-        }
+        AlgorithmId::MlDsa44 => Ok(MlDsa44Signer::from_pkcs8(pkcs8)?.public_key().to_vec()),
         AlgorithmId::Ed25519 => Ok(KeyPair::from_pkcs8_der_and_sign_algo(
             &rustls_pki_types::PrivatePkcs8KeyDer::from(pkcs8.to_vec()),
             &PKCS_ED25519,
@@ -149,20 +101,12 @@ pub fn inspect_key(algo: AlgorithmId, pkcs8: &[u8]) -> Result<Vec<u8>> {
         )?
         .public_key_raw()
         .to_vec()),
-        AlgorithmId::P384 => Ok(KeyPair::from_pkcs8_der_and_sign_algo(
+        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 => Ok(KeyPair::from_pkcs8_der_and_sign_algo(
             &rustls_pki_types::PrivatePkcs8KeyDer::from(pkcs8.to_vec()),
-            &PKCS_ECDSA_P384_SHA384,
+            &PKCS_RSA_SHA256,
         )?
         .public_key_raw()
         .to_vec()),
-        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 | AlgorithmId::Rsa8192 => {
-            Ok(KeyPair::from_pkcs8_der_and_sign_algo(
-                &rustls_pki_types::PrivatePkcs8KeyDer::from(pkcs8.to_vec()),
-                &PKCS_RSA_SHA256,
-            )?
-            .public_key_raw()
-            .to_vec())
-        }
     }
 }
 
@@ -182,27 +126,14 @@ pub fn public_key_spki_der(algo: AlgorithmId, public_key: &[u8]) -> Vec<u8> {
     const RSA: &[u8] = &[
         0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
     ];
-    const P384: &[u8] = &[
-        0x30, 0x10, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x05, 0x2b, 0x81,
-        0x04, 0x00, 0x22,
-    ];
     const ML_DSA_44: &[u8] = &[
         0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x11,
-    ];
-    const ML_DSA_65: &[u8] = &[
-        0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12,
-    ];
-    const ML_DSA_87: &[u8] = &[
-        0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x13,
     ];
     let algorithm_identifier = match algo {
         AlgorithmId::Ed25519 => ED25519,
         AlgorithmId::P256 => P256,
-        AlgorithmId::P384 => P384,
-        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 | AlgorithmId::Rsa8192 => RSA,
+        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 => RSA,
         AlgorithmId::MlDsa44 => ML_DSA_44,
-        AlgorithmId::MlDsa65 => ML_DSA_65,
-        AlgorithmId::MlDsa87 => ML_DSA_87,
     };
     let mut bit_string = Vec::with_capacity(public_key.len() + 1);
     bit_string.push(0); // no unused bits
@@ -229,16 +160,16 @@ fn der_push(out: &mut Vec<u8>, tag: u8, content: &[u8]) {
     out.extend_from_slice(content);
 }
 
-impl rcgen::PublicKeyData for MlDsaSigner {
+impl rcgen::PublicKeyData for MlDsa44Signer {
     fn der_bytes(&self) -> &[u8] {
         &self.public_key
     }
     fn algorithm(&self) -> &'static rcgen::SignatureAlgorithm {
-        ml_dsa_rcgen(self.algo).expect("MlDsaSigner only wraps ML-DSA algorithms")
+        &PKCS_ML_DSA_44
     }
 }
 
-impl rcgen::SigningKey for MlDsaSigner {
+impl rcgen::SigningKey for MlDsa44Signer {
     fn sign(&self, msg: &[u8]) -> std::result::Result<Vec<u8>, rcgen::Error> {
         let mut signature = vec![0; self.key.algorithm().signature_len()];
         self.key
@@ -251,16 +182,7 @@ impl rcgen::SigningKey for MlDsaSigner {
 /// A loaded CA signing key, whatever the algorithm.
 pub enum CaSigner {
     Classical(KeyPair),
-    MlDsa(Box<MlDsaSigner>),
-}
-
-impl CaSigner {
-    pub(crate) fn public_key_matches(&self, expected: &[u8]) -> bool {
-        match self {
-            CaSigner::Classical(key) => rcgen::PublicKeyData::der_bytes(key) == expected,
-            CaSigner::MlDsa(key) => rcgen::PublicKeyData::der_bytes(key.as_ref()) == expected,
-        }
-    }
+    MlDsa(Box<MlDsa44Signer>),
 }
 
 /// Load a signing key from an explicit signer source: the PKCS#8
@@ -280,20 +202,13 @@ pub fn load_signer_key(
         ))
     })?;
     match algo {
-        AlgorithmId::MlDsa44 | AlgorithmId::MlDsa65 | AlgorithmId::MlDsa87 => Ok(CaSigner::MlDsa(
-            Box::new(MlDsaSigner::from_pkcs8(algo, &der)?),
-        )),
+        AlgorithmId::MlDsa44 => Ok(CaSigner::MlDsa(Box::new(MlDsa44Signer::from_pkcs8(&der)?))),
         _ => {
             let sign_alg: &'static rcgen::SignatureAlgorithm = match algo {
                 AlgorithmId::Ed25519 => &PKCS_ED25519,
                 AlgorithmId::P256 => &PKCS_ECDSA_P256_SHA256,
-                AlgorithmId::P384 => &PKCS_ECDSA_P384_SHA384,
-                AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 | AlgorithmId::Rsa8192 => {
-                    &PKCS_RSA_SHA256
-                }
-                AlgorithmId::MlDsa44 | AlgorithmId::MlDsa65 | AlgorithmId::MlDsa87 => {
-                    unreachable!()
-                }
+                AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 => &PKCS_RSA_SHA256,
+                AlgorithmId::MlDsa44 => unreachable!(),
             };
             Ok(CaSigner::Classical(KeyPair::from_pkcs8_der_and_sign_algo(
                 &rustls_pki_types::PrivatePkcs8KeyDer::from(der),
@@ -319,17 +234,17 @@ fn random_serial() -> SerialNumber {
 /// everything else as UTF8String. Creation and later reconstruction
 /// (when a stored CA signs again) use this same function, so issuer
 /// names in children byte-match the CA's subject.
-pub(crate) fn distinguished_name(
+fn distinguished_name(
     organization: &str,
     country: &str,
     ou: Option<&str>,
     cn: &str,
 ) -> rcgen::DistinguishedName {
     let mut dn = rcgen::DistinguishedName::new();
-    if !country.is_empty()
-        && let Ok(ps) = <rcgen::string::PrintableString as TryFrom<&str>>::try_from(country)
-    {
-        dn.push(DnType::CountryName, DnValue::PrintableString(ps));
+    if !country.is_empty() {
+        if let Ok(ps) = <rcgen::string::PrintableString as TryFrom<&str>>::try_from(country) {
+            dn.push(DnType::CountryName, DnValue::PrintableString(ps));
+        }
     }
     dn.push(DnType::OrganizationName, organization);
     if let Some(ou) = ou {
@@ -393,7 +308,6 @@ impl CaHandle {
 /// Load a CA (cert + key) from a bundle record through an explicit
 /// signer source. The record supplies the cert path and the key file
 /// name; the key bytes come only from `signer`.
-#[allow(clippy::too_many_arguments)]
 fn load_ca(
     bundle: &Bundle,
     record: &CertRecord,
@@ -496,7 +410,6 @@ fn record_from_der(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn base_manifest(
     bundle_type: BundleType,
     name: &str,
@@ -527,9 +440,7 @@ fn base_manifest(
         parent,
         key_location: key_location.to_string(),
         cross_signing,
-        base_domain: None,
         certificates: Vec::new(),
-        revocations: Vec::new(),
         files: Vec::new(),
         warnings,
     })
@@ -648,13 +559,439 @@ fn push_trust_bundles(
     }
 }
 
-// ------------------------------------------------------- root sets
-//
-// Root-set creation, renewal and rotation live in
-// [`roots`](self::roots) (#16255 slice 10); re-exported here so
-// every existing `crate::engine::…` path is unchanged.
-mod roots;
-pub use roots::{create_root_set, renew_root_set, rotate_root_set};
+/// `cert root create`: generate a root set — one self-signed root
+/// per algorithm, plus the root-level cross-certificates the graph
+/// policy and mode call for — and the §3.5 trust bundles.
+pub fn create_root_set(req: &RootCreateRequest, out_dir: &Path) -> Result<BundleManifest> {
+    create_root_set_at(req, out_dir, None)
+}
+
+/// [`create_root_set`] with the predecessor a rotation records.
+fn create_root_set_at(
+    req: &RootCreateRequest,
+    out_dir: &Path,
+    predecessor: Option<String>,
+) -> Result<BundleManifest> {
+    check_ca_policy(&req.algorithms, req.allow_legacy_root_strength)?;
+    let mut seen = Vec::new();
+    for algo in &req.algorithms {
+        if seen.contains(algo) {
+            return Err(CertError::usage(format!(
+                "duplicate algorithm {} in a root set (one key per algorithm per generation/partition)",
+                algo.name()
+            )));
+        }
+        seen.push(*algo);
+    }
+    let gp = GenerationPartition::new(req.generation, &req.partition)?;
+    let graph = GraphPolicy::spec_default();
+    let (key_dir, key_location) = key_destination(out_dir, &req.private_store);
+    let external = if req.private_store.is_some() {
+        Some(key_dir.as_path())
+    } else {
+        None
+    };
+
+    // Generate keys and self-signed roots.
+    struct RootKey {
+        algo: AlgorithmId,
+        key: KeyPair,
+        params: CertificateParams,
+        der: Vec<u8>,
+        key_path: Option<String>,
+    }
+    let mut artifacts: Vec<Artifact> = Vec::new();
+    let mut roots: Vec<RootKey> = Vec::new();
+    for algo in &req.algorithms {
+        let key = generate_key(*algo)?;
+        let cn = format!(
+            "{} Root {} CA {}",
+            req.organization,
+            algo.display_name(),
+            gp.cn_tail()
+        );
+        let params = ca_params_for(
+            &req.organization,
+            &req.country,
+            None,
+            &cn,
+            1,
+            req.not_before,
+            req.not_after,
+        );
+        let cert = params.self_signed(&key)?;
+        let key_path = stage_key(
+            &mut artifacts,
+            external,
+            &format!("{}.pk8", algo.name()),
+            &key,
+        )?;
+        roots.push(RootKey {
+            algo: *algo,
+            key,
+            params,
+            der: cert.der().to_vec(),
+            key_path,
+        });
+    }
+
+    let mut records = Vec::new();
+    let mut warnings = Vec::new();
+    // Self-signed records + public artifacts.
+    for root in &roots {
+        let rel = format!("public/roots/{}/root.crt.pem", root.algo.name());
+        artifacts.push(Artifact {
+            rel_path: rel.clone(),
+            kind: "certificate-pem".into(),
+            visibility: "public".into(),
+            bytes: pem_encode("CERTIFICATE", &root.der).into_bytes(),
+        });
+        records.push(record_from_der(
+            &root.der,
+            "root",
+            &gp.partition,
+            true,
+            rel,
+            root.key_path.clone(),
+        )?);
+    }
+    // Cross-certificates, realized from the policy table.
+    if req.cross_signing.root_level_active() {
+        for subject in &roots {
+            for signer_algo in graph.root_signers_for(subject.algo) {
+                let Some(signer) = roots.iter().find(|r| r.algo == signer_algo) else {
+                    continue;
+                };
+                let issuer = Issuer::new(signer.params.clone(), &signer.key);
+                let mut cross_params = subject.params.clone();
+                cross_params.serial_number = Some(random_serial());
+                let cert = cross_params.signed_by(&subject.key, &issuer)?;
+                let der = cert.der().to_vec();
+                let rel = format!(
+                    "public/cross/{}/signed-by-{}.crt.pem",
+                    subject.algo.name(),
+                    signer_algo.name()
+                );
+                artifacts.push(Artifact {
+                    rel_path: rel.clone(),
+                    kind: "certificate-pem".into(),
+                    visibility: "public".into(),
+                    bytes: pem_encode("CERTIFICATE", &der).into_bytes(),
+                });
+                let mut rec = record_from_der(&der, "root-cross", &gp.partition, false, rel, None)?;
+                rec.signer_algorithm = Some(signer_algo);
+                records.push(rec);
+            }
+        }
+    } else if req.cross_signing.issuer_level_active() {
+        warnings.push(
+            "cross-signing mode issuers-direct creates no root-level cross-certificates".into(),
+        );
+    }
+
+    let root_ders: Vec<(AlgorithmId, &[u8])> =
+        roots.iter().map(|r| (r.algo, r.der.as_slice())).collect();
+    push_trust_bundles(&mut artifacts, &root_ders, &records);
+
+    let name = format!("Root Set {}", gp.machine_id().to_ascii_uppercase());
+    let mut manifest = base_manifest(
+        BundleType::RootSet,
+        &name,
+        &req.organization,
+        &req.country,
+        None,
+        req.generation,
+        None,
+        key_location,
+        Some(req.cross_signing.as_str().to_string()),
+        warnings,
+    )?;
+    manifest.bundle_id = format!(
+        "rootset-{}-{}",
+        gp.machine_id(),
+        &records
+            .first()
+            .map(|r| r.fingerprint_sha256[..12].to_string())
+            .unwrap_or_default()
+    );
+    manifest.predecessor = predecessor;
+    manifest.certificates = records;
+    let manifest = write_bundle(out_dir, manifest, &artifacts)?;
+    Ok(manifest)
+}
+
+/// `cert root renew` (§5.2): reissue every certificate of a root set
+/// on the keys it already has.
+///
+/// Renewal is key reuse, so it runs only with the explicit opt-in.
+/// Each self-signed root is signed again by its own key with the new
+/// validity window, keeping its subject name byte for byte, its key
+/// and its path length; each root-level cross-certificate is signed
+/// again by the same signer root over the renewed subject. Issuer
+/// sets certified by the predecessor keep validating against the
+/// renewed roots, since keys and names are unchanged. The bundle
+/// records `revision` = predecessor + 1 and the predecessor's id and
+/// keeps its generation.
+pub fn renew_root_set(
+    req: &crate::model::RootRenewRequest,
+    out_dir: &Path,
+) -> Result<BundleManifest> {
+    if !req.allow_key_reuse {
+        return Err(CertError::policy(
+            "root renew reissues the root certificates on the same keys; policy allows key \
+             reuse only when asked for explicitly (--allow-key-reuse). Key rotation is a \
+             separate verb (spec §5.2), and the default for a substantive replacement",
+        ));
+    }
+    if req.not_after <= req.not_before {
+        return Err(CertError::usage("not-after must be later than not-before"));
+    }
+    let old = load_bundle(&req.root_bundle)?;
+    if old.manifest.bundle_type != BundleType::RootSet {
+        return Err(CertError::usage(format!(
+            "{} is a {} bundle, not a root set",
+            req.root_bundle.display(),
+            old.manifest.bundle_type.as_str()
+        )));
+    }
+    let org = old.manifest.organization.clone();
+    let country = old.manifest.country.clone();
+    let root_records: Vec<&CertRecord> = old
+        .manifest
+        .certificates
+        .iter()
+        .filter(|r| r.role == "root")
+        .collect();
+    if root_records.is_empty() {
+        return Err(CertError::manifest(
+            "the root set holds no root certificates",
+        ));
+    }
+    let partition = root_records[0].partition.clone();
+    let gp = GenerationPartition::new(old.manifest.generation, &partition)?;
+    let bundle_private = old.manifest.key_location == "bundle-private";
+
+    struct Renewed {
+        handle: CaHandle,
+        public_key: Vec<u8>,
+        der: Vec<u8>,
+    }
+    let mut renewed: BTreeMap<AlgorithmId, Renewed> = BTreeMap::new();
+    let mut artifacts: Vec<Artifact> = Vec::new();
+    let mut records = Vec::new();
+    for record in &root_records {
+        let what = format!("{} ({})", record.subject_dn, record.cert_path);
+        let cn = extract_cn(&record.subject_dn)
+            .ok_or_else(|| CertError::manifest(format!("{what} has no CN in its subject DN")))?;
+        let old_der = first_certificate_der(&old, &record.cert_path)?;
+        let old_info = parse_cert(&old_der)?;
+        let facts = issued_facts(&old_der, &what)?;
+        let mut handle = load_ca(
+            &old,
+            record,
+            &req.root_signer,
+            &org,
+            &country,
+            None,
+            &cn,
+            old_info.path_len.unwrap_or(1),
+        )?;
+        let params = ca_params_for(
+            &org,
+            &country,
+            None,
+            &cn,
+            old_info.path_len.unwrap_or(1),
+            req.not_before,
+            req.not_after,
+        );
+        // Self-signed: the issuer is the subject, with its own key.
+        handle.params = params.clone();
+        let subject_key = ExistingPublicKey {
+            raw: facts.public_key.clone(),
+            algorithm: signature_algorithm_for(record.algorithm),
+        };
+        let der = handle.sign(&params, &subject_key)?.der().to_vec();
+        let new_info = parse_cert(&der)?;
+        if new_info.subject_name_der != old_info.subject_name_der {
+            return Err(CertError::engine(format!(
+                "{what}: the reissued subject name does not match the original byte for byte"
+            )));
+        }
+        if crate::dns::spki_der(&der)? != crate::dns::spki_der(&old_der)? {
+            return Err(CertError::engine(format!(
+                "{what}: the reissued certificate does not carry the original key"
+            )));
+        }
+        let key_path = match (&record.key_path, bundle_private) {
+            (Some(rel), true) => {
+                let pkcs8 = read_artifact(&old, rel)?;
+                if inspect_key(record.algorithm, &pkcs8)? != facts.public_key {
+                    return Err(CertError::policy(format!(
+                        "{rel} does not hold the private key of {what}"
+                    )));
+                }
+                artifacts.push(Artifact {
+                    rel_path: rel.clone(),
+                    kind: "private-key-pkcs8".into(),
+                    visibility: "private".into(),
+                    bytes: pkcs8,
+                });
+                Some(rel.clone())
+            }
+            _ => None,
+        };
+        artifacts.push(Artifact {
+            rel_path: record.cert_path.clone(),
+            kind: "certificate-pem".into(),
+            visibility: "public".into(),
+            bytes: pem_encode("CERTIFICATE", &der).into_bytes(),
+        });
+        records.push(record_from_der(
+            &der,
+            "root",
+            &record.partition,
+            true,
+            record.cert_path.clone(),
+            key_path,
+        )?);
+        renewed.insert(
+            record.algorithm,
+            Renewed {
+                handle,
+                public_key: facts.public_key,
+                der,
+            },
+        );
+    }
+    for record in old
+        .manifest
+        .certificates
+        .iter()
+        .filter(|r| r.role == "root-cross")
+    {
+        let what = format!("{} ({})", record.subject_dn, record.cert_path);
+        let signer_algo = record
+            .signer_algorithm
+            .ok_or_else(|| CertError::manifest(format!("{what} records no signer algorithm")))?;
+        let (Some(subject), Some(signer)) =
+            (renewed.get(&record.algorithm), renewed.get(&signer_algo))
+        else {
+            return Err(CertError::manifest(format!(
+                "{what} names a root the set does not hold"
+            )));
+        };
+        let mut params = subject.handle.params.clone();
+        params.serial_number = Some(random_serial());
+        let subject_key = ExistingPublicKey {
+            raw: subject.public_key.clone(),
+            algorithm: signature_algorithm_for(record.algorithm),
+        };
+        let der = signer.handle.sign(&params, &subject_key)?.der().to_vec();
+        artifacts.push(Artifact {
+            rel_path: record.cert_path.clone(),
+            kind: "certificate-pem".into(),
+            visibility: "public".into(),
+            bytes: pem_encode("CERTIFICATE", &der).into_bytes(),
+        });
+        let mut rec = record_from_der(
+            &der,
+            "root-cross",
+            &record.partition,
+            false,
+            record.cert_path.clone(),
+            None,
+        )?;
+        rec.signer_algorithm = Some(signer_algo);
+        records.push(rec);
+    }
+    let root_ders: Vec<(AlgorithmId, &[u8])> = root_records
+        .iter()
+        .filter_map(|r| {
+            renewed
+                .get(&r.algorithm)
+                .map(|n| (r.algorithm, n.der.as_slice()))
+        })
+        .collect();
+    push_trust_bundles(&mut artifacts, &root_ders, &records);
+
+    let key_location = if bundle_private {
+        "bundle-private"
+    } else {
+        "external-store"
+    };
+    let mut manifest = base_manifest(
+        BundleType::RootSet,
+        &old.manifest.name,
+        &org,
+        &country,
+        None,
+        old.manifest.generation,
+        None,
+        key_location,
+        old.manifest.cross_signing.clone(),
+        Vec::new(),
+    )?;
+    manifest.revision = old.manifest.revision + 1;
+    manifest.predecessor = Some(old.manifest.bundle_id.clone());
+    manifest.bundle_id = format!(
+        "rootset-{}-{}",
+        gp.machine_id(),
+        &records
+            .first()
+            .map(|r| r.fingerprint_sha256[..12].to_string())
+            .unwrap_or_default()
+    );
+    manifest.certificates = records;
+    let manifest = write_bundle(out_dir, manifest, &artifacts)?;
+    Ok(manifest)
+}
+
+/// `cert root rotate` (§5.2): a new root set with new keys, in the
+/// next key generation. The algorithms, partition, organization,
+/// country and cross-signing mode are the predecessor's; subject
+/// names move from `.. A G1` to `.. A G2`. The predecessor is left
+/// as it is, so its issuer sets and leaves keep validating for
+/// relying parties that trust it until they move to the new roots.
+pub fn rotate_root_set(
+    req: &crate::model::RootRotateRequest,
+    out_dir: &Path,
+) -> Result<BundleManifest> {
+    let old = load_bundle(&req.root_bundle)?;
+    if old.manifest.bundle_type != BundleType::RootSet {
+        return Err(CertError::usage(format!(
+            "{} is a {} bundle, not a root set",
+            req.root_bundle.display(),
+            old.manifest.bundle_type.as_str()
+        )));
+    }
+    let roots: Vec<&CertRecord> = old
+        .manifest
+        .certificates
+        .iter()
+        .filter(|r| r.role == "root")
+        .collect();
+    let first = roots
+        .first()
+        .ok_or_else(|| CertError::manifest("the root set holds no root certificates"))?;
+    let cross_signing = match &old.manifest.cross_signing {
+        Some(mode) => CrossSigningMode::parse(mode)?,
+        None => CrossSigningMode::None,
+    };
+    let create = RootCreateRequest {
+        organization: old.manifest.organization.clone(),
+        country: old.manifest.country.clone(),
+        algorithms: roots.iter().map(|r| r.algorithm).collect(),
+        generation: old.manifest.generation + 1,
+        partition: first.partition.to_ascii_uppercase(),
+        cross_signing,
+        not_before: req.not_before,
+        not_after: req.not_after,
+        allow_legacy_root_strength: req.allow_legacy_root_strength,
+        private_store: req.private_store.clone(),
+    };
+    create_root_set_at(&create, out_dir, Some(old.manifest.bundle_id.clone()))
+}
 
 // ---------------------------------------------------------------- issuers
 
@@ -929,11 +1266,10 @@ fn create_issuer_set_at(
         warnings,
     )?;
     manifest.predecessor = predecessor;
-    manifest.base_domain = root_bundle.manifest.base_domain.clone();
     manifest.bundle_id = format!(
         "issuerset-{}-{}",
         manifest.slug,
-        records
+        &records
             .first()
             .map(|r| r.fingerprint_sha256[..12].to_string())
             .unwrap_or_default()
@@ -965,11 +1301,8 @@ fn signature_algorithm_for(algo: AlgorithmId) -> &'static rcgen::SignatureAlgori
     match algo {
         AlgorithmId::Ed25519 => &PKCS_ED25519,
         AlgorithmId::P256 => &PKCS_ECDSA_P256_SHA256,
-        AlgorithmId::P384 => &PKCS_ECDSA_P384_SHA384,
-        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 | AlgorithmId::Rsa8192 => &PKCS_RSA_SHA256,
+        AlgorithmId::Rsa4096 | AlgorithmId::Rsa2048 => &PKCS_RSA_SHA256,
         AlgorithmId::MlDsa44 => &PKCS_ML_DSA_44,
-        AlgorithmId::MlDsa65 => &PKCS_ML_DSA_65,
-        AlgorithmId::MlDsa87 => &PKCS_ML_DSA_87,
     }
 }
 
@@ -1321,11 +1654,10 @@ pub fn renew_issuer_set(
     )?;
     manifest.revision = old.manifest.revision + 1;
     manifest.predecessor = Some(old.manifest.bundle_id.clone());
-    manifest.base_domain = old.manifest.base_domain.clone();
     manifest.bundle_id = format!(
         "issuerset-{}-{}",
         manifest.slug,
-        records
+        &records
             .first()
             .map(|r| r.fingerprint_sha256[..12].to_string())
             .unwrap_or_default()
@@ -1531,14 +1863,14 @@ fn issue_leaf_at(
     };
     let key_algo = match &csr {
         Some((_, csr_algo)) => {
-            if let Some(asked) = req.key_algorithm
-                && asked != *csr_algo
-            {
-                return Err(CertError::usage(format!(
-                    "--algorithm {} does not match the CSR's {} key",
-                    asked.name(),
-                    csr_algo.name()
-                )));
+            if let Some(asked) = req.key_algorithm {
+                if asked != *csr_algo {
+                    return Err(CertError::usage(format!(
+                        "--algorithm {} does not match the CSR's {} key",
+                        asked.name(),
+                        csr_algo.name()
+                    )));
+                }
             }
             if profile.key_custody == KeyCustody::HostCsrOnly && *csr_algo != profile.key_algorithm
             {
@@ -1572,16 +1904,17 @@ fn issue_leaf_at(
             )));
         }
     }
-    if profile.is_custom
-        && let Some(requested) = req.key_algorithm
-        && requested != profile.key_algorithm
-    {
-        return Err(CertError::policy(format!(
-            "profile '{}' fixes key algorithm {}, not {}",
-            profile.name,
-            profile.key_algorithm.name(),
-            requested.name()
-        )));
+    if profile.is_custom {
+        if let Some(requested) = req.key_algorithm {
+            if requested != profile.key_algorithm {
+                return Err(CertError::policy(format!(
+                    "profile '{}' fixes key algorithm {}, not {}",
+                    profile.name,
+                    profile.key_algorithm.name(),
+                    requested.name()
+                )));
+            }
+        }
     }
     let issuer_partition = req
         .issuer_partition
@@ -1756,7 +2089,6 @@ fn issue_leaf_at(
         warnings,
     )?;
     manifest.predecessor = predecessor;
-    manifest.base_domain = issuer_bundle.manifest.base_domain.clone();
     manifest.bundle_id = format!("leaf-{}-{}", manifest.slug, &rec.fingerprint_sha256[..12]);
     manifest.certificates = vec![rec];
     let manifest = write_bundle(out_dir, manifest, &artifacts)?;
@@ -2028,7 +2360,6 @@ pub fn renew_leaf(req: &crate::model::LeafRenewRequest, out_dir: &Path) -> Resul
     )?;
     manifest.revision = old.manifest.revision + 1;
     manifest.predecessor = Some(old.manifest.bundle_id.clone());
-    manifest.base_domain = old.manifest.base_domain.clone();
     manifest.bundle_id = format!("leaf-{}-{}", manifest.slug, &rec.fingerprint_sha256[..12]);
     manifest.certificates = vec![rec];
     let manifest = write_bundle(out_dir, manifest, &artifacts)?;
@@ -2118,7 +2449,7 @@ fn read_csr(path: &Path) -> Result<(rcgen::PublicKey, AlgorithmId)> {
     let der = match std::str::from_utf8(&raw) {
         Ok(text) if text.contains("-----BEGIN") => crate::bundle::pem_decode_all(text)?
             .into_iter()
-            .find(|(label, _)| label == "CERTIFICATE REQUEST")
+            .find(|(label, _)| label == "CERTIFICATE REQUEST" || label == "NEW CERTIFICATE REQUEST")
             .map(|(_, der)| der)
             .ok_or_else(|| {
                 CertError::usage(format!(
@@ -2238,43 +2569,13 @@ pub fn validate_root_bundle(dir: &Path) -> Result<Vec<crate::chain::Check>> {
         .map(CrossSigningMode::parse)
         .transpose()?
         .unwrap_or(CrossSigningMode::Both);
-    let graph = GraphPolicy::spec_default();
-    // Compare the complete directed matrix, retaining multiplicity. A count
-    // alone accepts a missing edge replaced by a duplicate valid certificate.
-    let mut expected_pairs: Vec<_> = algos.iter().map(|a| (*a, *a)).collect();
-    if mode.root_level_active() {
-        expected_pairs.extend(
-            graph
-                .root_edges
-                .iter()
-                .copied()
-                .filter(|(signer, subject)| algos.contains(signer) && algos.contains(subject)),
-        );
-    }
-    let mut actual_pairs = Vec::new();
-    let mut roles_valid = true;
-    for record in &bundle.manifest.certificates {
-        match record.role.as_str() {
-            "root" => actual_pairs.push((record.algorithm, record.algorithm)),
-            "root-cross" => match record.signer_algorithm {
-                Some(signer) if signer != record.algorithm => {
-                    actual_pairs.push((signer, record.algorithm));
-                }
-                _ => roles_valid = false,
-            },
-            _ => roles_valid = false,
-        }
-    }
-    expected_pairs.sort();
-    actual_pairs.sort();
-    let matrix_matches = roles_valid && expected_pairs == actual_pairs;
-    let expected = expected_pairs.len();
+    let expected = GraphPolicy::spec_default().expected_root_certificates(&algos, mode);
     let actual = bundle.manifest.certificates.len();
     checks.push(crate::chain::Check {
         name: "graph-inventory".into(),
-        ok: matrix_matches,
+        ok: expected == actual,
         detail: format!(
-            "policy expects {expected} root-level certificates for {} under {}, bundle carries {actual}; exact directed matrix matches: {matrix_matches}",
+            "policy expects {expected} root-level certificates for {} under {}, bundle carries {actual}",
             algos
                 .iter()
                 .map(|a| a.name())
@@ -2327,14 +2628,7 @@ pub fn validate_leaf(
         .ok_or_else(|| CertError::manifest("no CERTIFICATE block in leaf"))?;
     let leaf = parse_cert(&der)?;
     let pool = collect_pool(pool_bundles)?;
-    let mut report = validate_chain(&leaf, &pool, trust, at);
-    let mut revocations = crate::revoke::collect_revocations(pool_bundles);
-    revocations.extend(leaf_bundle.manifest.revocations.iter().cloned());
-    if let Some(check) = crate::revoke::revoked_check(&report.path_fingerprints, &revocations, at) {
-        report.valid = false;
-        report.checks.push(check);
-    }
-    Ok(report)
+    Ok(validate_chain(&leaf, &pool, trust, at))
 }
 
 /// Fingerprint helper kept public for reports.
