@@ -104,6 +104,7 @@ test("#32555 public-only identity cannot substitute a key, sign after disconnect
   const { open, external, owner, custody, graph, host } = await fixture(t);
   const options = { selfHostedKey: external.id,
     signExternal: (app, key, domain, body) => sign(external.key, domain, body) };
+  await assert.rejects(open({ ...options, signExternal: (a, k, d, b) => sign(owner.key, d, b) }));
   const session = await open(options);
   const target = commitment("action", "publish");
   const proof = await session.record(target);

@@ -43,7 +43,7 @@ export async function admitAppRelease(catalog, release, host, trusted) {
     await custody.publish(info, request => {
       check(published());
       return signPublisher(request);
-    });
+    }, request => signExternal(app, selfHostedKey, "app-possession", request));
   }
   const binding = registry.resolve(app);
   check(binding?.namespace === namespace && binding.publisher === signer && binding.world === world &&
