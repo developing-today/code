@@ -114,3 +114,33 @@ boundary and refusal probes. After preparing the trusted wasm32 host,
 run `node test/roc-supervisor-smoke.mjs /absolute/path/to/.roc-wrapped`
 for an owned Checklist build, archive readback and isolated execution.
 These checks do not publish an app or provision production keys.
+
+## Authored demo verification
+
+The internal [release demo check](../player/isolation/release-demo.mjs)
+accepts an unsigned decimal 64-bit seed string and up to 1,024 authored
+input or touch commands. Each command names a participant and text input.
+The graph record is limited to 256 KiB. Use public demonstration inputs
+only. Saved state, guest output and network responses stay out of the record.
+
+At publication, call `captureDemo(release, host, { seed, actions })`. Retain
+its graph file and bytes under the release's visibility rules. The trusted
+release manifest must name the returned exact file ID. At verification,
+use that ID independently of the downloaded bytes in
+`verifyDemo(release, host, pinnedId, bytes)`. A demo never supplies its own
+trust root. A renewed admission can authorize the same exact evidence.
+Changing the publisher, app, ABI, Wasm, service build and its dependency
+closure, approval, pinned libraries or declared permissions requires a
+new check.
+
+Each verification runs three separately metered workers. The first starts
+the app and applies the commands. The second restores the resulting save
+and checks an exact round trip. The third repeats the commands and compares
+the digest of both views, records and snapshot. Every worker requires
+current admission and status. No guest effect or live answer is granted.
+Keep live-only demos outside this input-only profile.
+
+The summary contains host-generated counts and checks for the listing.
+A touch command is a replay input, not evidence of a real device tap.
+The separate Chromium test exercises the actual Checklist control.
+Listing publication, live demos and boot bundle membership remain gated.
