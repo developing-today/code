@@ -409,10 +409,16 @@ test("workerd joins a browser trace to a server query, preserves access boundari
 test("the private actor prunes raw samples when idle without a read or another write", async t => {
   const call = await sqliteMeter(t, tags);
   const opts = { durable: true, at: null, options: { retentionMs: 1200 } };
-  assert.equal(await call("observe", [complete], opts), true);
+  const { accepted, readings } = await call("timed", [complete], opts);
+  assert.equal(accepted, true);
   const first = await call("inspect", [], opts);
   assert.equal(first.rows, 1);
-  assert.equal(first.deadline, first.oldest + 1200);
+  // An asynchronous alarm reservation precedes the ingest transaction.
+  // Its timestamp can be earlier. Each deadline is still exact.
+  assert.equal(readings.length, 2);
+  assert.equal(first.deadline, readings[0] + 1200);
+  assert.equal(first.oldest, readings[1]);
+  assert.ok(first.deadline <= first.oldest + 1200);
   const deadline = Date.now() + 12_000;
   // This probe is a direct count of rows on disk. It never opens a meter
   // or executes expiry logic. Only workerd can invoke the alarm here.
