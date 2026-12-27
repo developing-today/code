@@ -195,7 +195,7 @@ async fn websocket_and_read_only_iroh_replica_match_the_live_host() -> Result<()
         let seen = Some((opening.session.as_str(), head.as_str()));
         assert_eq!(directory.lookup(doc, pin, seen, 120, Access::Member, carrier),
             Lookup::Found(Target {
-                host: pin, carrier, session: opening.session.clone(), head: head.clone(), roster: graph_id(3),
+                doc: doc.clone(), host: pin, carrier, session: opening.session.clone(), head: head.clone(), roster: graph_id(3),
             }));
         assert_eq!(directory.lookup(doc, pin, seen, 120, Access::NotMember, carrier), Lookup::NotMember);
         let stale = Some((opening.session.as_str(), opening.host.as_str()));

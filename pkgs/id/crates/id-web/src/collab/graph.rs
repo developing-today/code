@@ -19,6 +19,7 @@ use tokio::sync::broadcast;
 
 use super::{ContentMode, DocModel, StepSchema, check_steps_in_doc};
 
+pub mod carrier;
 pub mod directory;
 
 /// Authorization requests presented only to the trusted embedding host.
