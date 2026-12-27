@@ -10,14 +10,22 @@ details only to an authorized operator or the principal they concern.
 Only allowlisted public bundle digests identify edge series. Recheck that
 allowlist at read time.
 
-Record every observation with observe after measuring the operation.
+On the dedicated object, await `durableTransferMeter(ctx, options)` from
+`src/durable-transfer-meter.mjs` and use `async alarm() { await transferMeterAlarm(this.ctx); }`.
+Only an authorized writer may initialize a new partition or adopt a legacy
+log. For migration supply the legacy host's original retention and capacity.
+Both settings are then pinned. Use a new partition to change them.
+
+Await `observe` after measuring the operation.
 It returns false on storage failure or rejected input. Never use telemetry
 to authorize a transfer, decide if a byte budget was respected, or initiate
 a retry. Maintain enforcement counters independently.
 
 The default window contains up to 1,024 observations over the last 24 hours.
-Readers and writers prune on access. A host that needs physical deletion
-during idle periods must call prune from its maintenance alarm. Report pages
+Readers and writers prune on access. The dedicated actor also schedules
+the earliest expiry before writing, so idle partitions delete expired rows.
+The maintenance callback has only the prune permission. The lower-level
+synchronous meter is for callers that manage their own cleanup. Report pages
 contain 32 observations by default, up to 64. Pass the returned cursor as
 after until more is false. The counters for overwritten and dropped
 observations are cumulative. If storage is down, even recording a loss

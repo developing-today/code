@@ -14,6 +14,8 @@ use crate::talk_page::{
     verify_chain_to_head,
 };
 
+pub(super) mod merge;
+
 const SCHEMA: &str = "id.collab.session/v1";
 const PROFILE: HashProfile = HashProfile::RawBlake3_256;
 
@@ -187,15 +189,21 @@ fn history(
     let mut entries = Vec::new();
     let mut selected = None;
     let prefix = format!("{doc}/changelog/");
-    let mut sessions = std::collections::BTreeSet::new();
+    let mut seen = std::collections::BTreeSet::new();
     for item in rows.range(prefix.as_str()..)? {
         let (name, bytes) = item?;
         let Some(rest) = name.value().strip_prefix(&prefix) else { break };
         let (_, suffix) = rest.split_once('/').context("invalid session index")?;
-        ensure!(key(suffix) && sessions.insert(suffix.to_owned()), "invalid or repeated session");
+        ensure!(seen.insert(suffix.to_owned()), "repeated document entry");
+        let entry = ChangelogEntry::from_canonical_bytes(bytes.value())?;
+        if let Some(head) = suffix.strip_prefix("merge-") {
+            merge::check(rows, doc, classification, head, name.value(), &entry)?;
+            entries.push(entry);
+            continue;
+        }
+        ensure!(key(suffix), "invalid session index");
         let record: SessionRecord = get(rows, &format!("{doc}/session/{suffix}/close"))?
             .context("missing session record")?;
-        let entry = ChangelogEntry::from_canonical_bytes(bytes.value())?;
         let opening = record.opening();
         ensure!(name.value() == entry_key(&opening, entry.signed().seq()), "wrong session index");
         record.verify(doc, classification, &entry)?;
@@ -214,6 +222,17 @@ fn history(
             "missing session commitment");
     }
     Ok(History { entries, selected, head })
+}
+
+fn store_entry(
+    rows: &mut super::Rows<'_>, doc: &str, name: &str,
+    previous: Option<Checkpoint>, entry: &ChangelogEntry,
+) -> Result<()> {
+    let head = entry.checkpoint()?;
+    verify_chain_to_head(&object_id(doc)?, previous, std::slice::from_ref(entry), Some(head))?;
+    ensure!(rows.get(name)?.is_none(), "occupied document entry");
+    rows.insert(name, entry.canonical_bytes()?.as_slice())?;
+    put(rows, &format!("{doc}/changelog-head"), &Head { seq: head.seq, digest: *head.hash.digest() })
 }
 
 impl DocumentLog {
@@ -266,12 +285,8 @@ impl DocumentLog {
             Some(previous) => EntryDraft::after(previous, ChangeKind::Session, close.closed_at)?,
         };
         let entry = SignedEntry::sign(draft.with_refs(record.refs()?), signer)?.receive(close.closed_at);
-        let head = entry.checkpoint()?;
-        verify_chain_to_head(&id, past.head, std::slice::from_ref(&entry), Some(head))?;
         put(&mut rows, &record_key(session), &record)?;
-        rows.insert(entry_key(session, head.seq).as_str(), entry.canonical_bytes()?.as_slice())?;
-        put(&mut rows, &format!("{}/changelog-head", session.doc),
-            &Head { seq: head.seq, digest: *head.hash.digest() })?;
+        store_entry(&mut rows, &session.doc, &entry_key(session, entry.signed().seq()), past.head, &entry)?;
         drop(rows);
         tx.commit()?;
         Ok(ClosedSession { record, entry })
@@ -291,9 +306,14 @@ impl DocumentLog {
         Ok(history.selected)
     }
 
-    /// Read the verified per-document chain under the same private ceiling.
-    /// Retain the last checkpoint independently to detect complete rollback.
+    /// The complete document chain, including both session and merge entries.
     pub fn session_changelog(&self, doc: &str, ceiling: &str) -> Result<Vec<ChangelogEntry>> {
+        self.document_changelog(doc, ceiling)
+    }
+
+    /// Read and verify the joint session and merge chain beneath the authorized
+    /// classification ceiling. Retain the tip independently to detect rollback.
+    pub fn document_changelog(&self, doc: &str, ceiling: &str) -> Result<Vec<ChangelogEntry>> {
         let tx = self.db.begin_read()?;
         let rows = tx.open_table(RECORDS)?;
         let d = descriptor(&rows, doc, ceiling)?;
