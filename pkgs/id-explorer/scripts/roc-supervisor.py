@@ -105,7 +105,7 @@ def stage(root, compiler, recipe, files):
     # per-version scratch directory. It is never reused or exported.
     scratch = root / "scratch"
     scratch.mkdir()
-    scratch.chown(65534, 65534)
+    os.chown(scratch, 65534, 65534)
     scratch.chmod(0o700)
     # wasm-ld writes a sibling temporary file and renames it atomically.
     # Only this fixed path is consumed, and only after the child exits.
