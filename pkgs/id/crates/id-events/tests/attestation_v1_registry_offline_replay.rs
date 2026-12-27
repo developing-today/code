@@ -147,7 +147,7 @@ fn default_policy_fails_closed_on_disputed_match_even_with_confirmed_report() {
         ),
     )];
     let ev = fx.evidence(&audits);
-    let red = reduce(&fx.agreement, ev);
+    let red = reduce(&fx.agreement, &ev);
     assert_eq!(red.state, V1MatchState::Disputed);
 
     let out = handoff(&AuditPolicy::default(), &fx.agreement, &ev, &red);
@@ -182,7 +182,7 @@ fn sampled_partial_report_never_elevates_to_audit_resolved() {
         ),
     )];
     let ev = fx.evidence(&audits);
-    let red = reduce(&fx.agreement, ev);
+    let red = reduce(&fx.agreement, &ev);
     let policy = AuditPolicy {
         accept_audit_resolved: true,
         accepted_auditors: vec![pid(9)],
@@ -227,7 +227,7 @@ fn unaccepted_runtime_or_auditor_cannot_resolve_dispute() {
         ),
     ];
     let ev = fx.evidence(&audits);
-    let red = reduce(&fx.agreement, ev);
+    let red = reduce(&fx.agreement, &ev);
     let policy = AuditPolicy {
         accept_audit_resolved: true,
         accepted_auditors: vec![pid(9)],
@@ -273,7 +273,7 @@ fn accepted_diverging_or_invalid_report_vetoes_accepted_confirmation() {
         ),
     ];
     let ev = fx.evidence(&audits);
-    let red = reduce(&fx.agreement, ev);
+    let red = reduce(&fx.agreement, &ev);
     let policy = AuditPolicy {
         accept_audit_resolved: true,
         accepted_auditors: vec![pid(9), pid(10)],
@@ -306,7 +306,7 @@ fn confirmation_naming_conflicting_claims_resolves_nothing() {
         ),
     )];
     let ev = fx.evidence(&audits);
-    let red = reduce(&fx.agreement, ev);
+    let red = reduce(&fx.agreement, &ev);
     let policy = AuditPolicy {
         accept_audit_resolved: true,
         accepted_auditors: vec![pid(9)],
@@ -348,7 +348,7 @@ fn two_accepted_confirmations_for_different_outcomes_fail_closed() {
         ),
     ];
     let ev = fx.evidence(&audits);
-    let red = reduce(&fx.agreement, ev);
+    let red = reduce(&fx.agreement, &ev);
     let policy = AuditPolicy {
         accept_audit_resolved: true,
         accepted_auditors: vec![pid(9), pid(10)],
