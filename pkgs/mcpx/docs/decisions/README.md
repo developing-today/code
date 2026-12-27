@@ -88,3 +88,12 @@ is deferred and to which issue.
 | -------------------- | ------------------------------ | -------------- |
 | every competing term | the issue or file it came from | the chosen one |
 ````
+
+## Related CI Schedules & Registry
+
+Documentation under `pkgs/mcpx/docs/**` is validated and built on a daily schedule
+by [`.github/workflows/mcpx-docs.yml`](../../../../.github/workflows/mcpx-docs.yml)
+(`17 7 * * *` daily 07:17 UTC + `workflow_dispatch`, 10–30 min per-job timeout;
+tracked under `#10956`). The canonical inventory of repository and fleet schedules
+is maintained in [`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)
+(`#17379`).

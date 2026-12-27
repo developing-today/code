@@ -33,12 +33,12 @@ In September 2024, upstream DuckStation transitioned to **CC BY-NC-ND** (Creativ
 
 ## 3. Comparative Matrix: DuckStation vs. QuackStation vs. ROC Arcade Target
 
-| Dimension | DuckStation (Dec 2026 Upstream) | QuackStation (GPLv3 Fork) | ROC Arcade Host Target |
-| --- | --- | --- | --- |
-| **License & Redistributability** | CC BY-NC-ND (source-available, non-FOSS) | GPLv3 (OSI-approved FOSS) | Strict OSI-only (MIT / Apache-2.0 / BSD) |
-| **Snapshot / Runahead Storage** | Refactored rewind/runahead storage (`71b03e846`), PGXP toggle bug fixed (`34b31b4d2`) | Pre-Sep-2024 snapshot stack | Unified slab/ring-buffer snapshot allocator shared by runahead, rewind, and rollback |
-| **Renderer Cache Coupling** | PGXP vertex cache must stay coherent across state loads | Older PGXP/GPU pipeline | Pure simulation `State` strictly separated from host GPU caches |
-| **Packaging (Nix / Flathub)** | Blocked from derivative distro packaging; official AppImage/Play Store only | Packaging-friendly via CMake + Ninja + Clang/LLD | Reproducible Nix flake + content-hashed Wasm32 + Android APK |
+| Dimension                        | DuckStation (Dec 2026 Upstream)                                                       | QuackStation (GPLv3 Fork)                        | ROC Arcade Host Target                                                               |
+| -------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| **License & Redistributability** | CC BY-NC-ND (source-available, non-FOSS)                                              | GPLv3 (OSI-approved FOSS)                        | Strict OSI-only (MIT / Apache-2.0 / BSD)                                             |
+| **Snapshot / Runahead Storage**  | Refactored rewind/runahead storage (`71b03e846`), PGXP toggle bug fixed (`34b31b4d2`) | Pre-Sep-2024 snapshot stack                      | Unified slab/ring-buffer snapshot allocator shared by runahead, rewind, and rollback |
+| **Renderer Cache Coupling**      | PGXP vertex cache must stay coherent across state loads                               | Older PGXP/GPU pipeline                          | Pure simulation `State` strictly separated from host GPU caches                      |
+| **Packaging (Nix / Flathub)**    | Blocked from derivative distro packaging; official AppImage/Play Store only           | Packaging-friendly via CMake + Ninja + Clang/LLD | Reproducible Nix flake + content-hashed Wasm32 + Android APK                         |
 
 ## 4. Mechanics, Failure Modes & ROC Arcade Engineering
 
@@ -49,6 +49,7 @@ Runahead eliminates internal game-loop input latency by saving state on frame $N
 In emulators like DuckStation, **PGXP maintains side-band high-precision vertex caches** parallel to emulated PS1 RAM. Toggling PGXP mid-runahead caused desynchronization between serialized CPU/RAM state and live GPU/PGXP cache structures (fixed in `34b31b4d2`).
 
 ROC Arcade avoids this entire failure class by construction:
+
 1. **Zero side-band renderer state in gameplay**: Every Roc cartridge's `tick : State, Input -> (State, List DrawCmd)` emits an immutable frame command list (`List DrawCmd`). The host renderer is a stateless consumer of `DrawCmd`—so rolling back `State` for runahead or rewind never leaves stale GPU/PGXP caches behind.
 2. **Pre-allocated ring-buffer snapshot pool**: Both 1–2 frame runahead and 10–30 second rewind share one fixed-capacity arena of serialized `State` buffers (zero per-frame heap fragmentation). During silent runahead ticks, the host discards `List DrawCmd` and audio samples, executing only the pure `tick` transition.
 3. **Deterministic PNG-embedded savestates**: Pairing the same compact snapshot binary with PNG metadata chunks (as detailed in [mGBA Savestate-in-PNG & Lua/GDB Harness](./mgba-savestate-in-png-and-lua-gdb-harness-for-roc-arcade-cartridge-testing-2026.md)) lets CI and players share reproducible bug-report screenshots that double as loadable savestates.

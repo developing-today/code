@@ -10,6 +10,7 @@ permit vendoring with the notice kept.
 
 These files exist only for tests (`internal/mcpspec` is imported from `_test.go` files, never from the binary). To
 refresh, copy the same paths from a newer commit and update the hash above.
+
 ## Scheduled verification & fleet registry
 
 - **Scheduled CI workflows:** Vendored MCP schemas are exercised nightly by [`.github/workflows/mcpx-conformance.yml`](../../../../../.github/workflows/mcpx-conformance.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`, `10–30 min` per-job timeouts) and [`.github/workflows/mcpx-test.yml`](../../../../../.github/workflows/mcpx-test.yml) (`17 7 * * *` / daily `07:17 UTC` + `workflow_dispatch`, `5–75 min` per-job timeouts).

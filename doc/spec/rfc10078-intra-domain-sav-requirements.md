@@ -25,11 +25,11 @@ Existing intra-domain SAV deployments trade off three operational failure modes:
 
 ## 3. Gap Analysis of Existing Mechanisms (Sections 3 and 4)
 
-| Mechanism | Primary Strength | Core Intra-Domain Gap |
-| --- | --- | --- |
-| Ingress ACLs (RFC 2827) | Exact per-interface control when static | High manual maintenance overhead; lacks authoritative automatic prefix updates in dynamic networks |
-| Loose uRPF (RFC 3704) | Zero false positives for routed prefixes | Sacrifices interface directionality; causes improper permits for any prefix present anywhere in the FIB |
-| Strict uRPF (RFC 3704) | Automated and directional for symmetric topologies | Causes improper blocks under Asymmetric Routing (Section 4.1) and Hidden Prefixes (Section 4.2) |
+| Mechanism               | Primary Strength                                   | Core Intra-Domain Gap                                                                                   |
+| ----------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Ingress ACLs (RFC 2827) | Exact per-interface control when static            | High manual maintenance overhead; lacks authoritative automatic prefix updates in dynamic networks      |
+| Loose uRPF (RFC 3704)   | Zero false positives for routed prefixes           | Sacrifices interface directionality; causes improper permits for any prefix present anywhere in the FIB |
+| Strict uRPF (RFC 3704)  | Automated and directional for symmetric topologies | Causes improper blocks under Asymmetric Routing (Section 4.1) and Hidden Prefixes (Section 4.2)         |
 
 ### 3.1 Strict uRPF Gap Scenario 1: Asymmetric Routing (Section 4.1)
 

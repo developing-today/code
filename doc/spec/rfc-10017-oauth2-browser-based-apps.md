@@ -34,11 +34,11 @@ three consequences (in decreasing severity):
 
 ## 2. Recommended Architecture Patterns (Section 6, Decreasing Security Order)
 
-| Pattern | OAuth Client Type | Token Exposure to Browser | Mitigated Attacks | Recommended Use |
-| --- | --- | --- | --- | --- |
-| **Backend for Frontend (BFF)** (Sec 6.1) | Confidential client | None (cookie-based session only) | Scenarios 1, 2, 3 (no token theft or silent flow minting) | Strongly recommended for business, sensitive, and personal-data apps. |
-| **Token-Mediating Backend** (Sec 6.2) | Confidential client | Access token only (refresh token stays server-side) | Refresh token theft & silent flow minting | Use only when proxying API traffic through a BFF is infeasible. |
-| **Browser-Based OAuth Client** (Sec 6.3) | Public client | Access token (and optional refresh token) | None against same-origin XSS without extra isolation | Not recommended for business, sensitive, or personal-data apps. |
+| Pattern                                  | OAuth Client Type   | Token Exposure to Browser                           | Mitigated Attacks                                         | Recommended Use                                                       |
+| ---------------------------------------- | ------------------- | --------------------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------------------- |
+| **Backend for Frontend (BFF)** (Sec 6.1) | Confidential client | None (cookie-based session only)                    | Scenarios 1, 2, 3 (no token theft or silent flow minting) | Strongly recommended for business, sensitive, and personal-data apps. |
+| **Token-Mediating Backend** (Sec 6.2)    | Confidential client | Access token only (refresh token stays server-side) | Refresh token theft & silent flow minting                 | Use only when proxying API traffic through a BFF is infeasible.       |
+| **Browser-Based OAuth Client** (Sec 6.3) | Public client       | Access token (and optional refresh token)           | None against same-origin XSS without extra isolation      | Not recommended for business, sensitive, or personal-data apps.       |
 
 ### 2.1 BFF Security Requirements (Section 6.1.3)
 

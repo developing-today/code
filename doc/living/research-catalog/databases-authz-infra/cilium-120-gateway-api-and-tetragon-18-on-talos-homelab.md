@@ -49,11 +49,11 @@ Upgrading or greenfield-deploying `1.20` carries five concrete operational gates
 
 Cilium `1.20` Gateway API support enables a unified ingress tier on the Threadripper cluster without running a separate Envoy Gateway or NGINX Ingress controller:
 
-| Traffic Class | Gateway API Resource | Target Workload | Auth / Security Posture |
-| --- | --- | --- | --- |
-| **HTTP/HTTPS Apps** | `HTTPRoute` + `ExternalAuth` | `id`, `Super`, `Launchpad`, `ComfyUI` UI | Delegates ext-authz gRPC check to Kanidm OIDC + `SpiceDB`/`OpenFGA` gateway adapter |
-| **WebTransport / QUIC** | `UDPRoute` | `id` / `Fleet` WebTransport & Iroh relays | Direct UDP forwarding with eBPF Maglev/session affinity; TLS terminated at QUIC endpoint |
-| **NATS / Postgres / gRPC** | `TCPRoute` / `TLSRoute` | `NATS`, `CockroachDB`, `SpiceDB` | SNI-based passthrough (`TLSRoute`) or L4 `TCPRoute` restricted to internal LAN/WireGuard CIDR |
+| Traffic Class              | Gateway API Resource         | Target Workload                           | Auth / Security Posture                                                                       |
+| -------------------------- | ---------------------------- | ----------------------------------------- | --------------------------------------------------------------------------------------------- |
+| **HTTP/HTTPS Apps**        | `HTTPRoute` + `ExternalAuth` | `id`, `Super`, `Launchpad`, `ComfyUI` UI  | Delegates ext-authz gRPC check to Kanidm OIDC + `SpiceDB`/`OpenFGA` gateway adapter           |
+| **WebTransport / QUIC**    | `UDPRoute`                   | `id` / `Fleet` WebTransport & Iroh relays | Direct UDP forwarding with eBPF Maglev/session affinity; TLS terminated at QUIC endpoint      |
+| **NATS / Postgres / gRPC** | `TCPRoute` / `TLSRoute`      | `NATS`, `CockroachDB`, `SpiceDB`          | SNI-based passthrough (`TLSRoute`) or L4 `TCPRoute` restricted to internal LAN/WireGuard CIDR |
 
 ### 3.2 Multi-Pool IPAM + Encrypted Overlay for `LINSTOR` / `DRBD`
 

@@ -32,13 +32,13 @@ RFC 10030 specifies a transport mapping that encapsulates Network Time Protocol 
 
 The NTP message is carried in a PTP organization-specific TLV appended to the PTP event header:
 
-| Field | Size | Value / Rule |
-| :--- | :--- | :--- |
-| `tlvType` | 2 octets | `0x8000` (`ORGANIZATION_EXTENSION_DO_NOT_PROPAGATE`, PTPv2.1) or `0x0003` (`ORGANIZATION_EXTENSION`, PTPv2) |
-| `lengthField` | 2 octets | `8 + len(NTP message)` in octets |
-| `organizationId` | 3 octets | `00-00-5E` (IANA OUI) |
-| `organizationSubType` | 3 octets | `0x000001` (`0x1`, Network Time Protocol Message) |
-| `dataField` | `2 + N` octets | Two zero octets (`0x0000`, for 32-bit alignment) followed immediately by the NTP message |
+| Field                 | Size           | Value / Rule                                                                                                |
+| :-------------------- | :------------- | :---------------------------------------------------------------------------------------------------------- |
+| `tlvType`             | 2 octets       | `0x8000` (`ORGANIZATION_EXTENSION_DO_NOT_PROPAGATE`, PTPv2.1) or `0x0003` (`ORGANIZATION_EXTENSION`, PTPv2) |
+| `lengthField`         | 2 octets       | `8 + len(NTP message)` in octets                                                                            |
+| `organizationId`      | 3 octets       | `00-00-5E` (IANA OUI)                                                                                       |
+| `organizationSubType` | 3 octets       | `0x000001` (`0x1`, Network Time Protocol Message)                                                           |
+| `dataField`           | `2 + N` octets | Two zero octets (`0x0000`, for 32-bit alignment) followed immediately by the NTP message                    |
 
 ### 2.3 Anti-Amplification, Padding, and Authentication
 

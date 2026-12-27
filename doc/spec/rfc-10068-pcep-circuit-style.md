@@ -19,10 +19,10 @@ RFC 10068 extends base PCEP (RFC 5440) and Stateful PCE (RFC 8231) to support co
 
 ### 2.1 Capability Flags (`STATEFUL-PCE-CAPABILITY` TLV, RFC 8231)
 
-| Bit Position | Flag Name | Meaning |
-| :--- | :--- | :--- |
-| `18` | `STRICT-PATH-CAPABILITY` | Support for `O`-bit (Strict-Path) in `LSP-EXTENDED-FLAG` TLV |
-| `19` | `PATH-MODIFICATION-CAPABILITY` | Support for `PATH-MODIFICATION` TLV in `LSPA` object |
+| Bit Position | Flag Name                      | Meaning                                                      |
+| :----------- | :----------------------------- | :----------------------------------------------------------- |
+| `18`         | `STRICT-PATH-CAPABILITY`       | Support for `O`-bit (Strict-Path) in `LSP-EXTENDED-FLAG` TLV |
+| `19`         | `PATH-MODIFICATION-CAPABILITY` | Support for `PATH-MODIFICATION` TLV in `LSPA` object         |
 
 ### 2.2 Strict-Path Flag (`LSP-EXTENDED-FLAG` TLV, RFC 9357)
 
@@ -54,11 +54,11 @@ RFC 10068 extends base PCEP (RFC 5440) and Stateful PCE (RFC 8231) to support co
 Regardless of `P` and `F` flags, a PCE may always tear down an LSP (e.g., `PCUpd` with an empty ERO) or bring it back up with its prior path, and may re-encode the exact same traversed link sequence.
 
 | `PATH-MODIFICATION` TLV State | Topology / Reopt Trigger (Path Valid) | Path Invalidated | Explicit Operator Trigger |
-| :--- | :--- | :--- | :--- |
-| Absent | Allowed (local policy) | Allowed | Allowed |
-| Present, `P=0, F=0` | Blocked | Allowed | Allowed |
-| Present, `P=1, F=0` | Blocked | Blocked | Allowed |
-| Present, `F=1` (`P` ignored) | Blocked | Blocked | Blocked |
+| :---------------------------- | :------------------------------------ | :--------------- | :------------------------ |
+| Absent                        | Allowed (local policy)                | Allowed          | Allowed                   |
+| Present, `P=0, F=0`           | Blocked                               | Allowed          | Allowed                   |
+| Present, `P=1, F=0`           | Blocked                               | Blocked          | Allowed                   |
+| Present, `F=1` (`P` ignored)  | Blocked                               | Blocked          | Blocked                   |
 
 - Unrecognized `PATH-MODIFICATION` TLV is ignored per RFC 5440 Section 7.1; recognized-but-unsupported triggers `PCErr` `Error-Type = 2`.
 - PCCs MUST reflect active `PATH-MODIFICATION` flags in `PCRpt` to all connected PCEs.
