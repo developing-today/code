@@ -234,4 +234,77 @@ mod tests {
         assert_eq!(store.validity_now(&bob_event.id).unwrap(), Validity::Voided);
         assert!(store.fork_proof(&author(&bob)).unwrap().is_none());
     }
+
+    #[test]
+    fn membership_history_requires_signed_bodies_and_tracks_the_live_resolution() {
+        let (_dir, mut store) = open_temp();
+        let (admin, reader) = (key(71), key(72));
+        let create = GroupAction::Create {
+            initial_members: vec![(individual(&admin), p2panda_auth::Access::manage())],
+        };
+        let (first, body) = group_op(&admin, 0, None, vec![], None, &create);
+        let group = first.id;
+        let mut tampered = first.bytes.clone();
+        tampered[15] ^= 1;
+        store.ingest_with_body(&tampered, Some(&body), 0).unwrap();
+        assert!(store.membership_history(&group).unwrap().is_none());
+        store.ingest_with_body(&first.bytes, Some(&body), 0).unwrap();
+        let join = GroupAction::Add {
+            member: individual(&reader),
+            access: p2panda_auth::Access::read(),
+        };
+        // The bridge must follow non-membership causal intermediaries.
+        let link = plain(&admin, 1, Some(group), vec![group]);
+        store.ingest(&link.bytes, 0).unwrap();
+        let (add, content) = group_op(&admin, 2, Some(link.id), vec![link.id], Some(group), &join);
+        store.ingest_with_body(&add.bytes, Some(&body), 0).unwrap();
+        assert_eq!(store.membership_history(&group).unwrap().unwrap().len(), 1);
+        store.ingest(&add.bytes, 0).unwrap();
+        assert!(store.membership_history(&group).unwrap().is_none());
+        store.ingest_with_body(&add.bytes, Some(&content), 0).unwrap();
+        let applied = store.membership_history(&group).unwrap().unwrap();
+        assert_eq!(applied.len(), 2);
+        assert_eq!(applied[1].id, add.id);
+        assert_eq!(applied[1].after, vec![group]);
+        assert_eq!(applied[1].author, author(&admin));
+
+        // Injecting the action index without the committed body is never evidence.
+        let (_dir2, mut other) = open_temp();
+        other.ingest_with_action(&first.bytes, Some(&create), 0).unwrap();
+        assert!(other.event_applied(&group).unwrap());
+        assert!(other.membership_history(&group).unwrap().is_none());
+
+        let rival = plain(&admin, 2, Some(link.id), vec![group]);
+        store.ingest(&rival.bytes, 0).unwrap();
+        assert_eq!(store.membership_history(&group).unwrap().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn signed_membership_history_omits_policy_refusals() {
+        let (_dir, mut store) = open_temp();
+        let (admin, manager, reader) = (key(74), key(75), key(76));
+        let create = GroupAction::Create {
+            initial_members: vec![
+                (individual(&admin), p2panda_auth::Access::manage()),
+                (individual(&manager), p2panda_auth::Access::manage()),
+                (individual(&reader), p2panda_auth::Access::read()),
+            ],
+        };
+        let (first, body) = group_op(&admin, 0, None, vec![], None, &create);
+        store.ingest_with_body(&first.bytes, Some(&body), 0).unwrap();
+        let group = first.id;
+        let promote = GroupAction::Promote {
+            member: individual(&reader),
+            access: p2panda_auth::Access::write(),
+        };
+        let (void, bytes) = group_op(&manager, 0, None, vec![group], Some(group), &promote);
+        store.ingest_with_body(&void.bytes, Some(&bytes), 0).unwrap();
+        assert_eq!(store.validity_now(&void.id).unwrap(), Validity::Voided);
+        assert_eq!(store.membership_history(&group).unwrap().unwrap().len(), 1);
+        let (approved, bytes) = group_op(&admin, 1, Some(group), vec![void.id], Some(group), &promote);
+        store.ingest_with_body(&approved.bytes, Some(&bytes), 0).unwrap();
+        let applied = store.membership_history(&group).unwrap().unwrap();
+        assert_eq!(applied[1].id, approved.id);
+        assert_eq!(applied[1].after, vec![group]);
+    }
 }

@@ -38,6 +38,8 @@
 //! A voided event stays stored. Its author's later events do not wait on it, and they are judged
 //! by the same rules. That is why an honest author never stalls on another author's removal.
 
+mod feed;
+
 use std::collections::{HashMap, HashSet};
 
 use p2panda_auth::group::{GroupAction, GroupMember};
@@ -415,9 +417,18 @@ fn bridge(node: &Node) -> Option<GroupEvent> {
         });
     }
     let action = node.action.as_ref()?;
+    bridge_action(node.id, node.author, node.group, action)
+}
+
+fn bridge_action(
+    id: Hash,
+    author: AuthorKey,
+    group: Option<Hash>,
+    action: &GroupAction<AuthId, ()>,
+) -> Option<GroupEvent> {
     let body = match action {
         GroupAction::Create { initial_members } => {
-            if node.group.is_some() {
+            if group.is_some() {
                 return None;
             }
             // The two models name the creator differently: the membership layer knows the
@@ -429,7 +440,7 @@ fn bridge(node: &Node) -> Option<GroupEvent> {
             let mut author_listed = false;
             for (member, access) in initial_members {
                 let key = member_key(member)?;
-                if key == node.author {
+                if key == author {
                     // The fold counts the creator as an Admin (Manage) by construction, so a
                     // create listing its author below Manage names two different roles for the
                     // creator in the two models. That mapping cannot be reconciled before
@@ -469,14 +480,14 @@ fn bridge(node: &Node) -> Option<GroupEvent> {
             })
         }
     };
-    if !matches!(body, GroupBody::Create(_)) && node.group.is_none() {
+    if !matches!(body, GroupBody::Create(_)) && group.is_none() {
         return None;
     }
     Some(GroupEvent {
-        id: node.id,
-        author: node.author,
+        id,
+        author,
         after: Vec::new(),
-        group: node.group,
+        group,
         at: None,
         body,
     })
