@@ -103,7 +103,8 @@ proptest! {
         match first {
             GateDecision::Forward(forwarded) => {
                 prop_assert_eq!(forwarded.hops.len(), 1);
-                prop_assert_eq!(forwarded.hops[0].relay.as_str(), gate.relay_id().as_str());
+                let relay_id = gate.relay_id();
+                prop_assert_eq!(forwarded.hops[0].relay.as_str(), relay_id.as_str());
                 let fwd_id = match forwarded.message_id() {
                     Ok(id) => id,
                     Err(err) => return Err(TestCaseError::fail(format!("fwd message_id failed: {err}"))),
@@ -177,7 +178,7 @@ proptest! {
 
         let mut frontier = AllowlistFrontier::new();
         frontier.allow("grp", &sample.envelope.origin);
-        let mut gate = RelayGate::with_dedupe_capacity(&relay_key, frontier, 4, cap);
+        let mut gate = RelayGate::with_dedupe_capacity(&relay_key, frontier, cap);
         prop_assert_eq!(gate.dedupe_capacity(), cap);
         prop_assert_eq!(gate.dedupe_remaining_capacity(), cap);
         prop_assert!(!gate.is_dedupe_full());
