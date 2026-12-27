@@ -1311,6 +1311,20 @@ export async function storeResponse(request, storage, actor, assets, bucket, opt
         if (typeof options?.waitUntil === "function") options.waitUntil(refreshTask);
       }
       const reqUrl = new URL(request.url);
+      if (reqUrl.searchParams.has("page")) {
+        check(options.privatePages === true && !actor.guest, "Catalog paging is unavailable.", 403);
+        const params = reqUrl.searchParams;
+        const keys = new Set(["page", "q", "category", "genre", "cursor", "limit"]);
+        check(params.get("page") === "1" && [...params.keys()].every(key =>
+          keys.has(key) && params.getAll(key).length === 1), "Invalid catalog page.");
+        const query = Object.fromEntries(params);
+        if (params.has("limit")) {
+          check(/^[1-9][0-9]?$/.test(query.limit), "Invalid catalog page limit.");
+          query.limit = Number(query.limit);
+        }
+        const page = storage.transactionSync(() => catalog.page(actor, query, nowFn()));
+        return Response.json({ ...page, maxPackageBytes: bucket ? MAX_PACKAGE : 1048576 }, {headers});
+      }
       if (reqUrl.searchParams.get("discovery") === "1") {
         const host = reqUrl.searchParams.get("host");
         const snapshot = catalog.read(actor);
