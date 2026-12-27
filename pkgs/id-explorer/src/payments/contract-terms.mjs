@@ -61,7 +61,7 @@ function leaves(template) {
 }
 
 function legs(terms) {
-  return leaves(terms.template).flatMap(stage => stage.ops.map(op => ({ ...op, unit: terms.unit })));
+  return leaves(terms.template).flatMap(stage => stage.ops.map(op => ({ ...op, unit: op.unit ?? terms.unit })));
 }
 
 export function contractTerms(input, options = {}) {

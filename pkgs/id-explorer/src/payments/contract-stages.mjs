@@ -1,6 +1,6 @@
 // #32578. A step is the smallest scope that may actually settle. Nested
 // all-atomic scopes have no internal settlement or resumption boundary.
-import { bundleParts } from "./bundle-terms.mjs";
+import { cycleParts } from "./cycle-legs.mjs";
 import { contractConditions, evaluateContractConditions } from "./contract-conditions.mjs";
 import { isContractOrder } from "./contract-terms.mjs";
 import { graphId } from "./evidence.mjs";
@@ -46,7 +46,7 @@ function partition(template) {
   for (const step of steps) {
     // Apply the actual LedgerCore batch bound to each atomic submission,
     // even if a nested template puts a single leg in every leaf.
-    bundleParts(step.stages.flatMap(stage => stage.ops));
+    cycleParts(step.stages.flatMap(stage => stage.ops));
     freeze(step.stages);
     freeze(step);
   }
@@ -66,7 +66,7 @@ export function stageTemplate(template, options = {}) {
       if (!Object.hasOwn(item, "ops")) return unit(item, depth + 1);
       check(++leaves <= 64);
       const value = fields(item, ["ops", "conditions", "executors", "threshold"]);
-      const leaf = { ops: bundleParts(value.ops), conditions: contractConditions(value.conditions, options) };
+      const leaf = { ops: cycleParts(value.ops), conditions: contractConditions(value.conditions, options) };
       if (Object.hasOwn(value, "executors") || Object.hasOwn(value, "threshold")) {
         leaf.executors = list(value.executors, key => { check(publicKey(key)); return key; });
         leaf.threshold = value.threshold;
@@ -94,7 +94,7 @@ function prepareChecks(order, step, at, totals, rate) {
   function evaluate(index) {
     check(!closed && !failed && index === checks.length && index < step.stages.length);
     const leaf = step.stages[index];
-    const legs = leaf.ops.map(op => ({ ...op, unit }));
+    const legs = leaf.ops.map(op => ({ ...op, unit: op.unit ?? unit }));
     const state = { at, executors, totals: [...totals, ...staged], legs, rate };
     const global = evaluateContractConditions(order.terms.conditions, state);
     const local = evaluateContractConditions(leaf.conditions, state);
@@ -224,13 +224,17 @@ export class ContractStages {
       inputs: freeze({ at, attempt, position, path: failed ? stages[result.index].path : path,
         transaction: failed ? null : result.transaction, checks }),
     });
-    return this.#storage.transactionSync(() => {
+    const committed = this.#storage.transactionSync(() => {
       requireLedger(order.current() === true && result.current() === true, "stale-contract-order");
       if (!failed) this.#settle(order, result, state.staged);
       const head = order.commit(event);
       check(head && typeof head.then !== "function");
       return head;
     });
+    // A durable cross-unit decision is the settlement point. Finish
+    // delivery before the next stage can observe any account.
+    if (!failed && result.deliver) await result.deliver();
+    return committed;
   }
 
   async run(order, book) {
