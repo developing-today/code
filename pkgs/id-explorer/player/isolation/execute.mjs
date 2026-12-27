@@ -79,12 +79,15 @@ export async function execute({ bytes, seed, admission, actions, budget, replay 
 
   let intervals = [];
   function wants(app) {
-    const value = JSON.parse(app.wantsRaw());
+    const raw = app.wantsRaw();
+    let value;
+    try { value = JSON.parse(raw); } catch { throw new Refusal("wants"); }
+    check(value && typeof value === "object" && !Array.isArray(value), "wants");
     const { subscribe = [], requests = [] } = value;
     check(Array.isArray(subscribe) && Array.isArray(requests) &&
       subscribe.length <= 64 && requests.length <= 256, "wants");
     for (const name of subscribe) {
-      check(typeof name === "string" && /^time\.tick(:[1-9][0-9]{0,8})?$/.test(name) &&
+      check(typeof name === "string" && /^time\.tick:[1-9][0-9]{0,8}$/.test(name) &&
         allowed.has("time.tick"), "capability");
     }
     intervals = parseTickIntervals(value);
@@ -125,8 +128,8 @@ export async function execute({ bytes, seed, admission, actions, budget, replay 
     const { instance } = await WebAssembly.instantiate(code, {});
     ex = instance.exports;
     ex._id_fuel.value = BigInt(remaining);
-    progress(counters());
     check(ex.web_abi_version() === 1, "abi");
+    progress(counters());
     const app = new BoundedApp(ex, ex.web_init(seed), { seed, buildSha256: admission.buildSha256 });
     let pending = wants(app);
     for (const action of actions) {

@@ -4,6 +4,7 @@ import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { WebWasmApp } from "../../id/examples/roc-web-wasm/web/runtime.mjs";
 import { digest } from "../graph/pack.mjs";
+import { instrument } from "../player/isolation/instrument.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
@@ -26,10 +27,11 @@ async function fixture(bytes = original, overrides = {}) {
 }
 
 function host(workerData = {}, policy = {}) {
-  return {
+  const harness = {
     authority: key.publicKey, grants: new Set(["time.tick"]), status: () => "active",
     createWorker() {
       const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData });
+      harness.exitCode = new Promise(resolve => thread.once("exit", resolve));
       const adapter = { terminate: () => thread.terminate(), postMessage: (...args) => thread.postMessage(...args) };
       thread.on("message", data => adapter.onmessage({ data }));
       thread.on("error", err => adapter.onerror(err));
@@ -37,6 +39,7 @@ function host(workerData = {}, policy = {}) {
     },
     ...policy,
   };
+  return harness;
 }
 const refused = async (reason, input, policy = host()) => {
   const result = await runIsolated(input, policy);
@@ -89,12 +92,32 @@ test("oracle: only authority-signed exact builds with approved pins, status, eff
   assert.equal((await runIsolated(pinned, host({}, { pins: new Map([["priv", hash]]) }))).ok, true);
 });
 
+test("oracle: the compiler weight limit includes every generated control block", () => {
+  // 4096 declared i32 locals. Each nop ends a metered block, as does the final end.
+  const limit = Math.floor(12_000_000 / 4097);
+  const body = (nops, ...ops) => buildSyntheticRocWasmBytes({}, {
+    initBody: [1,0x80,0x20,0x7f, ...Array(nops).fill(1), ...ops, 0x41,1,0x0b],
+  });
+  for (const [blocks, ops] of [
+    [0, []],
+    [2, [0x41,0,0x41,0,0x41,0,0xfc,11,0]], // memory.fill
+    [3, [0x41,0,0x40,0,0x1a]], // memory.grow and drop
+  ]) {
+    const nops = limit - blocks - 1;
+    assert.doesNotThrow(() => instrument(body(nops, ...ops), 1));
+    assert.throws(() => instrument(body(nops + 1, ...ops), 1), { code: "size" });
+  }
+});
+
 test("oracle: guest loop pays each back edge and the watchdog works independently of fuel", async () => {
   // local decls, loop void, br 0, end, unreachable, end
   const spin = await fixture(buildSyntheticRocWasmBytes({}, { initBody: [0,3,0x40,0x0c,0,0x0b,0,0x0b] }));
   const gas = await refused("fuel", spin, host({}, { budget: { fuel: 1000 } }));
   assert.equal(gas.metering.fuel, 1000);
-  const timeout = await refused("time", spin, host({}, { budget: { timeMs: 100, fuel: 10_000_000_000 } }));
+  const live = host({}, { budget: { timeMs: 1200, fuel: 10_000_000_000 } });
+  const timeout = await refused("time", spin, live);
+  assert.ok(timeout.metering.fuel > 0, "guest ABI ran before the deadline");
+  assert.equal(await live.exitCode, 1, "watchdog terminated a running worker");
   assert.ok(timeout.metering.elapsedMs < 5000);
   const controller = new AbortController();
   controller.abort();
@@ -139,8 +162,20 @@ test("oracle: explicit graph.get, verified offline replay, no access via can-ask
     priv: { ...priv, askedFor: [{ ...scope, conditions: { maxBytes: 1 } }] },
   }), host({ blob }, { grants }));
   await refused("effects", input, host({ blob }, { grants, budget: { effects: 0 } }));
-  const hung = await refused("time", input, host({ hang: true }, { grants, budget: { timeMs: 1200 } }));
+  const live = host({ hang: true }, { grants, budget: { timeMs: 1200 } });
+  const hung = await refused("time", input, live);
   assert.equal(hung.metering.effects, 1);
+  assert.equal(await live.exitCode, 1, "watchdog terminated pending I/O");
+});
+
+test("oracle: malformed wants and subscriptions are refused before execution continues", async () => {
+  for (const wants of ["{", "null", "[]", "1", "true", '"empty"', '{"subscribe":{}}', '{"requests":null}']) {
+    await refused("wants", await fixture(buildSyntheticRocWasmBytes({}, { wants })));
+  }
+  for (const name of ["time.tick", "time.tick:", "time.tick:0", "time.tick:-1"]) {
+    const wants = JSON.stringify({ subscribe: [name] });
+    await refused("capability", await fixture(buildSyntheticRocWasmBytes({}, { wants })));
+  }
 });
 
 test("oracle: only a subscribed host tick can advance time and replay receives identical explicit inputs", async () => {

@@ -31,7 +31,7 @@ assert.ok(checklistRelease,"packaged Checklist release is present");
 
 const browser = await chromium.launch({executablePath:process.env.CHROME_BIN || "chromium"});
 try {
-  const page = await browser.newPage({viewport:{width:900,height:900}});
+  const page = await browser.newPage({viewport:{width:900,height:900},hasTouch:true});
   page.setDefaultTimeout(10000);
   const errors = [];
   page.on("pageerror",error=>errors.push(error.message));
