@@ -566,8 +566,12 @@ ch_parse = |game| {
             } else {
                 "p"
             }
-            hinted_c = phase_c == "p" and (List.get(parts, 8) ?? "") == "1"
-            hints_cap = if phase_c == "p" { round_c + 1 } else { round_c }
+            # A loss ends the current round without advancing it, so a hint
+            # paid for on that round remains part of the reachable state.
+            # Wins have advanced through all six rounds and have no current
+            # hint marker to preserve.
+            hinted_c = (phase_c == "p" or phase_c == "l") and (List.get(parts, 8) ?? "") == "1"
+            hints_cap = if phase_c == "w" { round_c } else { round_c + 1 }
             hints_raw = ch_clamp(ch_field_num(parts, 7), 0, hints_cap)
             hints_c = if hinted_c and hints_raw == 0 { 1 } else { hints_raw }
             streak_cap = if phase_c == "l" { 0 } else { round_c }
