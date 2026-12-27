@@ -46,6 +46,7 @@ fn insert(version: u64, at: u64, text: &str) -> Result<Vec<u8>> {
 
 struct Policy {
     cli: Option<PathBuf>,
+    creation: Option<Value>,
     live: AtomicBool,
     historical: AtomicBool,
     expire_during_fold: AtomicBool,
@@ -57,6 +58,7 @@ impl Policy {
     fn new(cli: Option<PathBuf>) -> Self {
         Self {
             cli,
+            creation: None,
             live: AtomicBool::new(true),
             historical: AtomicBool::new(true),
             expire_during_fold: AtomicBool::new(false),
@@ -115,7 +117,10 @@ impl GraphHost for Policy {
             return false;
         }
         match access {
-            Access::Create(pm) => *pm == initial(&d.mode),
+            Access::Create(pm) => self.creation.as_ref().map_or_else(
+                || *pm == initial(&d.mode),
+                |expected| expected == pm,
+            ),
             Access::Open(session, first, _) => session.host == hex(4) && first.head == d.origin,
             Access::Read(_, viewer) => *viewer == VIEWER,
             Access::Write(_, b) => {
@@ -352,5 +357,89 @@ fn mismatched_stored_checkpoint_or_session_is_not_served() -> Result<()> {
     let mut swapped = f.session.clone();
     swapped.host = hex(11);
     assert!(restore(swapped).is_err());
+    Ok(())
+}
+
+/// A real editor generates the initial PM node and the outbound wire frame.
+/// After Rust admission the same editor checks the signed bytes, its own view,
+/// the graph file identity and the returned checkpoint/hash agreement.
+#[tokio::test]
+#[ignore = "Fleet runs between the graph editor producer and consumer"]
+async fn editor_roundtrip() -> Result<()> {
+    use std::fs;
+
+    let paths = |name: &str| -> Result<PathBuf> {
+        let path = PathBuf::from(std::env::var_os(name).context("editor fixture path")?);
+        ensure!(path.is_absolute());
+        Ok(path)
+    };
+    let seed: Value = serde_json::from_slice(&fs::read(paths("ID_GRAPH_EDITOR_WRITE")?)?)?;
+    let frame: Vec<u8> = serde_json::from_value(seed["frame"].clone())?;
+    let d: Descriptor = serde_json::from_value(json!({
+        "schema": "id.collab.descriptor/v1",
+        "origin": hex(1),
+        "owner": seed["owner"],
+        "mode": seed["mode"],
+        "editor": seed["editor"],
+        "classification": seed["classification"]
+    }))?;
+    assert_eq!(d, Descriptor::new(&hex(1), "namespace", &graph(2), "rich", &graph(3), "private")?);
+    let opening = Session {
+        doc: d.id()?,
+        session: "fixture".to_owned(),
+        host: hex(4),
+        initial_head: d.origin.clone(),
+        initial_version: seed["initialVersion"].as_u64().context("editor version")?,
+    };
+    assert_eq!(opening.initial_version, 0);
+    let mut policy = Policy::new(Some(paths("ID_PM_FOLD_CLI")?));
+    policy.creation = Some(seed["pm"].clone());
+    let host: Arc<dyn GraphHost> = Arc::new(policy);
+    let dir = tempfile::tempdir()?;
+    let log = Arc::new(DocumentLog::open(dir.path().join("editor.redb"))?);
+    let origin = GraphDocument::create(
+        Arc::clone(&log), Arc::clone(&host), d.clone(), &seed["pm"],
+    )?;
+    let doc = GraphDocument::open(
+        Arc::clone(&log), host, opening.clone(), &origin.head, "private",
+    )?;
+    let (start, mut reader) = doc.subscribe(VIEWER)?;
+    assert_eq!(start.pm, seed["pm"]);
+    let signed = log.sign(&opening, &key(10), &graph(5), &frame)?;
+    let batch = doc.accept(&signed)?;
+    assert_eq!(batch.author, author(10));
+    let sent = tokio::time::timeout(std::time::Duration::from_secs(1), reader.recv()).await??;
+    assert_eq!(sent.signed, signed);
+    assert_eq!(sent.batch, batch);
+    let (view, _) = doc.subscribe(VIEWER)?;
+    assert_ne!(view.pm, start.pm);
+    let saved = doc.checkpoint(&origin.head, &hex(6), &snapshot_id(&view.pm)?)?;
+
+    // Export only after a fresh durable signature, authorization and hash read.
+    let history = log.batches(&opening, "private")?;
+    assert_eq!(history.len(), 1);
+    let (record, stored) = &history[0];
+    ensure!(doc.host.authorize(&d, Access::Replay(&opening, record)));
+    assert_eq!(*record, batch);
+    assert_eq!(*stored, signed);
+    assert_eq!(saved.through, Some(record.through()));
+    let (checkpoint, bytes) = log.latest(&opening.doc, "private")?;
+    assert_eq!(checkpoint, saved);
+    assert_eq!(bytes, snapshot_bytes(&view.pm)?);
+    let result = json!({
+        "descriptor":log.descriptor(&opening.doc, "private")?,
+        "initial":origin,
+        "opening":{
+            "session":opening.session, "host":opening.host,
+            "initialHead":opening.initial_head, "initialVersion":opening.initial_version
+        },
+        "batch":record,
+        "header":stored.header,
+        "frame":stored.frame,
+        "checkpoint":checkpoint,
+        "pm":view.pm
+    });
+    let out = fs::File::create_new(paths("ID_GRAPH_EDITOR_READ")?)?;
+    serde_json::to_writer(out, &result)?;
     Ok(())
 }
