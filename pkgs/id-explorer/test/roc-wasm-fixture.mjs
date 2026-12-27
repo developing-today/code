@@ -84,8 +84,8 @@ const store8At = (ptrOps, valOps) => [...ptrOps, ...valOps, OP.i32_store8, 0x00,
 // 256..512: error diag
 // 1024..2047: dynamic output buffer
 // 4096..: bump allocator
-export function buildSyntheticRocWasmBytes(extraRecords = {}) {
-  const wantsStr = '{"subscribe":["time.tick:50"]}';
+export function buildSyntheticRocWasmBytes(extraRecords = {}, fixture = {}) {
+  const wantsStr = fixture.wants ?? '{"subscribe":["time.tick:50"]}';
   const viewPrefix = '{"kind":"text","text":"acc=';
   const viewMid = ' steps=';
   const viewSuffix = '"}';
@@ -200,7 +200,7 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}) {
   void fnWriteU32;
 
   // 2: web_abi_version() -> 1
-  const fnAbiVersion = [...locals(0), ...i32c(1), OP.end];
+  const fnAbiVersion = [...locals(0), ...i32c(fixture.version ?? 1), OP.end];
 
   // 3: web_alloc(len=0) -> ptr
   const fnAlloc = [
@@ -484,7 +484,7 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}) {
     fnAbiVersion,
     fnAlloc,
     fnFree,
-    fnInit,
+    fixture.initBody ?? fnInit,
     fnUpdate,
     fnView,
     fnLayout,
@@ -534,6 +534,7 @@ export function buildSyntheticRocWasmBytes(extraRecords = {}) {
   return new Uint8Array([
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
     ...typeSec,
+    ...(fixture.importTable ? section(2, [1, 1, 97, 1, 98, 1, 0x70, 0, 1]) : []),
     ...funcSec,
     ...memSec,
     ...exportSec,
