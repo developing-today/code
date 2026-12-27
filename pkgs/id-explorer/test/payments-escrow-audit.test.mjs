@@ -9,6 +9,7 @@ import { receiptPolicy } from "../src/payments/evidence.mjs";
 import { MarketEntitlements } from "../src/payments/market-entitlements.mjs";
 import { MarketListings } from "../src/payments/market-listings.mjs";
 import { MarketOrders } from "../src/payments/market-orders.mjs";
+import { verifyProvisionalPolicy } from "../src/payments/provisional-policy.mjs";
 import { createRecording, recordingObject } from "../src/payments/recording.mjs";
 import { commitment, sign } from "../src/payments/signing.mjs";
 import { catalogDb } from "./catalog-db.mjs";
@@ -20,7 +21,7 @@ const signed = async (who, domain, record) => ({ record, signature: await sign(w
 
 // Independently construct signed vectors, including a self-consistent bad
 // checkpoint or misdirected payout. Authenticity alone cannot prove the sum.
-async function history() {
+async function history({ purchases = false } = {}) {
   const [operator, authority, buyer, seller] = await Promise.all(Array.from({ length: 4 }, signer));
   const journal = [], recordings = [], checkpoints = new Map(), receipts = new Map();
   const clock = { at: Date.now() };
@@ -29,7 +30,8 @@ async function history() {
   async function post(ops, signer, lines, fields = {}, poolOverride) {
     const actor = { mode: "direct", signer: signer.id, principal: signer.id };
     const at = now(), common = { unit, authority: authority.id, at };
-    const request = await proposal(unit, "tx-" + journal.length, ops.map(op => ({ ...op, actor })), [signer]);
+    const request = await proposal(unit, "tx-" + journal.length, ops.map(op => ({ ...op, actor })), [signer],
+      { valid_until: at + 300_000 });
     const { intent } = request, intent_hash = commitment("intent", intent);
     const tx_id = commitment("transaction", { unit, caller: intent.caller,
       nonce: intent.idempotency_key, intentHash: intent_hash });
@@ -70,10 +72,23 @@ async function history() {
       contests: [], appeals: [], reversed_by: null });
     return { tx_id, index: 0, unit, leg: entry.record.legs[0] };
   }
-  const input = () => ({ journal, recordings, checkpoint, unit, operator: operator.id, authority: authority.id,
+  let provisional;
+  const input = () => ({ journal, recordings, checkpoint, unit, provisional, operator: operator.id, authority: authority.id,
     resolve: name => checkpoints.get(name), lookup: (name, tx) => name === unit ? receipts.get(tx) : null });
-  await post([{ kind: "issuance", from: "issuance", to: buyer.id, amount: "500" }], operator,
-    [["issuance", -500], [buyer.id, 500]]);
+  if (purchases) {
+    const pin = { namespace: id("root"), owner: operator.id, provisional: unit, currency: "main" };
+    const terms = { ...pin, label: "Pending", currencyLabel: "Main", transferable: false,
+      trusted: [{ recipient: seller.id, purposes: ["gear"] }], windows: { steam: 86_400_000 } };
+    provisional = { policy: await verifyProvisionalPolicy(await signed(operator, "provisional-policy", terms), pin) };
+    for (const purchase_id of [id("one"), id("two")]) {
+      await post([{ kind: "purchase-issuance", from: "issuance", to: buyer.id, amount: "250",
+        purchase_id, method: "steam", policy_id: provisional.policy.id }], operator,
+      [["issuance", -250], [buyer.id, 250]]);
+    }
+  } else {
+    await post([{ kind: "issuance", from: "issuance", to: buyer.id, amount: "500" }], operator,
+      [["issuance", -500], [buyer.id, 500]]);
+  }
   return { post, input, operator, authority, buyer, seller, now, clock };
 }
 
@@ -273,4 +288,53 @@ test("a fee cannot be charged a second time after the first milestone", async t 
   await pay("first", 40, 4);
   await pay("last", 60, 4);
   await assert.rejects(escrowAudit(input()));
+});
+
+// The authority signs every variant. A refund is admissible only if the
+// published prefix itself proves this purchase's exact outstanding share.
+async function returned({ changes = {}, amount = 100, elapsed = 0 } = {}) {
+  const { post, input, buyer, seller, operator, clock } = await history({ purchases: true });
+  const market = { order: id("order"), listing: id("listing"), buyer: buyer.id, seller: seller.id,
+    amount: "100", fee: "0", fees: { bps: 0, flat: "0" }, purpose: "gear" };
+  const terms = id("terms"), agreement = commitment("escrow-agreement", { order: market.order, terms });
+  const hold_id = "escrow-" + agreement.split(".").at(-1);
+  const escrow = { agreement, hold_id, terms, expires: clock.at + 172_800_000, on_expiry: "release",
+    reason: null, evidence: null, milestone: null };
+  const details = { market, currency_id: id("currency"), escrow };
+  const link = { order_id: market.order, listing_id: market.listing, hold_id, from: buyer.id };
+  await post([{ ...link, kind: "hold", to: seller.id, amount: market.amount, custodian: "escrow",
+    conditions: agreement, expires: escrow.expires, on_expiry: escrow.on_expiry }], buyer,
+  [[buyer.id, -100], ["escrow", 100, "held"]], details);
+  const { checkpoint, recordings } = input();
+  const refund = { ...escrow, reason: "purchase-reversal", milestone: "order-return", evidence: recordings[0].id,
+    exposure: "50", purchase_id: id("one"), checkpoint: checkpoint.binding.target, ...changes };
+  clock.at += elapsed;
+  await post([{ ...link, kind: "refund", to: buyer.id, amount: String(amount), fee: "0" }], operator,
+    [["escrow", -amount, "held"], [buyer.id, amount]], { ...details, escrow: refund });
+  return { options: input(), refund, hold_id };
+}
+
+test("a return links the complete refunded principal to one smaller purchase exposure at its exact head", async () => {
+  const { options, refund, hold_id } = await returned();
+  const audit = await escrowAudit(options);
+  const entry = audit.hold(hold_id).entries.at(-1);
+  assert.equal(audit.pooled, "0");
+  assert.equal(entry.amount, "100");
+  assert.equal(entry.exposure, "50");
+  assert.equal(entry.purchase_id, refund.purchase_id);
+  assert.equal(entry.evidence, refund.evidence);
+  assert.equal(entry.checkpoint, refund.checkpoint);
+  await assert.rejects(escrowAudit({ ...options, provisional: undefined }));
+  await assert.rejects(escrowAudit({ ...options, provisional: { policy: { ...options.provisional.policy } } }));
+});
+
+test("a signed return cannot change source, exposure, prefix, deadline or leave a funded remainder", async () => {
+  for (const variant of [
+    { changes: { purchase_id: id("two") } }, { changes: { evidence: id("fake") } },
+    { changes: { exposure: "49" } }, { changes: { checkpoint: id("stale") } },
+    { changes: { milestone: "first" } }, { amount: 50 }, { elapsed: 86_400_000 },
+  ]) {
+    const { options } = await returned(variant);
+    await assert.rejects(escrowAudit(options));
+  }
 });

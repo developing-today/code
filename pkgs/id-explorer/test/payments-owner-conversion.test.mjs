@@ -170,7 +170,7 @@ async function fixture(t) {
         paid.from === owner.id && paid.to === buyer.id && paid.amount === leg.amount;
     };
   }
-  return { owner, buyer, ledger, currency, exchange, decisions, desk, registry, admit, signed,
+  return { owner, buyer, ledger, currency, exchange, decisions, desk, registry, admit, signed, service,
     trace, confirm, reverse, deadline: offset => { now = issued.at + windowMs + offset; } };
 }
 
@@ -266,4 +266,18 @@ test("oracle: the signed owner exchange requires a current trace, paired holds a
     assert.equal((await book.account("escrow")).held, "0");
     assert.equal((await book.account("revoked")).available, sink);
   }
+});
+
+test("#32915 a provider stop beats the owner's exchange after the method window", async t => {
+  const { ledger, currency, exchange, deadline, trace, signed, admit, service, buyer } = await fixture(t);
+  await trace();
+  deadline(1);
+  const order = await admit(await signed("after-window"));
+  let pinned;
+  service.exchangeable = id => { pinned = id; return false; };
+  await assert.rejects(exchange.prepare(order, "take"));
+  assert.equal(pinned, purchase_id);
+  assert.equal((await ledger.account(buyer.id)).available, amount);
+  assert.equal((await ledger.account("escrow")).held, "0");
+  assert.equal((await currency.account("issuance")).available, "0");
 });

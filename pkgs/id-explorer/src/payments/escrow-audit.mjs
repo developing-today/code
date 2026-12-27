@@ -1,9 +1,11 @@
 // #32540. A checkpoint pins the complete journal prefix, including non-
 // marketplace reservations sharing this pool. Replay the authority's signed
 // postings separately from the hold lifecycle in the published graph legs.
+import { descriptor, digest } from "../../graph/pack.mjs";
 import { graphId } from "./evidence.mjs";
-import { checkedRecord, verifyPrefix } from "./issuance-trace.mjs";
-import { commitment } from "./signing.mjs";
+import { checkedRecord, createIssuanceReplay, verifyPrefix } from "./issuance-trace.mjs";
+import { isProvisionalPolicy, provisionalWindow } from "./provisional-policy.mjs";
+import { commitment, verifies } from "./signing.mjs";
 import { amountOf, identifier, publicKey, requireLedger } from "./stage.mjs";
 
 const audits = new WeakSet();
@@ -11,7 +13,8 @@ export const isEscrowAudit = value => audits.has(value);
 const check = ok => requireLedger(ok, "inconsistent-escrow-evidence");
 const same = (a, b) => commitment("escrow-field", a) === commitment("escrow-field", b);
 const actions = new Set(["hold", "release", "refund"]);
-const reasons = new Set(["voluntary", "delivery", "confirmation", "timeout", "non-delivery", "expiry", "decision"]);
+const reasons = new Set(["voluntary", "delivery", "confirmation", "timeout", "non-delivery", "expiry", "decision",
+  "purchase-reversal"]);
 const min = (a, b) => a < b ? a : b;
 
 function due(market, paid) {
@@ -27,6 +30,8 @@ function conditions(leg, result, operator) {
       !/^escrow-[a-f0-9]{64}$/.test(leg.hold_id));
     return null;
   }
+  if (escrow.reason !== "purchase-reversal")
+    check(["purchase_id", "exposure", "checkpoint", "reversal_at"].every(key => !Object.hasOwn(escrow, key)));
   const { order, listing, buyer, seller, amount, fee } = market;
   const { terms, agreement, expires, on_expiry, hold_id, evidence, reason, milestone } = escrow;
   check(graphId(terms) && graphId(order) && graphId(currency_id) && order === leg.order_id &&
@@ -109,8 +114,14 @@ function replay() {
             row.expires === agreement.expires && row.on_expiry === agreement.on_expiry);
           const { reason, milestone, evidence } = result.escrow;
           const previous = row.entries.at(-1);
-          if (previous.reason === "decision") check(reason === "decision" && evidence === previous.evidence);
-          if (row.entries.some(item => item.milestone === milestone)) {
+          if (reason === "purchase-reversal") {
+            // A provider return cancels the entire undelivered remainder,
+            // including any ordinary milestone also named "order-return".
+            check(kind === "refund" && milestone === "order-return" && row.remaining === n && !fee);
+          } else if (previous.reason === "decision") {
+            check(reason === "decision" && evidence === previous.evidence);
+          }
+          if (reason !== "purchase-reversal" && row.entries.some(item => item.milestone === milestone)) {
             // A case may split one milestone into consecutive release
             // and refund postings, both referencing the same decision.
             check(previous.milestone === milestone && previous.kind === "release" &&
@@ -140,8 +151,10 @@ function replay() {
         if (!row.remaining) row.settlement = tx_id;
       }
       const { reason = null, evidence = null, milestone = null } = result.escrow ?? {};
+      const { purchase_id, exposure, checkpoint } = result.escrow ?? {};
       row.entries.push(Object.freeze({ kind, tx_id, at, digest, recording: id,
-        amount: leg.amount, fee: String(fee), reason, evidence, milestone }));
+        amount: leg.amount, fee: String(fee), reason, evidence, milestone,
+        ...(reason === "purchase-reversal" && { purchase_id, exposure, checkpoint }) }));
     }
     check(cursor === lines.length);
   }
@@ -167,6 +180,59 @@ function replay() {
   return { append, finish };
 }
 
+// #32905. The refund must bind the exact signed head immediately before
+// its proposal. verifyPrefix already authenticated each journal hash.
+// Check this earlier namespace binding against that same chain without
+// re-verifying the entire log for every purchase return.
+async function returnHead({ unit, operator, authority, resolve, journal, checkpoint }, { record, result }) {
+  const count = record.settlement.seq - 3;
+  const proposal = journal[count]?.record, authorization = journal[count + 1]?.record;
+  check(count > 0 && proposal?.state === "proposed" && authorization?.state === "authorized" &&
+    proposal.tx_id === record.tx_id && authorization.tx_id === record.tx_id &&
+    proposal.detail.intent_hash === result.intent_hash);
+  const name = "u-" + operator + "/ledger/" + commitment("unit", unit).split(".").at(-1) + "/" + count;
+  const { binding, record: prior, signature } = structuredClone(await resolve(name));
+  check(binding.name === name && binding.namespaceId === checkpoint.binding.namespaceId &&
+    binding.claimId === checkpoint.binding.claimId && binding.target === result.escrow.checkpoint &&
+    prior.unit === unit && prior.operator === operator && prior.authority === authority &&
+    prior.count === count && prior.tip === journal[count - 1].hash &&
+    await verifies(authority, signature, "checkpoint", prior));
+  const bytes = new TextEncoder().encode(JSON.stringify({ record: prior, signature }));
+  check(binding.target === descriptor({ kind: "file", format: "record", label: "id.ledger/checkpoint/v1",
+    hash: digest(bytes), size: bytes.length, sources: [] }));
+  return prior;
+}
+
+// Replay fungible attribution only in prefixes that actually contain a
+// return. This arithmetic has no authority to authorize a new revocation.
+// Entitlements cannot influence a hold's allocation and may themselves
+// depend on this audit, so do not resolve them here.
+async function verifyReturns(trust, entries, provisional) {
+  const { policy, treasury, exchange } = provisional ?? {};
+  let replay, cursor = 0;
+  for (const [index, entry] of entries.entries()) {
+    const { result } = entry;
+    if (result.escrow?.reason !== "purchase-reversal") continue;
+    check(isProvisionalPolicy(policy) && policy.provisional === trust.unit && policy.owner === trust.operator &&
+      policy.namespace === trust.checkpoint.binding.namespaceId);
+    const head = await returnHead(trust, entry);
+    replay ??= createIssuanceReplay(trust.unit, policy.currency, () => [], exchange, treasury);
+    while (cursor < index) await replay.apply(entries[cursor++]);
+    replay.reconcile(head);
+    const { purchase_id, evidence, exposure, hold_id } = result.escrow;
+    const origin = replay.byPurchase(purchase_id);
+    const { reversal_at = result.at } = result.escrow;
+    check(graphId(purchase_id) && origin?.recording === evidence && origin.policy_id === policy.id &&
+      reversal_at <= result.at && provisionalWindow(policy, origin.method, origin.at, reversal_at).reversible);
+    if (result.escrow.reversal_at !== undefined && provisional.reversalTime)
+      check(provisional.reversalTime(purchase_id, evidence) === reversal_at);
+    const plan = replay.plan(purchase_id);
+    const held = plan.held.find(row => row.hold_id === hold_id);
+    check(plan.exchanged === "0" && held?.account === result.market.buyer &&
+      held.amount === exposure && amountOf(exposure) <= amountOf(entry.record.legs[0].amount));
+  }
+}
+
 // As for #32556 the caller anchors the operator namespace and resolves
 // signed graph files and receipts. This is a historical proof of one exact
 // head. A service making a new spend must still check its live sequencer.
@@ -182,8 +248,13 @@ export async function escrowAudit(options) {
   const settled = await verifyPrefix(trust);
   const objects = new Map(recordings.map(object => [object.id, object]));
   check(settled.size === recordings.length && objects.size === settled.size);
-  const ledger = replay();
-  for (const event of settled.values()) ledger.append(await checkedRecord(trust, event, objects));
+  const ledger = replay(), entries = [];
+  for (const event of settled.values()) {
+    const entry = await checkedRecord(trust, event, objects);
+    ledger.append(entry);
+    entries.push(entry);
+  }
+  await verifyReturns(trust, entries, options.provisional);
   const { tip, count } = checkpoint.record;
   const audit = Object.freeze({ unit, operator, authority, tip, count, checkpoint: checkpoint.binding.target,
     ...ledger.finish(checkpoint) });

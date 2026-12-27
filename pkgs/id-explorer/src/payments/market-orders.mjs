@@ -91,7 +91,7 @@ function advance(order, id, record, operator) {
       if (instant) check(order.delivery && evidence === funding);
       return { ...next, state: "completed", settlement: evidence, resume: null };
     case "dispute":
-      check(party && ["funded", "delivered", "completed"].includes(state));
+      check((party || (admin && !instant)) && ["funded", "delivered", "completed"].includes(state));
       return { ...next, state: "disputed", dispute: evidence, resume: state };
     case "dismiss":
       check(state === "disputed" && admin);

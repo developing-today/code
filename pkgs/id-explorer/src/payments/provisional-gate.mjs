@@ -66,7 +66,7 @@ export function provisionalAdmission(ledger, policy, intent, ticket, market) {
     }
     if (intent.ops.some(op => op.kind === "revocation")) {
       const result = reversalPlan(ledger, policy, intent, service);
-      check(!trustedIndex || trustedIndex === service.trace);
+      check(!trustedIndex || (trustedIndex === service.trace && plan.reversal_at === result.reversal_at));
       trustedIndex = service.trace;
       plan = result;
       return;
