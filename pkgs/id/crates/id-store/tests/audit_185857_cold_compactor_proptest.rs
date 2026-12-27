@@ -32,6 +32,7 @@ fn arb_valid_config() -> impl Strategy<Value = CompactionConfig> {
     (MIN_SEGMENT_BYTES..=MIN_SEGMENT_BYTES * 8).prop_flat_map(|target| {
         (target..=MAX_SEGMENT_BYTES.min(target.saturating_mul(4))).prop_map(move |max_bytes| {
             CompactionConfig {
+                min_bytes: MIN_SEGMENT_BYTES,
                 target_bytes: target,
                 max_bytes,
             }
@@ -164,15 +165,17 @@ proptest! {
 
     #[test]
     fn compaction_config_validity_matches_bounds(
+        min_bytes in 0u64..=(MAX_SEGMENT_BYTES.saturating_add(4096)),
         target_bytes in 0u64..=(MAX_SEGMENT_BYTES.saturating_add(4096)),
         max_bytes in 0u64..=(MAX_SEGMENT_BYTES.saturating_add(4096)),
     ) {
         let cfg = CompactionConfig {
+            min_bytes,
             target_bytes,
             max_bytes,
         };
-        let expected = target_bytes >= MIN_SEGMENT_BYTES
-            && max_bytes <= MAX_SEGMENT_BYTES
+        let expected = min_bytes > 0
+            && min_bytes <= target_bytes
             && target_bytes <= max_bytes;
         prop_assert_eq!(cfg.is_valid(), expected);
     }
@@ -188,7 +191,7 @@ proptest! {
         let plan_rev = plan(&reversed, &config);
 
         prop_assert_eq!(plan_fwd.manifest_digest(), plan_rev.manifest_digest());
-        prop_assert_eq!(plan_fwd.conflicts, plan_rev.conflicts);
+        prop_assert_eq!(&plan_fwd.conflicts, &plan_rev.conflicts);
         prop_assert_eq!(plan_fwd.duplicates_dropped, plan_rev.duplicates_dropped);
         prop_assert_eq!(plan_fwd.segments.len(), plan_rev.segments.len());
 
@@ -246,7 +249,7 @@ proptest! {
         let dup_plan = plan(&doubled, &config);
 
         prop_assert_eq!(base.manifest_digest(), dup_plan.manifest_digest());
-        prop_assert_eq!(base.segments, dup_plan.segments);
+        prop_assert_eq!(&base.segments, &dup_plan.segments);
         prop_assert!(!dup_plan.has_conflicts());
         prop_assert_eq!(dup_plan.duplicates_dropped, unique_events.len() as u64);
     }
@@ -256,6 +259,7 @@ proptest! {
         events in prop::collection::vec(arb_event(), 0..16),
     ) {
         let invalid = CompactionConfig {
+            min_bytes: MIN_SEGMENT_BYTES,
             target_bytes: MIN_SEGMENT_BYTES.saturating_sub(1),
             max_bytes: MAX_SEGMENT_BYTES,
         };

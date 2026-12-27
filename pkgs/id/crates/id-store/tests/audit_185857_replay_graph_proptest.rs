@@ -61,14 +61,19 @@ proptest! {
         prop_assert_eq!(ev1.size, payload.len());
         prop_assert!(graph.contains(&ev1.id).expect("contains"));
 
-        // Second identical put must be idempotent.
+        // Second identical put must be idempotent. `Evidence` has no
+        // `PartialEq` in the current production API, so compare field-wise.
         let ev2 = graph.put(&payload, None).expect("idempotent put");
-        prop_assert_eq!(ev2, ev1);
+        prop_assert_eq!(&ev2.id, &ev1.id);
+        prop_assert_eq!(ev2.trust, ev1.trust);
+        prop_assert_eq!(ev2.size, ev1.size);
 
         // Quarantined by default unless include_untrusted is true.
         prop_assert!(graph.get(&ev1.id, false).is_err());
         let (fetched_ev, fetched_bytes) = graph.get(&ev1.id, true).expect("get untrusted");
-        prop_assert_eq!(fetched_ev, ev1);
+        prop_assert_eq!(&fetched_ev.id, &ev1.id);
+        prop_assert_eq!(fetched_ev.trust, ev1.trust);
+        prop_assert_eq!(fetched_ev.size, ev1.size);
         prop_assert_eq!(fetched_bytes, payload);
 
         // Trusted listing excludes unsigned; untrusted listing includes it.
@@ -80,7 +85,9 @@ proptest! {
         let reopened = ReplayGraph::open(&db_path, &[]).expect("reopen replay graph");
         prop_assert!(reopened.contains(&ev1.id).expect("contains after reopen"));
         let (re_ev, re_bytes) = reopened.get(&ev1.id, true).expect("get after reopen");
-        prop_assert_eq!(re_ev, ev1);
+        prop_assert_eq!(&re_ev.id, &ev1.id);
+        prop_assert_eq!(re_ev.trust, ev1.trust);
+        prop_assert_eq!(re_ev.size, ev1.size);
         prop_assert_eq!(re_bytes, fetched_bytes);
     }
 

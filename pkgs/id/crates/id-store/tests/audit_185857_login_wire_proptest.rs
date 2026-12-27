@@ -35,9 +35,14 @@ fn arb_account() -> impl Strategy<Value = AuthAccount> {
 
 fn arb_purpose() -> impl Strategy<Value = ChallengePurpose> {
     prop_oneof![
-        Just(ChallengePurpose::Bind),
-        Just(ChallengePurpose::Rotate),
-        Just(ChallengePurpose::Recover),
+        Just(ChallengePurpose::LoginAcceptance),
+        Just(ChallengePurpose::PasswordReplacement),
+        any::<[u8; 32]>().prop_map(|seed| ChallengePurpose::DeviceEnrolment {
+            device_key: ed25519_dalek::SigningKey::from_bytes(&seed)
+                .verifying_key()
+                .to_bytes(),
+            scope: vec!["world:read".to_owned()],
+        }),
     ]
 }
 
@@ -85,7 +90,10 @@ proptest! {
         let (route, encoded) = encode_request(&request).expect("encode_request");
         prop_assert!(encoded.len() <= MAX_BODY_BYTES);
         let decoded = decode_request(route, &encoded).expect("decode_request");
-        prop_assert_eq!(&decoded, &request);
+        // `LoginRequest` has no `PartialEq` in the current production API;
+        // the derived `Debug` form is the value-equality oracle here, and
+        // the re-encode assertions below pin the wire identity.
+        prop_assert_eq!(format!("{:?}", decoded), format!("{:?}", request));
 
         let (route2, encoded2) = encode_request(&decoded).expect("re-encode");
         prop_assert_eq!(route2, route);
@@ -164,7 +172,12 @@ proptest! {
         prop_assert!(decode_request(LoginRoute::OidcLoginStart, &unknown_bytes).is_err());
         prop_assert!(decode_response(LoginRoute::OpaqueRegistrationFinish, &unknown_bytes).is_err());
 
-        let non_map = encode_canonical(&Value::Integer(n.into())).expect("canonical int");
+        let non_map_value = if n >= 0 {
+            Value::UInt(u64::try_from(n).unwrap())
+        } else {
+            Value::Int(n)
+        };
+        let non_map = encode_canonical(&non_map_value).expect("canonical int");
         prop_assert!(decode_request(LoginRoute::OidcLoginStart, &non_map).is_err());
         prop_assert!(decode_response(LoginRoute::OpaqueRegistrationFinish, &non_map).is_err());
     }
