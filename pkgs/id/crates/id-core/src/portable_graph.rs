@@ -352,6 +352,10 @@ mod tests {
     }
 
     #[test]
+    // Fixture bindings are named after the one-letter node labels they
+    // create (x, y) and the values built from them; longer names would
+    // obscure the fixture's shape.
+    #[allow(clippy::many_single_char_names)]
     fn reject_noncanonical_wire_forms() -> Result<()> {
         // Oracle: mutate a single required field, type, ordering or bound.
         let x = cid(b"x");

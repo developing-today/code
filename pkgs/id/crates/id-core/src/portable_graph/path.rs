@@ -254,6 +254,10 @@ mod tests {
     }
 
     #[test]
+    // Fixture bindings are named after the one-letter node labels they
+    // create (a, b) and the edges built from them; longer names would
+    // obscure the fixture's shape.
+    #[allow(clippy::many_single_char_names)]
     fn test_shared_link_is_not_a_cycle() -> Result<()> {
         // Oracle: one symmetric edge is one traversal. A different edge
         // back closes the cycle, and a self-loop then beats both.
@@ -280,6 +284,10 @@ mod tests {
     }
 
     #[test]
+    // Fixture bindings are named after the one-letter node labels they
+    // create (a, b, c) and the edges built from them; longer names
+    // would obscure the fixture's shape.
+    #[allow(clippy::many_single_char_names)]
     fn test_explicit_link_endpoints_and_provider_ties() -> Result<()> {
         // Oracle: the target is an edge ID. Its metadata and the attached
         // property give no shortcuts. Both length-two alternatives return
