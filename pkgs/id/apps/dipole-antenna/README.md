@@ -131,3 +131,9 @@ labels (`[Play]`, `[+]`), either case and aliases (`start`, `clue`,
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities & Wants (`WANTS_PROTOCOL.md`)**: `core/App.roc` exports the
+  8-field `program` record (`init`, `update`, `view`, `layout`, `records`,
+  `wants`, `snapshot`, `restore`) with `wants = |_model| "{}"` (lines 68,
+  136), matching `purity = "pure"` and `permissions = []` in `app.toml` per
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (verified by 64 inline `expect` tests in `core/App.roc`).
