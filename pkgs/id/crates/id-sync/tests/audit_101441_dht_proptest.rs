@@ -89,12 +89,12 @@ proptest! {
         extra_len in 65usize..=96usize,
         bad_char in prop_oneof![Just('A'), Just('Z'), Just('/'), Just(' '), Just('*'), Just('.'), Just(':')]
     ) {
-        prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err());
+        prop_assert!(validate(&format!("{bad_kind}:{name}")).is_err(), "bad kind must be rejected");
         prop_assert!(validate(&name).is_err());
-        prop_assert!(validate(&format!("{kind}:")).is_err());
+        prop_assert!(validate(&format!("{kind}:")).is_err(), "empty name must be rejected");
 
         let oversized = "a".repeat(extra_len);
-        prop_assert!(validate(&format!("{kind}:{oversized}")).is_err());
+        prop_assert!(validate(&format!("{kind}:{oversized}")).is_err(), "oversized name must be rejected");
 
         let with_bad_char = format!("{kind}:{name}{bad_char}");
         prop_assert!(validate(&with_bad_char).is_err());
