@@ -303,7 +303,7 @@ async function open(input, host, trusted) {
   }
   const release = Object.freeze({
     ...identity, route, namespace: slot.namespace, name: slot.name, version: event.version,
-    binding: slot.binding, manifest: slot.target, artifact, source,
+    binding: slot.binding, manifest: slot.target, artifact, source, compiledBytes: result.bytes.byteLength,
     sourceLabel: source ? "source" : "source not available", demos: Object.freeze(demos),
     signal, expires, current, disconnect,
     async readSource() {

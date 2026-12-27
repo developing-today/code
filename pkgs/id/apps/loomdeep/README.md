@@ -138,7 +138,7 @@ Build with `bash apps/loomdeep/realm/build.sh` in the same toolchain as the othe
 
 ## Classic game · first shift
 
-Open **Loomdeep** in ID Launchpad or Midway. The browser starts in a solo expedition. Press **Day** to watch workers A and B run the first and seventh instructions in the Moss row. Tap a cell and change it with **Op +** or **Op −**. Select **Run** to watch until the next spring. **Stop** interrupts a run. Save in the Midway bar before leaving.
+Open **Loomdeep** in ID Launchpad or Midway. The browser starts in a solo expedition (mode/T before day 1 switches to the 48-day arena duel). Press **Day** to watch workers A and B run the first and seventh instructions in the Moss row. Tap a cell and change it with **Op +** or **Op −**. Select **Run** to watch until the next spring. **Stop** interrupts a run. Save in the Midway bar before leaving.
 
 Try **Build**, **Keep** and **Raid** to change strategy. Send a whole 12-character program in the command field to replace your plan. For example, try `FMFMBJMGFMPJ`. Read it as two six-cell loops.
 

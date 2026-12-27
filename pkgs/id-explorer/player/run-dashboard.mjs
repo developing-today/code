@@ -1,5 +1,7 @@
 // Host-only view over createRunMeter.report handles. Never pass a guest,
 // a receipt stream or a cross-principal index to this surface.
+import { checkedReleaseSizes } from "./release-sizes.mjs";
+
 const mounted = new WeakMap();
 const caches = { cold: "Cold", warm: "Warm", unknown: "Unknown" };
 const passes = { all: "All runs", run: "Demo", reload: "Restore", replay: "Replay" };
@@ -152,6 +154,16 @@ export function showRunDashboard(region, options) {
     add(add(view, "p", "Build "), "code", buildSha256);
     add(view, "p", "Each meter covers the last " + number(windowMs) + " ms. " +
       "Percentiles need 2 samples for p50, 10 for p90 and 100 for p99.", "run-note");
+    if (options.sizes !== undefined) {
+      const sizes = checkedReleaseSizes(options.sizes, appId, buildSha256);
+      const row = table(view, "Release sizes", ["Artifact", "Bytes"]);
+      row(sizes.sourceFiles === null ? "App source" : "App source (" + number(sizes.sourceFiles) +
+        (sizes.sourceFiles === 1 ? " file)" : " files)"), [number(sizes.sourceBytes)]);
+      row("Compiled Wasm", [number(sizes.compiledBytes)]);
+      row("Gzip of Wasm", [number(sizes.gzipBytes)]);
+      add(view, "p", "Gzip measures the module alone. Observed transfers below include only the bytes recorded " +
+        "by this host for each variant and cache state.", "run-note");
+    }
     overview = add(view, "div");
     const filters = add(view, "fieldset");
     add(filters, "legend", "Inspect a run group");
