@@ -21,7 +21,7 @@ Every guest provides eight functions. The platform `requires` block in `examples
 - `snapshot : model -> Str` — the state as text, for journal checkpoints.
 - `restore : Str -> model` — the inverse of `snapshot`.
 
-`update` and `view` are pure. The platform requires no `Task`. An app provides all eight; an app that does not use a function provides it as a stub. The platform exposes nine pure-Roc modules to apps: `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui` and `Line`.
+`update` and `view` are pure. The platform requires no `Task`. An app targeting `examples/roc-world/platform.roc` provides all eight (stubbing any it does not use), and the platform exposes nine pure-Roc modules: `Screen`, `Key`, `RocJson`, `RocGrid`, `RocCap`, `RocText`, `Term`, `Ui` and `Line`. Capability-free `wasm32` worlds may instead target the sibling `examples/roc-world/platform-pure.roc`, which requires seven functions (omitting `wants`), exposes the eight non-capability modules (omitting `RocCap`), and exports 15 `plaza_*` symbols (omitting the optional `plaza_wants` export).
 
 ## Plaza ABI v1: the host/guest boundary
 

@@ -67,3 +67,10 @@ reports gates, charges, impacts and rival danger. Gate pay escalates
 50->100 by sector, wins/losses grade S/A/B/C/D/E (header + `records`),
 [Hint] gives the exact next move, and skill can still be changed after
 free pre-race shifts. The `CR1` snapshot format is unchanged.
+
+## Scheduled CI & Fleet Registry
+
+Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `10`–`360` min).
