@@ -46,6 +46,7 @@ export async function verifyPrimaryClaim(claim, trustedHome) {
 export class NamespaceAuthority {
   constructor(storage) {
     this.sql = (query, ...args) => storage.sql.exec(query, ...args).toArray();
+    this.atomic = fn => storage.transactionSync(fn);
     this.sql(`CREATE TABLE IF NOT EXISTS namespace_signer(
       slot INTEGER PRIMARY KEY CHECK(slot=1), home TEXT NOT NULL, secret BLOB NOT NULL)`);
     this.sql(`CREATE TABLE IF NOT EXISTS primary_namespaces(
@@ -77,22 +78,44 @@ export class NamespaceAuthority {
     return { home: saved.home, key };
   }
 
+  async #prepare(actor) {
+    if (!validPersonID(actor)) throw new Error("Invalid account");
+    const { home, key } = await this.#signer();
+    const event = primaryEvent(home, actor, Date.now());
+    const signature = hex(await crypto.subtle.sign("Ed25519", key, signedBytes(event)));
+    const receipt = { algorithm: "Ed25519", issuer: home, signature };
+    const claim = { schema: "id.namespace.provenance/v1", event, receipt };
+    if (!await verifyPrimaryClaim(claim, home)) throw new Error("Invalid namespace signer");
+    return { home, values: [actor, event.namespace, primaryGenesis(home, actor).bytes.buffer,
+      graphRecord(claim).id, JSON.stringify(claim)] };
+  }
+
+  #insert({ home, values }) {
+    if (this.sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home !== home)
+      throw new Error("Invalid namespace signer");
+    return this.sql(`INSERT INTO primary_namespaces VALUES(?,?,?,?,?)
+      ON CONFLICT(actor) DO NOTHING RETURNING actor`, ...values).length === 1;
+  }
+
+  // Sign outside SQLite. The synchronous binding callback uses this same
+  // catalog and returns the actual account, which can be a competing
+  // Google sign-in's winner. Never install the losing candidate's root.
+  async register(actor, bind) {
+    const prepared = await this.#prepare(actor);
+    return this.atomic(() => {
+      const publisher = bind(actor);
+      if (!validPersonID(publisher)) throw new Error("Invalid account binding");
+      if (publisher === actor && !this.#insert(prepared)) throw new Error("Account already enrolled");
+      return publisher;
+    });
+  }
+
   async primary(actor) {
     if (!validPersonID(actor)) throw new Error("Invalid account");
     const load = () => this.sql("SELECT * FROM primary_namespaces WHERE actor=?", actor)[0];
     let record = load();
     if (!record) {
-      const { home, key } = await this.#signer();
-      const event = primaryEvent(home, actor, Date.now());
-      const signature = hex(await crypto.subtle.sign("Ed25519", key, signedBytes(event)));
-      const receipt = { algorithm: "Ed25519", issuer: home, signature };
-      const claim = { schema: "id.namespace.provenance/v1", event, receipt };
-      // Detect a mismatched private key before inserting an immutable row.
-      if (!await verifyPrimaryClaim(claim, home) ||
-          this.sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home !== home)
-        throw new Error("Invalid namespace signer");
-      this.sql("INSERT OR IGNORE INTO primary_namespaces VALUES(?,?,?,?,?)",
-        actor, event.namespace, primaryGenesis(home, actor).bytes.buffer, graphRecord(claim).id, JSON.stringify(claim));
+      this.#insert(await this.#prepare(actor));
       record = load();
     }
     const home = this.sql("SELECT home FROM namespace_signer WHERE slot=1")[0]?.home;
