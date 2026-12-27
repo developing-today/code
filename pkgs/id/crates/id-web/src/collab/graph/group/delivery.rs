@@ -22,6 +22,9 @@ use serde_json::Value;
 
 use super::{GroupAuthority, grant_id};
 
+mod sign;
+pub use sign::Position;
+
 const DOMAIN: &str = "id.collab.dcgka/v1";
 const MAX_PACKET: usize = 8 * MAX_FRAME_BYTES;
 const MAX_MESSAGES: usize = 64;
@@ -59,6 +62,8 @@ impl GroupAuthority {
                 version: encryption::SCHEME_V1,
             });
         }
+        ensure!(classification != "sensitive" || audience.policy.scheme.is_some(),
+            "sensitive documents require an explicit encryption scheme");
         if audience.policy.scheme.is_some() {
             encryption::negotiate(&audience.policy)?;
         }
@@ -241,7 +246,8 @@ impl Packet {
                 ensure!(Envelope::application_bundle(messages, &actor), "invalid document bundle");
             }
             Body::Clear(frame) => {
-                ensure!(!require_encryption && self.batch.classification != "private", "plaintext denied");
+                ensure!(!require_encryption && matches!(self.batch.classification.as_str(), "public" | "internal"),
+                    "plaintext denied");
                 let signed = SignedBatch { header: self.header.clone(), frame: frame.clone() };
                 ensure!(signed.decode()?.0 == self.batch, "invalid clear body");
             }

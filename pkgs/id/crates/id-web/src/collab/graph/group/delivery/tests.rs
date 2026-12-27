@@ -6,22 +6,20 @@ use serde_json::json;
 use super::*;
 use super::super::tests::{check, group, key, projection, root, setup, signer};
 
-fn fixture() -> Result<(GroupAuthority, Session, tempfile::TempDir, DocumentLog)> {
+fn fixture() -> Result<(GroupAuthority, Session, tempfile::TempDir)> {
     let (gate, mut session) = setup()?;
     session.initial_head.clone_from(&gate.descriptor.origin);
     let dir = tempfile::tempdir()?;
     let log = DocumentLog::open(dir.path().join("group.redb"))?;
     let pm = json!({"type":"doc","content":[{"type":"paragraph"}]});
-    log.create(&gate.descriptor, &pm)?;
-    Ok((gate, session, dir, log))
+    assert!(log.create(&gate.descriptor, &pm).is_err());
+    Ok((gate, session, dir))
 }
 
-fn signed(log: &DocumentLog, session: &Session, authority: &str, writer: u8, base: u64) -> Result<SignedBatch> {
-    let author = p2panda_core::SigningKey::from_bytes(&[writer; 32]);
+fn frame(base: u64) -> Result<Vec<u8>> {
     let step = json!({"stepType":"replace","from":1,"to":1,
         "slice":{"content":[{"type":"text","text":"private document words"}]}});
-    let frame = rmp_serde::to_vec_named(&(1_u8, base, vec![step], 7_u64))?;
-    log.sign(session, &author, authority, &frame)
+    Ok(rmp_serde::to_vec_named(&(1_u8, base, vec![step], 7_u64))?)
 }
 
 fn devices(view: &GroupView, actors: &[u8]) -> Result<Vec<Cipher>> {
@@ -48,7 +46,7 @@ fn devices(view: &GroupView, actors: &[u8]) -> Result<Vec<Cipher>> {
 
 #[test]
 fn private_bodies_cross_an_opaque_relay_and_rekey_on_removal() -> Result<()> {
-    let (mut gate, session, dir, log) = fixture()?;
+    let (mut gate, session, dir) = fixture()?;
     let auth = gate.descriptor.owner.id.clone();
     let old = projection(&[])?;
     let scope = gate.delivery(&old, &session, &auth, 30, |_, tier| tier == "private")?;
@@ -56,25 +54,33 @@ fn private_bodies_cross_an_opaque_relay_and_rekey_on_removal() -> Result<()> {
     assert!(!scope.audience().members.contains_key(&key(4)));
     let mut sessions = devices(scope.audience(), &[1, 2, 3])?;
     let [writer, member, reader] = sessions.as_mut_slice() else { anyhow::bail!("devices") };
-    let first = signed(&log, &session, &auth, 1, 0)?;
+    let first = scope.sign(&signer(1), Position::default(), &frame(0)?)?;
     assert!(scope.protect(&first, &signer(1), None).is_err());
     assert!(scope.protect(&first, &signer(2), Some(writer)).is_err());
     assert!(scope.join(&key(1), Some(member)).is_err());
     let packet = scope.protect(&first, &signer(1), Some(writer))?;
     let bytes = packet.encode()?;
-    assert!(!bytes.windows(first.frame.len()).any(|w| w == first.frame));
+    let words = b"private document words";
+    assert!(first.frame.windows(words.len()).any(|w| w == words));
+    assert!(!bytes.windows(words.len()).any(|w| w == words));
     let relay = dir.path().join("opaque");
     std::fs::write(&relay, &bytes)?;
     let mut stored = Packet::decode(&std::fs::read(relay)?, true)?;
     assert_eq!(stored.audit(true)?.1.author, hex_encode(&key(1)));
     assert_eq!(scope.open(&stored, &key(2), Some(member))?, first);
     assert_eq!(scope.open(&stored, &key(3), Some(reader))?, first);
-    let batch = log.accept(&session, &first, |_| true, |_| Ok(()))?;
+    let batch = first.decode()?.0;
     assert_eq!(&batch, stored.audit(true)?.1);
 
+    stored.opening.initial_version += 1;
+    assert!(stored.audit(true).is_err());
+    stored.opening.initial_version -= 1;
     stored.batch.sequence += 1;
     assert!(stored.audit(true).is_err());
     stored.batch.sequence -= 1;
+    let mut tampered = bytes.clone();
+    tampered.push(0);
+    assert!(Packet::decode(&tampered, true).is_err());
     let Body::Encrypted { signature, .. } = &mut stored.body else { anyhow::bail!("unprotected") };
     signature[0] ^= 1;
     assert!(stored.audit(true).is_err());
@@ -86,7 +92,10 @@ fn private_bodies_cross_an_opaque_relay_and_rekey_on_removal() -> Result<()> {
     gate.membership(&new);
     let auth2 = format!("content/raw-blake3-256.{}", "ab".repeat(32));
     let scope = gate.delivery(&new, &session, &auth2, 31, |_, _| true)?;
-    let second = signed(&log, &session, &auth2, 1, 1)?;
+    let position = Position { session: Some(&batch), author: Some(&batch) };
+    assert!(scope.sign(&signer(2), position, &frame(1)?).is_err());
+    assert!(scope.sign(&signer(1), position, &frame(0)?).is_err());
+    let second = scope.sign(&signer(1), position, &frame(1)?)?;
     assert!(scope.protect(&second, &signer(1), Some(writer)).is_err());
     let epoch = writer.epoch();
     for change in writer.remove(scope.audience(), &DeviceSets::new(), key(2), &Default::default())? {
@@ -108,7 +117,7 @@ fn private_bodies_cross_an_opaque_relay_and_rekey_on_removal() -> Result<()> {
 
 #[test]
 fn guest_keys_are_read_only_and_expiry_requires_rotation() -> Result<()> {
-    let (mut gate, opening, _dir, log) = fixture()?;
+    let (mut gate, opening, _dir) = fixture()?;
     let groups = projection(&[])?;
     let auth = gate.descriptor.owner.id.clone();
     let grant = root()?.sign("admin", &signer(1))?;
@@ -119,9 +128,8 @@ fn guest_keys_are_read_only_and_expiry_requires_rotation() -> Result<()> {
     assert!(!scope.audience().members.contains_key(&key(3)));
     let mut sessions = devices(scope.audience(), &[1, 2, 6])?;
     let [writer, _, guest] = sessions.as_mut_slice() else { anyhow::bail!("devices") };
-    let first = signed(&log, &opening, &auth, 1, 0)?;
-    let attempt = signed(&log, &opening, &auth, 6, 0)?;
-    assert!(scope.protect(&attempt, &signer(6), Some(guest)).is_err());
+    let first = scope.sign(&signer(1), Position::default(), &frame(0)?)?;
+    assert!(scope.sign(&signer(6), Position::default(), &frame(0)?).is_err());
     let packet = scope.protect(&first, &signer(1), Some(writer))?;
     assert_eq!(scope.open(&packet, &key(6), Some(guest))?, first);
     let expired = gate.delivery(&groups, &opening, &auth, 90, cleared)?;
@@ -147,7 +155,9 @@ fn internal_delivery_requires_encryption_only_on_signed_opt_in() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let log = DocumentLog::open(dir.path().join("group.redb"))?;
     log.create(&d, &json!({"type":"doc","content":[{"type":"paragraph"}]}))?;
-    let first = signed(&log, &opening, &auth, 1, 0)?;
+    let writer = p2panda_core::SigningKey::from_bytes(&[1; 32]);
+    let first = log.sign(&opening, &writer, &auth, &frame(0)?)?;
+    assert_eq!(public.sign(&signer(1), Position::default(), &frame(0)?)?, first);
     let packet = public.protect(&first, &signer(1), None)?;
     assert_eq!(public.open(&packet, &key(2), None)?, first);
     let policy = Some(Scheme { name: encryption::DATASCHEME.into(), version: 1 });
