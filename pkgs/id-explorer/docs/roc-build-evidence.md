@@ -203,3 +203,15 @@ the listing. No public catalog or community execution route is enabled.
 
 Run `ID_OWNED_PLAYER=/path/to/player node test/listing-check-browser.mjs`
 from `pkgs/id-explorer` on Fleet with the owned catalog and Checklist.
+
+### Existing source trees and catalog listings
+
+The trusted service can pin a single application directory in
+`sourceRoot` when the catalog listing has a different ID. For example,
+a UUID can identify the listing while `apps/checklist/web/main.roc`
+remains the entry in the authorized graph. The default directory is the
+listing ID. An override becomes part of the signed recipe, alongside the
+listing, source descriptor, compiler arguments and closure. Changing a
+listing does not allow reuse of a previous listing's proof or cache.
+The supervisor independently checks the entry against its exact source
+descriptor. Source visibility remains a separate authorization decision.

@@ -203,3 +203,26 @@ test("oracle: service admission goes through the same runtime grants, pins and a
   const effects = await admitRocBuild(denied.source, denied.service, await denied.attest(buildSyntheticRocWasmBytes()));
   assert.equal((await runIsolated(effects, { ...host, authority: denied.admission.publicKey })).reason, "capability");
 });
+
+test("a catalog UUID preserves the exact signed source graph and cannot borrow another listing's build", async () => {
+  const { source, service, attest } = await fixture();
+  const original = await prepareRocBuild(source, service);
+  const oldProof = await attest();
+  service.app = crypto.randomUUID();
+  await assert.rejects(prepareRocBuild(source, service), /roc-entry/);
+  for (const sourceRoot of ["other", "", "..", undefined, null, "checklist/core", "x".repeat(129)]) {
+    await assert.rejects(prepareRocBuild(source, { ...service, sourceRoot }), /roc-entry/);
+  }
+  service.sourceRoot = "checklist";
+  const listed = await prepareRocBuild(source, service);
+  assert.equal(listed.recipe.source, source);
+  assert.equal(listed.recipe.sourceRoot, "checklist");
+  assert.deepEqual(listed.recipe.inputs, original.recipe.inputs);
+  assert.deepEqual(listed.recipe.options, original.recipe.options);
+  assert.notEqual(listed.key, original.key);
+  await assert.rejects(admitRocBuild(source, service, oldProof), /build-mismatch/);
+  const accepted = await admitRocBuild(source, service, await attest());
+  assert.equal(JSON.parse(accepted.record).app, service.app);
+  service.app = crypto.randomUUID();
+  await assert.rejects(admitRocBuild(source, service), /isolated-build-required/);
+});

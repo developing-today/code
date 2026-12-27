@@ -119,7 +119,7 @@ async function approval(host, manifest, id, signal) {
 }
 
 async function provenance(host, manifest, claim) {
-  if (claim.route !== "service-roc") return;
+  if (claim.route !== "service-roc") return "apps/" + claim.app + "/web/main.roc";
   // admitRocBuild already verified the builder and signed this exact graph
   // evidence ID. Open its private projection to bind the source descriptor,
   // not just a different label that happens to have identical source bytes.
@@ -127,11 +127,16 @@ async function provenance(host, manifest, claim) {
   const proof = object(await host.buildEvidence(id), id, "record", 1 << 20, "id.roc.build/v1");
   const build = JSON.parse(JSON.parse(text(proof.bytes)).record);
   const { recipe, result } = build;
+  const { sourceRoot = recipe.app } = recipe;
+  requireRelease(typeof sourceRoot === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(sourceRoot));
+  const path = "apps/" + sourceRoot + "/web/main.roc";
   requireRelease(build.schema === "id.roc.build/v1" && recipe.schema === "id.roc.recipe/v1" &&
     recipe.source === manifest.source && recipe.compiler === claim.compiler &&
     recipe.app === claim.app && recipe.publisher === claim.publisher && recipe.abi === claim.abi &&
-    recipe.inputs.some(input => input.id === recipe.source && input.sha256 === claim.source) &&
+    recipe.options[3] === path &&
+    recipe.inputs.some(input => input.id === recipe.source && input.path === path && input.sha256 === claim.source) &&
     result.id === manifest.artifact && result.sha256 === claim.buildSha256);
+  return path;
 }
 
 function demo(item, id, variant) {
@@ -147,7 +152,7 @@ function demo(item, id, variant) {
 
 // Never return the private manifest, raw admission, or source evidence to
 // the caller. Distinguish absence, denial and transport loss only to the host.
-async function sourceAccess(host, manifest, claim, active) {
+async function sourceAccess(host, manifest, claim, sourcePath, active) {
   const id = manifest.source;
   function omit(reason) {
     try { host.sourceNotice?.(reason); } catch {}
@@ -162,7 +167,7 @@ async function sourceAccess(host, manifest, claim, active) {
   requireRelease(active());
   if (!item || item.status === "denied" || host.sourceAllowed(id) !== true) return omit("denied");
   if (item.status === "unavailable") return omit("unavailable");
-  const source = object(item, id, "text", 6 << 20, "apps/" + claim.app + "/web/main.roc");
+  const source = object(item, id, "text", 6 << 20, sourcePath);
   requireRelease(await sha256(source.bytes) === claim.source && text(source.bytes).trim() && active());
   return host.sourceAllowed(id) === true ? source : omit("denied");
 }
@@ -196,7 +201,7 @@ async function open(input, host) {
     catalog.published(app, publisher, buildSha256, revision) === true &&
     claim.libraries.every(pin => host.pins?.get(pin.id) === pin.sha256);
   requireRelease(approved());
-  await provenance(host, manifest, claim);
+  const sourcePath = await provenance(host, manifest, claim);
   requireRelease(approved());
   const result = object(await host.read(artifact), artifact, "bytes", defaultBudget.moduleBytes);
   requireRelease(await sha256(result.bytes) === buildSha256 && approved());
@@ -204,7 +209,7 @@ async function open(input, host) {
     demo(await host.read(id), id, manifest.variantHash);
     requireRelease(approved());
   }
-  const source = (await sourceAccess(host, manifest, claim, approved))?.id ?? null;
+  const source = (await sourceAccess(host, manifest, claim, sourcePath, approved))?.id ?? null;
   await approval(host, manifest, slot.target, signal);
   let timer;
   function current() {
@@ -257,7 +262,7 @@ async function open(input, host) {
     async readSource() {
       try {
         requireRelease(source && current());
-        const item = await sourceAccess(host, manifest, claim, current);
+        const item = await sourceAccess(host, manifest, claim, sourcePath, current);
         await fresh();
         requireRelease(item && current());
         return item;
