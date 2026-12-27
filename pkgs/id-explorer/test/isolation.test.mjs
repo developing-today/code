@@ -399,15 +399,17 @@ test("oracle: only a subscribed host tick can advance time and replay receives i
 test("oracle: a retained demo needs a pinned graph ID, the exact release and fresh admission on every pass", async () => {
   const plan = { seed: "13", actions: [{ op: "input", participant: 1, text: "<span>go</span>" },
     { op: "touch", participant: 2, text: "left" }] };
+  const offline = buildSyntheticRocWasmBytes({}, { wants: "{}" });
+  await assert.rejects(captureDemo(await fixture(), host(), plan), /capability/);
   for (const route of ["service-roc", "reviewed", "first-party"]) {
     const approval = { route, approval: hash };
-    const input = await fixture(original, approval);
+    const input = await fixture(offline, approval);
     const demo = await captureDemo(input, host(), plan);
     assert.equal(digest(demo.object.bytes), demo.object.file.hash);
     assert.equal(demo.summary.touchCommands, 1);
     assert.equal(JSON.stringify(demo.summary).includes("<span>"), false);
     const { id, bytes } = demo.object;
-    const renewed = await fixture(original, { ...approval, expires: Date.now() + 45_000 });
+    const renewed = await fixture(offline, { ...approval, expires: Date.now() + 45_000 });
     const verified = await verifyDemo(renewed, host(), id, bytes);
     assert.deepEqual(verified.summary, demo.summary);
     assert.ok(verified.summary.started && verified.summary.restored && verified.summary.replayed);
@@ -422,7 +424,7 @@ test("oracle: a retained demo needs a pinned graph ID, the exact release and fre
     for (const changed of [{ publisher: "other" }, { app: "elsewhere" },
       { libraries: [{ id: "priv", sha256: hash }] },
       route === "service-roc" ? { build: sha("moved") } : { approval: sha("moved") }]) {
-      const moved = await fixture(original, { ...approval, ...changed });
+      const moved = await fixture(offline, { ...approval, ...changed });
       await assert.rejects(verifyDemo(moved, host(), id, bytes), /demo-release/);
     }
     await assert.rejects(verifyDemo({ ...input, signature: new Uint8Array(64) }, host(), id, bytes), /admission/);
