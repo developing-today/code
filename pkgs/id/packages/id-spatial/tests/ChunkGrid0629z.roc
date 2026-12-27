@@ -9,9 +9,9 @@ coords = |cells| List.map(cells, |cell| (cell.x, cell.y))
 
 # ChunkCoord: Euclidean division/modulo identity and tile -> chunk/local -> tile round-trip.
 expect {
-    coords : List(I64)
-    coords = [-33, -17, -16, -1, 0, 1, 15, 16, 33]
-    List.all(coords, |tx|
+    offsets : List(I64)
+    offsets = [-33, -17, -16, -1, 0, 1, 15, 16, 33]
+    List.all(offsets, |tx|
         match (
             ChunkCoord.tile_to_chunk(tx, -tx, 16),
             ChunkCoord.tile_to_local(tx, -tx, 16),
