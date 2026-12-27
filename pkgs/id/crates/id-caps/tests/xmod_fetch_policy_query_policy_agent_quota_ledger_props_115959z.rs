@@ -36,7 +36,9 @@ impl GraphReadPolicy for StaticAuthority {
     }
 
     fn disclosure_profile(&self) -> DisclosureProfile {
-        DisclosureProfile::Full
+        // `Full` was removed from DisclosureProfile; DiscloseUnauthorized
+        // is the remaining non-LowDisclosure profile (and the trait default).
+        DisclosureProfile::DiscloseUnauthorized
     }
 }
 
@@ -168,7 +170,10 @@ proptest! {
 
         prop_assert!(policy.admit("GET", &exact_url).is_ok());
         prop_assert!(policy.admit("GET", &child_url).is_ok());
-        prop_assert!(matches!(policy.admit("GET", &sibling_url), Err(FetchRefusal::NotAllowed { .. })));
+        prop_assert!(
+            matches!(policy.admit("GET", &sibling_url), Err(FetchRefusal::NotAllowed { .. })),
+            "expected NotAllowed refusal"
+        );
 
         // Redirect downgrade from https -> http is always refused even when http is in rule.schemes.
         let mut chain = match RedirectChain::start(&policy, "GET", &exact_url) {
@@ -224,10 +229,13 @@ proptest! {
         // Oversized body is rejected without increasing body_count.
         let mut oversized = body.clone();
         oversized.push(0xAA);
-        prop_assert!(matches!(
-            store.record(&rule_with_ttl, "GET", "https://cdn.example.com/v1/c", 200, &oversized, fetched_at),
-            Err(FetchRefusal::TooLarge { .. })
-        ));
+        prop_assert!(
+            matches!(
+                store.record(&rule_with_ttl, "GET", "https://cdn.example.com/v1/c", 200, &oversized, fetched_at),
+                Err(FetchRefusal::TooLarge { .. })
+            ),
+            "expected TooLarge refusal"
+        );
         prop_assert_eq!(store.body_count(), 1);
 
         // Replay is served iff rule has TTL and 0 <= now - fetched_at <= ttl.
@@ -562,10 +570,12 @@ proptest! {
             let s_rest = restored.spend_for_agent(agent, world, now);
             prop_assert_eq!(s_orig, s_rest);
             if let (Some(ledger), Some(spend)) = (restored.get(agent, world), s_rest) {
-                expected_by_role
-                    .entry(ledger.role().to_owned())
-                    .or_default()
-                    .add(spend);
+                // Quota::add is pub(crate) on current main; accumulate
+                // field-wise through the public fields instead.
+                let entry = expected_by_role.entry(ledger.role().to_owned()).or_default();
+                entry.frames += spend.frames;
+                entry.tool_calls += spend.tool_calls;
+                entry.program_invocations += spend.program_invocations;
             }
         }
 
