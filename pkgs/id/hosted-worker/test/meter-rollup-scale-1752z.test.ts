@@ -64,7 +64,7 @@ test("meterTick returns null without TENANCY_DB and rejects non-positive options
 });
 
 test("meterTick isolates per-binding failures and carries unfinished cursor across UTC days", async () => {
-  const ids = ["b-01", "b-02", "b-03", "b-04", "b-05"];
+  const ids = Array.from({ length: 5 }, (_, i) => String(i + 1).padStart(32, "0"));
   const { db, handle } = createTenancyDb(ids);
   const visited: string[] = [];
 
@@ -73,7 +73,7 @@ test("meterTick isolates per-binding failures and carries unfinished cursor acro
       assert.equal(new URL(req.url).pathname, METER_ROLLUP_PATH);
       assert.equal(req.headers.get(HDR_METER_ROLLUP), "1");
       visited.push(bindingId);
-      if (bindingId === "b-02") return new Response("unavailable", { status: 503 });
+      if (bindingId === ids[1]) return new Response("unavailable", { status: 503 });
       return Response.json({
         requests: 42,
         storage_bytes: 1024,
@@ -88,7 +88,7 @@ test("meterTick isolates per-binding failures and carries unfinished cursor acro
     },
   });
 
-  // Day 1: budget=2 covers b-01 (ok) and b-02 (fail), stops unfinished at after=b-02.
+  // The first two bindings consume the budget even though the second one fails.
   const day1 = await meterTick(
     { TENANCY_DB: handle },
     stubFor,
@@ -99,9 +99,10 @@ test("meterTick isolates per-binding failures and carries unfinished cursor acro
   assert.equal(day1.done, false);
   assert.equal(day1.written, 1);
   assert.equal(day1.failures, 1);
-  assert.equal(day1.after, "b-02");
+  assert.equal(day1.after, ids[1]);
 
-  // Day 2: carries cursor start=b-02, visits b-03..b-05, wraps to b-01..b-02, finishes pass.
+  // Resume at the third binding and wrap back to the first two.
+  assert.deepEqual(visited, ids.slice(0, 2));
   visited.length = 0;
   const day2 = await meterTick(
     { TENANCY_DB: handle },
@@ -110,12 +111,12 @@ test("meterTick isolates per-binding failures and carries unfinished cursor acro
   );
   assert.ok(day2);
   assert.equal(day2.day, "2026-12-25");
-  assert.equal(day2.start, "b-02");
+  assert.equal(day2.start, ids[1]);
   assert.equal(day2.wrapped, true);
   assert.equal(day2.done, true);
   assert.equal(day2.written, 4);
   assert.equal(day2.failures, 1);
-  assert.deepEqual(visited, ["b-03", "b-04", "b-05", "b-01", "b-02"]);
+  assert.deepEqual(visited, [...ids.slice(2), ...ids.slice(0, 2)]);
 
   const driverRow = db.prepare("SELECT value FROM meta WHERE name = ?").get(METER_DRIVER_NAME) as { value: string };
   assert.ok(driverRow);

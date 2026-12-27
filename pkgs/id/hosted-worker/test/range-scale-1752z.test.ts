@@ -1,6 +1,7 @@
 // Scale, framing, and asymmetric-parameter convergence tests for range reconciliation.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   DEFAULT_RANGE_PARAMS,
   ENTRY_CHARGE,
@@ -32,7 +33,9 @@ function hex32(seed: number): string {
 }
 
 function makeKey(authorSeed: number, seq: number, idSeed: number): SyncKey {
-  return { author: hex32(authorSeed), seq, id: hex32(idSeed) };
+  // Model content IDs with nonconstant prefixes, as in the 0426z suite.
+  const id = createHash("sha256").update(`id-${idSeed}`).digest("hex");
+  return { author: hex32(authorSeed), seq, id };
 }
 
 test("checkParams, idsPerEntry, and 72-byte SyncKey round-trip handle 53-bit sequences", () => {
