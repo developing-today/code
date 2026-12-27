@@ -297,13 +297,16 @@ proptest! {
         let replay_err = mig
             .execute_migration(&plan, None, &policy_ctx, &keys, &executor, 40)
             .unwrap_err();
-        prop_assert!(matches!(
-            replay_err,
-            BlobMigrationStoreError::InvalidStateTransition {
-                from: MigrationState::Aborted,
-                to: MigrationState::Committed,
-                ..
-            }
-        ));
+        prop_assert!(
+            matches!(
+                replay_err,
+                BlobMigrationStoreError::InvalidStateTransition {
+                    from: MigrationState::Aborted,
+                    to: MigrationState::Committed,
+                    ..
+                }
+            ),
+            "expected InvalidStateTransition from Aborted to Committed"
+        );
     }
 }
