@@ -622,8 +622,8 @@ mod tests {
             None,
         )
         .unwrap();
-        let signed = delegation.sign("delegator", &signer).unwrap();
-        let opened = open(signed.envelope, &ProfileDispatch::default()).unwrap();
+        let signed_delegation = delegation.sign("delegator", &signer).unwrap();
+        let opened = open(signed_delegation.envelope, &ProfileDispatch::default()).unwrap();
         assert_eq!(opened.delegation, delegation);
     }
 }

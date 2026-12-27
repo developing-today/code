@@ -29,7 +29,7 @@ evolution only, never on execution-budget behaviour.
   both scripted sequences through `PlazaGuest` (each also with a forced
   cold start mid-sequence; the two runs must agree), and `compare.mjs`
   diffs the per-step lines against the native reference
-  (`../../tests/worker_poc_reference.rs`, which drives the same sequences
+  (`../tests/worker_poc_reference.rs`, which drives the same sequences
   through the native wasmtime host and likewise asserts its own
   cold-start equality). Regenerate the reference and compare:
 

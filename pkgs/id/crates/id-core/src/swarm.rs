@@ -301,7 +301,7 @@ impl Scheduler {
             .collect()
     }
 
-    fn endgame_assignments(&mut self) -> Vec<Assignment> {
+    fn endgame_assignments(&self) -> Vec<Assignment> {
         let mut by_holder: BTreeMap<usize, Vec<u64>> = BTreeMap::new();
         for g in 0..self.groups {
             if let GroupState::InFlight(cur) = self.state[group_index(g)] {

@@ -34,3 +34,12 @@ bash stdio/build.sh
 ```
 
 The view's `Buttons:` row is state-aware and verbatim: every label (`deal`, `left`, `right`, `hold`, `hold1`–`hold5`, `hint`, `draw`, `next`, `reset`) is an exact typed command that is live right now, so the default-controls deck, a text box, and a terminal all drive the same logic; capitalised forms and A/D/Z/H/X/N are also accepted. The view shows GOAL and grade lines, score and net chips, hints left, the return still needed to finish above five, a DANGER call on the final hand (priced with the gilded bonus), a short stack, or a draw that would break a made hand, a WIN CLINCHED call once losing out still finishes ahead, and a note explaining any refused or unknown command. Snapshots are `G2…` (legacy `G1…` strings still restore, with hints reset); the suffix carries hints used and the current note, and forged selectors/logbook/suffix digits are rejected by re-snapshot comparison. Records include an additive `grade` field.
+
+## Host ABI & Platform Contracts
+
+This app targets the three canonical Roc platform bindings documented in [`roc-world/ABI.md`](../../examples/roc-world/ABI.md) and [`roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md):
+
+- **World platform (`program/main.roc`)**: exports `Game.program` for the `roc-world` host contract (`app.toml` declares `kind = "roc-world"`, `source = "program/"`, `default_surface = "text"`, `line_mode = true`).
+- **Web WASM adapter (`web/main.roc`)**: exports `Game.program` for `roc-web-wasm` (`route = "/gilded-draw"`, `mode = "adapter"`, `wasm_bundle = "web/gilded-draw-web.wasm"`).
+- **Stdio host (`stdio/main.roc`)**: exports `Inspect.stdio(Game.program)` via `midway.Inspect` (`id-midway-kit`) for `roc-stdio` line-mode terminals (`roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` share the same text surface).
+- **Capabilities & purity**: `app.toml` declares `purity = "pure"` and `permissions = []`, matching `game/Game.roc` (`wants = |_m| "{}"`; no host capability requests).

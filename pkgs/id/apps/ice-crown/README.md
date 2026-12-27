@@ -25,20 +25,22 @@ The view declares its buttons as a verbatim, state-aware row of lowercase comman
 - **`records`**: Emits JSON with `p1`, `p2`, `p3`, `p4`, `score` (P1 score), `grade` (`"S"`–`"F"`), `assists`, `undos`, `restarts`, `turns`, `humans`, `difficulty` (`1..3`), `seat` (`1..4`), `cpu` (`true`/`false`), and `app_result` (`app_id: "ice-crown"`, `result_kind: "match"`, `players: ["p1", "p2", "p3", "p4"]`, `score`, `outcome` in `"in_progress" | "draw" | "p1" | "p2" | "p3" | "p4"`, `summary`).
 - **`snapshot` / `restore`**: Encodes `I2<seed:2><humans:2><difficulty:2><cursor:2><restarts:2><undos:2><assists:2><move_idx:2>*` (even length, at most 45 move indices — only 45 empty tiles exist — `seed` `00..=99`, `humans` `01..=04`, `difficulty` `01..=03`, counters `00..=99`). Legacy `I1<seed:2><humans:2><difficulty:2><cursor:2><move_idx:2>*` snapshots still restore with counters at zero. `restore` replays the ordered legal move indices, enforces cursor bounds (`0` on CPU or finished turns), and checks byte-exact canonical equality (forged counters, non-digits and illegal turn indices are rejected); invalid data restarts at `init(0)`. The transient `notice` feedback line is not encoded; restoring a match drops it.
 
-## Platforms, Build, and Tests
+## Manifest & Platforms
 
 Declared in `app.toml`:
 
-- **App ID / Route**: `ice-crown` (`name = "Ice Crown"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/ice-crown"`, `wasm_bundle = "web/ice-crown-web.wasm"`).
-- **Platforms**: `["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]` (`default_surface = "text"`, `line_mode = true`, `layout` delegates directly to `view`).
-- **Purity & Permissions**: `purity = "pure"`, `permissions = []`.
+- **Identity:** `id = "ice-crown"`, `name = "Ice Crown"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/ice-crown"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/ice-crown-web.wasm"`, `layout` delegates directly to `view`)
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:565` declares `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"`; 14 inline `expect` checks in `game/Game.roc`)
+- **Build & test:** `program/build.sh`, `web/build.sh`, and `stdio/build.sh` delegate to `pkgs/id/scripts/build-midway.sh` (and `stdio/main.roc` binds `Inspect.stdio(Game.program)` via `../../../packages/id-midway-kit/package.roc`). From the repository root:
 
-Build and verification commands (from `pkgs/id/`):
-
-- `roc test apps/ice-crown/game/main.roc` — runs the 14 inline `expect` tests in `game/Game.roc`.
-- `apps/ice-crown/program/build.sh` — builds the `roc-world` target.
-- `apps/ice-crown/web/build.sh` — builds `web/ice-crown-web.wasm`.
-- `apps/ice-crown/stdio/build.sh` — builds the `roc-stdio` binary.
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/ice-crown/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/ice-crown/stdio/build.sh
+```
 
 ## Host ABI & Platform Contracts
 
