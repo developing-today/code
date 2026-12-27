@@ -10,7 +10,7 @@
 #      the same check the reaper's own `fetch` performs, but through
 #      the production read path (D1 lookup -> Durable Object -> Drive
 #      Range pull -> zstd decode -> hash verify).
-#   2. The newest d1 backup in Drive is downloaded with get-backup and
+#   2. The newest manifest SQL backup in Drive is downloaded with get-backup and
 #      checked against the live manifest by scripts/drill_compare.py:
 #      the backup is loaded into in-memory SQLite and must be a
 #      content-equal subset of live D1 (queried over the same REST API
@@ -92,11 +92,14 @@ else
   done <<<"${PICKED}"
 fi
 
-# ------------------------------------------------------------ newest d1 backup
+# ------------------------------------------------------ newest manifest backup
+# The d1 backup namespace also contains Gateway database images (*.db.gz).
+# The manifest comparator accepts only the cold-store manifest SQL export.
 BACKUP_NAME="$("${COLD_STORE}" list-backups --db d1 2>/dev/null |
-  sed -n 's/.*\(d1-[0-9]*T[0-9]*Z-[^ ]*\).*/\1/p' | head -n 1)" || true
+  sed -nE 's/.*(d1-[0-9]+T[0-9]+Z-cold-store-manifest-export[.]sql)([[:space:]]|$).*/\1/p' |
+  head -n 1)" || true
 if [[ -z ${BACKUP_NAME} ]]; then
-  fail "no d1 backup found in Drive"
+  fail "no manifest SQL backup found in Drive"
 elif ! "${COLD_STORE}" get-backup d1 "${BACKUP_NAME}" "${WORK}/backup.sql" >/dev/null; then
   fail "get-backup could not download ${BACKUP_NAME}"
 elif python3 "${SCRIPT_DIR}/drill_compare.py" "${WORK}/backup.sql" "${MANIFEST}"; then

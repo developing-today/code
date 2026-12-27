@@ -148,7 +148,9 @@ runs:
         fi
         # POST /v1/sessions with bounded retries on transient gateway
         # failures. dispatch.security.cab sits behind a gateway that
-        # intermittently answers 502/503/504 (or drops the connection)
+        # intermittently answers 502/503/504/530 (530 = Cloudflare origin
+        # error, e.g. error 1033 when the tunnel origin is unreachable)
+        # or drops the connection
         # while the service itself is healthy: run 42225301529 failed a
         # daily workflow on a single 502 with no retry (issue #6650),
         # while interleaved runs on the identical config succeeded.

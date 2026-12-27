@@ -220,6 +220,10 @@ async function exercise(browser, width) {
     await page.selectOption("#directory-category","Games");
     await page.fill("#directory-search","cloud cobbler");
     await page.locator('#directory-list button[data-id="cloud-cobbler"]').waitFor();
+    // Regression (#25678): Slipstream Sleds is a game, so the Games filter
+    // must keep it; it used to fall back to Tools and show 0 results here.
+    await page.fill("#directory-search","slipstream");
+    await page.locator('#directory-list button[data-id="slipstream-sleds"]').waitFor();
     // Escape in a focused search input clears the query first. Exercise
     // the touch close action, then keyboard dismissal from the dialog.
     await page.click("#directory-close");

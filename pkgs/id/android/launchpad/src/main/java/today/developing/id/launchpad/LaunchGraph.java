@@ -53,6 +53,12 @@ final class LaunchGraph {
             this.label = label;
             this.target = target;
         }
+
+        String accessibilityLabel(String visibleTitle) {
+            int count = target.links.size();
+            return label + ", " + target.kind + ", " + visibleTitle + ", " + count
+                    + (count == 1 ? " loaded connection" : " loaded connections");
+        }
     }
 
     private static void pair(Node a, String to, Node b, String from) {

@@ -1,8 +1,14 @@
 # Current packaged app roster
 
+<<<<<<< HEAD
 Manifest input revision (SHA-256): `d0153ae25b4e020ddff23941cb7de93aa617561d9681e2966ff46a9f1c7baaa0` (sorted paths and manifest contents).
+||||||| 4af1ead19125
+Manifest input revision (SHA-256): `86e56535b2ec094404f66f89f46c2104e852a93050663b4ffdde33740dd78673` (sorted paths and manifest contents).
+=======
+Manifest input revision (SHA-256): `e070727eca7de0ead16d419447ef2b45f7849dd2b7ebbda32e8810deeeae6b10` (sorted paths and manifest contents).
+>>>>>>> 06267f2a84b1b675a0f7003e3f164eddea965b36
 
-Tracked app manifests: **154**.
+Tracked app manifests: **156**.
 
 The rows mirror the immediate-child `app.toml` discovery rule. The source and host values below are manifest declarations; they do not establish an execution receipt or surface compatibility.
 
@@ -66,6 +72,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `fleet-five` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `floor-pack` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `focus-blocks` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
+| `galley-rush` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `gemini-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `gilded-draw` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `glass-orchard` | `program/` | roc-world, roc-web-wasm, roc-stdio |
@@ -74,6 +81,7 @@ The rows mirror the immediate-child `app.toml` discovery rule. The source and ho
 | `gopher-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `graph-explorer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `harbor-auction` | `program/` | roc-world, roc-web-wasm, roc-stdio |
+| `harbor-hex` | `program/` | roc-world |
 | `hearts` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |
 | `honey-run` | `program/` | roc-world, roc-web-wasm, roc-stdio |
 | `html-viewer` | `program/` | roc-world, roc-web-wasm, roc-stdio, roc-html, roc-gopher, roc-gemini, roc-telnet, roc-ssh |

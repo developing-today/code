@@ -573,6 +573,22 @@ except (ValueError, AttributeError):
   fi
 } 2>/dev/null || true
 
+# --- Nix assertions (#12752): never hidden behind the warm boot marker ---
+# Install nix-keeper-check.py beside this script. Missing checker is loud,
+# not a false healthy result. A separate lock serializes watermark updates;
+# fd 8 belongs only to this subshell and cannot strand later ensure runs.
+(
+  NIX_KEEPER=/home/hatch/tools/nix-keeper-check.py
+  if [ ! -f "$NIX_KEEPER" ]; then
+    echo 'nix-keeper-FAILED(missing-checker)'
+  else
+    exec 8>"$LOG_DIR/.nix-keeper.lock"
+    if flock -n 8; then
+      timeout --kill-after=5 270 python3 -I "$NIX_KEEPER" || echo 'nix-keeper-FAILED(execution)'
+    fi
+  fi
+) || echo 'nix-keeper-FAILED(lock)'
+
 # --- Warm check: marker matches this boot AND backstop timer installed ---
 BOOT_ID=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo unknown)
 if [ -f "$MARKER" ] && [ "$(cat "$MARKER" 2>/dev/null || echo none)" = "$BOOT_ID" ] &&

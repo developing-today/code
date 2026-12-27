@@ -58,6 +58,8 @@ const AT: &str = "2026-06-01T00:00:00Z";
 
 fn root_request(algorithms: Vec<AlgorithmId>, generation: u32) -> RootCreateRequest {
     RootCreateRequest {
+        set_name: None,
+        base_domain: None,
         organization: "Test Org LLC".into(),
         country: "US".into(),
         algorithms,

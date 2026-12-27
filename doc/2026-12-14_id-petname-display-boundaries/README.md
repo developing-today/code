@@ -4,13 +4,13 @@ This records the current [Explorer identity helper][identity] and
 [profile API][profiles] for #23086. It distinguishes checked-in behavior from the proposal below; it is not a change to identity,
 login, Android theme settings, or group permissions.
 
-| Display data | Where it comes from |
-| --- | --- |
-| Full account ID | The account identity, not a display preference. Use the full ID for comparison when two people look alike. |
-| Short ID | A compact rendering of the full ID's first and last eight hex digits, with the account prefix. It is stable across name and palette changes, but not unique. |
+| Display data    | Where it comes from                                                                                                                                                                                                           |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Full account ID | The account identity, not a display preference. Use the full ID for comparison when two people look alike.                                                                                                                    |
+| Short ID        | A compact rendering of the full ID's first and last eight hex digits, with the account prefix. It is stable across name and palette changes, but not unique.                                                                  |
 | Generated label | The fallback when there is no viewer pet name and no account alias. The helper chooses a word and a suffix from 0 through 9,999. The existing short-code case still gives `Otter 82`; higher values can select from 64 words. |
-| Account alias | A name the account owner can update. Other viewers can see it without changing the full or short ID. |
-| Pet name | An override set by the viewer for another account. The API returns it to that viewer rather than making it the other person's public alias. |
+| Account alias   | A name the account owner can update. Other viewers can see it without changing the full or short ID.                                                                                                                          |
+| Pet name        | An override set by the viewer for another account. The API returns it to that viewer rather than making it the other person's public alias.                                                                                   |
 
 The order in Explorer is **viewer pet name, then account alias, then generated
 label**. A label, including a chosen public alias, is never an identity key.

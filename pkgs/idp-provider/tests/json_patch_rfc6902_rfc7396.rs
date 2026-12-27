@@ -86,7 +86,7 @@ fn a8_testing_a_value_success() {
         {"op": "test", "path": "/baz", "value": "qux"},
         {"op": "test", "path": "/foo/1", "value": 2}
     ]);
-    assert_eq!(patched(doc, patch.clone()), doc);
+    assert_eq!(patched(doc.clone(), patch.clone()), doc);
 }
 
 #[test]
@@ -152,14 +152,14 @@ fn a15_escape_ordering() {
     // is selected, per RFC 6901 §3 evaluation order.
     let doc = json!({"/": 9, "~1": 10});
     let patch = json!([{"op": "test", "path": "/~01", "value": 10}]);
-    assert_eq!(patched(doc, patch.clone()), doc);
+    assert_eq!(patched(doc.clone(), patch.clone()), doc);
 }
 
 #[test]
 fn a16_test_against_a_whole_array() {
     let doc = json!({"foo": {"bar": [1, 2, 5, 4]}});
     let patch = json!([{"op": "test", "path": "/foo/bar", "value": [1, 2, 5, 4]}]);
-    assert_eq!(patched(doc, patch.clone()), doc);
+    assert_eq!(patched(doc.clone(), patch.clone()), doc);
     // Array order matters: the permuted array does not compare equal.
     let patch = json!([{"op": "test", "path": "/foo/bar", "value": [1, 2, 4, 5]}]);
     assert!(matches!(

@@ -404,13 +404,16 @@ impl GraphicsGate {
         }
     }
 
-    /// The query bytes for `class`, marking its reply as due. `None` when
+    /// The query bytes for `class`, marking its reply as due. Re-querying
+    /// closes that class until a matching answer is recorded. `None` when
     /// the probe never saw kitty graphics: then nothing is sent at all.
     pub fn query(&mut self, class: PayloadClass) -> Option<String> {
         if !self.kitty_graphics {
             return None;
         }
-        self.outstanding[class.index()] = true;
+        let index = class.index();
+        self.outstanding[index] = true;
+        self.accepted[index] = None;
         Some(encode_query(class).to_owned())
     }
 
@@ -877,6 +880,27 @@ mod tests {
             ),
             Ok(None)
         );
+    }
+
+    #[test]
+    fn test_requery_pauses_only_the_selected_payload_class() {
+        let mut gate = GraphicsGate::new(true);
+        let png = png_1x1();
+        let still = StillPayload::Png(&png);
+        gate.record_answer(PayloadClass::Png, true);
+        gate.record_answer(PayloadClass::Rgba, true);
+        assert!(gate.encode_still(id(1), still, Action::Store).unwrap().is_some());
+
+        assert!(gate.query(PayloadClass::Png).is_some());
+        assert!(gate.accepts(PayloadClass::Rgba));
+        assert_eq!(gate.encode_still(id(1), still, Action::Store), Ok(None));
+        assert!(gate.observe_reply(b"Gi=41;ENOTSUPPORTED"));
+        assert_eq!(gate.encode_still(id(1), still, Action::Store), Ok(None));
+
+        assert!(gate.query(PayloadClass::Png).is_some());
+        assert!(gate.observe_reply(b"Gi=41;OK"));
+        assert!(gate.encode_still(id(1), still, Action::Store).unwrap().is_some());
+        assert!(gate.accepts(PayloadClass::Rgba));
     }
 
     #[test]

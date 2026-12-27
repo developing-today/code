@@ -91,8 +91,8 @@
         <label>Handoff ID from the terminal <input id="handoff" required maxlength="32" autocapitalize="none"></label>
         <button>Review handoff</button>
       </form>
-      <section id="study-review" hidden>
-        <h3>Review before saving</h3>
+      <section id="study-review" aria-labelledby="study-review-title" hidden>
+        <h3 id="study-review-title" tabindex="-1">Review before saving</h3>
         <pre id="review-text"></pre>
         <button type="button" id="confirm-card">Save reference only</button>
         <button type="button" id="cancel-card">Cancel preview</button>

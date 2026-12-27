@@ -135,6 +135,13 @@ mod session_host;
 pub mod shell_contract;
 pub mod shell_listing;
 pub mod world;
+<<<<<<< HEAD
+||||||| 4af1ead19125
+pub mod runtime_memo;
+=======
+pub mod runtime_memo;
+pub mod world_blob_authorization;
+>>>>>>> 06267f2a84b1b675a0f7003e3f164eddea965b36
 pub mod world_cache;
 pub mod world_caller_context;
 pub mod world_compile;

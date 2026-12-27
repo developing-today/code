@@ -7,6 +7,9 @@
 
 use super::*;
 
+mod health_lease_recovery;
+pub(crate) use health_lease_recovery::*;
+
 fn blocked_deps_snapshot(row: &Value) -> Arg {
     match row.get("blocked_deps") {
         None | Some(Value::Null) => Arg::Null,
@@ -2208,6 +2211,8 @@ pub(crate) fn health_entry(queue: &str) -> Value {
         "failed": 0, "total": 0, "oldest_queued_at": Value::Null,
         "terminal_events_24h": 0, "terminal_events_7d": 0,
         "failed_events_24h": 0, "failed_events_7d": 0,
+        "lease_recovered_24h": 0, "lease_recovered_7d": 0,
+        "lease_recovered_previous_7d": 0,
     })
 }
 
@@ -2315,6 +2320,7 @@ pub(crate) fn apply_malformed_parked(by_queue: &mut Map<String, Value>, rows: &[
 
 pub(crate) fn verb_health(t: &TursoBackend, req: &Value) -> Value {
     let queue_filter = req_str(req, "queue").map(str::to_string);
+    let now = now_unix();
     let work = (|| -> Result<Value, TErr> {
         let mut sql = "SELECT queue, status, COUNT(*) AS n, \
                MIN(CASE WHEN status = 'queued' THEN created_at END) AS oldest_queued_at \
@@ -2435,9 +2441,9 @@ pub(crate) fn verb_health(t: &TursoBackend, req: &Value) -> Value {
              WHERE e.kind IN ('completed', 'failed', 'lease_expired_at_cap') AND e.created_at > ?"
         );
         let mut targs: Vec<Arg> = vec![
-            Arg::Text(iso(now_unix() - 86_400)),
-            Arg::Text(iso(now_unix() - 86_400)),
-            Arg::Text(iso(now_unix() - 7 * 86_400)),
+            Arg::Text(iso(now - 86_400)),
+            Arg::Text(iso(now - 86_400)),
+            Arg::Text(iso(now - 7 * 86_400)),
         ];
         if let Some(q) = &queue_filter {
             tsql += " AND t.queue = ?";
@@ -2446,6 +2452,8 @@ pub(crate) fn verb_health(t: &TursoBackend, req: &Value) -> Value {
         tsql += " GROUP BY t.queue";
         let trows = t.query_objs(&tsql, &targs, &[])?;
         apply_terminal_events(&mut by_queue, &trows);
+        let (rsql, rargs) = health_lease_recovery_query(now, queue_filter.as_deref());
+        apply_lease_recoveries(&mut by_queue, &t.query_objs(&rsql, &rargs, &[])?);
         Ok(Value::Array(by_queue.into_iter().map(|(_, v)| v).collect()))
     })();
     match work {

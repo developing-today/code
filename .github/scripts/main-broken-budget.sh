@@ -63,13 +63,15 @@ true | false) ;;
   ;;
 esac
 BUDGET=3
+# shellcheck source=main-broken-gh-read.sh
+source "${BASH_SOURCE[0]%/*}/main-broken-gh-read.sh"
 
 ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 # One list call serves both views; label filtering happens
 # locally (the find-existing helper's pattern, #9546) so the
 # script is testable against a canned issue list.
-issues=$(gh issue list --repo "$GH_REPO" --state open \
+issues=$(main_broken_gh_read issue list --repo "$GH_REPO" --state open \
   --label main-broken --limit 200 --json number,labels)
 
 labeled=$(jq -r '[.[] | select([.labels[].name] | index("dispatch/remediate")) | .number] | sort | .[]' <<<"$issues")
@@ -113,7 +115,7 @@ for n in $candidates; do
   # A failed read must not read as "undecided" (#23733): abort
   # the reconcile rather than grant/note a candidate whose
   # decided state could not be checked.
-  if ! bodies=$(gh api "repos/$GH_REPO/issues/$n/comments?per_page=100" |
+  if ! bodies=$(main_broken_gh_read api "repos/$GH_REPO/issues/$n/comments?per_page=100" |
     jq -r '.[].body // empty'); then
     echo "main-broken-budget: cannot read comments for candidate #$n; aborting without deciding it" >&2
     exit 1

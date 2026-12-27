@@ -53,10 +53,9 @@ pub struct PanicFinding {
 
 /// Whether the release profile aborts on panic.
 pub fn release_aborts(profiles: &[ProfileSnapshot]) -> bool {
-    profiles.iter().any(|p| {
-        p.profile == "release"
-            && matches!(&p.panic, Some(v) if v.trim() == "abort")
-    })
+    profiles
+        .iter()
+        .any(|p| p.profile == "release" && matches!(&p.panic, Some(v) if v.trim() == "abort"))
 }
 
 /// Whether `catch_unwind` can actually catch under a panic

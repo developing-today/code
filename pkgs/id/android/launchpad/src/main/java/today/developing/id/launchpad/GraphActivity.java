@@ -380,12 +380,18 @@ public final class GraphActivity extends Activity {
         int start = 0;
         String heading = searching ? "Results" : "Connections";
         body.addView(label(heading + "  ·  " + links.size(), 14, MINT));
+        int previousNodeId = View.NO_ID;
         if (!searching && links.size() >= 2) {
             start = Math.min(links.size(), 4);
-            body.addView(new MapCard(current, links.subList(0, start)));
+            MapCard map = new MapCard(current, links.subList(0, start));
+            body.addView(map);
+            previousNodeId = map.lastNodeId();
         }
-        for (int i = start; i < Math.min(links.size(), limit); ++i)
-            body.addView(edgeButton(links.get(i)));
+        for (int i = start; i < Math.min(links.size(), limit); ++i) {
+            Button target = edgeButton(links.get(i), previousNodeId);
+            body.addView(target);
+            previousNodeId = target.getId();
+        }
         if (links.size() > limit) body.addView(button("Show more", () -> {
             limit += PAGE;
             render(false);
@@ -429,7 +435,7 @@ public final class GraphActivity extends Activity {
             for (int i = 0; i < edges.size(); i += 2) {
                 LinearLayout pair = row();
                 for (int j = i; j < Math.min(i + 2, edges.size()); ++j) {
-                    Button target = edgeButton(edges.get(j));
+                    Button target = edgeButton(edges.get(j), lastNodeId());
                     pair.addView(target, slot());
                     targets.add(target);
                 }
@@ -441,6 +447,10 @@ public final class GraphActivity extends Activity {
                     addView(center, params);
                 }
             }
+        }
+
+        int lastNodeId() {
+            return targets.isEmpty() ? View.NO_ID : targets.get(targets.size() - 1).getId();
         }
 
         @Override protected void dispatchDraw(Canvas canvas) {
@@ -456,7 +466,7 @@ public final class GraphActivity extends Activity {
         }
     }
 
-    private Button edgeButton(Edge edge) {
+    private Button edgeButton(Edge edge, int previousNodeId) {
         Node target = edge.target;
         String title = target.key.startsWith("post:") && !target.detail.isEmpty() ? target.detail : target.title;
         if (title.length() > 180) title = title.substring(0, 180) + "…";
@@ -466,7 +476,9 @@ public final class GraphActivity extends Activity {
         b.setMinHeight(dp(68));
         b.setMaxLines(3);
         b.setEllipsize(TextUtils.TruncateAt.END);
-        b.setContentDescription(edge.label + ", " + target.kind + ", " + title);
+        b.setId(View.generateViewId());
+        if (previousNodeId != View.NO_ID) b.setAccessibilityTraversalAfter(previousNodeId);
+        b.setContentDescription(edge.accessibilityLabel(title));
         return b;
     }
 

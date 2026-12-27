@@ -79,7 +79,9 @@ case "$GH_REPO" in
   ;;
 esac
 
-issues=$(gh issue list --repo "$GH_REPO" --state all --label main-broken \
+# shellcheck source=main-broken-gh-read.sh
+source "${BASH_SOURCE[0]%/*}/main-broken-gh-read.sh"
+issues=$(main_broken_gh_read issue list --repo "$GH_REPO" --state all --label main-broken \
   --limit 200 --json number,state,body)
 # A misshapen list must never read as "no existing issue" (#23828):
 # an entry whose state is not OPEN/CLOSED would silently never match

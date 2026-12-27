@@ -93,6 +93,26 @@ DenseGrid(a) := { columns : U64, rows : U64, cells : List(a) }.{
         }
     }
 
+    ## Fill an in-bounds rectangle with one value. As with paste, the
+    ## write budget counts changed cells, not the rest of the grid.
+    fill_rectangle : DenseGrid(a), U64, U64, U64, U64, U64, a -> Try(DenseGrid(a), [Empty, OverCellBudget, Outside])
+    fill_rectangle = |grid, x, y, width, height, max_changed, value| match count_cells(width, height, max_changed) {
+        Err(Empty) => Err(Empty)
+        Err(OverCellBudget) => Err(OverCellBudget)
+        Ok(count) => {
+            if x >= grid.columns or y >= grid.rows { Err(Outside) }
+            else if width > grid.columns - x or height > grid.rows - y { Err(Outside) }
+            else {
+                patch = { columns: width, rows: height, cells: List.repeat(value, count) }
+                match paste(grid, x, y, max_changed, patch) {
+                    Err(OverCellBudget) => Err(OverCellBudget)
+                    Err(Outside) => Err(Outside)
+                    Ok(changed) => Ok(changed)
+                }
+            }
+        }
+    }
+
     count_cells : U64, U64, U64 -> Try(U64, [Empty, OverCellBudget])
     count_cells = |columns, rows, max_cells| {
         limit = if max_cells < 65536 { max_cells } else { 65536 }
@@ -158,4 +178,20 @@ expect match (
 expect match DenseGrid.paste(window_fixture, 0, 0, 12, window_fixture) {
     Err(_) => Bool.False
     Ok(changed) => DenseGrid.values(changed) == DenseGrid.values(window_fixture)
+}
+
+expect match DenseGrid.fill_rectangle(window_fixture, 2, 1, 2, 2, 4, 77) {
+    Err(_) => Bool.False
+    Ok(changed) => DenseGrid.values(changed) == [0, 1, 2, 3, 4, 5, 77, 77, 8, 9, 77, 77]
+        and DenseGrid.dimensions(changed) == { columns: 4, rows: 3 }
+        and DenseGrid.values(window_fixture) == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+}
+
+expect match (
+    DenseGrid.fill_rectangle(window_fixture, 2, 1, 2, 2, 3, 77),
+    DenseGrid.fill_rectangle(window_fixture, 2, 1, 0, 2, 4, 77),
+    DenseGrid.fill_rectangle(window_fixture, 3, 1, 2, 2, 4, 77),
+) {
+    (Err(OverCellBudget), Err(Empty), Err(Outside)) => Bool.True
+    _ => Bool.False
 }

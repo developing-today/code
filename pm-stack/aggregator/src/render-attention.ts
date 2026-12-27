@@ -640,6 +640,7 @@ export function attentionSections(
         identities: act.identities,
         commentsByObject: act.commentsByObject,
         commentOpts: act.commentOpts,
+        publishedTierDisabledReason: sectionDisabledReason,
       }
     : undefined;
 
@@ -677,7 +678,16 @@ export function attentionSections(
   for (const e of view.drew) {
     const objectRef = sessionObjectRef(e.sessionId);
     const cs = partition(objectRef, e.title ?? e.sessionId, act?.actionsByObject?.get(objectRef));
-    if (cs.suppressed) continue;
+    // The published contract submits to its own orch:/gh: identity, not
+    // session:. Partition it too, so Dismiss hides the matched queue
+    // card immediately and Restore targets the actual suppressor.
+    const item = e.publishedTierItem;
+    const publishedRef = item ? tierItemObjectRef(item) : undefined;
+    const publishedState =
+      item && publishedRef
+        ? partition(publishedRef, item.title, act?.actionsByObject?.get(publishedRef), item)
+        : undefined;
+    if (cs.suppressed || publishedState?.suppressed) continue;
     drewCardsList.push({
       html:
         bulkPickHtml(objectRef, e.title ?? e.sessionId, act) +

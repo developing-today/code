@@ -1,5 +1,5 @@
 use idp_provider::record_size_limit_lint::{
-    lint, ExtensionProfile, RecordSizeRule, MAX_RECORD_SIZE_LIMIT, MIN_RECORD_SIZE_LIMIT,
+    ExtensionProfile, MAX_RECORD_SIZE_LIMIT, MIN_RECORD_SIZE_LIMIT, RecordSizeRule, lint,
 };
 
 fn profile(

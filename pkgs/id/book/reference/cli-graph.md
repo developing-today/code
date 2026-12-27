@@ -60,3 +60,11 @@ Failure shapes:
 - `bind` over an existing head without `--replace` naming every head it replaces is a conflict, not an overwrite.
 - `unpack` with `--expect-pin` refuses a pack whose reference inventory does not match the pin; `--requested` refuses anything short of a full reply to the saved request.
 - `fetch` trusts exactly one ticket and one expected sender (`--from`); a selection arriving from anyone else is not imported.
+
+## What a recipient can recheck
+
+A reference pin identifies the selected collection inventory. Give the recipient the expected pin separately from the pack, then use `unpack --expect-pin` to reject an inventory that does not match. A pin sent only inside an untrusted pack is not an independent expectation.
+
+The [local graph CLI fixture](https://github.com/developing-today/code/blob/main/pkgs/id/tests/graph_ranked_citation_contract.py) exercises a ranked citation selection and a clean recipient store. The recipient imports the reference pack, then queries the directed `cites` edge and recreates a byte-identical reference pack from the explicit descriptor roots. It does this after the sender store and ranking vectors have been removed. The other candidate citation is absent, and the sender refuses to export a changed top hit under the earlier pin.
+
+This establishes reproducibility of the selected references, not the correctness of the original ranking, the publisher's authority, or the presence of source file bytes. Do not treat a pinned reference pack as a source grant.

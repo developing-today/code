@@ -57,6 +57,8 @@ fn base_with_root(tag: &str) -> TempDir {
     let tmp = TempDir::new(tag);
     engine::create_root_set(
         &RootCreateRequest {
+            set_name: None,
+            base_domain: None,
             organization: "Test Org LLC".into(),
             country: "US".into(),
             algorithms: vec![fleet_cert::algorithm::AlgorithmId::Ed25519],

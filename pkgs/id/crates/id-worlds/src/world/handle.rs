@@ -2,6 +2,8 @@
 /// one actor task, which defines the authoritative event order.
 #[derive(Clone, Debug)]
 pub struct WorldHandle {
+    /// Immutable identity captured from the actor core, not its hub alias.
+    world_id: Arc<str>,
     commands: mpsc::Sender<WorldCommand>,
     events: fanout::EventFanout,
     revocations: broadcast::Sender<u64>,
@@ -397,6 +399,7 @@ impl WorldHandle {
             .as_ref()
             .and_then(|journal| journal.host_private_state_dir())
             .map(std::path::Path::to_path_buf);
+        let world_id = Arc::from(core.world_id());
         let actor = WorldActor {
             core,
             program,
@@ -448,6 +451,7 @@ impl WorldHandle {
         };
         tokio::spawn(actor.run(receiver, restored));
         Self {
+            world_id,
             commands,
             events,
             revocations,
@@ -1356,6 +1360,11 @@ impl WorldHandle {
         response
             .await
             .context("world actor dropped caps response")?
+    }
+
+    /// Immutable actor identity. This is not itself proof of authorization.
+    pub(crate) fn world_id(&self) -> &str {
+        &self.world_id
     }
 
     /// Resolve the participant authorized by a join capability.

@@ -44,6 +44,11 @@ impl<'a> Iterator for DiagnosticChain<'a> {
     }
 }
 
+// `next` consumes `state` via `Option::take` and never restores it, so once
+// `None` is returned every later call also returns `None`: the fused
+// contract holds by construction (code#25743).
+impl std::iter::FusedIterator for DiagnosticChain<'_> {}
+
 impl ExactSizeIterator for DiagnosticChain<'_> {
     fn len(&self) -> usize {
         fn depth(d: Option<&ErrorKind<'_>>) -> usize {

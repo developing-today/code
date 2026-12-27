@@ -142,7 +142,10 @@ fn create_root_set_at(
         roots.iter().map(|r| (r.algo, r.der.as_slice())).collect();
     push_trust_bundles(&mut artifacts, &root_ders, &records);
 
-    let name = format!("Root Set {}", gp.machine_id().to_ascii_uppercase());
+    let name = match &req.set_name {
+        Some(set_name) => set_name.clone(),
+        None => format!("Root Set {}", gp.machine_id().to_ascii_uppercase()),
+    };
     let mut manifest = base_manifest(
         BundleType::RootSet,
         &name,
@@ -155,6 +158,7 @@ fn create_root_set_at(
         Some(req.cross_signing.as_str().to_string()),
         warnings,
     )?;
+    manifest.base_domain = req.base_domain.clone();
     manifest.bundle_id = format!(
         "rootset-{}-{}",
         gp.machine_id(),
@@ -383,6 +387,7 @@ pub fn renew_root_set(
     )?;
     manifest.revision = old.manifest.revision + 1;
     manifest.predecessor = Some(old.manifest.bundle_id.clone());
+    manifest.base_domain = old.manifest.base_domain.clone();
     manifest.bundle_id = format!(
         "rootset-{}-{}",
         gp.machine_id(),
@@ -428,6 +433,8 @@ pub fn rotate_root_set(
         None => CrossSigningMode::None,
     };
     let create = RootCreateRequest {
+        set_name: None,
+        base_domain: old.manifest.base_domain.clone(),
         organization: old.manifest.organization.clone(),
         country: old.manifest.country.clone(),
         algorithms: roots.iter().map(|r| r.algorithm).collect(),

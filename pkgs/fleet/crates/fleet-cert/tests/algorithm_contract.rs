@@ -8,7 +8,7 @@ use fleet_cert::algorithm::{
 #[test]
 fn algorithm_registry_and_classification() {
     let reg = registry();
-    assert_eq!(reg.len(), 5);
+    assert_eq!(reg.len(), 9);
     assert!(!DEFAULT_ALGORITHMS.is_empty());
     assert!(!CLASSICAL_ALGORITHMS.is_empty());
 
@@ -17,6 +17,17 @@ fn algorithm_registry_and_classification() {
     assert!(AlgorithmId::Ed25519.is_classical());
     assert!(!AlgorithmId::Ed25519.is_post_quantum());
     assert!(AlgorithmId::Ed25519.is_supported());
+
+    // Sugar slice (2026-12-14): the ML-DSA tiers and P-384 are
+    // supported; RSA-8192 is the explicit unsupported row.
+    assert!(AlgorithmId::MlDsa65.is_post_quantum());
+    assert!(AlgorithmId::MlDsa87.is_post_quantum());
+    assert!(AlgorithmId::MlDsa65.is_supported());
+    assert!(AlgorithmId::MlDsa87.is_supported());
+    assert!(AlgorithmId::P384.is_classical());
+    assert!(AlgorithmId::P384.is_supported());
+    assert!(!AlgorithmId::Rsa8192.is_supported());
+    assert!(check_ca_policy(&[AlgorithmId::Rsa8192], true).is_err());
 
     let (parsed, _) = AlgorithmId::parse("ed25519").unwrap();
     assert_eq!(parsed, AlgorithmId::Ed25519);

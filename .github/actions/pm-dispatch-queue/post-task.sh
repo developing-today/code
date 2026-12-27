@@ -5,7 +5,9 @@
 # stdout and exits 0 on a 2xx; prints the failure to stderr and exits 1
 # otherwise.
 #
-# A transient edge/origin failure (curl transport error, HTTP 000/502/503/504)
+# A transient edge/origin failure (curl transport error, HTTP 000/502/503/
+# 504/530 — 530 is Cloudflare's origin error; error 1033 is the
+# dispatch.security.cab tunnel origin being unreachable, #25767/#25773)
 # is retried with a fixed backoff when RETRYABLE=true. The caller sets
 # RETRYABLE=true only when the payload carries a caller-supplied, invocation-
 # stable dedupe_key. Without it, replaying a POST could enqueue a duplicate.
@@ -165,7 +167,7 @@ while :; do
   fi
 
   case "$http_code" in
-  000 | 502 | 503 | 504) transient=true ;;
+  000 | 502 | 503 | 504 | 530) transient=true ;;
   *) transient=false ;;
   esac
 

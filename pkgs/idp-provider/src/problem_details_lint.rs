@@ -73,10 +73,15 @@ pub fn media_type(content_type: &str) -> String {
 /// `:` (RFC 3986 §4.3). `about:blank` qualifies by this test and
 /// is also the RFC 9457 default.
 pub fn is_absolute_uri(uri: &str) -> bool {
-    let Some(colon) = uri.find(':') else { return false };
+    let Some(colon) = uri.find(':') else {
+        return false;
+    };
     let scheme = &uri[..colon];
     !scheme.is_empty()
-        && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
         && scheme
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))

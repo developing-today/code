@@ -18,6 +18,8 @@ The extension carried in each header, `ChainExt`, has three fields: `kind`, `gro
 
 Ingest has five outcomes, and the same five outcomes appear in the hosted bridge described in [The hosted edition](hosted.md): accepted, duplicate, fork, waiting, and refused. A fork is evidence, not an error to be hidden: the `forks` table keeps it, and a forked chain is how double-signing by one author becomes visible to everyone who syncs the log.
 
+The own-author backlink is separate from the 32 dependency slots. In the [tested local writer](https://github.com/developing-today/code/pull/25567), reopening with 33 foreign author heads still writes the caller’s previous event as the backlink and names only the first 32 foreign heads in `after`. All 33 foreign heads remain stored. The cap bounds what one new event names, not how many heads the store keeps. The current writer does not synthesize a merge on overflow.
+
 ## The event-kind vocabulary
 
 Event kinds are string constants. The reference inventory names 23 of them across `id-store`, `id-events` and `id-core`, plus the group-operation kinds carried by `id_events::groups`. The named set includes:

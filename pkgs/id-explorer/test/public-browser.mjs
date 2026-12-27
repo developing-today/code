@@ -626,9 +626,40 @@ async function exercise(page, mf) {
       assert.equal(await panel.locator("li").first().getAttribute("id"),parentId);
       assert.equal(await panel.locator(".public-composer textarea").inputValue(),"");
       assert.equal(await panel.locator("li").count(),2);
-      await panel.getByTitle("Go to original message").click();
+      const loadedParent = panel.getByRole("button",{name:/^Go to original message by you/});
+      await loadedParent.waitFor();
+      if (room==="chat") assert.match(await loadedParent.textContent(),/Public hello/);
+      await loadedParent.click();
       assert.ok(await panel.locator("li").first().evaluate(el=>el.matches(":focus")));
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+
+      // Simulate a page where the parent is not loaded. Do not change the
+      // fixture store or the thread request the fallback button will make.
+      const graphRoute = origin+"/try/graph/api**";
+      const omitParent = async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        if (request.method()!=="GET" || url.searchParams.get("room")!==room ||
+            url.searchParams.has("thread") || url.searchParams.get("details")!=="1")
+          return route.continue();
+        const response = await mf.dispatchFetch(request.url(),{headers:await request.allHeaders()});
+        if (!response.ok) return route.continue();
+        const data = await response.json();
+        assert.ok(Array.isArray(data.items));
+        await route.fulfill({json:{...data,items:data.items.filter(item=>item.id!==parentId)}});
+      };
+      await page.route(graphRoute,omitParent);
+      try {
+        await page.goto(social+id);
+        if (room==="forum") await panel.getByRole("button",{name:"All posts",exact:true}).click();
+        await panel.getByText("See you there").waitFor();
+        assert.equal(await panel.locator("li").count(),1);
+        await panel.getByRole("button",{name:"Go to original message",exact:true}).click();
+        await loadedParent.waitFor();
+        assert.equal(await panel.locator("li").first().getAttribute("id"),parentId);
+      } finally {
+        await page.unroute(graphRoute,omitParent);
+      }
       await page.goto(social+id+"&dns=target.example");
       await page.locator("body[data-state=ready]").waitFor();
       assert.equal(await panel.count(),0);

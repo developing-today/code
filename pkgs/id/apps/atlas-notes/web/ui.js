@@ -487,7 +487,7 @@ async function studyAction(op, fields = {}, download = false) {
           clearStudy();
           studyStatus.textContent = "Preview expired. Start again from the citation.";
         }, data.expires_in * 1000);
-        document.querySelector("#confirm-card").focus();
+        document.querySelector("#study-review-title").focus();
         break;
       }
       case "saved":

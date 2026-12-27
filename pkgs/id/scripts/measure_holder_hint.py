@@ -2,6 +2,7 @@
 """Measure a synthetic public-holder Bloom hint; no wire format or network."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import math
@@ -25,10 +26,13 @@ def positions(blob_id: bytes, bits: int, probes: int):
         yield (start + i * step) % bits
 
 
-def measure(seed: int, count: int) -> dict[str, int]:
-    byte_count = math.ceil(-count * math.log(TARGET_PROBABILITY) / (math.log(2) ** 2 * 8))
+def measure(seed: int, count: int, bitmap_bytes: int | None = None) -> dict[str, int]:
+    byte_count = (
+        math.ceil(-count * math.log(TARGET_PROBABILITY) / (math.log(2) ** 2 * 8))
+        if bitmap_bytes is None else bitmap_bytes
+    )
     bits = byte_count * 8
-    probes = round((bits / count) * math.log(2))
+    probes = max(1, round((bits / count) * math.log(2)))
     bitmap = bytearray(byte_count)
     present = {public_fixture_hash(seed, "held", i) for i in range(count)}
     missing = {public_fixture_hash(seed, "absent", i) for i in range(MISSING_PROBES)}
@@ -57,6 +61,22 @@ def measure(seed: int, count: int) -> dict[str, int]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--bitmap-bytes", choices=(4096, EXACT_V1_PREFIX_BYTES), type=int,
+        help="measure one fixed raw bitmap instead of sizing for a target rate",
+    )
+    args = parser.parse_args()
+    if args.bitmap_bytes is not None:
+        print(json.dumps({
+            "format": "id.holder-hint.synthetic-fixed-measurement.v1",
+            "bitmap_raw_bytes": args.bitmap_bytes,
+            "exact_v1_prefix_raw_bytes": EXACT_V1_PREFIX_BYTES,
+            "rows": [
+                measure(seed, count, args.bitmap_bytes) for count in SET_SIZES for seed in SEEDS
+            ],
+        }, indent=2))
+        return
     print(json.dumps({
         "format": "id.holder-hint.synthetic-measurement.v1",
         "target_probability": TARGET_PROBABILITY,

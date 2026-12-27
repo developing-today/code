@@ -61,6 +61,8 @@ const ALGOS: [AlgorithmId; 3] = [
 fn make_roots(dir: &Path) {
     engine::create_root_set(
         &RootCreateRequest {
+            set_name: None,
+            base_domain: None,
             organization: "Test Org LLC".into(),
             country: "US".into(),
             algorithms: ALGOS.to_vec(),

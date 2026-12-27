@@ -142,6 +142,15 @@ REGISTRY_FORMAT = "id.provider-catalogue.structure.v1"
 MAX_REGISTRY_BYTES = 1024 * 1024
 
 
+def _unique_registry_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate registry JSON member {key!r}")
+        result[key] = value
+    return result
+
+
 def compare_registry(catalogue: Path, exported: Path) -> dict:
     """Compare known summary fields only, never copy per-target dispositions."""
     validate_catalogue(catalogue)
@@ -175,7 +184,7 @@ def compare_registry(catalogue: Path, exported: Path) -> dict:
         raw = stream.read(MAX_REGISTRY_BYTES + 1)
     if len(raw) > MAX_REGISTRY_BYTES:
         raise ValueError("registry export exceeds 1 MiB")
-    document = json.loads(raw)
+    document = json.loads(raw, object_pairs_hook=_unique_registry_members)
     if not isinstance(document, dict) or document.get("format") != REGISTRY_FORMAT:
         raise ValueError("unknown registry export format")
     providers = document.get("providers")

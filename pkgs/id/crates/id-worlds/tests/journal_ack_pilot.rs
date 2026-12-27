@@ -178,10 +178,17 @@ fn test_sync_journal_acknowledgement_at_fixed_offer_rate() -> anyhow::Result<()>
     const INTERVAL_US: u64 = 250;
     let dir = tempfile::tempdir()?;
     let expected = serde_json::to_vec(&synthetic_entries(RECORDS))?;
-    let widths = if std::env::var_os("ID_JOURNAL_ACK_PILOT_BATCH_FIRST").is_some() {
-        [BATCH_WIDTH, 1]
+    // Keep the original comparison unless the caller requests the
+    // small-batch versus large-batch experiment.
+    let first_width = if std::env::var_os("ID_JOURNAL_ACK_FIXED_COMPARE_BATCHES").is_some() {
+        8
     } else {
-        [1, BATCH_WIDTH]
+        1
+    };
+    let widths = if std::env::var_os("ID_JOURNAL_ACK_PILOT_BATCH_FIRST").is_some() {
+        [BATCH_WIDTH, first_width]
+    } else {
+        [first_width, BATCH_WIDTH]
     };
     for width in widths {
         let path = dir.path().join(format!("fixed-offer-{width}.jsonl"));

@@ -394,6 +394,113 @@ fn a_policy_outside_its_window_and_an_absent_peer_are_denied() {
     );
 }
 
+// Oracle: the half-open interval [0.100, 0.900) and integer-second API
+// values denote exact instants, never the containing one-second bucket.
+#[test]
+fn fractional_peer_boundaries_are_exact() {
+    let mut doc = base("federated-relay");
+    doc["links"] = json!({ "sync": { "enabled": true } });
+    doc["peers"] = json!([{
+        "peer_id": "fractional", "class": "fully_trusted",
+        "operations": ["sync.accept"], "policy_version": 1,
+        "valid_from": "1970-01-01T00:00:00.100Z",
+        "expires_at": "1970-01-01T01:30:00.900+01:30"
+    }]);
+    let resolved = load(&doc).unwrap();
+    let at = |now| resolved.decide_nanos("fractional", PeerOperation::SyncAccept, now);
+    assert_eq!(at(99_999_999).authorization, Err(Denial::NotYetValid));
+    assert!(at(100_000_000).allowed());
+    assert!(at(899_999_999).allowed());
+    assert_eq!(at(900_000_000).authorization, Err(Denial::Expired));
+
+    // A sub-nanosecond boundary must not be rounded onto a representable tick.
+    doc["peers"][0]["valid_from"] = json!("1969-12-31T23:59:59.9999999999Z");
+    doc["peers"][0]["expires_at"] = json!("1970-01-01T00:00:00.0000000001Z");
+    let tiny = load(&doc).unwrap();
+    assert_eq!(
+        tiny.decide_nanos("fractional", PeerOperation::SyncAccept, -1)
+            .authorization,
+        Err(Denial::NotYetValid)
+    );
+    assert!(
+        tiny.decide_nanos("fractional", PeerOperation::SyncAccept, 0)
+            .allowed()
+    );
+    assert_eq!(
+        tiny.decide_nanos("fractional", PeerOperation::SyncAccept, 1)
+            .authorization,
+        Err(Denial::Expired)
+    );
+    doc["peers"][0]["valid_from"] = json!("1970-01-01T00:00:00.100Z");
+
+    // Single bounds must also retain their meaning in the legacy API.
+    doc["peers"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("expires_at");
+    let from_only = load(&doc).unwrap();
+    assert_eq!(
+        from_only
+            .decide("fractional", PeerOperation::SyncAccept, 0)
+            .authorization,
+        Err(Denial::NotYetValid)
+    );
+    assert!(
+        from_only
+            .decide("fractional", PeerOperation::SyncAccept, 1)
+            .allowed()
+    );
+    doc["peers"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("valid_from");
+    doc["peers"][0]["expires_at"] = json!("1970-01-01T00:00:00.900Z");
+    let until_only = load(&doc).unwrap();
+    assert!(
+        until_only
+            .decide("fractional", PeerOperation::SyncAccept, 0)
+            .allowed()
+    );
+    assert_eq!(
+        until_only
+            .decide("fractional", PeerOperation::SyncAccept, 1)
+            .authorization,
+        Err(Denial::Expired)
+    );
+}
+
+proptest::proptest! {
+    // Oracle: integer nanosecond interval arithmetic is independent of the
+    // decimal parser. Equivalent offsets and trailing zeroes do not change it.
+    #[test]
+    fn fractional_windows_match_integer_interval_model(
+        from in 0u32..1_000_000_000,
+        until in 0u32..1_000_000_000,
+        now in -1_000_000_000i128..2_000_000_000,
+    ) {
+        let mut doc = base("federated-relay");
+        doc["links"] = json!({ "sync": { "enabled": true } });
+        doc["peers"] = json!([{
+            "peer_id": "fractional", "class": "fully_trusted",
+            "operations": ["sync.accept"], "policy_version": 1,
+            "valid_from": format!("1970-01-01T00:00:00.{from:09}00Z"),
+            "expires_at": format!("1970-01-01T01:00:00.{until:09}+01:00")
+        }]);
+        let result = load(&doc);
+        if until <= from {
+            proptest::prop_assert!(matches!(result, Err(ConfigError::EmptyPeerWindow(_))));
+        } else {
+            let resolved = result.unwrap();
+            let expected = if now < i128::from(from) {
+                Err(Denial::NotYetValid)
+            } else if now >= i128::from(until) {
+                Err(Denial::Expired)
+            } else { Ok(()) };
+            proptest::prop_assert_eq!(resolved.decide_nanos("fractional", PeerOperation::SyncAccept, now).authorization, expected);
+        }
+    }
+}
+
 #[test]
 fn control_is_always_on_and_carries_no_peer_operation() {
     let resolved = load(&base("single-node")).unwrap();

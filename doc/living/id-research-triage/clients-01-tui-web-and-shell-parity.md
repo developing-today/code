@@ -54,10 +54,10 @@
 
 - **Proposed title**: `fix(id-caps,id-worlds): repair provider-registry exit proof, codify four-phase retry semantics, and enforce three-clock separation`
 - **Covers**: `IDEA-0356`, `IDEA-0349`, `IDEA-0361`
-- **Problem statement**: The provider-registry exit proof expects one client provider instead of both (`client.file.read`, `client.notify`), retry logic conflates four distinct phases, and simulation tests need enforced three-clock separation.
-- **Acceptance criteria**:
-  1. Fix the provider-registry exit proof to assert both ordered provider names and resolved manifests.
-  2. Add conformance tests for four-phase retry semantics and three-clock manual-Step determinism.
+- **Provider-registry prerequisite landed.** The [current exit proof](https://github.com/developing-today/code/blob/main/pkgs/id/tests/provider_registry_exit_proof.rs) uses the assembled host segment, declared client segment and test-only probe. It checks that the client segment is exactly `client.file.read` then `client.notify`, resolves both version-1 manifests, and keeps both out of default ceilings and the legacy host catalogue. See [the earlier count correction](https://github.com/developing-today/code/issues/11016). This is registry evidence, not proof of execution on any individual shell.
+- **Remaining acceptance**:
+  1. Verify the four distinct retry phases separately: historical-byte verification, write admission, resume by operation ID, and resolving an uncertain external effect.
+  2. Use a manual-Step conformance witness to show that input sample time and render cadence cannot change the sequence of committed simulation ticks.
 
 ### Packet C1-E: Didit app rendering/body persistence (`#4837`) and first-app review reconciliation (`#3790`/`#12707`)
 

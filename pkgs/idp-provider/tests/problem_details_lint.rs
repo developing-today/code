@@ -1,4 +1,4 @@
-use idp_provider::problem_details_lint::{is_absolute_uri, lint, ProblemResponse, ProblemRule};
+use idp_provider::problem_details_lint::{ProblemResponse, ProblemRule, is_absolute_uri, lint};
 
 fn resp() -> ProblemResponse {
     ProblemResponse {
