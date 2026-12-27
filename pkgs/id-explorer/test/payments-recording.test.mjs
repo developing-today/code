@@ -272,3 +272,57 @@ test("#32538 two acknowledgments cannot represent all parties in a three-party t
   assert.deepEqual(full.legs, ["both-signed", "both-signed"]);
   assert.deepEqual(full.counts, { signed: 3, expected: 3 });
 });
+
+test("#32538 future purchase and exchange projections select public IDs only", async () => {
+  // Signed projection vectors for reserved kinds. No new ledger operation
+  // runs here or enables a purchase method, exchange desk or issuance path.
+  const [operator, buyer, authority] = await Promise.all([signer(), signer(), signer()]);
+  const source = "platform-provisional";
+  const at = Date.now();
+  const purchase_id = commitment("purchase", "public"), exchange_id = commitment("exchange", "public");
+  async function vector(op) {
+    const signer = op.kind === "conversion" ? buyer : operator;
+    const proposalValue = await proposal(source, "vector", [op], [signer]);
+    const { intent } = proposalValue;
+    const intent_hash = commitment("intent", intent);
+    const tx_id = commitment("transaction", { unit: source, caller: intent.caller,
+      nonce: intent.idempotency_key, intentHash: intent_hash });
+    const outputs = [op.from, op.to].map((id, i) => ({ account: id, kind: op.kind, balance: "available",
+      amount: i ? amount : "-" + amount }));
+    const common = { unit: source, authority: authority.id, at };
+    const record = { ...common, tx_id, intent_hash, submission_id: intent.submission_id, status: "settled", outputs };
+    const signature = await sign(authority.key, "outputs", record);
+    const tx = { ...record, signature, ops: [op] };
+    const entry = { ...common, tx_id, seq: 3, state: "settled", previous: commitment("entry", "authorized"),
+      detail: { result_hash: commitment("result", { record, signature }) } };
+    const settlement = { record: entry, signature: await sign(authority.key, "event", entry) };
+    settlement.hash = commitment("entry", settlement);
+    const anchor = { ...common, count: 3, tip: settlement.hash, operator: operator.id };
+    const checkpoint = { record: anchor, signature: await sign(authority.key, "checkpoint", anchor) };
+    const bytes = new TextEncoder().encode(JSON.stringify(checkpoint));
+    const target = descriptor({ kind: "file", format: "record", label: "id.ledger/checkpoint/v1",
+      hash: digest(bytes), size: bytes.length, sources: [] });
+    checkpoint.binding = { target, name: "u-" + operator.id + "/ledger/" +
+      commitment("unit", source).split(".").at(-1) + "/3", namespaceId: commitment("namespace", operator.id),
+      claimId: commitment("claim", operator.id) };
+    return createRecording({ tx, proposal: proposalValue, settlement, checkpoint, secret: authority.key });
+  }
+  const issue = { kind: "purchase-issuance", from: "issuance", to: buyer.id, amount, actor: direct(operator),
+    purchase_id, payment_method: "private-method", provider_reference: "private-ref",
+    ip: "192.0.2.1", device: "private-device" };
+  const receipt = await vector(issue);
+  assert.equal(receipt.record.unit, source);
+  assert.equal(receipt.record.legs[0].to, buyer.id);
+  assert.equal(receipt.record.legs[0].amount, amount);
+  assert.equal(receipt.record.legs[0].purchase_id, purchase_id);
+  assert.doesNotMatch(JSON.stringify(receipt), /private-method|private-ref|192\.0\.2\.1|private-device/);
+  await assert.rejects(vector({ ...issue, purchase_id: "private-ref" }));
+  const exchange = { kind: "conversion", from: buyer.id, to: operator.id, amount, actor: direct(buyer),
+    exchange_id, target_unit: unit };
+  const converted = await vector(exchange);
+  assert.equal(converted.record.unit, source);
+  assert.equal(converted.record.legs[0].exchange_id, exchange_id);
+  assert.equal(converted.record.legs[0].target_unit, unit);
+  assert.doesNotMatch(JSON.stringify(converted), /"lot"|"provisional"|"provisional_until"/);
+  await assert.rejects(vector({ ...exchange, target_unit: source }));
+});

@@ -29,7 +29,7 @@ function actorOf(actor) {
 
 // Select public fields explicitly. In particular, never copy a full op,
 // actor, hold condition, app path, payment method, nonce or funding detail.
-function leg(op, visible) {
+function leg(op, visible, unit) {
   const { kind, from, to, amount, fee } = op;
   check(kinds.has(kind) && account(from) && (kind === "freeze" ? to === undefined : account(to)));
   const item = { kind, from, actor: actorOf(op.actor) };
@@ -45,6 +45,15 @@ function leg(op, visible) {
     }
   }
   if (kind === "transfer") item.recipient = actorOf({ mode: "direct", signer: to, principal: to });
+  if (kind === "purchase-issuance") {
+    check(from === "issuance" && publicKey(to) && graphId(op.purchase_id));
+    item.purchase_id = op.purchase_id;
+  }
+  if (kind === "conversion") {
+    check(graphId(op.exchange_id) && identifier(op.target_unit) && op.target_unit !== unit);
+    item.exchange_id = op.exchange_id;
+    item.target_unit = op.target_unit;
+  }
   for (const key of ["namespace", "reversal_of", "freeze_id", "order_id", "listing_id", "hold_id"]) {
     if (op[key] === undefined) continue;
     check(graphId(op[key]) || (["order_id", "listing_id", "hold_id"].includes(key) && identifier(op[key])));
@@ -151,7 +160,7 @@ export async function createRecording({ tx, proposal, settlement, checkpoint, se
   const approved = await approvalOf(snapshot.approval, subject);
   const receipt = policyOf(result.receipt ?? receiptPolicy(ops, at, policy));
   const record = { ...subject, visibility: approved ? "withheld" : "public", approval: approved,
-    policy: receipt, parties: receipt.parties, legs: ops.map(op => leg(op, !approved)),
+    policy: receipt, parties: receipt.parties, legs: ops.map(op => leg(op, !approved, unit)),
     postings: approved ? null : postings(result.outputs), settlement: settlementLink, checkpoint: anchor };
   shape(record);
   const proof = await sign(secret, "recording", record);
@@ -188,7 +197,7 @@ function shape(record) {
   check(visible ? record.approval === null && same(record.postings, postings(record.postings)) :
     record.visibility === "withheld" && record.approval && record.postings === null);
   check(Array.isArray(record.legs) && record.legs.length > 0 && record.legs.length <= 64 &&
-    record.legs.every(item => same(item, leg(item, visible))));
+    record.legs.every(item => same(item, leg(item, visible, record.unit))));
   const parties = [...new Set(record.legs.flatMap(item => [item.from, item.to]).filter(publicKey))];
   check(same(parties, record.parties));
 }
