@@ -123,9 +123,42 @@ impl GraphDocument {
     /// Authenticate the initial snapshot and resume boundary before releasing
     /// metadata or any bytes. Reader permissions are checked again per page.
     pub fn catch_up(&self, viewer: [u8; 32], resume: Option<Resume<'_>>) -> Result<CatchUp<'_>> {
+        self.begin_catch_up(viewer, resume, None)
+    }
+
+    /// Recheck a resolved, independently authenticated route against the
+    /// live position while taking the catch-up boundary. A peer can publish
+    /// between directory lookup and admission. Never let a stale hint open
+    /// a different session or silently advance the agreed starting head.
+    /// A matching route grants no access on its own.
+    pub fn catch_up_routed(
+        &self,
+        viewer: [u8; 32],
+        resume: Option<Resume<'_>>,
+        target: &super::directory::Target,
+    ) -> Result<CatchUp<'_>> {
+        self.begin_catch_up(viewer, resume, Some(target))
+    }
+
+    fn begin_catch_up(
+        &self,
+        viewer: [u8; 32],
+        resume: Option<Resume<'_>>,
+        target: Option<&super::directory::Target>,
+    ) -> Result<CatchUp<'_>> {
         let opened = Instant::now();
         let state = self.lock()?;
         self.readable(&viewer)?;
+        if let Some(route) = target {
+            let head = state.through.as_ref()
+                .map_or(&self.session.initial_head, |tip| &tip.operation);
+            ensure!(
+                route.doc == self.session.doc && route.session == self.session.session
+                    && id_core::hex::hex_encode(&route.host) == self.session.host
+                    && route.head == *head,
+                "stale graph session route"
+            );
+        }
         let ceiling = &self.descriptor.classification;
         let snapshot = resume.as_ref().map_or(&state.checkpoint, |r| r.snapshot);
         // Unsigned projection-only profiles can vouch for the two checkpoints

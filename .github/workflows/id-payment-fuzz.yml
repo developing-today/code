@@ -6,12 +6,31 @@ on:
     branches: ["**"]
     paths:
       - "pkgs/id-explorer/src/payments/**"
+      - "pkgs/id-explorer/src/named-release.mjs"
+      - "pkgs/id-explorer/src/realms-release.ts"
+      - "pkgs/id-explorer/src/storage-allowances.mjs"
+      - "pkgs/id-explorer/src/storage-host.mjs"
+      - "pkgs/id-explorer/src/storage-usage.mjs"
       - "pkgs/id-explorer/player/isolation/conditions.mjs"
+      - "pkgs/id-explorer/player/isolation/condition-wallet.mjs"
+      - "pkgs/id-explorer/player/isolation/payment-consent.mjs"
+      - "pkgs/id-explorer/player/isolation/purchase-view.mjs"
+      - "pkgs/id-explorer/player/isolation/storage-view.mjs"
+      - "pkgs/id-explorer/test/condition-wallet.test.mjs"
+      - "pkgs/id-explorer/test/contract-view-browser.mjs"
+      - "pkgs/id-explorer/test/named-release.test.mjs"
+      - "pkgs/id-explorer/test/phase-view-browser.mjs"
+      - "pkgs/id-explorer/test/purchase-view-browser.mjs"
+      - "pkgs/id-explorer/test/storage-allowances.test.mjs"
+      - "pkgs/id-explorer/test/storage-host.test.mjs"
+      - "pkgs/id-explorer/test/storage-usage.test.mjs"
+      - "pkgs/id-explorer/test/storage-view-browser.mjs"
       - "pkgs/id-explorer/test/payment*.mjs"
       - "pkgs/id-explorer/test/payments/**"
       - "pkgs/id-explorer/test/payment-fuzz/**"
       - ".github/workflows/id-payment-fuzz.yml"
       - ".github/scripts/id-payment-*.sh"
+      - ".github/scripts/id-payment-scope.py"
   workflow_dispatch:
     inputs:
       occurrence:
@@ -57,9 +76,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            .github/workflows
       - id: revisions
         env:
+          GH_TOKEN: ${{ github.token }}
           PAYMENT_FUZZ_SIGNIFICANT_WIP: ${{ inputs.significant_wip }}
           FAILURE: ${{ inputs.failure }}
           FIX_PR: ${{ inputs.fix_pr }}
@@ -119,6 +141,10 @@ jobs:
           mkdir "$dest"
           RUNNER_TEMP="$dest" node --test pkgs/id-explorer/test/payment-fuzz.test.mjs
           for backend in model ledger integrated; do
+            if ! compgen -G "$dest/payment-report-*-$backend.json" > /dev/null; then
+              echo "::error::Missing $backend report for $PAYMENT_FUZZ_COMMIT. Check harness compatibility before assessing transaction results."
+              exit 1
+            fi
             jq -e --arg sha "$PAYMENT_FUZZ_COMMIT" --arg backend "$backend" \
               '.commit == $sha and .backend == $backend and .assessmentRequired == false' \
               "$dest"/payment-report-*-"$backend".json > /dev/null
