@@ -17,6 +17,7 @@ RFC 9730 outlines how a distributed Generalized Multiprotocol Label Switching (G
 ## 2. Architecture and Controller Roles
 
 RFC 9730 defines explicit controller terminology for hybrid GMPLS and non-GMPLS deployments:
+
 - `Controller(G)`: Domain controller (PNC) managing a GMPLS-enabled domain via IGP listening, PCEP (RFC 5440), and/or NETCONF/YANG (RFC 6241, RFC 8795).
 - `Controller(N)`: Domain controller managing a non-GMPLS domain purely via NETCONF/YANG and/or PCEP.
 - `H-Controller(G|N)` / `L-Controller(G|N)`: Higher-layer and lower-layer domain controllers in multi-layer networks.
@@ -34,21 +35,24 @@ RFC 9730 defines explicit controller terminology for hybrid GMPLS and non-GMPLS 
 ## 4. Interworking Scenarios (Section 8)
 
 ### 4.1 Multi-Domain Service Provisioning (Section 8.2)
+
 1. **With End-to-End RSVP-TE Session** (all domains MUST be GMPLS):
-   - *Single E2E RSVP-TE session*: `Controller(G)` triggers the source node (e.g., via `PCInitiate` or NETCONF/YANG) to signal end-to-end RSVP-TE.
-   - *LSP Stitching (RFC 5150)*: Source node signals an E2E RSVP-TE session that stitches per-domain LSP segments (S-LSPs) pre-provisioned or dynamically created by each `Controller(G)`.
+   - _Single E2E RSVP-TE session_: `Controller(G)` triggers the source node (e.g., via `PCInitiate` or NETCONF/YANG) to signal end-to-end RSVP-TE.
+   - _LSP Stitching (RFC 5150)_: Source node signals an E2E RSVP-TE session that stitches per-domain LSP segments (S-LSPs) pre-provisioned or dynamically created by each `Controller(G)`.
 2. **Without End-to-End RSVP-TE Session** (supports mixed GMPLS and non-GMPLS domains):
    - Each domain controller creates its own path segment (with asymmetrical client-mapping / cross-connect segments at source and destination domains).
    - Inter-domain labels are assigned either by NEs (stitching label via BRPC RFC 5441 / H-PCE RFC 8685 `PCInitiate`) or by `Orchestrator(MD)` using topology YANG available-label lists and PCEP label EROs.
 
 ### 4.2 Multi-Layer Service Provisioning (Section 8.3)
+
 - **Path Computation and Control Models (Table 1, RFC 5623)**: Because each layer has its own PCE (`H-Controller` as PCE Hi, `L-Controller` as PCE Lo, `Orchestrator(ML)` as VNTM), Single-PCE is N/A. Typical interworking uses `NMS-VNTM cooperation (integrated flavor)` with Multiple PCE with inter-PCE, or `NMS-VNTM cooperation (separate flavor)` with Multiple PCE without inter-PCE.
 - **Cross-Layer H-LSP Creation (RFC 5212, RFC 6107)**:
-  - *Static (pre-provisioned)*: `Orchestrator(ML)` directs `L-Controller` to create the lower-layer H-LSP before higher-layer LSPs use it.
-  - *Dynamic (triggered)*: Requires GMPLS in both layers; `H-Controller(G)` sends `PCInitiate` with at least two EROs (RFC 8282 Section 4.3), triggering dual-layer signaling (RFC 6001) and `PCRpt` reporting to `L-Controller(G)`.
+  - _Static (pre-provisioned)_: `Orchestrator(ML)` directs `L-Controller` to create the lower-layer H-LSP before higher-layer LSPs use it.
+  - _Dynamic (triggered)_: Requires GMPLS in both layers; `H-Controller(G)` sends `PCInitiate` with at least two EROs (RFC 8282 Section 4.3), triggering dual-layer signaling (RFC 6001) and `PCRpt` reporting to `L-Controller(G)`.
 - **Link Discovery**: Advertised as a Forwarding Adjacency LSP (FA-LSP, RFC 4206) under a shared GMPLS instance, or discovered via LMP (RFC 4204) across separate instances.
 
 ### 4.3 Recovery and Controller Reliability (Sections 8.4--8.5)
+
 - **Span Protection**: Handled natively by GMPLS LMP/routing/signaling with no new controller requirements.
 - **LSP Protection**: Controller computes disjoint working/protecting paths; distributed APS (ITU-T G.808.1, RFC 7271, RFC 8234) or GMPLS Notify (RFC 4872/4873) executes fast switchover.
 - **Single- and Multi-Domain Restoration**: Controller computes/refreshes pre-planned shared-mesh or full-rerouting alternate paths so stored backup paths never go stale. Multi-domain recovery supports E2E rerouting, intra-domain segment rerouting (RFC 4873), and controller-coordinated inter-domain rerouting.

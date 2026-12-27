@@ -36,18 +36,22 @@ RFC 9731 defines an NMDA-compliant (RFC 8342) YANG 1.1 module (`ietf-vn@2025-03-
 ## 3. VN Types and Core Data Model
 
 The YANG schema is identical for both ACTN VN types; the type is inferred from the referenced TE Topology connectivity matrix:
+
 - **Type 1 VN**: Customer models the VN as edge-to-edge abstract links (`vn-member` entries) mapped onto a single abstract TE node's connectivity matrix without specifying underlay paths.
 - **Type 2 VN**: Customer additionally specifies intended explicit underlay paths in the referenced abstract TE topology's connectivity matrix (Native/White or Grey underlay topology).
 
 ### 3.1 `access-point` Container
+
 - `ap* [id]`: Customer Access Points with optional `pe` (Provider Edge `te-node-id` leafref, allowing AP creation before full customer access details are known), `max-bandwidth`, and `avl-bandwidth`.
 - `vn-ap* [id]`: Virtual Network Access Points partitioning an AP across multiple VNs, referencing `vn`, `abstract-node` (constrained via `must` to be TE-enabled), `ltp` (Link Termination Point in the abstract node), and read-only `max-bandwidth`.
 
 ### 3.2 `virtual-network` Container
+
 - `vn* [id]`: Each VN carries `te-topology-identifier`, `abstract-node` leafref, `admin-status` (default `up`), read-only `oper-status`, and `vn-level-diversity` (`te-types:te-path-disjointness` across all VN members).
 - `vn-member* [id]`: Edge-to-edge link with `src` (`ap`, `vn-ap-id`, optional `multi-src`), `dest` (`ap`, `vn-ap-id`, optional `multi-dest`), `connectivity-matrix-id` leafref, empty extensible `underlay` container (for future augmentations such as SR Policy, RFC 9256), read-only `oper-status`, and read-only `if-selected` boolean (`multi-src-dest`).
 
 ### 3.3 `vn-compute` RPC (Pre-Instantiation Mode)
+
 - Computes a full VN as a single entity without instantiating or reserving resources.
 - **Input**: Optional `te-topology-identifier` and `abstract-node`, VN-level `path-constraints`, `cos` (`te-types:te-ds-class`, RFC 4124), `optimizations`, `vn-level-diversity`, and `vn-member-list* [id]` (whose per-member constraints/optimizations override VN-level and TE-topology defaults).
 - **Output**: Reference to single-node abstract topology (`te-topology-identifier`, `abstract-node`) and per-member `connectivity-matrix-id`, `if-selected`, `compute-status`, and `error-info` (`error-description`, `error-timestamp`, `error-reason`).

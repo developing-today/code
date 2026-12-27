@@ -19,22 +19,25 @@ By **December 2026**, **Google Kubernetes Engine (GKE)** runs Kubernetes **`1.34
 
 ## 2. Release Channels, Versions & Control-Plane Evolution (Dec 2026)
 
-| Channel / Component | Verified State (Dec 2026) | Key Architectural Notes |
-| --- | --- | --- |
-| **Regular Channel** | `1.34.13`, `1.35.11`, `1.36.6`, `1.37.3-gke.1094000` | Multi-day zonal rollouts; `ServiceAttachment` `reconcileConnections` GA in `1.36.0-gke.2459000+`. |
-| **Rapid Channel** | `1.37.3-gke.1094000` default; `1.37.3-gke.1303000` patched; **`1.38.0-gke.6087000+preview`** alpha | Earliest access to K8s 1.38 DRA / workload scheduling previews. |
-| **Control-Plane Endpoint** | **DNS-based access default** (IP-based disabled by default on new clusters) | Requires IAM `container.clusters.*` permissions; reduces public-IP attack surface. |
-| **Node OS & Runtime** | Container-Optimized OS (COS) + Image Streaming + Secondary Boot Disks | `k8s-dns-node-cache` upgraded to CoreDNS `1.14.7`, Go `1.26.8`, `dnsmasq 2.93`; dedicated `kube-dns` node-pool affinity/toleration added. |
+| Channel / Component        | Verified State (Dec 2026)                                                                          | Key Architectural Notes                                                                                                                   |
+| -------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| **Regular Channel**        | `1.34.13`, `1.35.11`, `1.36.6`, `1.37.3-gke.1094000`                                               | Multi-day zonal rollouts; `ServiceAttachment` `reconcileConnections` GA in `1.36.0-gke.2459000+`.                                         |
+| **Rapid Channel**          | `1.37.3-gke.1094000` default; `1.37.3-gke.1303000` patched; **`1.38.0-gke.6087000+preview`** alpha | Earliest access to K8s 1.38 DRA / workload scheduling previews.                                                                           |
+| **Control-Plane Endpoint** | **DNS-based access default** (IP-based disabled by default on new clusters)                        | Requires IAM `container.clusters.*` permissions; reduces public-IP attack surface.                                                        |
+| **Node OS & Runtime**      | Container-Optimized OS (COS) + Image Streaming + Secondary Boot Disks                              | `k8s-dns-node-cache` upgraded to CoreDNS `1.14.7`, Go `1.26.8`, `dnsmasq 2.93`; dedicated `kube-dns` node-pool affinity/toleration added. |
 
 ## 3. Core Architecture: Custom ComputeClasses & Dataplane V2
 
 ### 3.1 Custom `ComputeClass` (`computeclasses.cloud.google.com`)
+
 Historically, GKE Autopilot forced coarse compute classes while Standard required imperative node-pool management. Custom ComputeClasses unify both modes under a Kubernetes CRD:
+
 - **Fallback Priority Chains**: Teams define ordered `spec.priorities` (e.g., Specific Reservation -> Dynamic Workload Scheduler FlexStart -> Spot VM -> On-Demand, or `N4` -> `C3`) so scheduling degrades gracefully under regional stockouts.
 - **Active Migration & Consolidation**: When higher-priority hardware (or cheaper Spot capacity) becomes available, GKE automatically migrates Pods back to the preferred tier and drains underutilized nodes below custom consolidation thresholds.
 - **Declarative Minimum Capacity & Buffers**: Keeps warm capacity ready for latency-sensitive `fleet` or AI inference scale-up events without maintaining hand-tuned placeholder Deployments.
 
 ### 3.2 GKE Dataplane V2 & Avoiding Cilium's 65,536 Identity Ceiling
+
 GKE Dataplane V2 builds on Cilium eBPF for kube-proxy replacement and network policy enforcement. In October 2026, Google published its **Agent Substrate** scaling architecture on GKE: because Cilium derives numeric security identities from Pod labels (capped at **65,536** cluster-wide), assigning unique per-sandbox labels exhausts the identity table under bursty AI agent workloads. Shifting high-cardinality sandbox identifiers to **Pod annotations** (excluded from identity calculation) allowed GKE Dataplane V2 to sustain **300 sandboxes/sec** and **30,000+ concurrent isolated sandboxes** per cluster—a lesson equally critical for self-hosted Cilium `1.20` on Talos Linux.
 
 ## 4. Real-World Failure Modes & December 2026 Security Bulletins
@@ -51,25 +54,25 @@ Managed Kubernetes reduces toil but does not eliminate kernel, CSI, or IAM failu
 - **Cluster Management Fee**: `$0.10/cluster-hour` (`~$74.40/month`). **Free tier**: `$74.40/month` credit per billing account covers **1 Autopilot or zonal cluster** completely; regional Standard clusters consume the same credit for the first cluster.
 - **GKE Autopilot Pod Compute Pricing (per hour)**:
 
-| Autopilot Compute Tier | Default (On-Demand) | 1-Year Flex CUD | 3-Year Flex CUD | Spot VM |
-| --- | --- | --- | --- | --- |
-| **General-Purpose vCPU** | `$0.0445` | `$0.03204` | `$0.02403` | `$0.0133` |
-| **General-Purpose Memory (GiB)** | `$0.0049225` | `$0.0035442` | `$0.00265815` | `$0.0014767` |
-| **Scale-Out Arm vCPU** | `$0.0356` | `$0.02848` (K8s CUD) | `$0.01958` (K8s CUD) | `$0.0107` |
-| **Scale-Out Arm Memory (GiB)** | `$0.003938` | `$0.0031504` (K8s CUD) | `$0.0021659` (K8s CUD) | `$0.0011814` |
-| **Scale-Out x86 vCPU** | `$0.0561` | `$0.04488` (K8s CUD) | `$0.030855` (K8s CUD) | `$0.0168` |
-| **Ephemeral SSD (GiB)** | `$0.0001389` | `$0.00011112` (K8s CUD) | `$0.000076395` (K8s CUD) | — |
+| Autopilot Compute Tier           | Default (On-Demand) | 1-Year Flex CUD         | 3-Year Flex CUD          | Spot VM      |
+| -------------------------------- | ------------------- | ----------------------- | ------------------------ | ------------ |
+| **General-Purpose vCPU**         | `$0.0445`           | `$0.03204`              | `$0.02403`               | `$0.0133`    |
+| **General-Purpose Memory (GiB)** | `$0.0049225`        | `$0.0035442`            | `$0.00265815`            | `$0.0014767` |
+| **Scale-Out Arm vCPU**           | `$0.0356`           | `$0.02848` (K8s CUD)    | `$0.01958` (K8s CUD)     | `$0.0107`    |
+| **Scale-Out Arm Memory (GiB)**   | `$0.003938`         | `$0.0031504` (K8s CUD)  | `$0.0021659` (K8s CUD)   | `$0.0011814` |
+| **Scale-Out x86 vCPU**           | `$0.0561`           | `$0.04488` (K8s CUD)    | `$0.030855` (K8s CUD)    | `$0.0168`    |
+| **Ephemeral SSD (GiB)**          | `$0.0001389`        | `$0.00011112` (K8s CUD) | `$0.000076395` (K8s CUD) | —            |
 
 - **Autopilot Accelerator Premiums (on top of base compute)**: T4 `+$0.042/hr`, L4 `+$0.067/hr`, A100 40 GiB `+$0.35/hr`, A100 80 GiB `+$0.47/hr`, H100 `+$1.17/hr`, TPU v5e `+$0.15/hr`.
 
 ## 6. Architectural Comparison: GKE Autopilot vs. Talos Linux / Omni & Cloud Run
 
-| Dimension | GKE Autopilot (`1.37`) | Talos Linux `1.15` + Sidero Omni (Homelab) | GCP Cloud Run (2026) |
-| --- | --- | --- | --- |
-| **Control Plane & Upgrades** | Managed by Google (`$0` for 1st cluster) | Self-managed immutable OS + Omni API | Fully serverless (no cluster) |
-| **Kernel / Privileged Access** | Locked down (no privileged DaemonSets) | Full declarative MachineConfig / sysctls | None (gVisor sandbox) |
-| **Networking** | Dataplane V2 (Cilium eBPF) + DNS endpoint | Self-hosted Cilium `1.20` + Cloudflare Tunnel | Managed HTTPS / Direct VPC |
-| **Scale-to-Zero** | Pod-level (cold start via Image Streaming) | Manual / KEDA / Kueue | Native sub-second scale-to-zero |
+| Dimension                               | GKE Autopilot (`1.37`)                                      | Talos Linux `1.15` + Sidero Omni (Homelab)               | GCP Cloud Run (2026)                      |
+| --------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------- |
+| **Control Plane & Upgrades**            | Managed by Google (`$0` for 1st cluster)                    | Self-managed immutable OS + Omni API                     | Fully serverless (no cluster)             |
+| **Kernel / Privileged Access**          | Locked down (no privileged DaemonSets)                      | Full declarative MachineConfig / sysctls                 | None (gVisor sandbox)                     |
+| **Networking**                          | Dataplane V2 (Cilium eBPF) + DNS endpoint                   | Self-hosted Cilium `1.20` + Cloudflare Tunnel            | Managed HTTPS / Direct VPC                |
+| **Scale-to-Zero**                       | Pod-level (cold start via Image Streaming)                  | Manual / KEDA / Kueue                                    | Native sub-second scale-to-zero           |
 | **Best Fit in `developing-today/code`** | Credit-backed K8s CRDs, gVisor agent bursts, Arm Spot batch | Stateful `fleet` DBs (LINSTOR/CNPG), zero-egress homelab | Bursty `launchpad` APIs, GPU worker pools |
 
 ## 7. Actionable Recommendations for `developing-today/code`

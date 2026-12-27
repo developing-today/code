@@ -28,14 +28,14 @@ Unlike Cloud SQL (which attaches per-instance SSD/Hyperdisk volumes and bills st
 
 ## 3. 2026 Pricing & Architecture Comparison Matrix
 
-| Dimension | Cloud SQL Enterprise | Cloud SQL Enterprise Plus | AlloyDB for PostgreSQL | AlloyDB Express (Preview) | CloudNativePG 1.30 (Self-Hosted Talos) |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **SLA / Availability** | 99.95% (~60s failover) | 99.99% (<10s maintenance) | 99.99% (HA + 5 secondary clusters) | None (zonal, no HA) | Operator-managed HA (DRBD/LINSTOR) |
-| **Max Node Scale** | 96 vCPU / 624 GiB | 128 vCPU / 864 GiB | **288 vCPU / 2,232 GiB** + 20 read nodes | **1–2 CU** (2 vCPU / 8 GB max) | Hardware-bound |
-| **Storage Billing** | Per-instance SSD (2x HA) | Per-instance SSD (2x HA) + Data Cache | **1x shared regional storage** (`$0.339/GB`) | `$0.30/GB` (20 GB hard cap) | Raw NVMe / LINSTOR hardware cost |
-| **Compute (us-east1 / Medium HA)** | ~$315 (2c16G) / ~$979 (Med) | ~$521 (2c16G) / ~$1,768 (Med) | ~$546 (2c16G) / ~$1,445 (Med; ~$772 3Y CUD) | `$0.115/CU-hr` (scales to `$0` after 15m idle) | Infra only (~$0 license; vs. Omni `$40/vCPU-mo`) |
-| **Vector & HTAP** | `pgvector` (HNSW/IVFFlat) | `pgvector` + Data Cache | `pgvector` + **ScaNN** + **Columnar Engine** | `pgvector` + **ScaNN** + AlloyDB AI | `pgvector` + any PG extension / superuser |
-| **Superuser & Portability** | No superuser; GCP only | No superuser; GCP only | No superuser; GCP (or paid Omni) | No superuser; GCP only | **Full superuser**, any extension, 100% portable |
+| Dimension                          | Cloud SQL Enterprise        | Cloud SQL Enterprise Plus             | AlloyDB for PostgreSQL                       | AlloyDB Express (Preview)                      | CloudNativePG 1.30 (Self-Hosted Talos)           |
+| :--------------------------------- | :-------------------------- | :------------------------------------ | :------------------------------------------- | :--------------------------------------------- | :----------------------------------------------- |
+| **SLA / Availability**             | 99.95% (~60s failover)      | 99.99% (<10s maintenance)             | 99.99% (HA + 5 secondary clusters)           | None (zonal, no HA)                            | Operator-managed HA (DRBD/LINSTOR)               |
+| **Max Node Scale**                 | 96 vCPU / 624 GiB           | 128 vCPU / 864 GiB                    | **288 vCPU / 2,232 GiB** + 20 read nodes     | **1–2 CU** (2 vCPU / 8 GB max)                 | Hardware-bound                                   |
+| **Storage Billing**                | Per-instance SSD (2x HA)    | Per-instance SSD (2x HA) + Data Cache | **1x shared regional storage** (`$0.339/GB`) | `$0.30/GB` (20 GB hard cap)                    | Raw NVMe / LINSTOR hardware cost                 |
+| **Compute (us-east1 / Medium HA)** | ~$315 (2c16G) / ~$979 (Med) | ~$521 (2c16G) / ~$1,768 (Med)         | ~$546 (2c16G) / ~$1,445 (Med; ~$772 3Y CUD)  | `$0.115/CU-hr` (scales to `$0` after 15m idle) | Infra only (~$0 license; vs. Omni `$40/vCPU-mo`) |
+| **Vector & HTAP**                  | `pgvector` (HNSW/IVFFlat)   | `pgvector` + Data Cache               | `pgvector` + **ScaNN** + **Columnar Engine** | `pgvector` + **ScaNN** + AlloyDB AI            | `pgvector` + any PG extension / superuser        |
+| **Superuser & Portability**        | No superuser; GCP only      | No superuser; GCP only                | No superuser; GCP (or paid Omni)             | No superuser; GCP only                         | **Full superuser**, any extension, 100% portable |
 
 ## 4. Failure Modes & Operational Caveats
 

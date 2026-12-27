@@ -33,13 +33,13 @@ Adopting **`cargo-nextest`** (`>= 0.9.152`, Apache-2.0) across the `developing-t
 
 ### 3.1 Build-Once Archive & Partitioning Pipeline
 
-| Pipeline Stage | Command / Config | Key Invariant & Caveat |
-| --- | --- | --- |
-| **Version Gate** | `.config/nextest.toml`: `nextest-version = "0.9.152"` | Blocks `RUSTSEC-2026-0412` (`0.9.125`–`0.9.149`) across developer laptops and CI runners |
-| **Build & Archive** | `cargo nextest archive --archive-file target/nextest.tar.zst --zstd-long` | Builds workspace test binaries once; `--zstd-long` (128 MiB window) shrinks redundant Rust monomorphized symbols; dylibs from filtered packages stay included (`#3516`) |
-| **Sharded Execution** | `cargo nextest run --archive-file target/nextest.tar.zst --workspace-remap . --partition hash:m/n --profile ci` | Each shard extracts into private writable state; `hash:m/n` distributes uniformly by test name hash, while `slice:m/n` partitions contiguously |
-| **Doctest Companion** | `cargo test --workspace --doc` | Mandatory separate step—`cargo-nextest` intentionally does not execute `rustdoc` doctests |
-| **Trace Export** | `cargo nextest store export-chrome-trace latest --group-by slot -o trace.json` | Covers test execution phase only (not `cargo build`); embeds `args.binary_id` and `args.test_name` independent of grouping mode |
+| Pipeline Stage        | Command / Config                                                                                                | Key Invariant & Caveat                                                                                                                                                  |
+| --------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Version Gate**      | `.config/nextest.toml`: `nextest-version = "0.9.152"`                                                           | Blocks `RUSTSEC-2026-0412` (`0.9.125`–`0.9.149`) across developer laptops and CI runners                                                                                |
+| **Build & Archive**   | `cargo nextest archive --archive-file target/nextest.tar.zst --zstd-long`                                       | Builds workspace test binaries once; `--zstd-long` (128 MiB window) shrinks redundant Rust monomorphized symbols; dylibs from filtered packages stay included (`#3516`) |
+| **Sharded Execution** | `cargo nextest run --archive-file target/nextest.tar.zst --workspace-remap . --partition hash:m/n --profile ci` | Each shard extracts into private writable state; `hash:m/n` distributes uniformly by test name hash, while `slice:m/n` partitions contiguously                          |
+| **Doctest Companion** | `cargo test --workspace --doc`                                                                                  | Mandatory separate step—`cargo-nextest` intentionally does not execute `rustdoc` doctests                                                                               |
+| **Trace Export**      | `cargo nextest store export-chrome-trace latest --group-by slot -o trace.json`                                  | Covers test execution phase only (not `cargo build`); embeds `args.binary_id` and `args.test_name` independent of grouping mode                                         |
 
 ### 3.2 Migrating Shared-State & Binary-Path Integration Tests
 
@@ -66,7 +66,7 @@ LIMIT 10;
 
 ## 4. Benchmarks, Trade-Offs & Failure Modes
 
-- **Build-Once Archive vs. Recompiling Per Shard**: In real-world multi-shard Rust CI evaluations (e.g., `EffortlessMetrics/ripr-swarm#8194`), compiling the same workspace test binaries independently across 4 shards consumed ~64 runner-minutes (`14m10s`–`18m46s` per shard), whereas qualifying a single build-once `cargo nextest archive` recovers ~45+ runner-minutes—*provided* archive upload/download/extraction latency and uncompressed disk footprint stay bounded ([ripr-swarm #8194](https://github.com/EffortlessMetrics/ripr-swarm/issues/8194)).
+- **Build-Once Archive vs. Recompiling Per Shard**: In real-world multi-shard Rust CI evaluations (e.g., `EffortlessMetrics/ripr-swarm#8194`), compiling the same workspace test binaries independently across 4 shards consumed ~64 runner-minutes (`14m10s`–`18m46s` per shard), whereas qualifying a single build-once `cargo nextest archive` recovers ~45+ runner-minutes—_provided_ archive upload/download/extraction latency and uncompressed disk footprint stay bounded ([ripr-swarm #8194](https://github.com/EffortlessMetrics/ripr-swarm/issues/8194)).
 - **Archive Size & Transfer Trap**: Unstripped Rust debug test binaries can bloat `.tar.zst` archives to multiple gigabytes; measure `N=2` and `N=3` before jumping to `N=4`, enable `--zstd-long`, and trim debuginfo (`debug = "line-tables-only"`) in the CI test profile so transfer + extraction does not erase sharding gains.
 - **Portable Recording Supply-Chain Risk (`RUSTSEC-2026-0412`)**: Even on patched `>= 0.9.150` versions, treat third-party portable recordings as untrusted CI artifacts and never run `--rerun` in privileged release jobs with deployment credentials ([RUSTSEC-2026-0412](https://rustsec.org/advisories/RUSTSEC-2026-0412.html)).
 - **Doctest Blind Spot**: Replacing `cargo test` with `cargo nextest run` silently drops all `///` doc-test compilation and execution unless `cargo test --workspace --doc` remains a required gate.
@@ -79,14 +79,17 @@ LIMIT 10;
 ## 6. Evidence Classification
 
 ### Verified Facts
+
 - `RUSTSEC-2026-0412` affected `cargo-nextest` `0.9.125`–`0.9.149` (arbitrary code execution during `cargo build` via unvalidated `--config` in portable recordings with `NEXTEST_EXPERIMENTAL_RECORD=1`), fixed in `>= 0.9.150` by structured `--flag=value` serialization ([RUSTSEC-2026-0412](https://rustsec.org/advisories/RUSTSEC-2026-0412.html)).
 - `cargo nextest archive --zstd-long` enables Zstd long-distance matching (128 MiB window), `0.9.150+` aligns dylib search paths with Cargo `1.93+` and build-dir layout v2, and filtered archives retain dylibs from filtered-out packages (`#3516`) ([cargo-nextest Changelog](https://nexte.st/changelog/)).
 - `cargo nextest store export-chrome-trace latest --group-by slot` emits Chrome Trace JSON with `category = 'test'`, `args.binary_id`, and `args.test_name` queryable via PerfettoSQL ([Perfetto Traces Docs](https://nexte.st/docs/features/record-replay-rerun/perfetto-chrome-traces/)).
 
 ### Vendor / Author Claims
+
 - `cargo-nextest` documentation states it runs up to 3x faster than `cargo test` on multi-crate Rust workspaces ([cargo-nextest Home](https://nexte.st/)).
 
 ### Speculation & Open Questions
+
 - Exact wall-clock speedup for `developing-today/code` (`id`, `fleet`, `super`, `launchpad`) at `N=2` vs. `N=4` shards depends on local runner bandwidth and `.tar.zst` archive size; benchmark `N=2` first with `debug = "line-tables-only"` before scaling to `N=4`.
 
 ## 7. Concrete Relevance to `id`, `Roc`, `Launchpad`, `Super`, and `Fleet`
@@ -97,8 +100,8 @@ LIMIT 10;
 
 ## 8. Primary Citations
 
-1. RustSec Advisory Database, *RUSTSEC-2026-0412: cargo-nextest: Arbitrary code execution when rerunning tests from a portable recording* (Oct 27, 2026): https://rustsec.org/advisories/RUSTSEC-2026-0412.html
-2. Nextest Contributors, *cargo-nextest Changelog (`0.9.150`–`0.9.152`, `--zstd-long`, JSON Schemas, Layout v2)* (2026): https://nexte.st/changelog/
-3. Nextest Contributors, *Perfetto traces (`export-chrome-trace`, `--group-by slot`, PerfettoSQL)* (Mar 2026): https://nexte.st/docs/features/record-replay-rerun/perfetto-chrome-traces/
-4. Nextest Contributors, *Test groups for mutual exclusion & Per-test settings* (2026): https://nexte.st/docs/configuration/test-groups/ and https://nexte.st/docs/configuration/per-test-overrides/
-5. EffortlessMetrics/ripr-swarm Issue #8194, *Qualify build-once nextest partitions on the current required Rust suite* (Oct 2026): https://github.com/EffortlessMetrics/ripr-swarm/issues/8194
+1. RustSec Advisory Database, _RUSTSEC-2026-0412: cargo-nextest: Arbitrary code execution when rerunning tests from a portable recording_ (Oct 27, 2026): https://rustsec.org/advisories/RUSTSEC-2026-0412.html
+2. Nextest Contributors, _cargo-nextest Changelog (`0.9.150`–`0.9.152`, `--zstd-long`, JSON Schemas, Layout v2)_ (2026): https://nexte.st/changelog/
+3. Nextest Contributors, _Perfetto traces (`export-chrome-trace`, `--group-by slot`, PerfettoSQL)_ (Mar 2026): https://nexte.st/docs/features/record-replay-rerun/perfetto-chrome-traces/
+4. Nextest Contributors, _Test groups for mutual exclusion & Per-test settings_ (2026): https://nexte.st/docs/configuration/test-groups/ and https://nexte.st/docs/configuration/per-test-overrides/
+5. EffortlessMetrics/ripr-swarm Issue #8194, _Qualify build-once nextest partitions on the current required Rust suite_ (Oct 2026): https://github.com/EffortlessMetrics/ripr-swarm/issues/8194

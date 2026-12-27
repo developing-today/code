@@ -35,12 +35,12 @@ Gleam's 2026 cadence demonstrates incremental compiler-UX compounding:
 
 Gleam separates its Rust workspace into four cleanly layered crates ([Gleam Compiler Architecture](https://github.com/gleam-lang/gleam/blob/main/docs/compiler/README.md)):
 
-| Crate | I/O Policy | Responsibility | Roc / ROC Arcade Parallel |
-| --- | --- | --- | --- |
-| `compiler-core` | **Pure / zero I/O** | Parsing, fault-tolerant typechecking, exhaustiveness, formatting, JS/Erlang codegen | Roc Zig compiler core (`parse`/`can`/`check`/`fmt`) compiled cleanly for both native and `wasm32` |
-| `compiler-cli` | Filesystem + stdout/stderr | Build tool, Hex deps, `compile-package --no-dev`, `.app` generation | `roc` CLI and `id` build orchestration |
-| `language-server` | LSP stdio | Incremental IDE hover, label rename, code actions on invalid/incomplete ASTs | Roc LSP and `Launchpad` in-browser editor diagnostics |
-| `compiler-wasm` | JS/Wasm bridge | Browser compilation, diagnostics, and `v1.19.0` `format_source` | ROC Arcade browser playground Wasm bundle (`compile` + `check` + `format`) |
+| Crate             | I/O Policy                 | Responsibility                                                                      | Roc / ROC Arcade Parallel                                                                         |
+| ----------------- | -------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `compiler-core`   | **Pure / zero I/O**        | Parsing, fault-tolerant typechecking, exhaustiveness, formatting, JS/Erlang codegen | Roc Zig compiler core (`parse`/`can`/`check`/`fmt`) compiled cleanly for both native and `wasm32` |
+| `compiler-cli`    | Filesystem + stdout/stderr | Build tool, Hex deps, `compile-package --no-dev`, `.app` generation                 | `roc` CLI and `id` build orchestration                                                            |
+| `language-server` | LSP stdio                  | Incremental IDE hover, label rename, code actions on invalid/incomplete ASTs        | Roc LSP and `Launchpad` in-browser editor diagnostics                                             |
+| `compiler-wasm`   | JS/Wasm bridge             | Browser compilation, diagnostics, and `v1.19.0` `format_source`                     | ROC Arcade browser playground Wasm bundle (`compile` + `check` + `format`)                        |
 
 ### 3.2 Generic-Preserving TypeScript Variant FFI Overloads
 
@@ -77,15 +77,18 @@ This two-overload pattern solves both sides of host interop simultaneously: type
 ## 6. Evidence Classification
 
 ### Verified Facts
+
 - Gleam `v1.19.0` (Oct 5, 2026) switched BEAM output from Erlang source to Erlang Abstract Forms, added `format_source` to `compiler-wasm`, flattened JS decision-tree `case` output, optimized short JS list literals via `prepend(...)`, and emitted overloaded TypeScript variant guards (`Box$isFull<I>(value: Box$<I>): value is Full<I>` + `any` fallback) ([Gleam v1.19.0 Release Post](https://gleam.run/news/gleam-doesnt-compile-to-erlang-source-anymore/), [Gleam Roadmap](https://gleam.run/roadmap/)).
 - Gleam's workspace splits pure `compiler-core` (zero I/O) from `compiler-cli`, `language-server`, and `compiler-wasm` ([Gleam Compiler Architecture](https://github.com/gleam-lang/gleam/blob/main/docs/compiler/README.md)).
 - Gleam `v1.19.1` exhibited a Dialyzer crash on malformed `debug_info` abstract code for `pub opaque` types referencing local custom types ([Gleam Issue #6410](https://github.com/gleam-lang/gleam/issues/6410)).
 
 ### Vendor / Author Claims
+
 - Louis Pilfold notes that `langcompilebench` is a contrived benchmark (100×100 `"hello world"` functions) and insufficient alone for broad language conclusions, though indicative of fast cold builds.
 - The release post notes that flattened JS `case` conditions yield little-to-no gzipped bundle size reduction while giving JS engines fewer branches to optimize, and that short-list `prepend` showed measurable speedups on Lustre-style workloads (with no gain on longer lists).
 
 ### Speculation & Open Questions
+
 - How closely Roc's Zig-based compiler can mirror Gleam's single-artifact `compiler-wasm` (`compile` + `check` + `format_source`) size budget depends on stripping native LLVM/backend code cleanly from the Wasm build.
 - Emitting TypeScript variant-guard overloads for Roc's structural tag unions will require defining stable nominal export wrappers in the Roc-to-Wasm/JS host binding generator.
 
@@ -97,7 +100,7 @@ This two-overload pattern solves both sides of host interop simultaneously: type
 
 ## 8. Primary Citations
 
-1. Louis Pilfold, *Gleam doesn't compile to Erlang source anymore (Gleam v1.19.0 released!)*, gleam.run (Oct 5, 2026): https://gleam.run/news/gleam-doesnt-compile-to-erlang-source-anymore/
-2. Gleam Team, *Gleam's Development Roadmap (v1.16–v1.19)*, gleam.run (2026): https://gleam.run/roadmap/
-3. Gleam Team, *Gleam Compiler Architecture (`compiler-core`, `compiler-cli`, `language-server`, `compiler-wasm`)*, GitHub: https://github.com/gleam-lang/gleam/blob/main/docs/compiler/README.md
-4. Gleam Issue #6410, *Dialyzer crash: opaque type referencing a local custom type emits malformed abstract code in Gleam 1.19.1*, GitHub (Oct 9, 2026): https://github.com/gleam-lang/gleam/issues/6410
+1. Louis Pilfold, _Gleam doesn't compile to Erlang source anymore (Gleam v1.19.0 released!)_, gleam.run (Oct 5, 2026): https://gleam.run/news/gleam-doesnt-compile-to-erlang-source-anymore/
+2. Gleam Team, _Gleam's Development Roadmap (v1.16–v1.19)_, gleam.run (2026): https://gleam.run/roadmap/
+3. Gleam Team, _Gleam Compiler Architecture (`compiler-core`, `compiler-cli`, `language-server`, `compiler-wasm`)_, GitHub: https://github.com/gleam-lang/gleam/blob/main/docs/compiler/README.md
+4. Gleam Issue #6410, _Dialyzer crash: opaque type referencing a local custom type emits malformed abstract code in Gleam 1.19.1_, GitHub (Oct 9, 2026): https://github.com/gleam-lang/gleam/issues/6410

@@ -11,8 +11,8 @@ attempt=${BASH_REMATCH[2]}
 sha=${BASH_REMATCH[3]}
 [[ $EVIDENCE =~ [[:alnum:]] && ${#EVIDENCE} -le 4000 ]]
 case "$CLASSIFICATION" in
-  true-regression|budget-too-tight|ci-unreliability|worker-noise) ;;
-  *) exit 1 ;;
+true-regression | budget-too-tight | ci-unreliability | worker-noise) ;;
+*) exit 1 ;;
 esac
 endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt"
 gh api "$endpoint" | jq -e '
@@ -31,4 +31,4 @@ body="$RUNNER_TEMP/payment-assessment.md"
   printf '%s\n' "$EVIDENCE" | sed 's/^/    /'
 } >"$body"
 gh issue comment 32587 --body-file "$body"
-cat "$body" >> "$GITHUB_STEP_SUMMARY"
+cat "$body" >>"$GITHUB_STEP_SUMMARY"

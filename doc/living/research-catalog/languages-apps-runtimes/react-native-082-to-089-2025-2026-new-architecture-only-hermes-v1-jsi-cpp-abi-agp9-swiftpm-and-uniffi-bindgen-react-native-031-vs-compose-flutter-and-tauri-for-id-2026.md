@@ -27,15 +27,15 @@ React Native's New Architecture replaces the asynchronous JSON-over-bridge model
 
 ## 3. 2025–2026 React Native & `ubrn` Release Timeline
 
-| Release | Date | Verified Highlights & Breaking / ABI Changes |
-| --- | --- | --- |
-| **React Native `0.82`** | Oct 8, 2025 | **New Architecture only** (`newArchEnabled=false` ignored); React `19.1.1`; DOM Node APIs on refs; Android `debugOptimized` C++ variant; experimental Hermes V1; Gradle `9.0.0`; old `<ReactCommon/CallbackWrapper.h>` & `deepCopyJSI*` removed. |
-| **React Native `0.84`** | Feb 11, 2026 | **Hermes V1 by default**; precompiled iOS binaries by default; Legacy Architecture components actively removed; Node.js `22` minimum. |
-| **React Native `0.85`** | Apr 7, 2026 | **New Animation Backend**; Metro TLS support; Jest preset split to `@react-native/jest-preset`; `CatalystInstanceImpl` removed; `YogaNode` migrated to Kotlin on Android; `0.82.x` reaches EOL. |
-| **React Native `0.86`** | Jun 11, 2026 | Comprehensive Android 15+ edge-to-edge support; DevTools improvements; zero user-facing breaking changes. |
-| **React Native `0.87`** | Aug 11, 2026 | **Strict TypeScript API by default**; Metro `0.87` (2x faster source maps, 50% lower memory, `metro.config.mts`); experimental SwiftPM; **AGP 9**, `compileSdk 37`, `minCompileSdk 34`, Kotlin `2.0+` (bundled `2.2.0`), Node `>= 22.13.0`. |
-| **React Native `0.88`** | Oct 16, 2026 | **Web-based event dispatching by default**; variable fonts (`fontVariationSettings`); **`ArrayBuffer` for Java TurboModules**; iOS `SceneDelegate`; React `19.3.0`; zero user-facing breaking changes. |
-| **React Native `0.89`** | Dec 9, 2026 | **SwiftPM by default**; **Shared Animation Backend by default**; `structuredClone` & `DOMException`; `useAppState` hook; React DevTools 8; `0.90.x` scheduled Feb 8, 2027. |
+| Release                                      | Date         | Verified Highlights & Breaking / ABI Changes                                                                                                                                                                                                                                                        |
+| -------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **React Native `0.82`**                      | Oct 8, 2025  | **New Architecture only** (`newArchEnabled=false` ignored); React `19.1.1`; DOM Node APIs on refs; Android `debugOptimized` C++ variant; experimental Hermes V1; Gradle `9.0.0`; old `<ReactCommon/CallbackWrapper.h>` & `deepCopyJSI*` removed.                                                    |
+| **React Native `0.84`**                      | Feb 11, 2026 | **Hermes V1 by default**; precompiled iOS binaries by default; Legacy Architecture components actively removed; Node.js `22` minimum.                                                                                                                                                               |
+| **React Native `0.85`**                      | Apr 7, 2026  | **New Animation Backend**; Metro TLS support; Jest preset split to `@react-native/jest-preset`; `CatalystInstanceImpl` removed; `YogaNode` migrated to Kotlin on Android; `0.82.x` reaches EOL.                                                                                                     |
+| **React Native `0.86`**                      | Jun 11, 2026 | Comprehensive Android 15+ edge-to-edge support; DevTools improvements; zero user-facing breaking changes.                                                                                                                                                                                           |
+| **React Native `0.87`**                      | Aug 11, 2026 | **Strict TypeScript API by default**; Metro `0.87` (2x faster source maps, 50% lower memory, `metro.config.mts`); experimental SwiftPM; **AGP 9**, `compileSdk 37`, `minCompileSdk 34`, Kotlin `2.0+` (bundled `2.2.0`), Node `>= 22.13.0`.                                                         |
+| **React Native `0.88`**                      | Oct 16, 2026 | **Web-based event dispatching by default**; variable fonts (`fontVariationSettings`); **`ArrayBuffer` for Java TurboModules**; iOS `SceneDelegate`; React `19.3.0`; zero user-facing breaking changes.                                                                                              |
+| **React Native `0.89`**                      | Dec 9, 2026  | **SwiftPM by default**; **Shared Animation Backend by default**; `structuredClone` & `DOMException`; `useAppState` hook; React DevTools 8; `0.90.x` scheduled Feb 8, 2027.                                                                                                                          |
 | **`uniffi-bindgen-react-native` `0.31.0-8`** | Nov 24, 2026 | `jsi2` C++ destructor polyfill for `FinalizationRegistry` (`#525`); fixed JSI `RustBuffer` callback leaks (`#510`); low-bit handle tagging fixes hot-reload crashes (`#458`); shells out to user's `wasm-bindgen` CLI (`#454`); added `@ubjs/electron` (`#520`) & V8 memory-cage copy fix (`#514`). |
 
 ## 4. `uniffi-bindgen-react-native` (`ubrn`) Deep Dive: Rust-to-JSI/Wasm/Node FFI
@@ -56,13 +56,13 @@ React Native's New Architecture replaces the asynchronous JSON-over-bridge model
 
 ## 6. Comparative Matrix for `id` & `launchpad` (2026)
 
-| Dimension | React Native `0.89` + `ubrn 0.31` | Compose Multiplatform `1.13` + UniFFI `0.32` | Flutter `3.44` + FRB | Tauri 2 (Desktop + Android) |
-| --- | --- | --- | --- | --- |
-| **UI Language / Runtime** | TypeScript + React 19.3 + Hermes V1 | Kotlin 2.2–2.5 + Skiko / Android View | Dart 3.10+ + Impeller Vulkan | WebView (TS/Rust) + Rust host |
-| **Rust FFI Path** | `ubrn` (`jsi2` C++ TurboModules + `wasm2`) | UniFFI `0.32` JNI / Kotlin coroutines | `flutter_rust_bridge` (Dart FFI) | Native Rust IPC / channels |
-| **Native ABI / Build Stack** | Node 22 + Metro + AGP 9 + SwiftPM + C++ | Gradle 9 / AGP 9 + Kotlin + NDK | Flutter SDK + Dart + NDK | Cargo + WebView + Gradle/NDK |
-| **Wasm / Web Story** | Separate (`react-native-web` + `ubrn wasm2`) | Stable Kotlin/Wasm (`1.10+`) | WasmGC (`3.35+`) | Native web frontend |
-| **Fit for `pkgs/id`** | Low (redundant JS/Metro/C++ layer) | **High** (shares Kotlin/UniFFI stack) | Medium (adds Dart toolchain) | Medium-High (`launchpad` desktop) |
+| Dimension                    | React Native `0.89` + `ubrn 0.31`            | Compose Multiplatform `1.13` + UniFFI `0.32` | Flutter `3.44` + FRB             | Tauri 2 (Desktop + Android)       |
+| ---------------------------- | -------------------------------------------- | -------------------------------------------- | -------------------------------- | --------------------------------- |
+| **UI Language / Runtime**    | TypeScript + React 19.3 + Hermes V1          | Kotlin 2.2–2.5 + Skiko / Android View        | Dart 3.10+ + Impeller Vulkan     | WebView (TS/Rust) + Rust host     |
+| **Rust FFI Path**            | `ubrn` (`jsi2` C++ TurboModules + `wasm2`)   | UniFFI `0.32` JNI / Kotlin coroutines        | `flutter_rust_bridge` (Dart FFI) | Native Rust IPC / channels        |
+| **Native ABI / Build Stack** | Node 22 + Metro + AGP 9 + SwiftPM + C++      | Gradle 9 / AGP 9 + Kotlin + NDK              | Flutter SDK + Dart + NDK         | Cargo + WebView + Gradle/NDK      |
+| **Wasm / Web Story**         | Separate (`react-native-web` + `ubrn wasm2`) | Stable Kotlin/Wasm (`1.10+`)                 | WasmGC (`3.35+`)                 | Native web frontend               |
+| **Fit for `pkgs/id`**        | Low (redundant JS/Metro/C++ layer)           | **High** (shares Kotlin/UniFFI stack)        | Medium (adds Dart toolchain)     | Medium-High (`launchpad` desktop) |
 
 ## 7. Actionable Takeaways for `developing-today/code`
 

@@ -42,14 +42,14 @@ MQTT 5.0 requires an ordered, lossless bidirectional byte stream—which IETF QU
 
 ## 3. Protocol Comparison: MQTT 5.0 (EMQX / `rmqtt`) vs. NATS JetStream 2.15 vs. Eclipse Zenoh 1.7
 
-| Dimension | MQTT 5.0 + EMQX 6.3 LTS / `rmqtt` | NATS Server 2.15 (JetStream) | Eclipse Zenoh 1.7 (`zenoh-pico`) |
-| :--- | :--- | :--- | :--- |
-| **Topology** | Centralized / clustered broker | Clustered mesh + **Leaf Nodes** + Superclusters | **Peer-to-peer**, brokered, or routed mesh |
-| **Transport & QUIC** | TCP/TLS standard; **QUIC experimental/vendor-specific** | TCP/TLS + WebSockets; **PQ ML-DSA / X-Wing** auth | **Native QUIC**, TCP, UDP, serial, **zero-copy SHM** |
-| **Embedded / ESP32** | Universal off-the-shelf IoT firmware support | Thin TCP clients; heavier for tiny MCUs | **`zenoh-pico`** (C, designed for ESP32 / RTOS) |
-| **Durability & Queues** | QoS 0/1/2 + EMQX 6.0 durable Message Queues | **JetStream** Raft streams, KV, Object Store, CRDT counters | Queryables + pluggable storage backends |
-| **Licensing & Footprint** | EMQX Enterprise commercial features (OSS Apache-2.0 subset); Erlang/OTP | **Apache-2.0** single Go binary | **EPL-2.0 / Apache-2.0** Rust core + C pico |
-| **Best Fit** | Bridging off-the-shelf IoT/MQTT sensors | `fleet` & `super` control-plane & event backbone | Robotics, homelab ESP32/SHM & peer-to-peer edge |
+| Dimension                 | MQTT 5.0 + EMQX 6.3 LTS / `rmqtt`                                       | NATS Server 2.15 (JetStream)                                | Eclipse Zenoh 1.7 (`zenoh-pico`)                     |
+| :------------------------ | :---------------------------------------------------------------------- | :---------------------------------------------------------- | :--------------------------------------------------- |
+| **Topology**              | Centralized / clustered broker                                          | Clustered mesh + **Leaf Nodes** + Superclusters             | **Peer-to-peer**, brokered, or routed mesh           |
+| **Transport & QUIC**      | TCP/TLS standard; **QUIC experimental/vendor-specific**                 | TCP/TLS + WebSockets; **PQ ML-DSA / X-Wing** auth           | **Native QUIC**, TCP, UDP, serial, **zero-copy SHM** |
+| **Embedded / ESP32**      | Universal off-the-shelf IoT firmware support                            | Thin TCP clients; heavier for tiny MCUs                     | **`zenoh-pico`** (C, designed for ESP32 / RTOS)      |
+| **Durability & Queues**   | QoS 0/1/2 + EMQX 6.0 durable Message Queues                             | **JetStream** Raft streams, KV, Object Store, CRDT counters | Queryables + pluggable storage backends              |
+| **Licensing & Footprint** | EMQX Enterprise commercial features (OSS Apache-2.0 subset); Erlang/OTP | **Apache-2.0** single Go binary                             | **EPL-2.0 / Apache-2.0** Rust core + C pico          |
+| **Best Fit**              | Bridging off-the-shelf IoT/MQTT sensors                                 | `fleet` & `super` control-plane & event backbone            | Robotics, homelab ESP32/SHM & peer-to-peer edge      |
 
 ## 4. Failure Modes & Operational Traps
 

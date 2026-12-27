@@ -50,12 +50,12 @@ _validation-persist.example.com. IN TXT (
 
 ## 3. ACME Client & Rust Ecosystem Matrix (Late 2026)
 
-| Client / Stack | Language | RFC 9773 (ARI) | ACME Profiles (`shortlived`) | Key Operational Notes |
-| :--- | :--- | :--- | :--- | :--- |
-| **`instant-acme` (`0.8.5`–`0.8.6`)** | Rust (Tokio + `rustls`) | **Yes** | **Yes** | Embedded Rust ACME client; `0.8.6` (Dec 3, 2026) defaults to P-384 cert keys; ideal for `id` & `fleet` Rust daemons ([Docs.rs](https://docs.rs/crate/instant-acme/latest), [Tech Solvency](https://www.techsolvency.com/pqc/webpki/)). |
-| **`rustls-acme` (`0.15.4`)** | Rust (`rustls`) | Partial / version-dependent | Check version | Convenient drop-in `TLS-ALPN-01` acceptor, but audit ARI & `shortlived` profile parity against `instant-acme` before deploying for 6-day certs ([cachedaddy notes](https://docs.cachedaddy.dev/concepts/crates-considered/)). |
-| **Certbot (`4.1.0+` / 2026)** | Python | **Yes (default)** since 4.1.0 | **Yes** (Mar 2026) | Honors early ARI pull-forward automatically; supports 6-day & IP address certs ([My-SSL](https://my-ssl.com/learn/acme-renewal-information-ari)). |
-| **Kubernetes `cert-manager`** | Go | **Opt-in** (verify config) | Supported | Requires explicit opt-in for ARI in older/default configs; audit cluster issuers before Feb 2027 64-day shift ([My-SSL](https://my-ssl.com/learn/acme-renewal-information-ari)). |
+| Client / Stack                       | Language                | RFC 9773 (ARI)                | ACME Profiles (`shortlived`) | Key Operational Notes                                                                                                                                                                                                                  |
+| :----------------------------------- | :---------------------- | :---------------------------- | :--------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`instant-acme` (`0.8.5`–`0.8.6`)** | Rust (Tokio + `rustls`) | **Yes**                       | **Yes**                      | Embedded Rust ACME client; `0.8.6` (Dec 3, 2026) defaults to P-384 cert keys; ideal for `id` & `fleet` Rust daemons ([Docs.rs](https://docs.rs/crate/instant-acme/latest), [Tech Solvency](https://www.techsolvency.com/pqc/webpki/)). |
+| **`rustls-acme` (`0.15.4`)**         | Rust (`rustls`)         | Partial / version-dependent   | Check version                | Convenient drop-in `TLS-ALPN-01` acceptor, but audit ARI & `shortlived` profile parity against `instant-acme` before deploying for 6-day certs ([cachedaddy notes](https://docs.cachedaddy.dev/concepts/crates-considered/)).          |
+| **Certbot (`4.1.0+` / 2026)**        | Python                  | **Yes (default)** since 4.1.0 | **Yes** (Mar 2026)           | Honors early ARI pull-forward automatically; supports 6-day & IP address certs ([My-SSL](https://my-ssl.com/learn/acme-renewal-information-ari)).                                                                                      |
+| **Kubernetes `cert-manager`**        | Go                      | **Opt-in** (verify config)    | Supported                    | Requires explicit opt-in for ARI in older/default configs; audit cluster issuers before Feb 2027 64-day shift ([My-SSL](https://my-ssl.com/learn/acme-renewal-information-ari)).                                                       |
 
 ## 4. Failure Modes & Operational Traps
 

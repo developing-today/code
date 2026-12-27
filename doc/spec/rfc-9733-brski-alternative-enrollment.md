@@ -17,6 +17,7 @@ RFC 9733 specifies Bootstrapping Remote Secure Key Infrastructure with Alternati
 ## 2. Core Cryptographic Requirements (Section 3)
 
 Every BRSKI-AE certification request MUST provide two independent cryptographic properties:
+
 1. **Proof of Possession (PoP)**: Proves possession of the new private key matching the requested public key (e.g., self-signature in CRMF RFC 4211 or PKCS #10 RFC 2986, or indirect/challenge PoP in CRMF for non-signing keys like KEMs).
 2. **Proof of Identity (Proof of Origin)**: Transport-independent data origin authentication binding the CSR to the pledge's `IDevID` secret (including a strong pledge identifier such as its serial number). Unlike EST's hop-local TLS `tls-unique` binding (RFC 5929), CMP `PKIProtection` (RFC 9480/9483), CMC (RFC 5272), and SCEP (RFC 8894) preserve verifiable proof of origin end-to-end across intermediaries.
 
@@ -33,6 +34,7 @@ Every BRSKI-AE certification request MUST provide two independent cryptographic 
 ## 4. Normative BRSKI-CMP Instantiation (Section 5.1)
 
 Adherence to the Lightweight CMP Profile (LCMPP, RFC 9483) is **REQUIRED** for BRSKI-CMP:
+
 - **Trust Anchor**: Pledge MUST validate CMP server responses against the `pinned-domain-cert` established by the BRSKI voucher. Additional trust anchors SHOULD be returned in the `caPubs` field of the certification response.
 - **Operations**: CA Certs (RFC 9483 Section 4.3.1, optional), Attributes (Section 4.3.3, optional), Certification Request/Response via CRMF (Section 4.1.1) or PKCS #10 (Section 4.1.4) with IDevID signature protection (Section 3.2), optional Certificate Confirm (Section 4.1.1), and delayed/asynchronous delivery (Sections 4.4 and 5.1.2).
 - **Registrar Consent Forwarding**: When forwarding to a backend RA/CA, the registrar is RECOMMENDED to wrap the pledge's certification request in a nested CMP message signed with its own credentials (RFC 9483 Section 5.2.2.1), proving registrar consent while preserving the pledge's original signature.
