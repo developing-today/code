@@ -74,7 +74,7 @@ proptest! {
         prop_assert_eq!(&fetched_ev.id, &ev1.id);
         prop_assert_eq!(fetched_ev.trust, ev1.trust);
         prop_assert_eq!(fetched_ev.size, ev1.size);
-        prop_assert_eq!(fetched_bytes, payload);
+        prop_assert_eq!(&fetched_bytes, &payload);
 
         // Trusted listing excludes unsigned; untrusted listing includes it.
         prop_assert!(graph.page(None, false).expect("trusted page").is_empty());
