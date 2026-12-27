@@ -44,10 +44,11 @@ fn config_document_rejects_unknown_duplicate_and_unaskable_remotes() {
         }
     }"#;
     let doc = ConfigDocument::parse(unknown_peer).expect("parses");
-    assert_eq!(
+    // ConfigError carries no PartialEq: match the variant and payload.
+    assert!(matches!(
         doc.validate(),
-        Err(ConfigError::UnknownRemotePeer("ghost".to_owned()))
-    );
+        Err(ConfigError::UnknownRemotePeer(peer)) if peer == "ghost"
+    ));
 
     let send_only_remote = r#"{
         "schema_version": 1,
@@ -77,10 +78,10 @@ fn config_document_rejects_unknown_duplicate_and_unaskable_remotes() {
         }
     }"#;
     let doc = ConfigDocument::parse(duplicate_remote).expect("parses");
-    assert_eq!(
+    assert!(matches!(
         doc.validate(),
-        Err(ConfigError::DuplicateRemote("hub".to_owned()))
-    );
+        Err(ConfigError::DuplicateRemote(peer)) if peer == "hub"
+    ));
 }
 
 #[test]
@@ -98,10 +99,10 @@ fn config_document_enforces_relay_grant_timeout_bounds_and_priority_ordering() {
         }
     }"#;
     let doc = ConfigDocument::parse(ungranted_relay).expect("parses");
-    assert_eq!(
+    assert!(matches!(
         doc.validate(),
-        Err(ConfigError::RemoteRelayNotGranted("edge".to_owned()))
-    );
+        Err(ConfigError::RemoteRelayNotGranted(peer)) if peer == "edge"
+    ));
 
     let over_timeout = format!(
         r#"{{
@@ -122,14 +123,14 @@ fn config_document_enforces_relay_grant_timeout_bounds_and_priority_ordering() {
         PER_PEER_TIMEOUT_MS_LIMIT + 1
     );
     let doc = ConfigDocument::parse(&over_timeout).expect("parses");
-    assert_eq!(
+    assert!(matches!(
         doc.validate(),
         Err(ConfigError::OutOfRange {
             field: "fanout.remotes[].timeout_ms",
-            value: PER_PEER_TIMEOUT_MS_LIMIT + 1,
-            limit: PER_PEER_TIMEOUT_MS_LIMIT,
-        })
-    );
+            value,
+            limit,
+        }) if value == PER_PEER_TIMEOUT_MS_LIMIT + 1 && limit == PER_PEER_TIMEOUT_MS_LIMIT
+    ));
 
     let valid = r#"{
         "schema_version": 1,

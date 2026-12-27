@@ -67,7 +67,10 @@ impl BlockList for StubBlocks {
             return false;
         }
         match kind {
-            BlockKind::PeerKey => self.blocked_peer.as_deref() == Some(value),
+            BlockKind::PeerKey => self
+                .blocked_peer
+                .as_ref()
+                .is_some_and(|peer| peer.as_slice() == value),
             BlockKind::TopicTag => self.blocked_topic.as_deref() == Some(value),
             BlockKind::Ip => false,
         }
