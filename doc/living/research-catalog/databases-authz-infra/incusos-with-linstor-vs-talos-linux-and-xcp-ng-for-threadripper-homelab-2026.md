@@ -12,15 +12,15 @@ Choosing the base operating system for a Threadripper homelab cluster comes down
 
 ## Architecture & Platform Comparison (Late 2026)
 
-| Dimension | IncusOS + Incus `7.8` | Talos Linux (Bare Metal) | XCP-ng (+ XOSTOR / LINSTOR) |
-| --- | --- | --- | --- |
-| **Workload Scope** | Full hypervisor: KVM VMs, LXC system containers, OCI containers | Strictly Kubernetes pods (containerd) | Xen Type-1 hypervisor (VMs only; K8s via guest VMs) |
-| **Immutability & Access** | Read-only signed A/B OS partitions; **no SSH, no shell**; API-only | Read-only immutable root FS; **no SSH, no shell**; gRPC (`talosctl`) | Mutable dom0 Linux with SSH & Xen Orchestra UI |
-| **Hardware Floor** | **Strict**: `x86-64-v3` (Threadripper / Xeon E5 v3+), UEFI Secure Boot, **discrete TPM 2.0** (no software TPM fallback) | Broad x86-64 / ARM64; no mandatory discrete TPM 2.0 | Broad legacy x86-64 (runs cleanly on older Xeon E5 v1/v2) |
-| **Disk Encryption** | Mandatory TPM-backed LUKS + ZFS full-disk encryption | Optional ephemeral/state disk encryption (KMS/TPM/nodeID) | Optional guest/SR encryption |
-| **Storage Integration** | Native local ZFS, LINSTOR/DRBD, Ceph, NVMe-oF TCP, iSCSI, clustered LVM | CSI drivers (LINSTOR/DRBD, Rook-Ceph, Longhorn, Mayastor) via K8s | Xen SR + XOSTOR (LINSTOR/DRBD; docs note 7-node ceiling for standard XOSTOR pools) |
-| **Networking** | VLAN-aware bridges, OVS/OVN (per-direction ACLs in `7.8`), managed `routed` networks, native Tailscale & NetBird | CNI (Cilium/Calico/Flannel) + KubeSpan (WireGuard) | Xen bridging / Open vSwitch / SDN controller |
-| **GPU / PCI Passthrough** | Reworked in Incus `7.8`: avoids needless driver unbind/rebind cycles & detects non-viable IOMMU groups | Supported via Talos system extensions for K8s GPU workloads | Mature Xen PCI passthrough for VMs |
+| Dimension                 | IncusOS + Incus `7.8`                                                                                                   | Talos Linux (Bare Metal)                                             | XCP-ng (+ XOSTOR / LINSTOR)                                                        |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| **Workload Scope**        | Full hypervisor: KVM VMs, LXC system containers, OCI containers                                                         | Strictly Kubernetes pods (containerd)                                | Xen Type-1 hypervisor (VMs only; K8s via guest VMs)                                |
+| **Immutability & Access** | Read-only signed A/B OS partitions; **no SSH, no shell**; API-only                                                      | Read-only immutable root FS; **no SSH, no shell**; gRPC (`talosctl`) | Mutable dom0 Linux with SSH & Xen Orchestra UI                                     |
+| **Hardware Floor**        | **Strict**: `x86-64-v3` (Threadripper / Xeon E5 v3+), UEFI Secure Boot, **discrete TPM 2.0** (no software TPM fallback) | Broad x86-64 / ARM64; no mandatory discrete TPM 2.0                  | Broad legacy x86-64 (runs cleanly on older Xeon E5 v1/v2)                          |
+| **Disk Encryption**       | Mandatory TPM-backed LUKS + ZFS full-disk encryption                                                                    | Optional ephemeral/state disk encryption (KMS/TPM/nodeID)            | Optional guest/SR encryption                                                       |
+| **Storage Integration**   | Native local ZFS, LINSTOR/DRBD, Ceph, NVMe-oF TCP, iSCSI, clustered LVM                                                 | CSI drivers (LINSTOR/DRBD, Rook-Ceph, Longhorn, Mayastor) via K8s    | Xen SR + XOSTOR (LINSTOR/DRBD; docs note 7-node ceiling for standard XOSTOR pools) |
+| **Networking**            | VLAN-aware bridges, OVS/OVN (per-direction ACLs in `7.8`), managed `routed` networks, native Tailscale & NetBird        | CNI (Cilium/Calico/Flannel) + KubeSpan (WireGuard)                   | Xen bridging / Open vSwitch / SDN controller                                       |
+| **GPU / PCI Passthrough** | Reworked in Incus `7.8`: avoids needless driver unbind/rebind cycles & detects non-viable IOMMU groups                  | Supported via Talos system extensions for K8s GPU workloads          | Mature Xen PCI passthrough for VMs                                                 |
 
 ## Deep Dive: Incus `7.8` & IncusOS Operational Realities
 

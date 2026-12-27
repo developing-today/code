@@ -10,7 +10,7 @@
 // The list is bounded to 32 keys per event. A single-world matter needs
 // a world-only request and the administrator's referral before site review.
 // Both reads use the statement cursor format, with no account selector.
-import { graphId, verification } from "./evidence.mjs";
+import { evidenceNonce, graphId, verification } from "./evidence.mjs";
 import { appPolicy } from "./app-policy.mjs";
 import { transactionRoute } from "./case-routing.mjs";
 import { commitment, verifies } from "./signing.mjs";
@@ -136,6 +136,7 @@ export async function escalate(ledger, body) {
   requireLedger(exact(record, ["unit", "tx_id", "account", "digest", "idempotency_key", "valid_until", "target"]),
     "bad-escalation");
   const { account, tx_id, idempotency_key: nonce, target } = record;
+  evidenceNonce(nonce);
   const admission = appPolicy(ledger.env, ledger.unit, { account });
   requireLedger(record.unit === ledger.unit && active(ledger.policy, account) &&
     graphId(tx_id) && graphId(record.digest) && identifier(nonce) && Number.isSafeInteger(record.valid_until) &&

@@ -66,10 +66,10 @@ Sunset: Sun, 30 Jun 2024 23:59:59 UTC
 
 ## 6. IANA Considerations
 
-| Registry | Name | Registration Details | Reference |
-| --- | --- | --- | --- |
-| HTTP Field Name Registry (RFC 9110 Section 16.3.1) | `Deprecation` | Status: `permanent`; Structured Type: `Item` | RFC 9745 Section 6.1 |
-| Link Relation Types (RFC 8288 Section 4.2) | `deprecation` | Description: Refers to documentation (intended for human consumption) about the deprecation of the link's context | RFC 9745 Section 6.2 |
+| Registry                                           | Name          | Registration Details                                                                                              | Reference            |
+| -------------------------------------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------- | -------------------- |
+| HTTP Field Name Registry (RFC 9110 Section 16.3.1) | `Deprecation` | Status: `permanent`; Structured Type: `Item`                                                                      | RFC 9745 Section 6.1 |
+| Link Relation Types (RFC 8288 Section 4.2)         | `deprecation` | Description: Refers to documentation (intended for human consumption) about the deprecation of the link's context | RFC 9745 Section 6.2 |
 
 ## 7. Security Considerations
 

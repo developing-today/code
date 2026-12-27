@@ -6,11 +6,11 @@ Proposal for review under [#32560](https://github.com/developing-today/code/issu
 
 Keep SMTP delivery for both domains entirely on MXroute. A Cloudflare Worker would import mail from dedicated recipient mailboxes into one Cloudflare-managed inbox. Cloudflare would own retention, indexing, assignment, review status and notification state. MXroute would remain the transport and recovery spool. No new public mail domain or forwarding hop is needed.
 
-| Envelope recipient | Proposed delivery after review | Cloudflare inbox |
-| --- | --- | --- |
-| `dmca@developing.today` | MXroute dedicated DMCA mailbox | DMCA by email, priority review |
-| `dmca@developing-today.com` | MXroute dedicated DMCA mailbox for the second domain | Same intake and queue, original recipient preserved |
-| Every other address on either domain, including aliases, lists, plus addresses and catch-all matches | Existing MXroute handling, including existing refusal behavior | Never read or imported |
+| Envelope recipient                                                                                   | Proposed delivery after review                                 | Cloudflare inbox                                    |
+| ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | --------------------------------------------------- |
+| `dmca@developing.today`                                                                              | MXroute dedicated DMCA mailbox                                 | DMCA by email, priority review                      |
+| `dmca@developing-today.com`                                                                          | MXroute dedicated DMCA mailbox for the second domain           | Same intake and queue, original recipient preserved |
+| Every other address on either domain, including aliases, lists, plus addresses and catch-all matches | Existing MXroute handling, including existing refusal behavior | Never read or imported                              |
 
 The first address is required by #32552. The second is a proposed counterpart for the second domain. This two-row allowlist is exhaustive. Each mailbox must be exclusive to this intake. Deduce the intake route from the authenticated mailbox and its verified delivery rules. Never use an arbitrary To or Cc header for routing.
 

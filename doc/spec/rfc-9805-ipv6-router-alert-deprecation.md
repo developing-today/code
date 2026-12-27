@@ -22,14 +22,14 @@ RFC 9805 updates RFC 2711 by deprecating the IPv6 Router Alert option (carried i
 
 ## 3. Exhaustive Legacy Protocol List (Appendix A)
 
-| Protocol | References | Application / Deployment Status |
-| --- | --- | --- |
-| Multicast Listener Discovery Version 2 (MLDv2) | RFC 9777 | IPv6 Multicast (widely deployed; future replacement without Router Alert out of scope) |
-| Multicast Router Discovery (MRD) | RFC 4286 | IPv6 Multicast (widely deployed; future replacement without Router Alert out of scope) |
-| Pragmatic General Multicast (PGM) | RFC 3208 | IPv6 Multicast (experimental; no known IPv6 implementations) |
-| MPLS Ping | RFC 7506, RFC 8029, RFC 9570 | MPLS OAM (Router Alert use already deprecated by RFC 9570; no known IPv6 implementations) |
-| Resource Reservation Protocol (RSVP) | RFC 3175, RFC 5946, RFC 6016, RFC 6401 | Intserv (RFC 1633) and MPLS (RFC 3031) |
-| Next Steps in Signaling (NSIS) | RFC 4080, RFC 5971, RFC 5979 | NSIS (experimental; not widely deployed) |
+| Protocol                                       | References                             | Application / Deployment Status                                                           |
+| ---------------------------------------------- | -------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Multicast Listener Discovery Version 2 (MLDv2) | RFC 9777                               | IPv6 Multicast (widely deployed; future replacement without Router Alert out of scope)    |
+| Multicast Router Discovery (MRD)               | RFC 4286                               | IPv6 Multicast (widely deployed; future replacement without Router Alert out of scope)    |
+| Pragmatic General Multicast (PGM)              | RFC 3208                               | IPv6 Multicast (experimental; no known IPv6 implementations)                              |
+| MPLS Ping                                      | RFC 7506, RFC 8029, RFC 9570           | MPLS OAM (Router Alert use already deprecated by RFC 9570; no known IPv6 implementations) |
+| Resource Reservation Protocol (RSVP)           | RFC 3175, RFC 5946, RFC 6016, RFC 6401 | Intserv (RFC 1633) and MPLS (RFC 3031)                                                    |
+| Next Steps in Signaling (NSIS)                 | RFC 4080, RFC 5971, RFC 5979           | NSIS (experimental; not widely deployed)                                                  |
 
 ## 4. IANA Considerations
 

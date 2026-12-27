@@ -2,18 +2,18 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9715 |
-| Title | IP Fragmentation Avoidance in DNS over UDP |
-| Category | Informational |
-| Published | January 2025 |
-| Authors | K. Fujiwara (JPRS), P. Vixie (AWS Security) |
-| Working Group / Area | DNSOP / Operations and Management (OPS) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9715 |
-| IANA Actions | None |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9715/ |
+| Field                | Value                                       |
+| -------------------- | ------------------------------------------- |
+| RFC Number           | RFC 9715                                    |
+| Title                | IP Fragmentation Avoidance in DNS over UDP  |
+| Category             | Informational                               |
+| Published            | January 2025                                |
+| Authors              | K. Fujiwara (JPRS), P. Vixie (AWS Security) |
+| Working Group / Area | DNSOP / Operations and Management (OPS)     |
+| Stream               | IETF                                        |
+| DOI                  | 10.17487/RFC9715                            |
+| IANA Actions         | None                                        |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9715/    |
 
 ## 1. Overview and Threat Model
 
@@ -55,12 +55,12 @@ RFC 9715 organizes 11 concrete recommendations across three operational roles:
 
 ## 3. Payload Size Reference Thresholds
 
-| Threshold | Octets | Derivation / Context |
-| --- | --- | --- |
-| RFC 4035 DNSSEC minimum | 1220 | Minimum EDNS(0) UDP buffer size required by RFC 4035 |
-| DNS Flag Day 2020 default | 1232 | 1280 (IPv6 minimum MTU) - 40 (IPv6 header) - 8 (UDP header) |
-| RFC 9715 recommended ceiling | 1400 | Recommended upper bound for requestor EDNS(0) and responder replies |
-| Classic Ethernet IPv4 max UDP | 1472 | 1500 MTU - 20 (IPv4 header) - 8 (UDP header); unsafe across tunnels/PPPoE |
+| Threshold                     | Octets | Derivation / Context                                                      |
+| ----------------------------- | ------ | ------------------------------------------------------------------------- |
+| RFC 4035 DNSSEC minimum       | 1220   | Minimum EDNS(0) UDP buffer size required by RFC 4035                      |
+| DNS Flag Day 2020 default     | 1232   | 1280 (IPv6 minimum MTU) - 40 (IPv6 header) - 8 (UDP header)               |
+| RFC 9715 recommended ceiling  | 1400   | Recommended upper bound for requestor EDNS(0) and responder replies       |
+| Classic Ethernet IPv4 max UDP | 1472   | 1500 MTU - 20 (IPv4 header) - 8 (UDP header); unsafe across tunnels/PPPoE |
 
 ## 4. Implementation Survey (Appendix C)
 

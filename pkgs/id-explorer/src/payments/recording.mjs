@@ -3,7 +3,7 @@
 import { descriptor, digest } from "../../graph/pack.mjs";
 import { bundleIntent, bundleParts } from "./bundle-terms.mjs";
 import { checkCycle, cycleLeg } from "./cycle-legs.mjs";
-import { cycleId, verifyContractProof } from "./contract-proof.mjs";
+import { cycleId, joinedContract, verifyContractProof } from "./contract-proof.mjs";
 import { graphId, receiptPolicy } from "./evidence.mjs";
 import { commitment, sign, verifies } from "./signing.mjs";
 import { amountOf, identifier, publicKey } from "./stage.mjs";
@@ -289,6 +289,7 @@ export async function createRecording({ tx, proposal, settlement, checkpoint, se
     ...(bundled && { bundle: result.bundle }),
     ...(result.contract && { contract: result.contract }),
     ...(cycle && { cycle: result.cycle }),
+    ...(result.phases && { phases: result.phases }),
     legs: bundled ? parts.map(cycle ? cycleLeg : bundleLeg) : ops.map(op => leg(op, !approved, unit, result.receipt === undefined)),
     postings: approved ? null : postings(result.outputs), settlement: settlementLink, checkpoint: anchor };
   shape(record);
@@ -314,8 +315,22 @@ function shape(record) {
     "output_signature", "visibility", "approval", "policy", "parties", "legs", "postings",
     "settlement", "checkpoint", ...(bundled ? ["bundle"] : []),
     ...(Object.hasOwn(record, "contract") ? ["contract"] : []),
-    ...(Object.hasOwn(record, "cycle") ? ["cycle"] : [])]);
-  if (Object.hasOwn(record, "contract")) {
+    ...(Object.hasOwn(record, "cycle") ? ["cycle"] : []),
+    ...(Object.hasOwn(record, "phases") ? ["phases"] : [])]);
+  if (Object.hasOwn(record, "phases")) {
+    check(!bundled && Array.isArray(record.phases) && record.phases.length > 0 && record.phases.length <= 64);
+    const ids = new Set();
+    for (const phase of record.phases) {
+      keys(phase, ["hold_id", "previous", "after"]);
+      check(identifier(phase.hold_id) && !ids.has(phase.hold_id) && graphId(phase.previous) && graphId(phase.after) &&
+        record.legs.some(leg => leg.kind === "release" && leg.hold_id === phase.hold_id));
+      ids.add(phase.hold_id);
+    }
+  }
+  if (record.contract && Object.hasOwn(record.contract, "components")) {
+    const joined = joinedContract(record.contract.components);
+    check(bundled && record.cycle === cycleId(joined) && same(record.contract, joined));
+  } else if (Object.hasOwn(record, "contract")) {
     const { id, order, attempt, position, epoch: version, action, actors, unbounded } = record.contract;
     keys(record.contract, ["id", "order", "attempt", "position", "epoch", "action", "actors", "unbounded"]);
     check(bundled && graphId(id) && graphId(order) && epoch(attempt) && attempt > 0 &&
@@ -510,6 +525,23 @@ export async function verifyRecording(object, { unit, tx_id, authority, operator
         (!original.receipt || same(record.policy, original.receipt)) &&
         commitment("outputs", original) === record.digest &&
         await verifies(authority, current.signature, "outputs", original));
+      if (record.phases || original.phases) {
+        check(same(record.phases, original.phases));
+        for (const phase of record.phases) {
+          const leg = record.legs.find(item => item.kind === "release" && item.hold_id === phase.hold_id);
+          const prior = await fetchProof(lookup, unit, phase.previous);
+          const event = prior?.receipts?.find(item => item.account === leg.from)?.evidence;
+          check(event?.hash === phase.after && prior.record.unit === unit &&
+            prior.record.tx_id === phase.previous && prior.record.authority === authority &&
+            prior.record.status === "settled" && prior.record.receipt.class === "B" &&
+            prior.record.receipt.parties.includes(leg.from) &&
+            await verifies(authority, prior.signature, "outputs", prior.record));
+          const subject = { unit, authority, tx_id: phase.previous, at: prior.record.at,
+            policy: prior.record.receipt, digest: commitment("outputs", prior.record), settlement: { seq: 0 } };
+          const proof = await verifyProof(event, subject, "after", leg.from);
+          check(proof.next_intent === original.intent_hash && event.record.at <= original.at);
+        }
+      }
       check(original.cycle === record.cycle);
       if (Object.hasOwn(original, "contract") || Object.hasOwn(record, "contract"))
         check(same(record.contract, original.contract));

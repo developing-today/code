@@ -2,17 +2,17 @@
 
 ## Document Metadata
 
-| Field | Value |
-| --- | --- |
-| RFC Number | RFC 9610 |
-| Title | JSON Meta Application Protocol (JMAP) for Contacts |
-| Category | Standards Track (Proposed Standard) |
-| Published | December 2024 |
-| Author | N. Jenkins, Ed. (Fastmail) |
+| Field                | Value                                                                    |
+| -------------------- | ------------------------------------------------------------------------ |
+| RFC Number           | RFC 9610                                                                 |
+| Title                | JSON Meta Application Protocol (JMAP) for Contacts                       |
+| Category             | Standards Track (Proposed Standard)                                      |
+| Published            | December 2024                                                            |
+| Author               | N. Jenkins, Ed. (Fastmail)                                               |
 | Working Group / Area | JSON Mail Access Protocol (JMAP) / Applications and Real-Time Area (ART) |
-| Stream | IETF |
-| DOI | 10.17487/RFC9610 |
-| Canonical URL | https://www.rfc-editor.org/info/rfc9610/ |
+| Stream               | IETF                                                                     |
+| DOI                  | 10.17487/RFC9610                                                         |
+| Canonical URL        | https://www.rfc-editor.org/info/rfc9610/                                 |
 
 ## 1. Overview and Scope
 
@@ -29,16 +29,16 @@ RFC 9610 defines a JMAP (RFC 8620) data model and API methods for synchronizing 
 
 An `AddressBook` represents a named collection of `ContactCard` objects with the following properties:
 
-| Property | Type | Normative Rules |
-| --- | --- | --- |
-| `id` | `Id` | Immutable, server-set. |
-| `name` | `String` | Non-empty; MUST NOT exceed 255 octets in UTF-8. |
-| `description` | `String|null` | Default `null`. Optional long-form description. |
-| `sortOrder` | `UnsignedInt` | Default `0`. Integer in `[0, 2^31 - 1]`; lower displays first, ties broken alphabetically by locale. |
-| `isDefault` | `Boolean` | Server-set. SHOULD be `true` for exactly one AddressBook; MUST NOT be `true` for more than one per account. |
-| `isSubscribed` | `Boolean` | SHOULD default `false` for shared accounts and `true` for user-created AddressBooks. |
-| `shareWith` | `Id[AddressBookRights]|null` | Default `null`. Principal-to-rights map (RFC 9670); owning Principal MUST NOT appear. Editable only with `mayShare`. |
-| `myRights` | `AddressBookRights` | Server-set (`mayRead`, `mayWrite`, `mayShare`, `mayDelete` booleans). |
+| Property       | Type                   | Normative Rules                                                                                             |
+| -------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `id`           | `Id`                   | Immutable, server-set.                                                                                      |
+| `name`         | `String`               | Non-empty; MUST NOT exceed 255 octets in UTF-8.                                                             |
+| `description`  | `String                | null`                                                                                                       | Default `null`. Optional long-form description.                                                                      |
+| `sortOrder`    | `UnsignedInt`          | Default `0`. Integer in `[0, 2^31 - 1]`; lower displays first, ties broken alphabetically by locale.        |
+| `isDefault`    | `Boolean`              | Server-set. SHOULD be `true` for exactly one AddressBook; MUST NOT be `true` for more than one per account. |
+| `isSubscribed` | `Boolean`              | SHOULD default `false` for shared accounts and `true` for user-created AddressBooks.                        |
+| `shareWith`    | `Id[AddressBookRights] | null`                                                                                                       | Default `null`. Principal-to-rights map (RFC 9670); owning Principal MUST NOT appear. Editable only with `mayShare`. |
+| `myRights`     | `AddressBookRights`    | Server-set (`mayRead`, `mayWrite`, `mayShare`, `mayDelete` booleans).                                       |
 
 ### Standard and Extended `AddressBook` Methods
 

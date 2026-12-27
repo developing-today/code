@@ -25,12 +25,12 @@ Because BLAKE3 is internally a binary Merkle tree over `1,024`-byte chunks, each
 
 $$\text{OutboardBytes}(S, G) = \begin{cases} 0 & \text{if } S \le G \\ 8 + 64 \times (\lceil S / G \rceil - 1) & \text{if } S > G \end{cases}$$
 
-| Artifact Class | Typical Size | Classic `bao` (`1 KiB` group, `6.25%`) | `bao-tree` Default (`16 KiB` group, `0.39%`) | Coarse `bao-tree` (`64 KiB` group, `0.10%`) | Worst-Case Unverified Bytes Before Rejection |
-| --- | --- | --- | --- | --- | --- |
-| **ROC Arcade cartridge / sprite pack (`#28437`)** | `16 KiB` | `968 B` | **`0 B` (inline, no outboard)** | `0 B` | `<= 16 KiB` |
-| **Medium game asset / WASM bundle** | `1 MiB` | `65,480 B` (~64 KiB) | **`4,040 B` (~3.95 KiB)** | `968 B` | `16 KiB` vs. `64 KiB` |
-| **Typical Nix `.nar` package** | `64 MiB` | `4.00 MiB` | **`256 KiB`** | `64 KiB` | `16 KiB` vs. `64 KiB` |
-| **Large Nix toolchain / ML / VM image** | `1 GiB` | `64.00 MiB` | **`4.00 MiB`** | `1.00 MiB` | `16 KiB` vs. `64 KiB` |
+| Artifact Class                                    | Typical Size | Classic `bao` (`1 KiB` group, `6.25%`) | `bao-tree` Default (`16 KiB` group, `0.39%`) | Coarse `bao-tree` (`64 KiB` group, `0.10%`) | Worst-Case Unverified Bytes Before Rejection |
+| ------------------------------------------------- | ------------ | -------------------------------------- | -------------------------------------------- | ------------------------------------------- | -------------------------------------------- |
+| **ROC Arcade cartridge / sprite pack (`#28437`)** | `16 KiB`     | `968 B`                                | **`0 B` (inline, no outboard)**              | `0 B`                                       | `<= 16 KiB`                                  |
+| **Medium game asset / WASM bundle**               | `1 MiB`      | `65,480 B` (~64 KiB)                   | **`4,040 B` (~3.95 KiB)**                    | `968 B`                                     | `16 KiB` vs. `64 KiB`                        |
+| **Typical Nix `.nar` package**                    | `64 MiB`     | `4.00 MiB`                             | **`256 KiB`**                                | `64 KiB`                                    | `16 KiB` vs. `64 KiB`                        |
+| **Large Nix toolchain / ML / VM image**           | `1 GiB`      | `64.00 MiB`                            | **`4.00 MiB`**                               | `1.00 MiB`                                  | `16 KiB` vs. `64 KiB`                        |
 
 - **Verified fact**: `bao-tree 0.17.0` (published October 22, 2026; MSRV `1.85.0`, ~4.5K SLoC) defaults to `16 KiB` chunk groups (`2^4` BLAKE3 chunks per group; configurable from `1 KiB` to `1024 KiB`), supports **non-overlapping range set queries** (e.g., `[0..1000, 5000..6000]` in a single proof), and provides both **pre-order** and **post-order** outboard layouts (post-order is optimal for append-only sync) ([bao-tree on crates.io](https://crates.io/crates/bao-tree); [n0-computer/abao](https://github.com/n0-computer/abao)).
 - **Verified fact**: Upstream `blake3 >= 1.8.0` incorporates the non-root subtree hashing API (deprecating the legacy `n0-computer/iroh-blake3` fork), enabling parallel SIMD (`SSE2`/`SSE4.1`/`AVX2`/`AVX-512`/`NEON`) + `rayon` outboard construction ([n0-computer/iroh-blake3](https://github.com/n0-computer/iroh-blake3)).

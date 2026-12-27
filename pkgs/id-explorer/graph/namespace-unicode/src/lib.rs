@@ -82,9 +82,7 @@ pub extern "C" fn id_namespace_v1_normalize(length: usize) -> u32 {
         return 0;
     }
     BUFFER.with_borrow_mut(|buffer| {
-        let Some((name, skeleton)) = std::str::from_utf8(&buffer[..length])
-            .ok()
-            .and_then(keys)
+        let Some((name, skeleton)) = std::str::from_utf8(&buffer[..length]).ok().and_then(keys)
         else {
             return 0;
         };

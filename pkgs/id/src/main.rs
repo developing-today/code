@@ -209,6 +209,28 @@ async fn main() -> Result<()> {
         .get_matches_from(id::cli::normalize_args(std::env::args_os()));
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
 
+    // The authorized local document collection is the only read scope.
+    // Do this before initializing a node or resolving any remote paths.
+    if let Some(Command::Cat {
+        document_store: Some(root),
+        document_key,
+        document_owner,
+        document_head,
+        sources,
+        ..
+    }) = cli.command.as_ref()
+    {
+        let [source] = sources.as_slice() else {
+            anyhow::bail!("provide exactly one document descriptor or signed name");
+        };
+        let public_key = document_key.as_deref().ok_or_else(|| anyhow::anyhow!("missing note owner"))?;
+        let bytes = id::graph::document::read(
+            root, source, document_owner.as_deref(), document_head.as_deref(), public_key,
+        )?;
+        std::io::Write::write_all(&mut std::io::stdout().lock(), &bytes)?;
+        return Ok(());
+    }
+
     // Pure plans must not create a data root, initialize logging files or open
     // a collection, even when a launcher supplies global ID options.
     if let Some(Command::Graph(args)) = cli.command.as_ref()
@@ -684,6 +706,7 @@ async fn main() -> Result<()> {
             hash,
             name_only,
             no_relay,
+            ..
         }) => cmd_get_multi(sources, stdin, hash, name_only, true, no_relay).await,
         Some(Command::Find {
             queries,
