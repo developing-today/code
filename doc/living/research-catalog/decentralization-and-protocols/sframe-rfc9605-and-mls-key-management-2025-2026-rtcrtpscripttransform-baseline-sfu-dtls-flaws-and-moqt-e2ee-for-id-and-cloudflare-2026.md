@@ -28,14 +28,15 @@ Published as **RFC 9605** (Proposed Standard, August 2024; authors Emad Omara, J
 
 SFrame minimizes per-frame bandwidth overhead so voice packets and high-framerate video stay lean. Every encrypted frame begins with a 1-byte configuration header (`X` extended `KID` flag, 3-bit `K`, `Y` extended `CTR` flag, 3-bit `C`):
 
-| Header Mode | `X` / `Y` Flags | `KID` Encoding | `CTR` Encoding | Total Header Size |
-| :--- | :--- | :--- | :--- | :--- |
-| Ultra-compact | `X=0, Y=0` | Inline 3-bit (`KID < 8`) | Inline 3-bit (`CTR < 8`) | **1 byte** |
-| Extended `CTR` | `X=0, Y=1` | Inline 3-bit (`KID < 8`) | 1–8 bytes big-endian (`C + 1` bytes) | 2–9 bytes |
-| Extended `KID` | `X=1, Y=0` | 1–8 bytes big-endian (`K + 1` bytes) | Inline 3-bit (`CTR < 8`) | 2–9 bytes |
-| Full extended | `X=1, Y=1` | 1–8 bytes big-endian (`K + 1` bytes) | 1–8 bytes big-endian (`C + 1` bytes) | 3–17 bytes |
+| Header Mode    | `X` / `Y` Flags | `KID` Encoding                       | `CTR` Encoding                       | Total Header Size |
+| :------------- | :-------------- | :----------------------------------- | :----------------------------------- | :---------------- |
+| Ultra-compact  | `X=0, Y=0`      | Inline 3-bit (`KID < 8`)             | Inline 3-bit (`CTR < 8`)             | **1 byte**        |
+| Extended `CTR` | `X=0, Y=1`      | Inline 3-bit (`KID < 8`)             | 1–8 bytes big-endian (`C + 1` bytes) | 2–9 bytes         |
+| Extended `KID` | `X=1, Y=0`      | 1–8 bytes big-endian (`K + 1` bytes) | Inline 3-bit (`CTR < 8`)             | 2–9 bytes         |
+| Full extended  | `X=1, Y=1`      | 1–8 bytes big-endian (`K + 1` bytes) | 1–8 bytes big-endian (`C + 1` bytes) | 3–17 bytes        |
 
 Normative security invariants from [IETF draft-ietf-sframe-enc](https://datatracker.ietf.org/doc/html/draft-ietf-sframe-enc):
+
 - **Strict `(KID, CTR)` Nonce Uniqueness**: Each `(KID, CTR)` pair MUST be used for at most one encryption operation under a given `base_key`. Nonce reuse breaks AES-GCM and AES-CTR confidentiality immediately.
 - **Constant-Time Decryption**: Decryption implementations MUST execute in constant time with respect to authentication success or failure to prevent timing side channels across media pipelines.
 - **Header Integrity via AAD**: The serialized SFrame header (plus optional application metadata) is authenticated as Additional Authenticated Data (AAD), preventing relays from tampering with `KID` or `CTR` routing fields.
@@ -58,8 +59,7 @@ SFrame intentionally omits group membership and key agreement. Pairing SFrame wi
 KID = (context << (S + E)) + (sender_index << E) + (epoch % (1 << E))
 ```
 
-where `sender_index` is the member's MLS leaf index (width `S` bits), `epoch % (1 << E)` disambiguates recent epochs during in-flight packet reordering (width `E` bits), and `context` optionally separates tracks or substreams. Because every member owns a disjoint `sender_index` slice, concurrent senders never collide on `(KID, CTR)` nonces even during bursty group calls.
-3. **Graceful Epoch Overlap**: Retaining the previous `2`–`3` epoch `base_key`s in a bounded ring buffer prevents frame drops while MLS `Commit` messages propagate across heterogeneous latencies, while evicting old epochs bounds post-compromise exposure.
+where `sender_index` is the member's MLS leaf index (width `S` bits), `epoch % (1 << E)` disambiguates recent epochs during in-flight packet reordering (width `E` bits), and `context` optionally separates tracks or substreams. Because every member owns a disjoint `sender_index` slice, concurrent senders never collide on `(KID, CTR)` nonces even during bursty group calls. 3. **Graceful Epoch Overlap**: Retaining the previous `2`–`3` epoch `base_key`s in a bounded ring buffer prevents frame drops while MLS `Commit` messages propagate across heterogeneous latencies, while evicting old epochs bounds post-compromise exposure.
 
 ## 2025–2026 Browser & WebRTC Security Landscape
 
@@ -68,6 +68,7 @@ where `sender_index` is the member's MLS leaf index (width `S` bits), `epoch % (
 Historically, browser E2EE required Chrome-only `createEncodedStreams()`, leaving Safari and Firefox on divergent or unencrypted paths. With **`RTCRtpScriptTransform`** now Baseline across Safari (since 2022), Firefox, and Chrome (`Chrome 141`, 2025), web clients execute SFrame encryption and decryption inside a dedicated Web Worker off the main thread ([ForaSoft, Nov 19, 2026](https://www.forasoft.com/blog/article/webrtc-security-in-plain-language-495); [GetStream, Oct 15, 2026](https://getstream.io/blog/e2ee-video-calls/)).
 
 Key implementation constraints for browser workers:
+
 - **Codec Payload Awareness**: SFrame must encrypt codec payloads while leaving minimal unencrypted codec framing headers intact when SFUs need packetization metadata (e.g., VP8/VP9/AV1/H.264 dependency descriptors or RTP header extensions) to perform simulcast/SVC layer switching without decrypting media.
 - **SDP `a=fingerprint` Pinning**: Even with inner SFrame E2EE, clients MUST enforce strict SDP `a=fingerprint` verification against signaling to prevent active transport-layer MitM interference highlighted by the USENIX Security 2026 SFU audit ([ForaSoft, Nov 19, 2026](https://www.forasoft.com/blog/article/webrtc-security-in-plain-language-495)).
 
@@ -89,10 +90,10 @@ The 2026 WebRTC security cycle underscores why defense-in-depth (inner SFrame + 
 
 Production real-time systems in 2026 increasingly split media delivery into two tiers that share a single SFrame encryption layer ([ForaSoft WebRTC/MoQ Guide](https://www.forasoft.com/learn/webrtc-architecture-production-systems); [TrueConf RTC](https://trueconf.com/blog/reviews-comparisons/real-time-communication-rtc)):
 
-| Delivery Tier | Transport | Target Latency | Relay Role | SFrame E2EE Role |
-| :--- | :--- | :--- | :--- | :--- |
-| Small interactive rooms (voice/video calls, co-op) | WebRTC (`str0m` / `webrtc-rs` / browser) | `< 150 ms` | SFU forwards RTP/SRTP packets by header metadata | Protects frames against compromised SFUs or DTLS-auth bugs |
-| Large-scale live broadcast / spectator fan-out | `MoQT` over HTTP/3 & WebTransport (e.g., Cloudflare edge) | `200–800 ms` | Edge relays cache and fan out QUIC media objects by track/group ID | Keeps media opaque to untrusted CDN/edge relays while preserving CDN caching |
+| Delivery Tier                                      | Transport                                                 | Target Latency | Relay Role                                                         | SFrame E2EE Role                                                             |
+| :------------------------------------------------- | :-------------------------------------------------------- | :------------- | :----------------------------------------------------------------- | :--------------------------------------------------------------------------- |
+| Small interactive rooms (voice/video calls, co-op) | WebRTC (`str0m` / `webrtc-rs` / browser)                  | `< 150 ms`     | SFU forwards RTP/SRTP packets by header metadata                   | Protects frames against compromised SFUs or DTLS-auth bugs                   |
+| Large-scale live broadcast / spectator fan-out     | `MoQT` over HTTP/3 & WebTransport (e.g., Cloudflare edge) | `200–800 ms`   | Edge relays cache and fan out QUIC media objects by track/group ID | Keeps media opaque to untrusted CDN/edge relays while preserving CDN caching |
 
 Because `MoQT` relays route on track namespace, group ID, and object ID without inspecting payload bytes, wrapping each `MoQT` media object payload in an `RFC 9605` SFrame envelope preserves full CDN fan-out efficiency while denying edge operators access to plaintext media.
 

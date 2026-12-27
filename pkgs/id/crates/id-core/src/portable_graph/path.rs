@@ -289,7 +289,7 @@ mod tests {
         let b = node(&mut g, "b")?;
         let c = node(&mut g, "c")?;
         let target = add(&mut g, link(&a, "r", &b, "", false)?)?;
-        let assertion = add(&mut g, property(&target, "ok", json!(true))?)?;
+        let assertion = add(&mut g, property(&target, "ok", &json!(true))?)?;
         let mut q = request(&a, &target)?;
         assert_eq!(q.search(&g)?, Value::Null);
         assert_eq!(request(&assertion, &target)?.search(&g)?, Value::Null);

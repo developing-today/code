@@ -15,12 +15,12 @@ RFC 9998 documents the October 2025 three-day IAB/W3C Workshop on Age-Based Rest
 
 Workshop participants decomposed age-restriction architectures into four distinct functional roles (plus jurisdiction determination, often relying imperfectly on IP geolocation):
 
-| Role | Responsibility |
-| --- | --- |
-| **Verifier** | Determines whether a person falls within a target age range (encompasses all age assurance methods). |
-| **Enforcer** | Prevents a person who does not satisfy the verifier from accessing restricted content or services (age gating). |
-| **Policy Selector** | Determines which legal, parental, or preference-based policies apply to the user. |
-| **Rater** | Classifies whether content or services require age restrictions and which age ranges apply. |
+| Role                | Responsibility                                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------------------------- |
+| **Verifier**        | Determines whether a person falls within a target age range (encompasses all age assurance methods).            |
+| **Enforcer**        | Prevents a person who does not satisfy the verifier from accessing restricted content or services (age gating). |
+| **Policy Selector** | Determines which legal, parental, or preference-based policies apply to the user.                               |
+| **Rater**           | Classifies whether content or services require age restrictions and which age ranges apply.                     |
 
 ## 3. Shared Vocabulary (Section 3.3, aligned with ISO/IEC 27566-1)
 
