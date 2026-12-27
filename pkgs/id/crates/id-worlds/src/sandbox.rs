@@ -2247,14 +2247,13 @@ impl crate::world::WorldProgram for WorldInstance {
     }
 
     /// Serialize the model, but only hand it out after proving it round-trips
-    /// on a probe instance: restoring it must reproduce the same snapshot and
-    /// the same records. A journal trimmed on an unfaithful snapshot would
-    /// silently change the world's state on restart.
+    /// on a probe instance: restoring it must reproduce the same snapshot.
+    /// Records can include transient feedback that is deliberately not part
+    /// of a snapshot, so snapshot stability is the state-preservation oracle.
     fn snapshot(&mut self) -> Result<Option<String>> {
         let Some(bytes) = Self::snapshot(self)? else {
             return Ok(None);
         };
-        let live_records = Self::records(self)?;
         let mut probe = self.runner.instantiate(self.seed)?;
         probe.restore(&bytes).context("verify snapshot: restore")?;
         let again = probe
@@ -2262,10 +2261,6 @@ impl crate::world::WorldProgram for WorldInstance {
             .context("verify snapshot: re-snapshot")?
             .context("verify snapshot: probe lost its snapshot export")?;
         ensure!(again == bytes, "snapshot is not stable under restore");
-        ensure!(
-            probe.records().context("verify snapshot: records")? == live_records,
-            "restored guest publishes different records"
-        );
         String::from_utf8(bytes)
             .map(Some)
             .context("Roc world snapshot must be valid UTF-8")
@@ -4674,6 +4669,14 @@ mod tests {
         r#""result_kind":"match","players":["X","O"],"outcome":"in_progress","score":0,"#,
         r#""summary":"Round 1 in progress (1 plays); match X 0 - 0 O, draws 0, mode duo"}}"#,
     );
+    const TIC_OPENING_AFTER_IGNORED_TURN: &str = concat!(
+        r#"{"board":"X--------","plays":1,"winner":"","x_wins":0,"o_wins":0,"draws":0,"#,
+        r#""round":1,"mode":"duo","champion":"","points_x":0,"points_o":0,"#,
+        r#""penalty_x":0,"penalty_o":0,"series_x":0,"series_o":0,"grade_x":"-","grade_o":"-","#,
+        r#""level":1,"hint_cell":9,"danger":0,"signed_turn":{"version":1,"snapshot_valid":true,"next_mark":"O","accepted":false},"app_result":{"app_id":"tic-tac-toe","#,
+        r#""result_kind":"match","players":["X","O"],"outcome":"in_progress","score":0,"#,
+        r#""summary":"Round 1 in progress (1 plays); match X 0 - 0 O, draws 0, mode duo"}}"#,
+    );
     const TIC_WON: &str = concat!(
         r#"{"board":"XXXOO----","plays":5,"winner":"X","x_wins":1,"o_wins":0,"draws":0,"#,
         r#""round":1,"mode":"duo","champion":"","points_x":100,"points_o":0,"#,
@@ -4722,7 +4725,7 @@ mod tests {
         world.update(2, b"0").unwrap();
         world.update(2, b"9").unwrap();
         world.update(2, b"banana").unwrap();
-        assert_eq!(records(&mut world), TIC_OPENING);
+        assert_eq!(records(&mut world), TIC_OPENING_AFTER_IGNORED_TURN);
     }
 
     #[test]
