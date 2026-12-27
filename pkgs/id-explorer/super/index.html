@@ -149,6 +149,7 @@
         </svg>
       </button>
     </header>
+    <div id="hud-bottom" role="group" aria-label="Bottom shortcuts"></div>
     <div id="hint" role="status"></div>
     <div id="motion-note" role="status" aria-live="polite" hidden></div>
     <div id="spoken" role="log" aria-live="polite" aria-atomic="true"></div>
@@ -179,7 +180,7 @@
       WASD · Move　 Shift · Run　 Space · Jump　 X · Action　 Enter · Chat　 R ·
       Read room
     </div>
-    <dialog id="panel">
+    <dialog id="panel" aria-labelledby="title">
       <header>
         <h2 id="title"></h2>
         <button type="button" id="exit" aria-label="Close">×</button>
@@ -193,7 +194,7 @@
         maxlength="160"
         autocomplete="off"
       /><button type="submit">Send</button
-      ><button type="button" id="cancel">×</button
+      ><button type="button" id="cancel" aria-label="Cancel message">×</button
       ><small
         >Public chat and activity are recorded. Keep personal information
         private.</small
