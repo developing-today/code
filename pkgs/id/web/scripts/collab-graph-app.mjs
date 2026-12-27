@@ -68,7 +68,14 @@ async function exercise(browsers, peer) {
       assert.deepEqual(states[0], states[1]);
       if (typeof expected === "string") assert.equal(states[0].text, expected);
       else assert.match(states[0].text, expected);
-      assert.equal(states[0].pm.content[0].content[0].text, states[0].text);
+      // Decorations and stored marks can split a paragraph into multiple
+      // text runs. Compare all runs and reject any extra structure.
+      const blocks = states[0].pm.content;
+      assert.equal(blocks.length, 1);
+      assert.equal(blocks[0].type, "paragraph");
+      const runs = blocks[0].content;
+      assert.ok(runs.length && runs.every(run => run.type === "text" && typeof run.text === "string"));
+      assert.equal(runs.map(run => run.text).join(""), states[0].text);
       return states[0];
     };
     if (presence) {
