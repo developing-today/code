@@ -43,7 +43,8 @@ A snapshot (`FIFTEEN1`, unchanged) holds the seed, tiles, moves, hints, undos, l
 - **App**: `id = "fifteen-puzzle"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`
 - **Program**: `kind = "roc-world"`, `source = "program/"`
 - **Web Interface**: `mode = "adapter"`, `route = "/fifteen-puzzle"`, `wasm_bundle = "web/fifteen-puzzle-web.wasm"`
-- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` and 23 inline `expect` tests in `core/App.roc`)
+- **Platforms & Capabilities**: `supported = ["roc-world", "roc-web-wasm", "roc-stdio", "roc-html", "roc-gopher", "roc-gemini", "roc-telnet", "roc-ssh"]`, `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []` (`core/App.roc` exports the 8-field `program` record — `init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore` — with `wants = |_model| "{}"` and 23 inline `expect` tests)
+- **Living Specifications & Stdio**: conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `stdio/main.roc` binds `App.stdio_program`
 
 ## Build and test
 

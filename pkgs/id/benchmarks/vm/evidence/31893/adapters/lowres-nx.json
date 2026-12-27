@@ -1,0 +1,123 @@
+{
+  "schema": "id.vm-bench-suite/v1",
+  "schemaVersion": 1,
+  "generatedAtUtc": "2026-12-27T16:23:44Z",
+  "results": [
+    {
+      "schema": "id.vm-bench-result/v1",
+      "schemaVersion": 1,
+      "workload": {
+        "id": "adapter-lowres-nx",
+        "systemId": "lowres-nx",
+        "profileId": "lowres-nx-basic-v1",
+        "fixtureDigest": "sha256:481dfc573671e580f00f2e3141ccb0c10869c612f8b87ffdd23a61f7f1542375",
+        "seed": 1463898957,
+        "inputStreamHash": "sha256:7af422c19e2bf76be79cf6e865cac1c342f34bb6bba8461c706fb0b3d0768893",
+        "expectedFinalDigest": "sha256:5e5b0e660c14cd535c6545ba0fc32a08cc37b3179c84ad02ab40d27f982a0ee4",
+        "actualFinalDigest": "sha256:5e5b0e660c14cd535c6545ba0fc32a08cc37b3179c84ad02ab40d27f982a0ee4",
+        "frameCount": 120,
+        "ticksExecuted": 120,
+        "ticksSkipped": 0
+      },
+      "target": {
+        "tier": "browser-wasm",
+        "isolation": "isolated",
+        "locality": "local",
+        "runtimeName": "lowres-nx-basic",
+        "runtimeVersion": "adapter-v1",
+        "buildId": "external",
+        "guestHash": "sha256:481dfc573671e580f00f2e3141ccb0c10869c612f8b87ffdd23a61f7f1542375",
+        "supportedMode": "full",
+        "degradedReason": null
+      },
+      "environment": {
+        "hardwareModel": "Intel(R) Xeon(R) CPU @ 2.30GHz",
+        "cpuCount": 4,
+        "memoryBytes": 16788353024,
+        "osKernel": "Linux 6.18.65 x64",
+        "runnerVersion": "node v22.23.5",
+        "gitRevision": "9b5c41b4b",
+        "startTimeUtc": "2026-12-27T16:23:44Z"
+      },
+      "timings": {
+        "coldLaunchMs": 9.468642,
+        "validateMs": 5.328521,
+        "compileMs": 0,
+        "warmFrameP50Ms": 0.247156,
+        "warmFrameP95Ms": 0.495027,
+        "warmFrameP99Ms": 5.60216,
+        "warmFrameMaxMs": 10.697874,
+        "guestMs": 0.156146,
+        "guestP95Ms": 0.161052,
+        "abiMs": 0.001453,
+        "renderMs": 0.278553,
+        "snapshotMs": 5.594212,
+        "restoreMs": 2.764906,
+        "inputToVisibleMs": 0.437086,
+        "audioUnderruns": 0,
+        "frameDeadlineMisses": 0,
+        "peakMemoryBytes": 24624,
+        "fuelUsed": 552,
+        "fuelLimit": 250000,
+        "artifactBytes": 702,
+        "firstPlayableMs": 17.586656,
+        "cpuWallRatio": null
+      },
+      "remotePhases": {
+        "state": "unknown",
+        "workerMs": null,
+        "doMs": null,
+        "d1Ms": null,
+        "queueMs": null,
+        "networkMs": null,
+        "wallEqualsCpuClaimed": false
+      },
+      "budget": {
+        "budgetClass": "60hz",
+        "targetFrameMs": 16.7,
+        "maxGuestP95Ms": 10,
+        "maxActionLatencyMs": null,
+        "passed": true,
+        "noSilentTickSkip": true,
+        "reasons": []
+      },
+      "repetitions": 3,
+      "p95SamplesMs": [
+        0.495027,
+        0.439881,
+        3.11147
+      ],
+      "privacy": {
+        "sanitized": true,
+        "strippedFieldCount": 0
+      },
+      "status": "ok"
+    }
+  ],
+  "physicalPending": [
+    {
+      "targetId": "android-webview-midrange",
+      "tier": "android-webview",
+      "isolation": "physical",
+      "status": "physical-pending",
+      "reason": "Physical midrange Android WebView device not attached in devbox CI; never extrapolated from emulator.",
+      "measured": null
+    },
+    {
+      "targetId": "android-webview-lowend",
+      "tier": "android-webview",
+      "isolation": "physical",
+      "status": "physical-pending",
+      "reason": "Physical low-end Android WebView device not attached in devbox CI; never extrapolated from emulator.",
+      "measured": null
+    },
+    {
+      "targetId": "desktop-arm64",
+      "tier": "native",
+      "isolation": "physical",
+      "status": "physical-pending",
+      "reason": "Physical arm64 desktop runner not available in x86_64 devbox; awaiting arm64 runner evidence.",
+      "measured": null
+    }
+  ]
+}

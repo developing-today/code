@@ -4,14 +4,22 @@ Work out board feet and cost for lumber, and how many deck boards cover a width.
 
 ## Host & Manifest Contract
 
-From `app.toml`:
+From [`app.toml`](./app.toml):
 
 - **Identity:** `id = "lumber-boardfoot"`, `name = "Lumber Board-Foot"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`
 - **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/lumber-boardfoot"`
 - **Supported hosts:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/lumber-boardfoot-web.wasm"`
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (no network or filesystem access; matches `wants = |_model| "{}"` in `core/App.roc`, covered by 47 inline `expect` tests)
-- **Build & test:** `roc test apps/lumber-boardfoot/core/main.roc`, `program/build.sh` (`program/lumber-boardfoot.wasm`), `web/build.sh` (`web/lumber-boardfoot-web.wasm`), `stdio/build.sh` (`stdio/lumber-boardfoot-stdio`), and `node apps/lumber-boardfoot/test-web.mjs`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (no network or filesystem access; matches `wants = |_model| "{}"` in [`core/App.roc`](./core/App.roc) lines 33–34, covered by 47 inline `expect` tests at lines 911–1134)
+- **Build & test:** `roc test apps/lumber-boardfoot/core/main.roc`, [`program/build.sh`](./program/build.sh) (`program/lumber-boardfoot.wasm`), [`web/build.sh`](./web/build.sh) (`web/lumber-boardfoot-web.wasm`), [`stdio/build.sh`](./stdio/build.sh) (`stdio/lumber-boardfoot-stdio`), and `node apps/lumber-boardfoot/test-web.mjs` ([`test-web.mjs`](./test-web.mjs))
+
+## Host ABI & Platform Contracts
+
+- **Shared Roc core ([`core/App.roc`](./core/App.roc))**: Defines `State : Model` (line 7), exports `program = Panel.keep_status({ init, update, view, layout, records, wants, snapshot, restore })` (lines 9–19) and `stdio_program = { init, update, view: stdio_view }` (lines 21–30), implements `wants = |_model| "{}"` (lines 33–34), and includes 47 inline `expect` tests (lines 911–1134).
+- **World host adapter ([`program/main.roc`](./program/main.roc))**: Binds `program = App.program` against [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc) under [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md). [`program/build.sh`](./program/build.sh) is a zero-argument standalone `wasm32` build (`--wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip` and `validate`) emitting `program/lumber-boardfoot.wasm`.
+- **Web WASM adapter ([`web/main.roc`](./web/main.roc))**: Binds `program = App.program` against [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc) under [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md). [`web/build.sh`](./web/build.sh) is a zero-argument standalone `wasm32` pipeline (`wasm-opt`, `wasm-tools`, plus `wasm_size_budget lumber-boardfoot lumber-boardfoot-web.wasm` via [`../../examples/wasm-size-budget.sh`](../../examples/wasm-size-budget.sh)) emitting `web/lumber-boardfoot-web.wasm`.
+- **Stdio adapter ([`stdio/main.roc`](./stdio/main.roc))**: Binds `program = App.stdio_program` against [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc); [`stdio/build.sh`](./stdio/build.sh) is a zero-argument standalone `x64musl` native build emitting `stdio/lumber-boardfoot-stdio`.
+- **Capabilities & wants ([`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**: `wants` returns `"{}"` with no capability requests, matching `purity = "pure"` and `permissions = []` in [`app.toml`](./app.toml).
 
 ## Commands & Input Limits
 
@@ -44,3 +52,10 @@ An 8-job arcade campaign. Every job wants one exact whole-number answer — too 
 
 - `snapshot` emits the last accepted calculator command (or `""` before any calculation). During/after a campaign it appends one `game …` suffix record (level, score, lives, tries, pick, hints, streak, status, plus the one-step undo state), so host saves restore the whole game. Legacy snapshots are byte-identical: the seeded set appends only the old `variant <n>` record (0–3), and any other ledger state appends one additive `meta <tier> <salt> <debt>` record.
 - `restore` replays only calculator-prefixed strings (case-insensitively, plus valid `game …`/`variant <n>`/`meta …` suffixes when present), falling back instead of trusting tampered lines. Beyond the kit's field ranges, only reachable campaign states restore: a playing score cannot exceed the flawless prefix before its job at its tier (while debt is owed, at most 10 points were kept per cleared job, and the debt is capped by 600 minus the minimum payments those clears must have made), a win has no debt left, its pick is the dealt final answer, and its score is bounded by tries/hints/streak/tier, a loss has neither lives nor tries, has paid at least nine miss penalties from that prefix, and its debt includes the unpaid final hints, and a saved undo slot was taken mid-job under the same cap. Ledger records are bounded (tier 0–3, salt 0–999, debt 0–600), and salt 0 is the first deal (tier is the seeded variant, debt 0 except on a loss). A flawless-looking win is the bound: it is a reachable state, so it cannot be told from a genuine save. Legacy snapshots without the new record, and legitimately reached campaign states, restore unchanged.
+
+## Scheduled CI & Fleet Registry
+
+Recurring CI checks for `pkgs/id` apps are cataloged in the [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — daily at `07:17 UTC` (`17 7 * * *`) plus `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — daily at `08:41 UTC` (`41 8 * * *`) plus `workflow_dispatch` (per-job timeouts `10`–`360` min).

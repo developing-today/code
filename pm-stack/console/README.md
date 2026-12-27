@@ -695,7 +695,7 @@ and on again.
 ## Process intervals
 
 While the console process is alive, it owns three recurring intervals inventoried in
-`doc/fleet-schedule-registry.md` (Surface 6):
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 6):
 
 - **State refresh (`pm-stack/console/src/docs.ts`, `Docs.start`):** polls every 5 seconds
   (`everyMs = 5_000`) while the app was opened within the last 10 minutes (`WATCH_MS`).
@@ -704,22 +704,30 @@ While the console process is alive, it owns three recurring intervals inventorie
 - **Edge sync (`pm-stack/console/src/sync.ts`, `EdgeLink.start`):** reports every 5 to 30
   seconds (`FAST_MS = 5_000`, `IDLE_MS = 30_000`) when `PM_CONSOLE_EDGE_URL` is configured.
 
-Update `doc/fleet-schedule-registry.md` (Surface 6) in the same pass whenever these
+Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 6) in the same pass whenever these
 cadences or entrypoints change.
 
 ## Scheduled CI workflows
 
-Two GitHub Actions workflows exercise the console on a nightly schedule and on
-`workflow_dispatch` (inventoried in `doc/fleet-schedule-registry.md` Surface 4;
-neither runs on `push` or `pull_request`):
+Three GitHub Actions workflows exercise the console on a nightly schedule and on
+`workflow_dispatch` (inventoried in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) Surface 4;
+none run on `push` or `pull_request`):
 
-- **Console nightly checks (`.github/workflows/pm-console-nightly.yml`):** runs
+- **Console nightly checks ([`.github/workflows/pm-console-nightly.yml`](../../.github/workflows/pm-console-nightly.yml)):** runs
   daily at 07:17 UTC (`17 7 * * *`) with a 20-minute timeout (`cancel-in-progress:
 false`) to run the console's type-check and test suite against `main`.
-- **Android offline check (`.github/workflows/pm-console-android-offline.yml`):**
+- **Android offline check ([`.github/workflows/pm-console-android-offline.yml`](../../.github/workflows/pm-console-android-offline.yml)):**
   runs daily at 07:17 UTC (`17 7 * * *`) with a 45-minute timeout
   (`cancel-in-progress: false`) to verify the offline Android flow on an emulator
   against the demo edge.
+- **pm-stack tests ([`.github/workflows/pm-stack-tests.yml`](../../.github/workflows/pm-stack-tests.yml)):**
+  runs daily at 07:17 UTC (`17 7 * * *`) with 5–20 minute per-job timeouts; job
+  `pm-search` runs `bun test ./test/worker-checks.test.ts` in `pm-stack/console`
+  (`Test the PM Console Worker binding roster`), and job `test` type-checks
+  `pm-stack/console/edge` (`npx tsc --noEmit -p ../tsconfig.json`), runs `bun test`
+  plus `python3 -I -m unittest discover -s scripts -p 'test_*.py'` in
+  `pm-stack/console` (`Test console`), and runs the Android release shell suites
+  (`pm-stack/console/android/release.test.sh` and `release-built.test.sh`).
 
-Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever
+Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever
 these schedules or entrypoints change.

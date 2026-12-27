@@ -37,7 +37,11 @@ two drills never contend for the stack in the same window:
 | age-feed       | Wednesday 03:43 ± 15 min | `systemd/age-feed-drill.timer`                                                           |
 | drop-service   | Friday 04:07 ± 15 min    | `systemd/drop-service-drill.timer`                                                       |
 
-The systemd units in `systemd/` are the schedule of record; they are
+The systemd units in `systemd/` are the schedule of record (both drill
+timers set `Persistent=false`, with `TimeoutStartSec=50min` for
+`age-feed-drill.service` and `TimeoutStartSec=20min` for
+`drop-service-drill.service`, cataloged in the
+[fleet schedule registry](../../doc/fleet-schedule-registry.md)); they are
 installed deliberately on the laptop, never by a drill itself. Any
 drill can also be run on demand by invoking its script directly on
 the laptop — the interlocks below make a manual run and a scheduled

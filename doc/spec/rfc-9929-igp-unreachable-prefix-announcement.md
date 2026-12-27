@@ -16,10 +16,12 @@ RFC 9929 defines **Unreachable Prefix Announcement (UPA)**: a backward-compatibl
 ## 2. UPA Generation and Lifecycle (Section 2)
 
 An ABR or ASBR MAY originate a UPA for a prefix covered by its summary when:
+
 - A previously reachable component prefix becomes unreachable; or
 - Planned maintenance is signaled (IS-IS OVERLOAD bit, OSPFv2 H-bit per RFC 8770, OSPFv3 R-bit per RFC 5340, or metric crossing a configured threshold).
 
 Operational rules:
+
 - Generation and propagation SHOULD be disabled by default and gated by configuration knobs (with optional prefix filtering, e.g., host prefixes or SRv6 locators).
 - UPA is an **event-driven transient signal**, not persistent state: the originator MUST withdraw the UPA when reachability returns or metric drops below threshold, and SHOULD withdraw it after a configurable lifetime even if unreachability persists.
 - Implementations SHOULD provide a cap on simultaneous originated UPAs. In IS-IS, UPAs are RECOMMENDED to be placed in dedicated LSPs to minimize flooding churn.
@@ -27,6 +29,7 @@ Operational rules:
 ## 3. Protocol Signaling and Propagation
 
 ### 3.1 IS-IS (Section 3, IANA Section 7.1)
+
 - **Metric requirement:** UPA prefixes MUST be advertised with a metric strictly greater than `MAX_PATH_METRIC` / `MAX_V6_PATH_METRIC` (`0xFE000000`, per RFC 5305 / RFC 5308), ensuring non-upgraded routers exclude them from SPF while still flooding them.
 - **Supported TLVs:** All prefix-reachability TLVs in the RFC 7370 registry (e.g., Extended IP Reachability, IPv6 IP Reachability, MT IP/IPv6 Reach, SRv6 Locator RFC 9352, Flex-Algo IPv4/IPv6 Prefix Reachability RFC 9502).
 - **Flags in IPv4/IPv6 Extended Reachability Attribute Flags (RFC 7794):**
@@ -36,6 +39,7 @@ Operational rules:
 - **Inter-level propagation (Section 3.3):** L1/L2 routers propagating UPAs MUST waive normal reachability prerequisites and MUST preserve the original metric value without adding cost to the originator.
 
 ### 3.2 OSPFv2 and OSPFv3 (Section 4, IANA Section 7.2)
+
 - **Metric & Age:** Originators MUST set LSA age `< MaxAge` and metric = `LSInfinity` (`0xFFFFFF`).
 - **Flags in Prefix Extended Flags Sub-TLV (RFC 9792):**
   - **Bit 0 -- `U-Flag`:** Unreachable Prefix Flag.

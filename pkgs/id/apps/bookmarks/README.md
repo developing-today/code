@@ -12,7 +12,7 @@ The app is pure (`id = "bookmarks"`, `name = "Bookmarks"`, `version = "0.1.0"`,
 `primary_genre = "productivity"`, `genres = ["productivity", "dev-tool"]`,
 `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`,
 `route = "/bookmarks"`, `purity = "pure"`, `permissions = ["graph", "graph.read"]`):
-it never fetches a page itself (`core/App.roc` emits `wants = |_model| "{}"`),
+it never fetches a page itself (`core/App.roc:1184` emits `wants = |_model| "{}"`),
 and exposes structured ID Graph triples passively in `records` and `graph export`
 alongside its Netscape export. One `core/App.roc` (59 inline `expect` tests) drives all
 eight platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`,
@@ -72,7 +72,7 @@ challenge off.
 
 ## ID Graph
 
-- Permissions: `["graph", "graph.read"]` (`purity = "pure"`).
+- Permissions: `app.toml` declares `permissions = ["graph", "graph.read"]` alongside `purity = "pure"`, while `core/App.roc:1184` emits `wants = |_model| "{}"` (zero runtime capability requests/subscriptions; graph triples are exposed passively via `records` and `graph export`).
 - `graph export` emits newline-delimited `id.bookmarks/v1` triples (`subject<TAB>predicate<TAB>json_object`) under subject `id.bookmarks/v1:mark:<id>` with predicates `type`, `id`, `url`, `title`, `read`, `archived`, optional `note`, and one `tagged` triple per tag. Empty collections return `GRAPH_EXPORT empty`.
 - Page archive bodies are omitted from graph records to keep exports concise and bounded.
 - `records(model)` includes the same triple stream under the non-breaking `"graph_records"` JSON field (empty string when no bookmarks exist).
@@ -100,3 +100,29 @@ cd pkgs/id && nix develop . --command bash -c '
   roc test apps/bookmarks/core/main.roc &&
   bash apps/bookmarks/program/build.sh && bash apps/bookmarks/stdio/build.sh && bash apps/bookmarks/web/build.sh'
 ```
+
+The build scripts emit `program/bookmarks.wasm`, `web/bookmarks-web.wasm`, and `stdio/bookmarks-stdio`.
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`App.program`, 8-field record at `core/App.roc:123-133`) targeting the
+  Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`App.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`App.stdio_program`) targeting the native `x64musl` 3-callback stdio
+  platform (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `core/App.roc:1183-1184` unconditionally returns
+  `"{}"` (zero live subscriptions or capability requests under
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md));
+  note the manifest-vs-code discrepancy that `app.toml` declares
+  `purity = "pure"` alongside `permissions = ["graph", "graph.read"]` even
+  though the guest emits no runtime `graph` requests (59 inline `expect`
+  checks in `core/App.roc`).

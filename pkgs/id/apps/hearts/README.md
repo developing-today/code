@@ -55,20 +55,26 @@ Every view is a projection for one viewer, picked with `as n`, `as e`, `as s`, `
 
 Cards are written rank then suit, in either case: `2C`, `10D` or `TD`, `QS`, `AH`. Commands are case-insensitive too.
 
+## Host ABI & Platform Contracts
+
+Declared in `pkgs/id/apps/hearts/app.toml` and verified against `core/App.roc` and the host adapters (see the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md)):
+
+- **Manifest & Routing:** `id = "hearts"`, `name = "Hearts"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program]` `kind = "roc-world"` (`source = "program/"`), `[interfaces.web]` `mode = "adapter"` (`route = "/hearts"`), `wasm_bundle = "web/hearts-web.wasm"`.
+- **Supported Platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`).
+- **Purity & Permissions:** `purity = "pure"`, `permissions = []`, matching `wants = |_model| "{}"` at `core/App.roc:174` (33 inline `expect` tests).
+- **Adapter Bindings:** `program/main.roc` and `web/main.roc` export `program = App.program`; `stdio/main.roc` exports `program = App.stdio_program`.
+
 ## Build and test
 
-From `pkgs/id`, inside `nix develop`:
+From repository root:
 
 ```sh
-roc test apps/hearts/core/main.roc
-bash apps/hearts/program/build.sh
-bash apps/hearts/web/build.sh
-bash apps/hearts/stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/hearts/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/hearts/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/hearts/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/hearts/stdio/build.sh
 ```
 
-## Manifest & Platforms
-
-- **Manifest:** `pkgs/id/apps/hearts/app.toml` (`id = "hearts"`, `name = "Hearts"`, `version = "0.1.0"`, `primary_genre = "card"`, `genres = ["card", "tabletop"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/hearts"`)
-- **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/hearts-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (33 `expect` checks via `roc test pkgs/id/apps/hearts/core/main.roc`)
+- `program/build.sh` builds `program/hearts.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate`.
+- `web/build.sh` builds `web/hearts-web.wasm` with the same wasm32 build/optimize/strip/validate pipeline and checks `wasm_size_budget hearts hearts-web.wasm`.
+- `stdio/build.sh` builds `stdio/hearts-stdio` (`--target=x64musl`).

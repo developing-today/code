@@ -13,6 +13,7 @@
 ## 1. Scope & Purpose
 
 RFC 9933 extends the Path Computation Element Communication Protocol (PCEP) for both **SR-MPLS** (Path Setup Type `PST=1`, updating RFC 8664) and **SRv6** (`PST=3`, updating RFC 9603) to:
+
 1. Carry per-SID **SR-Algorithm** values in SR-ERO/SR-RRO and SRv6-ERO/SRv6-RRO subobjects.
 2. Signal path-level **SR-Algorithm constraints** (including IGP Flexible Algorithm) via a new TLV in the LSPA object.
 3. Extend the PCEP **METRIC** object with Flexible Algorithm metric types (Path Min Delay, Path Bandwidth, and User-Defined Metrics).
@@ -21,10 +22,10 @@ RFC 9933 extends the Path Computation Element Communication Protocol (PCEP) for 
 
 Both PCEP peers MUST advertise the `S` (SR-Algorithm Capability) flag set to `1` for the LSP's Path Setup Type before exchanging SR-Algorithm subobject fields or TLVs:
 
-| Capability TLV | Path Setup Type | `S` Flag Bit Position |
-| --- | --- | --- |
-| `SR-PCE-CAPABILITY` | PST=1 (SR-MPLS) | Bit 5 |
-| `SRv6-PCE-CAPABILITY` | PST=3 (SRv6) | Bit 13 |
+| Capability TLV        | Path Setup Type | `S` Flag Bit Position |
+| --------------------- | --------------- | --------------------- |
+| `SR-PCE-CAPABILITY`   | PST=1 (SR-MPLS) | Bit 5                 |
+| `SRv6-PCE-CAPABILITY` | PST=3 (SRv6)    | Bit 13                |
 
 - **Unauthorized Use Error:** If a peer sends SR-Algorithm encodings without both peers having advertised `S=1` for that PST, the receiver MUST respond with `PCErr`:
   - `Error-Type = 19` (Invalid Operation)
@@ -65,13 +66,13 @@ Both PCEP peers MUST advertise the `S` (SR-Algorithm Capability) flag set to `1`
 
 Metric values are encoded as IEEE 754 32-bit floating-point numbers (24-bit unsigned integer metrics converted per IEEE 754-2019):
 
-| Metric Type (`T`) | Name | Semantics |
-| --- | --- | --- |
-| `22` | Path Min Delay | P2P sum of link minimum delays in microseconds |
-| `23` | P2MP Path Min Delay | Maximum end-to-end Path Min Delay across P2MP destinations |
-| `24` | Path Bandwidth | P2P sum per RFC 9843 |
-| `25` | P2MP Path Bandwidth | Maximum across P2MP destinations |
-| `128..255` | User-defined metric | Direct mapping to IGP Metric-Type `128..255` |
+| Metric Type (`T`) | Name                | Semantics                                                  |
+| ----------------- | ------------------- | ---------------------------------------------------------- |
+| `22`              | Path Min Delay      | P2P sum of link minimum delays in microseconds             |
+| `23`              | P2MP Path Min Delay | Maximum end-to-end Path Min Delay across P2MP destinations |
+| `24`              | Path Bandwidth      | P2P sum per RFC 9843                                       |
+| `25`              | P2MP Path Bandwidth | Maximum across P2MP destinations                           |
+| `128..255`        | User-defined metric | Direct mapping to IGP Metric-Type `128..255`               |
 
 ## 6. Security Considerations (Section 8)
 

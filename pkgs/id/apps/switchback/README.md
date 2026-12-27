@@ -14,7 +14,7 @@ For an even seed, send `w d tick d tick d tick d tick` as separate commands. The
 
 ## Hosts and checks
 
-Declared in `app.toml` (`id = "switchback"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/switchback"`): supports `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/switchback-web.wasm`), and `roc-stdio` (`stdio/main.roc`), using `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, and `permissions = ["time.tick"]`. In `game/Game.roc`, `wants` emits `"{}"` when finished (`over(m)`), paused, or before launch (`m.choice == 64`) and subscribes to `time.tick:${tick_ms(m)}` while a run is active; `game/Game.roc` contains 22 `expect` checks, including full WIN (centreline summit, 15 stars, grade S) and LOSE (straight-line fall) playthroughs, alias canonicalisation, hint charging, DANGER warnings, next/reset level flow, and legacy-snapshot restore.
+Declared in `app.toml` (`id = "switchback"`, `name = "Switchback"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"`, `source = "program/"`, `[interfaces.web]` `mode = "adapter"`, `route = "/switchback"`): supports `roc-world` (`program/main.roc`), `roc-web-wasm` (`web/main.roc`, bundle `web/switchback-web.wasm`), and `roc-stdio` (`stdio/main.roc`), using `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, and `permissions = ["time.tick"]`. At `game/Game.roc:375`, `wants` emits `"{}"` when finished (`over(m)`), paused, or before launch (`m.choice == 64`) and subscribes to `time.tick:${tick_ms(m)}` while a run is active; `game/Game.roc` contains 22 `expect` checks, including full WIN (centreline summit, 15 stars, grade S) and LOSE (straight-line fall) playthroughs, alias canonicalisation, hint charging, DANGER warnings, next/reset level flow, and legacy-snapshot restore.
 
 From `pkgs/id/apps/switchback` inside the pinned ID build environment on a Fleet runner:
 
@@ -24,3 +24,11 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+## Host ABI & Platform Contract
+
+`switchback` targets the 3 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`) with `default_surface = "text"`, `line_mode = true`, `purity = "impure"`, `permissions = ["time.tick"]`, and `[interfaces.web]` `mode = "adapter"` on route `/switchback` (`wasm_bundle = "web/switchback-web.wasm"`).
+
+- **`roc-world` native host (`program/main.roc` -> `Game.program`):** exports the 10-function `RocStr` host ABI specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `Game.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` line host (`stdio/main.roc` -> `Inspect.stdio(Game.program)`):** wraps `Game.program` via `id-midway-kit` for the newline-delimited host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`wants` capability contract (`game/Game.roc:375`):** returns `"{}"` when `over(m)`, `m.choice == 64`, or `m.paused`, and emits `{"v":1,"subscribe":["time.tick:${tick_ms(m)}"],"requests":[]}` while a run is active, matching `purity = "impure"` and `permissions = ["time.tick"]` in `app.toml`.

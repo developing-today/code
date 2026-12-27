@@ -81,6 +81,16 @@ line is not stored: after a restore it resets to the last roll or
 stand report, while dice, holds, scores, turn and assists are
 preserved.
 
+## Manifest & Platforms
+
+Declared in `app.toml` and `game/Game.roc`:
+
+- **Identity & genres**: `id = "poker-dice"`, `name = "Poker Dice"`, `version = "0.1.0"`, `primary_genre = "dice"`, `genres = ["dice", "push-your-luck"]`
+- **Program & web interface**: `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/poker-dice"`), `wasm_bundle = "web/poker-dice-web.wasm"`
+- **Supported platforms (8)**: `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "text"`, `line_mode = true`)
+- **Purity, permissions & wants**: `purity = "pure"`, `permissions = []`; `game/Game.roc` returns `wants = |_m| "{}"`
+- **Entrypoints**: `program/main.roc` (`Game.program`), `web/main.roc` (`Game.program`), and `stdio/main.roc` (`midway.Inspect.stdio(Game.program)` via `id-midway-kit`), with `program/build.sh`, `stdio/build.sh`, and `web/build.sh`
+
 ## Build and test
 
 From `pkgs/id`, inside `nix develop` (41 inline `expect` checks cover

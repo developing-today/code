@@ -54,8 +54,13 @@ cd program
 ROC=/path/to/roc ZIG=zig ./build.sh
 ```
 
-CI builds and tests it with the pinned Roc toolchain in the `id roc game`
-workflow's board-games job.
+CI builds and tests it with the pinned Roc toolchain in the
+[`id roc game`](../../../../.github/workflows/id-roc-game.yml) workflow's
+`board-games` job (scheduled daily at `17 7 * * *` UTC plus
+`workflow_dispatch`, `timeout-minutes: 60`, running
+`roc test` on [`program/main.roc`](program/main.roc) and
+`bash` on [`program/build.sh`](program/build.sh); tracked in
+[`doc/fleet-schedule-registry.md`](../../../../doc/fleet-schedule-registry.md)).
 
 ## Platforms and build
 
@@ -64,7 +69,8 @@ Declared in `app.toml` (`id = "light-trails"`, `name = "Light Trails"`, `version
 - **Program & web interface**: `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/light-trails"` (WASM bundle `web/light-trails-web.wasm`)
 - **Supported platforms**: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - **Surface**: `default_surface = "text"`, `line_mode = false`
-- **Capabilities & wants**: `purity = "impure"`, `permissions = ["time.tick"]`; `game/Game.roc` returns `{}` from `wants` before `[Start]`, while paused and after the race, and otherwise subscribes to `time.tick:<interval>` (100 ms at first, faster as ticks and rounds advance, down to 20 ms)
+- **Capabilities & wants**: `purity = "impure"`, `permissions = ["time.tick"]`; `game/Game.roc` exports the 8-field `program` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) and returns `"{}"` from `wants` when `over(model) or model.ticks == 0 or model.paused`, otherwise subscribing to `{"v":1,"subscribe":["time.tick:<interval>"],"requests":[]}` (100 ms at first, faster as ticks and rounds advance, down to 20 ms)
+- **Living specifications & stdio**: conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md); `stdio/main.roc` wraps `Game.program` with `Inspect.stdio_resettable(Game.program)`, and `stdio/build.sh` delegates to `pkgs/id/scripts/build-midway.sh`
 
 Build and test commands (all 75 inline `expect` tests live in `game/Game.roc` and run via `roc test game/main.roc`):
 

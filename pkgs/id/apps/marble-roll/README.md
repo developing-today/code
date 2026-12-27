@@ -12,11 +12,11 @@ Each new checkpoint banks 150 points on the spot (once per checkpoint). Reaching
 
 ## Platforms and build
 
-Declared in `app.toml` (`id = "marble-roll"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`):
+Declared in `app.toml` (`id = "marble-roll"`, `name = "Marble Roll"`, `version = "0.1.0"`, `primary_genre = "arcade"`, `genres = ["arcade", "action"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/marble-roll"`):
 
 - Platforms: `roc-world`, `roc-web-wasm`, `roc-stdio`
 - Surface: `default_surface = "text"`, `line_mode = true`, web route `/marble-roll`, bundle `web/marble-roll-web.wasm`
-- Purity & permissions: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc` `wants` delegates to `RocCap.beat_subscription(m.running and m.phase == "in_progress", 120)` for `time.tick:120` while running, and defines 24 `expect` checks)
+- Purity & permissions: `purity = "impure"`, `permissions = ["time.tick"]` (`game/Game.roc:375` `wants` delegates to `RocCap.beat_subscription(m.running and m.phase == "in_progress", 120)` for `time.tick:120` while running, and `game/Game.roc` defines 24 `expect` checks)
 
 From `pkgs/id`, inside `nix develop`:
 
@@ -43,3 +43,8 @@ bash apps/marble-roll/stdio/build.sh
   (`roc_init`, `roc_update`, `roc_view`), driven by
   [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
   (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Wants & Capabilities ([`WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md))**:
+  [`game/Game.roc`](game/Game.roc) (lines 374–375) implements
+  `wants = |m| RocCap.beat_subscription(m.running and m.phase == "in_progress", 120)`,
+  subscribing to `time.tick:120` while running, matching `purity = "impure"` and
+  `permissions = ["time.tick"]` in [`app.toml`](app.toml).

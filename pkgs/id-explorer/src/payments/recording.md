@@ -1,0 +1,75 @@
+# Verifying a transfer recording
+
+A `transfer-recording` is an immutable graph file with format `record`
+and label `id.ledger/transfer-recording/v1`. Its single source is the
+operator's published checkpoint descriptor. The JSON payload contains the
+public record and its Ed25519 authority signature under domain `recording`.
+Use the ledger's canonical `signingBytes` for signatures. The graph address
+covers the exact encoded file.
+
+## Producer
+
+Call `createRecording({tx, proposal, settlement, checkpoint, secret, policy})`
+inside the authority after verifying the journal prefix through the signed
+checkpoint tip. Pass the exact stored proposal, signed settlement journal
+entry, published checkpoint including its binding, and authority signing
+key. The resulting signature attests that this settlement's sequence and
+entry hash belong to this checkpoint. That claim relies on the authority
+which scanned the ordered journal. No Merkle proof is implied.
+`recordingObject(signed)` returns the descriptor ID, file and bytes.
+
+The projection binds the signed intent through the settled output digest.
+The issuer rechecks the ordered operations, actor signatures and historical
+capability chain commitments. The graph contains public IDs, scoped actor
+references, monetary postings and applicable transaction links. Hold terms,
+funding references, caller credentials, private grant paths and device
+metadata stay outside the projection. A provisional currency uses its unit
+identity. Conversion records an exchange.
+
+## Public verifier
+
+`verifyRecording({id,file,bytes}, options)` needs the following independently
+sourced inputs.
+
+- Supply the expected `tx_id`, `unit`, operator signer `operator` and
+  authority key `authority`. Obtain the keys from the trusted operator
+  namespace. Never derive the pins from the file under inspection.
+- `resolve(name)` returns `{record,signature,binding}` for the actual
+  checkpoint in that namespace. Preserve the exact JSON field order.
+  The binding must include the resolved `target`, `name`, `namespaceId`
+  and `claimId`.
+- `lookup(unit, tx_id)` returns the current public verification response
+  including `recording`, the descriptor ID. Use the authoritative lookup
+  for freshness. A previously copied response cannot prove that no later
+  signatures or contestations exist.
+- Optionally supply `now` in Unix milliseconds for receipt deadlines.
+
+Inspect `elements` to distinguish content, authority, checkpoint, lookup,
+outputs, amounts, counter-signatures and contests. Missing evidence may
+leave other checks verified. The aggregate `verified` requires all applicable
+checks to pass. It allows honestly reported unsigned parties and approved
+withholding. A valid recording can still be contested. Read `contested`
+and each party's `receipts` entry separately.
+
+The immutable recording names the signed output digest that later evidence
+binds. Each result signature, contestation and appeal is an independent
+signed journal event. Per-leg `legs` labels distinguish both-signed,
+one-signed and unsigned. `counts` gives exact transaction-level totals.
+If multiple signatures on a transaction with more than two parties exceed
+this vocabulary, the global `countersignatures` label is null. A Class B
+confirmation also names the next intent. Class C expects no acknowledgment.
+
+## Amount visibility
+
+Amounts are public by default. The inactive withheld format requires an
+explicit operator signature over `{unit, operator, tx_id, digest,
+visibility: "withheld"}` using domain `recording-visibility` for this
+transaction only. The graph then carries the commitment and signatures
+without amounts or postings. Activation requires the corresponding admin
+decision and a redacted lookup with `visibility: "withheld"` that omits
+the full signed output body. The verifier reports withheld amounts and
+outputs because it cannot recompute an undisclosed output set. The
+current host never enables this path.
+
+Run `node --test test/payments-recording.test.mjs` in `pkgs/id-explorer`
+on Fleet or CI.

@@ -1,4 +1,4 @@
-//! AccessPolicy oracle: parse_allowed_nodes skips invalid lines.
+//! `AccessPolicy` oracle: `parse_allowed_nodes` skips invalid lines.
 //!
 //! Refs #10192
 
