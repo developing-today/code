@@ -55,10 +55,12 @@ proptest! {
         }
 
         if secret_a != secret_b {
-            prop_assert_ne!(derived_1.as_ref(), shared_key(&secret_b, &scope_a, &memo_key).as_ref());
+            let derived_other_secret = shared_key(&secret_b, &scope_a, &memo_key);
+            prop_assert_ne!(derived_1.as_ref(), derived_other_secret.as_ref());
         }
         if scope_a != scope_b {
-            prop_assert_ne!(derived_1.as_ref(), shared_key(&secret_a, &scope_b, &memo_key).as_ref());
+            let derived_other_scope = shared_key(&secret_a, &scope_b, &memo_key);
+            prop_assert_ne!(derived_1.as_ref(), derived_other_scope.as_ref());
         }
     }
 
@@ -155,7 +157,7 @@ proptest! {
         );
         prop_assert_eq!(
             decision,
-            SharedAdmission::Reconstruct(ReconstructReason::AlwaysReconstruct)
+            SharedAdmission::Reconstruct(ReconstructReason::PostureRequiresIt)
         );
     }
 }

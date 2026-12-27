@@ -170,7 +170,7 @@ proptest! {
 
         let root = Path::new("/tmp/root");
         let mdir = migrations_dir(root);
-        prop_assert_eq!(mdir, root.join(".migrations"));
+        prop_assert_eq!(mdir.clone(), root.join(".migrations"));
         let world_json = format!("{world}.json");
         prop_assert_eq!(source_record_path(root, &world), mdir.join(world_json));
         let world_inbound_json = format!("{world}.inbound.json");
