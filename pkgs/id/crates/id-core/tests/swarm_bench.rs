@@ -296,6 +296,9 @@ fn run_matrix() -> Vec<(&'static str, Run)> {
 /// (provenance), and four holders beat the single-source baseline
 /// on simulated wall time. The printed table is the #2261
 /// benchmark report.
+// The baseline ratio is a display value: simulated millisecond
+// counts are converted to f64 for the division, which is the point.
+#[allow(clippy::cast_precision_loss)] // display ratio of ms counts - see #30152
 #[test]
 fn swarm_bench_matrix() {
     let results = run_matrix();

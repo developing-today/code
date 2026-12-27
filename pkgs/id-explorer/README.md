@@ -799,14 +799,14 @@ minutes in `src/index.ts`.
 ## Deploy
 
 Image and Worker releases run through GitHub Actions
-(`.github/workflows/id-explorer-deploy.yml`): the image is built in
+([`.github/workflows/id-explorer-deploy.yml`](../../.github/workflows/id-explorer-deploy.yml)): the image is built in
 Actions (no sandbox/laptop builds) and pushed to the account
 registry, then the Worker is released with `deploy.mjs`. The
 workflow runs on pushes to `main` touching this package or the listed
 starter paths, on published GitHub releases (`release: [published]`),
 and on manual `workflow_dispatch`. Neither `wrangler.jsonc` (`id-explorer`)
 nor `wrangler.launchpad.jsonc` (`id-launchpad`) declares any Cloudflare
-Cron Triggers (no Surface 7 cron rows in `doc/fleet-schedule-registry.md`).
+Cron Triggers (no Surface 7 cron rows in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)).
 For other pkgs/id updates,
 dispatch the workflow to pick up a newer `id`.
 
@@ -992,9 +992,9 @@ Run from `pkgs/id-explorer` after installing Worker dependencies. Use the browse
 
 ### Scheduled CI coverage
 
-Two scheduled GitHub Actions workflows exercise `pkgs/id-explorer` and are tracked in `doc/fleet-schedule-registry.md` (Surface 4):
+Two scheduled GitHub Actions workflows exercise `pkgs/id-explorer` and are tracked in [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4):
 
-- `.github/workflows/vm-bench.yml` runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (`timeout-minutes: 15`, Node 22 and Python 3.12). It runs `node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id-explorer/platforms/diagnostics-panel.test.mjs`, `python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py`, deterministic VM benchmarks via `pkgs/id/benchmarks/vm/run_vm_bench.mjs`, and regression checks via `pkgs/id/benchmarks/vm/check_regression.py`.
-- `.github/workflows/id-docs.yml` runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, and on `pull_request` / `push` (`main`) when watched files change (including `pkgs/id-explorer/catalog.py`, `pkgs/id-explorer/services/**/index.html`, `pkgs/id-explorer/src/app-metadata.json`, and `pkgs/id-explorer/store/cabinet-icons/**/*.svg`). It builds the `.#id-docs` flake output (`pkgs/id/docs.nix`) without deploying GitHub Pages.
+- [`.github/workflows/vm-bench.yml`](../../.github/workflows/vm-bench.yml) runs nightly at `17 7 * * *` (07:17 UTC) and on `workflow_dispatch` (`timeout-minutes: 15`, Node 22 and Python 3.12). It runs `node --test pkgs/id/benchmarks/vm/run_vm_bench.test.mjs pkgs/id-explorer/platforms/diagnostics-panel.test.mjs`, `python3 -m unittest pkgs/id/benchmarks/vm/test_vm_bench.py`, deterministic VM benchmarks via `pkgs/id/benchmarks/vm/run_vm_bench.mjs`, and regression checks via `pkgs/id/benchmarks/vm/check_regression.py`.
+- [`.github/workflows/id-docs.yml`](../../.github/workflows/id-docs.yml) runs nightly at `17 7 * * *` (07:17 UTC), on `workflow_dispatch`, and on `pull_request` / `push` (`main`) when watched files change (including `pkgs/id-explorer/catalog.py`, `pkgs/id-explorer/services/**/index.html`, `pkgs/id-explorer/src/app-metadata.json`, and `pkgs/id-explorer/store/cabinet-icons/**/*.svg`). It builds the `.#id-docs` flake output ([`pkgs/id/docs.nix`](../id/docs.nix)) without deploying GitHub Pages.
 
-Update `doc/fleet-schedule-registry.md` (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.
+Update [`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md) (Surface 4) in the same pass whenever these scheduled workflow triggers or watched paths change.

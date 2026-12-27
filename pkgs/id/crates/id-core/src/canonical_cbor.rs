@@ -401,10 +401,11 @@ impl<'a> Reader<'a> {
             0 => Ok(Value::UInt(self.argument(additional)?)),
             1 => {
                 let n = self.argument(additional)?;
-                if n > i64::MAX as u64 {
-                    return Err(CborError::Overflow);
-                }
-                Ok(Value::Int(-1 - n as i64))
+                // The checked conversion is the range proof: major
+                // type 1 only reaches here with n in i64 range, and
+                // anything wider is the profile's Overflow.
+                let n = i64::try_from(n).map_err(|_| CborError::Overflow)?;
+                Ok(Value::Int(-1 - n))
             }
             2 => {
                 let len = usize::try_from(self.argument(additional)?)
