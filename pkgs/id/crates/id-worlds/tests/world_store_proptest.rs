@@ -35,7 +35,7 @@ proptest! {
             template,
         };
         let cloned = spec.clone();
-        prop_assert_eq!(spec, cloned);
+        prop_assert_eq!(spec, cloned.clone());
         prop_assert_eq!(cloned.from_world_id, from_world_id);
         prop_assert_eq!(cloned.to_world_id, to_world_id);
         prop_assert_eq!(cloned.template, template);
