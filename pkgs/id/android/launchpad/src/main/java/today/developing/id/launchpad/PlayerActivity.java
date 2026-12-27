@@ -12,11 +12,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.JsonReader;
 import android.util.JsonToken;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.ConsoleMessage;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -456,6 +458,14 @@ public final class PlayerActivity extends Activity {
             }
 
             @Override public void onHideCustomView() { viewer.hideCustom(); }
+
+            @Override public boolean onConsoleMessage(ConsoleMessage message) {
+                if (message != null && message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    Log.w(PlayerDiagnostics.TAG, PlayerDiagnostics.guestError(history == null ? null
+                            : history.current(), message.message(), message.sourceId(), message.lineNumber()));
+                }
+                return false;
+            }
         });
         player.setWebViewClient(new BundleClient(getAssets(), catalog(this),
                 new OfflineBundleStore(getFilesDir())));
@@ -716,6 +726,7 @@ public final class PlayerActivity extends Activity {
             if (view != player || url == null || !url.equals(view.getUrl()) || !history.visit(url)) return;
             // Keep app-only history in the shell, not the WebView's full URL list.
             view.clearHistory();
+            Log.i(PlayerDiagnostics.TAG, PlayerDiagnostics.pageFinished(history.current()));
             options.setEnabled(true);
             files.attach(view, url);
             if (downloads != null) downloads.attach(view, url);
@@ -768,6 +779,8 @@ public final class PlayerActivity extends Activity {
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (request != null && request.isForMainFrame()) {
                 String current = history == null ? null : history.current();
+                Log.w(PlayerDiagnostics.TAG, PlayerDiagnostics.loadError(current,
+                        error == null ? 0 : error.getErrorCode(), error == null ? null : error.getDescription()));
                 String reqUrl = request.getUrl() == null ? null : request.getUrl().toString();
                 unavailable(liveFallbackUrl(current, reqUrl), true);
             }
@@ -782,12 +795,16 @@ public final class PlayerActivity extends Activity {
             if (request.isForMainFrame() || (path != null && path.endsWith(".mjs")
                     && !path.endsWith("/club/openings.mjs"))) {
                 String current = history == null ? null : history.current();
+                Log.w(PlayerDiagnostics.TAG, PlayerDiagnostics.httpError(current,
+                        response == null ? 0 : response.getStatusCode(), path));
                 unavailable(liveFallbackUrl(current, request.getUrl().toString()), true);
             }
         }
 
         @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
             String current = history == null ? null : history.current();
+            Log.w(PlayerDiagnostics.TAG, PlayerDiagnostics.rendererGone(current,
+                    detail != null && detail.didCrash(), detail == null ? -1 : detail.rendererPriorityAtExit()));
             destroyPlayer();
             unavailable(liveFallbackUrl(current, null), false);
             return true;

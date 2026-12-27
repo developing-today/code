@@ -14,6 +14,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.X509EncodedKeySpec
 
 /**
  * Debug-only probe for #22205: can Android Keystore make an Ed25519 key on
@@ -48,6 +49,7 @@ class KeystoreProbeActivity : Activity() {
             } catch (error: Exception) {
                 return record.put("error", describe(error))
             }
+            var step = "generate"
             try {
                 store.deleteEntry(ALIAS)
                 val generator = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, PROVIDER)
@@ -58,29 +60,41 @@ class KeystoreProbeActivity : Activity() {
                         .build(),
                 )
                 val pair = generator.generateKeyPair()
+                // Record what Keystore made before using it, so a later step's
+                // failure does not hide whether the key exists and where it lives.
+                // A Keystore key never hands out its private bytes.
+                record.put("keystore_backed", store.containsAlias(ALIAS) && pair.private.encoded == null)
+                    .put("public_key_algorithm", pair.public.algorithm)
+                    .put("public_key_sha256", sha256(pair.public.encoded))
+                securityLevel(pair.private)?.let { (level, software) ->
+                    record.put("security_level", level).put("software_fallback", software)
+                }
+
+                step = "sign"
                 val message = "id keystore probe #22205".toByteArray()
                 val signature = Signature.getInstance("Ed25519").run {
                     initSign(pair.private)
                     update(message)
                     sign()
                 }
-                val verified = Signature.getInstance("Ed25519").run {
-                    initVerify(pair.public)
+                record.put("signature_bytes", signature.size)
+
+                // Keystore signs but does not verify with its own EdEC public key
+                // class ("No installed provider supports this key" on API 34 and
+                // 35 emulators, run 51923723837), so verify the way a peer would:
+                // with a public key rebuilt from its X.509 encoding.
+                step = "verify"
+                val public = KeyFactory.getInstance("Ed25519")
+                    .generatePublic(X509EncodedKeySpec(pair.public.encoded))
+                val verifier = Signature.getInstance("Ed25519")
+                val verified = verifier.run {
+                    initVerify(public)
                     update(message)
                     verify(signature)
                 }
-                // A Keystore key never hands out its private bytes.
-                val backed = store.containsAlias(ALIAS) && pair.private.encoded == null
-                record.put("keystore_backed", backed)
-                    .put("sign_verify_ok", verified)
-                    .put("signature_bytes", signature.size)
-                    .put("public_key_algorithm", pair.public.algorithm)
-                    .put("public_key_sha256", sha256(pair.public.encoded))
-                securityLevel(pair.private)?.let { (level, software) ->
-                    record.put("security_level", level).put("software_fallback", software)
-                }
+                record.put("sign_verify_ok", verified).put("verify_provider", verifier.provider.name)
             } catch (error: Exception) {
-                record.put("error", describe(error))
+                record.put("error_step", step).put("error", describe(error))
             } finally {
                 runCatching { store.deleteEntry(ALIAS) }
             }

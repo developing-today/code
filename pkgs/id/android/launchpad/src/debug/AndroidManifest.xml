@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Debug-only: the emulator player check (#24694) starts this from the shell. -->
+    <application>
+        <activity android:name=".PlayerProbeActivity" android:exported="true" android:excludeFromRecents="true" />
+    </application>
+</manifest>

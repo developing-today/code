@@ -587,7 +587,8 @@ def keystore_section(out):
     result = json.loads(path.read_text())
     record, judgement = result["record"], result["judgement"]
     keys = ("api_level", "device_kind", "keystore_backed", "security_level",
-            "software_fallback", "sign_verify_ok", "public_key_algorithm", "error")
+            "software_fallback", "signature_bytes", "sign_verify_ok", "verify_provider",
+            "public_key_algorithm", "error_step", "error")
     rows = "\n".join(f"| {k} | `{record[k]}` |" for k in keys if k in record)
     reasons = "; ".join(judgement["reasons"])
     return (
