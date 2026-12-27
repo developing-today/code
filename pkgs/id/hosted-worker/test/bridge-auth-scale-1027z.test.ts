@@ -63,7 +63,8 @@ test("high-volume nonce issuance, replay consumption, and TTL expiry fail closed
     assert.equal(peer.bindingId, BINDING_A);
 
     const batch = mintVerifiedBridgeBatch(peer, body);
-    assert.doesNotThrow(() => assertVerifiedBridgeBatch(batch, BINDING_A, body));
+    assert.doesNotThrow(() => assertVerifiedBridgeBatch(batch, BINDING_A, "push", body));
+    assert.throws(() => assertVerifiedBridgeBatch(batch, BINDING_A, "heads", body), /invalid or bound/);
 
     // Replaying the same nonce must fail closed.
     await assert.rejects(() =>
