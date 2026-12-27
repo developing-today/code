@@ -168,6 +168,27 @@ fn admitted(
 }
 
 impl DocumentLog {
+    /// Detect a witnessed collection before choosing a replay or opening path.
+    /// This is a downgrade guard only. It grants no access. A positive result
+    /// still requires a trusted namespace key and `verified_snapshot`.
+    pub fn has_note_witness(&self, doc: &str, ceiling: &str) -> Result<bool> {
+        let tx = self.db.begin_read()?;
+        let rows = tx.open_table(RECORDS)?;
+        let d = descriptor(&rows, doc, ceiling)?;
+        let origin = revision(&rows, doc, &d.origin, &d)?;
+        let Some(signed) = get::<NoteWitness>(&rows, &slot(doc, &d.origin))? else {
+            // A partial restore can lose the creation witness while retaining
+            // admitted descendants. Never treat that as an unsigned import.
+            let prefix = format!("{doc}/admitted/");
+            if let Some(item) = rows.range(prefix.as_str()..)?.next() {
+                ensure!(!item?.0.value().starts_with(&prefix), "missing origin witness");
+            }
+            return Ok(false);
+        };
+        admitted(&rows, &d, &origin, signed.author()?)?;
+        Ok(true)
+    }
+
     /// Check an exact cached checkpoint against an already authenticated,
     /// replayed session without loading historical blobs or granting access.
     /// The caller pins the same owner used when opening the live session.

@@ -139,13 +139,19 @@ fn origin_identity_policy_and_exact_parent_order_are_signed() -> Result<()> {
     tampered["header"][0] = json!(0);
     assert!(serde_json::from_value::<NoteWitness>(tampered)?.author().is_err());
     let doc = d.id()?;
+    assert!(log.has_note_witness(&doc, "private").is_err());
     log.create(&d, &pm)?;
+    assert!(!log.has_note_witness(&doc, "private")?);
+    assert!(log.has_note_witness(&doc, "public").is_err());
     assert!(log.verified_snapshot(&doc, None, owner, "private").is_err());
     assert!(log.attest(&doc, &w, owner, deny).is_err());
     let parents = vec![d.origin.clone()];
     let left = NoteWitness::revise(&signer, &d, parents.clone(), None, &pm)?;
     assert!(log.save_verified(&d, &parents, None, &pm, &left, owner, allow).is_err());
+    assert!(!log.has_note_witness(&doc, "private")?);
     log.attest(&doc, &w, owner, allow)?;
+    assert!(log.has_note_witness(&doc, "private")?);
+    assert!(log.has_note_witness(&doc, "public").is_err());
     assert!(log.attest(&doc, &w, owner, deny).is_err());
     let stranger = SigningKey::from_bytes(&[8; 32]);
     let foreign = NoteWitness::revise(&stranger, &d, parents.clone(), None, &pm)?;
@@ -158,6 +164,7 @@ fn origin_identity_policy_and_exact_parent_order_are_signed() -> Result<()> {
     let right = NoteWitness::revise(&signer, &d, parents.clone(), None, &change)?;
     log.save_verified(&d, &parents, None, &change, &right, owner, allow)?;
     assert!(log.verified_snapshot(&doc, None, owner, "private").is_err());
+    assert!(log.has_note_witness(&doc, "private")?);
     let both = vec![left.head(), right.head()];
     let joined = NoteWitness::revise(&signer, &d, both.clone(), None, &change)?;
     assert!(joined.validate(&d, &change, &[right.head(), left.head()], None, owner).is_err());
@@ -193,5 +200,17 @@ fn restored_collection_rejects_replaced_ancestry_evidence() -> Result<()> {
     }
     let log = DocumentLog::open_existing(&path)?;
     assert!(log.verified_snapshot(&doc, None, owner, "private").is_err());
+    assert!(log.has_note_witness(&doc, "private").is_err());
+    drop(log);
+    {
+        let records: TableDefinition<'static, &'static str, &'static [u8]> =
+            TableDefinition::new("collab_records_v1");
+        let db = Database::open(&path)?;
+        let tx = db.begin_write()?;
+        tx.open_table(records)?.remove(slot.as_str())?;
+        tx.commit()?;
+    }
+    let log = DocumentLog::open_existing(&path)?;
+    assert!(log.has_note_witness(&doc, "private").is_err());
     Ok(())
 }
