@@ -1,6 +1,12 @@
 //! Contract tests pinning `WANTS_PROTOCOL.md` §5 `Decision::deciding`
 //! witness semantics, `decode_key_hex` case/length rules, `AdmissionFacts`
 //! key/scope matching, and `LockError` stable codes & `Display` diagnostics.
+//! ABI.md drift audit (2026-12-27, base cd657265c69f):
+//! Audited against pkgs/id/examples/roc-world/ABI.md and
+//! pkgs/id/examples/roc-web-wasm/ABI.md.
+//! Pure safe Rust contract tests for id_caps::admission_lock;
+//! zero unsafe, FFI exports, or Roc host ABI shims.
+//! Status: zero ABI drift (Refs #20792, Refs #20785).
 
 use std::collections::{BTreeMap, BTreeSet};
 
