@@ -80,9 +80,9 @@ proptest! {
         prop_assert_eq!(res.layer, Layer::Registry(reg_key));
         prop_assert_eq!(res.announcement.announcement.seq, seq_high);
         prop_assert_eq!(res.considered.len(), 3);
-        prop_assert_eq!(res.considered[0], (Layer::Invite, Outcome::Superseded { seq: seq_low }));
-        prop_assert_eq!(res.considered[1], (Layer::Pkarr, Outcome::Superseded { seq: seq_mid }));
-        prop_assert_eq!(res.considered[2], (Layer::Registry(reg_key), Outcome::Chosen));
+        prop_assert_eq!(res.considered[0].clone(), (Layer::Invite, Outcome::Superseded { seq: seq_low }));
+        prop_assert_eq!(res.considered[1].clone(), (Layer::Pkarr, Outcome::Superseded { seq: seq_mid }));
+        prop_assert_eq!(res.considered[2].clone(), (Layer::Registry(reg_key), Outcome::Chosen));
     }
 
     #[test]
@@ -109,7 +109,7 @@ proptest! {
             Err(err) => return Err(TestCaseError::fail(format!("arbitrate failed: {err:#}"))),
         };
         prop_assert_eq!(res_all.layer, Layer::Invite);
-        prop_assert_eq!(res_all.considered[0], (Layer::Invite, Outcome::Chosen));
+        prop_assert_eq!(res_all.considered[0].clone(), (Layer::Invite, Outcome::Chosen));
 
         // Among registries alone, lower key wins equal-seq tie.
         let min_reg = if reg_a < reg_b { reg_a } else { reg_b };
