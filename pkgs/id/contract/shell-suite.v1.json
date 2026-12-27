@@ -56,50 +56,10 @@
       "name": "tui",
       "session": "sessions/tui.jsonl",
       "statement": {
-        "presents": ["blob_stored", "error", "event", "form_result_status", "records", "snapshot", "view"],
+        "presents": ["error", "event", "form_result_status", "records", "snapshot", "view"],
         "providers": [],
-        "sends": ["blob_put", "chat", "form_result", "info", "input", "join", "paste", "records", "resize"],
+        "sends": ["chat", "form_result", "input", "join", "paste", "records", "resize"],
         "workflow": ["chat", "form_result", "input", "join", "records"]
-      }
-    },
-    {
-      "name": "android",
-      "session": "sessions/android.jsonl",
-      "statement": {
-        "presents": [
-          "blob_stored",
-          "document",
-          "documents",
-          "event",
-          "form_result_status",
-          "invite",
-          "module_info",
-          "provider_request",
-          "records",
-          "snapshot",
-          "view",
-          "worlds"
-        ],
-        "providers": ["client.file.read", "client.notify"],
-        "sends": [
-          "attenuate",
-          "blob_put",
-          "chat",
-          "directory",
-          "document",
-          "documents",
-          "form_result",
-          "info",
-          "input",
-          "join",
-          "paste",
-          "pointer",
-          "provider_offer",
-          "provider_reply",
-          "records",
-          "resize"
-        ],
-        "workflow": ["join", "pointer", "resize", "paste", "chat", "records"]
       }
     }
   ],

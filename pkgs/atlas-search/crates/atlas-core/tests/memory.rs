@@ -177,20 +177,14 @@ fn staged_memory_carries_the_design_provenance_set() {
 
     let meta: serde_json::Value =
         serde_json::from_str(items[0].meta.as_deref().expect("meta recorded")).unwrap();
-    assert_eq!(meta["schema_version"], 1);
-    assert_eq!(meta["fields"]["kind"], "prose");
-    assert_eq!(meta["fields"]["sensitivity"], "personal");
-    assert_eq!(meta["extras"]["corpus"], "agent-memory");
-    assert_eq!(meta["extras"]["agent"], "main");
-    assert_eq!(
-        meta["extras"]["source_ref"],
-        "memory-lancedb:mem-transcript"
-    );
-    assert_eq!(meta["extras"]["updated_at"], "2025-11-13T02:13:20Z");
-    assert_eq!(meta["extras"]["sensitivity"], "internal");
-    assert_eq!(meta["extras"]["zone"], "fleet");
-    assert_eq!(meta["extras"]["category"], "fact");
-    assert_eq!(meta["extras"]["lancedb_id"], "mem-transcript");
+    assert_eq!(meta["corpus"], "agent-memory");
+    assert_eq!(meta["agent"], "main");
+    assert_eq!(meta["source_ref"], "memory-lancedb:mem-transcript");
+    assert_eq!(meta["updated_at"], "2025-11-13T02:13:20Z");
+    assert_eq!(meta["sensitivity"], "internal");
+    assert_eq!(meta["zone"], "fleet");
+    assert_eq!(meta["category"], "fact");
+    assert_eq!(meta["lancedb_id"], "mem-transcript");
 }
 
 /// Oracle: replaying the same source revision is a no-op, reported by
@@ -468,16 +462,10 @@ fn promoted_agent_memory_is_searchable_by_the_fanout() {
 /// columns, including a vector the reader must ignore) into `path`.
 #[cfg(feature = "lancedb")]
 fn write_fixture_store(path: &Path) {
-    // The fixture is a lance dataset, and lance pins arrow 58 while
-    // this crate builds on arrow 60 (#16596): build the batch entirely
-    // in lance's own arrow world (lance::deps), exactly as the store
-    // being simulated would, so `Dataset::write` gets an arrow-58
-    // reader. (Run 46224197554: the arrow-60 iterator does not
-    // implement lance's arrow-58 `RecordBatchReader`.)
-    use lance::deps::arrow_array::{
+    use arrow::array::{
         FixedSizeListArray, Float64Array, RecordBatch, RecordBatchIterator, StringArray,
     };
-    use lance::deps::arrow_schema::{DataType, Field, Schema};
+    use arrow::datatypes::{DataType, Field, Schema};
     use std::sync::Arc;
 
     let vec_field = Arc::new(Field::new("item", DataType::Float32, true));
@@ -494,8 +482,7 @@ fn write_fixture_store(path: &Path) {
         Field::new("createdAt", DataType::Float64, true),
         Field::new("agentId", DataType::Utf8, true),
     ]));
-    let values =
-        lance::deps::arrow_array::Float32Array::from(vec![0.25f32, 0.5, 0.75, 0.1, 0.2, 0.3]);
+    let values = arrow::array::Float32Array::from(vec![0.25f32, 0.5, 0.75, 0.1, 0.2, 0.3]);
     let vectors = FixedSizeListArray::new(vec_field, 3, Arc::new(values), None);
     let batch = RecordBatch::try_new(
         schema.clone(),
@@ -560,13 +547,12 @@ fn native_store_rebuilds_the_index_from_sources() {
         )
         .unwrap();
     let meta: serde_json::Value = serde_json::from_str(&raw_meta).unwrap();
-    assert_eq!(meta["schema_version"], 1);
-    assert_eq!(meta["extras"]["corpus"], "agent-memory");
-    assert_eq!(meta["extras"]["agent"], "main");
-    assert_eq!(meta["extras"]["source_ref"], source);
-    assert!(meta["extras"]["updated_at"].is_string());
-    assert_eq!(meta["extras"]["sensitivity"], "internal");
-    assert_eq!(meta["extras"]["zone"], "fleet");
+    assert_eq!(meta["corpus"], "agent-memory");
+    assert_eq!(meta["agent"], "main");
+    assert_eq!(meta["source_ref"], source);
+    assert!(meta["updated_at"].is_string());
+    assert_eq!(meta["sensitivity"], "internal");
+    assert_eq!(meta["zone"], "fleet");
     let report = embed_unit_into_shard(
         &registry,
         AGENT_MEMORY_UNIT,

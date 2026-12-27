@@ -62,17 +62,17 @@ kept — an invalid result restores the original bytes and exits 1.
 Transports: `fleet-shell` (default; probes run on the machine via
 `fleet shell`, the sandbox seat's path to amd-6) and `local` (the
 watchdog running on the machine itself). The queue-store read uses the
-D1 gateway and resolves its credential through fleet secrets. A missing
-credential leaves only the informational queue check unknown. Requires PyYAML.
+estate's Turso Platform flow (as ~/tools/turso-exec.py): the platform
+token is read from the settings file named by --turso-settings and is
+never printed; without it the queue check reports unknown with that
+reason. Requires PyYAML. No other dependencies.
 """
 
 import argparse
 import base64
-import http.client
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -92,16 +92,6 @@ _spec = importlib.util.spec_from_file_location(
 )
 validator = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(validator)
-
-# Credentialed D1 requests reuse fleet_turso.py's NoRedirect opener:
-# urlopen's default redirect handler re-sends the Authorization header
-# to the redirect target (#19277). Loaded by path, like the validator
-# above, because this script's directory is not guaranteed on sys.path.
-_ft_spec = importlib.util.spec_from_file_location(
-    "fleet_turso", os.path.join(HERE, "fleet_turso.py")
-)
-fleet_turso = importlib.util.module_from_spec(_ft_spec)
-_ft_spec.loader.exec_module(fleet_turso)
 
 CADENCE_SECONDS = 30 * 60
 STALE_AFTER_SECONDS = 2 * CADENCE_SECONDS
@@ -223,10 +213,7 @@ def run_probe(record, transport, fleet_cmd, now):
         except (OSError, subprocess.TimeoutExpired) as exc:
             return None, f"local probe failed to run: {exc}"
     else:
-        # Every value crosses a remote shell as data: quoted, never parsed
-        # (code#20506). The registry is reviewed, but a stray `;` or `$(...)`
-        # in a value must not run on the target host.
-        exports = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
+        exports = " ".join(f"{k}={v}" for k, v in env.items())
         payload = base64.b64encode(PROBE_PY.encode()).decode()
         remote = f"{exports} python3 -c \"import base64,sys; exec(base64.b64decode('{payload}'))\""
         try:
@@ -248,71 +235,67 @@ def run_probe(record, transport, fleet_cmd, now):
     return None, "probe produced no JSON output"
 
 
-def queue_last_done(fleet_path):
-    """Read the newest completion from D1. Failures are informational."""
+def queue_last_done(db, settings_path):
+    """Newest done task in the fleet queue store, or (None, reason)."""
     try:
-        result = subprocess.run(
-            [fleet_path, "secrets", "get", "turso.fleet-queue-rw-token"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-    except (OSError, subprocess.TimeoutExpired, UnicodeError):
-        return None, "fleet queue credential lookup unavailable"
-    token = result.stdout.strip()
-    if (
-        result.returncode
-        or not token
-        or not token.isascii()
-        or any(not 33 <= ord(char) <= 126 for char in token)
-    ):
-        return None, "fleet queue credential unavailable"
+        with open(settings_path, encoding="utf-8") as fh:
+            platform = json.load(fh)["token"]
+    except (OSError, KeyError, ValueError) as exc:
+        return None, f"queue store settings unavailable: {exc}"
 
+    def req(method, url, tok, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        r = urllib.request.Request(url, data=data, method=method)
+        r.add_header("Authorization", f"Bearer {tok}")
+        r.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(r, timeout=30) as resp:
+                return resp.status, resp.read().decode()
+        except urllib.error.HTTPError as exc:
+            return exc.code, exc.read().decode()
+        except (urllib.error.URLError, OSError) as exc:
+            return None, str(exc)
+
+    org = "dezren39"
+    status, body = req(
+        "POST",
+        f"https://api.turso.tech/v1/organizations/{org}/databases/{db}/auth/tokens",
+        platform,
+        {},
+    )
+    if status is None:
+        return None, f"queue store unreachable at token mint: {body}"
+    if status != 200:
+        return None, f"queue store token mint failed (HTTP {status})"
+    dbtok = json.loads(body)["jwt"]
     sql = (
         "SELECT id, queue, worker_id, completed_at FROM tasks "
         "WHERE status = 'done' AND completed_at IS NOT NULL "
-        "ORDER BY completed_at DESC, id DESC LIMIT 1"
+        "ORDER BY completed_at DESC LIMIT 1"
     )
-    request = urllib.request.Request(
-        "https://d1-gateway.developing-today.workers.dev/db/fleet-queue/v2/pipeline",
-        data=json.dumps(
-            {"requests": [{"type": "execute", "stmt": {"sql": sql}}, {"type": "close"}]}
-        ).encode(),
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-            "User-Agent": "fleet-d1-client/1",
-        },
+    status, body = req(
+        "POST",
+        f"https://{db}-{org}.aws-us-east-1.turso.io/v2/pipeline",
+        dbtok,
+        {"requests": [{"type": "execute", "stmt": {"sql": sql}}, {"type": "close"}]},
     )
+    if status is None:
+        return None, f"queue store unreachable at query: {body}"
+    if status != 200:
+        return None, f"queue store query failed (HTTP {status})"
     try:
-        with fleet_turso.open_request(request, timeout=30) as response:
-            if response.status != 200:
-                return None, f"queue store query failed (HTTP {response.status})"
-            execute, close = json.load(response)["results"]
-        if (
-            execute["type"] != "ok"
-            or execute["response"]["type"] != "execute"
-            or close["type"] != "ok"
-            or close["response"]["type"] != "close"
-        ):
-            return None, "queue store pipeline failed"
-        rows = execute["response"]["result"]["rows"]
-        if rows == []:
+        rows = json.loads(body)["results"][0]["response"]["result"]["rows"]
+        if not rows:
             return None, "queue store holds no done tasks"
-        (row,) = rows
-        task, queue, worker, completed = row
+        vals = [c.get("value") for c in rows[0]]
         return {
-            "task_id": task["value"],
-            "queue": queue["value"],
-            "worker": None if worker["type"] == "null" else worker["value"],
-            "completed_at": completed["value"],
+            "task_id": vals[0],
+            "queue": vals[1],
+            "worker": vals[2],
+            "completed_at": vals[3],
         }, None
-    except urllib.error.HTTPError as exc:
-        return None, f"queue store query failed (HTTP {exc.code})"
-    except (OSError, http.client.HTTPException):
-        return None, "queue store unavailable"
-    except (KeyError, TypeError, ValueError):
-        return None, "invalid queue store pipeline response"
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        return None, f"queue store reply unparsable: {exc}"
 
 
 def build_health(
@@ -472,14 +455,18 @@ def main(argv=None):
     parser.add_argument(
         "--fleet",
         default=None,
-        help="fleet binary for queue credentials and fleet-shell transport "
+        help="fleet binary for the fleet-shell transport "
         "(default: `fleet` on PATH, else ~/tools/fleet)",
     )
     parser.add_argument(
         "--queue-db",
         default="fleet-queue",
-        choices=["fleet-queue"],
-        help="D1 queue database (only fleet-queue is supported)",
+        help="Turso database holding the fleet queue (default: fleet-queue)",
+    )
+    parser.add_argument(
+        "--turso-settings",
+        default="~/.config/turso/settings.json",
+        help="Turso platform settings file for the queue read",
     )
     parser.add_argument(
         "--now",
@@ -498,10 +485,12 @@ def main(argv=None):
     if now is None:
         parser.error(f"--now {args.now!r} is not ISO-8601 UTC (YYYY-MM-DDTHH:MM:SSZ)")
 
-    fleet_path = (
-        args.fleet or shutil.which("fleet") or os.path.expanduser("~/tools/fleet")
-    )
-    fleet_cmd = [fleet_path] if args.transport == "fleet-shell" else []
+    fleet_cmd = []
+    if args.transport == "fleet-shell":
+        fleet_path = (
+            args.fleet or shutil.which("fleet") or os.path.expanduser("~/tools/fleet")
+        )
+        fleet_cmd = [fleet_path]
 
     try:
         with open(args.registry, encoding="utf-8") as fh:
@@ -525,7 +514,9 @@ def main(argv=None):
         print(f"error: machine {args.machine!r} not in registry", file=sys.stderr)
         return 1
 
-    queue_result, queue_error = queue_last_done(fleet_path)
+    queue_result, queue_error = queue_last_done(
+        args.queue_db, os.path.expanduser(args.turso_settings)
+    )
 
     text = original
     for record in targets:
@@ -567,13 +558,8 @@ def main(argv=None):
                 file=sys.stderr,
             )
         return 1
-    # Atomic write (tmp + rename in the same directory, the repo's
-    # standard for state writers): a truncate-in-place write would
-    # corrupt the registry if the run is interrupted mid-write (#19277).
-    tmp_path = f"{args.registry}.tmp-{os.getpid()}"
-    with open(tmp_path, "w", encoding="utf-8") as fh:
+    with open(args.registry, "w", encoding="utf-8") as fh:
         fh.write(text)
-    os.replace(tmp_path, args.registry)
     return 0
 
 

@@ -42,16 +42,14 @@ displayed as provider/model). Pool wall state is an input, read
 from pool-state.json in the claimant state dir - an operator/
 tooling-written file in the mode file's pattern:
 
-    {"generatedAt": "<ISO timestamp with timezone>",
-     "pools": {"<providerID>": {"walled": bool,
+    {"pools": {"<providerID>": {"walled": bool,
                                 "percent": number|null,
                                 "state": str|null}}}
 
-A missing/unreadable file or timestamp reads as pool_state "unread".
-Snapshots older than 20 minutes or more than 60 seconds in the future
-read as "stale". Neither asserts a wall or current percent: unknown
-never hides a stall, and the record distinguishes it from all-clear.
-The quota gatherer writes the file on every tick (aggregator src/pool-state.ts,
+A missing or unreadable file reads as pool_state "unread" and no
+pool is walled: unknown never invents a wall, and never hides one
+either - the record says the state was unread. The quota gatherer
+writes the file on every tick (aggregator src/pool-state.ts,
 projected from quota-current.json), so on a live install the
 walled verdict runs on measured quota.
 
@@ -79,7 +77,6 @@ prose.
 import json
 import os
 import time
-from datetime import datetime
 from pathlib import Path
 
 # #1338's stall threshold: suspect at >= 20 min since last activity.
@@ -90,9 +87,6 @@ STALL_SUSPECT_MS = 20 * 60 * 1000
 STATE_FILE_NAME = "babysitter-state.json"
 ROUNDS_LOG_NAME = "babysitter-rounds.jsonl"
 POOL_STATE_FILE_NAME = "pool-state.json"
-# Match aggregator/src/quota-current.ts: two missed ticks, bounded clock skew.
-POOL_STATE_FRESH_MS = 20 * 60 * 1000
-POOL_STATE_FUTURE_SKEW_MS = 60 * 1000
 
 VERDICTS = (
     "progressing",
@@ -361,11 +355,7 @@ def run_round(sessions, *, bindings, active_ids, pools, prior_state, now_ms):
             now_ms=now_ms,
         )
         if entry is None:
-            unknown = {"session_id": sid, "reason": "timing unreadable"}
-            public = public_binding((bindings or {}).get(sid))
-            if public is not None:
-                unknown["binding"] = public
-            unclassified.append(unknown)
+            unclassified.append({"session_id": sid, "reason": "timing unreadable"})
             continue
         verdicts[sid] = entry
         timing = poll._session_timing(s)
@@ -476,25 +466,16 @@ def build_bindings(poll):
     return bindings
 
 
-def read_pool_state(state_dir, *, now_ms=None):
+def read_pool_state(state_dir):
     """(pools, status) from pool-state.json in the state dir.
-    Only timestamped, fresh snapshots can assert current quota. Unknown
-    timestamps are unread; expired/future snapshots are stale. Neither
-    can hide a stall with an old wall. The round records that distinction.
-    """
-    if now_ms is None:
-        now_ms = int(time.time() * 1000)
+    status is "read" or "unread"; an unread file means no pool is
+    known walled - the round record carries the status so a reader
+    never mistakes unread for all-clear."""
     try:
         data = json.loads((state_dir / POOL_STATE_FILE_NAME).read_text())
         pools = data.get("pools")
         if not isinstance(pools, dict):
             return {}, "unread"
-        stamp = datetime.fromisoformat(data["generatedAt"].replace("Z", "+00:00"))
-        if stamp.tzinfo is None:
-            return {}, "unread"
-        age_ms = now_ms - stamp.timestamp() * 1000
-        if not -POOL_STATE_FUTURE_SKEW_MS <= age_ms <= POOL_STATE_FRESH_MS:
-            return {}, "stale"
         out = {}
         for provider, p in pools.items():
             if isinstance(p, dict):
@@ -555,7 +536,7 @@ def babysitter_step(
     if bindings is None:
         bindings = build_bindings(poll)
     if pools is None:
-        pools, pool_state = read_pool_state(state_dir, now_ms=now_ms)
+        pools, pool_state = read_pool_state(state_dir)
     else:
         pool_state = "injected"
     prior_state = _load_state(state_dir)

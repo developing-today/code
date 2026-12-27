@@ -16,17 +16,17 @@ One assembly feeds both the `/health` page and its twin `/api/health` (`healthCo
 - `aggregator/src/slo*.ts`
 - `pm-stack/host-health-collector.py`
 
-The page reports: live probes for every stack service, feed section ages, last job runs, the dashboard's own render history, and the services and ports topology. `/api/health` adds the per-page render registry: route, last rendered time, and outcome for each manifest page. One page's renders previously sat outside that registry (D8): `/decisions/&lt;setId&gt;` lacked an entry in `SUBROUTE_PARENTS`, which was fixed in `aggregator/src/pages.ts` (#17449) so its renders now count toward `/decisions`.
+The page reports: live probes for every stack service, feed section ages, last job runs, the dashboard's own render history, and the services and ports topology. `/api/health` adds the per-page render registry: route, last rendered time, and outcome for each manifest page. One page's renders sit outside that registry (D8): `/decisions/&lt;setId&gt;` has no entry in `SUBROUTE_PARENTS`, so its renders carry no registry record.
 
 Health-adjacent machine routes: `/api/author-identities` and `/api/admin/identity-registry` for identity registry administration, and `POST /api/stack-token/exchange` for the break-glass and stack-token path.
 
 ## The host-health collector
 
-`pm-stack/host-health-collector.py` is a laptop user service on a 5-minute timer, `pm-host-health.{service,timer}` (`OnCalendar=*-*-* *:00/5:00`, `OnBootUSec=1min`, `Persistent=true`, `TimeoutStartSec=2min`; cataloged in `doc/fleet-schedule-registry.md`). It writes the JSON snapshot the packaged aggregator cannot collect itself:
+`pm-stack/host-health-collector.py` is a laptop user service on a 5-minute timer, `pm-host-health.{service,timer}`. It writes the JSON snapshot the packaged aggregator cannot collect itself:
 
 - The claimant mode file.
 - The backup last-run record.
-- User-unit and timer states for `pm-git-sync`, `pm-projector-reconcile`, `pm-kaneo-sync-guard`, and `pm-dashboard-backup`, plus the collector's own `pm-host-health.timer`.
+- User-unit and timer states for pm-git-sync, pm-projector-reconcile, pm-kaneo-sync-guard, and pm-dashboard-backup.
 
 The aggregator derives its watchdog tier items from that snapshot (#10141). A stale snapshot is a collector problem, not a service problem: check the timer before checking the services it reports on.
 
@@ -90,6 +90,6 @@ One pilot scheduled job runs an OpenCode session on a systemd timer: `pm-stack/o
 - No hook remediates. Diagnosis and reporting are the hook contract.
 - No monitor in `fleet-monitor/` changes state.
 - The sweeper's third invariant class is report-only in every mode.
-- The notify relay's dead-man's switch is not part of the running layer as surveyed: the `pm-notify` Worker was recorded as not deployed at survey time (D5; it is now in service and deployed via GitHub Actions via `pm-notify-deploy.yml`, #14950, originally deployed by hand on 2026-11-26, per `pm-stack/platform/workers.json`, while the aggregator heartbeat leg remains inert without `PM_AGG_NOTIFY_RELAY_URL`), so total laptop silence had no active relay leg in the surveyed layer. Whether any other watchdog covers total laptop silence is UNVERIFIED in the surveys.
+- The notify relay's dead-man's switch is not part of the running layer: the `pm-notify` Worker is not deployed (D5), so total laptop silence has no relay leg. Whether any other watchdog covers total laptop silence is UNVERIFIED in the surveys.
 
 Sources. survey/website-pages.md §C; survey/apps.md §12, §15, §17–§18, §20, §24, §26, §29–§32; survey/push.md §1, §5; survey/disagreements.md D5, D8. Ground truth: laptop clone at 4d937b3, 2026-11-23.

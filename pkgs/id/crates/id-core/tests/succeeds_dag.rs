@@ -50,7 +50,7 @@ use version::{
     adapt_supersede, succeeds_predicate,
 };
 
-const fn vid(n: u8) -> ObjectRef {
+fn vid(n: u8) -> ObjectRef {
     ObjectRef::Envelope(EnvelopeId::from_content_id(ContentId::new(
         HashProfile::RawBlake3_256,
         [n; 32],
@@ -69,7 +69,7 @@ fn version(n: u8, name: &str) -> Version {
     }
 }
 
-const fn edge(from: u8, to: u8) -> SucceedsEdge {
+fn edge(from: u8, to: u8) -> SucceedsEdge {
     SucceedsEdge::new(vid(from), vid(to))
 }
 

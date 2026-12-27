@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Usage: copy-push-registry-to-d1.ts [--source-url URL] (--copy | --verify-only)
-// Strict arguments before I/O. Refreshes the six CF-5e (#15561) push
+// Strict arguments before I/O. Refreshes the five CF-5e (#15561) push
 // registry tables from the live fleet-platform Turso store into D1
 // fleet-platform, then hash-verifies source against destination.
 //
@@ -65,9 +65,6 @@ const dest = createD1StoreClient(accountId, databaseId, d1Token);
 
 if (mode === "copy") await copyPushRegistry(source, dest, PUSH_REGISTRY_DDL);
 const report = await verifyPushRegistryCopy(source, dest);
-for (const name of report.absentInSource) {
-  console.log(`${name} absent on source (pre-#14084-S2 store): compared as empty`);
-}
 for (const table of report.tables) {
   console.log(
     `${table.table} source=${table.sourceCount} dest=${table.destCount} match=${table.match ? "yes" : "NO"} sha=${table.destHash.slice(0, 12)}`,

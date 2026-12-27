@@ -111,19 +111,9 @@ test.setTimeout(30_000);
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** The server-rendered form silently ignores submit before this handler exists. */
-async function openReadyCreateForm(page: Page): Promise<void> {
-  await page.goto("/files");
-  await page.waitForFunction(
-    () => typeof (window as unknown as { idApp?: { createFile?: unknown } }).idApp?.createFile === "function",
-    undefined,
-    { timeout: 15_000 },
-  );
-}
-
 /** Create a file and navigate to its editor, returning the filename */
 async function createFile(page: Page, name: string): Promise<void> {
-  await openReadyCreateForm(page);
+  await page.goto("/files");
   await page.fill("#new-file-name", name);
   await page.click("#new-file-form button[type='submit']");
   await page.waitForURL(/\/(file|edit)\//, { timeout: 15_000 });
@@ -265,8 +255,8 @@ test.describe("WebSocket Connection + Editor Ready", () => {
   test("editor shows connecting state initially", async ({ page }) => {
     const fileName = `ws-initial-${Date.now()}.txt`;
 
-    // Wait for the Files form, without waiting for the editor's WS connection.
-    await openReadyCreateForm(page);
+    // Navigate and check initial status before WS connects
+    await page.goto("/files");
     await page.fill("#new-file-name", fileName);
     await page.click("#new-file-form button[type='submit']");
     await page.waitForURL(/\/(file|edit)\//, { timeout: 15_000 });
@@ -643,8 +633,9 @@ test.describe("Multi-User Collab", () => {
     const page1 = await context1.newPage();
     const page2 = await context2.newPage();
 
-    // User 1 creates the file through the real initialized Files form.
-    await openReadyCreateForm(page1);
+    // User 1 creates file. The file list (with the new-file form) lives on
+    // /files — "/" is the home/discovery page and has no #new-file-name.
+    await page1.goto("/files");
     await page1.fill("#new-file-name", fileName);
     await page1.click("#new-file-form button[type='submit']");
     await page1.waitForURL(/\/(file|edit)\//, { timeout: 15_000 });
@@ -823,21 +814,17 @@ test.describe("Name-First URL Scheme", () => {
     await expect(page.locator("#editor-container")).toBeVisible({ timeout: 10_000 });
   });
 
-  test("/view/{name} keeps the read-only preview separate from the editor", async ({ page, baseURL }) => {
+  test("/view/{name} redirects to /edit/{name}", async ({ page, baseURL }) => {
     const fileName = `view-test-${Date.now()}.txt`;
+    // Create file first
     const createResp = await page.request.post(`${baseURL}/api/new`, {
       data: { name: fileName },
     });
     expect(createResp.ok()).toBeTruthy();
 
-    // Match the server's read_only_view_renders_plain_text_without_the_editor contract.
-    const path = `/view/${encodeURIComponent(fileName)}`;
-    const response = await page.goto(path);
-    expect(response?.status()).toBe(200);
-    expect(response?.request().redirectedFrom()).toBeNull();
-    await expect(page).toHaveURL(path);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(fileName);
-    await expect(page.locator("main pre")).toHaveCount(1);
-    await expect(page.locator("#editor-container, form, script")).toHaveCount(0);
+    // Navigate to /view/{name} — should redirect to /edit/{name}
+    await page.goto(`/view/${encodeURIComponent(fileName)}`);
+    await page.waitForURL(/\/edit\//, { timeout: 10_000 });
+    expect(page.url()).toContain(`/edit/${encodeURIComponent(fileName)}`);
   });
 });

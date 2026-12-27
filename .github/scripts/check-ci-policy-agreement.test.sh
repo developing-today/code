@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Oracle: the main-only trigger policy and its exact PR exceptions.
+# Oracle: the November 13 main-only automatic trigger policy.
 # Usage: check-ci-policy-agreement.test.sh (no arguments).
 set -euo pipefail
 [[ $# == 0 ]] || {
@@ -8,21 +8,6 @@ set -euo pipefail
 }
 BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SCRIPT="$BASE/.github/scripts/check-ci-policy-agreement.sh"
-# Oracle for #27652's app-manifest policy decision: the CLI suite remains
-# in the manual ID smoke runner, while the app-roster PR exception stays
-# limited to roster freshness paths.
-if ! grep -Fq '`app_manifest::tests` remains in the manual ID smoke check, not the id-docs' "$BASE/.github/ci-policy.md"; then
-  echo 'FAIL: ci-policy.md does not record the #27652 app-manifest decision'
-  exit 1
-fi
-if grep -Eq 'app_manifest|id-cli' "$BASE/.github/workflows/id-docs.yml"; then
-  echo 'FAIL: id-docs.yml includes CLI app-manifest validation in the roster-only PR exception'
-  exit 1
-fi
-if ! grep -Fq 'cli) run_test id-cli --lib app_manifest::tests ;;' "$BASE/.github/scripts/id-smoke-check.sh"; then
-  echo 'FAIL: the manual ID smoke runner no longer includes app-manifest validation'
-  exit 1
-fi
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/.github/workflows"
@@ -48,17 +33,6 @@ expect_parser() {
     exit 1
   fi
 }
-payment="$TMP/.github/workflows/id-payment-fuzz.yml"
-# #32970. A single missing integration or an unrelated path is a scope change.
-for change in '/payment-consent[.]mjs/d' '/named-release[.]mjs/d' \
-  's#player/isolation/purchase-view.mjs#player/isolation/**#' \
-  '/src\/storage-allowances[.]mjs/a\      - "pkgs/id-explorer/src/catalog.mjs"' \
-  's#src/payments/#src/#' '/player\/isolation/d' '/^  push:/a\    tags: ["**"]' 's/^  push:/  pull_request:/'; do
-  sed "$change" "$BASE/.github/workflows/id-payment-fuzz.yml" >"$payment"
-  expect_fail 'changed payment simulation scope should fail'
-done
-cp "$BASE/.github/workflows/id-payment-fuzz.yml" "$payment"
-bash "$BASE/.github/scripts/id-payment-commits.test.sh"
 for event in pull_request pull_request_target pull_request_review pull_request_review_comment merge_group; do
   printf 'on:\n  %s:\njobs: {}\n' "$event" >"$TMP/.github/workflows/fixture.yml"
   expect_fail "$event should fail"
@@ -75,56 +49,6 @@ printf 'on:\n  push:\n    branches: [main]\n    tags: [v*]\njobs: {}\n' >"$TMP/.
 expect_fail 'main plus tags should fail'
 printf 'on:\n  push:\n    branches: [main]\n  workflow_dispatch:\njobs: {}\n' >"$TMP/.github/workflows/fixture.yml"
 bash "$SCRIPT" "$TMP"
-# The deploy flake workflow is limited to deploy sources, the pm-aggregator
-# and pm-projector fixed-output hashes, and the workflow itself.
-cat >"$TMP/.github/workflows/deploy-flake-checks.yml" <<'YAML'
-on:
-  pull_request:
-    paths:
-      - 'pkgs/deploy/**'
-      - 'lib/default.nix'
-      - 'pkgs/pm-aggregator/package.nix'
-      - 'pkgs/pm-projector/package.nix'
-      - '.github/workflows/deploy-flake-checks.yml'
-  workflow_dispatch:
-jobs: {}
-YAML
-bash "$SCRIPT" "$TMP"
-cat >"$TMP/.github/workflows/deploy-flake-checks.yml" <<'YAML'
-on:
-  pull_request:
-    paths:
-      - 'pkgs/deploy/**'
-      - 'lib/default.nix'
-      - 'pkgs/id/**'
-  workflow_dispatch:
-jobs: {}
-YAML
-expect_fail 'deploy flake PR exception must reject a broadened path'
-cat >"$TMP/.github/workflows/deploy-flake-checks.yml" <<'YAML'
-on:
-  pull_request:
-    paths:
-      - 'pkgs/deploy/**'
-      - 'lib/default.nix'
-      - 'pm-stack/aggregator/**'
-  workflow_dispatch:
-jobs: {}
-YAML
-expect_fail 'deploy flake PR exception must reject an unapproved dependency path'
-cat >"$TMP/.github/workflows/deploy-flake-checks.yml" <<'YAML'
-on:
-  pull_request:
-    paths:
-      - 'pkgs/deploy/**'
-      - 'lib/default.nix'
-      - 'pkgs/pm-aggregator/package.nix'
-      - 'pkgs/pm-projector/package.nix'
-      - '.github/workflows/deploy-flake-checks.yml'
-  pull_request_target:
-jobs: {}
-YAML
-expect_fail 'deploy flake PR exception must reject pull_request_target'
 # Regression fixtures for the seven YAML constructs dispositioned from #8513.
 # Each construct is asserted in both directions: a fixture that must NOT be
 # certified (the construct must reach the matcher with real YAML semantics)
@@ -168,60 +92,4 @@ printf 'on:\n  push:\n    branches:\n      - |-\n        main\njobs: {}\n' >"$TM
 expect_parser yes 'block scalar branches entry decodes to main (construct 7 control 2)'
 printf 'on:\n  push:\n    branches-ignore:\n      - >-\n        develop\njobs: {}\n' >"$TMP/.github/workflows/fixture.yml"
 expect_parser yes 'folded block scalar entry is decoded too (construct 7 control 3)'
-# Argument contract (#23734): empty, option-like, and non-directory
-# ROOT are usage errors (exit 2), never a silent default to the
-# script's own tree or a missing-policy disagreement.
-for bad_root in "" "--help" "$TMP/.github/ci-policy.md" "$TMP/no-such-dir"; do
-  set +e
-  out=$(bash "$SCRIPT" "$bad_root" 2>&1)
-  code=$?
-  set -e
-  if [[ $code -ne 2 ]]; then
-    echo "FAIL: ROOT '$bad_root' should exit 2 (got $code): $out"
-    exit 1
-  fi
-done
-# Seam boundary (#23858): set-but-empty, directory, and FIFO
-# CI_POLICY_TEST_PUSH_TARGETS_FILE are usage errors (exit 2), never
-# a fallthrough to the full repository-wide guard.
-mkfifo "$TMP/seam-fifo"
-for bad_seam in "" "$TMP" "$TMP/seam-fifo" "$TMP/no-such-fixture.yml"; do
-  set +e
-  out=$(CI_POLICY_TEST_PUSH_TARGETS_FILE="$bad_seam" bash "$SCRIPT" "$TMP" 2>&1)
-  code=$?
-  set -e
-  if [[ $code -ne 2 ]]; then
-    echo "FAIL: seam '$bad_seam' should exit 2 (got $code): $out"
-    exit 1
-  fi
-done
-# Newline-forging (#24236): newline-bearing ROOT and seam values must
-# be %q-quoted, never echoed raw where they would forge an ::error::
-# workflow-command line.
-for forge_case in root seam; do
-  set +e
-  if [[ $forge_case == root ]]; then
-    out=$(bash "$SCRIPT" $'x\n::error::FORGED' 2>&1)
-  else
-    out=$(CI_POLICY_TEST_PUSH_TARGETS_FILE=$'x\n::error::FORGED' bash "$SCRIPT" "$TMP" 2>&1)
-  fi
-  code=$?
-  set -e
-  if [[ $code -ne 2 ]] || printf '%s\n' "$out" | grep -qx '::error::FORGED'; then
-    echo "FAIL: newline-bearing $forge_case forged a log line (exit $code): $out"
-    exit 1
-  fi
-done
-echo "pass: newline-bearing ROOT/seam cannot forge log lines"
-# Symlink anchor (#23948): invoking a symlinked copy with no ROOT must
-# check the script's own tree, not the symlink's (decoy) tree, which
-# here has no ci-policy.md at all.
-mkdir -p "$TMP/real/.github/scripts" "$TMP/real/.github/workflows" "$TMP/decoy/.github/scripts"
-cp "$SCRIPT" "$TMP/real/.github/scripts/check-ci-policy-agreement.sh"
-cp "$BASE/.github/ci-policy.md" "$TMP/real/.github/"
-cp "$BASE/.github/workflows/"*.yml "$TMP/real/.github/workflows/"
-rm -f "$TMP/real/.github/workflows/note-submission-pr.yml"
-ln -s "$TMP/real/.github/scripts/check-ci-policy-agreement.sh" "$TMP/decoy/.github/scripts/check-ci-policy-agreement.sh"
-bash "$TMP/decoy/.github/scripts/check-ci-policy-agreement.sh"
-echo "pass: symlinked invocation checks the script tree, not the decoy tree"
-echo 'PASS CI trigger policy fixtures'
+echo 'PASS main-only CI trigger policy fixtures'

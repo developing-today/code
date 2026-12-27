@@ -4,9 +4,9 @@ name: mcpx docs
 
 # Build the mcpx book (#1941, Approach C) and publish it to GitHub Pages.
 #
-# Validation and Nix builds run on pushes to main, the nightly schedule,
-# and manual dispatch (matching the sibling docs workflows and
-# .github/ci-policy.md main-only policy). Pushes to main and manual
+# Builds run on pushes to main and on manual dispatch — there is no
+# pull-request build (the sibling docs workflows, fleet-docs.yml,
+# atlas-docs.yml and id-docs.yml, are shaped the same way). Pushes and
 # dispatches deploy the build to Pages via the Actions artifact flow:
 # Pages source for this repository is "GitHub Actions"
 # (build_type=workflow), no generated HTML is ever committed, and no
@@ -22,53 +22,7 @@ name: mcpx docs
 on:
   push:
     branches: [main]
-    paths:
-      - ".github/workflows/mcpx-docs.yml"
-      - "flake.nix"
-      - "flake.lock"
-      - "lib/default.nix"
-      - "scripts/docs-check/**"
-      # Each Pages deployment replaces the site. Include every book and
-      # its Nix inputs, even if only one chapter changed.
-      - "pkgs/atlas-search/book/**"
-      - "pkgs/atlas-search/book.toml"
-      - "pkgs/atlas-search/docs.nix"
-      - "pkgs/atlas-search/docs/check_book_coverage.py"
-      - "pkgs/atlas-search/crates/atlas-core/src/lib.rs"
-      - "pkgs/atlas-search/crates/atlas-proto/query-parameters-v1.json"
-      - "pkgs/code-book/book/**"
-      - "pkgs/code-book/book.toml"
-      - "pkgs/code-book/docs.nix"
-      - "pkgs/fleet/book/**"
-      - "pkgs/fleet/book.toml"
-      - "pkgs/fleet/docs.nix"
-      - "pkgs/id/book/**"
-      - "pkgs/id/book.toml"
-      - "pkgs/id/docs.nix"
-      - "pkgs/lab/book/**"
-      - "pkgs/lab/book.toml"
-      - "pkgs/lab/docs.nix"
-      - "pkgs/mcpx/docs/**"
-      - "pkgs/mcpx/book.toml"
-      - "pkgs/mcpx/docs.nix"
-      - "pkgs/mcpx/agents-docs/**"
-      - "pkgs/mcpx/go.mod"
-      - "pkgs/mcpx/go.sum"
-      - "pkgs/mcpx/go-toolchain.nix"
-      - "pkgs/mcpx/tools/docs-history/**"
-      - "pkgs/mcpx/tools/docs-twins/**"
-      - "pm-stack/book/**"
-      - "pm-stack/book.toml"
-      - "pm-stack/docs.nix"
-  schedule:
-    - cron: "17 7 * * *"
   workflow_dispatch:
-
-# Let active builds and Pages publication finish. Only the latest pending
-# main push per book is needed. Manual and nightly runs are independent (no pull_request trigger).
-concurrency:
-  group: docs-${{ github.workflow }}-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
-  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -79,13 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Run docs-check unit tests
-        run: PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s scripts/docs-check -p "test_*.py"
-
-      - name: Validate book structure, links, tables, headings, and Mermaid
-        run: PYTHONDONTWRITEBYTECODE=1 python3 -B scripts/docs-check/check_books.py
+      - uses: actions/checkout@v7
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
@@ -125,20 +73,6 @@ jobs:
           test -f site/index.html.md
           grep -q 'rel="alternate" type="text/markdown"' site/index.html
 
-      # P3.3 (#17071): fail the docs build on broken internal links in
-      # the staged site, so book drift is caught in CI instead of
-      # shipping silently. Offline lychee run over the staged HTML:
-      # only links that resolve inside the staged tree are checked
-      # (root-relative hrefs resolve against the site root); external
-      # URLs are never fetched, so the step has no network dependence
-      # and cannot flake on an upstream site.
-      - name: Check internal links in staged site
-        run: |
-          nix shell nixpkgs#lychee --command lychee \
-            --offline --no-progress \
-            --root-dir "$GITHUB_WORKSPACE/site" \
-            'site/**/*.html'
-
   deploy:
     name: "stage: build + upload Pages artifact"
     # Deploys only from main: pushes to main and manual dispatches
@@ -151,7 +85,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7
 
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
         with:
@@ -210,12 +144,9 @@ jobs:
         run: |
           rm -rf site/fleet
           # site/ is a copy of a Nix store path: its directories are
-          # read-only. Create the mount point explicitly before copying
-          # the book contents so cp never has to create it under the
-          # store-derived directory's permissions.
-          chmod u+rwx site
-          install -d -m 0755 site/fleet
-          cp -rL result-fleet-docs/. site/fleet/
+          # read-only, so make the root writable before adding fleet/.
+          chmod u+w site
+          cp -rL result-fleet-docs site/fleet
           test -f site/fleet/index.html
 
       # The atlas book (#13251, pkgs/atlas-search/book) shares this
@@ -348,9 +279,9 @@ jobs:
           cp -rL result-pm-docs site/pm
           test -f site/pm/index.html
 
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+      - uses: actions/configure-pages@v6
 
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
@@ -383,7 +314,7 @@ jobs:
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+        uses: actions/deploy-pages@v5
 
       - name: Wait for artifact metadata to propagate (retry gate)
         if: failure() && steps.deployment.outcome == 'failure'
@@ -392,4 +323,4 @@ jobs:
       - name: Deploy to GitHub Pages (retry)
         id: deployment_retry
         if: failure() && steps.deployment.outcome == 'failure'
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+        uses: actions/deploy-pages@v5

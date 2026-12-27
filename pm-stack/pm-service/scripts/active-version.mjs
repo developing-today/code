@@ -3,7 +3,7 @@
 // status only after argument validation and prints the sole version serving
 // 100% of traffic; missing or gradual deployments fail closed before upload.
 import { readFile } from "node:fs/promises";
-import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const VERSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -30,13 +30,7 @@ function parseArgs(args) {
   return { file: args[1] };
 }
 
-// Realpath argv[1] (#23926): symlink invocation must not vacuously pass.
-const invokedDirectly = (() => {
-  try {
-    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
-  } catch { return false; }
-})();
-if (invokedDirectly) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const { file } = parseArgs(process.argv.slice(2));
     const deployment = JSON.parse(await readFile(file, "utf8"));

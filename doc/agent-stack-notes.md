@@ -325,9 +325,5 @@ gh secret set JULES_API_KEY            # local Jules CLI only; the repo secret w
 jules login                            # or use JULES_API_KEY to skip the keyring
 ```
 
-`.github/workflows/pm-dispatch.yml` runs on a weekly schedule (`0 4 * * 1`,
-Mondays 04:00 UTC) plus `workflow_dispatch` with a 30-minute per-job timeout
-(see [doc/fleet-schedule-registry.md](fleet-schedule-registry.md)).
-
 t3 provider instances _can_ now be declared via `settings.json` (§5) — the UI is
 no longer the only route.

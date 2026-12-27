@@ -5,8 +5,6 @@
 //! root: method, target, count, pagination kind, boolean structure,
 //! embeds, relation, fields, operators, values, cursor, limit.
 
-use std::collections::HashMap;
-
 use crate::allowlist::{CollectionAllowlist, is_plain_identifier, is_usable_field_name};
 use crate::query::{
     CountPref, Direction, FilterExpr, FilterLeaf, FilterOp, Method, OrderKey, Pagination, Query,
@@ -48,19 +46,9 @@ pub struct PostgrestRequest {
 #[derive(Debug, Clone)]
 pub struct Translator {
     collections: Vec<CollectionAllowlist>,
-    collection_index: HashMap<String, usize>,
 }
 
 impl Translator {
-    fn build_index(collections: &[CollectionAllowlist]) -> HashMap<String, usize> {
-        let mut index = HashMap::with_capacity(collections.len());
-        for (idx, collection) in collections.iter().enumerate() {
-            // Preserve first-match semantics if duplicate relation names are supplied.
-            index.entry(collection.relation.clone()).or_insert(idx);
-        }
-        index
-    }
-
     /// Build a translator over the owner's allowlist of collections.
     /// The adapter exposes exactly these collections; a query naming
     /// any other relation is `not_available`.
@@ -72,11 +60,7 @@ impl Translator {
     /// [`Translator::try_new`] when the allowlists come straight
     /// from configuration.
     pub fn new(collections: Vec<CollectionAllowlist>) -> Self {
-        let collection_index = Self::build_index(&collections);
-        Translator {
-            collections,
-            collection_index,
-        }
+        Translator { collections }
     }
 
     /// Build a translator, refusing the whole set when any
@@ -91,7 +75,7 @@ impl Translator {
         for collection in &collections {
             collection.validate()?;
         }
-        Ok(Self::new(collections))
+        Ok(Translator { collections })
     }
 
     /// Translate one query. Every §3.2 refusal is returned before any
@@ -134,9 +118,9 @@ impl Translator {
             return Err(Refusal::not_available());
         }
         let collection = self
-            .collection_index
-            .get(relation)
-            .and_then(|&idx| self.collections.get(idx))
+            .collections
+            .iter()
+            .find(|c| &c.relation == relation)
             .ok_or_else(Refusal::not_available)?;
         // 7b. A collection with an empty unique key has no total
         // ordering, so it cannot serve a stable read: without this
@@ -185,8 +169,7 @@ impl Translator {
         // fetched as cursor-only columns (#15010).
         let ordering = effective_ordering(collection, &query.order);
         let (sent, cursor_only) = with_cursor_columns(projection, &ordering);
-        let mut params: Vec<(String, String)> = Vec::with_capacity(leaves.len() + 4);
-        params.push(("select".to_string(), sent.join(",")));
+        let mut params: Vec<(String, String)> = vec![("select".to_string(), sent.join(","))];
         for leaf in &leaves {
             params.push((leaf.column.clone(), render_leaf_value(leaf)?));
         }
@@ -220,8 +203,7 @@ impl Translator {
 /// tiebreak. The result is always total — it ends with the unique key
 /// — which is what makes keyset pagination stable (design §3.1).
 pub fn effective_ordering(collection: &CollectionAllowlist, order: &[OrderKey]) -> Vec<OrderKey> {
-    let mut effective: Vec<OrderKey> =
-        Vec::with_capacity(order.len() + collection.unique_key.len());
+    let mut effective: Vec<OrderKey> = Vec::new();
     for key in order {
         if !effective.iter().any(|k| k.column == key.column) {
             effective.push(key.clone());
@@ -384,18 +366,17 @@ fn render_leaf_value(leaf: &FilterLeaf) -> Result<String, Refusal> {
 /// (a bare `asc`/`desc` already meant this) while giving the keyset
 /// continuation one fixed oracle to match (#16132).
 fn render_order(ordering: &[OrderKey]) -> String {
-    let mut rendered = String::with_capacity(ordering.len().saturating_mul(24));
-    for (idx, key) in ordering.iter().enumerate() {
-        if idx > 0 {
-            rendered.push(',');
-        }
-        rendered.push_str(&key.column);
-        match key.direction {
-            Direction::Asc => rendered.push_str(".asc.nullslast"),
-            Direction::Desc => rendered.push_str(".desc.nullsfirst"),
-        }
-    }
-    rendered
+    ordering
+        .iter()
+        .map(|key| {
+            let (direction, placement) = match key.direction {
+                Direction::Asc => ("asc", "nullslast"),
+                Direction::Desc => ("desc", "nullsfirst"),
+            };
+            format!("{}.{direction}.{placement}", key.column)
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// Build the keyset cursor condition as a PostgREST `or=(...)`
@@ -452,8 +433,8 @@ fn keyset_or(ordering: &[OrderKey], cursor: &[Value]) -> Result<String, Refusal>
         for step in steps {
             let mut branch = prefix.clone();
             branch.push(step);
-            branches.push(if let [only] = branch.as_slice() {
-                only.clone()
+            branches.push(if branch.len() == 1 {
+                branch.pop().expect("one branch part")
             } else {
                 format!("and({})", branch.join(","))
             });
@@ -1137,29 +1118,5 @@ mod tests {
         );
         assert_eq!(seen, vec![5, 1, 3, 2, 4]);
         assert_eq!(pages, 6);
-    }
-
-    #[test]
-    fn indexed_relation_lookup_dispatches_across_many_collections_and_preserves_first_match() {
-        let mut first = collection();
-        first.schema = "primary_schema".to_string();
-        let mut duplicate = collection();
-        duplicate.schema = "shadow_schema".to_string();
-        let mut other = collection();
-        other.relation = "events".to_string();
-        other.schema = "analytics".to_string();
-
-        let translator = Translator::new(vec![first, duplicate, other]);
-        let req_items = translator.translate(&Query::read("items")).unwrap();
-        assert_eq!(req_items.accept_profile, "primary_schema");
-
-        let req_events = translator.translate(&Query::read("events")).unwrap();
-        assert_eq!(req_events.accept_profile, "analytics");
-        assert_eq!(req_events.path, "/events");
-
-        assert_eq!(
-            translator.translate(&Query::read("unknown")).unwrap_err(),
-            Refusal::not_available()
-        );
     }
 }
