@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { bindSessionFilters, deckBox, playControlsHidden } from "../player/default-controls.mjs";
+import { bindSessionFilters, deckBox, deckControl, playControlsHidden } from "../player/default-controls.mjs";
 
 const modes = ["all", "play", "saves", "share"];
 
@@ -101,4 +101,14 @@ test("floating deck controls remain reachable on rotation and invalid sizes", ()
       assert.equal(box.top + box.size, h - 64);
     }
   }
+});
+
+test("oracle: one layout identity per arcade player, including analog flight controls", () => {
+  const stick = (...classes) => deckControl({classList: {contains: name => classes.includes(name)}});
+  assert.equal(stick("virtual-stick").key, "stick");
+  assert.equal(stick("thumbstick").key, "stick");
+  assert.equal(stick("virtual-stick", "arcade-stick").key, "stick");
+  const pair = [1, 2].map(n => stick("virtual-stick", "arcade-stick", "arcade-stick-p" + n));
+  assert.deepEqual(pair.map(x => x.key), ["stick:p1", "stick:p2"]);
+  assert.notEqual(pair[0].label, pair[1].label);
 });
