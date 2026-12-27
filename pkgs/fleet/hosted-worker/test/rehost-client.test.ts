@@ -234,4 +234,198 @@ test("IC-1 oracle: invalid repo path traversal rejected and UnavailableRehostCli
   assert.equal(s.stale, true);
   assert.equal(s.read_only, true);
   assert.equal(s.offline_mode, true);
+
+  const uc = await unavail.getPullComments("developing-today/code", 7);
+  assert.equal(uc.available, false);
+  assert.equal(uc.stale, true);
+  assert.equal(uc.read_only, true);
+  assert.equal(uc.completeness, "unavailable");
+
+  const ur = await unavail.getPullReviews("developing-today/code", 7);
+  assert.equal(ur.available, false);
+  assert.equal(ur.completeness, "unavailable");
+
+  const uch = await unavail.getPullChecks("developing-today/code", 7, { headSha: "a".repeat(40) });
+  assert.equal(uch.available, false);
+  assert.equal(uch.requested_head_sha, "a".repeat(40));
+});
+
+test("M2a #32402 oracle: getPullComments, getPullReviews, and getPullChecks parse metadata and enforce head_sha_mismatch", async () => {
+  const sha = "a".repeat(40);
+  const otherSha = "b".repeat(40);
+  const seenUrls: string[] = [];
+  const client = new HttpRehostClient("https://git.security.cab", {
+    now: () => NOW_MS,
+    fetchFn: async (url) => {
+      seenUrls.push(url);
+      if (url.includes("/comments")) {
+        return jsonRes(200, {
+          ok: true,
+          repo: "developing-today/code",
+          number: 42,
+          kind: "review",
+          completeness: "complete",
+          stale: false,
+          source: "pulls_meta_manifest",
+          generated_at: "2026-12-26T03:59:00Z",
+          comments: [
+            {
+              id: 1001,
+              kind: "review",
+              body: "nit: rename var",
+              author: "alice",
+              html_url: "https://github.com/developing-today/code/pull/42#discussion_r1001",
+              created_at: "2026-12-26T03:50:00Z",
+              updated_at: "2026-12-26T03:55:00Z",
+              edited: true,
+              path: "src/index.ts",
+              line: 12,
+              side: "RIGHT",
+              commit_id: sha,
+              in_reply_to_id: null,
+              thread_id: "t1",
+              thread_resolved: false,
+            },
+          ],
+          next_cursor: "cur-2",
+        });
+      }
+      if (url.includes("/reviews")) {
+        return jsonRes(200, {
+          ok: true,
+          repo: "developing-today/code",
+          number: 42,
+          completeness: "partial",
+          stale: true,
+          source: "pulls_meta_manifest",
+          generated_at: "2026-12-26T03:59:00Z",
+          reviews: [
+            {
+              id: 2001,
+              state: "APPROVED",
+              body: "LGTM",
+              author: "bob",
+              commit_id: sha,
+              html_url: "https://github.com/developing-today/code/pull/42#pullrequestreview-2001",
+              submitted_at: "2026-12-26T03:56:00Z",
+              dismissed_at: null,
+              edited: false,
+            },
+          ],
+          next_cursor: null,
+        });
+      }
+      if (url.includes(`head_sha=${otherSha}`)) {
+        return jsonRes(200, {
+          ok: true,
+          repo: "developing-today/code",
+          number: 42,
+          completeness: "complete",
+          stale: false,
+          source: "pulls_meta_manifest",
+          generated_at: "2026-12-26T03:59:00Z",
+          head_sha: sha,
+          requested_head_sha: otherSha,
+          head_sha_mismatch: true,
+          checks: [{ id: 99, source: "check_run", name: "wrong-sha-check", status: "completed" }],
+          next_cursor: "should-clear",
+        });
+      }
+      return jsonRes(200, {
+        ok: true,
+        repo: "developing-today/code",
+        number: 42,
+        completeness: "complete",
+        stale: false,
+        source: "pulls_meta_manifest",
+        generated_at: "2026-12-26T03:59:00Z",
+        head_sha: sha,
+        requested_head_sha: sha,
+        head_sha_mismatch: false,
+        checks: [
+          {
+            id: 3001,
+            source: "check_run",
+            name: "ci/test",
+            app_slug: "github-actions",
+            status: "completed",
+            conclusion: "success",
+            summary: "ok",
+            details_url: "https://github.com/developing-today/code/runs/3001",
+            started_at: "2026-12-26T03:50:00Z",
+            completed_at: "2026-12-26T03:52:00Z",
+            updated_at: "2026-12-26T03:52:00Z",
+            head_sha: sha,
+          },
+        ],
+        next_cursor: null,
+      });
+    },
+  });
+
+  const comments = await client.getPullComments("developing-today/code", 42, {
+    kind: "review",
+    cursor: "cur-1",
+    limit: 25,
+  });
+  assert.equal(comments.available, true);
+  assert.equal(comments.completeness, "complete");
+  assert.equal(comments.comments[0]?.edited, true);
+  assert.equal(comments.comments[0]?.path, "src/index.ts");
+  assert.equal(comments.comments[0]?.thread_id, "t1");
+  assert.equal(comments.next_cursor, "cur-2");
+  assert.ok(seenUrls[0]?.includes("kind=review&cursor=cur-1&limit=25"));
+
+  const reviews = await client.getPullReviews("developing-today/code", 42);
+  assert.equal(reviews.available, true);
+  assert.equal(reviews.completeness, "partial");
+  assert.equal(reviews.stale, true);
+  assert.equal(reviews.reviews[0]?.state, "APPROVED");
+
+  const checksOk = await client.getPullChecks("developing-today/code", 42, { headSha: sha });
+  assert.equal(checksOk.available, true);
+  assert.equal(checksOk.head_sha_mismatch, false);
+  assert.equal(checksOk.checks.length, 1);
+  assert.equal(checksOk.checks[0]?.conclusion, "success");
+
+  const checksMismatch = await client.getPullChecks("developing-today/code", 42, { headSha: otherSha });
+  assert.equal(checksMismatch.available, true);
+  assert.equal(checksMismatch.head_sha_mismatch, true);
+  assert.deepEqual(checksMismatch.checks, []);
+  assert.equal(checksMismatch.next_cursor, null);
+
+  const badSha = await client.getPullChecks("developing-today/code", 42, { headSha: "not-a-sha!" });
+  assert.equal(badSha.available, false);
+  assert.equal(badSha.error, "invalid_head_sha");
+});
+
+test("M2a #32402 oracle: completeness=unavailable degrades gracefully instead of masquerading as empty success", async () => {
+  const client = new HttpRehostClient("https://git.security.cab", {
+    now: () => NOW_MS,
+    fetchFn: async () =>
+      jsonRes(200, {
+        ok: true,
+        repo: "developing-today/code",
+        number: 42,
+        completeness: "unavailable",
+        stale: true,
+        source: "unavailable",
+        generated_at: null,
+        comments: [],
+        reviews: [],
+        checks: [],
+      }),
+  });
+  const c = await client.getPullComments("developing-today/code", 42);
+  assert.equal(c.available, false);
+  assert.equal(c.stale, true);
+  assert.equal(c.error, "rehost_comments_unavailable");
+
+  const r = await client.getPullReviews("developing-today/code", 42);
+  assert.equal(r.available, false);
+  assert.equal(r.error, "rehost_reviews_unavailable");
+
+  const ch = await client.getPullChecks("developing-today/code", 42);
+  assert.equal(ch.available, false);
+  assert.equal(ch.error, "rehost_checks_unavailable");
 });

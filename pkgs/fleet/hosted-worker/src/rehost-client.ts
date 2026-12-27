@@ -1,9 +1,12 @@
-// Replica freshness client for #32234 (git.security.cab / fleet-git-rehost).
+// Replica freshness client for #32234 / #32402 (git.security.cab / fleet-git-rehost).
 // Implements the read-side consumer of Interface Contract IC-1:
 //   GET /api/v1/<owner>/<repo>/status
 //   GET /api/v1/<owner>/<repo>/refs?prefix=&cursor=&limit=
 //   GET /api/v1/<owner>/<repo>/pulls?state=&cursor=&limit=
 //   GET /api/v1/<owner>/<repo>/pulls/<number>
+//   GET /api/v1/<owner>/<repo>/pulls/<number>/comments?kind=&cursor=&limit=
+//   GET /api/v1/<owner>/<repo>/pulls/<number>/reviews?cursor=&limit=
+//   GET /api/v1/<owner>/<repo>/pulls/<number>/checks?head_sha=&cursor=&limit=
 //
 // Graceful degradation invariant: an unreachable, timing-out, 503, or
 // malformed mirror NEVER crashes callers such as fleet.enrollment.status
@@ -64,6 +67,53 @@ export interface RehostPullSummary {
   gh_updated_at: string | null;
 }
 
+export type RehostMetaCompleteness = "unavailable" | "partial" | "complete";
+
+export interface RehostPrComment {
+  id: number;
+  kind: "issue" | "review";
+  body: string | null;
+  author: string | null;
+  html_url: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+  edited: boolean;
+  path?: string | null;
+  line?: number | null;
+  side?: string | null;
+  commit_id?: string | null;
+  in_reply_to_id?: number | null;
+  thread_id?: string | null;
+  thread_resolved?: boolean | null;
+}
+
+export interface RehostPrReview {
+  id: number;
+  state: string;
+  body: string | null;
+  author: string | null;
+  commit_id: string | null;
+  html_url: string | null;
+  submitted_at: string | null;
+  dismissed_at: string | null;
+  edited: boolean;
+}
+
+export interface RehostCheckEntry {
+  id: number | string;
+  source: string;
+  name: string;
+  app_slug: string | null;
+  status: string;
+  conclusion: string | null;
+  summary: string | null;
+  details_url: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  updated_at: string | null;
+  head_sha: string | null;
+}
+
 export interface RehostStatusResult {
   available: boolean;
   stale: boolean;
@@ -111,6 +161,55 @@ export interface RehostPullDetailResult {
   error: string | null;
 }
 
+export interface RehostPrCommentsResult {
+  available: boolean;
+  stale: boolean;
+  read_only: true;
+  offline_mode: boolean;
+  repo: string;
+  number: number;
+  kind: "all" | "issue" | "review";
+  completeness: RehostMetaCompleteness;
+  source: "pulls_meta_manifest" | "unavailable";
+  generated_at: string | null;
+  comments: RehostPrComment[];
+  next_cursor: string | null;
+  error: string | null;
+}
+
+export interface RehostPrReviewsResult {
+  available: boolean;
+  stale: boolean;
+  read_only: true;
+  offline_mode: boolean;
+  repo: string;
+  number: number;
+  completeness: RehostMetaCompleteness;
+  source: "pulls_meta_manifest" | "unavailable";
+  generated_at: string | null;
+  reviews: RehostPrReview[];
+  next_cursor: string | null;
+  error: string | null;
+}
+
+export interface RehostPrChecksResult {
+  available: boolean;
+  stale: boolean;
+  read_only: true;
+  offline_mode: boolean;
+  repo: string;
+  number: number;
+  completeness: RehostMetaCompleteness;
+  source: "pulls_meta_manifest" | "unavailable";
+  generated_at: string | null;
+  head_sha: string | null;
+  requested_head_sha: string | null;
+  head_sha_mismatch: boolean;
+  checks: RehostCheckEntry[];
+  next_cursor: string | null;
+  error: string | null;
+}
+
 export interface RehostClient {
   getStatus(repo: string): Promise<RehostStatusResult>;
   getRefs(repo: string, opts?: { prefix?: string; cursor?: string; limit?: number }): Promise<RehostRefsResult>;
@@ -119,6 +218,21 @@ export interface RehostClient {
     opts?: { state?: "open" | "closed" | "all"; cursor?: string; limit?: number },
   ): Promise<RehostPullsResult>;
   getPull(repo: string, number: number): Promise<RehostPullDetailResult>;
+  getPullComments(
+    repo: string,
+    number: number,
+    opts?: { kind?: "all" | "issue" | "review"; cursor?: string; limit?: number },
+  ): Promise<RehostPrCommentsResult>;
+  getPullReviews(
+    repo: string,
+    number: number,
+    opts?: { cursor?: string; limit?: number },
+  ): Promise<RehostPrReviewsResult>;
+  getPullChecks(
+    repo: string,
+    number: number,
+    opts?: { headSha?: string; cursor?: string; limit?: number },
+  ): Promise<RehostPrChecksResult>;
 }
 
 export type RehostFetchFn = (url: string, init?: RequestInit) => Promise<Response>;
@@ -217,6 +331,76 @@ function parseRefEntry(raw: unknown): RehostRefEntry | null {
   const kind = raw["kind"];
   if (kind !== "head" && kind !== "tag" && kind !== "pull" && kind !== "other") return null;
   return { name: raw["name"], oid: raw["oid"], kind };
+}
+
+function parseCompleteness(v: unknown): RehostMetaCompleteness {
+  if (v === "complete" || v === "partial") return v;
+  return "unavailable";
+}
+
+function parsePrComment(raw: unknown): RehostPrComment | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw["id"] !== "number" || !Number.isInteger(raw["id"])) return null;
+  const kind = raw["kind"];
+  if (kind !== "issue" && kind !== "review") return null;
+  const base: RehostPrComment = {
+    id: raw["id"],
+    kind,
+    body: strOrNull(raw["body"]),
+    author: strOrNull(raw["author"]),
+    html_url: strOrNull(raw["html_url"]),
+    created_at: strOrNull(raw["created_at"]),
+    updated_at: strOrNull(raw["updated_at"]),
+    edited: raw["edited"] === true,
+  };
+  if (kind === "review") {
+    base.path = strOrNull(raw["path"]);
+    base.line = numOrNull(raw["line"]);
+    base.side = strOrNull(raw["side"]);
+    base.commit_id = strOrNull(raw["commit_id"]);
+    base.in_reply_to_id = numOrNull(raw["in_reply_to_id"]);
+    base.thread_id = strOrNull(raw["thread_id"]);
+    base.thread_resolved = typeof raw["thread_resolved"] === "boolean" ? raw["thread_resolved"] : null;
+  }
+  return base;
+}
+
+function parsePrReview(raw: unknown): RehostPrReview | null {
+  if (!isRecord(raw)) return null;
+  if (typeof raw["id"] !== "number" || !Number.isInteger(raw["id"])) return null;
+  if (typeof raw["state"] !== "string") return null;
+  return {
+    id: raw["id"],
+    state: raw["state"],
+    body: strOrNull(raw["body"]),
+    author: strOrNull(raw["author"]),
+    commit_id: strOrNull(raw["commit_id"]),
+    html_url: strOrNull(raw["html_url"]),
+    submitted_at: strOrNull(raw["submitted_at"]),
+    dismissed_at: strOrNull(raw["dismissed_at"]),
+    edited: raw["edited"] === true,
+  };
+}
+
+function parseCheckEntry(raw: unknown): RehostCheckEntry | null {
+  if (!isRecord(raw)) return null;
+  const id = raw["id"];
+  if ((typeof id !== "number" || !Number.isInteger(id)) && typeof id !== "string") return null;
+  if (typeof raw["name"] !== "string" || typeof raw["status"] !== "string") return null;
+  return {
+    id,
+    source: typeof raw["source"] === "string" ? raw["source"] : "check_run",
+    name: raw["name"],
+    app_slug: strOrNull(raw["app_slug"]),
+    status: raw["status"],
+    conclusion: strOrNull(raw["conclusion"]),
+    summary: strOrNull(raw["summary"]),
+    details_url: strOrNull(raw["details_url"]),
+    started_at: strOrNull(raw["started_at"]),
+    completed_at: strOrNull(raw["completed_at"]),
+    updated_at: strOrNull(raw["updated_at"]),
+    head_sha: strOrNull(raw["head_sha"]),
+  };
 }
 
 function classifyError(err: unknown): string {
@@ -550,6 +734,213 @@ export class HttpRehostClient implements RehostClient {
       error: null,
     };
   }
+
+  async getPullComments(
+    repo: string,
+    number: number,
+    opts: { kind?: "all" | "issue" | "review"; cursor?: string; limit?: number } = {},
+  ): Promise<RehostPrCommentsResult> {
+    const kind: "all" | "issue" | "review" = opts.kind ?? "all";
+    const unavailable = (error: string): RehostPrCommentsResult => ({
+      available: false,
+      stale: true,
+      read_only: true,
+      offline_mode: true,
+      repo,
+      number,
+      kind,
+      completeness: "unavailable",
+      source: "unavailable",
+      generated_at: null,
+      comments: [],
+      next_cursor: null,
+      error,
+    });
+    if (!validRepo(repo) || !Number.isInteger(number) || number <= 0) {
+      return unavailable("invalid_repo_or_pull");
+    }
+    const [owner, name] = repo.split("/");
+    const params = new URLSearchParams();
+    if (opts.kind) params.set("kind", opts.kind);
+    if (opts.cursor) params.set("cursor", opts.cursor);
+    if (opts.limit !== undefined) params.set("limit", String(Math.max(1, Math.min(100, Math.floor(opts.limit)))));
+    const qs = params.toString();
+    const result = await this.fetchJson(
+      `/api/v1/${encodeURIComponent(owner!)}/${encodeURIComponent(name!)}/pulls/${number}/comments${qs ? `?${qs}` : ""}`,
+    );
+    if (!result.ok) return unavailable(result.error);
+    const body = result.body;
+    if (body["ok"] !== true || body["repo"] !== repo || !Array.isArray(body["comments"])) {
+      return unavailable("rehost_invalid_comments_schema");
+    }
+    const source = body["source"] === "pulls_meta_manifest" ? "pulls_meta_manifest" : "unavailable";
+    const completeness = parseCompleteness(body["completeness"]);
+    if (source !== "pulls_meta_manifest" || completeness === "unavailable") {
+      return unavailable("rehost_comments_unavailable");
+    }
+    const comments: RehostPrComment[] = [];
+    for (const entry of body["comments"]) {
+      const parsed = parsePrComment(entry);
+      if (parsed) comments.push(parsed);
+    }
+    const generatedAt = strOrNull(body["generated_at"]);
+    const stale = body["stale"] !== false || !generatedAt || !Number.isFinite(Date.parse(generatedAt));
+    return {
+      available: true,
+      stale,
+      read_only: true,
+      offline_mode: true,
+      repo,
+      number,
+      kind,
+      completeness,
+      source,
+      generated_at: generatedAt,
+      comments,
+      next_cursor: strOrNull(body["next_cursor"]),
+      error: null,
+    };
+  }
+
+  async getPullReviews(
+    repo: string,
+    number: number,
+    opts: { cursor?: string; limit?: number } = {},
+  ): Promise<RehostPrReviewsResult> {
+    const unavailable = (error: string): RehostPrReviewsResult => ({
+      available: false,
+      stale: true,
+      read_only: true,
+      offline_mode: true,
+      repo,
+      number,
+      completeness: "unavailable",
+      source: "unavailable",
+      generated_at: null,
+      reviews: [],
+      next_cursor: null,
+      error,
+    });
+    if (!validRepo(repo) || !Number.isInteger(number) || number <= 0) {
+      return unavailable("invalid_repo_or_pull");
+    }
+    const [owner, name] = repo.split("/");
+    const params = new URLSearchParams();
+    if (opts.cursor) params.set("cursor", opts.cursor);
+    if (opts.limit !== undefined) params.set("limit", String(Math.max(1, Math.min(100, Math.floor(opts.limit)))));
+    const qs = params.toString();
+    const result = await this.fetchJson(
+      `/api/v1/${encodeURIComponent(owner!)}/${encodeURIComponent(name!)}/pulls/${number}/reviews${qs ? `?${qs}` : ""}`,
+    );
+    if (!result.ok) return unavailable(result.error);
+    const body = result.body;
+    if (body["ok"] !== true || body["repo"] !== repo || !Array.isArray(body["reviews"])) {
+      return unavailable("rehost_invalid_reviews_schema");
+    }
+    const source = body["source"] === "pulls_meta_manifest" ? "pulls_meta_manifest" : "unavailable";
+    const completeness = parseCompleteness(body["completeness"]);
+    if (source !== "pulls_meta_manifest" || completeness === "unavailable") {
+      return unavailable("rehost_reviews_unavailable");
+    }
+    const reviews: RehostPrReview[] = [];
+    for (const entry of body["reviews"]) {
+      const parsed = parsePrReview(entry);
+      if (parsed) reviews.push(parsed);
+    }
+    const generatedAt = strOrNull(body["generated_at"]);
+    const stale = body["stale"] !== false || !generatedAt || !Number.isFinite(Date.parse(generatedAt));
+    return {
+      available: true,
+      stale,
+      read_only: true,
+      offline_mode: true,
+      repo,
+      number,
+      completeness,
+      source,
+      generated_at: generatedAt,
+      reviews,
+      next_cursor: strOrNull(body["next_cursor"]),
+      error: null,
+    };
+  }
+
+  async getPullChecks(
+    repo: string,
+    number: number,
+    opts: { headSha?: string; cursor?: string; limit?: number } = {},
+  ): Promise<RehostPrChecksResult> {
+    const requestedSha = opts.headSha ? opts.headSha.trim().toLowerCase() : null;
+    const unavailable = (error: string): RehostPrChecksResult => ({
+      available: false,
+      stale: true,
+      read_only: true,
+      offline_mode: true,
+      repo,
+      number,
+      completeness: "unavailable",
+      source: "unavailable",
+      generated_at: null,
+      head_sha: null,
+      requested_head_sha: requestedSha,
+      head_sha_mismatch: false,
+      checks: [],
+      next_cursor: null,
+      error,
+    });
+    if (!validRepo(repo) || !Number.isInteger(number) || number <= 0) {
+      return unavailable("invalid_repo_or_pull");
+    }
+    if (requestedSha !== null && !/^[0-9a-f]{7,40}$/.test(requestedSha)) {
+      return unavailable("invalid_head_sha");
+    }
+    const [owner, name] = repo.split("/");
+    const params = new URLSearchParams();
+    if (requestedSha) params.set("head_sha", requestedSha);
+    if (opts.cursor) params.set("cursor", opts.cursor);
+    if (opts.limit !== undefined) params.set("limit", String(Math.max(1, Math.min(100, Math.floor(opts.limit)))));
+    const qs = params.toString();
+    const result = await this.fetchJson(
+      `/api/v1/${encodeURIComponent(owner!)}/${encodeURIComponent(name!)}/pulls/${number}/checks${qs ? `?${qs}` : ""}`,
+    );
+    if (!result.ok) return unavailable(result.error);
+    const body = result.body;
+    if (body["ok"] !== true || body["repo"] !== repo || !Array.isArray(body["checks"])) {
+      return unavailable("rehost_invalid_checks_schema");
+    }
+    const source = body["source"] === "pulls_meta_manifest" ? "pulls_meta_manifest" : "unavailable";
+    const completeness = parseCompleteness(body["completeness"]);
+    if (source !== "pulls_meta_manifest" || completeness === "unavailable") {
+      return unavailable("rehost_checks_unavailable");
+    }
+    const headShaMismatch = body["head_sha_mismatch"] === true;
+    const checks: RehostCheckEntry[] = [];
+    if (!headShaMismatch) {
+      for (const entry of body["checks"]) {
+        const parsed = parseCheckEntry(entry);
+        if (parsed) checks.push(parsed);
+      }
+    }
+    const generatedAt = strOrNull(body["generated_at"]);
+    const stale = body["stale"] !== false || !generatedAt || !Number.isFinite(Date.parse(generatedAt));
+    return {
+      available: true,
+      stale,
+      read_only: true,
+      offline_mode: true,
+      repo,
+      number,
+      completeness,
+      source,
+      generated_at: generatedAt,
+      head_sha: strOrNull(body["head_sha"]),
+      requested_head_sha: strOrNull(body["requested_head_sha"]) ?? requestedSha,
+      head_sha_mismatch: headShaMismatch,
+      checks,
+      next_cursor: headShaMismatch ? null : strOrNull(body["next_cursor"]),
+      error: null,
+    };
+  }
 }
 
 /** Convenience fallback client when no live rehost URL is configured. */
@@ -611,6 +1002,69 @@ export class UnavailableRehostClient implements RehostClient {
       generated_at: null,
       source_provenance: null,
       pull: null,
+      error: this.error,
+    };
+  }
+
+  async getPullComments(
+    repo: string,
+    number: number,
+    opts: { kind?: "all" | "issue" | "review" } = {},
+  ): Promise<RehostPrCommentsResult> {
+    return {
+      available: false,
+      stale: true,
+      read_only: true,
+      offline_mode: true,
+      repo,
+      number,
+      kind: opts.kind ?? "all",
+      completeness: "unavailable",
+      source: "unavailable",
+      generated_at: null,
+      comments: [],
+      next_cursor: null,
+      error: this.error,
+    };
+  }
+
+  async getPullReviews(repo: string, number: number): Promise<RehostPrReviewsResult> {
+    return {
+      available: false,
+      stale: true,
+      read_only: true,
+      offline_mode: true,
+      repo,
+      number,
+      completeness: "unavailable",
+      source: "unavailable",
+      generated_at: null,
+      reviews: [],
+      next_cursor: null,
+      error: this.error,
+    };
+  }
+
+  async getPullChecks(
+    repo: string,
+    number: number,
+    opts: { headSha?: string } = {},
+  ): Promise<RehostPrChecksResult> {
+    return {
+      available: false,
+      stale: true,
+      read_only: true,
+      offline_mode: true,
+      repo,
+      number,
+      completeness: "unavailable",
+      source: "unavailable",
+      generated_at: null,
+      head_sha: null,
+      requested_head_sha: opts.headSha ? opts.headSha.trim().toLowerCase() : null,
+      head_sha_mismatch: false,
+      checks: [],
+      next_cursor: null,
       error: this.error,
     };
   }

@@ -1111,3 +1111,451 @@ test(
     assert.equal(cached?.httpStatus, 403);
   }),
 );
+
+const M3B_FULL_CALLER = {
+  agent_id: "agt_m3b_1",
+  seat: "m3b-seat-01",
+  scopes: ["fleet:read", "fleet:queue", "fleet:test", "fleet:issue:write", "fleet:pr:write", "fleet:pr:merge"],
+  repos: [ALLOWED_REPO],
+  capabilities: [
+    "fleet.enrollment.status",
+    "fleet.repo.branches.list",
+    "fleet.repo.commits.list",
+    "fleet.repo.commits.get",
+    "fleet.repo.file.get",
+    "fleet.repo.pulls.list",
+    "fleet.repo.pulls.get",
+    "fleet.repo.pulls.diff",
+    "fleet.repo.pulls.comments.list",
+    "fleet.repo.pulls.reviews.list",
+    "fleet.repo.checks.list",
+    "fleet.repo.issues.list",
+    "fleet.repo.issues.get",
+    "fleet.repo.issues.comments.list",
+    "fleet.repo.issues.graph",
+    "fleet.queue.enqueue",
+    "fleet.queue.claim",
+    "fleet.queue.status",
+    "fleet.queue.readback",
+    "fleet.test.dispatch",
+    "fleet.test.status",
+    "fleet.test.logs",
+    "fleet.test.artifacts.list",
+    "fleet.issue.create",
+    "fleet.issue.update",
+    "fleet.issue.comment",
+    "fleet.pr.create",
+    "fleet.pr.update",
+    "fleet.pr.comment",
+    "fleet.pr.review",
+    "fleet.pr.merge",
+  ],
+};
+
+test(
+  "M3b #32361 oracle: trustworthy envelope fields on live, mirror, and queue calls + new read/artifact/mutation tools",
+  withDb(async (d1) => {
+    const { deps, gh } = await makeMcpEnv(d1);
+    const mirrorClient = new HttpRehostClient("https://git.security.cab", {
+      fetchFn: async (url) => {
+        if (url.includes("/comments")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              repo: ALLOWED_REPO,
+              number: 101,
+              kind: "review",
+              completeness: "complete",
+              stale: false,
+              source: "pulls_meta_manifest",
+              generated_at: new Date().toISOString(),
+              comments: [
+                {
+                  id: 501,
+                  kind: "review",
+                  body: "mirrored review comment",
+                  author: "reviewer",
+                  html_url: "https://example.test/c/501",
+                  created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                  edited: false,
+                  path: "src/a.ts",
+                  line: 10,
+                },
+              ],
+              next_cursor: "c-next",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (url.includes("/reviews")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              repo: ALLOWED_REPO,
+              number: 101,
+              completeness: "complete",
+              stale: false,
+              source: "pulls_meta_manifest",
+              generated_at: new Date().toISOString(),
+              reviews: [
+                {
+                  id: 601,
+                  state: "APPROVED",
+                  body: "mirrored approval",
+                  author: "reviewer",
+                  commit_id: "1".repeat(40),
+                  html_url: "https://example.test/r/601",
+                  submitted_at: new Date().toISOString(),
+                  dismissed_at: null,
+                  edited: false,
+                },
+              ],
+              next_cursor: null,
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      },
+    });
+    deps.rehostClient = mirrorClient;
+
+    const call = async (tool: string, args: Record<string, unknown>, idempotency_key?: string, caller = M3B_FULL_CALLER) =>
+      dispatch(
+        callReq({ tool, args, caller, ...(idempotency_key ? { idempotency_key } : {}) }),
+        deps,
+      );
+
+    // 1. Issue create + comment + update (with expected_state guard)
+    const createdIssueRes = await call(
+      "fleet.issue.create",
+      { repo: ALLOWED_REPO, title: "M3b test issue", body: "hello", labels: ["test"] },
+      "m3b-issue-create-1",
+    );
+    assert.equal(createdIssueRes.status, 200);
+    const createdIssueEnv = (await createdIssueRes.json()) as {
+      ok: boolean;
+      result: string;
+      identity: { kind: string; actor: string };
+      permission: { required_scope: string; repo_authorized: boolean; read_only_mode: boolean };
+      freshness: { source: string; stale: boolean };
+      data: { number: number; state: string };
+    };
+    assert.equal(createdIssueEnv.ok, true);
+    assert.equal(createdIssueEnv.result, "ok");
+    assert.equal(createdIssueEnv.permission.required_scope, "fleet:issue:write");
+    assert.equal(createdIssueEnv.permission.repo_authorized, true);
+    assert.equal(createdIssueEnv.freshness.source, "github_live");
+    assert.equal(createdIssueEnv.identity.kind, "github_app");
+    const issueNum = createdIssueEnv.data.number;
+
+    // Issue write refused when caller only has fleet:pr:write
+    const prWriteOnly = { ...M3B_FULL_CALLER, scopes: ["fleet:read", "fleet:pr:write"] };
+    const deniedIssueWrite = await call(
+      "fleet.issue.comment",
+      { repo: ALLOWED_REPO, number: issueNum, body: "nope" },
+      "m3b-issue-comment-denied",
+      prWriteOnly,
+    );
+    assert.equal(deniedIssueWrite.status, 403);
+
+    const commentRes = await call(
+      "fleet.issue.comment",
+      { repo: ALLOWED_REPO, number: issueNum, body: "first comment" },
+      "m3b-issue-comment-1",
+    );
+    assert.equal(commentRes.status, 200);
+
+    // expected_state mismatch -> 409
+    const badUpdate = await call(
+      "fleet.issue.update",
+      { repo: ALLOWED_REPO, number: issueNum, title: "x", expected_state: "closed" },
+      "m3b-issue-update-conflict",
+    );
+    assert.equal(badUpdate.status, 409);
+
+    const okUpdate = await call(
+      "fleet.issue.update",
+      { repo: ALLOWED_REPO, number: issueNum, state: "closed", state_reason: "completed", expected_state: "open" },
+      "m3b-issue-update-ok",
+    );
+    assert.equal(okUpdate.status, 200);
+
+    // 2. New read tools: commits.list, commits.get, file.get, issues.comments.list (listIssueCommentsMcp), checks.list, issues.graph, test.artifacts.list
+    const commitsList = await call("fleet.repo.commits.list", { repo: ALLOWED_REPO });
+    assert.equal(commitsList.status, 200);
+    const commitGet = await call("fleet.repo.commits.get", { repo: ALLOWED_REPO, ref: "a".repeat(40) });
+    assert.ok(commitGet.status === 200 || commitGet.status === 404);
+    const fileGet = await call("fleet.repo.file.get", { repo: ALLOWED_REPO, path: "README.md" });
+    assert.ok(fileGet.status === 200 || fileGet.status === 404);
+    const issueComments = await call("fleet.repo.issues.comments.list", { repo: ALLOWED_REPO, number: issueNum });
+    assert.equal(issueComments.status, 200);
+    const issueCommentsBody = (await issueComments.json()) as { data: { comments: { body: string }[] } };
+    assert.equal(issueCommentsBody.data.comments.length, 1);
+    assert.equal(issueCommentsBody.data.comments[0]?.body, "first comment");
+
+    gh.seedChecks(ALLOWED_REPO, {
+      ref: "1".repeat(40),
+      combinedState: "success",
+      totalCount: 1,
+      checkRuns: [
+        {
+          id: 7001,
+          name: "ci/hosted-worker",
+          status: "completed",
+          conclusion: "success",
+          headSha: "1".repeat(40),
+          startedAt: "2026-12-26T04:00:00Z",
+          completedAt: "2026-12-26T04:01:00Z",
+          htmlUrl: "https://github.com/developing-today/code/runs/7001",
+          outputTitle: "pass",
+          outputSummary: "all green",
+        },
+      ],
+      statuses: [],
+    });
+    const checksList = await call("fleet.repo.checks.list", { repo: ALLOWED_REPO, ref: "1".repeat(40) });
+    assert.equal(checksList.status, 200);
+    const graphRes = await call("fleet.repo.issues.graph", { repo: ALLOWED_REPO, number: issueNum });
+    assert.equal(graphRes.status, 200);
+    const artifactsRes = await call("fleet.test.artifacts.list", { repo: ALLOWED_REPO, run_id: 1 });
+    assert.equal(artifactsRes.status, 200);
+
+    // 3. Mirrored PR comments/reviews + trustworthy mirror envelope
+    const mComments = await call("fleet.repo.pulls.comments.list", {
+      repo: ALLOWED_REPO,
+      number: 101,
+      source: "mirror",
+    });
+    assert.equal(mComments.status, 200);
+    const mCommentsBody = (await mComments.json()) as {
+      source: string;
+      result: string;
+      identity: { kind: string; actor: string };
+      permission: { read_only_mode: boolean };
+      data: { comments: { body: string }[]; next_cursor: string | null };
+    };
+    assert.equal(mCommentsBody.source, "rehost_mirror");
+    assert.equal(mCommentsBody.result, "degraded");
+    assert.equal(mCommentsBody.identity.kind, "mirror");
+    assert.equal(mCommentsBody.permission.read_only_mode, true);
+    assert.equal(mCommentsBody.data.comments[0]?.body, "mirrored review comment");
+    assert.equal(mCommentsBody.data.next_cursor, "c-next");
+
+    const mReviews = await call("fleet.repo.pulls.reviews.list", {
+      repo: ALLOWED_REPO,
+      number: 101,
+      source: "mirror",
+    });
+    assert.equal(mReviews.status, 200);
+    const mReviewsBody = (await mReviews.json()) as { data: { reviews: { state: string }[] } };
+    assert.equal(mReviewsBody.data.reviews[0]?.state, "APPROVED");
+
+    // 4. Auth errors (401/403) NEVER fall back to mirror or swallow into empty lists
+    const origComments = gh.listPullRequestComments.bind(gh);
+    gh.listPullRequestComments = async () => {
+      throw new FailClosed(403, "github_forbidden", "denied");
+    };
+    const authDenied = await call("fleet.repo.pulls.comments.list", {
+      repo: ALLOWED_REPO,
+      number: 101,
+      source: "auto",
+    });
+    assert.equal(authDenied.status, 403);
+    gh.listPullRequestComments = origComments;
+
+    // 5. PR review requires expected_head_sha and refuses mismatch (409)
+    const badReview = await call(
+      "fleet.pr.review",
+      { repo: ALLOWED_REPO, number: 101, expected_head_sha: "f".repeat(40), event: "APPROVE", body: "stale" },
+      "m3b-pr-review-mismatch",
+    );
+    assert.equal(badReview.status, 409);
+
+    const okReview = await call(
+      "fleet.pr.review",
+      { repo: ALLOWED_REPO, number: 101, expected_head_sha: "1".repeat(40), event: "COMMENT", body: "looks clean" },
+      "m3b-pr-review-ok",
+    );
+    assert.equal(okReview.status, 200);
+
+    // 6. Stale replica write refusal
+    const staleWrite = await call(
+      "fleet.pr.merge",
+      { repo: ALLOWED_REPO, number: 101, expected_head_sha: "1".repeat(40), replica_stale: true },
+      "m3b-stale-write",
+    );
+    assert.equal(staleWrite.status, 409);
+    assert.equal(((await staleWrite.json()) as { error: string }).error, "stale_replica_write_refused");
+  }),
+);
+
+test(
+  "M3b #32361/#32358 oracle: fleet.queue.claim returns broker receipt + enforces repo scope & idempotency; fleet.queue.status works",
+  withDb(async (d1) => {
+    const { deps } = await makeMcpEnv(d1);
+    const call = async (tool: string, args: Record<string, unknown>, idempotency_key?: string) =>
+      dispatch(
+        callReq({ tool, args, caller: M3B_FULL_CALLER, ...(idempotency_key ? { idempotency_key } : {}) }),
+        deps,
+      );
+
+    // Enqueue one authorized task
+    const enq = await call(
+      "fleet.queue.enqueue",
+      {
+        repo: ALLOWED_REPO,
+        queue: "repo-health-code-pilot",
+        packet: {
+          title: "Claimable M3b task",
+          priority: 10,
+          dedupe_key: `repo-health:v1:fix:${ALLOWED_REPO}:issue:32361`,
+          payload: {
+            schema: "repo-task/v1",
+            kind: "small_fix",
+            repo: ALLOWED_REPO,
+            issue: { number: 32361 },
+            problem: "Verify fleet.queue.claim broker receipt",
+            priority_reason: "M3b acceptance",
+            evidence: ["unit test"],
+            acceptance: ["claim returns broker receipt and readback"],
+            tests: ["test/mcp-tools.test.ts"],
+            context_refs: [],
+            scope: { include: ["pkgs/fleet/hosted-worker/src/mcp-tools.ts"], exclude: ["unrelated files"] },
+            risk: { level: "low", flags: [] },
+            timebox_minutes: 20,
+            dedupe: { checked_at: new Date().toISOString(), basis: "synthetic test" },
+          },
+        },
+      },
+      "m3b-claim-enq-1",
+    );
+    assert.equal(enq.status, 200);
+    const enqBody = (await enq.json()) as { data: { ok: boolean; id?: number; row?: { id: number } } };
+    assert.equal(enqBody.data.ok, true, JSON.stringify(enqBody.data));
+    const taskId = enqBody.data.id ?? enqBody.data.row?.id;
+    assert.ok(typeof taskId === "number" && taskId > 0);
+
+    // Missing idempotency_key on claim -> 400
+    const noIdem = await call("fleet.queue.claim", { repo: ALLOWED_REPO, queue: "repo-health-code-pilot", task_id: taskId });
+    assert.equal(noIdem.status, 400);
+
+    // Valid claim returns broker receipt + receipt_readback + trustworthy queue_d1 envelope
+    const claimRes = await call(
+      "fleet.queue.claim",
+      { repo: ALLOWED_REPO, queue: "repo-health-code-pilot", task_id: taskId, worker: "agt_m3b_1", lane: "code-1" },
+      "m3b-claim-1",
+    );
+    assert.equal(claimRes.status, 200);
+    const claimBody = (await claimRes.json()) as {
+      ok: boolean;
+      source: string;
+      result: string;
+      identity: { kind: string; actor: string };
+      data: { ok: boolean; row: { id: number; status: string }; receipt_readback: { ok: boolean; row: { id: number } } };
+    };
+    assert.equal(claimBody.ok, true);
+    assert.equal(claimBody.source, "queue_d1");
+    assert.equal(claimBody.result, "ok");
+    assert.equal(claimBody.identity.kind, "service");
+    assert.equal(claimBody.data.row.id, taskId);
+    assert.equal(claimBody.data.row.status, "claimed");
+    assert.equal(claimBody.data.receipt_readback.ok, true);
+    assert.equal(claimBody.data.receipt_readback.row.id, taskId);
+
+    // Queue status (health and task_id)
+    const statusHealth = await call("fleet.queue.status", { queue: "code" });
+    assert.equal(statusHealth.status, 200);
+    const statusTask = await call("fleet.queue.status", { task_id: taskId });
+    assert.equal(statusTask.status, 200);
+  }),
+);
+
+test(
+  "M3b #32361 oracle: TEST_PROFILES dispatch validates profile/inputs and returns honest run_pending or real run/job IDs",
+  withDb(async (d1) => {
+    const { deps, gh } = await makeMcpEnv(d1);
+    const call = async (args: Record<string, unknown>, idempotency_key: string) =>
+      dispatch(
+        callReq({ tool: "fleet.test.dispatch", args, caller: M3B_FULL_CALLER, idempotency_key }),
+        deps,
+      );
+
+    // Unknown profile -> 400
+    assert.equal(
+      (await call({ repo: ALLOWED_REPO, profile: "nonexistent-profile", ref: "main" }, "tp-bad-1")).status,
+      400,
+    );
+    // Secret input key -> 400
+    assert.equal(
+      (await call({ repo: ALLOWED_REPO, profile: "hosted-worker-tests", ref: "main", inputs: { api_token: "x" } }, "tp-bad-2")).status,
+      400,
+    );
+    // Disallowed input key for profile -> 400
+    assert.equal(
+      (await call({ repo: ALLOWED_REPO, profile: "hosted-worker-tests", ref: "main", inputs: { extra: "x" } }, "tp-bad-3")).status,
+      400,
+    );
+    // Shell metacharacters in ref -> 400
+    assert.equal(
+      (await call({ repo: ALLOWED_REPO, profile: "hosted-worker-tests", ref: "main;rm -rf /" }, "tp-bad-4")).status,
+      400,
+    );
+    // Conflicting workflow_id -> 400
+    assert.equal(
+      (await call({ repo: ALLOWED_REPO, profile: "hosted-worker-tests", workflow_id: "mcpx-worker-tests.yml", ref: "main" }, "tp-bad-5")).status,
+      400,
+    );
+
+    // Valid profile dispatch returning honest matched run/job IDs & head_sha
+    gh.dispatchWorkflow = async (repo, input) => ({
+      dispatched: true,
+      repo,
+      workflowId: input.workflowId,
+      ref: input.ref,
+      runId: 987654,
+      runUrl: `https://github.com/${repo}/actions/runs/987654`,
+      jobIds: [111, 222],
+      headSha: "c".repeat(40),
+      matchStatus: "matched",
+    });
+    const matchedRes = await call(
+      { repo: ALLOWED_REPO, profile: "hosted-worker-tests", ref: "main", inputs: { filter: "mcp-tools" } },
+      "tp-ok-matched",
+    );
+    assert.equal(matchedRes.status, 200);
+    const matchedBody = (await matchedRes.json()) as {
+      freshness: { head_sha: string | null };
+      data: { profile: string; run_id: number | null; job_ids: number[]; head_sha: string | null; run_pending: boolean };
+    };
+    assert.equal(matchedBody.data.profile, "hosted-worker-tests");
+    assert.equal(matchedBody.data.run_id, 987654);
+    assert.deepEqual(matchedBody.data.job_ids, [111, 222]);
+    assert.equal(matchedBody.data.head_sha, "c".repeat(40));
+    assert.equal(matchedBody.freshness.head_sha, "c".repeat(40));
+    assert.equal(matchedBody.data.run_pending, false);
+
+    // Pending dispatch never fabricates runId
+    gh.dispatchWorkflow = async (repo, input) => ({
+      dispatched: true,
+      repo,
+      workflowId: input.workflowId,
+      ref: input.ref,
+      runId: null,
+      runUrl: null,
+      jobIds: [],
+      headSha: null,
+      matchStatus: "pending",
+    });
+    const pendingRes = await call({ repo: ALLOWED_REPO, profile: "hosted-worker-tests", ref: "main" }, "tp-ok-pending");
+    assert.equal(pendingRes.status, 200);
+    const pendingBody = (await pendingRes.json()) as {
+      data: { run_id: number | null; job_ids: number[]; head_sha: string | null; run_pending: boolean };
+    };
+    assert.equal(pendingBody.data.run_id, null);
+    assert.deepEqual(pendingBody.data.job_ids, []);
+    assert.equal(pendingBody.data.head_sha, null);
+    assert.equal(pendingBody.data.run_pending, true);
+  }),
+);
