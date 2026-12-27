@@ -60,10 +60,10 @@ OKM  = HKDF-Expand(PRK, info, OKM_SIZE)
 
 ### 3.1 Object Identifiers (IANA Assignments)
 
-| Registry | Decimal | Description | OID | Reference |
-| --- | --- | --- | --- | --- |
-| SMI Security for S/MIME Module Identifier (`1.2.840.113549.1.9.16.0`) | `80` | `id-mod-CMS-CEK-HKDF-SHA256-2023` | `1.2.840.113549.1.9.16.0.80` | RFC 9709 |
-| SMI Security for S/MIME Algorithms (`1.2.840.113549.1.9.16.3`) | `31` | `id-alg-cek-hkdf-sha256` | `1.2.840.113549.1.9.16.3.31` | RFC 9709 |
+| Registry                                                              | Decimal | Description                       | OID                          | Reference |
+| --------------------------------------------------------------------- | ------- | --------------------------------- | ---------------------------- | --------- |
+| SMI Security for S/MIME Module Identifier (`1.2.840.113549.1.9.16.0`) | `80`    | `id-mod-CMS-CEK-HKDF-SHA256-2023` | `1.2.840.113549.1.9.16.0.80` | RFC 9709  |
+| SMI Security for S/MIME Algorithms (`1.2.840.113549.1.9.16.3`)        | `31`    | `id-alg-cek-hkdf-sha256`          | `1.2.840.113549.1.9.16.3.31` | RFC 9709  |
 
 ### 3.2 ASN.1 Module (Appendix A, RFC 5911 Conventions)
 

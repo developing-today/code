@@ -83,11 +83,7 @@ import {
 } from "./collector/events-source.ts";
 
 import { handleMcpxClientAdmin, isMcpxClientAdminPath } from "./mcpx-client-admin.ts";
-import {
-  handleMcpxBootstrapMint,
-  MCPX_BOOTSTRAP_MINT_PATH,
-  type McpxBootstrapBinding,
-} from "./mcpx-bootstrap-mint.ts";
+import { handleMcpxBootstrapMint, MCPX_BOOTSTRAP_MINT_PATH, type McpxBootstrapBinding } from "./mcpx-bootstrap-mint.ts";
 import { configuredMcpxRegistry, PM_MCPX_ORIGIN, type McpxPmConfiguration } from "./mcpx-client-configuration.ts";
 import { MCPX_CLIENT_PAGE, renderMcpxClientPage } from "./mcpx-client-ui.ts";
 

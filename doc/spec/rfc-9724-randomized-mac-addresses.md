@@ -31,6 +31,7 @@ RFC 9724 surveys the privacy motivation, IEEE 802 and IETF standardization lands
 ## 3. IETF IPv6 and DHCP Privacy Coordination
 
 Randomizing the L2 MAC address alone is insufficient if L3 or DHCP identifiers remain static or correlate across rotations:
+
 - **SLAAC / IPv6 IIDs**: RFC 4862 originally derived Interface Identifiers (IIDs) from EUI-64 MAC addresses. RFC 8064 deprecated MAC-derived IIDs in favor of **RFC 7217** (stable, semantically opaque per-network IIDs) alongside **RFC 8981** (temporary randomized IIDs).
 - **DHCPv6 Link-Layer and SLAP**: RFC 8947 defines DHCPv6 link-layer address assignment; RFC 8948 defines SLAP quadrant selection options.
 - **DHCP Anonymity Profiles**: RFC 7844 specifies minimizing identifying DHCP options and synchronizing L2 MAC, IPv6/IPv4 address, and DHCP client identifier / DUID evolution.
@@ -39,18 +40,19 @@ Randomizing the L2 MAC address alone is insufficient if L3 or DHCP identifiers r
 
 RFC 9724 defines six canonical policies governing MAC address scope and rotation lifetime:
 
-| Acronym | Policy Name | Scope and Persistence |
-| --- | --- | --- |
-| **PVOM** | Per-Vendor OUI MAC | Factory-burned globally unique OUI address (`b1 = 0`). |
-| **PDGM** | Per-Device Generated MAC | Locally administered address generated once on first boot and persisted across reboots/networks. |
-| **PBGM** | Per-Boot Generated MAC | Locally administered address regenerated on each device boot (non-persistent). |
-| **PNGM** | Per-Network Generated MAC | Locally administered address derived/stored per SSID or network profile. |
-| **PPGM** | Per-Period Generated MAC | Locally administered address rotated periodically (e.g., every 12--24 hours); requires reconnect, IEEE 802.1X re-authentication, and fresh DUID/lease. |
-| **PSGM** | Per-Session Generated MAC | Locally administered address rotated per connection session (e.g., captive portal or VPN session). |
+| Acronym  | Policy Name               | Scope and Persistence                                                                                                                                  |
+| -------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **PVOM** | Per-Vendor OUI MAC        | Factory-burned globally unique OUI address (`b1 = 0`).                                                                                                 |
+| **PDGM** | Per-Device Generated MAC  | Locally administered address generated once on first boot and persisted across reboots/networks.                                                       |
+| **PBGM** | Per-Boot Generated MAC    | Locally administered address regenerated on each device boot (non-persistent).                                                                         |
+| **PNGM** | Per-Network Generated MAC | Locally administered address derived/stored per SSID or network profile.                                                                               |
+| **PPGM** | Per-Period Generated MAC  | Locally administered address rotated periodically (e.g., every 12--24 hours); requires reconnect, IEEE 802.1X re-authentication, and fresh DUID/lease. |
+| **PSGM** | Per-Session Generated MAC | Locally administered address rotated per connection session (e.g., captive portal or VPN session).                                                     |
 
 ## 5. Section 7 -- OS Implementation Practices
 
 Summary of baseline OS behaviors documented in Tables 1 and 2 of RFC 9724 (tracked dynamically on the IETF MADINAS wiki):
+
 - **Android (10+)**: Default PNGM (SSID-bound) that persists across forgetting/re-adding a network; Android 12+ adds non-persistent randomization (re-randomizing after idle/reconnect) for Wi-Fi Suggestion API networks and open non-captive networks.
 - **iOS (14+)**: Default per-network randomization (BSSID/network-bound) that resets when a network is forgotten or after extended non-use.
 - **Windows 10**: Supports both PNGM (per-network) and daily PPGM (24-hour rotation).

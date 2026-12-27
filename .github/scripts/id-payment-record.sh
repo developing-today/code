@@ -26,7 +26,7 @@ post_inventory() {
   sent=1
 }
 if [[ $SIMULATION == failure ]]; then
-  jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and length == 40 and test("^[a-f0-9]{40}$"))' <<< "$REVISIONS" >/dev/null
+  jq -e 'type == "array" and length > 0 and all(.[]; type == "string" and length == 40 and test("^[a-f0-9]{40}$"))' <<<"$REVISIONS" >/dev/null
   inventory=''
   sent=0
   while IFS= read -r sha; do
@@ -42,9 +42,9 @@ if [[ $SIMULATION == failure ]]; then
     fi
     if [[ -n $pending ]]; then
       inventory+="$pending"$'\n'
-      if (( ${#inventory} >= 48000 )); then post_inventory; fi
+      if ((${#inventory} >= 48000)); then post_inventory; fi
     fi
-  done < <(jq -r '.[]' <<< "$REVISIONS")
+  done < <(jq -r '.[]' <<<"$REVISIONS")
   if [[ -n $inventory || $sent == 0 ]]; then post_inventory; fi
 fi
 
@@ -56,10 +56,10 @@ link_fix() {
   [[ $GITHUB_EVENT_NAME == workflow_dispatch && -z ${PAYMENT_FUZZ_SIGNIFICANT_WIP:-} &&
     $FAILURE =~ ^[a-f0-9]{64}$ && $FIX_PR =~ ^[1-9][0-9]*$ ]] || return 1
   details=$(gh pr view "$FIX_PR" --json number,baseRefName,state) || return 1
-  jq -e --arg number "$FIX_PR" '.baseRefName=="main" and (.number|tostring)==$number' <<< "$details" >/dev/null || return 1
+  jq -e --arg number "$FIX_PR" '.baseRefName=="main" and (.number|tostring)==$number' <<<"$details" >/dev/null || return 1
   if [[ $FIXED == true ]]; then
     [[ $SIMULATION == success && $(git rev-parse HEAD) == "$GITHUB_SHA" ]] || return 1
-    jq -e '.state=="MERGED"' <<< "$details" >/dev/null || return 1
+    jq -e '.state=="MERGED"' <<<"$details" >/dev/null || return 1
     args+=(--fixed)
   fi
   node "$dir/promote.mjs" --link "$FAILURE" "$FIX_PR" "${args[@]}" || return 1

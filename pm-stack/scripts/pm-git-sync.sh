@@ -190,7 +190,10 @@ filter_status() {
   while IFS= read -r line; do
     p="${line:3}"
     case "$p" in
-    '"'*) p="${p#\"}"; p="${p%\"}" ;;
+    '"'*)
+      p="${p#\"}"
+      p="${p%\"}"
+      ;;
     esac
     p="${p%/}"
     in_worktree "$p" || printf '%s\n' "$line"

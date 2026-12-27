@@ -39,17 +39,17 @@ RFC 9713 does not define interoperability rules between BPv6 and BPv7 when both 
 
 Within the IANA "Bundle Protocol" registry group, the "Bundle Administrative Record Types" registry is extended with a leftmost **Bundle Protocol Version** column while keeping registration procedures unchanged:
 
-| Bundle Protocol Version | Value | Description | Reference |
-| --- | --- | --- | --- |
-| `6,7` | `0` | Reserved | RFC 7116, RFC 9713 |
-| `6,7` | `1` | Bundle status report | RFC 5050, RFC 9171 |
-| `6` | `2` | Custody signal | RFC 5050 |
-| *(none)* | `3` | Unassigned | -- |
-| `6` | `4` | Aggregate Custody Signal | CCSDS 734.2-B-1 (Annex D) |
-| *(none)* | `5 - 15` | Unassigned | -- |
-| `7` | `16 - 64383` | Unassigned | -- |
-| `7` | `64384 - 64511` | Reserved for Experimental Use | RFC 9713 |
-| `7` | `64512 - 65535` | Reserved for Private Use | RFC 9713 |
+| Bundle Protocol Version | Value           | Description                   | Reference                 |
+| ----------------------- | --------------- | ----------------------------- | ------------------------- |
+| `6,7`                   | `0`             | Reserved                      | RFC 7116, RFC 9713        |
+| `6,7`                   | `1`             | Bundle status report          | RFC 5050, RFC 9171        |
+| `6`                     | `2`             | Custody signal                | RFC 5050                  |
+| _(none)_                | `3`             | Unassigned                    | --                        |
+| `6`                     | `4`             | Aggregate Custody Signal      | CCSDS 734.2-B-1 (Annex D) |
+| _(none)_                | `5 - 15`        | Unassigned                    | --                        |
+| `7`                     | `16 - 64383`    | Unassigned                    | --                        |
+| `7`                     | `64384 - 64511` | Reserved for Experimental Use | RFC 9713                  |
+| `7`                     | `64512 - 65535` | Reserved for Private Use      | RFC 9713                  |
 
 ### 3.1 Implementation Invariants
 

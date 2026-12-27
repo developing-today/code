@@ -7,7 +7,7 @@
 
 ## 1. Executive Summary
 
-While credential formats ([W3C VC 2.0](./w3c-verifiable-credentials-20-2025-2026-data-integrity-11-bbs-unlinkable-proofs-bitstring-status-list-pq-cryptosuites-and-vc-jose-cose-vs-sd-jwt-and-ucan-for-id-2026.md), [IETF SD-JWT VC](./sd-jwt-rfc9901-sd-cwt-and-did-webvh-10-to-20-alpha-2025-2026-selective-disclosure-verifiable-history-and-witnesses-vs-did-plc-and-ucan-for-id-and-launchpad-2026.md), ISO 18013-5 mdoc) define *what* a signed claim looks like, real-world adoption historically stalled at the **wallet-to-verifier transport layer**: fragile custom URI schemes (`openid4vp://`), QR-code phishing/relay attacks, and incompatible query languages.
+While credential formats ([W3C VC 2.0](./w3c-verifiable-credentials-20-2025-2026-data-integrity-11-bbs-unlinkable-proofs-bitstring-status-list-pq-cryptosuites-and-vc-jose-cose-vs-sd-jwt-and-ucan-for-id-2026.md), [IETF SD-JWT VC](./sd-jwt-rfc9901-sd-cwt-and-did-webvh-10-to-20-alpha-2025-2026-selective-disclosure-verifiable-history-and-witnesses-vs-did-plc-and-ucan-for-id-and-launchpad-2026.md), ISO 18013-5 mdoc) define _what_ a signed claim looks like, real-world adoption historically stalled at the **wallet-to-verifier transport layer**: fragile custom URI schemes (`openid4vp://`), QR-code phishing/relay attacks, and incompatible query languages.
 
 Between July 2025 and December 2026, three coordinated standardization milestones closed that gap:
 
@@ -19,25 +19,27 @@ Between July 2025 and December 2026, three coordinated standardization milestone
 
 ## 2. Standards Timeline & Specification Stack (2025–2026)
 
-| Date | Milestone | Key Normative Change | Primary Source |
-| :--- | :--- | :--- | :--- |
-| 2025-07-09 | **OpenID4VP 1.0 Final** | `vp_token` response type, DCQL + Claims Path Pointer, `direct_post` / `direct_post.jwt`, Client Identifier Prefixes, Appendix A (DC API) | [`openid.net/specs/openid-4-verifiable-presentations-1_0.html`](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html) |
-| 2025-09-16 | **OpenID4VCI 1.0 Final** | OAuth-protected issuance API: Auth Code & Pre-Authorized Code flows, Nonce, Batch & Deferred Credential endpoints, Wallet/Key Attestation | [`openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html`](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html) |
-| 2025-11 | **W3C TPAC DC API Pivot** | Removed open protocol registry from W3C DC API in favor of fixed spec-named protocols (`OpenID4VP`, `OpenID4VCI`, `ISO 18013-7 Annex C`) | [`docs.igrant.io/docs/openID4vc-dcapi-overview/`](https://docs.igrant.io/docs/openID4vc-dcapi-overview/) |
-| 2025-12 | **HAIP 1.0 Final** | High-assurance security baseline (98% Nov 2025 interop pass rate): FAPI 2.0, DPoP, mandatory DCQL, ephemeral ECDH-ES JWE, `dc_api.jwt` | [`openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html`](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html) |
-| 2026-02-26 | **OIDF Self-Certification Launch** | Initial OpenID4VP 1.0 + OpenID4VCI 1.0 + HAIP 1.0 self-certification rollout | [`openid.net` Feb 2026 launch](https://openid.net/openid-for-verifiable-credential-self-certification-to-launch-feb-2026/) |
-| 2026-08-07 | **Full Conformance Suites Complete** | OpenID4VP + HAIP and OpenID4VCI + HAIP conformance suites finalized and open for self-certification | [`openid.net` Aug 7, 2026](https://openid.net/openid4vp-and-openid4vci-conformance-tests-are-complete-and-open-for-self-certification/) |
-| 2026-12-04 | **W3C Digital Credentials WD** | Recommendation-track Working Draft covering both presentation and issuance mediation, privacy guardrails, and proximity checks | [`w3.org/TR/digital-credentials/`](https://www.w3.org/TR/digital-credentials/) |
+| Date       | Milestone                            | Key Normative Change                                                                                                                      | Primary Source                                                                                                                                                       |
+| :--------- | :----------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2025-07-09 | **OpenID4VP 1.0 Final**              | `vp_token` response type, DCQL + Claims Path Pointer, `direct_post` / `direct_post.jwt`, Client Identifier Prefixes, Appendix A (DC API)  | [`openid.net/specs/openid-4-verifiable-presentations-1_0.html`](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html)                                 |
+| 2025-09-16 | **OpenID4VCI 1.0 Final**             | OAuth-protected issuance API: Auth Code & Pre-Authorized Code flows, Nonce, Batch & Deferred Credential endpoints, Wallet/Key Attestation | [`openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html`](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)                     |
+| 2025-11    | **W3C TPAC DC API Pivot**            | Removed open protocol registry from W3C DC API in favor of fixed spec-named protocols (`OpenID4VP`, `OpenID4VCI`, `ISO 18013-7 Annex C`)  | [`docs.igrant.io/docs/openID4vc-dcapi-overview/`](https://docs.igrant.io/docs/openID4vc-dcapi-overview/)                                                             |
+| 2025-12    | **HAIP 1.0 Final**                   | High-assurance security baseline (98% Nov 2025 interop pass rate): FAPI 2.0, DPoP, mandatory DCQL, ephemeral ECDH-ES JWE, `dc_api.jwt`    | [`openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html`](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html) |
+| 2026-02-26 | **OIDF Self-Certification Launch**   | Initial OpenID4VP 1.0 + OpenID4VCI 1.0 + HAIP 1.0 self-certification rollout                                                              | [`openid.net` Feb 2026 launch](https://openid.net/openid-for-verifiable-credential-self-certification-to-launch-feb-2026/)                                           |
+| 2026-08-07 | **Full Conformance Suites Complete** | OpenID4VP + HAIP and OpenID4VCI + HAIP conformance suites finalized and open for self-certification                                       | [`openid.net` Aug 7, 2026](https://openid.net/openid4vp-and-openid4vci-conformance-tests-are-complete-and-open-for-self-certification/)                              |
+| 2026-12-04 | **W3C Digital Credentials WD**       | Recommendation-track Working Draft covering both presentation and issuance mediation, privacy guardrails, and proximity checks            | [`w3.org/TR/digital-credentials/`](https://www.w3.org/TR/digital-credentials/)                                                                                       |
 
 ## 3. Protocol Architecture & HAIP 1.0 Security Requirements
 
 ### 3.1 OpenID4VP 1.0 & DCQL
+
 OpenID4VP 1.0 layers verifiable presentation directly onto OAuth 2.0 (`RFC 6749`) via a new `response_type=vp_token`, allowing a verifier to request one or more credentials (potentially in mixed formats — W3C VCDM, ISO mdoc, and IETF SD-JWT VC) in a single transaction, optionally combined with OAuth access token issuance or `SIOPv2` ([OpenID4VP 1.0](https://openid.net/specs/openid-4-verifiable-presentations-1_0.html)).
 
 - **DCQL (Digital Credentials Query Language)**: Replaces verbose JSON-Schema Presentation Exchange definitions with compact credential queries, credential-set alternatives, `trusted_authorities` filters (such as X.509 Authority Key Identifier `aki` lists bridging ISO mDL VICAL and ETSI Trusted Lists), and **Claims Path Pointers** that address JSON claims or ISO mdoc namespaces cleanly.
 - **Transport modes**: Supports same-device HTTPS redirects, cross-device `direct_post` / encrypted `direct_post.jwt` HTTP POST responses (avoiding URL length limits), and **Appendix A** native browser mediation via `dc_api.jwt`.
 
 ### 3.2 OpenID4VCI 1.0 Issuance Lifecycle
+
 OpenID4VCI 1.0 standardizes wallet-to-issuer credential provisioning over OAuth 2.0 ([OpenID4VCI 1.0](https://openid.net/specs/openid-4-verifiable-credential-issuance-1_0.html)):
 
 - **Flows**: Supports both **Authorization Code Flow** (mandatory under HAIP 1.0) and **Pre-Authorized Code Flow** (with transaction-code phishing protections).
@@ -45,6 +47,7 @@ OpenID4VCI 1.0 standardizes wallet-to-issuer credential provisioning over OAuth 
 - **Cryptographic holder binding**: Binds issued credentials to hardware-backed wallet keys (e.g., Android StrongBox / Keystore or WebAuthn keys) with optional Wallet Attestation and Key Attestation.
 
 ### 3.3 HAIP 1.0 Mandatory Security Floor
+
 Because OpenID4VP and OpenID4VCI are extensible frameworks, **HAIP 1.0** locks down the exact cryptographic profile required for high-assurance interoperability ([HAIP 1.0](https://openid.net/specs/openid4vc-high-assurance-interoperability-profile-1_0.html)):
 
 1. **Credential format floor**: Must support **IETF SD-JWT VC** and/or **ISO mdoc**.
@@ -54,11 +57,11 @@ Because OpenID4VP and OpenID4VCI are extensible frameworks, **HAIP 1.0** locks d
 
 ## 4. Browser, Android & iOS Mediation Asymmetry (Late 2026)
 
-| Platform / Runtime | Supported DC API Protocols | Wallet / Provider Model | Native App Verifier Support | Practical Impact for `id` & `launchpad` |
-| :--- | :--- | :--- | :--- | :--- |
-| **Chrome (Android & Desktop)** | **OpenID4VP** + `org-iso-mdoc` | Open **Android Credential Manager** chooser (any installed wallet app can register) | **Yes** — native Android `DigitalCredential` API (no browser needed) | `id` on Android can act as both a **registered wallet provider** and a **native OpenID4VP verifier** |
-| **Safari (iOS, iPadOS, macOS)** | **`org-iso-mdoc` only** (ISO 18013-7 Annex C) | Apple-controlled credential set; no open third-party provider chooser exposed to web | **No** — web/WebKit only (native apps can provide, not verify without web view) | `launchpad` web verifiers cannot send one uniform DC API payload; must branch per platform or fall back to cross-device QR + `direct_post.jwt` |
-| **W3C DC API Spec (Dec 2026 WD)** | Fixed set: `OpenID4VP`, `OpenID4VCI`, `ISO 18013-7 Annex C` | Platform-mediated picker; hides wallet/credential availability until user consents | Delegated to OS platform APIs | Eliminates custom-scheme hijacking and silent wallet fingerprinting |
+| Platform / Runtime                | Supported DC API Protocols                                  | Wallet / Provider Model                                                              | Native App Verifier Support                                                     | Practical Impact for `id` & `launchpad`                                                                                                        |
+| :-------------------------------- | :---------------------------------------------------------- | :----------------------------------------------------------------------------------- | :------------------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Chrome (Android & Desktop)**    | **OpenID4VP** + `org-iso-mdoc`                              | Open **Android Credential Manager** chooser (any installed wallet app can register)  | **Yes** — native Android `DigitalCredential` API (no browser needed)            | `id` on Android can act as both a **registered wallet provider** and a **native OpenID4VP verifier**                                           |
+| **Safari (iOS, iPadOS, macOS)**   | **`org-iso-mdoc` only** (ISO 18013-7 Annex C)               | Apple-controlled credential set; no open third-party provider chooser exposed to web | **No** — web/WebKit only (native apps can provide, not verify without web view) | `launchpad` web verifiers cannot send one uniform DC API payload; must branch per platform or fall back to cross-device QR + `direct_post.jwt` |
+| **W3C DC API Spec (Dec 2026 WD)** | Fixed set: `OpenID4VP`, `OpenID4VCI`, `ISO 18013-7 Annex C` | Platform-mediated picker; hides wallet/credential availability until user consents   | Delegated to OS platform APIs                                                   | Eliminates custom-scheme hijacking and silent wallet fingerprinting                                                                            |
 
 Sources: [W3C Digital Credentials WD](https://www.w3.org/TR/digital-credentials/), [iGrant.io DC API Overview](https://docs.igrant.io/docs/openID4vc-dcapi-overview/), [Chrome I/O 2026 Web Identity](https://developer.chrome.com/blog/io26-web-identity).
 

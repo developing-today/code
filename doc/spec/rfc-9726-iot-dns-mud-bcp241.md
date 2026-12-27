@@ -26,7 +26,7 @@ RFC 9726 (BCP 241) provides operational best current practices for how IoT devic
    - Hard-coding IPv4/IPv6 literals breaks NAT64/DNS64 (RFC 6146 / RFC 6147), disables TLS Server Name Indication (SNI, RFC 6066) and virtual multi-tenancy, and forces MUD file updates whenever cloud/CDN endpoints renumber.
 2. **Section 4.2 -- Non-Deterministic Third-Party CDN / Cloud DNS Names**:
    - Pointing devices directly at generic third-party CDN or cloud names whose A/AAAA answers vary per query causes MUD controller and device caches to diverge.
-   - *Mitigation*: Use a manufacturer-controlled CNAME or publish the complete, bounded set of authoritative server IPs.
+   - _Mitigation_: Use a manufacturer-controlled CNAME or publish the complete, bounded set of authoritative server IPs.
 3. **Section 4.3 -- Overly Generic Shared URLs**:
    - Hosting unrelated services or multiple vendors under a single shared bucket/host domain (differentiated only by HTTPS URL path) defeats MUD, because L3/L4 MUD firewalls cannot inspect or filter encrypted HTTPS paths.
 4. **Appendix A -- Why Real-Time Reverse DNS (`PTR`) Fails**:

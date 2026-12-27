@@ -37,14 +37,14 @@ The AS responds with `Content-Type: application/token-introspection+jwt` and a J
 
 ## 4. Client and Authorization Server Metadata (Sections 6, 7)
 
-| Scope | Metadata Parameter | Default / Semantics |
-| :--- | :--- | :--- |
-| Client (RFC 7591) | `introspection_signed_response_alg` | Optional JWS `alg` (RFC 7518) for signing responses; defaults to `RS256` if omitted |
-| Client (RFC 7591) | `introspection_encrypted_response_alg` | Optional JWE `alg` for content key encryption; no encryption if omitted; if combined with signing, produces a Nested JWT (sign then encrypt) |
-| Client (RFC 7591) | `introspection_encrypted_response_enc` | Optional JWE `enc` for content encryption; defaults to `A128CBC-HS256` if omitted; MUST NOT be set without `introspection_encrypted_response_alg` |
-| AS Metadata (RFC 8414) | `introspection_signing_alg_values_supported` | Optional JSON array of supported JWS `alg` values |
-| AS Metadata (RFC 8414) | `introspection_encryption_alg_values_supported` | Optional JSON array of supported JWE `alg` values |
-| AS Metadata (RFC 8414) | `introspection_encryption_enc_values_supported` | Optional JSON array of supported JWE `enc` values |
+| Scope                  | Metadata Parameter                              | Default / Semantics                                                                                                                               |
+| :--------------------- | :---------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Client (RFC 7591)      | `introspection_signed_response_alg`             | Optional JWS `alg` (RFC 7518) for signing responses; defaults to `RS256` if omitted                                                               |
+| Client (RFC 7591)      | `introspection_encrypted_response_alg`          | Optional JWE `alg` for content key encryption; no encryption if omitted; if combined with signing, produces a Nested JWT (sign then encrypt)      |
+| Client (RFC 7591)      | `introspection_encrypted_response_enc`          | Optional JWE `enc` for content encryption; defaults to `A128CBC-HS256` if omitted; MUST NOT be set without `introspection_encrypted_response_alg` |
+| AS Metadata (RFC 8414) | `introspection_signing_alg_values_supported`    | Optional JSON array of supported JWS `alg` values                                                                                                 |
+| AS Metadata (RFC 8414) | `introspection_encryption_alg_values_supported` | Optional JSON array of supported JWE `alg` values                                                                                                 |
+| AS Metadata (RFC 8414) | `introspection_encryption_enc_values_supported` | Optional JSON array of supported JWE `enc` values                                                                                                 |
 
 ## 5. Security, Privacy, and IANA Considerations (Sections 8-10)
 

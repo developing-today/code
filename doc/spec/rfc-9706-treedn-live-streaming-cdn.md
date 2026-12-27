@@ -20,9 +20,9 @@ Live streaming to mass audiences (e.g., 4K/8K sports, Augmented Reality, real-ti
 - **Strict Latency Sensitivity**: Playout buffers cannot absorb 1-2 minute delays; live sports and interactive experiences tolerate only seconds (often well below the traditional 5-10 second broadcast delay).
 - **Step-Function Join Rates**: Millions of viewers tune in simultaneously rather than following smooth prime-time curves, causing severe bandwidth spikes for unicast CDNs.
 - **Overcoming Historic Multicast Barriers (Section 5)**:
-  - *All or Nothing*: Eliminated by AMT/LISP overlays tunneling across unicast-only hops.
-  - *Too Complex*: Eliminated by using SSM-only routing (no shared trees, no network-layer source discovery).
-  - *Chicken and Egg*: Eliminated because any Internet host with an AMT Gateway can immediately receive multicast streams through an AMT Relay.
+  - _All or Nothing_: Eliminated by AMT/LISP overlays tunneling across unicast-only hops.
+  - _Too Complex_: Eliminated by using SSM-only routing (no shared trees, no network-layer source discovery).
+  - _Chicken and Egg_: Eliminated because any Internet host with an AMT Gateway can immediately receive multicast streams through an AMT Relay.
 
 ## 2. TreeDN Architecture (Section 6)
 
@@ -52,13 +52,13 @@ TreeDN divides delivery into two interoperable domains:
 
 Because SSM is unidirectional UDP-based one-to-many delivery, applications pair TreeDN with complementary transport mechanisms:
 
-| Requirement | TreeDN / Multicast Approach |
-| :--- | :--- |
-| Bidirectional Control, Telemetry, Ad Insertion, Key Delivery (Section 9.1) | Separate out-of-band unicast streams using standard unicast congestion control and authentication |
-| Packet Loss Recovery & Reliability (Section 9.2) | Forward Error Correction (FEC; demonstrated recovery up to 5% loss / 400 ms outages in EUMETSAT) and NORM (RFC 5740) |
-| Adaptive Bitrate Streaming (Section 9.2) | Multi-channel layered distribution (RFC 8085 Section 4.1) where receivers join rate-matched `(S, G)` channels; DVB-MABR / MAUD architectures |
-| Congestion Control (Section 9.2) | TreeDN deployments MUST follow AMT congestion control guidelines (RFC 7450 Section 4.1.4.2); multicast apps SHOULD follow RFC 8085 Section 4.1 |
-| Authorization & Confidentiality (Section 9.3) | End-to-end payload encryption with out-of-band group key distribution (e.g., G-IKEv2, DVB-MABR, MAUD) so unauthorized receivers cannot decode streams |
+| Requirement                                                                | TreeDN / Multicast Approach                                                                                                                           |
+| :------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bidirectional Control, Telemetry, Ad Insertion, Key Delivery (Section 9.1) | Separate out-of-band unicast streams using standard unicast congestion control and authentication                                                     |
+| Packet Loss Recovery & Reliability (Section 9.2)                           | Forward Error Correction (FEC; demonstrated recovery up to 5% loss / 400 ms outages in EUMETSAT) and NORM (RFC 5740)                                  |
+| Adaptive Bitrate Streaming (Section 9.2)                                   | Multi-channel layered distribution (RFC 8085 Section 4.1) where receivers join rate-matched `(S, G)` channels; DVB-MABR / MAUD architectures          |
+| Congestion Control (Section 9.2)                                           | TreeDN deployments MUST follow AMT congestion control guidelines (RFC 7450 Section 4.1.4.2); multicast apps SHOULD follow RFC 8085 Section 4.1        |
+| Authorization & Confidentiality (Section 9.3)                              | End-to-end payload encryption with out-of-band group key distribution (e.g., G-IKEv2, DVB-MABR, MAUD) so unauthorized receivers cannot decode streams |
 
 ## 5. Production Deployments, Operations, Security, and IANA (Sections 10-13)
 

@@ -40,6 +40,7 @@ RFC 9719 defines an NMDA-compliant (RFC 8342) YANG 1.1 (RFC 7950) data model (`i
 The `ietf-rift` container under `/rt:routing/rt:control-plane-protocols/rt:control-plane-protocol` is organized into five functional areas:
 
 ### 3.1 Global Configuration and State (`global`)
+
 - Node identity (`system-id`), configured vs. derived `level`, `pod`, and hierarchy indicators (ToF / leaf / leaf-only / top-of-fabric flags).
 - Multicast and UDP transport defaults:
   - `rx-lie-multicast-addr`: IPv4 default `224.0.0.121`, IPv6 default `ff02::a1f7`.
@@ -48,6 +49,7 @@ The `ietf-rift` container under `/rt:routing/rt:control-plane-protocols/rt:contr
 - Routing behavior: `algorithm-type` (`spf` or `all-path`), `overload` (`on-startup` or `immediate`), holddown/flooding timers, and global key-chain references when `tie-security` or `link-security` features are supported.
 
 ### 3.2 Interfaces and Neighbors (`interfaces`)
+
 - Per-interface configuration referencing `if:interface-ref`:
   - `rx-flood-port`: Default UDP port `915`.
   - `holdtime`: Default `3` seconds.
@@ -56,17 +58,20 @@ The `ietf-rift` container under `/rt:routing/rt:control-plane-protocols/rt:contr
 - Operational `neighbors` list per interface tracking neighbor `system-id`, `level`, `pod`, remote link ID, flood port, and LIE Finite State Machine (FSM) state (`one-way`, `two-way`, `three-way`, `multiple-neighbors-wait`).
 
 ### 3.3 Statistics (`statistics`)
+
 - `global`: Node-wide counters for adjacency transitions, TIE origination, and protocol errors.
 - `spf-statistics`: Separate North-SPF (`n-spf`) and South-SPF (`s-spf`) run counts, execution durations, and trigger reasons.
 - `interfaces` and `neighbors`: Per-interface and per-neighbor packet counters for LIE, TIE, TIDE (Topology Information Description Element), and TIRE (Topology Information Request Element) exchanges, including drops and security failures.
 
 ### 3.4 TIE Database (`database`)
+
 - `ties` list keyed by `(tie-direction-type, originator, tie-type, tie-number)`:
   - `node`: Node TIE carrying level, capabilities, overload flag, and neighbor link descriptors.
   - `prefixes`: Prefix TIE carrying IPv4/IPv6 reachability, metric, tags, `monotonic-clock`, and RFC 8505 `transaction-id` for mobility/disaggregation.
   - `key-value`: Key-Value TIE carrying opaque operational/telemetry metadata.
 
 ### 3.5 Notifications and RPC Actions
+
 - **Notification `error-set`**: Reports `tie-level-error` (mismatched level in received TIE) and `neighbor-error` (adjacency or protocol anomaly) with affected interface/neighbor context.
 - **Actions**:
   - `clear-neighbor`: Reset a specific neighbor adjacency.

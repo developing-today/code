@@ -10,7 +10,7 @@
 Between early 2025 and December 2026, Cloudflare's edge key-value and HTTP caching stack underwent three structural shifts that directly affect `launchpad`, `id`, and `fleet`:
 
 1. **Classic Workers KV backend redesign (Aug 2025) and Workers KV Instant powered by Quicksilver v2 (Oct 1, 2026 Private Beta):** Following the June 12, 2025 outage, Cloudflare re-architected Classic Workers KV's redundant storage backend to remove single points of failure. In October 2026, Cloudflare introduced **Workers KV Instant** (`"mode": "instant"`), backed by Quicksilver v2, delivering **sub-2ms p99 read latencies** (**100x faster p99 reads** than Classic KV with zero cold-read penalties) and **250ms global replication** across **300+ edge locations**. Its pricing and constraints invert Classic KV: reads are 60% cheaper (`$0.20 / million`), while writes/deletes/lists cost `$0.10 / operation` and storage costs `$100 / MB-month` under a strict **1 MB / 10,000-key** ceiling.
-2. **Workers vs. Cache Rules compatibility-flag trap (Apr–May 2025, documented May 2026):** While documented precedence is **Workers script settings > Cache Rules > Page Rules**, `caches.default.put()/match()` silently ignores *all* compatibility flags (including `cache_api_request_cf_overrides_cache_rules`) unless **`cache_api_compat_flags`** (default on compatibility date `>= 2025-04-19`) is also enabled. Workers pinned to older compatibility dates silently lose to Cache Rules.
+2. **Workers vs. Cache Rules compatibility-flag trap (Apr–May 2025, documented May 2026):** While documented precedence is **Workers script settings > Cache Rules > Page Rules**, `caches.default.put()/match()` silently ignores _all_ compatibility flags (including `cache_api_request_cf_overrides_cache_rules`) unless **`cache_api_compat_flags`** (default on compatibility date `>= 2025-04-19`) is also enabled. Workers pinned to older compatibility dates silently lose to Cache Rules.
 3. **Late-2026 Cache Reserve & Smart Tiered Cache changes (Sep–Dec 2026):** Smart Tiered Cache gained Load Balancing pool coordination (Jan 2025) and Generic Tiered Cache fallback for Anycast-masked origins (Aug 2025). On **September 28, 2026**, Cache Reserve purge requests switched from marking objects for revalidation to **forcing a hard cache miss**. On **December 22, 2026**, standalone Cache Reserve storage pricing rose from **`$0.015` to `$0.0185 / GB-month`** (aligning with the R2 Standard storage pricing shift), while Enterprise Origin Range Requests raised the default cacheable file size from `5 GB` to **`200 GB`**.
 
 For `launchpad` and `id`, **Workers KV Instant** is a natural fit for tiny, globally read, rarely mutated control-plane state (tenant routing maps, kill-switch feature flags, active JWKS sets) where sub-2ms p99 and 250ms propagation eliminate stale-edge windows—while **Classic Workers KV**, **R2 + Cache Reserve**, **D1**, **Durable Objects**, and **Valkey 9.2** remain strictly superior for write-heavy, large-payload, transactional, or relational workloads.
@@ -19,7 +19,7 @@ For `launchpad` and `id`, **Workers KV Instant** is a natural fit for tiny, glob
 
 ### 2.1 Classic Workers KV 2025–2026 Platform Updates
 
-- **Availability redesign (June–August 2025):** After the June 12, 2025 Workers KV incident, Cloudflare published its August 8, 2025 architecture redesign (*Redesigning Workers KV for increased availability and faster performance*), re-engineering KV's redundant backend storage layers to eliminate single points of failure and reduce tail read latency ([Cloudflare Workers KV Blog](https://blog.cloudflare.com/tag/cloudflare-workers-kv/)).
+- **Availability redesign (June–August 2025):** After the June 12, 2025 Workers KV incident, Cloudflare published its August 8, 2025 architecture redesign (_Redesigning Workers KV for increased availability and faster performance_), re-engineering KV's redundant backend storage layers to eliminate single points of failure and reduce tail read latency ([Cloudflare Workers KV Blog](https://blog.cloudflare.com/tag/cloudflare-workers-kv/)).
 - **Bulk REST API granular errors:** Bulk writes now return an `unsuccessful` array identifying specific keys that failed to persist across all storage backends, enabling targeted retries rather than blind full-batch replays ([Workers KV Release Notes](https://developers.cloudflare.com/kv/platform/release-notes/)).
 - **Analytics API migration:** The legacy KV Analytics REST API was shut down on **January 31, 2025**, replaced by the current KV Analytics API ([Workers KV Release Notes](https://developers.cloudflare.com/kv/platform/release-notes/)).
 - **Event Subscriptions (April 2026):** Workers KV can emit structured account events (such as `cf.kv.namespace.created`) directly into Cloudflare Queues for push Workers or HTTP pull consumers, simplifying audit trails and automated provisioning in `fleet` ([Workers KV Event Subscriptions](https://developers.cloudflare.com/kv/platform/event-subscriptions/)).
@@ -37,17 +37,18 @@ Announced October 1, 2026, **Workers KV Instant** runs on **Quicksilver v2**, Cl
 
 ### 2.3 Classic KV vs. KV Instant Pricing & Limits Comparison
 
-| Dimension | Classic Workers KV | Workers KV Instant (Quicksilver v2 Beta) | Operational Implication |
-| :--- | :--- | :--- | :--- |
-| **Read latency (p99)** | Cold-read penalty; edge-cached hot keys | **Sub-2ms p99** (100x faster p99, no cold reads) | Instant removes tail spikes on auth/routing |
-| **Global propagation** | Eventually consistent (up to ~60s) | **~250ms** across 300+ edge locations | Instant enables near-real-time kill switches |
-| **Reads (Class B)** | `$0.50 / million` | **`$0.20 / million`** (60% cheaper) | Instant wins on high-QPS read-only fan-out |
-| **Writes / Deletes / Lists (Class A)** | `$5.00 / million` | **`$0.10 / operation`** | 20,000x pricier per write; never use for churn |
-| **Storage** | `$0.50 / GB-month` | **`$100 / MB-month`** | Cap tightly; pack compact JSON/binary values |
-| **Namespace limits** | Large multi-GB namespaces, paginated `list()` | **1 MB total**, **10,000 keys**, **300 B key** | Partition by control-plane domain, not tenants |
-| **Metadata** | Supported (`getWithMetadata`) | **Not supported** (`null` / rejected) | Encode flags/versions inside the value payload |
+| Dimension                              | Classic Workers KV                            | Workers KV Instant (Quicksilver v2 Beta)         | Operational Implication                        |
+| :------------------------------------- | :-------------------------------------------- | :----------------------------------------------- | :--------------------------------------------- |
+| **Read latency (p99)**                 | Cold-read penalty; edge-cached hot keys       | **Sub-2ms p99** (100x faster p99, no cold reads) | Instant removes tail spikes on auth/routing    |
+| **Global propagation**                 | Eventually consistent (up to ~60s)            | **~250ms** across 300+ edge locations            | Instant enables near-real-time kill switches   |
+| **Reads (Class B)**                    | `$0.50 / million`                             | **`$0.20 / million`** (60% cheaper)              | Instant wins on high-QPS read-only fan-out     |
+| **Writes / Deletes / Lists (Class A)** | `$5.00 / million`                             | **`$0.10 / operation`**                          | 20,000x pricier per write; never use for churn |
+| **Storage**                            | `$0.50 / GB-month`                            | **`$100 / MB-month`**                            | Cap tightly; pack compact JSON/binary values   |
+| **Namespace limits**                   | Large multi-GB namespaces, paginated `list()` | **1 MB total**, **10,000 keys**, **300 B key**   | Partition by control-plane domain, not tenants |
+| **Metadata**                           | Supported (`getWithMetadata`)                 | **Not supported** (`null` / rejected)            | Encode flags/versions inside the value payload |
 
 **Cost break-even check for `launchpad` / `id`:** Suppose a `launchpad` edge router serves **500 million reads/month** of a **200 KB** tenant-routing & feature-flag map updated **100 times/month**:
+
 - **Workers KV Instant:** `500 * $0.20 = $100.00` (reads) + `100 * $0.10 = $10.00` (writes) + `0.2 * $100 = $20.00` (storage) = **`$130.00 / month`**, with sub-2ms p99 reads and 250ms global rollout.
 - **Classic Workers KV:** `500 * $0.50 = $250.00` (reads) + negligible writes/storage = **`~$250.00 / month`**, with 60s propagation lag and cold-read spikes.
 - Conversely, if writes climb to **10,000/month** (e.g., per-user session writes), KV Instant write costs explode to **`$1,000 / month`** (`10,000 * $0.10`), making Instant strictly unsuitable for mutable user/session data.
@@ -60,7 +61,7 @@ Cloudflare documents the effective precedence order as **Workers script settings
 
 - **`request_cf_overrides_cache_rules`** (added April 4, 2025): Required for `fetch(req, { cf: { cacheTtl, cacheEverything, ... } })` to override matching Cache Rules.
 - **`cache_api_request_cf_overrides_cache_rules`** (default on compatibility date `>= 2025-05-19`): Required for `caches.default.put()` / `caches.default.match()` requests carrying `cf` options to override Cache Rules.
-- **`cache_api_compat_flags`** (default on compatibility date `>= 2025-04-19`): **Critical gotcha.** Without `cache_api_compat_flags` enabled, the Cache API silently ignores *every* compatibility flag—even if `cache_api_request_cf_overrides_cache_rules` is explicitly listed in `compatibility_flags`. In that state, Cache Rules silently override Worker-supplied TTLs and cache keys with no runtime error.
+- **`cache_api_compat_flags`** (default on compatibility date `>= 2025-04-19`): **Critical gotcha.** Without `cache_api_compat_flags` enabled, the Cache API silently ignores _every_ compatibility flag—even if `cache_api_request_cf_overrides_cache_rules` is explicitly listed in `compatibility_flags`. In that state, Cache Rules silently override Worker-supplied TTLs and cache keys with no runtime error.
 
 **Actionable rule for `launchpad` Workers:** Pin `compatibility_date >= "2025-05-19"` across all Workers touching `fetch(..., { cf })` or `caches.default`, or explicitly enable both `cache_api_compat_flags` and `cache_api_request_cf_overrides_cache_rules` together.
 
@@ -73,15 +74,15 @@ Cloudflare documents the effective precedence order as **Workers script settings
 
 ## 4. Storage & Caching Selection Matrix for `launchpad`, `id`, and `fleet`
 
-| Workload Pattern | Recommended Primitive | Why It Wins | Avoid / Watch Out |
-| :--- | :--- | :--- | :--- |
-| **Global feature flags, tenant route tables, active JWKS (`< 1 MB`, rare writes, high QPS)** | **Workers KV Instant** | Sub-2ms p99, 250ms global propagation, `$0.20/M` reads | Never write per-user/per-request (`$0.10/op`); no metadata |
-| **Large read-heavy config blobs / static SSR fragments (`> 1 MB`, tolerance for ~60s staleness)** | **Classic Workers KV** | `$0.50/GB-month`, `$5/M` writes, metadata & paginated `list()` | Account for cold-read tail latency & 60s eventual consistency |
-| **HTTP responses, immutable assets, Nix narinfo / cacheable origin responses** | **Cache API + Smart Tiered Cache (+ Cache Reserve)** | Zero per-GB KV cost; pool-aware upper tier; `$0.0185/GB-month` reserve | Pin `compatibility_date >= 2025-05-19`; expect hard misses on Sep 2026+ Reserve purges |
-| **Immutable large objects, Nix binary cache `.nar` blobs, Iceberg tables** | **Cloudflare R2** | Zero egress, local uploads, 100 Gbps tier, Data Catalog | Compare Cache Reserve `$0.0185/GB-month` vs. direct R2 + Smart Tiered Cache |
-| **Strongly consistent per-tenant / per-room state & counters** | **Durable Objects (SQLite)** | Single-threaded serializability, co-located SQLite storage | Single-location writer; pair with KV Instant for global read-only config |
-| **Relational SQL with global read replicas & sequential consistency** | **Cloudflare D1 (Sessions API) / Turso** | SQL joins, indexes, bookmark-based read-your-writes | Higher read latency than KV Instant for tiny hot routing tables |
-| **High-churn mutable cache, rate-limit counters, pub/sub, sorted sets in `fleet` clusters** | **Valkey 9.2** | Sub-ms in-cluster mutations, zero per-op cloud write fees, forkless BGSAVE | Self-managed cluster topology; keep edge read-only projections in KV/Cache |
+| Workload Pattern                                                                                  | Recommended Primitive                                | Why It Wins                                                                | Avoid / Watch Out                                                                      |
+| :------------------------------------------------------------------------------------------------ | :--------------------------------------------------- | :------------------------------------------------------------------------- | :------------------------------------------------------------------------------------- |
+| **Global feature flags, tenant route tables, active JWKS (`< 1 MB`, rare writes, high QPS)**      | **Workers KV Instant**                               | Sub-2ms p99, 250ms global propagation, `$0.20/M` reads                     | Never write per-user/per-request (`$0.10/op`); no metadata                             |
+| **Large read-heavy config blobs / static SSR fragments (`> 1 MB`, tolerance for ~60s staleness)** | **Classic Workers KV**                               | `$0.50/GB-month`, `$5/M` writes, metadata & paginated `list()`             | Account for cold-read tail latency & 60s eventual consistency                          |
+| **HTTP responses, immutable assets, Nix narinfo / cacheable origin responses**                    | **Cache API + Smart Tiered Cache (+ Cache Reserve)** | Zero per-GB KV cost; pool-aware upper tier; `$0.0185/GB-month` reserve     | Pin `compatibility_date >= 2025-05-19`; expect hard misses on Sep 2026+ Reserve purges |
+| **Immutable large objects, Nix binary cache `.nar` blobs, Iceberg tables**                        | **Cloudflare R2**                                    | Zero egress, local uploads, 100 Gbps tier, Data Catalog                    | Compare Cache Reserve `$0.0185/GB-month` vs. direct R2 + Smart Tiered Cache            |
+| **Strongly consistent per-tenant / per-room state & counters**                                    | **Durable Objects (SQLite)**                         | Single-threaded serializability, co-located SQLite storage                 | Single-location writer; pair with KV Instant for global read-only config               |
+| **Relational SQL with global read replicas & sequential consistency**                             | **Cloudflare D1 (Sessions API) / Turso**             | SQL joins, indexes, bookmark-based read-your-writes                        | Higher read latency than KV Instant for tiny hot routing tables                        |
+| **High-churn mutable cache, rate-limit counters, pub/sub, sorted sets in `fleet` clusters**       | **Valkey 9.2**                                       | Sub-ms in-cluster mutations, zero per-op cloud write fees, forkless BGSAVE | Self-managed cluster topology; keep edge read-only projections in KV/Cache             |
 
 ## 5. Architecture Guidance for `launchpad`, `id`, and `fleet`
 

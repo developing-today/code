@@ -20,22 +20,24 @@ RFC 9720 defines the terminology, lifecycle, reissue policy, and archiving requi
 
 RFC 9720 replaces "canonical format" with four distinct terms and updates institutional references from "RFC Editor" to the **RFC Production Center (RPC)**:
 
-| Term | Definition |
-| --- | --- |
-| **Definitive format** | The authoritative markup format for RFCs: **RFCXML** (formerly known as xml2rfc v3, RFC 7991). |
-| **Definitive version** | A published RFC encoded in the definitive format (RFCXML). |
-| **Publication format** | A reader-facing rendered format derived from the definitive version: **HTML**, **plain text**, and **PDF**. |
-| **Publication version** | A published RFC rendered in one of the publication formats. |
+| Term                    | Definition                                                                                                  |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Definitive format**   | The authoritative markup format for RFCs: **RFCXML** (formerly known as xml2rfc v3, RFC 7991).              |
+| **Definitive version**  | A published RFC encoded in the definitive format (RFCXML).                                                  |
+| **Publication format**  | A reader-facing rendered format derived from the definitive version: **HTML**, **plain text**, and **PDF**. |
+| **Publication version** | A published RFC rendered in one of the publication formats.                                                 |
 
 ## 3. Updates to RFC 9280
 
 RFC 9720 modifies the RFC Editor Model (RFC 9280) in two sections:
+
 - **Section 7.6 (Immutability and Reissue)**: Updated to state that once published, RFCs may be reissued, but the semantic content of publication versions shall be preserved to the greatest extent possible.
 - **Section 7.8 (Consistency -- New)**: Added to state that RFCs are copyedited, formatted, and then published, and that they may be reissued to maintain a consistent presentation across the series.
 
 ## 4. Definitive Version Requirements (RFCXML)
 
 The first RFC published under the v3 XML format was RFC 8651 (October 2019). A definitive version in RFCXML MUST satisfy self-containment and archival hygiene rules:
+
 - **Self-contained**: All external inputs (such as XML entities, includes, and external references) are expanded inline prior to publication.
 - **Embedded Graphics and Characters**: May include SVG 1.2 RFC diagrams (RFC 7996) and UTF-8 non-ASCII characters (RFC 7997).
 - **Forbidden Constructs**:
