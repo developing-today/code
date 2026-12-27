@@ -22,6 +22,8 @@ export function launchDialog(surface) {
       return node;
     }
     add(dialog, "h2", model.reason === "first" ? "App permissions" :
+      model.reason === "expired" ? "Permission grant expired" :
+      model.reason === "withdrawn" ? "Previous access withdrawn" :
       model.reason === "changed" ? "Permissions changed" : "Review permissions again");
     add(dialog, "p", "App " + model.app + " · Publisher " + model.publisher);
     add(dialog, "small", "Verified build " + model.buildSha256);
