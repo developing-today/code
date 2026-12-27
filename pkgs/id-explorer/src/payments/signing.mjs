@@ -149,11 +149,13 @@ const extraFields = {
   issuance: [],
   "purchase-issuance": ["purchase_id", "policy_id", "method"],
   transfer: ["fee", "proposal"],
+  "marketplace-order": ["fee", "order_id", "listing_id"],
   grant: ["fee", "path", "purpose"],
   charge: ["fee", "path", "purpose"],
-  hold: ["hold_id", "custodian", "conditions", "expires", "on_expiry", "path"],
-  refund: ["hold_id", "rationale"],
-  release: ["hold_id", "rationale"],
+  conversion: ["hold_id", "purchase_id", "issuance", "exchange_id", "target_unit", "rationale"],
+  hold: ["hold_id", "order_id", "listing_id", "minted", "purchase_id", "issuance", "exchange_id", "custodian", "conditions", "expires", "on_expiry", "path"],
+  refund: ["hold_id", "rationale", "order_id", "listing_id", "fee"],
+  release: ["hold_id", "rationale", "order_id", "listing_id", "fee"],
   freeze: ["rationale"],
   revocation: ["rationale", "freeze_id", "purchase_id", "issuance"],
   reversal: ["reversal_of", "rationale"],
@@ -222,6 +224,7 @@ export async function verifyParties(proposal, policy, now) {
       case "freeze":
       case "revocation":
       case "reversal":
+      case "conversion":
       case "refund":
       case "release":
         // The escrow policy engine (#32540) attests the condition decision.
@@ -230,6 +233,13 @@ export async function verifyParties(proposal, policy, now) {
           capability_id === policy.operator_capability && !policy.revoked_grants?.includes(capability_id) &&
           (identifier(op.rationale) || (op.kind === "revocation" && op.rationale === undefined)), "operator-only");
         if (op.kind === "revocation") requireLedger(policy.revocation === "operator", "revocation-disabled");
+        break;
+      case "marketplace-order":
+        // Acceptance names the seller on the signed order. The buyer must
+        // separately approve the full, order-specific payment intent.
+        requireLedger(mode === "direct" && principal === op.from && intent.caller === principal &&
+          live(policy, op.to) && !Object.hasOwn(policy.apps ?? {}, op.to) &&
+          capability_id === undefined && intent.ops.length === 1, "bad-market-party");
         break;
       case "transfer":
         requireLedger(policy.transferable !== false, "non-transferable");

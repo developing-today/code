@@ -401,8 +401,8 @@ serves no authoritative snapshot.
 
 - `src/event.ts` + `src/ed25519.ts` — the signed event as
   `chain.rs::decode` verifies it (canonical CBOR via
-  `hosted-primitives/src/canonical-cbor.ts`, Ed25519 over the signing
-  bytes, BLAKE3 operation IDs via `hosted-primitives/src/blake3.ts`),
+  `pkgs/hosted-primitives/src/canonical-cbor.ts`, Ed25519 over the signing
+  bytes, BLAKE3 operation IDs via `pkgs/hosted-primitives/src/blake3.ts`),
   and a signer for clients/tests.
 - `src/bridge-store.ts` — native ingest semantics (accept /
   duplicate / fork / waiting / frozen, the release drain, fork

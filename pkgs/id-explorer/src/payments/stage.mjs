@@ -11,7 +11,7 @@ const system = ["issuance", "fees", "escrow", "revoked"];
 const transactionId = id => typeof id === "string" && /^content\/raw-blake3-256\.[0-9a-f]{64}$/.test(id);
 const MAX = (1n << 128n) - 1n;
 export const OP_KINDS = Object.freeze([
-  "issuance", "purchase-issuance", "transfer", "charge", "grant", "hold", "release", "refund",
+  "issuance", "purchase-issuance", "conversion", "marketplace-order", "transfer", "charge", "grant", "hold", "release", "refund",
   "reversal", "revocation", "freeze",
 ]);
 export const RECORDING_KINDS = Object.freeze([...OP_KINDS, "fee"]);
@@ -92,7 +92,19 @@ export function stage(ops, view, now, fees = { bps: 0, flat: "0" }, tx_id) {
       instrument(op, { to, amount: op.amount, ...(frozen_by ? { freeze_id: frozen_by } : {}) });
       continue;
     }
-    requireLedger(publicKey(to), "bad-destination");
+    if (kind === "conversion") {
+      const hold = findHold(hold_id);
+      requireLedger(hold?.state === "open" && from === hold.owner && to === "revoked" &&
+        hold.custodian === "escrow" && hold.remaining === op.amount && now < hold.expires &&
+        transactionId(op.purchase_id) && transactionId(op.issuance) && transactionId(op.exchange_id) &&
+        hold.conditions === "id.fx/v1/" + op.exchange_id && hold.purchase_id === op.purchase_id &&
+        hold.issuance === op.issuance && identifier(op.target_unit), "bad-conversion");
+      post("escrow", "held", -amount, kind);
+      post("revoked", "available", amount, kind);
+      holds.set(hold_id, { ...hold, remaining: "0", state: "closed" });
+      continue;
+    }
+    requireLedger(publicKey(to) || (kind === "refund" && to === "issuance"), "bad-destination");
     switch (kind) {
       case "purchase-issuance":
       case "issuance":
@@ -100,6 +112,7 @@ export function stage(ops, view, now, fees = { bps: 0, flat: "0" }, tx_id) {
         post(from, "available", -amount, kind);
         post(to, "available", amount, kind);
         break;
+      case "marketplace-order":
       case "transfer":
       case "charge":
       case "grant": {
@@ -126,9 +139,17 @@ export function stage(ops, view, now, fees = { bps: 0, flat: "0" }, tx_id) {
         // explicitly names the pool. A hold credits exactly one of them.
         const custodian = op.custodian === undefined ? from : op.custodian;
         requireLedger(custodian === from || custodian === "escrow", "bad-custodian");
+        if (op.minted !== undefined) {
+          const mint = ops[0];
+          requireLedger(op.minted === true && ops.length === 2 && mint.kind === "issuance" &&
+            mint.to === from && mint.amount === op.amount && custodian === "escrow", "bad-mint-reservation");
+        }
         post(from, "available", -amount, kind);
         post(custodian, "held", amount, kind);
         holds.set(hold_id, { hold_id, owner: from, beneficiary: to, custodian, conditions, expires,
+          ...(op.minted && { minted: true }),
+          ...(op.order_id && { order_id: op.order_id }),
+          ...(op.exchange_id && { purchase_id: op.purchase_id, issuance: op.issuance }),
           on_expiry, remaining: op.amount, amount: op.amount, state: "open" });
         break;
       }
@@ -136,13 +157,20 @@ export function stage(ops, view, now, fees = { bps: 0, flat: "0" }, tx_id) {
       case "refund": {
         const hold = findHold(hold_id);
         requireLedger(hold && hold.state === "open", "unknown-hold");
-        requireLedger(from === hold.owner && to === (kind === "release" ? hold.beneficiary : hold.owner),
+        requireLedger(from === hold.owner && to === (kind === "release" ? hold.beneficiary : hold.minted ? "issuance" : hold.owner),
           "hold-party-mismatch");
         const left = BigInt(hold.remaining) - amount;
         requireLedger(left >= 0n, "overdrawn-hold");
-        if (now >= hold.expires) requireLedger(kind === hold.on_expiry && left === 0n, "hold-expired");
+        // Market admission replays the signed deadlines and any decision
+        // in the same commit. Generic holds have only their outer default.
+        requireLedger(op.order_id === hold.order_id, "hold-order-mismatch");
+        if (!hold.order_id && now >= hold.expires)
+          requireLedger(kind === hold.on_expiry && left === 0n, "hold-expired");
+        const fee = amountOf(op.fee ?? "0", true);
+        requireLedger(fee <= amount && (!fee || (kind === "release" && hold.order_id)), "bad-escrow-fee");
         post(hold.custodian, "held", -amount, kind);
-        post(to, "available", amount, kind);
+        post(to, "available", amount - fee, kind);
+        if (kind === "release" && hold.order_id) post("fees", "available", fee, "fee");
         holds.set(hold_id, { ...hold, remaining: String(left), state: left ? "open" : "closed" });
         break;
       }

@@ -74,7 +74,7 @@ function compensate(from, to, previous) {
   merge(to, take(from, rest));
 }
 
-async function verifyPrefix({ unit, operator, authority, checkpoint, journal, resolve }) {
+export async function verifyPrefix({ unit, operator, authority, checkpoint, journal, resolve }) {
   const { record, signature, binding } = checkpoint;
   const name = "u-" + operator + "/ledger/" + commitment("unit", unit).split(".").at(-1) + "/" + record.count;
   check(record.unit === unit && record.operator === operator && record.authority === authority &&
@@ -104,7 +104,7 @@ async function verifyPrefix({ unit, operator, authority, checkpoint, journal, re
   return settled;
 }
 
-async function checkedRecord({ unit, operator, authority, resolve, lookup, journal }, event, objects) {
+export async function checkedRecord({ unit, operator, authority, resolve, lookup, journal }, event, objects) {
   const { tx_id } = event.record;
   const current = structuredClone(await lookup(unit, tx_id));
   const object = objects.get(current?.recording);
@@ -205,17 +205,37 @@ function replay(unit, trueUnit, entitlements, exchange, treasury) {
         const custodian = postings[pos]?.account;
         check(custodian === from || custodian === "escrow");
         line(custodian, amount, "held");
-        holds.set(hold_id, { from, to, custodian, parts: take(wallet(from), amount) });
+        let origin;
+        if (purchase_id !== undefined) {
+          origin = purchases.get(purchase_id);
+          check(origin && origin.recording === leg.issuance && custodian === "escrow" &&
+            graphId(leg.exchange_id) && !exchanges.has(leg.exchange_id));
+          // Reserve the exchange ID even if the hold is later refunded.
+          exchanges.add(leg.exchange_id);
+        }
+        holds.set(hold_id, { from, to, custodian, parts: take(wallet(from), amount, origin),
+          origin, holder: leg.from, exchange_id: leg.exchange_id, released: new Map() });
       } else if (kind === "release" || kind === "refund") {
         const hold = holds.get(hold_id);
         check(hold);
+        if (hold.origin) check(kind === "refund" && amount === sum(hold.parts) &&
+          from === hold.holder && to === hold.holder);
         await address(from, hold.from);
         to = await address(to, postings[pos + 1]?.account);
         await address(kind === "release" ? hold.to : hold.from, to);
         line(hold.custodian, -amount, "held");
-        line(to, amount);
+        const cost = amountOf(leg.fee ?? "0", true);
+        check(cost <= amount && (!cost || (kind === "release" && graphId(leg.order_id))));
+        line(to, amount - cost);
+        if (kind === "release" && graphId(leg.order_id)) line("fees", cost, "available", "fee");
         const delivered = take(hold.parts, amount);
-        if (kind === "release") await capture(delivered);
+        if (kind === "release") {
+          // A grant earned by the final milestone depends on every
+          // purchase used in this order, including earlier fee shares.
+          merge(hold.released, delivered);
+          await capture(leg.order_id ? hold.released : delivered);
+          merge(wallet("fees"), take(delivered, cost));
+        }
         merge(wallet(to), delivered);
       } else if (kind === "reversal") {
         const sale = sales.get(leg.reversal_of);
@@ -235,16 +255,26 @@ function replay(unit, trueUnit, entitlements, exchange, treasury) {
         compensate(wallet(from), wallet(to), sale.paid);
         compensate(wallet("fees"), wallet(to), sale.costs);
       } else if (kind === "conversion" || kind === "revocation") {
-        from = await address(from, postings[pos]?.account);
         check(to === "revoked");
-        line(from, -amount);
-        line(to, amount);
         const origin = purchases.get(purchase_id);
         if (kind === "conversion" || purchase_id !== undefined || leg.issuance !== undefined)
           check(origin && origin.recording === leg.issuance);
-        const moving = take(wallet(from), amount, origin);
+        let moving;
+        if (kind === "conversion" && hold_id !== undefined) {
+          const hold = holds.get(hold_id);
+          check(legs.length === 1 && hold?.origin === origin && hold.holder === from &&
+            hold.exchange_id === leg.exchange_id && hold.custodian === "escrow" && sum(hold.parts) === amount);
+          line("escrow", -amount, "held");
+          moving = take(hold.parts, amount, origin);
+        } else {
+          if (kind === "conversion") check(!exchanges.has(leg.exchange_id));
+          from = await address(from, postings[pos]?.account);
+          line(from, -amount);
+          moving = take(wallet(from), amount, origin);
+        }
+        line(to, amount);
         if (kind === "conversion") {
-          check(leg.target_unit === trueUnit && graphId(leg.exchange_id) && !exchanges.has(leg.exchange_id) &&
+          check(leg.target_unit === trueUnit && graphId(leg.exchange_id) &&
             await exchange({ ...context, purchase_id, amount: leg.amount }) === true);
           exchanges.add(leg.exchange_id);
           merge(exchanged, moving);
@@ -321,3 +351,7 @@ export async function issuanceTrace(options) {
   traces.add(result);
   return result;
 }
+
+// Unbranded replay arithmetic for historical escrow audits. Only the
+// signed-prefix verifier above can produce a trace used for admission.
+export { replay as createIssuanceReplay };

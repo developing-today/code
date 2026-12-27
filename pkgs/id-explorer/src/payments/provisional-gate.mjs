@@ -42,7 +42,7 @@ export function checkProvisionalCall(env, unit, policy, op, intent) {
   confirm(service.commerce, op, intent);
 }
 
-export function provisionalAdmission(ledger, policy, intent) {
+export function provisionalAdmission(ledger, policy, intent, ticket, market) {
   const { env, unit } = ledger;
   let plan, trustedIndex;
   const validate = () => {
@@ -52,9 +52,21 @@ export function provisionalAdmission(ledger, policy, intent) {
         op.purchase_id !== undefined || op.issuance !== undefined));
       return;
     }
+    if (market) {
+      check(intent.ops.length === 1 && (market.escrow || intent.ops[0].kind === "marketplace-order") && market.current());
+      acceptProvisional(service.policy, { kind: "purchase", to: market.record.seller, purpose: market.record.purpose });
+      return;
+    }
+    // Only an authenticated internal exchange ticket can enter here.
+    // The live host has already matched both parties and the exact
+    // purchase at prepare, or an irrevocable signed decision on delivery.
+    if (ticket?.converting) {
+      check(intent.ops.length === 1 && ["hold", "refund", "conversion"].includes(intent.ops[0].kind));
+      return;
+    }
     if (intent.ops.some(op => op.kind === "revocation")) {
       const result = reversalPlan(ledger, policy, intent, service);
-      check(!trustedIndex || trustedIndex === service.trace);
+      check(!trustedIndex || (trustedIndex === service.trace && plan.reversal_at === result.reversal_at));
       trustedIndex = service.trace;
       plan = result;
       return;
