@@ -871,6 +871,12 @@ fn solve_inner(
     }
 }
 
+// The vertical and horizontal passes through this function use a
+// symmetric h_/v_ naming convention throughout (v_side_sum /
+// h_side_sum, center_v_w / center_h_w, v_weights / h_weights); the
+// similarity is the point — each pair is the same computation on the
+// other axis.
+#[allow(clippy::similar_names)]
 fn solve_side_panel(
     sides: &[SideSpec],
     center: &LayoutNode,
@@ -1713,6 +1719,11 @@ pub enum SessionStatus {
     Foreground,
     /// Running live in the background (page switched or minimized).
     Background,
+    /// The part's world faulted (design #21484): the slot, rect and
+    /// lease are kept, the host draws a placeholder, and the session
+    /// stays `Faulted` until an explicit restart. Introspection
+    /// reports it at the same tier it would have if live.
+    Faulted,
     /// Detached from any layout slot while kept alive in `SessionPool`.
     Detached,
     /// Permanently terminated; never exposed in foreground or background lists.
@@ -1859,7 +1870,10 @@ pub fn filter_sessions_for_tier(
             let requester_page = self_raw.map_or("default", |s| s.page_id.as_str());
             let slots = sessions
                 .iter()
-                .filter(|s| s.status == SessionStatus::Foreground && s.page_id == requester_page)
+                .filter(|s| {
+                    matches!(s.status, SessionStatus::Foreground | SessionStatus::Faulted)
+                        && s.page_id == requester_page
+                })
                 .map(|s| s.to_redacted(false))
                 .collect();
             IntrospectionView {
@@ -1874,10 +1888,9 @@ pub fn filter_sessions_for_tier(
         }
         IntrospectionTier::Pages => {
             let mut pages: BTreeMap<String, Vec<RedactedSessionInfo>> = BTreeMap::new();
-            for s in sessions
-                .iter()
-                .filter(|s| s.status == SessionStatus::Foreground)
-            {
+            for s in sessions.iter().filter(|s| {
+                matches!(s.status, SessionStatus::Foreground | SessionStatus::Faulted)
+            }) {
                 pages
                     .entry(s.page_id.clone())
                     .or_default()
@@ -1903,7 +1916,7 @@ pub fn filter_sessions_for_tier(
                 }
                 let info = s.to_redacted(true);
                 match s.status {
-                    SessionStatus::Foreground => {
+                    SessionStatus::Foreground | SessionStatus::Faulted => {
                         pages
                             .entry(s.page_id.clone())
                             .or_default()

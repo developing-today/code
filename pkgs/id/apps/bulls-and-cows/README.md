@@ -54,7 +54,7 @@ Ratings: `MIRACLE` (1 guess), `MASTERMIND` (2+ under par), `ON PAR`, `SOLID` (wi
 
 ## Platforms and build
 
-`app.toml` declares `id = "bulls-and-cows"` (`version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/bulls-and-cows"`) and supports `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/bulls-and-cows-web.wasm"`. `game/Game.roc` emits `wants = |_m| "{\"v\":1,\"subscribe\":[],\"requests\":[]}"` and contains 59 inline `expect` tests.
+`app.toml` declares `id = "bulls-and-cows"` (`name = "Bulls and Cows"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program] kind = "roc-world"`, `source = "program/"`, `[interfaces.web] mode = "adapter"`, `route = "/bulls-and-cows"`) and supports `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` with `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `wasm_bundle = "web/bulls-and-cows-web.wasm"`. `game/Game.roc:744` emits `wants = |_m| "{}"` and `game/Game.roc` contains 59 inline `expect` tests.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -64,3 +64,27 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`, 8-field record at `game/Game.roc:72`) targeting the Wasm32
+  8-callback Plaza ABI v1 (`plaza_*`, v1) specified in
+  [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`, bundle `web/bulls-and-cows-web.wasm`) targeting the Web Wasm
+  ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Inspect.stdio(Game.program)` via `id-midway-kit`) targeting the native
+  `x64musl` 3-callback stdio platform (`roc_init`, `roc_update`, `roc_view`),
+  driven by [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **Capabilities (`wants`)**: `game/Game.roc:744` returns `"{}"` (no live host
+  subscriptions or requests), matching `purity = "pure"` and `permissions = []`
+  in `app.toml` under the host capability contract in
+  [`../../crates/id-caps/WANTS_PROTOCOL.md`](../../crates/id-caps/WANTS_PROTOCOL.md)
+  (59 inline `expect` checks in `game/Game.roc`).

@@ -1,13 +1,13 @@
 # The shared schema as a library
 
-`pm-stack/shared-schema/` is the shared-store contract layer of the PM stack. Components that write shared orchestration state to the Turso `fleet-platform` store do it under this package's contracts, in its transaction shape, under its guards. This chapter describes the package at the depth the surveys support: its parts, its writer, its consumers as named in code and docs, and the map that indexes the shared stores.
+`pm-stack/shared-schema/` is the shared-store contract layer of the PM stack. Components that write shared orchestration state to the Cloudflare D1 `fleet-platform` store via `d1-gateway` over Hrana/libSQL (formerly Turso) do it under this package's contracts, in its transaction shape, under its guards. This chapter describes the package at the depth the surveys support: its parts, its writer, its consumers as named in code and docs, and the map that indexes the shared stores.
 
 ## The parts
 
 The package directory carries:
 
 - `ORCHESTRATION.md` — the orchestration contract document for the package.
-- `orchestration-writer.py` — the writer for orchestration state to Turso `fleet-platform`. Its rule is one transaction per pass (#5005, #3142).
+- `orchestration-writer.py` — the writer for orchestration state to the Cloudflare D1 `fleet-platform` store via `d1-gateway` (`scripts/fleet_turso.py`, formerly Turso). Its rule is one transaction per pass (#5005, #3142).
 - `migrations/` — the schema migrations for the shared stores the package covers.
 - `ainventory-turso-guards.sql` — guard SQL for the Turso inventory surface, under the file's own name as surveyed.
 - Migration and orchestration tests, shipped with the package.
@@ -31,7 +31,7 @@ The orchestration state this writer carries is the same state the dashboard acti
 Consumers named in the surveys:
 
 - The orchestration pass itself, writing to `fleet-platform` through the writer.
-- The aggregator, as the reader of the shared stores: the aggregator's projections join orchestration state with its other sources, and its quota-check helper (`pm-stack/quota-check/turso-mirror-read.py`, #6828) reads the `fleet-platform` and `fleet-mirror` stores per database over the libsql HTTP API, with per-database tokens fetched by name. That helper is explicitly not the Turso CLI's org token route.
+- The aggregator, as the reader of the shared stores: the aggregator's projections join orchestration state with its other sources, and its quota-check helper (`pm-stack/quota-check/turso-mirror-read.py`, #6828) reads `fleet-platform` (via `d1-gateway`, backed by Cloudflare D1) and `fleet-mirror` (Turso) per database over the libsql HTTP API, with per-database tokens fetched by name. That helper is explicitly not the Turso CLI's org token route.
 - The decision-events pipeline, as a writer to the same store family: decision-set activity events land in `fleet-platform` in the `decision_set_events` table, through `aggregator/scripts/sync-decision-events.ts` and the decision-events Worker.
 
 The complete consumer list is UNVERIFIED from the surveys. The surveys name the writer, the store, and the readers above; they do not enumerate every script that imports the package or applies its migrations. Treat any consumer not named here as unconfirmed until its import or its store writes are read in code.

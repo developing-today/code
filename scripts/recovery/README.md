@@ -21,9 +21,9 @@ Apply only after verifying Turso-specific constraint/trigger behavior. Existing 
 ## Scheduled CI Verification
 
 The recovery pipeline test suites are run nightly by
-`.github/workflows/scripts-test.yml` (`scripts-test`, cron `17 7 * * *` — daily
+[`.github/workflows/scripts-test.yml`](../../.github/workflows/scripts-test.yml) (`scripts-test`, cron `17 7 * * *` — daily
 at 07:17 UTC, plus `workflow_dispatch`; catalogued in
-`doc/fleet-schedule-registry.md`):
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md), Surface 4):
 
 - **Run recovery import pipeline tests (#17718):** discovers and executes the
   9 `unittest` modules under `scripts/recovery/` (`test_exact_flags.py`,

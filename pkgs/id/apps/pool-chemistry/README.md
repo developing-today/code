@@ -19,23 +19,26 @@ A target at or below the current level reports `0.0 ppm` and `0 g` with no dose 
 
 Rounds derive deterministically from the program seed, level and round number, and different seeds deal different pools. Snapshots stay additive: the legacy calculator snapshot (empty, a `dose …` command, or a `ws1` workspace block) is written exactly as before, with Pool Rescue state appended as one extra `pool-rescue-v1` tab-separated line only when a run, level, best score, seed, quit state, or carried hint debt/count needs remembering. While a round is unresolved the exact dose is masked out of that line, so a snapshot taken after a wrong guess is not a free oracle (legacy lines that still carry it restore with it masked). Legacy snapshots without the line restore exactly as they always did, and forged or unreachable challenge lines — a score, best score, or last award above the reachable maximum for the cleared count, rounds played, and level (seven clears at level 1 can pay at most 1300, not the 2100 a loose per-round cap would accept), a free hint, cleared rounds that do not fit inside the rounds played, feedback that does not match the phase or last guess, or a last exact dose the seed/level/round would not produce — are rejected rather than restored into a broken or inflated run.
 
-## Platforms and manifest
+## Host ABI & Platform Contracts
 
-Declared in `app.toml` (`id = "pool-chemistry"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, web adapter route `/pool-chemistry`):
+Declared in [`app.toml`](app.toml) and verified against `core/App.roc` and the platform adapters:
 
+- **Identity & genres:** `id = "pool-chemistry"`, `name = "Pool Chemistry Calculator"`, `version = "0.1.0"`, `primary_genre = "calculator"`, `genres = ["calculator", "everyday-tool"]`
+- **Program & web adapter:** `[program]` (`kind = "roc-world"`, `source = "program/"`), `[interfaces.web]` (`mode = "adapter"`, `route = "/pool-chemistry"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
-- **Surface & bundle:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pool-chemistry-web.wasm"`
-- **Purity, permissions & tests:** `purity = "pure"`, `permissions = []` (`core/App.roc` implements `wants = |_model| "{}"` and defines 58 inline `expect` checks)
+- **Surface & input:** `default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/pool-chemistry-web.wasm"`
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:36`; 58 inline `expect` checks)
+- **Adapter bindings:** `program/main.roc` and `web/main.roc` export `App.program`; `stdio/main.roc` exports `App.stdio_program`
 
 ## Checks
 
-Run these commands in the pinned ID build environment on a Fleet runner, starting in this app's directory.
+From the repository root, through Fleet:
 
 ```sh
-roc test core/main.roc
-bash program/build.sh
-bash web/build.sh
-bash stdio/build.sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/pool-chemistry/core/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/pool-chemistry/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pool-chemistry/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/pool-chemistry/stdio/build.sh
 ```
 
 ## Workspace commands

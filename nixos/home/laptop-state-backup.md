@@ -69,8 +69,9 @@ daily restic `laptop-state-backup` set; `pmp_links` continues to be exported
 daily by `pm-dashboard-backup` (`nixos/home/laptop-backups.nix`). Since #13474,
 `projector.db` is backed up weekly by the backup-mesh class-E leg
 `laptop-db-backup-pm-projector.timer` (`OnCalendar=Sun *-*-* 05:40:00`,
-`RandomizedDelaySec=30m`) into the Turso home `laptop-backup-pm-projector` (see
-`infra/laptop-db-backup/README.md`).
+`RandomizedDelaySec=30m`, `Persistent=true`, `TimeoutStartSec=2h`) into the
+Turso home `laptop-backup-pm-projector` (see `infra/laptop-db-backup/README.md`
+and the [fleet schedule registry](../../doc/fleet-schedule-registry.md)).
 
 ## Scope discipline
 

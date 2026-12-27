@@ -12,7 +12,10 @@
  *   node run_vm_bench.mjs [options]
  *
  * Options:
- *   --workload <id|all>        Builtin workload ("chip8-micro-js", "wasm4-micro-wasm", or "all")
+ *   --workload <id|all>        Builtin workload ("chip8-micro-js", "wasm4-micro-wasm", or "all");
+ *                              or a host-bridge workload backed by the real Game.roc VM
+ *                              ("chip8-roc-host", "superchip-roc-host", "xochip-roc-host";
+ *                              needs the chip8-stdio binary, see host-bridge.mjs)
  *   --adapter <path>           External Contract #3 adapter module exporting createAdapter(options)
  *   --frames <int>             Warm frames per repetition (default: 120, integer >= 1)
  *   --reps <int>               Repetitions per workload (default: 3, integer >= 1)
@@ -37,6 +40,11 @@ import {
   sha256Hex,
   summarizeIterations,
 } from "./workloads.mjs";
+import {
+  HOST_BRIDGE_WORKLOAD_IDS,
+  HostBridgeUnavailableError,
+  getHostBridgeWorkloads,
+} from "./host-bridge.mjs";
 
 export const VALID_TIERS = new Set([
   "browser-wasm",
@@ -320,10 +328,18 @@ export async function runBenchmarkSuite(opts) {
     if (opts.workload === "all") {
       workloads = builtins;
     } else {
-      const match = builtins.find((w) => w.id === opts.workload);
+      let match = builtins.find((w) => w.id === opts.workload);
+      if (!match && HOST_BRIDGE_WORKLOAD_IDS.includes(opts.workload)) {
+        try {
+          match = (await getHostBridgeWorkloads()).find((w) => w.id === opts.workload);
+        } catch (err) {
+          if (err instanceof HostBridgeUnavailableError) throw new UsageError(err.message);
+          throw err;
+        }
+      }
       if (!match) {
         throw new UsageError(
-          `unknown --workload ${JSON.stringify(opts.workload)} (available: ${builtins.map((w) => w.id).join(", ")}, all)`,
+          `unknown --workload ${JSON.stringify(opts.workload)} (available: ${[...builtins.map((w) => w.id), ...HOST_BRIDGE_WORKLOAD_IDS].join(", ")}, all)`,
         );
       }
       workloads = [match];

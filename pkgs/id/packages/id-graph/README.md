@@ -11,9 +11,15 @@ Run with the repository-pinned Roc compiler on Fleet:
 
     roc test pkgs/id/packages/id-graph/tests/package.roc
 
-The fixture imports the package and checks typed decoded rows, invalid row
-inputs, and the deliberate distinction between removal and reset. It sends
-no requests and does not test a live graph.
+The fixture (`tests/package.roc`) currently exports only `[Consumer]`
+(`tests/Consumer.roc`, 66 `expect` assertions), which imports the package and
+checks typed decoded rows, invalid row inputs, and the deliberate distinction
+between removal and reset. It sends no requests and does not test a live graph.
+Three additional on-disk test modules — `tests/BackupManifest0400z.roc` (3
+`expect` assertions), `tests/GraphBoundary1629z.roc` (7 `expect` assertions),
+and `tests/RunGraph0808z.roc` (5 `expect` assertions) — are present under
+`tests/` but are not yet exported by `tests/package.roc`, so `roc test` does
+not execute them until they are wired into `tests/package.roc`.
 
 Build a typed query with `Graph.query(descriptor, decode_row)` and decode
 frames with `Graph.decode_delta`, `Graph.decode_batch`, or
@@ -132,3 +138,7 @@ the format that `crates/id-core/src/idbundle_v2.rs` verifies.
   `local-node`, created at 0, with no stores or worlds and the app as its one
   instance. Pass entries sorted by name.
 - `Backup.digest(backup_id, instances, entries)` is its `manifest_digest`.
+
+## Scheduled CI coverage
+
+Scheduled validation for `id-graph` and the `pkgs/id` workspace is tracked in the [Fleet Schedule Registry](../../../../doc/fleet-schedule-registry.md) and runs via [`.github/workflows/id-check.yml`](../../../../.github/workflows/id-check.yml) (`id`, daily at `08:41 UTC` via `41 8 * * *`, plus `workflow_dispatch`, with `10`–`360` minute per-job timeouts).

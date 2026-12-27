@@ -95,6 +95,7 @@ pub struct WireEdge {
     pub disputed: bool,
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde `skip_serializing_if` fixes this signature - see #30153
 fn is_false(value: &bool) -> bool {
     !value
 }
@@ -466,6 +467,7 @@ fn path_of(result: &PathResult) -> WireResponse {
 }
 
 /// Builds the core request a wire request names.
+#[allow(clippy::map_err_ignore)] // intentional discard - see #30150
 fn core_request(request: &WireRequest) -> Result<Request, WireResponse> {
     let mut core = Request::new(
         NodeId::new(request.target.clone()),

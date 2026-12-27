@@ -127,6 +127,7 @@ journalctl --user -u meta-quota-export.service
 ```sh
 node --test pm-stack/meta-exporter/meta-quota-export.test.mjs
 ```
+
 ## Schedule Registry & Nightly CI
 
 - **Laptop timer (Surface 2b):** `meta-quota-export.timer` (`OnCalendar=*:0/15`,

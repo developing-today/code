@@ -38,12 +38,12 @@
 
 ## Operational Decision Matrix for `fleet`
 
-| Pattern | Control-Plane Primitive | When to Use on `fleet` | Key Caveat / Limit |
-| :--- | :--- | :--- | :--- |
-| Multi-tenant GPU quotas & borrowing | **Kueue** (`ClusterQueue`, `LocalQueue`, `ResourceFlavor`) | All shared GPU/batch workloads across `fleet` namespaces | Must run Kueue `1.2+` for default DRA extended-resource quota accounting |
-| Atomic all-or-nothing gang placement | **`PodGroup` (`scheduling.k8s.io/v1beta1`)** + `disruptionMode: {all: {}}` | Distributed vLLM/ComfyUI/training gangs that stall if partially scheduled | Requires `v1.37+`; non-terminal Pods block `PodGroup` finalizer deletion |
-| Shared fabric / MIG / NVLink domain (>1 Pod) | **`PodGroup`-level `ResourceClaimTemplate`** (KEP-5729) | Multi-Pod workers sharing one logical device or fabric slice (>256 Pods supported) | Pod `resourceClaims` fields must exact-match `PodGroup`; topology placement awaits KEP-5732 |
-| Independent per-replica GPU or GPU+NIC pair | **Per-Pod `ResourceClaimTemplate`** | Stateless inference replicas or single-GPU CI runners | Subject to standard per-Pod claim lifecycle (1 claim per Pod) |
+| Pattern                                      | Control-Plane Primitive                                                    | When to Use on `fleet`                                                             | Key Caveat / Limit                                                                          |
+| :------------------------------------------- | :------------------------------------------------------------------------- | :--------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------ |
+| Multi-tenant GPU quotas & borrowing          | **Kueue** (`ClusterQueue`, `LocalQueue`, `ResourceFlavor`)                 | All shared GPU/batch workloads across `fleet` namespaces                           | Must run Kueue `1.2+` for default DRA extended-resource quota accounting                    |
+| Atomic all-or-nothing gang placement         | **`PodGroup` (`scheduling.k8s.io/v1beta1`)** + `disruptionMode: {all: {}}` | Distributed vLLM/ComfyUI/training gangs that stall if partially scheduled          | Requires `v1.37+`; non-terminal Pods block `PodGroup` finalizer deletion                    |
+| Shared fabric / MIG / NVLink domain (>1 Pod) | **`PodGroup`-level `ResourceClaimTemplate`** (KEP-5729)                    | Multi-Pod workers sharing one logical device or fabric slice (>256 Pods supported) | Pod `resourceClaims` fields must exact-match `PodGroup`; topology placement awaits KEP-5732 |
+| Independent per-replica GPU or GPU+NIC pair  | **Per-Pod `ResourceClaimTemplate`**                                        | Stateless inference replicas or single-GPU CI runners                              | Subject to standard per-Pod claim lifecycle (1 claim per Pod)                               |
 
 ## Breaking Migration Checklist (`v1.36` → `v1.37`)
 

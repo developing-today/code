@@ -50,11 +50,29 @@ bash apps/futoshiki/web/build.sh
 bash apps/futoshiki/stdio/build.sh
 ```
 
-The layout follows the other games here: the game lives in `core/App.roc`, and the `program/`, `web/` and `stdio/` adapters each wrap it.
+- `program/build.sh` outputs `program/futoshiki.wasm` and `web/build.sh` outputs `web/futoshiki-web.wasm` (`--target=wasm32 --wasm-memory=8454144`, `wasm-opt -Os --all-features`, `wasm-tools strip`, `wasm-tools validate`); `web/build.sh` also checks `wasm_size_budget futoshiki futoshiki-web.wasm`.
+- `stdio/build.sh` outputs `stdio/futoshiki-stdio` (`--target=x64musl`).
+
+The layout follows the other games here: the game lives in `core/App.roc`; `program/main.roc` and `web/main.roc` expose `App.program`, while `stdio/main.roc` exposes `App.stdio_program`.
 
 ## Manifest & Platforms
 
-- **Manifest:** `pkgs/id/apps/futoshiki/app.toml` (`id = "futoshiki"`, `version = "0.1.0"`, `route = "/futoshiki"`)
+- **Manifest:** `pkgs/id/apps/futoshiki/app.toml` (`id = "futoshiki"`, `name = "Futoshiki"`, `version = "0.1.0"`, `primary_genre = "puzzle"`, `genres = ["puzzle", "logic"]`, `[program]` `kind = "roc-world"` / `source = "program/"`, `[interfaces.web]` `mode = "adapter"` / `route = "/futoshiki"`)
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh` (`default_surface = "semantic"`, `line_mode = true`, `wasm_bundle = "web/futoshiki-web.wasm"`)
-- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`core/App.roc` `wants = |_model| "{}"`)
-- **Entrypoints & tests:** `program/`, `web/`, `stdio/`, and `core/App.roc` (22 `expect` checks via `roc test pkgs/id/apps/futoshiki/core/main.roc`)
+- **Purity & permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `core/App.roc:290`)
+- **Entrypoints & tests:** `program/main.roc`, `web/main.roc` (`App.program`), `stdio/main.roc` (`App.stdio_program`), and `core/App.roc` (22 `expect` checks via `roc test pkgs/id/apps/futoshiki/core/main.roc`)
+
+## Scheduled CI & Fleet Registry
+
+Automated schedules covering `pkgs/id` apps are tracked in the canonical [fleet schedule registry](../../../../doc/fleet-schedule-registry.md):
+
+- [`id roc game`](../../../../.github/workflows/id-roc-game.yml) — runs daily at `07:17 UTC` (`17 7 * * *`) and on `workflow_dispatch` (per-job timeouts `5`–`180` min).
+- [`id`](../../../../.github/workflows/id-check.yml) — runs daily at `08:41 UTC` (`41 8 * * *`) and on `workflow_dispatch` (per-job timeouts `10`–`360` min).
+## Host ABI & Platform Contract
+
+`futoshiki` targets all 8 `id` host platforms declared in `app.toml` (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`) with `default_surface = "semantic"`, `line_mode = true`, `purity = "pure"`, `permissions = []`, and `[interfaces.web]` `mode = "adapter"` on route `/futoshiki` (`wasm_bundle = "web/futoshiki-web.wasm"`).
+
+- **`roc-world` native host (`program/main.roc` -> `App.program`):** exports the 10-function `RocStr` host ABI specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **`roc-web-wasm` browser host (`web/main.roc` -> `App.program`):** exports the WASM32 linear-memory ABI specified in [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **`roc-stdio` line host (`stdio/main.roc` -> `App.stdio_program`):** binds to the newline-delimited stdin/stdout host in [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig) (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
+- **`wants` capability contract (`core/App.roc:290`):** returns `"{}"` (no host subscriptions or capability requests), matching `purity = "pure"` and `permissions = []` in `app.toml`.

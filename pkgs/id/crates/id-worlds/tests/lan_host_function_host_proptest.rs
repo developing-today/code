@@ -5,6 +5,7 @@ use id_core::connectivity::ConnectionPathKind;
 use id_worlds::instance_pool::InstancePoolConfig;
 use id_worlds::instance_pool::lan_host::{LanGameHostController, LanHostError};
 use proptest::prelude::*;
+use proptest::test_runner::TestCaseError;
 
 fn arb_ident() -> impl Strategy<Value = String> {
     "[a-z][a-z0-9_-]{1,20}"
@@ -22,15 +23,16 @@ proptest! {
         prop_assert!(ctrl.hosted_game(&instance_id).is_none());
         prop_assert!(ctrl.hosted_games().is_empty());
 
-        let err = ctrl
-            .observe_instance_path(
+        let err = match ctrl.observe_instance_path(
                 &instance_id,
                 ConnectionPathKind::LanDirect,
                 rtt_ms,
                 None,
                 now_ms,
-            )
-            .expect_err("unhosted instance must fail closed");
+            ) {
+            Err(err) => err,
+            Ok(_) => return Err(TestCaseError::fail("unhosted instance must fail closed")),
+        };
         prop_assert_eq!(err.clone(), LanHostError::HostedInstanceNotFound(instance_id.clone()));
         prop_assert!(err.to_string().contains(&instance_id));
     }
@@ -55,6 +57,7 @@ mod function_host_props {
         CallOutcome, FunctionHost, GUEST_CALLS_PER_CALL, TickBudget,
     };
     use proptest::prelude::*;
+    use proptest::test_runner::TestCaseError;
 
     fn arb_ident() -> impl Strategy<Value = String> {
         "[a-z][a-z0-9_-]{1,16}"
@@ -75,9 +78,10 @@ mod function_host_props {
                 world: world_fuel,
                 per_function: per_fn_fuel,
             };
-            let encoded = serde_json::to_string(&budget).expect("serialize TickBudget");
-            let decoded: TickBudget =
-                serde_json::from_str(&encoded).expect("deserialize TickBudget");
+            let encoded = serde_json::to_string(&budget)
+                .map_err(|err| TestCaseError::fail(format!("serialize TickBudget: {err}")))?;
+            let decoded: TickBudget = serde_json::from_str(&encoded)
+                .map_err(|err| TestCaseError::fail(format!("deserialize TickBudget: {err}")))?;
             prop_assert_eq!(decoded, budget);
 
             let limits = SandboxLimits::default();

@@ -50,13 +50,15 @@ so the ancestor / on-origin checks read fresh refs.
 
 ## Schedule
 
-`systemd/worktree-janitor.timer` (user systemd, every 6 hours at
-`OnCalendar=*-*-* 01,07,13,19:23:00` + `RandomizedDelaySec=10m`,
-`Persistent=true`) via
-`systemd/install-units.sh`, which installs the script as
-`~/.local/bin/worktree-janitor` and enables the timer — the same
+[`systemd/worktree-janitor.timer`](systemd/worktree-janitor.timer) (user systemd,
+every 6 hours at `OnCalendar=*-*-* 01,07,13,19:23:00` +
+`RandomizedDelaySec=10m`, `Persistent=true`, triggering
+[`systemd/worktree-janitor.service`](systemd/worktree-janitor.service)) via
+[`systemd/install-units.sh`](systemd/install-units.sh), which installs the
+script as `~/.local/bin/worktree-janitor` and enables the timer — the same
 shape as the cargo-target-janitor. Registered in
-`doc/fleet-schedule-registry.md`.
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
+(**Surface 2b**).
 
 ## Whole-machine inventory (report-only)
 
@@ -81,12 +83,16 @@ never removal candidates. A supervised removal pass consumes the
 index and re-verifies the gate immediately before each
 `git worktree remove` — the inventory itself removes nothing.
 
-`systemd/worktree-inventory.timer` (user systemd, weekly at
-`OnCalendar=Sun *-*-* 05:41:00` + `RandomizedDelaySec=10m`,
-`Persistent=true`) runs it weekly (report-only) so a
-disk-pressure event starts from the latest report instead of a fresh
-`du` dig. Installed by `systemd/install-units.sh` alongside the
-janitor; registered in `doc/fleet-schedule-registry.md`.
+[`systemd/worktree-inventory.timer`](systemd/worktree-inventory.timer) (user
+systemd, weekly at `OnCalendar=Sun *-*-* 05:41:00` + `RandomizedDelaySec=10m`,
+`Persistent=true`, triggering
+[`systemd/worktree-inventory.service`](systemd/worktree-inventory.service))
+runs it weekly (report-only) so a disk-pressure event starts from the latest
+report instead of a fresh `du` dig. Installed by
+[`systemd/install-units.sh`](systemd/install-units.sh) alongside the janitor;
+registered in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
+(**Surface 2b**).
 
 ## Disposition policy (where worktrees live and die)
 
@@ -128,6 +134,9 @@ non-ancestor, live-cwd, too-young (commit age and tree mtime),
 locked, submodule, primary, outside-root, detached-dirty, and the
 fully-gated removal case.
 
-CI runs both suites nightly in `.github/workflows/worktree-janitor.yml`
-(`29 7 * * *`, daily 07:29 UTC, plus `workflow_dispatch`), tracked in
-`doc/fleet-schedule-registry.md` (Surface 4).
+CI runs both suites nightly in
+[`.github/workflows/worktree-janitor.yml`](../../.github/workflows/worktree-janitor.yml)
+(`29 7 * * *`, daily 07:29 UTC, plus `workflow_dispatch`, `5 min` timeout),
+tracked in
+[`doc/fleet-schedule-registry.md`](../../doc/fleet-schedule-registry.md)
+(**Surface 4**).

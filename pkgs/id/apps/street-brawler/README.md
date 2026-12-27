@@ -76,16 +76,7 @@ re-encode to the exact input; anything tampered resets cleanly to `init(0)`.
 
 `records` emits valid JSON containing `app_result`, `graph_records`, `run_history` (`id.roguelike.stats/v1` + `id.roguelike.ledger/v1`), and `replay_trace` (`id.replay-overlay/v1`, compatible with `replay-overlay.mjs`).
 
-## Verification
-
-From the repository root inside the `pkgs/id` Nix development shell (with `roc` on `PATH`):
-
-```sh
-roc test pkgs/id/apps/street-brawler/game/main.roc   # 53 inline expect checks in game/Game.roc
-python3 -I pkgs/id/scripts/roc_app_census.py --check --app street-brawler
-```
-
-## Platforms & Capabilities
+## Host ABI & Platform Contracts
 
 Declared in `app.toml` (`id = "street-brawler"`, `name = "Street Brawler"`, `version = "0.1.0"`, `primary_genre = "beat-em-up"`, `genres = ["beat-em-up", "arcade", "fighting"]`, `[program] kind = "roc-world"`, `source = "program/"`) and `game/Game.roc`:
 
@@ -93,5 +84,21 @@ Declared in `app.toml` (`id = "street-brawler"`, `name = "Street Brawler"`, `ver
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface & input:** `default_surface = "text"`, `line_mode = true`
 - **Web WASM bundle:** `web/street-brawler-web.wasm`
-- **Capabilities:** `purity = "pure"`, `permissions = ["graph", "graph.read"]` (`wants = |_m| "{}"` in `game/Game.roc`)
+- **Source & WANTS contract:** `game/Game.roc` (53 inline `expect` checks) declares `purity = "pure"`, `permissions = ["graph", "graph.read"]`, and implements `wants = |_m| "{}"` at `game/Game.roc:2098`, conforming to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md).
+- **Host adapters:**
+  - `program/main.roc` (`roc-world`): binds `Game.program`
+  - `web/main.roc` (`roc-web-wasm`, bundle `web/street-brawler-web.wasm`): binds `Game.program`
+  - `stdio/main.roc` (`roc-stdio`): binds `Inspect.stdio(Game.program)` via `id-midway-kit`
 - **Build scripts:** `program/build.sh`, `web/build.sh`, `stdio/build.sh` (delegating to `pkgs/id/scripts/build-midway.sh`)
+
+## Verification
+
+From the repository root (remote CI is the supported verification path; `game/Game.roc` contains 53 inline `expect` checks):
+
+```sh
+nix develop ./pkgs/id --command roc test pkgs/id/apps/street-brawler/game/main.roc
+nix develop ./pkgs/id --command bash pkgs/id/apps/street-brawler/program/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/street-brawler/web/build.sh
+nix develop ./pkgs/id --command bash pkgs/id/apps/street-brawler/stdio/build.sh
+python3 -I pkgs/id/scripts/roc_app_census.py --check --app street-brawler
+```

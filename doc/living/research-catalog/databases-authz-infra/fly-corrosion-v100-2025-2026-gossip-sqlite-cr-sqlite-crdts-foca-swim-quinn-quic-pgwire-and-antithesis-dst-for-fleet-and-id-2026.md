@@ -23,15 +23,15 @@ Corrosion's architecture resembles a **link-state routing protocol (like OSPF) b
 
 ### 2.1 Core Crate Stack (Verified from `Cargo.toml`, Dec 2026)
 
-| Layer | Crate / Component | Role & Verified Details |
-| :--- | :--- | :--- |
-| **Local Storage** | `rusqlite 0.38.0` (bundled SQLite) + `deadpool-sqlite 0.12.0` | Local WAL-mode SQLite per node; `< 1 ms` local reads; extensions loaded (`vtab`, `array`, `series`, `serde_json`). |
-| **CRDT Engine** | `cr-sqlite` (`crsql_as_crr`, `crsql_changes`, `<table>__crsql_clock`) | Opt-in per-table Conflict-Free Replicated Relations (CRRs); column-level causal ordering and deterministic merge. |
-| **Membership** | `foca 0.19.0` (`bincode-codec`) | SWIM protocol (random-subset probing + indirect suspect checks) for rapid cluster membership convergence. |
-| **Transport** | `quinn 0.11.12` + `rustls 0.23.0` (`ring`) / `quinn-plaintext 0.3.0` | Peer-to-peer QUIC streams for gossip broadcasts and anti-entropy state reconciliation; upstreamed in `#589`. |
-| **Clocks & Bookkeeping** | `uhlc 0.9` + `rangemap 1.5.1` + `papaya 0.2.3` | Hybrid logical clock timestamps, version-range gap tracking, and concurrent lock-reduced bookkeeping (`#433`). |
-| **APIs & Templating** | `axum 0.8.4`, PostgreSQL wire v3, `rhai 1.15.1`, `corro-client` | HTTP SQL API, streaming subscriptions (`v1/updates/:table`), read-only `pgwire` with `unnest`, live Rhai config rendering. |
-| **Verification** | `antithesis_sdk 0.2.5` + `.antithesis/client/rust-load-generator` | Multiverse deterministic simulation testing for concurrency, partition, and gap-recovery bugs (`#463`). |
+| Layer                    | Crate / Component                                                     | Role & Verified Details                                                                                                    |
+| :----------------------- | :-------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------- |
+| **Local Storage**        | `rusqlite 0.38.0` (bundled SQLite) + `deadpool-sqlite 0.12.0`         | Local WAL-mode SQLite per node; `< 1 ms` local reads; extensions loaded (`vtab`, `array`, `series`, `serde_json`).         |
+| **CRDT Engine**          | `cr-sqlite` (`crsql_as_crr`, `crsql_changes`, `<table>__crsql_clock`) | Opt-in per-table Conflict-Free Replicated Relations (CRRs); column-level causal ordering and deterministic merge.          |
+| **Membership**           | `foca 0.19.0` (`bincode-codec`)                                       | SWIM protocol (random-subset probing + indirect suspect checks) for rapid cluster membership convergence.                  |
+| **Transport**            | `quinn 0.11.12` + `rustls 0.23.0` (`ring`) / `quinn-plaintext 0.3.0`  | Peer-to-peer QUIC streams for gossip broadcasts and anti-entropy state reconciliation; upstreamed in `#589`.               |
+| **Clocks & Bookkeeping** | `uhlc 0.9` + `rangemap 1.5.1` + `papaya 0.2.3`                        | Hybrid logical clock timestamps, version-range gap tracking, and concurrent lock-reduced bookkeeping (`#433`).             |
+| **APIs & Templating**    | `axum 0.8.4`, PostgreSQL wire v3, `rhai 1.15.1`, `corro-client`       | HTTP SQL API, streaming subscriptions (`v1/updates/:table`), read-only `pgwire` with `unnest`, live Rhai config rendering. |
+| **Verification**         | `antithesis_sdk 0.2.5` + `.antithesis/client/rust-load-generator`     | Multiverse deterministic simulation testing for concurrency, partition, and gap-recovery bugs (`#463`).                    |
 
 ### 2.2 How `cr-sqlite` Conflict Resolution Actually Works
 
@@ -43,7 +43,7 @@ Two subtle semantics are critical for engineers designing schemas on Corrosion:
    - Highest `col_version` (per-column Lamport counter — incremented on each local update to that column).
    - Highest `val` using SQLite's lexicographic `max()` (e.g., `'started'` beats `'destroyed'` when both have `col_version = 2`!).
    - `site_id` (random 16-byte actor ID generated per `corrosion.db` instance).
-   This guarantees strong eventual convergence across all nodes, but **concurrent multi-writer updates to the same column can yield counterintuitive semantic winners** if schemas assume wall-clock recency or state-machine monotonicity. Corrosion works best when **each row or partition has a single authoritative writer** (e.g., each worker node owns its own rows).
+     This guarantees strong eventual convergence across all nodes, but **concurrent multi-writer updates to the same column can yield counterintuitive semantic winners** if schemas assume wall-clock recency or state-machine monotonicity. Corrosion works best when **each row or partition has a single authoritative writer** (e.g., each worker node owns its own rows).
 2. **Schema & Write Constraints**:
    - Every `NOT NULL` column on a CRR table **must specify a `DEFAULT` value** to preserve forward/backward compatibility during rolling schema changes ([`doc/crdts.md`](https://github.com/superfly/corrosion/blob/main/doc/crdts.md)).
    - **All writes MUST pass through Corrosion's API** — direct writes to `corrosion.db` via external SQLite clients bypass Corrosion's batching/broadcast pipeline (or corrupt clock tables if `cr-sqlite` is not loaded). Local readers, however, can read SQLite directly or via HTTP/`pgwire`.
@@ -80,13 +80,13 @@ Fly.io's [October 2025 Corrosion postmortem essay](https://fly.io/blog/corrosion
 
 ## 6. Comparative Positioning: Corrosion vs. `rqlite`, `etcd`, Turso & Litestream
 
-| Dimension | **Fly.io Corrosion `v1.0.0`** | **`rqlite` `v10.10.2`** | **`etcd` `v3.7.x`** | **Turso (`0.8.4` / Cloud)** | **SQLite + Litestream `0.5`** |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Replication Model** | SWIM gossip + QUIC + `cr-sqlite` CRDTs | Raft consensus over SQLite | Raft consensus over `bbolt` KV | Embedded MVCC + async remote sync | Single-writer WAL streaming to S3/R2 |
-| **Consistency** | Strong eventual (per-column CRDT) | Linearizable / stale reads | Linearizable + MVCC watches | Local ACID + eventual sync | Single-writer ACID + async replicas |
-| **Multi-Region / WAN Writes** | Local writes, zero WAN lock | Leader round trip required | Degrades sharply over WAN | Local writes / edge replicas | Single primary only |
-| **Cluster Scale** | Hundreds to thousands of nodes | 3–7 voting nodes (small quorum) | 3–7 voting nodes | Embedded per-device / server | 1 primary + N read replicas |
-| **Query & Watch Surface** | Full SQLite SQL, `pgwire` v3, HTTP SQL & PK streams | SQLite SQL over HTTP + CDC | Prefix KV + Watch streams | SQLite-compatible SQL | Local SQLite SQL |
+| Dimension                               | **Fly.io Corrosion `v1.0.0`**                                       | **`rqlite` `v10.10.2`**                                        | **`etcd` `v3.7.x`**              | **Turso (`0.8.4` / Cloud)**              | **SQLite + Litestream `0.5`**                |
+| :-------------------------------------- | :------------------------------------------------------------------ | :------------------------------------------------------------- | :------------------------------- | :--------------------------------------- | :------------------------------------------- |
+| **Replication Model**                   | SWIM gossip + QUIC + `cr-sqlite` CRDTs                              | Raft consensus over SQLite                                     | Raft consensus over `bbolt` KV   | Embedded MVCC + async remote sync        | Single-writer WAL streaming to S3/R2         |
+| **Consistency**                         | Strong eventual (per-column CRDT)                                   | Linearizable / stale reads                                     | Linearizable + MVCC watches      | Local ACID + eventual sync               | Single-writer ACID + async replicas          |
+| **Multi-Region / WAN Writes**           | Local writes, zero WAN lock                                         | Leader round trip required                                     | Degrades sharply over WAN        | Local writes / edge replicas             | Single primary only                          |
+| **Cluster Scale**                       | Hundreds to thousands of nodes                                      | 3–7 voting nodes (small quorum)                                | 3–7 voting nodes                 | Embedded per-device / server             | 1 primary + N read replicas                  |
+| **Query & Watch Surface**               | Full SQLite SQL, `pgwire` v3, HTTP SQL & PK streams                 | SQLite SQL over HTTP + CDC                                     | Prefix KV + Watch streams        | SQLite-compatible SQL                    | Local SQLite SQL                             |
 | **Best Fit in `developing-today/code`** | `fleet` node/service routing & presence maps across homelab + cloud | Small strongly-consistent control state (leases, locks, flags) | Kubernetes / Talos control plane | `id` local-first embedded DB + edge sync | Low-churn secrets/tokens/single-writer state |
 
 ## 7. Concrete Relevance & Recommendations for `developing-today/code`

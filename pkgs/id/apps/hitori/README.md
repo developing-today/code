@@ -20,7 +20,7 @@ From `app.toml`:
 - **Supported hosts (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Default surface / Line mode:** `default_surface = "text"`, `line_mode = true`
 - **WASM bundle:** `wasm_bundle = "web/hitori-web.wasm"`
-- **Purity / Permissions:** `purity = "pure"`, `permissions = []` (`wants` returns `"{}"`)
+- **Purity / Permissions:** `purity = "pure"`, `permissions = []` (`wants = |_model| "{}"` at `game/Game.roc:663`)
 
 ## Deals
 
@@ -89,7 +89,12 @@ nix develop ./pkgs/id --command bash pkgs/id/apps/hitori/stdio/build.sh
 node pkgs/id/apps/hitori/test-web.mjs
 ```
 
-All game rules and 33 inline `expect` tests live in `game/Game.roc`; the three entrypoints (`program/main.roc`, `web/main.roc`, `stdio/main.roc`) only expose it.
+All game rules and 33 inline `expect` tests live in `game/Game.roc`; `program/main.roc` and `web/main.roc` expose `Game.program`, while `stdio/main.roc` exposes `Game.stdio_program`.
+
+- All three `build.sh` scripts reject extra arguments (`if [[ $# -ne 0 ]]`, exiting with status `2`).
+- `program/build.sh` builds `program/hitori.wasm` (`--target=wasm32 --wasm-memory=8454144`), runs `wasm-opt -Os --all-features`, `wasm-tools strip`, and `wasm-tools validate`.
+- `web/build.sh` builds `web/hitori-web.wasm` with the same wasm32 build/optimize/strip/validate pipeline and checks `wasm_size_budget hitori hitori-web.wasm`.
+- `stdio/build.sh` builds `stdio/hitori-stdio` (`--target=x64musl`).
 
 Lane RQ: live score, `undo`, `hint`, `next`, `^ v < >`/`hjkl`/arrow-word selection navigation, bare `shade`/`circle`/`clear` on the selected cell.
 
@@ -103,3 +108,29 @@ win (size up) or a loss (new seed) instead of free skipping, command
 canonicalisation and aliases, and reachable-state snapshot validation
 with legacy version-1 saves preserved. Button-only win and loss expects
 play both endings to completion.
+
+## Manifest & Platforms
+
+Declared in `app.toml`:
+
+- **Identity:** `id = "hitori"`, `name = "Hitori"`, `version = "0.1.0"`, `primary_genre = "indie"`, `genres = ["indie", "strategy"]`
+- **Program & web adapter:** `[program]` `kind = "roc-world"`, `source = "program/"`; `[interfaces.web]` `mode = "adapter"`, `route = "/hitori"`
+- **Supported platforms (8):** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, and `roc-ssh` (`default_surface = "text"`, `line_mode = true`, `wasm_bundle = "web/hitori-web.wasm"`)
+- **Purity & wants:** `purity = "pure"`, `permissions = []` (`game/Game.roc:663` declares `wants = |_model| "{}"`; 33 inline `expect` checks in `game/Game.roc`)
+
+## Host ABI & Platform Contracts
+
+- **World (`program/main.roc`)**: binds
+  [`../../examples/roc-world/platform.roc`](../../examples/roc-world/platform.roc)
+  (`Game.program`) targeting the Wasm32 8-callback Plaza ABI v1 (`plaza_*`, v1)
+  specified in [`../../examples/roc-world/ABI.md`](../../examples/roc-world/ABI.md).
+- **Web (`web/main.roc`)**: binds
+  [`../../examples/roc-web-wasm/platform.roc`](../../examples/roc-web-wasm/platform.roc)
+  (`Game.program`) targeting the Web Wasm ABI v1 (`web_*`, v1) specified in
+  [`../../examples/roc-web-wasm/ABI.md`](../../examples/roc-web-wasm/ABI.md).
+- **Stdio (`stdio/main.roc`)**: binds
+  [`../../examples/roc-stdio/platform.roc`](../../examples/roc-stdio/platform.roc)
+  (`Game.stdio_program`) targeting the native `x64musl` 3-callback stdio platform
+  (`roc_init`, `roc_update`, `roc_view`), driven by
+  [`../../examples/roc-stdio/host/src/stdio_host.zig`](../../examples/roc-stdio/host/src/stdio_host.zig)
+  (see [`../../examples/roc-stdio/README.md`](../../examples/roc-stdio/README.md)).
