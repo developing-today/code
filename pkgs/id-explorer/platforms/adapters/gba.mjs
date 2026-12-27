@@ -1237,7 +1237,8 @@ export function createGbaAdapter(arg = GBA_SYSTEM_DESCRIPTOR) {
         profileId: descriptor.profileId,
       }),
 
-    load(bytes, meta = {}) {
+    load(bytes, rawMeta) {
+      const meta = rawMeta !== null && typeof rawMeta === "object" ? rawMeta : {};
       return initFromRom(bytes, meta);
     },
 
