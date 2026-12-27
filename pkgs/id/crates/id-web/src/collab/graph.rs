@@ -9,6 +9,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use anyhow::{Result, anyhow, ensure};
+use id_store::collab_graph::witness::NoteWitness;
 use id_store::collab_graph::{
     Batch, Descriptor, DocumentLog, Session, SignedBatch, Snapshot, Through, snapshot_bytes,
     snapshot_id,
@@ -130,6 +131,9 @@ pub struct GraphDocument {
     descriptor: Descriptor,
     session: Session,
     mode: ContentMode,
+    // This private note profile requires the independently trusted collection
+    // owner, even if the outer session host would grant broader permissions.
+    owner: Option<[u8; 32]>,
     state: Mutex<View>,
     updates: broadcast::Sender<Arc<Update>>,
 }
@@ -158,9 +162,60 @@ fn canonical(host: &dyn GraphHost, descriptor: &Descriptor, pm: &Value) -> Resul
     Ok(())
 }
 
+fn permitted_author(owner: Option<[u8; 32]>, batch: &Batch) -> bool {
+    owner.is_none_or(|key| {
+        super::parse_note_hash(&batch.author).is_some_and(|parsed| parsed.as_bytes() == &key)
+    })
+}
+
+// Verify the projection presented by the atomic writer against the state
+// produced by the pinned editor, including the exact signed note revision.
+fn matches_editor(
+    d: &Descriptor,
+    saved: &Snapshot,
+    bytes: &[u8],
+    expected: &Descriptor,
+    head: &str,
+    parents: &[String],
+    through: Option<&Through>,
+    pm: &Value,
+) -> Result<()> {
+    ensure!(
+        d == expected && saved.doc == expected.id()? && saved.classification == d.classification
+            && saved.head == head && saved.parents.as_slice() == parents && saved.through.as_ref() == through
+            && saved.snapshot == snapshot_id(pm)? && bytes == snapshot_bytes(pm)?.as_slice(),
+        "checkpoint diverged from authorized editor state"
+    );
+    Ok(())
+}
+
 impl GraphDocument {
+    /// Authorize and persist a scoped note creation and its verified editor
+    /// witness together. Supply the owner from the private collection's
+    /// authenticated identity, never from a request or the witness itself.
+    pub fn create_witnessed(
+        log: &DocumentLog,
+        host: &dyn GraphHost,
+        descriptor: &Descriptor,
+        pm: &Value,
+        owner: [u8; 32],
+        witness: &NoteWitness,
+    ) -> Result<Snapshot> {
+        descriptor.id()?;
+        mode(descriptor)?;
+        let granted = || host.authorize(descriptor, Access::Create(pm));
+        ensure!(witness.author()? == owner && granted(), "creation denied");
+        canonical(host, descriptor, pm)?;
+        log.save_verified(descriptor, &[], None, pm, witness, owner, |d, saved, bytes| {
+            matches_editor(d, saved, bytes, descriptor, &descriptor.origin, &[], None, pm)?;
+            ensure!(granted(), "creation withdrawn");
+            Ok(())
+        })
+    }
+
     /// Initialize the signed origin and first PM checkpoint. The host must
-    /// already have created the note with its scoped access policy.
+    /// already have created the note with its scoped access policy. This
+    /// projection-only path issues no witness for private collection reads.
     pub fn create(
         log: Arc<DocumentLog>,
         host: Arc<dyn GraphHost>,
@@ -186,14 +241,43 @@ impl GraphDocument {
         current_head: &str,
         ceiling: &str,
     ) -> Result<Self> {
+        Self::restore(log, host, session, current_head, ceiling, None)
+    }
+
+    /// Reopen an owner-only session. Require a valid signed note chain for
+    /// both the opening checkpoint and current head, then replay the actual
+    /// signed frames with the pinned editor before admitting any reader.
+    pub fn open_witnessed(
+        log: Arc<DocumentLog>,
+        host: Arc<dyn GraphHost>,
+        session: Session,
+        current_head: &str,
+        ceiling: &str,
+        owner: [u8; 32],
+    ) -> Result<Self> {
+        Self::restore(log, host, session, current_head, ceiling, Some(owner))
+    }
+
+    fn restore(
+        log: Arc<DocumentLog>,
+        host: Arc<dyn GraphHost>,
+        session: Session,
+        current_head: &str,
+        ceiling: &str,
+        owner: Option<[u8; 32]>,
+    ) -> Result<Self> {
         let descriptor = log.descriptor(&session.doc, ceiling)?;
         let mode = mode(&descriptor)?;
-        let (initial, bytes) = log.snapshot(&session.doc, &session.initial_head, ceiling)?;
+        let snapshot = |head: &str| match owner {
+            Some(key) => log.verified_snapshot(&session.doc, Some(head), key, ceiling),
+            None => log.snapshot(&session.doc, head, ceiling),
+        };
+        let (initial, bytes) = snapshot(&session.initial_head)?;
         let mut matched = current_head == session.initial_head;
         let (saved, saved_bytes) = if matched {
             (initial.clone(), Vec::new())
         } else {
-            log.snapshot(&session.doc, current_head, ceiling)?
+            snapshot(current_head)?
         };
         let granted = || host.authorize(&descriptor, Access::Open(&session, &initial, &saved));
         ensure!(granted(), "opening denied");
@@ -214,13 +298,15 @@ impl GraphDocument {
             descriptor: descriptor.clone(),
             session: session.clone(),
             mode,
+            owner,
             state: Mutex::new(state),
             updates: broadcast::channel(16).0,
         };
         let mut state = document.lock()?;
         for (batch, signed) in batches {
             ensure!(
-                host.authorize(&descriptor, Access::Replay(&session, &batch)),
+                permitted_author(owner, &batch)
+                    && host.authorize(&descriptor, Access::Replay(&session, &batch)),
                 "historical authority missing"
             );
             let (verified, steps, _) = signed.decode()?;
@@ -246,7 +332,8 @@ impl GraphDocument {
 
     fn readable(&self, viewer: &[u8; 32]) -> Result<()> {
         ensure!(
-            self.host.authorize(&self.descriptor, Access::Read(&self.session, viewer)),
+            self.owner.is_none_or(|owner| &owner == viewer)
+                && self.host.authorize(&self.descriptor, Access::Read(&self.session, viewer)),
             "read denied"
         );
         Ok(())
@@ -286,7 +373,8 @@ impl GraphDocument {
         let mut state = self.lock()?;
         let (batch, _, _) = signed.decode()?;
         let authorized = |b: &Batch| {
-            self.host.authorize(&self.descriptor, Access::Write(&self.session, b))
+            permitted_author(self.owner, b)
+                && self.host.authorize(&self.descriptor, Access::Write(&self.session, b))
         };
         let mut next = None;
         let accepted = self.log.accept(&self.session, signed, authorized, |steps| {
@@ -316,24 +404,59 @@ impl GraphDocument {
         head: &str,
         expected_snapshot: &str,
     ) -> Result<Snapshot> {
+        ensure!(self.owner.is_none(), "signed note revision required");
+        self.save(parent, head, expected_snapshot, None)
+    }
+
+    /// Publish a signed revision only at the exact current PM frontier.
+    /// The signed content and its parents must also pass the note policy.
+    pub fn checkpoint_witnessed(
+        &self,
+        parent: &str,
+        expected_snapshot: &str,
+        witness: &NoteWitness,
+    ) -> Result<Snapshot> {
+        let owner = self.owner.ok_or_else(|| anyhow!("unwitnessed session"))?;
+        ensure!(witness.author()? == owner, "revision owner mismatch");
+        self.save(parent, &witness.head(), expected_snapshot, Some((owner, witness)))
+    }
+
+    fn save(
+        &self,
+        parent: &str,
+        head: &str,
+        expected_snapshot: &str,
+        signed: Option<([u8; 32], &NoteWitness)>,
+    ) -> Result<Snapshot> {
         let mut state = self.lock()?;
         let through = state.through.as_ref().ok_or_else(|| anyhow!("empty session"))?;
-        ensure!(
-            self.host.authorize(&self.descriptor, Access::Checkpoint {
-                session: &self.session, parent, head, through, snapshot: expected_snapshot,
-            }),
-            "checkpoint denied"
-        );
+        let granted = || self.host.authorize(&self.descriptor, Access::Checkpoint {
+            session: &self.session, parent, head, through, snapshot: expected_snapshot,
+        });
+        ensure!(granted(), "checkpoint denied");
         ensure!(snapshot_id(&state.pm)? == expected_snapshot, "editor hash mismatch");
         let prior = &state.checkpoint;
         let parents = [parent.to_owned()];
-        if head == prior.head && prior.parents == parents && prior.through.as_ref() == Some(through) {
+        let retry = head == prior.head && prior.parents == parents && prior.through.as_ref() == Some(through);
+        ensure!(retry || (prior.head == parent && parent != head), "stale checkpoint");
+        let saved = if let Some((owner, witness)) = signed {
+            self.log.save_verified(
+                &self.descriptor, &parents, Some(through.clone()), &state.pm, witness, owner,
+                |d, saved, bytes| {
+                    matches_editor(
+                        d, saved, bytes, &self.descriptor, head, &parents, Some(through), &state.pm,
+                    )?;
+                    ensure!(granted(), "checkpoint withdrawn");
+                    Ok(())
+                },
+            )?
+        } else if retry {
             return Ok(prior.clone());
-        }
-        ensure!(prior.head == parent && parent != head, "stale checkpoint");
-        let saved = self.log.checkpoint(
-            &self.session.doc, head, &parents, Some(through.clone()), &state.pm,
-        )?;
+        } else {
+            self.log.checkpoint(
+                &self.session.doc, head, &parents, Some(through.clone()), &state.pm,
+            )?
+        };
         state.checkpoint = saved.clone();
         Ok(saved)
     }

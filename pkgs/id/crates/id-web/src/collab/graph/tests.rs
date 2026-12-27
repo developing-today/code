@@ -443,3 +443,125 @@ async fn editor_roundtrip() -> Result<()> {
     serde_json::to_writer(out, &result)?;
     Ok(())
 }
+
+// The session permits both test editors. The private note profile must
+// still admit only its authenticated collection owner.
+struct NoteHost {
+    editor: Policy,
+    save_checks: AtomicUsize,
+}
+
+impl GraphHost for NoteHost {
+    fn authorize(&self, d: &Descriptor, access: Access<'_>) -> bool {
+        if !self.editor.live.load(SeqCst) || d.owner.id != graph(2) {
+            return false;
+        }
+        match access {
+            Access::Create(pm) => *pm == initial("rich"),
+            Access::Read(_, _) => true,
+            Access::Open(session, first, _) => session.host == hex(4) && first.head == d.origin,
+            Access::Write(_, b) | Access::Replay(_, b) => b.authority == graph(5),
+            Access::Checkpoint { .. } => self.save_checks.fetch_update(
+                SeqCst, SeqCst, |n| n.checked_sub(1),
+            ).is_ok(),
+        }
+    }
+
+    fn canonical(&self, d: &Descriptor, pm: &Value) -> Result<Value> {
+        self.editor.canonical(d, pm)
+    }
+
+    fn fold(&self, d: &Descriptor, pm: &Value, version: u64, frame: &[u8]) -> Result<Value> {
+        self.editor.fold(d, pm, version, frame)
+    }
+}
+
+#[test]
+fn owner_witness_commits_only_the_authorized_editor_frontier() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("private.redb");
+    let log = Arc::new(DocumentLog::open(&path)?);
+    let owner_key = key(10);
+    let owner = *owner_key.verifying_key().as_bytes();
+    let other = *key(11).verifying_key().as_bytes();
+    let host = Arc::new(NoteHost {
+        editor: Policy::new(std::env::var_os("ID_PM_FOLD_CLI").map(PathBuf::from)),
+        save_checks: AtomicUsize::new(100),
+    });
+    let before = initial("rich");
+    let template = Descriptor::new(&hex(1), "namespace", &graph(2), "rich", &graph(3), "private")?;
+    let (d, create) = NoteWitness::create(&owner_key, &template, &before, [8; 32])?;
+    let doc = d.id()?;
+    assert!(GraphDocument::create_witnessed(&log, host.as_ref(), &d, &before, other, &create).is_err());
+    assert!(log.descriptor(&doc, "private").is_err());
+    let origin = GraphDocument::create_witnessed(&log, host.as_ref(), &d, &before, owner, &create)?;
+    assert_eq!(origin.head, d.origin);
+    let session = Session {
+        doc: doc.clone(), session: "signed-note".into(), host: hex(4),
+        initial_head: d.origin.clone(), initial_version: 0,
+    };
+    let open = |owner| GraphDocument::open_witnessed(
+        Arc::clone(&log), host.clone(), session.clone(), &origin.head, "private", owner,
+    );
+    assert!(open(other).is_err());
+    let editor = open(owner)?;
+    assert!(editor.subscribe(other).is_err());
+    let frame = insert(0, 6, "🌿")?;
+    assert!(editor.accept(&log.sign(&session, &key(11), &graph(5), &frame)?).is_err());
+    assert!(log.batches(&session, "private")?.is_empty());
+    let accepted = editor.accept(&log.sign(&session, &owner_key, &graph(5), &frame)?)?;
+    let view = editor.subscribe(owner)?.0;
+    assert_eq!(view.pm["content"][0]["content"][0]["text"], "hello🌿");
+    let pin = snapshot_id(&view.pm)?;
+    let parents = vec![origin.head.clone()];
+    let frontier = Some(accepted.through());
+    let revise = |pm: &Value, through| NoteWitness::revise(&owner_key, &d, parents.clone(), through, pm);
+    // A legitimate owner signature on the wrong PM document or a different
+    // watermark must not attest the draft and must not displace the origin.
+    let wrong_body = revise(&before, frontier.clone())?;
+    let save = |witness: &NoteWitness| editor.checkpoint_witnessed(&origin.head, &pin, witness);
+    assert!(save(&wrong_body).is_err());
+    assert!(editor.checkpoint_witnessed(&origin.head, &snapshot_id(&before)?, &wrong_body).is_err());
+    let no_frontier = revise(&view.pm, None)?;
+    assert!(save(&no_frontier).is_err());
+    assert!(editor.checkpoint(&origin.head, &hex(9), &pin).is_err());
+    assert_eq!(log.latest(&doc, "private")?.0, origin);
+    let revision = revise(&view.pm, frontier.clone())?;
+    // Withdraw only in the commit callback, after the preflight succeeded.
+    host.save_checks.store(1, SeqCst);
+    assert!(save(&revision).is_err());
+    assert_eq!(host.save_checks.load(SeqCst), 0);
+    assert!(log.snapshot(&doc, &revision.head(), "private").is_err());
+    assert_eq!(log.verified_snapshot(&doc, None, owner, "private")?.0, origin);
+    host.save_checks.store(100, SeqCst);
+    let saved = save(&revision)?;
+    assert_eq!(save(&revision)?, saved);
+    assert_eq!(saved.through, frontier);
+    assert_eq!(saved.snapshot, pin);
+    assert_eq!(saved.head, revision.head());
+    drop(editor);
+    drop(log);
+
+    let log = Arc::new(DocumentLog::open_existing(&path)?);
+    let (verified, bytes) = log.verified_snapshot(&doc, None, owner, "private")?;
+    assert_eq!(verified, saved);
+    assert_eq!(bytes, snapshot_bytes(&view.pm)?);
+    assert!(log.verified_snapshot(&doc, None, other, "private").is_err());
+    let open = |head: &str| GraphDocument::open_witnessed(
+        Arc::clone(&log), host.clone(), session.clone(), head, "private", owner,
+    );
+    let restored = open(&saved.head)?;
+    assert_eq!(restored.subscribe(owner)?.0.pm, view.pm);
+    host.editor.live.store(false, SeqCst);
+    assert!(restored.subscribe(owner).is_err());
+    host.editor.live.store(true, SeqCst);
+
+    // A separate writer can store a self-consistent graph projection with
+    // the right through operation but no matching editor witness (#32950).
+    log.checkpoint(&doc, &wrong_body.head(), &parents, frontier, &before)?;
+    assert!(log.snapshot(&doc, &wrong_body.head(), "private").is_ok());
+    assert!(log.verified_snapshot(&doc, Some(&wrong_body.head()), owner, "private").is_err());
+    assert!(open(&wrong_body.head()).is_err());
+    assert_eq!(log.verified_snapshot(&doc, Some(&saved.head), owner, "private")?.0, saved);
+    Ok(())
+}
