@@ -23,7 +23,7 @@ proptest! {
         let err_a = CapError::failed_with(reason.as_str());
         let err_b = CapError::failed_with(reason.as_str());
         prop_assert_eq!(format!("{err_a:?}"), format!("{err_b:?}"));
-        prop_assert!(format!("{err_a:?}").contains(&reason));
+        prop_assert!(format!("{:?}", err_a).contains(&reason), "error debug must contain the reason");
     }
 
     #[test]
