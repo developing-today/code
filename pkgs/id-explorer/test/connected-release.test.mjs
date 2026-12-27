@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import { digest } from "../graph/pack.mjs";
+import { createLaunchPolicy, verifyDecision } from "../player/isolation/launch.mjs";
 import { createRunMeter } from "../player/run-metering.mjs";
 import { Catalog } from "../src/catalog.mjs";
 import { connectedRelease } from "../src/connected-release.mjs";
@@ -48,11 +49,20 @@ async function setup(t) {
     workers: 0, lookups: 0, status: () => "active",
     message: () => {},
   };
-  function connect(target = identity) {
+  const wallet = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+  const journal = [];
+  hooks.prompt = () => ({ selected: [ref] });
+  hooks.prompts = 0;
+  const launchPolicy = createLaunchPolicy({
+    user: owner.id, keys: wallet,
+    prompt(...args) { hooks.prompts++; return hooks.prompt(...args); },
+    append(receipt) { journal.push(receipt); return true; },
+  });
+  function connect(target = identity, overrides = {}) {
     const release = connectedRelease(reader, target, {
       releaseSignal: channel.signal, authority: keys.publicKey, grants: new Set([ref]),
       status(...args) { ++hooks.lookups; return hooks.status(...args); },
-      budget: { source }, observe: meter.observe,
+      budget: { source }, observe: meter.observe, launchPolicy, ...overrides,
       createWorker() {
         ++hooks.workers;
         const thread = new Worker(new URL("./isolation-worker.mjs", import.meta.url), { workerData: { hang: true } });
@@ -70,7 +80,7 @@ async function setup(t) {
     return release;
   }
   return { db, writer, publish, hide, change, channel, meter, hooks, connect,
-    identity, proof, input: { bytes, ...proof }, release: connect() };
+    identity, proof, wallet, journal, launchPolicy, input: { bytes, ...proof }, release: connect() };
 }
 
 function denied(result, reason) {
@@ -89,10 +99,11 @@ test("oracle: a warm launch still checks signature, exact publisher and fresh in
   const other = { ...identity, publisher: admin.id };
   denied(await release.run(await signed(other)), "revoked");
   denied(await connect(other).run({ ...input, ...await signed(other) }), "revoked");
-  assert.equal(hooks.lookups, 2);
+  assert.equal(hooks.lookups, 5, "verify before and after prompt and on each worker start and warm open");
+  assert.equal(hooks.prompts, 1);
   hooks.status = () => "suspended";
   denied(await release.run(proof), "revoked");
-  assert.deepEqual([hooks.lookups, hooks.workers, release.hasArtifact()], [3, 2, false]);
+  assert.deepEqual([hooks.lookups, hooks.workers, release.hasArtifact()], [6, 2, false]);
 });
 
 test("oracle: a committed hide interrupts pending I/O and stops downloads, a failed transaction does neither", async t => {
@@ -183,4 +194,52 @@ test("oracle: an unavailable status service never authorizes the cached artifact
   denied(await release.run(proof), "disconnected");
   assert.equal(hooks.workers, 1);
   assert.equal(release.hasArtifact(), false);
+});
+
+test("a connected ceiling cannot grant a read without a wallet decision", async t => {
+  const { connect, identity, input, hooks, journal, release, wallet } = await setup(t);
+  assert.throws(() => connect(identity, { launchPolicy: { open: assert.fail } }), /wallet launch policy/);
+  const unprivileged = connect(identity, { launchPolicy: undefined, openPermissions: assert.fail });
+  denied(await unprivileged.run(input), "capability");
+  assert.equal(hooks.prompts, 0);
+  assert.equal(unprivileged.hasArtifact(), false);
+  hooks.prompt = () => null;
+  const result = await release.run(input);
+  denied(result, "capability");
+  assert.equal(result.grant, "no-grant");
+  assert.equal(journal.length, 1);
+  assert.equal(JSON.parse(journal[0].record).decision, "deny");
+  assert.ok(await verifyDecision(wallet.publicKey, journal[0]));
+});
+
+test("committed withdrawal aborts the wallet prompt before any grant, cache insertion or worker", async t => {
+  const { hooks, hide, input, release, journal, launchPolicy } = await setup(t);
+  let aborted = false;
+  hooks.prompt = (model, signal) => {
+    assert.equal(model.publisher, owner.id);
+    assert.deepEqual(model.added, [ref]);
+    signal.addEventListener("abort", () => { aborted = true; });
+    hide();
+    return new Promise(() => {});
+  };
+  denied(await release.run(input), "revoked");
+  assert.equal(aborted, true);
+  assert.deepEqual(journal, []);
+  assert.deepEqual(launchPolicy.list(), []);
+  assert.equal(hooks.workers, 0);
+  assert.equal(release.hasArtifact(), false);
+});
+
+test("revoke forces a new wallet choice for the same warm connected artifact", async t => {
+  const { release, input, proof, hooks, launchPolicy, journal, wallet } = await setup(t);
+  assert.equal((await release.run(input)).grant, "standing");
+  assert.equal((await release.run(proof)).grant, "standing");
+  const [grant] = launchPolicy.list();
+  assert.equal(grant.uses, 2);
+  assert.equal(await launchPolicy.revoke(grant.publisher, grant.app, grant.id), true);
+  hooks.prompt = () => null;
+  denied(await release.run(proof), "capability");
+  assert.equal(hooks.prompts, 2);
+  assert.deepEqual(journal.map(r => JSON.parse(r.record).decision), ["grant", "revoke", "deny"]);
+  for (const receipt of journal) assert.ok(await verifyDecision(wallet.publicKey, receipt));
 });

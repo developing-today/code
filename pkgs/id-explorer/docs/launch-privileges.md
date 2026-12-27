@@ -32,6 +32,43 @@ the selection and interrupts an active run or prompt before logging.
 Standing state lasts only for this wallet session. A new session prompts
 again. Signed receipts provide audit evidence and cannot authorize a guest
 on their own. Durable Meadowcap graph grants, namespace and path conditions,
-user ride-along rules, graph-backed usage accounting and the full grants view
-remain dependencies of #32570. Additional requests get separate decisions by
+user ride-along rules and graph-backed usage accounting remain dependencies
+of #32570. Additional requests get separate decisions by
 default. A no-additional declaration blocks escalation under #32571.
+
+## Private standing grants
+
+Call [`showLaunchGrants(region, policy, session.signal)`](../player/isolation/grant-view.mjs)
+in a dedicated region of the trusted top-level document. Supply the current
+wallet's launch policy. Keep both objects in the host. On sign-out, abort
+the session signal and discard the policy. The returned view also exposes
+`refresh()` and `close()`. Replacing a view disconnects the previous wallet
+and clears its controls.
+
+The view uses `policy.list()` and listens for invalidations via
+`policy.subscribe(refresh)`. It refreshes on expiry and visibility changes.
+It shows the publisher, app, exact selected scopes, additional-request rule,
+expiration, successful launches and last successful launch. The counters
+cover launches under the current standing decision in this wallet session.
+They do not count individual effects. Denials and one-off decisions stay
+out of the list.
+
+A trusted click calls `policy.revoke(publisher, app, decisionId)`. A stale
+row cannot revoke a replacement grant. Authority is withdrawn and any
+running guest is interrupted before the signed revocation is stored. A
+storage failure leaves the grant withdrawn and displays a local warning.
+
+## Connected runs
+
+Give the trusted connected release the authenticated wallet's
+`launchPolicy` when establishing the connection. Supply `grants` as a
+host ceiling. Each run, including a warm cache hit, enters the policy
+before guest startup. The wallet and connection must belong to the same
+principal. Disconnect and discard both handles when changing principals.
+Release withdrawal aborts an open prompt. Disconnecting cannot undo a
+decision already signed, but the worker still needs live authorization.
+
+Without a wallet policy the adapter provides app-self access only. A
+caller-supplied ceiling, graph handle or permission channel cannot grant
+privileges in that mode. Checking a pinned demo never opens a wallet
+prompt or a live permission channel.
