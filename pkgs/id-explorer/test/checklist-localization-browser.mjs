@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import { starterResponse } from "../src/starter.ts";
+import { verifyOwnedIsolation } from "./owned-isolation.mjs";
 
 if (process.argv.length !== 2) throw new Error("usage: node checklist-localization-browser.mjs");
 const root = "built";
@@ -46,6 +47,7 @@ try {
   });
   await page.goto("https://id.test/try/player/?app=checklist");
   await page.waitForFunction(()=>document.body.dataset.state==="ready" && document.querySelector(".task-shell"));
+  await verifyOwnedIsolation(page);
 
   const shell = page.locator(".task-shell");
   const locale = page.getByRole("combobox",{name:"Checklist display language"});
