@@ -4,11 +4,13 @@
 import { BoundedBodyError, readBoundedJson } from "../bounded-body.mjs";
 import { graphId, instrument } from "./evidence.mjs";
 import { cloudflareLedger } from "./ledger-core.mjs";
+import { mayReview } from "./receipt-queue.mjs";
 import { commitment, hex, verifies, walkGrant } from "./signing.mjs";
 import { identifier, LedgerError, publicKey } from "./stage.mjs";
 
-const reads = ["account", "statement", "hold-read"];
-const writes = ["submit", "after", "contest", "appeal"];
+const paged = ["statement", "queue", "escalations"];
+const reads = ["account", "hold-read", ...paged];
+const writes = ["submit", "after", "contest", "appeal", "escalate"];
 const utf8 = new TextEncoder();
 export async function paymentTokenHash(token) {
   return hex(await crypto.subtle.digest("SHA-256", utf8.encode(token)));
@@ -106,7 +108,7 @@ async function handle(request, env) {
     writes.includes(scope)) && route !== "hold-read" &&
     parts.length === (["verify", "hold"].includes(route) ? 5 : 4), 404);
   check(request.method === (writes.includes(scope) ? "POST" : "GET"), 405);
-  check([...url.searchParams.keys()].every(key => scope === "statement" && ["after", "limit"].includes(key)));
+  check([...url.searchParams.keys()].every(key => paged.includes(scope) && ["after", "limit"].includes(key)));
   check(env.LEDGER_UNITS && Object.hasOwn(env.LEDGER_UNITS, unit), 404);
   const policy = env.LEDGER_UNITS[unit];
   check(publicKey(policy?.authority) && publicKey(policy?.operator), 503);
@@ -132,12 +134,16 @@ async function handle(request, env) {
   }
   const caller = await authorize(request, env, unit, policy, scope);
   const ledger = cloudflareLedger(env, unit);
+  if (scope === "escalations") {
+    check(mayReview(policy, caller.account) &&
+      (caller.account !== policy.operator || caller.role === "admin"), 403);
+  }
+  if (paged.includes(scope)) {
+    const { after, limit } = page(url.searchParams);
+    return reply(await ledger[scope](caller.account, after, limit));
+  }
   switch (scope) {
     case "account": return reply(await ledger.account(caller.account));
-    case "statement": {
-      const { after, limit } = page(url.searchParams);
-      return reply(await ledger.statement(caller.account, after, limit));
-    }
     case "hold-read": {
       check(identifier(arg));
       const hold = await ledger.hold(arg);

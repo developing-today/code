@@ -68,7 +68,8 @@ export function verification(ledger, id, now = Date.now()) {
       now >= policy.deadline ? "absent" : "pending";
     return { account, state, evidence, contested };
   });
-  return { record, signature, digest: commitment("outputs", record), policy, receipts, contests, appeals,
+  const recording = ledger.read("SELECT target FROM ledger_recordings WHERE tx_id=?", id)?.target ?? null;
+  return { record, signature, digest: commitment("outputs", record), policy, receipts, contests, appeals, recording,
     reversed_by: reversed_by ?? null };
 }
 
