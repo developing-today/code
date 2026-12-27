@@ -20,7 +20,7 @@ Snapshots replay at most 12 moves and preserve the shared cursor and all debt. L
 
 ## Platforms and build
 
-`app.toml` declares app ID `cairn` (`name = "Cairn"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/cairn` (`mode = "adapter"`, `wasm_bundle = "web/cairn-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`). `game/Game.roc` emits `wants = |_m| "{}"` and carries 51 inline `expect` checks, including solo win and loss played to completion (also button-label-only), button/alias/case/bracket input, invalid and extra-word input, hint/undo/reset/quit refund and scouting loops, seed handling, CPU escalation and loss easing, the DANGER warning, and forged-snapshot rejection.
+`app.toml` declares app ID `cairn` (`name = "Cairn"`, `version = "0.1.0"`, `primary_genre = "board"`, `genres = ["board", "strategy"]`), program `kind = "roc-world"` (`source = "program/"`), web adapter route `/cairn` (`mode = "adapter"`, `wasm_bundle = "web/cairn-web.wasm"`), `default_surface = "text"`, `line_mode = true`, `purity = "pure"`, and `permissions = []` across all 8 declared platforms (`roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`). `game/Game.roc:988` emits `wants = |_m| "{}"` and carries 51 inline `expect` checks, including solo win and loss played to completion (also button-label-only), button/alias/case/bracket input, invalid and extra-word input, hint/undo/reset/quit refund and scouting loops, seed handling, CPU escalation and loss easing, the DANGER warning, and forged-snapshot rejection.
 
 From this app's directory inside the `pkgs/id` Nix development shell:
 
@@ -30,3 +30,8 @@ bash program/build.sh
 bash web/build.sh
 bash stdio/build.sh
 ```
+
+Adapter bindings and build scripts:
+
+- `program/main.roc` and `web/main.roc` expose `Game.program` against the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [`roc-web-wasm` ABI](../../examples/roc-web-wasm/ABI.md); `stdio/main.roc` exposes `Inspect.stdio(Game.program)` via `id-midway-kit` binding `roc-stdio`.
+- `program/build.sh`, `web/build.sh`, and `stdio/build.sh` each reject unexpected arguments (`exit 2`) and delegate to `../../scripts/build-midway.sh`.
