@@ -239,3 +239,93 @@ fn removing_a_member_also_cuts_separate_grants_and_their_descendants() -> Result
     assert!(!access.allows(&session, &key(7), Read, Some(leaf), check(30)));
     Ok(())
 }
+
+// A fixed one-step editor isolates the actual GraphDocument admission,
+// redb, author signatures, subscription and catch-up boundaries.
+#[tokio::test]
+async fn queued_updates_and_new_writes_stop_at_the_live_authority_change() -> Result<()> {
+    use std::sync::{Arc, Mutex};
+
+    use id_store::collab_graph::DocumentLog;
+    use serde_json::{Value, json};
+
+    use super::super::{Access, GraphDocument, GraphHost};
+
+    struct Host {
+        gate: Mutex<GroupAuthority>,
+        opening: Session,
+        leaf: EnvelopeId,
+        authority: String,
+        frame: Vec<u8>,
+    }
+
+    impl GraphHost for Host {
+        fn authorize(&self, d: &Descriptor, request: Access<'_>) -> bool {
+            let Ok(gate) = self.gate.lock() else { return false };
+            match request {
+                Access::Create(_) => *d == gate.descriptor,
+                Access::Open(s, origin, _) => *s == self.opening && origin.head == d.origin,
+                action => gate.authorize_live(
+                    d, &self.opening, &self.authority, action, Some(self.leaf), check(30),
+                ),
+            }
+        }
+
+        fn canonical(&self, _: &Descriptor, pm: &Value) -> Result<Value> {
+            Ok(pm.clone())
+        }
+
+        fn fold(&self, _: &Descriptor, _: &Value, version: u64, frame: &[u8]) -> Result<Value> {
+            ensure!(version == 0 && frame == self.frame);
+            Ok(json!({"type":"doc","content":[{"type":"paragraph",
+                "content":[{"type":"text","text":"a"}]}]}))
+        }
+    }
+
+    let (template, mut session) = setup()?;
+    let mut d = template.descriptor;
+    d.classification = "internal".into();
+    session.doc = d.id()?;
+    session.initial_head.clone_from(&d.origin);
+    let mut gate = GroupAuthority::new(&d, group())?;
+    gate.membership(&projection(&[])?);
+    let leaf = gate.admit(&root()?.sign("admin", &signer(1))?, check(30))?;
+    let step = json!({"stepType":"replace","from":1,"to":1,
+        "slice":{"content":[{"type":"text","text":"a"}]}});
+    let frame = |at: u64| rmp_serde::to_vec_named(&(1_u8, at, vec![step.clone()], 7_u64));
+    let host = Arc::new(Host {
+        gate: Mutex::new(gate),
+        opening: session.clone(),
+        leaf,
+        authority: d.owner.id.clone(),
+        frame: frame(0)?,
+    });
+    let dir = tempfile::tempdir()?;
+    let log = Arc::new(DocumentLog::open(dir.path().join("group.redb"))?);
+    let pm = json!({"type":"doc","content":[{"type":"paragraph"}]});
+    let origin = GraphDocument::create(Arc::clone(&log), host.clone(), d, &pm)?;
+    let doc = GraphDocument::open(Arc::clone(&log), host.clone(), session.clone(), &origin.head, "internal")?;
+    assert!(doc.catch_up(key(99), None).is_err());
+    let mut joining = doc.catch_up(key(6), None)?;
+    let (_, mut reader) = doc.subscribe(key(6))?;
+    let author = |n: u8| p2panda_core::SigningKey::from_bytes(&[n; 32]);
+    assert!(doc.accept(&log.sign(&session, &author(6), &host.authority, &host.frame)?).is_err());
+    let stale = format!("content/raw-blake3-256.{}", Hash::digest(b"other").to_hex());
+    assert!(doc.accept(&log.sign(&session, &author(2), &stale, &host.frame)?).is_err());
+    let accepted = doc.accept(&log.sign(&session, &author(2), &host.authority, &host.frame)?)?;
+    assert_eq!(accepted.author, hex_encode(&key(2)));
+    {
+        let mut gate = host.gate.lock().map_err(|_| anyhow::anyhow!("poisoned gate"))?;
+        gate.revoke(&sign_revocation(leaf, "admin", &signer(1))?)?;
+        gate.membership(&projection(&[MemberOp::Remove { member: key(2), mode: RemoveMode::Revoke }])?);
+    }
+    assert!(reader.recv().await.is_err());
+    assert!(joining.next_page().is_err());
+    assert!(doc.catch_up(key(6), None).is_err());
+    assert!(doc.subscribe(key(2)).is_err());
+    assert!(doc.accept(&log.sign(&session, &author(2), &host.authority, &frame(1)?)?).is_err());
+    let history = log.batches(&session, "internal")?;
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].0, accepted);
+    Ok(())
+}

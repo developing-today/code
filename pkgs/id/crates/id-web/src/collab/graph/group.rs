@@ -4,7 +4,7 @@
 //! own key has no special authority. Do not expose ingest errors to peers.
 //!
 //! The communal namespace is the graph ID of the group. The canonical name
-//! is [["docs"], [descriptor ID]] as two path components, also carried as
+//! has components "docs" and the descriptor ID, also carried as
 //! type-1 UTF-8 terms in the signed scope. No path comes from the requester.
 //! This gates access to content. It neither authorizes an unencrypted
 //! private transport nor substitutes for checking historical batch evidence.
@@ -189,6 +189,42 @@ impl GroupAuthority {
         })?;
         ensure!(self.grants.revoke(&grant_id(target)), "unknown grant");
         Ok(target)
+    }
+
+    /// Apply the gate directly inside [`super::GraphHost::authorize`] for
+    /// live reads and writes. Pin the opening and current access record ID
+    /// from verified state, independently of the incoming batch. Creation,
+    /// opening, historical replay and checkpoints require separate evidence.
+    #[must_use]
+    pub fn authorize_live(
+        &self,
+        descriptor: &Descriptor,
+        opening: &Session,
+        authority: &str,
+        access: super::Access<'_>,
+        leaf: Option<EnvelopeId>,
+        check: Check<'_>,
+    ) -> bool {
+        if descriptor != &self.descriptor || !super::directory::graph(authority) {
+            return false;
+        }
+        match access {
+            super::Access::Read(session, viewer) => {
+                session == opening && self.allows(session, viewer, Operation::Read, leaf, check)
+            }
+            super::Access::Write(session, batch) => {
+                session == opening
+                    && batch.doc == opening.doc
+                    && batch.host == opening.host
+                    && batch.session == opening.session
+                    && batch.classification == descriptor.classification
+                    && batch.authority == authority
+                    && super::super::parse_note_hash(&batch.author).is_some_and(|key| {
+                        self.allows(session, key.as_bytes(), Operation::Write, None, check)
+                    })
+            }
+            _ => false,
+        }
     }
 
     /// Recheck the principal authenticated by the transport or batch header.

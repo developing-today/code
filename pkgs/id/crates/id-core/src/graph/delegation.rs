@@ -887,8 +887,7 @@ pub fn verify_revocation<'g>(
         &envelope.payload,
         &Value::Array(vec![Value::UInt(PAYLOAD_VERSION), envelope_ref(target)?]),
     )?;
-    let grant = lookup(&target)
-        .ok_or(DelegationError::UnknownGrant)?;
+    let grant = lookup(&target).ok_or(DelegationError::UnknownGrant)?;
     if envelope.body.key != grant.grantor_key && envelope.body.key != *grant.space.key() {
         return Err(DelegationError::WrongSigner);
     }
