@@ -34,7 +34,8 @@ Scoring is live out of 100: 45 points for voltage and 45 for capacity (each prop
 - **Supported platforms:** `roc-world`, `roc-web-wasm`, `roc-stdio`, `roc-html`, `roc-gopher`, `roc-gemini`, `roc-telnet`, `roc-ssh`
 - **Surface / input:** `default_surface = "semantic"`, `line_mode = true`
 - **Purity & permissions:** `purity = "pure"`, `permissions = []`
-- **Runtime hooks (`core/App.roc`):** `program` is wrapped with `Panel.keep_status`, `layout` renders via `Panel.with_help(panel(model), "Try an example")`, `wants = |_model| "{}"` emits `{}`, and `stdio_program` serves line-oriented hosts.
+- **Runtime hooks (`core/App.roc`):** `program` exports the 8-field `roc-world` record (`init`, `update`, `view`, `layout`, `records`, `wants`, `snapshot`, `restore`) wrapped with `Panel.keep_status`, `layout` renders via `Panel.with_help(panel(model), "Try an example")`, `wants = |_model| "{}"` emits `{}`, and `stdio/main.roc` binds `App.stdio_program` for line-oriented hosts.
+- **Living specifications:** conforms to the [`roc-world` ABI](../../examples/roc-world/ABI.md) and [WANTS protocol](../../crates/id-caps/WANTS_PROTOCOL.md) (empty `"{}"` `wants` matching `purity = "pure"` and `permissions = []`).
 
 ## Commands, Records & Snapshots
 
