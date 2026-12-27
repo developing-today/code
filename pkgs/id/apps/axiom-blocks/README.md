@@ -158,7 +158,7 @@ Canonical format: `AB1:<seed>:<view>:<history>`
 
 ## Verification
 
-`game/Game.roc` includes 36 `expect` tests covering all 8 puzzle rooms, rule scanning, undo/retry replay markers, `wants`, `records`, and `AB1:` snapshot/restore validation.
+`game/Game.roc` includes 37 `expect` tests covering all 8 puzzle rooms, rule scanning, undo/retry replay markers, `wants`, `records`, and `AB1:` snapshot/restore validation.
 
 ```bash
 nix develop ./pkgs/id --command roc test pkgs/id/apps/axiom-blocks/game/main.roc
@@ -173,7 +173,7 @@ python3 -I pkgs/id/scripts/roc_app_census.py --check --app axiom-blocks
 
 ## Arcade pass (2026-12-24, lane TE)
 
-`hint`/`h` shows the room hint for -10 points (recorded in history, so
+`hint`/`h` shows the room hint for -10 points — it is not shown free at room load (recorded in history, so
 snapshot replay and score agree); the board declares a button row
 `[Up] [Down] [Left] [Right] [Hint] [Undo] [Retry] [Next]` for the
 default-controls deck, auto text box and Quake terminal, states the goal
