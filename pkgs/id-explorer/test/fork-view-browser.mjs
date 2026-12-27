@@ -1,0 +1,280 @@
+// #32464. Chromium loads only the private Explorer modules below. Actual
+// SQLite catalog operations and signing run on the trusted side of the
+// Playwright bridge. No HTTP route or guest capability is installed.
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { chromium } from "playwright-core";
+import { descriptor, digest } from "../graph/pack.mjs";
+import { GraphForks, verifyFork } from "../src/graph-forks.mjs";
+import { mergeRevisions } from "../src/graph-compare.mjs";
+import { signControl } from "../src/namespace-control-signatures.mjs";
+import { NamespaceDelegates } from "../src/namespace-delegates.mjs";
+import { graphRecord, NamespaceAuthority } from "../src/namespace-registry.mjs";
+import { rankNamespaces, RANK_SIGNALS } from "../src/namespace-ranking.mjs";
+import { NamespaceSignals } from "../src/namespace-signals.mjs";
+import { signNamespaceAction } from "../src/namespace-signatures.mjs";
+import { catalogDb } from "./catalog-db.mjs";
+
+const [alice, bob] = ["a", "b"].map(c => "u-" + c.repeat(64));
+const id = n => digest(Uint8Array.of(n));
+const short = target => target.split(".").at(-1).slice(0, 10);
+const encode = value => JSON.stringify(value, (_, part) => part instanceof Uint8Array ? [...part] : part);
+const query = { name: "essay", kind: "text" };
+
+function revision(text, format = "text", classification = "public") {
+  const bytes = new TextEncoder().encode(text);
+  const file = { kind: "file", format, label: "Field notes", sources: [], size: bytes.length, hash: digest(bytes) };
+  return { id: descriptor(file), bytes, file, classification, proof: id(9), document: null };
+}
+
+async function fixture(storage) {
+  const authority = new NamespaceAuthority(storage), keys = new Map(), roots = new Map();
+  for (const actor of [alice, bob]) {
+    const pair = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]);
+    const publicKey = Buffer.from(await crypto.subtle.exportKey("raw", pair.publicKey)).toString("hex");
+    keys.set(actor, { publicKey, secret: pair.privateKey });
+    const { genesis, proof } = await authority.primary(actor);
+    roots.set(actor, { namespace: genesis.id, era: proof.id });
+  }
+  const home = (await authority.primary(alice)).claim.event.home;
+  const heading = "<img src=x onerror=alert(1)>\n";
+  const base = revision(heading + "Before\nMiddle\nOriginal\nEnd\n");
+  const left = revision(heading + "Mine\nMiddle\nA\nEnd\n");
+  const right = revision(heading + "Yours\nMiddle\nB\nEnd\n");
+  const similar = revision(heading + "Similar\nMiddle\nOriginal\nEnd\n");
+  const binary = revision("\0opaque", "bytes");
+  const hidden = revision("Working notes\n", "text", "private");
+  const originals = new Map([base, similar, binary, hidden].map(value => [value.id, value]));
+  const known = new Set(originals.keys()), bindings = [], saved = [], commits = [];
+  const state = { preferred: left.id, previews: 0, refuseJournal: false };
+  const trust = {
+    key: actor => keys.get(actor).publicKey, ceiling: () => "private",
+    object: target => originals.get(target), canRead: target => known.has(target),
+    authorize: () => id(5), bindings: target => bindings.filter(row => row.target === target),
+    merge: mergeRevisions, policy: () => id(6), eligible: () => true, exists: target => known.has(target),
+    normalize: raw => ({ raw, normalized: raw.toLowerCase(), skeleton: raw.toLowerCase() }),
+  };
+  const forks = new GraphForks(authority, trust), delegates = new NamespaceDelegates(authority, trust);
+  const signals = new NamespaceSignals(authority, trust);
+  const commit = async (actor, operation, data, output) => {
+    const signed = await signControl(keys.get(actor).secret, {
+      schema: "id.namespace.control/v1", actor, ...roots.get(actor), operation, data,
+      nonce: crypto.randomUUID(), at: Date.now(),
+    });
+    const result = await forks.commit(signed, output);
+    assert.ok(await verifyFork(result, home));
+    known.add(data.target);
+    return result;
+  };
+  for (const [actor, child] of [[alice, left], [bob, right]]) {
+    await commit(actor, "fork", { target: child.id, base: base.id, parents: [base.id],
+      classification: "public", nominated: true }, child);
+  }
+  await commit(alice, "related", { source: base.id, target: binary.id, classification: "public" });
+
+  async function bind(actor, path, target) {
+    const { namespace, era } = roots.get(actor);
+    const row = await delegates.commit(await signNamespaceAction(keys.get(actor).secret, {
+      schema: "id.namespace.action/v1", namespace, era, actor, owner: actor, grant: null,
+      nonce: crypto.randomUUID(), at: Date.now(), operation: "publish", path, version: "1", target,
+    }));
+    for (const prior of bindings) if (prior.namespace === namespace && prior.path === path) prior.current = false;
+    bindings.push({ namespace, path, binding: row.id, version: "1", target, current: true, created: row.receipt.event.timestamp });
+  }
+  await bind(alice, "draft", left.id);
+  await bind(alice, "draft", right.id);
+  await bind(alice, query.name, left.id);
+  await bind(bob, query.name, right.id);
+
+  trust.rank = async (request, reader, eligible) => {
+    const ids = new Set(eligible.map(r => r.signed.event.data.target));
+    const rows = [];
+    for (const binding of bindings.filter(b => b.current && b.path === request.name && ids.has(b.target))) {
+      const facts = await signals.read(binding.namespace, reader);
+      rows.push({ ...binding, ...request, era: facts.era, signals: facts, social: { own: state.preferred === binding.target } });
+    }
+    const values = Object.fromEntries(RANK_SIGNALS.map(k => [k, k === "own" ? 2 : 0]));
+    const result = rankNamespaces(request, rows, { weights: { version: id(7), values },
+      mode: "live", asOf: Date.now(), admit: row => known.has(row.target) });
+    return { ...result, trace: { ...result.trace, policy: trust.policy(reader) } };
+  };
+
+  async function host(operation, value) {
+    if (operation === "view") return encode(await forks.view(value, alice));
+    if (operation === "similar") return value === base.id ? [similar.id, binary.id] : [];
+    if (operation === "preview") {
+      state.previews++;
+      return encode(await forks.preview(value, alice));
+    }
+    if (operation === "commit") {
+      value.output.bytes = Uint8Array.from(value.output.bytes);
+      const result = await commit(alice, value.operation, value.data, value.output);
+      commits.push(result);
+      return result;
+    }
+    if (operation === "resolve") return forks.resolve(value.parent, alice, value.options);
+    if (operation === "choices") return saved.filter(item => item.parent === value);
+    if (operation === "remember") {
+      if (state.refuseJournal) return "invalid ledger";
+      const ledger = graphRecord({ schema: "id.test.observation/v1", value }).id;
+      saved.push({ ...value, ledger });
+      return ledger;
+    }
+    throw Error("Unknown host call");
+  }
+  return { host, state, base, left, right, similar, binary, hidden, saved, commits, forks, bindings };
+}
+
+const storage = catalogDb();
+const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN || undefined });
+try {
+  const f = await fixture(storage);
+  const page = await browser.newPage({ viewport: { width: 1160, height: 840 }, hasTouch: true });
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on("pageerror", e => errors.push(String(e)));
+  const modules = ["src/graph-fork-view", "src/graph-compare", "src/namespace-registry",
+    "src/namespace-state", "src/linked-ids", "graph/pack", "graph/blake3"];
+  const files = new Map(await Promise.all(modules.map(async module => ["/" + module + ".mjs",
+    await readFile(new URL("../" + module + ".mjs", import.meta.url), "utf8")])));
+  await page.route("**/*", route => {
+    const { origin, pathname } = new URL(route.request().url());
+    if (origin !== "https://explorer.test") return route.abort();
+    if (pathname === "/") return route.fulfill({ contentType: "text/html", body:
+      '<!doctype html><meta name="viewport" content="width=device-width"><main></main>' });
+    if (files.has(pathname)) return route.fulfill({ contentType: "text/javascript", body: files.get(pathname) });
+    return route.abort();
+  });
+  await page.exposeFunction("catalog", f.host);
+  await page.goto("https://explorer.test/");
+  await page.evaluate(async ({ base, query }) => {
+    const { mountForkView } = await import("./src/graph-fork-view.mjs");
+    const decode = json => JSON.parse(json, (key, data) => key === "bytes" ? Uint8Array.from(data) : data);
+    window.session = new AbortController();
+    window.ui = mountForkView(document.querySelector("main"), {
+      signal: session.signal, query, view: async id => decode(await catalog("view", id)),
+      preview: async input => decode(await catalog("preview", input)),
+      commit: ({ operation, data, output }) => catalog("commit", { operation, data, output: { ...output, bytes: [...output.bytes] } }),
+      resolve: (parent, options) => catalog("resolve", { parent, options }),
+      remember: record => catalog("remember", record), choices: parent => catalog("choices", parent),
+      similar: parent => catalog("similar", parent),
+    });
+    await ui.open(base);
+  }, { base: f.base.id, query });
+  const button = name => page.getByRole("button", { name, exact: true });
+  const click = name => button(name).click();
+  const heading = name => page.getByRole("heading", { name, exact: true });
+  const wait = text => page.getByText(text, { exact: true }).first().waitFor();
+  const open = id => page.evaluate(target => ui.open(target), id);
+  const { base, left, right, similar, binary, hidden } = f;
+  await heading("Lineage").waitFor();
+  assert.equal(await page.locator("img").count(), 0);
+  await click("Find similar");
+  await wait("80% shared · " + short(similar.id));
+  assert.equal(await button("Pin " + short(similar.id)).count(), 0);
+  await heading("Related posts").waitFor();
+  await click("Compare " + short(binary.id));
+  await page.getByText(/^Line comparison unavailable/).waitFor();
+  assert.equal(await page.locator("pre.gf-add").count(), 0);
+  await click("Compare " + short(left.id));
+  await page.locator("pre.gf-add").first().waitFor();
+  assert.ok((await page.locator("pre.gf-remove").allTextContents()).join("").includes("Before"));
+  await click("Open " + short(left.id));
+  await page.getByText("Provenance and bindings", { exact: true }).click();
+  await wait("Historical · draft @ 1");
+  await wait("Current · essay @ 1");
+  await wait("Authorization");
+  await click("Back");
+  await button("Review merge").waitFor();
+
+  f.state.refuseJournal = true;
+  await click("Pin " + short(left.id));
+  await page.getByText(/^Action unavailable/).waitFor();
+  assert.equal(await button("Open pinned").count(), 0);
+  f.state.refuseJournal = false;
+  await click("Pin " + short(left.id));
+  await button("Open pinned").waitFor();
+  await click("Follow ranked");
+  await button("Open ranked").waitFor();
+  f.state.preferred = right.id;
+  await click("Follow ranked");
+  await wait(short(left.id) + " → " + short(right.id));
+  assert.deepEqual(f.saved.map(r => r.target), [left.id, left.id, right.id]);
+  assert.equal(f.saved[0].rule, "pin-exact");
+  assert.equal(f.saved[2].trace.policy, id(6));
+  await click("Refresh");
+  await wait(short(left.id) + " → " + short(right.id));
+  await click("Open pinned");
+  await wait(left.id);
+  await open(base.id);
+
+  await click("Review merge");
+  await heading("Three-way merge").waitFor();
+  await heading("2 unresolved conflicts").waitFor();
+  assert.equal(await button("Publish merge").count(), 0);
+  assert.equal(await button("Preview resolved merge").isDisabled(), true);
+  for (const expected of ["Base · " + short(base.id), "Left · " + short(left.id), "Right · " + short(right.id)])
+    await wait(expected);
+  await page.getByLabel("Resolve conflict 1").selectOption("left");
+  assert.equal(await button("Preview resolved merge").isDisabled(), true);
+  await page.getByLabel("Resolve conflict 2").selectOption("edit");
+  await page.getByLabel("Custom text 2").fill("A and B\n");
+  await click("Preview resolved merge");
+  await heading("Resolved preview").waitFor();
+  assert.equal(f.state.previews, 2);
+  assert.equal(f.commits.length, 0);
+  assert.equal(await page.getByRole("checkbox").isChecked(), false);
+  await click("Publish merge");
+  await wait("text · public · Personal edit");
+  const merged = f.commits[0].signed.event;
+  assert.equal(merged.operation, "merge");
+  assert.equal(merged.data.base, base.id);
+  assert.deepEqual(merged.data.parents, [left.id, right.id]);
+  assert.deepEqual(merged.data.resolutions.map(r => r.choice), ["left", "edit"]);
+  assert.equal(merged.data.nominated, false);
+  const result = await f.forks.view(merged.data.target, alice);
+  const text = new TextDecoder().decode(result.object.bytes);
+  assert.ok(text.includes("Mine\nMiddle\nA and B\nEnd\n"));
+  assert.equal((await f.forks.view(left.id, alice)).bindings.length, 2);
+  assert.equal(f.bindings.length, 4);
+  await page.getByText("Provenance and bindings", { exact: true }).click();
+  await wait("Merge proof");
+  assert.equal(await page.locator("img").count(), 0);
+
+  await page.setViewportSize({ width: 360, height: 760 });
+  await button("Create update").tap();
+  const textInput = page.getByLabel("Revision text");
+  await textInput.fill("An explicitly nominated edit\n");
+  await click("Review update");
+  await button("Publish update").waitFor();
+  await textInput.fill("Revised after the preview\n");
+  assert.equal(await button("Publish update").count(), 0);
+  await click("Review update");
+  await page.getByRole("checkbox", { name: "Nominate as a public candidate" }).check();
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await button("Publish update").tap();
+  await wait("text · public · Public candidate");
+  assert.equal(f.commits[1].signed.event.data.nominated, true);
+  assert.equal(f.commits[1].signed.event.data.base, merged.data.target);
+  await open(hidden.id);
+  await click("Create fork");
+  await textInput.fill("Still private\n");
+  await click("Review fork");
+  assert.equal(await page.getByRole("checkbox").isDisabled(), true);
+  await click("Publish fork");
+  await wait("text · private · Personal edit");
+  assert.equal(f.commits[2].signed.event.data.classification, "private");
+  assert.equal(f.commits[2].signed.event.data.nominated, false);
+  await open(binary.id);
+  assert.equal(await button("Create update").count(), 0);
+  await wait("Preview unavailable for this format or size.");
+  assert.equal(await open(id(99)), false);
+  await wait("Revision unavailable for this reader.");
+  await page.evaluate(() => session.abort());
+  assert.equal(await page.getByRole("region", { name: "Revision explorer" }).count(), 0);
+  assert.deepEqual(errors, []);
+  console.log("PASS signed siblings, provenance, binding history, similarity vs links, binary diff refusal, pin vs changing rank, two conflicts, private fork and nominated update");
+} finally {
+  await browser.close();
+  storage.close();
+}
