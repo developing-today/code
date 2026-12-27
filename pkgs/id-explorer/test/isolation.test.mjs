@@ -10,6 +10,7 @@ import { MAX_ANSWER } from "../player/graph-read.mjs";
 import { READ_WINDOW } from "../player/graph-stream.mjs";
 import { createRunMeter } from "../player/run-metering.mjs";
 import { instrument } from "../player/isolation/instrument.mjs";
+import { captureDemo, verifyDemo } from "../player/isolation/release-demo.mjs";
 import { runIsolated } from "../player/isolation/sandbox.mjs";
 import { buildSyntheticRocWasmBytes } from "./roc-wasm-fixture.mjs";
 
@@ -393,4 +394,56 @@ test("oracle: only a subscribed host tick can advance time and replay receives i
   await refused("capability", { ...input, actions: [{ ...tick, interval: 1 }] });
   await refused("input", { ...input, actions: [tick, { ...tick, now: tick.now - 1 }] });
   await refused("effects", { ...input, actions }, host({}, { budget: { effects: 0 } }));
+});
+
+test("oracle: a retained demo needs a pinned graph ID, the exact release and fresh admission on every pass", async () => {
+  const plan = { seed: "13", actions: [{ op: "input", participant: 1, text: "<span>go</span>" },
+    { op: "touch", participant: 2, text: "left" }] };
+  for (const route of ["service-roc", "reviewed", "first-party"]) {
+    const approval = { route, approval: hash };
+    const input = await fixture(original, approval);
+    const demo = await captureDemo(input, host(), plan);
+    assert.equal(digest(demo.object.bytes), demo.object.file.hash);
+    assert.equal(demo.summary.touchCommands, 1);
+    assert.equal(JSON.stringify(demo.summary).includes("<span>"), false);
+    const { id, bytes } = demo.object;
+    const renewed = await fixture(original, { ...approval, expires: Date.now() + 45_000 });
+    const verified = await verifyDemo(renewed, host(), id, bytes);
+    assert.deepEqual(verified.summary, demo.summary);
+    assert.ok(verified.summary.started && verified.summary.restored && verified.summary.replayed);
+    assert.equal(verified.metering.length, 3);
+    for (const receipt of verified.metering) {
+      assert.equal(receipt.bandwidthBytes, 0);
+      assert.ok(receipt.fuel > 0 && receipt.outcome === "complete");
+    }
+    const corrupt = bytes.slice();
+    corrupt[corrupt.length - 1] ^= 1;
+    await assert.rejects(verifyDemo(input, host(), id, corrupt), /demo-identity/);
+    for (const changed of [{ publisher: "other" }, { app: "elsewhere" },
+      { libraries: [{ id: "priv", sha256: hash }] },
+      route === "service-roc" ? { build: sha("moved") } : { approval: sha("moved") }]) {
+      const moved = await fixture(original, { ...approval, ...changed });
+      await assert.rejects(verifyDemo(moved, host(), id, bytes), /demo-release/);
+    }
+    await assert.rejects(verifyDemo({ ...input, signature: new Uint8Array(64) }, host(), id, bytes), /admission/);
+    await assert.rejects(verifyDemo({ ...input, bytes: Uint8Array.of(0) }, host(), id, bytes), /artifact/);
+    let calls = 0;
+    await assert.rejects(verifyDemo(input, host({}, { status: () => ++calls < 3 ? "active" : "hidden" }),
+      id, bytes), /revoked/);
+    assert.equal(calls, 3);
+  }
+});
+
+test("oracle: authored offline demos cannot inject restores, network effects or an unbounded seed", async () => {
+  const input = await fixture();
+  const actions = [{ op: "input", participant: 1, text: "left" }];
+  for (const seed of [-1, "00", "18446744073709551616", "1.2"]) {
+    assert.throws(() => captureDemo(input, host(), { seed, actions }), /demo-input/);
+  }
+  for (const op of ["effects", "restore", "tick", "snapshot", "view"]) {
+    assert.throws(() => captureDemo(input, host(), { seed: "1", actions: [{ ...actions[0], op }] }), /demo-input/);
+  }
+  assert.throws(() => captureDemo(input, host(), { seed: "1", actions: [] }), /demo-input/);
+  await assert.rejects(verifyDemo(input, host(), "bad", new Uint8Array(262145)), /demo-size/);
+  await assert.rejects(captureDemo(input, host({}, { budget: { fuel: 1 } }), { seed: "1", actions }), /fuel/);
 });
